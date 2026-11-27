@@ -127,7 +127,7 @@
                 try await call.pass()
                 try state.withLock { state throws(MobileError) in
                     let session = try state.listed(machineId, sessionId)
-                    let host = state.records[machineId].map(Self.shownName) ?? machineId
+                    let host = state.records[machineId].map(shownName) ?? machineId
                     if session.page != nil {
                         throw MobileError.Remote(reason: "\(session.name) is a page on \(host); \(Self.pagesNotShown)")
                     }
@@ -139,12 +139,6 @@
                     }
                 }
             }
-        }
-
-        // the real core's `shown_name`: the trimmed label, or the host when the label is blank
-        private static func shownName(_ machine: Machine) -> String {
-            let label = machine.label.trimmingCharacters(in: .whitespacesAndNewlines)
-            return label.isEmpty ? machine.host : label
         }
 
         /// Hides the session's shown panes.
@@ -279,5 +273,11 @@
             emit(.tree(machineId: machineId, sessions: listing, hint: hint))
             return listing
         }
+    }
+
+    // the real core's `shown_name`: the trimmed label, or the host when the label is blank
+    private func shownName(_ machine: Machine) -> String {
+        let label = machine.label.trimmingCharacters(in: .whitespacesAndNewlines)
+        return label.isEmpty ? machine.host : label
     }
 #endif

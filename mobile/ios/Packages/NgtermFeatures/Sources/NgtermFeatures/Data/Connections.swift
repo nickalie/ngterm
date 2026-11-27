@@ -33,9 +33,9 @@ public final class Connections {
     ///
     /// Its list follows the machine live while it is ``CatalogState/connected``. A machine not here keeps its plain
     /// listing.
-    public private(set) var catalogs: [String: CatalogState] = [:]
-    // an edited machine's catalog events from its old connection, until the core has the edit: the edit's generation
-    private var catalogHolds: [String: Int] = [:]
+    public internal(set) var catalogs: [String: CatalogState] = [:]
+    // the edited machines whose old connection's catalog events still come, until the core has each edit: how many
+    @ObservationIgnored internal var catalogHolds: [String: Int] = [:]
     /// The app each machine runs, by id, as its connection's last listing with a session named it.
     ///
     /// A machine not here runs ngterm or hasn't said. A machine that runs both apps is ngterm's: ``sessionPeers`` names
@@ -180,11 +180,10 @@ public final class Connections {
         default:
             links[id] = .connecting
         }
-        let hold = isEdited ? catalogHolds[id] : nil
         return Task {
             await connecting(machine)
-            if let hold, catalogHolds[id] == hold {
-                catalogHolds[id] = nil
+            if isEdited {
+                releaseCatalogHold(id)
             }
         }
     }
@@ -233,8 +232,7 @@ public final class Connections {
         trees[machineId] = nil
         treeFailures[machineId] = nil
         hints[machineId] = nil
-        catalogs[machineId] = nil
-        catalogHolds[machineId] = nil
+        forgetCatalog(machineId)
         attached[machineId] = nil
         forgetPeers(machineId)
         streamNames = streamNames.filter { $0.key.machineId != machineId }
@@ -306,8 +304,8 @@ public final class Connections {
         case .sessionName(let machineId, let sessionId, let name):
             named(machineId, sessionId, name)
 
-        case .catalog(let machineId, let state) where catalogHolds[machineId] == nil:
-            catalogs[machineId] = state
+        case .catalog(let machineId, let state):
+            receivedCatalog(machineId, state)
 
         default:
             break
@@ -438,8 +436,7 @@ public final class Connections {
     private func replaced(_ machineId: String) {
         bump(machineId)
         forgetPeers(machineId)
-        catalogs[machineId] = nil
-        catalogHolds[machineId] = generations[machineId, default: 0]
+        holdCatalog(machineId)
         for sessionId in (attached[machineId] ?? []).sorted() {
             detach(machineId: machineId, sessionId: sessionId)
         }

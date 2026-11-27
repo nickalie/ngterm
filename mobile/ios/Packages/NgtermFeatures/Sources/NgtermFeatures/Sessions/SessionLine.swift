@@ -6,6 +6,16 @@ import NgtermCore
 /// A headless machine's catalog lists sessions that ended there and page rows too: neither shows a terminal here, so
 /// neither is attached (``isAttachable``), and the row's line says what it is.
 public struct SessionLine: Hashable, Sendable, Identifiable {
+    /// An action of a session row's context menu.
+    public enum MenuItem: Hashable, Sendable {
+        case attach
+        case detach
+        case duplicate
+        case chatView
+        case rename
+        case end
+    }
+
     /// The session.
     public let session: RemoteSession
     /// The name of the session it is a companion of (its id when that isn't listed); `nil` for none.
@@ -103,15 +113,5 @@ public struct SessionLine: Hashable, Sendable, Identifiable {
         default:
             String(localized: "Page")
         }
-    }
-
-    /// An action of a session row's context menu.
-    public enum MenuItem: Hashable, Sendable {
-        case attach
-        case detach
-        case duplicate
-        case chatView
-        case rename
-        case end
     }
 }
