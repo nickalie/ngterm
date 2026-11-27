@@ -60,9 +60,9 @@ public enum SessionsBody: Hashable, Sendable {
         return text.contains(remoteCli) && (text.contains("not found") || text.contains("no such file"))
     }
 
-    // a session that ended, or a page row, has no terminal to copy
+    // the line adds that a row which opens nothing here has no terminal to copy
     private static func canDuplicate(_ session: RemoteSession, _ state: MachineSessions) -> Bool {
-        !state.isCreating && !state.ending.contains(session.id) && !session.ended && session.page == nil
+        !state.isCreating && !state.ending.contains(session.id)
     }
 
     private static func listing(_ state: MachineSessions) -> Self {

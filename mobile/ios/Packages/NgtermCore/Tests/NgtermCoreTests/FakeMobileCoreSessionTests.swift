@@ -99,11 +99,11 @@ internal struct FakeMobileCoreSessionTests {
         ]
         _ = try await core.listSessions(machineId: "m1")
         try await core.attachSession(machineId: "m1", sessionId: "s1")
-        let page = "notes is a page on box.example; \(FakeMobileCore.pagesNotShown)"
+        let page = "notes is a page on box; \(FakeMobileCore.pagesNotShown)"
         await #expect(throws: MobileError.Remote(reason: page)) {
             try await core.attachSession(machineId: "m1", sessionId: "s2")
         }
-        await #expect(throws: MobileError.Remote(reason: "the session has ended on box.example")) {
+        await #expect(throws: MobileError.Remote(reason: "the session has ended on box")) {
             try await core.attachSession(machineId: "m1", sessionId: "s3")
         }
     }

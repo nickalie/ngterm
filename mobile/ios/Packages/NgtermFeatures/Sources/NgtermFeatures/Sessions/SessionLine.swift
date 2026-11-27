@@ -16,7 +16,8 @@ public struct SessionLine: Hashable, Sendable, Identifiable {
     public let isEnding: Bool
     /// Whether its Duplicate is under way.
     public let isDuplicating: Bool
-    /// Whether Duplicate takes a tap: not while a create, or the session's End, is under way.
+    /// Whether Duplicate takes a tap: not for a row that opens nothing here (``isAttachable``), nor while a create, or
+    /// the session's End, is under way.
     public let canDuplicate: Bool
     /// The app it is a session of when its machine's own app is another (an agterm session beside ngterm's on a
     /// machine that runs both), for its row's badge; `nil` when the machine's app is its own.
@@ -27,7 +28,16 @@ public struct SessionLine: Hashable, Sendable, Identifiable {
 
     /// Whether a tap attaches and opens it: a session that ended has nothing to show, and a page row no terminal.
     public var isAttachable: Bool {
-        !session.ended && session.page == nil
+        Self.isAttachable(session)
+    }
+
+    /// What the row's context menu offers, in order: a row that opens nothing here has only Rename session and End
+    /// session.
+    public var menu: [MenuItem] {
+        guard isAttachable else {
+            return [.rename, .end]
+        }
+        return [isAttached ? .detach : .attach, .duplicate, .chatView, .rename, .end]
     }
 
     /// The session's id.
@@ -71,9 +81,14 @@ public struct SessionLine: Hashable, Sendable, Identifiable {
         self.isAttached = isAttached
         self.isEnding = isEnding
         self.isDuplicating = isDuplicating
-        self.canDuplicate = canDuplicate
+        self.canDuplicate = canDuplicate && Self.isAttachable(session)
         self.peer = peer
         self.host = host
+    }
+
+    // a session that ended has nothing to show, and a page row no terminal
+    private static func isAttachable(_ session: RemoteSession) -> Bool {
+        !session.ended && session.page == nil
     }
 
     // a page row's kind as the catalog names it: a file the machine shows, or a web address
@@ -88,5 +103,15 @@ public struct SessionLine: Hashable, Sendable, Identifiable {
         default:
             String(localized: "Page")
         }
+    }
+
+    /// An action of a session row's context menu.
+    public enum MenuItem: Hashable, Sendable {
+        case attach
+        case detach
+        case duplicate
+        case chatView
+        case rename
+        case end
     }
 }

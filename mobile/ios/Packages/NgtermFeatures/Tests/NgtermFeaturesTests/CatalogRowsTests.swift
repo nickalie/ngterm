@@ -52,6 +52,26 @@ internal struct CatalogRowsTests {
         #expect(test.connections.catalogs["m1"] == nil)
     }
 
+    @Test("an edit drops the old catalog, and a late word of it revives nothing until the core has the edit")
+    internal func editedMachine() async throws {
+        defer { test.remove() }
+        try await connected([fakeSession(id: "s1")])
+        test.core.emit(.catalog(machineId: "m1", state: .disconnected(reason: "the stream closed")))
+        await test.settled()
+        let gate = test.core.hold("connect")
+        let edited = TestGraph.machine(id: "m1", label: "build-01", host: "build-02.lan", keyId: "k1").core
+        let connecting = test.connections.connect(edited)
+        #expect(test.connections.catalogs["m1"] == nil)
+        test.core.emit(.catalog(machineId: "m1", state: .connecting))
+        await test.settled()
+        #expect(test.connections.catalogs["m1"] == nil)
+        gate.open()
+        await connecting.value
+        test.core.emit(.catalog(machineId: "m1", state: .connecting))
+        await test.settled()
+        #expect(test.connections.catalogs["m1"] == .connecting)
+    }
+
     @Test("the banner names the live list, with the core's reason as a sentence that keeps the host's case")
     internal func notice() {
         #expect(CatalogNotice(.connected, machine: "build-01") == nil)
@@ -63,6 +83,8 @@ internal struct CatalogRowsTests {
         #expect(down?.tone == .offline)
         #expect(down?.message == "The live list is disconnected")
         #expect(down?.note == "The stream closed. Retrying.")
+        let silent = CatalogNotice(.disconnected(reason: "build-01 did not answer"), machine: "build-01")
+        #expect(silent?.note == "build-01 did not answer. Retrying.")
         let refused = CatalogNotice(
             .refused(reason: "build-01 runs an ngterm without a catalog; a live session list needs ngterm-headless"),
             machine: "build-01"
@@ -86,6 +108,10 @@ internal struct CatalogRowsTests {
         #expect(rows.map(\.line) == ["/home/fake", "Ended on build-01", "File page", "Web page"])
         #expect(rows.map(\.isAttachable) == [true, false, false, false])
         #expect(rows.map(\.canDuplicate) == [true, false, false, false])
+        #expect(rows[0].menu == [.attach, .duplicate, .chatView, .rename, .end])
+        #expect(rows.dropFirst().map(\.menu) == Array(repeating: [.rename, .end], count: 3))
+        let attached = SessionLine(session: rows[0].session, companionOf: nil, isAttached: true, isEnding: false)
+        #expect(attached.menu == [.detach, .duplicate, .chatView, .rename, .end])
     }
 
     @Test("an attach of a page row or an ended one opens nothing and says why in the core's words")
@@ -101,12 +127,12 @@ internal struct CatalogRowsTests {
             opened += 1
             return .here
         }.value
-        #expect(model.notice == "notes is a page on build-01.lan; \(FakeMobileCore.pagesNotShown)")
+        #expect(model.notice == "notes is a page on build-01; \(FakeMobileCore.pagesNotShown)")
         await model.attach(sessionId: "s2") {
             opened += 1
             return .here
         }.value
-        #expect(model.notice == "the session has ended on build-01.lan")
+        #expect(model.notice == "the session has ended on build-01")
         #expect(opened == 0)
         #expect(test.connections.attached["m1"] == nil)
     }

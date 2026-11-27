@@ -40,20 +40,9 @@ internal struct SessionEntry: View {
         }
         .accessibilityIdentifier("session-\(session.name)")
         .contextMenu {
-            if line.isAttached {
-                Button(String(localized: "Detach"), systemImage: "rectangle.portrait.and.arrow.right", action: onDetach)
-            } else if line.isAttachable {
-                Button(String(localized: "Attach"), systemImage: "link", action: onOpen)
+            ForEach(line.menu, id: \.self) { item in
+                menuButton(item)
             }
-            if line.isAttachable {
-                DuplicateButton(action: onDuplicate)
-                    .disabled(!line.canDuplicate)
-                ChatViewToggle(choice: chatView)
-            }
-            Button(String(localized: "Rename session…"), systemImage: "pencil", action: onRename)
-                .disabled(line.isEnding)
-            Button(String(localized: "End session"), systemImage: "xmark.circle", role: .destructive, action: onAskEnd)
-                .disabled(line.isEnding)
         }
         .swipeActions(edge: .trailing, allowsFullSwipe: false) {
             // no destructive role: the row stays until the machine's listing lets it go, after the confirmation
@@ -64,6 +53,32 @@ internal struct SessionEntry: View {
                 Button(String(localized: "Detach"), systemImage: "rectangle.portrait.and.arrow.right", action: onDetach)
                     .tint(Palette.idle.color)
             }
+        }
+    }
+
+    @ViewBuilder
+    private func menuButton(_ item: SessionLine.MenuItem) -> some View {
+        switch item {
+        case .attach:
+            Button(String(localized: "Attach"), systemImage: "link", action: onOpen)
+
+        case .detach:
+            Button(String(localized: "Detach"), systemImage: "rectangle.portrait.and.arrow.right", action: onDetach)
+
+        case .duplicate:
+            DuplicateButton(action: onDuplicate)
+                .disabled(!line.canDuplicate)
+
+        case .chatView:
+            ChatViewToggle(choice: chatView)
+
+        case .rename:
+            Button(String(localized: "Rename session…"), systemImage: "pencil", action: onRename)
+                .disabled(line.isEnding)
+
+        case .end:
+            Button(String(localized: "End session"), systemImage: "xmark.circle", role: .destructive, action: onAskEnd)
+                .disabled(line.isEnding)
         }
     }
 }

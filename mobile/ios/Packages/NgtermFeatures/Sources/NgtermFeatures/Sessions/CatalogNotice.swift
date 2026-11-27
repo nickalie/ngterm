@@ -27,7 +27,7 @@ public struct CatalogNotice: Hashable, Sendable {
         case .disconnected(let reason):
             tone = .offline
             message = String(localized: "The live list is disconnected")
-            note = String(localized: "\(Self.sentence(Self.capitalized(reason))) Retrying.")
+            note = String(localized: "\(Self.sentence(Self.capitalized(reason, keeping: machine))) Retrying.")
 
         case .refused(let reason):
             tone = .attention
@@ -36,9 +36,13 @@ public struct CatalogNotice: Hashable, Sendable {
         }
     }
 
-    // only a disconnect's reason: a refusal's starts with the machine's host, whose case is the host's own
-    private static func capitalized(_ reason: String) -> String {
-        reason.prefix(1).uppercased() + reason.dropFirst()
+    // a reason that starts with the machine's name keeps the case of that name
+    private static func capitalized(_ reason: String, keeping machine: String) -> String {
+        let name = machine.trimmingCharacters(in: .whitespacesAndNewlines)
+        if !name.isEmpty, reason.hasPrefix(name) {
+            return reason
+        }
+        return reason.prefix(1).uppercased() + reason.dropFirst()
     }
 
     // the core's reason as a sentence of its own
