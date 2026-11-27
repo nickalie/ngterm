@@ -75,7 +75,7 @@ internal struct PaneTurnTests {
         model.showTerminal(of: ChatWorld.pane.paneId)
         #expect(terminal.isFirstResponder, "the keyboard goes from the field straight to the terminal")
         #expect(keyboard.target === terminal)
-        #expect(terminal.softKeyboardWanted, "the field had the soft keyboard")
+        #expect(!terminal.softKeyboardWanted, "a hardware keyboard is attached: the soft keyboard stays closed")
         // the view update showing the terminal ran: it alone has the terminal read its cursor's line aloud
         await Wait.until { terminal.readsAloud }
         #expect(terminal.drawsFocused)
@@ -145,7 +145,7 @@ internal struct PaneTurnTests {
         try slot.chatScreen(#require(spot.chat)).onShowTerminal()
         #expect(terminal.isFirstResponder, "the keyboard goes from the field straight to the terminal")
         #expect(keyboard.target === terminal)
-        #expect(terminal.softKeyboardWanted, "the field had the soft keyboard")
+        #expect(!terminal.softKeyboardWanted, "a hardware keyboard is attached: the soft keyboard stays closed")
         // the view update showing the terminal ran: it alone has the terminal read its cursor's line aloud
         await Wait.until { terminal.readsAloud }
         #expect(terminal.drawsFocused)

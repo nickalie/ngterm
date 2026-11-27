@@ -189,20 +189,22 @@ public final class TerminalKeyboard {
     ///
     /// When a terminal has the focus now, the one drawn focused next in a window takes it, with the soft keyboard if
     /// this one had it open (Android's `FollowFocus`). A chat's prompt field with the keyboard (``chatField``) hands it
-    /// on the same way, with the soft keyboard. With neither, a handover not taken yet waits for the pane selected
-    /// next.
+    /// on the same way, with the soft keyboard unless a hardware keyboard is attached: the system shows its keyboard
+    /// for a text field whatever is attached, and a terminal that keeps it open has each hardware key reopen it. With
+    /// neither, a handover not taken yet waits for the pane selected next.
     public func handOver() {
         if let target {
             handingOver = target.softKeyboardWanted ? .withKeyboard : .focus
         } else if chatField != nil {
-            handingOver = .withKeyboard
+            handingOver = hardware.isAttached ? .fieldFocus : .withKeyboard
         }
     }
 
     /// The session view shows the terminal of `pane` in its chat's place.
     ///
     /// As ``handOver()``, and that terminal, laid out under the chat, takes the keyboard at once, before the view
-    /// changes, so the soft keyboard goes from the chat's prompt field straight to it. A pane with no terminal in a
+    /// changes, so the keys typed meanwhile reach it, and an open soft keyboard goes from the chat's prompt field
+    /// straight to it. A pane with no terminal in a
     /// window leaves the handover for it.
     public func handOver(to pane: any PaneClient) {
         handOver()
@@ -218,7 +220,7 @@ public final class TerminalKeyboard {
     /// its extra keys with it.
     public func takeChatHandover() -> Bool {
         switch takeHandover() {
-        case .withKeyboard:
+        case .withKeyboard, .fieldFocus:
             return true
 
         case .focus:

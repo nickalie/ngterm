@@ -9,6 +9,24 @@ import UIKit
 @MainActor
 @Suite("the keyboard handed on from a chat")
 internal struct ChatHandoverTests {
+    // two terminals in `window` typing through `keyboard`, neither drawn focused: a pane's under its chat and another's
+    private static func terminals(in window: UIWindow, keyboard: TerminalKeyboard) -> [TerminalView] {
+        (0..<2).map { _ in
+            // a pane with a terminal, which takes input
+            let pane = FakePane { since in RowBufferWriter(columns: 40, rows: 10, seq: since + 1).bytes() }
+            let view = TerminalView(
+                pane: pane,
+                palette: .copper,
+                textSize: TerminalRig.textSize,
+                keyboard: keyboard
+            )
+            view.frame = CGRect(x: 0, y: 0, width: 390, height: 200)
+            view.drawsFocused = false
+            window.addSubview(view)
+            return view
+        }
+    }
+
     @Test("a chat's field with the keyboard hands it on once; with no terminal or chat holding it, nothing is handed")
     internal func handover() {
         let keyboard = TerminalKeyboard(hardware: HardwareKeyboard(fixed: false))
@@ -37,20 +55,7 @@ internal struct ChatHandoverTests {
         window.makeKeyAndVisible()
         defer { window.isHidden = true }
         let keyboard = TerminalKeyboard(hardware: HardwareKeyboard(fixed: false))
-        let terminals = (0..<2).map { _ in
-            // a pane with a terminal, which takes input
-            let pane = FakePane { since in RowBufferWriter(columns: 40, rows: 10, seq: since + 1).bytes() }
-            let view = TerminalView(
-                pane: pane,
-                palette: .copper,
-                textSize: TerminalRig.textSize,
-                keyboard: keyboard
-            )
-            view.frame = CGRect(x: 0, y: 0, width: 390, height: 200)
-            view.drawsFocused = false
-            window.addSubview(view)
-            return view
-        }
+        let terminals = Self.terminals(in: window, keyboard: keyboard)
         let under = terminals[0]
 
         keyboard.chatField = "prompt"
@@ -70,6 +75,34 @@ internal struct ChatHandoverTests {
         keyboard.chatField = "prompt"
         keyboard.handOver(to: FakePane())
         #expect(keyboard.target == nil)
+        #expect(keyboard.takeChatHandover(), "left for the terminal as it comes on")
+    }
+
+    @Test("with a hardware keyboard, a pane turned to its terminal takes the chat field's focus, no soft keyboard")
+    internal func turnedToTerminalWithHardwareKeyboard() throws {
+        let window = try TestWindow.make(CGRect(x: 0, y: 0, width: 390, height: 400))
+        window.makeKeyAndVisible()
+        defer { window.isHidden = true }
+        let keyboard = TerminalKeyboard(hardware: HardwareKeyboard(fixed: true))
+        let terminals = Self.terminals(in: window, keyboard: keyboard)
+        let field = UITextField(frame: CGRect(x: 0, y: 300, width: 390, height: 40))
+        window.addSubview(field)
+        #expect(field.becomeFirstResponder())
+        let under = terminals[0]
+
+        keyboard.chatField = "prompt"
+        keyboard.handOver(to: under.pane)
+        #expect(under.isFirstResponder, "the field holding the first responder kept the terminal from its focus")
+        #expect(!under.softKeyboardWanted, "each hardware key would reopen a soft keyboard left open")
+        #expect(keyboard.target === under)
+        under.insertText("l")
+        let pane = try #require(under.pane as? FakePane)
+        #expect(pane.inputs.contains(.typed("l")))
+
+        // the pane's terminal isn't on screen yet: the handover waits for it
+        _ = under.resignFirstResponder()
+        keyboard.chatField = "prompt"
+        keyboard.handOver(to: FakePane())
         #expect(keyboard.takeChatHandover(), "left for the terminal as it comes on")
     }
 }
