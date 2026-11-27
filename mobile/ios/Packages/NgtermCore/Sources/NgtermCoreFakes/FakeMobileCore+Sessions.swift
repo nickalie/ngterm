@@ -87,13 +87,53 @@
             }
         }
 
-        /// Attaches a session of the machine's last listing, then delivers what its stream says (``attachEvents``).
+        /// Renames a session of ``sessions``, delivering the kept listing with its new name, if one is kept.
+        nonisolated(nonsending) public func renameSession(
+            machineId: String,
+            sessionId: String,
+            name: String
+        ) async throws {
+            try await abandoningOnCancel { [self] in
+                let call = recordHeld("renameSession", [machineId, sessionId, name])
+                try await call.pass()
+                let (tree, hint): ([RemoteSession]?, String?) = try state.withLock { state throws(MobileError) in
+                    var sessions = try state.sessionsOf(machineId)
+                    guard let index = sessions.firstIndex(where: { $0.id == sessionId }) else {
+                        throw MobileError.Remote(reason: "no session \(sessionId)")
+                    }
+                    sessions[index].name = name
+                    state.sessions[machineId] = sessions
+                    guard var listing = state.listings[machineId] else {
+                        return (nil, nil)
+                    }
+                    for row in listing.indices where listing[row].id == sessionId {
+                        listing[row].name = name
+                    }
+                    state.listings[machineId] = listing
+                    return (listing, state.hints[machineId])
+                }
+                if let tree {
+                    emit(.tree(machineId: machineId, sessions: tree, hint: hint))
+                }
+            }
+        }
+
+        /// Attaches a session of the machine's last listing, then delivers what its stream says (``attachEvents``); a
+        /// page row or an ended one is refused in the real core's words (which refuses an ended one with no scratch,
+        /// and a fake session has none).
         nonisolated(nonsending) public func attachSession(machineId: String, sessionId: String) async throws {
             try await abandoningOnCancel { [self] in
                 let call = recordHeld("attachSession", [machineId, sessionId])
                 try await call.pass()
                 try state.withLock { state throws(MobileError) in
-                    _ = try state.listed(machineId, sessionId)
+                    let session = try state.listed(machineId, sessionId)
+                    let host = state.records[machineId]?.host ?? machineId
+                    if session.page != nil {
+                        throw MobileError.Remote(reason: "\(session.name) is a page on \(host); \(Self.pagesNotShown)")
+                    }
+                    if session.ended {
+                        throw MobileError.Remote(reason: "the session has ended on \(host)")
+                    }
                     for event in state.attachEvents[sessionId] ?? [] {
                         emit(event, in: &state)
                     }

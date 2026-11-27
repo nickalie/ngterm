@@ -2,10 +2,11 @@ import NgtermCore
 import Observation
 
 /// A machine's sessions (mobile/android's `SessionsViewModel`): its listing with each session's status and whether
-/// this app has it attached, refreshing it, New session (named or not), Duplicate session, End session, attaching and
-/// detaching.
+/// this app has it attached, refreshing it, New session (named or not), Duplicate session, Rename session, End session,
+/// attaching and detaching.
 ///
-/// The New session sheet's state lives here, so a size change keeps a create under way. ``notice`` carries what the
+/// The New session and Rename session sheets' state lives here, so a size change keeps a create or a rename under
+/// way. ``notice`` carries what the
 /// list can't show, for a banner.
 @preconcurrency
 @MainActor
@@ -25,12 +26,16 @@ public final class SessionsModel {
     }
     /// The New session sheet, or `nil` while it is closed.
     public private(set) var newSession: NewSessionState?
+    /// The Rename session sheet, or `nil` while it is closed.
+    public private(set) var renaming: RenameState?
     /// What the screen should say in a banner, until it is dismissed.
     public internal(set) var notice: String?
     @ObservationIgnored private let graph: AppGraph
     @ObservationIgnored private let windows: SessionWindows
     // which opening of the New session sheet is showing: a create answers only the sheet it began in
     @ObservationIgnored private var sheet = 0
+    // which opening of the Rename session sheet is showing: a rename answers only the sheet it began in
+    @ObservationIgnored private var renameSheet = 0
     @ObservationIgnored private var isOpened = false
     // a create lands only on a screen still showing, with nothing else opened since it began: it takes the lead
     @ObservationIgnored private var isShowing = false
@@ -62,7 +67,8 @@ public final class SessionsModel {
             ),
             duplicating: create?.machineId == machineId ? create?.source : nil,
             isCreating: create != nil,
-            hint: connections.hints[machineId]
+            hint: connections.hints[machineId],
+            catalog: connections.catalogs[machineId]
         )
     }
 
@@ -350,5 +356,52 @@ public final class SessionsModel {
 
     deinit {
         // nothing to release: the graph outlives the screen
+    }
+}
+
+// Rename session: its sheet, and the rename it runs.
+extension SessionsModel {
+    /// Opens the Rename session sheet for the session `sessionId`, now named `name`.
+    public func openRename(sessionId: String, name: String) {
+        renameSheet += 1
+        renaming = RenameState(sessionId: sessionId, name: name)
+    }
+
+    /// Closes the Rename session sheet; a rename under way goes on, its new name shows in the list and its failure in
+    /// ``notice``, and a sheet opened after it is not its.
+    public func closeRename() {
+        renameSheet += 1
+        renaming = nil
+    }
+
+    /// Renames the sheet's session to `name`: the sheet closes once the machine has taken it, and a failure stays in
+    /// the sheet, or goes to ``notice`` once the sheet is closed.
+    @discardableResult
+    public func rename(to name: String) -> Task<Void, Never>? {
+        guard let open = renaming, open.takesRename(name) else {
+            return nil
+        }
+        let mine = renameSheet
+        renaming = RenameState(sessionId: open.sessionId, name: open.name, isRunning: true)
+        return Task {
+            do {
+                try await graph.connections.renameSession(machineId: machineId, sessionId: open.sessionId, name: name)
+                if renameSheet == mine {
+                    renaming = nil
+                }
+            } catch let error as MobileError {
+                // a sheet closed meanwhile has no one to tell: the failure goes to the banner
+                if renameSheet == mine {
+                    renaming = RenameState(sessionId: open.sessionId, name: open.name, failure: error.reason)
+                } else {
+                    notice = error.reason
+                }
+            } catch {
+                // the task was cancelled: the core still renames it, and its listing shows the new name
+                if renameSheet == mine {
+                    renaming = RenameState(sessionId: open.sessionId, name: open.name)
+                }
+            }
+        }
     }
 }

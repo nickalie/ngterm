@@ -37,12 +37,13 @@
     ///   right after its source (``MobileError/Remote(reason:)`` for one the machine doesn't have);
     /// - ``endSession(machineId:sessionId:)`` ends a session of ``sessions`` whether listed or not
     ///   (``MobileError/Remote(reason:)`` for one the machine doesn't have) and delivers a tree only when a listing is
-    ///   kept;
+    ///   kept; ``renameSession(machineId:sessionId:name:)`` renames one the same way;
     /// - ``attachSession(machineId:sessionId:)`` and ``showPane(machineId:sessionId:paneId:size:)`` take only a session
     ///   of the machine's last listing (``MobileError/NotListed(sessionId:)`` otherwise), not of ``sessions``, as the
-    ///   real core refuses a session it has not listed; an attach then delivers the session's ``attachEvents``, as its
-    ///   stream would, an answer to an ask what ``answerEvents`` holds for it, and a Take control what
-    ///   ``takeLeadEvents`` holds for its pane;
+    ///   real core refuses a session it has not listed; an attach refuses a page row and an ended one
+    ///   (``MobileError/Remote(reason:)`` with the real core's words), and otherwise delivers the session's
+    ///   ``attachEvents``, as its stream would, an answer to an ask what ``answerEvents`` holds for it, and a Take
+    ///   control what ``takeLeadEvents`` holds for its pane;
     /// - a session given ``panes`` has those panes: a show takes only one the session had at the machine's last listing
     ///   (``MobileError/Remote(reason:)`` with ``unknownPane`` otherwise), so a pane added since (a split) needs a new
     ///   listing first. A session not in ``panes`` takes any pane;
@@ -77,6 +78,9 @@
         public static let notShown = "the pane is not shown"
         /// The core's reason for a page asked of a chat not open (chat.rs's `NOT_OPEN`).
         public static let notOpen = "the pane's chat is not open"
+        /// The end of the core's reason for an attach of a page row (actor/catalogs.rs), after "NAME is a page on
+        /// HOST; ".
+        public static let pagesNotShown = "this app shows terminal sessions only"
         /// The core's reason for a chat call on a machine running agterm (chat.rs's `NO_CHAT_ON_AGTERM`).
         public static let noChatOnAgterm = "agterm has no agent chat view; the pane shows its terminal"
 

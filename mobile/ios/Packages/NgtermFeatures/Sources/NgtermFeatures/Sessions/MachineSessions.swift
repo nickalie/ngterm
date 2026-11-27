@@ -32,6 +32,9 @@ public struct MachineSessions: Hashable, Sendable {
     public var isCreating: Bool
     /// Why the machine's agterm lists no session, as its last listing said.
     public var hint: String?
+    /// Where a headless machine's catalog stream is, which its list follows live; `nil` for a machine that keeps its
+    /// plain listing.
+    public var catalog: CatalogState?
 
     /// What the app the machine runs lacks, for the list's footer, or, on a machine that runs ngterm beside it, what
     /// the app of its first listed session that isn't ngterm's lacks; `nil` when every session is ngterm's.
@@ -45,7 +48,8 @@ public struct MachineSessions: Hashable, Sendable {
     /// The screen's facts: `machine` with its `link`, its `sessions` when it `isListed`, why the last listing
     /// `failure`d, what is `attached`, whether the device `isOffline`, a refresh is under way, which sessions are
     /// `ending`, the app it runs (`peer`) and each session's that isn't ngterm's (`sessionPeers`), which session is
-    /// `duplicating`, whether a create `isCreating`, and why its agterm lists nothing (`hint`).
+    /// `duplicating`, whether a create `isCreating`, why its agterm lists nothing (`hint`), and where its catalog
+    /// stream is (`catalog`).
     public init(
         machine: StoredMachine,
         link: Link,
@@ -60,7 +64,8 @@ public struct MachineSessions: Hashable, Sendable {
         sessionPeers: [String: MachinePeer] = [:],
         duplicating: String? = nil,
         isCreating: Bool = false,
-        hint: String? = nil
+        hint: String? = nil,
+        catalog: CatalogState? = nil
     ) {
         self.machine = machine
         self.link = link
@@ -76,5 +81,6 @@ public struct MachineSessions: Hashable, Sendable {
         self.duplicating = duplicating
         self.isCreating = isCreating
         self.hint = hint
+        self.catalog = catalog
     }
 }

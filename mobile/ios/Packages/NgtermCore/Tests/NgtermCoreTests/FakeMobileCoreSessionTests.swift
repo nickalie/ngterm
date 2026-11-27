@@ -66,4 +66,45 @@ internal struct FakeMobileCoreSessionTests {
             _ = try await core.duplicateSession(machineId: "m1", sessionId: "nope")
         }
     }
+
+    @Test("a rename renames the session and delivers the kept listing with its new name; an unknown one is refused")
+    internal func renameDeliversTheListing() async throws {
+        let core = FakeMobileCore()
+        try await core.connect(machine: Self.machine)
+        core.sessions["m1"] = [fakeSession(id: "s1", name: "api"), fakeSession(id: "s2")]
+        try await core.renameSession(machineId: "m1", sessionId: "s1", name: "web")
+        #expect(core.sessions["m1"]?.map(\.name) == ["web", "s2"])
+        #expect(core.emitted == [.machineState(machineId: "m1", state: .connected)])
+        _ = try await core.listSessions(machineId: "m1")
+        try await core.renameSession(machineId: "m1", sessionId: "s2", name: "db")
+        guard case .tree(_, let listed, _) = core.emitted.last else {
+            Issue.record("no listing after the rename")
+            return
+        }
+        #expect(listed.map(\.name) == ["web", "db"])
+        #expect(core.calls.last == FakeCall("renameSession", ["m1", "s2", "db"]))
+        await #expect(throws: MobileError.Remote(reason: "no session nope")) {
+            try await core.renameSession(machineId: "m1", sessionId: "nope", name: "x")
+        }
+    }
+
+    @Test("an attach of a page row or an ended session is refused in the core's words")
+    internal func attachRefusesPagesAndEnded() async throws {
+        let core = FakeMobileCore()
+        try await core.connect(machine: Self.machine)
+        core.sessions["m1"] = [
+            fakeSession(id: "s1"),
+            fakeSession(id: "s2", name: "notes", page: "file"),
+            fakeSession(id: "s3", ended: true),
+        ]
+        _ = try await core.listSessions(machineId: "m1")
+        try await core.attachSession(machineId: "m1", sessionId: "s1")
+        let page = "notes is a page on box.example; \(FakeMobileCore.pagesNotShown)"
+        await #expect(throws: MobileError.Remote(reason: page)) {
+            try await core.attachSession(machineId: "m1", sessionId: "s2")
+        }
+        await #expect(throws: MobileError.Remote(reason: "the session has ended on box.example")) {
+            try await core.attachSession(machineId: "m1", sessionId: "s3")
+        }
+    }
 }

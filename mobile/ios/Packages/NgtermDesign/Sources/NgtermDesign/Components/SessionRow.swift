@@ -6,7 +6,9 @@ import SwiftUI
 /// The badge and the mark follow the name; with a badge they go under it at an accessibility size rather than cutting
 /// it short. The line is the context, the working directory, or "Companion of …"; the status an ``AgentStatusBadge``,
 /// or an ``UnderWayLabel`` while the session is being ended ("Ending") or duplicated ("Duplicating"). A companion sits
-/// indented under its parent. It reads no app state; its list adds the selection, swipe actions and the context menu.
+/// indented under its parent. A row that opens nothing here (a session that ended, a page) is inert: its name in
+/// secondary ink, its line saying why. It reads no app state; its list adds the selection, swipe actions and the
+/// context menu.
 public struct SessionRow<Status: View>: View {
     @Environment(\.dynamicTypeSize)
     private var typeSize
@@ -18,6 +20,7 @@ public struct SessionRow<Status: View>: View {
     private let isEnding: Bool
     private let isDuplicating: Bool
     private let peer: String?
+    private let isInert: Bool
     private let status: Status
 
     /// The body of the view.
@@ -31,6 +34,7 @@ public struct SessionRow<Status: View>: View {
                 Text(name)
                     .font(Typography.sessionName)
                     .lineLimit(Spacing.rowLines)
+                    .rowForeground(isInert ? Palette.secondaryText.color : Color.primary)
                 if let peer {
                     PeerBadge(peer)
                 }
@@ -59,8 +63,8 @@ public struct SessionRow<Status: View>: View {
     }
 
     /// A session named `name` with its `line`, a companion or not, attached by this app or not, being ended or
-    /// duplicated or not, the app it is a session of (`peer`, an app's name; `nil` for none to say), and its
-    /// `status`.
+    /// duplicated or not, the app it is a session of (`peer`, an app's name; `nil` for none to say), whether it
+    /// `isInert`, and its `status`.
     public init(
         name: String,
         line: String?,
@@ -69,6 +73,7 @@ public struct SessionRow<Status: View>: View {
         isEnding: Bool = false,
         isDuplicating: Bool = false,
         peer: String? = nil,
+        isInert: Bool = false,
         @ViewBuilder status: () -> Status
     ) {
         self.name = name
@@ -78,6 +83,7 @@ public struct SessionRow<Status: View>: View {
         self.isEnding = isEnding
         self.isDuplicating = isDuplicating
         self.peer = peer
+        self.isInert = isInert
         self.status = status()
     }
 }

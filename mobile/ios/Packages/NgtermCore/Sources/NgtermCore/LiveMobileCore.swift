@@ -69,6 +69,13 @@ public final class LiveMobileCore: MobileCoreClient {
         }
     }
 
+    /// Renames a session of `machineId` (api.rs's `rename_session`).
+    nonisolated(nonsending) public func renameSession(machineId: String, sessionId: String, name: String) async throws {
+        try await abandoningOnCancel { [core] in
+            try await core.renameSession(machineId: machineId, sessionId: sessionId, name: name)
+        }
+    }
+
     /// Attaches a session of `machineId` (api.rs's `attach_session`).
     nonisolated(nonsending) public func attachSession(machineId: String, sessionId: String) async throws {
         try await abandoningOnCancel { [core] in

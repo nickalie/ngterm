@@ -17,6 +17,8 @@ public typealias AppLogProtocol = NgtermCoreBindings.AppLogProtocol
 public typealias AskReply = NgtermCoreBindings.AskReply
 /// A cell of a pane's grid: `x` its column, `y` its row in the viewport.
 public typealias CellPoint = NgtermCoreBindings.CellPoint
+/// Where a headless machine's catalog stream is: what its session list follows live.
+public typealias CatalogState = NgtermCoreBindings.CatalogState
 /// A permission prompt a pane's agent waits on, from its hook payload.
 public typealias ChatApproval = NgtermCoreBindings.ChatApproval
 /// What a chat event says.

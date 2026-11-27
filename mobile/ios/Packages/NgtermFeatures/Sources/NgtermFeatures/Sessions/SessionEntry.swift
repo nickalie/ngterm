@@ -6,15 +6,19 @@ import SwiftUI
 ///
 /// A tap attaches it and opens it (the list's selection). Its context menu has Attach or Detach, Duplicate session
 /// (`onDuplicate`: the copy opens in control; no tap while a create is under way), Chat view (checked while its panes
-/// running an agent show as a chat) and End session; its
-/// swipe actions, End session and, when attached, Detach, which VoiceOver offers as the row's actions. End session
-/// only asks (`onAskEnd`): the screen confirms it.
+/// running an agent show as a chat), Rename session (`onRename`: the screen's sheet) and End session; its swipe
+/// actions, End session and, when attached, Detach, which VoiceOver offers as the row's actions. End session only asks
+/// (`onAskEnd`): the screen confirms it.
+///
+/// A row that opens nothing here (a session that ended, a page row) is inert: no Attach, Duplicate or Chat view, only
+/// Rename session and End session (which closes its record there).
 internal struct SessionEntry: View {
     internal let line: SessionLine
     internal let chatView: ChatViewChoice
     internal let onOpen: @MainActor () -> Void
     internal let onDetach: @MainActor () -> Void
     internal let onDuplicate: @MainActor () -> Void
+    internal let onRename: @MainActor () -> Void
     internal let onAskEnd: @MainActor () -> Void
 
     internal var body: some View {
@@ -27,7 +31,8 @@ internal struct SessionEntry: View {
             isAttached: false,
             isEnding: line.isEnding,
             isDuplicating: line.isDuplicating,
-            peer: line.peer?.badge
+            peer: line.peer?.badge,
+            isInert: !line.isAttachable
         ) {
             if let status = session.status, !status.allSatisfy(\.isWhitespace) {
                 AgentStatusBadge(status: status, colorHex: session.statusColor, shape: session.statusShape)
@@ -37,12 +42,16 @@ internal struct SessionEntry: View {
         .contextMenu {
             if line.isAttached {
                 Button(String(localized: "Detach"), systemImage: "rectangle.portrait.and.arrow.right", action: onDetach)
-            } else {
+            } else if line.isAttachable {
                 Button(String(localized: "Attach"), systemImage: "link", action: onOpen)
             }
-            DuplicateButton(action: onDuplicate)
-                .disabled(!line.canDuplicate)
-            ChatViewToggle(choice: chatView)
+            if line.isAttachable {
+                DuplicateButton(action: onDuplicate)
+                    .disabled(!line.canDuplicate)
+                ChatViewToggle(choice: chatView)
+            }
+            Button(String(localized: "Rename session…"), systemImage: "pencil", action: onRename)
+                .disabled(line.isEnding)
             Button(String(localized: "End session"), systemImage: "xmark.circle", role: .destructive, action: onAskEnd)
                 .disabled(line.isEnding)
         }

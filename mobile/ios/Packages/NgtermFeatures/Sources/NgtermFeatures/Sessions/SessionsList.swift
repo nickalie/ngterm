@@ -5,8 +5,9 @@ import SwiftUI
 /// parents, and under the last group a `note` when the machine's app, or its sessions' beside ngterm's, lacks features
 /// (agterm).
 ///
-/// Its selection is the session this window shows; selecting another attaches and opens it (`onOpen`). A row's
-/// Duplicate session asks `onDuplicate` for a copy of it.
+/// Its selection is the session this window shows; selecting another attaches and opens it (`onOpen`), and a row that
+/// opens nothing here (a session that ended, a page row) can't be selected. A row's Duplicate session asks
+/// `onDuplicate` for a copy of it, and its Rename session `onRename` for the sheet.
 internal struct SessionsList: View {
     internal let machine: String
     internal let attached: [SessionLine]
@@ -18,6 +19,7 @@ internal struct SessionsList: View {
     internal let onDetach: @MainActor (String) -> Void
     internal let onDuplicate: @MainActor (String) -> Void
     internal let chatView: @MainActor (String) -> ChatViewChoice
+    internal let onRename: @MainActor (SessionLine) -> Void
     internal let onAskEnd: @MainActor (SessionLine) -> Void
 
     internal var body: some View {
@@ -57,10 +59,13 @@ internal struct SessionsList: View {
                         onDetach(line.id)
                     } onDuplicate: {
                         onDuplicate(line.id)
+                    } onRename: {
+                        onRename(line)
                     } onAskEnd: {
                         onAskEnd(line)
                     }
                     .tag(line.id)
+                    .selectionDisabled(!line.isAttachable)
                 }
             } header: {
                 FormHint(title, .header)

@@ -146,7 +146,7 @@ public struct SessionsView: View {
 
     private func screen(_ state: MachineSessions) -> some View {
         let isConnected = state.link == .connected
-        return content(state)
+        return withNameSheets(content(state), state)
             .navigationTitle(state.machine.title)
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {
@@ -180,20 +180,6 @@ public struct SessionsView: View {
             }
             .onChange(of: selection) { _, shown in
                 model.windowShows(shown)
-            }
-            .sheet(isPresented: isNamingSession) {
-                if let newSession = model.newSession {
-                    NewSessionSheet(
-                        machine: state.machine.title,
-                        state: newSession,
-                        isHeld: model.isCreateUnderWay
-                    ) { name in
-                        model.create(name: name, then: openCreated)
-                    } onCancel: {
-                        model.closeNewSession()
-                    }
-                    .ngtermTheme()
-                }
             }
             .confirmingDestructive(
                 String(localized: "End \(confirming?.session.name ?? "")?"),
@@ -259,7 +245,10 @@ public struct SessionsView: View {
                 onOpen: open,
                 onDetach: model.detach,
                 onDuplicate: duplicate,
-                chatView: model.chatView(sessionId:)
+                chatView: model.chatView(sessionId:),
+                onRename: { line in
+                    model.openRename(sessionId: line.id, name: line.session.name)
+                }
             ) { line in
                 confirming = line
             }
@@ -291,7 +280,13 @@ public struct SessionsView: View {
     }
 
     private func banners(_ state: MachineSessions, failure: String?) -> SessionsBanners {
-        SessionsBanners(isOffline: state.isOffline, failure: failure, hint: state.hint, onRetry: refresh)
+        SessionsBanners(
+            isOffline: state.isOffline,
+            failure: failure,
+            catalog: state.catalog.flatMap { CatalogNotice($0, machine: state.machine.title) },
+            hint: state.hint,
+            onRetry: refresh
+        )
     }
 
     private func refresh() {
@@ -312,5 +307,46 @@ public struct SessionsView: View {
 
     private func openCreated(_ sessionId: String) {
         _ = onOpen(sessionId)
+    }
+}
+
+// the sheets that take a name: New session's and Rename session's
+extension SessionsView {
+    private var isRenaming: Binding<Bool> {
+        Binding {
+            model.renaming != nil
+        } set: { isShown in
+            if !isShown {
+                model.closeRename()
+            }
+        }
+    }
+
+    private func withNameSheets(_ content: some View, _ state: MachineSessions) -> some View {
+        content
+            .sheet(isPresented: isNamingSession) {
+                if let newSession = model.newSession {
+                    NewSessionSheet(
+                        machine: state.machine.title,
+                        state: newSession,
+                        isHeld: model.isCreateUnderWay
+                    ) { name in
+                        model.create(name: name, then: openCreated)
+                    } onCancel: {
+                        model.closeNewSession()
+                    }
+                    .ngtermTheme()
+                }
+            }
+            .sheet(isPresented: isRenaming) {
+                if let renaming = model.renaming {
+                    RenameSessionSheet(machine: state.machine.title, state: renaming) { name in
+                        model.rename(to: name)
+                    } onCancel: {
+                        model.closeRename()
+                    }
+                    .ngtermTheme()
+                }
+            }
     }
 }

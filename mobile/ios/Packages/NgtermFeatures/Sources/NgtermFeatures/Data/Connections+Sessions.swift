@@ -10,8 +10,8 @@ private enum TapReadiness: Sendable {
     case waiting
 }
 
-// The sessions of the machines: New Session, Duplicate Session, End Session, attach (a notification tap's too) and
-// detach.
+// The sessions of the machines: New Session, Duplicate Session, Rename Session, End Session, attach (a notification
+// tap's too) and detach.
 extension Connections {
     /// Creates a session on `machineId`, named `name` (blank for the machine's own name), and returns it once it is
     /// listed; the listing that has it arrives in ``trees``.
@@ -28,6 +28,14 @@ extension Connections {
     /// - Throws: ``MobileError`` with the core's words when it could not.
     public func duplicateSession(machineId: String, sessionId: String) async throws -> RemoteSession {
         try await core.duplicateSession(machineId: machineId, sessionId: sessionId)
+    }
+
+    /// Renames `sessionId` on `machineId` to `name`, trimmed; the listing with the new name arrives in ``trees``.
+    ///
+    /// - Throws: ``MobileError`` with the core's words when it could not, or when its outcome is unknown.
+    public func renameSession(machineId: String, sessionId: String, name: String) async throws {
+        let trimmed = name.trimmingCharacters(in: .whitespacesAndNewlines)
+        try await core.renameSession(machineId: machineId, sessionId: sessionId, name: trimmed)
     }
 
     /// Attaches `sessionId` of `machineId`, a session this app just created there, listing the machine again first

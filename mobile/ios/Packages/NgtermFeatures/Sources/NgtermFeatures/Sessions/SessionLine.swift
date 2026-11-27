@@ -1,7 +1,10 @@
 import NgtermCore
 
 /// A session as the list shows it: the session, its parent's name when it is a companion, what is under way, whether
-/// Duplicate takes a tap, and its app when the machine's own is another (``peer``).
+/// Duplicate takes a tap, its app when the machine's own is another (``peer``), and the machine it is on (``host``).
+///
+/// A headless machine's catalog lists sessions that ended there and page rows too: neither shows a terminal here, so
+/// neither is attached (``isAttachable``), and the row's line says what it is.
 public struct SessionLine: Hashable, Sendable, Identifiable {
     /// The session.
     public let session: RemoteSession
@@ -18,15 +21,30 @@ public struct SessionLine: Hashable, Sendable, Identifiable {
     /// The app it is a session of when its machine's own app is another (an agterm session beside ngterm's on a
     /// machine that runs both), for its row's badge; `nil` when the machine's app is its own.
     public let peer: MachinePeer?
+    /// The name of the machine it is on, for the line of a session that ended there; empty when the line need not
+    /// say it.
+    public let host: String
+
+    /// Whether a tap attaches and opens it: a session that ended has nothing to show, and a page row no terminal.
+    public var isAttachable: Bool {
+        !session.ended && session.page == nil
+    }
 
     /// The session's id.
     public var id: String {
         session.id
     }
 
-    /// What the row says under the name: "Companion of api" for a companion, else the session's context or, without
-    /// one, its working directory.
+    /// What the row says under the name: "Ended on build-01" for a session that ended there, the kind of a page row
+    /// ("File page", "Web page"), "Companion of api" for a companion, else the session's context or, without one, its
+    /// working directory.
     public var line: String? {
+        if session.ended {
+            return host.isEmpty ? String(localized: "Ended") : String(localized: "Ended on \(host)")
+        }
+        if let page = session.page {
+            return Self.pageKind(page)
+        }
         if let companionOf {
             return String(localized: "Companion of \(companionOf)")
         }
@@ -37,7 +55,7 @@ public struct SessionLine: Hashable, Sendable, Identifiable {
     }
 
     /// `session` as a companion of `companionOf` (or not), attached or not, being ended or duplicated or not, whether
-    /// it `canDuplicate`, and its app when its machine's own is another (`peer`).
+    /// it `canDuplicate`, its app when its machine's own is another (`peer`), and the machine it is on (`host`).
     public init(
         session: RemoteSession,
         companionOf: String?,
@@ -45,7 +63,8 @@ public struct SessionLine: Hashable, Sendable, Identifiable {
         isEnding: Bool,
         isDuplicating: Bool = false,
         canDuplicate: Bool = true,
-        peer: MachinePeer? = nil
+        peer: MachinePeer? = nil,
+        host: String = ""
     ) {
         self.session = session
         self.companionOf = companionOf
@@ -54,5 +73,20 @@ public struct SessionLine: Hashable, Sendable, Identifiable {
         self.isDuplicating = isDuplicating
         self.canDuplicate = canDuplicate
         self.peer = peer
+        self.host = host
+    }
+
+    // a page row's kind as the catalog names it: a file the machine shows, or a web address
+    private static func pageKind(_ kind: String) -> String {
+        switch kind {
+        case "file":
+            String(localized: "File page")
+
+        case "url":
+            String(localized: "Web page")
+
+        default:
+            String(localized: "Page")
+        }
     }
 }

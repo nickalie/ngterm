@@ -2,16 +2,19 @@ import NgtermDesign
 import SwiftUI
 
 /// What is said over a machine's sessions or its empty state while they stay usable: the device is offline, the last
-/// refresh failed (with Retry), and why the machine's agterm lists nothing (no action: the fix is on the machine).
+/// refresh failed (with Retry), the list does not follow the machine live (``CatalogNotice``: its catalog stream
+/// connects, is down or was refused), and why the machine's agterm lists nothing (no action: the fix is on the
+/// machine).
 internal struct SessionsBanners: View {
     internal let isOffline: Bool
     internal let failure: String?
+    internal var catalog: CatalogNotice?
     internal let hint: String?
     internal let onRetry: @MainActor () -> Void
 
     /// Whether there is anything to say.
     internal var isShown: Bool {
-        isOffline || failure != nil || hint != nil
+        isOffline || failure != nil || catalog != nil || hint != nil
     }
 
     internal var body: some View {
@@ -30,6 +33,10 @@ internal struct SessionsBanners: View {
                     note: failure,
                     action: RowAction(String(localized: "Retry"), perform: onRetry)
                 )
+            }
+            if let catalog {
+                Banner(catalog.tone, message: catalog.message, note: catalog.note)
+                    .accessibilityIdentifier("sessions-catalog")
             }
             if let hint {
                 let (message, note) = Self.split(hint: hint)

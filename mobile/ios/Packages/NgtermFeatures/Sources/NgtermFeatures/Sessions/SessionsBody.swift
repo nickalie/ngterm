@@ -1,4 +1,5 @@
 import Foundation
+import NgtermCore
 
 /// What the body of a machine's sessions screen is, by its link and its listing (mobile/android's `SessionsBody`).
 public enum SessionsBody: Hashable, Sendable {
@@ -59,6 +60,11 @@ public enum SessionsBody: Hashable, Sendable {
         return text.contains(remoteCli) && (text.contains("not found") || text.contains("no such file"))
     }
 
+    // a session that ended, or a page row, has no terminal to copy
+    private static func canDuplicate(_ session: RemoteSession, _ state: MachineSessions) -> Bool {
+        !state.isCreating && !state.ending.contains(session.id) && !session.ended && session.page == nil
+    }
+
     private static func listing(_ state: MachineSessions) -> Self {
         guard state.isListed else {
             guard let failure = state.failure else {
@@ -81,8 +87,9 @@ public enum SessionsBody: Hashable, Sendable {
                     isAttached: state.attached.contains(session.id),
                     isEnding: state.ending.contains(session.id),
                     isDuplicating: state.duplicating == session.id,
-                    canDuplicate: !state.isCreating && !state.ending.contains(session.id),
-                    peer: ownApp ? nil : state.sessionPeers[session.id].flatMap { $0.isForeign ? $0 : nil }
+                    canDuplicate: Self.canDuplicate(session, state),
+                    peer: ownApp ? nil : state.sessionPeers[session.id].flatMap { $0.isForeign ? $0 : nil },
+                    host: state.machine.title
                 )
             }
         }

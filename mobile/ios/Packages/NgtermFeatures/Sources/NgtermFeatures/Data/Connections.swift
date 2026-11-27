@@ -29,6 +29,9 @@ public final class Connections {
     /// Why a machine's agterm lists no session (the core's words: it is not in Live sessions mode, and what to change
     /// there), by id, as its last listing said.
     public private(set) var hints: [String: String] = [:]
+    /// Where each headless machine's catalog stream is, by id, as the core last said: its list follows the machine live
+    /// while it is ``CatalogState/connected``. A machine not here keeps its plain listing.
+    public private(set) var catalogs: [String: CatalogState] = [:]
     /// The app each machine runs, by id, as its connection's last listing with a session named it.
     ///
     /// A machine not here runs ngterm or hasn't said. A machine that runs both apps is ngterm's: ``sessionPeers`` names
@@ -118,7 +121,8 @@ public final class Connections {
             .hostKeyUnknown(let machineId, _),
             .hostKeyChanged(let machineId, _, _),
             .signInRequested(let machineId, _, _),
-            .tree(let machineId, _, _):
+            .tree(let machineId, _, _),
+            .catalog(let machineId, _):
             machineId
 
         default:
@@ -221,6 +225,7 @@ public final class Connections {
         trees[machineId] = nil
         treeFailures[machineId] = nil
         hints[machineId] = nil
+        catalogs[machineId] = nil
         attached[machineId] = nil
         forgetPeers(machineId)
         streamNames = streamNames.filter { $0.key.machineId != machineId }
@@ -291,6 +296,9 @@ public final class Connections {
 
         case .sessionName(let machineId, let sessionId, let name):
             named(machineId, sessionId, name)
+
+        case .catalog(let machineId, let state):
+            catalogs[machineId] = state
 
         default:
             break
@@ -421,6 +429,7 @@ public final class Connections {
     private func replaced(_ machineId: String) {
         bump(machineId)
         forgetPeers(machineId)
+        catalogs[machineId] = nil
         for sessionId in (attached[machineId] ?? []).sorted() {
             detach(machineId: machineId, sessionId: sessionId)
         }

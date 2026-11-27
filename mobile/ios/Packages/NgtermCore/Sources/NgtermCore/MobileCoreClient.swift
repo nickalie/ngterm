@@ -42,6 +42,10 @@ public protocol MobileCoreClient: AnyObject, Sendable {
     /// End Session: `machineId` closes its session `sessionId`, with no undo.
     nonisolated(nonsending) func endSession(machineId: String, sessionId: String) async throws
 
+    /// Rename Session: `machineId` gives its session `sessionId` the name `name`; the listing with the new name
+    /// arrives as ``MobileEvent/tree(machineId:sessions:hint:)``.
+    nonisolated(nonsending) func renameSession(machineId: String, sessionId: String, name: String) async throws
+
     /// Attaches `sessionId` of `machineId`: its presentation stream opens and stays up until
     /// ``detachSession(machineId:sessionId:)``.
     nonisolated(nonsending) func attachSession(machineId: String, sessionId: String) async throws
