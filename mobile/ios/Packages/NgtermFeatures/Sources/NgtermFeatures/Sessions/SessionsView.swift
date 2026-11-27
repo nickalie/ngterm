@@ -59,16 +59,6 @@ public struct SessionsView: View {
         }
     }
 
-    private var isNamingSession: Binding<Bool> {
-        Binding {
-            model.newSession != nil
-        } set: { isShown in
-            if !isShown {
-                model.closeNewSession()
-            }
-        }
-    }
-
     private var isConfirming: Binding<Bool> {
         Binding {
             confirming != nil
@@ -146,7 +136,8 @@ public struct SessionsView: View {
 
     private func screen(_ state: MachineSessions) -> some View {
         let isConnected = state.link == .connected
-        return withNameSheets(content(state), state)
+        return content(state)
+            .modifier(SessionNameSheets(model: model, machine: state.machine.title, onCreated: openCreated))
             .navigationTitle(state.machine.title)
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {
@@ -248,10 +239,11 @@ public struct SessionsView: View {
                 chatView: model.chatView(sessionId:),
                 onRename: { line in
                     model.openRename(sessionId: line.id, name: line.session.name)
+                },
+                onAskEnd: { line in
+                    confirming = line
                 }
-            ) { line in
-                confirming = line
-            }
+            )
 
         case let problem:
             SessionsProblem(machine: name, problem: problem, actions: problemActions)
@@ -307,46 +299,5 @@ public struct SessionsView: View {
 
     private func openCreated(_ sessionId: String) {
         _ = onOpen(sessionId)
-    }
-}
-
-// the sheets that take a name: New session's and Rename session's
-extension SessionsView {
-    private var isRenaming: Binding<Bool> {
-        Binding {
-            model.renaming != nil
-        } set: { isShown in
-            if !isShown {
-                model.closeRename()
-            }
-        }
-    }
-
-    private func withNameSheets(_ content: some View, _ state: MachineSessions) -> some View {
-        content
-            .sheet(isPresented: isNamingSession) {
-                if let newSession = model.newSession {
-                    NewSessionSheet(
-                        machine: state.machine.title,
-                        state: newSession,
-                        isHeld: model.isCreateUnderWay
-                    ) { name in
-                        model.create(name: name, then: openCreated)
-                    } onCancel: {
-                        model.closeNewSession()
-                    }
-                    .ngtermTheme()
-                }
-            }
-            .sheet(isPresented: isRenaming) {
-                if let renaming = model.renaming {
-                    RenameSessionSheet(machine: state.machine.title, state: renaming) { name in
-                        model.rename(to: name)
-                    } onCancel: {
-                        model.closeRename()
-                    }
-                    .ngtermTheme()
-                }
-            }
     }
 }

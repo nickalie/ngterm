@@ -96,7 +96,7 @@
             try await abandoningOnCancel { [self] in
                 let call = recordHeld("renameSession", [machineId, sessionId, name])
                 try await call.pass()
-                let (tree, hint): ([RemoteSession]?, String?) = try state.withLock { state throws(MobileError) in
+                let kept: (sessions: [RemoteSession], hint: String?)? = try state.withLock { state throws(MobileError) in
                     var sessions = try state.sessionsOf(machineId)
                     guard let index = sessions.firstIndex(where: { $0.id == sessionId }) else {
                         throw MobileError.Remote(reason: "no session \(sessionId)")
@@ -104,7 +104,7 @@
                     sessions[index].name = name
                     state.sessions[machineId] = sessions
                     guard var listing = state.listings[machineId] else {
-                        return (nil, nil)
+                        return nil
                     }
                     for row in listing.indices where listing[row].id == sessionId {
                         listing[row].name = name
@@ -112,8 +112,8 @@
                     state.listings[machineId] = listing
                     return (listing, state.hints[machineId])
                 }
-                if let tree {
-                    emit(.tree(machineId: machineId, sessions: tree, hint: hint))
+                if let kept {
+                    emit(.tree(machineId: machineId, sessions: kept.sessions, hint: kept.hint))
                 }
             }
         }

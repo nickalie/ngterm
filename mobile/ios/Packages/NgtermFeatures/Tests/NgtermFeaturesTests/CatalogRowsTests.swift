@@ -52,7 +52,7 @@ internal struct CatalogRowsTests {
         #expect(test.connections.catalogs["m1"] == nil)
     }
 
-    @Test("the banner names the live list, with the core's reason as a sentence")
+    @Test("the banner names the live list, with the core's reason as a sentence that keeps the host's case")
     internal func notice() {
         #expect(CatalogNotice(.connected, machine: "build-01") == nil)
         let connecting = CatalogNotice(.connecting, machine: "build-01")
@@ -64,13 +64,13 @@ internal struct CatalogRowsTests {
         #expect(down?.message == "The live list is disconnected")
         #expect(down?.note == "The stream closed. Retrying.")
         let refused = CatalogNotice(
-            .refused(reason: "build-01 runs an ngterm without a catalog; a live session list needs ngterm-headless."),
+            .refused(reason: "build-01 runs an ngterm without a catalog; a live session list needs ngterm-headless"),
             machine: "build-01"
         )
         #expect(refused?.tone == .attention)
         #expect(refused?.message == "The list doesn't update live")
         #expect(
-            refused?.note == "Build-01 runs an ngterm without a catalog; a live session list needs ngterm-headless.")
+            refused?.note == "build-01 runs an ngterm without a catalog; a live session list needs ngterm-headless.")
     }
 
     @Test("an ended row and a page row say what they are, and take no attach or duplicate")

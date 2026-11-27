@@ -1,9 +1,10 @@
 import NgtermCore
 import NgtermDesign
 
-/// What a machine's sessions screen says of its catalog stream while the list does not follow the machine live
-/// (upstream's `windowNotice`, on the phone): connecting, disconnected with why and that it retries, or refused with
-/// why. The machine's link is up all the while, so the words name the live list, not the machine.
+/// What a machine's sessions screen says of its catalog stream while the list does not follow the machine live.
+///
+/// It is upstream's `windowNotice`, on the phone: connecting, disconnected with why and that it retries, or refused
+/// with why. The machine's link is up all the while, so the words name the live list, not the machine.
 public struct CatalogNotice: Hashable, Sendable {
     /// The banner's tone.
     public let tone: StatusTone
@@ -26,7 +27,7 @@ public struct CatalogNotice: Hashable, Sendable {
         case .disconnected(let reason):
             tone = .offline
             message = String(localized: "The live list is disconnected")
-            note = String(localized: "\(Self.sentence(reason)) Retrying.")
+            note = String(localized: "\(Self.sentence(Self.capitalized(reason))) Retrying.")
 
         case .refused(let reason):
             tone = .attention
@@ -35,9 +36,13 @@ public struct CatalogNotice: Hashable, Sendable {
         }
     }
 
-    // the core's lower-case reason as a sentence of its own
-    private static func sentence(_ reason: String) -> String {
-        let text = reason.prefix(1).uppercased() + reason.dropFirst()
+    // only a disconnect's reason: a refusal's starts with the machine's host, whose case is the host's own
+    private static func capitalized(_ reason: String) -> String {
+        reason.prefix(1).uppercased() + reason.dropFirst()
+    }
+
+    // the core's reason as a sentence of its own
+    private static func sentence(_ text: String) -> String {
         guard let last = text.last, !".!?".contains(last) else {
             return text
         }

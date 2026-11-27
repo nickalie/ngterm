@@ -29,8 +29,9 @@ public final class Connections {
     /// Why a machine's agterm lists no session (the core's words: it is not in Live sessions mode, and what to change
     /// there), by id, as its last listing said.
     public private(set) var hints: [String: String] = [:]
-    /// Where each headless machine's catalog stream is, by id, as the core last said: its list follows the machine live
-    /// while it is ``CatalogState/connected``. A machine not here keeps its plain listing.
+    /// Where each headless machine's catalog stream is, by id, as the core last said.
+    ///
+    /// Its list follows the machine live while it is ``CatalogState/connected``. A machine not here keeps its plain listing.
     public private(set) var catalogs: [String: CatalogState] = [:]
     /// The app each machine runs, by id, as its connection's last listing with a session named it.
     ///
