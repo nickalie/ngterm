@@ -74,7 +74,7 @@ public final class Connections {
     @ObservationIgnored internal var attaching: [SessionKey: Int] = [:]
     // each machine's last listing as the core gave it: trees is it with the stream names over it, so a session that
     // stops being attached shows its listing's name again
-    @ObservationIgnored internal var listings: [String: [RemoteSession]] = [:]
+    @ObservationIgnored internal private(set) var listings: [String: [RemoteSession]] = [:]
     @ObservationIgnored private var consumer: Task<Void, Never>?
     // the app-wide connect timeout last handed to the core
     @ObservationIgnored private var connectTimeout: Int?
