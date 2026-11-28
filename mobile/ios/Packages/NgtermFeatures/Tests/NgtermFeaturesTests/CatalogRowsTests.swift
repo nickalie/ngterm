@@ -65,10 +65,15 @@ internal struct CatalogRowsTests {
         test.core.emit(.catalog(machineId: "m1", state: .connecting))
         await test.settled()
         #expect(test.connections.catalogs["m1"] == nil)
+        // the core starts the new catalog in the listing, before the listing answers
+        let listing = test.core.hold("listSessions")
         gate.open()
-        await connecting.value
+        await listing.reached()
         test.core.emit(.catalog(machineId: "m1", state: .connecting))
         await test.settled()
+        #expect(test.connections.catalogs["m1"] == .connecting)
+        listing.open()
+        await connecting.value
         #expect(test.connections.catalogs["m1"] == .connecting)
     }
 

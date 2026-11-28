@@ -181,10 +181,7 @@ public final class Connections {
             links[id] = .connecting
         }
         return Task {
-            await connecting(machine)
-            if isEdited {
-                releaseCatalogHold(id)
-            }
+            await connecting(machine, isEdited: isEdited)
         }
     }
 
@@ -315,9 +312,15 @@ public final class Connections {
         }
     }
 
-    private func connecting(_ machine: Machine) async {
+    private func connecting(_ machine: Machine, isEdited: Bool) async {
         let id = machine.id
         do {
+            // the new connection's catalog starts in its listing, after the connect
+            defer {
+                if isEdited {
+                    releaseCatalogHold(id)
+                }
+            }
             try await core.connect(machine: machine)
             // connected already: the core reports no state for a machine that didn't change
             if links[id] == .connecting {
