@@ -155,7 +155,8 @@ internal final class SessionKeyboardTests: XCTestCase {
     // `work` opens on its chat; Show terminal hands the prompt field's focus to the pane's terminal, which takes the
     // keys typed at once, and Show chat hands it back to the field, the pane keeping one terminal under its chat. No
     // soft keyboard is on the terminal after the typing; that the handover opens none (one left open would come back
-    // with each key, and a key typed as it comes can be lost) is ChatHandoverTests' and PaneTurnTests' to prove
+    // with each key, and a key typed as it comes can be lost) is ChatTerminalKeyboardTests' to prove before a key,
+    // and ChatHandoverTests' and PaneTurnTests' below the UI
     @MainActor
     internal func testAPaneTurningToItsTerminalAndBackKeepsTheTyping() {
         let app = openSplit(arguments: ["-ngterm-fake-chat"])

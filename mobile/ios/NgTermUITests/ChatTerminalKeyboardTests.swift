@@ -12,7 +12,7 @@ internal final class ChatTerminalKeyboardTests: XCTestCase {
     private static let wait: TimeInterval = 15
     private static let noHardwareKeyboard = "-ngterm-fake-no-hardware-keyboard"
     private static let draft = "draft"
-    // how many reads, a beat apart, the screen is watched for a soft keyboard that comes back after the keys
+    // how many reads, a beat apart, the screen is watched for a soft keyboard that comes back
     private static let steadyReads = 8
     private static let beat: TimeInterval = 0.25
     // the most of the window's height a terminal with no keyboard over it leaves below itself (the home indicator's
@@ -29,6 +29,12 @@ internal final class ChatTerminalKeyboardTests: XCTestCase {
     @MainActor
     private static func viewSwitch(in app: XCUIApplication) -> XCUIElement {
         app.descendants(matching: .any)["session-view-switch"].firstMatch
+    }
+
+    // the terminal of the first pane
+    @MainActor
+    private static func terminal(in app: XCUIApplication) -> XCUIElement {
+        app.textViews.matching(NSPredicate(format: "value CONTAINS 'P1 ready'")).firstMatch
     }
 
     // the terminal of the first pane, its prompt showing `typed` (VoiceOver's value of it)
@@ -75,6 +81,15 @@ internal final class ChatTerminalKeyboardTests: XCTestCase {
     private static func type(_ text: String, in app: XCUIApplication) {
         for letter in text {
             app.typeKey(String(letter), modifierFlags: [])
+        }
+    }
+
+    // watches the screen, a beat apart, for a soft keyboard
+    @MainActor
+    private static func expectNoSoftKeyboard(in app: XCUIApplication, _ when: String) {
+        for _ in 0..<steadyReads {
+            XCTAssertEqual(app.keyboards.count, 0, "a soft keyboard came up \(when)")
+            _ = XCTWaiter.wait(for: [XCTestExpectation(description: "a beat")], timeout: beat)
         }
     }
 
@@ -131,16 +146,12 @@ internal final class ChatTerminalKeyboardTests: XCTestCase {
         Self.expectDraft(in: app, "typed in the prompt field")
         let viewSwitch = Self.viewSwitch(in: app)
         viewSwitch.tap()
-        Self.type("ls", in: app)
-        let terminal = Self.terminal(in: app, typed: "ls")
-        FakeApp.expect(terminal, "the typing on the terminal, with no tap")
         Self.expectTerminalFocus(in: app, "after Show terminal")
-        for _ in 0..<Self.steadyReads {
-            XCTAssertEqual(app.keyboards.count, 0, "a soft keyboard came up on the terminal")
-            _ = XCTWaiter.wait(for: [XCTestExpectation(description: "a beat")], timeout: Self.beat)
-        }
+        // before a key: a soft keyboard that the handover leaves open can go when the hardware keys come
+        FakeApp.expectGone(app.keyboards.firstMatch, "the soft keyboard on the terminal after Show terminal")
+        Self.expectNoSoftKeyboard(in: app, "on the terminal after Show terminal")
         let window = Self.frame(of: app.windows.firstMatch, "the window")
-        let shown = Self.frame(of: terminal, "the terminal")
+        let shown = Self.frame(of: Self.terminal(in: app), "the terminal")
         keep(
             "terminal after Show terminal, hardware keyboard",
             frames: "window \(String(describing: window)), terminal \(String(describing: shown))"
@@ -152,6 +163,9 @@ internal final class ChatTerminalKeyboardTests: XCTestCase {
                 "the terminal \(shown) leaves the foot of the window \(window) empty, as for a soft keyboard"
             )
         }
+        Self.type("ls", in: app)
+        FakeApp.expect(Self.terminal(in: app, typed: "ls"), "the typing on the terminal, with no tap")
+        Self.expectNoSoftKeyboard(in: app, "on the terminal after its typing")
         viewSwitch.tap()
         Self.expectDraft(in: app, "kept on Show chat, with none of the terminal's keys")
     }
@@ -170,7 +184,14 @@ internal final class ChatTerminalKeyboardTests: XCTestCase {
         let viewSwitch = Self.viewSwitch(in: app)
         viewSwitch.tap()
         Self.expectTerminalFocus(in: app, "after Show terminal")
-        guard let onTerminal = try SoftKeyboard.shown(in: app, lasting: Self.wait) else {
+        let shownOnTerminal: XCUIElement?
+        do {
+            shownOnTerminal = try SoftKeyboard.shown(in: app, lasting: Self.wait)
+        } catch is XCTSkip {
+            XCTFail("no soft keyboard on the terminal after Show terminal, though the prompt field had one")
+            return
+        }
+        guard let onTerminal = shownOnTerminal else {
             return
         }
         FakeApp.expect(app.descendants(matching: .any)["extra-key-escape"], "the extra keys over the soft keyboard")
