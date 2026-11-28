@@ -339,7 +339,11 @@ public final class SessionsModel {
     public func chatView(sessionId: String) -> ChatViewChoice {
         let key = SessionKey(machineId: machineId, sessionId: sessionId)
         let chats = graph.chats
-        return ChatViewChoice(isOn: chats.isChatView(key), noChatOn: chats.noChatOn(key)) { isOn in
+        return ChatViewChoice(
+            isOn: chats.isChatView(key),
+            noChatOn: chats.noChatOn(key),
+            isOffered: chats.isChatViewOffered
+        ) { isOn in
             chats.setChatView(key, on: isOn)
         }
     }

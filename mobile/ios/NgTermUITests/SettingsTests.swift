@@ -40,32 +40,13 @@ internal final class SettingsTests: XCTestCase {
         }
     }
 
-    /// Touches the switch inside `row` until the row reads `value`, leaving the caller to assert that it does.
-    ///
-    /// The touch lands on the switch itself, at the row's trailing end. UISwitch starts its press on a 10 ms timer, and
-    /// a tap lasts 67 ms: when XCTest's own accessibility snapshots hold the app's main thread for longer, as on a
-    /// loaded host, the touch's down and up are handled together, the timer never runs and the switch ignores the
-    /// touch. A 0.6 s press outlasts most of those stalls; one that doesn't is repeated. A dead switch still fails the
-    /// assert.
-    @MainActor
-    private func flip(_ row: XCUIElement, to value: String) {
-        let flipped = NSPredicate(format: "value == %@", value)
-        for _ in 0..<3 {
-            row.switches.firstMatch.press(forDuration: 0.6)
-            let read = ScreenRead.step(lasting: 3).poll { ScreenRead.shows(row, matching: flipped) }
-            if read.held {
-                return
-            }
-        }
-    }
-
     @MainActor
     internal func testAChangedSettingSticks() throws {
         let app = openSettings()
         let keepOn = app.switches["keep-screen-on"]
         FakeApp.expect(keepOn, "Keep the screen on")
         XCTAssertEqual(keepOn.value as? String, "0")
-        flip(keepOn, to: "1")
+        FormScroll.flip(keepOn, to: "1")
         XCTAssertEqual(keepOn.value as? String, "1")
         try FakeApp.auditForm(app, page: app.collectionViews["settings-form"])
 
@@ -160,7 +141,7 @@ internal final class SettingsTests: XCTestCase {
             let row = app.switches["notice-\(kind)"]
             scroll(to: row, in: app)
             XCTAssertEqual(row.value as? String, "1", "\(kind) is on by default")
-            flip(row, to: "0")
+            FormScroll.flip(row, to: "0")
             XCTAssertEqual(row.value as? String, "0", "\(kind) turned off")
         }
 

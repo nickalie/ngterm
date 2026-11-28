@@ -67,7 +67,11 @@ public final class SessionModel {
     public var chatView: ChatViewChoice {
         let chats = graph.chats
         let session = key
-        return ChatViewChoice(isOn: chats.isChatView(session), noChatOn: chats.noChatOn(session)) { isOn in
+        return ChatViewChoice(
+            isOn: chats.isChatView(session),
+            noChatOn: chats.noChatOn(session),
+            isOffered: chats.isChatViewOffered
+        ) { isOn in
             chats.setChatView(session, on: isOn)
         }
     }

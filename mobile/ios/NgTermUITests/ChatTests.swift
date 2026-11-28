@@ -3,12 +3,17 @@ import XCTest
 /// The agent chat on the fake core's `split`, whose session `work` runs Claude Code in its first pane (the app's
 /// `FakeChatWorld`): what the user types reaches the agent and what it says shows, its questions and permission prompts
 /// come as cards and are answered from them, a card answered while the link was down goes (the link dropping and coming
-/// back on the test's cues, once it has seen the card and the drop), and the session's Chat view holds as set.
+/// back on the test's cues, once it has seen the card and the drop), the session's Chat view holds as set, and with
+/// Settings' Agent chat view off no menu offers Chat view and the pane shows its terminal.
 internal final class ChatTests: XCTestCase {
     private static let wait: TimeInterval = 15
     // how many reads, a beat apart, a view that should stay is watched for: some seconds at the least
     private static let steadyReads = 12
     private static let beat: TimeInterval = 0.25
+    // a press that opens a row's context menu
+    private static let longPress: TimeInterval = 1
+    // how many swipes Settings' Agent chat view may take to come into view
+    private static let swipes = 12
 
     @MainActor
     private static func chat(in app: XCUIApplication) -> XCUIElement {
@@ -164,6 +169,38 @@ internal final class ChatTests: XCTestCase {
                 return
             }
         }
+    }
+
+    @MainActor
+    internal func testWithTheSettingOffNoMenuOffersChatViewAndThePaneShowsItsTerminal() {
+        let app = FakeApp.launch(withKey: true, arguments: ["-ngterm-fake-session", "-ngterm-fake-chat"], for: self)
+        FakeApp.showMachines(in: app)
+        app.buttons["settings"].tap()
+        FakeApp.expect(app.navigationBars["Settings"], "Settings")
+        let setting = app.switches["agent-chat"]
+        FormScroll.scroll(to: setting, in: app.collectionViews["settings-form"], swipes: Self.swipes)
+        FormScroll.flip(setting, to: "0")
+        XCTAssertEqual(setting.value as? String, "0", "Agent chat view turned off")
+        app.buttons["settings-done"].tap()
+
+        FakeApp.expectRow("split", reads: "Connected", in: app)
+        app.descendants(matching: .any)["machine-row-split"].firstMatch.tap()
+        let row = app.descendants(matching: .any)["session-work"].firstMatch
+        FakeApp.expect(row, "the session's row")
+        let chatView = app.descendants(matching: .any)["session-chat-view"].firstMatch
+        row.press(forDuration: Self.longPress)
+        FakeApp.expect(app.buttons["Rename session…"], "the row's context menu")
+        XCTAssertFalse(chatView.exists, "the row's context menu offers Chat view")
+        app.buttons["Attach"].tap()
+        FakeApp.expect(
+            app.textViews.matching(NSPredicate(format: "value CONTAINS 'P1 ready'")).firstMatch,
+            "the first pane's terminal"
+        )
+        let steady = Self.beat * Double(Self.steadyReads)
+        XCTAssertFalse(Self.chat(in: app).waitForExistence(timeout: steady), "the pane showed a chat")
+        app.buttons["session-menu"].tap()
+        FakeApp.expect(app.buttons["session-end"], "the session's More")
+        XCTAssertFalse(chatView.exists, "the session's More offers Chat view")
     }
 
     deinit {

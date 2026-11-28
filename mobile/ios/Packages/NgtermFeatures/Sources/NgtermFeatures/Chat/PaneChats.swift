@@ -6,11 +6,11 @@ import Observation
 /// Which panes show as a chat, and their chats (mobile/android's `PaneChats`).
 ///
 /// A pane whose origin announces an agent (``LiveSession/agents``) shows as a chat while its session's chat view is on
-/// (``isChatView(_:)``: Settings' Agent chat view, unless the session's More menu set its own through
-/// ``setChatView(_:on:)``), unless its terminal was picked: by hand (``pick(_:_:)``), or because its chat ended or the
-/// origin couldn't open it (a link that is down only defers the open until it is back). A terminal so picked holds
-/// until the pane's next conversation (or the agent leaves); picking the chat again lifts it. With its session's chat
-/// view off every pane shows its terminal, as in a session whose app has no chat view (agterm:
+/// (``isChatView(_:)``: Settings' Agent chat view, and while it is on the session's own choice, set through its More
+/// menu's ``setChatView(_:on:)``), unless its terminal was picked: by hand (``pick(_:_:)``), or because its chat ended
+/// or the origin couldn't open it (a link that is down only defers the open until it is back). A terminal so picked
+/// holds until the pane's next conversation (or the agent leaves); picking the chat again lifts it. With its session's
+/// chat view off every pane shows its terminal, as in a session whose app has no chat view (agterm:
 /// ``Connections/sessionPeers``), where no chat is ever opened.
 ///
 /// A shown pane (``SessionPanes/shown``) in chat view has its chat open in ``chats``, so the core's chat channels stay
@@ -41,6 +41,11 @@ public final class PaneChats {
 
     /// The open chats, by pane.
     public private(set) var chats: [PaneRef: ChatModel] = [:]
+    /// Whether the menus offer Chat view: Settings' Agent chat view is on.
+    public var isChatViewOffered: Bool {
+        settings.settings.agentChat
+    }
+
     private var holds: [PaneRef: Hold] = [:]
     // the sessions' choices the store could not keep, and those set back to Settings' it could not drop, over what it
     // reads until the process ends or a later write of the same session lands
@@ -103,8 +108,12 @@ public final class PaneChats {
         return status.pane == nil || status.pane == paneId
     }
 
-    /// Whether the panes of `key` running an agent show as a chat: the session's own choice, else Settings'.
+    /// Whether the panes of `key` running an agent show as a chat: never while Settings' is off, else the session's own
+    /// choice.
     public func isChatView(_ key: SessionKey) -> Bool {
+        guard isChatViewOffered else {
+            return false
+        }
         if unsavedDefault.contains(key) {
             return settings.settings.agentChat
         }

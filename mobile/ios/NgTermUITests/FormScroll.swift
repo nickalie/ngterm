@@ -1,6 +1,6 @@
 import XCTest
 
-/// Scrolls of a form (Settings' list) that bring a row wholly into view before a press or tap.
+/// Scrolls of a form (Settings' list) that bring a row wholly into view before a press or tap, and its switches' flips.
 internal enum FormScroll {
     // a drag's reach, as a share of the form's height; its distance from the leading edge; its press and hold
     private static let dragReach: CGFloat = 0.35
@@ -8,6 +8,10 @@ internal enum FormScroll {
     private static let dragPress: TimeInterval = 0.05
     private static let dragHold: TimeInterval = 0.3
     private static let half: CGFloat = 0.5
+    // a switch's press, how many presses a flip may take, and how long each one's result is watched for
+    private static let switchPress: TimeInterval = 0.6
+    private static let switchPresses = 3
+    private static let switchRead: TimeInterval = 3
 
     /// Scrolls `form` until all of `element` is in it: swipes up until the list holds it, then drags it to the middle.
     ///
@@ -55,5 +59,24 @@ internal enum FormScroll {
     @MainActor
     private static func isWhollyShown(_ element: XCUIElement, in form: XCUIElement) -> Bool {
         element.exists && element.isHittable && form.frame.contains(element.frame)
+    }
+
+    /// Touches the switch inside `row` until the row reads `value`, leaving the caller to assert that it does.
+    ///
+    /// The touch lands on the switch itself, at the row's trailing end. UISwitch starts its press on a 10 ms timer, and
+    /// a tap lasts 67 ms: when XCTest's own accessibility snapshots hold the app's main thread for longer, as on a
+    /// loaded host, the touch's down and up are handled together, the timer never runs and the switch ignores the
+    /// touch. A 0.6 s press outlasts most of those stalls; one that doesn't is repeated. A dead switch still fails the
+    /// assert.
+    @MainActor
+    internal static func flip(_ row: XCUIElement, to value: String) {
+        let flipped = NSPredicate(format: "value == %@", value)
+        for _ in 0..<switchPresses {
+            row.switches.firstMatch.press(forDuration: switchPress)
+            let read = ScreenRead.step(lasting: switchRead).poll { ScreenRead.shows(row, matching: flipped) }
+            if read.held {
+                return
+            }
+        }
     }
 }

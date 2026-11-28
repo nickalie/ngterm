@@ -596,11 +596,12 @@ compact: the selected pane alone                regular: the origin's split
   session or Chat view, as its row menu, whether or not it shows a scratch.
 - **Chat view** (`ChatViewToggle`, in every live session's menu: More, and a machine's list's context menu): the
   session's own Agent chat view, a toggle the system's menu draws with a checkmark while the session's panes running an
-  agent show as a chat. It starts at Settings' Agent chat view, and a tap sets the other for that session alone, kept on
-  this device (`session-chat-views.json`, the newest 256 sessions); one set back to Settings' value follows Settings
-  again. A choice the store can't write holds until the app ends. On an agterm session (on a Mac that runs both too), as
-  agterm has no chat view, it is off and takes no tap, its subtitle saying "agterm has no chat view"; its panes always
-  show their terminal, with no view switch.
+  agent show as a chat. It is there only while Settings' Agent chat view is on: off, no menu has it and every pane
+  shows its terminal, a session's own choice kept until the setting is on again. It starts on, and a tap sets the other
+  for that session alone, kept on this device (`session-chat-views.json`, the newest 256 sessions); one set back to
+  Settings' value follows Settings again. A choice the store can't write holds until the app ends. On an agterm
+  session (on a Mac that runs both too), as agterm has no chat view, it is off and takes no tap, its subtitle saying
+  "agterm has no chat view"; its panes always show their terminal, with no view switch.
 - **HUD:** the origin's HUD as a strip under the toolbar on the secondary ground (a spinner when the origin runs one,
   its message and its detail), in the app's colors, not the desktop's; announced as it changes, and left out below
   320 pt of height (a phone on its side with the keyboard up), where it would take the terminal's last rows.
@@ -807,8 +808,8 @@ that it still reads, and the app ends ("parentEnvironment != nil").
   the palette's ground with its eight normal ANSI colors (88 × 20 pt, decorative).
 - **Appearance:** System, Light or Dark. It is the window's own style (`overrideUserInterfaceStyle`, `appAppearance`),
   so everything in a window follows, sheets and the theme's terminal palette included, every window alike.
-- **Agents:** Agent chat view, a switch, on by default: a pane running Claude Code or Codex shows as a chat. A
-  session's More menu sets its own either way (Chat view, above).
+- **Agents:** Agent chat view, a switch, on by default: a pane running Claude Code or Codex shows as a chat. On, a
+  session's More menu sets its own (Chat view, above); off, every pane shows its terminal and no menu has Chat view.
 - **Extra keys:** Fit to the width, Always two lines, or Hidden (the soft keyboard alone, which on an iPhone has no
   key that closes it; the note says so). A session's bar follows a change at once.
 - **Connections** (after Extra keys, before Agents): **Connection timeout**, a slider of whole seconds from 3 to 60

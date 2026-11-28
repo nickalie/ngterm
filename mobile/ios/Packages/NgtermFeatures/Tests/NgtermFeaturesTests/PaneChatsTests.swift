@@ -30,20 +30,35 @@ internal struct PaneChatsTests {
         #expect(!world.core.openChats.contains(ChatWorld.pane))
     }
 
-    @Test("Settings' Agent chat view off shows the terminal; a session's own choice outranks it, and is kept")
+    @Test("Settings' Agent chat view off shows the terminal and hides Chat view; a session's own choice waits for it")
     internal func chatViews() async throws {
         defer { world.remove() }
         try await world.open()
+        let more = { SessionModel(graph: world.graph, key: key).chatView }
+        let sessions = SessionsModel(graph: world.graph, machineId: "m1", windows: SessionWindows())
+        #expect(more().isOffered && sessions.chatView(sessionId: "s1").isOffered)
         try world.graph.settings.update { $0.agentChat = false }
         await Wait.until { world.chat == nil }
-        #expect(chats.view(of: ChatWorld.pane) == nil)
+        // a chat view on for this session alone, as an older app's menu kept it while the setting was off
         chats.setChatView(key, on: true)
-        await Wait.until { world.chat != nil }
-        #expect(chats.isChatView(key))
         let stored = { GraphStores(directory: world.world.test.directory).sessionChatViews }
         #expect(stored().choice(machine: "m1", session: "s1")?.chat == true)
-        // set back to Settings' own, it follows Settings again
+        #expect(chats.view(of: ChatWorld.pane) == nil)
+        #expect(!chats.isChatView(key))
+        #expect(!more().isOffered && !more().isOn)
+        #expect(!sessions.chatView(sessionId: "s1").isOffered)
+
+        // the setting on again: Chat view and the chat come back, and the session's menu turns it off for it alone
+        try world.graph.settings.update { $0.agentChat = true }
+        await Wait.until { world.chat != nil }
+        #expect(more().isOffered && more().isOn)
         chats.setChatView(key, on: false)
+        await Wait.until { world.chat == nil }
+        #expect(!more().isOn && !sessions.chatView(sessionId: "s1").isOn)
+        #expect(stored().choice(machine: "m1", session: "s1")?.chat == false)
+        // set back to Settings' own, it follows Settings again
+        chats.setChatView(key, on: true)
+        await Wait.until { world.chat != nil }
         #expect(stored().views.isEmpty)
     }
 
