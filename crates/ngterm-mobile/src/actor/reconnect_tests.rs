@@ -770,3 +770,22 @@ fn a_timeout_edit_reaches_a_retry_after_a_failed_reconnect() {
         assert_eq!(actor.transport.timeouts(), [None, None, Some(40)]);
     });
 }
+
+#[test]
+fn a_timeout_edit_reaches_the_resume_after_a_suspend() {
+    local(async {
+        let actor = Actor::start();
+        actor.connect().await;
+        connect_with_timeout(&actor, 40).await.unwrap().unwrap();
+
+        actor.post(Command::Suspend);
+        settle().await;
+        actor.post(Command::Resume);
+        settle().await;
+        assert_eq!(
+            actor.transport.timeouts(),
+            [None, Some(40)],
+            "the resume takes the new timeout"
+        );
+    });
+}
