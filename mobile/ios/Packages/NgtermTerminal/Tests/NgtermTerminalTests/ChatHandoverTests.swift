@@ -83,7 +83,8 @@ internal struct ChatHandoverTests {
         let window = try TestWindow.make(CGRect(x: 0, y: 0, width: 390, height: 400))
         window.makeKeyAndVisible()
         defer { window.isHidden = true }
-        let keyboard = TerminalKeyboard(hardware: HardwareKeyboard(fixed: true))
+        let hardware = HardwareKeyboard(fixed: true)
+        let keyboard = TerminalKeyboard(hardware: hardware)
         let terminals = Self.terminals(in: window, keyboard: keyboard)
         let field = UITextField(frame: CGRect(x: 0, y: 300, width: 390, height: 40))
         window.addSubview(field)
@@ -104,5 +105,15 @@ internal struct ChatHandoverTests {
         keyboard.chatField = "prompt"
         keyboard.handOver(to: FakePane())
         #expect(keyboard.takeChatHandover(), "left for the terminal as it comes on")
+
+        // the hardware keyboard goes before the pane's terminal comes on: that terminal opens the soft keyboard
+        keyboard.chatField = "prompt"
+        keyboard.handOver(to: FakePane())
+        keyboard.chatField = nil
+        hardware.update(attached: false)
+        let next = terminals[1]
+        next.drawsFocused = true
+        #expect(next.isFirstResponder)
+        #expect(next.softKeyboardWanted, "no keyboard at all would be left to type with")
     }
 }
