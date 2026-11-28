@@ -103,6 +103,11 @@ pub enum SidebarAction {
     ToggleWorkspaceFlags(Uuid),
     /// Workspace row menu: Delete Workspace (confirmed by the frontend while it holds sessions).
     DeleteWorkspace(Uuid),
+    /// A remote window's close answered Detach: the rows (a parent with its companions) are hidden here and keep
+    /// running on the server. Nothing in a local window.
+    DetachSessions(Vec<Uuid>),
+    /// A remote window's Delete Workspace answered Detach: the workspace is hidden here. Nothing in a local window.
+    DetachWorkspace(Uuid),
     /// Workspace row menu: Focus/Unfocus.
     ToggleFocus(Uuid),
     /// Workspace row menu: Add to Focus/Remove from Focus.
@@ -245,6 +250,20 @@ impl Core {
             SidebarAction::ConvertToCompanion(session) => self.convert_to_companion(window, session),
             SidebarAction::NewRemoteSession(session) => self.begin_new_remote_session(window, session),
             SidebarAction::EndRemoteSession(session) => self.begin_end_remote_session(window, session),
+            SidebarAction::DetachSessions(ids) => {
+                if ids.is_empty() || !self.library().is_remote_window(window) {
+                    return false;
+                }
+                self.detach_sessions(window, &ids);
+                true
+            }
+            SidebarAction::DetachWorkspace(workspace) => {
+                if !self.library().is_remote_window(window) {
+                    return false;
+                }
+                self.detach_workspace(window, workspace);
+                true
+            }
             other => {
                 let grace = self.settings().close_grace_undo_enabled.unwrap_or(true);
                 let before = self.tint_placement;
@@ -510,6 +529,8 @@ fn store_action(store: &mut AppStore, action: SidebarAction, grace: bool, tint_s
         | SidebarAction::ConvertToCompanion(_)
         | SidebarAction::NewRemoteSession(_)
         | SidebarAction::EndRemoteSession(_)
+        | SidebarAction::DetachSessions(_)
+        | SidebarAction::DetachWorkspace(_)
         | SidebarAction::FocusActiveTerminal => return false,
     }
     true

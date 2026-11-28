@@ -17,8 +17,10 @@
 //! where a row's names the session, so [`crate::Core::viewer_line`] routes each line to its owner.
 
 pub(crate) mod actions;
+pub mod close;
 pub mod detach;
 mod gestures;
+pub(crate) mod menu;
 pub mod operation;
 pub mod pool;
 pub(crate) mod request;
@@ -30,6 +32,7 @@ pub mod view_state;
 use std::time::Duration;
 
 pub use self::actions::RemoteOperationMark;
+pub use self::close::{RemoteClose, RemoteCloseQuestion, RemoteWindowFacts, unknown_outcome_notice};
 pub use self::detach::{CloseScope, DetachedItem, DetachedKind};
 pub use self::operation::{RemoteOperation, RemoteOperationTarget, RemoteSessionPlacement, RemoteShellOptions};
 pub use self::stream::{CatalogState, CatalogStream, version_refusal};

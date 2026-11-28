@@ -154,6 +154,7 @@ fn menu_context(store: &AppStore, tint_placement: TintParts) -> MenuContext {
         can_remove_workspace: store.can_remove_workspace(),
         moves: MoveTree::of(store),
         tint_placement,
+        remote: None,
     }
 }
 

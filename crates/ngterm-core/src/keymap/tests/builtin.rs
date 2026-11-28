@@ -50,13 +50,15 @@ fn names_are_the_kitty_style_names() {
         (A::NextWindow, "next_window"),
         (A::AttachRemote, "attach_remote"),
         (A::ToggleOverlay, "toggle_overlay"),
+        (A::OpenRemoteWindow, "open_remote_window"),
+        (A::DetachedSessions, "detached_sessions"),
         (A::EditFlaggedSessions, "edit_flagged_sessions"),
         (A::EditFocusedWorkspaces, "edit_focused_workspaces"),
         (A::FocusSidebarSearch, "focus_sidebar_search"),
     ] {
         assert_eq!(action.name(), name);
     }
-    assert_eq!(BuiltinAction::all().count(), 56);
+    assert_eq!(BuiltinAction::all().count(), 58);
 }
 
 #[test]
@@ -228,6 +230,8 @@ fn keyless_actions_have_no_default() {
         A::NextWindow,
         A::EditFlaggedSessions,
         A::EditFocusedWorkspaces,
+        A::OpenRemoteWindow,
+        A::DetachedSessions,
         // this build's own: keyed on the Linux table only, which every OS ships
         A::FocusSidebarSearch,
     ];

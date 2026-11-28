@@ -11,6 +11,7 @@ use gpui_kit::{
     Context, ElementId, IntoElement as _, ParentElement as _, SharedString, Styled as _, Text, Window, div, px,
 };
 use ngterm_core::model::{MoveTree, SessionContent, SidebarTint, TintChoice, TintColor, TintParts, TintValue};
+use ngterm_core::remote::catalog::RemoteWindowFacts;
 use uuid::Uuid;
 
 /// What a session row's menu reads of its session.
@@ -66,6 +67,8 @@ pub struct MenuContext {
     pub moves: MoveTree,
     /// The last Show On pick ([`ngterm_core::Core::tint_placement`]), what an untinted row's Show On checks.
     pub tint_placement: TintParts,
+    /// A remote window's server as its menus see it; `None` in a local window.
+    pub remote: Option<RemoteWindowFacts>,
 }
 
 impl MenuContext {
@@ -82,6 +85,17 @@ impl MenuContext {
 
     fn workspace(&self, id: Uuid) -> Option<&WorkspaceFacts> {
         self.workspaces.iter().find(|workspace| workspace.id == id)
+    }
+
+    /// A remote window's rows change only on its server, which cannot be asked while the window is not connected
+    /// (upstream's `serverActionsBlocked`).
+    #[must_use]
+    pub fn server_blocked(&self) -> bool {
+        self.remote.as_ref().is_some_and(|remote| !remote.connected)
+    }
+
+    fn remote_window(&self) -> bool {
+        self.remote.is_some()
     }
 }
 
@@ -200,7 +214,10 @@ pub fn session_menu(context: &MenuContext, clicked: Uuid, reveal_enabled: impl F
         menu.push(MenuEntry::Separator);
     }
     if targets.len() <= 1 {
-        menu.push(MenuEntry::Item(MenuItem::new("Rename", MenuAction::Rename(clicked))));
+        menu.push(MenuEntry::Item(MenuItem {
+            enabled: !context.server_blocked(),
+            ..MenuItem::new("Rename", MenuAction::Rename(clicked))
+        }));
     }
     if single {
         menu.extend(single_target_items(context, &facts, clicked));
@@ -224,7 +241,7 @@ pub fn session_menu(context: &MenuContext, clicked: Uuid, reveal_enabled: impl F
             ..MenuItem::new("Reveal in Files", MenuAction::Reveal(facts.cwd.clone()))
         }));
     }
-    if single {
+    if single && !context.remote_window() {
         menu.extend(remote_host(&facts).map(|host| {
             MenuEntry::Item(MenuItem::new(
                 format!("End Session on {host}…"),
@@ -245,17 +262,27 @@ pub fn session_menu(context: &MenuContext, clicked: Uuid, reveal_enabled: impl F
 /// items in their own section. Convert to Companion is omitted on a companion row and disabled on a remote one.
 fn single_target_items(context: &MenuContext, facts: &[&SessionFacts], clicked: Uuid) -> Vec<MenuEntry> {
     let name = context.sessions.get(&clicked).map(|facts| facts.name.clone());
+    let blocked = context.server_blocked();
     let mut items = vec![
         MenuItem::new("Copy Name", MenuAction::CopyName(name)),
-        MenuItem::new("Duplicate Session", MenuAction::Duplicate(clicked)),
+        MenuItem {
+            enabled: !blocked,
+            ..MenuItem::new("Duplicate Session", MenuAction::Duplicate(clicked))
+        },
     ];
-    items.extend(
-        remote_host(facts)
-            .map(|host| MenuItem::new(format!("New Session on {host}"), MenuAction::NewRemoteSession(clicked))),
-    );
-    let mut section = vec![MenuItem::new("New Companion", MenuAction::NewCompanion(clicked))];
+    // a remote window's rows are its server's, which its own actions reach
+    if !context.remote_window() {
+        items.extend(
+            remote_host(facts)
+                .map(|host| MenuItem::new(format!("New Session on {host}"), MenuAction::NewRemoteSession(clicked))),
+        );
+    }
+    let mut section = vec![MenuItem {
+        enabled: !blocked,
+        ..MenuItem::new("New Companion", MenuAction::NewCompanion(clicked))
+    }];
     let row = facts.first();
-    if row.is_some_and(|facts| facts.content == SessionContent::Terminal) {
+    if !context.remote_window() && row.is_some_and(|facts| facts.content == SessionContent::Terminal) {
         section.push(MenuItem::new(
             "Duplicate as Companion",
             MenuAction::DuplicateAsCompanion(clicked),
@@ -290,13 +317,16 @@ fn move_to_submenu(context: &MenuContext, facts: &[&SessionFacts], targets: &[Uu
                 && context.moves.can_move_sessions(targets, workspace.id, None)
         })
         .map(|workspace| {
-            MenuEntry::Item(MenuItem::new(
-                workspace.name.clone(),
-                MenuAction::MoveTo {
-                    sessions: targets.to_vec(),
-                    workspace: workspace.id,
-                },
-            ))
+            MenuEntry::Item(MenuItem {
+                enabled: !context.server_blocked(),
+                ..MenuItem::new(
+                    workspace.name.clone(),
+                    MenuAction::MoveTo {
+                        sessions: targets.to_vec(),
+                        workspace: workspace.id,
+                    },
+                )
+            })
         })
         .collect();
     (!destinations.is_empty()).then(|| MenuEntry::Submenu {
@@ -319,11 +349,21 @@ pub fn workspace_menu(context: &MenuContext, id: Uuid, expanded: bool) -> Vec<Me
     let member = facts.is_some_and(|facts| facts.focus_member);
     let all_flagged = facts.is_some_and(|facts| facts.all_flagged);
     let has_sessions = facts.is_some_and(|facts| facts.session_count > 0);
+    let blocked = context.server_blocked();
     vec![
-        MenuEntry::Item(MenuItem::new("Rename", MenuAction::Rename(id))),
+        MenuEntry::Item(MenuItem {
+            enabled: !blocked,
+            ..MenuItem::new("Rename", MenuAction::Rename(id))
+        }),
         MenuEntry::Item(MenuItem::new("Copy Name", MenuAction::CopyName(name))),
-        MenuEntry::Item(MenuItem::new("New Session", MenuAction::NewSession(id))),
-        MenuEntry::Item(MenuItem::new("Open Directory…", MenuAction::OpenDirectory(id))),
+        MenuEntry::Item(MenuItem {
+            enabled: !blocked,
+            ..MenuItem::new("New Session", MenuAction::NewSession(id))
+        }),
+        MenuEntry::Item(MenuItem {
+            enabled: !context.remote_window(),
+            ..MenuItem::new("Open Directory…", MenuAction::OpenDirectory(id))
+        }),
         MenuEntry::Item(MenuItem::new(
             if expanded {
                 "Collapse Workspace"
@@ -363,8 +403,9 @@ pub fn workspace_menu(context: &MenuContext, id: Uuid, expanded: bool) -> Vec<Me
             |choice| MenuAction::TintWorkspace { workspace: id, choice },
         ),
         MenuEntry::Separator,
+        // a remote window detaches any shown workspace, its last one too (upstream's `canCloseWorkspace`)
         MenuEntry::Item(MenuItem {
-            enabled: context.can_remove_workspace,
+            enabled: context.can_remove_workspace || context.remote_window(),
             ..MenuItem::new("Delete Workspace", MenuAction::DeleteWorkspace(id))
         }),
     ]
@@ -550,8 +591,92 @@ mod tests {
                 workspaces: vec![(one, vec![(a, None), (b, None)]), (two, vec![(c, None)])],
             },
             tint_placement: TintParts::ICON,
+            remote: None,
         };
         (context, [one, two], [a, b, c])
+    }
+
+    /// [`context`] as a remote window of `box`, every row the server's.
+    fn remote_context(connected: bool) -> (MenuContext, [Uuid; 2], [Uuid; 3]) {
+        let (mut context, workspaces, rows) = context();
+        for facts in context.sessions.values_mut() {
+            facts.remote_host = Some("box".to_owned());
+        }
+        context.can_remove_workspace = false;
+        context.remote = Some(RemoteWindowFacts {
+            host: "box".to_owned(),
+            connected,
+            ..RemoteWindowFacts::default()
+        });
+        (context, workspaces, rows)
+    }
+
+    /// Upstream's `WorkspaceSidebar+ContextMenu` remote-window items: no machine-local creators, nothing that reaches
+    /// the server while it cannot be asked.
+    #[test]
+    fn a_remote_windows_row_menu_offers_only_what_its_server_can_do_now() {
+        let (context, _, [a, ..]) = remote_context(true);
+        assert_eq!(
+            labels(&session_menu(&context, a, |_| true)),
+            [
+                "Mark for Attention",
+                "-",
+                "Rename",
+                "Copy Name",
+                "Duplicate Session",
+                "-",
+                "New Companion",
+                "(Convert to Companion)",
+                "-",
+                "Move to [1]",
+                "Flag",
+                "Tint [18]",
+                "Reveal in Files",
+                "Close Session"
+            ]
+        );
+        let (offline, [_, two], [a, ..]) = remote_context(false);
+        let menu = session_menu(&offline, a, |_| true);
+        assert_eq!(
+            labels(&menu)[2..7],
+            ["(Rename)", "Copy Name", "(Duplicate Session)", "-", "(New Companion)"]
+        );
+        assert!(menu.contains(&MenuEntry::Submenu {
+            label: "Move to".into(),
+            items: vec![MenuEntry::Item(MenuItem {
+                enabled: false,
+                ..MenuItem::new(
+                    "two",
+                    MenuAction::MoveTo {
+                        sessions: vec![a],
+                        workspace: two
+                    }
+                )
+            })],
+        }));
+        assert!(
+            labels(&menu).contains(&"Close Session".to_owned()),
+            "a detach needs no server"
+        );
+    }
+
+    #[test]
+    fn a_remote_windows_workspace_menu_detaches_any_workspace_and_opens_no_local_directory() {
+        let (context, [one, _], _) = remote_context(true);
+        let connected = labels(&workspace_menu(&context, one, true));
+        assert_eq!(
+            connected[..4],
+            ["Rename", "Copy Name", "New Session", "(Open Directory…)"]
+        );
+        assert_eq!(connected.last().map(String::as_str), Some("Delete Workspace"));
+        let (offline, [one, _], _) = remote_context(false);
+        let blocked = labels(&workspace_menu(&offline, one, true));
+        assert_eq!(
+            blocked[..4],
+            ["(Rename)", "Copy Name", "(New Session)", "(Open Directory…)"]
+        );
+        assert_eq!(blocked.last().map(String::as_str), Some("Delete Workspace"));
+        assert!(offline.server_blocked() && !context.server_blocked());
     }
 
     #[test]

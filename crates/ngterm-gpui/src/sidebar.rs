@@ -38,6 +38,7 @@ use gpui_kit::{
 use ngterm_core::Core;
 use ngterm_core::model::{SIDEBAR_WIDTH_MAX, SIDEBAR_WIDTH_MIN};
 use ngterm_core::persist::settings::FlaggedViewLayout;
+use ngterm_core::remote::catalog::{RemoteClose, RemoteCloseQuestion, RemoteWindowFacts};
 use ngterm_core::sidebar_actions::SidebarAction;
 use uuid::Uuid;
 
@@ -334,6 +335,7 @@ impl Sidebar {
         store.note_sidebar_expansion(open.workspaces);
         self.context = SidebarContext::take(store, &settings, tint_placement);
         let selected = store.selected_session_id();
+        self.context.menu.remote = core.remote_window_facts(id);
         self.show(rows, selected, cx);
         cx.notify();
     }
@@ -693,6 +695,10 @@ impl Sidebar {
 
     /// Close Session for `ids`, confirmed first when the setting asks for it (upstream's `confirmCloseSession(s)`).
     pub fn close_sessions(&mut self, ids: Vec<Uuid>, window: &mut Window, cx: &mut Context<Self>) {
+        if let Some(remote) = self.context.menu.remote.clone() {
+            self.close_remote_sessions(&remote, &ids, window, cx);
+            return;
+        }
         if !self.context.confirm_close {
             self.act(SidebarAction::CloseSessions(ids));
             return;
@@ -708,7 +714,14 @@ impl Sidebar {
 
     /// Delete Workspace `id`, confirmed first while it holds sessions (upstream's `confirmDeleteWorkspace`).
     pub fn delete_workspace(&mut self, id: Uuid, window: &mut Window, cx: &mut Context<Self>) {
-        let Some(facts) = self.context.menu.workspaces.iter().find(|facts| facts.id == id) else {
+        let facts = self.context.menu.workspaces.iter().find(|facts| facts.id == id);
+        if let Some(remote) = &self.context.menu.remote {
+            let question = remote.workspace_close(facts.map(|facts| facts.name.as_str()));
+            let actions = (SidebarAction::DetachWorkspace(id), SidebarAction::DeleteWorkspace(id));
+            self.ask_detach_or_terminate(&question, actions, window, cx);
+            return;
+        }
+        let Some(facts) = facts else {
             return;
         };
         if facts.session_count == 0 {
@@ -721,6 +734,80 @@ impl Sidebar {
             (&heading, &body, "Delete"),
             SidebarAction::DeleteWorkspace(id),
             window,
+            cx,
+        );
+    }
+
+    /// Close of rows `ids` in a remote window (upstream's `closeRemote`): a companion closing with its chosen parent goes
+    /// with the parent's close; ended rows with nothing running go at once, else Detach, Terminate or Cancel.
+    fn close_remote_sessions(
+        &mut self,
+        remote: &RemoteWindowFacts,
+        ids: &[Uuid],
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let sessions = &self.context.menu.sessions;
+        let roots: Vec<Uuid> = ids
+            .iter()
+            .copied()
+            .filter(|id| {
+                sessions
+                    .get(id)
+                    .and_then(|facts| facts.parent)
+                    .is_none_or(|parent| !ids.contains(&parent))
+            })
+            .collect();
+        if roots.is_empty() {
+            return;
+        }
+        let name = sessions.get(&roots[0]).map(|facts| facts.name.as_str());
+        match remote.session_close(&roots, name) {
+            RemoteClose::Now => self.act(SidebarAction::CloseSessions(roots)),
+            RemoteClose::Ask(question) => {
+                let actions = (
+                    SidebarAction::DetachSessions(roots.clone()),
+                    SidebarAction::CloseSessions(roots),
+                );
+                self.ask_detach_or_terminate(&question, actions, window, cx);
+            }
+        }
+    }
+
+    /// The remote close question over the window (upstream's `askDetachOrTerminate`): Detach, the default; Terminate,
+    /// destructive and off while it cannot run; Cancel. `(detach, terminate)` run on their answers.
+    fn ask_detach_or_terminate(
+        &self,
+        question: &RemoteCloseQuestion,
+        (detach, terminate): (SidebarAction, SidebarAction),
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let spec = crate::modal::AlertSpec {
+            heading: question.heading.clone(),
+            body: question.body.clone(),
+            buttons: vec![
+                crate::modal::AlertButton::plain("Detach").as_default(),
+                crate::modal::AlertButton::plain("Terminate")
+                    .destructive()
+                    .enabled(!question.terminate_blocked),
+                crate::modal::AlertButton::cancel("Cancel"),
+            ],
+            checks: Vec::new(),
+            field: None,
+        };
+        let (poster, id) = (self.poster.clone(), self.window);
+        crate::modal::open_alert(
+            window,
+            spec,
+            move |answer, _, _| {
+                let action = match answer.button {
+                    0 => detach,
+                    1 => terminate,
+                    _ => return,
+                };
+                state::post(&poster, move |state: &mut AppState| state.sidebar_action(id, action));
+            },
             cx,
         );
     }
@@ -765,6 +852,10 @@ impl Sidebar {
     /// Open Directory…: a folder chooser over `window`, starting in the active session's directory, then a session
     /// there in `workspace`.
     pub fn open_directory(&self, workspace: Uuid, window: &Window, cx: &mut Context<Self>) {
+        // its shell would run on this machine, which a remote window shows only from its server
+        if self.context.menu.remote.is_some() {
+            return;
+        }
         let request = crate::folder_chooser::FolderRequest {
             title: "Choose a directory for the new session",
             accept: "Open",

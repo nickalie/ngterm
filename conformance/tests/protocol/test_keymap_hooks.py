@@ -187,15 +187,39 @@ def test_a_file_binding_the_toggle_overlay_chord_keeps_it(ctl, keymap):
     }
 
 
-@pytest.mark.since("0.39.1")
+@pytest.mark.since("0.42.0")
 @pytest.mark.covers("keymap.list", "keymap.reload", "field:result.keymap", "field:result.count")
-def test_membership_editors_are_keyless_builtins(ctl, keymap):
-    """The palette's membership editors (#803) are built-ins that ship with no chord, listed after `attach_remote`;
-    a file maps one like any other built-in."""
+def test_the_remote_window_builtins_are_keyless_and_follow_attach_remote(ctl, keymap):
+    """File ▸ Open Remote Window… and File ▸ Detached Sessions… (#949) are built-ins that ship with no chord, listed
+    right after `attach_remote`; a file maps one like any other built-in."""
     assert assert_ok(ctl.request("keymap.reload")) == {"count": 0}
     listing = _listed(ctl)
     names = [action["action"] for action in listing["actions"]]
-    assert names[names.index("attach_remote") + 1 :][:2] == ["edit_flagged_sessions", "edit_focused_workspaces"]
+    assert names[names.index("attach_remote") + 1 :][:2] == ["open_remote_window", "detached_sessions"]
+    for name in ("open_remote_window", "detached_sessions"):
+        assert _action(listing, name) == {"action": name}, "keyless"
+
+    keymap.write_text("map ctrl+shift+f8 detached_sessions\n")
+    assert assert_ok(ctl.request("keymap.reload")) == {"count": 0}
+    assert _action(_listed(ctl), "detached_sessions") == {
+        "action": "detached_sessions",
+        "chord": "ctrl+shift+f8",
+        "overridden": True,
+    }
+
+
+@pytest.mark.since("0.39.1")
+@pytest.mark.covers("keymap.list", "keymap.reload", "field:result.keymap", "field:result.count")
+def test_membership_editors_are_keyless_builtins(ctl, keymap):
+    """The palette's membership editors (#803) are built-ins that ship with no chord, listed together after
+    `attach_remote` (v0.42.0 puts the remote window's two built-ins between them); a file maps one like any other
+    built-in."""
+    assert assert_ok(ctl.request("keymap.reload")) == {"count": 0}
+    listing = _listed(ctl)
+    names = [action["action"] for action in listing["actions"]]
+    editors = names.index("edit_flagged_sessions")
+    assert names.index("attach_remote") < editors
+    assert names[editors : editors + 2] == ["edit_flagged_sessions", "edit_focused_workspaces"]
     for name in ("edit_flagged_sessions", "edit_focused_workspaces"):
         assert _action(listing, name) == {"action": name}, "keyless"
 

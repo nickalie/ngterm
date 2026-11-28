@@ -13,7 +13,7 @@ impl Remote {
     }
 
     /// Ticks until no ssh run of the window is out.
-    fn settle_actions(&mut self) {
+    pub(super) fn settle_actions(&mut self) {
         for _ in 0..2000 {
             self.fixture.core.remote_tick(Instant::now());
             self.fixture.core.commit();

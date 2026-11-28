@@ -320,3 +320,30 @@ fn an_alert_publishes_its_heading_and_body_to_assistive_technology(cx: &mut Test
     );
     assert_eq!(published(cx, "alert-body"), None, "an empty body publishes nothing");
 }
+
+/// Upstream's remote close alert turns Terminate off (`isEnabled = false`) while it cannot run: neither a click nor
+/// the keyboard answers with it, and the alert stays for another answer.
+#[gpui_kit::test]
+fn a_disabled_button_answers_nothing(cx: &mut TestAppContext) {
+    let cx = host(cx);
+    let answers = Answers::default();
+    let spec = AlertSpec {
+        heading: "Close “a” on box?".to_owned(),
+        body: "Terminate needs a connection to box.".to_owned(),
+        buttons: vec![
+            AlertButton::plain("Detach").as_default(),
+            AlertButton::plain("Terminate").destructive().enabled(false),
+            AlertButton::cancel("Cancel"),
+        ],
+        checks: Vec::new(),
+        field: None,
+    };
+    let alert = open(cx, spec, &answers);
+    assert!(cx.update(|window, cx| answer_front_alert(window, "Terminate", cx)));
+    cx.simulate_keystrokes("tab enter");
+    assert!(answers.borrow().is_empty(), "Terminate is off");
+    assert!(cx.update(|window, cx| alert_open(window.window_handle(), cx)));
+    assert_eq!(alert.read_with(cx, |alert, _| alert.highlighted_button()), Some(1));
+    cx.simulate_keystrokes("tab enter");
+    assert_eq!(answers.borrow()[0].button, 2, "Cancel still answers");
+}

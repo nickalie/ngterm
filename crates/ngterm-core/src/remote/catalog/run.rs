@@ -831,14 +831,22 @@ pub(crate) fn begin_open(core: &mut Core, request: &Request) -> Dispatched {
     if tree::validate(&host).is_err() {
         return Dispatched::done(Err(ControlError::rejected(NOT_A_HOST)));
     }
-    let (window, created) = core.library.new_remote_window(&host);
-    if !created {
-        core.open_window(window);
-        core.request_window(WindowRequest::Raise(window));
-    }
-    core.take_frontmost(window);
-    core.sync_remote_windows();
+    let window = core.show_remote_window(&host);
     poll_open(window, OPEN_POLLS)
+}
+
+impl Core {
+    /// Opens the window that shows `host`'s catalog, or raises the one already showing it, and makes it frontmost.
+    pub(crate) fn show_remote_window(&mut self, host: &str) -> Uuid {
+        let (window, created) = self.library.new_remote_window(host);
+        if !created {
+            self.open_window(window);
+            self.request_window(WindowRequest::Raise(window));
+        }
+        self.take_frontmost(window);
+        self.sync_remote_windows();
+        window
+    }
 }
 
 fn poll_open(window: Uuid, polls: u32) -> Dispatched {

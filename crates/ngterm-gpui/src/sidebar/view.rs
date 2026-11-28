@@ -331,7 +331,13 @@ impl Sidebar {
             .child(self.name(row, name_ink, available, window, cx))
             .child(div().flex_none().w(px(GAP)))
             .when(shows_add, |content| {
-                content.child(Self::add_button(row.id, &look, selected, cx))
+                content.child(Self::add_button(
+                    row.id,
+                    &look,
+                    selected,
+                    self.context.menu.server_blocked(),
+                    cx,
+                ))
             })
             .when(!row.folded_attention.is_empty(), |content| {
                 content.child(companion_marker(row))
@@ -443,8 +449,9 @@ impl Sidebar {
     }
 
     /// A workspace row's hover "+": a session in that workspace.
-    fn add_button(id: Uuid, look: &Look, selected: bool, cx: &mut Context<Self>) -> impl IntoElement {
+    fn add_button(id: Uuid, look: &Look, selected: bool, blocked: bool, cx: &mut Context<Self>) -> impl IntoElement {
         ChromeButton::new("workspace-add-session")
+            .disabled(blocked)
             .debug_selector(move || format!("workspace-add-session:{id}"))
             .flex_none()
             .size(px(SLOT))
@@ -514,6 +521,7 @@ impl Sidebar {
         };
         // no entering an empty flagged view; the way back to the tree always works
         let flagged_usable = state.flagged_mode || state.has_flagged;
+        let blocked = self.context.menu.server_blocked();
         div()
             .flex()
             .flex_row()
@@ -530,11 +538,12 @@ impl Sidebar {
                         "New Workspace",
                         &self.look,
                     )
+                    .disabled(blocked)
                     .on_click(run(FooterAction::NewWorkspace, cx)),
                 )
             })
             .when(state.new_session, |footer| {
-                footer.child(Self::add_session_menu(&self.look, cx))
+                footer.child(Self::add_session_menu(&self.look, blocked, cx))
             })
             .child(div().flex_1())
             .when(state.focus_filter, |footer| {
@@ -570,19 +579,23 @@ impl Sidebar {
     }
 
     /// The footer's add-session menu: New Session and Open Directory…, opening upward.
-    fn add_session_menu(look: &Look, cx: &mut Context<Self>) -> impl IntoElement {
+    fn add_session_menu(look: &Look, blocked: bool, cx: &mut Context<Self>) -> impl IntoElement {
         let sidebar = cx.entity().downgrade();
         footer_button("add-session", interface_glyph::NEW_SESSION, "New Session", look)
             .aria_label("Add session")
+            .disabled(blocked)
             .menu(gpui_kit::Anchor::BottomLeft, move |popup: PopupMenu, _, cx| {
                 let mut popup = popup.item(footer_item(&sidebar, "New Session", FooterAction::NewSession));
+                let mut remote = false;
                 if let Some(entity) = sidebar.upgrade() {
                     let context = &entity.read(cx).context;
-                    for profile in &context.shell_profiles {
+                    remote = context.menu.remote.is_some();
+                    // a profile's shell would run on this machine, which a remote window shows only from its server
+                    for profile in context.shell_profiles.iter().filter(|_| !remote) {
                         popup = popup.item(shell_profile_item(&sidebar, profile, context.live_restore));
                     }
                 }
-                popup.item(footer_item(&sidebar, "Open Directory…", FooterAction::OpenDirectory))
+                popup.item(footer_item(&sidebar, "Open Directory…", FooterAction::OpenDirectory).disabled(remote))
             })
     }
 

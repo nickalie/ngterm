@@ -62,6 +62,12 @@ bitflags! {
         const ACTIVE_SESSION_IS_COMPANION = 1 << 24;
         /// The active session is attached from another machine (upstream's `activeSessionIsRemote`).
         const ACTIVE_SESSION_IS_REMOTE = 1 << 25;
+        /// The frontmost window mirrors a server, whose rows change only on that server (upstream's `remoteWindow`).
+        const REMOTE_WINDOW = 1 << 26;
+        /// That server can be asked now; never set for a local window (upstream's `remoteConnected`).
+        const REMOTE_CONNECTED = 1 << 27;
+        /// That window has a detached session or workspace to reattach (upstream's `remoteHasDetached`).
+        const REMOTE_HAS_DETACHED = 1 << 28;
     }
 }
 
@@ -165,6 +171,8 @@ pub enum PaletteCommand {
     ResetFontSize,
     SelectTheme,
     AttachRemote,
+    OpenRemoteWindow,
+    DetachedSessions,
     EditKeymap,
     ReloadKeymap,
     EditHooks,
@@ -239,6 +247,14 @@ impl PaletteCommand {
         if context.has(PaletteFacts::ACTIVE_SESSION_IS_PAGE) && self.is_terminal_only() {
             return false;
         }
+        if context.has(PaletteFacts::REMOTE_WINDOW) {
+            if self.is_local_only() {
+                return false;
+            }
+            if !context.has(PaletteFacts::REMOTE_CONNECTED) && self.is_sent_to_server() {
+                return false;
+            }
+        }
         match self {
             Self::RenameSession
             | Self::DuplicateSession
@@ -280,8 +296,44 @@ impl PaletteCommand {
             }
             Self::PreviousWindow | Self::NextWindow => context.has(PaletteFacts::CAN_STEP_WINDOWS),
             Self::AttachRemote => context.has(PaletteFacts::HAS_REMOTES | PaletteFacts::HAS_CURRENT_WORKSPACE),
+            Self::OpenRemoteWindow => context.has(PaletteFacts::HAS_REMOTES),
+            Self::DetachedSessions => context.has(PaletteFacts::REMOTE_WINDOW | PaletteFacts::REMOTE_HAS_DETACHED),
             _ => true,
         }
+    }
+
+    /// Whether a remote window asks its server for the command (upstream's `sentToServer`); Close Session is not one,
+    /// since a detach needs no server.
+    #[must_use]
+    pub const fn is_sent_to_server(self) -> bool {
+        matches!(
+            self,
+            Self::NewSession
+                | Self::NewWorkspace
+                | Self::RenameSession
+                | Self::DuplicateSession
+                | Self::NewCompanion
+                | Self::RenameWorkspace
+                | Self::ToggleSplit
+                | Self::ToggleHorizontalSplit
+                | Self::CloseSplit
+                | Self::SwapPanes
+                | Self::ToggleScratch
+        )
+    }
+
+    /// Whether the command makes a shell or a row on this machine, which a remote window shows only from its server
+    /// (upstream's `localOnly`).
+    #[must_use]
+    pub const fn is_local_only(self) -> bool {
+        matches!(
+            self,
+            Self::OpenDirectory
+                | Self::DuplicateCompanion
+                | Self::ConvertCompanion
+                | Self::AttachRemote
+                | Self::ReopenRecent
+        )
     }
 
     /// Whether a cover blocks the command. The font sizes, the reloads, terminal zoom and Close Session carry no
@@ -395,6 +447,8 @@ impl PaletteCommand {
             Self::ResetFontSize => "Actual Font Size",
             Self::SelectTheme => "Select Theme…",
             Self::AttachRemote => "Attach Remote…",
+            Self::OpenRemoteWindow => "Open Remote Window…",
+            Self::DetachedSessions => "Detached Sessions…",
             Self::EditKeymap => "Edit Keymap",
             Self::ReloadKeymap => "Reload Keymap",
             Self::EditHooks => "Edit Hooks",
@@ -469,6 +523,8 @@ impl PaletteCommand {
             Self::FocusLeftPane => BuiltinAction::FocusLeftPane,
             Self::FocusRightPane => BuiltinAction::FocusRightPane,
             Self::AttachRemote => BuiltinAction::AttachRemote,
+            Self::OpenRemoteWindow => BuiltinAction::OpenRemoteWindow,
+            Self::DetachedSessions => BuiltinAction::DetachedSessions,
             Self::EditFlaggedSessions => BuiltinAction::EditFlaggedSessions,
             Self::EditFocusedWorkspaces => BuiltinAction::EditFocusedWorkspaces,
             Self::SearchSessions => BuiltinAction::FocusSidebarSearch,
@@ -554,6 +610,9 @@ mod tests {
         PaletteCommand::LastSession,
     ];
 
+    /// Act on a remote window's detached rows, which no local context has.
+    const NEED_REMOTE_WINDOW: [PaletteCommand; 1] = [PaletteCommand::DetachedSessions];
+
     const FOLDS: [PaletteCommand; 3] = [
         PaletteCommand::ExpandWorkspaces,
         PaletteCommand::CollapseWorkspaces,
@@ -609,6 +668,8 @@ mod tests {
                 "Actual Font Size",
                 "Select Theme…",
                 "Attach Remote…",
+                "Open Remote Window…",
+                "Detached Sessions…",
                 "Edit Keymap",
                 "Reload Keymap",
                 "Edit Hooks",
@@ -638,7 +699,7 @@ mod tests {
 
     #[test]
     fn catalog_has_the_expected_static_command_count() {
-        assert_eq!(PaletteCommand::all().count(), 63);
+        assert_eq!(PaletteCommand::all().count(), 65);
     }
 
     #[test]
@@ -807,7 +868,7 @@ mod tests {
 
     #[test]
     fn every_command_is_live_when_nothing_is_missing_or_covering() {
-        for command in PaletteCommand::all() {
+        for command in PaletteCommand::all().filter(|command| !NEED_REMOTE_WINDOW.contains(command)) {
             assert!(command.is_enabled(&ctx(LIVE)), "{command:?} should be live");
         }
     }
@@ -818,7 +879,7 @@ mod tests {
         for command in PaletteCommand::all() {
             assert_eq!(
                 command.is_enabled(&context),
-                !NEED_SESSION.contains(&command),
+                !(NEED_SESSION.contains(&command) || NEED_REMOTE_WINDOW.contains(&command)),
                 "{command:?}"
             );
         }
@@ -857,6 +918,83 @@ mod tests {
             PaletteCommand::AttachRemote.builtin_action(),
             Some(BuiltinAction::AttachRemote)
         );
+    }
+
+    /// Upstream's `detachedSessionsNeedsARemoteWindowWithSomethingDetached`.
+    #[test]
+    fn detached_sessions_needs_a_remote_window_with_something_detached() {
+        let command = PaletteCommand::DetachedSessions;
+        assert!(command.is_enabled(&ctx(F::REMOTE_WINDOW | F::REMOTE_HAS_DETACHED)));
+        assert!(!command.is_enabled(&ctx(F::REMOTE_WINDOW)));
+        assert!(!command.is_enabled(&ctx(F::REMOTE_HAS_DETACHED)));
+        assert!(!command.is_enabled(&ctx(F::PICKER_ACTIVE | F::REMOTE_WINDOW | F::REMOTE_HAS_DETACHED)));
+        assert_eq!(command.builtin_action(), Some(BuiltinAction::DetachedSessions));
+    }
+
+    /// Upstream's `openRemoteWindowNeedsAConfiguredRemoteButNoWorkspace`.
+    #[test]
+    fn open_remote_window_needs_a_configured_remote_but_no_workspace() {
+        let command = PaletteCommand::OpenRemoteWindow;
+        assert!(!command.is_enabled(&ctx(F::HAS_CURRENT_WORKSPACE)));
+        assert!(command.is_enabled(&ctx(F::HAS_REMOTES)));
+        assert!(!command.is_enabled(&ctx(F::HAS_REMOTES | F::PICKER_ACTIVE)));
+        assert_eq!(command.builtin_action(), Some(BuiltinAction::OpenRemoteWindow));
+    }
+
+    fn remote_context(window: bool, connected: bool) -> PaletteContext {
+        let mut facts = F::ACTIVE_SESSION_HAS_SPLIT
+            | F::HAS_ACTIVE_SESSION
+            | F::HAS_SESSIONS
+            | F::HAS_CURRENT_WORKSPACE
+            | F::HAS_REMOTES;
+        facts.set(F::REMOTE_WINDOW, window);
+        facts.set(F::REMOTE_CONNECTED, connected);
+        ctx(facts)
+    }
+
+    /// Upstream's `aServerActionIsDisabledWhileItsRemoteWindowIsNotConnected`.
+    #[test]
+    fn a_server_action_is_disabled_while_its_remote_window_is_not_connected() {
+        use PaletteCommand as C;
+        for command in [
+            C::NewSession,
+            C::NewWorkspace,
+            C::RenameSession,
+            C::DuplicateSession,
+            C::NewCompanion,
+            C::RenameWorkspace,
+            C::ToggleSplit,
+            C::ToggleHorizontalSplit,
+            C::CloseSplit,
+            C::SwapPanes,
+        ] {
+            assert!(!command.is_enabled(&remote_context(true, false)), "{command:?}");
+            assert!(command.is_enabled(&remote_context(true, true)), "{command:?}");
+            assert!(command.is_enabled(&remote_context(false, false)), "{command:?}");
+        }
+    }
+
+    /// Upstream's `aLocalOnlyActionIsDisabledInARemoteWindow`.
+    #[test]
+    fn a_local_only_action_is_disabled_in_a_remote_window() {
+        use PaletteCommand as C;
+        for command in [C::OpenDirectory, C::DuplicateCompanion, C::AttachRemote] {
+            assert!(!command.is_enabled(&remote_context(true, true)), "{command:?}");
+            assert!(command.is_enabled(&remote_context(false, false)), "{command:?}");
+        }
+    }
+
+    /// Upstream's `closingStaysEnabledInADisconnectedRemoteWindow`.
+    #[test]
+    fn closing_stays_enabled_in_a_disconnected_remote_window() {
+        let context = ctx(F::CAN_REMOVE_WORKSPACE
+            | F::ACTIVE_SESSION_HAS_SPLIT
+            | F::HAS_ACTIVE_SESSION
+            | F::HAS_SESSIONS
+            | F::HAS_CURRENT_WORKSPACE
+            | F::REMOTE_WINDOW);
+        assert!(PaletteCommand::CloseSession.is_enabled(&context));
+        assert!(PaletteCommand::DeleteWorkspace.is_enabled(&context));
     }
 
     /// Upstream's `flaggedEditorNeedsAnySessionNotAnActiveOne`.
@@ -1007,7 +1145,7 @@ mod tests {
         for command in PaletteCommand::all() {
             assert_eq!(
                 command.is_enabled(&context),
-                !need_workspace.contains(&command),
+                !(need_workspace.contains(&command) || NEED_REMOTE_WINDOW.contains(&command)),
                 "{command:?}"
             );
         }

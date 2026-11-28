@@ -59,6 +59,37 @@ fn an_agterm_host_shows_its_destination_beside_the_app_and_what_it_lacks() {
     assert_eq!((composed.host.as_deref(), composed.peer), (Some("ngterm:box"), None));
 }
 
+fn remote_window(window: &str, host: Option<&str>) -> TitlebarParts {
+    TitlebarParts {
+        session_name: Some("alpha".into()),
+        window_name: Some(window.into()),
+        remote_host: host.map(str::to_owned),
+        ..parts()
+    }
+}
+
+/// Upstream's `aWindowNamedAfterTheShownHostIsNotRepeated`.
+#[test]
+fn a_window_named_after_the_shown_host_is_not_repeated() {
+    let host = "ssh://ngterm@127.0.0.1:2222";
+    for mode in [ToolbarMode::Normal, ToolbarMode::Compact] {
+        let composed = compose(&remote_window(host, Some(host)), mode);
+        assert_eq!(composed.title, "alpha", "{mode:?}");
+        assert_eq!(composed.host.as_deref(), Some(host));
+    }
+}
+
+/// Upstream's `aRenamedRemoteWindowKeepsItsName` and `aHostNamedWindowKeepsItsNameWhenTheHostIsHidden`.
+#[test]
+fn a_renamed_remote_window_or_a_hidden_host_keeps_the_window_name() {
+    let host = "ssh://ngterm@127.0.0.1:2222";
+    let renamed = compose(&remote_window("builds", Some(host)), ToolbarMode::Normal);
+    assert_eq!(renamed.title, "alpha — builds");
+    let hidden = compose(&remote_window(host, None), ToolbarMode::Normal);
+    assert_eq!(hidden.title, format!("alpha — {host}"));
+    assert_eq!(hidden.host, None);
+}
+
 #[test]
 fn normal_shows_the_identity_over_the_detail_and_the_context_replaces_it() {
     let composed = compose(&parts(), ToolbarMode::Normal);

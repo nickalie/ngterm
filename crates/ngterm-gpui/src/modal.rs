@@ -301,6 +301,8 @@ pub struct AlertButton {
     /// Escape answers with it (the close response).
     pub cancel: bool,
     pub appearance: Appearance,
+    /// It can be pressed; a disabled one draws dimmed and answers nothing (an `NSButton` with `isEnabled` off).
+    pub enabled: bool,
 }
 
 impl AlertButton {
@@ -312,6 +314,7 @@ impl AlertButton {
             default: false,
             cancel: false,
             appearance: Appearance::Plain,
+            enabled: true,
         }
     }
 
@@ -347,6 +350,13 @@ impl AlertButton {
     #[must_use]
     pub fn destructive(mut self) -> Self {
         self.appearance = Appearance::Destructive;
+        self
+    }
+
+    /// Enables it, or disables it when `enabled` is false.
+    #[must_use]
+    pub fn enabled(mut self, enabled: bool) -> Self {
+        self.enabled = enabled;
         self
     }
 
@@ -657,6 +667,9 @@ impl Alert {
     /// Ends the alert with `button`: it leaves the window's queue (the next one takes the keyboard) and the answer
     /// runs. A second answer does nothing.
     pub fn answer(&mut self, button: usize, window: &mut Window, cx: &mut Context<Self>) {
+        if self.spec.buttons.get(button).is_some_and(|button| !button.enabled) {
+            return;
+        }
         let Some(done) = self.done.take() else {
             return;
         };
@@ -759,6 +772,7 @@ impl Alert {
                 gpui_kit::StatefulInteractiveElement::accessibility_id,
             )
             .aria_label(button.label.clone())
+            .when(!button.enabled, |button| button.aria_disabled(true).opacity(0.4))
             .when(!stacked, gpui_kit::Styled::flex_1)
             .px_3()
             .py(px(7.))
@@ -772,7 +786,7 @@ impl Alert {
             } else {
                 gpui_kit::transparent_black()
             })
-            .cursor_pointer()
+            .when(button.enabled, gpui_kit::Styled::cursor_pointer)
             .child(button.label.clone())
             .on_click(cx.listener(move |alert, _, window, cx| alert.answer(index, window, cx)))
     }

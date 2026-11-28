@@ -136,6 +136,16 @@ impl Core {
             return PaletteContext::new(facts);
         };
         facts |= store_facts(store, self.settings().effective_flagged_view_layout());
+        if library.is_remote_window(window) {
+            facts |= PaletteFacts::REMOTE_WINDOW;
+            facts.set(PaletteFacts::REMOTE_CONNECTED, self.structural_actions_enabled(window));
+            facts.set(
+                PaletteFacts::REMOTE_HAS_DETACHED,
+                !self.detached_items(window).is_empty(),
+            );
+            // a remote window detaches any shown workspace, its last one too
+            facts.set(PaletteFacts::CAN_REMOVE_WORKSPACE, !store.workspaces().is_empty());
+        }
         facts.set(
             PaletteFacts::ATTENTION_ACROSS_WINDOWS,
             self.settings().attention_navigation_across_windows.unwrap_or(false),
@@ -344,6 +354,8 @@ impl Core {
             | BuiltinAction::EditFlaggedSessions
             | BuiltinAction::EditFocusedWorkspaces
             | BuiltinAction::AttachRemote
+            | BuiltinAction::OpenRemoteWindow
+            | BuiltinAction::DetachedSessions
             | BuiltinAction::ReopenRecent
             | BuiltinAction::IncreaseFontSize
             | BuiltinAction::DecreaseFontSize
@@ -464,6 +476,14 @@ impl Core {
             }
             BuiltinAction::EditFocusedWorkspaces => {
                 self.open_palette(window, PaletteMode::FocusEditor);
+                None
+            }
+            BuiltinAction::OpenRemoteWindow => {
+                self.open_remote_window_menu(window);
+                None
+            }
+            BuiltinAction::DetachedSessions => {
+                self.open_detached_sessions(window);
                 None
             }
             // File ▸ Attach Remote runs in the core: its pickers are the window's modal slot ([`crate::remote`])
@@ -769,7 +789,8 @@ impl Core {
         if self.close_session_cover(window, session) {
             return ActionEffect::Done;
         }
-        if self.settings().confirm_close_session == Some(true) {
+        // a remote window's close asks Detach or Terminate whatever the setting says
+        if self.settings().confirm_close_session == Some(true) || self.library().is_remote_window(window) {
             return frontend(FrontendAction::ConfirmCloseSession { window, session });
         }
         self.sidebar_act(window, SidebarAction::CloseSessions(vec![session]));

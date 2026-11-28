@@ -148,6 +148,8 @@ pub(crate) struct ViewerRuntime {
     replicas: HashMap<Uuid, Vec<ReplicaOverlay>>,
     /// The File ▸ Attach Remote flows in progress ([`super::attach`]).
     pub(crate) attach_flows: Vec<super::attach::AttachFlow>,
+    /// File ▸ Open Remote Window… and File ▸ Detached Sessions… waiting on their picker ([`super::catalog::menu`]).
+    pub(crate) catalog_picks: Vec<super::catalog::menu::CatalogPick>,
     /// The pages origins handed to this machine ([`super::replica_page`]).
     pub(crate) pages: super::replica_page::ReplicaPages,
     /// Each remote pane's held exit joined with its origin's respawns ([`super::respawn`]).
@@ -304,6 +306,7 @@ impl Core {
         self.tick_respawn_watches();
         self.tick_reconnects(now);
         self.advance_attach_flows();
+        self.advance_catalog_picks();
         self.tick_relaunch(now);
         self.advance_companion_flows(now);
         self.advance_handed_companions();
@@ -322,6 +325,7 @@ impl Core {
         if catalog_probing
             || !viewer.probes.is_empty()
             || !viewer.attach_flows.is_empty()
+            || !viewer.catalog_picks.is_empty()
             || !viewer.companion_flows.is_empty()
             || !viewer.handed_companions.is_empty()
             || !viewer.end_flows.is_empty()

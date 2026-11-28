@@ -673,7 +673,7 @@ impl Core {
         self.remote.viewer.attach_flows.push(flow);
     }
 
-    fn open_internal_pick(&mut self, window: Uuid, items: Vec<PickItem>, prompt: &str) -> Option<String> {
+    pub(crate) fn open_internal_pick(&mut self, window: Uuid, items: Vec<PickItem>, prompt: &str) -> Option<String> {
         let id = uuid_string(Uuid::new_v4());
         let pick = PendingPick {
             id: id.clone(),
@@ -1066,7 +1066,7 @@ impl Core {
     }
 
     /// Picker `pick`'s answer in window `window`.
-    fn picked(&self, window: Uuid, pick: &str) -> Picked {
+    pub(crate) fn picked(&self, window: Uuid, pick: &str) -> Picked {
         let result = self
             .modals
             .controller(window)
@@ -1197,7 +1197,7 @@ impl Core {
 }
 
 /// A picker's answer as a flow reads it.
-enum Picked {
+pub(crate) enum Picked {
     Waiting,
     /// The picked row's id and label.
     Chosen(String, String),

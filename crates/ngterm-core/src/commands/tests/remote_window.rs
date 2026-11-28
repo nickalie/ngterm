@@ -1133,7 +1133,7 @@ fn a_saved_view_comes_back_on_the_rows_of_a_reopened_window() {
 }
 
 #[test]
-fn a_closed_local_item_reopens_in_a_local_window_while_a_remote_one_is_frontmost() {
+fn reopen_recent_is_off_in_a_remote_window_and_a_local_one_takes_the_item_back() {
     let mut remote = Remote::opened(&server_version());
     remote.snapshot(snapshot(vec![workspace(Uuid::new_v4(), "w", vec![session("a")])]));
     let local = remote.fixture.window;
@@ -1152,8 +1152,28 @@ fn a_closed_local_item_reopens_in_a_local_window_while_a_remote_one_is_frontmost
     );
     assert_eq!(remote.rows(), rows);
     assert_eq!(remote.store().workspaces().len(), 1);
-    let restored = remote.fixture.core.library().store(local).unwrap().session(sessions[0]);
-    assert!(restored.is_some(), "the local window takes it back");
+    let restored = |remote: &Remote| {
+        remote
+            .fixture
+            .core
+            .library()
+            .store(local)
+            .unwrap()
+            .session(sessions[0])
+            .is_some()
+    };
+    assert!(
+        !restored(&remote),
+        "a remote window offers no Reopen Recent (upstream's localOnly)"
+    );
+    remote.fixture.core.perform_builtin(
+        ActionOrigin {
+            window: local,
+            quick: false,
+        },
+        BuiltinAction::ReopenRecent,
+    );
+    assert!(restored(&remote), "the local window takes it back");
 }
 
 #[path = "remote_window_actions.rs"]
@@ -1161,6 +1181,9 @@ mod actions;
 
 #[path = "remote_window_detach.rs"]
 mod detach;
+
+#[path = "remote_window_menu.rs"]
+mod menu;
 
 // Windows' OpenSSH shares no connections, so a Windows viewer has no pool
 #[cfg(unix)]

@@ -1236,6 +1236,12 @@ impl AppState {
         }
     }
 
+    /// The connection strip's Dismiss in remote window `window`: its actions with an unknown outcome are forgotten.
+    pub fn dismiss_remote_unknown(&mut self, window: Uuid) {
+        self.core.dismiss_remote_unknown_outcomes(window);
+        self.settle();
+    }
+
     /// A sidebar gesture in window `window` ([`ngterm_core::sidebar_actions`]); stands down while its modal slot is
     /// held, a committed rename aside.
     pub fn sidebar_action(&mut self, window: Uuid, action: SidebarAction) {

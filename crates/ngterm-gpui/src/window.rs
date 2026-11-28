@@ -228,6 +228,8 @@ pub struct WindowView {
     /// keyboard back when what held it went away.
     settings: Option<(Entity<SettingsView>, [Subscription; 2])>,
     search: Entity<SearchBar>,
+    /// What a remote window's connection strip says ([`crate::remote_strip`]).
+    strip: crate::remote_strip::StripState,
     /// The sidebar's session search field, which the title bar or the sidebar draws.
     search_field: Entity<crate::sidebar_search::SearchField>,
     switcher: Entity<SessionSwitcher>,
@@ -370,6 +372,7 @@ impl WindowView {
             palette: None,
             settings: None,
             search,
+            strip: crate::remote_strip::StripState::default(),
             search_field,
             switcher,
             alert_up: false,
@@ -776,6 +779,27 @@ impl WindowView {
             .into_any_element()
     }
 
+    /// The connection strip along the terminal area's top, inset from its edges (upstream's 8 points).
+    fn render_strip(&self, window: &Window, cx: &App) -> Option<AnyElement> {
+        let poster = self.poster.clone();
+        let id = self.id;
+        let strip = crate::remote_strip::render(&self.strip, crate::chrome::current(cx), move |_, _| {
+            post(&poster, move |state: &mut AppState| state.dismiss_remote_unknown(id));
+        })?;
+        let viewport = window.viewport_size();
+        let area = self.deck.read(cx).anchor_bounds(AnchorTarget::Area)?;
+        let margin = px(crate::remote_strip::MARGIN);
+        Some(
+            div()
+                .absolute()
+                .top(area.top() + margin)
+                .left(area.left() + margin)
+                .right((viewport.width - area.right()).max(px(0.)) + margin)
+                .child(strip)
+                .into_any_element(),
+        )
+    }
+
     /// The GUI ask over its anchor, the rest of the window taking no clicks.
     fn render_ask(&self, view: &AnyView, cx: &App) -> AnyElement {
         let anchor = self
@@ -976,6 +1000,7 @@ impl WindowView {
         // after the deck, which may have given a terminal the keyboard: a bar that came up takes it unless a modal
         // holds it
         self.search.update(cx, |bar, cx| bar.sync(core, !modal, window, cx));
+        self.strip = crate::remote_strip::StripState::of(core, id);
         let inset = terminal_area_inset(core, id);
         self.switcher.update(cx, |switcher, cx| switcher.sync(core, inset, cx));
         self.sidebar.update(cx, |sidebar, cx| sidebar.sync(core, cx));
@@ -1129,6 +1154,7 @@ impl Render for WindowView {
             })
             .collect();
         let alert = crate::modal::alert_layer(window.window_handle(), cx);
+        let strip = self.render_strip(window, cx);
         // a dialog, the palette, a popover, a menu, the switcher or an alert over the content: pages that sit above
         // everything the window draws (the native ones of Windows and macOS) step aside meanwhile
         let covered = alert.is_some()
@@ -1170,6 +1196,7 @@ impl Render for WindowView {
                     .child(self.sidebar.clone())
                     .child(div().flex_1().min_w(px(0.)).h_full().child(self.deck.clone())),
             )
+            .children(strip)
             .children(layers)
             .children(alert)
             .child(crate::chrome::resize_edges(window))

@@ -68,10 +68,16 @@ pub struct TitlebarComposition {
 /// two in place of the detail, hidden composes nothing.
 #[must_use]
 pub fn compose(parts: &TitlebarParts, mode: ToolbarMode) -> TitlebarComposition {
+    // a remote window is named after its host, which the host part already shows
+    let shown_host = parts.remote_host.as_deref().map(crate::model::naming::sanitized);
+    let window_name = parts
+        .window_name
+        .clone()
+        .filter(|name| shown_host.as_deref() != Some(name.as_str()));
     let identity = [
         parts.workspace_name.as_deref().and_then(capped_workspace_name),
         parts.session_name.clone(),
-        parts.window_name.clone(),
+        window_name,
     ]
     .into_iter()
     .flatten()

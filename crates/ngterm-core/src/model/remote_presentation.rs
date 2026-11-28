@@ -248,12 +248,15 @@ impl Session {
         self.remote_presentation.as_ref().map(|state| &state.connection)
     }
 
-    /// What the row tells the user while its presentation stream is not up (upstream's sidebar
-    /// `presentationNotice(for:)`): `None` for a local row and for a remote one whose stream is connected or
-    /// unsupported. The sidebar draws the remote glyph disconnected while there is one, and shows it as its tooltip.
+    /// What the row tells the user while its session ended or its presentation stream is not up (upstream's
+    /// `remoteRowNotice`): `None` for a local row and for a live remote one whose stream is connected or unsupported.
+    /// The sidebar draws the remote glyph disconnected while there is one, and shows it as its tooltip.
     #[must_use]
     pub fn presentation_notice(&self) -> Option<String> {
         let host = self.remote_host()?;
+        if self.ended {
+            return Some(format!("Ended on {host}"));
+        }
         self.remote_connection()?.row_notice(host)
     }
 
@@ -707,6 +710,28 @@ mod tests {
         assert_eq!(session.display_name(), "mine");
         let bound = session.remote_presentation().unwrap().binding.origin.as_ref().unwrap();
         assert_eq!(bound.session_name, "Fix Linux");
+    }
+
+    #[test]
+    fn an_ended_remote_row_names_its_host_whatever_its_stream_does() {
+        let (mut store, id, _) = attached();
+        store.set_remote_connection(RemoteConnection::Connected, id);
+        assert_eq!(store.session(id).unwrap().presentation_notice(), None);
+        store.session_mut(id).unwrap().ended = true;
+        assert_eq!(
+            store.session(id).unwrap().presentation_notice().as_deref(),
+            Some("Ended on origin")
+        );
+        store.set_remote_connection(RemoteConnection::Connecting, id);
+        assert_eq!(
+            store.session(id).unwrap().presentation_notice().as_deref(),
+            Some("Ended on origin")
+        );
+        let mut local = AppStore::new();
+        let workspace = local.add_workspace("work");
+        let plain = local.add_session(workspace, NewSession::at_cwd("/tmp")).unwrap();
+        local.session_mut(plain).unwrap().ended = true;
+        assert_eq!(local.session(plain).unwrap().presentation_notice(), None);
     }
 
     #[test]

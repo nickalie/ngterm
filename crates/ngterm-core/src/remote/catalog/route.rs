@@ -182,6 +182,22 @@ impl Core {
     }
 
     /// `window.remote.dismiss`: drops remote window `window`'s marks whose outcome this machine could not learn.
+    /// How many actions of remote window `window` have an outcome it could not learn (upstream's `unknownCount`).
+    #[must_use]
+    pub fn remote_unknown_count(&self, window: Uuid) -> usize {
+        self.remote
+            .viewer
+            .catalogs
+            .get(&window)
+            .map_or(0, |run| run.actions.marks().iter().filter(|mark| mark.unknown).count())
+    }
+
+    /// The connection strip's Dismiss: forgets remote window `window`'s actions with an unknown outcome. Commit
+    /// afterwards.
+    pub fn dismiss_remote_unknown_outcomes(&mut self, window: Uuid) {
+        let _ = self.dismiss_remote_unknown(window);
+    }
+
     pub(crate) fn dismiss_remote_unknown(&mut self, window: Uuid) -> Result<ControlResult, ControlError> {
         let Some(run) = self
             .remote

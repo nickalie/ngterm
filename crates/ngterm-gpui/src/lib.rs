@@ -41,6 +41,7 @@ pub mod popovers;
 pub mod quick;
 pub mod reduce_transparency;
 pub mod remote;
+pub mod remote_strip;
 pub mod row_icon;
 pub mod search;
 pub mod selectable;
