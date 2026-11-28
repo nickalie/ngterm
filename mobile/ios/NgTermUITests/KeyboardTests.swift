@@ -18,6 +18,8 @@ internal final class KeyboardTests: XCTestCase {
     private static let longPress: TimeInterval = 0.8
     private static let leastRepeats = 4
     private static let settle: TimeInterval = 1
+    // longer than the soft keyboard a chord hides takes to come back (about 1 s)
+    private static let steadyWait: TimeInterval = 4
     // how long the system gets to take a swipe from the screen's foot and show the Home Screen
     private static let awayWait: TimeInterval = 3
     // a short swipe inside a key, from one side to the other: more than 10 points on every key
@@ -55,6 +57,22 @@ internal final class KeyboardTests: XCTestCase {
     private static func expect(_ line: String, reads text: String, in app: XCUIApplication) {
         let label = read(line, in: app) { $0 == text }
         XCTAssertEqual(label, text, "\(line) reads '\(label ?? "nothing: no read found it")', not '\(text)'")
+    }
+
+    // reads the bench's `line` a beat apart for `steadyWait`, and fails on a read that is not `text`
+    @MainActor
+    private static func expectSteady(_ line: String, reads text: String, in app: XCUIApplication) {
+        let element = app.staticTexts[line]
+        var other: String?
+        ScreenRead.Wait(lasting: steadyWait, beat: readBeat).poll {
+            ScreenRead.shows(element) { snapshot in
+                if snapshot.label != text {
+                    other = snapshot.label
+                }
+                return false
+            }
+        }
+        XCTAssertNil(other, "\(line) read '\(other ?? "")' in \(steadyWait) s after it read '\(text)'")
     }
 
     // the middle of the extra key `name` (or a point `across` it), or of the terminal, high over the keys, for nil
@@ -282,6 +300,10 @@ internal final class KeyboardTests: XCTestCase {
     @MainActor
     internal func testAHardwareKeyboardTypesAndItsChordsRunInTheApp() {
         let app = launch()
+        // the bench's keyboard has no hardware keyboard, so the tap opened the soft keyboard; with the simulator's
+        // hardware keyboard, a chord hides it and the system opens it again a moment later, which changes the grid
+        Self.key("keyboard", in: app).tap()
+        FakeApp.expectGone(app.keyboards.firstMatch, "the soft keyboard", lasting: Self.wait)
         app.typeKey("e", modifierFlags: [])
         app.typeKey("c", modifierFlags: .control)
         app.typeKey(XCUIKeyboardKey.leftArrow.rawValue, modifierFlags: [])
@@ -294,6 +316,7 @@ internal final class KeyboardTests: XCTestCase {
         XCTAssertNotEqual(bigger ?? grid, grid, "⌘= made the text no bigger")
         app.typeKey("0", modifierFlags: .command)
         Self.expect("bench-grid", reads: grid, in: app)
+        Self.expectSteady("bench-grid", reads: grid, in: app)
         app.typeKey(XCUIKeyboardKey.rightArrow.rawValue, modifierFlags: [.command, .option])
         app.typeKey(XCUIKeyboardKey.upArrow.rawValue, modifierFlags: [.command, .option])
         Self.expect("bench-moves", reads: "next pane, previous session", in: app)
