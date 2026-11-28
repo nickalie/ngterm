@@ -41,8 +41,9 @@ data class AgentStatus(
 /**
  * An attached session as the app shows it: its [machine]'s name, its [name], [context] and agent [status] (the stream's
  * when it has them, the machine's last listing's otherwise), its machine's [link], its stream's [live] state,
- * whether its panes running an agent show as a chat ([chatView]: its own choice, else Settings'; off too while one
- * of them shows the terminal picked for it), whether this
+ * whether its panes running an agent show as a chat ([chatView]: off while Settings' is, else its own choice; off too
+ * while one of them shows the terminal picked for it), whether its menus show Chat view ([chatViewItem]: Settings' is
+ * on), whether this
  * device is [taking] its lead, its parent's name when it is a companion ([companionOf]), whether it is [nested]
  * under that parent, attached too and listed above it, whether its Duplicate is under way ([duplicating]),
  * whether Duplicate takes a tap ([canDuplicate]: not while any create is under way, from any screen), whether its
@@ -57,7 +58,8 @@ data class AttachedSession(
     val status: AgentStatus?,
     val link: Link,
     val live: LiveSession,
-    val chatView: Boolean = ChatViews().default,
+    val chatView: Boolean = ChatViews().enabled,
+    val chatViewItem: Boolean = true,
     val taking: Boolean = false,
     val companionOf: String? = null,
     val nested: Boolean = false,
@@ -374,6 +376,7 @@ private fun groups(
                 attached(key, machine, listed, live, seen)
                     .copy(
                         chatView = marks.chatViewItems.on(key),
+                        chatViewItem = marks.chatViewItems.enabled,
                         taking = key in marks.taking,
                         duplicating = marks.create == Create(machine.id, id),
                         canDuplicate = marks.create == null,

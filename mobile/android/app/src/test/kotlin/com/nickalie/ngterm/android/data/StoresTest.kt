@@ -113,8 +113,8 @@ class StoresTest {
             store.set(a, on = false, default = true)
             store.set(b, on = true, default = false)
             assertEquals(mapOf(a to false, b to true), store.sessions.first())
-            assertEquals(false, ChatViews(default = true, sessions = store.sessions.first()).on(a))
-            assertEquals(true, ChatViews(default = true, sessions = store.sessions.first()).on(SessionKey("m2", "s1")))
+            assertEquals(false, ChatViews(enabled = true, sessions = store.sessions.first()).on(a))
+            assertEquals(true, ChatViews(enabled = true, sessions = store.sessions.first()).on(SessionKey("m2", "s1")))
 
             // set back to the default: dropped
             store.set(a, on = true, default = true)
@@ -154,10 +154,10 @@ class StoresTest {
             File(dir.root, "broken.preferences_pb").writeBytes(byteArrayOf(0x7f, 0x01, 0x02, 0x03))
             val settings = MutableStateFlow(AppSettings(agentChat = false))
             val store = SessionChatViews(testStore(dir.root, "broken"), settings)
-            assertEquals(ChatViews(default = false), store.views.first())
+            assertEquals(ChatViews(enabled = false), store.views.first())
             // the setting still moves the default; a write to the store says it failed
             settings.value = AppSettings(agentChat = true)
-            assertEquals(ChatViews(default = true), store.views.first { it.default })
+            assertEquals(ChatViews(enabled = true), store.views.first { it.enabled })
             assertThrows(IOException::class.java) {
                 runBlocking { store.set(SessionKey("m1", "s1"), on = false, default = true) }
             }

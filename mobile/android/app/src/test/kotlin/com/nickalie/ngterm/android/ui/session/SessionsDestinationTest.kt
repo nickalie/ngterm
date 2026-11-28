@@ -127,6 +127,24 @@ class SessionsDestinationTest : SessionViewFixture() {
     }
 
     @Test
+    fun withTheSettingOffTheBarsAndTheAttachedListsMenusHaveNoChatView() {
+        runBlocking { test.settings.update { it.copy(agentChat = false) } }
+        openSession()
+        compose.onNodeWithContentDescription("Back").performClick()
+        waitFor { !described("Escape") }
+        menu()
+        compose.onNodeWithText("End session").assertExists()
+        compose.onNodeWithText("Chat view").assertDoesNotExist()
+        compose.onNodeWithText("End session").performClick()
+        compose.onNodeWithText("Cancel").performClick()
+        compose.onNodeWithText("docs-site").performClick()
+        waitFor { described("Escape") }
+        menu()
+        compose.onNodeWithText("End session").assertExists()
+        compose.onNodeWithText("Chat view").assertDoesNotExist()
+    }
+
+    @Test
     fun theAttachedListOpensAndTogglesChatViewAndItsEndDialogCancelsOrConfirms() {
         openSession()
         compose.onNodeWithContentDescription("Back").performClick()

@@ -14,20 +14,20 @@ import org.json.JSONException
 import org.json.JSONObject
 
 /**
- * Whether panes running an agent show as a chat: Settings' Agent chat view as the [default], and the sessions whose
- * More menu set their own ([sessions], by session).
+ * Whether panes running an agent show as a chat: Settings' Agent chat view ([enabled]), and the sessions whose More
+ * menu set their own ([sessions], by session), which hold only while it is on.
  */
 data class ChatViews(
-    val default: Boolean = AppSettings().agentChat,
+    val enabled: Boolean = AppSettings().agentChat,
     val sessions: Map<SessionKey, Boolean> = emptyMap(),
 ) {
-    /** Whether [key]'s panes running an agent show as a chat: its own choice, else the default. */
-    fun on(key: SessionKey): Boolean = sessions[key] ?: default
+    /** Whether [key]'s panes running an agent show as a chat: never while the setting is off, else its own choice. */
+    fun on(key: SessionKey): Boolean = enabled && (sessions[key] ?: true)
 }
 
 /**
- * Whether each session's panes running an agent show as a chat ([views]): Settings' Agent chat view (in [settings]) as
- * the default, and the sessions whose More menu set their own, kept in [store] (Preferences DataStore); a session set
+ * Whether each session's panes running an agent show as a chat ([views]): Settings' Agent chat view (in [settings]),
+ * and the sessions whose More menu set their own while it is on, kept in [store] (Preferences DataStore); a session set
  * back to the default then is dropped. The newest [MAX_SESSIONS] are kept, so sessions ended long ago don't pile up;
  * one dropped that way follows the default again. Each source that can't be read stands in for itself: unreadable
  * settings as the default, an unreadable store (or a value in it) as no choices, so neither stops the other.
@@ -42,12 +42,12 @@ class SessionChatViews(
             .map { decode(it[VIEWS]).toMap() }
             .catch { emit(emptyMap()) }
 
-    /** The default and the sessions' own choices, on every change of either. */
+    /** The setting and the sessions' own choices, on every change of either. */
     val views: Flow<ChatViews> =
         combine(
             settings
                 .map { it.agentChat }
-                .catch { emit(ChatViews().default) }
+                .catch { emit(ChatViews().enabled) }
                 .distinctUntilChanged(),
             sessions,
             ::ChatViews,

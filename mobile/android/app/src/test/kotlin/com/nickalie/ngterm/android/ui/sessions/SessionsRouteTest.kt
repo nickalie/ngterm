@@ -193,6 +193,24 @@ class SessionsRouteTest {
     }
 
     @Test
+    fun withTheSettingOffARowsMenuHasNoChatViewUntilItIsOnAgain() {
+        runBlocking { test.settings.update { it.copy(agentChat = false) } }
+        test.core.sessions["m1"] = mutableListOf(fakeSession("s1", "build"))
+        connect()
+        route()
+        compose.awaitText("build")
+        menu()
+        compose.onNodeWithText("Attach").assertExists()
+        compose.onNodeWithText("Chat view").assertDoesNotExist()
+        compose.onNodeWithText("Attach").performClick()
+        compose.awaitText("Attached")
+        runBlocking { test.settings.update { it.copy(agentChat = true) } }
+        menu()
+        compose.awaitText("Chat view")
+        compose.onNodeWithText("Chat view").assertIsOn()
+    }
+
+    @Test
     fun anAgtermMachineSaysSoAndItsSessionsOfferNoChatView() {
         test.core.sessions["m1"] = mutableListOf(fakeSession("s1", "build", peer = PeerKind.AGTERM))
         connect()

@@ -141,6 +141,7 @@ private fun BarMenu(
         onDuplicate = onDuplicate,
         noChatOn = session.noChatOn,
         ended = session.ended,
+        chatViewItem = session.chatViewItem,
     )
     if (confirming) {
         EndSessionDialog(

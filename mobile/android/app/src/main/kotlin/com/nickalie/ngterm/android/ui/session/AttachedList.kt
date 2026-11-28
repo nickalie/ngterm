@@ -90,6 +90,7 @@ fun AttachedList(
                             onDuplicate = { onDuplicate(session.key) },
                             noChatOn = session.noChatOn,
                             ended = session.ended,
+                            chatViewItem = session.chatViewItem,
                         )
                     },
                 ) { Status(session) }

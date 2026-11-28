@@ -82,6 +82,7 @@ internal fun SessionEntry(
                 onDuplicate = { actions.onDuplicate(session.id) },
                 chatView = line.chatView,
                 noChatOn = line.noChatOn,
+                chatViewItem = line.chatViewItem,
                 onChatView = { on -> actions.onChatView(session.id, on) },
                 onRename = { actions.onRename(session.id) },
                 onEnd = onAskEnd,
@@ -155,6 +156,7 @@ private fun SessionMenu(
     onDuplicate: () -> Unit,
     chatView: Boolean,
     noChatOn: String?,
+    chatViewItem: Boolean,
     onChatView: (Boolean) -> Unit,
     onRename: () -> Unit,
     onEnd: () -> Unit,
@@ -191,9 +193,11 @@ private fun SessionMenu(
                     open = false
                     onDuplicate()
                 }
-                ChatViewItem(chatView, noChatOn) { on ->
-                    open = false
-                    onChatView(on)
+                if (chatViewItem) {
+                    ChatViewItem(chatView, noChatOn) { on ->
+                        open = false
+                        onChatView(on)
+                    }
                 }
             }
             DropdownMenuItem(

@@ -189,6 +189,42 @@ class ChatModeTest {
     }
 
     @Test
+    fun withTheSettingOffNoMenuOffersChatViewAndASessionsOwnChoiceWaitsUntilItIsOn() {
+        bed.attach("p1")
+        val model = model()
+        model.open(bed.key)
+        val list =
+            ViewModelProvider(models, viewModelFactory { initializer { SessionsViewModel(bed.test.graph, "m1") } })[
+                SessionsViewModel::class.java,
+            ]
+        val line = {
+            val ready = list.state.value as? SessionsUiState.Ready
+            (ready?.sessions?.body() as? SessionsBody.Sessions)?.attached?.singleOrNull()
+        }
+        val bar = {
+            model.state.value.sessions
+                .singleOrNull()
+        }
+        bed.show("p1")
+        bed.agent("p1")
+        eventually { bed.view("p1") == PaneView.Chat && line()?.chatViewItem == true && bar()?.chatViewItem == true }
+
+        // a chat view on for this session alone, kept from when the setting was off
+        runBlocking { bed.test.sessionViews.set(bed.key, on = true, default = false) }
+        setChatView(false)
+        eventually { line()?.chatViewItem == false && bar()?.chatViewItem == false }
+        eventually { bed.view("p1") == null && openChats().isEmpty() }
+        assertTrue((model.state.value.open as OpenSession.Live).views.isEmpty())
+
+        // the setting on again: the item and the chat come back, and the session's menu turns it off for it alone
+        setChatView(true)
+        eventually { line()?.chatViewItem == true && bar()?.chatViewItem == true }
+        eventually { bed.view("p1") == PaneView.Chat && openChats() == setOf(bed.ref("p1")) }
+        model.setChatView(bed.key, false)
+        eventually { bed.view("p1") == null && line()?.chatView == false && bar()?.chatView == false }
+    }
+
+    @Test
     fun aSessionsOwnChatViewOverridesTheSettingUntilSetBackToIt() {
         bed.attach("p1")
         val model = model()
@@ -215,7 +251,7 @@ class ChatModeTest {
         // the setting off and back on leaves the session's own choice alone
         setChatView(false)
         setChatView(true)
-        eventually { bed.test.chats.chatViews.value.default }
+        eventually { bed.test.chats.chatViews.value.enabled }
         assertNull(bed.view("p1"))
 
         // on again equals the default: the choice is dropped, and the session follows the setting from then on
@@ -229,17 +265,6 @@ class ChatModeTest {
         }
         setChatView(false)
         eventually { bed.view("p1") == null }
-
-        // with the setting off, a session's menu turns the chat on for it alone
-        model.setChatView(bed.key, true)
-        eventually { bed.view("p1") == PaneView.Chat && openChats() == setOf(bed.ref("p1")) }
-        // the views follow the tap at once; the store's write lands after
-        eventually {
-            runBlocking {
-                bed.test.sessionViews.sessions
-                    .first()
-            } == mapOf(bed.key to true)
-        }
     }
 
     @Test
@@ -259,7 +284,7 @@ class ChatModeTest {
             Thread.sleep(300)
             setChatView(false)
             setChatView(true)
-            eventually { bed.test.chats.chatViews.value.default }
+            eventually { bed.test.chats.chatViews.value.enabled }
             assertNull(bed.view("p1"))
             assertTrue(
                 runBlocking {
@@ -288,7 +313,7 @@ class ChatModeTest {
                     bed.test.panes.shown,
                     SessionChatViews(gated, bed.test.settings.settings),
                 ) { _, items -> items }
-            eventually { chats.chatViews.value.default }
+            eventually { chats.chatViews.value.enabled }
             chats.setChatView(bed.key, false)
             chats.setChatView(bed.key, true)
             // the first tap's write lands after the second tap: the store reads Off for a moment

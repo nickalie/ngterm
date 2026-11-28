@@ -719,12 +719,13 @@ compact                            medium (rail open)               expanded
   the session's own Agent chat view, a menu item with a checkbox at its end, checked while the session's panes running
   an agent show as a chat; TalkBack reads it as a checkbox. In an attached session's menus it says what the panes show:
   unchecked too while one of them shows the terminal picked for it (the view switch, Answer in terminal), and a tap then
-  brings that pane's chat back. It starts at Settings' Agent chat view, and a tap sets the other for that session alone,
-  kept on this device (`SessionChatViews`, the newest 256 sessions); one set back to Settings' value follows Settings
-  again. The menu closes on the tap. On a session whose app has no chat view (agterm's, beside ngterm's on one machine
-  too) it is disabled and unchecked, with "agterm has no chat view" under its label in `bodySmall`, and that session's
-  panes always show their terminal: no view switch, no chat opened, so the composer's commands and uploads never come up
-  there.
+  brings that pane's chat back. It is there only while Settings' Agent chat view is on: off, no menu has it and every
+  pane shows its terminal, a session's own choice kept until the setting is on again. It starts on, and a tap sets the
+  other for that session alone, kept on this device (`SessionChatViews`, the newest 256 sessions); one set back to
+  Settings' value follows Settings again. The menu closes on the tap. On a session whose app has no chat view (agterm's,
+  beside ngterm's on one machine too) it is disabled and unchecked, with "agterm has no chat view" under its label in
+  `bodySmall`, and that session's panes always show their terminal: no view switch, no chat opened, so the composer's
+  commands and uploads never come up there.
 - **The keyboard:** one `TerminalKeyboard` for the view, shared by every pane and the extra-keys row, so a held Ctrl
   stays as the selection moves; the row sits under the panes over the soft keyboard (a held word takes its top line,
   or the bar's title with no row, so it never covers or resizes a pane), and steps aside while every pane
@@ -1164,7 +1165,7 @@ The plan, reviewed against the brief:
   form wins. The core takes it from the next connect or reconnect.
 - **Agents:** Agent chat view, a switch, on by default: a pane running Claude Code or Codex shows as a chat, with the
   terminal one tap away in the session's bar (The view switch, above). Off, a session's panes show their terminal and
-  its bar has no switch. It is the default: a session's More menu sets its own either way (Chat view, above).
+  its bar has no switch, and no menu has Chat view. On, a session's More menu sets its own (Chat view, above).
 - **Notifications:** a switch per kind (Questions, Waiting for you, Finished, Agent notifications, Lost machines;
   with Questions off, a question shows only as its sheet while its session is on screen), in the GitHub build App
   updates last (off, the checks still run and a new version shows only under Updates; turned off, it takes the update

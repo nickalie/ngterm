@@ -39,9 +39,10 @@ enum class PaneView { Terminal, Chat }
 
 /**
  * Which panes show as a chat, and their chats. A pane whose origin announces an agent (`LiveSession.agents`) shows as
- * a chat while its session's chat view is on ([chatViews]: Settings' Agent chat view, unless the session's More menu
- * set its own through [setChatView], kept in [sessionViews]), unless its terminal was picked: by hand ([pick]), or
- * because its chat ended or the origin couldn't open it (a link that is down only defers the open until it is back).
+ * a chat while its session's chat view is on ([chatViews]: Settings' Agent chat view, and while it is on the session's
+ * own choice, set through its More menu's [setChatView] and kept in [sessionViews]), unless its terminal was picked:
+ * by hand ([pick]), or because its chat ended or the origin couldn't open it (a link that is down only defers the open
+ * until it is back).
  * A terminal so picked holds until the pane's next conversation (or the agent leaves); picking the chat again lifts
  * it, and so does turning its session's chat view on. With its session's chat view off every pane shows its
  * terminal, as on a machine whose app has no chat view (agterm: [Connections.sessionPeers]).
@@ -86,7 +87,7 @@ class PaneChats(
     /** How each pane with an agent shows, by pane; a pane not here shows its terminal, with no switch. */
     val views: StateFlow<Map<PaneRef, PaneView>> = viewState.asStateFlow()
 
-    /** Whether each session's panes running an agent show as a chat: the default, and the sessions' own choices. */
+    /** Whether each session's panes running an agent show as a chat: the setting, and the sessions' own choices. */
     val chatViews: StateFlow<ChatViews> = chatViewState.asStateFlow()
 
     /**
@@ -146,7 +147,7 @@ class PaneChats(
         key: SessionKey,
         on: Boolean,
     ) {
-        val default = chatViewState.value.default
+        val default = chatViewState.value.enabled
         if (on) holds.update { held -> held.filterKeys { it.session != key } }
         val choice = Choice(on.takeIf { on != default }, ++lastChoice)
         choices.update { it + (key to choice) }

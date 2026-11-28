@@ -1234,7 +1234,7 @@ publishing. A Windows machine can't be reached, as from Attach Remote.
 ### Agent chat view
 
 A pane running Claude Code or Codex shows as a chat instead of its terminal (Settings ▸ Agents ▸ Agent chat view, on
-by default; a session's More ▸ Chat view sets its own). The agent stays a regular TUI in its pane, which the origin and
+by default; while it is on, a session's More ▸ Chat view sets its own, and while it is off no session has a chat). The agent stays a regular TUI in its pane, which the origin and
 every other viewer see as before; the chat is a second view of it, read from the agent's transcript on the origin
 (`ngtermctl agent chat` on an exec channel, open only while the pane shows as a chat):
 

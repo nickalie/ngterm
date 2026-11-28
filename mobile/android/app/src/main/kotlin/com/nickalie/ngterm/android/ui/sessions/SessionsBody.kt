@@ -25,8 +25,9 @@ fun isMissingCli(reason: String): Boolean {
 
 /**
  * A session as the list shows it: the session, its parent's name when it is a companion, what is under way, whether
- * its panes running an agent show as a chat ([chatView]: its own choice, else Settings'; off too while one of its
- * panes shows the terminal picked for it, as the session's other menus read it), whether Duplicate takes
+ * its panes running an agent show as a chat ([chatView]: off while Settings' is, else its own choice; off too while
+ * one of its panes shows the terminal picked for it, as the session's other menus read it), whether its menu shows
+ * Chat view ([chatViewItem]: Settings' is on), whether Duplicate takes
  * a tap ([canDuplicate]: not while a create is under way), the app without a chat view it is a session of
  * ([noChatOn], its badge word; `null` when its app has one), and that app's badge word when the machine's own app is
  * another ([peer]: an agterm session beside ngterm's on a machine that runs both).
@@ -36,7 +37,8 @@ data class SessionLine(
     val companionOf: String?,
     val attached: Boolean,
     val ending: Boolean,
-    val chatView: Boolean = ChatViews().default,
+    val chatView: Boolean = ChatViews().enabled,
+    val chatViewItem: Boolean = true,
     val duplicating: Boolean = false,
     val canDuplicate: Boolean = true,
     val noChatOn: String? = null,
@@ -141,6 +143,7 @@ private fun MachineSessions.lines(listed: List<RemoteSession>): SessionsBody.Ses
             attached = session.id in attached,
             ending = session.id in ending,
             chatView = chatViews.on(SessionKey(machine.id, session.id)),
+            chatViewItem = chatViews.enabled,
             duplicating = session.id == duplicating,
             canDuplicate = !creating,
             noChatOn = app?.takeUnless { it.offersChat }?.badge,
