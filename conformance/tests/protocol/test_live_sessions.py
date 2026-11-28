@@ -26,7 +26,7 @@ import time
 
 import pytest
 from agterm_conformance import clock
-from agterm_conformance.client import NoResponse
+from agterm_conformance.client import ClientTimeout, NoResponse
 from agterm_conformance.match import (
     WINDOWS,
     assert_absent,
@@ -727,7 +727,7 @@ def _wait_dropped(live, sid, viewer, gen, timeout, between=lambda: None):
     while find_session(live.tree(), sid).get("presenters") is not None:
         assert clock.monotonic() < deadline, f"the viewer was not dropped within {timeout}s"
         between()
-        with contextlib.suppress(OSError):
+        with contextlib.suppress(OSError, ClientTimeout):
             viewer.send({"kind": "ack", "gen": gen, "rev": 0})
 
 
@@ -882,7 +882,7 @@ def test_viewers_that_stop_reading_together_are_dropped_while_a_reading_one_gets
                 time.sleep(0.5)
                 # as in _wait_dropped: a sign of life, so the heartbeat's silence bound cannot drop them first
                 for viewer, gen in stalled:
-                    with contextlib.suppress(OSError):
+                    with contextlib.suppress(OSError, ClientTimeout):
                         viewer.send({"kind": "ack", "gen": gen, "rev": 0})
                 notify(f"{len(sent):04d}{BIG_NOTIFY_BODY}")
             for viewer, _ in stalled:

@@ -167,13 +167,23 @@ class PipeConnection:
         if error == ERROR_IO_PENDING:
             wait_ms = INFINITE if self._timeout is None else max(0, int(self._timeout * 1000))
             if _winapi.WaitForMultipleObjects([overlapped.event], False, wait_ms) == WAIT_TIMEOUT:
-                overlapped.cancel()
-                try:
-                    overlapped.GetOverlappedResult(True)
-                except OSError:
-                    pass
-                raise TimeoutError("timed out")
+                return self._cancel(overlapped)
         return overlapped.GetOverlappedResult(True)
+
+    @staticmethod
+    def _cancel(overlapped: Any) -> tuple[int, int]:
+        """Cancels a call past its timeout. A call that completed before the cancel keeps its bytes; else
+        `TimeoutError`."""
+        overlapped.cancel()
+        try:
+            transferred, error = overlapped.GetOverlappedResult(True)
+        except OSError:
+            raise TimeoutError("timed out") from None
+        if error == ERROR_OPERATION_ABORTED:
+            if not transferred:
+                raise TimeoutError("timed out")
+            error = 0
+        return transferred, error
 
     def sendall(self, data: bytes) -> None:
         import _winapi
@@ -184,7 +194,7 @@ class PipeConnection:
                 overlapped, error = _winapi.WriteFile(self._require(), view, overlapped=True)
                 written, error = self._finish(overlapped, error)
             except OSError as failure:
-                if failure.winerror in PIPE_GONE:
+                if getattr(failure, "winerror", None) in PIPE_GONE:
                     raise BrokenPipeError(failure.errno, failure.strerror) from None
                 raise
             if error in PIPE_GONE:
@@ -200,7 +210,7 @@ class PipeConnection:
             overlapped, error = _winapi.ReadFile(self._require(), size, overlapped=True)
             _, error = self._finish(overlapped, error)
         except OSError as failure:
-            if failure.winerror in PIPE_GONE:
+            if getattr(failure, "winerror", None) in PIPE_GONE:
                 return b""
             raise
         if error in PIPE_GONE:

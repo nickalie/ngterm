@@ -4,6 +4,7 @@ pipe itself (the client's waits, timeouts and end-of-stream; the listener the fa
 import sys
 import threading
 import time
+import types
 from pathlib import Path
 
 import pytest
@@ -138,3 +139,44 @@ def test_closing_the_listener_wakes_its_accept(tmp_path: Path) -> None:
     listener.close()
     thread.join(5)
     assert not thread.is_alive() and failed
+
+
+class _LateOverlapped:
+    """An overlapped read that completes between the wait's timeout and the cancel, or that the cancel aborts."""
+
+    event = 0
+
+    def __init__(self, data: bytes, error: int) -> None:
+        self._data = data
+        self._error = error
+
+    def cancel(self) -> None:
+        pass
+
+    def GetOverlappedResult(self, wait: bool) -> tuple[int, int]:  # noqa: N802 - `_winapi`'s name
+        return len(self._data), self._error
+
+    def getbuffer(self) -> bytes:
+        return self._data
+
+
+def _pipe_whose_read_times_out(monkeypatch, data: bytes, error: int) -> transport.PipeConnection:
+    fake = types.SimpleNamespace(
+        ReadFile=lambda handle, size, overlapped: (_LateOverlapped(data, error), transport.ERROR_IO_PENDING),
+        WaitForMultipleObjects=lambda events, wait_all, ms: transport.WAIT_TIMEOUT,
+    )
+    monkeypatch.setitem(sys.modules, "_winapi", fake)
+    pipe = transport.PipeConnection(1)
+    pipe.settimeout(0.1)
+    return pipe
+
+
+def test_a_pipe_read_that_completes_before_its_cancel_keeps_its_bytes(monkeypatch) -> None:
+    pipe = _pipe_whose_read_times_out(monkeypatch, b"frame\n", 0)
+    assert pipe.recv(100) == b"frame\n"
+
+
+def test_a_pipe_read_that_the_cancel_aborts_times_out(monkeypatch) -> None:
+    pipe = _pipe_whose_read_times_out(monkeypatch, b"", transport.ERROR_OPERATION_ABORTED)
+    with pytest.raises(TimeoutError):
+        pipe.recv(100)
