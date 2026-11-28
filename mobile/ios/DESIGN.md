@@ -594,13 +594,13 @@ compact: the selected pane alone                regular: the origin's split
   its own from a session's window: Sessions, above), Open in New Window (where the device has windows), Chat view,
   and End session, which confirms ("End api?", as the sessions list does). A session that ended has no Duplicate
   session or Chat view, as its row menu, whether or not it shows a scratch.
-- **Chat view** (`ChatViewToggle`, in every session's menu: More, and a machine's list's context menu): the session's
-  own Agent chat view, a toggle the system's menu draws with a checkmark while the session's panes running an agent
-  show as a chat. It starts at Settings' Agent chat view, and a tap sets the other for that session alone, kept on
+- **Chat view** (`ChatViewToggle`, in every live session's menu: More, and a machine's list's context menu): the
+  session's own Agent chat view, a toggle the system's menu draws with a checkmark while the session's panes running an
+  agent show as a chat. It starts at Settings' Agent chat view, and a tap sets the other for that session alone, kept on
   this device (`session-chat-views.json`, the newest 256 sessions); one set back to Settings' value follows Settings
-  again. A choice the store can't write holds until the app ends. On an agterm session (on a Mac that runs both too),
-  as agterm has no chat view, it is off and takes no tap, its subtitle saying "agterm has no chat view"; its panes
-  always show their terminal, with no view switch.
+  again. A choice the store can't write holds until the app ends. On an agterm session (on a Mac that runs both too), as
+  agterm has no chat view, it is off and takes no tap, its subtitle saying "agterm has no chat view"; its panes always
+  show their terminal, with no view switch.
 - **HUD:** the origin's HUD as a strip under the toolbar on the secondary ground (a spinner when the origin runs one,
   its message and its detail), in the app's colors, not the desktop's; announced as it changes, and left out below
   320 pt of height (a phone on its side with the keyboard up), where it would take the terminal's last rows.

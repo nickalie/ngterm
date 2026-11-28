@@ -359,15 +359,15 @@ machine is the subject: the list is quiet rows on the ground, not cards, since a
   takes no taps; a failed create or attach is a snackbar in the core's words, and the list stays (a session created
   but not attached shows in it). Only this device's own New session or Duplicate claims the lead: a session opened
   from a row keeps the Take control cover.
-- **Duplicate session** (every session's More menu: a machine's list, the attached list, the session view's bar) asks
-  nothing: the machine copies the session as desktop's Duplicate does (a fresh shell in its focused directory, right
-  after it, named by the machine; a companion's copy is a session of its own, and a parent's companions are not
+- **Duplicate session** (every live session's More menu: a machine's list, the attached list, the session view's bar)
+  asks nothing: the machine copies the session as desktop's Duplicate does (a fresh shell in its focused directory,
+  right after it, named by the machine; a companion's copy is a session of its own, and a parent's companions are not
   copied), and the copy lands as a one-tap New session's does: attached, opened, in control. While it runs the source
   says "Duplicating" with a small spinner in place of its status (on its row in either list, or in the bar's state
   line), and every Duplicate session item and New session, on every screen, take no taps: one create at a time. A
   failure is a snackbar in the core's words and the screen stays. From the Sessions destination the copy replaces the
-  source in the view, unless the view has moved on meanwhile (another session, the list, another destination): the
-  copy then waits attached in the list and claims no lead.
+  source in the view, unless the view has moved on meanwhile (another session, the list, another destination): the copy
+  then waits attached in the list and claims no lead.
 - **New named session:** a long press on New session (TalkBack's action "New named session") opens a dialog over the
   list: one optional Name field ("Optional: build-01 names it when blank"), Create session and Cancel. While the
   machine creates and lists it the button says Creating with a spinner and the field holds still; Cancel closes the
@@ -715,16 +715,16 @@ compact                            medium (rail open)               expanded
 - **More:** Detach (at once: it goes on running there, and the view closes), Duplicate session (the copy opens in its
   place, as on a machine's list), Chat view and End session (in the error color, confirmed as on a machine's list).
   A session that ended has no Duplicate session or Chat view, as its row menu, whether or not it shows a scratch.
-- **Chat view** (`ChatViewItem`, in every session's More menu: the bar's, the attached list's, a machine's list): the
-  session's own Agent chat view, a menu item with a checkbox at its end, checked while the session's panes running an
-  agent show as a chat; TalkBack reads it as a checkbox. In an attached session's menus it says what the panes show:
-  unchecked too while one of them shows the terminal picked for it (the view switch, Answer in terminal), and a tap
-  then brings that pane's chat back. It starts at Settings' Agent chat view, and a tap sets the
-  other for that session alone, kept on this device (`SessionChatViews`, the newest 256 sessions); one set back to
-  Settings' value follows Settings again. The menu closes on the tap. On a session whose app has no chat view
-  (agterm's, beside ngterm's on one machine too) it is disabled and unchecked, with "agterm has no chat view" under its
-  label in `bodySmall`, and that session's panes always show their terminal: no view switch, no chat opened, so the composer's commands and uploads
-  never come up there.
+- **Chat view** (`ChatViewItem`, in every live session's More menu: the bar's, the attached list's, a machine's list):
+  the session's own Agent chat view, a menu item with a checkbox at its end, checked while the session's panes running
+  an agent show as a chat; TalkBack reads it as a checkbox. In an attached session's menus it says what the panes show:
+  unchecked too while one of them shows the terminal picked for it (the view switch, Answer in terminal), and a tap then
+  brings that pane's chat back. It starts at Settings' Agent chat view, and a tap sets the other for that session alone,
+  kept on this device (`SessionChatViews`, the newest 256 sessions); one set back to Settings' value follows Settings
+  again. The menu closes on the tap. On a session whose app has no chat view (agterm's, beside ngterm's on one machine
+  too) it is disabled and unchecked, with "agterm has no chat view" under its label in `bodySmall`, and that session's
+  panes always show their terminal: no view switch, no chat opened, so the composer's commands and uploads never come up
+  there.
 - **The keyboard:** one `TerminalKeyboard` for the view, shared by every pane and the extra-keys row, so a held Ctrl
   stays as the selection moves; the row sits under the panes over the soft keyboard (a held word takes its top line,
   or the bar's title with no row, so it never covers or resizes a pane), and steps aside while every pane
