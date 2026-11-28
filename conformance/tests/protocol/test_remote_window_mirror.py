@@ -1,8 +1,9 @@
-"""A remote window that mirrors the catalog of a real `ngterm-headless` (`remote_origin`, behind the harness's own sshd
-on loopback): the window's `remote` node goes `connected` with the server's sessions as its rows, a session made,
-renamed or closed on the server shows in the mirror, a server that stops answering shows `disconnected` and the window
-connects again once it answers, and a second open of the server answers the window that already shows it. A command
-that makes or changes rows in the remote window runs on the server, and the window shows its outcome once the catalog
+"""A remote window that mirrors the catalog of a real `ngterm-headless` (`remote_origin`: behind the harness's own sshd
+on loopback, or its stand-in ssh on Windows): the window's `remote` node goes `connected` with the server's sessions as
+its rows, a session made, renamed or closed on the server shows in the mirror, a server that stops answering shows
+`disconnected` and the window connects again once it answers, and a second open of the server answers the window that
+already shows it.
+A command that makes or changes rows in the remote window runs on the server, and the window shows its outcome once the catalog
 brings it; a command that would make a shell or a row on this machine is refused there, and every one of them runs as
 before in a local window. The CLI cases give the actions as a user does: a made row is selected when it arrives, an
 action while the server is not connected is refused and never sent later, a reply lost in flight reads `unknown`
@@ -11,10 +12,14 @@ either side.
 
 The remote window is upstream's v0.42.0 feature, and test_remote_window.py keeps its since("0.42.0") cases. These cases
 need a Live origin in any login shell, which only the Rust build claims (`live-any-shell`), so the reference skips them.
+On Windows the origin's ssh is the harness's stand-in (`remote_origin`), and the cases that stop the server with
+SIGSTOP need a POSIX host (`STOPS_THE_SERVER`): Windows skips them as unsupported, as its build claims no
+`posix-command-line`.
 """
 
 import os
 import signal
+import sys
 
 import pytest
 from agterm_conformance import clock
@@ -31,13 +36,16 @@ from agterm_conformance.remote_origin import ORIGIN_HOST
 from agterm_conformance.wait import wait_until
 
 pytestmark = [
-    pytest.mark.requires("posix-command-line", reason="the private sshd uses a POSIX shell"),
     pytest.mark.requires("live-any-shell", reason="ngterm-headless runs every session Live, in any login shell"),
     pytest.mark.parametrize("remote_origin", ["headless"], indirect=True),
 ]
 
 # The window's first snapshot comes after an ssh `version` probe and an ssh catalog stream.
 CONNECT = 60.0
+# A case that stops the server with SIGSTOP, which a Windows host does not have.
+STOPS_THE_SERVER = pytest.mark.requires(
+    "posix-command-line", reason="the case stops the server with SIGSTOP, which only a POSIX host has"
+)
 # The catalog stream's silence limit (35 s) with room for a loaded host.
 SILENCE = 75.0
 # After the server answers again: the next retry (at most 30 s away), its probe and its snapshot.
@@ -132,6 +140,7 @@ def test_a_session_made_renamed_or_closed_on_the_server_shows_in_the_mirror(remo
     assert sid in session_ids(_tree(viewer, window))
 
 
+@STOPS_THE_SERVER
 @pytest.mark.covers("window.remote.open", "window.list", "field:window.remote")
 def test_a_server_that_stops_answering_shows_disconnected_then_connects_again(remote_origin, remote_viewer, mirror):
     """The server stopped (SIGSTOP) keeps its ssh connection open and says nothing: the stream's silence limit ends
@@ -161,15 +170,13 @@ def test_a_server_that_stops_answering_shows_disconnected_then_connects_again(re
 
 
 @pytest.mark.covers("window.remote.open", "window.list")
-def test_a_second_open_of_the_server_answers_the_window_that_shows_it(remote_viewer, mirror):
+def test_a_second_open_of_the_server_answers_the_window_that_shows_it(remote_origin, remote_viewer, mirror):
     """The same host answers its window. Another destination that reaches the same server (`USER@HOST`) answers the
     window that already shows that catalog, and the window it opened for it goes."""
-    import pwd
-
     viewer = remote_viewer
     window, _ = mirror
     assert assert_ok(viewer.request("window.remote.open", host=ORIGIN_HOST))["id"] == window
-    alias = f"{pwd.getpwuid(os.getuid()).pw_name}@{ORIGIN_HOST}"
+    alias = f"{remote_origin.user}@{ORIGIN_HOST}"
     assert assert_ok(viewer.request("window.remote.open", host=alias))["id"] == window
     wait_until(lambda: _remote_windows(viewer) == [window])
     assert _state(viewer, window) == "connected"
@@ -464,6 +471,14 @@ def test_a_scratch_shown_or_hidden_in_a_remote_window_runs_on_the_server(adapter
     _settled(viewer, window, origin, lambda tree, _: made not in session_ids(tree))
 
 
+def _joined_echo(head, tail):
+    """A line for the origin's login shell that prints `head` and `tail` joined, so only its output matches, never
+    its echo: PowerShell on Windows, a POSIX shell elsewhere."""
+    if sys.platform == "win32":
+        return f"Write-Output ('{head}' + '{tail}')\n"
+    return f"printf '%s%s\\n' {head} {tail}\n"
+
+
 def _scratch_text(cli, sid, *where):
     result = cli("session", "text", "--all", "--pane", "scratch", "--target", sid, *where, "--json")
     return result.json()["result"]["text"] if result.returncode == 0 else ""
@@ -484,11 +499,10 @@ def test_a_scratch_in_a_remote_window_is_the_servers_scratch_both_ways(adapter, 
             viewer, window, origin,
             lambda tree, served: find_session(served, made)["scratch"] and find_session(tree, made)["scratch"],
         )
-        # printf joins the halves, so only the command's output matches, never its echo.
-        _done(server_cli("session", "type", "--pane", "scratch", "--target", made, "printf '%s%s\\n' FROM- SERVER\n"))
+        _done(server_cli("session", "type", "--pane", "scratch", "--target", made, _joined_echo("FROM-", "SERVER")))
         wait_until(lambda: "FROM-SERVER" in _scratch_text(cli, made, "--window", window), timeout=CONNECT)
         _done(cli("session", "type", "--pane", "scratch", "--target", made, "--window", window,
-                  "printf '%s%s\\n' FROM- VIEWER\n"))
+                  _joined_echo("FROM-", "VIEWER")))
         wait_until(lambda: "FROM-VIEWER" in _scratch_text(server_cli, made), timeout=CONNECT)
         wait_until(lambda: "FROM-VIEWER" in _scratch_text(cli, made, "--window", window), timeout=CONNECT)
     finally:
@@ -561,6 +575,7 @@ def test_the_still_local_commands_are_refused_in_a_remote_window_and_change_noth
     assert "operations" not in after["tree"]["remote"], after["tree"]["remote"]
 
 
+@STOPS_THE_SERVER
 @pytest.mark.covers("cli:session new", "cli:session rename", "cli:workspace new", "session.new", "session.rename")
 def test_an_action_while_the_server_is_not_connected_is_refused_and_never_sent(
     adapter, remote_origin, remote_viewer, mirror
@@ -594,6 +609,7 @@ def test_an_action_while_the_server_is_not_connected_is_refused_and_never_sent(
         _close_on_origin(origin, probe)
 
 
+@STOPS_THE_SERVER
 @pytest.mark.covers(
     "cli:session rename", "cli:session new", "cli:window remote dismiss", "window.remote.dismiss",
     "field:tree.session.pending", "field:window.remote",

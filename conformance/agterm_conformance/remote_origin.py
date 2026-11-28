@@ -1,7 +1,12 @@
-"""Another machine a viewer attaches remote sessions from, on loopback (POSIX hosts only): a second instance of the build
-(`instance`, Live on) or the staged `ngterm-headless` (`headless`), each on its own private root, behind an unprivileged
-`sshd` of the harness's own (`loopback_ssh.LoopbackMachine`) and a TCP proxy whose connections a test cuts, as a lost
-network would (`SeveringProxy`).
+"""Another machine a viewer attaches remote sessions from, on loopback: a second instance of the build (`instance`, Live
+on) or the staged `ngterm-headless` (`headless`), each on its own private root. On a POSIX host it is behind an
+unprivileged `sshd` of the harness's own (`loopback_ssh.LoopbackMachine`) and a TCP proxy whose connections a test cuts,
+as a lost network would (`SeveringProxy`).
+
+A Windows host runs no unprivileged sshd, so there the viewer's `ssh` is a stand-in that runs the remote command on
+this machine (`ssh_stand_in.LocalOriginSsh`): Git Bash runs it with the origin's environment, the staged CLI early on
+PATH and the origin's state directory. The commands reach the origin as they reach a Windows origin over OpenSSH, but
+there is no connection to cut (`RemoteOrigin.sever`) and no sshd to stop.
 
 A login gets the origin's HOME and state directory. Its PATH starts with `~/.local/bin`, which holds the build's CLI.
 This order keeps the account's installed CLI out of the test. A CLI on sshd's bare PATH still blocks the origin.
@@ -20,6 +25,7 @@ The sshd setup and the proxy are ported from the mobile e2e test's support code
 
 from __future__ import annotations
 
+import getpass
 import os
 import shutil
 import socket
@@ -32,12 +38,14 @@ import pytest
 
 from agterm_conformance import llvm_profiles
 from agterm_conformance.loopback_ssh import LOGIN_PATH, LoopbackMachine, SshClient, find_openssh
+from agterm_conformance.ssh_stand_in import LocalOriginSsh
 
 if TYPE_CHECKING:
     from collections.abc import Sequence
 
     from agterm_conformance.impls.base import Adapter, Instance
 
+WINDOWS = sys.platform == "win32"
 ORIGIN_HOST = "origin"
 KINDS = ("instance", "headless")
 HEADLESS_PROGRAM = "ngterm-headless"
@@ -206,7 +214,7 @@ class RemoteOrigin:
         self.kind = kind
         self.host = ORIGIN_HOST
         self.instance: Instance | None = None
-        self.client: SshClient | None = None
+        self.client: SshClient | LocalOriginSsh | None = None
         self.machine: LoopbackMachine | None = None
         self.proxy: SeveringProxy | None = None
 
@@ -217,22 +225,21 @@ class RemoteOrigin:
         return [self.client.bin]
 
     def start(self) -> RemoteOrigin:
-        if sys.platform == "win32":
-            pytest.skip("the remote origin is POSIX only: a Windows host runs no unprivileged sshd")
-        found, reason = find_openssh()
-        require("start the origin's sshd", reason)
+        shell = self._git_bash() if WINDOWS else None
+        found: dict[str, str | None] = {}
+        if not WINDOWS:
+            found, reason = find_openssh()
+            require("start the origin's sshd", reason)
         ctl = self.adapter.ctl_path
         require(
             f"install {self.adapter.ctl_name} on the origin",
             None if ctl is not None else f"{self.adapter.name} has no {self.adapter.ctl_name}: pass --ctl",
         )
-        installed = shutil.which(self.adapter.ctl_name, path=LOGIN_PATH)
-        require(
-            f"install {self.adapter.ctl_name} on the origin",
-            None
-            if installed is None
-            else f"{installed} comes before the origin's ~/.local/bin on a login's PATH: uninstall it to test {ctl}",
-        )
+        assert ctl
+        if not WINDOWS:
+            installed = shutil.which(self.adapter.ctl_name, path=LOGIN_PATH)
+            shadowed = f"{installed} comes before the origin's ~/.local/bin on a login's PATH: uninstall it to test {ctl}"
+            require(f"install {self.adapter.ctl_name} on the origin", None if installed is None else shadowed)
         program = None
         if self.kind == "headless":
             program = headless_program(self.adapter)
@@ -240,13 +247,25 @@ class RemoteOrigin:
                 f"launch the staged {HEADLESS_PROGRAM}",
                 None if program is not None else f"no executable {HEADLESS_PROGRAM} beside {self.adapter.bin}",
             )
-        sshd, ssh, keygen = found["sshd"], found["ssh"], found["ssh-keygen"]
-        assert sshd and ssh and keygen and ctl
-        self.client = SshClient(self.root, ssh, keygen)
+        if shell is not None:
+            self._launch(program)
+            self.client = LocalOriginSsh(self.root, ORIGIN_HOST, shell, self.login_env())
+        else:
+            self._serve_over_sshd(found, ctl, program)
+        return self
+
+    def _launch(self, program: Path | None) -> None:
         if program is not None:
             self.instance = launch_headless(self.adapter, program)
         else:
             self.instance = self.adapter.launch(settings=LIVE_SETTINGS)
+
+    def _serve_over_sshd(self, found: dict[str, str | None], ctl: Path, program: Path | None) -> None:
+        sshd, ssh, keygen = found["sshd"], found["ssh"], found["ssh-keygen"]
+        assert sshd and ssh and keygen
+        self.client = SshClient(self.root, ssh, keygen)
+        self._launch(program)
+        assert self.instance is not None
         self.machine = LoopbackMachine(
             self.root, ORIGIN_HOST, self.client.public_key, env=self.login_env(), home=self.instance.home
         )
@@ -255,22 +274,58 @@ class RemoteOrigin:
         self.proxy = SeveringProxy(self.machine.port)
         self.client.add(self.machine, port=self.proxy.port)
         self.client.warm(self.machine)
-        return self
+
+    @staticmethod
+    def _git_bash() -> str:
+        """Git for Windows' `bin\\bash.exe` beside the panes' `sh.exe`: the shell of the Windows origin's logins."""
+        from agterm_conformance.impls.base import LaunchError, posix_shell
+
+        try:
+            bash = os.path.join(os.path.dirname(posix_shell()), "bash.exe")
+        except LaunchError as error:
+            bash, reason = "", str(error)
+        else:
+            reason = None if os.path.isfile(bash) else f"no Git Bash beside the panes' sh: {bash}"
+        require("run the origin's logins in Git Bash", reason)
+        return bash
 
     def login_env(self) -> dict[str, str]:
-        """The login gets the private CLI first, the origin's state directory, and the coverage profile destination."""
+        """The login gets the private CLI first, the origin's state directory, and the coverage profile destination.
+        On Windows this is the whole environment of the stand-in's shell: the origin's own without the app's variables,
+        the staged CLI's directory early on PATH, and Git Bash's path conversion off, so the CLI gets its words as
+        they are."""
         assert self.instance is not None
+        login_bin = os.fspath(self.instance.home / ".local" / "bin")
         env = {
             self.adapter.variable("STATE_DIR"): os.fspath(self.instance.state_dir),
-            "PATH": os.pathsep.join((os.fspath(self.instance.home / ".local" / "bin"), LOGIN_PATH)),
+            "PATH": os.pathsep.join((login_bin, LOGIN_PATH)),
         }
+        if WINDOWS:
+            env.update(self._windows_login(login_bin))
         if (profile := self.instance.env.get(llvm_profiles.PROFILE_VARIABLE)) is not None:
             env[llvm_profiles.PROFILE_VARIABLE] = profile
         return env
 
+    def _windows_login(self, login_bin: str) -> dict[str, str]:
+        assert self.instance is not None and self.adapter.ctl_path is not None
+        prefix = self.adapter.env_prefix
+        env = {name: value for name, value in self.instance.env.items() if not name.startswith(prefix)}
+        env["PATH"] = os.pathsep.join((login_bin, os.fspath(self.adapter.ctl_path.parent), env.get("PATH", "")))
+        return {**env, "MSYS_NO_PATHCONV": "1", "MSYS2_ARG_CONV_EXCL": "*"}
+
+    @property
+    def user(self) -> str:
+        """The account a destination `USER@HOST` names to reach the origin."""
+        if WINDOWS:
+            return getpass.getuser()
+        import pwd
+
+        return pwd.getpwuid(os.getuid()).pw_name
+
     def sever(self) -> None:
-        """Cuts every ssh connection open to the origin now; sshd, the origin and later connections carry on."""
-        assert self.proxy is not None, "the remote origin has not started"
+        """Cuts every ssh connection open to the origin now; sshd, the origin and later connections carry on. Not on
+        Windows: the stand-in ssh holds no connection to cut."""
+        assert self.proxy is not None, "the remote origin has no proxy: it has not started over an sshd"
         self.proxy.sever()
 
     def stop(self) -> None:

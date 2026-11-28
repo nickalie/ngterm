@@ -72,6 +72,10 @@ and `remote_origin.machine.unanswered()` is a block in which sshd answers no new
 The origin puts its private CLI first on the login PATH, before directories that the viewer appends.
 Without OpenSSH's server or the staged `ngterm-headless`, the tests skip with a reason.
 A CLI installed on sshd's bare PATH also stops the tests. Under `CI`, these cases end the run with exit 2.
+Windows runs no unprivileged sshd. There the viewer's ssh is a stand-in (`ssh_stand_in.LocalOriginSsh`) that runs the
+remote command in Git Bash with the origin's environment, so a Windows viewer reaches a Windows origin. It has no
+proxy and no sshd: a test that severs links, stops sshd or stops the origin with SIGSTOP requires
+`posix-command-line`, so Windows skips it as unsupported.
 
 ## Markers
 

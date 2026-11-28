@@ -364,6 +364,57 @@ def test_an_unknown_kind_is_refused(adapter, tmp_path):
         RemoteOrigin(adapter, tmp_path, "agterm")
 
 
+@pytest.fixture
+def as_windows(monkeypatch: pytest.MonkeyPatch) -> None:
+    """The origin starts as on a Windows host, with `/bin/sh` for Git Bash and no OpenSSH looked for."""
+    monkeypatch.setattr(remote_origin, "WINDOWS", True)
+    monkeypatch.setattr(RemoteOrigin, "_git_bash", staticmethod(lambda: "/bin/sh"))
+    monkeypatch.setattr(remote_origin, "find_openssh", lambda: pytest.fail("a Windows origin looks for no OpenSSH"))
+
+
+def test_a_windows_origins_ssh_runs_a_login_in_its_shell_with_the_origins_state_and_the_staged_cli(
+    roots, adapter, fake_ctl, tmp_path, as_windows, monkeypatch
+):
+    monkeypatch.setenv("AGTERM_STATE_DIR", "/the-viewers-own")
+    started = RemoteOrigin(adapter, tmp_path / "world")
+    try:
+        started.start()
+        assert (started.machine, started.proxy) == (None, None)
+        [folder] = started.viewer_path
+        ssh = shutil.which("ssh", path=os.fspath(folder))
+        assert ssh is not None
+        destination = f"{started.user}@{ORIGIN_HOST}"
+        line = """'/bin/sh' '-c' 'PATH="$PATH:$HOME/.local/bin" && agtermctl live tree'"""
+        result = subprocess.run(
+            [ssh, "-T", "-o", "BatchMode=yes", destination, line], capture_output=True, text=True, timeout=60
+        )
+        assert result.stdout.splitlines() == ["ctl live tree", str(started.instance.state_dir), "none"], result.stderr
+        login = started.login_env()
+        assert [name for name in login if name.startswith(adapter.env_prefix)] == ["AGTERM_STATE_DIR"]
+        login_bin = str(started.instance.home / ".local" / "bin")
+        assert login["PATH"].split(os.pathsep)[:2] == [login_bin, str(fake_ctl.parent)]
+        assert (login["HOME"], login["MSYS_NO_PATHCONV"], login["MSYS2_ARG_CONV_EXCL"]) == (
+            str(started.instance.home), "1", "*",
+        )
+        assert started.client.invocations() == [["-T", "-o", "BatchMode=yes", destination, line]]
+        with pytest.raises(AssertionError, match="not started over an sshd"):
+            started.sever()
+    finally:
+        started.stop()
+    assert started.instance is None
+
+
+def test_a_windows_host_without_git_bash_ends_a_ci_run_naming_the_step(roots, adapter, tmp_path, monkeypatch):
+    monkeypatch.setattr(remote_origin, "WINDOWS", True)
+    monkeypatch.setattr(base, "posix_shell", lambda: os.fspath(tmp_path / "git" / "bin" / "sh.exe"))
+    monkeypatch.setenv("CI", "true")
+    with pytest.raises(pytest.exit.Exception) as raised:
+        RemoteOrigin(adapter, tmp_path / "world").start()
+    assert raised.value.returncode == 2
+    assert str(raised.value.msg).startswith("remote origin: run the origin's logins in Git Bash: no Git Bash beside")
+    assert roots == []
+
+
 def _ssh(origin: RemoteOrigin, *command: str, **options) -> subprocess.Popen[str]:
     return subprocess.Popen(
         [origin.client.bin / "ssh", "-T", "-o", "BatchMode=yes", ORIGIN_HOST, *command],

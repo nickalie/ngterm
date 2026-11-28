@@ -244,6 +244,27 @@ def test_the_remote_window_pool_cases_skip_as_a_divergence_without_posix_command
     assert result.ret == pytest.ExitCode.OK
 
 
+def test_on_windows_only_the_mirror_cases_that_stop_the_server_skip_and_must_pass_excuses_them(
+    pytester: pytest.Pytester, monkeypatch: pytest.MonkeyPatch, bin_path: Path
+) -> None:
+    windows = Profile(parity_level="999.0.0", capabilities=frozenset({"live-any-shell", "cmd-command-line"}))
+    monkeypatch.setattr(RustAdapter, "profile", property(lambda _: windows))
+    source = Path(__file__).resolve().parents[1] / "tests/protocol/test_remote_window_mirror.py"
+    pytester.makepyfile(test_remote_window_mirror=source.read_text())
+    stops = ("stops_answering", "not_connected", "lost_reply")
+    result = pytester.runpytest(
+        "--impl", "rust", "--bin", str(bin_path), "--must-pass", "live-any-shell", "-rs",
+        "-k", " or ".join(stops), "--nodeid-report", "records.jsonl",
+    )
+    outcomes = result.parseoutcomes()
+    assert (outcomes.get("skipped"), outcomes.get("passed"), outcomes.get("failed")) == (3, None, None), outcomes
+    result.stdout.fnmatch_lines(["*test_remote_window_mirror.py*unsupported: rust lacks posix-command-line*"] * 3)
+    records = [json.loads(line) for line in (pytester.path / "records.jsonl").read_text().splitlines()[1:]]
+    problems = [record["problem"] for record in records if record.get("kind") == "must-pass"]
+    # every case but the three is deselected here, so must-pass names those; the three are excused
+    assert problems and not [problem for problem in problems if any(stop in problem for stop in stops)], problems
+
+
 def test_scrub_environ_prefixes() -> None:
     environ = {
         "AGTERM_SOCKET": "/s",
