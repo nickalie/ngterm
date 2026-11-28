@@ -326,17 +326,19 @@ import sys
 
 kernel32 = ctypes.WinDLL("kernel32", use_last_error=True)
 kernel32.FreeConsole()
-if not kernel32.AttachConsole(int(sys.argv[1])):
-    sys.exit(2)
+pid = int(sys.argv[1])
+if not kernel32.AttachConsole(pid):
+    sys.exit(f"AttachConsole: error {ctypes.get_last_error()}")
 kernel32.SetConsoleCtrlHandler(None, True)
-sys.exit(0 if kernel32.GenerateConsoleCtrlEvent(1, 0) else 3)
+if not kernel32.GenerateConsoleCtrlEvent(1, pid):
+    sys.exit(f"GenerateConsoleCtrlEvent: error {ctypes.get_last_error()}")
 """
 
 
-def console_ctrl_break(pid: int, timeout: float) -> bool:
-    """Sends Ctrl+Break to every process on the console of process `pid`, the quit of a console program that has no
-    window (`ngterm-headless`). Not Ctrl+C: a process can start with Ctrl+C ignored, which its children inherit. A
-    helper with no console of its own sends it. False when the helper could not send it."""
+def console_ctrl_break(pid: int, timeout: float) -> str | None:
+    """Sends Ctrl+Break to the process group of process `pid`, which leads it on a console of its own: the quit of a
+    console program that has no window (`ngterm-headless`). Not Ctrl+C, which a process group starts with ignored. A
+    helper with no console of its own sends it. None once sent, else why it was not."""
     from agterm_conformance import clock
 
     sent = clock.run(
@@ -346,7 +348,9 @@ def console_ctrl_break(pid: int, timeout: float) -> bool:
         capture_output=True,
         creationflags=subprocess.DETACHED_PROCESS,
     )
-    return sent.returncode == 0
+    if sent.returncode == 0:
+        return None
+    return f"exit {sent.returncode}: {sent.stderr.decode(errors='replace').strip()}"
 
 
 JOB_OBJECT_LIMIT_BREAKAWAY_OK = 0x0800

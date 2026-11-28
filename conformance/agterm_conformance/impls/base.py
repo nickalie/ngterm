@@ -1296,13 +1296,14 @@ def _spawn(
 
 def _own_group(console: bool = False) -> dict[str, Any]:
     """A session of its own on POSIX; on Windows a process group of its own, so no console Ctrl event of the harness's
-    reaches it, or with `console` a hidden console of its own, whose Ctrl+Break the stop sends (`Instance.console_quit`)."""
+    reaches it, or with `console` also a hidden console of its own; the stop sends that group Ctrl+Break (`Instance.console_quit`)."""
     if not WINDOWS:
         return {"start_new_session": True}
     if not console:
         return {"creationflags": subprocess.CREATE_NEW_PROCESS_GROUP}
     hidden = subprocess.STARTUPINFO(dwFlags=subprocess.STARTF_USESHOWWINDOW, wShowWindow=subprocess.SW_HIDE)
-    return {"creationflags": subprocess.CREATE_NEW_CONSOLE, "startupinfo": hidden}
+    flags = subprocess.CREATE_NEW_CONSOLE | subprocess.CREATE_NEW_PROCESS_GROUP
+    return {"creationflags": flags, "startupinfo": hidden}
 
 
 def _prepare_tree(
@@ -1545,8 +1546,10 @@ def _end_windows_app(instance: Instance) -> str | None:
     pid and reported (no thread snapshot or core: Windows writes neither)."""
     process = instance.process
     asked = False
+    unsent = None
     if instance.console_quit:
-        asked = winproc.console_ctrl_break(process.pid, STOP_TIMEOUT)
+        unsent = winproc.console_ctrl_break(process.pid, STOP_TIMEOUT)
+        asked = unsent is None
     elif instance.quit_window_class is not None:
         deadline = clock.monotonic() + QUIT_WINDOW_WAIT
         # The window opens with the app's quit handlers; a launch still starting may not have it yet.
@@ -1573,7 +1576,7 @@ def _end_windows_app(instance: Instance) -> str | None:
     if asked:
         why = f"did not exit within {STOP_TIMEOUT}s of {quit}"
     elif instance.console_quit:
-        why = "took no Ctrl+Break on its console"
+        why = f"took no Ctrl+Break on its console ({unsent})"
     else:
         why = f"showed no {instance.quit_window_class or 'quit'} window to ask the quit of"
     return f"pid {process.pid} {why}; ended by its pid{outlived} (Windows writes no thread snapshot or core)"
