@@ -8,16 +8,16 @@
 # --summary A/summary.md --summary B/summary.md ... (each floor raised to the batch's lowest; a new crate added, a gone
 # one dropped). Seeded from the per-crate minimum of three same-build CI runs.
 # The total first, then sorted by crate.
-total 59.34
-ngterm-app 20.44
-ngterm-core 60.88
-ngterm-ctl 74.42
-ngterm-ghostty-vt 52.14
-ngterm-gpui 68.05
-ngterm-host 46.55
-ngterm-proto 79.44
-ngterm-pty 59.72
-ngterm-server 75.03
-ngterm-session 41.93
-ngterm-term 58.18
-ngterm-update 5.26
+total 64.94
+ngterm-app 53.71
+ngterm-core 64.48
+ngterm-ctl 75.25
+ngterm-ghostty-vt 59.52
+ngterm-gpui 69.37
+ngterm-host 56.79
+ngterm-proto 83.20
+ngterm-pty 66.18
+ngterm-server 80.92
+ngterm-session 50.39
+ngterm-term 66.70
+ngterm-update 37.44
