@@ -75,20 +75,18 @@
 
         /// Whether `machine` is connected as it is, up to its label and connect timeout (api.rs's `reached_as`).
         ///
-        /// Renamed or given another timeout only, it keeps its connection and takes the new label; as the real core,
-        /// it keeps the connect timeout of the record it connected with.
+        /// Renamed or given another timeout only, it keeps its connection and, as the real core, takes the new record.
         private func keepsConnection(_ machine: Machine) -> Bool {
             state.withLock { state in
-                guard state.connected.contains(machine.id), var kept = state.records[machine.id] else {
+                guard state.connected.contains(machine.id), var compared = state.records[machine.id] else {
                     return false
                 }
-                kept.label = machine.label
-                var compared = kept
+                compared.label = machine.label
                 compared.connectTimeoutSecs = machine.connectTimeoutSecs
                 guard compared == machine else {
                     return false
                 }
-                state.records[machine.id] = kept
+                state.records[machine.id] = machine
                 return true
             }
         }
