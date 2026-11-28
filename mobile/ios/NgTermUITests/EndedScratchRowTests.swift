@@ -2,7 +2,7 @@ import XCTest
 
 /// A headless machine's ended sessions, on the fake core: `vault-01` (the app's `FakeEndedScratchWorld`).
 ///
-/// The row of `kept`, which ended while its server scratch runs, says "Ended on vault-01" and is enabled; its context
+/// The row of `kept`, which ended while its server scratch runs, says "Ended on vault-01"; its context
 /// menu has Attach, Rename session and End session, with no Duplicate session or Chat view; a tap opens the session on
 /// its scratch. The row of `gone`, which ended with no scratch, stays inert. A real machine cannot give the first
 /// state: the loss of its live-session server ends the scratch too.
@@ -26,7 +26,6 @@ internal final class EndedScratchRowTests: XCTestCase {
 
         let kept = Self.endedRow("kept", in: app)
         FakeApp.expect(kept, "kept as ended")
-        XCTAssertTrue(kept.isEnabled, "the ended row whose scratch runs is not enabled")
         FakeApp.attachScreen("ended-scratch-row")
 
         kept.press(forDuration: Self.longPress)

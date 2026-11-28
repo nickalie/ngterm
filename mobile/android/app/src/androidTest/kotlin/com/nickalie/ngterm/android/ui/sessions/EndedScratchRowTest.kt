@@ -21,11 +21,12 @@ import org.junit.Test
 import org.junit.runner.RunWith
 
 /**
- * On a device: a headless machine's ended rows. `kept` ended while its server scratch runs: it says "Ended on
- * build-01", takes a tap that opens it, and its menu holds Attach, Rename session and End session, with no Duplicate
- * session or Chat view. `gone` ended with no scratch: it takes no tap, and its menu holds only Rename session and End
- * session. A real machine cannot give the first state (the loss of its live-session server ends the scratch too), so
- * the rows are drawn from the listing the core would send.
+ * On a device: the rows of a headless machine's ended sessions, drawn alone. `kept` ended while its server scratch
+ * runs: it says "Ended on build-01", and its tap and its menu's Attach ask to open it; its menu holds Attach, Rename
+ * session and End session, with no Duplicate session or Chat view. `gone` ended with no scratch: it takes no tap, and
+ * its menu holds only Rename session and End session. A real machine cannot give the first state (the loss of its
+ * live-session server ends the scratch too), so the rows are drawn from the listing the core would send.
+ * `SessionsFlowTest` drives the whole app over the fake core, up to the session view on the scratch.
  */
 @RunWith(AndroidJUnit4::class)
 class EndedScratchRowTest {
@@ -71,7 +72,7 @@ class EndedScratchRowTest {
     }
 
     @Test
-    fun anEndedRowWhoseScratchRunsSaysItEndedAndATapOpensIt() {
+    fun anEndedRowWhoseScratchRunsSaysItEndedAndATapAsksToOpenIt() {
         rows()
         compose.onNode(hasText("kept") and hasContentDescription(ENDED)).assertExists()
         compose.onNodeWithText("kept").assertIsEnabled()
@@ -108,6 +109,7 @@ class EndedScratchRowTest {
         compose.onNodeWithText("End session").assertExists()
         compose.onNodeWithText("Attach").assertDoesNotExist()
         compose.onNodeWithText("Duplicate session").assertDoesNotExist()
+        compose.onNodeWithText("Chat view").assertDoesNotExist()
         screenshot("ended-row-menu")
     }
 

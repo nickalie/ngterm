@@ -48,7 +48,11 @@
                     covered: false
                 ),
             ]
-            core.paneFactory = { [weak core] _, sessionId, paneId, _ in
+            let others = core.paneFactory
+            core.paneFactory = { [weak core] machine, sessionId, paneId, size in
+                guard machine == machineId else {
+                    return others(machine, sessionId, paneId, size)
+                }
                 let echo = FakeEcho(PaneRef(machineId: machineId, sessionId: sessionId, paneId: paneId), core: core)
                 let pane = FakePane(paneId: paneId) { since in echo.frames(since: since) }
                 pane.onInput = { input in echo.take(input) }

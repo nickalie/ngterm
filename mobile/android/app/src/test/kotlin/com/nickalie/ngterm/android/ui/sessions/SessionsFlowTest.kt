@@ -20,11 +20,15 @@ import com.nickalie.ngterm.android.awaitText
 import com.nickalie.ngterm.android.testMachine
 import com.nickalie.ngterm.android.ui.NavLayout
 import com.nickalie.ngterm.android.ui.NgtermApp
+import com.nickalie.ngterm.android.ui.terminal.SelectingPane
 import com.nickalie.ngterm.android.ui.theme.NgtermTheme
 import com.nickalie.ngterm.core.fake.fakeSession
 import com.nickalie.ngterm.core.ffi.CatalogState
 import com.nickalie.ngterm.core.ffi.MobileEvent
 import com.nickalie.ngterm.core.ffi.MobileException
+import com.nickalie.ngterm.core.ffi.PaneRef
+import com.nickalie.ngterm.core.ffi.RemoteLayout
+import com.nickalie.ngterm.core.ffi.StreamState
 import kotlinx.coroutines.runBlocking
 import org.junit.After
 import org.junit.Assert.assertEquals
@@ -184,11 +188,21 @@ class SessionsFlowTest {
     }
 
     @Test
-    fun anEndedRowWhoseScratchRunsSaysItEndedAndATapAttachesIt() {
+    fun anEndedRowWhoseScratchRunsSaysItEndedAndATapOpensTheScratch() {
         showEndedRowWithScratch()
+        test.core.paneFactory = { _, _, pane, _ -> SelectingPane(listOf("$pane ready")) }
         compose.onNodeWithText("build").performClick()
+        compose.awaitText("Opening build")
+        assertEquals(setOf("s1"), test.connections.attached.value["m1"])
+        compose.runOnIdle {
+            test.core.emit(MobileEvent.SessionConnection("m1", "s1", StreamState.Connected))
+            test.core.emit(
+                MobileEvent.SessionLayout("m1", "s1", RemoteLayout(listOf("SCRATCH"), "SCRATCH", null, false)),
+            )
+        }
         compose.waitForIdle()
-        assertEquals(1, test.core.calls.count { it.method == "attachSession" })
+        compose.waitUntil(WAIT_MS) { PaneRef("m1", "s1", "SCRATCH") in test.core.shownPanes }
+        gone("Opening build")
     }
 
     @Test
