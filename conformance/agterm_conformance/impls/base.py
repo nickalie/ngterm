@@ -1296,7 +1296,8 @@ def _spawn(
 
 def _own_group(console: bool = False) -> dict[str, Any]:
     """A session of its own on POSIX; on Windows a process group of its own, so no console Ctrl event of the harness's
-    reaches it, or with `console` also a hidden console of its own; the stop sends that group Ctrl+Break (`Instance.console_quit`)."""
+    reaches it, and with `console` a hidden console of its own too: the stop sends that group Ctrl+Break
+    (`Instance.console_quit`)."""
     if not WINDOWS:
         return {"start_new_session": True}
     if not console:
@@ -1541,9 +1542,9 @@ def _terminate_app(instance: Instance) -> str | None:
 
 def _end_windows_app(instance: Instance) -> str | None:
     """The Windows quit: the session's end asked of the app's quit window (`winproc.ask_to_end`), SIGTERM's
-    counterpart for a GUI process, which takes no console Ctrl event, or Ctrl+Break on the console of an app that has one
-    of its own (`Instance.console_quit`); an app without either, or still running STOP_TIMEOUT after it, is ended by its
-    pid and reported (no thread snapshot or core: Windows writes neither)."""
+    counterpart for a GUI process, which takes no console Ctrl event, or Ctrl+Break to an app on a console of its own
+    (`Instance.console_quit`). An app without either, or still running STOP_TIMEOUT after it, is ended by its pid and
+    reported (no thread snapshot or core: Windows writes neither)."""
     process = instance.process
     asked = False
     unsent = None

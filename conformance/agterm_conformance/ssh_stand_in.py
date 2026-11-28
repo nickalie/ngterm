@@ -7,7 +7,9 @@ connect: exit 255 and ssh's words on stderr. The answers are read on each call, 
 runs.
 
 `LocalOriginSsh` reaches one host, which is this machine: it gives the remote command to a POSIX shell (Git Bash on
-Windows) with the login's environment, on ssh's own stdio, and exits with the command's status. It is the Windows
+Windows) with the login's environment, on ssh's own stdio, and exits with the command's status. The shell gets the
+command in `SSH_ORIGINAL_COMMAND`, as an sshd's forced command does, and not on its command line, which Windows passes
+to Git Bash with fewer backslashes. It is the Windows
 remote origin's ssh (`remote_origin`), as a Windows host runs no unprivileged sshd. It has no connection sharing (`-O`)
 and no forwards (`-N`), as Windows' OpenSSH client shares no connections.
 
@@ -84,7 +86,9 @@ if flags & {{"O", "N"}} or not command:
     sys.stderr.write(f"ssh stand-in: no remote command to run: {{words}}\\r\\n")
     sys.exit(255)
 stdin = subprocess.DEVNULL if "n" in flags else None
-status = subprocess.run([config["shell"], "-c", command], env=config["env"], stdin=stdin).returncode
+# as sshd hands a forced command the client's: Windows' command line would cost the command its backslashes
+env = {{**config["env"], "SSH_ORIGINAL_COMMAND": command}}
+status = subprocess.run([config["shell"], "-c", 'eval "$SSH_ORIGINAL_COMMAND"'], env=env, stdin=stdin).returncode
 sys.exit(status if status >= 0 else 255)
 """
 
@@ -158,7 +162,7 @@ class SshStandIn:
 
 class LocalOriginSsh:
     """The relay under `root`: `bin` holds the `ssh` a viewer takes first. A call to `host` or `USER@host` runs its
-    remote command as `shell -c COMMAND` with `env` alone; a call to another host fails as an unknown host does.
+    remote command in `shell` with `env` alone; a call to another host fails as an unknown host does.
     `invocations` lists each call's words."""
 
     def __init__(self, root: Path, host: str, shell: str, env: Mapping[str, str]) -> None:

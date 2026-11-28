@@ -73,6 +73,24 @@ def test_the_relay_runs_the_remote_command_in_the_shell_with_the_logins_environm
     assert relay.invocations() == [words]
 
 
+def _posix_quoted(word):
+    return "'" + word.replace("'", "'\\''") + "'"
+
+
+def _login_quoted(word):
+    """`word` quoted as the viewer quotes its remote command for any login shell: a backslash or an apostrophe goes
+    outside the quotes, escaped (`ngterm_core::remote::ssh::account_shell_quoted`)."""
+    return "'" + "".join({"'": "'\\''", "\\": "'\\\\'"}.get(char, char) for char in word) + "'"
+
+
+def test_the_relay_keeps_the_backslashes_and_quotes_of_both_quoting_layers(tmp_path):
+    relay = _relay(tmp_path)
+    inner = " ".join(map(_posix_quoted, ["printf", "%s|", "--cwd=C:\\Users\\me", 'a"b', "it's", "next"]))
+    line = " ".join(map(_login_quoted, ["/bin/sh", "-c", inner]))
+    result = _ssh(relay, "-T", "origin", line)
+    assert (result.returncode, result.stdout, result.stderr) == (0, '--cwd=C:\\Users\\me|a"b|it\'s|next|', "")
+
+
 def test_the_relay_reaches_the_origin_by_any_user_and_returns_the_commands_status(tmp_path):
     relay = _relay(tmp_path)
     assert _ssh(relay, "-tt", "someone@origin", "exit 7").returncode == 7
