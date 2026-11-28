@@ -347,3 +347,21 @@ def test_the_clock_counts_short_gaps_between_ticks_in_full() -> None:
 def test_windows_keeps_the_plain_monotonic_clock() -> None:
     assert not clock.POSIX
     assert abs(clock.monotonic() - time.monotonic()) < 0.1
+
+
+def test_a_windows_wait_takes_all_the_time_left_and_waits_again_when_it_ends_early(monkeypatch) -> None:
+    monkeypatch.setattr(clock, "POSIX", False)
+    asked: list[float | None] = []
+
+    def early(seconds: float | None) -> None:
+        asked.append(seconds)
+        time.sleep(max(0.0, (seconds or 0) - 0.02))
+        raise TimeoutError
+
+    deadline = clock.monotonic() + 1.0
+    with pytest.raises(TimeoutError):
+        clock.until(early, deadline, TimeoutError)
+    assert clock.remaining(deadline) <= 0
+    assert asked[0] > clock.SLICE
+    assert len(asked) >= 2
+    assert clock.until(lambda seconds: seconds, None) is None

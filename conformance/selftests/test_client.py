@@ -425,3 +425,22 @@ def test_stream_frame_over_the_cap_is_refused_even_when_it_arrives_whole(stream_
         assert stream.read() == {"kind": "hello", "gen": 1}
         with pytest.raises(ResponseTooLarge, match="exceeds 32 bytes"):
             stream.read()
+
+
+@pytest.mark.skipif(sys.platform == "win32", reason="a socket buffer a large frame fills")
+def test_stream_send_to_a_server_that_does_not_read_times_out(stream_server, root: Path) -> None:
+    release = threading.Event()
+
+    def hold(conn: Conn, _line: bytes) -> None:
+        conn.sendall(b'{"ok":true}\n')
+        release.wait(5)
+
+    server = stream_server(hold)
+    try:
+        with (
+            Client(server.path, root).open_stream("live.present", "s1") as stream,
+            pytest.raises(ClientTimeout, match="took no stream frame within 0.3s"),
+        ):
+            stream.send({"kind": "big", "body": "x" * (8 << 20)}, timeout=0.3)
+    finally:
+        release.set()

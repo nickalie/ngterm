@@ -262,10 +262,8 @@ def start_xvfb(root: Path, env: dict[str, str], run: A11yRun, timeout: float):
         write_fd = -1
         with selectors.DefaultSelector() as selector:
             selector.register(read_fd, selectors.EVENT_READ)
-            deadline = clock.monotonic() + timeout
-            while not selector.select(max(clock.MIN_WAIT, min(clock.SLICE, clock.remaining(deadline)))):
-                if clock.remaining(deadline) <= 0:
-                    raise base.LaunchError('Linux UI setup: Xvfb displayfd timed out')
+            if not clock.done_within(lambda seconds: bool(selector.select(seconds)), timeout):
+                raise base.LaunchError('Linux UI setup: Xvfb displayfd timed out')
             value = os.read(read_fd, 128).decode().strip()
         if not value.isdecimal():
             raise base.LaunchError(f'Linux UI setup: Xvfb invalid displayfd {value!r}: {base._tail(root / "xvfb.log")}')

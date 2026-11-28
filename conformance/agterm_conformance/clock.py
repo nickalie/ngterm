@@ -9,7 +9,8 @@ timed during a pause checks this clock again before it gives up. A wait with no 
 A stop is found by a heartbeat thread that ticks each `TICK`: wall time between two ticks that the process did not
 spend on its CPU is a stop. A thread that holds the GIL for a long time uses CPU time, thus it is not a stop.
 
-On Windows, which has no SIGSTOP, `monotonic()` is `time.monotonic()` and `sliced` waits once for the whole timeout.
+On Windows, which has no SIGSTOP, `monotonic()` is `time.monotonic()` and `sliced` waits for all the time that is
+left, again when a wait of the kernel ends a timer tick early.
 """
 
 from __future__ import annotations
@@ -105,12 +106,13 @@ def until(wait: Callable[[float | None], T], deadline: float | None, *expired: t
     `Popen.wait`, a `communicate`, a `queue.get`. Past the deadline the last of these exceptions is raised again. It
     always waits once, as a zero timeout does.
     """
-    if not POSIX:
-        return wait(None if deadline is None else max(MIN_WAIT, remaining(deadline)))
+    longest = SLICE if POSIX else None
     while True:
-        left = SLICE if deadline is None else min(SLICE, remaining(deadline))
+        left = longest if deadline is None else max(MIN_WAIT, remaining(deadline))
+        if longest is not None and left is not None:
+            left = min(longest, left)
         try:
-            return wait(max(MIN_WAIT, left))
+            return wait(left)
         except expired:
             if deadline is not None and remaining(deadline) <= 0:
                 raise
@@ -177,7 +179,9 @@ class _NotDone(Exception):
     pass
 
 
-def _done_within(done: Callable[[float | None], bool], timeout: float | None) -> bool:
+def done_within(done: Callable[[float | None], bool], timeout: float | None) -> bool:
+    """`done(seconds)` in waits of `sliced` until it is True, up to `timeout`: False past the timeout."""
+
     def part(seconds: float | None) -> None:
         if not done(seconds):
             raise _NotDone
@@ -192,7 +196,7 @@ def _done_within(done: Callable[[float | None], bool], timeout: float | None) ->
 def result(future: Future[T], timeout: float | None) -> T:
     """`future.result(timeout)` on `monotonic()`: raises `TimeoutError` past the timeout, and the job's own exception
     at once."""
-    if not _done_within(lambda seconds: bool(wait_futures([future], seconds).done), timeout):
+    if not done_within(lambda seconds: bool(wait_futures([future], seconds).done), timeout):
         raise TimeoutError
     return future.result()
 
@@ -204,4 +208,4 @@ def join(thread: threading.Thread, timeout: float | None) -> bool:
         thread.join(seconds)
         return not thread.is_alive()
 
-    return _done_within(ended, timeout)
+    return done_within(ended, timeout)

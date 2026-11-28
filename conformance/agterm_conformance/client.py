@@ -106,7 +106,10 @@ class Stream:
     def send(self, frame: Mapping[str, Any], timeout: float = DEFAULT_TIMEOUT) -> None:
         data = json.dumps(frame, separators=(",", ":"), ensure_ascii=False).encode() + b"\n"
         try:
-            _sendall(self.sock, data, clock.monotonic() + timeout)
+            try:
+                _sendall(self.sock, data, clock.monotonic() + timeout)
+            except TimeoutError:
+                raise ClientTimeout(f"{self.path} took no stream frame within {timeout}s") from None
         except Exception as error:
             trace.event("socket", socket=str(self.path), direction="stream-send", frame=dict(frame),
                         error=f"{type(error).__name__}: {error}")
