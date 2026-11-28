@@ -57,7 +57,8 @@ impl Core {
     }
 
     /// File ▸ Detached Sessions… in remote window `window`: its detached workspaces and sessions in its picker. A live
-    /// one is shown again; an ended one has its record removed on the server.
+    /// one is shown again; an ended one has its record removed on the server, or the Detach / Terminate / Cancel
+    /// question first while its scratch still runs.
     pub fn open_detached_sessions(&mut self, window: Uuid) {
         if !self.library().is_remote_window(window) || self.modal_pending(window) {
             return;

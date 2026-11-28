@@ -38,9 +38,8 @@ pub struct ActionOrigin {
 pub enum FrontendAction {
     /// Close Session found nothing to close: the window closes (upstream's `performClose`).
     CloseWindow(Uuid),
-    /// Close `session`: in a local window asked first when the `confirmCloseSession` setting says so, then
-    /// [`SidebarAction::CloseSessions`]; in a remote window whatever the setting says, through
-    /// [`Core::close_remote_sessions`], which closes at once or leaves [`FrontendAction::AskRemoteClose`].
+    /// Close `session` in a local window, asked first as the `confirmCloseSession` setting says, then
+    /// [`SidebarAction::CloseSessions`].
     ConfirmCloseSession { window: Uuid, session: Uuid },
     /// The Detach / Terminate / Cancel question of a remote window's close (upstream's `askDetachOrTerminate`).
     AskRemoteClose(Box<RemoteCloseAsk>),
@@ -794,7 +793,11 @@ impl Core {
             return ActionEffect::Done;
         }
         // a remote window's close follows the server's state, not the setting
-        if self.settings().confirm_close_session == Some(true) || self.library().is_remote_window(window) {
+        if self.library().is_remote_window(window) {
+            self.close_remote_sessions(window, &[session]);
+            return ActionEffect::Done;
+        }
+        if self.settings().confirm_close_session == Some(true) {
             return frontend(FrontendAction::ConfirmCloseSession { window, session });
         }
         self.sidebar_act(window, SidebarAction::CloseSessions(vec![session]));

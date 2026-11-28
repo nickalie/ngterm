@@ -367,7 +367,7 @@ fn the_palette_context_says_remote_connected_and_detached() {
 // MARK: - closing
 
 #[test]
-fn close_session_in_a_remote_window_always_asks_the_frontend_and_sends_nothing() {
+fn close_session_in_a_remote_window_asks_through_the_core_and_sends_nothing() {
     let a = session("a");
     let mut remote = Remote::mirroring(vec![a.clone(), session("b")], vec![]);
     let window = remote.window;
@@ -382,13 +382,12 @@ fn close_session_in_a_remote_window_always_asks_the_frontend_and_sends_nothing()
 
     let effect = remote.fixture.core.perform_builtin(origin, BuiltinAction::CloseSession);
 
-    assert_eq!(
-        effect,
-        ActionEffect::Frontend(FrontendAction::ConfirmCloseSession {
-            window,
-            session: a.id()
-        })
-    );
+    assert_eq!(effect, ActionEffect::Done);
+    let asked = remote.fixture.core.take_frontend_actions();
+    let [FrontendAction::AskRemoteClose(ask)] = asked.as_slice() else {
+        panic!("a live row asks: {asked:?}");
+    };
+    assert_eq!(ask.detach, SidebarAction::DetachSessions(vec![a.id()]));
     assert!(remote.runner.operations().is_empty());
 }
 
@@ -422,15 +421,12 @@ fn detach_hides_rows_and_workspaces_only_in_a_remote_window() {
 }
 
 #[test]
-fn the_facts_name_the_host_the_connection_and_the_live_rows() {
-    let (a, gone, o) = (session("a"), inert_ended("gone"), session("o"));
-    let mut remote = Remote::mirroring(vec![a.clone(), gone.clone()], vec![o.clone()]);
+fn the_facts_name_the_host_and_the_connection() {
+    let mut remote = Remote::mirroring(vec![session("a")], vec![session("o")]);
 
     let facts = remote.facts();
     assert_eq!(facts.host, "box");
     assert!(facts.connected && facts.can_terminate_workspace);
-    assert!(facts.live_rows.contains(&a.id()) && facts.live_rows.contains(&o.id()));
-    assert!(!facts.live_rows.contains(&gone.id()), "an inert ended row is not live");
     assert_eq!(remote.fixture.core.remote_window_facts(remote.fixture.window), None);
 
     let link = remote.link();
@@ -438,12 +434,11 @@ fn the_facts_name_the_host_the_connection_and_the_live_rows() {
     assert!(!remote.facts().connected);
 }
 
-fn facts(connected: bool, live: &[Uuid]) -> RemoteWindowFacts {
+fn facts(connected: bool) -> RemoteWindowFacts {
     RemoteWindowFacts {
         host: "box".to_owned(),
         connected,
         can_terminate_workspace: true,
-        live_rows: live.iter().copied().collect(),
     }
 }
 
@@ -453,23 +448,20 @@ const DETACH: &str =
 #[test]
 fn an_inert_ended_close_goes_at_once_and_a_live_one_asks() {
     let (live, ended) = (Uuid::new_v4(), Uuid::new_v4());
+    assert_eq!(facts(true).session_close(&[ended], false, Some("e")), RemoteClose::Now);
     assert_eq!(
-        facts(true, &[live]).session_close(&[ended], Some("e")),
-        RemoteClose::Now
-    );
-    assert_eq!(
-        facts(true, &[live]).session_close(&[live], Some("work")),
+        facts(true).session_close(&[live], true, Some("work")),
         RemoteClose::Ask(RemoteCloseQuestion {
             heading: "Close “work” on box?".to_owned(),
             body: format!("{DETACH}Terminate ends it on box for every Mac showing it, with no undo."),
             terminate_blocked: false,
         })
     );
-    let RemoteClose::Ask(both) = facts(true, &[live]).session_close(&[live, ended], None) else {
+    let RemoteClose::Ask(both) = facts(true).session_close(&[live, ended], true, None) else {
         panic!("a live row asks");
     };
     assert_eq!(both.heading, "Close 2 sessions on box?");
-    let RemoteClose::Ask(unnamed) = facts(true, &[live]).session_close(&[live], None) else {
+    let RemoteClose::Ask(unnamed) = facts(true).session_close(&[live], true, None) else {
         panic!("a live row asks");
     };
     assert_eq!(unnamed.heading, "Close “the session” on box?");
@@ -479,7 +471,7 @@ fn an_inert_ended_close_goes_at_once_and_a_live_one_asks() {
 fn a_disconnected_close_always_asks_and_blocks_terminate() {
     let ended = Uuid::new_v4();
     assert_eq!(
-        facts(false, &[]).session_close(&[ended], Some("e")),
+        facts(false).session_close(&[ended], false, Some("e")),
         RemoteClose::Ask(RemoteCloseQuestion {
             heading: "Close “e” on box?".to_owned(),
             body: format!("{DETACH}Terminate needs a connection to box."),
@@ -491,7 +483,7 @@ fn a_disconnected_close_always_asks_and_blocks_terminate() {
 #[test]
 fn a_workspace_close_asks_and_its_only_one_cannot_be_terminated() {
     assert_eq!(
-        facts(true, &[]).workspace_close(Some("w")),
+        facts(true).workspace_close(Some("w")),
         RemoteCloseQuestion {
             heading: "Close “w” on box?".to_owned(),
             body: format!("{DETACH}Terminate ends it on box for every Mac showing it, with no undo."),
@@ -500,7 +492,7 @@ fn a_workspace_close_asks_and_its_only_one_cannot_be_terminated() {
     );
     let only = RemoteWindowFacts {
         can_terminate_workspace: false,
-        ..facts(true, &[])
+        ..facts(true)
     };
     let question = only.workspace_close(None);
     assert_eq!(question.heading, "Close the workspace on box?");
@@ -510,7 +502,7 @@ fn a_workspace_close_asks_and_its_only_one_cannot_be_terminated() {
             .body
             .ends_with("box keeps at least one workspace, so its only one cannot be terminated.")
     );
-    let offline = facts(false, &[]).workspace_close(Some("w"));
+    let offline = facts(false).workspace_close(Some("w"));
     assert!(offline.terminate_blocked && offline.body.ends_with("Terminate needs a connection to box."));
 }
 

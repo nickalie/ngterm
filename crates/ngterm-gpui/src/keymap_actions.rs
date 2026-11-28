@@ -505,8 +505,52 @@ mod tests {
             assert_eq!(sidebar.read_with(cx, |sidebar, _| sidebar.editing()), Some(id));
             cx.simulate_keystrokes("escape");
         }
+        remote_close_answers_run_their_own_action(&mut state, (window, workspace), &keys, &queue, cx);
         view.update_in(cx, |view, root, cx| view.close(root, cx));
         queue.drain(&mut state);
         assert!(state.core.library().store(window).unwrap().session(session).is_some());
+    }
+
+    /// Detach and Terminate of [`FrontendAction::AskRemoteClose`] over window `window` each run their own action.
+    fn remote_close_answers_run_their_own_action(
+        state: &mut AppState,
+        (window, workspace): (Uuid, Uuid),
+        keys: &Poster,
+        queue: &Posted,
+        cx: &mut gpui_kit::VisualTestContext,
+    ) {
+        use ngterm_core::model::NewSession;
+        use ngterm_core::remote::catalog::{RemoteCloseAsk, RemoteCloseQuestion};
+        use ngterm_core::sidebar_actions::SidebarAction;
+        let store = state.core.library_mut().store_mut(window).unwrap();
+        let [detached, terminated] =
+            ["/srv", "/var"].map(|cwd| store.add_session(workspace, NewSession::at_cwd(cwd)).unwrap());
+        for (answer, closed) in [("Detach", detached), ("Terminate", terminated)] {
+            let ask = RemoteCloseAsk {
+                window,
+                question: RemoteCloseQuestion {
+                    heading: "Close 2 sessions on box?".to_owned(),
+                    body: String::new(),
+                    terminate_blocked: false,
+                },
+                detach: SidebarAction::CloseSessions(vec![detached]),
+                terminate: SidebarAction::CloseSessions(vec![terminated]),
+            };
+            cx.cx
+                .update(|cx| perform(keys, FrontendAction::AskRemoteClose(Box::new(ask)), false, cx));
+            cx.update(|root, cx| {
+                let alert = crate::modal::front_alert(root.window_handle(), cx).expect("the remote close question");
+                let spec = alert.read(cx).spec();
+                assert_eq!(spec.heading, "Close 2 sessions on box?");
+                let labels: Vec<_> = spec.buttons.iter().map(|button| button.label.as_ref()).collect();
+                assert_eq!(labels, ["Detach", "Terminate", "Cancel"]);
+                assert!(crate::modal::answer_front_alert(root, answer, cx));
+            });
+            queue.drain(state);
+            assert!(
+                state.core.library().store(window).unwrap().session(closed).is_none(),
+                "{answer}"
+            );
+        }
     }
 }

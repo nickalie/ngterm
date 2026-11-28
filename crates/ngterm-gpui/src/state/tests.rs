@@ -3333,3 +3333,30 @@ fn a_followers_poll_leaves_the_windows_alone_and_a_command_does_not() {
     drop(state.handle_request(&Request::new(Command::Tree)));
     assert!(!state.take_unchanged());
 }
+
+#[test]
+fn a_remote_close_lands_the_detach_or_terminate_question_once() {
+    use ngterm_core::sidebar_actions::SidebarAction;
+    let mut library = WindowLibrary::seeded("/home/u");
+    let (window, _) = library.new_remote_window("box");
+    let store = library.store_mut(window).unwrap();
+    let workspace = store.add_workspace("w");
+    let row = store.add_session(workspace, NewSession::at_cwd("/srv")).unwrap();
+    let mut state = AppState::new(core(library, None));
+
+    state.close_remote_sessions(window, &[row]);
+
+    let actions = state.take_frontend_work().actions;
+    let [(FrontendAction::AskRemoteClose(ask), _)] = actions.as_slice() else {
+        panic!("one question: {actions:?}");
+    };
+    assert_eq!(ask.window, window);
+    assert!(
+        ask.question.terminate_blocked,
+        "a window with no connection cannot terminate"
+    );
+    assert_eq!(ask.detach, SidebarAction::DetachSessions(vec![row]));
+    assert_eq!(ask.terminate, SidebarAction::CloseSessions(vec![row]));
+    assert!(state.take_frontend_work().actions.is_empty());
+    assert!(state.core.library().store(window).unwrap().session(row).is_some());
+}

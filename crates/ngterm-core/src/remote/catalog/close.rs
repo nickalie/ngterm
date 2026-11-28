@@ -3,8 +3,6 @@
 //! the server with no question; otherwise the user picks Detach (hide here, keep running), Terminate (end on the
 //! server) or Cancel. Terminate needs a live connection.
 
-use std::collections::BTreeSet;
-
 use uuid::Uuid;
 
 use crate::Core;
@@ -19,8 +17,6 @@ pub struct RemoteWindowFacts {
     pub connected: bool,
     /// The server would delete a workspace (upstream's `canTerminateWorkspace`).
     pub can_terminate_workspace: bool,
-    /// The rows whose close reaches work still running on the server (upstream's `closeScope(session:).live`).
-    pub live_rows: BTreeSet<Uuid>,
 }
 
 /// The Detach / Terminate / Cancel question.
@@ -51,10 +47,11 @@ pub enum RemoteClose {
 }
 
 impl RemoteWindowFacts {
-    /// Closing `roots`, the rows that do not close with a chosen parent; `name` is the one root's name.
+    /// Closing `roots`, the rows that do not close with a chosen parent; `live`: a root's close reaches work still
+    /// running on the server (upstream's `closeScope(session:).live`); `name` is the one root's name.
     #[must_use]
-    pub fn session_close(&self, roots: &[Uuid], name: Option<&str>) -> RemoteClose {
-        if self.connected && !roots.iter().any(|id| self.live_rows.contains(id)) {
+    pub fn session_close(&self, roots: &[Uuid], live: bool, name: Option<&str>) -> RemoteClose {
+        if self.connected && !live {
             return RemoteClose::Now;
         }
         let name = match roots {
@@ -113,22 +110,10 @@ impl Core {
     #[must_use]
     pub fn remote_window_facts(&self, window: Uuid) -> Option<RemoteWindowFacts> {
         let host = self.library().remote_source(window)?.host.clone();
-        let live_rows = self
-            .library()
-            .store(window)
-            .map(|store| {
-                store
-                    .sessions()
-                    .map(crate::model::Session::id)
-                    .filter(|id| self.remote_close_scope(window, *id).is_some_and(|scope| scope.live))
-                    .collect()
-            })
-            .unwrap_or_default();
         Some(RemoteWindowFacts {
             host,
             connected: self.structural_actions_enabled(window),
             can_terminate_workspace: self.can_terminate_remote_workspace(window),
-            live_rows,
         })
     }
 }
@@ -141,12 +126,10 @@ impl Core {
         let store = self.library().store(window)?;
         let roots = crate::commands::session::close_roots(store, ids);
         let first = *roots.first()?;
-        let mut facts = self.remote_window_facts(window)?;
+        let facts = self.remote_window_facts(window)?;
         let live = roots
             .iter()
-            .copied()
-            .filter(|id| self.remote_close_scope(window, *id).is_some_and(|scope| scope.live));
-        facts.live_rows.extend(live);
+            .any(|id| self.remote_close_scope(window, *id).is_some_and(|scope| scope.live));
         let name = store
             .session(first)
             .map(crate::model::Session::display_name)
@@ -156,7 +139,7 @@ impl Core {
                     .find(|item| item.id == first)
                     .map(|item| item.name)
             });
-        let close = facts.session_close(&roots, name.as_deref());
+        let close = facts.session_close(&roots, live, name.as_deref());
         Some((roots, close))
     }
 
