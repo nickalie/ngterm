@@ -54,7 +54,7 @@ impl Core {
                     to: RemoteSessionPlacement::Workspace(workspace),
                 })
                 .collect(),
-            SidebarAction::CloseSessions(ids) => close_roots(store, &ids)
+            SidebarAction::CloseSessions(ids) => crate::commands::session::close_roots(store, &ids)
                 .into_iter()
                 .map(RemoteOperation::CloseSession)
                 .collect(),
@@ -157,19 +157,6 @@ pub(super) fn duplicate(store: &AppStore, id: Uuid) -> Option<RemoteOperation> {
             ..RemoteShellOptions::default()
         },
     })
-}
-
-/// The rows a close ends on the server: a companion that closes with its parent goes with the parent's close.
-fn close_roots(store: &AppStore, ids: &[Uuid]) -> Vec<Uuid> {
-    ids.iter()
-        .copied()
-        .filter(|id| {
-            store
-                .session(*id)
-                .and_then(crate::model::Session::parent_id)
-                .is_none_or(|parent| !ids.contains(&parent))
-        })
-        .collect()
 }
 
 /// A drop of one row as the anchor the server places it by; a remote window moves one row at a time.

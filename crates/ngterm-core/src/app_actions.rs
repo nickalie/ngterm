@@ -22,6 +22,7 @@ use crate::palette::PaletteMode;
 use crate::palette_catalog::{PaletteCommand, PaletteContext, PaletteFacts};
 use crate::pane_env::uuid_string;
 use crate::persist::settings::FlaggedViewLayout;
+use crate::remote::catalog::RemoteCloseAsk;
 use crate::remote::catalog::operation::RemoteOperation;
 use crate::sidebar_actions::SidebarAction;
 
@@ -37,9 +38,12 @@ pub struct ActionOrigin {
 pub enum FrontendAction {
     /// Close Session found nothing to close: the window closes (upstream's `performClose`).
     CloseWindow(Uuid),
-    /// Ask before closing `session` (the `confirmCloseSession` setting), then perform
-    /// [`SidebarAction::CloseSessions`].
+    /// Close `session`: in a local window asked first when the `confirmCloseSession` setting says so, then
+    /// [`SidebarAction::CloseSessions`]; in a remote window whatever the setting says, through
+    /// [`Core::close_remote_sessions`], which closes at once or leaves [`FrontendAction::AskRemoteClose`].
     ConfirmCloseSession { window: Uuid, session: Uuid },
+    /// The Detach / Terminate / Cancel question of a remote window's close (upstream's `askDetachOrTerminate`).
+    AskRemoteClose(Box<RemoteCloseAsk>),
     /// Rename Window: a dialog prefilled with `name`, committed through `window.rename`.
     RenameWindow { window: Uuid, name: String },
     /// Delete Window: confirmed while it holds sessions, then removed.
@@ -789,7 +793,7 @@ impl Core {
         if self.close_session_cover(window, session) {
             return ActionEffect::Done;
         }
-        // a remote window's close asks Detach or Terminate whatever the setting says
+        // a remote window's close follows the server's state, not the setting
         if self.settings().confirm_close_session == Some(true) || self.library().is_remote_window(window) {
             return frontend(FrontendAction::ConfirmCloseSession { window, session });
         }

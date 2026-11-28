@@ -38,7 +38,7 @@ use gpui_kit::{
 use ngterm_core::Core;
 use ngterm_core::model::{SIDEBAR_WIDTH_MAX, SIDEBAR_WIDTH_MIN};
 use ngterm_core::persist::settings::FlaggedViewLayout;
-use ngterm_core::remote::catalog::{RemoteClose, RemoteCloseQuestion, RemoteWindowFacts};
+use ngterm_core::remote::catalog::RemoteCloseQuestion;
 use ngterm_core::sidebar_actions::SidebarAction;
 use uuid::Uuid;
 
@@ -693,10 +693,15 @@ impl Sidebar {
 
     // MARK: - dialogs
 
-    /// Close Session for `ids`, confirmed first when the setting asks for it (upstream's `confirmCloseSession(s)`).
+    /// Close Session for `ids`, confirmed first when the setting asks for it (upstream's `confirmCloseSession(s)`). In a
+    /// remote window the core decides whatever the setting says: it closes ended rows with nothing running at once and
+    /// else asks Detach / Terminate / Cancel ([`ngterm_core::Core::close_remote_sessions`]).
     pub fn close_sessions(&mut self, ids: Vec<Uuid>, window: &mut Window, cx: &mut Context<Self>) {
-        if let Some(remote) = self.context.menu.remote.clone() {
-            self.close_remote_sessions(&remote, &ids, window, cx);
+        if self.context.menu.remote.is_some() {
+            let id = self.window;
+            state::post(&self.poster, move |state: &mut AppState| {
+                state.close_remote_sessions(id, &ids);
+            });
             return;
         }
         if !self.context.confirm_close {
@@ -712,7 +717,9 @@ impl Sidebar {
         );
     }
 
-    /// Delete Workspace `id`, confirmed first while it holds sessions (upstream's `confirmDeleteWorkspace`).
+    /// Delete Workspace `id`, confirmed first while it holds sessions (upstream's `confirmDeleteWorkspace`). In a
+    /// remote window it always asks Detach / Terminate / Cancel, an empty workspace too
+    /// ([`RemoteWindowFacts::workspace_close`](ngterm_core::remote::catalog::RemoteWindowFacts::workspace_close)).
     pub fn delete_workspace(&mut self, id: Uuid, window: &mut Window, cx: &mut Context<Self>) {
         let facts = self.context.menu.workspaces.iter().find(|facts| facts.id == id);
         if let Some(remote) = &self.context.menu.remote {
@@ -738,73 +745,22 @@ impl Sidebar {
         );
     }
 
-    /// Close of rows `ids` in a remote window (upstream's `closeRemote`): a companion closing with its chosen parent goes
-    /// with the parent's close; ended rows with nothing running go at once, else Detach, Terminate or Cancel.
-    fn close_remote_sessions(
-        &mut self,
-        remote: &RemoteWindowFacts,
-        ids: &[Uuid],
-        window: &mut Window,
-        cx: &mut Context<Self>,
-    ) {
-        let sessions = &self.context.menu.sessions;
-        let roots: Vec<Uuid> = ids
-            .iter()
-            .copied()
-            .filter(|id| {
-                sessions
-                    .get(id)
-                    .and_then(|facts| facts.parent)
-                    .is_none_or(|parent| !ids.contains(&parent))
-            })
-            .collect();
-        if roots.is_empty() {
-            return;
-        }
-        let name = sessions.get(&roots[0]).map(|facts| facts.name.as_str());
-        match remote.session_close(&roots, name) {
-            RemoteClose::Now => self.act(SidebarAction::CloseSessions(roots)),
-            RemoteClose::Ask(question) => {
-                let actions = (
-                    SidebarAction::DetachSessions(roots.clone()),
-                    SidebarAction::CloseSessions(roots),
-                );
-                self.ask_detach_or_terminate(&question, actions, window, cx);
-            }
-        }
-    }
-
-    /// The remote close question over the window (upstream's `askDetachOrTerminate`): Detach, the default; Terminate,
-    /// destructive and off while it cannot run; Cancel. `(detach, terminate)` run on their answers.
-    fn ask_detach_or_terminate(
+    /// The remote close question over the window (upstream's `askDetachOrTerminate`); `(detach, terminate)` run on
+    /// their answers.
+    pub fn ask_detach_or_terminate(
         &self,
         question: &RemoteCloseQuestion,
-        (detach, terminate): (SidebarAction, SidebarAction),
+        actions: (SidebarAction, SidebarAction),
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        let spec = crate::modal::AlertSpec {
-            heading: question.heading.clone(),
-            body: question.body.clone(),
-            buttons: vec![
-                crate::modal::AlertButton::plain("Detach").as_default(),
-                crate::modal::AlertButton::plain("Terminate")
-                    .destructive()
-                    .enabled(!question.terminate_blocked),
-                crate::modal::AlertButton::cancel("Cancel"),
-            ],
-            checks: Vec::new(),
-            field: None,
-        };
         let (poster, id) = (self.poster.clone(), self.window);
         crate::modal::open_alert(
             window,
-            spec,
+            detach_or_terminate_alert(question),
             move |answer, _, _| {
-                let action = match answer.button {
-                    0 => detach,
-                    1 => terminate,
-                    _ => return,
+                let Some(action) = remote_close_answer(answer.button, actions) else {
+                    return;
                 };
                 state::post(&poster, move |state: &mut AppState| state.sidebar_action(id, action));
             },
@@ -1179,4 +1135,31 @@ fn too_many_folders(window: &mut Window, cx: &mut App) {
         |_, _, _| {},
         cx,
     );
+}
+
+/// The remote close question's alert: Detach, the default; Terminate, destructive and off while it cannot run; Cancel.
+#[must_use]
+pub fn detach_or_terminate_alert(question: &RemoteCloseQuestion) -> crate::modal::AlertSpec {
+    crate::modal::AlertSpec {
+        heading: question.heading.clone(),
+        body: question.body.clone(),
+        buttons: vec![
+            crate::modal::AlertButton::plain("Detach").as_default(),
+            crate::modal::AlertButton::plain("Terminate")
+                .destructive()
+                .enabled(!question.terminate_blocked),
+            crate::modal::AlertButton::cancel("Cancel"),
+        ],
+        checks: Vec::new(),
+        field: None,
+    }
+}
+
+/// What answer `button` of [`detach_or_terminate_alert`] runs: `detach` or `terminate`, nothing on Cancel.
+fn remote_close_answer(button: usize, (detach, terminate): (SidebarAction, SidebarAction)) -> Option<SidebarAction> {
+    match button {
+        0 => Some(detach),
+        1 => Some(terminate),
+        _ => None,
+    }
 }

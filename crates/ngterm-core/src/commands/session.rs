@@ -253,7 +253,7 @@ fn close_one(store: &mut AppStore, id: Uuid, undoable: bool, grace_undo: bool) -
 
 /// The ids a close acts on (upstream's `closeRoots`): a companion named beside its parent leaves the list, since the
 /// parent's close takes it and records it in the parent's entry.
-fn close_roots(store: &AppStore, ids: &[Uuid]) -> Vec<Uuid> {
+pub(crate) fn close_roots(store: &AppStore, ids: &[Uuid]) -> Vec<Uuid> {
     ids.iter()
         .copied()
         .filter(|id| {

@@ -6,7 +6,6 @@ use ngterm_proto::PickItem;
 use uuid::Uuid;
 
 use super::detach::{DetachedItem, DetachedKind};
-use super::operation::RemoteOperation;
 use crate::Core;
 use crate::pane_env::uuid_string;
 use crate::remote::attach::Picked;
@@ -132,11 +131,7 @@ impl Core {
                     let host = self.library().remote_source(window).map(|source| source.host.clone());
                     return Err(format!("{} is not connected", host.unwrap_or_default()));
                 }
-                // a running scratch is live work: removing the record then needs the close question
-                if self.remote_close_scope(window, item.id).is_some_and(|scope| scope.live) {
-                    return Err("the session has ended; session.close removes its record".to_owned());
-                }
-                self.perform_remote(window, RemoteOperation::CloseSession(item.id), false);
+                self.close_remote_sessions(window, &[item.id]);
                 Ok(())
             }
         }

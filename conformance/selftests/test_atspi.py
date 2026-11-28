@@ -186,6 +186,38 @@ def test_disappearing_child_is_retryable_not_an_empty_tree():
         list(driver.walk())
 
 
+def texts_driver():
+    from types import SimpleNamespace as NS
+    from agterm_conformance.drivers.atspi import AtspiDriver
+    from agterm_conformance.drivers.base import Element
+    driver = object.__new__(AtspiDriver)
+    driver.pid = 7
+    driver._native_error = OSError
+    driver.snapshot = lambda handle: NS(value=handle.text, name=None)
+
+    class Handle:
+        def __init__(self, text, children=()):
+            self.text, self.children = text, list(children)
+        def get_child_count(self): return len(self.children)
+        def get_child_at_index(self, i): return self.children[i]
+
+    return driver, Handle, lambda handle: Element('remote-connection', 'group', handle=handle)
+
+
+def test_texts_walks_the_container_and_its_unnamed_children_leaving_out_blanks():
+    driver, Handle, element = texts_driver()
+    container = Handle('', [Handle('Disconnected: box.', [Handle('Retrying.')]), Handle('')])
+    assert driver._texts(element(container)) == ['Disconnected: box.', 'Retrying.']
+
+
+def test_texts_child_vanishing_mid_walk_is_retryable():
+    from agterm_conformance.drivers.base import ReadFailed
+    driver, Handle, element = texts_driver()
+    container = Handle('line', [None])
+    with pytest.raises(ReadFailed, match='tree changed'):
+        driver._texts(element(container))
+
+
 def test_unicode_mapping_uses_only_empty_private_keycodes():
     from types import SimpleNamespace as NS
     from agterm_conformance.drivers.atspi import AtspiDriver

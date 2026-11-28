@@ -189,7 +189,10 @@ pub enum MenuEntry {
 /// A session row's menu: Clear Status first while a target has a status and Mark for Attention while one is idle,
 /// Rename and Copy Name and Duplicate Session and New Companion for one target, Move to the workspaces the targets are
 /// not all in and can move to (none for a companion, which moves only among its siblings), Flag or Unflag, Reveal for
-/// one target, Close. A remote row also offers a new session on its machine, and ending its session there.
+/// one target, Close. A remote row in a local window also offers a new session on its machine, and ending its session
+/// there. In a remote window every row is its server's: the machine-local items (New Session and End Session on its
+/// host, Duplicate as Companion) are not shown, and Rename, Duplicate Session, New Companion and Move to are disabled
+/// while the server is not connected.
 #[must_use]
 pub fn session_menu(context: &MenuContext, clicked: Uuid, reveal_enabled: impl Fn(&str) -> bool) -> Vec<MenuEntry> {
     let targets = context.targets(clicked);
@@ -337,7 +340,9 @@ fn move_to_submenu(context: &MenuContext, facts: &[&SessionFacts], targets: &[Uu
 
 /// A workspace row's menu: Rename, Copy Name, the session creators, Collapse Workspace while the row shows `expanded`
 /// (else Expand Workspace), the focus pair, Flag All Sessions or Unflag All Sessions (disabled for an empty workspace),
-/// Delete Workspace (disabled at the last workspace). The fold item is the one per-row fold left with the chevrons
+/// Delete Workspace (disabled at the last workspace). In a remote window, Open Directory… is disabled, Rename and New
+/// Session are disabled while the server is not connected, and Delete Workspace (a detach or a terminate) stays enabled
+/// for every workspace. The fold item is the one per-row fold left with the chevrons
 /// hidden and the whole-row click off (#909).
 #[must_use]
 pub fn workspace_menu(context: &MenuContext, id: Uuid, expanded: bool) -> Vec<MenuEntry> {

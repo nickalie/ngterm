@@ -98,7 +98,7 @@ pub fn render(
         div()
             .flex()
             .flex_col()
-            .items_start()
+            .items_center()
             .gap(px(GAP))
             .children(connection)
             .children(unknown)

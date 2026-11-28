@@ -8,6 +8,8 @@ use std::collections::BTreeSet;
 use uuid::Uuid;
 
 use crate::Core;
+use crate::app_actions::FrontendAction;
+use crate::sidebar_actions::SidebarAction;
 
 /// What a remote window's sidebar and menus know of its server, taken on each refresh.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
@@ -28,6 +30,16 @@ pub struct RemoteCloseQuestion {
     pub body: String,
     /// Terminate cannot run now; the body says why.
     pub terminate_blocked: bool,
+}
+
+/// The remote close question over window `window`: `detach` runs on Detach, `terminate` on Terminate, nothing on
+/// Cancel.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct RemoteCloseAsk {
+    pub window: Uuid,
+    pub question: RemoteCloseQuestion,
+    pub detach: SidebarAction,
+    pub terminate: SidebarAction,
 }
 
 /// How a close of rows in a remote window goes.
@@ -118,5 +130,54 @@ impl Core {
             can_terminate_workspace: self.can_terminate_remote_workspace(window),
             live_rows,
         })
+    }
+}
+
+impl Core {
+    /// A close of rows `ids` in remote window `window` (upstream's `closeRemote`): the rows that do not close with a
+    /// chosen parent, and how their close goes. A detached row counts too. `None` for a local window or no rows.
+    #[must_use]
+    pub fn remote_session_close(&self, window: Uuid, ids: &[Uuid]) -> Option<(Vec<Uuid>, RemoteClose)> {
+        let store = self.library().store(window)?;
+        let roots = crate::commands::session::close_roots(store, ids);
+        let first = *roots.first()?;
+        let mut facts = self.remote_window_facts(window)?;
+        let live = roots
+            .iter()
+            .copied()
+            .filter(|id| self.remote_close_scope(window, *id).is_some_and(|scope| scope.live));
+        facts.live_rows.extend(live);
+        let name = store
+            .session(first)
+            .map(crate::model::Session::display_name)
+            .or_else(|| {
+                self.detached_items(window)
+                    .into_iter()
+                    .find(|item| item.id == first)
+                    .map(|item| item.name)
+            });
+        let close = facts.session_close(&roots, name.as_deref());
+        Some((roots, close))
+    }
+
+    /// Closes rows `ids` of remote window `window` at once, or leaves the frontend the Detach / Terminate / Cancel
+    /// question ([`FrontendAction::AskRemoteClose`]); whether the window took it.
+    pub fn close_remote_sessions(&mut self, window: Uuid, ids: &[Uuid]) -> bool {
+        let Some((roots, close)) = self.remote_session_close(window, ids) else {
+            return false;
+        };
+        match close {
+            RemoteClose::Now => self.sidebar_action(window, SidebarAction::CloseSessions(roots)),
+            RemoteClose::Ask(question) => {
+                self.frontend_actions
+                    .push(FrontendAction::AskRemoteClose(Box::new(RemoteCloseAsk {
+                        window,
+                        question,
+                        detach: SidebarAction::DetachSessions(roots.clone()),
+                        terminate: SidebarAction::CloseSessions(roots),
+                    })));
+                true
+            }
+        }
     }
 }

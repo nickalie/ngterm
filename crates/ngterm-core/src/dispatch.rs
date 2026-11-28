@@ -133,6 +133,8 @@ pub struct Core {
     window_states: HashMap<Uuid, WindowState>,
     /// What window commands left for the frontend's windows, in order, until it takes them.
     window_requests: Vec<WindowRequest>,
+    /// What the core left to the frontend outside a built-in action, in order, until it takes them.
+    pub(crate) frontend_actions: Vec<crate::app_actions::FrontendAction>,
     reveal_handler: Option<RevealHandler>,
     /// The status sounds commands asked the frontend to play, in order, until it takes them.
     status_sounds: Vec<String>,
@@ -260,6 +262,7 @@ impl Core {
             frontmost_takes: 0,
             window_states: HashMap::new(),
             window_requests: Vec::new(),
+            frontend_actions: Vec::new(),
             reveal_handler: None,
             status_sounds: Vec::new(),
             zoom: HashMap::new(),
@@ -348,6 +351,12 @@ impl Core {
     /// them after building the windows the same commit opened.
     pub fn take_window_requests(&mut self) -> Vec<WindowRequest> {
         std::mem::take(&mut self.window_requests)
+    }
+
+    /// Takes what the core left to the frontend outside a built-in action since the last take, in order (a remote
+    /// close's question). The frontend runs them as it runs a built-in action's frontend half.
+    pub fn take_frontend_actions(&mut self) -> Vec<crate::app_actions::FrontendAction> {
+        std::mem::take(&mut self.frontend_actions)
     }
 
     /// Takes the status sounds commands asked for since the last take, in order (`session.status --sound`, the

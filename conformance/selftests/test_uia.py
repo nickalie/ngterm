@@ -6,7 +6,7 @@ import sys
 
 import pytest
 from agterm_conformance.drivers import uia
-from agterm_conformance.drivers.base import NAMED_KEYS, PRINTABLE_KEYS, ROLES, Chord, DriverError
+from agterm_conformance.drivers.base import NAMED_KEYS, PRINTABLE_KEYS, ROLES, Chord, DriverError, Element
 
 
 def test_lazy_import():
@@ -257,6 +257,23 @@ def test_nodes_compare_by_runtime_id():
     assert first == again and hash(first) == hash(again)
     assert first != other
     assert list(other.ancestors()) == [first]
+
+
+def test_texts_reads_the_container_and_its_descendants_only_leaving_out_blanks():
+    def node(rid, text, parent=None):
+        return uia.Node(element=text, runtime_id=(rid,), props={}, hwnd=1, parent=parent)
+
+    container = node(1, "")
+    child = node(2, "Disconnected: box.", container)
+    grandchild = node(3, "Retrying.", child)
+    blank = node(4, "", container)
+    outside = node(5, "elsewhere")
+    nodes = [outside, container, child, blank, grandchild]
+    driver = _bare_driver(_nodes=lambda: nodes, snapshot=lambda n: Element(None, "text", value=n.element))
+    assert driver._texts(Element("remote-connection", "group", handle=container)) == [
+        "Disconnected: box.",
+        "Retrying.",
+    ]
 
 
 class _Element:

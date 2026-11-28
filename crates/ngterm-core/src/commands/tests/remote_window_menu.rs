@@ -9,7 +9,7 @@ use crate::app_actions::{ActionEffect, FrontendAction};
 use crate::commands::notify::NotificationEffect;
 use crate::modal::PendingPick;
 use crate::palette_catalog::PaletteFacts;
-use crate::remote::catalog::{RemoteClose, RemoteCloseQuestion, RemoteWindowFacts};
+use crate::remote::catalog::{RemoteClose, RemoteCloseAsk, RemoteCloseQuestion, RemoteWindowFacts};
 
 const W: Uuid = Uuid::from_u128(0x2222_0000_0000_4000_8000_0000_0000_0001);
 const OTHER: Uuid = Uuid::from_u128(0x2222_0000_0000_4000_8000_0000_0000_0002);
@@ -278,6 +278,45 @@ fn an_ended_row_picked_while_disconnected_or_gone_meanwhile_says_why() {
     assert!(remote.runner.operations().is_empty());
 }
 
+/// An ended row whose scratch still runs: its close reaches live work.
+fn ended_with_scratch(name: &str) -> frames::CatalogSession {
+    let mut row = inert_ended(name);
+    row.fields.scratch = Some(CatalogScratch {
+        pane: pane(),
+        shown: false,
+    });
+    row
+}
+
+#[test]
+fn picking_an_ended_row_with_a_running_scratch_asks_detach_or_terminate() {
+    let kept = ended_with_scratch("kept");
+    let mut remote = Remote::mirroring(vec![kept.clone(), session("b")], vec![]);
+    let window = remote.window;
+    remote.sidebar(SidebarAction::DetachSessions(vec![kept.id()]));
+    remote.fixture.core.take_frontend_actions();
+
+    remote.fixture.core.open_detached_sessions(window);
+    let pick = remote.pending_pick(window).unwrap();
+    remote.choose(window, &pick, 0);
+
+    assert_eq!(
+        remote.fixture.core.take_frontend_actions(),
+        [FrontendAction::AskRemoteClose(Box::new(RemoteCloseAsk {
+            window,
+            question: RemoteCloseQuestion {
+                heading: "Close “kept” on box?".to_owned(),
+                body: format!("{DETACH}Terminate ends it on box for every Mac showing it, with no undo."),
+                terminate_blocked: false,
+            },
+            detach: SidebarAction::DetachSessions(vec![kept.id()]),
+            terminate: SidebarAction::CloseSessions(vec![kept.id()]),
+        }))]
+    );
+    assert!(remote.banners().is_empty());
+    assert!(remote.runner.operations().is_empty());
+}
+
 #[test]
 fn detached_sessions_needs_something_detached_in_a_remote_window() {
     let a = session("a");
@@ -473,6 +512,61 @@ fn a_workspace_close_asks_and_its_only_one_cannot_be_terminated() {
     );
     let offline = facts(false, &[]).workspace_close(Some("w"));
     assert!(offline.terminate_blocked && offline.body.ends_with("Terminate needs a connection to box."));
+}
+
+#[test]
+fn a_remote_close_leaves_a_companion_to_its_parent_and_asks_only_for_live_work() {
+    let (parent, gone) = (session("parent"), inert_ended("gone"));
+    let mut companion = session("companion");
+    companion.fields.parent = Some(parent.id());
+    let remote = Remote::mirroring(vec![parent.clone(), companion.clone(), gone.clone()], vec![]);
+    let window = remote.window;
+
+    let (roots, close) = remote
+        .fixture
+        .core
+        .remote_session_close(window, &[companion.id(), parent.id()])
+        .expect("a remote window's rows");
+    assert_eq!(roots, [parent.id()]);
+    let RemoteClose::Ask(question) = close else {
+        panic!("a live row asks");
+    };
+    assert_eq!(question.heading, "Close “parent” on box?");
+    assert_eq!(
+        remote.fixture.core.remote_session_close(window, &[gone.id()]),
+        Some((vec![gone.id()], RemoteClose::Now))
+    );
+    let local = remote.fixture.window;
+    let row = remote.fixture.sessions[0];
+    assert_eq!(remote.fixture.core.remote_session_close(local, &[row]), None);
+    assert_eq!(remote.fixture.core.remote_session_close(window, &[]), None);
+}
+
+#[test]
+fn closing_remote_rows_asks_the_frontend_or_closes_inert_ones_at_once() {
+    let (a, gone) = (session("a"), inert_ended("gone"));
+    let mut remote = Remote::mirroring(vec![a.clone(), gone.clone(), session("b")], vec![]);
+    let window = remote.window;
+
+    assert!(remote.fixture.core.close_remote_sessions(window, &[a.id()]));
+    let asked = remote.fixture.core.take_frontend_actions();
+    let [FrontendAction::AskRemoteClose(ask)] = asked.as_slice() else {
+        panic!("a live row asks: {asked:?}");
+    };
+    assert_eq!(ask.window, window);
+    assert_eq!(ask.detach, SidebarAction::DetachSessions(vec![a.id()]));
+    assert_eq!(ask.terminate, SidebarAction::CloseSessions(vec![a.id()]));
+    assert!(remote.runner.operations().is_empty());
+
+    assert!(remote.fixture.core.close_remote_sessions(window, &[gone.id()]));
+    remote.settle_actions();
+    assert!(remote.fixture.core.take_frontend_actions().is_empty());
+    let operations = remote.runner.operations();
+    assert_eq!(operations.len(), 1, "{operations:?}");
+    assert!(
+        operations[0].contains(&format!("session close --target {}", wire(gone.id()))),
+        "{operations:?}"
+    );
 }
 
 impl Remote {

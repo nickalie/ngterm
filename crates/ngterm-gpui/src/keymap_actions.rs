@@ -42,6 +42,12 @@ pub fn perform(poster: &Poster, action: FrontendAction, close_grace: bool, cx: &
                 sidebar.close_sessions(vec![session], root, cx);
             });
         }
+        FrontendAction::AskRemoteClose(ask) => {
+            let ask = *ask;
+            with_sidebar(ask.window, cx, |sidebar, root, cx| {
+                sidebar.ask_detach_or_terminate(&ask.question, (ask.detach, ask.terminate), root, cx);
+            });
+        }
         FrontendAction::RenameSession { window, session: id }
         | FrontendAction::RenameWorkspace { window, workspace: id } => {
             with_sidebar(window, cx, |sidebar, root, cx| sidebar.begin_rename(id, root, cx));

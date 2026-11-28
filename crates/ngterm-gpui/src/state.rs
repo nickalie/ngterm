@@ -531,6 +531,9 @@ impl AppState {
         if let Some(quit) = self.core.take_live_quit() {
             self.schedule_live_quit(quit);
         }
+        for action in self.core.take_frontend_actions() {
+            self.frontend_action(action);
+        }
         crate::keymap_dispatch::sync(&self.core, &self.poster);
         self.take_alerts();
         if let Some(watcher) = &mut self.remotes_watcher {
@@ -1240,6 +1243,14 @@ impl AppState {
     pub fn dismiss_remote_unknown(&mut self, window: Uuid) {
         self.core.dismiss_remote_unknown_outcomes(window);
         self.settle();
+    }
+
+    /// Close Session for rows `ids` of remote window `window`: at once, or the Detach / Terminate / Cancel question
+    /// the core leaves to the landing.
+    pub fn close_remote_sessions(&mut self, window: Uuid, ids: &[Uuid]) {
+        if self.core.close_remote_sessions(window, ids) {
+            self.settle();
+        }
     }
 
     /// A sidebar gesture in window `window` ([`ngterm_core::sidebar_actions`]); stands down while its modal slot is

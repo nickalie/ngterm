@@ -2599,3 +2599,67 @@ fn a_flagged_lists_mark_falls_on_the_companions_own_name(cx: &mut TestAppContext
         );
     }
 }
+
+// MARK: - the remote close question
+
+fn remote_question(terminate_blocked: bool) -> RemoteCloseQuestion {
+    RemoteCloseQuestion {
+        heading: "Close “a” on box?".to_owned(),
+        body: "why".to_owned(),
+        terminate_blocked,
+    }
+}
+
+#[test]
+fn the_remote_close_alert_defaults_to_detach_and_blocks_terminate_while_it_cannot_run() {
+    let spec = detach_or_terminate_alert(&remote_question(false));
+    assert_eq!(
+        (spec.heading.as_str(), spec.body.as_str()),
+        ("Close “a” on box?", "why")
+    );
+    let buttons: Vec<(&str, bool, bool, bool, bool)> = spec
+        .buttons
+        .iter()
+        .map(|button| {
+            let destructive = button.appearance == crate::modal::Appearance::Destructive;
+            (
+                button.label.as_ref(),
+                button.default,
+                button.cancel,
+                destructive,
+                button.enabled,
+            )
+        })
+        .collect();
+    assert_eq!(
+        buttons,
+        [
+            ("Detach", true, false, false, true),
+            ("Terminate", false, false, true, true),
+            ("Cancel", false, true, false, true),
+        ]
+    );
+    let blocked = detach_or_terminate_alert(&remote_question(true));
+    assert!(!blocked.buttons[1].enabled);
+    assert!(blocked.buttons[0].enabled && blocked.buttons[0].default);
+}
+
+#[test]
+fn detach_runs_the_detach_terminate_the_close_and_cancel_nothing() {
+    let id = Uuid::new_v4();
+    let actions = || {
+        (
+            SidebarAction::DetachSessions(vec![id]),
+            SidebarAction::CloseSessions(vec![id]),
+        )
+    };
+    assert_eq!(
+        remote_close_answer(0, actions()),
+        Some(SidebarAction::DetachSessions(vec![id]))
+    );
+    assert_eq!(
+        remote_close_answer(1, actions()),
+        Some(SidebarAction::CloseSessions(vec![id]))
+    );
+    assert_eq!(remote_close_answer(2, actions()), None);
+}
