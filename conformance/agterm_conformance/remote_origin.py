@@ -163,7 +163,7 @@ def launch_headless(
 ) -> Instance:
     """`program` (the staged `ngterm-headless`) on a private root laid out and isolated as `Adapter.launch` lays out an
     instance's, without a display, `path_prefix` ahead of its PATH as there; the adapter stops it as it stops any
-    instance."""
+    instance. On Windows it runs on a hidden console of its own, whose Ctrl+C is its quit."""
     from agterm_conformance.impls import base
 
     root = base.make_root()
@@ -177,7 +177,7 @@ def launch_headless(
             os.mkdir(env["XDG_RUNTIME_DIR"], 0o700)  # the XDG spec's mode
         log = root / "app.log"
         # the private home's shells stay as the harness set them up: no agent skill, no hooks
-        process = base._spawn([os.fspath(program), "--skip-agent-setup"], env, log, "wb")
+        process = base._spawn([os.fspath(program), "--skip-agent-setup"], env, log, "wb", console=True)
     except BaseException:
         shutil.rmtree(root, ignore_errors=True)
         raise
@@ -193,6 +193,7 @@ def launch_headless(
         live_dir=adapter.vocabulary.socket_directory(os.fspath(state), adapter.app_dir_name, env),
         vocabulary=adapter.vocabulary,
         env_prefix=adapter.env_prefix,
+        console_quit=base.WINDOWS,
     )
     try:
         instance.version = base.wait_for_socket(instance, base.LAUNCH_TIMEOUT)

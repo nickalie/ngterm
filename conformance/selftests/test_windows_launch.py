@@ -8,6 +8,7 @@ import os
 import sys
 from collections.abc import Iterator
 from pathlib import Path
+from types import SimpleNamespace
 
 import pytest
 from agterm_conformance import transport, winproc
@@ -15,6 +16,7 @@ from agterm_conformance.impls import base
 from agterm_conformance.impls.base import Instance, StopError
 from agterm_conformance.impls.rust import RustAdapter
 from agterm_conformance.vocabulary import LIVE, fnv1a64
+from agterm_conformance.wait import wait_until
 
 pytestmark = pytest.mark.skipif(sys.platform != "win32", reason="the Windows launch")
 
@@ -201,3 +203,40 @@ def test_posix_shell_is_found_and_a_missing_one_refused(tmp_path: Path, monkeypa
     monkeypatch.setattr(base, "GIT_SHELL_DEFAULT", os.fspath(tmp_path / "none" / "sh.exe"))
     with pytest.raises(base.LaunchError, match="no POSIX sh for the panes"):
         base.posix_shell({"PATH": os.fspath(tmp_path / "empty")})
+
+
+# A console program that quits on Ctrl+C and says so; it notes when its handler is in place.
+CTRL_C_PROGRAM = """\
+import signal
+import sys
+import time
+from pathlib import Path
+
+
+def quit(*_):
+    Path(sys.argv[1]).write_text("ctrl-c")
+    sys.exit(0)
+
+
+signal.signal(signal.SIGINT, quit)
+Path(sys.argv[2]).write_text("ready")
+while True:
+    time.sleep(0.1)
+"""
+
+
+def test_an_app_on_a_console_of_its_own_quits_on_that_consoles_ctrl_c(tmp_path: Path) -> None:
+    quit, ready = tmp_path / "quit", tmp_path / "ready"
+    env = {**os.environ, "HOME": os.fspath(tmp_path)}
+    command = [PYTHON, "-I", "-c", CTRL_C_PROGRAM, os.fspath(quit), os.fspath(ready)]
+    process = base._spawn(command, env, tmp_path / "app.log", "wb", console=True)
+    try:
+        assert wait_until(ready.exists, timeout=30)
+        app = SimpleNamespace(process=process, console_quit=True, quit_window_class=None)
+        assert base._end_windows_app(app) is None
+        assert quit.read_text() == "ctrl-c"
+        assert process.returncode == 0
+    finally:
+        if process.poll() is None:
+            process.kill()
+            process.wait(10)

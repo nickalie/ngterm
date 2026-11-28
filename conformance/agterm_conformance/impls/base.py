@@ -501,6 +501,8 @@ class Instance:
     launched: list[tuple[subprocess.Popen[bytes], int | None]] = field(default_factory=list)
     # Windows: the Job object every app process launched on this root is in, with what it starts (`winproc.Job`).
     job: Any = None
+    # Windows: the app runs on a hidden console of its own, whose Ctrl+C is its quit (`ngterm-headless`).
+    console_quit: bool = False
 
     @property
     def pid(self) -> int:
@@ -1277,7 +1279,9 @@ def make_root() -> Path:
     return Path(tempfile.mkdtemp(prefix="agt-", dir=TEMP_PARENT))
 
 
-def _spawn(command: list[str], env: dict[str, str], log: Path, mode: str) -> subprocess.Popen[bytes]:
+def _spawn(
+    command: list[str], env: dict[str, str], log: Path, mode: str, console: bool = False
+) -> subprocess.Popen[bytes]:
     with open(log, mode) as sink:
         return subprocess.Popen(
             command,
@@ -1286,16 +1290,19 @@ def _spawn(command: list[str], env: dict[str, str], log: Path, mode: str) -> sub
             stdin=subprocess.DEVNULL,
             stdout=sink,
             stderr=subprocess.STDOUT,
-            **_own_group(),
+            **_own_group(console),
         )
 
 
-def _own_group() -> dict[str, Any]:
+def _own_group(console: bool = False) -> dict[str, Any]:
     """A session of its own on POSIX; on Windows a process group of its own, so no console Ctrl event of the harness's
-    reaches it."""
-    if WINDOWS:
+    reaches it, or with `console` a hidden console of its own, whose Ctrl+C the stop sends (`Instance.console_quit`)."""
+    if not WINDOWS:
+        return {"start_new_session": True}
+    if not console:
         return {"creationflags": subprocess.CREATE_NEW_PROCESS_GROUP}
-    return {"start_new_session": True}
+    hidden = subprocess.STARTUPINFO(dwFlags=subprocess.STARTF_USESHOWWINDOW, wShowWindow=subprocess.SW_HIDE)
+    return {"creationflags": subprocess.CREATE_NEW_CONSOLE, "startupinfo": hidden}
 
 
 def _prepare_tree(
@@ -1533,11 +1540,14 @@ def _terminate_app(instance: Instance) -> str | None:
 
 def _end_windows_app(instance: Instance) -> str | None:
     """The Windows quit: the session's end asked of the app's quit window (`winproc.ask_to_end`), SIGTERM's
-    counterpart for a GUI process, which takes no console Ctrl event; an app without that window, or still running
-    STOP_TIMEOUT after it, is ended by its pid and reported (no thread snapshot or core: Windows writes neither)."""
+    counterpart for a GUI process, which takes no console Ctrl event, or Ctrl+C on the console of an app that has one
+    of its own (`Instance.console_quit`); an app without either, or still running STOP_TIMEOUT after it, is ended by its
+    pid and reported (no thread snapshot or core: Windows writes neither)."""
     process = instance.process
     asked = False
-    if instance.quit_window_class is not None:
+    if instance.console_quit:
+        asked = winproc.console_ctrl_c(process.pid, STOP_TIMEOUT)
+    elif instance.quit_window_class is not None:
         deadline = clock.monotonic() + QUIT_WINDOW_WAIT
         # The window opens with the app's quit handlers; a launch still starting may not have it yet.
         while not (asked := winproc.ask_to_end(process.pid, instance.quit_window_class)):
@@ -1559,8 +1569,11 @@ def _end_windows_app(instance: Instance) -> str | None:
         outlived = ""
     except subprocess.TimeoutExpired:
         outlived = f", and it outlived TerminateProcess by {STOP_TIMEOUT}s"
+    quit = "its console's Ctrl+C" if instance.console_quit else "the session's end"
     if asked:
-        why = f"did not exit within {STOP_TIMEOUT}s of the session's end"
+        why = f"did not exit within {STOP_TIMEOUT}s of {quit}"
+    elif instance.console_quit:
+        why = "took no Ctrl+C on its console"
     else:
         why = f"showed no {instance.quit_window_class or 'quit'} window to ask the quit of"
     return f"pid {process.pid} {why}; ended by its pid{outlived} (Windows writes no thread snapshot or core)"
