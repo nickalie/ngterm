@@ -47,6 +47,9 @@ internal struct CoreChoice {
     /// With the fake core, the launch argument that saves a Mac running agterm beside ngterm, a session of each
     /// (``FakeAgtermWorld/seedBeside(_:core:keyId:)``).
     internal static let fakeAgtermBesideArgument = "-ngterm-fake-agterm-beside"
+    /// With the fake core, the launch argument that saves a headless machine whose catalog is refused
+    /// (``FakeCatalogWorld``).
+    internal static let fakeCatalogRefusedArgument = "-ngterm-fake-catalog-refused"
     /// With the fake core, the launch argument whose next argument is the directory the diagnostic log and its
     /// shared files go to (`log/` and `export/` in it), for a UI test to read them; else the launch's own.
     internal static let fakeLogArgument = "-ngterm-fake-log"

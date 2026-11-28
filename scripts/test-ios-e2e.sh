@@ -17,14 +17,21 @@
 # prints the answer. Each test runs with the app allowed to read another app's copy in the simulator (its pasteboard
 # row in the simulator's TCC.db, put back after the test and on any exit).
 #
+# With --seed-pages, the instance starts from a saved window that holds a file page session, a web page session and a
+# terminal session, as a desktop ngterm saves them: a headless machine cannot open a page itself. A test that makes the
+# file hold-catalog in the scratch directory holds the next catalog stream that ssh opens for HOLD_CATALOG_SECONDS
+# before it starts, as a slow link does, so the app shows its catalog as connecting; the hold takes the file away.
+#
 # On exit it stops the instance and sshd by the pids they recorded, ends every session of the private namespace through
 # that namespace's own session server and removes the namespace's directory. The scratch directory is removed after a
 # pass and kept after a failure (headless.log, sshd/sshd.log). With --evidence DIR, each test's result bundle summary
 # and attachments (screenshots, the log text it read) and the instance's log are copied into DIR.
 #
-# Usage: scripts/test-ios-e2e.sh [--profile release|debug] [--device phone|tablet] [--evidence DIR] [TEST...]
+# Usage: scripts/test-ios-e2e.sh [--profile release|debug] [--device phone|tablet] [--evidence DIR] [--seed-pages]
+#                                [TEST...]
 #   --profile  the cargo profile of the app's core (build-ios.sh's; default: release)
 #   --device   the pinned simulator (default: phone)
+#   --seed-pages  the instance starts with page sessions (above)
 #   TEST: a class or Class/method of NgTermUITests (default: LogsOnAMachineTests), each run on its own after a fresh
 #   install. MOBILE_E2E_WORK_ROOT overrides where the scratch directory is made (default: cargo's target dir); keep it
 #   short, since the private control socket lives under it.
@@ -34,13 +41,16 @@ set -euo pipefail
 source "$(dirname "$0")/lib/native.sh" # sources build/pins.env too
 
 usage() {
-  die "usage: scripts/test-ios-e2e.sh [--profile release|debug] [--device phone|tablet] [--evidence DIR] [TEST...]"
+  die "usage: scripts/test-ios-e2e.sh [--profile release|debug] [--device phone|tablet] [--evidence DIR]" \
+    "[--seed-pages] [TEST...]"
 }
 
 ARGS=("$@") # for the re-run under the build lock
 PROFILE=release
 DEVICE=phone
 EVIDENCE=
+SEED_PAGES=
+HOLD_CATALOG_SECONDS=15
 TESTS=()
 while (($#)); do
   case "$1" in
@@ -58,6 +68,10 @@ while (($#)); do
       (($# >= 2)) || usage
       EVIDENCE="$2"
       shift 2
+      ;;
+    --seed-pages)
+      SEED_PAGES=1
+      shift
       ;;
     -h | --help | -*) usage ;;
     *)
@@ -110,6 +124,8 @@ reap() {
   if [[ -s "$WORK/headless.pid" ]]; then
     pid="$(<"$WORK/headless.pid")"
     if runs "$pid" "$WORK/stage/bin/ngterm-headless"; then
+      # a test that stops the instance (SIGSTOP) may end before it lets it go on
+      kill -CONT "$pid" 2>/dev/null || true
       kill -TERM "$pid" 2>/dev/null || true
     fi
   fi
@@ -218,6 +234,33 @@ EOF
 printf '#!/bin/sh\nexec %q -I %q "$@"\n' "$(command -v python3)" "$WORK/clip-read.py" >"$WORK/bin/e2e-clip-read"
 chmod 755 "$WORK/bin/e2e-clip-read"
 
+# the saved window of --seed-pages (crates/ngterm-mobile/tests/support/catalog.rs seed_pages)
+if [[ -n "$SEED_PAGES" ]]; then
+  python3 -I - "$WORK/s" "$WORK/home" <<'EOF'
+import json, os, sys
+state, home = sys.argv[1], sys.argv[2]
+window = "11111111-1111-4111-8111-111111111111"
+page = os.path.join(state, "page.html")
+with open(page, "w") as out:
+    out.write("<p>e2e page</p>\n")
+def page_session(id, source):
+    return {"id": id, "content": "page", "cwd": home, "flagged": False,
+            "pages": [{"slot": "session", "source": source}]}
+saved = {"version": 1, "workspaces": [
+    {"id": "22222222-2222-4222-8222-222222222222", "name": "pages", "sessions": [
+        page_session("33333333-3333-4333-8333-333333333333", {"kind": "file", "path": page}),
+        page_session("44444444-4444-4444-8444-444444444444", {"kind": "url", "url": "https://example.com/"})]},
+    {"id": "55555555-5555-4555-8555-555555555555", "name": "work", "sessions": [
+        {"id": "66666666-6666-4666-8666-666666666666", "cwd": home, "flagged": False, "isSplit": False,
+         "paneIdentity": "77777777-7777-4777-8777-777777777777"}]}]}
+os.makedirs(os.path.join(state, "windows"), exist_ok=True)
+with open(os.path.join(state, "windows.json"), "w") as out:
+    json.dump({"frontmost": window, "version": 1, "windows": [{"id": window, "isOpen": True, "name": "window 1"}]}, out)
+with open(os.path.join(state, "windows", window + ".json"), "w") as out:
+    json.dump(saved, out)
+EOF
+fi
+
 # the instance's live namespace: /tmp/ngterm-live-<FNV-1a 64 of the resolved state dir> (ngterm_core::live)
 python3 -I - "$WORK/s" >"$WORK/live-dir" <<'EOF'
 import os, sys
@@ -248,6 +291,13 @@ cat >"$WORK/force-command.sh" <<EOF
 export NGTERM_STATE_DIR='$WORK/s'
 export HOME='$WORK/home'
 export PATH='$WORK/bin:$WORK/stage/bin:/usr/bin:/bin'
+case "\$SSH_ORIGINAL_COMMAND" in
+  *catalog*subscribe*)
+    if rm '$WORK/hold-catalog' 2>/dev/null; then
+      sleep $HOLD_CATALOG_SECONDS
+    fi
+    ;;
+esac
 exec /bin/sh -c "\$SSH_ORIGINAL_COMMAND"
 EOF
 chmod 755 "$WORK/force-command.sh"
