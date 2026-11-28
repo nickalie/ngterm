@@ -11,11 +11,13 @@ Windows) with the login's environment, on ssh's own stdio, and exits with the co
 command in `SSH_ORIGINAL_COMMAND`, as an sshd's forced command does, and not on its command line, which Windows passes
 to Git Bash with fewer backslashes. It is the Windows
 remote origin's ssh (`remote_origin`), as a Windows host runs no unprivileged sshd. It has no connection sharing (`-O`)
-and no forwards (`-N`), as Windows' OpenSSH client shares no connections.
+and no forwards (`-N`), as Windows' OpenSSH client shares no connections. `-G` prints a config of ssh's defaults for
+the host and runs nothing, as ssh's own does.
 
 On Windows each stand-in is distlib's `ssh.exe` script launcher over a Python script, as pip makes console scripts:
-the app finds a program by `.exe` alone. The launcher holds its Python in a job object that ends with it, so a
-viewer that ends `ssh.exe` ends the remote command too.
+the app finds a program by `.exe` alone. The launcher holds its Python in a job object that ends with it, but lets what
+the Python starts leave that job; so the relay holds its shell in a job of its own (`winproc.run_held`), and a viewer
+that ends `ssh.exe` ends the remote command too, as an sshd does when its connection drops.
 """
 
 from __future__ import annotations
@@ -52,11 +54,14 @@ sys.stderr.write(f"ssh: connect to host {{host}} port 22: Connection refused\\r\
 sys.exit(255)
 """
 
-# The relay's body: `{calls}` and `{config}` are filled in. The config holds the host, the shell and the environment.
+# The relay's body: `{calls}`, `{config}` and `{harness}` are filled in. The config holds the host, the shell and the
+# environment.
 _RELAY = """\
 import json
 import subprocess
 import sys
+
+sys.path.insert(0, {harness!r})
 
 # the options of ssh(1) that take a value
 VALUED = set("BbcDEeFIiJLlmOoPpQRSWw")
@@ -79,6 +84,10 @@ while index < len(words) and words[index].startswith("-") and words[index] != "-
 destination = words[index] if index < len(words) else ""
 command = " ".join(words[index + 1:])
 host = destination.rpartition("@")[2]
+# ssh -G prints the config of any host, with ssh's defaults when no config sets them, and connects nowhere
+if "G" in flags:
+    sys.stdout.write(f"host {{host}}\\nhostname {{host}}\\nserveraliveinterval 0\\n")
+    sys.exit(0)
 if host != config["host"]:
     sys.stderr.write(f"ssh: Could not resolve hostname {{host}}: No such host is known.\\r\\n")
     sys.exit(255)
@@ -88,7 +97,13 @@ if flags & {{"O", "N"}} or not command:
 stdin = subprocess.DEVNULL if "n" in flags else None
 # as sshd hands a forced command the client's: Windows' command line would cost the command its backslashes
 env = {{**config["env"], "SSH_ORIGINAL_COMMAND": command}}
-status = subprocess.run([config["shell"], "-c", 'eval "$SSH_ORIGINAL_COMMAND"'], env=env, stdin=stdin).returncode
+shell = [config["shell"], "-c", 'eval "$SSH_ORIGINAL_COMMAND"']
+if sys.platform == "win32":
+    from agterm_conformance import winproc
+
+    status = winproc.run_held(shell, env, stdin)
+else:
+    status = subprocess.run(shell, env=env, stdin=stdin).returncode
 sys.exit(status if status >= 0 else 255)
 """
 
@@ -172,7 +187,9 @@ class LocalOriginSsh:
         self.calls = self.directory / "calls"
         config = self.directory / "config.json"
         config.write_text(json.dumps({"host": host, "shell": shell, "env": dict(env)}), encoding="utf-8")
-        self.bin = _install(self.directory, _RELAY.format(calls=os.fspath(self.calls), config=os.fspath(config)))
+        harness = os.fspath(Path(__file__).resolve().parents[1])
+        body = _RELAY.format(calls=os.fspath(self.calls), config=os.fspath(config), harness=harness)
+        self.bin = _install(self.directory, body)
 
     def invocations(self) -> list[list[str]]:
         return _invocations(self.calls)

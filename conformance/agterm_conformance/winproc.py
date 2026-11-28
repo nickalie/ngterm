@@ -64,6 +64,8 @@ if sys.platform == "win32":
         ctypes.POINTER(wintypes.DWORD),
     ]
     _kernel32.LocalFree.argtypes = [ctypes.c_void_p]
+    _ntdll.NtResumeProcess.restype = wintypes.LONG
+    _ntdll.NtResumeProcess.argtypes = [wintypes.HANDLE]
     _ntdll.NtQueryInformationProcess.restype = wintypes.LONG
     _ntdll.NtQueryInformationProcess.argtypes = [
         wintypes.HANDLE,
@@ -341,13 +343,16 @@ def console_ctrl_break(pid: int, timeout: float) -> str | None:
     helper with no console of its own sends it. None once sent, else why it was not."""
     from agterm_conformance import clock
 
-    sent = clock.run(
-        [sys.executable, "-I", "-c", _CTRL_BREAK_HELPER, str(pid)],
-        timeout,
-        stdin=subprocess.DEVNULL,
-        capture_output=True,
-        creationflags=subprocess.DETACHED_PROCESS,
-    )
+    try:
+        sent = clock.run(
+            [sys.executable, "-I", "-c", _CTRL_BREAK_HELPER, str(pid)],
+            timeout,
+            stdin=subprocess.DEVNULL,
+            capture_output=True,
+            creationflags=subprocess.DETACHED_PROCESS,
+        )
+    except subprocess.TimeoutExpired:
+        return f"its helper still ran after {timeout}s"
     if sent.returncode == 0:
         return None
     return f"exit {sent.returncode}: {sent.stderr.decode(errors='replace').strip()}"
@@ -397,6 +402,28 @@ class Job:
         if handle is not None:
             _kernel32.TerminateJobObject(handle, 1)
             _kernel32.CloseHandle(handle)
+
+
+CREATE_SUSPENDED = 0x00000004
+
+
+def run_held(argv: Sequence[str], env: dict[str, str], stdin: int | None) -> int:
+    """Runs `argv` to its end and gives its exit status. It and what it starts are in a Job object of the caller's,
+    which ends them when the caller ends, by its pid too: as an sshd ends a session's processes when the connection
+    drops. It starts suspended, so it starts nothing outside the job."""
+    job = Job()
+    process = subprocess.Popen(argv, env=env, stdin=stdin, creationflags=CREATE_SUSPENDED)
+    try:
+        job.assign(process.pid)
+    except BaseException:
+        process.kill()
+        process.wait()
+        raise
+    status = _ntdll.NtResumeProcess(int(process._handle))  # type: ignore[attr-defined]
+    if status < 0:
+        process.kill()
+        raise OSError(f"NtResumeProcess: status {status & 0xFFFFFFFF:#010x}")
+    return process.wait()
 
 
 if sys.platform == "win32":

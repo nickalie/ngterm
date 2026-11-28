@@ -1551,6 +1551,9 @@ def _end_windows_app(instance: Instance) -> str | None:
     if instance.console_quit:
         unsent = winproc.console_ctrl_break(process.pid, STOP_TIMEOUT)
         asked = unsent is None
+        # An app that ended by itself has no console left to attach to.
+        if not asked and process.poll() is not None:
+            return None
     elif instance.quit_window_class is not None:
         deadline = clock.monotonic() + QUIT_WINDOW_WAIT
         # The window opens with the app's quit handlers; a launch still starting may not have it yet.

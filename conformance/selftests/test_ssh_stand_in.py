@@ -6,10 +6,13 @@ Windows), on ssh's stdio, with the login's environment, and fails what ssh would
 import os
 import shutil
 import subprocess
+import sys
 
 import pytest
+from agterm_conformance import winproc
 from agterm_conformance.impls.base import posix_shell
 from agterm_conformance.ssh_stand_in import LocalOriginSsh, SshStandIn
+from agterm_conformance.wait import wait_until
 
 
 def _ssh(stand_in, *words):
@@ -119,3 +122,55 @@ def test_the_relay_refuses_another_host_a_login_shell_and_what_it_cannot_do_as_s
     result = _ssh(relay, *words)
     assert (result.returncode, result.stdout) == (255, ""), result.stderr
     assert result.stderr.strip(), "ssh says why it failed"
+
+
+@pytest.mark.parametrize("host", ["origin", "box"])
+def test_the_relay_prints_a_config_for_ssh_g_and_runs_nothing(tmp_path, host):
+    relay = _relay(tmp_path)
+    marker = tmp_path / "ran"
+    result = _ssh(relay, "-G", "-T", "-o", "BatchMode=yes", host, f"touch '{marker.as_posix()}'")
+    assert (result.returncode, result.stderr) == (0, "")
+    assert result.stdout.splitlines() == [f"host {host}", f"hostname {host}", "serveraliveinterval 0"]
+    assert not marker.exists()
+
+
+# A program that notes its pid, then waits to be ended.
+_SLEEPER = """\
+import os
+import sys
+import time
+
+with open(sys.argv[1], "w") as out:
+    out.write(str(os.getpid()))
+time.sleep(600)
+"""
+
+
+@pytest.mark.skipif(sys.platform != "win32", reason="the launcher's job object is Windows'")
+def test_ending_the_relays_ssh_exe_ends_what_the_remote_command_started(tmp_path):
+    script, noted = tmp_path / "sleeper.py", tmp_path / "sleeper-pid"
+    script.write_text(_SLEEPER, encoding="utf-8")
+    python = getattr(sys, "_base_executable", None) or sys.executable
+    env = {**os.environ, "QA_PYTHON": python, "QA_SCRIPT": os.fspath(script), "QA_NOTED": os.fspath(noted)}
+    relay = _relay(tmp_path, env)
+    program = shutil.which("ssh", path=os.fspath(relay.bin))
+    assert program is not None
+    ssh = subprocess.Popen(
+        [program, "-T", "origin", '"$QA_PYTHON" "$QA_SCRIPT" "$QA_NOTED"'],
+        stdin=subprocess.DEVNULL,
+        stdout=subprocess.DEVNULL,
+        stderr=subprocess.DEVNULL,
+    )
+    sleeper = None
+    try:
+        pid = int(wait_until(lambda: noted.exists() and noted.read_text(), timeout=60))
+        sleeper = winproc.Process(pid, 0, "python.exe", winproc.creation_time(pid))
+        assert winproc.alive(sleeper)
+        ssh.kill()
+        ssh.wait(10)
+        assert wait_until(lambda: not winproc.alive(sleeper), timeout=10)
+    finally:
+        if ssh.poll() is None:
+            ssh.kill()
+        if sleeper is not None and winproc.alive(sleeper):
+            winproc.terminate(sleeper)

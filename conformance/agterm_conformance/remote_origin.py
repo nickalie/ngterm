@@ -5,8 +5,10 @@ as a lost network would (`SeveringProxy`).
 
 A Windows host runs no unprivileged sshd, so there the viewer's `ssh` is a stand-in that runs the remote command on
 this machine (`ssh_stand_in.LocalOriginSsh`): Git Bash runs it with the origin's environment, the staged CLI early on
-PATH and the origin's state directory. The commands reach the origin as they reach a Windows origin over OpenSSH, but
-there is no connection to cut (`RemoteOrigin.sever`) and no sshd to stop.
+PATH and the origin's state directory. The commands reach the origin as they reach a Windows origin over OpenSSH whose
+login shell is Git Bash: they take the POSIX forms, so the viewer never learns the form of a cmd.exe or PowerShell
+login (`ngtermctl origin-run`), which these tests do not cover. There is no connection to cut (`RemoteOrigin.sever`)
+and no sshd to stop.
 
 A login gets the origin's HOME and state directory. Its PATH starts with `~/.local/bin`, which holds the build's CLI.
 This order keeps the account's installed CLI out of the test. A CLI on sshd's bare PATH still blocks the origin.
@@ -194,6 +196,8 @@ def launch_headless(
         vocabulary=adapter.vocabulary,
         env_prefix=adapter.env_prefix,
         console_quit=base.WINDOWS,
+        launched=[(process, base.winproc.creation_time(process.pid) if base.WINDOWS else None)],
+        job=base._job_for(process) if base.WINDOWS else None,
     )
     try:
         instance.version = base.wait_for_socket(instance, base.LAUNCH_TIMEOUT)

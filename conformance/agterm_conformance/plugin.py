@@ -1220,8 +1220,8 @@ def launch(adapter: Adapter, request: pytest.FixtureRequest) -> Iterator[Launche
 def remote_origin(
     adapter: Adapter, request: pytest.FixtureRequest, tmp_path_factory: pytest.TempPathFactory
 ) -> Iterator[RemoteOrigin]:
-    """Another machine on loopback the module's viewers attach from, reached over a real sshd as `remote_origin.host`
-    (`agterm_conformance.remote_origin`): another instance of the build with Live on, or, parametrized indirectly with
+    """Another machine on loopback the module's viewers attach from, reached as `remote_origin.host` over the
+    harness's own sshd, or on Windows over its stand-in ssh (`agterm_conformance.remote_origin`): another instance of the build with Live on, or, parametrized indirectly with
     `"headless"`, the staged `ngterm-headless`. Stopped, its sessions reaped through its own server, after the module."""
     from agterm_conformance.remote_origin import RemoteOrigin
 

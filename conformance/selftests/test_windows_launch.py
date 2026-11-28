@@ -5,6 +5,7 @@ Python."""
 
 import json
 import os
+import subprocess
 import sys
 from collections.abc import Iterator
 from pathlib import Path
@@ -240,3 +241,46 @@ def test_an_app_on_a_console_of_its_own_quits_on_that_consoles_ctrl_break(tmp_pa
         if process.poll() is None:
             process.kill()
             process.wait(10)
+
+
+def test_a_ctrl_break_whose_helper_hangs_is_reported_unsent(monkeypatch: pytest.MonkeyPatch) -> None:
+    from agterm_conformance import clock
+
+    def hang(argv, timeout, **options):
+        raise subprocess.TimeoutExpired(argv, timeout)
+
+    monkeypatch.setattr(clock, "run", hang)
+    assert winproc.console_ctrl_break(4, 0.5) == "its helper still ran after 0.5s"
+
+
+def test_an_app_that_ended_before_its_ctrl_break_is_not_reported(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    env = {**os.environ, "HOME": os.fspath(tmp_path)}
+    process = base._spawn([PYTHON, "-I", "-c", "pass"], env, tmp_path / "app.log", "wb", console=True)
+    process.wait(30)
+    monkeypatch.setattr(winproc, "console_ctrl_break", lambda pid, timeout: "AttachConsole: error 31")
+    app = SimpleNamespace(process=process, console_quit=True, quit_window_class=None)
+    assert base._end_windows_app(app) is None
+
+
+def test_a_headless_origin_taking_no_ctrl_break_is_ended_by_pid_and_its_tree_reaped(
+    adapter: FakeRust, roots: list[Path], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from agterm_conformance import remote_origin
+
+    monkeypatch.setenv("FAKE_CHILD", "1")
+    monkeypatch.setattr(base, "REAP_TREE_GRACE", 0.3)
+    spawn = base._spawn
+
+    def as_fake(command, *rest, **options):
+        return spawn([PYTHON, os.fspath(FAKE_APP), *command[1:]], *rest, **options)
+
+    monkeypatch.setattr(base, "_spawn", as_fake)
+    monkeypatch.setattr(winproc, "console_ctrl_break", lambda pid, timeout: "AttachConsole: error 5")
+    instance = remote_origin.launch_headless(adapter, Path("ngterm-headless.exe"))
+    pid = int((instance.state_dir / "fake-child").read_text())
+    child = winproc.Process(pid, instance.pid, "python.exe", winproc.creation_time(pid))
+    with pytest.raises(StopError, match="took no Ctrl\\+Break"):
+        adapter.stop(instance)
+    assert not winproc.alive(child)
