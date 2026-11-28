@@ -75,7 +75,7 @@ extension TerminalView {
             return
         }
         drawsFocused = true
-        focus(showingKeyboard: handover == .withKeyboard)
+        focus(showingKeyboard: handover == .withKeyboard || (handover == .fieldFocus && !keyboard.hardware.isAttached))
     }
 
     /// The terminal let the first responder go (`resigned`), or isn't it: the keys held are let go, the keys go

@@ -189,15 +189,15 @@ public final class TerminalKeyboard {
     ///
     /// When a terminal has the focus now, the one drawn focused next in a window takes it, with the soft keyboard if
     /// this one had it open (Android's `FollowFocus`). A chat's prompt field with the keyboard (``chatField``) hands it
-    /// on the same way, with the soft keyboard unless a hardware keyboard is attached: the system can show its keyboard
-    /// for a text field while GameController reports a hardware keyboard (UIKit's account of one can differ), and a
-    /// terminal that keeps it open has each hardware key reopen it. With neither, a handover not taken yet waits for
-    /// the pane selected next.
+    /// on the same way, with the soft keyboard unless a hardware keyboard is attached when the terminal takes it: the
+    /// system can show its keyboard for a text field while GameController reports a hardware keyboard (UIKit's account
+    /// of one can differ), and a terminal that keeps it open has each hardware key reopen it. With neither, a handover
+    /// not taken yet waits for the pane selected next.
     public func handOver() {
         if let target {
             handingOver = target.softKeyboardWanted ? .withKeyboard : .focus
         } else if chatField != nil {
-            handingOver = hardware.isAttached ? .fieldFocus : .withKeyboard
+            handingOver = .fieldFocus
         }
     }
 
@@ -293,23 +293,15 @@ public final class TerminalKeyboard {
     // a keyboard came or went: the extra keys show or stand aside, and one that came with nothing holding the keyboard
     // gives the selected pane the focus, now or as it comes on (a chat takes it as it sees the keyboard come); a text
     // field of the app's own, a sheet's over the session, keeps it, and no pane takes it from there later; one that
-    // went before a pane took that focus takes it back, so the pane waits for a tap, and a chat field's focus goes on
-    // with the soft keyboard, as with no hardware keyboard
+    // went before a pane took that focus takes it back, so the pane waits for a tap
     private func hardwareChanged() {
         target?.reloadInputViews()
         guard target == nil, chatField == nil else {
             return
         }
         guard hardware.isAttached else {
-            switch handingOver {
-            case .focus:
+            if handingOver == .focus {
                 handingOver = nil
-
-            case .fieldFocus:
-                handingOver = .withKeyboard
-
-            case .withKeyboard, nil:
-                break
             }
             return
         }

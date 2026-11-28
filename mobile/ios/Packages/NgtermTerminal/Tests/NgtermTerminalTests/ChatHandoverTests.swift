@@ -27,6 +27,18 @@ internal struct ChatHandoverTests {
         }
     }
 
+    // `terminal`'s pane is selected: it takes the handover waiting
+    private static func comeOn(_ terminal: TerminalView) {
+        terminal.drawsFocused = true
+        #expect(terminal.isFirstResponder)
+    }
+
+    // `terminal` lets the keyboard go and its pane is no longer selected, so it hands nothing on
+    private static func goOff(_ terminal: TerminalView) {
+        _ = terminal.resignFirstResponder()
+        terminal.drawsFocused = false
+    }
+
     @Test("a chat's field with the keyboard hands it on once; with no terminal or chat holding it, nothing is handed")
     internal func handover() {
         let keyboard = TerminalKeyboard(hardware: HardwareKeyboard(fixed: false))
@@ -102,18 +114,38 @@ internal struct ChatHandoverTests {
 
         // the pane's terminal isn't on screen yet: the handover waits for it
         _ = under.resignFirstResponder()
+        under.drawsFocused = false
         keyboard.chatField = "prompt"
         keyboard.handOver(to: FakePane())
         #expect(keyboard.takeChatHandover(), "left for the terminal as it comes on")
 
-        // the hardware keyboard goes before the pane's terminal comes on: that terminal opens the soft keyboard
+        let next = terminals[1]
+        // the hardware keyboard goes before the pane's terminal comes on, the chat not told yet that its field let go
+        keyboard.chatField = "prompt"
+        keyboard.handOver(to: FakePane())
+        hardware.update(attached: false)
+        Self.comeOn(next)
+        #expect(next.softKeyboardWanted, "no keyboard at all would be left to type with")
+        Self.goOff(next)
+
+        // it goes and comes back before the terminal comes on
+        hardware.update(attached: true)
         keyboard.chatField = "prompt"
         keyboard.handOver(to: FakePane())
         keyboard.chatField = nil
         hardware.update(attached: false)
-        let next = terminals[1]
-        next.drawsFocused = true
-        #expect(next.isFirstResponder)
-        #expect(next.softKeyboardWanted, "no keyboard at all would be left to type with")
+        hardware.update(attached: true)
+        Self.comeOn(next)
+        #expect(!next.softKeyboardWanted, "each hardware key would reopen a soft keyboard left open")
+        Self.goOff(next)
+
+        // the field had the soft keyboard, and a hardware keyboard comes before the terminal comes on
+        hardware.update(attached: false)
+        keyboard.chatField = "prompt"
+        keyboard.handOver(to: FakePane())
+        keyboard.chatField = nil
+        hardware.update(attached: true)
+        Self.comeOn(next)
+        #expect(!next.softKeyboardWanted, "each hardware key would reopen a soft keyboard left open")
     }
 }
