@@ -1,12 +1,12 @@
 import XCTest
 
-/// A headless machine whose catalog is refused, on the fake core: `Edge-01` (the app's `FakeCatalogWorld`).
+/// A headless machine whose catalog is refused, on the fake core: `edge-01` (the app's `FakeCatalogWorld`).
 ///
 /// Its sessions screen says "The list doesn't update live" over its plain listing, with the core's reason in the
 /// host's own case. A real machine cannot give this state: `CatalogOnAMachineTests` covers the others.
 internal final class CatalogRefusedTests: XCTestCase {
-    private static let label = "Edge-01"
-    private static let refusal = "Edge-01 runs an ngterm without a catalog; a live session list needs ngterm-headless."
+    private static let label = "edge-01"
+    private static let refusal = "edge-01 runs an ngterm without a catalog; a live session list needs ngterm-headless."
 
     @MainActor
     internal func testARefusedCatalogSaysTheListDoesNotUpdateLive() throws {

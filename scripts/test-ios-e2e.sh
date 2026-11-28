@@ -31,7 +31,8 @@
 #                                [TEST...]
 #   --profile  the cargo profile of the app's core (build-ios.sh's; default: release)
 #   --device   the pinned simulator (default: phone)
-#   --seed-pages  the instance starts with page sessions (above)
+#   --seed-pages  the instance starts with page sessions (above); CatalogOnAMachineTests sets it, and runs alone, since
+#                 it stops the instance and ends its session server
 #   TEST: a class or Class/method of NgTermUITests (default: LogsOnAMachineTests), each run on its own after a fresh
 #   install. MOBILE_E2E_WORK_ROOT overrides where the scratch directory is made (default: cargo's target dir); keep it
 #   short, since the private control socket lives under it.
@@ -81,6 +82,12 @@ while (($#)); do
   esac
 done
 ((${#TESTS[@]})) || TESTS=(LogsOnAMachineTests)
+for test in "${TESTS[@]}"; do
+  if [[ "$test" == CatalogOnAMachineTests || "$test" == CatalogOnAMachineTests/* ]]; then
+    ((${#TESTS[@]} == 1)) || die "scripts/test-ios-e2e.sh: CatalogOnAMachineTests runs alone"
+    SEED_PAGES=1
+  fi
+done
 [[ "$(uname -s)" == Darwin ]] || die "scripts/test-ios-e2e.sh: the iOS e2e test runs on macOS (Xcode)"
 # the evidence directory is made and resolved now, before anything starts and before the cd below
 if [[ -n "$EVIDENCE" ]]; then

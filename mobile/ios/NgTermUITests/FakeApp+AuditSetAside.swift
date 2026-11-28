@@ -61,7 +61,8 @@ extension FakeApp {
     // audit reports them as not scaling. They do scale: CatalogSnapshotTests' accessibility golden shows them
     @MainActor
     private static func isUnderCatalogBanner(_ issue: XCUIAccessibilityAuditIssue, in app: XCUIApplication) -> Bool {
-        guard issue.auditType == .dynamicType, let element = issue.element else {
+        let isPadDynamicType = UIDevice.current.userInterfaceIdiom == .pad && issue.auditType == .dynamicType
+        guard isPadDynamicType, let element = issue.element else {
             return false
         }
         let banner = app.descendants(matching: .any)["sessions-catalog"].firstMatch

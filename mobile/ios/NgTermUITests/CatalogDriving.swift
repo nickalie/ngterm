@@ -93,9 +93,11 @@ internal enum CatalogDriving {
         row.press(forDuration: longPress)
         FakeApp.expect(app.buttons["Rename session…"], "Rename session in \(what)'s context menu")
         XCTAssertTrue(app.buttons["End session"].exists, "\(what)'s context menu has no End session")
-        for item in ["Attach", "Duplicate session", "Chat view"] {
+        for item in ["Attach", "Duplicate session"] {
             XCTAssertFalse(app.buttons[item].exists, "\(what)'s context menu offers \(item)")
         }
+        let chatView = app.descendants(matching: .any)["session-chat-view"].firstMatch
+        XCTAssertFalse(chatView.exists, "\(what)'s context menu offers Chat view")
     }
 
     /// Opens Rename session from the open context menu, and finds Rename off for the same name and a blank one.

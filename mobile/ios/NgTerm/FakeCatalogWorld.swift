@@ -5,7 +5,7 @@
 
     /// The fake world's headless machine whose catalog is refused, for the UI test of the refused banner.
     ///
-    /// `Edge-01` at `edge.lan` (connecting at once), with one session `build`. A real origin refuses only when its
+    /// `edge-01` at `edge.lan` (connecting at once), with one session `build`. A real origin refuses only when its
     /// ngterm has no catalog, which the e2e machine always has.
     ///
     /// When the machine connects, its catalog is refused with the core's words, the host's case kept.
@@ -13,10 +13,10 @@
         /// The machine's id in the store.
         internal static let machineId = "edge"
         /// The machine's label: the refusal starts with it.
-        internal static let label = "Edge-01"
+        internal static let label = "edge-01"
         /// What the core says when the machine's ngterm has no catalog (catalog.rs `version_refusal`).
         internal static let refusal =
-            "Edge-01 runs an ngterm without a catalog; a live session list needs ngterm-headless"
+            "edge-01 runs an ngterm without a catalog; a live session list needs ngterm-headless"
         private static let poll: Duration = .milliseconds(100)
 
         /// Saves the machine in `machines`, signing in with `keyId`, and has `core` refuse its catalog once it
