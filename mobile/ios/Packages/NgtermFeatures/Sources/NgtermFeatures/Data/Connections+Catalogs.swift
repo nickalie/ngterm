@@ -14,6 +14,16 @@ extension Connections {
         catalogHolds[machineId, default: 0] += 1
     }
 
+    // the new connection's catalog starts in its listing, after the connect: its first state must land
+    internal func connectReleasingCatalog(_ machine: Machine, isEdited: Bool) async throws {
+        defer {
+            if isEdited {
+                releaseCatalogHold(machine.id)
+            }
+        }
+        try await core.connect(machine: machine)
+    }
+
     internal func releaseCatalogHold(_ machineId: String) {
         guard let holds = catalogHolds[machineId] else {
             return
