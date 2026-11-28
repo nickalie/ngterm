@@ -319,8 +319,8 @@ def ask_to_end(pid: int, class_name: str) -> bool:
     return bool(windows)
 
 
-# The helper that sends the Ctrl+C: attaching to another console detaches the caller from its own, so it runs apart.
-_CTRL_C_HELPER = """\
+# The helper that sends the Ctrl+Break: attaching to another console detaches the caller from its own, so it runs apart.
+_CTRL_BREAK_HELPER = """\
 import ctypes
 import sys
 
@@ -329,17 +329,18 @@ kernel32.FreeConsole()
 if not kernel32.AttachConsole(int(sys.argv[1])):
     sys.exit(2)
 kernel32.SetConsoleCtrlHandler(None, True)
-sys.exit(0 if kernel32.GenerateConsoleCtrlEvent(0, 0) else 3)
+sys.exit(0 if kernel32.GenerateConsoleCtrlEvent(1, 0) else 3)
 """
 
 
-def console_ctrl_c(pid: int, timeout: float) -> bool:
-    """Sends Ctrl+C to every process on the console of process `pid`, the quit of a console program that has no window
-    (`ngterm-headless`). A helper with no console of its own sends it. False when the helper could not send it."""
+def console_ctrl_break(pid: int, timeout: float) -> bool:
+    """Sends Ctrl+Break to every process on the console of process `pid`, the quit of a console program that has no
+    window (`ngterm-headless`). Not Ctrl+C: a process can start with Ctrl+C ignored, which its children inherit. A
+    helper with no console of its own sends it. False when the helper could not send it."""
     from agterm_conformance import clock
 
     sent = clock.run(
-        [sys.executable, "-I", "-c", _CTRL_C_HELPER, str(pid)],
+        [sys.executable, "-I", "-c", _CTRL_BREAK_HELPER, str(pid)],
         timeout,
         stdin=subprocess.DEVNULL,
         capture_output=True,

@@ -163,7 +163,7 @@ def launch_headless(
 ) -> Instance:
     """`program` (the staged `ngterm-headless`) on a private root laid out and isolated as `Adapter.launch` lays out an
     instance's, without a display, `path_prefix` ahead of its PATH as there; the adapter stops it as it stops any
-    instance. On Windows it runs on a hidden console of its own, whose Ctrl+C is its quit."""
+    instance. On Windows it runs on a hidden console of its own, whose Ctrl+Break is its quit."""
     from agterm_conformance.impls import base
 
     root = base.make_root()

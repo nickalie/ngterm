@@ -501,7 +501,7 @@ class Instance:
     launched: list[tuple[subprocess.Popen[bytes], int | None]] = field(default_factory=list)
     # Windows: the Job object every app process launched on this root is in, with what it starts (`winproc.Job`).
     job: Any = None
-    # Windows: the app runs on a hidden console of its own, whose Ctrl+C is its quit (`ngterm-headless`).
+    # Windows: the app runs on a hidden console of its own, whose Ctrl+Break is its quit (`ngterm-headless`).
     console_quit: bool = False
 
     @property
@@ -1296,7 +1296,7 @@ def _spawn(
 
 def _own_group(console: bool = False) -> dict[str, Any]:
     """A session of its own on POSIX; on Windows a process group of its own, so no console Ctrl event of the harness's
-    reaches it, or with `console` a hidden console of its own, whose Ctrl+C the stop sends (`Instance.console_quit`)."""
+    reaches it, or with `console` a hidden console of its own, whose Ctrl+Break the stop sends (`Instance.console_quit`)."""
     if not WINDOWS:
         return {"start_new_session": True}
     if not console:
@@ -1540,13 +1540,13 @@ def _terminate_app(instance: Instance) -> str | None:
 
 def _end_windows_app(instance: Instance) -> str | None:
     """The Windows quit: the session's end asked of the app's quit window (`winproc.ask_to_end`), SIGTERM's
-    counterpart for a GUI process, which takes no console Ctrl event, or Ctrl+C on the console of an app that has one
+    counterpart for a GUI process, which takes no console Ctrl event, or Ctrl+Break on the console of an app that has one
     of its own (`Instance.console_quit`); an app without either, or still running STOP_TIMEOUT after it, is ended by its
     pid and reported (no thread snapshot or core: Windows writes neither)."""
     process = instance.process
     asked = False
     if instance.console_quit:
-        asked = winproc.console_ctrl_c(process.pid, STOP_TIMEOUT)
+        asked = winproc.console_ctrl_break(process.pid, STOP_TIMEOUT)
     elif instance.quit_window_class is not None:
         deadline = clock.monotonic() + QUIT_WINDOW_WAIT
         # The window opens with the app's quit handlers; a launch still starting may not have it yet.
@@ -1569,11 +1569,11 @@ def _end_windows_app(instance: Instance) -> str | None:
         outlived = ""
     except subprocess.TimeoutExpired:
         outlived = f", and it outlived TerminateProcess by {STOP_TIMEOUT}s"
-    quit = "its console's Ctrl+C" if instance.console_quit else "the session's end"
+    quit = "its console's Ctrl+Break" if instance.console_quit else "the session's end"
     if asked:
         why = f"did not exit within {STOP_TIMEOUT}s of {quit}"
     elif instance.console_quit:
-        why = "took no Ctrl+C on its console"
+        why = "took no Ctrl+Break on its console"
     else:
         why = f"showed no {instance.quit_window_class or 'quit'} window to ask the quit of"
     return f"pid {process.pid} {why}; ended by its pid{outlived} (Windows writes no thread snapshot or core)"
