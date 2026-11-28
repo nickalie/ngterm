@@ -501,8 +501,9 @@ pub(super) fn as_shown<T: Transport>(state: &State<T>, event: MobileEvent) -> Mo
 }
 
 /// The layout the app shows of `origin`, the one the stream of `session_id` reported: a row that ended while its
-/// server scratch runs shows that scratch alone (upstream's `refreshCatalogOrigin`), as its panes are gone. Both are
-/// kept, so that a later catalog change can show the other ([`relaid`]).
+/// server scratch runs shows that scratch alone, as its panes are gone. Upstream's `refreshCatalogOrigin` only points
+/// such a row at its scratch's server; the swap of the layout is the phone's own. Both layouts are kept, so that a
+/// later catalog change can show the other ([`relaid`]).
 fn shown_layout<T: Transport>(
     state: &State<T>,
     machine_id: &str,

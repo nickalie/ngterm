@@ -41,7 +41,8 @@ import com.nickalie.ngterm.core.ffi.RemoteSession
  * session ([onAskEnd]: the screen confirms it). Tapping it attaches it (the session view opens from there once it
  * lands). While its End or its Duplicate is under way it says so instead of its status. An ended session says "Ended
  * on build-01" and a page row its kind; neither takes a tap, and their menus hold only Rename session and End session
- * (and Detach while an ended session is still attached).
+ * (and Detach while an ended session is still attached). An ended session whose server scratch still runs takes a tap
+ * and opens on that scratch; its menu holds Attach (or Detach), Rename session and End session.
  */
 @Composable
 internal fun SessionEntry(

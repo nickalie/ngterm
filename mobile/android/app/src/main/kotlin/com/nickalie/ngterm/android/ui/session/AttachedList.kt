@@ -89,6 +89,7 @@ fun AttachedList(
                             canDuplicate = session.canDuplicate,
                             onDuplicate = { onDuplicate(session.key) },
                             noChatOn = session.noChatOn,
+                            ended = session.ended,
                         )
                     },
                 ) { Status(session) }

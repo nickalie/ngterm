@@ -130,6 +130,7 @@ internal struct CatalogRowsTests {
         #expect(rows.dropFirst().map(\.menu) == Array(repeating: [.rename, .end], count: 3))
         let attached = SessionLine(session: rows[0].session, companionOf: nil, isAttached: true, isEnding: false)
         #expect(attached.menu == [.detach, .duplicate, .chatView, .rename, .end])
+        #expect(!SessionModel(graph: test.graph, key: SessionKey(machineId: "m1", sessionId: "s1")).isEnded)
     }
 
     @Test("an attach of a page row or an ended one opens nothing and says why in the core's words")
@@ -175,6 +176,7 @@ internal struct CatalogRowsTests {
         #expect(model.notice == nil)
         #expect(opened == 1)
         #expect(test.connections.attached["m1"] == ["s2"])
+        #expect(SessionModel(graph: test.graph, key: SessionKey(machineId: "m1", sessionId: "s2")).isEnded)
     }
 
     @Test("the list follows the machine's trees as they come, with no refresh")

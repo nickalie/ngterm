@@ -140,6 +140,7 @@ private fun BarMenu(
         canDuplicate = session.canDuplicate,
         onDuplicate = onDuplicate,
         noChatOn = session.noChatOn,
+        ended = session.ended,
     )
     if (confirming) {
         EndSessionDialog(

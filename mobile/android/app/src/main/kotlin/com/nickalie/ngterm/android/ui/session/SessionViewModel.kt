@@ -45,8 +45,9 @@ data class AgentStatus(
  * of them shows the terminal picked for it), whether this
  * device is [taking] its lead, its parent's name when it is a companion ([companionOf]), whether it is [nested]
  * under that parent, attached too and listed above it, whether its Duplicate is under way ([duplicating]),
- * whether Duplicate takes a tap ([canDuplicate]: not while any create is under way, from any screen), and the app it
- * is a session of ([peer], when a listing said another than ngterm; `null`: ngterm, or not said).
+ * whether Duplicate takes a tap ([canDuplicate]: not while any create is under way, from any screen), whether its
+ * listing says it [ended] (it then shows its server scratch), and the app it is a session of ([peer], when a listing
+ * said another than ngterm; `null`: ngterm, or not said).
  */
 data class AttachedSession(
     val key: SessionKey,
@@ -62,6 +63,7 @@ data class AttachedSession(
     val nested: Boolean = false,
     val duplicating: Boolean = false,
     val canDuplicate: Boolean = true,
+    val ended: Boolean = false,
     val peer: MachinePeer? = null,
 ) {
     /** The name of the app without a chat view it is a session of, or `null` when its app has one. */
@@ -408,6 +410,7 @@ private fun attached(
         status = status,
         link = listed.links[machine.id] ?: Link.Offline,
         live = stream,
+        ended = listing?.ended == true,
         peer = listed.peers[key],
     ).also { seen[key] = it }
 }

@@ -33,6 +33,7 @@ import kotlinx.coroutines.test.resetMain
 import kotlinx.coroutines.test.setMain
 import org.junit.After
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertSame
 import org.junit.Assert.assertTrue
@@ -128,6 +129,26 @@ class SessionViewModelTest {
                 .single()
                 .status,
         )
+    }
+
+    @Test
+    fun anAttachedSessionIsEndedOnceItsListingSaysItEnded() {
+        attached("s1")
+        val model = model()
+        eventually { model.state.value.sessions.size == 1 }
+        assertFalse(
+            model.state.value.sessions
+                .single()
+                .ended,
+        )
+        val rows = listOf(fakeSession("s1", name = "s1-name").copy(ended = true, scratch = "SCRATCH"))
+        test.core.sessions["m1"] = rows.toMutableList()
+        test.core.emit(MobileEvent.Tree("m1", rows, null))
+        eventually {
+            model.state.value.sessions
+                .single()
+                .ended
+        }
     }
 
     @Test

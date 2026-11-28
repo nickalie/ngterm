@@ -28,7 +28,8 @@ import com.nickalie.ngterm.android.ui.components.ConfirmDialog
 /**
  * An attached session's More menu, named for the session [name]: Detach ([onDetach]), Duplicate session
  * ([onDuplicate], taking no tap unless [canDuplicate]), Chat view ([chatView], flipped through [onChatView]; off and
- * saying why on a machine whose app has none, [noChatOn]) and End session ([onEnd]).
+ * saying why on a machine whose app has none, [noChatOn]) and End session ([onEnd]). A session that [ended] has no
+ * Duplicate session or Chat view, as its row menu has none.
  */
 @Composable
 internal fun SessionMenu(
@@ -41,6 +42,7 @@ internal fun SessionMenu(
     canDuplicate: Boolean = true,
     onDuplicate: () -> Unit = {},
     noChatOn: String? = null,
+    ended: Boolean = false,
 ) {
     var open by rememberSaveable { mutableStateOf(false) }
     Box(modifier = modifier) {
@@ -59,13 +61,15 @@ internal fun SessionMenu(
                     onDetach()
                 },
             )
-            DuplicateItem(canDuplicate) {
-                open = false
-                onDuplicate()
-            }
-            ChatViewItem(chatView, noChatOn) { on ->
-                open = false
-                onChatView(on)
+            if (!ended) {
+                DuplicateItem(canDuplicate) {
+                    open = false
+                    onDuplicate()
+                }
+                ChatViewItem(chatView, noChatOn) { on ->
+                    open = false
+                    onChatView(on)
+                }
             }
             DropdownMenuItem(
                 text = { Text(stringResource(R.string.machine_sessions_end), color = MaterialTheme.colorScheme.error) },

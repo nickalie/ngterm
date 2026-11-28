@@ -68,6 +68,12 @@ public final class SessionModel {
         graph.creates.underWay == Create(machineId: key.machineId, source: key.sessionId)
     }
 
+    /// Whether the machine's listing says the session ended: it then shows its server scratch, with no Duplicate
+    /// session or Chat view.
+    public var isEnded: Bool {
+        graph.connections.trees[key.machineId]?.first { $0.id == key.sessionId }?.ended == true
+    }
+
     /// Whether Duplicate takes a tap: not while the session's End or a create (a New session, a Duplicate) is under
     /// way, from any screen.
     public var canDuplicate: Bool {
