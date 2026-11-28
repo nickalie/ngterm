@@ -23,7 +23,7 @@ public final class Connections {
     public private(set) var links: [String: Link] = [:]
     /// Each connected machine's sessions as it last listed them, by id, its attached sessions under the names their
     /// streams last said.
-    public private(set) var trees: [String: [RemoteSession]] = [:]
+    public internal(set) var trees: [String: [RemoteSession]] = [:]
     /// Why a machine's last listing failed (the core's words), by id, until a listing lands.
     public private(set) var treeFailures: [String: String] = [:]
     /// Why a machine's agterm lists no session (the core's words: it is not in Live sessions mode, and what to change
@@ -74,7 +74,7 @@ public final class Connections {
     @ObservationIgnored internal var attaching: [SessionKey: Int] = [:]
     // each machine's last listing as the core gave it: trees is it with the stream names over it, so a session that
     // stops being attached shows its listing's name again
-    @ObservationIgnored private var listings: [String: [RemoteSession]] = [:]
+    @ObservationIgnored internal var listings: [String: [RemoteSession]] = [:]
     @ObservationIgnored private var consumer: Task<Void, Never>?
     // the app-wide connect timeout last handed to the core
     @ObservationIgnored private var connectTimeout: Int?
@@ -387,44 +387,6 @@ public final class Connections {
         let gone = (attached[machineId] ?? []).subtracting(sessions.map(\.id))
         for sessionId in gone.sorted() {
             detach(machineId: machineId, sessionId: sessionId)
-        }
-    }
-
-    // a stream's word on its session's name (a blank one says nothing); it reaches the listing once the session is
-    // attached, as one may land before its attach is recorded
-    private func named(_ machineId: String, _ sessionId: String, _ name: String) {
-        guard !name.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else {
-            return
-        }
-        streamNames[SessionKey(machineId: machineId, sessionId: sessionId)] = name
-        if attached[machineId]?.contains(sessionId) == true {
-            renamed(machineId)
-        }
-    }
-
-    /// Lays the names the attached sessions' streams said over the machine's last listing again.
-    internal func renamed(_ machineId: String) {
-        guard let listing = listings[machineId] else {
-            return
-        }
-        let named = withStreamNames(machineId, listing)
-        if trees[machineId] != named {
-            trees[machineId] = named
-        }
-    }
-
-    // the machine's listing, its attached sessions under the names their streams said
-    private func withStreamNames(_ machineId: String, _ sessions: [RemoteSession]) -> [RemoteSession] {
-        let attachedHere = attached[machineId] ?? []
-        return sessions.map { session in
-            guard attachedHere.contains(session.id),
-                let said = streamNames[SessionKey(machineId: machineId, sessionId: session.id)], said != session.name
-            else {
-                return session
-            }
-            var renamed = session
-            renamed.name = said
-            return renamed
         }
     }
 
