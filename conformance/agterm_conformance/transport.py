@@ -16,6 +16,7 @@ server closed. `Listener` is the server side, for the self-tests' fakes.
 
 from __future__ import annotations
 
+import math
 import ntpath
 import os
 import socket
@@ -160,24 +161,29 @@ class PipeConnection:
             raise OSError("the pipe connection is closed")
         return self._handle
 
-    def _finish(self, overlapped: Any, error: int) -> tuple[int, int]:
-        """Waits for an overlapped call up to the timeout; cancels it past that. Returns its byte count and error."""
+    def _deadline(self) -> float | None:
+        return None if self._timeout is None else time.monotonic() + self._timeout
+
+    def _finish(self, overlapped: Any, error: int, deadline: float | None) -> tuple[int, int]:
+        """Waits for an overlapped call up to `deadline`; cancels it past that. Returns its byte count and error."""
         import _winapi
 
         if error == ERROR_IO_PENDING:
-            wait_ms = INFINITE if self._timeout is None else max(0, int(self._timeout * 1000))
+            wait_ms = INFINITE if deadline is None else max(0, math.ceil((deadline - time.monotonic()) * 1000))
             if _winapi.WaitForMultipleObjects([overlapped.event], False, wait_ms) == WAIT_TIMEOUT:
                 return self._cancel(overlapped)
         return overlapped.GetOverlappedResult(True)
 
     @staticmethod
     def _cancel(overlapped: Any) -> tuple[int, int]:
-        """Cancels a call past its timeout. A call that completed before the cancel keeps its bytes; else
-        `TimeoutError`."""
+        """Cancels a call past its timeout. A call that moved bytes before the cancel stopped it keeps them and
+        succeeds with their count; a pipe whose end went meanwhile raises its error; else `TimeoutError`."""
         overlapped.cancel()
         try:
             transferred, error = overlapped.GetOverlappedResult(True)
-        except OSError:
+        except OSError as failure:
+            if getattr(failure, "winerror", None) in PIPE_GONE:
+                raise
             raise TimeoutError("timed out") from None
         if error == ERROR_OPERATION_ABORTED:
             if not transferred:
@@ -189,10 +195,11 @@ class PipeConnection:
         import _winapi
 
         view = memoryview(data)
+        deadline = self._deadline()
         while view:
             try:
                 overlapped, error = _winapi.WriteFile(self._require(), view, overlapped=True)
-                written, error = self._finish(overlapped, error)
+                written, error = self._finish(overlapped, error, deadline)
             except OSError as failure:
                 if getattr(failure, "winerror", None) in PIPE_GONE:
                     raise BrokenPipeError(failure.errno, failure.strerror) from None
@@ -202,13 +209,16 @@ class PipeConnection:
             if error:
                 raise OSError(None, f"pipe write failed ({error})", None, error)
             view = view[written:]
+            # As a socket's, the timeout bounds the whole sendall, not each partial write.
+            if view and deadline is not None and time.monotonic() >= deadline:
+                raise TimeoutError("timed out")
 
     def recv(self, size: int) -> bytes:
         import _winapi
 
         try:
             overlapped, error = _winapi.ReadFile(self._require(), size, overlapped=True)
-            _, error = self._finish(overlapped, error)
+            _, error = self._finish(overlapped, error, self._deadline())
         except OSError as failure:
             if getattr(failure, "winerror", None) in PIPE_GONE:
                 return b""

@@ -180,3 +180,58 @@ def test_a_pipe_read_that_the_cancel_aborts_times_out(monkeypatch) -> None:
     pipe = _pipe_whose_read_times_out(monkeypatch, b"", transport.ERROR_OPERATION_ABORTED)
     with pytest.raises(TimeoutError):
         pipe.recv(100)
+
+
+class _GoneOverlapped(_LateOverlapped):
+    """An overlapped call whose pipe end goes between the wait's timeout and the cancel."""
+
+    def GetOverlappedResult(self, wait: bool) -> tuple[int, int]:  # noqa: N802 - `_winapi`'s name
+        failure = OSError(None, "the pipe has been ended")
+        failure.winerror = transport.ERROR_BROKEN_PIPE
+        raise failure
+
+
+def _pipe_whose_calls_time_out(monkeypatch, call: object) -> transport.PipeConnection:
+    fake = types.SimpleNamespace(
+        ReadFile=lambda handle, size, overlapped: (call, transport.ERROR_IO_PENDING),
+        WriteFile=lambda handle, data, overlapped: (call, transport.ERROR_IO_PENDING),
+        WaitForMultipleObjects=lambda events, wait_all, ms: transport.WAIT_TIMEOUT,
+    )
+    monkeypatch.setitem(sys.modules, "_winapi", fake)
+    pipe = transport.PipeConnection(1)
+    pipe.settimeout(0.1)
+    return pipe
+
+
+def test_a_pipe_end_that_goes_during_the_cancel_reads_as_the_end(monkeypatch) -> None:
+    pipe = _pipe_whose_calls_time_out(monkeypatch, _GoneOverlapped(b"", 0))
+    assert pipe.recv(100) == b""
+
+
+def test_a_pipe_end_that_goes_during_the_cancel_breaks_the_write(monkeypatch) -> None:
+    pipe = _pipe_whose_calls_time_out(monkeypatch, _GoneOverlapped(b"", 0))
+    with pytest.raises(BrokenPipeError):
+        pipe.sendall(b"frame\n")
+
+
+def test_a_reader_that_drains_a_little_in_each_wait_does_not_stretch_the_write_timeout(monkeypatch) -> None:
+    writes = 0
+
+    class Trickle(_LateOverlapped):
+        def GetOverlappedResult(self, wait: bool) -> tuple[int, int]:  # noqa: N802 - `_winapi`'s name
+            nonlocal writes
+            writes += 1
+            if writes > 5:
+                raise AssertionError("the write outlived its timeout")
+            return 1, transport.ERROR_OPERATION_ABORTED
+
+    def wait(events: object, wait_all: bool, ms: int) -> int:
+        time.sleep(ms / 1000)
+        return transport.WAIT_TIMEOUT
+
+    pipe = _pipe_whose_calls_time_out(monkeypatch, Trickle(b"", 0))
+    monkeypatch.setattr(sys.modules["_winapi"], "WaitForMultipleObjects", wait)
+    started = time.monotonic()
+    with pytest.raises(TimeoutError):
+        pipe.sendall(b"x" * 1000)
+    assert time.monotonic() - started < 1
