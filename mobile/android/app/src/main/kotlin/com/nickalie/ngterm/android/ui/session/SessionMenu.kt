@@ -99,8 +99,8 @@ internal fun DuplicateItem(
 }
 
 /**
- * A session's Chat view item, checked while its panes running an agent show as a chat (Settings' Agent chat view, or
- * the session's own choice); a tap asks for the other ([onChatView]). On a machine whose app has no chat view
+ * A session's Chat view item, checked while its panes running an agent show as a chat (Settings' Agent chat view on,
+ * and the session's own choice); a tap asks for the other ([onChatView]). On a machine whose app has no chat view
  * ([noChatOn], its name) it is off, takes no tap and says so under its label.
  */
 @Composable

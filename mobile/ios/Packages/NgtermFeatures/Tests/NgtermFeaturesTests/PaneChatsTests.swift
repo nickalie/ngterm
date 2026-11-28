@@ -60,6 +60,16 @@ internal struct PaneChatsTests {
         chats.setChatView(key, on: true)
         await Wait.until { world.chat != nil }
         #expect(stored().views.isEmpty)
+
+        // a session's own off outlives the setting turned off and on again
+        chats.setChatView(key, on: false)
+        await Wait.until { world.chat == nil }
+        try world.graph.settings.update { $0.agentChat = false }
+        try world.graph.settings.update { $0.agentChat = true }
+        #expect(more().isOffered)
+        #expect(!chats.isChatView(key))
+        #expect(world.chat == nil)
+        #expect(stored().choice(machine: "m1", session: "s1")?.chat == false)
     }
 
     @Test("a terminal picked holds until the pane's next conversation; picking the chat lifts it")

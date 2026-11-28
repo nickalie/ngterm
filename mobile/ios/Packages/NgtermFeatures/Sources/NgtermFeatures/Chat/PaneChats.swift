@@ -64,8 +64,8 @@ public final class PaneChats {
     @ObservationIgnored private var following: Task<Void, Never>?
 
     /// The chats over `connections`, of the agents `live` announces in the panes `panes` shows, each session's chat
-    /// view Settings' (`settings`) unless `store` keeps its own; a `/` menu ranks with `filter`; the chats tell
-    /// `diagnostics` why an action was not sent and what became of one that was.
+    /// view off while Settings' (`settings`) is off, else on unless `store` keeps its own; a `/` menu ranks with
+    /// `filter`; the chats tell `diagnostics` why an action was not sent and what became of one that was.
     @preconcurrency
     public init(
         connections: Connections,
@@ -115,12 +115,12 @@ public final class PaneChats {
             return false
         }
         if unsavedDefault.contains(key) {
-            return settings.settings.agentChat
+            return true
         }
         if let kept = unsaved[key] {
             return kept
         }
-        return store.choice(machine: key.machineId, session: key.sessionId)?.chat ?? settings.settings.agentChat
+        return store.choice(machine: key.machineId, session: key.sessionId)?.chat ?? true
     }
 
     /// The name of the app without a chat view that `key` is a session of, or `nil` when its app has one.
@@ -155,9 +155,11 @@ public final class PaneChats {
         }
     }
 
-    /// Shows the panes of `key` running an agent as a chat (`isOn`) or as their terminal, whatever Settings' default.
+    /// Shows the panes of `key` running an agent as a chat (`isOn`) or as their terminal, while Settings' Agent chat
+    /// view is on.
     ///
-    /// A choice equal to the default follows it from then on. A choice the store can't keep holds until the app ends.
+    /// A choice equal to Settings' is dropped, and the session follows Settings from then on. A choice the store can't
+    /// keep holds until the app ends.
     public func setChatView(_ key: SessionKey, on isOn: Bool) {
         let fallback = settings.settings.agentChat
         unsaved[key] = nil

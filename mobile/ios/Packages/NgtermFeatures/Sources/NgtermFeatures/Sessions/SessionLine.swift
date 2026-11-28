@@ -45,6 +45,8 @@ public struct SessionLine: Hashable, Sendable, Identifiable {
 
     /// What the row's context menu offers, in order: a row that opens nothing here has only Rename session and End
     /// session, and an ended one that opens on its scratch has no Duplicate session or Chat view.
+    ///
+    /// Chat view shows only while Settings' Agent chat view is on (`ChatViewToggle` hides it at other times).
     public var menu: [MenuItem] {
         guard isAttachable else {
             return [.rename, .end]

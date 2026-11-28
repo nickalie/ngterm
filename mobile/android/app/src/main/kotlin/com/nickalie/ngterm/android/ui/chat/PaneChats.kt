@@ -139,9 +139,9 @@ class PaneChats(
     }
 
     /**
-     * Shows [key]'s panes running an agent as a chat ([on]) or as their terminal, whatever Settings' default; a choice
-     * equal to the default follows it from then on. Turning it on brings back the chat of each pane whose terminal was
-     * picked.
+     * Sets [key]'s own chat view ([on]), which applies while Settings' Agent chat view is on; a choice equal to
+     * Settings' is dropped and the session follows Settings again. Turning it on brings back the chat of each pane
+     * whose terminal was picked.
      */
     fun setChatView(
         key: SessionKey,
