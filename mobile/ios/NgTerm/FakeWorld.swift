@@ -123,7 +123,8 @@
                 clipboard: clipboard(arguments: arguments),
                 exports: exports(arguments: arguments),
                 log: AppLogs.open(in: logs.appending(path: "log", directoryHint: .isDirectory)),
-                logExports: logs.appending(path: "export", directoryHint: .isDirectory)
+                logExports: logs.appending(path: "export", directoryHint: .isDirectory),
+                hardwareKeyboard: hardwareKeyboard(arguments: arguments)
             )
             if arguments.contains(CoreChoice.fakeClipboardReadArgument) {
                 let pane = PaneRef(machineId: "build-01", sessionId: "docs-site", paneId: "P1")
@@ -198,6 +199,15 @@
                 pasteboard.string = "npm run deploy -- --prod"
             }
             return SystemClipboard(pasteboard)
+        }
+
+        // what makes the sessions' hardware keyboards: none attached, whatever the simulator's (the Mac's) keyboard, or
+        // the system's
+        private static func hardwareKeyboard(arguments: [String]) -> @MainActor () -> HardwareKeyboard {
+            guard arguments.contains(CoreChoice.fakeNoHardwareKeyboardArgument) else {
+                return { HardwareKeyboard() }
+            }
+            return { HardwareKeyboard(fixed: false) }
         }
 
         // a program's read of the clipboard's text

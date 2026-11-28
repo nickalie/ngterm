@@ -65,6 +65,8 @@ public final class AppGraph {
     public let diagnostics: Diagnostics
     /// Where the Logs page writes the files it shares.
     public let logExports: URL
+    /// Makes the hardware keyboard each session's keyboard follows.
+    public let hardwareKeyboard: @MainActor () -> HardwareKeyboard
     /// Whether ``start()`` has run: before it the core has connected nothing.
     public private(set) var isStarted = false
     // the trusted machines and the sessions' own chat views, read again with the other stores
@@ -77,7 +79,8 @@ public final class AppGraph {
     /// network; programs write and read `clipboard` (the system's unless a test gives its own); a background refresh
     /// runs on a core `refreshCore` makes (none: it refreshes nothing); a key is exported through `exports` (the
     /// system's unless a test gives its own); a reconnect counts down by `clock`; and the app's own lines go to the
-    /// diagnostic `log` (none: nowhere), whose shared files are written under `logExports`.
+    /// diagnostic `log` (none: nowhere), whose shared files are written under `logExports`; the sessions' keyboards
+    /// follow the hardware keyboard `hardwareKeyboard` makes (the system's unless a test gives its own).
     @preconcurrency
     public init(
         machines: MachineStore,
@@ -93,8 +96,10 @@ public final class AppGraph {
         exports: KeyExportServices? = nil,
         clock: @escaping @Sendable () -> Date = { Date() },
         log: (any AppLogProtocol)? = nil,
-        logExports: URL = FileManager.default.temporaryDirectory.appending(path: "logs-export")
+        logExports: URL = FileManager.default.temporaryDirectory.appending(path: "logs-export"),
+        hardwareKeyboard: @escaping @MainActor () -> HardwareKeyboard = { HardwareKeyboard() }
     ) {
+        self.hardwareKeyboard = hardwareKeyboard
         let lines = Diagnostics(log: log)
         diagnostics = lines
         self.logExports = logExports

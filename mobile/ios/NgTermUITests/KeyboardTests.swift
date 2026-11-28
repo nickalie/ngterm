@@ -7,8 +7,8 @@ import XCTest
 /// so the extra keys show on a simulator that has the Mac's: a session on a real machine hides them there.
 internal final class KeyboardTests: XCTestCase {
     private static let wait: TimeInterval = 15
-    // how long the slide-to-type introduction gets to come up after the keyboard, which it follows within a moment
-    private static let introductionWait: TimeInterval = 5
+    // how long the extra keys get to come back after the app does
+    private static let backWait: TimeInterval = 5
     // how far apart a wait reads a line of the bench, which draws its lines again five times a second
     private static let readBeat: TimeInterval = 0.2
     // a touch held a moment: longer than an arrow's hold (100 ms), shorter than its first repeat (400 ms)
@@ -30,20 +30,6 @@ internal final class KeyboardTests: XCTestCase {
     @MainActor
     private static func key(_ name: String, in app: XCUIApplication) -> XCUIElement {
         app.descendants(matching: .any)["extra-key-\(name)"]
-    }
-
-    // Closes the system's slide-to-type introduction if it came up over the soft keyboard. Its Continue is the only way
-    // past it: it covers the keyboard's lower half and the extra keys, so every tap lands on it and types nothing.
-    // build-ios.sh sets the preference that should stop it, but a simulator's first keyboard now and then shows it
-    // anyway.
-    @MainActor
-    private static func closeTheKeyboardIntroduction(in app: XCUIApplication) {
-        let introduction = app.descendants(matching: .any)["UIContinuousPathIntroductionView"]
-        guard introduction.waitForExistence(timeout: introductionWait) else {
-            return
-        }
-        introduction.buttons["Continue"].tap()
-        FakeApp.expectGone(introduction, "the slide-to-type introduction", lasting: wait)
     }
 
     // Reads the bench's `line` again until its text `matches` or the wait ends, and returns the last text read: nil
@@ -122,7 +108,7 @@ internal final class KeyboardTests: XCTestCase {
         guard let keyboard = try SoftKeyboard.shown(in: app, lasting: Self.wait) else {
             return
         }
-        Self.closeTheKeyboardIntroduction(in: app)
+        SoftKeyboard.closeIntroduction(in: app, lasting: Self.wait)
         // each key reaches the program as it goes down, not when a space or Return ends the word
         keyboard.keys["l"].tap()
         Self.expect("bench-typed", reads: "l", in: app)
@@ -162,7 +148,7 @@ internal final class KeyboardTests: XCTestCase {
         guard let keyboard = try SoftKeyboard.shown(in: app, lasting: Self.wait) else {
             return
         }
-        Self.closeTheKeyboardIntroduction(in: app)
+        SoftKeyboard.closeIntroduction(in: app, lasting: Self.wait)
         var sent = tapsAndSlides(in: app)
         sent = modifiers(after: sent, keyboard: keyboard, in: app)
         sent = heldArrows(after: sent, in: app)
@@ -280,7 +266,7 @@ internal final class KeyboardTests: XCTestCase {
         }
         // back from the Home Screen the terminal may not have the focus: a tap on it gives it back, with the keys
         let down = Self.key("downArrow", in: app)
-        let back = ScreenRead.Wait(reads: 1, lasting: Self.introductionWait).poll { ScreenRead.isShown(down) }
+        let back = ScreenRead.Wait(reads: 1, lasting: Self.backWait).poll { ScreenRead.isShown(down) }
         if !back.held {
             app.windows.firstMatch.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.5)).tap()
         }

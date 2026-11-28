@@ -74,11 +74,12 @@ public final class SessionModel {
         !isEnding && graph.creates.underWay == nil
     }
 
-    /// The session `key` over `graph`, its panes typing through `keyboard` (one of its own by default).
+    /// The session `key` over `graph`, its panes typing through `keyboard` (by default one of its own, over the
+    /// graph's ``AppGraph/hardwareKeyboard``).
     public init(graph: AppGraph, key: SessionKey, keyboard: TerminalKeyboard? = nil) {
         self.graph = graph
         self.key = key
-        self.keyboard = keyboard ?? TerminalKeyboard()
+        self.keyboard = keyboard ?? TerminalKeyboard(hardware: graph.hardwareKeyboard())
     }
 
     /// The panes of the session's layout, in its order, as the view places them, from what `session` says.

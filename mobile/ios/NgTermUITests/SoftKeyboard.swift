@@ -12,11 +12,30 @@ internal enum SoftKeyboard {
         var keyFailed = 0
     }
 
-    // a letter of the soft keyboard: on the screen once the keyboard is, as every letter the tests tap
+    // a letter of the soft keyboard, small or a capital (a text field that starts a sentence shows capitals): on the
+    // screen once the keyboard is, as every letter the tests tap
     private static let readinessKey = "c"
     // how far a frame's edge may lie past the screen's, in points, from rounding
     private static let onScreenSlack: CGFloat = 1
     private static let springboardIdentifier = "com.apple.springboard"
+    // how long the slide-to-type introduction gets to come up after the keyboard, which it follows within a moment
+    private static let introductionWait: TimeInterval = 5
+
+    /// Closes the system's slide-to-type introduction if it came up over the soft keyboard, waiting up to `wait`
+    /// seconds for it to go.
+    ///
+    /// Its Continue is the only way past it: it covers the keyboard's lower half and the extra keys, so every tap
+    /// lands on it and types nothing. build-ios.sh sets the preference that should stop it, but a simulator's first
+    /// keyboard now and then shows it anyway.
+    @MainActor
+    internal static func closeIntroduction(in app: XCUIApplication, lasting wait: TimeInterval) {
+        let introduction = app.descendants(matching: .any)["UIContinuousPathIntroductionView"]
+        guard introduction.waitForExistence(timeout: introductionWait) else {
+            return
+        }
+        introduction.buttons["Continue"].tap()
+        FakeApp.expectGone(introduction, "the slide-to-type introduction", lasting: wait)
+    }
 
     /// Waits up to `wait` seconds until the soft keyboard's keys are on the screen, and returns the keyboard.
     ///
@@ -28,7 +47,7 @@ internal enum SoftKeyboard {
     @MainActor
     internal static func shown(in app: XCUIApplication, lasting wait: TimeInterval) throws -> XCUIElement? {
         let keyboard = app.keyboards.firstMatch
-        let key = keyboard.keys[readinessKey]
+        let key = keyboard.keys.matching(NSPredicate(format: "label ==[c] %@", readinessKey)).firstMatch
         // SpringBoard's frame is the screen's: the app's is only its window's, smaller than the screen on an iPad
         let springboard = XCUIApplication(bundleIdentifier: springboardIdentifier)
         var seen = Seen()

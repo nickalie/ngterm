@@ -1,4 +1,5 @@
 import NgtermCoreFakes
+import NgtermTerminal
 import Testing
 
 @testable import NgtermFeatures
@@ -132,5 +133,28 @@ internal struct SessionModelTests {
         #expect(model.neighborSession(forward: false) == SessionKey(machineId: "m1", sessionId: "s2"))
         world.graph.connections.detach(machineId: "m1", sessionId: "s2")
         #expect(model.neighborSession(forward: true) == nil)
+    }
+
+    @Test("each session's keyboard follows the hardware keyboard its graph makes")
+    internal func fixedHardwareKeyboard() {
+        defer { world.remove() }
+        let test = world.test
+        for attached in [false, true] {
+            let makeKeyboard: @MainActor () -> HardwareKeyboard = { HardwareKeyboard(fixed: attached) }
+            let graph = AppGraph(
+                machines: test.graph.machines,
+                settings: test.graph.settings,
+                keys: test.graph.keys,
+                pins: test.pins,
+                stores: GraphStores(directory: test.directory),
+                core: test.core,
+                notices: test.notices,
+                pathSource: TestPathSource(),
+                clipboard: test.clipboard,
+                hardwareKeyboard: makeKeyboard
+            )
+            let model = SessionModel(graph: graph, key: SessionWorld.key)
+            #expect(model.keyboard.hardware.isAttached == attached)
+        }
     }
 }
