@@ -13,7 +13,8 @@
         paneCount: UInt32 = 1,
         peer: PeerKind? = nil,
         ended: Bool = false,
-        page: String? = nil
+        page: String? = nil,
+        scratch: String? = nil
     ) -> RemoteSession {
         RemoteSession(
             id: id,
@@ -30,7 +31,8 @@
             splitAxis: nil,
             peer: peer,
             ended: ended,
-            page: page
+            page: page,
+            scratch: scratch
         )
     }
 #endif

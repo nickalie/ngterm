@@ -120,4 +120,10 @@ class SessionsBodyTest {
         assertFalse(fakeSession("s1").copy(ended = true).attachable)
         assertFalse(fakeSession("p1").copy(page = "file").attachable)
     }
+
+    @Test
+    fun anEndedSessionWhoseScratchRunsIsAttachable() {
+        assertTrue(fakeSession("s1").copy(ended = true, scratch = "SCRATCH").attachable)
+        assertFalse(fakeSession("p1").copy(page = "file", scratch = "SCRATCH").attachable)
+    }
 }

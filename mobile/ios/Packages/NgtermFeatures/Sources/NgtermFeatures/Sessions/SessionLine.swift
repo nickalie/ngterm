@@ -4,7 +4,8 @@ import NgtermCore
 /// Duplicate takes a tap, its app when the machine's own is another (``peer``), and the machine it is on (``host``).
 ///
 /// A headless machine's catalog lists sessions that ended there and page rows too: neither shows a terminal here, so
-/// neither is attached (``isAttachable``), and the row's line says what it is.
+/// neither is attached (``isAttachable``), and the row's line says what it is. An ended session whose server scratch
+/// still runs is the exception: it opens on that scratch.
 public struct SessionLine: Hashable, Sendable, Identifiable {
     /// An action of a session row's context menu.
     public enum MenuItem: Hashable, Sendable {
@@ -26,8 +27,8 @@ public struct SessionLine: Hashable, Sendable, Identifiable {
     public let isEnding: Bool
     /// Whether its Duplicate is under way.
     public let isDuplicating: Bool
-    /// Whether Duplicate takes a tap: not for a row that opens nothing here (``isAttachable``), nor while a create, or
-    /// the session's End, is under way.
+    /// Whether Duplicate takes a tap: not for a row that opens nothing here (``isAttachable``) or a session that ended,
+    /// nor while a create, or the session's End, is under way.
     public let canDuplicate: Bool
     /// The app it is a session of when its machine's own app is another (an agterm session beside ngterm's on a
     /// machine that runs both), for its row's badge; `nil` when the machine's app is its own.
@@ -36,18 +37,20 @@ public struct SessionLine: Hashable, Sendable, Identifiable {
     /// say it.
     public let host: String
 
-    /// Whether a tap attaches and opens it: a session that ended has nothing to show, and a page row no terminal.
+    /// Whether a tap attaches and opens it: a page row has no terminal, and a session that ended has nothing to show
+    /// unless its server scratch still runs.
     public var isAttachable: Bool {
         Self.isAttachable(session)
     }
 
     /// What the row's context menu offers, in order: a row that opens nothing here has only Rename session and End
-    /// session.
+    /// session, and an ended one that opens on its scratch has no Duplicate session or Chat view.
     public var menu: [MenuItem] {
         guard isAttachable else {
             return [.rename, .end]
         }
-        return [isAttached ? .detach : .attach, .duplicate, .chatView, .rename, .end]
+        let open: MenuItem = isAttached ? .detach : .attach
+        return session.ended ? [open, .rename, .end] : [open, .duplicate, .chatView, .rename, .end]
     }
 
     /// The session's id.
@@ -91,14 +94,14 @@ public struct SessionLine: Hashable, Sendable, Identifiable {
         self.isAttached = isAttached
         self.isEnding = isEnding
         self.isDuplicating = isDuplicating
-        self.canDuplicate = canDuplicate && Self.isAttachable(session)
+        self.canDuplicate = canDuplicate && Self.isAttachable(session) && !session.ended
         self.peer = peer
         self.host = host
     }
 
-    // a session that ended has nothing to show, and a page row no terminal
+    // a page row has no terminal, and a session that ended shows only its server scratch, while that runs
     private static func isAttachable(_ session: RemoteSession) -> Bool {
-        !session.ended && session.page == nil
+        session.page == nil && (!session.ended || session.scratch != nil)
     }
 
     // a page row's kind as the catalog names it: a file the machine shows, or a web address

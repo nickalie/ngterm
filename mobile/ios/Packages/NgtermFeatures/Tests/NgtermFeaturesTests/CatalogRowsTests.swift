@@ -155,6 +155,28 @@ internal struct CatalogRowsTests {
         #expect(test.connections.attached["m1"] == nil)
     }
 
+    @Test("an ended row whose server scratch runs says it ended, and a tap attaches and opens it")
+    internal func endedRowWithScratch() async throws {
+        defer { test.remove() }
+        try await connected([fakeSession(id: "s2", name: "old", ended: true, scratch: "SCRATCH")])
+        let model = model()
+        let row = try #require(try lines(model).first)
+        #expect(row.line == "Ended on build-01")
+        #expect(row.isAttachable)
+        #expect(!row.canDuplicate)
+        #expect(row.menu == [.attach, .rename, .end])
+        let attached = SessionLine(session: row.session, companionOf: nil, isAttached: true, isEnding: false)
+        #expect(attached.menu == [.detach, .rename, .end])
+        var opened = 0
+        await model.attach(sessionId: "s2") {
+            opened += 1
+            return .here
+        }.value
+        #expect(model.notice == nil)
+        #expect(opened == 1)
+        #expect(test.connections.attached["m1"] == ["s2"])
+    }
+
     @Test("the list follows the machine's trees as they come, with no refresh")
     internal func liveTree() async throws {
         defer { test.remove() }

@@ -171,6 +171,36 @@ class SessionsFlowTest {
         compose.onNodeWithText("End session").assertExists()
     }
 
+    // a catalog row whose panes are gone while its server scratch runs
+    private fun showEndedRowWithScratch() {
+        test.core.sessions["m1"] = mutableListOf(fakeSession("s1", name = "build"))
+        openMachine()
+        compose.awaitText("build")
+        val rows = listOf(fakeSession("s1", name = "build").copy(ended = true, scratch = "SCRATCH"))
+        test.core.sessions["m1"] = rows.toMutableList()
+        test.core.emit(MobileEvent.Catalog("m1", CatalogState.Connected))
+        test.core.emit(MobileEvent.Tree("m1", rows, null))
+        compose.awaitDescription("Ended on build-01")
+    }
+
+    @Test
+    fun anEndedRowWhoseScratchRunsSaysItEndedAndATapAttachesIt() {
+        showEndedRowWithScratch()
+        compose.onNodeWithText("build").performClick()
+        compose.waitForIdle()
+        assertEquals(1, test.core.calls.count { it.method == "attachSession" })
+    }
+
+    @Test
+    fun anEndedRowWhoseScratchRunsOffersAttachButNoDuplicateOrChatView() {
+        showEndedRowWithScratch()
+        compose.onNodeWithContentDescription("More options for build").performClick()
+        compose.onNodeWithText("Attach").assertExists()
+        compose.onNodeWithText("Duplicate session").assertDoesNotExist()
+        compose.onNodeWithText("Chat view").assertDoesNotExist()
+        compose.onNodeWithText("Rename session").assertExists()
+    }
+
     @Test
     fun anAttachedSessionThatEndedCanStillBeDetachedFromItsRow() {
         test.core.sessions["m1"] = mutableListOf(fakeSession("s1", name = "build"))

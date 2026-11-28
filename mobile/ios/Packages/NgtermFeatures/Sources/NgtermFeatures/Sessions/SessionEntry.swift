@@ -11,7 +11,8 @@ import SwiftUI
 /// (`onAskEnd`): the screen confirms it.
 ///
 /// A row that opens nothing here (a session that ended, a page row) is inert: no Attach, Duplicate or Chat view, only
-/// Rename session and End session (which closes its record there).
+/// Rename session and End session (which closes its record there). A session that ended while its server scratch runs
+/// opens on that scratch: Attach or Detach, Rename session and End session.
 internal struct SessionEntry: View {
     internal let line: SessionLine
     internal let chatView: ChatViewChoice

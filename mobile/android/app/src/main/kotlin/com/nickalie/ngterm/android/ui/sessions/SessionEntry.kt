@@ -72,6 +72,7 @@ internal fun SessionEntry(
             SessionMenu(
                 name = session.name,
                 attachable = session.attachable,
+                ended = session.ended,
                 attached = line.attached,
                 ending = line.ending,
                 onAttach = { actions.onOpen(session.id) },
@@ -144,6 +145,7 @@ internal fun UnderWay(
 private fun SessionMenu(
     name: String,
     attachable: Boolean,
+    ended: Boolean,
     attached: Boolean,
     ending: Boolean,
     onAttach: () -> Unit,
@@ -182,7 +184,8 @@ private fun SessionMenu(
                     },
                 )
             }
-            if (attachable) {
+            // an ended session's scratch is no session to copy or chat with
+            if (attachable && !ended) {
                 DuplicateItem(enabled = canDuplicate && !ending) {
                     open = false
                     onDuplicate()

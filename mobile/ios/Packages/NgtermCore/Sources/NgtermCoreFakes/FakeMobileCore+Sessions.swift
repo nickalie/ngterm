@@ -119,8 +119,7 @@
         }
 
         /// Attaches a session of the machine's last listing, then delivers what its stream says (``attachEvents``); a
-        /// page row or an ended one is refused in the real core's words (which refuses an ended one with no scratch,
-        /// and a fake session has none).
+        /// page row, or an ended one whose server scratch no longer runs, is refused in the real core's words.
         nonisolated(nonsending) public func attachSession(machineId: String, sessionId: String) async throws {
             try await abandoningOnCancel { [self] in
                 let call = recordHeld("attachSession", [machineId, sessionId])
@@ -131,7 +130,7 @@
                     if session.page != nil {
                         throw MobileError.Remote(reason: "\(session.name) is a page on \(host); \(Self.pagesNotShown)")
                     }
-                    if session.ended {
+                    if session.ended, session.scratch == nil {
                         throw MobileError.Remote(reason: "the session has ended on \(host)")
                     }
                     for event in state.attachEvents[sessionId] ?? [] {

@@ -43,8 +43,11 @@ data class SessionLine(
     val peer: String? = null,
 )
 
-/** Whether the session shows a terminal this app can attach: an ended session and a page row do not. */
-val RemoteSession.attachable: Boolean get() = !ended && page == null
+/**
+ * Whether the session shows a terminal this app can attach: a page row does not, nor an ended session unless its
+ * server scratch still runs, which it then shows.
+ */
+val RemoteSession.attachable: Boolean get() = page == null && (!ended || scratch != null)
 
 /** What the body of a machine's sessions screen is, by its link and its listing. */
 sealed interface SessionsBody {
