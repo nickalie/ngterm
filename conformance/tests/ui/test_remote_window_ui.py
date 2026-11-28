@@ -17,7 +17,7 @@ from agterm_conformance import clock
 from agterm_conformance.match import assert_ok, find_session, session_ids
 from agterm_conformance.plugin import Ctl
 from agterm_conformance.remote_origin import ORIGIN_HOST
-from agterm_conformance.wait import wait_until
+from agterm_conformance.wait import WaitTimeout, wait_until
 
 pytestmark = [
     pytest.mark.since("0.42.0"),
@@ -43,19 +43,18 @@ def _remote(viewer, window):
     pytest.fail(f"window {window} is not in window.list")
 
 
-def _strip_text(ui, ui_id):
-    """The strip's notice: its text element's, or the strip's own name where the platform reports the line on it."""
+def _strip_text(ui, ui_id, prefix=""):
+    """The strip's notice starting with `prefix`: the text of an element carrying the strip's id, its text element's
+    where the platform passes the id down to it, else the strip's own name or value."""
 
     def read():
-        for element in ui.all(ui_id):
-            if element.role == "text":
-                return ui.text(element)
-        for element in ui.all(ui_id):
-            if element.role == "group" and element.name:
-                return element.name
-        return None
+        texts = [ui.text(element) for element in ui.all(ui_id)]
+        return next((text for text in texts if text and text.startswith(prefix)), None)
 
-    return wait_until(read, timeout=ui.timeout)
+    try:
+        return wait_until(read, timeout=ui.timeout)
+    except WaitTimeout:
+        pytest.fail(f"no {ui_id} text starting with {prefix!r}:\n{ui.tree_dump()}")
 
 
 @pytest.mark.covers("window.remote.open", "field:window.remote", "ui:remote-connection")
@@ -75,10 +74,7 @@ def test_a_server_no_ssh_reaches_shows_disconnected_with_its_reason(launch, ui_f
         lambda: (node := _remote(viewer, window)).get("state") == "disconnected" and node, timeout=CONNECT
     )
     assert remote["reason"], remote
-    notice = wait_until(
-        lambda: (text := _strip_text(ui, "remote-connection")).startswith("Disconnected: ") and text,
-        timeout=ui.timeout,
-    )
+    notice = _strip_text(ui, "remote-connection", "Disconnected: ")
     assert notice.endswith(". Retrying."), notice
     assert not ui.all("remote-unknown")
 
@@ -111,7 +107,7 @@ def test_a_lost_reply_is_counted_until_its_dismiss(remote_origin, remote_viewer,
             assert not replies[0].ok, replies[0].raw
             wait_until(lambda: {op["state"] for op in _remote(viewer, window).get("operations", [])} == {"unknown"})
 
-            notice = _strip_text(ui, "remote-unknown")
+            notice = _strip_text(ui, "remote-unknown", "1 action")
             assert notice == f"1 action on {ORIGIN_HOST} with an unknown outcome", notice
             ui.click(ui.find("remote-unknown", role="button", name="Dismiss"))
 
