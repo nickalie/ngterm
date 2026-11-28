@@ -378,6 +378,10 @@ fn close_session_in_a_remote_window_asks_through_the_core_and_sends_nothing() {
         .store_mut(window)
         .unwrap()
         .select_session(Some(a.id()));
+    remote
+        .fixture
+        .core
+        .update_settings(|s| s.confirm_close_session = Some(true));
     let origin = ActionOrigin { window, quick: false };
 
     let effect = remote.fixture.core.perform_builtin(origin, BuiltinAction::CloseSession);

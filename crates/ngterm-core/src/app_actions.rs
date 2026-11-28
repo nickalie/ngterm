@@ -38,8 +38,8 @@ pub struct ActionOrigin {
 pub enum FrontendAction {
     /// Close Session found nothing to close: the window closes (upstream's `performClose`).
     CloseWindow(Uuid),
-    /// Close `session` in a local window, asked first as the `confirmCloseSession` setting says, then
-    /// [`SidebarAction::CloseSessions`].
+    /// Close `session`, asked first as the `confirmCloseSession` setting says, then [`SidebarAction::CloseSessions`]. The
+    /// frontend sends a remote window's close to [`Core::close_remote_sessions`] instead.
     ConfirmCloseSession { window: Uuid, session: Uuid },
     /// The Detach / Terminate / Cancel question of a remote window's close (upstream's `askDetachOrTerminate`).
     AskRemoteClose(Box<RemoteCloseAsk>),

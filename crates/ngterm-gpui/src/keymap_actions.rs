@@ -525,7 +525,7 @@ mod tests {
         let store = state.core.library_mut().store_mut(window).unwrap();
         let [detached, terminated] =
             ["/srv", "/var"].map(|cwd| store.add_session(workspace, NewSession::at_cwd(cwd)).unwrap());
-        for (answer, closed) in [("Detach", detached), ("Terminate", terminated)] {
+        for (answer, closed, kept) in [("Detach", detached, Some(terminated)), ("Terminate", terminated, None)] {
             let ask = RemoteCloseAsk {
                 window,
                 question: RemoteCloseQuestion {
@@ -551,6 +551,12 @@ mod tests {
                 state.core.library().store(window).unwrap().session(closed).is_none(),
                 "{answer}"
             );
+            if let Some(kept) = kept {
+                assert!(
+                    state.core.library().store(window).unwrap().session(kept).is_some(),
+                    "{answer} runs only its own action"
+                );
+            }
         }
     }
 }
