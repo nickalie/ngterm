@@ -77,6 +77,19 @@ internal struct CatalogRowsTests {
         #expect(test.connections.catalogs["m1"] == .connecting)
     }
 
+    @Test("an edit whose connect fails holds the catalog no longer")
+    internal func failedEdit() async throws {
+        defer { test.remove() }
+        try await connected([fakeSession(id: "s1")])
+        test.core.failNext("connect", with: .Unreachable(reason: "build-02.lan:22: connection refused"))
+        let edited = TestGraph.machine(id: "m1", label: "build-01", host: "build-02.lan", keyId: "k1").core
+        await test.connections.connect(edited).value
+        #expect(test.connections.catalogs["m1"] == nil)
+        test.core.emit(.catalog(machineId: "m1", state: .connecting))
+        await test.settled()
+        #expect(test.connections.catalogs["m1"] == .connecting)
+    }
+
     @Test("the banner names the live list, with the core's reason as a sentence that keeps the host's case")
     internal func notice() {
         #expect(CatalogNotice(.connected, machine: "build-01") == nil)
