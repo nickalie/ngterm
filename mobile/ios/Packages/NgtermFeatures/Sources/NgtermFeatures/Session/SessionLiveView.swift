@@ -115,7 +115,7 @@ internal struct SessionLiveView: View {
         ToolbarItem(placement: .topBarTrailing) {
             SessionMenu(
                 name: session.name,
-                isEnded: model.isEnded,
+                items: model.menu(hasWindows: actions.openInNewWindow != nil),
                 onDetach: model.detach,
                 canDuplicate: model.canDuplicate,
                 onDuplicate: duplicate,

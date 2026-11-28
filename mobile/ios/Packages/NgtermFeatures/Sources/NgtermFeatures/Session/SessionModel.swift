@@ -11,6 +11,15 @@ import Observation
 @MainActor
 @Observable
 public final class SessionModel {
+    /// An item of the session's More menu.
+    public enum MenuItem: Hashable, Sendable {
+        case detach
+        case duplicate
+        case newWindow
+        case chatView
+        case end
+    }
+
     /// The session.
     public let key: SessionKey
     /// Whether its End is under way.
@@ -68,8 +77,8 @@ public final class SessionModel {
         graph.creates.underWay == Create(machineId: key.machineId, source: key.sessionId)
     }
 
-    /// Whether the machine's listing says the session ended: it then shows its server scratch, with no Duplicate
-    /// session or Chat view.
+    /// Whether the machine's listing says the session ended: it has no Duplicate session or Chat view, and it shows
+    /// its server scratch while one runs.
     public var isEnded: Bool {
         graph.connections.trees[key.machineId]?.first { $0.id == key.sessionId }?.ended == true
     }
@@ -86,6 +95,16 @@ public final class SessionModel {
         self.graph = graph
         self.key = key
         self.keyboard = keyboard ?? TerminalKeyboard(hardware: graph.hardwareKeyboard())
+    }
+
+    /// What the session's More menu offers, in order: Open in New Window only where the device has windows, and no
+    /// Duplicate session or Chat view for a session that ended (``isEnded``), as its row menu.
+    public func menu(hasWindows: Bool) -> [MenuItem] {
+        let window: [MenuItem] = hasWindows ? [.newWindow] : []
+        if isEnded {
+            return [.detach] + window + [.end]
+        }
+        return [.detach, .duplicate] + window + [.chatView, .end]
     }
 
     /// The panes of the session's layout, in its order, as the view places them, from what `session` says.

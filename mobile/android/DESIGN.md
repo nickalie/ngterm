@@ -714,7 +714,7 @@ compact                            medium (rail open)               expanded
   left the machine's list while it was open.
 - **More:** Detach (at once: it goes on running there, and the view closes), Duplicate session (the copy opens in its
   place, as on a machine's list), Chat view and End session (in the error color, confirmed as on a machine's list).
-  A session that ended and shows its server scratch has no Duplicate session or Chat view, as its row menu.
+  A session that ended has no Duplicate session or Chat view, as its row menu, whether or not it shows a scratch.
 - **Chat view** (`ChatViewItem`, in every session's More menu: the bar's, the attached list's, a machine's list): the
   session's own Agent chat view, a menu item with a checkbox at its end, checked while the session's panes running an
   agent show as a chat; TalkBack reads it as a checkbox. In an attached session's menus it says what the panes show:

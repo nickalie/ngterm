@@ -46,8 +46,8 @@ data class AgentStatus(
  * device is [taking] its lead, its parent's name when it is a companion ([companionOf]), whether it is [nested]
  * under that parent, attached too and listed above it, whether its Duplicate is under way ([duplicating]),
  * whether Duplicate takes a tap ([canDuplicate]: not while any create is under way, from any screen), whether its
- * listing says it [ended] (it then shows its server scratch), and the app it is a session of ([peer], when a listing
- * said another than ngterm; `null`: ngterm, or not said).
+ * listing says it [ended] (it shows its server scratch while one runs), and the app it is a session of ([peer], when
+ * a listing said another than ngterm; `null`: ngterm, or not said).
  */
 data class AttachedSession(
     val key: SessionKey,

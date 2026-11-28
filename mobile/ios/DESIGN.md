@@ -592,8 +592,8 @@ compact: the selected pane alone                regular: the origin's split
   pane of a session with its chat view off, has no switch. Switching never resizes the pane or moves its lead.
 - **More** (`ellipsis`): Detach at once, Duplicate session (the copy opens in this view's place, or in a window of
   its own from a session's window: Sessions, above), Open in New Window (where the device has windows), Chat view,
-  and End session, which confirms ("End api?", as the sessions list does). A session that ended and shows its server
-  scratch has no Duplicate session or Chat view, as its row menu.
+  and End session, which confirms ("End api?", as the sessions list does). A session that ended has no Duplicate
+  session or Chat view, as its row menu, whether or not it shows a scratch.
 - **Chat view** (`ChatViewToggle`, in every session's menu: More, and a machine's list's context menu): the session's
   own Agent chat view, a toggle the system's menu draws with a checkmark while the session's panes running an agent
   show as a chat. It starts at Settings' Agent chat view, and a tap sets the other for that session alone, kept on

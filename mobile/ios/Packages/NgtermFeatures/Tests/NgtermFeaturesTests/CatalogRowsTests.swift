@@ -130,7 +130,10 @@ internal struct CatalogRowsTests {
         #expect(rows.dropFirst().map(\.menu) == Array(repeating: [.rename, .end], count: 3))
         let attached = SessionLine(session: rows[0].session, companionOf: nil, isAttached: true, isEnding: false)
         #expect(attached.menu == [.detach, .duplicate, .chatView, .rename, .end])
-        #expect(!SessionModel(graph: test.graph, key: SessionKey(machineId: "m1", sessionId: "s1")).isEnded)
+        let live = SessionModel(graph: test.graph, key: SessionKey(machineId: "m1", sessionId: "s1"))
+        #expect(!live.isEnded)
+        #expect(live.menu(hasWindows: false) == [.detach, .duplicate, .chatView, .end])
+        #expect(live.menu(hasWindows: true) == [.detach, .duplicate, .newWindow, .chatView, .end])
     }
 
     @Test("an attach of a page row or an ended one opens nothing and says why in the core's words")
@@ -176,7 +179,10 @@ internal struct CatalogRowsTests {
         #expect(model.notice == nil)
         #expect(opened == 1)
         #expect(test.connections.attached["m1"] == ["s2"])
-        #expect(SessionModel(graph: test.graph, key: SessionKey(machineId: "m1", sessionId: "s2")).isEnded)
+        let ended = SessionModel(graph: test.graph, key: SessionKey(machineId: "m1", sessionId: "s2"))
+        #expect(ended.isEnded)
+        #expect(ended.menu(hasWindows: false) == [.detach, .end])
+        #expect(ended.menu(hasWindows: true) == [.detach, .newWindow, .end])
     }
 
     @Test("the list follows the machine's trees as they come, with no refresh")

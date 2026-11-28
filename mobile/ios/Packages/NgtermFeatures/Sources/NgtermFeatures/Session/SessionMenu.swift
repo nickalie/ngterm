@@ -1,13 +1,11 @@
 import SwiftUI
 
-/// An attached session's More menu, in its toolbar (mobile/android's `SessionMenu`): Detach at once, Duplicate
-/// session (the copy opens in control; no tap unless `canDuplicate`), Open in New Window where the device has windows,
-/// Chat view, and End session, which the view confirms first.
-///
-/// A session that ended (`isEnded`) has no Duplicate session or Chat view, as its row menu has none.
+/// An attached session's More menu, in its toolbar (mobile/android's `SessionMenu`): the items of
+/// ``SessionModel/menu(hasWindows:)``, as Detach at once, Duplicate session (the copy opens in control; no tap unless
+/// `canDuplicate`), Open in New Window, Chat view, and End session, which the view confirms first.
 internal struct SessionMenu: View {
     internal let name: String
-    internal let isEnded: Bool
+    internal let items: [SessionModel.MenuItem]
     internal let onDetach: @MainActor () -> Void
     internal let canDuplicate: Bool
     internal let onDuplicate: @MainActor () -> Void
@@ -17,13 +15,28 @@ internal struct SessionMenu: View {
 
     internal var body: some View {
         Menu {
+            ForEach(items, id: \.self) { item in
+                menuItem(item)
+            }
+        } label: {
+            Label(String(localized: "More for \(name)"), systemImage: "ellipsis")
+        }
+        .accessibilityIdentifier("session-menu")
+    }
+
+    @ViewBuilder
+    private func menuItem(_ item: SessionModel.MenuItem) -> some View {
+        switch item {
+        case .detach:
             Button(String(localized: "Detach"), systemImage: "eject", action: onDetach)
                 .accessibilityIdentifier("session-detach")
-            if !isEnded {
-                DuplicateButton(action: onDuplicate)
-                    .disabled(!canDuplicate)
-                    .accessibilityIdentifier("session-duplicate")
-            }
+
+        case .duplicate:
+            DuplicateButton(action: onDuplicate)
+                .disabled(!canDuplicate)
+                .accessibilityIdentifier("session-duplicate")
+
+        case .newWindow:
             if let onNewWindow {
                 Button(
                     String(localized: "Open in New Window"),
@@ -32,15 +45,14 @@ internal struct SessionMenu: View {
                 )
                 .accessibilityIdentifier("session-new-window")
             }
-            if !isEnded {
-                ChatViewToggle(choice: chatView)
-            }
+
+        case .chatView:
+            ChatViewToggle(choice: chatView)
+
+        case .end:
             Divider()
             Button(String(localized: "End session"), systemImage: "xmark.circle", role: .destructive, action: onEnd)
                 .accessibilityIdentifier("session-end")
-        } label: {
-            Label(String(localized: "More for \(name)"), systemImage: "ellipsis")
         }
-        .accessibilityIdentifier("session-menu")
     }
 }
