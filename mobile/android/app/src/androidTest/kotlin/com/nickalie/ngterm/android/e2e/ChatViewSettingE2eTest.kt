@@ -28,7 +28,6 @@ import androidx.test.uiautomator.UiDevice
 import com.nickalie.ngterm.android.MainActivity
 import com.nickalie.ngterm.android.R
 import org.junit.Assert.assertEquals
-import org.junit.Assert.assertTrue
 import org.junit.Assume.assumeTrue
 import org.junit.Rule
 import org.junit.Test
@@ -42,9 +41,10 @@ import java.io.File
 /**
  * Settings' Agent chat view, end to end, as a person turns it off and on again: a new session on an ngterm machine,
  * Claude Code started in its shell and a message sent from its chat. With the setting off, no session menu offers Chat
- * view (the session bar's More, the attached list's row, the machine's session row), and the agent's pane shows its
- * terminal with no Show chat or Show terminal switch. With the setting on again, the item and the chat come back with
- * the message in it and with no reconnect, and the session's More still turns chat view off for that session alone.
+ * view (the session bar's More, a phone's attached list's row, the machine's session row), and the agent's pane shows
+ * its terminal with no Show chat or Show terminal switch. With the setting on again, the item and the chat come back
+ * with the message in it and with no reconnect, and the session's More still turns chat view off for that session
+ * alone; that choice of the session holds through the setting going off and on again.
  *
  * The agent is the mobile e2e's stand-in Claude Code (`e2e-claude`), and the machine is the private `ngterm-headless`
  * behind the private `sshd` that `scripts/test-android-e2e.sh` starts; without the script's arguments the test is
@@ -105,34 +105,41 @@ class ChatViewSettingE2eTest {
         compose.onNode(composer()).performTextInput(MESSAGE)
         compose.onNode(hasContentDescription(text(R.string.chat_send))).performClick()
         compose.waitUntil(CONNECT_WAIT_MS) { nodes(hasContentDescription(said(MESSAGE))) > 0 }
-        everyMenuReads(ToggleableState.On, shot = "menu-on")
+        barMenuReads(ToggleableState.On, shot = "menu-on")
 
         setAgentChat(ToggleableState.Off)
-        openTheSessionFromTheAttachedList()
-        compose.waitUntil(CONNECT_WAIT_MS) { nodes(terminal()) > 0 && MESSAGE in terminalWords() }
+        openTheSessionFromTheAttachedList(rowItem = null)
+        awaitWithNoReconnect { nodes(terminal()) > 0 && MESSAGE.squeezed() in terminalText().squeezed() }
         assertEquals("the pane shows a chat with the setting off:\n${screenText()}", 0, nodes(composer()))
         assertEquals("the bar has a view switch with the setting off", 0, viewSwitches())
-        everyMenuReads(null, shot = "menu-off")
+        barMenuReads(null, shot = "menu-off")
         machineRowMenuReads(null)
 
         setAgentChat(ToggleableState.On)
-        openTheSessionFromTheAttachedList()
+        openTheSessionFromTheAttachedList(rowItem = ToggleableState.On)
         val on = System.currentTimeMillis()
-        compose.waitUntil(CONNECT_WAIT_MS) { nodes(hasContentDescription(said(MESSAGE))) > 0 }
+        awaitWithNoReconnect { nodes(hasContentDescription(said(MESSAGE))) > 0 }
         Log.i(TAG, "the chat came back in ${System.currentTimeMillis() - on} ms")
-        assertEquals("the session reconnected", 0, nodes(hasText(text(R.string.session_reconnecting))))
-        everyMenuReads(ToggleableState.On)
+        barMenuReads(ToggleableState.On)
         machineRowMenuReads(ToggleableState.On)
 
         // the session's own More turns chat view off for it alone, and the setting stays on
-        openTheSessionFromTheAttachedList()
+        openTheSessionFromTheAttachedList(rowItem = ToggleableState.On)
         compose.onAllNodes(more())[0].performClick()
         awaitText(text(R.string.session_chat_view))
         compose.onNodeWithText(text(R.string.session_chat_view)).performClick()
         compose.waitUntil(CONNECT_WAIT_MS) { nodes(composer()) == 0 && nodes(terminal()) > 0 }
-        everyMenuReads(ToggleableState.Off, shot = "session-off")
+        barMenuReads(ToggleableState.Off, shot = "session-off")
         goTo(R.string.nav_settings)
         assertEquals(ToggleableState.On, toggle(R.string.settings_agent_chat))
+
+        // the session's own choice holds through the setting going off and on again
+        setAgentChat(ToggleableState.Off)
+        setAgentChat(ToggleableState.On)
+        openTheSessionFromTheAttachedList(rowItem = ToggleableState.Off)
+        awaitWithNoReconnect { nodes(terminal()) > 0 }
+        assertEquals("the session's own choice was lost:\n${screenText()}", 0, nodes(composer()))
+        barMenuReads(ToggleableState.Off, shot = "session-off-again")
     }
 
     private fun signIn() {
@@ -175,13 +182,11 @@ class ChatViewSettingE2eTest {
 
     // Claude Code, started in the session's shell as a person starts it: the pane turns into its chat
     private fun startTheAgent() {
-        // fish drops what is typed while it starts: the command goes when its prompt shows
-        compose.waitUntil(CONNECT_WAIT_MS) { PROMPT in terminalText() }
         // with no hardware keyboard, only a tap gives the terminal the focus that the typed keys need
         compose.onNode(terminal()).performClick()
         compose.waitForIdle()
-        shell("input text $AGENT_COMMAND")
-        shell("input keyevent KEYCODE_ENTER")
+        awaitShell()
+        type(AGENT_COMMAND)
         compose.waitUntil(CONNECT_WAIT_MS) { nodes(composer()) > 0 }
         awaitText(text(R.string.chat_empty_title))
     }
@@ -204,32 +209,67 @@ class ChatViewSettingE2eTest {
         screenshot("setting-${state.name.lowercase()}")
     }
 
-    private fun openTheSessionFromTheAttachedList() {
-        goTo(R.string.nav_sessions)
-        awaitText(SESSION)
-        compose.onAllNodesWithText(SESSION)[0].performClick()
-        compose.waitUntil(CONNECT_WAIT_MS) { nodes(terminal()) > 0 || nodes(composer()) > 0 }
+    // the shell may drop what is typed while it starts: a ping goes until the shell answers it
+    private fun awaitShell() {
+        val deadline = System.currentTimeMillis() + CONNECT_WAIT_MS
+        while (READY !in terminalText()) {
+            check(System.currentTimeMillis() < deadline) { "the shell never answered:\n${terminalText()}" }
+            type(PING)
+            runCatching { compose.waitUntil(PING_WAIT_MS) { READY in terminalText() } }
+        }
+    }
+
+    private fun type(line: String) {
+        shell("input text $line")
+        shell("input keyevent KEYCODE_ENTER")
     }
 
     /**
-     * Opens every More menu of the session on screen (the session bar's, and the attached list's row where it shows)
-     * and asserts its Chat view item: [state] null means no item. The first open menu is saved as the screenshot
-     * [shot].
+     * Opens the session from the Sessions destination. Where it shows the attached list (a phone's; a tablet keeps the
+     * open session beside its navigation), the row's More reads [rowItem] first (null: no Chat view item).
      */
-    private fun everyMenuReads(
+    private fun openTheSessionFromTheAttachedList(rowItem: ToggleableState?) {
+        goTo(R.string.nav_sessions)
+        awaitText(SESSION)
+        if (nodes(terminal()) == 0 && nodes(composer()) == 0) menuReads(rowItem, "the attached list's row")
+        compose.onAllNodesWithText(SESSION)[0].performClick()
+        awaitWithNoReconnect { nodes(terminal()) > 0 || nodes(composer()) > 0 }
+    }
+
+    // the session bar's More reads [state] (null: no Chat view item); the open menu is saved as the screenshot [shot]
+    private fun barMenuReads(
         state: ToggleableState?,
+        shot: String? = null,
+    ) = menuReads(state, "the session bar", shot)
+
+    // the one session More on screen, opened, asserted and closed
+    private fun menuReads(
+        state: ToggleableState?,
+        where: String,
         shot: String? = null,
     ) {
         compose.waitUntil(CONNECT_WAIT_MS) { nodes(more()) > 0 }
-        for (index in 0 until nodes(more())) {
-            compose.onAllNodes(more())[index].performClick()
-            awaitText(text(R.string.machine_sessions_end))
-            assertEquals("the Chat view item of More $index", state, chatViewItem())
-            if (index == 0 && shot != null) screenshot(shot)
-            device.pressBack()
-            compose.waitUntil(CONNECT_WAIT_MS) { nodes(hasText(text(R.string.machine_sessions_end))) == 0 }
+        assertEquals("the session Mores on screen at $where", 1, nodes(more()))
+        compose.onNode(more()).performClick()
+        awaitText(text(R.string.machine_sessions_end))
+        assertEquals("the Chat view item of $where's More", state, chatViewItem())
+        if (shot != null) screenshot(shot)
+        device.pressBack()
+        compose.waitUntil(CONNECT_WAIT_MS) { nodes(hasText(text(R.string.machine_sessions_end))) == 0 }
+    }
+
+    // waits for [done], and fails as soon as the session shows that it connects again
+    private fun awaitWithNoReconnect(done: () -> Boolean) {
+        compose.waitUntil(CONNECT_WAIT_MS) {
+            assertEquals("the session reconnected:\n${screenText()}", 0, reconnectSigns())
+            done()
         }
     }
+
+    private fun reconnectSigns(): Int =
+        nodes(hasText(text(R.string.status_connecting))) +
+            nodes(hasText(text(R.string.session_reconnecting))) +
+            nodes(hasText(text(R.string.session_reconnecting_title, MACHINE)))
 
     // the machine's session list: its row's More
     private fun machineRowMenuReads(state: ToggleableState?) {
@@ -290,8 +330,8 @@ class ChatViewSettingE2eTest {
                 .joinToString("\n") { it.text }
         }.getOrDefault("")
 
-    // the terminal's text with its rows joined, so a message reads the same however the agent wrapped it
-    private fun terminalWords(): String = terminalText().split(Regex("\\s+")).joinToString(" ")
+    // with no white space, so a message reads the same however the agent wrapped it, in a word or between two
+    private fun String.squeezed(): String = filterNot(Char::isWhitespace)
 
     // every text and spoken label on screen
     private fun screenText(): String =
@@ -344,8 +384,10 @@ class ChatViewSettingE2eTest {
         /** The stand-in Claude Code the script puts on the machine's PATH. */
         const val AGENT_COMMAND = "e2e-claude"
 
-        /** fish's prompt, drawn when it reads what is typed. */
-        const val PROMPT = "\u276f"
+        /** Typed until the shell prints [READY], which the typed line itself does not hold; any POSIX shell or fish. */
+        const val PING = "echo%sqaready%s|%str%sa-z%sA-Z"
+        const val READY = "QAREADY"
+        const val PING_WAIT_MS = 3_000L
 
         const val MESSAGE = "Read the build log and tell me what failed."
 

@@ -3,7 +3,8 @@ import XCTest
 /// Settings' Agent chat view turned off and on again while a session shows its agent's chat (the app's
 /// `FakeChatWorld` on the fake core's `split`): off, the session's More has no Chat view and the pane shows its
 /// terminal with no view switch; on again, Chat view and the chat come back with the catch-up and no reconnect, and the
-/// session's More still turns the chat off for that session alone.
+/// session's More still turns the chat off for that session alone, a choice that holds through the setting going off
+/// and on again.
 internal final class ChatViewSettingTests: XCTestCase {
     // how many reads, a beat apart, a view that should stay away is watched for
     private static let steadyReads = 12
@@ -68,15 +69,35 @@ internal final class ChatViewSettingTests: XCTestCase {
         FakeApp.expectGone(app.navigationBars["Settings"], "Settings")
     }
 
-    // opens the session's More, asserts its Chat view is there or not as `offered`, keeps the screen as `shot` and
-    // closes the menu
+    // waits for `element` as FakeApp.expect does, and fails when any read of the wait shows the reconnecting strip
     @MainActor
-    private static func expectMore(offersChatView offered: Bool, shot: String, in app: XCUIApplication) {
+    private static func expectWithNoReconnect(_ element: XCUIElement, _ what: String, in app: XCUIApplication) {
+        let strip = FakeApp.element(containing: "Reconnecting to", in: app)
+        var reconnected = false
+        ScreenRead.expect("no \(what)", lasting: 0) {
+            if ScreenRead.reading(strip) == .shown {
+                reconnected = true
+                return .holds
+            }
+            return ScreenRead.isShown(element)
+        }
+        XCTAssertFalse(reconnected, "the session reconnected before \(what)")
+    }
+
+    // opens the session's More, asserts its Chat view is there or not as `offered` (checked as `checked`), keeps the
+    // screen as `shot` and closes the menu
+    @MainActor
+    private static func expectMore(
+        offersChatView offered: Bool,
+        checked: Bool = true,
+        shot: String,
+        in app: XCUIApplication
+    ) {
         app.buttons["session-menu"].tap()
         FakeApp.expect(app.buttons["session-end"], "the session's More")
         XCTAssertEqual(chatView(in: app).exists, offered, "Chat view in the session's More")
         if offered {
-            XCTAssertTrue(chatView(in: app).isSelected, "Chat view checked")
+            XCTAssertEqual(chatView(in: app).isSelected, checked, "Chat view checked")
         }
         FakeApp.attachScreen(shot)
         app.windows.firstMatch.coordinate(withNormalizedOffset: offMenu).tap()
@@ -95,7 +116,7 @@ internal final class ChatViewSettingTests: XCTestCase {
 
         Self.setAgentChat(to: "0", in: app)
         Self.openSession(in: app)
-        FakeApp.expect(Self.terminal(in: app), "the first pane's terminal")
+        Self.expectWithNoReconnect(Self.terminal(in: app), "the first pane's terminal", in: app)
         let steady = Self.beat * Double(Self.steadyReads)
         XCTAssertFalse(chat.waitForExistence(timeout: steady), "the pane showed a chat with the setting off")
         XCTAssertFalse(app.buttons["session-view-switch"].exists, "the bar has a view switch with the setting off")
@@ -103,9 +124,9 @@ internal final class ChatViewSettingTests: XCTestCase {
 
         Self.setAgentChat(to: "1", in: app)
         Self.openSession(in: app)
-        FakeApp.expect(chat, "the chat with the setting on again")
-        FakeApp.expect(FakeApp.element(containing: Self.catchUp, in: app), "the catch-up's reply again")
-        XCTAssertFalse(FakeApp.element(containing: "Reconnecting to", in: app).exists, "the session reconnected")
+        Self.expectWithNoReconnect(chat, "the chat with the setting on again", in: app)
+        let catchUp = FakeApp.element(containing: Self.catchUp, in: app)
+        Self.expectWithNoReconnect(catchUp, "the catch-up's reply again", in: app)
 
         // the session's own More turns its chat off, and Settings stays on
         app.buttons["session-menu"].tap()
@@ -119,6 +140,16 @@ internal final class ChatViewSettingTests: XCTestCase {
         let setting = app.switches["agent-chat"]
         FormScroll.scroll(to: setting, in: app.collectionViews["settings-form"], swipes: Self.swipes)
         XCTAssertEqual(setting.value as? String, "1", "Agent chat view stayed on")
+        app.buttons["settings-done"].tap()
+        FakeApp.expectGone(app.navigationBars["Settings"], "Settings")
+
+        // the session's own choice holds through the setting going off and on again
+        Self.setAgentChat(to: "0", in: app)
+        Self.setAgentChat(to: "1", in: app)
+        Self.openSession(in: app)
+        Self.expectWithNoReconnect(Self.terminal(in: app), "the first pane's terminal again", in: app)
+        XCTAssertFalse(chat.waitForExistence(timeout: steady), "the session's own Chat view off was lost")
+        Self.expectMore(offersChatView: true, checked: false, shot: "menu-session-off", in: app)
     }
 
     deinit {
