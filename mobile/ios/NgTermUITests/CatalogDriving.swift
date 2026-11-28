@@ -16,6 +16,8 @@ internal enum CatalogDriving {
     private static let swipes = 3
     // how many Backs lead from a session to its machine's list on a phone, at most
     private static let backs = 2
+    private static let tries = 3
+    private static let focusWait: TimeInterval = 5
 
     /// The row whose name is `name`.
     @MainActor
@@ -107,10 +109,26 @@ internal enum CatalogDriving {
         let rename = app.buttons["rename-session"]
         XCTAssertEqual(field.value as? String, name, "the sheet does not start from the session's name")
         XCTAssertFalse(rename.isEnabled, "Rename takes a tap for the same name")
-        field.tap()
-        field.typeText(String(repeating: XCUIKeyboardKey.delete.rawValue, count: name.count))
+        clear(field)
         XCTAssertFalse(rename.isEnabled, "Rename takes a tap for a blank name")
         return field
+    }
+
+    // deletes what `field` holds once it has the keyboard, again for keys lost while the iPad's keyboard comes up
+    @MainActor
+    private static func clear(_ field: XCUIElement) {
+        field.tap()
+        let hasKeyboard = NSPredicate(format: "hasKeyboardFocus == true")
+        let focused = ScreenRead.step(lasting: focusWait).poll { ScreenRead.shows(field, matching: hasKeyboard) }
+        XCTAssertTrue(focused.held, "the Rename session field never took the keyboard")
+        // an empty field reads as its placeholder
+        let placeholder = field.placeholderValue ?? ""
+        var held = field.value as? String ?? ""
+        for _ in 0..<tries where !held.isEmpty && held != placeholder {
+            field.typeText(String(repeating: XCUIKeyboardKey.delete.rawValue, count: held.count))
+            held = field.value as? String ?? ""
+        }
+        XCTAssertTrue(held.isEmpty || held == placeholder, "the Rename session field still holds \(held)")
     }
 
     /// Renames the row `from` to `to` through its context menu and the sheet, and waits until the list shows `to`.
