@@ -142,7 +142,7 @@ def test_closing_the_listener_wakes_its_accept(tmp_path: Path) -> None:
 
 
 class _LateOverlapped:
-    """An overlapped read that completes between the wait's timeout and the cancel, or that the cancel aborts."""
+    """An overlapped call that completes between the wait's timeout and the cancel, or that the cancel aborts."""
 
     event = 0
 
@@ -160,9 +160,10 @@ class _LateOverlapped:
         return self._data
 
 
-def _pipe_whose_read_times_out(monkeypatch, data: bytes, error: int) -> transport.PipeConnection:
+def _pipe_whose_calls_time_out(monkeypatch, call: object) -> transport.PipeConnection:
     fake = types.SimpleNamespace(
-        ReadFile=lambda handle, size, overlapped: (_LateOverlapped(data, error), transport.ERROR_IO_PENDING),
+        ReadFile=lambda handle, size, overlapped: (call, transport.ERROR_IO_PENDING),
+        WriteFile=lambda handle, data, overlapped: (call, transport.ERROR_IO_PENDING),
         WaitForMultipleObjects=lambda events, wait_all, ms: transport.WAIT_TIMEOUT,
     )
     monkeypatch.setitem(sys.modules, "_winapi", fake)
@@ -172,12 +173,18 @@ def _pipe_whose_read_times_out(monkeypatch, data: bytes, error: int) -> transpor
 
 
 def test_a_pipe_read_that_completes_before_its_cancel_keeps_its_bytes(monkeypatch) -> None:
-    pipe = _pipe_whose_read_times_out(monkeypatch, b"frame\n", 0)
+    pipe = _pipe_whose_calls_time_out(monkeypatch, _LateOverlapped(b"frame\n", 0))
     assert pipe.recv(100) == b"frame\n"
 
 
+def test_a_pipe_write_that_completes_before_its_cancel_does_not_time_out(monkeypatch) -> None:
+    pipe = _pipe_whose_calls_time_out(monkeypatch, _LateOverlapped(b"frame\n", 0))
+    pipe.settimeout(0)
+    pipe.sendall(b"frame\n")
+
+
 def test_a_pipe_read_that_the_cancel_aborts_times_out(monkeypatch) -> None:
-    pipe = _pipe_whose_read_times_out(monkeypatch, b"", transport.ERROR_OPERATION_ABORTED)
+    pipe = _pipe_whose_calls_time_out(monkeypatch, _LateOverlapped(b"", transport.ERROR_OPERATION_ABORTED))
     with pytest.raises(TimeoutError):
         pipe.recv(100)
 
@@ -189,18 +196,6 @@ class _GoneOverlapped(_LateOverlapped):
         failure = OSError(None, "the pipe has been ended")
         failure.winerror = transport.ERROR_BROKEN_PIPE
         raise failure
-
-
-def _pipe_whose_calls_time_out(monkeypatch, call: object) -> transport.PipeConnection:
-    fake = types.SimpleNamespace(
-        ReadFile=lambda handle, size, overlapped: (call, transport.ERROR_IO_PENDING),
-        WriteFile=lambda handle, data, overlapped: (call, transport.ERROR_IO_PENDING),
-        WaitForMultipleObjects=lambda events, wait_all, ms: transport.WAIT_TIMEOUT,
-    )
-    monkeypatch.setitem(sys.modules, "_winapi", fake)
-    pipe = transport.PipeConnection(1)
-    pipe.settimeout(0.1)
-    return pipe
 
 
 def test_a_pipe_end_that_goes_during_the_cancel_reads_as_the_end(monkeypatch) -> None:
