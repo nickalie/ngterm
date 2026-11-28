@@ -253,7 +253,8 @@ pub(crate) fn open_presentation(core: &mut Core, target: Option<&str>) -> Outcom
         .store(resolved.window)
         .and_then(|store| store.session(resolved.session))
         .ok_or_else(|| ControlError::rejected("no such session"))?;
-    if !core.session_backed(session) {
+    // a session whose panes are gone keeps a stream while its server scratch still runs
+    if !core.session_backed(session) && session.scratch_identity.is_none() {
         return Err(ControlError::rejected(NOT_LIVE));
     }
     // a dormant session's panes attach now, for the viewer that watches it

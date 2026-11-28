@@ -470,15 +470,24 @@ impl<T: Transport> State<T> {
     /// Emits what the streams made, which the chats learn from first, then hands the respawn counts they reported to
     /// their sessions' panes.
     fn presented(&self, events: Vec<MobileEvent>) {
-        for event in &events {
-            self.chats.borrow_mut().observe(event);
-        }
-        self.emit_all(events);
+        let events = events
+            .into_iter()
+            .map(|event| catalogs::as_shown(self, event))
+            .collect();
+        self.observed(events);
         let respawns = self.presentations.borrow_mut().take_respawns();
         for reported in respawns {
             let events = self.panes.borrow_mut().respawns(&reported);
             self.emit_all(events);
         }
+    }
+
+    /// Reports `events` once the chats have seen them.
+    fn observed(&self, events: Vec<MobileEvent>) {
+        for event in &events {
+            self.chats.borrow_mut().observe(event);
+        }
+        self.emit_all(events);
     }
 
     /// A ticket later than every one before: taken as a listing begins and as an end is applied, it orders what the
@@ -663,6 +672,7 @@ fn session_command<T: Transport>(state: &Rc<State<T>>, command: Command) {
                 session = session_id.as_str()
             );
             state.presentations.borrow_mut().detach(&machine_id, &session_id);
+            catalogs::detached(state, &machine_id, &session_id);
             state.chats.borrow_mut().close_session(&machine_id, &session_id);
             let events = state.panes.borrow_mut().hide_session(&machine_id, &session_id);
             state.emit_all(events);
@@ -1643,13 +1653,16 @@ fn show_pane<T: Transport>(state: &Rc<State<T>>, pane: &PaneRef, size: PaneSize)
         reason: pane::UNKNOWN_PANE.to_owned(),
     };
     let id = pane_uuid(pane);
-    let found = state.listing_of(&pane.machine_id, &pane.session_id, |app| {
-        let session = app.sessions.iter().find(|listed| listed.id == pane.session_id)?;
-        let listed = session
-            .panes
-            .iter()
-            .find(|listed| id.is_some() && pane_identity(&listed.daemon) == id)?;
-        Some((listed.daemon.clone(), app.endpoint.clone()))
+    let scratch = id.and_then(|id| catalogs::scratch_pane(state, &pane.machine_id, &pane.session_id, id));
+    let found = scratch.map(Some).or_else(|| {
+        state.listing_of(&pane.machine_id, &pane.session_id, |app| {
+            let session = app.sessions.iter().find(|listed| listed.id == pane.session_id)?;
+            let listed = session
+                .panes
+                .iter()
+                .find(|listed| id.is_some() && pane_identity(&listed.daemon) == id)?;
+            Some((listed.daemon.clone(), app.endpoint.clone()))
+        })
     });
     let (daemon, endpoint) = found
         .ok_or_else(|| MobileError::NotListed {

@@ -79,6 +79,20 @@ pub(crate) fn ended(n: u128, name: &str) -> CatalogSession {
     CatalogSession::new(fields, Vec::new())
 }
 
+/// An ended row whose server scratch, pane `scratch`, still runs: only its panes' live sessions went.
+pub(crate) fn scratched(n: u128, name: &str, scratch: Uuid) -> CatalogSession {
+    let mut session = ended(n, name);
+    session.fields.scratch = Some(CatalogScratch {
+        pane: CatalogPane {
+            identity: scratch,
+            daemon: ngterm_core::live::scratch_daemon_name(scratch),
+            endpoint: endpoint(),
+        },
+        shown: false,
+    });
+    session
+}
+
 pub(crate) fn snapshot(rev: i64, workspaces: Vec<CatalogWorkspace>) -> CatalogSnapshot {
     CatalogSnapshot {
         epoch: EPOCH.to_owned(),
@@ -494,6 +508,26 @@ fn a_page_row_and_an_ended_row_without_a_scratch_have_nothing_to_attach() {
     let catalog = snapshot(1, vec![workspace(9, "work", vec![terminal(1, "main", None)])]);
     assert!(session(&catalog, &uuid_string(id(1)).to_lowercase()).is_some());
     assert!(session(&catalog, &uuid_string(id(2))).is_none());
+}
+
+#[test]
+fn a_row_names_its_running_scratch_and_a_row_without_one_names_none() {
+    let catalog = snapshot(
+        1,
+        vec![workspace(
+            9,
+            "work",
+            vec![terminal(1, "main", None), ended(2, "old"), scratched(3, "kept", id(30))],
+        )],
+    );
+    let scratches: Vec<(bool, Option<String>)> = rows(&catalog, None)
+        .into_iter()
+        .map(|row| (row.ended, row.scratch))
+        .collect();
+    assert_eq!(
+        scratches,
+        [(false, None), (true, None), (true, Some(uuid_string(id(30))))]
+    );
 }
 
 // MARK: - operations

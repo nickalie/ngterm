@@ -391,6 +391,7 @@ fn session(private: &str) -> RemoteSession {
         peer: None,
         ended: false,
         page: Some(private.to_owned()),
+        scratch: None,
     }
 }
 

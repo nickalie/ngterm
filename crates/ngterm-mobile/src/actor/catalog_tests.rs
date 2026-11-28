@@ -7,9 +7,13 @@ use std::time::Duration;
 use ngterm_core::catalog::frames::{self, CatalogChange, CatalogFrame, CatalogHello};
 use ngterm_core::live::daemon_name;
 use ngterm_core::pane_env::uuid_string;
+use ngterm_core::remote::frames::{
+    self as remote_frames, Body, PresentationFrame, PresentationHello, PresentationLayout, PresentationMode,
+    PresentationSnapshot,
+};
 use ngterm_core::remote::origin::OriginShell;
 use ngterm_core::remote::origin_replies::{PAUSE, READY_BUDGET, rename_session_arguments};
-use ngterm_core::remote::ssh::{catalog_tail, control_tail, control_tail_with_operands, tree_tail};
+use ngterm_core::remote::ssh::{catalog_tail, control_tail, control_tail_with_operands, present_tail, tree_tail};
 use ngterm_proto::CatalogVersions;
 use serde_json::{Value, json};
 use tokio::sync::oneshot;
@@ -21,7 +25,8 @@ use super::presentation_tests::{Actor, local, settle};
 use crate::api::{MobileError, MobileEvent};
 use crate::catalog::CatalogState;
 use crate::catalog::operations::unknown_outcome;
-use crate::catalog::tests::{EPOCH, ended, id, page, snapshot, terminal, versions, workspace};
+use crate::catalog::tests::{EPOCH, ended, id, page, scratched, snapshot, terminal, versions, workspace};
+use crate::presentation::RemoteLayout;
 use crate::sessions::RemoteSession;
 use crate::transport::fake::{Opened, Script};
 use crate::transport::{ChannelEnd, ChannelInput, ChannelPeer};
@@ -1012,6 +1017,180 @@ fn a_page_row_and_an_ended_row_are_never_attached() {
             })
         );
         assert!(opened(&actor).await.is_empty());
+    });
+}
+
+/// `peer` of `session`'s presentation stream brings the origin's hello and a snapshot whose layout is `panes`.
+async fn present_layout(peer: &ChannelPeer, panes: &[Uuid]) {
+    let bodies = [
+        Body::Hello(PresentationHello {
+            version: remote_frames::VERSION,
+            kinds: Vec::new(),
+            mode: PresentationMode::Mirror,
+        }),
+        Body::Snapshot(PresentationSnapshot {
+            layout: Some(PresentationLayout {
+                panes: panes.to_vec(),
+                primary: panes[0],
+                axis: None,
+                shown: false,
+            }),
+            ..PresentationSnapshot::default()
+        }),
+    ];
+    for (rev, body) in (1..).zip(bodies) {
+        let frame = PresentationFrame {
+            generation: 1,
+            rev,
+            body,
+        };
+        assert!(peer.data(remote_frames::encode(&frame).unwrap()).await);
+    }
+    settle().await;
+}
+
+/// The rows of the last `Tree` reported since the last take.
+fn reported(actor: &Actor) -> Vec<RemoteSession> {
+    actor
+        .sink
+        .take()
+        .into_iter()
+        .rev()
+        .find_map(|event| match event {
+            MobileEvent::Tree { sessions, .. } => Some(sessions),
+            _ => None,
+        })
+        .expect("a reported tree")
+}
+
+/// The layouts reported since the last take.
+fn layouts(actor: &Actor) -> Vec<RemoteLayout> {
+    actor
+        .sink
+        .take()
+        .into_iter()
+        .filter_map(|event| match event {
+            MobileEvent::SessionLayout { layout, .. } => Some(layout),
+            _ => None,
+        })
+        .collect()
+}
+
+fn alone(pane: Uuid) -> RemoteLayout {
+    RemoteLayout {
+        panes: vec![uuid_string(pane)],
+        primary: uuid_string(pane),
+        axis: None,
+        shown: false,
+    }
+}
+
+#[test]
+fn an_ended_row_whose_scratch_runs_attaches_and_shows_the_scratch_in_place_of_its_panes() {
+    local(async {
+        let actor = Actor::start();
+        let peer = following(&actor).await;
+        let (session, scratch, gone) = (uuid_string(id(3)), id(30), id(103));
+        let kept = CatalogFrame::Delta {
+            epoch: EPOCH.to_owned(),
+            rev: 5,
+            change: CatalogChange::SessionChanged(scratched(3, "old", scratch).fields),
+        };
+        send(&peer, &kept).await;
+        let row = reported(&actor)
+            .into_iter()
+            .find(|row| row.id == session)
+            .expect("the ended row");
+        assert!(row.ended);
+        assert_eq!(row.scratch, Some(uuid_string(scratch)));
+
+        assert_eq!(attach(&actor, &session).await, Ok(()));
+        let mut streams = opened(&actor).await;
+        assert_eq!(streams.len(), 1, "one stream opened");
+        let stream = streams.remove(0);
+        assert_eq!(stream.command, present_tail(OriginShell::Posix, &session).unwrap());
+        actor.sink.take();
+        present_layout(&stream.peer, &[gone]).await;
+        assert_eq!(
+            layouts(&actor),
+            [alone(scratch)],
+            "the scratch stands in for the gone pane"
+        );
+
+        let (reply, shown) = oneshot::channel();
+        actor.post(Command::ShowPane {
+            machine_id: "m1".to_owned(),
+            session_id: session.clone(),
+            pane_id: uuid_string(scratch),
+            size: SIZE,
+            reply,
+        });
+        assert_eq!(shown.await.unwrap().map(drop), Ok(()));
+        let attaches = opened(&actor).await;
+        let daemon = ngterm_core::live::scratch_daemon_name(scratch);
+        assert!(
+            attaches.iter().any(|opened| opened.command.contains(&daemon)),
+            "the scratch's live session attaches: {:?}",
+            attaches.iter().map(|opened| &opened.command).collect::<Vec<_>>()
+        );
+
+        let closed = CatalogFrame::Delta {
+            epoch: EPOCH.to_owned(),
+            rev: 6,
+            change: CatalogChange::SessionChanged(ended(3, "old").fields),
+        };
+        send(&peer, &closed).await;
+        assert_eq!(
+            layouts(&actor),
+            [alone(gone)],
+            "without the scratch, the stream's layout is back"
+        );
+    });
+}
+
+#[test]
+fn an_attached_row_that_ends_with_its_scratch_running_shows_the_scratch() {
+    local(async {
+        let actor = Actor::start();
+        let peer = following(&actor).await;
+        let (session, scratch, pane) = (main_id(), id(30), id(101));
+        assert_eq!(attach(&actor, &session).await, Ok(()));
+        let stream = opened(&actor).await.remove(0);
+        actor.sink.take();
+        present_layout(&stream.peer, &[pane]).await;
+        assert_eq!(layouts(&actor), [alone(pane)], "a live row shows its stream's layout");
+        let mut gone = scratched(1, "main", scratch);
+        gone.fields.primary = pane;
+        let ended = CatalogFrame::Delta {
+            epoch: EPOCH.to_owned(),
+            rev: 5,
+            change: CatalogChange::SessionChanged(gone.fields),
+        };
+        send(&peer, &ended).await;
+        assert_eq!(layouts(&actor), [alone(scratch)]);
+        let unchanged = CatalogFrame::Delta {
+            epoch: EPOCH.to_owned(),
+            rev: 6,
+            change: CatalogChange::SessionChanged(scratched(1, "main", scratch).fields),
+        };
+        send(&peer, &unchanged).await;
+        assert_eq!(
+            layouts(&actor),
+            [],
+            "a catalog change that keeps the scratch reports no layout"
+        );
+        actor.post(Command::DetachSession {
+            machine_id: "m1".to_owned(),
+            session_id: session,
+        });
+        settle().await;
+        let back = CatalogFrame::Delta {
+            epoch: EPOCH.to_owned(),
+            rev: 7,
+            change: CatalogChange::SessionChanged(terminal(1, "main", None).fields),
+        };
+        send(&peer, &back).await;
+        assert_eq!(layouts(&actor), [], "a detached session has no layout to report");
     });
 }
 

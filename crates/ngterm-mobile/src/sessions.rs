@@ -87,6 +87,11 @@ pub struct RemoteSession {
     /// never attached. `None` for a terminal session, and always on the plain listing, which lists no pages.
     #[uniffi(default = None)]
     pub page: Option<String>,
+    /// The identity of the server's scratch of a headless origin's catalog row, while it runs: an ended row that has
+    /// one still shows it, as [`crate::MobileCore::attach_session`] and [`crate::MobileCore::show_pane`] take it.
+    /// `None` without one, and always on the plain listing.
+    #[uniffi(default = None)]
+    pub scratch: Option<String>,
 }
 
 impl RemoteSession {
@@ -109,6 +114,7 @@ impl RemoteSession {
             peer: Some(peer.into()),
             ended: false,
             page: None,
+            scratch: None,
         }
     }
 }

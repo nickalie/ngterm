@@ -10,17 +10,20 @@
 //! - A lost connection stops the stream and keeps the rows (Disconnected); the reconnect starts it again. A suspend does
 //!   the same until resume. A disconnect, or a connect of the machine as edited, forgets the catalog.
 
+use std::collections::HashMap;
 use std::rc::{Rc, Weak};
 use std::time::Duration;
 
 use ngterm_core::catalog::frames;
+use ngterm_core::pane_env::uuid_string;
 use ngterm_core::remote::not_live;
 use ngterm_core::remote::origin::OriginForm;
 use ngterm_core::remote::origin_replies::COMPANION_DEADLINE;
 use ngterm_core::remote::ssh::{catalog_tail, control_tail};
-use ngterm_proto::{ControlRemoteTree, RemotePeer, Response, VersionResult};
+use ngterm_proto::{ControlLiveEndpoint, ControlRemoteTree, RemotePeer, Response, VersionResult};
 use tokio::sync::Notify;
 use tokio::task::AbortHandle;
+use uuid::Uuid;
 
 use super::State;
 use crate::api::MobileEvent;
@@ -28,6 +31,7 @@ use crate::applog::tag;
 use crate::catalog::operations::Position;
 use crate::catalog::{self, CatalogState, Mirror, SILENCE_LIMIT, retry_delay};
 use crate::note;
+use crate::presentation::RemoteLayout;
 use crate::sessions::{self, RemoteSession};
 use crate::transport::{ChannelEnd, ChannelOutput, ChannelWriter, Connection, Transport};
 
@@ -37,6 +41,14 @@ pub(super) struct Follow {
     task: Option<AbortHandle>,
     /// Woken each time the catalog moves or its state changes, for the actions waiting on a revision.
     pub(super) moved: Rc<Notify>,
+    /// The layouts of the attached sessions, by session id ([`shown_layout`]).
+    layouts: HashMap<String, Layouts>,
+}
+
+/// An attached session's layout as its stream reported it, and as the app was told it.
+struct Layouts {
+    origin: RemoteLayout,
+    shown: RemoteLayout,
 }
 
 impl Drop for Follow {
@@ -63,6 +75,7 @@ pub(super) fn listed<T: Transport>(state: &Rc<State<T>>, machine_id: &str, host:
             mirror: Mirror::new(host),
             task: None,
             moved: Rc::default(),
+            layouts: HashMap::new(),
         },
     );
     emit_state(state, machine_id);
@@ -207,6 +220,8 @@ fn with_mirror<T: Transport, R>(
     }
     if rows_moved {
         report(state, machine_id);
+        let relaid = relaid(state, machine_id);
+        state.observed(relaid);
     }
     Some(answer)
 }
@@ -463,6 +478,107 @@ pub(super) fn attach_refusal<T: Transport>(state: &State<T>, machine_id: &str, s
         ));
     }
     catalog::has_ended(session).then(|| format!("the session has ended on {}", mirror.host()))
+}
+
+/// What the app shows of `event`: the layout of an attached session of a followed catalog is
+/// [`shown_layout`], and any other event is as it came.
+pub(super) fn as_shown<T: Transport>(state: &State<T>, event: MobileEvent) -> MobileEvent {
+    match event {
+        MobileEvent::SessionLayout {
+            machine_id,
+            session_id,
+            layout,
+        } => {
+            let layout = shown_layout(state, &machine_id, &session_id, layout);
+            MobileEvent::SessionLayout {
+                machine_id,
+                session_id,
+                layout,
+            }
+        }
+        event => event,
+    }
+}
+
+/// The layout the app shows of `origin`, the one the stream of `session_id` reported: a row that ended while its
+/// server scratch runs shows that scratch alone (upstream's `refreshCatalogOrigin`), as its panes are gone. Both are
+/// kept, so that a later catalog change can show the other ([`relaid`]).
+fn shown_layout<T: Transport>(
+    state: &State<T>,
+    machine_id: &str,
+    session_id: &str,
+    origin: RemoteLayout,
+) -> RemoteLayout {
+    let mut catalogs = state.catalogs.borrow_mut();
+    let Some(follow) = catalogs.get_mut(machine_id) else {
+        return origin;
+    };
+    let shown = scratch_layout(&follow.mirror, session_id).unwrap_or_else(|| origin.clone());
+    follow.layouts.insert(
+        session_id.to_owned(),
+        Layouts {
+            origin,
+            shown: shown.clone(),
+        },
+    );
+    shown
+}
+
+/// The layout of a row of `mirror` that ended while its server scratch runs: the scratch alone.
+fn scratch_layout(mirror: &Mirror, session_id: &str) -> Option<RemoteLayout> {
+    let session = catalog::session(mirror.catalog()?, session_id)?;
+    if session.fields.lifecycle != frames::Lifecycle::Ended {
+        return None;
+    }
+    let scratch = uuid_string(session.fields.scratch.as_ref()?.pane.identity);
+    Some(RemoteLayout {
+        panes: vec![scratch.clone()],
+        primary: scratch,
+        axis: None,
+        shown: false,
+    })
+}
+
+/// The layout events of `machine_id`'s attached sessions whose shown layout the catalog changed: a row that ended
+/// with its scratch shows the scratch, and one whose scratch went shows its stream's layout again.
+fn relaid<T: Transport>(state: &State<T>, machine_id: &str) -> Vec<MobileEvent> {
+    let mut catalogs = state.catalogs.borrow_mut();
+    let Some(Follow { mirror, layouts, .. }) = catalogs.get_mut(machine_id) else {
+        return Vec::new();
+    };
+    let mut events = Vec::new();
+    for (session_id, kept) in layouts.iter_mut() {
+        let shown = scratch_layout(mirror, session_id).unwrap_or_else(|| kept.origin.clone());
+        if shown != kept.shown {
+            kept.shown = shown.clone();
+            events.push(MobileEvent::SessionLayout {
+                machine_id: machine_id.to_owned(),
+                session_id: session_id.clone(),
+                layout: shown,
+            });
+        }
+    }
+    events
+}
+
+/// `machine_id`'s session `session_id` is detached: its layouts go.
+pub(super) fn detached<T: Transport>(state: &State<T>, machine_id: &str, session_id: &str) {
+    if let Some(follow) = state.catalogs.borrow_mut().get_mut(machine_id) {
+        follow.layouts.remove(session_id);
+    }
+}
+
+/// The daemon and endpoint of `pane`, the server scratch of session `session_id`, a row of `machine_id`'s catalog.
+pub(super) fn scratch_pane<T: Transport>(
+    state: &State<T>,
+    machine_id: &str,
+    session_id: &str,
+    pane: Uuid,
+) -> Option<(String, ControlLiveEndpoint)> {
+    let catalogs = state.catalogs.borrow();
+    let catalog = catalogs.get(machine_id)?.mirror.catalog()?;
+    let scratch = &catalog::session(catalog, session_id)?.fields.scratch.as_ref()?.pane;
+    (scratch.identity == pane).then(|| (scratch.daemon.clone(), scratch.endpoint.clone()))
 }
 
 /// The row of session `id` once `machine_id`'s catalog shows it attachable (with its panes) or ended, within `budget`.

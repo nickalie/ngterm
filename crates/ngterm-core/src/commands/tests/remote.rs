@@ -189,6 +189,20 @@ fn present_refuses_before_streaming() {
 }
 
 #[test]
+fn present_takes_a_session_with_no_live_pane_while_its_server_scratch_runs() {
+    let mut fixture = Fixture::new(0);
+    let session = fixture.sessions[0];
+    fixture
+        .store_mut()
+        .and_then(|store| store.session_mut(session))
+        .expect("the session")
+        .scratch_identity = Some(Uuid::new_v4());
+    let response = fixture.send(Command::Live(LiveCmd::Present), Some(&wire(session)), Args::default());
+    assert_eq!(response.error, None);
+    assert_eq!(super::answered_id(&response), Some(session));
+}
+
+#[test]
 fn a_viewer_gets_hello_then_the_snapshot_then_each_change() {
     let mut live = live();
     let session = live.session;

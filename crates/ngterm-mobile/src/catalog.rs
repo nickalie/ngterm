@@ -419,6 +419,10 @@ fn row(session: &CatalogSession, workspace: &str, tree: Option<&ControlRemoteTre
         peer: Some(RemotePeer::Ngterm.into()),
         ended: fields.lifecycle == Lifecycle::Ended,
         page: fields.page.as_ref().map(|page| page.kind.clone()),
+        scratch: fields
+            .scratch
+            .as_ref()
+            .map(|scratch| uuid_string(scratch.pane.identity)),
         id,
     }
 }
