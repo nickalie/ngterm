@@ -22,7 +22,8 @@
     /// asked too, its first Duplicate failing when asked; and, when asked, each Duplicate held until the test's cue
     /// (``FakeCues/Cue/duplicateLands``); and, when asked, a Mac running agterm, `studio` (``FakeAgtermWorld``); and,
     /// when asked, a Mac running agterm beside ngterm, `duo` (``FakeAgtermWorld/seedBeside(_:core:keyId:)``); and, when
-    /// asked, a headless machine whose catalog is refused, `edge-01` (``FakeCatalogWorld``).
+    /// asked, a headless machine whose catalog is refused, `edge-01` (``FakeCatalogWorld``); and, when asked, a
+    /// headless machine with an ended session whose server scratch runs, `vault-01` (``FakeEndedScratchWorld``).
     ///
     /// The network is always online (``FakeNetwork``), whatever the simulator's is.
     ///
@@ -102,6 +103,9 @@
             }
             if arguments.contains(CoreChoice.fakeCatalogRefusedArgument) {
                 FakeCatalogWorld.seed(machines, core: core, keyId: key.id)
+            }
+            if arguments.contains(CoreChoice.fakeEndedScratchArgument) {
+                FakeEndedScratchWorld.seed(machines, core: core, keyId: key.id)
             }
             if arguments.contains(CoreChoice.fakeDuplicateSlowArgument) {
                 holdDuplicates(core, cue: cue)
