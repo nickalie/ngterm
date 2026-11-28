@@ -369,15 +369,17 @@ class Job:
     parent did. A program can outlive the pid chain that leads to it (Git for Windows' `sh.exe` is a launcher whose
     `bash.exe` outlives it when the launcher alone is ended by its pid, its parent pid then naming a process that is
     gone), which a walk of the process table no longer reaches; a job still holds it. Breakaway is allowed, so the
-    live-session server leaves the job as it is built to (`ngterm-session`'s `spawn/windows.rs`); closing the job's
-    last handle, the harness's exit included, ends what is left."""
+    live-session server leaves the job as it is built to (`ngterm-session`'s `spawn/windows.rs`), unless `breakaway`
+    is False; closing the job's last handle, the harness's exit included, ends what is left."""
 
-    def __init__(self) -> None:
+    def __init__(self, breakaway: bool = True) -> None:
         self._handle: int | None = _kernel32.CreateJobObjectW(None, None) or None
         if self._handle is None:
             raise ctypes.WinError(ctypes.get_last_error())
         limits = _ExtendedLimits()
-        limits.BasicLimitInformation.LimitFlags = JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE | JOB_OBJECT_LIMIT_BREAKAWAY_OK
+        limits.BasicLimitInformation.LimitFlags = JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE | (
+            JOB_OBJECT_LIMIT_BREAKAWAY_OK if breakaway else 0
+        )
         if not _kernel32.SetInformationJobObject(
             self._handle, JOB_OBJECT_EXTENDED_LIMIT_INFORMATION_CLASS, ctypes.byref(limits), ctypes.sizeof(limits)
         ):
@@ -410,8 +412,9 @@ CREATE_SUSPENDED = 0x00000004
 def run_held(argv: Sequence[str], env: dict[str, str], stdin: int | None) -> int:
     """Runs `argv` to its end and gives its exit status. It and what it starts are in a Job object of the caller's,
     which ends them when the caller ends, by its pid too: as an sshd ends a session's processes when the connection
-    drops. It starts suspended, so it starts nothing outside the job."""
-    job = Job()
+    drops. It starts suspended, so it starts nothing outside the job. The job permits no breakaway: Git Bash starts a
+    native program out of a job that permits it."""
+    job = Job(breakaway=False)
     process = subprocess.Popen(argv, env=env, stdin=stdin, creationflags=CREATE_SUSPENDED)
     try:
         job.assign(process.pid)
