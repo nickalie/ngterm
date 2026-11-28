@@ -22,6 +22,7 @@ import threading
 import time
 from collections.abc import Callable, Sequence
 from concurrent.futures import Future
+from concurrent.futures import wait as wait_futures
 from typing import Any, TypeVar
 
 POSIX = sys.platform != "win32"
@@ -155,7 +156,11 @@ def run(argv: Sequence[str | os.PathLike[str]], timeout: float, *, input: Any = 
             stdout, stderr = communicate(process, input, timeout)
         except subprocess.TimeoutExpired as error:
             process.kill()
-            error.output, error.stderr = process.communicate()
+            if POSIX:
+                # The output so far is on the error already; a descendant can hold the pipes open for ever.
+                process.wait()
+            else:
+                error.output, error.stderr = process.communicate()
             raise
         except BaseException:
             process.kill()
@@ -168,6 +173,35 @@ def queue_get(source: queue.Queue[T], timeout: float | None) -> T:
     return sliced(lambda seconds: source.get(timeout=seconds), timeout, queue.Empty)
 
 
+class _NotDone(Exception):
+    pass
+
+
+def _done_within(done: Callable[[float | None], bool], timeout: float | None) -> bool:
+    def part(seconds: float | None) -> None:
+        if not done(seconds):
+            raise _NotDone
+
+    try:
+        sliced(part, timeout, _NotDone)
+    except _NotDone:
+        return False
+    return True
+
+
 def result(future: Future[T], timeout: float | None) -> T:
-    """`future.result(timeout)` on `monotonic()`: raises `TimeoutError` past the timeout."""
-    return sliced(lambda seconds: future.result(seconds), timeout, TimeoutError)
+    """`future.result(timeout)` on `monotonic()`: raises `TimeoutError` past the timeout, and the job's own exception
+    at once."""
+    if not _done_within(lambda seconds: bool(wait_futures([future], seconds).done), timeout):
+        raise TimeoutError
+    return future.result()
+
+
+def join(thread: threading.Thread, timeout: float | None) -> bool:
+    """`thread.join(timeout)` on `monotonic()`: True once the thread ended."""
+
+    def ended(seconds: float | None) -> bool:
+        thread.join(seconds)
+        return not thread.is_alive()
+
+    return _done_within(ended, timeout)

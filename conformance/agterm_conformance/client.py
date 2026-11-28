@@ -8,6 +8,7 @@ from __future__ import annotations
 
 import json
 import os
+import socket
 from collections.abc import Mapping
 from dataclasses import dataclass
 from pathlib import Path
@@ -102,9 +103,10 @@ class Stream:
         self._pending = bytearray()
         self._max_line_bytes = max_line_bytes
 
-    def send(self, frame: Mapping[str, Any]) -> None:
+    def send(self, frame: Mapping[str, Any], timeout: float = DEFAULT_TIMEOUT) -> None:
+        data = json.dumps(frame, separators=(",", ":"), ensure_ascii=False).encode() + b"\n"
         try:
-            self.sock.sendall(json.dumps(frame, separators=(",", ":"), ensure_ascii=False).encode() + b"\n")
+            _sendall(self.sock, data, clock.monotonic() + timeout)
         except Exception as error:
             trace.event("socket", socket=str(self.path), direction="stream-send", frame=dict(frame),
                         error=f"{type(error).__name__}: {error}")
@@ -323,15 +325,14 @@ def _recv(sock: transport.Connection, deadline: float) -> bytes:
 def _sendall(sock: transport.Connection, data: bytes, deadline: float) -> None:
     """`sendall` up to `deadline`, in parts of `send` where a socket has it: a `send` that times out sent nothing, thus
     a part can wait again, but a `sendall` that times out can have sent a part of `data`."""
-    send = getattr(sock, "send", None)
-    if send is None or not clock.POSIX:
+    if not isinstance(sock, socket.socket):
         sock.settimeout(_remaining(deadline))
         sock.sendall(data)
         return
 
     def part(seconds: float | None) -> int:
         sock.settimeout(seconds)
-        return send(view)
+        return sock.send(view)
 
     view = memoryview(data)
     while view:

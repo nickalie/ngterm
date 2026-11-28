@@ -16,7 +16,7 @@ import uuid
 from pathlib import Path
 
 import pytest
-from agterm_conformance import transport
+from agterm_conformance import clock, transport
 from agterm_conformance.match import assert_ok, find_session
 from agterm_conformance.plugin import CliProcess
 from agterm_conformance.wait import wait_until
@@ -225,8 +225,8 @@ def test_a_read_that_does_not_confirm_its_removal_hands_nothing_over(pane):
         assert (result.returncode, result.stdout, result.stderr) == (1, "", expected)
     finally:
         server.close()
-        thread.join(5)
-    assert not thread.is_alive()
+        ended = clock.join(thread, 5)
+    assert ended
     assert requests == [{"cmd": "msg.read", "args": {"identity": "S:P", "ack": True}}]
 
 

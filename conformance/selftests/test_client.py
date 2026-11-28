@@ -1,8 +1,10 @@
 import json
 import shutil
 import socket
+import sys
 import tempfile
 import threading
+import time
 from collections.abc import Callable, Iterator
 from pathlib import Path
 
@@ -346,6 +348,24 @@ def test_stream_keeps_the_connection_after_an_ok_reply(stream_server, root: Path
     server.thread.join(timeout=5)
     assert json.loads(server.request) == {"cmd": "live.present", "target": "s1"}
     assert received == [{"kind": "ping", "gen": 1, "rev": 0}]
+
+
+@pytest.mark.skipif(sys.platform == "win32", reason="a socket buffer a large frame fills")
+def test_stream_send_waits_for_a_server_slow_to_read_past_the_last_read(stream_server, root: Path) -> None:
+    body = "x" * (8 << 20)
+    received: list[dict] = []
+
+    def slow(conn: Conn, _line: bytes) -> None:
+        conn.sendall(b'{"ok":true}\n{"kind":"hello"}\n')
+        time.sleep(1.5)
+        received.extend(frames(conn))
+
+    server = stream_server(slow)
+    with Client(server.path, root).open_stream("live.present", "s1") as stream:
+        assert stream.read() == {"kind": "hello"}
+        stream.send({"kind": "big", "body": body})
+    server.thread.join(timeout=5)
+    assert received == [{"kind": "big", "body": body}]
 
 
 def test_stream_refused_reply_then_closed(stream_server, root: Path) -> None:

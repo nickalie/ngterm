@@ -632,8 +632,7 @@ def test_a_lost_reply_reads_unknown_until_dismissed_and_is_never_sent_again(
         assert {operation["state"] for operation in pending} == {"pending"}, pending
         assert find_session(_tree(viewer, window), sid).get("pending") == "pending"
         for thread in threads:
-            thread.join(LOST_REPLY + 40)
-            assert not thread.is_alive(), "the CLI got no answer"
+            assert clock.join(thread, LOST_REPLY + 40), "the CLI got no answer"
         _refused_by(results["rename"], LOST.format(host=ORIGIN_HOST, action="Rename Session"))
         _refused_by(results["new"], LOST.format(host=ORIGIN_HOST, action="New Session"))
 

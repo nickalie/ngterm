@@ -94,7 +94,7 @@ def test_read_ack_requires_confirmation(cli, acked):
     import dataclasses
     import json
     import threading
-    from agterm_conformance import transport
+    from agterm_conformance import clock, transport
 
     path = cli.instance.root / f"m{uuid.uuid4().hex[:6]}.sock"
     server = transport.Listener(path)
@@ -125,6 +125,6 @@ def test_read_ack_requires_confirmation(cli, acked):
         )
     finally:
         server.close()
-        thread.join(5)
-    assert not thread.is_alive()
+        ended = clock.join(thread, 5)
+    assert ended
     assert requests == [{"cmd": "msg.read", "args": {"identity": "S:P", "ack": True}}]

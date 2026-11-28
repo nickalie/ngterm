@@ -166,14 +166,14 @@ def test_a_command_that_a_stop_interrupts_does_not_time_out(tmp_path: Path) -> N
         steps = "import time\\nfor _ in range(20): time.sleep(0.05)\\nprint('done')"
         print("started", flush=True)
         try:
-            print(clock.run([sys.executable, "-c", steps], 2.0, capture_output=True, text=True).stdout.strip())
+            print(clock.run([sys.executable, "-c", steps], 3.0, capture_output=True, text=True).stdout.strip())
         except Exception as error:
             print(type(error).__name__, error)
     """
     with child(body, tmp_path) as proc:
         assert proc.line() == "started"
         time.sleep(0.3)
-        proc.pause()
+        proc.pause(PAUSE + 1)
         assert proc.line() == "done"
 
 
@@ -215,7 +215,21 @@ def test_a_command_that_outlives_its_timeout_is_killed_at_it() -> None:
                   capture_output=True, text=True)
     assert 1.0 <= time.monotonic() - started < 1.0 + LATE
     assert raised.value.timeout == 1.0
-    assert raised.value.output.strip() == "up"
+    assert text(raised.value.output).strip() == "up"
+
+
+@POSIX_ONLY
+def test_a_command_whose_descendant_holds_its_output_is_killed_at_its_timeout() -> None:
+    started = time.monotonic()
+    with pytest.raises(subprocess.TimeoutExpired) as raised:
+        clock.run(["sh", "-c", "echo up; sleep 5 & sleep 30"], 1.0, capture_output=True, text=True)
+    assert 1.0 <= time.monotonic() - started < 1.0 + LATE
+    assert text(raised.value.output).strip() == "up"
+
+
+def text(output: str | bytes | None) -> str:
+    """The output a `TimeoutExpired` carries: bytes on POSIX, as `subprocess.run` gives it."""
+    return output.decode() if isinstance(output, bytes) else output or ""
 
 
 def test_a_process_wait_a_queue_get_and_a_future_time_out_at_their_deadline() -> None:
@@ -239,6 +253,50 @@ def test_a_process_wait_a_queue_get_and_a_future_time_out_at_their_deadline() ->
     with pytest.raises(TimeoutError):
         clock.result(Future(), 0.7)
     assert 0.7 <= time.monotonic() - started < 0.7 + LATE
+
+
+def test_a_future_whose_job_raised_a_timeout_raises_it_at_once() -> None:
+    future: Future[None] = Future()
+    future.set_exception(TimeoutError("the job's own"))
+    started = time.monotonic()
+    with pytest.raises(TimeoutError, match="the job's own"):
+        clock.result(future, 5)
+    assert time.monotonic() - started < LATE
+
+
+def test_a_thread_join_ends_at_its_deadline_or_when_the_thread_ends() -> None:
+    import threading
+
+    stop = threading.Event()
+    thread = threading.Thread(target=stop.wait, daemon=True)
+    thread.start()
+    started = time.monotonic()
+    assert not clock.join(thread, 0.7)
+    assert 0.7 <= time.monotonic() - started < 0.7 + LATE
+    stop.set()
+    assert clock.join(thread, 5)
+
+
+@POSIX_ONLY
+def test_a_thread_join_that_a_stop_interrupts_does_not_time_out(tmp_path: Path) -> None:
+    body = """
+        import threading, time
+        from agterm_conformance import clock
+
+        def steps():
+            for _ in range(20):
+                time.sleep(0.05)
+
+        thread = threading.Thread(target=steps)
+        thread.start()
+        print("started", flush=True)
+        print("ok" if clock.join(thread, 3.0) else "timed out")
+    """
+    with child(body, tmp_path) as proc:
+        assert proc.line() == "started"
+        time.sleep(0.3)
+        proc.pause(PAUSE + 1)
+        assert proc.line() == "ok"
 
 
 class FakeTime:
