@@ -177,8 +177,8 @@ class SshStandIn:
 
 class LocalOriginSsh:
     """The relay under `root`: `bin` holds the `ssh` a viewer takes first. A call to `host` or `USER@host` runs its
-    remote command in `shell` with `env` alone; a call to another host fails as an unknown host does.
-    `invocations` lists each call's words."""
+    remote command in `shell` with `env` alone; a call to another host fails as an unknown host does. A `-G` call
+    prints a config for any host and runs nothing. `invocations` lists each call's words."""
 
     def __init__(self, root: Path, host: str, shell: str, env: Mapping[str, str]) -> None:
         self.directory = root / "local-origin-ssh"
