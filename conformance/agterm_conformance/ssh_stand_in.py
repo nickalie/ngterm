@@ -84,20 +84,8 @@ if flags & {{"O", "N"}} or not command:
     sys.stderr.write(f"ssh stand-in: no remote command to run: {{words}}\\r\\n")
     sys.exit(255)
 stdin = subprocess.DEVNULL if "n" in flags else None
-debug = config.get("debug")
-if not debug or "t" in flags or "catalog" in command:
-    status = subprocess.run([config["shell"], "-c", command], env=config["env"], stdin=stdin).returncode
-    sys.exit(status if status >= 0 else 255)
-done = subprocess.run([config["shell"], "-c", command], env=config["env"], stdin=stdin, capture_output=True)
-sys.stdout.buffer.write(done.stdout)
-sys.stdout.flush()
-sys.stderr.buffer.write(done.stderr)
-record = {{"words": words, "status": done.returncode}}
-record["stdout"] = done.stdout.decode(errors="replace")[:3000]
-record["stderr"] = done.stderr.decode(errors="replace")[:3000]
-with open(debug, "a", encoding="utf-8") as out:
-    out.write(json.dumps(record) + "\\n")
-sys.exit(done.returncode if done.returncode >= 0 else 255)
+status = subprocess.run([config["shell"], "-c", command], env=config["env"], stdin=stdin).returncode
+sys.exit(status if status >= 0 else 255)
 """
 
 # How long `answer` waits for the calls that have the answers open to close them.
@@ -179,12 +167,7 @@ class LocalOriginSsh:
         self.host = host
         self.calls = self.directory / "calls"
         config = self.directory / "config.json"
-        keep = os.environ.get("CONFORMANCE_KEEP_LOGS")
-        debug = os.path.join(keep, f"relay-{os.getpid()}-{id(self)}.jsonl") if keep else None
-        if keep:
-            os.makedirs(keep, exist_ok=True)
-        settings = {"host": host, "shell": shell, "env": dict(env), "debug": debug}
-        config.write_text(json.dumps(settings), encoding="utf-8")
+        config.write_text(json.dumps({"host": host, "shell": shell, "env": dict(env)}), encoding="utf-8")
         self.bin = _install(self.directory, _RELAY.format(calls=os.fspath(self.calls), config=os.fspath(config)))
 
     def invocations(self) -> list[list[str]]:
