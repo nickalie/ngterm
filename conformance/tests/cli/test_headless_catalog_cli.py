@@ -5,9 +5,9 @@ or fences an id it has not seen, and `version` names the server's catalog versio
 is in test_remote_window_cli.py."""
 
 import re
-import time
 
 import pytest
+from agterm_conformance import clock
 from agterm_conformance.match import assert_ok, session_ids
 from agterm_conformance.plugin import Cli, Ctl
 
@@ -24,8 +24,8 @@ def _hello(origin):
     with origin.stream("catalog.subscribe") as stream:
         assert stream.reply.ok, stream.reply.raw
         stream.send({"kind": "hello", "hello": {"version": 1}})
-        deadline = time.monotonic() + 30
-        while (remaining := deadline - time.monotonic()) > 0:
+        deadline = clock.monotonic() + 30
+        while (remaining := deadline - clock.monotonic()) > 0:
             frame = stream.read(remaining)
             if frame.get("kind") == "hello":
                 return frame["hello"]

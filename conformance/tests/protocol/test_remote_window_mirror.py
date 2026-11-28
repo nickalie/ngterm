@@ -15,9 +15,9 @@ need a Live origin in any login shell, which only the Rust build claims (`live-a
 
 import os
 import signal
-import time
 
 import pytest
+from agterm_conformance import clock
 from agterm_conformance.match import (
     active_session_id,
     assert_error,
@@ -66,8 +66,8 @@ def _catalog_id(origin):
     with origin.stream("catalog.subscribe") as stream:
         assert stream.reply.ok, stream.reply.raw
         stream.send({"kind": "hello", "hello": {"version": 1}})
-        deadline = time.monotonic() + 30
-        while (remaining := deadline - time.monotonic()) > 0:
+        deadline = clock.monotonic() + 30
+        while (remaining := deadline - clock.monotonic()) > 0:
             frame = stream.read(remaining)
             if frame.get("kind") == "snapshot":
                 return frame["snapshot"]["catalogID"]

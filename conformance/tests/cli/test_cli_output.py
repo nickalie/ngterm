@@ -14,7 +14,7 @@ import uuid
 from pathlib import Path
 
 import pytest
-from agterm_conformance import cli_format
+from agterm_conformance import cli_format, clock
 from agterm_conformance.command_line import CommandLines
 from agterm_conformance.match import (
     assert_absent,
@@ -1787,9 +1787,9 @@ def test_live_present_into_a_reader_that_stops_is_dropped(cli, live):
         # far past what the pipes and sockets between the app and the reader hold
         for _ in range(32):
             assert_ok(live.request("notify", sid, body=BIG_NOTIFY_BODY))
-        deadline = time.monotonic() + 60
+        deadline = clock.monotonic() + 60
         while "presenters" in find_session(live.tree(), sid):
-            assert time.monotonic() < deadline, "the bridge was not dropped within 60s"
+            assert clock.monotonic() < deadline, "the bridge was not dropped within 60s"
             # an ack is a sign of life, so the heartbeat's silence bound cannot drop it first on a slow runner
             send({"kind": "ack", "gen": gen, "rev": 0})
             time.sleep(0.5)

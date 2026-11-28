@@ -24,14 +24,13 @@ import subprocess
 import sys
 import tempfile
 import threading
-import time
 import uuid
 from collections.abc import Iterable, Mapping, Sequence
 from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any, ClassVar
 
-from agterm_conformance import llvm_profiles, winproc
+from agterm_conformance import clock, llvm_profiles, winproc
 from agterm_conformance.client import (
     Client,
     ClientError,
@@ -896,7 +895,7 @@ class Adapter:
         created = winproc.creation_time(process.pid) if WINDOWS else None
         job = _job_for(process) if WINDOWS else None
         try:
-            stdout, stderr = process.communicate(timeout=timeout)
+            stdout, stderr = clock.communicate(process, timeout=timeout)
             code: int | None = process.returncode
         except subprocess.TimeoutExpired:
             if WINDOWS:
@@ -985,8 +984,8 @@ def weston_takes_fake_seat(program: str) -> bool:
     """Whether `program --help` lists `--fake-seat` (weston 15.0 and later); asked once per program."""
     env = {name: value for name, value in os.environ.items() if name not in ("WAYLAND_DISPLAY", "DISPLAY")}
     try:
-        shown = subprocess.run(
-            [program, "--help"], env=env, stdin=subprocess.DEVNULL, capture_output=True, text=True, timeout=10
+        shown = clock.run(
+            [program, "--help"], 10, env=env, stdin=subprocess.DEVNULL, capture_output=True, text=True
         )
     except (OSError, subprocess.TimeoutExpired):
         return False
@@ -1113,7 +1112,7 @@ def icd_library(manifest: str | os.PathLike[str], library: str) -> str | None:
             return candidate
     for program in ("ldconfig", "/sbin/ldconfig", "/usr/sbin/ldconfig"):
         try:
-            cache = subprocess.run([program, "-p"], capture_output=True, text=True, timeout=10, check=False).stdout
+            cache = clock.run([program, "-p"], 10, capture_output=True, text=True).stdout
         except (OSError, subprocess.TimeoutExpired):
             continue
         for line in cache.splitlines():
@@ -1139,7 +1138,7 @@ def software_rendering_env(env: dict[str, str], icd: str) -> None:
 def wait_for_unix_socket(
     path: str, process: subprocess.Popen[bytes], timeout: float, log: Path, label: str = "weston"
 ) -> None:
-    deadline = time.monotonic() + timeout
+    deadline = clock.monotonic() + timeout
     while True:
         with socket.socket(socket.AF_UNIX, socket.SOCK_STREAM) as probe:
             try:
@@ -1147,7 +1146,7 @@ def wait_for_unix_socket(
                 return
             except OSError as error:
                 last = error
-        if time.monotonic() >= deadline:
+        if clock.monotonic() >= deadline:
             raise LaunchError(f"{label} socket {path} not accepting after {timeout}s ({last}):\n{_tail(log)}")
         try:
             code = process.wait(timeout=POLL_INTERVAL)
@@ -1175,8 +1174,8 @@ def stop_headless(
         problems.insert(0, ui_problem)
     # Weston's desktop-shell helper exits on its own once the socket closes.
     runtime_dir = os.fspath(root / RUNTIME_DIR_NAME)
-    deadline = time.monotonic() + STOP_TIMEOUT
-    while (left := find_headless_leftovers(runtime_dir)) and time.monotonic() < deadline:
+    deadline = clock.monotonic() + STOP_TIMEOUT
+    while (left := find_headless_leftovers(runtime_dir)) and clock.monotonic() < deadline:
         threading.Event().wait(POLL_INTERVAL)
     if left:
         described = ", ".join(f"{pid} {command}" for pid, _, command in left)
@@ -1225,8 +1224,8 @@ def _leftovers_error(
 ) -> LeftoverProcesses | None:
     # A killed per-session daemon (the reference's) is confirmed gone by its socket and still exits for a moment after; a session server stops
     # by itself once its last session and client are gone, after its idle grace.
-    deadline = time.monotonic() + LEFTOVER_GRACE + vocabulary.server_idle
-    while (leftovers := find_leftovers(live_dir, vocabulary)) and time.monotonic() < deadline:
+    deadline = clock.monotonic() + LEFTOVER_GRACE + vocabulary.server_idle
+    while (leftovers := find_leftovers(live_dir, vocabulary)) and clock.monotonic() < deadline:
         threading.Event().wait(POLL_INTERVAL * 4)
     if not leftovers:
         return None
@@ -1262,10 +1261,10 @@ def keep_logs(instance: Instance) -> None:
 def _remove_root(root: Path) -> None:
     """The instance root, gone; on Windows, where a file another process still has open cannot be removed, retried
     while a process the app left goes (its tree was reaped just before)."""
-    deadline = time.monotonic() + (REAP_TREE_GRACE if WINDOWS else 0)
+    deadline = clock.monotonic() + (REAP_TREE_GRACE if WINDOWS else 0)
     while True:
         shutil.rmtree(root, ignore_errors=True)
-        if not root.exists() or time.monotonic() >= deadline:
+        if not root.exists() or clock.monotonic() >= deadline:
             return
         threading.Event().wait(POLL_INTERVAL * 4)
 
@@ -1350,11 +1349,11 @@ def _release_app_id(app_id: str | None) -> None:
 
 def wait_for_socket(instance: Instance, timeout: float) -> dict[str, Any]:
     """Poll `version` until it answers; the process wait doubles as the poll interval and an exit check."""
-    deadline = time.monotonic() + timeout
+    deadline = clock.monotonic() + timeout
     last: Exception | None = None
     while True:
         try:
-            per_request = max(POLL_INTERVAL, min(2.0, deadline - time.monotonic()))
+            per_request = max(POLL_INTERVAL, min(2.0, deadline - clock.monotonic()))
             response = instance.client(timeout=per_request).request("version")
         except (ConnectFailed, NoResponse, ClientTimeout) as error:
             last = error
@@ -1362,7 +1361,7 @@ def wait_for_socket(instance: Instance, timeout: float) -> dict[str, Any]:
             if response.ok:
                 return response.result or {}
             raise LaunchError(f"version refused during launch: {response.error!r}")
-        if time.monotonic() >= deadline:
+        if clock.monotonic() >= deadline:
             raise LaunchError(
                 f"socket {instance.socket} not serving after {timeout}s ({last}); app log:\n{instance.log_tail()}"
             )
@@ -1384,12 +1383,12 @@ def reap_live_sessions(instance: Instance, settle: float = REAP_SETTLE) -> list[
     leader, so a daemon listed with a leader not yet killed is killed again, `REAP_KILLS` times at most.
     """
     steps: list[str] = []
-    deadline = time.monotonic() + settle
+    deadline = clock.monotonic() + settle
     try:
         steps.append(f"listed: {_listed(instance)}")
         tried: set[tuple[str, Any]] = set()
         while True:
-            entry, waiting = _next_claimed(instance, tried, time.monotonic() < deadline)
+            entry, waiting = _next_claimed(instance, tried, clock.monotonic() < deadline)
             if entry is None:
                 if not waiting:
                     break
@@ -1474,11 +1473,11 @@ def _terminate(process: subprocess.Popen[bytes]) -> bool:
         return False
     process.send_signal(signal.SIGTERM)
     try:
-        process.wait(timeout=STOP_TIMEOUT)
+        clock.wait_process(process, STOP_TIMEOUT)
         return False
     except subprocess.TimeoutExpired:
         process.kill()
-        process.wait(timeout=STOP_TIMEOUT)
+        clock.wait_process(process, STOP_TIMEOUT)
         return True
 
 
@@ -1496,7 +1495,7 @@ def _terminate_app(instance: Instance) -> str | None:
         return _end_windows_app(instance)
     process.send_signal(signal.SIGTERM)
     try:
-        process.wait(timeout=STOP_TIMEOUT)
+        clock.wait_process(process, STOP_TIMEOUT)
         # the app's quit ends in `exit_now`, which writes its profile; a death by the signal itself writes none
         llvm_profiles.record_if_signalled(
             process.pid, process.args[0], process.returncode, "stop: died of SIGTERM", terminated=True
@@ -1509,11 +1508,11 @@ def _terminate_app(instance: Instance) -> str | None:
     llvm_profiles.record_lost(process.pid, process.args[0], "stop: SIGABRT after outliving SIGTERM")
     outlived_kill = ""
     try:
-        process.wait(timeout=ABORT_GRACE)
+        clock.wait_process(process, ABORT_GRACE)
     except subprocess.TimeoutExpired:
         process.kill()
         try:
-            process.wait(timeout=STOP_TIMEOUT)
+            clock.wait_process(process, STOP_TIMEOUT)
         except subprocess.TimeoutExpired:
             # Uninterruptible sleep, a driver call say: the snapshot taken before SIGABRT names where.
             outlived_kill = f" nor within {STOP_TIMEOUT}s of SIGKILL"
@@ -1539,24 +1538,24 @@ def _end_windows_app(instance: Instance) -> str | None:
     process = instance.process
     asked = False
     if instance.quit_window_class is not None:
-        deadline = time.monotonic() + QUIT_WINDOW_WAIT
+        deadline = clock.monotonic() + QUIT_WINDOW_WAIT
         # The window opens with the app's quit handlers; a launch still starting may not have it yet.
         while not (asked := winproc.ask_to_end(process.pid, instance.quit_window_class)):
             if process.poll() is not None:
                 return None
-            if time.monotonic() >= deadline:
+            if clock.monotonic() >= deadline:
                 break
             threading.Event().wait(POLL_INTERVAL)
     if asked:
         try:
-            process.wait(timeout=STOP_TIMEOUT)
+            clock.wait_process(process, STOP_TIMEOUT)
             return None
         except subprocess.TimeoutExpired:
             pass
     process.kill()
     llvm_profiles.record_lost(process.pid, process.args[0], "stop: ended by its pid (TerminateProcess)")
     try:
-        process.wait(timeout=STOP_TIMEOUT)
+        clock.wait_process(process, STOP_TIMEOUT)
         outlived = ""
     except subprocess.TimeoutExpired:
         outlived = f", and it outlived TerminateProcess by {STOP_TIMEOUT}s"
@@ -1601,10 +1600,10 @@ def _end_tree(launched: Iterable[tuple[subprocess.Popen[bytes], int | None]], gr
     roots = [
         winproc.Process(process.pid, 0, os.path.basename(process.args[0]), created) for process, created in launched
     ]
-    deadline = time.monotonic() + grace
+    deadline = clock.monotonic() + grace
     while True:
         left = [process for process in [*roots, *winproc.descendants(roots)] if winproc.alive(process)]
-        if not left or time.monotonic() >= deadline:
+        if not left or clock.monotonic() >= deadline:
             break
         threading.Event().wait(POLL_INTERVAL * 4)
     for process in left:

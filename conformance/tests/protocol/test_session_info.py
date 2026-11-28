@@ -1,6 +1,7 @@
 """Ephemeral session info: source read-back, replacement, refusal and clearing."""
 
 import pytest
+from agterm_conformance import clock
 from agterm_conformance.match import assert_absent, assert_error, assert_ok, assert_subset, find_session
 
 pytestmark = pytest.mark.since("0.40.0")
@@ -47,13 +48,12 @@ def test_info_validation(ctl, args, error):
 
 
 def _keeps_info(ctl, sid, text, duration):
-    import time
     from agterm_conformance.wait import wait_until
-    end = time.monotonic() + duration
+    end = clock.monotonic() + duration
 
     def kept():
         assert find_session(ctl.tree(), sid)["info"] == text
-        return time.monotonic() >= end
+        return clock.monotonic() >= end
 
     wait_until(kept)
 

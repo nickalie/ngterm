@@ -4,6 +4,7 @@ import json
 import time
 
 import pytest
+from agterm_conformance import clock
 from agterm_conformance.drivers.base import ElementNotFound
 from agterm_conformance.match import assert_ok, find_session, session_ids
 from agterm_conformance.plugin import Ctl, launch_options
@@ -44,8 +45,8 @@ def test_real_input_clears_the_badge_by_the_selected_mode(badged, pane, ui_for):
     wait_until(lambda: find_session(ctl.tree(), sid).get("unseen") == 1)
 
     def holds():
-        deadline = time.monotonic() + 2
-        while time.monotonic() < deadline:
+        deadline = clock.monotonic() + 2
+        while clock.monotonic() < deadline:
             assert find_session(ctl.tree(), sid).get("unseen") == 1
             time.sleep(0.05)
 
@@ -147,8 +148,8 @@ def test_badge_reset_reads_an_unknown_value_as_first_key_and_survives_a_relaunch
         sid = _badge_main_pane(ctl, ui, "relaunched-ready")
         try:
             ui.press("escape")
-            deadline = time.monotonic() + 2
-            while time.monotonic() < deadline:
+            deadline = clock.monotonic() + 2
+            while clock.monotonic() < deadline:
                 assert find_session(ctl.tree(), sid).get("unseen") == 1
                 time.sleep(0.05)
             ui.press("return")

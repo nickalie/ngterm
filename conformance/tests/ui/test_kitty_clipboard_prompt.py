@@ -21,6 +21,7 @@ import time
 import uuid
 
 import pytest
+from agterm_conformance import clock
 from agterm_conformance.ghostty_config import configured
 from agterm_conformance.kitty_clipboard import (
     PASTE_CHORD,
@@ -70,9 +71,9 @@ def _pressing(ui, chords, done):
 
     def check():
         nonlocal pressed
-        if time.monotonic() - pressed >= PRESS_EVERY:
+        if clock.monotonic() - pressed >= PRESS_EVERY:
             ui.press(*chords)
-            pressed = time.monotonic()
+            pressed = clock.monotonic()
         return done()
 
     wait_until(check)
@@ -81,11 +82,11 @@ def _pressing(ui, chords, done):
 def _unanswered(what, done, press=lambda: None):
     """`done` false for `UNANSWERED_FOR` from the request on, `press` run every `PRESS_EVERY` meanwhile."""
     pressed = -PRESS_EVERY
-    until = time.monotonic() + UNANSWERED_FOR
-    while time.monotonic() < until:
-        if time.monotonic() - pressed >= PRESS_EVERY:
+    until = clock.monotonic() + UNANSWERED_FOR
+    while clock.monotonic() < until:
+        if clock.monotonic() - pressed >= PRESS_EVERY:
             press()
-            pressed = time.monotonic()
+            pressed = clock.monotonic()
         assert not done(), f"{what} before its prompt was answered"
         time.sleep(0.1)
 

@@ -14,7 +14,7 @@ import sys
 import time
 
 import pytest
-from agterm_conformance import llvm_profiles
+from agterm_conformance import clock, llvm_profiles
 from agterm_conformance.loopback import serve
 from agterm_conformance.releases_api import (
     API_PATH,
@@ -62,19 +62,19 @@ def _assert_quiet(ui) -> None:
 
 def _stay_quiet(ui, until, timeout: float):
     """Checks the titlebar and the alerts again and again until `until()` is true, and returns its value."""
-    deadline = time.monotonic() + timeout
+    deadline = clock.monotonic() + timeout
     while True:
         _assert_quiet(ui)
         if value := until():
             return value
-        if time.monotonic() >= deadline:
+        if clock.monotonic() >= deadline:
             raise WaitTimeout(f"the app stayed quiet, but the condition did not hold within {timeout}s")
         time.sleep(0.5)
 
 
 def _stay_quiet_for(ui, seconds: float) -> None:
-    deadline = time.monotonic() + seconds
-    _stay_quiet(ui, lambda: time.monotonic() > deadline, seconds + CHECK_TIMEOUT)
+    deadline = clock.monotonic() + seconds
+    _stay_quiet(ui, lambda: clock.monotonic() > deadline, seconds + CHECK_TIMEOUT)
 
 
 @pytest.mark.covers("ui:update-status")

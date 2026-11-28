@@ -9,7 +9,7 @@ from collections.abc import Mapping, Sequence
 from types import TracebackType
 from typing import Self
 
-from agterm_conformance import llvm_profiles
+from agterm_conformance import clock, llvm_profiles
 
 # Shared with `pty_process`, which loads on POSIX only.
 STOP_TIMEOUT = 5.0
@@ -48,10 +48,10 @@ class PipedProcess:
             except OSError:  # the program already exited and its pipe broke
                 pass
         try:
-            self.process.wait(timeout)
+            clock.wait_process(self.process, timeout)
         except subprocess.TimeoutExpired:
             terminated = llvm_profiles.terminate(self.process)
-            self.process.wait(timeout)
+            clock.wait_process(self.process, timeout)
             llvm_profiles.record_if_signalled(
                 self.process.pid, self.process.args[0], self.process.returncode,
                 "PipedProcess.stop: kept running after its input ended", terminated=terminated,

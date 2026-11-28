@@ -16,7 +16,7 @@ from typing import TYPE_CHECKING, Any, Self
 
 import pytest
 
-from agterm_conformance import coverage, llvm_profiles, selection, shards, wait
+from agterm_conformance import clock, coverage, llvm_profiles, selection, shards, wait
 from agterm_conformance.drivers import trace
 from agterm_conformance.client import Response, SocketOutsideRoot, Stream, check_under_root
 from agterm_conformance.match import assert_ok
@@ -969,12 +969,12 @@ class Cli:
     def _run(self, argv: list[str], env: Mapping[str, str], input: str | None, timeout: float) -> CliResult:
         trace.remember(self.instance)
         try:
-            completed = subprocess.run(
-                argv, env=llvm_profiles.with_profile(env), cwd=self.instance.home, input=input, capture_output=True,
-                text=True, timeout=timeout, check=False,
+            completed = clock.run(
+                argv, timeout, env=llvm_profiles.with_profile(env), cwd=self.instance.home, input=input,
+                capture_output=True, text=True,
             )
         except subprocess.TimeoutExpired as error:
-            # subprocess.run killed it
+            # clock.run killed it
             llvm_profiles.record_lost(None, argv[0], f"cli: killed after its {timeout}s timeout")
             def text(value):
                 return value.decode("utf-8", errors="replace") if isinstance(value, bytes) else value
@@ -1059,7 +1059,7 @@ class CliProcess:
     def line(self, timeout: float = wait.DEFAULT_TIMEOUT) -> str:
         """The next stdout line; fails when none arrives in time or the process ended without one."""
         try:
-            line = self._lines.get(timeout=timeout)
+            line = clock.queue_get(self._lines, timeout)
         except queue.Empty:
             raise AssertionError(f"no output line from {self.argv[1:]} within {timeout}s") from None
         if line is None:
@@ -1070,10 +1070,10 @@ class CliProcess:
     def finish(self, timeout: float = CLI_TIMEOUT) -> CliResult:
         """Wait for the process to exit by itself; the stdout lines not yet read come back as `stdout`."""
         self.release()
-        returncode = self.process.wait(timeout=timeout)
+        returncode = clock.wait_process(self.process, timeout)
         self._reader.join(timeout)
         lines: list[str] = []
-        while (line := self._lines.get(timeout=timeout)) is not None:
+        while (line := clock.queue_get(self._lines, timeout)) is not None:
             lines.append(line)
         self._lines.put(None)
         stdout = "".join(f"{line}\n" for line in lines)
@@ -1091,7 +1091,7 @@ class CliProcess:
         if self.process.poll() is None:
             terminated = llvm_profiles.terminate(self.process)
             try:
-                self.process.wait(timeout=STOP_GRACE)
+                clock.wait_process(self.process, STOP_GRACE)
             except subprocess.TimeoutExpired:
                 self.process.kill()
                 self.process.wait()

@@ -5,11 +5,11 @@ writes the directory, and the owner's lock goes with the owner's process."""
 import os
 import signal
 import sys
-import time
 from pathlib import Path
 from shlex import quote
 
 import pytest
+from agterm_conformance import clock
 from agterm_conformance.match import assert_ok, session_ids, window_ids, workspace_ids
 from agterm_conformance.wait import wait_until
 
@@ -38,7 +38,7 @@ class _Settled:
         files = _window_files(self.state_dir)
         if not any(self.needle in content.lower() for content in files.values()):
             return None
-        now = time.monotonic()
+        now = clock.monotonic()
         if files != self.seen:
             self.seen, self.since = files, now
             return None

@@ -8,14 +8,13 @@ from __future__ import annotations
 
 import json
 import os
-import time
 from collections.abc import Mapping
 from dataclasses import dataclass
 from pathlib import Path
 from types import TracebackType
 from typing import Any, Self
 
-from agterm_conformance import transport
+from agterm_conformance import clock, transport
 from agterm_conformance.drivers import trace
 
 # ControlWire.maxRequestLineBytes, newline excluded: over it the server stops reading and closes
@@ -132,13 +131,12 @@ class Stream:
             raise
 
     def _read_line(self, timeout: float) -> bytes:
-        deadline = time.monotonic() + timeout
+        deadline = clock.monotonic() + timeout
         while (newline := self._pending.find(b"\n")) < 0:
             if len(self._pending) > self._max_line_bytes:
                 raise ResponseTooLarge(f"stream line exceeds {self._max_line_bytes} bytes")
             try:
-                self.sock.settimeout(_remaining(deadline))
-                chunk = self.sock.recv(65536)
+                chunk = _recv(self.sock, deadline)
             except TimeoutError:
                 raise ClientTimeout(f"no stream frame from {self.path} within {timeout}s") from None
             except ConnectionResetError as error:
@@ -268,7 +266,7 @@ class Client:
     def _exchange(self, data: bytes, timeout: float) -> bytes:
         # Re-checked per connection: the socket file can appear (or be swapped for a link) after init.
         check_under_root(self.socket_path, self.root)
-        deadline = time.monotonic() + timeout
+        deadline = clock.monotonic() + timeout
         try:
             sock = transport.connect(self.socket_path, timeout)
         except TimeoutError:
@@ -277,9 +275,8 @@ class Client:
             raise ConnectFailed(f"cannot connect to {self.socket_path}: {error}") from error
         with sock:
             try:
-                sock.settimeout(_remaining(deadline))
                 try:
-                    sock.sendall(data)
+                    _sendall(sock, data, deadline)
                 except (BrokenPipeError, ConnectionResetError):
                     pass  # The server stopped reading at its line cap; a reply it sent first is still queued.
                 try:
@@ -293,8 +290,7 @@ class Client:
     def _read_line(self, sock: transport.Connection, deadline: float) -> bytes:
         buffer = bytearray()
         while True:
-            sock.settimeout(_remaining(deadline))
-            chunk = sock.recv(65536)
+            chunk = _recv(sock, deadline)
             if not chunk:
                 raise NoResponse(f"connection closed before a response line from {self.socket_path}")
             newline = chunk.find(b"\n")
@@ -309,7 +305,35 @@ class Client:
 
 
 def _remaining(deadline: float) -> float:
-    remaining = deadline - time.monotonic()
+    remaining = clock.remaining(deadline)
     if remaining <= 0:
         raise TimeoutError
     return remaining
+
+
+def _recv(sock: transport.Connection, deadline: float) -> bytes:
+    def part(seconds: float | None) -> bytes:
+        sock.settimeout(seconds)
+        return sock.recv(65536)
+
+    _remaining(deadline)
+    return clock.until(part, deadline, TimeoutError)
+
+
+def _sendall(sock: transport.Connection, data: bytes, deadline: float) -> None:
+    """`sendall` up to `deadline`, in parts of `send` where a socket has it: a `send` that times out sent nothing, thus
+    a part can wait again, but a `sendall` that times out can have sent a part of `data`."""
+    send = getattr(sock, "send", None)
+    if send is None or not clock.POSIX:
+        sock.settimeout(_remaining(deadline))
+        sock.sendall(data)
+        return
+
+    def part(seconds: float | None) -> int:
+        sock.settimeout(seconds)
+        return send(view)
+
+    view = memoryview(data)
+    while view:
+        _remaining(deadline)
+        view = view[clock.until(part, deadline, TimeoutError) :]

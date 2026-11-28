@@ -1,0 +1,291 @@
+"""Deadlines across a SIGSTOP of the whole run, as a heat guard or job control sends it: a pause longer than a deadline
+does not fail the wait, and a wait with no pause still fails at its deadline."""
+
+import os
+import signal
+import subprocess
+import sys
+import textwrap
+import time
+from collections.abc import Iterator
+from concurrent.futures import Future
+from contextlib import contextmanager
+from pathlib import Path
+
+import pytest
+from agterm_conformance import clock
+
+POSIX_ONLY = pytest.mark.skipif(sys.platform == "win32", reason="Windows has no SIGSTOP")
+CONFORMANCE = Path(clock.__file__).resolve().parents[1]
+# Longer than each deadline below, as a heat pause of minutes is longer than the harness's 10s deadlines.
+PAUSE = 3.0
+# Room for a loaded host on top of a deadline, for the waits that must still end at it.
+LATE = 0.4
+
+
+class Child:
+    """A Python child in a process group of its own, which the test stops and continues as a heat guard does."""
+
+    def __init__(self, process: subprocess.Popen[str]) -> None:
+        self.process = process
+
+    def line(self) -> str:
+        assert self.process.stdout is not None
+        line = self.process.stdout.readline().strip()
+        assert line, f"the child ended early: {self.process.wait()}, {self.process.stderr.read() if self.process.stderr else ''}"
+        return line
+
+    def send(self, text: str) -> None:
+        assert self.process.stdin is not None
+        self.process.stdin.write(text + "\n")
+        self.process.stdin.flush()
+
+    def pause(self, seconds: float = PAUSE) -> None:
+        os.killpg(self.process.pid, signal.SIGSTOP)
+        try:
+            time.sleep(seconds)
+        finally:
+            os.killpg(self.process.pid, signal.SIGCONT)
+
+
+@contextmanager
+def child(body: str, tmp_path: Path) -> Iterator[Child]:
+    script = tmp_path / "child.py"
+    script.write_text(textwrap.dedent(body))
+    env = {**os.environ, "PYTHONPATH": os.pathsep.join([os.fspath(CONFORMANCE), os.environ.get("PYTHONPATH", "")])}
+    process = subprocess.Popen(
+        [sys.executable, "-u", os.fspath(script), os.fspath(tmp_path)],
+        stdin=subprocess.PIPE,
+        stdout=subprocess.PIPE,
+        stderr=subprocess.PIPE,
+        text=True,
+        env=env,
+        start_new_session=True,
+    )
+    try:
+        yield Child(process)
+    finally:
+        if process.poll() is None:
+            os.killpg(process.pid, signal.SIGCONT)
+            process.kill()
+        process.communicate(timeout=10)
+
+
+@POSIX_ONLY
+def test_a_stop_of_the_process_does_not_advance_the_clock(tmp_path: Path) -> None:
+    body = """
+        import sys, time
+        from agterm_conformance import clock
+        print(clock.monotonic(), time.monotonic())
+        sys.stdin.readline()
+        print(clock.monotonic(), time.monotonic())
+    """
+    with child(body, tmp_path) as proc:
+        before, wall_before = map(float, proc.line().split())
+        proc.pause()
+        proc.send("go")
+        after, wall_after = map(float, proc.line().split())
+    assert wall_after - wall_before >= PAUSE
+    assert after - before <= clock.STOP_GRACE + LATE
+
+
+# The server counts its delay in steps, so that the pause counts as one step at most: the reply comes after the
+# SIGCONT, when the deadline that counted the pause has passed.
+SERVER = """
+    import socket, sys, threading, time
+    from pathlib import Path
+    from agterm_conformance.client import Client
+
+    root = Path(sys.argv[1])
+    path = root / "control.sock"
+    listener = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM)
+    listener.bind(str(path))
+    listener.listen()
+
+    def serve():
+        conn, _ = listener.accept()
+        with conn:
+            data = b""
+            while not data.endswith(b"\\n"):
+                data += conn.recv(4096)
+            print("received", flush=True)
+            for _ in range(10):
+                time.sleep(0.05)
+            conn.sendall(b'{"ok":true,"result":{}}\\n')
+
+    threading.Thread(target=serve, daemon=True).start()
+"""
+
+
+@POSIX_ONLY
+def test_a_request_that_a_stop_interrupts_gets_its_reply(tmp_path: Path) -> None:
+    body = SERVER + """
+    try:
+        print("ok" if Client(path, root, timeout=2.0).request("version").ok else "refused")
+    except Exception as error:
+        print(type(error).__name__, error)
+    """
+    with child(body, tmp_path) as proc:
+        assert proc.line() == "received"
+        proc.pause()
+        assert proc.line() == "ok"
+
+
+@POSIX_ONLY
+def test_a_wait_that_a_stop_interrupts_does_not_time_out(tmp_path: Path) -> None:
+    body = """
+        from agterm_conformance.wait import wait_until
+
+        polls = 0
+
+        def enough():
+            global polls
+            polls += 1
+            if polls == 5:
+                print("polling", flush=True)
+            return polls >= 30
+
+        try:
+            wait_until(enough, timeout=3.0)
+            print("ok")
+        except AssertionError as error:
+            print(type(error).__name__, error)
+    """
+    with child(body, tmp_path) as proc:
+        assert proc.line() == "polling"
+        proc.pause(PAUSE + 1)
+        assert proc.line() == "ok"
+
+
+@POSIX_ONLY
+def test_a_command_that_a_stop_interrupts_does_not_time_out(tmp_path: Path) -> None:
+    body = """
+        import sys
+        from agterm_conformance import clock
+
+        steps = "import time\\nfor _ in range(20): time.sleep(0.05)\\nprint('done')"
+        print("started", flush=True)
+        try:
+            print(clock.run([sys.executable, "-c", steps], 2.0, capture_output=True, text=True).stdout.strip())
+        except Exception as error:
+            print(type(error).__name__, error)
+    """
+    with child(body, tmp_path) as proc:
+        assert proc.line() == "started"
+        time.sleep(0.3)
+        proc.pause()
+        assert proc.line() == "done"
+
+
+def test_a_command_gets_its_input_once_across_slices() -> None:
+    echo = "import sys, time; data = sys.stdin.read(); time.sleep(1.2); print(data)"
+    done = clock.run([sys.executable, "-c", echo], 5, input="once", capture_output=True, text=True)
+    assert (done.returncode, done.stdout) == (0, "once\n")
+
+
+def test_a_request_with_no_reply_still_times_out_at_its_deadline(tmp_path: Path) -> None:
+    from agterm_conformance import transport
+    from agterm_conformance.client import Client, ClientTimeout
+
+    path = tmp_path / "control.sock"
+    listener = transport.Listener(path)
+    try:
+        started = time.monotonic()
+        with pytest.raises(ClientTimeout):
+            Client(path, tmp_path, timeout=1.0).request("version")
+        took = time.monotonic() - started
+    finally:
+        listener.close()
+    assert 1.0 <= took < 1.0 + LATE
+
+
+def test_a_wait_that_never_holds_still_times_out_at_its_deadline() -> None:
+    from agterm_conformance.wait import WaitTimeout, wait_until
+
+    started = time.monotonic()
+    with pytest.raises(WaitTimeout):
+        wait_until(lambda: False, timeout=0.6)
+    assert 0.6 <= time.monotonic() - started < 0.6 + LATE
+
+
+def test_a_command_that_outlives_its_timeout_is_killed_at_it() -> None:
+    started = time.monotonic()
+    with pytest.raises(subprocess.TimeoutExpired) as raised:
+        clock.run([sys.executable, "-c", "print('up', flush=True); import time; time.sleep(30)"], 1.0,
+                  capture_output=True, text=True)
+    assert 1.0 <= time.monotonic() - started < 1.0 + LATE
+    assert raised.value.timeout == 1.0
+    assert raised.value.output.strip() == "up"
+
+
+def test_a_process_wait_a_queue_get_and_a_future_time_out_at_their_deadline() -> None:
+    import queue
+
+    with subprocess.Popen([sys.executable, "-c", "import time; time.sleep(30)"]) as process:
+        try:
+            started = time.monotonic()
+            with pytest.raises(subprocess.TimeoutExpired) as raised:
+                clock.wait_process(process, 0.7)
+            assert 0.7 <= time.monotonic() - started < 0.7 + LATE
+            assert raised.value.timeout == 0.7
+        finally:
+            process.kill()
+        assert clock.wait_process(process, 5) != 0
+    started = time.monotonic()
+    with pytest.raises(queue.Empty):
+        clock.queue_get(queue.Queue(), 0.7)
+    assert 0.7 <= time.monotonic() - started < 0.7 + LATE
+    started = time.monotonic()
+    with pytest.raises(TimeoutError):
+        clock.result(Future(), 0.7)
+    assert 0.7 <= time.monotonic() - started < 0.7 + LATE
+
+
+class FakeTime:
+    def __init__(self) -> None:
+        self.wall = 100.0
+        self.cpu = 1.0
+
+    def clock(self) -> clock.PauseClock:
+        return clock.PauseClock(lambda: self.wall, lambda: self.cpu, heartbeat=False)
+
+
+def test_the_clock_counts_only_the_grace_of_a_stop_even_before_the_heartbeat_sees_it() -> None:
+    fake = FakeTime()
+    paused = fake.clock()
+    fake.wall += 0.05
+    paused.tick()
+    start = paused.now()
+    fake.wall += 600
+    assert paused.now() - start == pytest.approx(clock.STOP_GRACE)
+    paused.tick()
+    assert paused.now() - start == pytest.approx(clock.STOP_GRACE)
+    fake.wall += 2
+    fake.cpu += 2
+    assert paused.now() - start == pytest.approx(clock.STOP_GRACE + 2)
+
+
+def test_the_clock_counts_time_on_the_cpu_as_time() -> None:
+    fake = FakeTime()
+    busy = fake.clock()
+    start = busy.now()
+    fake.wall += 5
+    fake.cpu += 5
+    busy.tick()
+    assert busy.now() - start == pytest.approx(5)
+
+
+def test_the_clock_counts_short_gaps_between_ticks_in_full() -> None:
+    fake = FakeTime()
+    ticking = fake.clock()
+    start = ticking.now()
+    for _ in range(100):
+        fake.wall += clock.STOP_GRACE
+        ticking.tick()
+    assert ticking.now() - start == pytest.approx(100 * clock.STOP_GRACE)
+
+
+@pytest.mark.skipif(sys.platform != "win32", reason="the Windows clock")
+def test_windows_keeps_the_plain_monotonic_clock() -> None:
+    assert not clock.POSIX
+    assert abs(clock.monotonic() - time.monotonic()) < 0.1

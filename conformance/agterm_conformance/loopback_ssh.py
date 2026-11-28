@@ -30,6 +30,8 @@ from pathlib import Path
 
 import pytest
 
+from agterm_conformance import clock
+
 SSHD_DIRECTORIES = ("/usr/sbin", "/usr/local/sbin", "/usr/bin", "/sbin")
 READY_TIMEOUT = 15.0
 # the PATH sshd gives a login
@@ -162,8 +164,8 @@ class LoopbackMachine:
                 stdout=subprocess.DEVNULL,
                 stderr=subprocess.DEVNULL,
             )
-            deadline = time.monotonic() + READY_TIMEOUT
-            while time.monotonic() < deadline:
+            deadline = clock.monotonic() + READY_TIMEOUT
+            while clock.monotonic() < deadline:
                 if self._process.poll() is not None:
                     break
                 if _banner(self.port):
@@ -191,22 +193,21 @@ class LoopbackMachine:
         # our own child by its handle; each connection's process ends with its client
         process.terminate()
         try:
-            process.wait(timeout=10)
+            clock.wait_process(process, 10)
         except subprocess.TimeoutExpired:
             process.kill()
-            process.wait(timeout=10)
+            clock.wait_process(process, 10)
 
     def _warm_login_shell(self) -> None:
         """Starts the account's shell once in this HOME, as a machine someone logs into has: a shell's first start in
         an empty HOME (fish writes its config and variables) can outlast a viewer's deadline on a loaded host."""
         shell = _account().pw_shell or "/bin/sh"
-        subprocess.run(
+        clock.run(
             [shell, "-c", "true"],
+            120,
             env={"HOME": os.fspath(self.home), "PATH": LOGIN_PATH, "USER": _account().pw_name},
             stdin=subprocess.DEVNULL,
             capture_output=True,
-            timeout=120,
-            check=False,
         )
 
     def _write_force_command(self) -> Path:
@@ -289,26 +290,24 @@ class SshClient:
     def warm(self, machine: LoopbackMachine) -> None:
         """One login to `machine` before a test asks anything of it, so the first answer a test reads does not pay for
         the host's cold start of ssh, sshd and the account's shell."""
-        subprocess.run(
+        clock.run(
             [os.fspath(self.bin / "ssh"), "-T", "-o", "BatchMode=yes", machine.alias, "true"],
+            120,
             env={"PATH": CLIENT_PATH, "HOME": os.fspath(self.directory)},
             stdin=subprocess.DEVNULL,
             capture_output=True,
-            timeout=120,
-            check=True,
-        )
+        ).check_returncode()
         self.calls.unlink(missing_ok=True)
 
     def stop_master(self, host: str, control_path: str) -> subprocess.CompletedProcess[str]:
         """`ssh -O stop` on the master at `control_path`: it takes no new channels, its open ones run on."""
-        return subprocess.run(
+        return clock.run(
             [os.fspath(self.bin / "ssh"), "-O", "stop", "-o", f"ControlPath={control_path}", host],
+            30,
             env={"PATH": CLIENT_PATH, "HOME": os.fspath(self.directory)},
             stdin=subprocess.DEVNULL,
             capture_output=True,
             text=True,
-            timeout=30,
-            check=False,
         )
 
     def invocations(self) -> list[list[str]]:

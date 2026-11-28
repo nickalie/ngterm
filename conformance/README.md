@@ -250,6 +250,10 @@ instance root left behind), 2 no usable report (or, under `--coverage`, no code 
 One suite run at a time per user: concurrent runs, from any checkout, queue on `$CONFORMANCE_LOCK` (default
 `$XDG_RUNTIME_DIR/agterm-conformance.lock`, else `/tmp/agterm-conformance-<uid>/`), and a waiting run says so; the
 deadlines assume one suite's load, and the lock does not hold back a stand-alone `cargo build` or `cargo test`.
+On POSIX, a SIGSTOP of the run (a heat guard, Ctrl-Z) does not make a deadline fail: the harness keeps its deadlines on
+`agterm_conformance.clock`, which does not count the time in which the harness was stopped. A test that sets its own
+deadline uses `clock.monotonic()` and the blocking waits of `clock`, not `time.monotonic()` or a call with its own
+timeout. On Windows, which has no SIGSTOP, the clock is `time.monotonic()`.
 
 ```sh
 conformance/tools/run-linux.sh                          # full run

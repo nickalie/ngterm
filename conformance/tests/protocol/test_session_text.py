@@ -3,9 +3,9 @@ not own, so every line typed here only prints a marker."""
 
 import itertools
 import threading
-import time
 
 import pytest
+from agterm_conformance import clock
 from agterm_conformance.match import assert_absent, assert_error, assert_ok, find_session, program_argv
 
 UNKNOWN = "zzz"
@@ -47,12 +47,12 @@ def _text(ctl, sid, **args):
 
 def _searched(ctl, sid, needle, count, timeout=10.0):
     """`session.search` reports the count libghostty has so far; repeat the search until it settles."""
-    deadline = time.monotonic() + timeout
+    deadline = clock.monotonic() + timeout
     while True:
         result = assert_ok(ctl.request("session.search", sid, text=needle))
         if result.get("count") == count:
             return result
-        assert time.monotonic() < deadline, f"search for {needle!r} did not count {count}: {result}"
+        assert clock.monotonic() < deadline, f"search for {needle!r} did not count {count}: {result}"
         threading.Event().wait(0.05)
 
 

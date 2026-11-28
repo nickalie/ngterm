@@ -13,7 +13,7 @@ from collections.abc import Mapping, Sequence
 from types import TracebackType
 from typing import Self
 
-from agterm_conformance import llvm_profiles
+from agterm_conformance import clock, llvm_profiles
 from agterm_conformance.piped_process import KEPT_OUTPUT, STOP_TIMEOUT
 
 
@@ -59,10 +59,10 @@ class PtyProcess:
         if self.process.poll() is None:
             terminated = llvm_profiles.terminate(self.process)
             try:
-                self.process.wait(timeout)
+                clock.wait_process(self.process, timeout)
             except subprocess.TimeoutExpired:
                 self.process.kill()
-                self.process.wait(timeout)
+                clock.wait_process(self.process, timeout)
             llvm_profiles.record_if_signalled(
                 self.process.pid, self.process.args[0], self.process.returncode, "PtyProcess.stop: ended before it exited",
                 terminated=terminated,

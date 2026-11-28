@@ -13,11 +13,11 @@ import shutil
 import signal
 import subprocess
 import sys
-import time
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
 
+from agterm_conformance import clock
 from agterm_conformance.impls import base
 
 LIBEXEC_DIRS = ('/usr/libexec', '/usr/lib', '/usr/lib/at-spi2-core', '/usr/lib64')
@@ -56,7 +56,7 @@ def _call(env: dict[str, str], address: str, destination: str, path: str, method
     command = [program('gdbus'), 'call', '--address', address, '--dest', destination,
                '--object-path', path, '--method', method, *args]
     try:
-        result = subprocess.run(command, env=env, capture_output=True, text=True, timeout=5)
+        result = clock.run(command, 5, env=env, capture_output=True, text=True)
     except (OSError, subprocess.TimeoutExpired) as error:
         raise base.LaunchError(f'Linux UI setup: {method}: {error}') from error
     if result.returncode:
@@ -65,12 +65,12 @@ def _call(env: dict[str, str], address: str, destination: str, path: str, method
 
 
 def _wait_call(process: subprocess.Popen, timeout: float, call) -> str:
-    deadline = time.monotonic() + timeout
+    deadline = clock.monotonic() + timeout
     while True:
         try:
             return call()
         except base.LaunchError as error:
-            if process.poll() is not None or time.monotonic() >= deadline:
+            if process.poll() is not None or clock.monotonic() >= deadline:
                 raise error
             try:
                 process.wait(timeout=base.POLL_INTERVAL)

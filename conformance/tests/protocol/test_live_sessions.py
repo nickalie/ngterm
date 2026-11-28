@@ -25,6 +25,7 @@ import socket
 import time
 
 import pytest
+from agterm_conformance import clock
 from agterm_conformance.client import NoResponse
 from agterm_conformance.match import (
     WINDOWS,
@@ -722,9 +723,9 @@ def _wait_dropped(live, sid, viewer, gen, timeout, between=lambda: None):
     """Until the origin dropped `viewer`, calling `between` and acking each round: an ack is a viewer's sign of life
     whether or not it read anything, so the heartbeat's 30 s silence bound cannot drop it first on a slow runner. An
     ack the drop beat goes nowhere."""
-    deadline = time.monotonic() + timeout
+    deadline = clock.monotonic() + timeout
     while find_session(live.tree(), sid).get("presenters") is not None:
-        assert time.monotonic() < deadline, f"the viewer was not dropped within {timeout}s"
+        assert clock.monotonic() < deadline, f"the viewer was not dropped within {timeout}s"
         between()
         with contextlib.suppress(OSError):
             viewer.send({"kind": "ack", "gen": gen, "rev": 0})
@@ -801,15 +802,15 @@ def test_a_viewer_that_falls_behind_is_dropped_at_its_backlog(live):
     with slow:
         _presenters(live, sid, {"mirrors": 1})
         statuses = itertools.cycle(["active", "blocked"])
-        took = time.monotonic()
+        took = clock.monotonic()
 
         def burst():
             nonlocal took
             for _ in range(16):
                 assert_ok(live.request("session.status", sid, status=next(statuses)))
-            if time.monotonic() - took >= 0.5:
+            if clock.monotonic() - took >= 0.5:
                 _take(slow, 1024)
-                took = time.monotonic()
+                took = clock.monotonic()
 
         _wait_dropped(live, sid, slow, gen, timeout=120, between=burst)
         while (chunk := _take(slow, 65536, timeout=10)) != b"":
@@ -874,9 +875,9 @@ def test_viewers_that_stop_reading_together_are_dropped_while_a_reading_one_gets
 
             for n in range(BIG_NOTIFIES):
                 notify(f"{n:04d}{BIG_NOTIFY_BODY}")
-            deadline = time.monotonic() + 60
+            deadline = clock.monotonic() + 60
             while find_session(live.tree(), sid).get("presenters") != {"mirrors": 1}:
-                assert time.monotonic() < deadline, find_session(live.tree(), sid).get("presenters")
+                assert clock.monotonic() < deadline, find_session(live.tree(), sid).get("presenters")
                 assert not received.done(), received.result()
                 time.sleep(0.5)
                 # as in _wait_dropped: a sign of life, so the heartbeat's silence bound cannot drop them first
@@ -887,7 +888,7 @@ def test_viewers_that_stop_reading_together_are_dropped_while_a_reading_one_gets
             for viewer, _ in stalled:
                 _until_ended(viewer)
             notify("last")
-            assert received.result(timeout=60) == sent
+            assert clock.result(received, 60) == sent
         assert assert_ok(live.request("version"))
         _presenters(live, sid, {"mirrors": 1})
     _a_new_viewer_gets_frames(live, sid)
@@ -1819,7 +1820,7 @@ def test_a_log_page_goes_to_a_presenter_listing_page_text_which_answers_its_text
                 presenter.send({"kind": "page.result", "gen": gen, "rev": 2,
                                 "page": {"page": page_id, "seq": command["seq"], "ok": True, "text": "paused",
                                          "state": state}})
-                assert assert_ok(following.result(timeout=10)) == {"id": sid, "text": "paused"}
+                assert assert_ok(clock.result(following, 10)) == {"id": sid, "text": "paused"}
             [shown] = find_session(live.tree(), sid)["htmlOverlays"]
             assert_subset(shown["text"], {"following": False, "lines": 2})
             # a presenter that never answers
@@ -1878,7 +1879,7 @@ def test_wrap_changes_and_search_on_a_presenters_log_page_answer_its_result_and_
                                    {"page": page_id, "action": "wrap", "toggle": "on"})
         seqs.append(sent["seq"])
         _page_result(presenter, gen, 2, sent, ok=True, state={**state, "wrap": True})
-        assert assert_ok(reply.result(timeout=10)) == {"id": sid}
+        assert assert_ok(clock.result(reply, 10)) == {"id": sid}
         [shown] = find_session(live.tree(), sid)["htmlOverlays"]
         assert_subset(shown["text"], {"wrap": True, "following": True})
 
@@ -1887,7 +1888,7 @@ def test_wrap_changes_and_search_on_a_presenters_log_page_answer_its_result_and_
         seqs.append(sent["seq"])
         found = {**state, "wrap": True, "query": "two", "revision": 1, "matches": 1, "current": 1}
         _page_result(presenter, gen, 3, sent, ok=True, text="1 of 1", state=found)
-        assert assert_ok(reply.result(timeout=10)) == {"id": sid, "text": "1 of 1"}
+        assert assert_ok(clock.result(reply, 10)) == {"id": sid, "text": "1 of 1"}
         [shown] = find_session(live.tree(), sid)["htmlOverlays"]
         assert shown["text"]["search"] == {"query": "two", "matches": 1, "current": 1}
 
@@ -1895,14 +1896,14 @@ def test_wrap_changes_and_search_on_a_presenters_log_page_answer_its_result_and_
                                    {"page": page_id, "action": "changes", "step": "next"})
         seqs.append(sent["seq"])
         _page_result(presenter, gen, 4, sent, ok=False, error="no changes", state=found)
-        assert_error(reply.result(timeout=10), "no changes")
+        assert_error(clock.result(reply, 10), "no changes")
         assert seqs == sorted(seqs) and len(set(seqs)) == len(seqs), seqs
 
         # the presenter ends the page before it answers
         _, reply = _text_action(live, presenter, sid, "session.overlay.follow", {"mode": "off"},
                                 {"page": page_id, "action": "follow", "toggle": "off"})
         presenter.send({"kind": "page.rejected", "gen": gen, "rev": 5, "page": {"page": page_id, "reason": "closed"}})
-        assert_error(reply.result(timeout=10), "the viewer showing this overlay is gone")
+        assert_error(clock.result(reply, 10), "the viewer showing this overlay is gone")
         live.wait_tree(lambda tree: "remoteOverlays" not in find_session(tree, sid))
 
 
@@ -2284,9 +2285,9 @@ HELD_PRESENTER_KINDS = [*PAGE_PRESENTER_KINDS, "pick.request", "pick.resolve", "
 def _pending_batch(stream, timeout=30):
     """The frames a headless origin held for a new presenter: its `pending.chunk` frames' slices joined in order at the
     `pending.commit`, pings acked on the way."""
-    deadline = time.monotonic() + timeout
+    deadline = clock.monotonic() + timeout
     data = b""
-    while (remaining := deadline - time.monotonic()) > 0:
+    while (remaining := deadline - clock.monotonic()) > 0:
         frame = stream.read(remaining)
         if frame.get("kind") == "ping":
             stream.send({"kind": "ack", "gen": frame["gen"], "rev": 0})

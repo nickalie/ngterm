@@ -10,12 +10,12 @@ from __future__ import annotations
 import json
 import re
 import threading
-import time
 from collections import deque
 from collections.abc import Callable, Mapping
 from dataclasses import dataclass
 from typing import Any, Protocol, TypeVar
 
+from agterm_conformance import clock
 from agterm_conformance.client import Response
 from agterm_conformance.match import assert_ok, assert_subset, find_session
 
@@ -62,7 +62,7 @@ def wait_tree(
 
     A predicate may also assert: an AssertionError means "not yet", and the last one is in the timeout message.
     """
-    deadline = time.monotonic() + timeout
+    deadline = clock.monotonic() + timeout
     last_result: dict[str, Any] | None = None
     last_failure = ""
     while True:
@@ -76,7 +76,7 @@ def wait_tree(
             last_failure = ""
         except AssertionError as error:
             last_failure = f"; last check: {error}"
-        if time.monotonic() >= deadline:
+        if clock.monotonic() >= deadline:
             raise WaitTimeout(
                 f"tree did not satisfy {_describe(predicate)} within {timeout}s{last_failure}; "
                 f"last tree: {_shown(last_result)}"
@@ -117,7 +117,7 @@ def wait_response(
     For a reply that settles after the command that set it up, such as an overlay surface coming up. `accept` may
     also assert: an AssertionError means "not yet", and the last one is in the timeout message.
     """
-    deadline = time.monotonic() + timeout
+    deadline = clock.monotonic() + timeout
     last_failure = ""
     while True:
         response = client.request(cmd, target, **args)
@@ -127,7 +127,7 @@ def wait_response(
             last_failure = ""
         except AssertionError as error:
             last_failure = f"; last check: {error}"
-        if time.monotonic() >= deadline:
+        if clock.monotonic() >= deadline:
             raise WaitTimeout(
                 f"{cmd} did not satisfy {_describe(accept)} within {timeout}s{last_failure}; "
                 f"last reply: {_shown(response.raw)}"
@@ -141,7 +141,7 @@ def wait_until(check: Callable[[], T], timeout: float = DEFAULT_TIMEOUT) -> T:
     For an effect outside the socket, such as a file a hook or a custom command writes. `check` may also assert:
     an AssertionError means "not yet", and the last one is in the timeout message.
     """
-    deadline = time.monotonic() + timeout
+    deadline = clock.monotonic() + timeout
     last_failure = ""
     while True:
         try:
@@ -150,7 +150,7 @@ def wait_until(check: Callable[[], T], timeout: float = DEFAULT_TIMEOUT) -> T:
             last_failure = ""
         except AssertionError as error:
             last_failure = f"; last check: {error}"
-        if time.monotonic() >= deadline:
+        if clock.monotonic() >= deadline:
             raise WaitTimeout(f"{_describe(check)} did not hold within {timeout}s{last_failure}")
         _pause(POLL_INTERVAL)
 
@@ -179,9 +179,9 @@ def wait_frame(
     One deadline for the whole wait: upstream pings every 10s, so a per-read timeout never expires.
     `read(seconds)` returns the next frame or raises once none came in time.
     """
-    deadline = time.monotonic() + timeout
+    deadline = clock.monotonic() + timeout
     skipped: deque[str] = deque(maxlen=_SHOWN_EVENTS)
-    while (remaining := deadline - time.monotonic()) > 0:
+    while (remaining := deadline - clock.monotonic()) > 0:
         frame = read(remaining)
         if frame.get("kind") == kind:
             return frame
@@ -203,7 +203,7 @@ def wait_text(
     Fails fast on `ok:false`: a target that does not resolve cannot heal by polling.
     """
     regex = re.compile(pattern) if isinstance(pattern, str) else pattern
-    deadline = time.monotonic() + timeout
+    deadline = clock.monotonic() + timeout
     while True:
         response = client.request("session.text", target, **args)
         if not response.ok:
@@ -213,7 +213,7 @@ def wait_text(
             raise AssertionError(f"session.text returned no text: {response.raw}")
         if found := regex.search(text):
             return found
-        if time.monotonic() >= deadline:
+        if clock.monotonic() >= deadline:
             raise WaitTimeout(
                 f"session.text of {target} did not match {regex.pattern!r} within {timeout}s; "
                 f"last text: {text[-_SHOWN_CHARS:]!r}"
@@ -236,7 +236,7 @@ def wait_event(
     timeout: float = DEFAULT_TIMEOUT,
 ) -> dict[str, Any]:
     """The first `kind` event after `cursor` that `match` accepts: a subset of the event, or a predicate."""
-    deadline = time.monotonic() + timeout
+    deadline = clock.monotonic() + timeout
     after = cursor.after
     rejected: list[dict[str, Any]] = []
     while True:
@@ -248,7 +248,7 @@ def wait_event(
                 return event
             rejected.append(event)
         after = next_after
-        if time.monotonic() >= deadline:
+        if clock.monotonic() >= deadline:
             seen = (
                 f"{len(rejected)} non-matching, last: {_shown(rejected[-_SHOWN_EVENTS:])}"
                 if rejected
@@ -273,7 +273,7 @@ def wait_pane_focus_settled(client: Requester, timeout: float = DEFAULT_TIMEOUT)
     try:
         assert_ok(client.request("session.split", probe, mode="on"))
         wait_mounted(client, probe, "left", "right", timeout=timeout)
-        deadline = time.monotonic() + timeout
+        deadline = clock.monotonic() + timeout
         pane = "left"
         while True:
             cursor = events_baseline(client)
@@ -282,7 +282,7 @@ def wait_pane_focus_settled(client: Requester, timeout: float = DEFAULT_TIMEOUT)
             try:
                 return int(wait_event(client, cursor, "pane.focused", wanted, PANE_FOCUS_FLIP_WAIT)["seq"])
             except WaitTimeout as missed:
-                if time.monotonic() >= deadline:
+                if clock.monotonic() >= deadline:
                     raise WaitTimeout(
                         f"no flip of probe session {probe} reported as pane.focused within {timeout}s"
                     ) from missed

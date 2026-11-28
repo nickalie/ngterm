@@ -11,9 +11,9 @@ import re
 import shlex
 import shutil
 import sys
-import time
 
 import pytest
+from agterm_conformance import clock
 from agterm_conformance.command_line import env_has_argv0
 from agterm_conformance.match import assert_ok, find_session, program_argv, sessions
 from agterm_conformance.plugin import Ctl
@@ -85,7 +85,7 @@ def _waited(ctl, sid, argv, pane, start=0):
         if not isinstance(foreground, list) or foreground[start:] != argv[start:]:
             seen = None
             return None
-        now = time.monotonic()
+        now = clock.monotonic()
         if foreground != seen:
             seen, since = foreground, now
             return None

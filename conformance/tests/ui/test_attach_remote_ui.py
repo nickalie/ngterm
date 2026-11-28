@@ -5,9 +5,9 @@ Enter on the untouched picker takes Attach All, and a typed name takes its sessi
 sessions it made."""
 
 import contextlib
-import time
 
 import pytest
+from agterm_conformance import clock
 from agterm_conformance.match import assert_ok, sessions
 from agterm_conformance.plugin import Ctl
 from agterm_conformance.wait import wait_until
@@ -85,12 +85,12 @@ def _subtitles(ui, count):
 def _panels_until_quiet(viewer):
     """The messages of every panel the viewer's sessions show until none shows, past SETTLE_SECONDS."""
     seen = []
-    started = time.monotonic()
+    started = clock.monotonic()
 
     def quiet():
         shown = [s["hud"]["message"] for s in sessions(viewer.tree()) if s.get("hud")]
         seen.extend(shown)
-        return not shown and time.monotonic() - started > SETTLE_SECONDS
+        return not shown and clock.monotonic() - started > SETTLE_SECONDS
 
     wait_until(quiet)
     return seen

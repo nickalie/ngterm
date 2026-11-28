@@ -5,9 +5,9 @@ windows refuses all of it (test_remote_window.py)."""
 
 import os
 import signal
-import time
 
 import pytest
+from agterm_conformance import clock
 from agterm_conformance.client import NoResponse
 from agterm_conformance.match import assert_error, assert_ok, find_session
 from agterm_conformance.impls import base
@@ -24,9 +24,9 @@ pytestmark = [
 
 def _frame(stream, kind, timeout=30):
     """The next catalog frame of `kind`; the server's pings are acked on the way."""
-    deadline = time.monotonic() + timeout
+    deadline = clock.monotonic() + timeout
     seen = []
-    while (remaining := deadline - time.monotonic()) > 0:
+    while (remaining := deadline - clock.monotonic()) > 0:
         frame = stream.read(remaining)
         if frame.get("kind") == kind:
             return frame

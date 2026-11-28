@@ -12,6 +12,7 @@ import time
 from pathlib import Path
 
 import pytest
+from agterm_conformance import clock
 from agterm_conformance.match import assert_error, assert_ok, find_session
 from agterm_conformance.plugin import Ctl
 
@@ -92,18 +93,18 @@ def _workers(instance):
 
 def _worker(instance):
     """The app's page worker, once it started one."""
-    deadline = time.monotonic() + WAIT
+    deadline = clock.monotonic() + WAIT
     while not (found := _workers(instance)):
-        assert time.monotonic() < deadline, f"the app started no page worker within {WAIT}s"
+        assert clock.monotonic() < deadline, f"the app started no page worker within {WAIT}s"
         time.sleep(0.05)
     (worker,) = found
     return worker
 
 
 def _wait_ended(pid, what):
-    deadline = time.monotonic() + WAIT
+    deadline = clock.monotonic() + WAIT
     while not _ended(pid):
-        assert time.monotonic() < deadline, f"{what} within {WAIT}s"
+        assert clock.monotonic() < deadline, f"{what} within {WAIT}s"
         time.sleep(0.05)
 
 
@@ -150,9 +151,9 @@ def test_a_page_worker_that_breaks_its_protocol_fails_every_page(faulty):
     assert_ok(faulty.request("session.overlay.open", sid, textFile=str(path)))
     (text,) = find_session(faulty.wait_tree(_failed_page(sid)), sid)["htmlOverlays"]
     assert text["error"] == ENDED, text
-    deadline = time.monotonic() + WAIT
+    deadline = clock.monotonic() + WAIT
     while _workers(faulty.instance):
-        assert time.monotonic() < deadline, f"the page worker did not end within {WAIT}s of its app's hang-up"
+        assert clock.monotonic() < deadline, f"the page worker did not end within {WAIT}s of its app's hang-up"
         time.sleep(0.05)
     # the engine stays ended: a later page is refused
     _refused(faulty, ENDED)
@@ -188,7 +189,7 @@ def test_a_page_worker_whose_app_quits_during_its_start_ends(faulty):
     _page(faulty, _new(faulty), "starting.html", "starting")
     worker = _worker(faulty.instance)
     faulty.instance.process.send_signal(signal.SIGTERM)
-    faulty.instance.process.wait(timeout=WAIT)
+    clock.wait_process(faulty.instance.process, WAIT)
     _wait_ended(worker, "the page worker did not end after its app quit")
 
 

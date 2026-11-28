@@ -3,6 +3,7 @@
 import time
 
 import pytest
+from agterm_conformance import clock
 from agterm_conformance.match import assert_ok
 from agterm_conformance.wait import wait_until
 
@@ -22,8 +23,8 @@ def _rested(ctl, zoomed):
             since = None
             assert window.get("zoomed") is zoomed, window
         elif since is None:
-            since = time.monotonic()
-        return since is not None and time.monotonic() - since >= 1.0
+            since = clock.monotonic()
+        return since is not None and clock.monotonic() - since >= 1.0
 
     wait_until(stable, timeout=10)
 
