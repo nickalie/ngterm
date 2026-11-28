@@ -333,6 +333,21 @@ class AtspiDriver(Driver):
     def _text(self, element):
         return element.value if isinstance(element.value, str) else element.name or ''
 
+    def _texts(self, element):
+        def collect():
+            texts, queue = [], deque([(element.handle, 0)])
+            while queue:
+                handle, depth = queue.popleft()
+                if handle is None:
+                    raise ReadFailed(f'atspi pid {self.pid}: tree changed during traversal')
+                text = self._text(self.snapshot(handle))
+                if text:
+                    texts.append(text)
+                if depth < 64:
+                    queue.extend((handle.get_child_at_index(i), depth + 1) for i in range(handle.get_child_count()))
+            return texts
+        return self._read(collect)
+
     def _set_text(self, element, text):
         handle = element.handle
         if 'EditableText' in self._read(handle.get_interfaces):

@@ -254,6 +254,14 @@ def test_click_and_text_resolve_an_id_or_take_an_element() -> None:
     assert driver.text("add-session") == "label"
 
 
+def test_texts_resolve_an_id_and_leave_out_blanks() -> None:
+    shown = Element("add-session", "group", value="Disconnected: box. Retrying.")
+    blank = Element("session-row", "group", value="")
+    driver = FakeDriver([shown, blank])
+    assert driver.texts("add-session") == ["Disconnected: box. Retrying."]
+    assert driver.texts(blank) == []
+
+
 def test_set_text_hover_and_focus_resolve_an_id_or_take_an_element() -> None:
     field = Element("add-session", "text-field")
     driver = FakeDriver([field])

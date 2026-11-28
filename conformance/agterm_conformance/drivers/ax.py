@@ -197,6 +197,18 @@ class AxDriver(Driver):
         value = element.value
         return value if isinstance(value, str) else element.name or ""
 
+    def _texts(self, element: Element) -> list[str]:
+        texts: list[str] = []
+        queue: deque[tuple[Any, int]] = deque([(element.handle, 0)])
+        while queue:
+            handle, depth = queue.popleft()
+            text = self._text(self.snapshot(handle))
+            if text:
+                texts.append(text)
+            if depth < MAX_DEPTH:
+                queue.extend((child, depth + 1) for child in self.attribute(handle, "AXChildren") or ())
+        return texts
+
     def _set_text(self, element: Element, text: str) -> None:
         error = self.ax.AXUIElementSetAttributeValue(element.handle, "AXValue", text)
         if error != AX_SUCCESS:

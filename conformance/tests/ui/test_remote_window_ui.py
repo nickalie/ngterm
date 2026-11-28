@@ -44,12 +44,12 @@ def _remote(viewer, window):
 
 
 def _strip_text(ui, ui_id, prefix=""):
-    """The strip's notice starting with `prefix`: the text of an element carrying the strip's id, its text element's
-    where the platform passes the id down to it, else the strip's own name or value."""
+    """The strip's notice starting with `prefix`, among the words the strip shows ([`Driver.texts`]): macOS keeps the
+    id on the strip and the notice on an unnamed child."""
 
     def read():
-        texts = [ui.text(element) for element in ui.all(ui_id)]
-        return next((text for text in texts if text and text.startswith(prefix)), None)
+        texts = [text for element in ui.all(ui_id) for text in ui.texts(element)]
+        return next((text for text in texts if text.startswith(prefix)), None)
 
     try:
         return wait_until(read, timeout=ui.timeout)

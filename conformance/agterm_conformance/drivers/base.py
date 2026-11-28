@@ -261,6 +261,13 @@ class Driver(ABC):
         return self._text(self._resolve(target))
 
     @action
+    def texts(self, target: str | Element) -> list[str]:
+        """The words an element shows: its own text, then its descendants', in tree order, blanks left out. It reads a
+        container that keeps its id on itself and its words on an unnamed child (a SwiftUI `.contain` group on macOS)
+        the same as one that names itself, without telling a test the tree's shape."""
+        return self._texts(self._resolve(target))
+
+    @action
     def set_text(self, target: str | Element, text: str) -> None:
         """Replace a text field's contents through the accessibility API, independent of keyboard focus."""
         self._set_text(self._resolve(target), text)
@@ -528,6 +535,11 @@ class Driver(ABC):
 
     @abstractmethod
     def _text(self, element: Element) -> str: ...
+
+    def _texts(self, element: Element) -> list[str]:
+        """The element's own text alone; a driver that can walk an element's descendants adds theirs."""
+        text = self._text(element)
+        return [text] if text else []
 
     @abstractmethod
     def _post_chord(self, chord: Chord) -> None: ...

@@ -519,6 +519,11 @@ class UiaDriver(Driver):
     def _text(self, element: Element) -> str:
         return element.value if isinstance(element.value, str) else element.name or ""
 
+    def _texts(self, element: Element) -> list[str]:
+        root = element.handle
+        inside = [root, *(node for node in self._nodes() if root in node.ancestors())]
+        return [text for text in (self._text(self.snapshot(node)) for node in inside) if text]
+
     def _set_text(self, element: Element, text: str) -> None:
         # GPUI handles no SetValue action: replace the field's text as a person does, through the keyboard on the
         # focused field (select all, then type or delete).

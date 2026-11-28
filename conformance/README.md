@@ -129,6 +129,7 @@ compiled regex; the waits dump the inventory on timeout) and act on snapshots:
 
 - `click` is the accessibility press; `press` posts key chords, `type_text` any printable text through the OS's text
   input; `text`, `set_text`, `focus`, `hover`, `menu`, `menu_item` and `tab` read, write and open what they name;
+  `texts` reads the words an element and its descendants show, for a container whose words sit on an unnamed child;
 - pointer input has its own names: `move`, `mouse_click` (`button="left"|"right"`), `mouse_double_click`, `drag`,
   `drag_by`, `scroll`; all but `scroll` (which acts at the element's center) take an `offset` within the element,
   `drag` one per end (`src_offset`, `dst_offset`); `wheel` turns the wheel where the pointer rests, with no move
