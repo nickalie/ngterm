@@ -92,6 +92,33 @@ internal struct ChatFocusTests {
         await Wait.until { keyboard.chatField == Self.prompt }
     }
 
+    @Test("a chat that is not selected leaves the keyboard handed over while it was out of its window")
+    internal func noHandoverToAnUnselectedChat() async throws {
+        let keyboard = TerminalKeyboard(hardware: HardwareKeyboard(fixed: false))
+        let chat = Self.chat()
+        let host = UIHostingController(rootView: Self.screen(chat, keyboard: keyboard, isSelected: false))
+        let made = (UIWindow.self as UIView.Type).init(frame: CGRect(origin: .zero, size: ScreenVariant.size))
+        let window = try #require(made as? UIWindow)
+        window.rootViewController = host
+        window.makeKeyAndVisible()
+        defer { window.isHidden = true }
+        for _ in 0..<Self.passes {
+            window.layoutIfNeeded()
+            await Task.yield()
+        }
+        host.view.removeFromSuperview()
+        let selectedField = AnyHashable("the selected chat's prompt")
+        keyboard.chatField = selectedField
+        keyboard.handOver()
+        window.addSubview(host.view)
+        for _ in 0..<Self.passes {
+            window.layoutIfNeeded()
+            await Task.yield()
+        }
+        #expect(keyboard.chatField == selectedField)
+        #expect(keyboard.takeChatHandover(), "the hand-over is still there for the selected pane")
+    }
+
     @Test("a chat selected while the keyboard wasn't in use leaves it down")
     internal func noHandover() async throws {
         let keyboard = TerminalKeyboard(hardware: HardwareKeyboard(fixed: false))

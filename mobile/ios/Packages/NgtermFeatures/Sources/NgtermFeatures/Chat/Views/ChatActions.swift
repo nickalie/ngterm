@@ -6,6 +6,8 @@ internal struct ChatActions {
     internal let onAttach: @MainActor (PickedFile) -> Void
     internal let onCancelUpload: @MainActor () -> Void
     internal let onUploadShown: @MainActor () -> Void
-    /// Whether the prompt field, now in a window, takes the keyboard handed over to the chat.
+    /// Takes the keyboard handed over to the chat, once, for the prompt field now in a window.
+    ///
+    /// True means that the field takes the focus. A call uses up the hand-over, so call it only to take it.
     internal let takesHandover: @MainActor () -> Bool
 }
