@@ -64,10 +64,11 @@ minisign key their source commit carries, `crates/ngterm-update/trust/minisign.p
    again for a flaky test.
 4. When `publish` succeeds, the release is out of draft. A failure anywhere before `publish` publishes nothing.
    `publish` needs each job to succeed, and each leg of each matrix job too (`linux`, `macos-build` and
-   `macos-verify`, one leg per architecture, and the three UI legs of the full iOS suite that `ios-tests` runs). Each
-   leg writes an output when it passes. The first step of `publish`
-   (`scripts/release-legs.py`) stops if an output is missing. Thus a leg that is cancelled, skipped or failed, or that
-   got no runner, stops `publish`, also when GitHub gives the job the result "success". Run the failed jobs again
+   `macos-verify`, one leg per architecture). Each leg writes an output when it passes. The final `passed` job of
+   `ios.yml` writes the `passed` output that `ios-tests` gets only when each iOS job and each UI leg passed
+   (`scripts/ios-legs.py`). The first step of `publish` (`scripts/release-legs.py`) stops if a leg output is missing
+   or `ios-tests` did not give `passed: true`. Thus a leg that is cancelled, skipped or failed, or that got no runner,
+   stops `publish`, also when GitHub gives the job the result "success". Run the failed jobs again
    (`gh run rerun <id> --failed`).
 
 To rehearse before publication, use this procedure after you commit and push the version change to `main`:

@@ -40,7 +40,11 @@
 # - `archive`: scripts/build-ios.sh archive, an unsigned Release archive for devices, checked to hold no
 #   NgtermCoreFakes symbol (the fake core is for Debug builds only), to answer the export compliance question, and to
 #   carry a privacy manifest that covers the required-reason APIs its binary uses (scripts/ios-privacy-check.sh). The
-#   signed archive, its export and its upload are ios-release.yml's.
+#   signed archive, its export and its upload are ios-release.yml's;
+# - `passed`: the run's one verdict. It needs every job above but `results`, and scripts/ios-legs.py checks that each
+#   passed and that each `ui` leg of the suite wrote its `passed_<leg>` output, since a matrix job's result can read
+#   success with a leg cancelled. Only then does it write the `passed` output that a caller gets (release.yml's
+#   publish checks it).
 #
 # Every job that builds sets up the same way: the pinned Zig and the libghostty-vt prefix (scripts/build-ghostty-vt.sh,
 # which setup-ios.sh then finds), then the iOS toolchain (scripts/setup-ios.sh: the Rust iOS targets, the phone and
@@ -99,6 +103,7 @@ on:
       - scripts/ios-sim-runner.sh
       - scripts/ios-privacy-check.sh
       - scripts/ios-coverage.py
+      - scripts/ios-legs.py
       - scripts/build-ghostty-vt.sh
       - scripts/lib/native.sh
       - scripts/ci-rust-toolchain.sh
@@ -124,15 +129,11 @@ on:
         description: "The UI tests to run: full or smoke"
         default: full
         type: string
-    # One per leg of the full suite: the job's result can read success with a leg cancelled, so release.yml's
-    # publish checks these (scripts/release-legs.py)
+    # `true` only when every job and every leg of the suite passed (the `passed` job): a job's result can read success
+    # with a leg cancelled, so release.yml's publish checks this (scripts/release-legs.py)
     outputs:
-      ui_phone:
-        value: ${{ jobs.ui.outputs.passed_ui_phone }}
-      ui_tablet_1:
-        value: ${{ jobs.ui.outputs.passed_ui_tablet_1 }}
-      ui_tablet_2:
-        value: ${{ jobs.ui.outputs.passed_ui_tablet_2 }}
+      passed:
+        value: ${{ jobs.passed.outputs.passed }}
 
 permissions:
   contents: read
@@ -401,6 +402,8 @@ jobs:
       passed_ui_phone: ${{ steps.passed.outputs.passed_ui_phone }}
       passed_ui_tablet_1: ${{ steps.passed.outputs.passed_ui_tablet_1 }}
       passed_ui_tablet_2: ${{ steps.passed.outputs.passed_ui_tablet_2 }}
+      passed_ui_smoke_phone: ${{ steps.passed.outputs.passed_ui_smoke_phone }}
+      passed_ui_smoke_tablet: ${{ steps.passed.outputs.passed_ui_smoke_tablet }}
     env:
       LEG: ${{ matrix.leg }}
     steps:
@@ -465,3 +468,22 @@ jobs:
       - *prebuilt-core
       - name: unsigned Release archive, with no fake core
         run: scripts/build-ios.sh --prebuilt-core archive
+
+  # the run's one verdict: each job passed, and each leg of the suite wrote its output (scripts/ios-legs.py)
+  passed:
+    needs: [core, core-tests, lint, unit, ui, archive]
+    if: ${{ !cancelled() }}
+    runs-on: ubuntu-26.04
+    timeout-minutes: 10
+    outputs:
+      passed: ${{ steps.passed.outputs.passed }}
+    steps:
+      - *checkout
+      - name: every job and every leg of the suite passed
+        env:
+          NEEDS: ${{ toJSON(needs) }}
+          SUITE: ${{ (github.event_name == 'schedule' || inputs.suite == 'full') && 'full' || 'smoke' }}
+        run: python3 scripts/ios-legs.py
+      - name: Passed
+        id: passed
+        run: echo "passed=true" >> "$GITHUB_OUTPUT"
