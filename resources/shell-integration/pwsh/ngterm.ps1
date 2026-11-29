@@ -7,7 +7,8 @@
 #
 # - OSC 133 marks: A where the prompt starts (ahead of what the profile's prompt writes to the host), B where its
 #   input starts, C when a command line is accepted (through PSReadLine, when it is loaded), D with the last command's
-#   status before the next prompt;
+#   status before the next prompt; a prompt a Ctrl+C stopped (PowerShell takes one late, on a thread of its own, and
+#   shows its bare PS> in place of the prompt it stopped) is drawn again with its marks before PSReadLine reads;
 # - OSC 7 with the working directory, in Ghostty's kitty-shell-cwd form; a Windows path is written with `/` after a
 #   leading one (`/C:/Users/me`), any other path as it is; control characters are left out of the host and the path,
 #   as Ghostty's integrations do (#14859), so a directory's name cannot end the report and start a sequence of its own;
@@ -39,6 +40,13 @@ $global:__NgtermIntegration = & {
         ReadLine = if ($readLine) { $readLine.ScriptBlock } else { $null }
         # whether a C mark waits for its D
         Running  = $false
+        # whether the last prompt ran to its end; a Ctrl+C PowerShell takes late stops it, and the shell shows its
+        # bare PS> in its place, which the line reader then draws again
+        Drawn    = $false
+        # the status the running prompt read, which a redraw shows again: the line reader's own $? is not the command's
+        Unfinished = $null
+        # whether the line reader draws the prompt again
+        Redraw   = $false
         # whether the codex function's program failed, which its caller's $? cannot show
         CodexFailed = $false
         Title    = $features -contains 'title'
@@ -67,6 +75,8 @@ function global:prompt {
     $exitCode = Microsoft.PowerShell.Utility\Get-Variable -Name LASTEXITCODE -Scope Global -ValueOnly `
         -ErrorAction Ignore
     $state = $global:__NgtermIntegration
+    if ($state.Redraw -and $state.Unfinished) { $succeeded, $exitCode = $state.Unfinished }
+    $state.Unfinished = @($succeeded, $exitCode)
     $esc = [char]27
     $bel = [char]7
     $marks = ''
@@ -104,12 +114,21 @@ function global:prompt {
         "PS $($location -replace '\p{Cc}', '')$('>' * ($NestedPromptLevel + 1)) "
     }
     if ($null -ne $exitCode) { $global:LASTEXITCODE = $exitCode }
+    $state.Unfinished = $null
+    $state.Drawn = $true
     "$text$esc]133;B$bel"
 }
 
 if ($global:__NgtermIntegration.ReadLine) {
     function global:PSConsoleHostReadLine {
         $state = $global:__NgtermIntegration
+        if (-not $state.Drawn) {
+            # the bare prompt's line cleared first, as the prompt writes its marks while it runs
+            [System.Console]::Write("`r$([char]27)[K")
+            $state.Redraw = $true
+            try { [System.Console]::Write((-join @(prompt))) } finally { $state.Redraw = $false }
+        }
+        $state.Drawn = $false
         $line = -join @(& $state.ReadLine)
         $esc = [char]27
         $bel = [char]7

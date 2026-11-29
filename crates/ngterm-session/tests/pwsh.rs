@@ -137,11 +137,19 @@ fn session(argv: Vec<String>, environment: &BTreeMap<String, String>, cwd: &Path
 
 /// Read `client` until its raw output holds `needle` (a control sequence the shown text leaves out).
 fn expect_raw(client: &mut Client, needle: &[u8]) {
+    expect_raw_after(client, needle, 0);
+}
+
+/// Read `client` until its raw output holds `needle` at or after the offset `from`. Where that `needle` ends.
+fn expect_raw_after(client: &mut Client, needle: &[u8], from: usize) -> usize {
     let deadline = Instant::now() + PATIENCE;
-    while !client.output.windows(needle.len()).any(|window| window == needle) {
+    loop {
+        if let Some(end) = find_end(&client.output, needle, from) {
+            return end;
+        }
         assert!(
             Instant::now() < deadline && client.exit.is_none(),
-            "no {:?} in the output: {:?}",
+            "no {:?} in the output after {from}: {:?}",
             String::from_utf8_lossy(needle),
             String::from_utf8_lossy(&client.output)
         );
@@ -523,6 +531,49 @@ fn an_interrupted_powershell_replay_leaves_the_integrated_prompt() -> TestResult
         !record.with_extension("done").exists(),
         "the helper was interrupted, not left to return"
     );
+    pane.kill(true)?;
+    Ok(())
+}
+
+/// A Ctrl+C while the prompt is evaluated still leaves the integrated prompt, which shows the status of the command
+/// before it. PowerShell takes a Ctrl+C on a thread of its own and stops the prompt it finds running, which shows its
+/// bare `PS>` in place of the integration's: a replay whose program is interrupted gets its Ctrl+C there whenever the
+/// shell takes it after the program ended, which is what made
+/// [`an_interrupted_powershell_replay_leaves_the_integrated_prompt`] fail under load. The prompt the integration wraps
+/// holds while `$held` is false until it is interrupted, so the Ctrl+C always lands in it.
+#[test]
+fn a_ctrl_c_during_the_prompt_leaves_the_integrated_prompt() -> TestResult {
+    let Some(shell) = pwsh()? else {
+        eprintln!("SKIPPED: no pwsh on PATH");
+        return Ok(());
+    };
+    let dir = tempfile::tempdir()?;
+    let resources = staged_resources(dir.path())?;
+    let environment = session_environment(dir.path(), &resources)?;
+    let held_prompt = "function global:prompt { $ok = $? ; if (-not $global:held) { $global:held = $true ; \
+                       [System.Console]::Write('<held>') ; Microsoft.PowerShell.Utility\\Start-Sleep -Seconds 600 } ; \
+                       if ($ok) { 'ok> ' } else { 'failed> ' } }";
+    let mut argv = vec![shell.clone()];
+    argv.extend(LoginShell::Pwsh.script_flags().iter().map(|flag| (*flag).to_owned()));
+    argv.push(format!("{held_prompt} ; {}", shell_integration::PWSH_LOAD));
+    let (pane, creator) = Pane::spawn(config(
+        "pwsh-prompt-interrupted",
+        dir.path(),
+        session(argv, &environment, dir.path()),
+    ))?;
+    let mut client = Client::new(creator);
+    expect_raw(&mut client, b"\x1b]133;A\x07<held>");
+    pane.write(b"\x03")?;
+    type_at_prompt(
+        &pane,
+        &mut client,
+        1,
+        &format!("$global:held = $false ; {}", exit_three()),
+    )?;
+    let ran = expect_raw_after(&mut client, b"\x1b]133;D;3\x07", 0);
+    let held = expect_raw_after(&mut client, b"<held>", ran);
+    pane.write(b"\x03")?;
+    expect_raw_after(&mut client, b"\x1b]133;A\x07failed> \x1b]133;B\x07", held);
     pane.kill(true)?;
     Ok(())
 }
