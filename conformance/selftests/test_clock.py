@@ -227,6 +227,26 @@ def test_a_command_whose_descendant_holds_its_output_is_killed_at_its_timeout() 
     assert text(raised.value.output).strip() == "up"
 
 
+@pytest.mark.skipif(not clock.POSIX, reason="POSIX reads the pipes after the kill without a wait")
+def test_the_output_kept_after_a_kill_is_what_the_pipe_held_then(monkeypatch: pytest.MonkeyPatch) -> None:
+    read_end, write_end = os.pipe()
+    os.write(write_end, b"up\n")
+    read, refills = os.read, iter(range(100))
+
+    def refilled(fd: int, size: int) -> bytes:
+        chunk = read(fd, size)
+        if next(refills, None) is not None:
+            os.write(write_end, b"later\n")
+        return chunk
+
+    monkeypatch.setattr(clock.os, "read", refilled)
+    try:
+        with os.fdopen(read_end, "rb") as pipe:
+            assert clock._with_buffered(pipe, b"so far\n") == b"so far\nup\n"
+    finally:
+        os.close(write_end)
+
+
 def text(output: str | bytes | None) -> str:
     """The output a `TimeoutExpired` carries: bytes on POSIX, as `subprocess.run` gives it."""
     return output.decode() if isinstance(output, bytes) else output or ""

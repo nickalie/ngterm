@@ -159,8 +159,10 @@ def run(argv: Sequence[str | os.PathLike[str]], timeout: float, *, input: Any = 
         except subprocess.TimeoutExpired as error:
             process.kill()
             if POSIX:
-                # The output so far is on the error already; a descendant can hold the pipes open for ever.
+                # A descendant can hold the pipes open for ever, so read only what is in them already.
                 process.wait()
+                error.output = _with_buffered(process.stdout, error.output)
+                error.stderr = _with_buffered(process.stderr, error.stderr)
             else:
                 error.output, error.stderr = process.communicate()
             raise
@@ -168,6 +170,29 @@ def run(argv: Sequence[str | os.PathLike[str]], timeout: float, *, input: Any = 
             process.kill()
             raise
     return subprocess.CompletedProcess(process.args, process.returncode, stdout, stderr)
+
+
+def _with_buffered(pipe: Any, read: bytes | None) -> bytes | None:
+    """`read` and the bytes in `pipe` now (POSIX only): no wait for more, and none a descendant writes later."""
+    if pipe is None or pipe.closed:
+        return read
+    import fcntl
+    import termios
+
+    fd = pipe.fileno()
+    left = int.from_bytes(fcntl.ioctl(fd, termios.FIONREAD, bytes(4)), sys.byteorder)
+    os.set_blocking(fd, False)
+    chunks = [] if read is None else [read]
+    while left > 0:
+        try:
+            chunk = os.read(fd, left)
+        except BlockingIOError:
+            break
+        if not chunk:
+            break
+        chunks.append(chunk)
+        left -= len(chunk)
+    return b"".join(chunks) if chunks else read
 
 
 def queue_get(source: queue.Queue[T], timeout: float | None) -> T:

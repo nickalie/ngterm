@@ -480,11 +480,36 @@ def test_live(live): trace.remember(*live)
     pytester.runpytest().assert_outcomes(passed=2)
 
 
-def test_cli_timeout_retains_partial_output(tmp_path):
+@pytest.mark.parametrize('written', ['before the timeout', 'after the last read'])
+def test_cli_timeout_retains_partial_output(tmp_path, monkeypatch, written):
     import os
     import subprocess
     import sys
+    import time
+    from agterm_conformance import clock
     from agterm_conformance.plugin import Cli
+    go, done = tmp_path / 'go', tmp_path / 'done'
+    child = ('import pathlib,sys,time\n'
+             'while not pathlib.Path(sys.argv[1]).exists(): time.sleep(.01)\n'
+             'print("out"); print("err",file=sys.stderr); pathlib.Path(sys.argv[2]).touch(); time.sleep(30)')
+    def child_wrote():
+        deadline = time.monotonic() + 30
+        while not done.exists():
+            assert time.monotonic() < deadline, 'the child did not write'
+            time.sleep(.01)
+    communicate = clock.communicate
+    # The timeout races the child's start on a loaded host, so each ordering is set here.
+    def ordered(process, input, timeout):
+        if written == 'before the timeout':
+            go.touch()
+            child_wrote()
+            return communicate(process, input, timeout)
+        try:
+            return communicate(process, input, timeout)
+        finally:
+            go.touch()
+            child_wrote()
+    monkeypatch.setattr(clock, 'communicate', ordered)
     app = instance(tmp_path)
     app.socket, app.home, app.env = tmp_path / 'control.sock', tmp_path, dict(os.environ)
     record = trace.Trace('timeout', tmp_path / 'traces', 'always')
@@ -492,7 +517,7 @@ def test_cli_timeout_retains_partial_output(tmp_path):
     try:
         cli = Cli(Path(sys.executable), app)
         with pytest.raises(subprocess.TimeoutExpired):
-            cli._run([sys.executable, '-u', '-c', 'import sys,time; print("out"); print("err",file=sys.stderr); time.sleep(10)'], app.env, None, .2)
+            cli._run([sys.executable, '-u', '-c', child, str(go), str(done)], app.env, None, .2)
     finally:
         trace.ACTIVE.reset(token)
     entry, = record.logs['cli']
