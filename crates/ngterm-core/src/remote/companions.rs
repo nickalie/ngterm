@@ -738,7 +738,7 @@ impl Core {
     /// Whether this machine can show `page` from `host`: never one on that machine's loopback, only with web views
     /// that run, and a persistent one only with a usable browser store.
     fn check_origin_page(&self, host: &str, page: &PresentationPage) -> Result<(), String> {
-        if let PresentationPageSource::Url { address } = &page.source
+        if let PresentationPageSource::Url { address } | PresentationPageSource::Forwarded { address } = &page.source
             && html::is_loopback(address)
         {
             return Err(format!("a page on {host}'s loopback cannot be shown on this Mac"));

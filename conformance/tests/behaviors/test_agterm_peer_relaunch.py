@@ -1,7 +1,7 @@
 """A relaunch attaches again the rows a viewer had attached from a Mac running upstream agterm (`agterm-peer`, a
 Rust-only extension): a row from a destination pinned to agterm and one whose listing found agterm both come back
 attached to the same daemons through the Mac's own zmx, with the presentation stream reopened by agterm's CLI. The Mac
-is a loopback machine answering as agterm v0.41.1 does (`agterm_conformance.fake_agterm`)."""
+is a loopback machine answering as agterm v0.42.3 does (`agterm_conformance.fake_agterm`)."""
 
 import re
 

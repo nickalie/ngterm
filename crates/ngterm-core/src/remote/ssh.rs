@@ -738,12 +738,16 @@ pub fn control_tail_with_operands<S: AsRef<str>, O: AsRef<str>>(
 }
 
 /// The remote command of a viewer's catalog stream: `ngtermctl catalog subscribe` through [`remote_cli_chain`], run
-/// with `exec` so the far shell does not linger between ssh and the bridge, or a Windows origin's form. Only
-/// `ngterm-headless` serves it, so there is no agterm form.
+/// with `exec` so the far shell does not linger between ssh and the bridge, or `form`'s own: a Windows origin's, or an
+/// agterm-server's `agtermctl catalog subscribe` (upstream's `catalogCommand`).
 #[must_use]
-pub fn catalog_tail(shell: OriginShell) -> String {
+pub fn catalog_tail(form: impl Into<OriginForm>) -> String {
+    let form = form.into();
     let words = ["catalog", "subscribe"];
-    if shell == OriginShell::Windows {
+    if form.is_agterm() {
+        return agterm_cli_tail(&words, true);
+    }
+    if form.shell == OriginShell::Windows {
         return windows_cli_tail(&words);
     }
     remote_cli_chain(&format!("exec {REMOTE_CLI} {}", shell_quoted_line(&words)))
@@ -758,7 +762,7 @@ pub fn catalog_tail(shell: OriginShell) -> String {
 pub fn catalog_command(host: &str) -> Result<Vec<String>, InvocationError> {
     validate(host)?;
     let mut argv = ssh_arguments(host, false);
-    argv.push(catalog_tail(origin::shell_of(host)));
+    argv.push(catalog_tail(OriginForm::of(host, peer::window_peer(host))));
     Ok(argv)
 }
 
@@ -1085,11 +1089,17 @@ mod tests {
     /// The words a tail hands the installed CLI, run through `/bin/sh` as a far login shell would.
     #[cfg(unix)]
     fn cli_words_of(tail: &str) -> String {
+        cli_words_of_named(tail, "ngtermctl")
+    }
+
+    /// [`cli_words_of`] for the CLI `name`, the only one installed.
+    #[cfg(unix)]
+    fn cli_words_of_named(tail: &str, name: &str) -> String {
         let home = tempfile::tempdir().unwrap();
         let bin = home.path().join(".local/bin");
         std::fs::create_dir_all(&bin).unwrap();
         let script = "#!/bin/sh\nfor word in \"$@\"; do printf '[%s]' \"$word\"; done\n";
-        ngterm_host::fakes::write_executable(&bin.join("ngtermctl"), script).unwrap();
+        ngterm_host::fakes::write_executable(&bin.join(name), script).unwrap();
         let ran = Command::new("/bin/sh")
             .args(["-c", tail])
             .env_clear()
@@ -1128,6 +1138,24 @@ mod tests {
         assert_eq!(
             catalog_tail(OriginShell::Windows),
             windows_cli_tail(&["catalog", "subscribe"])
+        );
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn an_agterm_servers_catalog_stream_runs_agtermctl_on_the_pinned_destination() {
+        let tail = catalog_tail(OriginForm {
+            shell: OriginShell::Posix,
+            peer: RemotePeer::Agterm,
+        });
+        assert_eq!(cli_words_of_named(&tail, "agtermctl"), "[catalog][subscribe]");
+        assert!(tail.contains("exec agtermctl") && !tail.contains("ngtermctl"), "{tail}");
+        let argv = catalog_command("agterm:me@studio").unwrap();
+        assert_eq!(argv.last(), Some(&tail));
+        assert_eq!(
+            argv[argv.len() - 2],
+            "me@studio",
+            "ssh is given the destination without its pin"
         );
     }
 

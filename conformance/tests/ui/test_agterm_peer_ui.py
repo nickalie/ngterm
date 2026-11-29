@@ -1,7 +1,7 @@
 """The desktop's side of attaching a Mac that runs upstream agterm (`agterm-peer`, a Rust-only extension), driven as a
 user does: File ▸ Attach Remote with the Mac in `remotes.conf`, the title bar of the attached row, and the remote row's
 menu, whose New Session, Duplicate Session and End Session go to the Mac's `agtermctl`. The Mac is a loopback machine
-answering as agterm v0.41.1 does (`agterm_conformance.fake_agterm`), reached by the instance's own ssh through a real
+answering as agterm v0.42.3 does (`agterm_conformance.fake_agterm`), reached by the instance's own ssh through a real
 `sshd`."""
 
 import re

@@ -22,9 +22,10 @@ use super::frames::{
 };
 use super::hub::{
     AGENT_KIND, COMPANION_PAGE_KIND, HELD_KINDS, LINK_CLICK_KIND, NO_OVERLAYS_KIND, OPT_IN_KINDS, PAGE_CONTENT_KIND,
-    PAGE_DETACHED_KIND, PAGE_DOCUMENT_KIND, PAGE_KINDS, PAGE_LINKS_KIND, PAGE_TEXT_KIND, PANE_INPUT_KIND, PICK_KINDS,
-    SUPPORTED_KINDS,
+    PAGE_DETACHED_KIND, PAGE_DOCUMENT_KIND, PAGE_FORWARD_KIND, PAGE_KINDS, PAGE_LINKS_KIND, PAGE_TEXT_KIND,
+    PANE_INPUT_KIND, PICK_KINDS, SUPPORTED_KINDS,
 };
+use super::peer::RemotePeer;
 use super::reconnect::retry_delay;
 use crate::model::{RemoteConnection, StatusKeystroke};
 
@@ -166,6 +167,8 @@ pub struct PresentationClient {
     mode: Option<PresentationMode>,
     /// The hello lists the page kinds ([`viewer_kinds`]).
     shows_pages: bool,
+    /// The app the stream reaches, whose own name for a capability the hello lists ([`PresentationClient::set_peer`]).
+    peer: RemotePeer,
     /// [`PICK_KINDS`] while the hello lists them ([`PresentationClient::set_shows_picks`]), else empty.
     pick_kinds: &'static [&'static str],
     /// [`HELD_KINDS`] while the hello lists them ([`PresentationClient::set_takes_held`]), else empty.
@@ -213,6 +216,7 @@ impl PresentationClient {
             connection: None,
             mode: None,
             shows_pages: false,
+            peer: RemotePeer::Ngterm,
             pick_kinds: &[],
             held_kinds: &[],
             pending: PendingBatch::default(),
@@ -232,6 +236,12 @@ impl PresentationClient {
     /// Whether this machine shows handed-over pages, which the next hello says.
     pub fn set_shows_pages(&mut self, shows_pages: bool) {
         self.shows_pages = shows_pages;
+    }
+
+    /// The app the stream reaches: toward agterm, a hello that lists the page kinds also lists [`PAGE_FORWARD_KIND`],
+    /// agterm's name for the loopback forward this viewer opens, so an agterm-server hands over its loopback pages.
+    pub fn set_peer(&mut self, peer: RemotePeer) {
+        self.peer = peer;
     }
 
     /// Whether this viewer shows the session-bound picks an origin hands over, which the next hello says
@@ -282,6 +292,9 @@ impl PresentationClient {
     /// The kinds the next hello lists.
     fn hello_kinds(&self) -> Vec<String> {
         let mut kinds = viewer_kinds(self.shows_pages);
+        if self.shows_pages && self.peer == RemotePeer::Agterm {
+            kinds.push(PAGE_FORWARD_KIND.to_owned());
+        }
         kinds.extend(self.pick_kinds.iter().map(|kind| (*kind).to_owned()));
         kinds.extend(self.held_kinds.iter().map(|kind| (*kind).to_owned()));
         kinds.extend(
@@ -843,6 +856,23 @@ mod tests {
         harness.close("gone");
         assert!(!harness.client.link_speaks(LINK_CLICK_KIND), "with no link");
         assert!(harness.client.origin_speaks(LINK_CLICK_KIND));
+    }
+
+    #[test]
+    fn only_a_hello_to_agterm_that_shows_pages_lists_agterms_page_forward() {
+        let lists = |peer, pages| {
+            let mut client = PresentationClient::new(Uuid::new_v4(), 1, Vec::new(), Some(1));
+            client.set_peer(peer);
+            client.set_shows_pages(pages);
+            client.hello_kinds().iter().any(|kind| kind == PAGE_FORWARD_KIND)
+        };
+        assert!(lists(RemotePeer::Agterm, true));
+        assert!(!lists(RemotePeer::Agterm, false));
+        assert!(!lists(RemotePeer::Ngterm, true));
+        assert!(
+            !SUPPORTED_KINDS.contains(&PAGE_FORWARD_KIND),
+            "this origin sends no forwarded page"
+        );
     }
 
     #[test]

@@ -504,6 +504,7 @@ impl Core {
         let mut client =
             PresentationClient::new(session, self.remote.viewer.last_client, argv, version).over_ssh_to(&host);
         client.set_shows_pages(self.shows_replica_pages());
+        client.set_peer(peer);
         client.set_shows_picks(true);
         client.set_takes_held(true);
         let Some(transport) = self.remote.viewer.transport.clone() else {

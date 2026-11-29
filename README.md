@@ -146,7 +146,8 @@ lack what is ngterm's own: the agent chat view (the phone app says so when you o
 made on that Mac and page companions it opens later. When a Mac runs both apps, you see the sessions of both, agterm's
 marked as such; write `agterm:HOST` or `ngterm:HOST` in `remotes.conf` to list one app only. A session keeps the app it
 was attached from, after a relaunch too. agterm lists only sessions started in its Live sessions mode: when it is in
-another mode, the session picker, `ngtermctl live tree` and the phone apps say so and what to change on that Mac.
+another mode, the session picker, `ngtermctl live tree` and the phone apps say so and what to change on that Mac. A
+remote window opens on an agterm-server too: `ngtermctl window remote open agterm:HOST`.
 
 ### A server without a display
 

@@ -418,6 +418,33 @@ fn a_loopback_page_is_placed_once_its_forward_is_up_at_the_forwarded_address() {
     assert!(replica.rejections().is_empty());
 }
 
+#[test]
+fn an_agterm_servers_forwarded_page_loads_through_the_same_forward() {
+    let mut replica = Replica::new();
+    replica.request(Replica::page(
+        json!({"forwarded": {"_0": "http://127.0.0.1:47232/app"}}),
+    ));
+    assert!(replica.rejections().is_empty(), "{:?}", replica.rejections());
+    let index = replica.launcher.launches.borrow().len() - 1;
+    assert!(replica.session().overlay.page().is_none());
+    replica.tunnel_line(index, "ngterm-tunnel-ready");
+    let port = forwarded_port(&replica, index);
+    let shown = replica.session().overlay.page().unwrap();
+    assert_eq!(
+        shown.source,
+        HtmlSource::Url(format!("http://127.0.0.1:{port}/app").parse().unwrap())
+    );
+
+    let launches = replica.launcher.launches.borrow().len();
+    replica.request(Replica::page(json!({"forwarded": {"_0": "https://example.com/"}})));
+    assert_eq!(
+        replica.launcher.launches.borrow().len(),
+        launches,
+        "no forward to a page off the loopback"
+    );
+    assert_eq!(replica.rejections().last().unwrap()["reason"], "invalid url");
+}
+
 /// The local port of forward `index`'s `-L 127.0.0.1:PORT:HOST:PORT`.
 fn forwarded_port(replica: &Replica, index: usize) -> u16 {
     let argv = replica.launch(index).argv.clone();

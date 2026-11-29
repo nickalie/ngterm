@@ -1,21 +1,22 @@
 """Attaching a Mac that runs upstream agterm, not ngterm (`agterm-peer`, a Rust-only extension): `ngtermctl live tree
-HOST`, `live attach HOST ID` and what an attached session then shows, against loopback machines whose far side answers
-as agterm v0.41.1 does (`agterm_conformance.fake_agterm`), reached by the instance's own ssh through a real `sshd`
+HOST`, `live attach HOST ID` and what an attached session then shows, and a remote window onto an agterm-server
+(`window.remote.open agterm:HOST`), against loopback machines whose far side answers as agterm v0.42.3 does
+(`agterm_conformance.fake_agterm`), reached by the instance's own ssh through a real `sshd`
 (`agterm_conformance.loopback_ssh`).
 
 The module's viewer runs with the machines' ssh client first on its PATH. `studio` runs agterm alone; `both` runs agterm
-and an ngterm (another instance of the build, Live on), so a listing of both apps shows. Each test adds the
-sessions it needs to the app on `studio` and closes the rows it attached; the app keeps no state between tests that a
-test reads."""
+and an ngterm (another instance of the build, Live on), so a listing of both apps shows; `server` runs agterm-server.
+Each test adds the sessions it needs to the app on `studio` and closes the rows it attached; the app keeps no state
+between tests that a test reads."""
 
 import re
 import shlex
 
 import pytest
 from agterm_conformance.agterm_mac import LISTING_HEADER, AgtermMac, AgtermWorld
-from agterm_conformance.match import assert_ok, find_session, sessions
+from agterm_conformance.match import assert_ok, find_session, session_ids, sessions
 from agterm_conformance.plugin import Cli, Ctl, launch_options
-from agterm_conformance.wait import wait_text
+from agterm_conformance.wait import wait_text, wait_until
 
 pytestmark = [
     pytest.mark.requires(
@@ -36,6 +37,10 @@ MISSING = (
     "available"
 )
 GONE = "ngterm: remote session is gone"
+# the fake's `APP`
+AGTERM_VERSION = "0.42.3"
+# a remote window's first snapshot comes after an ssh `version` probe and an ssh catalog stream
+CONNECT = 60.0
 # `not_live::hint` for an agterm in restore mode none
 NOT_LIVE = (
     "agterm on studio is not in Live sessions mode: set Settings > General > Restore sessions to Live sessions and "
@@ -159,6 +164,27 @@ def test_an_empty_agterm_outside_live_sessions_mode_says_how_to_turn_it_on(vcli,
         assert [call["argv"] for call in fresh.calls("agtermctl")[before:]] == [["zmx", "tree", "--json"]]
     finally:
         fresh.update(lambda state: state.update(restore="live"))
+
+
+def test_the_listing_offers_the_macs_own_pages_with_no_panes(vcli, fresh):
+    build = fresh.add_session("build")
+    docs = fresh.add_page("docs")
+    notes = fresh.add_page("notes", parent=build)
+    orphan = fresh.add_page("orphan", parent={"id": "AAAAAAAA-0000-0000-0000-000000000000"})
+    result = vcli("live", "tree", "studio", "--json")
+    assert result.returncode == 0, result.stderr
+    remote = result.json()["result"]["remote"]
+    assert "headless" not in remote, "a Mac app is not an agterm-server"
+    rows = {row["id"]: row for row in remote["sessions"]}
+    assert set(rows) == {build["id"], docs["id"], notes["id"]}, "a page companion of no listed parent is left out"
+    assert orphan["id"] not in rows
+    for page in (docs, notes):
+        assert (rows[page["id"]]["content"], rows[page["id"]]["panes"]) == ("page", []), rows[page["id"]]
+    assert rows[notes["id"]]["parent"] == build["id"]
+    assert rows[build["id"]]["companions"] == [{"id": notes["id"], "name": "notes"}]
+    text = vcli("live", "tree", "studio")
+    assert (text.returncode, text.stderr) == (0, ""), text.stdout
+    assert docs["id"] in text.stdout and build["id"] in text.stdout, text.stdout
 
 
 def test_a_session_whose_daemons_are_gone_is_not_listed(vcli, fresh):
@@ -295,6 +321,7 @@ def test_live_attach_runs_each_pane_through_the_macs_own_zmx(viewer, vcli, fresh
     session = find_session(viewer.tree(), local)
     assert session["name"] == "build"
     assert session["remoteHost"] == "studio"
+    assert session["remoteSessionID"] == build["id"], "the row names its session on the Mac"
     wait_text(viewer, local, re.escape(f"attached {daemon}"), timeout=30)
 
     call = _zmx_attaches(fresh, daemon)[0]
@@ -352,6 +379,17 @@ def test_the_presentation_stream_opens_with_agterms_cli_and_mirrors_its_frames(v
     viewer.wait_tree(lambda tree: find_session(tree, local).get("context") == "linking")
     fresh.push(build["id"], "status", status={"status": "blocked", "blink": True})
     viewer.wait_tree(lambda tree: find_session(tree, local).get("status") == "blocked")
+
+
+def test_the_stream_speaks_agterms_new_kinds_and_shows_its_checkmark(viewer, vcli, fresh):
+    build = fresh.add_session("checked")
+    local = _attach(vcli, "studio", build["id"])
+    kinds = fresh.wait_received(build["id"], "hello")["hello"]["kinds"]
+    assert "status.checkmark" in kinds, kinds
+    # agterm's name for the loopback forward goes with the page kinds, and only toward agterm
+    assert ("page.forward" in kinds) == ("page.request" in kinds), kinds
+    fresh.push(build["id"], "status", status={"status": "blocked", "blink": False, "shape": "checkmark"})
+    viewer.wait_tree(lambda tree: find_session(tree, local).get("statusShape") == "checkmark")
 
 
 def test_a_notification_from_the_agterm_session_reaches_the_viewer(viewer, vcli, fresh):
@@ -422,3 +460,80 @@ def test_attach_refuses_a_session_the_mac_no_longer_lists(vcli, fresh):
     refused = vcli("live", "attach", "studio", "AAAAAAAA-0000-0000-0000-000000000000")
     assert refused.returncode != 0
     assert "no attachable session AAAAAAAA-0000-0000-0000-000000000000 on studio" in refused.stderr, refused.stderr
+
+
+# -- a remote window onto an agterm-server
+
+
+@pytest.fixture(scope="module")
+def server(world) -> AgtermMac:
+    return world.agterm_server("server")
+
+
+def _remote(viewer, window):
+    node = next(node for node in assert_ok(viewer.request("window.list"))["windows"] if node["id"] == window)
+    return node.get("remote") or {}
+
+
+def _window_tree(viewer, window):
+    return assert_ok(viewer.request("tree", window=window))
+
+
+@pytest.fixture
+def remote_window(viewer):
+    """Opens remote windows and closes them after the test."""
+    opened = []
+
+    def open_window(host):
+        window = assert_ok(viewer.request("window.remote.open", host=host))["id"]
+        opened.append(window)
+        return window
+
+    yield open_window
+    for window in opened:
+        viewer.request("window.close", window)
+
+
+def test_an_agterm_servers_listing_says_headless(vcli, server):
+    server.remove_all()
+    server.add_session("build")
+    remote = vcli("live", "tree", "agterm:server", "--json").json()["result"]["remote"]
+    assert remote["headless"] is True, remote
+
+
+def test_a_remote_window_onto_an_agterm_server_mirrors_it_through_agtermctl_and_zmx(viewer, server, remote_window):
+    server.remove_all()
+    build = server.add_session("build")
+    daemon = build["panes"][0]["daemon"]
+    window = remote_window("agterm:server")
+    wait_until(lambda: _remote(viewer, window).get("state") == "connected", timeout=CONNECT)
+    tree = wait_until(lambda: build["id"] in session_ids(_window_tree(viewer, window)) and _window_tree(viewer, window))
+    assert find_session(tree, build["id"])["name"] == "build"
+    asked = [call["argv"] for call in server.calls("agtermctl")]
+    assert ["version", "--json"] in asked and ["catalog", "subscribe"] in asked, asked
+    assert server.catalog_received()[0] == {"kind": "hello", "hello": {"version": 1}}
+
+    # the row's pane attaches through agterm-server's zmx, under its variables
+    attach = server.wait_call(lambda call: call["argv"][:2] == ["attach", daemon], program="zmx")
+    assert attach["env"].get("ZMX_DIR") == server.endpoint["socketDirectory"], attach
+    assert attach["ngterm"] == [], attach
+
+    # a rename goes to agtermctl with an operation id, and the catalog's delta renames the row
+    assert_ok(viewer.request("session.rename", build["id"], name="renamed-here"))
+    rename = server.wait_call(lambda call: call["argv"][:2] == ["session", "rename"], program="agtermctl")["argv"]
+    assert rename[rename.index("--target") + 1] == build["id"], rename
+    assert "--op-id" in rename and "--epoch" in rename, rename
+    assert rename[-2:] == ["--", "renamed-here"], rename
+    wait_until(lambda: find_session(_window_tree(viewer, window), build["id"])["name"] == "renamed-here")
+    assert server.session(build["id"])["name"] == "renamed-here"
+
+
+def test_a_remote_window_onto_an_agterm_mac_app_is_refused_in_upstreams_words(viewer, fresh, remote_window):
+    window = remote_window("agterm:studio")
+    remote = wait_until(lambda: (node := _remote(viewer, window)).get("state") == "refused" and node, timeout=CONNECT)
+    assert remote["reason"] == (
+        f"agterm:studio runs agterm {AGTERM_VERSION} without a catalog, a Mac app rather than agterm-server; a remote "
+        "window needs agterm-server"
+    ), remote
+    assert ["version", "--json"] in [call["argv"] for call in fresh.calls("agtermctl")]
+    assert not any(call["argv"][:2] == ["catalog", "subscribe"] for call in fresh.calls("agtermctl"))

@@ -1,15 +1,23 @@
 """A stand-in for upstream agterm on a Mac, run on a loopback machine (`agterm_mac.AgtermMac`): its `agtermctl` and its
-bundled `zmx`, answering what a viewer runs over ssh the way agterm v0.41.1 does. An outside service the suite may fake,
+bundled `zmx`, answering what a viewer runs over ssh the way agterm v0.42.3 does. An outside service the suite may fake,
 built from upstream's own sources and fixtures, never from this build's code:
 
 - `agtermctl zmx tree --json`: the ok `ControlResponse` whose `result.remote` is `RemoteTreeMerger.candidates`'
-  `ControlRemoteTree` (`RemoteTree.swift`; the fixture shape of `ControlServerRemoteGroupTests.swift`);
+  `ControlRemoteTree` (`RemoteTree.swift`; the fixture shape of `ControlServerRemoteGroupTests.swift`): the live
+  sessions, the app's own pages with no panes (a top-level page always, a page companion when its parent is listed)
+  and, from an agterm-server (`state["headless"]`), `headless: true`;
 - `agtermctl zmx present SESSION`: the presentation stream (`PresentationFrames.swift`, `PresentationHub.swift`): the
   viewer's hello first, answered by hello with the kinds both speak and the snapshot, then pings, acks, the presenter
   grant and whatever the test pushes; stdout carries frames and nothing else, a refused session exits 1 with its
-  reason on stderr (`ZmxCommands.swift` `Present`);
+  reason on stderr (`ZmxCommands.swift` `Present`); a status shape the viewer's hello does not accept is cleared
+  (`PresentationHub.acceptedShapes`);
 - `agtermctl restore mode`, `session new|duplicate|close` and `session overlay run-job`, each `--json` answered as a
   `ControlResponse`;
+- `agtermctl version --json`: the app's identity, and from an agterm-server `headless` and its `CatalogVersions`;
+- on an agterm-server, `agtermctl catalog subscribe`: the catalog stream (`CatalogFrames.swift`, `CatalogHub.swift`):
+  the viewer's hello first, answered by hello with the epoch and versions and the snapshot of the live sessions, then
+  pings, acks and the deltas the app makes; `session rename --target ID --op-id OP --epoch E -- NAME` renames the
+  session, sends its `session.changed` delta at the next revision and answers with the operation's receipt;
 - `zmx attach DAEMON COMMAND...`: attaches a live daemon, else creates it running COMMAND, as zmx does, under the
   explicit leadership of agterm's zmx (`scripts/zmx-patches/0001-explicit-leadership.patch`, `ZmxLead.swift`). The
   app's own window is attached to every daemon it lists and leads it, so a client that opted in (`ZMX_MANAGED`)
@@ -22,7 +30,9 @@ built from upstream's own sources and fixtures, never from this build's code:
 Run as `python -I fake_agterm.py MACHINE_DIR PROGRAM ARGS...`. The machine's `state.json` holds what the app shows;
 every invocation is logged to `calls.jsonl`, each stream's received frames to `present/<session>.received.jsonl`, and
 frames a test appends to `present/<session>.push.jsonl` are sent on the session's open streams. The listing alone is
-printed by the `agtermctl` wrapper from `listing.json` (`save_state`), without starting Python.
+printed by the `agtermctl` wrapper from `listing.json` (`save_state`), without starting Python. Each catalog stream's
+received frames go to `catalog.received.jsonl`, and the deltas the app makes to `catalog.push.jsonl`, which every open
+catalog stream sends on.
 """
 
 from __future__ import annotations
@@ -37,13 +47,23 @@ import uuid
 from pathlib import Path
 
 PRESENTATION_VERSION = 1
+CATALOG_VERSION = 1
+# what the stand-in reports on `version`, the release it answers as
+APP = {"version": "0.42.3", "commit": "0a844715"}
 # `PresentationHub.supportedKinds`
 SUPPORTED_KINDS = [
     "status", "hud", "notify", "context", "info", "layout", "sound", "ask.form", "ask.other", "overlay.points",
-    "page.content", "page.document", "status.shapes",
+    "page.content", "page.document", "page.links", "status.shapes", "status.checkmark", "link.click",
+    "pending.snapshot", "job.token", "page.forward", "page.text",
     "page.request", "page.rejected", "page.close", "page.closed", "page.command", "page.state",
+    "pick.request", "pick.resolve", "pick.rejected", "pick.dismiss",
 ]
+# `StatusShape.original` and `.expanded`; `checkmark` needs `status.checkmark` (`PresentationHub.acceptedShapes`)
+ORIGINAL_SHAPES = {"circle", "square", "triangle", "diamond", "capsule", "star"}
+EXPANDED_SHAPES = ORIGINAL_SHAPES | {"triangle-down", "play", "seal", "bolt", "bell"}
 PING_SECONDS = 5.0
+# `CatalogHub`'s heartbeat
+CATALOG_PING_SECONDS = 10.0
 PUSH_POLL = 0.05
 # the leader of a daemon no client has claimed: the app's own window
 WINDOW = "window"
@@ -114,17 +134,37 @@ def _new_session(state, name: str, cwd: str, source=None) -> dict:
     return session
 
 
-def listing(state) -> dict:
-    """`zmx tree --json`'s answer for `state`: the sessions whose every daemon runs."""
-    endpoint = {"executable": state["zmx"], "socketDirectory": state["socketDirectory"]}
-    private = {"duplicateOf", "snapshot"}
+def _endpoint(state) -> dict:
+    return {"executable": state["zmx"], "socketDirectory": state["socketDirectory"]}
+
+
+def _live_sessions(state) -> list[dict]:
     alive = set(state["daemons"])
-    sessions = [
-        {k: v for k, v in s.items() if k not in private}
-        for s in state["sessions"]
-        if all(pane["daemon"] in alive for pane in s["panes"])
-    ]
-    remote = {"endpoint": endpoint, "presentation": PRESENTATION_VERSION, "sessions": sessions}
+    return [s for s in state["sessions"] if all(pane["daemon"] in alive for pane in s["panes"])]
+
+
+def listing(state) -> dict:
+    """`zmx tree --json`'s answer for `state`: the sessions whose every daemon runs, then the app's pages, a top-level
+    one always and a companion one under a listed parent (`RemoteTreeMerger.candidates`)."""
+    private = {"duplicateOf", "snapshot", "customName"}
+    pages = state.get("pages", [])
+    live = _live_sessions(state)
+
+    def members(row) -> list[dict]:
+        return [{"id": page["id"], "name": page["name"]} for page in pages if page.get("parent") == row["id"]]
+
+    sessions = [{**{k: v for k, v in s.items() if k not in private}, "companions": members(s)} for s in live]
+    attachable = {s["id"] for s in live} | {page["id"] for page in pages if "parent" not in page}
+    for page in pages:
+        if page.get("parent", page["id"]) not in attachable:
+            continue
+        row = {**page, "panes": [], "content": "page"}
+        if "parent" not in page:
+            row["companions"] = members(page)
+        sessions.append(row)
+    remote = {"endpoint": _endpoint(state), "presentation": PRESENTATION_VERSION, "sessions": sessions}
+    if state.get("headless"):
+        remote["headless"] = True
     return {"ok": True, "result": {"remote": remote}}
 
 
@@ -148,6 +188,15 @@ def agtermctl(machine: Machine, argv: list[str]) -> int:
         return 0
     if words[:2] == ["zmx", "present"] and len(words) == 3:
         return present(machine, state, words[2])
+    if words == ["version"]:
+        version = {"app": APP}
+        if state.get("headless"):
+            version.update(headless=True, versions=_versions())
+        return _reply(version)
+    if words[:2] == ["catalog", "subscribe"] and state.get("headless"):
+        return catalog_subscribe(machine)
+    if words[:2] == ["session", "rename"] and "--op-id" in words and state.get("headless"):
+        return _rename_operation(machine, state, words[2:])
     if words[:2] == ["restore", "mode"]:
         # `ControlRestoreStatus` (ControlPayloads.swift)
         mode = state.get("restore", "live")
@@ -181,6 +230,166 @@ def agtermctl(machine: Machine, argv: list[str]) -> int:
     return 64
 
 
+def _versions() -> dict:
+    # `CatalogVersions`
+    return {"server": APP["version"], "protocol": PRESENTATION_VERSION, "catalog": CATALOG_VERSION}
+
+
+def _pane_identity(daemon: str) -> str:
+    return str(uuid.UUID(daemon.removeprefix("agterm-"))).upper()
+
+
+def _catalog_fields(state, session) -> dict:
+    """`CatalogSessionFields` of a live session: its resolved name, its manual one, its primary pane and its split."""
+    split = len(session["panes"]) > 1
+    fields = {
+        "id": session["id"],
+        "name": session["name"],
+        "customName": session.get("customName", session["name"]),
+        "cwd": session["cwd"],
+        "primary": _pane_identity(session["panes"][0]["daemon"]),
+        "shown": split,
+        "lifecycle": "live",
+    }
+    if split:
+        fields["axis"] = session.get("splitAxis", "horizontal")
+    return fields
+
+
+def _catalog_session(state, session) -> dict:
+    panes = [
+        {"identity": _pane_identity(pane["daemon"]), "daemon": pane["daemon"], "endpoint": _endpoint(state)}
+        for pane in session["panes"]
+    ]
+    return {**_catalog_fields(state, session), "panes": panes}
+
+
+def catalog_snapshot(state) -> dict:
+    """`CatalogSnapshot` of the live sessions, in the app's one workspace; no page rows, which a viewer that asks for
+    none is not sent."""
+    sessions = [_catalog_session(state, s) for s in _live_sessions(state)]
+    workspace = {"id": state["workspace"]["id"], "name": state["workspace"]["name"], "sessions": sessions}
+    return {
+        "epoch": state["epoch"],
+        "rev": state.get("catalogRev", 0),
+        "catalogID": state["catalogID"],
+        "versions": _versions(),
+        "workspaces": [workspace],
+    }
+
+
+def _flags(words: list[str]) -> tuple[dict[str, str], list[str]]:
+    """`--flag value` pairs up to `--`, and the operands after it."""
+    flags, operands = {}, []
+    if "--" in words:
+        at = words.index("--")
+        words, operands = words[:at], words[at + 1 :]
+    for flag, value in zip(words[::2], words[1::2]):
+        flags[flag] = value
+    return flags, operands
+
+
+def _rename_operation(machine: Machine, state, words: list[str]) -> int:
+    """`session.rename` sent with an operation id (`ControlServer+RemoteCatalog`): the delta it makes is sent at the
+    next revision, which the receipt names."""
+    flags, operands = _flags(words)
+    session = next((s for s in state["sessions"] if s["id"] == flags.get("--target")), None)
+    if session is None or len(operands) != 1:
+        return _reply(error="no such session")
+    receipt = {"opID": flags["--op-id"], "epoch": flags.get("--epoch", "")}
+    if receipt["epoch"] != state["epoch"]:
+        return _reply({"id": session["id"], "receipt": {**receipt, "outcome": "fenced"}})
+    session["name"] = session["customName"] = operands[0]
+    state["catalogRev"] = state.get("catalogRev", 0) + 1
+    delta = {"kind": "session.changed", "epoch": state["epoch"], "rev": state["catalogRev"],
+             "session": _catalog_fields(state, session)}
+    machine.save(state)
+    with open(machine.directory / "catalog.push.jsonl", "a", encoding="utf-8") as pending:
+        pending.write(_encode(delta) + "\n")
+    return _reply({"id": session["id"], "receipt": {**receipt, "outcome": "applied", "rev": state["catalogRev"]}})
+
+
+def catalog_subscribe(machine: Machine) -> int:
+    """One catalog stream: the viewer's hello, answered by hello and the snapshot, then pings, acks and the deltas
+    appended to `catalog.push.jsonl` from the moment it opened."""
+    push = machine.directory / "catalog.push.jsonl"
+    push.touch()
+    offset = push.stat().st_size
+    received = machine.directory / "catalog.received.jsonl"
+    lock = threading.Lock()
+    done = threading.Event()
+    greeted = threading.Event()
+
+    def send(frame) -> None:
+        with lock:
+            try:
+                sys.stdout.write(_encode(frame) + "\n")
+                sys.stdout.flush()
+            except (BrokenPipeError, ValueError):
+                done.set()
+
+    def reader() -> None:
+        for line in sys.stdin:
+            line = line.strip()
+            if not line:
+                continue
+            with open(received, "a", encoding="utf-8") as log:
+                log.write(line + "\n")
+            kind = json.loads(line).get("kind")
+            if not greeted.is_set():
+                if kind != "hello":
+                    break
+                state = machine.state()
+                send({"kind": "hello", "hello": {"version": CATALOG_VERSION, "epoch": state["epoch"],
+                                                 "versions": _versions()}})
+                send({"kind": "snapshot", "snapshot": catalog_snapshot(state)})
+                greeted.set()
+            elif kind == "ping":
+                send({"kind": "ack"})
+        done.set()
+
+    threading.Thread(target=reader, daemon=True).start()
+    last_ping = time.monotonic()
+    while not done.wait(PUSH_POLL):
+        if not greeted.is_set():
+            last_ping = time.monotonic()
+            continue
+        with open(push, "rb") as pending:
+            pending.seek(offset)
+            chunk = pending.read()
+        complete = chunk[: chunk.rfind(b"\n") + 1]
+        offset += len(complete)
+        for line in complete.decode().splitlines():
+            if line.strip():
+                send(json.loads(line))
+        if time.monotonic() - last_ping >= CATALOG_PING_SECONDS:
+            send({"kind": "ping"})
+            last_ping = time.monotonic()
+    return 0
+
+
+def _accepted_shapes(kinds: list[str]) -> set[str]:
+    shapes = set(EXPANDED_SHAPES if "status.shapes" in kinds else ORIGINAL_SHAPES)
+    if "status.checkmark" in kinds:
+        shapes.add("checkmark")
+    return shapes
+
+
+def _decodable(payload: dict, accepted: set[str]) -> dict:
+    """`Subscriber.decodable`: a status whose shape the viewer does not accept loses the shape."""
+
+    def clear(status):
+        if isinstance(status, dict) and status.get("shape") and status["shape"] not in accepted:
+            return {k: v for k, v in status.items() if k != "shape"}
+        return status
+
+    if "status" in payload:
+        payload = {**payload, "status": clear(payload["status"])}
+    if isinstance(payload.get("snapshot"), dict) and "status" in payload["snapshot"]:
+        payload = {**payload, "snapshot": {**payload["snapshot"], "status": clear(payload["snapshot"]["status"])}}
+    return payload
+
+
 def _layout(session) -> dict:
     panes = [str(uuid.UUID(pane["daemon"].removeprefix("agterm-"))).upper() for pane in session["panes"]]
     layout = {"panes": panes, "primary": panes[0], "shown": len(panes) > 1}
@@ -204,6 +413,7 @@ def present(machine: Machine, state, session_id: str) -> int:
     counter.write_text(str(generation))
     lock = threading.Lock()
     revision = [0]
+    accepted = [set(ORIGINAL_SHAPES)]
     done = threading.Event()
     # set once hello and the snapshot are out: agterm's stream sends nothing else before them, and a viewer drops a
     # frame that comes before its hello (a HUD before the snapshot would be cleared by it)
@@ -212,7 +422,7 @@ def present(machine: Machine, state, session_id: str) -> int:
     def send(kind: str, **payload) -> None:
         with lock:
             revision[0] += 1
-            frame = {"kind": kind, "gen": generation, "rev": revision[0], **payload}
+            frame = {"kind": kind, "gen": generation, "rev": revision[0], **_decodable(payload, accepted[0])}
             try:
                 sys.stdout.write(_encode(frame) + "\n")
                 sys.stdout.flush()
@@ -233,6 +443,7 @@ def present(machine: Machine, state, session_id: str) -> int:
                     break  # `PresentationStream.receive`: a stream that did not open with hello is closed
                 hello = frame["hello"]
                 kinds = [k for k in SUPPORTED_KINDS if k in hello.get("kinds", [])]
+                accepted[0] = _accepted_shapes(kinds)
                 version = min(PRESENTATION_VERSION, int(hello["version"]))
                 send("hello", hello={"version": version, "kinds": kinds, "mode": hello["mode"]})
                 current = next((s for s in machine.state()["sessions"] if s["id"] == session_id), session)

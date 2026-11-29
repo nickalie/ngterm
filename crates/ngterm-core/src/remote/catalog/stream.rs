@@ -7,6 +7,7 @@ use ngterm_proto::{AppIdentity, CatalogVersions};
 use uuid::Uuid;
 
 use crate::catalog::frames::{self, CatalogChunks, CatalogFrame, CatalogSnapshot};
+use crate::remote::peer::{self, RemotePeer};
 
 /// Where a remote window's connection is (upstream's `RemoteCatalogMirror.State`).
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -50,14 +51,18 @@ impl CatalogState {
 }
 
 /// Why `host`, which advertised `versions` (`None`: nothing) and runs `app`, cannot serve a remote window (upstream's
-/// `versionRefusal`, its server named `ngterm-headless`); `None` when it can.
+/// `versionRefusal`, its server named `ngterm-headless`, or upstream's own words for an agterm `host` pins); `None`
+/// when it can.
 #[must_use]
 pub fn version_refusal(host: &str, versions: Option<&CatalogVersions>, app: Option<&AppIdentity>) -> Option<String> {
     let Some(versions) = versions else {
-        let build = app.map_or_else(|| "an ngterm".to_owned(), |app| format!("ngterm {}", app.version));
+        let (name, rather, server) = match peer::window_peer(host) {
+            RemotePeer::Ngterm => ("ngterm", "an app with windows", "ngterm-headless"),
+            RemotePeer::Agterm => ("agterm", "a Mac app", peer::agterm::SERVER),
+        };
+        let build = app.map_or_else(|| format!("an {name}"), |app| format!("{name} {}", app.version));
         return Some(format!(
-            "{host} runs {build} without a catalog, an app with windows rather than ngterm-headless; a remote window \
-             needs ngterm-headless"
+            "{host} runs {build} without a catalog, {rather} rather than {server}; a remote window needs {server}"
         ));
     };
     if !(1..=frames::VERSION).contains(&versions.catalog) {
@@ -120,6 +125,12 @@ impl CatalogStream {
     #[must_use]
     pub fn host(&self) -> &str {
         &self.host
+    }
+
+    /// The app the server is ([`peer::window_peer`]).
+    #[must_use]
+    pub fn peer(&self) -> RemotePeer {
+        peer::window_peer(&self.host)
     }
 
     #[must_use]
@@ -200,6 +211,7 @@ impl CatalogStream {
                 {
                     catalog.apply(&change);
                     catalog.rev = rev;
+                    stamp(catalog, peer::window_peer(&self.host));
                     received.moved = Some(false);
                 }
             }
@@ -234,7 +246,7 @@ impl CatalogStream {
         false
     }
 
-    fn take(&mut self, snapshot: CatalogSnapshot, bind: &mut dyn FnMut(Uuid) -> bool) -> Option<bool> {
+    fn take(&mut self, mut snapshot: CatalogSnapshot, bind: &mut dyn FnMut(Uuid) -> bool) -> Option<bool> {
         if self.hello_epoch.as_ref().is_some_and(|epoch| *epoch != snapshot.epoch) {
             self.needs_snapshot = true;
             return None;
@@ -243,10 +255,36 @@ impl CatalogStream {
             self.refuse(duplicate_refusal(&self.host));
             return None;
         }
+        stamp(&mut snapshot, self.peer());
         self.catalog = Some(snapshot);
         self.needs_snapshot = false;
         self.state = CatalogState::Connected;
         Some(true)
+    }
+}
+
+/// Marks every endpoint of an agterm-server's catalog with its peer, so each pane attaches through its zmx and each
+/// row's later commands reach `agtermctl`, as a listing's endpoint is stamped ([`peer`]); an ngterm catalog stays as
+/// sent.
+fn stamp(catalog: &mut CatalogSnapshot, peer: RemotePeer) {
+    if peer == RemotePeer::Ngterm {
+        return;
+    }
+    for session in catalog
+        .workspaces
+        .iter_mut()
+        .flat_map(|workspace| workspace.sessions.iter_mut())
+    {
+        let fields = &mut session.fields;
+        let endpoints = session
+            .panes
+            .iter_mut()
+            .map(|pane| &mut pane.endpoint)
+            .chain(fields.scratch.as_mut().map(|scratch| &mut scratch.pane.endpoint))
+            .chain(fields.page.as_mut().map(|page| &mut page.endpoint));
+        for endpoint in endpoints {
+            endpoint.peer = Some(peer);
+        }
     }
 }
 

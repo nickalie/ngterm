@@ -4,8 +4,9 @@ use ngterm_proto::CatalogVersions;
 use uuid::Uuid;
 
 use super::{CatalogState, CatalogStream, version_refusal};
-use crate::catalog::fixture::{CATALOG, session, snapshot, versions, workspace};
-use crate::catalog::frames::{self, CatalogFrame, CatalogHello};
+use crate::catalog::fixture::{CATALOG, page_row, pane, session, snapshot, versions, workspace};
+use crate::catalog::frames::{self, CatalogChange, CatalogFrame, CatalogHello, CatalogScratch};
+use crate::remote::peer::RemotePeer;
 
 fn bound(_: Uuid) -> bool {
     true
@@ -64,6 +65,80 @@ fn an_origin_without_a_catalog_is_named_by_what_it_runs() {
         Some("box speaks presentation 0, this Mac speaks presentation 1")
     );
     assert_eq!(version_refusal("box", Some(&versions()), None), None);
+}
+
+#[test]
+fn an_agterm_origin_without_a_catalog_is_refused_in_upstreams_words() {
+    let app = ngterm_proto::AppIdentity {
+        version: "0.42.3".to_owned(),
+        commit: None,
+    };
+    assert_eq!(
+        version_refusal("agterm:studio", None, Some(&app)).as_deref(),
+        Some(
+            "agterm:studio runs agterm 0.42.3 without a catalog, a Mac app rather than agterm-server; a remote window \
+             needs agterm-server"
+        )
+    );
+    assert_eq!(
+        version_refusal("agterm:studio", None, None).as_deref(),
+        Some(
+            "agterm:studio runs an agterm without a catalog, a Mac app rather than agterm-server; a remote window \
+             needs agterm-server"
+        )
+    );
+    assert_eq!(version_refusal("agterm:studio", Some(&versions()), None), None);
+}
+
+/// Every endpoint of `stream`'s catalog, with its peer.
+fn peers(stream: &CatalogStream) -> Vec<Option<RemotePeer>> {
+    let sessions = stream
+        .catalog()
+        .unwrap()
+        .workspaces
+        .iter()
+        .flat_map(|w| w.sessions.iter());
+    sessions
+        .flat_map(|session| {
+            let fields = &session.fields;
+            session
+                .panes
+                .iter()
+                .map(|pane| pane.endpoint.peer)
+                .chain(fields.scratch.as_ref().map(|scratch| scratch.pane.endpoint.peer))
+                .chain(fields.page.as_ref().map(|page| page.endpoint.peer))
+                .collect::<Vec<_>>()
+        })
+        .collect()
+}
+
+#[test]
+fn an_agterm_servers_catalog_attaches_every_pane_scratch_and_page_through_agterm() {
+    let mut scratched = session("a");
+    scratched.fields.scratch = Some(CatalogScratch {
+        pane: pane(),
+        shown: false,
+    });
+    let space = Uuid::new_v4();
+    let whole = snapshot(vec![workspace(space, "w", vec![scratched, page_row()])]);
+    for (host, peer) in [("agterm:studio", Some(RemotePeer::Agterm)), ("studio", None)] {
+        let mut stream = CatalogStream::new(host);
+        stream.receive(CatalogFrame::Snapshot(whole.clone()), &mut bound);
+        assert_eq!(peers(&stream), [peer; 3], "{host}");
+        stream.receive(
+            CatalogFrame::Delta {
+                epoch: "e1".to_owned(),
+                rev: 1,
+                change: CatalogChange::SessionAdded {
+                    session: session("b"),
+                    workspace: space,
+                    index: 2,
+                },
+            },
+            &mut bound,
+        );
+        assert_eq!(peers(&stream), [peer; 4], "{host}: a delta's session too");
+    }
 }
 
 #[test]

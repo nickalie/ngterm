@@ -787,3 +787,71 @@ fn a_gesture_in_a_closed_remote_window_sends_nothing() {
     );
     assert!(remote.runner.operations().is_empty());
 }
+
+// MARK: - an agterm-server
+
+/// agterm-server's `version` (upstream's `ControlResult`): no `conformance` block, which only this build adds.
+fn agterm_server_version() -> Value {
+    json!({"ok": true, "result": {
+        "app": {"version": "0.42.3", "commit": "0a844715"}, "headless": true,
+        "versions": {"server": "0.42.3", "protocol": 1, "catalog": 1}
+    }})
+}
+
+#[test]
+fn a_remote_window_onto_an_agterm_server_speaks_agtermctl_and_attaches_through_its_zmx() {
+    let mut remote = Remote::new(&agterm_server_version());
+    let response = remote.open("agterm:studio");
+    remote.window = answered_id(&response).unwrap_or_else(|| panic!("{response:?}"));
+    remote.settle();
+    let probe = remote
+        .runner
+        .lines()
+        .into_iter()
+        .find(|line| line.contains("version"))
+        .unwrap();
+    assert!(
+        probe.contains("agtermctl version --json") && !probe.contains("ngtermctl"),
+        "{probe}"
+    );
+    let tail = crate::remote::ssh::catalog_tail(crate::remote::origin::OriginForm {
+        shell: crate::remote::origin::OriginShell::Posix,
+        peer: crate::remote::peer::RemotePeer::Agterm,
+    });
+    let script = remote.link().0.borrow().argv.last().unwrap().clone();
+    let quoted = crate::command_restore::shell_quoted_line(&[tail.as_str()]);
+    assert!(script == tail || script.contains(&quoted), "{script}");
+
+    let identity = Uuid::new_v4();
+    let daemon = format!("agterm-{}", identity.simple());
+    let build = session_with(
+        Uuid::new_v4(),
+        "build",
+        vec![catalog::pane_with(identity, Some(&daemon))],
+    );
+    remote.snapshot(snapshot(vec![workspace(Uuid::new_v4(), "w", vec![build.clone()])]));
+    assert_eq!(remote.state(), CatalogState::Connected);
+    let attach = readable(remote.row(build.id()).launch.command.as_deref().unwrap());
+    assert!(attach.contains(&daemon) && attach.contains("ZMX_DIR"), "{attach}");
+    assert!(!attach.contains(crate::live::DIRECTORY_VARIABLE), "{attach}");
+
+    let row = wire(build.id());
+    let response = remote.fixture.send(
+        session_cmd(SessionCmd::Rename),
+        Some(&row),
+        args(|a| a.name = Some("renamed".to_owned())),
+    );
+    assert!(response.ok, "{response:?}");
+    let operations = remote.runner.operations();
+    assert_eq!(operations.len(), 1, "{operations:?}");
+    assert!(
+        operations[0].contains(&format!("agtermctl session rename --target {row} --op-id")),
+        "{}",
+        operations[0]
+    );
+    assert!(
+        operations[0].ends_with("--epoch e1 --json -- renamed"),
+        "{}",
+        operations[0]
+    );
+}

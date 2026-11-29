@@ -2,7 +2,7 @@
 viewer-run`, with no `/bin/sh` and no zmx on this machine, and hand the Mac the same attach line a Unix viewer does.
 
 Windows runs no unprivileged sshd, so the far side is an `ssh.exe` stand-in first on the instance's PATH (distlib's
-script launcher over Python, as `tests/cli/test_cli_only.py`'s): it records each argv and answers as agterm v0.41.1's
+script launcher over Python, as `tests/cli/test_cli_only.py`'s): it records each argv and answers as agterm v0.42.3's
 Mac does over ssh: the listing under its marker line (`fake_agterm`'s shape), a presentation stream that waits for the
 viewer to hang up, and an attach that prints the daemon it reached and waits for input.
 

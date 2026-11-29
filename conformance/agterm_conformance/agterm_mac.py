@@ -1,8 +1,9 @@
 """A Mac running upstream agterm, as a viewer reaches it over ssh: a `loopback_ssh.LoopbackMachine` whose HOME's
 `.local/bin` holds the stand-in `agtermctl` and whose app bundle holds its `zmx` (`fake_agterm`). The test sets what the
-app shows (`add_session`), reads what the viewer ran there (`calls`) and drives the presentation stream (`push`,
-`received`). A machine may also have ngterm installed beside it (`install_ngtermctl`), answering for another instance
-of the build under test."""
+app shows (`add_session`, `add_page`), reads what the viewer ran there (`calls`) and drives the presentation stream
+(`push`, `received`). A machine may also have ngterm installed beside it (`install_ngtermctl`), answering for another
+instance of the build under test, or run agterm-server instead of the Mac app (`AgtermWorld.agterm_server`), which
+serves a remote window's catalog stream (`catalog_received`)."""
 
 from __future__ import annotations
 
@@ -24,7 +25,7 @@ LISTING_HEADER = "ngterm-peer: agterm"
 
 
 class AgtermMac:
-    def __init__(self, machine: LoopbackMachine) -> None:
+    def __init__(self, machine: LoopbackMachine, headless: bool = False) -> None:
         self.machine = machine
         self.directory = machine.directory
         self.app = self.directory / "agterm.app"
@@ -46,6 +47,10 @@ class AgtermMac:
                 "workspace": {"id": str(uuid.uuid4()).upper(), "name": "work"},
                 "sessions": [],
                 "daemons": [],
+                "pages": [],
+                "headless": headless,
+                "epoch": uuid.uuid4().hex,
+                "catalogID": str(uuid.uuid4()).upper(),
             }
         )
 
@@ -123,6 +128,24 @@ class AgtermMac:
         self._save(state)
         return session
 
+    def add_page(self, name: str, parent: dict[str, Any] | None = None) -> dict[str, Any]:
+        """A page of the app's, a companion of `parent` when given; it owns no daemon."""
+        state = self.state()
+        page: dict[str, Any] = {
+            "id": str(uuid.uuid4()).upper(),
+            "name": name,
+            "windowID": state["window"]["id"],
+            "windowName": state["window"]["name"],
+            "workspaceID": state["workspace"]["id"],
+            "workspaceName": state["workspace"]["name"],
+            "cwd": "/Users/me",
+        }
+        if parent is not None:
+            page["parent"] = parent["id"]
+        state["pages"].append(page)
+        self._save(state)
+        return page
+
     def session(self, session_id: str) -> dict[str, Any] | None:
         return next((s for s in self.state()["sessions"] if s["id"] == session_id), None)
 
@@ -137,7 +160,7 @@ class AgtermMac:
         self.update(lambda state: state.update(vanished=[*state.get("vanished", []), *gone]))
 
     def remove_all(self) -> None:
-        self.update(lambda state: state.update(sessions=[], daemons=[], vanished=[]))
+        self.update(lambda state: state.update(sessions=[], daemons=[], vanished=[], pages=[]))
 
     @staticmethod
     def pane_identity(daemon: str) -> str:
@@ -188,6 +211,15 @@ class AgtermMac:
         with open(path, "a", encoding="utf-8") as pending:
             pending.write(json.dumps({"kind": kind, **payload}) + "\n")
 
+    # -- the catalog stream of an agterm-server
+
+    def catalog_received(self) -> list[dict[str, Any]]:
+        path = self.directory / "catalog.received.jsonl"
+        try:
+            return [json.loads(line) for line in path.read_text().splitlines() if line.strip()]
+        except FileNotFoundError:
+            return []
+
     # -- ngterm beside it
 
     def install_ngtermctl(self, ctl: Path, state_dir: Path) -> None:
@@ -221,6 +253,10 @@ class AgtermWorld:
 
     def agterm_mac(self, alias: str) -> AgtermMac:
         return AgtermMac(self.machine(alias))
+
+    def agterm_server(self, alias: str) -> AgtermMac:
+        """A machine running agterm-server, not the Mac app: its listing says `headless` and it serves a catalog."""
+        return AgtermMac(self.machine(alias), headless=True)
 
     def stop(self) -> None:
         for machine in self.machines:

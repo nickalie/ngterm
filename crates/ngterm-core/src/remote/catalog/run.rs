@@ -9,7 +9,7 @@ use std::collections::{HashMap, HashSet};
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 
-use ngterm_proto::{ControlRemoteWindow, ControlResult, Request, Response, VersionResult};
+use ngterm_proto::{AppIdentity, CatalogVersions, ControlRemoteWindow, ControlResult, Request, Response};
 use uuid::Uuid;
 
 use super::actions::RemoteActions;
@@ -25,7 +25,6 @@ use crate::live::lead::LeadAttachment;
 use crate::model::{AppStore, CatalogBinding, CatalogRowCommands, CatalogRowContext, Session};
 use crate::pane_env::uuid_string;
 use crate::remote::client::{LinkKey, PresentationLink, PresentationTransport};
-use crate::remote::peer::RemotePeer;
 use crate::remote::ssh::{self, PaneLabel};
 use crate::remote::tree::{self, RemoteCommandResult, RemoteCommandRunner};
 use crate::remote::viewer::{Answer, run_off_thread, take_answer};
@@ -45,6 +44,16 @@ const POOL_EXIT_DEADLINE: Duration = Duration::from_secs(5);
 
 const OPEN_REQUIRES_HOST: &str = "window.remote.open requires a host";
 const NOT_A_HOST: &str = "window.remote.open: not a host ssh can be given";
+
+/// What the window reads of its server's `version`: only an ngterm adds the `conformance` block, so an agterm-server's
+/// answer is read without it (upstream's optional `ControlResult` fields).
+#[derive(Debug, Default, serde::Deserialize)]
+struct ProbeAnswer {
+    #[serde(default)]
+    app: Option<AppIdentity>,
+    #[serde(default)]
+    versions: Option<CatalogVersions>,
+}
 
 /// One remote window's connection.
 pub(crate) struct CatalogRun {
@@ -117,7 +126,7 @@ impl CatalogRun {
         if self.probe.is_some() || self.link.is_some() || self.stream.state().is_refused() {
             return;
         }
-        let Ok(argv) = ssh::control_command(self.stream.host(), RemotePeer::Ngterm, &["version"]) else {
+        let Ok(argv) = ssh::control_command(self.stream.host(), self.stream.peer(), &["version"]) else {
             self.stream.refuse(NOT_A_HOST.to_owned());
             return;
         };
@@ -138,17 +147,18 @@ impl CatalogRun {
     /// and one that did not answer is retried.
     fn probed(&mut self, result: &RemoteCommandResult, transport: Option<&dyn PresentationTransport>, now: Instant) {
         let reply = (result.status == 0)
-            .then(|| serde_json::from_str::<Response<VersionResult>>(result.stdout.trim()).ok())
+            .then(|| serde_json::from_str::<Response<ProbeAnswer>>(result.stdout.trim()).ok())
             .flatten()
             .filter(|reply| reply.ok);
         let Some(reply) = reply else {
             self.lost(self.no_answer(), now);
             return;
         };
-        let version = reply.result;
-        let versions = version.as_ref().and_then(|version| version.versions.as_ref());
-        let app = version.as_ref().map(|version| &version.app);
-        if self.stream.check_versions(versions, app) {
+        let version = reply.result.unwrap_or_default();
+        if self
+            .stream
+            .check_versions(version.versions.as_ref(), version.app.as_ref())
+        {
             self.open(transport, now);
         }
     }

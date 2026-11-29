@@ -21,7 +21,7 @@ use crate::catalog::frames::CatalogSnapshot;
 use crate::catalog::operations::{CatalogPosition, outcome};
 use crate::pane_env::uuid_string;
 use crate::remote::origin_replies::COMPANION_DEADLINE;
-use crate::remote::peer::RemotePeer;
+use crate::remote::peer;
 use crate::remote::ssh;
 use crate::remote::tree::RemoteCommandRunner;
 use crate::remote::viewer::{Answer, take_answer};
@@ -622,9 +622,10 @@ fn typed_result(reply: &Response) -> Option<ControlResult> {
         .and_then(|result: Value| serde_json::from_value(result).ok())
 }
 
-/// The ssh line that runs `ngtermctl WORDS -- OPERANDS` on `host`'s `ngterm-headless`.
+/// The ssh line that runs `ngtermctl WORDS -- OPERANDS` on `host`'s `ngterm-headless`, or `agtermctl` on an
+/// agterm-server the host pins.
 fn command<S: AsRef<str>, O: AsRef<str>>(host: &str, words: &[S], operands: &[O]) -> Option<Vec<String>> {
-    ssh::control_command_with_operands(host, RemotePeer::Ngterm, words, operands).ok()
+    ssh::control_command_with_operands(host, peer::window_peer(host), words, operands).ok()
 }
 
 fn contains(catalog: &CatalogSnapshot, target: RemoteOperationTarget) -> bool {

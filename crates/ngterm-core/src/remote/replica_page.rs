@@ -96,7 +96,9 @@ pub(crate) fn replica_source(source: &PresentationPageSource) -> Option<HtmlSour
     };
     match source {
         PresentationPageSource::File { path, .. } => Some(replica(path, ReplicaContent::Html)),
-        PresentationPageSource::Url { address } => crate::html::web_url(address).map(HtmlSource::Url),
+        PresentationPageSource::Url { address } | PresentationPageSource::Forwarded { address } => {
+            crate::html::web_url(address).map(HtmlSource::Url)
+        }
         PresentationPageSource::Image { path, width, height } => Some(replica(
             path,
             ReplicaContent::Image {
@@ -478,6 +480,13 @@ impl Core {
                     return Err(failure);
                 }
                 None
+            }
+            PresentationPageSource::Forwarded { address } => {
+                if !crate::html::is_loopback(address) {
+                    return Err(INVALID_URL.to_owned());
+                }
+                let origin_host = found.remote_host().ok_or(ORIGIN_UNREACHABLE)?.to_owned();
+                return self.start_tunnel(page, session, origin_host, address);
             }
             // every other page fetches its files over a channel of its own
             _ => Some(

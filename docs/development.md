@@ -1132,6 +1132,12 @@ mobile core over its own ssh channels, and each only sends that Mac the command 
   (`crates/ngterm-core/src/remote/not_live.rs`): a second ssh call on desktop, the same connection on mobile. Its answer
   goes on that app's part as `restore` in `live tree HOST --json`; outside Live sessions mode the text form, the picker
   and the phone apps add a line saying why nothing is listed and what to change on that Mac.
+- A remote window reaches an agterm-server only through the pin (`window.remote.open agterm:HOST`,
+  `crates/ngterm-core/src/remote/catalog/`): its `version` probe, catalog stream and row actions run `agtermctl`, every
+  endpoint of its catalog is stamped `agterm`, so each pane attaches through its zmx and each row's stream reaches
+  `agtermctl zmx present`, and a Mac app is refused in upstream's own words. Toward an agterm origin a viewer that shows
+  pages also lists `page.forward`, agterm's name for the loopback forward, and shows a `forwarded` page through
+  `remote/page_tunnel.rs`.
 - ssh's `ConnectTimeout` (`crates/ngterm-core/src/remote/connect_timeout.rs`): 10 s, or what `remotes.conf` sets, which
   upstream's file has not: `connect-timeout = SECONDS` for every machine, `connect-timeout DESTINATION = SECONDS` for one
   (keyed by the ssh destination, past a pin). A line that starts with the word `connect-timeout` is the setting, with or

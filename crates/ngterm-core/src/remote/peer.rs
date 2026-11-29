@@ -59,6 +59,8 @@ pub mod agterm {
     pub const CLAIM_VARIABLE: &str = "ZMX_MANAGED_CLAIM";
     /// The title prefix its zmx client reports a pane's role under (upstream's `ZmxLeadNotice.prefix`).
     pub const ROLE_TITLE_PREFIX: &str = "zmx-role;";
+    /// Its headless server, which serves a remote window's catalog.
+    pub const SERVER: &str = "agterm-server";
 }
 
 /// The session link prefix printed by each peer.
@@ -104,6 +106,13 @@ pub fn pinned(host: &str, peer: RemotePeer) -> String {
         (Some(_), _) => host.to_owned(),
         (None, rest) => format!("{}{rest}", pin_prefix(peer)),
     }
+}
+
+/// The app a remote window onto `host` reaches: its pin, else ngterm. A remote window binds to a headless server, which
+/// no listing finds, so only an `agterm:HOST` pin reaches an agterm-server.
+#[must_use]
+pub fn window_peer(host: &str) -> RemotePeer {
+    destination(host).0.unwrap_or_default()
 }
 
 /// What was learned about each host in this process.
@@ -399,6 +408,14 @@ mod tests {
         assert_eq!(pinned("me@studio", RemotePeer::Ngterm), "ngterm:me@studio");
         assert_eq!(pinned("studio", RemotePeer::Agterm), "agterm:studio");
         assert_eq!(pinned("agterm:studio", RemotePeer::Ngterm), "agterm:studio");
+    }
+
+    #[test]
+    fn a_remote_window_reaches_agterm_only_through_a_pin() {
+        learn("peer-test-window", RemotePeer::Agterm);
+        assert_eq!(window_peer("peer-test-window"), RemotePeer::Ngterm);
+        assert_eq!(window_peer("agterm:peer-test-window"), RemotePeer::Agterm);
+        assert_eq!(window_peer("ngterm:peer-test-window"), RemotePeer::Ngterm);
     }
 
     #[test]

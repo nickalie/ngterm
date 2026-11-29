@@ -652,14 +652,20 @@ pub enum PresentationPageSource {
     Document {
         path: String,
     },
+    /// A URL on an agterm-server's own loopback, which the presenter reaches through an ssh forward it opens
+    /// (`{"forwarded": {"_0": <address>}}`); sent only to a presenter listing [`super::hub::PAGE_FORWARD_KIND`].
+    Forwarded {
+        #[serde(rename = "_0")]
+        address: String,
+    },
 }
 
 impl PresentationPageSource {
     /// Whether the presenter fetches this page over a page channel, which a single-use claim opens (upstream's
-    /// `usesChannel`): every page but a URL page.
+    /// `usesChannel`): every page but a URL page, forwarded or not.
     #[must_use]
     pub fn uses_channel(&self) -> bool {
-        !matches!(self, Self::Url { .. })
+        !matches!(self, Self::Url { .. } | Self::Forwarded { .. })
     }
 
     /// Whether the presenter builds this page from fetched bytes rather than loading it as HTML (upstream's
@@ -2393,8 +2399,21 @@ mod tests {
             path: "/a.html".to_owned(),
             grant_root: None,
         };
+        let forwarded = PresentationPageSource::Forwarded {
+            address: "http://127.0.0.1:3000/".to_owned(),
+        };
+        assert_eq!(
+            source(forwarded.clone()),
+            json!({"forwarded": {"_0": "http://127.0.0.1:3000/"}})
+        );
+        assert_eq!(
+            serde_json::from_value::<PresentationPageSource>(json!({"forwarded": {"_0": "http://127.0.0.1:3000/"}}))
+                .unwrap(),
+            forwarded
+        );
         for (source, channel, content) in [
             (url, false, false),
+            (forwarded, false, false),
             (file, true, false),
             (image_source(), true, true),
             (markdown, true, true),

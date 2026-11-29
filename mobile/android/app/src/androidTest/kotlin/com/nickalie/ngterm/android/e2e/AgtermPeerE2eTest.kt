@@ -53,7 +53,7 @@ import java.io.File
  * machine beside it shows no badge and keeps Chat view in its session's menus. The stand-in's pane runs no agent, so
  * the missing Show chat switch of an agterm agent pane is `ChatModeTest`'s (its agterm case), not this test's.
  *
- * The agterm machine is the conformance suite's stand-in for agterm v0.41.1
+ * The agterm machine is the conformance suite's stand-in for agterm v0.42.3
  * (`conformance/agterm_conformance/fake_agterm.py`: its `agtermctl` and its `zmx`, answering as upstream's sources and
  * fixtures say) behind the private `sshd` that `scripts/test-android-e2e.sh` starts, on a port of its own whose logins
  * see only agterm ([AGTERM_PORT]); the script seeds it with the session [SESSION]. The ngterm machine is the script's
