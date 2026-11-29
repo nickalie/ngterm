@@ -43,8 +43,10 @@ import java.io.File
  * Claude Code started in its shell and a message sent from its chat. With the setting off, no session menu offers Chat
  * view (the session bar's More, a phone's attached list's row, the machine's session row), and the agent's pane shows
  * its terminal with no Show chat or Show terminal switch. With the setting on again, the item and the chat come back
- * with the message in it and with no reconnect, and the session's More still turns chat view off for that session
- * alone; that choice of the session holds through the setting going off and on again.
+ * with the message in it, and the session's More still turns chat view off for that session alone; that choice of the
+ * session holds through the setting going off and on again. Each open of the session must show no Connecting or
+ * Reconnecting sign. A phone closes the session to go to Settings, so this watch cannot see a link that drops and
+ * comes back while the session is closed.
  *
  * The agent is the mobile e2e's stand-in Claude Code (`e2e-claude`), and the machine is the private `ngterm-headless`
  * behind the private `sshd` that `scripts/test-android-e2e.sh` starts; without the script's arguments the test is
@@ -258,7 +260,7 @@ class ChatViewSettingE2eTest {
         compose.waitUntil(CONNECT_WAIT_MS) { nodes(hasText(text(R.string.machine_sessions_end))) == 0 }
     }
 
-    // waits for [done], and fails as soon as the session shows that it connects again
+    // waits for [done], and fails as soon as the open session shows a Connecting or Reconnecting sign
     private fun awaitWithNoReconnect(done: () -> Boolean) {
         compose.waitUntil(CONNECT_WAIT_MS) {
             assertEquals("the session reconnected:\n${screenText()}", 0, reconnectSigns())

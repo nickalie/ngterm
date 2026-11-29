@@ -2,9 +2,10 @@ import XCTest
 
 /// Settings' Agent chat view turned off and on again while a session shows its agent's chat (the app's
 /// `FakeChatWorld` on the fake core's `split`): off, the session's More has no Chat view and the pane shows its
-/// terminal with no view switch; on again, Chat view and the chat come back with the catch-up and no reconnect, and the
-/// session's More still turns the chat off for that session alone, a choice that holds through the setting going off
-/// and on again.
+/// terminal with no view switch; on again, Chat view and the chat come back with the catch-up, and the session's More
+/// still turns the chat off for that session alone, a choice that holds through the setting going off and on again.
+/// Each open of the session must show no "Reconnecting to" strip. A phone closes the session to go to Settings, so
+/// this watch cannot see a link that drops and comes back while the session is closed.
 internal final class ChatViewSettingTests: XCTestCase {
     // how many reads, a beat apart, a view that should stay away is watched for
     private static let steadyReads = 12
@@ -105,7 +106,7 @@ internal final class ChatViewSettingTests: XCTestCase {
     }
 
     @MainActor
-    internal func testTheSettingOffTakesTheChatAndItsItemAwayAndOnBringsThemBackWithNoReconnect() {
+    internal func testTheSettingOffTakesTheChatAndItsItemAwayAndOnBringsThemBack() {
         let app = FakeApp.launch(withKey: true, arguments: ["-ngterm-fake-session", "-ngterm-fake-chat"], for: self)
         FakeApp.showMachines(in: app)
         Self.openSession(in: app)
