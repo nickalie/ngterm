@@ -79,7 +79,7 @@ impl WaitDependencies for LiveWait {
 /// Ends a wait at its deadline even while a socket call is blocked, which the poll loop's own deadline check cannot
 /// reach: the client has no receive timeout and the app may never answer (upstream's `SessionWaitWatchdog`). A
 /// dedicated thread, so nothing else can starve it. It fires [`Watchdog::GRACE`] after the deadline, so a wait whose
-/// server answers always times out through its own loop and ends the process normally.
+/// server answers in time times out through its own loop and ends the process normally.
 pub(crate) struct Watchdog {
     /// Dropping it wakes the thread without firing.
     cancel: Option<mpsc::Sender<()>>,
@@ -87,18 +87,20 @@ pub(crate) struct Watchdog {
 }
 
 impl Watchdog {
-    /// How long past a deadline the watchdog waits for the loop, which reaches it one send late at most.
+    /// How long past a deadline the watchdog waits for the loop, which a server answering in time lets it reach well
+    /// within it.
     const GRACE: Duration = Duration::from_secs(1);
 
     /// Runs `fire` once `deadline` and [`Self::GRACE`] have passed, unless [`Self::cancel`] comes first. Only a loop
-    /// stuck in a send reaches it: `std::process::exit` from this thread is `ExitProcess` on Windows, which skips the
-    /// exit handlers, so a race with the loop would also lose the process's coverage profile.
+    /// stuck in, or slowed past [`Self::GRACE`] by, its sends reaches it: `std::process::exit` from this thread is
+    /// `ExitProcess` on Windows, which skips the exit handlers, so a race with the loop would also lose the process's
+    /// coverage profile.
     pub(crate) fn past(deadline: Duration, fire: impl FnOnce() + Send + 'static) -> Self {
         Self::start(deadline.saturating_add(Self::GRACE), fire)
     }
 
     /// Runs `fire` once `after` has passed, unless [`Self::cancel`] comes first.
-    pub(crate) fn start(after: Duration, fire: impl FnOnce() + Send + 'static) -> Self {
+    fn start(after: Duration, fire: impl FnOnce() + Send + 'static) -> Self {
         let (cancel, cancelled) = mpsc::channel::<()>();
         let thread = std::thread::spawn(move || {
             if matches!(cancelled.recv_timeout(after), Err(RecvTimeoutError::Timeout)) {
