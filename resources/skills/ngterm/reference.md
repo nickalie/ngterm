@@ -1230,8 +1230,9 @@ error keeps those names for compatibility.
   A headless origin (`ngterm-headless`) has no web views: it creates the page companion all the same, and the
   machine presenting the parent (see Remote sessions) attaches it under its row at once, unselected, as `live
   attach` would; a mirror or a presenter too old for it attaches it with `live attach`. A headless origin refuses a
-  loopback `--url` companion (`a loopback page companion would load on the viewing Mac, not here: open it with
-  --pane or session-wide instead`): open such a page with `--pane` or session-wide, which forwards it.
+  loopback `--url` page row, from `session companion page` and `session page` alike (`a page on ngterm-headless's
+  loopback cannot be a page session: no Mac would reach it`): open such a page with `--pane` or session-wide, which
+  forwards it.
   The page and the row end together: when the page closes itself (`window.close()`, a submit) or
   `session overlay close` runs on it, the row closes at once. The strip's close button and ⌘W close it like
   any session, with the close confirmation setting and the grace-period undo. A page companion is never
