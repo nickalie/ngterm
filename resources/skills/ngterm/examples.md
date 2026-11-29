@@ -191,7 +191,7 @@ holds the pane the shortcut fired from, so `session type --pane "$AGT_PANE"` typ
 Run a command AS the session's process (closes when it exits, no echoed command line):
 
 ```bash
-ngtermctl session new --command "ssh host -p 22"     # a default-PATH binary, no echoed command line; runs as /bin/sh -c <line>
+ngtermctl session new --command "ssh host -p 22"     # a default-PATH binary, no echoed command line; outside Live sessions it runs as /bin/sh -c <line> (cmd.exe /D /S /C on Windows)
 ngtermctl session new --command "zsh -lc 'htop'"     # Homebrew/non-default binary: --command has the app's GUI PATH, so wrap in a login shell (or use an absolute path); bare "htop" exits 127
 ngtermctl session new --command "zsh -lc 'make test'" --wait   # HOLD the row open after the command exits (press any key to close) so its final output stays readable; --wait needs --command
 ```

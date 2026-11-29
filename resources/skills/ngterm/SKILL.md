@@ -356,10 +356,10 @@ omitted when expanded).
   create (and focus) a session. Target the workspace by id/prefix (`--workspace`) OR by name
   (`--workspace-name`, mutually exclusive); add `--create-workspace` to reuse-or-create the named
   workspace when absent. `--command` runs that program as the session process instead of a login shell
-  (it runs as `/bin/sh -c <line>`, `cmd.exe /D /S /C` command text on Windows, and it gets the
-  app's GUI `PATH` — a Homebrew/non-default binary needs an absolute path or a
+  (outside Live sessions it runs as `/bin/sh -c <line>`, `cmd.exe /D /S /C` command text on Windows,
+  and it gets the app's GUI `PATH` — a Homebrew/non-default binary needs an absolute path or a
   `zsh -lc '…'` wrapper, else exit 127; same caveat for `session scratch --command` and `session overlay
-  open` below);
+  open` below; in Live sessions the pane's Live shell runs it with that shell's syntax and `PATH`);
   `--wait` (with `--command`, else an error) HOLDS the session open after the command exits, showing the
   press-any-key prompt with the final output intact instead of closing (persists across restart, unlike an
   overlay's live-only wait; read back on `tree`'s `commandWait`);
