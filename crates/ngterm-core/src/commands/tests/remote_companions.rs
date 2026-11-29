@@ -829,6 +829,21 @@ fn a_page_on_the_origins_loopback_is_not_shown_here_however_it_comes() {
 }
 
 #[test]
+fn a_forwarded_page_off_the_origins_loopback_is_not_shown_here() {
+    let source = json!({"forwarded": {"_0": "https://example.com/"}});
+    let mut remote = Remote::new(vec![origin(), reply(CREATED), page_attach_from(CREATED, &source)]);
+
+    let response = remote.page_companion(page_file);
+
+    assert!(
+        error(&response).contains("could not attach it: the page cannot be shown here"),
+        "{response:?}"
+    );
+    assert!(remote.companions().is_empty());
+    assert!(remote.launcher.0.borrow().is_empty(), "no channel opened");
+}
+
+#[test]
 fn a_listed_page_row_attaches_only_under_the_one_row_showing_its_parent() {
     let page_row = json!({"id": CREATED, "name": "report", "windowID": "w1", "windowName": "main",
         "workspaceID": "ws1", "workspaceName": "work", "cwd": "/srv", "panes": [], "parent": ORIGIN,

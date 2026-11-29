@@ -88,7 +88,8 @@ const MAX_LOG_TAIL: usize = crate::html::text_page::MAX_TAIL_BYTES + 1;
 
 /// How a page another machine opened is shown here (upstream's `replicaSource`): a file page from its replica scheme,
 /// an image, Markdown, text or document page as a replica of its kind built from its fetched bytes, a URL page
-/// directly; `None` for an address that is no web URL.
+/// directly; `None` for an address that is no web URL and for a forwarded page, which the viewer's own forward
+/// rewrites to a URL first.
 pub(crate) fn replica_source(source: &PresentationPageSource) -> Option<HtmlSource> {
     let replica = |path: &str, content: ReplicaContent| HtmlSource::Replica {
         path: path.to_owned(),
@@ -96,9 +97,8 @@ pub(crate) fn replica_source(source: &PresentationPageSource) -> Option<HtmlSour
     };
     match source {
         PresentationPageSource::File { path, .. } => Some(replica(path, ReplicaContent::Html)),
-        PresentationPageSource::Url { address } | PresentationPageSource::Forwarded { address } => {
-            crate::html::web_url(address).map(HtmlSource::Url)
-        }
+        PresentationPageSource::Url { address } => crate::html::web_url(address).map(HtmlSource::Url),
+        PresentationPageSource::Forwarded { .. } => None,
         PresentationPageSource::Image { path, width, height } => Some(replica(
             path,
             ReplicaContent::Image {

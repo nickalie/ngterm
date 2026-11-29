@@ -22,7 +22,8 @@
 //! A row attached from a host keeps the peer its endpoint was stamped with: every later command for that row, and its
 //! relaunch, go to that app, whichever one a later listing of the host finds. A new session asked of a host from the
 //! picker goes to the app the picker's listing found. Only a command with neither follows what the host's last
-//! unpinned listing found ([`peer_of`]).
+//! unpinned listing found ([`peer_of`]). A remote window, its probe and catalog stream included, follows only its
+//! pin: it reaches agterm only through an `agterm:HOST` pin, whatever a listing learned ([`window_peer`]).
 //!
 //! An agterm origin lacks what is this build's own ([`Capabilities`]), and the frontends say so where it shows.
 
@@ -113,8 +114,8 @@ pub fn pinned(host: &str, peer: RemotePeer) -> String {
     }
 }
 
-/// The app a remote window onto `host` reaches: its pin, else ngterm. A remote window binds to a headless server, which
-/// no listing finds, so only an `agterm:HOST` pin reaches an agterm-server.
+/// The app a remote window onto `host` reaches: its pin, else ngterm. A remote window ignores what a listing learned,
+/// so only an `agterm:HOST` pin reaches an agterm-server.
 #[must_use]
 pub fn window_peer(host: &str) -> RemotePeer {
     destination(host).0.unwrap_or_default()
@@ -124,7 +125,7 @@ pub fn window_peer(host: &str) -> RemotePeer {
 static LEARNED: LazyLock<Mutex<HashMap<String, RemotePeer>>> = LazyLock::new(Mutex::default);
 
 /// The app a command for no bound row of `host` goes to: its pin, else what its last listing found, else ngterm. A bound
-/// row's commands go to its endpoint's peer instead.
+/// row's commands go to its endpoint's peer instead, and a remote window's go to [`window_peer`].
 #[must_use]
 pub fn peer_of(host: &str) -> RemotePeer {
     if let (Some(pinned), _) = destination(host) {

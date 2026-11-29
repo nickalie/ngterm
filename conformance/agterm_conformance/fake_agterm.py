@@ -239,21 +239,18 @@ def _pane_identity(daemon: str) -> str:
     return str(uuid.UUID(daemon.removeprefix("agterm-"))).upper()
 
 
-def _catalog_fields(state, session) -> dict:
+def _catalog_fields(session) -> dict:
     """`CatalogSessionFields` of a live session: its resolved name, its manual one, its primary pane and its split."""
-    split = len(session["panes"]) > 1
-    fields = {
+    layout = _layout(session)
+    split = {key: layout[key] for key in ("primary", "shown", "axis") if key in layout}
+    return {
         "id": session["id"],
         "name": session["name"],
         "customName": session.get("customName", session["name"]),
         "cwd": session["cwd"],
-        "primary": _pane_identity(session["panes"][0]["daemon"]),
-        "shown": split,
+        **split,
         "lifecycle": "live",
     }
-    if split:
-        fields["axis"] = session.get("splitAxis", "horizontal")
-    return fields
 
 
 def _catalog_session(state, session) -> dict:
@@ -261,7 +258,7 @@ def _catalog_session(state, session) -> dict:
         {"identity": _pane_identity(pane["daemon"]), "daemon": pane["daemon"], "endpoint": _endpoint(state)}
         for pane in session["panes"]
     ]
-    return {**_catalog_fields(state, session), "panes": panes}
+    return {**_catalog_fields(session), "panes": panes}
 
 
 def catalog_snapshot(state) -> dict:
@@ -302,7 +299,7 @@ def _rename_operation(machine: Machine, state, words: list[str]) -> int:
     session["name"] = session["customName"] = operands[0]
     state["catalogRev"] = state.get("catalogRev", 0) + 1
     delta = {"kind": "session.changed", "epoch": state["epoch"], "rev": state["catalogRev"],
-             "session": _catalog_fields(state, session)}
+             "session": _catalog_fields(session)}
     machine.save(state)
     with open(machine.directory / "catalog.push.jsonl", "a", encoding="utf-8") as pending:
         pending.write(_encode(delta) + "\n")
@@ -349,6 +346,13 @@ def catalog_subscribe(machine: Machine) -> int:
         done.set()
 
     threading.Thread(target=reader, daemon=True).start()
+    _tail_push(push, offset, done, greeted, CATALOG_PING_SECONDS, send, lambda: send({"kind": "ping"}))
+    return 0
+
+
+def _tail_push(push, offset: int, done, greeted, ping_seconds: float, send_frame, send_ping) -> None:
+    """Sends each frame appended to `push` past `offset`, and a ping every `ping_seconds`, until `done`; nothing goes
+    out before `greeted`, so what a test pushes meanwhile waits in the file."""
     last_ping = time.monotonic()
     while not done.wait(PUSH_POLL):
         if not greeted.is_set():
@@ -361,11 +365,10 @@ def catalog_subscribe(machine: Machine) -> int:
         offset += len(complete)
         for line in complete.decode().splitlines():
             if line.strip():
-                send(json.loads(line))
-        if time.monotonic() - last_ping >= CATALOG_PING_SECONDS:
-            send({"kind": "ping"})
+                send_frame(json.loads(line))
+        if time.monotonic() - last_ping >= ping_seconds:
+            send_ping()
             last_ping = time.monotonic()
-    return 0
 
 
 def _accepted_shapes(kinds: list[str]) -> set[str]:
@@ -391,7 +394,7 @@ def _decodable(payload: dict, accepted: set[str]) -> dict:
 
 
 def _layout(session) -> dict:
-    panes = [str(uuid.UUID(pane["daemon"].removeprefix("agterm-"))).upper() for pane in session["panes"]]
+    panes = [_pane_identity(pane["daemon"]) for pane in session["panes"]]
     layout = {"panes": panes, "primary": panes[0], "shown": len(panes) > 1}
     if len(panes) > 1:
         layout["axis"] = session.get("splitAxis", "horizontal")
@@ -457,25 +460,11 @@ def present(machine: Machine, state, session_id: str) -> int:
                 send("presenter.granted")
         done.set()
 
+    def send_pushed(body: dict) -> None:
+        send(body.pop("kind"), **body)
+
     threading.Thread(target=reader, daemon=True).start()
-    last_ping = time.monotonic()
-    while not done.wait(PUSH_POLL):
-        if not greeted.is_set():
-            # what a test pushes meanwhile stays in the file, from `offset`, until the handshake is out
-            last_ping = time.monotonic()
-            continue
-        with open(push, "rb") as pending:
-            pending.seek(offset)
-            chunk = pending.read()
-        complete = chunk[: chunk.rfind(b"\n") + 1]
-        offset += len(complete)
-        for line in complete.decode().splitlines():
-            if line.strip():
-                body = json.loads(line)
-                send(body.pop("kind"), **body)
-        if time.monotonic() - last_ping >= PING_SECONDS:
-            send("ping")
-            last_ping = time.monotonic()
+    _tail_push(push, offset, done, greeted, PING_SECONDS, send_pushed, lambda: send("ping"))
     return 0
 
 
