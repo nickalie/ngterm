@@ -9,7 +9,8 @@
 #   input starts, C when a command line is accepted (through PSReadLine, when it is loaded), D with the last command's
 #   status before the next prompt; a prompt a Ctrl+C stopped (PowerShell takes one late, on a thread of its own, and
 #   shows its bare PS> in place of the prompt it stopped) is drawn again with its marks before PSReadLine reads, with
-#   the text the wrapped prompt last returned (PowerShell's own before it returned one);
+#   the text the wrapped prompt last returned to the shell (PowerShell's own before that, or for no visible text); not
+#   in a remote session, whose prompt the shell shows;
 # - OSC 7 with the working directory, in Ghostty's kitty-shell-cwd form; a Windows path is written with `/` after a
 #   leading one (`/C:/Users/me`), any other path as it is; control characters are left out of the host and the path,
 #   as Ghostty's integrations do (#14859), so a directory's name cannot end the report and start a sequence of its own;
@@ -46,8 +47,8 @@ $global:__NgtermIntegration = & {
         Pending  = $true
         # the status the due prompt read, $null before it read it
         Status   = $null
-        # the text the wrapped prompt last returned, which a redraw shows: running it again could hang where a Ctrl+C
-        # no longer stops it
+        # the text the wrapped prompt last returned when the shell ran it, which a redraw shows: running it again could
+        # hang where a Ctrl+C no longer stops it
         Text     = $null
         # whether the codex function's program failed, which its caller's $? cannot show
         CodexFailed = $false
@@ -116,6 +117,8 @@ function global:prompt {
     # first, before any statement replaces it
     $succeeded = $?
     $state = $global:__NgtermIntegration
+    # a prompt the line reader runs (InvokePrompt: Ctrl+L, a transient prompt) is not the one a redraw shows
+    $due = $state.Pending
     $state.Status = $succeeded -and -not $state.CodexFailed
     $state.CodexFailed = $false
     $exitCode = & $state.ExitCode
@@ -127,17 +130,16 @@ function global:prompt {
         try {
             -join @(& $state.Prompt)
         } catch {
-            # a prompt that fails is not drawn again: the shell's PS> and the line reader stay as they were
-            if ($_.Exception -isnot [System.Management.Automation.PipelineStoppedException]) {
-                $state.Pending = $false
-            }
+            # a prompt that fails is not drawn again: the shell's PS> and the line reader stay as they were. A stop
+            # never gets here: PowerShell sends it past every catch of a script.
+            $state.Pending = $false
             throw
         }
     } else {
         & $state.DefaultText
     }
     if ($null -ne $exitCode) { $global:LASTEXITCODE = $exitCode }
-    if ($state.Prompt) { $state.Text = $text }
+    if ($state.Prompt -and $due) { $state.Text = $text }
     $state.Pending = $false
     "$text$([char]27)]133;B$([char]7)"
 }
@@ -151,7 +153,8 @@ if ($global:__NgtermIntegration.ReadLine) {
         $remote = $Host -is [System.Management.Automation.Host.IHostSupportsInteractiveSession] -and
             $Host.IsRunspacePushed
         if ($state.Pending -and -not $remote) {
-            $text = if ($state.Prompt -and $null -ne $state.Text) { $state.Text } else { & $state.DefaultText }
+            # a prompt that draws itself (Write-Host) and returns only a space shows PowerShell's own text instead
+            $text = if ($state.Prompt -and "$($state.Text)".Trim()) { $state.Text } else { & $state.DefaultText }
             # the bare prompt's line cleared first
             [System.Console]::Write("`r$esc[K")
             & $state.Begin $state.Status (& $state.ExitCode)

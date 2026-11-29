@@ -204,6 +204,12 @@ fn wait_for_prompt(client: &mut Client, count: usize) -> usize {
 /// line feed is Ctrl+J there).
 fn type_at_prompt(pane: &Pane, client: &mut Client, count: usize, line: &str) -> TestResult {
     let reading = wait_for_prompt(client, count);
+    type_from(pane, client, reading, line)
+}
+
+/// Type `line` and Return as [`type_at_prompt`] does, with the line editor reading keys from the output offset
+/// `reading`.
+fn type_from(pane: &Pane, client: &mut Client, reading: usize, line: &str) -> TestResult {
     let (probe, rest) = line.split_at(line.chars().next().map_or(0, char::len_utf8));
     pane.write(probe.as_bytes())?;
     let deadline = Instant::now() + PATIENCE;
@@ -540,8 +546,10 @@ fn an_interrupted_powershell_replay_leaves_the_integrated_prompt() -> TestResult
 /// whose program is interrupted gets its Ctrl+C there whenever the shell takes it after the program ended, which is
 /// what made [`an_interrupted_powershell_replay_leaves_the_integrated_prompt`] fail under load. The prompt the
 /// integration wraps holds while `$hold` is set, so the Ctrl+C always lands in it, and a redraw that ran it again would
-/// hang where no Ctrl+C stops it. The redraw shows the text the wrapped prompt last returned, PowerShell's own before
-/// it returned one.
+/// hang where no Ctrl+C stops it. The redraw shows the text the wrapped prompt last returned to the shell, PowerShell's
+/// own before it returned one: not the text of a run the line editor makes (`InvokePrompt`, here through a
+/// transient-prompt key handler on Ctrl+L), which also leaves the next stopped prompt to be drawn again. A redraw
+/// writes no second D mark.
 #[test]
 fn a_ctrl_c_during_the_prompt_leaves_the_integrated_prompt() -> TestResult {
     let Some(shell) = pwsh()? else {
@@ -553,7 +561,9 @@ fn a_ctrl_c_during_the_prompt_leaves_the_integrated_prompt() -> TestResult {
     let environment = session_environment(dir.path(), &resources)?;
     let held_prompt = "$global:hold = $true ; function global:prompt { $ok = $? ; if ($global:hold) { \
                        [System.Console]::Write('<held>') ; Microsoft.PowerShell.Utility\\Start-Sleep -Seconds 600 } ; \
-                       if ($ok) { 'ok> ' } else { 'failed> ' } }";
+                       if ($global:transient) { 'transient> ' } elseif ($ok) { 'ok> ' } else { 'failed> ' } } ; \
+                       PSReadLine\\Set-PSReadLineKeyHandler -Chord Ctrl+l -ScriptBlock { $global:transient = $true ; \
+                       [Microsoft.PowerShell.PSConsoleReadLine]::InvokePrompt() ; $global:transient = $false }";
     let mut argv = vec![shell.clone()];
     argv.extend(LoginShell::Pwsh.script_flags().iter().map(|flag| (*flag).to_owned()));
     argv.push(format!("{held_prompt} ; {}", shell_integration::PWSH_LOAD));
@@ -575,13 +585,54 @@ fn a_ctrl_c_during_the_prompt_leaves_the_integrated_prompt() -> TestResult {
     )?;
     let ran = expect_raw_after(&mut client, b"\x1b]133;D;3\x07\x1b", 0);
     expect_raw_after(&mut client, b"failed> \x1b]133;B\x07", ran);
-    type_at_prompt(&pane, &mut client, 2, "$global:hold = $true")?;
-    let held = expect_raw_after(&mut client, b"\x1b]133;D;0\x07", ran);
+    wait_for_prompt(&mut client, 2);
+    pane.write(b"\x0c")?;
+    let transient = expect_raw_after(&mut client, b"\x1b]133;A\x07transient> \x1b]133;B\x07", ran);
+    type_from(&pane, &mut client, transient, "$global:hold = $true")?;
+    let held = expect_raw_after(&mut client, b"\x1b]133;D;0\x07", transient);
     let held = expect_raw_after(&mut client, b"<held>", held);
     pane.write(b"\x03")?;
     let redrawn = expect_raw_after(&mut client, b"\x1b]133;A\x07failed> \x1b]133;B\x07", held);
-    type_at_prompt(&pane, &mut client, 3, &exit_three())?;
+    assert!(
+        find_end(&client.output[..redrawn], b"\x1b]133;D", held).is_none(),
+        "the redraw wrote a second D mark: {:?}",
+        String::from_utf8_lossy(&client.output)
+    );
+    type_at_prompt(&pane, &mut client, 4, &exit_three())?;
     expect_raw_after(&mut client, b"\x1b]133;D;3\x07", redrawn);
+    pane.kill(true)?;
+    Ok(())
+}
+
+/// A prompt that draws itself (`Write-Host`) and returns only a space, so the shell adds no `PS>` of its own, is drawn
+/// again after a Ctrl+C stopped it with PowerShell's own text: the space alone would leave no prompt to see.
+#[test]
+fn a_ctrl_c_during_a_prompt_that_draws_itself_leaves_powershells_prompt() -> TestResult {
+    let Some(shell) = pwsh()? else {
+        eprintln!("SKIPPED: no pwsh on PATH");
+        return Ok(());
+    };
+    let dir = tempfile::tempdir()?;
+    let resources = staged_resources(dir.path())?;
+    let environment = session_environment(dir.path(), &resources)?;
+    let drawn_prompt = "function global:prompt { Microsoft.PowerShell.Utility\\Write-Host -NoNewline 'drawn> ' ; \
+                        if ($global:hold) { [System.Console]::Write('<held>') ; \
+                        Microsoft.PowerShell.Utility\\Start-Sleep -Seconds 600 } ; ' ' }";
+    let mut argv = vec![shell.clone()];
+    argv.extend(LoginShell::Pwsh.script_flags().iter().map(|flag| (*flag).to_owned()));
+    argv.push(format!("{drawn_prompt} ; {}", shell_integration::PWSH_LOAD));
+    let (pane, creator) = Pane::spawn(config(
+        "pwsh-prompt-drawn",
+        dir.path(),
+        session(argv, &environment, dir.path()),
+    ))?;
+    let mut client = Client::new(creator);
+    type_at_prompt(&pane, &mut client, 1, "$global:hold = $true")?;
+    let held = expect_raw_after(&mut client, b"\x1b]133;D;0\x07", 0);
+    let held = expect_raw_after(&mut client, b"<held>", held);
+    pane.write(b"\x03")?;
+    let redrawn = expect_raw_after(&mut client, b"\x1b]133;A\x07PS ", held);
+    expect_raw_after(&mut client, INPUT_MARK, redrawn);
     pane.kill(true)?;
     Ok(())
 }
@@ -626,6 +677,65 @@ fn a_failing_prompt_keeps_the_line_editor_and_its_marks() -> TestResult {
         "a failing prompt is not drawn again: {:?}",
         String::from_utf8_lossy(&client.output)
     );
+    pane.kill(true)?;
+    Ok(())
+}
+
+/// In a remote session the shell shows the remote prompt and never runs the local one, so the line editor does not draw
+/// the local prompt again over it. `Enter-PSHostProcess` into a second PowerShell the shell starts is the remote
+/// session here, as it needs no remoting endpoint; `Enter-PSSession` pushes its runspace the same way.
+#[test]
+fn a_remote_prompt_is_not_drawn_over() -> TestResult {
+    let Some(shell) = pwsh()? else {
+        eprintln!("SKIPPED: no pwsh on PATH");
+        return Ok(());
+    };
+    let dir = tempfile::tempdir()?;
+    let resources = staged_resources(dir.path())?;
+    let environment = session_environment(dir.path(), &resources)?;
+    let mut argv = vec![shell.clone()];
+    argv.extend(LoginShell::Pwsh.script_flags().iter().map(|flag| (*flag).to_owned()));
+    argv.push(format!(
+        "function global:prompt {{ 'local> ' }} ; {}",
+        shell_integration::PWSH_LOAD
+    ));
+    let (pane, creator) = Pane::spawn(config(
+        "pwsh-remote-prompt",
+        dir.path(),
+        session(argv, &environment, dir.path()),
+    ))?;
+    let mut client = Client::new(creator);
+    type_at_prompt(
+        &pane,
+        &mut client,
+        1,
+        "$target = Start-Process -FilePath (Get-Process -Id $PID).Path -ArgumentList '-NoProfile', \
+         '-NonInteractive', '-Command', 'Start-Sleep -Seconds 600' -NoNewWindow -PassThru ; \
+         while (-not (Get-PSHostProcessInfo -Id $target.Id -ErrorAction Ignore)) { Start-Sleep -Milliseconds 100 } ; \
+         Enter-PSHostProcess -Id $target.Id",
+    )?;
+    let remote = expect_raw_after(&mut client, b"]: PS ", 0);
+    let reading = if cfg!(unix) {
+        expect_raw_after(&mut client, CURSOR_QUERY, remote)
+    } else {
+        remote
+    };
+    type_from(&pane, &mut client, reading, "'remote-' + 'echo'")?;
+    let echoed = expect_raw_after(&mut client, b"remote-echo", reading);
+    assert!(
+        find_end(&client.output[..echoed], b"\x1b]133;A", remote).is_none(),
+        "the local prompt was drawn over the remote one: {:?}",
+        String::from_utf8_lossy(&client.output)
+    );
+    let remote = expect_raw_after(&mut client, b"]: PS ", echoed);
+    let reading = if cfg!(unix) {
+        expect_raw_after(&mut client, CURSOR_QUERY, remote)
+    } else {
+        remote
+    };
+    type_from(&pane, &mut client, reading, "exit")?;
+    type_at_prompt(&pane, &mut client, 2, "$target.Kill()")?;
+    wait_for_prompt(&mut client, 3);
     pane.kill(true)?;
     Ok(())
 }
