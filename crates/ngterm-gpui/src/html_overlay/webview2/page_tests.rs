@@ -2378,3 +2378,29 @@ fn every_navigation_error_names_its_reason() {
         assert_eq!(error_text(status), reason);
     }
 }
+
+#[gpui_kit::test]
+fn an_abandoned_navigation_over_a_crashed_renderer_does_not_settle_on_the_lost_documents_end(cx: &mut TestAppContext) {
+    let mut driven = realized(&url_overlay());
+    start_navigations(&mut driven, &[5], cx);
+    driven.report(Report::Committed, cx);
+    end_navigation(&mut driven, 5, 0, cx);
+    driven.report(Report::ProcessFailed { browser: false }, cx);
+    start_navigations(&mut driven, &[6], cx);
+    end_navigation(&mut driven, 6, OPERATION_CANCELED, cx);
+    assert_ne!(driven.load().0, HtmlLoadState::Loaded);
+}
+
+#[gpui_kit::test]
+fn a_replaced_navigation_that_never_showed_ends_nothing_after_the_latest_is_abandoned(cx: &mut TestAppContext) {
+    let mut driven = realized(&url_overlay());
+    start_navigations(&mut driven, &[5], cx);
+    driven.report(Report::Committed, cx);
+    start_navigations(&mut driven, &[6, 7], cx);
+    end_navigation(&mut driven, 7, OPERATION_CANCELED, cx);
+    assert_eq!(driven.load(), (HtmlLoadState::Loading, None));
+    end_navigation(&mut driven, 6, 9, cx);
+    assert_eq!(driven.load(), (HtmlLoadState::Loading, None));
+    end_navigation(&mut driven, 5, 0, cx);
+    assert_eq!(driven.load(), (HtmlLoadState::Loaded, None));
+}

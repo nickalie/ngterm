@@ -145,7 +145,6 @@ enum Settled {
 #[derive(Debug, Default)]
 struct Latest {
     id: u64,
-    committed: bool,
     abandoned: bool,
     document: Option<Document>,
 }
@@ -164,8 +163,11 @@ impl Latest {
     }
 
     fn committed(&mut self) {
-        self.committed = true;
         self.document = Some(Document { id: self.id, end: None });
+    }
+
+    fn shows_latest(&self) -> bool {
+        self.document.is_some_and(|document| document.id == self.id)
     }
 
     /// The end that settles the load when navigation `id` ends with `end`, if any: an earlier navigation ends
@@ -179,7 +181,7 @@ impl Latest {
         if id < self.id {
             return (shown && self.abandoned).then_some(Settled::Shown(end));
         }
-        if self.committed || end.success || end.status != OPERATION_CANCELED {
+        if self.shows_latest() || end.success || end.status != OPERATION_CANCELED {
             return Some(Settled::Own(end));
         }
         self.abandoned = true;
@@ -860,7 +862,12 @@ impl Page {
             } => self.completed(id, success, status, http),
             Report::ProcessFailed { browser: true } => registry::engine_ended(),
             Report::ProcessFailed { browser: false } => {
-                self.state.borrow_mut().shown_url = None;
+                let mut state = self.state.borrow_mut();
+                state.shown_url = None;
+                if let Some(latest) = state.latest.as_mut() {
+                    latest.document = None;
+                }
+                drop(state);
                 self.load_event(&LoadEvent::Terminated);
             }
             Report::CloseRequested => {
@@ -991,7 +998,8 @@ impl Page {
     /// A main-frame navigation ended: loaded (an HTTP error page is a page, as `WebKit` reads it, unless the app's own
     /// protocol refused the read), superseded, or failed; one the policy refused ended at its refusal, and one a newer
     /// navigation replaced ends nothing, however `WebView2` names its end. A newer one that ends cancelled before it
-    /// commits (a response with no document) leaves the shown document, whose end settles the load and never fails it.
+    /// commits (a response with no document) leaves the shown document, whose end settles the load; an end that is
+    /// not a success leaves that document in place rather than failing the load.
     fn completed(&self, id: u64, success: bool, status: i32, http: i32) {
         let end = End { success, status, http };
         let settled = {
