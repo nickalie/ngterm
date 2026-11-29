@@ -692,7 +692,17 @@ fn a_remote_prompt_is_not_drawn_over() -> TestResult {
     };
     let dir = tempfile::tempdir()?;
     let resources = staged_resources(dir.path())?;
-    let environment = session_environment(dir.path(), &resources)?;
+    let mut environment = session_environment(dir.path(), &resources)?;
+    // the host process's pipe is a socket in TMPDIR, whose name the test's TMPDIR on macOS takes past its 103 bytes
+    let short_temp = if cfg!(unix) {
+        let short_temp = tempfile::Builder::new().tempdir_in("/tmp")?;
+        for key in ["TMPDIR", "XDG_RUNTIME_DIR"] {
+            environment.insert(key.to_owned(), short_temp.path().display().to_string());
+        }
+        Some(short_temp)
+    } else {
+        None
+    };
     let mut argv = vec![shell.clone()];
     argv.extend(LoginShell::Pwsh.script_flags().iter().map(|flag| (*flag).to_owned()));
     argv.push(format!(
@@ -711,8 +721,11 @@ fn a_remote_prompt_is_not_drawn_over() -> TestResult {
         1,
         "$target = Start-Process -FilePath (Get-Process -Id $PID).Path -ArgumentList '-NoProfile', \
          '-NonInteractive', '-Command', 'Start-Sleep -Seconds 600' -NoNewWindow -PassThru ; \
-         while (-not (Get-PSHostProcessInfo -Id $target.Id -ErrorAction Ignore)) { Start-Sleep -Milliseconds 100 } ; \
-         Enter-PSHostProcess -Id $target.Id",
+         $deadline = [DateTime]::UtcNow.AddSeconds(30) ; \
+         while (-not (Get-PSHostProcessInfo -Id $target.Id -ErrorAction Ignore) -and [DateTime]::UtcNow -lt $deadline) \
+         { Start-Sleep -Milliseconds 100 } ; \
+         if (Get-PSHostProcessInfo -Id $target.Id -ErrorAction Ignore) { Enter-PSHostProcess -Id $target.Id } \
+         else { $target.Kill() ; 'no host pipe for the target' }",
     )?;
     let remote = expect_raw_after(&mut client, b"]: PS ", 0);
     let reading = if cfg!(unix) {
@@ -737,6 +750,7 @@ fn a_remote_prompt_is_not_drawn_over() -> TestResult {
     type_at_prompt(&pane, &mut client, 2, "$target.Kill()")?;
     wait_for_prompt(&mut client, 3);
     pane.kill(true)?;
+    drop(short_temp);
     Ok(())
 }
 

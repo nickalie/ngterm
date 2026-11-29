@@ -9,8 +9,8 @@
 #   input starts, C when a command line is accepted (through PSReadLine, when it is loaded), D with the last command's
 #   status before the next prompt; a prompt a Ctrl+C stopped (PowerShell takes one late, on a thread of its own, and
 #   shows its bare PS> in place of the prompt it stopped) is drawn again with its marks before PSReadLine reads, with
-#   the text the wrapped prompt last returned to the shell (PowerShell's own before that, or for no visible text); not
-#   in a remote session, whose prompt the shell shows;
+#   the text the wrapped prompt last returned to the shell (PowerShell's own before that, or for text that is only
+#   white space); not in a remote session, whose prompt the shell shows;
 # - OSC 7 with the working directory, in Ghostty's kitty-shell-cwd form; a Windows path is written with `/` after a
 #   leading one (`/C:/Users/me`), any other path as it is; control characters are left out of the host and the path,
 #   as Ghostty's integrations do (#14859), so a directory's name cannot end the report and start a sequence of its own;
@@ -60,7 +60,7 @@ $global:__NgtermIntegration = & {
         ExitCode = {
             Microsoft.PowerShell.Utility\Get-Variable -Name LASTEXITCODE -Scope Global -ValueOnly -ErrorAction Ignore
         }
-        # PowerShell's own prompt, for no wrapped prompt or no text of its yet
+        # PowerShell's own prompt, for no wrapped prompt, no text of its yet, or text that is only white space
         DefaultText = {
             $location = $ExecutionContext.SessionState.Path.CurrentLocation
             "PS $($location -replace '\p{Cc}', '')$('>' * ($NestedPromptLevel + 1)) "
