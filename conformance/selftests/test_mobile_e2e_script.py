@@ -228,6 +228,29 @@ def test_a_work_root_override_too_long_for_the_socket_is_refused_before_cargo(ch
     assert checkout.calls() == []
 
 
+def multibyte(base: Path, length: int) -> Path:
+    """A path of LENGTH characters that is longer than 75 bytes, in two-byte characters after BASE."""
+    path = base / ("ж" * (length - len(str(base)) - 1))
+    assert len(str(path)) == length and len(os.fsencode(path)) > 75
+    return path
+
+
+def test_a_target_dir_that_fits_in_characters_but_not_in_bytes_moves_the_scratch_directory(
+    checkout: Checkout,
+) -> None:
+    result = checkout.run(CARGO_TARGET_DIR=str(multibyte(checkout.short, 75)), LC_ALL="C.UTF-8")
+    assert result.returncode == 0, result.stderr
+    assert checkout.work().parent == checkout.short
+
+
+def test_a_work_root_override_that_fits_in_characters_but_not_in_bytes_is_refused(checkout: Checkout) -> None:
+    root = multibyte(checkout.short, 75)
+    result = checkout.run(MOBILE_E2E_WORK_ROOT=str(root), LC_ALL="C.UTF-8")
+    assert result.returncode == 1
+    assert "MOBILE_E2E_WORK_ROOT is too long for the control socket" in result.stderr
+    assert checkout.calls() == []
+
+
 def test_a_plain_run_builds_stages_and_runs_the_mobile_e2e_alone(checkout: Checkout) -> None:
     result = checkout.run()
     assert result.returncode == 0, result.stderr

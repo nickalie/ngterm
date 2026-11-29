@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # The mobile core's end-to-end test (crates/ngterm-mobile/tests/headless_e2e.rs) against a real ngterm-headless: builds
-# ngterm-headless, ngtermctl and ngterm-session, stages them (scripts/stage.sh) into a scratch directory under cargo's
-# target dir, and runs the ignored test with the stage in MOBILE_E2E_STAGE and the scratch directory in
+# ngterm-headless, ngtermctl and ngterm-session, stages them (scripts/stage.sh) into a scratch directory (Usage says where
+# it is made), and runs the ignored test with the stage in MOBILE_E2E_STAGE and the scratch directory in
 # MOBILE_E2E_WORK. The test starts its own instance in a private state dir there, behind an unprivileged sshd on
 # 127.0.0.1, and reaps it when it returns or panics. When it dies without unwinding (Ctrl-C, a timeout's signal), this
 # script's exit trap reaps the same private namespace through that namespace's own session server and stops the
@@ -84,7 +84,11 @@ release=()
 # The longest Unix socket path the tests make is the scratch directory (ROOT/me2e.XXXXXX) and the both-apps
 # machine's control socket under it; macOS's sun_path holds 104 bytes with the NUL
 SOCKET_TAIL="/me2e.XXXXXX/b/s/ngterm.sock"
-socket_fits() { ((${#1} + ${#SOCKET_TAIL} <= 103)); }
+socket_fits() {
+  # sun_path counts bytes, and ${#1} counts characters in a UTF-8 locale
+  local LC_ALL=C
+  ((${#1} + ${#SOCKET_TAIL} <= 103))
+}
 if [[ -n "${MOBILE_E2E_WORK_ROOT:-}" ]]; then
   mkdir -p "$MOBILE_E2E_WORK_ROOT"
   ROOT="$(cd "$MOBILE_E2E_WORK_ROOT" && pwd)"
