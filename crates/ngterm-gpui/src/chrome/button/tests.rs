@@ -125,3 +125,64 @@ fn a_button_under_an_invisible_element_leaves_the_accessibility_tree_until_it_sh
         assert_eq!(published_buttons(cx), expected, "shown: {shown}");
     }
 }
+
+/// A menu button whose one item is named `item`.
+struct KeptProbe {
+    item: Rc<RefCell<&'static str>>,
+}
+
+impl Render for KeptProbe {
+    fn render(&mut self, _: &mut Window, _: &mut Context<Self>) -> impl IntoElement {
+        let item = *self.item.borrow();
+        div()
+            .size_full()
+            .child(
+                Button::new("menu")
+                    .size(px(24.))
+                    .in_tab_order()
+                    .menu(Anchor::TopLeft, move |menu, _, _| {
+                        menu.item(gpui_kit::component::menu::PopupMenuItem::element(move |_, _| {
+                            div().id(item).debug_selector(move || item.to_owned()).child(item)
+                        }))
+                    }),
+            )
+    }
+}
+
+/// A press on the button as assistive technology sends it: the button takes the keyboard, then Confirm.
+fn press(cx: &mut gpui_kit::VisualTestContext, button: &FocusHandle) {
+    let button = button.clone();
+    cx.update(move |window, cx| {
+        window.focus(&button, cx);
+        window.dispatch_action(Box::new(gpui_kit::base::actions::Confirm { secondary: false }), cx);
+    });
+    cx.run_until_parked();
+}
+
+/// A press on the open button closes the menu without a dismiss, so the library keeps its popup for the next opening;
+/// that opening shows what the menu reads by then, as a new popup does.
+#[gpui_kit::test]
+fn a_kept_menu_opens_again_with_what_it_reads_now(cx: &mut TestAppContext) {
+    cx.update(gpui_kit::init);
+    let item = Rc::new(RefCell::new("before"));
+    let probe_item = Rc::clone(&item);
+    let (view, cx) = cx.add_window_view(move |_, _| KeptProbe { item: probe_item });
+    cx.run_until_parked();
+    cx.update(Window::focus_next);
+    let button = cx
+        .update(|window, cx| window.focused(cx))
+        .expect("Tab reaches the button");
+    press(cx, &button);
+    assert!(cx.debug_bounds("before").is_some(), "the menu opened");
+    press(cx, &button);
+    assert!(cx.debug_bounds("before").is_none(), "the menu closed");
+    *item.borrow_mut() = "after";
+    view.update(cx, |_, cx| cx.notify());
+    cx.run_until_parked();
+    press(cx, &button);
+    assert!(cx.debug_bounds("before").is_none());
+    assert!(
+        cx.debug_bounds("after").is_some(),
+        "the menu reads its item at the opening"
+    );
+}

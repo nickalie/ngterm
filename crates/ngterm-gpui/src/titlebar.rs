@@ -30,17 +30,17 @@
 //! ▸ Interface element's ([`crate::interface_glyph`]).
 
 use std::borrow::Cow;
-use std::cell::{Cell, RefCell};
+use std::cell::Cell;
 use std::rc::Rc;
 
 use gpui_kit::assets::IconName;
 use gpui_kit::component::menu::PopupMenu;
 use gpui_kit::component::tooltip::Tooltip;
 use gpui_kit::{
-    AnyElement, AssetSource, Context, Decorations, Div, Entity, EntityId, EventEmitter, Focusable as _, FontWeight,
-    Hsla, InteractiveElement as _, IntoElement, MouseButton, MouseDownEvent, MouseMoveEvent, ParentElement as _,
-    Pixels, Render, SharedString, Stateful, StatefulInteractiveElement as _, Styled as _, WeakEntity, Window,
-    WindowButton, WindowButtonLayout, WindowControlArea, WindowControls, div, prelude::FluentBuilder as _, px, svg,
+    AnyElement, AssetSource, Context, Decorations, Div, EntityId, EventEmitter, FontWeight, Hsla,
+    InteractiveElement as _, IntoElement, MouseButton, MouseDownEvent, MouseMoveEvent, ParentElement as _, Pixels,
+    Render, SharedString, Stateful, StatefulInteractiveElement as _, Styled as _, Window, WindowButton,
+    WindowButtonLayout, WindowControlArea, WindowControls, div, prelude::FluentBuilder as _, px, svg,
 };
 use ngterm_core::Core;
 use ngterm_core::app_actions::ActionEffect;
@@ -510,8 +510,8 @@ pub struct Titlebar {
 struct MenuTrack {
     open: Cell<bool>,
     popup: Cell<Option<EntityId>>,
-    /// The popup last built: the dropdown keeps it for the next opening unless it was dismissed.
-    last: RefCell<Option<WeakEntity<PopupMenu>>>,
+    /// The popup last built: a kept one is built again at each opening.
+    last: Cell<Option<EntityId>>,
 }
 
 impl MenuTrack {
@@ -525,15 +525,10 @@ impl MenuTrack {
         }
     }
 
-    /// Popup `popup` now shows the menu.
-    fn built(&self, popup: &Entity<PopupMenu>) {
-        self.popup.set(Some(popup.entity_id()));
-        *self.last.borrow_mut() = Some(popup.downgrade());
-    }
-
-    /// The popup the dropdown kept from an earlier opening, if it is still alive.
-    fn kept(&self) -> Option<Entity<PopupMenu>> {
-        self.last.borrow().as_ref().and_then(WeakEntity::upgrade)
+    /// Popup `popup` now shows the menu; whether it is new, not one kept from an earlier opening.
+    fn built(&self, popup: EntityId) -> bool {
+        self.popup.set(Some(popup));
+        self.last.replace(Some(popup)) != Some(popup)
     }
 
     /// Popup `popup` was released: the menu it showed is closed, unless another popup shows it by now.
@@ -1064,19 +1059,8 @@ impl Titlebar {
         let menu_ink = crate::app_menu::Ink {
             chord: chrome::color(colors.foreground, DIM_ALPHA),
         };
-        let fill = Rc::new(
-            move |popup: PopupMenu, window: &mut Window, cx: &mut Context<PopupMenu>| {
-                let menu = titlebar
-                    .upgrade()
-                    .and_then(|bar| bar.read(cx).shown.as_ref().map(|shown| shown.menu.clone()));
-                match menu {
-                    Some(menu) => crate::app_menu::build(popup, &menu, &perform, menu_ink, window, cx),
-                    None => popup,
-                }
-            },
-        );
         let (track, poster) = (Rc::clone(&self.menu), self.poster.clone());
-        let (built, released, refill) = (Rc::clone(&track), poster.clone(), Rc::clone(&fill));
+        let (built, released) = (Rc::clone(&track), poster.clone());
         ChromeButton::new("app-menu-button")
             .flex_shrink_0()
             .size(BUTTON)
@@ -1088,26 +1072,21 @@ impl Titlebar {
                 gpui_kit::Anchor::TopRight,
                 move |popup: PopupMenu, window: &mut Window, cx: &mut Context<PopupMenu>| {
                     let id = cx.entity_id();
-                    built.built(&cx.entity());
-                    let (track, poster) = (Rc::clone(&built), released.clone());
-                    cx.on_release(move |_, _| track.released(id, &poster)).detach();
-                    fill(popup, window, cx)
+                    if built.built(id) {
+                        let (track, poster) = (Rc::clone(&built), released.clone());
+                        cx.on_release(move |_, _| track.released(id, &poster)).detach();
+                    }
+                    let menu = titlebar
+                        .upgrade()
+                        .and_then(|bar| bar.read(cx).shown.as_ref().map(|shown| shown.menu.clone()));
+                    let Some(menu) = menu else {
+                        return popup;
+                    };
+                    crate::app_menu::build(popup, &menu, &perform, menu_ink, window, cx)
                 },
             )
             // a sync either way: the deck holds the keyboard while it is open and gives it back once it closes
-            .on_menu_open_change(move |opened, window, cx| {
-                track.set_open(*opened, &poster);
-                // a close the popup did not dismiss (an accessibility press on the button) leaves it to the next
-                // opening, which shows the model as it stands now, as upstream's menu does
-                if let Some(popup) = track.kept().filter(|_| *opened) {
-                    track.built(&popup);
-                    popup.update(cx, |popup, cx| {
-                        popup.rebuild(window, cx, |popup, window, cx| refill(popup, window, cx));
-                    });
-                    // as a fresh popup does, it takes the keyboard
-                    popup.read(cx).focus_handle(cx).focus(window, cx);
-                }
-            })
+            .on_menu_open_change(move |opened, _, _| track.set_open(*opened, &poster))
     }
 
     /// The window controls of one side.

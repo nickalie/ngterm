@@ -843,3 +843,42 @@ fn the_app_menu_shows_the_remotes_as_they_stand_at_each_opening(cx: &mut TestApp
         "Open Remote Window… ran: it asks which of the two servers"
     );
 }
+
+/// A press on the open button closes the menu without a dismiss and leaves its popup to the next opening; dropped
+/// undismissed once it opened again, that popup closes the menu too.
+#[gpui_kit::test]
+fn a_kept_menu_whose_button_is_no_longer_drawn_is_closed(cx: &mut TestAppContext) {
+    let (core, window) = core(normal_mode());
+    let (bar, cx) = shown_bar(cx, &core, window);
+    let at = cx.debug_bounds("app-menu-button").expect("drawn").center();
+    cx.simulate_click(at, gpui_kit::Modifiers::default());
+    cx.run_until_parked();
+    cx.simulate_keystrokes("escape");
+    cx.run_until_parked();
+    let button = cx
+        .update(|window, cx| window.focused(cx))
+        .expect("the button has the keyboard back");
+    press_menu_button(cx, &button);
+    press_menu_button(cx, &button);
+    assert!(
+        !bar.read_with(cx, |bar, _| bar.menu_open()),
+        "the press closed the menu"
+    );
+    press_menu_button(cx, &button);
+    assert!(
+        bar.read_with(cx, |bar, _| bar.menu_open()),
+        "the kept popup opened again"
+    );
+    bar.update(cx, |bar, cx| {
+        bar.shown = None;
+        cx.notify();
+    });
+    cx.run_until_parked();
+    // the frame drawn before holds the popup until the next one replaces it
+    bar.update(cx, |_, cx| cx.notify());
+    cx.run_until_parked();
+    assert!(
+        !bar.read_with(cx, |bar, _| bar.menu_open()),
+        "the dropped menu holds the keyboard no longer"
+    );
+}

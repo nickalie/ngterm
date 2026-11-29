@@ -16,9 +16,10 @@ use std::rc::Rc;
 use gpui_kit::component::Selectable;
 use gpui_kit::component::menu::{DropdownMenu, PopupMenu};
 use gpui_kit::{
-    Anchor, App, AppContext as _, ClickEvent, Context, Div, ElementId, FocusHandle, Hsla, InteractiveElement,
-    Interactivity, IntoElement, MouseButton, ParentElement, Render, RenderOnce, Role, SharedString, Stateful,
-    StatefulInteractiveElement, StyleRefinement, Styled, Toggled, Window, div, prelude::FluentBuilder as _, px,
+    Anchor, App, AppContext as _, ClickEvent, Context, Div, ElementId, Entity, FocusHandle, Focusable as _, Hsla,
+    InteractiveElement, Interactivity, IntoElement, MouseButton, ParentElement, Render, RenderOnce, Role, SharedString,
+    Stateful, StatefulInteractiveElement, StyleRefinement, Styled, Toggled, WeakEntity, Window, div,
+    prelude::FluentBuilder as _, px,
 };
 use ngterm_core::chrome::ChromeColors;
 
@@ -191,7 +192,7 @@ impl Button {
         self
     }
 
-    /// A press opens `menu` at `anchor` (a press on the open button closes it).
+    /// A press opens `menu` at `anchor`, built from what it reads at each opening (a press on the open button closes it).
     #[must_use]
     pub fn menu(
         mut self,
@@ -364,21 +365,54 @@ impl Selectable for Trigger {
 
 impl DropdownMenu for Trigger {}
 
+/// The popup a menu button last built: the library's dropdown keeps it for the next opening unless it dismissed
+/// itself (a press on the open button closes the menu without a dismiss).
+#[derive(Default)]
+struct KeptPopup(Option<WeakEntity<PopupMenu>>);
+
 impl RenderOnce for Button {
-    fn render(mut self, _: &mut Window, _: &mut App) -> impl IntoElement {
+    fn render(mut self, window: &mut Window, cx: &mut App) -> impl IntoElement {
         let Some(menu) = self.menu.take() else {
             return self.element(true).into_any_element();
         };
-        let build = menu.build;
-        let popover =
-            Trigger(self).dropdown_menu_with_anchor(menu.anchor, move |popup, window, cx| build(popup, window, cx));
-        match menu.on_open_change {
-            Some(handler) => popover
-                .on_open_change(move |open, window, cx| handler(open, window, cx))
-                .into_any_element(),
-            None => popover.into_any_element(),
-        }
+        let kept = self
+            .interactivity()
+            .element_id
+            .clone()
+            .map(|id| window.use_keyed_state(ElementId::from((id, "kept-popup")), cx, |_, _| KeptPopup::default()));
+        let build: Rc<MenuBuilder> = Rc::new(menu.build);
+        let (record, first) = (kept.clone(), Rc::clone(&build));
+        let popover = Trigger(self).dropdown_menu_with_anchor(menu.anchor, move |popup, window, cx| {
+            if let Some(kept) = &record {
+                let popup = cx.entity().downgrade();
+                kept.update(cx, |kept, _| kept.0 = Some(popup));
+            }
+            first(popup, window, cx)
+        });
+        let handler = menu.on_open_change;
+        popover
+            .on_open_change(move |open, window, cx| {
+                // the caller hears the opening before the kept popup's rebuild, as it hears it before a new popup's
+                if let Some(handler) = &handler {
+                    handler(open, window, cx);
+                }
+                let kept = kept
+                    .as_ref()
+                    .and_then(|kept| kept.read(cx).0.as_ref().and_then(WeakEntity::upgrade));
+                if let Some(popup) = kept.filter(|_| *open) {
+                    reopen(&popup, &build, window, cx);
+                }
+            })
+            .into_any_element()
     }
+}
+
+/// A kept popup opens again as a new one would: built from the model as it stands now, and holding the keyboard.
+fn reopen(popup: &Entity<PopupMenu>, build: &Rc<MenuBuilder>, window: &mut Window, cx: &mut App) {
+    popup.update(cx, |popup, cx| {
+        popup.rebuild(window, cx, |popup, window, cx| build(popup, window, cx));
+    });
+    popup.read(cx).focus_handle(cx).focus(window, cx);
 }
 
 impl Styled for Button {
