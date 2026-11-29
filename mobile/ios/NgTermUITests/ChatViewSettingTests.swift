@@ -89,9 +89,9 @@ internal final class ChatViewSettingTests: XCTestCase {
     @MainActor
     private static func expectMore(
         offersChatView offered: Bool,
-        checked: Bool = true,
         shot: String,
-        in app: XCUIApplication
+        in app: XCUIApplication,
+        checked: Bool = true
     ) {
         app.buttons["session-menu"].tap()
         FakeApp.expect(app.buttons["session-end"], "the session's More")
@@ -149,7 +149,7 @@ internal final class ChatViewSettingTests: XCTestCase {
         Self.openSession(in: app)
         Self.expectWithNoReconnect(Self.terminal(in: app), "the first pane's terminal again", in: app)
         XCTAssertFalse(chat.waitForExistence(timeout: steady), "the session's own Chat view off was lost")
-        Self.expectMore(offersChatView: true, checked: false, shot: "menu-session-off", in: app)
+        Self.expectMore(offersChatView: true, shot: "menu-session-off", in: app, checked: false)
     }
 
     deinit {
