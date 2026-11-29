@@ -1,0 +1,96 @@
+Adapt the text that the v0.42.3 sync brought in to ngterm: a `--command` line runs as `/bin/sh -c <line>` (`cmd.exe
+/D /S /C` on Windows), not under bash as `exec <line>`; the Allow in the Background entry cites upstream's issue and
+quotes ngterm's own log line; only a page row attached from another Mac is not saved; and the `app.launched` hook
+does not name overlay pages, which ngterm restores itself. Applied after 0028-live-attach-no-select.patch.
+diff --git a/SKILL.md b/SKILL.md
+index ff5664a..451f509 100644
+--- a/SKILL.md
++++ b/SKILL.md
+@@ -356,7 +356,7 @@ omitted when expanded).
+   create (and focus) a session. Target the workspace by id/prefix (`--workspace`) OR by name
+   (`--workspace-name`, mutually exclusive); add `--create-workspace` to reuse-or-create the named
+   workspace when absent. `--command` runs that program as the session process instead of a login shell
+-  (outside Live sessions bash runs it as `exec <line>`, so wrap a `;` or `&&` list in `sh -c`, and it gets the
++  (it runs as `/bin/sh -c <line>`, `cmd.exe /D /S /C` command text on Windows, and it gets the
+   app's GUI `PATH` — a Homebrew/non-default binary needs an absolute path or a
+   `zsh -lc '…'` wrapper, else exit 127; same caveat for `session scratch --command` and `session overlay
+   open` below);
+diff --git a/examples.md b/examples.md
+index b1cdce8..fb62225 100644
+--- a/examples.md
++++ b/examples.md
+@@ -191,7 +191,7 @@ holds the pane the shortcut fired from, so `session type --pane "$AGT_PANE"` typ
+ Run a command AS the session's process (closes when it exits, no echoed command line):
+ 
+ ```bash
+-ngtermctl session new --command "ssh host -p 22"     # a default-PATH binary, no echoed command line; wrap a ; or && list in sh -c
++ngtermctl session new --command "ssh host -p 22"     # a default-PATH binary, no echoed command line; runs as /bin/sh -c <line>
+ ngtermctl session new --command "zsh -lc 'htop'"     # Homebrew/non-default binary: --command has the app's GUI PATH, so wrap in a login shell (or use an absolute path); bare "htop" exits 127
+ ngtermctl session new --command "zsh -lc 'make test'" --wait   # HOLD the row open after the command exits (press any key to close) so its final output stays readable; --wait needs --command
+ ```
+diff --git a/reference.md b/reference.md
+index 9e9a50c..232d50c 100644
+--- a/reference.md
++++ b/reference.md
+@@ -485,11 +485,12 @@ buys nothing. A caller with no tree uses `version`.
+   errors if no workspace has that name unless `--create-workspace` is also passed, which reuses an
+   existing one or creates it when absent (idempotent). `--command` runs that command as the session's
+   process instead of the login shell (no echoed command line; the session closes when the command
+-  exits). libghostty runs it under bash as `exec <line>`: quotes, `$VAR`, redirects, pipes and globs
+-  work; wrap a `;` or `&&` list in `sh -c`. It inherits the
++  exits). On macOS and Linux it runs as `/bin/sh -c <line>`: POSIX shell syntax works as written,
++  `;` and `&&` lists included, but not bash-only syntax; on Windows it is `cmd.exe /D /S /C` command
++  text. It inherits the
+   app's GUI `PATH` (the launchd default — no `/opt/homebrew/bin`), so a bare Homebrew or other
+   non-default binary fails with exit 127.
+-  Wrap in a login shell for both — `--command "zsh -lc 'htop'"` — or give an absolute path
++  Wrap in a login shell for both shell features and `PATH` — `--command "zsh -lc 'htop'"` — or give an absolute path
+   (`/opt/homebrew/bin/htop`). All of that describes Fresh shells and Re-run commands. In Live sessions
+   mode the command is instead a create-only live-session payload the pane's Live shell runs, so
+   the line uses that shell's syntax (zsh, fish, bash or PowerShell), shell operators are interpreted, and the `PATH` is that shell's rather than the launchd default.
+@@ -766,8 +767,8 @@ error keeps those names for compatibility.
+   on screen starts it there without switching and without taking the keyboard, which goes to the
+   scratch once that session is selected; `--follow` selects the target, as on `session overlay open`.
+   `--command` (only when showing) runs that program as the
+-  scratch's process instead of a login shell — run as `session new --command` runs it (wrap a `;` or `&&`
+-  list in `sh -c`, and it inherits the app's GUI
++  scratch's process instead of a login shell — run as `session new --command` runs it (`/bin/sh -c <line>`,
++  `cmd.exe /D /S /C` on Windows, and it inherits the app's GUI
+   `PATH`, so the same exit-127 caveat as `session new --command`: wrap in `"zsh -lc '…'"` or use an
+   absolute path) and RUN-ONCE like `session new --command` (after it exits, the next `on` is a plain
+   shell). A scratch is expendable, so passing `--command` while one is already open respawns it. Not
+@@ -1301,7 +1302,8 @@ error keeps those names for compatibility.
+   mode, and from Recent Closed; when its file or server is gone, the row stays with the error and a Reload
+   button. A saved `--js` file page runs its scripts with the full control bridge at every launch and every
+   reopen, with no user action, which is more than a restored `--command` gets (that reruns only in Re-run
+-  commands mode); a URL page gets no bridge. A row attached from another Mac is never saved.
++  commands mode); a URL page gets no bridge. A page row attached from another Mac is never saved;
++  attached terminal rows come back after a relaunch (see `tree`).
+ - `session overlay reload [--current] [--pane left|right] [--target] [--window W]` — reload an HTML
+   overlay: the file or URL it was opened with (after you rewrote the artifact), or with `--current` the
+   page it shows now. Errors `no overlay`, and `the overlay is not an html page` for a program.
+@@ -2221,7 +2223,7 @@ emits another event of its own kind triggers itself again; the queue bounds conc
+ the loop. `session hud open` under `on tree.changed` is one: opening replaces the panel and emits the
+ kind again, so open only when `tree` shows no HUD and use `session hud update` otherwise.
+ `on app.launched` runs once per launch, which is where a script recreates what a relaunch does not
+-restore, such as the pages it keeps in overlays; a hook added by a later reload does not get that
++restore; a hook added by a later reload does not get that
+ launch's event.
+ 
+ `ngtermctl hooks reload` — re-read and apply `hooks.conf`; returns `result.count` = the number of
+diff --git a/troubleshooting.md b/troubleshooting.md
+index dd207cf..09fe09d 100644
+--- a/troubleshooting.md
++++ b/troubleshooting.md
+@@ -153,9 +153,9 @@ Check these in order:
+   at every launch ngterm asks each earlier host to stop, and one stops once no live session runs under it.
+ - **Live sessions close about 30 seconds after a GUI program starts from one.** macOS force-quits a program
+   switched off in System Settings ▸ General ▸ Login Items ▸ Allow in the Background, together with the
+-  coalition it started in (#985). On macOS 27 and later the session host runs as its own launchd job, so
++  coalition it started in (umputun/agterm#985). On macOS 27 and later the session host runs as its own launchd job, so
+   only the program goes. A session under a host from an earlier build stays exposed until Ngterm ▸ Reset Live
+-  Sessions…; one whose host fell back after a `session host job ... failed` log line stays exposed, and a
++  Sessions…; one whose host fell back after a `launchd job failed; spawning the server` log line stays exposed, and a
+   reset does not help. Switching the program on in Allow in the Background stops it in every case.
+ - **Switching modes ends detached live processes.** Selecting Fresh shells or Re-run commands and restarting
+   reaps the live daemons in this state directory. An unavailable launch that still requests Live sessions

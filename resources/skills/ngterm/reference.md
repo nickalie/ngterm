@@ -485,11 +485,12 @@ buys nothing. A caller with no tree uses `version`.
   errors if no workspace has that name unless `--create-workspace` is also passed, which reuses an
   existing one or creates it when absent (idempotent). `--command` runs that command as the session's
   process instead of the login shell (no echoed command line; the session closes when the command
-  exits). libghostty runs it under bash as `exec <line>`: quotes, `$VAR`, redirects, pipes and globs
-  work; wrap a `;` or `&&` list in `sh -c`. It inherits the
+  exits). On macOS and Linux it runs as `/bin/sh -c <line>`: POSIX shell syntax works as written,
+  `;` and `&&` lists included, but not bash-only syntax; on Windows it is `cmd.exe /D /S /C` command
+  text. It inherits the
   app's GUI `PATH` (the launchd default — no `/opt/homebrew/bin`), so a bare Homebrew or other
   non-default binary fails with exit 127.
-  Wrap in a login shell for both — `--command "zsh -lc 'htop'"` — or give an absolute path
+  Wrap in a login shell for both shell features and `PATH` — `--command "zsh -lc 'htop'"` — or give an absolute path
   (`/opt/homebrew/bin/htop`). All of that describes Fresh shells and Re-run commands. In Live sessions
   mode the command is instead a create-only live-session payload the pane's Live shell runs, so
   the line uses that shell's syntax (zsh, fish, bash or PowerShell), shell operators are interpreted, and the `PATH` is that shell's rather than the launchd default.
@@ -766,8 +767,8 @@ error keeps those names for compatibility.
   on screen starts it there without switching and without taking the keyboard, which goes to the
   scratch once that session is selected; `--follow` selects the target, as on `session overlay open`.
   `--command` (only when showing) runs that program as the
-  scratch's process instead of a login shell — run as `session new --command` runs it (wrap a `;` or `&&`
-  list in `sh -c`, and it inherits the app's GUI
+  scratch's process instead of a login shell — run as `session new --command` runs it (`/bin/sh -c <line>`,
+  `cmd.exe /D /S /C` on Windows, and it inherits the app's GUI
   `PATH`, so the same exit-127 caveat as `session new --command`: wrap in `"zsh -lc '…'"` or use an
   absolute path) and RUN-ONCE like `session new --command` (after it exits, the next `on` is a plain
   shell). A scratch is expendable, so passing `--command` while one is already open respawns it. Not
@@ -1301,7 +1302,8 @@ error keeps those names for compatibility.
   mode, and from Recent Closed; when its file or server is gone, the row stays with the error and a Reload
   button. A saved `--js` file page runs its scripts with the full control bridge at every launch and every
   reopen, with no user action, which is more than a restored `--command` gets (that reruns only in Re-run
-  commands mode); a URL page gets no bridge. A row attached from another Mac is never saved.
+  commands mode); a URL page gets no bridge. A page row attached from another Mac is never saved;
+  attached terminal rows come back after a relaunch (see `tree`).
 - `session overlay reload [--current] [--pane left|right] [--target] [--window W]` — reload an HTML
   overlay: the file or URL it was opened with (after you rewrote the artifact), or with `--current` the
   page it shows now. Errors `no overlay`, and `the overlay is not an html page` for a program.
@@ -2221,7 +2223,7 @@ emits another event of its own kind triggers itself again; the queue bounds conc
 the loop. `session hud open` under `on tree.changed` is one: opening replaces the panel and emits the
 kind again, so open only when `tree` shows no HUD and use `session hud update` otherwise.
 `on app.launched` runs once per launch, which is where a script recreates what a relaunch does not
-restore, such as the pages it keeps in overlays; a hook added by a later reload does not get that
+restore; a hook added by a later reload does not get that
 launch's event.
 
 `ngtermctl hooks reload` — re-read and apply `hooks.conf`; returns `result.count` = the number of
