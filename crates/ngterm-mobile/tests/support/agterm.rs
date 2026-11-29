@@ -1,5 +1,5 @@
 //! A Mac running upstream agterm, as the phone reaches it over ssh: the conformance suite's stand-in for agterm
-//! v0.41.1 (`conformance/agterm_conformance/fake_agterm.py`: its `agtermctl` and its bundled `zmx`, whose window leads
+//! v0.42.3 (`conformance/agterm_conformance/fake_agterm.py`: its `agtermctl` and its bundled `zmx`, whose window leads
 //! every pane it lists; [`StandIn`]) behind an unprivileged `sshd` of its own, seeded with one live session. Its logins
 //! get a home and a `PATH` holding only agterm's CLI: nothing of this build's runs there, and no live agterm is
 //! involved. The stand-in alone is also the agterm of a machine that runs both apps (`both.rs`).

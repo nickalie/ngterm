@@ -152,7 +152,12 @@ def test_a_host_without_a_catalog_shows_its_refusal(remote_origin, remote_viewer
 @pytest.mark.requires("live-any-shell", reason="ngterm-headless runs every session Live, in any login shell")
 @pytest.mark.parametrize("remote_origin", ["headless"], indirect=True)
 @pytest.mark.covers(
-    "window.remote.open", "session.rename", "field:window.remote", "field:tree.session.pending", "ui:remote-unknown"
+    "window.remote.open",
+    "session.rename",
+    "field:window.remote",
+    "field:tree.session.pending",
+    "ui:remote-unknown",
+    "ui:remote-connection",
 )
 def test_a_lost_reply_is_counted_until_its_dismiss(remote_origin, remote_viewer, ui_for):
     """The server stopped after the window took a rename: once its reply is given up the strip counts one action with
@@ -188,6 +193,7 @@ def test_a_lost_reply_is_counted_until_its_dismiss(remote_origin, remote_viewer,
         finally:
             os.kill(pid, signal.SIGCONT)
         wait_until(lambda: _remote(viewer, window).get("state") == "connected", timeout=RECONNECT)
+        ui.absent("remote-connection")
     finally:
         assert_ok(origin.request("session.close", sid))
         wait_until(lambda: sid not in session_ids(origin.tree()))

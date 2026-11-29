@@ -6,7 +6,7 @@ use serde_with::skip_serializing_none;
 use crate::result::CatalogVersions;
 
 /// The upstream version whose behavior this build claims.
-pub const PARITY_LEVEL: &str = "0.41.1";
+pub const PARITY_LEVEL: &str = "0.42.3";
 
 /// The catalog stream's version a headless server advertises in `versions.catalog` (upstream's `CatalogCodec.version`).
 pub const CATALOG_VERSION: i64 = 1;
@@ -90,7 +90,7 @@ mod tests {
         assert_eq!(
             json,
             json!({"app": {"version": "0.1.0", "commit": "abc1234"},
-                   "conformance": {"parityLevel": "0.41.1", "capabilities": ["posix-shell", "live-sessions"]}})
+                   "conformance": {"parityLevel": "0.42.3", "capabilities": ["posix-shell", "live-sessions"]}})
         );
     }
 

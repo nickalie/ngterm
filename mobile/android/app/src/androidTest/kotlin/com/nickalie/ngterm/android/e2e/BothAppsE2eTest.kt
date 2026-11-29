@@ -53,7 +53,7 @@ import java.io.File
  *
  * The machine is the private `sshd` of `scripts/test-android-e2e.sh` on its port for a host that runs both
  * ([BOTH_PORT]): its logins see the script's private `ngterm-headless` and, beside it, the conformance suite's stand-in
- * for agterm v0.41.1 (`conformance/agterm_conformance/fake_agterm.py`), seeded with the session [AGTERM_SESSION].
+ * for agterm v0.42.3 (`conformance/agterm_conformance/fake_agterm.py`), seeded with the session [AGTERM_SESSION].
  * Without the script's arguments the test is skipped. No live agterm or ngterm. The keyboard is the test APK's own
  * ([QaKeyboards]), as in `SoftKeyboardSwitchE2eTest`.
  */
