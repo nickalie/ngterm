@@ -1803,7 +1803,9 @@ already holds changes no file, so the path-filtered workflows don't start on it.
   bindings once (main caches them by their inputs) and `core-tests` runs the core's Rust tests in the phone simulator; then,
   side by side over that core, `lint` (`scripts/build-ios.sh lint`), `unit` (`build-ios.sh coverage`: the Unit plan
   on both simulators and its coverage floors), the UI legs of the suite and `archive` (`build-ios.sh archive`,
-  unsigned); `results` gathers the result bundles and the failed snapshots' images of the test jobs that failed.
+  unsigned); `results` gathers the result bundles and the failed snapshots' images of the test jobs that failed;
+  `passed` (`scripts/ios-legs.py`) is the run's one verdict: it checks that every job and every UI leg of the suite
+  passed and writes the `passed` output that `release.yml`'s publish checks.
   The trigger selects the suite of the UI legs:
 
   | Trigger | Suite | UI legs |
