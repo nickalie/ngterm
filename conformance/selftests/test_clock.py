@@ -9,7 +9,7 @@ import textwrap
 import time
 from collections.abc import Iterator
 from concurrent.futures import Future
-from contextlib import contextmanager
+from contextlib import contextmanager, suppress
 from pathlib import Path
 
 import pytest
@@ -208,23 +208,59 @@ def test_a_wait_that_never_holds_still_times_out_at_its_deadline() -> None:
     assert 0.6 <= time.monotonic() - started < 0.6 + LATE
 
 
-def test_a_command_that_outlives_its_timeout_is_killed_at_it() -> None:
-    started = time.monotonic()
+def killed_at_timeout(
+    monkeypatch: pytest.MonkeyPatch, argv: list[str], ready: Path, timeout: float, **popen: object
+) -> tuple[float, subprocess.TimeoutExpired]:
+    """`clock.run(argv, timeout)` once the command touched `ready`: the `clock.monotonic()` seconds from the start
+    of the timeout to the kill, and the error. The spawn before the timeout and the reap after the kill are not
+    in them: on a starved host each takes some tenths of a second."""
+    spans: list[float] = []
+    communicate = clock.communicate
+
+    def timed(process: subprocess.Popen[str], input: object, seconds: float | None) -> tuple[object, object]:
+        deadline = time.monotonic() + 30
+        while not ready.exists():
+            assert time.monotonic() < deadline, "the command did not start"
+            time.sleep(0.01)
+        started = clock.monotonic()
+        try:
+            return communicate(process, input, seconds)
+        finally:
+            spans.append(clock.monotonic() - started)
+
+    monkeypatch.setattr(clock, "communicate", timed)
     with pytest.raises(subprocess.TimeoutExpired) as raised:
-        clock.run([sys.executable, "-c", "print('up', flush=True); import time; time.sleep(30)"], 1.0,
-                  capture_output=True, text=True)
-    assert 1.0 <= time.monotonic() - started < 1.0 + LATE
-    assert raised.value.timeout == 1.0
-    assert text(raised.value.output).strip() == "up"
+        clock.run(argv, timeout, capture_output=True, text=True, **popen)
+    (span,) = spans
+    return span, raised.value
+
+
+def test_a_command_that_outlives_its_timeout_is_killed_at_it(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> None:
+    ready = tmp_path / "ready"
+    body = "import pathlib, sys, time; print('up', flush=True); pathlib.Path(sys.argv[1]).touch(); time.sleep(30)"
+    span, error = killed_at_timeout(monkeypatch, [sys.executable, "-c", body, os.fspath(ready)], ready, 1.0)
+    assert 1.0 <= span < 1.0 + LATE
+    assert error.timeout == 1.0
+    assert text(error.output).strip() == "up"
 
 
 @POSIX_ONLY
-def test_a_command_whose_descendant_holds_its_output_is_killed_at_its_timeout() -> None:
-    started = time.monotonic()
-    with pytest.raises(subprocess.TimeoutExpired) as raised:
-        clock.run(["sh", "-c", "echo up; sleep 5 & sleep 30"], 1.0, capture_output=True, text=True)
-    assert 1.0 <= time.monotonic() - started < 1.0 + LATE
-    assert text(raised.value.output).strip() == "up"
+def test_a_command_whose_descendant_holds_its_output_is_killed_at_its_timeout(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    ready, ended = tmp_path / "ready", tmp_path / "ready.end"
+    script = 'echo up; (sleep 30; touch "$1.end") & echo $$ > "$1.part"; mv "$1.part" "$1"; sleep 30'
+    try:
+        span, error = killed_at_timeout(
+            monkeypatch, ["sh", "-c", script, "sh", os.fspath(ready)], ready, 1.0, start_new_session=True
+        )
+        assert not ended.exists(), "the run waited for the descendant that holds the pipes"
+    finally:
+        if ready.exists():
+            with suppress(ProcessLookupError):
+                os.killpg(int(ready.read_text()), signal.SIGKILL)
+    assert 1.0 <= span < 1.0 + LATE
+    assert text(error.output).strip() == "up"
 
 
 @pytest.mark.skipif(not clock.POSIX, reason="POSIX reads the pipes after the kill without a wait")
