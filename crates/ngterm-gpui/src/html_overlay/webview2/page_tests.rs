@@ -1296,6 +1296,62 @@ fn a_navigation_a_newer_one_replaced_ends_as_neither_load_nor_failure(cx: &mut T
     assert_eq!(driven.load(), (HtmlLoadState::Loaded, None));
 }
 
+fn start_navigations(driven: &mut Driven, ids: &[u64], cx: &mut TestAppContext) {
+    for &id in ids {
+        driven.report(
+            Report::Navigation {
+                navigation: navigation(NEXT, true, false, false, id),
+                allowed: true,
+            },
+            cx,
+        );
+    }
+}
+
+fn end_navigation(driven: &mut Driven, id: u64, status: i32, cx: &mut TestAppContext) {
+    driven.report(
+        Report::Completed {
+            id,
+            success: status == 0,
+            status,
+            http: if status == 0 { 200 } else { 0 },
+        },
+        cx,
+    );
+}
+
+#[gpui_kit::test]
+fn a_replaced_navigation_that_ends_before_the_newer_one_commits_waits_for_that_commit(cx: &mut TestAppContext) {
+    let mut driven = realized(&url_overlay());
+    start_navigations(&mut driven, &[5, 6], cx);
+    end_navigation(&mut driven, 5, 9, cx);
+    assert_eq!(driven.load(), (HtmlLoadState::Loading, None));
+    driven.report(Report::Committed, cx);
+    end_navigation(&mut driven, 6, 0, cx);
+    assert_eq!(driven.load(), (HtmlLoadState::Loaded, None));
+}
+
+#[gpui_kit::test]
+fn a_newer_navigation_cancelled_before_it_commits_leaves_the_earlier_end_to_settle_the_load(cx: &mut TestAppContext) {
+    let mut ended_first = realized(&url_overlay());
+    start_navigations(&mut ended_first, &[5], cx);
+    ended_first.report(Report::Committed, cx);
+    start_navigations(&mut ended_first, &[6], cx);
+    end_navigation(&mut ended_first, 5, 0, cx);
+    assert_eq!(ended_first.load(), (HtmlLoadState::Loading, None));
+    end_navigation(&mut ended_first, 6, OPERATION_CANCELED, cx);
+    assert_eq!(ended_first.load(), (HtmlLoadState::Loaded, None));
+
+    let mut ended_last = realized(&url_overlay());
+    start_navigations(&mut ended_last, &[5], cx);
+    ended_last.report(Report::Committed, cx);
+    start_navigations(&mut ended_last, &[6], cx);
+    end_navigation(&mut ended_last, 6, OPERATION_CANCELED, cx);
+    assert_eq!(ended_last.load(), (HtmlLoadState::Loading, None));
+    end_navigation(&mut ended_last, 5, 0, cx);
+    assert_eq!(ended_last.load(), (HtmlLoadState::Loaded, None));
+}
+
 #[gpui_kit::test]
 fn a_refused_navigation_of_the_load_in_flight_fails_it_and_its_end_is_the_refusals(cx: &mut TestAppContext) {
     let mut driven = realized(&url_overlay());

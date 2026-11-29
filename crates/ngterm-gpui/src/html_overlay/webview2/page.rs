@@ -104,8 +104,8 @@ struct PageState {
     reported: Option<HtmlPageInfo>,
     /// The main-frame navigation the policy refused last, whose end is that refusal's.
     refused: Option<u64>,
-    /// The latest main-frame navigation that went ahead: an earlier one's end is a replaced load's.
-    latest: Option<u64>,
+    /// The latest main-frame navigation that went ahead: an earlier one's end is a replaced load's once it commits.
+    latest: Option<Latest>,
     /// The main-frame navigation a link page's source refused at its decision, with the source's reason.
     link_refusal: Option<(u64, String)>,
     /// A text load the app started is the next main-frame navigation, at the text's address.
@@ -116,6 +116,60 @@ struct PageState {
     /// A followed link's document read from the machine that opened the page: its path there and the document, served
     /// to the navigation the read let go ahead.
     link_document: Option<(String, String)>,
+}
+
+/// How a main-frame navigation ended, as `WebView2` reports it.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+struct End {
+    success: bool,
+    status: i32,
+    http: i32,
+}
+
+/// The latest main-frame navigation that went ahead, and an earlier one's end held until it commits.
+#[derive(Debug, Default)]
+struct Latest {
+    id: u64,
+    committed: bool,
+    ended: bool,
+    replaced: Option<End>,
+}
+
+impl Latest {
+    fn started(latest: &mut Option<Self>, id: u64) {
+        if latest.as_ref().is_some_and(|latest| id <= latest.id) {
+            return;
+        }
+        let replaced = latest.take().and_then(|latest| latest.replaced);
+        *latest = Some(Self {
+            id,
+            replaced,
+            ..Self::default()
+        });
+    }
+
+    fn committed(&mut self) {
+        self.committed = true;
+        self.replaced = None;
+    }
+
+    /// The end that settles the load when navigation `id` ends with `end`, if any: an earlier navigation's document
+    /// stays shown while the latest has not committed, so its end counts once the latest ends without a commit.
+    fn settled(&mut self, id: u64, end: End) -> Option<End> {
+        if id < self.id {
+            if self.committed {
+                return None;
+            }
+            if !self.ended {
+                self.replaced = Some(end);
+                return None;
+            }
+            return Some(end);
+        }
+        self.ended = true;
+        let abandoned = !self.committed && !end.success && end.status == OPERATION_CANCELED;
+        Some(self.replaced.take().filter(|_| abandoned).unwrap_or(end))
+    }
 }
 
 /// Where a page that blocks the network ([`HtmlOverlay::blocks_network`]) stands with its web view's network filter,
@@ -844,9 +898,7 @@ impl Page {
     fn navigation(&self, navigation: &Navigation, allowed: bool, cx: &mut App) {
         if allowed {
             if !navigation.redirect {
-                let mut state = self.state.borrow_mut();
-                state.latest = state.latest.max(Some(navigation.id));
-                drop(state);
+                Latest::started(&mut self.state.borrow_mut().latest, navigation.id);
                 self.load_event(&LoadEvent::Started);
             }
             return;
@@ -919,16 +971,23 @@ impl Page {
 
     /// A main-frame navigation ended: loaded (an HTTP error page is a page, as `WebKit` reads it, unless the app's own
     /// protocol refused the read), superseded, or failed; one the policy refused ended at its refusal, and one a newer
-    /// navigation replaced ends nothing, however `WebView2` names its end.
+    /// navigation replaced ends nothing, however `WebView2` names its end, unless the newer one ends cancelled before
+    /// it commits (a response with no document): the earlier document stays, and its end settles the load.
     fn completed(&self, id: u64, success: bool, status: i32, http: i32) {
-        {
+        let end = End { success, status, http };
+        let settled = {
             let mut state = self.state.borrow_mut();
-            if state.refused.take_if(|refused| *refused == id).is_some()
-                || state.latest.is_some_and(|latest| id < latest)
-            {
+            if state.refused.take_if(|refused| *refused == id).is_some() {
                 return;
             }
-        }
+            match state.latest.as_mut() {
+                Some(latest) => latest.settled(id, end),
+                None => Some(end),
+            }
+        };
+        let Some(End { success, status, http }) = settled else {
+            return;
+        };
         let event = if success && http >= 400 {
             match self.protocol_refusal() {
                 Some(message) => LoadEvent::Failed(message),
@@ -981,6 +1040,9 @@ impl Page {
         let web = self.web_url();
         {
             let mut state = self.state.borrow_mut();
+            if let Some(latest) = state.latest.as_mut() {
+                latest.committed();
+            }
             if !state.active() {
                 return;
             }
