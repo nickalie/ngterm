@@ -2,6 +2,8 @@
 # tools/run-windows.sh (the cross-platform workflow's `windows` job) fails a run in which a listed id fails, errors or
 # skips (a host-dependent skip excepted). Add newly passing ids with
 # `tools/check_ratchet.py --report <nodeid report> --list conformance/rust-passing-windows.txt --add`.
+tests/behaviors/test_auto_follow.py::test_a_blocked_session_whose_shell_exits_never_takes_the_selection
+tests/behaviors/test_auto_follow.py::test_auto_follow_selects_a_blocked_session_that_runs
 tests/behaviors/test_hooks.py::test_a_hook_runs_once_per_event_in_event_order
 tests/behaviors/test_hooks.py::test_an_edit_takes_effect_only_on_reload
 tests/behaviors/test_hooks.py::test_app_launched_runs_its_hook_once_per_launch
@@ -9,6 +11,8 @@ tests/behaviors/test_hooks.py::test_hooks_file_is_read_at_launch
 tests/behaviors/test_keymap.py::test_an_edit_takes_effect_only_on_reload
 tests/behaviors/test_keymap.py::test_keymap_file_is_read_at_launch
 tests/behaviors/test_recent_closed.py::test_a_companion_whose_parent_is_nowhere_is_refused_by_name
+tests/behaviors/test_relaunch.py::test_a_hidden_split_shows_the_same_pane_after_a_relaunch_and_a_restart[left]
+tests/behaviors/test_relaunch.py::test_a_hidden_split_shows_the_same_pane_after_a_relaunch_and_a_restart[right]
 tests/behaviors/test_relaunch.py::test_a_live_session_with_a_hidden_split_stays_attachable_across_the_relaunch
 tests/behaviors/test_relaunch.py::test_a_page_companion_comes_back_after_relaunch
 tests/behaviors/test_relaunch.py::test_flagged_order_survives_relaunch
@@ -27,6 +31,13 @@ tests/behaviors/test_relaunch.py::test_rerun_types_the_pinned_line_into_a_window
 tests/behaviors/test_relaunch.py::test_rerun_types_the_pinned_line_into_a_windows_shell[pwsh]
 tests/behaviors/test_state_dir_lock.py::test_a_second_instance_on_an_owned_state_dir_exits_1_without_writing
 tests/behaviors/test_state_dir_lock.py::test_the_lock_is_released_at_exit
+tests/behaviors/test_window_zoom.py::test_fast_window_zoom_pair_restores_the_window[0]
+tests/behaviors/test_window_zoom.py::test_fast_window_zoom_pair_restores_the_window[12]
+tests/behaviors/test_window_zoom.py::test_fast_window_zoom_pair_restores_the_window[4]
+tests/behaviors/test_window_zoom.py::test_fast_window_zoom_pair_restores_the_window[8]
+tests/behaviors/test_window_zoom.py::test_five_window_zoom_toggles_preserve_the_last_requested_state
+tests/behaviors/test_window_zoom.py::test_window_resize_restores_a_zoomed_window[pending-zoom]
+tests/behaviors/test_window_zoom.py::test_window_resize_restores_a_zoomed_window[presented-zoom]
 tests/cli/test_agent_background.py::test_a_background_job_no_pane_started_does_nothing_and_prints_nothing[gone]
 tests/cli/test_agent_background.py::test_a_background_job_no_pane_started_does_nothing_and_prints_nothing[live]
 tests/cli/test_agent_background.py::test_a_background_job_whose_daemon_names_no_running_instance_asks_the_default_one[a dead instance's]
@@ -204,6 +215,9 @@ tests/cli/test_document_pages_cli.py::test_cli_document_sources_reject_incompati
 tests/cli/test_document_pages_cli.py::test_cli_document_sources_resolve_relative_paths[image]
 tests/cli/test_document_pages_cli.py::test_cli_document_sources_resolve_relative_paths[markdown]
 tests/cli/test_document_pages_cli.py::test_cli_text_source_is_taken_literally
+tests/cli/test_registered_ahead_cli.py::test_an_operation_id_is_refused_and_nothing_runs
+tests/cli/test_registered_ahead_cli.py::test_help_lists_the_v042_subcommands_and_options
+tests/cli/test_registered_ahead_cli.py::test_the_catalog_commands_are_the_headless_servers_alone
 tests/cli/test_socket_resolution.py::test_agterm_socket_variable_is_not_read
 tests/cli/test_socket_resolution.py::test_socket_option_wins_over_the_state_dir
 tests/cli/test_socket_resolution.py::test_state_dir_names_the_socket
@@ -601,6 +615,7 @@ tests/protocol/test_notify.py::test_notify_raises_the_badge_and_emits_the_event
 tests/protocol/test_notify.py::test_notify_refusals_post_nothing[background-args0-notify requires a body]
 tests/protocol/test_notify.py::test_notify_refusals_post_nothing[background-args1-notify requires a body]
 tests/protocol/test_notify.py::test_notify_refusals_post_nothing[zzz-args2-no such session: zzz]
+tests/protocol/test_overlay.py::test_a_burst_of_reloads_ends_loaded
 tests/protocol/test_overlay.py::test_a_cover_opened_after_the_pane_overlay_stays_on_top
 tests/protocol/test_overlay.py::test_a_hand_hidden_cover_stays_hidden_after_the_pane_closes
 tests/protocol/test_overlay.py::test_a_hidden_page_reads_back_hidden
@@ -979,6 +994,7 @@ tests/protocol/test_split.py::test_split_rejects[mode]
 tests/protocol/test_split.py::test_split_shows_hides_and_keeps_the_pane
 tests/protocol/test_split.py::test_swap_exchanges_the_panes_and_focus_follows_the_terminal
 tests/protocol/test_split.py::test_swap_reaches_a_hidden_split
+tests/protocol/test_split.py::test_text_backgrounds_change_and_close_while_control_answers
 tests/protocol/test_split.py::test_unknown_session_target[session.background-args6]
 tests/protocol/test_split.py::test_unknown_session_target[session.focus-args4]
 tests/protocol/test_split.py::test_unknown_session_target[session.resize-args5]
@@ -1176,6 +1192,10 @@ tests/ui/test_sidebar_rows.py::test_rows_carry_the_names_the_tree_reads
 tests/ui/test_sidebar_rows.py::test_session_info_renders_visible_text_below_its_row
 tests/ui/test_sidebar_rows.py::test_the_empty_flagged_view_link_opens_the_session_editor
 tests/ui/test_sidebar_rows.py::test_workspace_add_session_opens_a_session_in_its_workspace
+tests/ui/test_sidebar_search.py::test_the_menu_and_the_palette_show_a_hidden_sidebar_and_the_text_outlives_hiding_it
+tests/ui/test_sidebar_search.py::test_the_search_field_narrows_the_rows_and_return_opens_the_first_match
+tests/ui/test_sidebar_search.py::test_the_search_keeps_grouped_matches_opens_folds_and_narrows_the_other_filters
+tests/ui/test_sidebar_search.py::test_up_and_down_move_the_match_return_opens_and_the_clear_button_keeps_the_keyboard
 tests/ui/test_terminal_bindings.py::test_adjust_selection_moves_the_selections_end
 tests/ui/test_terminal_bindings.py::test_clear_screen_drops_the_rows_above_the_cursor
 tests/ui/test_terminal_bindings.py::test_reset_clears_the_terminal_and_keeps_the_program
