@@ -15,7 +15,6 @@ use super::page_serve::FakeChannel;
 use super::{Fixture, answered_id, args, failure, wire};
 use crate::app_actions::{ActionEffect, ActionOrigin, FrontendAction};
 use crate::commands::companion_page::refusal;
-#[cfg(not(windows))]
 use crate::html::HtmlSource;
 use crate::keymap::BuiltinAction;
 use crate::model::{NewSession, SessionContent};
@@ -615,7 +614,6 @@ fn only_a_page_companion_is_handed_out_and_a_loopback_page_is_not() {
 /// `testAnUnreadableSavedPageIsNotHandedOut`).
 #[test]
 fn a_content_page_companion_is_not_handed_out() {
-    use crate::html::HtmlSource;
     let docs = Docs::new();
     let (mut fixture, _, page) = served(&docs);
     let path = docs.index();
