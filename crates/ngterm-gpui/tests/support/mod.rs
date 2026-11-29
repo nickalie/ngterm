@@ -323,6 +323,10 @@ impl Sandbox {
         self.env.insert("VK_ICD_FILENAMES".to_owned(), icd);
         // wgpu's GL backend (GPUI enables it beside Vulkan) goes through Mesa's llvmpipe too
         self.env.insert("LIBGL_ALWAYS_SOFTWARE".to_owned(), "1".to_owned());
+        // no shader disk cache: each sandbox's cache starts empty and is thrown away, and its writer thread runs at
+        // nice 19, which a loaded machine starves for seconds while the exiting process waits for it to end
+        self.env
+            .insert("MESA_SHADER_CACHE_DISABLE".to_owned(), "true".to_owned());
         if let Some(vendor) = mesa_egl_vendor() {
             self.env.insert("__EGL_VENDOR_LIBRARY_FILENAMES".to_owned(), vendor);
         }
