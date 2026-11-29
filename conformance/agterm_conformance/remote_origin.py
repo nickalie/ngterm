@@ -95,6 +95,7 @@ class SeveringProxy:
         self._listener.settimeout(ACCEPT_POLL)
         self.port: int = self._listener.getsockname()[1]
         self._open: set[socket.socket] = set()
+        self._opened = 0
         self._lock = threading.Lock()
         self._stopping = threading.Event()
         self._thread = threading.Thread(target=self._accept, name=f"proxy-{self.port}", daemon=True)
@@ -104,6 +105,11 @@ class SeveringProxy:
         """How many connections are open through it."""
         with self._lock:
             return len(self._open) // 2
+
+    def opened(self) -> int:
+        """How many connections it has carried since it started, closed ones too."""
+        with self._lock:
+            return self._opened
 
     def sever(self) -> None:
         """Cuts every connection open now: both ends see the stream end, as on a lost network."""
@@ -134,6 +140,7 @@ class SeveringProxy:
                 continue
             with self._lock:
                 self._open.update((client, server))
+                self._opened += 1
             for source, sink in ((client, server), (server, client)):
                 threading.Thread(target=self._pump, args=(source, sink), daemon=True).start()
 

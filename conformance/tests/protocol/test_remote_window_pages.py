@@ -4,7 +4,8 @@ server, a page row made from the window is made on the server and keeps its outc
 closes the row on the server. The server refuses a page row of its own loopback, which no viewer would reach, also when
 the window asks for it. A row whose view is cut shows why and then its page again; terminal commands on a page row are
 refused in the window, and a custom command run there names the server's session and host. A page row keeps its
-presentation stream up, and the window's commands still answer beside more page rows than one ssh connection carries.
+presentation stream up, a page companion the server makes shows in one row, and the window's commands still answer
+beside more page rows than one ssh connection carries.
 
 The remote window is upstream's v0.42.0 feature; these cases need a Live origin in any login shell, which only the Rust
 build claims (`live-any-shell`), so the reference skips them, as test_remote_window_mirror.py's. The page's view rides
@@ -178,7 +179,7 @@ def test_a_page_companion_made_from_the_window_lives_on_the_server_under_its_par
         node = find_session(origin.tree(), row)
         assert node.get("content") == "page" and node.get("parent") == anchor, node
         wait_until(lambda: _loaded(viewer, opened, row, "window-companion"), timeout=VIEW)
-        assert find_session(_tree(viewer, opened), row).get("parent") == anchor
+        assert _companions_while_quiet(viewer, opened, anchor) == [[row]]
         assert_ok(viewer.request("session.overlay.close", row, window=opened))
         wait_until(lambda: row not in session_ids(origin.tree()), timeout=CONNECT)
         wait_until(lambda: row not in session_ids(_tree(viewer, opened)), timeout=CONNECT)
@@ -186,6 +187,50 @@ def test_a_page_companion_made_from_the_window_lives_on_the_server_under_its_par
     finally:
         if row is not None and row in session_ids(origin.tree()):
             assert_ok(origin.request("session.close", row))
+
+
+def _page_companions(viewer, window, parent):
+    """The window's page rows under row `parent`."""
+    tree = _tree(viewer, window)
+    return [row for row in session_ids(tree)
+            if find_session(tree, row).get("parent") == parent and find_session(tree, row).get("content") == "page"]
+
+
+# A second view of one server page, made by the server's handover beside the catalog's row, lasts until the catalog's
+# next listing drops it.
+QUIET = 5.0
+
+
+def _companions_while_quiet(viewer, window, parent):
+    """Every distinct list of page rows under `parent` the window shows over `QUIET` seconds."""
+    seen = []
+    deadline = time.monotonic() + QUIET
+    while time.monotonic() < deadline:
+        shown = _page_companions(viewer, window, parent)
+        if shown not in seen:
+            seen.append(shown)
+        time.sleep(0.2)
+    return seen
+
+
+@pytest.mark.covers("session.companion.page")
+def test_a_page_companion_the_server_makes_under_a_shown_row_shows_once_in_the_window(
+    remote_origin, remote_viewer, window
+):
+    origin, viewer = Ctl(remote_origin.instance), remote_viewer
+    opened, anchor = window
+    page = _page_file(origin, "handed-board")
+    before = remote_origin.proxy.opened()
+    row = assert_ok(origin.request("session.companion.page", anchor, html=str(page)))["id"]
+    try:
+        wait_until(lambda: _loaded(viewer, opened, row, "handed-board"), timeout=VIEW)
+        # the catalog's page row alone shows it, even if the server hands it over on the row's stream too, through a
+        # view on the window's own ssh connection
+        assert _companions_while_quiet(viewer, opened, anchor) == [[row]]
+        assert remote_origin.proxy.opened() == before, "a second view of the page took an ssh connection of its own"
+    finally:
+        assert_ok(origin.request("session.close", row))
+    wait_until(lambda: row not in session_ids(_tree(viewer, opened)), timeout=CONNECT)
 
 
 @pytest.mark.covers("keymap.run", "keymap.reload")

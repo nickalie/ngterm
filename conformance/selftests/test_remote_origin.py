@@ -240,6 +240,7 @@ def test_the_proxy_carries_bytes_and_severing_cuts_open_links_but_not_later_ones
         _wait(lambda: len(accepted) == 2)
         second.sendall(b"again")
         assert accepted[1].recv(5) == b"again"
+        assert proxy.opened() == 2
     finally:
         proxy.stop()
         listener.close()

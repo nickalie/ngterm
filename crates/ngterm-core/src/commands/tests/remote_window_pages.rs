@@ -482,19 +482,24 @@ fn a_lost_channel_shows_the_row_reconnecting_and_claims_a_view_again() {
 }
 
 #[test]
-fn a_page_on_the_servers_loopback_is_shown_as_refused() {
-    let mut pages = Pages::new();
-    let loopback = handed("t20").replace("https://example.invalid/", "http://127.0.0.1:8080/");
-    pages.attaches().script(&[loopback]);
+fn a_page_on_the_servers_loopback_is_shown_as_refused_however_it_comes() {
+    for source in [r#"{"url":"#, r#"{"forwarded":"#] {
+        let mut pages = Pages::new();
+        let loopback = handed("t20")
+            .replace("https://example.invalid/", "http://127.0.0.1:8080/")
+            .replace(r#"{"url":"#, source);
+        pages.attaches().script(&[loopback]);
 
-    pages.feed(0, vec![page_row()]);
-    pages.until("the refusal", |pages| pages.failure().is_some());
+        pages.feed(0, vec![page_row()]);
+        pages.until("the refusal", |pages| pages.failure().is_some());
 
-    assert_eq!(
-        pages.failure().as_deref(),
-        Some("a page on box's loopback cannot be shown on this Mac")
-    );
-    assert!(pages.launches().is_empty());
+        assert_eq!(
+            pages.failure().as_deref(),
+            Some("a page on box's loopback cannot be shown on this Mac"),
+            "{source}"
+        );
+        assert!(pages.launches().is_empty(), "{source}");
+    }
 }
 
 // MARK: - pages made from the window
