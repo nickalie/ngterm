@@ -1,18 +1,19 @@
-"""Page rows in a remote window (#978), against a real `ngterm-headless` behind the harness's own sshd on loopback
-(`remote_origin`): a page session the server holds shows in the window's row through a view the row claims from the
-server, a page row made from the window is made on the server and keeps its outcome there, and closing that row's page
-closes the row on the server. The server refuses a page row of its own loopback, which no viewer would reach, also when
-the window asks for it. A row whose view is cut shows why and then its page again; terminal commands on a page row are
-refused in the window, and a custom command run there names the server's session and host. A page row keeps its
-presentation stream up, a page companion the server makes shows in one row, and the window's commands still answer
-beside more page rows than one ssh connection carries.
+"""Page rows in a remote window (#978), against a real `ngterm-headless` behind the harness's own sshd on loopback, or
+its stand-in ssh on Windows (`remote_origin`): a page session the server holds shows in the window's row through a view
+the row claims from the server, a page row made from the window is made on the server and keeps its outcome there, and
+closing that row's page closes the row on the server. The server refuses a page row of its own loopback, which no
+viewer would reach, also when the window asks for it. A row whose view is cut shows why and then its page again;
+terminal commands on a page row are refused in the window, and a custom command run there names the server's session
+and host. A page row keeps its presentation stream up, a page companion the server makes shows in one row, and the
+window's commands still answer beside more page rows than one ssh connection carries.
 
 The remote window is upstream's v0.42.0 feature; these cases need a Live origin in any login shell, which only the Rust
 build claims (`live-any-shell`), so the reference skips them, as test_remote_window_mirror.py's. The page's view rides
 the window's ssh to the server: on Windows that is the harness's stand-in (`remote_origin`), which has no connection to
 cut, no proxy that counts connections and no connection sharing. The cases that need one of these, or a POSIX command
-line of their own, need a POSIX host (`POSIX_ORIGIN`): Windows skips them as unsupported, as its build claims no
-`posix-command-line`.
+line of their own, need a POSIX host (`POSIX_ORIGIN`), and so do the cases that wait for a row's view to load
+(`LOADS_THE_VIEW`): Windows skips them as unsupported, as its build claims no `posix-command-line`. There a row still
+claims and shows a view of its server's page, whoever made the row.
 """
 
 import os
@@ -35,6 +36,11 @@ pytestmark = [
 # the Windows stand-in ssh holds no connection and shares none.
 POSIX_ORIGIN = pytest.mark.requires(
     "posix-command-line", reason="the case needs the harness's sshd and its proxy, which only a POSIX host has"
+)
+# A case that waits for a page row's view to load: no Windows run has loaded a handed-over page in a viewer yet, and
+# through the stand-in ssh the view stays unloaded, so these wait for the harness's sshd.
+LOADS_THE_VIEW = pytest.mark.requires(
+    "posix-command-line", reason="the case loads a page row's view, which only the harness's sshd carries yet"
 )
 # The window's first snapshot comes after an ssh `version` probe and an ssh catalog stream.
 CONNECT = 60.0
@@ -98,6 +104,7 @@ def window(remote_origin, remote_viewer):
     return opened, anchor
 
 
+@LOADS_THE_VIEW
 @pytest.mark.covers("session.page", "session.companion.page", "window.remote.open")
 def test_the_servers_page_session_shows_in_the_windows_row(remote_origin, remote_viewer, window):
     origin, viewer = Ctl(remote_origin.instance), remote_viewer
@@ -171,6 +178,7 @@ def test_terminal_commands_on_a_server_page_row_are_refused_in_the_window(remote
     wait_until(lambda: row not in session_ids(_tree(viewer, opened)), timeout=CONNECT)
 
 
+@LOADS_THE_VIEW
 @pytest.mark.covers("session.companion.page", "session.overlay.close")
 def test_a_page_companion_made_from_the_window_lives_on_the_server_under_its_parent(
     remote_origin, remote_viewer, window
@@ -263,6 +271,7 @@ def test_a_custom_command_run_in_the_window_names_the_servers_session_and_host(r
         assert assert_ok(viewer.request("keymap.reload")) == {"count": 0}
 
 
+@LOADS_THE_VIEW
 @pytest.mark.covers("session.page", "session.overlay.result", "session.overlay.close", "field:result.pageOutcome")
 def test_a_page_row_made_from_the_window_lives_on_the_server(remote_origin, remote_viewer, window):
     origin, viewer = Ctl(remote_origin.instance), remote_viewer
@@ -285,11 +294,52 @@ def test_a_page_row_made_from_the_window_lives_on_the_server(remote_origin, remo
             assert_ok(origin.request("session.close", row))
 
 
+def _views(viewer, window, row):
+    """The pages the window's row `row` shows; empty while it shows none or is not shown."""
+    tree = _tree(viewer, window)
+    if row not in session_ids(tree):
+        return []
+    return find_session(tree, row).get("htmlOverlays") or []
+
+
+@pytest.mark.parametrize("maker", ["server", "window"])
+@pytest.mark.covers("session.page", "session.overlay.result", "session.overlay.close", "field:result.pageOutcome")
+def test_a_page_row_shows_a_view_of_the_servers_page_whoever_made_it(remote_origin, remote_viewer, window, maker):
+    origin, viewer = Ctl(remote_origin.instance), remote_viewer
+    opened, anchor = window
+    page = str(_page_file(origin, f"viewed-{maker}"))
+    made = assert_ok(
+        origin.request("session.page", anchor, html=page)
+        if maker == "server"
+        else viewer.request("session.page", anchor, html=page, window=opened)
+    )
+    row, page_id = made["id"], made["pageID"]
+    try:
+        node = find_session(origin.tree(), row)
+        assert node.get("content") == "page" and "parent" not in node, node
+        # the claim hands the row a view of the server's page, which loads on this machine
+        views = wait_until(lambda: _views(viewer, opened, row), timeout=VIEW)
+        assert len(views) == 1, views
+        assert views[0].get("replica") is True and views[0].get("state") != "failed", views
+        assert find_session(_tree(viewer, opened), row).get("content") == "page"
+        # the server holds the page's outcome, and a close in the window closes the page there
+        outcome = assert_ok(origin.request("session.overlay.result", page=page_id))["pageOutcome"]
+        assert outcome == {"pageID": page_id, "outcome": "pending"}, outcome
+        assert_ok(viewer.request("session.overlay.close", row, window=opened))
+        wait_until(lambda: row not in session_ids(origin.tree()), timeout=CONNECT)
+        wait_until(lambda: row not in session_ids(_tree(viewer, opened)), timeout=CONNECT)
+        row = None
+    finally:
+        if row is not None and row in session_ids(origin.tree()):
+            assert_ok(origin.request("session.close", row))
+
+
 def _stream_state(viewer, window, row):
     """The state of the presentation stream of the window's row `row`."""
     return (find_session(_tree(viewer, window), row).get("presentation") or {}).get("state")
 
 
+@LOADS_THE_VIEW
 @pytest.mark.covers("session.page", "field:tree.session.presentation")
 def test_a_page_rows_presentation_stream_stays_up(remote_origin, remote_viewer, window):
     origin, viewer = Ctl(remote_origin.instance), remote_viewer
