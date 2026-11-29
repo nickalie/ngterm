@@ -9,6 +9,8 @@ import shutil
 import signal
 import subprocess
 import sys
+import tempfile
+from collections.abc import Iterator
 from pathlib import Path
 
 import pytest
@@ -89,8 +91,9 @@ printf '["stage", ["%s", "%s", "%s"], {"CARGO_TARGET_DIR": "%s"}]\\n' "$1" "$2" 
 class Checkout:
     """The script, its library and the pins as a repository of their own, with stand-in tools first on PATH."""
 
-    def __init__(self, root: Path) -> None:
+    def __init__(self, root: Path, short: Path) -> None:
         self.root = root
+        self.short = short
         for name in (SCRIPT, "scripts/lib/native.sh", "build/pins.env"):
             destination = root / name
             destination.parent.mkdir(parents=True, exist_ok=True)
@@ -117,6 +120,7 @@ class Checkout:
             PATH=f"{self.bin}{os.pathsep}{os.environ['PATH']}",
             TOOL_LOG=str(self.log),
             NGTERM_CALLER="the caller's",
+            TMPDIR=str(short),
         )
         self.tool("uname", 'echo Linux\n', shell=True)
         self.tool("cargo", CARGO)
@@ -152,9 +156,76 @@ class Checkout:
         return [(args, env) for tool, args, env in self.calls() if tool.startswith("python") and args[0] == "-m"]
 
 
+    def work(self) -> Path:
+        """The scratch directory the tests got (MOBILE_E2E_STAGE is its stage/)."""
+        _, env = self.cargo("test")[0]
+        return Path(env["MOBILE_E2E_STAGE"]).parent
+
+
 @pytest.fixture
-def checkout(tmp_path: Path) -> Checkout:
-    return Checkout(tmp_path / "repo")
+def checkout(tmp_path: Path) -> Iterator[Checkout]:
+    # pytest's tmp_path is too long for the scratch directory's sockets: TMPDIR is a short one, so a run that keeps
+    # its scratch directory leaves nothing behind
+    short = Path(tempfile.mkdtemp(prefix="me2e-st", dir="/tmp"))
+    try:
+        yield Checkout(tmp_path / "repo", short)
+    finally:
+        shutil.rmtree(short)
+
+
+# ROOT/me2e.XXXXXX/b/s/ngterm.sock must fit in 103 bytes: a root of 75 bytes fits, one of 76 does not
+def padded(base: Path, length: int) -> Path:
+    path = base / ("p" * (length - len(str(base)) - 1))
+    assert len(str(path)) == length
+    return path
+
+
+def test_the_scratch_directory_is_made_in_a_target_dir_that_leaves_room_for_the_socket(checkout: Checkout) -> None:
+    target = padded(checkout.short, 75)
+    result = checkout.run(CARGO_TARGET_DIR=str(target))
+    assert result.returncode == 0, result.stderr
+    assert checkout.work().parent == target
+    assert not checkout.work().exists()
+
+
+def test_a_target_dir_too_long_for_the_socket_moves_the_scratch_directory_to_tmpdir(checkout: Checkout) -> None:
+    result = checkout.run(CARGO_TARGET_DIR=str(padded(checkout.short, 76)))
+    assert result.returncode == 0, result.stderr
+    assert checkout.work().parent == checkout.short
+
+
+def test_a_failed_run_keeps_the_moved_scratch_directory(checkout: Checkout) -> None:
+    result = checkout.run(CARGO_TARGET_DIR=str(padded(checkout.short, 76)), FAILING_TEST="headless_e2e")
+    assert result.returncode == 1
+    assert checkout.work().parent == checkout.short and checkout.work().is_dir()
+    assert f"its scratch directory is kept: {checkout.work()}\n" in result.stderr
+
+
+def test_with_a_long_tmpdir_as_well_the_scratch_directory_goes_to_tmp(checkout: Checkout) -> None:
+    long = padded(checkout.short, 76)
+    long.mkdir()
+    result = checkout.run(CARGO_TARGET_DIR=str(long / "target"), TMPDIR=str(long))
+    assert result.returncode == 0, result.stderr
+    assert checkout.work().parent == Path("/tmp")
+    assert not checkout.work().exists()
+
+
+def test_the_work_root_override_wins_over_a_short_target_dir(checkout: Checkout) -> None:
+    root = checkout.short / "root"
+    result = checkout.run(CARGO_TARGET_DIR=str(checkout.short / "t"), MOBILE_E2E_WORK_ROOT=str(root))
+    assert result.returncode == 0, result.stderr
+    assert checkout.work().parent == root
+
+
+def test_a_work_root_override_too_long_for_the_socket_is_refused_before_cargo(checkout: Checkout) -> None:
+    root = padded(checkout.short, 76)
+    result = checkout.run(MOBILE_E2E_WORK_ROOT=str(root))
+    assert result.returncode == 1
+    assert result.stderr == (
+        f"mobile e2e: MOBILE_E2E_WORK_ROOT is too long for the control socket ({root}/me2e.XXXXXX/b/s/ngterm.sock): "
+        "give a shorter path\n"
+    )
+    assert checkout.calls() == []
 
 
 def test_a_plain_run_builds_stages_and_runs_the_mobile_e2e_alone(checkout: Checkout) -> None:

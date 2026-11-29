@@ -38,8 +38,9 @@
 # python3.12, python3.11 that can import tomllib; checked before the build).
 #
 # Usage: scripts/test-mobile-e2e.sh [--profile debug|release] [--coverage DIR]   (default: debug)
-#   MOBILE_E2E_WORK_ROOT overrides where the scratch directory is made (default: cargo's target dir); keep it short,
-#   since the private control socket lives under it.
+#   The scratch directory holds the private control sockets, so its path must leave them inside the 103 bytes every
+#   Unix takes. It is made in cargo's target dir when that is short enough, else in $TMPDIR when that is, else in
+#   /tmp. MOBILE_E2E_WORK_ROOT overrides where it is made; one too long is refused before the build.
 # Exit 0: passed (or skipped); 1: a test failed (with --coverage, its report is still written) or bad arguments; 2 with
 # --coverage: no report could be made (no profile, a stage that is not the instrumented build, a process of the run
 # that would not end) or the instrumented build failed; any other: a plain run's build or stage failed, with that command's status.
@@ -79,6 +80,23 @@ mkdir -p "$TARGET"
 TARGET="$(cd "$TARGET" && pwd)"
 release=()
 [[ "$PROFILE" == debug ]] || release=(--release)
+
+# The longest Unix socket path the tests make is the scratch directory (ROOT/me2e.XXXXXX) and the both-apps
+# machine's control socket under it; macOS's sun_path holds 104 bytes with the NUL
+SOCKET_TAIL="/me2e.XXXXXX/b/s/ngterm.sock"
+socket_fits() { ((${#1} + ${#SOCKET_TAIL} <= 103)); }
+if [[ -n "${MOBILE_E2E_WORK_ROOT:-}" ]]; then
+  mkdir -p "$MOBILE_E2E_WORK_ROOT"
+  ROOT="$(cd "$MOBILE_E2E_WORK_ROOT" && pwd)"
+  socket_fits "$ROOT" ||
+    die "mobile e2e: MOBILE_E2E_WORK_ROOT is too long for the control socket ($ROOT$SOCKET_TAIL): give a shorter path"
+elif socket_fits "$TARGET"; then
+  ROOT="$TARGET"
+elif [[ -n "${TMPDIR:-}" && -d "$TMPDIR" ]] && socket_fits "$(cd "$TMPDIR" && pwd)"; then
+  ROOT="$(cd "$TMPDIR" && pwd)"
+else
+  ROOT=/tmp
+fi
 
 python=""
 if [[ -n "$COVERAGE" ]]; then
@@ -127,8 +145,6 @@ else
   cargo build "${release[@]}" -p ngterm-headless -p ngterm-ctl -p ngterm-session
 fi
 
-ROOT="${MOBILE_E2E_WORK_ROOT:-$TARGET}"
-mkdir -p "$ROOT"
 WORK="$(mktemp -d "$ROOT/me2e.XXXXXX")"
 # the test runs from its crate's directory: hand it absolute paths
 WORK="$(cd "$WORK" && pwd)"
@@ -174,7 +190,7 @@ on_exit() {
   local status=$?
   reap
   if ((status == 0)); then
-    rm -rf "$WORK"
+    rm -rf "${WORK:?}"
   else
     echo "→ mobile e2e failed; its scratch directory is kept: $WORK" >&2
   fi
