@@ -41,10 +41,10 @@ pub(crate) const SESSION_FULL_SIZE: &str =
 const SESSION_NOT_CREATED: &str = "could not create page session";
 const REMOTE_PARENT: &str = "companions of a remote session are not supported yet";
 const REMOTE_LOOPBACK: &str = "a loopback page cannot be a companion of a remote session";
-/// A headless origin's refusal of a loopback page companion: it would load on the viewing machine, whose loopback is
-/// not this machine's. A `--pane` page carries such a page over a forward instead.
-const HEADLESS_LOOPBACK: &str =
-    "a loopback page companion would load on the viewing Mac, not here: open it with --pane or session-wide instead";
+/// A headless origin's refusal of a loopback page row (upstream's `OverlayHtmlError.serverLoopbackRow`): a page row
+/// has no forward path, so it would load on the viewing machine, whose loopback is not this machine's.
+pub(crate) const SERVER_LOOPBACK_ROW: &str =
+    "a page on ngterm-headless's loopback cannot be a page session: no Mac would reach it";
 /// The page refusals of a build or host without web views, after the command's name.
 const PAGES_UNAVAILABLE: &str = "html overlays are not available in this build";
 const PAGES_UNAVAILABLE_HERE: &str = "html overlays are not available here";
@@ -102,14 +102,15 @@ pub(crate) fn page(core: &mut Core, target: Option<&str>, args: &Args) -> Outcom
 
 /// `session.page` (upstream's `dispatchPageSession` and `createPageSession`): the checks of `session.companion.page`
 /// under a page session's name, then a top-level page row right after the whole group of the target, in its workspace
-/// and local cwd. A remote target only places it: the page is always this machine's own. `--follow` selects it.
-/// `{id, pageID}`.
+/// and local cwd. A remote target only places it: the page is always this machine's own. `--follow` selects it. A
+/// headless origin creates it without web views, for the machines that attach it (upstream's `createPageSession` on
+/// agterm-server). `{id, pageID}`.
 pub(crate) fn page_session(core: &mut Core, target: Option<&str>, args: &Args) -> Outcome {
     let args = on_this_drive(args);
     let source = validated_source(args.as_ref(), Some(core.library().home()), SESSION_ROW)?;
     let opening = PageOpening::from_args(source, &args, None, OverlayPointSize::default());
     session_store(core, target, args.window.as_deref())?;
-    shows_pages(core, opening.flags.persistent, SESSION_ROW)?;
+    viewers_show_it(core, &opening, SESSION_ROW)?;
     let overlay = HtmlOverlay::new(opening.source, opening.flags);
     let page_id = overlay.id;
     let home = core.library().home().to_owned();
@@ -225,6 +226,18 @@ fn shows_pages(core: &Core, persistent: bool, row: PageRow) -> Result<(), Contro
     Ok(())
 }
 
+/// Refuses a page row nothing could show: on a headless origin, which shows its page rows only through the machines
+/// that attach them, a page on its own loopback; elsewhere a page this build or host cannot show.
+fn viewers_show_it(core: &Core, opening: &PageOpening, row: PageRow) -> Result<(), ControlError> {
+    if !core.presenter_only() {
+        return shows_pages(core, opening.flags.persistent, row);
+    }
+    match &opening.source {
+        HtmlSource::Url(url) if html::is_loopback(url.as_str()) => Err(ControlError::rejected(SERVER_LOOPBACK_ROW)),
+        _ => Ok(()),
+    }
+}
+
 /// Creates the page companion (upstream's `createPageCompanion`): the row lands after the parent's group showing the
 /// page full size in its own slot, the parent's slot untouched; `--follow` selects it. `{id, pageID, parent}`.
 fn create(core: &mut Core, target: Option<&str>, args: &Args, source: HtmlSource) -> Outcome {
@@ -243,17 +256,8 @@ fn create(core: &mut Core, target: Option<&str>, args: &Args, source: HtmlSource
         }
         return Err(ControlError::rejected(REMOTE_PARENT));
     }
-    // a headless origin shows its page companions only through the machines viewing the parent
     let presenter_only = core.presenter_only();
-    if presenter_only {
-        if let HtmlSource::Url(url) = &opening.source
-            && html::is_loopback(url.as_str())
-        {
-            return Err(ControlError::rejected(HEADLESS_LOOPBACK));
-        }
-    } else {
-        shows_pages(core, opening.flags.persistent, COMPANION_ROW)?;
-    }
+    viewers_show_it(core, &opening, COMPANION_ROW)?;
     let overlay = HtmlOverlay::new(opening.source, opening.flags);
     let page_id = overlay.id;
     let home = core.library().home().to_owned();

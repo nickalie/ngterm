@@ -848,18 +848,58 @@ fn a_headless_origin_keeps_a_page_companion_no_presenter_can_take() {
     );
 }
 
+/// Upstream's `aLoopbackPageRowIsRefusedAtCreation`.
 #[test]
-fn a_headless_origin_refuses_a_loopback_page_companion() {
+fn a_headless_origin_refuses_a_loopback_page_row() {
     let mut origin = headless(&crate::remote::hub::SUPPORTED_KINDS);
+    let anchor = origin.session();
     let before = origin.fixture().store().sessions().count();
-    let response = headless_page(&mut origin, |a| a.url = Some("http://127.0.0.1:8765/".to_owned()));
-    assert_eq!(
-        response.error.as_deref(),
-        Some(
-            "a loopback page companion would load on the viewing Mac, not here: open it with --pane or session-wide \
-             instead"
-        )
+    let root = origin.fixture().session(
+        SessionCmd::Page,
+        Some(&wire(anchor)),
+        args(|a| a.url = Some("http://localhost:3000/".to_owned())),
     );
+    let companion = headless_page(&mut origin, |a| a.url = Some("http://127.0.0.1:8765/".to_owned()));
+    let refusal = "a page on ngterm-headless's loopback cannot be a page session: no Mac would reach it";
+    assert_eq!(root.error.as_deref(), Some(refusal));
+    assert_eq!(companion.error.as_deref(), Some(refusal));
     assert_eq!(origin.fixture().store().sessions().count(), before);
     assert!(origin.presenter.last("companion.page").is_none());
+}
+
+/// Upstream's `pageSessionsAndPageCompanionsAreRowsWithNoDaemon`.
+#[test]
+fn a_headless_origin_makes_page_sessions_and_companions_without_web_views() {
+    let mut origin = headless(&crate::remote::hub::SUPPORTED_KINDS);
+    let anchor = origin.session();
+    let root = origin.fixture().session(
+        SessionCmd::Page,
+        Some(&wire(anchor)),
+        args(|a| a.url = Some("https://example.com/".to_owned())),
+    );
+    let companion = headless_page(&mut origin, |a| a.url = Some("https://example.com/".to_owned()));
+
+    let root_id = answered_id(&root).unwrap_or_else(|| panic!("{root:?}"));
+    let companion_id = answered_id(&companion).unwrap_or_else(|| panic!("{companion:?}"));
+    let store = origin.fixture().store();
+    let root_row = store.session(root_id).unwrap();
+    assert_eq!(root_row.content(), SessionContent::Page);
+    assert_eq!(root_row.parent_id(), None);
+    assert_eq!(
+        result_field(&root, "pageID"),
+        json!(wire(root_row.overlay.page().unwrap().id))
+    );
+    assert_eq!(
+        root_row.overlay.page().unwrap().source,
+        HtmlSource::Url(url::Url::parse("https://example.com/").unwrap())
+    );
+    assert_eq!(store.session(companion_id).unwrap().parent_id(), Some(anchor));
+    assert_eq!(result_field(&companion, "parent"), json!(wire(anchor)));
+    let root_page = root_row.overlay.page().unwrap().id;
+    let attachment = attach(origin.fixture(), root_id);
+    assert_eq!(
+        attachment["page"],
+        json!(wire(root_page)),
+        "a viewer can attach the top-level page row"
+    );
 }

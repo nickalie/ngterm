@@ -153,6 +153,9 @@ NAME_TEXTS: Mapping[str, str] = {
     "pick.open needs --session on ngterm-headless, which has no window to show it in": (
         "pick.open needs --session on agterm-server, which has no window to show it in"
     ),
+    "a page on ngterm-headless's loopback cannot be a page session: no Mac would reach it": (
+        "a page on agterm-server's loopback cannot be a page session: no Mac would reach it"
+    ),
 }
 
 # Platform-neutral replica ownership wording, where upstream names its two Macs.
