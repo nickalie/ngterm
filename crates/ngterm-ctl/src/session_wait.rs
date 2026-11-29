@@ -78,7 +78,8 @@ impl WaitDependencies for LiveWait {
 
 /// Ends a wait at its deadline even while a socket call is blocked, which the poll loop's own deadline check cannot
 /// reach: the client has no receive timeout and the app may never answer (upstream's `SessionWaitWatchdog`). A
-/// dedicated thread, so nothing else can starve it.
+/// dedicated thread, so nothing else can starve it. It fires [`Watchdog::GRACE`] after the deadline, so a wait whose
+/// server answers always times out through its own loop and ends the process normally.
 pub(crate) struct Watchdog {
     /// Dropping it wakes the thread without firing.
     cancel: Option<mpsc::Sender<()>>,
@@ -86,6 +87,16 @@ pub(crate) struct Watchdog {
 }
 
 impl Watchdog {
+    /// How long past a deadline the watchdog waits for the loop, which reaches it one send late at most.
+    const GRACE: Duration = Duration::from_secs(1);
+
+    /// Runs `fire` once `deadline` and [`Self::GRACE`] have passed, unless [`Self::cancel`] comes first. Only a loop
+    /// stuck in a send reaches it: `std::process::exit` from this thread is `ExitProcess` on Windows, which skips the
+    /// exit handlers, so a race with the loop would also lose the process's coverage profile.
+    pub(crate) fn past(deadline: Duration, fire: impl FnOnce() + Send + 'static) -> Self {
+        Self::start(deadline.saturating_add(Self::GRACE), fire)
+    }
+
     /// Runs `fire` once `after` has passed, unless [`Self::cancel`] comes first.
     pub(crate) fn start(after: Duration, fire: impl FnOnce() + Send + 'static) -> Self {
         let (cancel, cancelled) = mpsc::channel::<()>();
@@ -331,7 +342,7 @@ impl RequestCommand for Wait {
 
     fn invoke(&self, env: &dyn Env) -> Result<(), Failure> {
         let watchdog = self.timeout().map(|timeout| {
-            Watchdog::start(timeout, || {
+            Watchdog::past(timeout, || {
                 report_timeout();
                 std::process::exit(i32::from(TIMEOUT_EXIT_CODE));
             })
@@ -936,6 +947,18 @@ mod tests {
     fn the_watchdog_fires_while_the_caller_is_blocked() {
         let (fired, wait) = mpsc::channel();
         let watchdog = Watchdog::start(Duration::from_millis(50), move || fired.send(()).unwrap());
+        assert_eq!(wait.recv_timeout(Duration::from_secs(5)), Ok(()));
+        watchdog.cancel();
+    }
+
+    #[test]
+    fn a_deadline_watchdog_leaves_the_deadline_to_the_loop() {
+        let (fired, wait) = mpsc::channel();
+        let watchdog = Watchdog::past(Duration::from_millis(50), move || fired.send(()).unwrap());
+        assert_eq!(
+            wait.recv_timeout(Duration::from_millis(500)),
+            Err(mpsc::RecvTimeoutError::Timeout)
+        );
         assert_eq!(wait.recv_timeout(Duration::from_secs(5)), Ok(()));
         watchdog.cancel();
     }

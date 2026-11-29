@@ -383,7 +383,7 @@ impl Read {
 
     fn read_live(&self, request: &Request, socket: PathBuf) -> Result<Reply, Failure> {
         let watchdog = self.timeout_duration().map(|timeout| {
-            Watchdog::start(timeout, || {
+            Watchdog::past(timeout, || {
                 eprintln!("timed out");
                 std::process::exit(124);
             })
