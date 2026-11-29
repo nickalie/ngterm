@@ -781,3 +781,65 @@ fn a_double_click_on_the_bar_asks_the_window_to_zoom(cx: &mut TestAppContext) {
     cx.simulate_event(press(2));
     assert_eq!(*h.events.borrow(), [TitlebarEvent::ToggleZoom]);
 }
+
+/// A press on the app menu's button as assistive technology sends it: the button takes the keyboard, then Confirm.
+fn press_menu_button(cx: &mut VisualTestContext, button: &gpui_kit::FocusHandle) {
+    let button = button.clone();
+    cx.update(move |window, cx| {
+        window.focus(&button, cx);
+        window.dispatch_action(Box::new(gpui_kit::base::actions::Confirm { secondary: false }), cx);
+    });
+    cx.run_until_parked();
+}
+
+/// Hosts written into `remotes.conf` while the app runs enable File ▸ Open Remote Window… at the menu's next opening,
+/// also when an accessibility press closed the menu, which leaves its popup to the next opening.
+#[gpui_kit::test]
+fn the_app_menu_shows_the_remotes_as_they_stand_at_each_opening(cx: &mut TestAppContext) {
+    let dir = tempfile::tempdir().unwrap();
+    let config = dir.path().to_owned();
+    let (mut h, cx) = harness(cx, move |core| {
+        let env = ngterm_core::paths::MapEnv::new().with("NGTERM_STATE_DIR", config.as_os_str());
+        core.set_config_locator(ngterm_core::paths::ConfigLocator::capture(&env));
+    });
+    assert!(h.state.core.configured_remotes().is_empty());
+    // a submenu scrolls past half the window: File's remote rows stay in view in a tall one
+    cx.simulate_resize(size(px(900.), px(1400.)));
+    click(cx, "app-menu-button");
+    h.settle(cx);
+    cx.simulate_keystrokes("escape");
+    h.settle(cx);
+    let button = cx
+        .update(|window, cx| window.focused(cx))
+        .expect("the button has the keyboard back");
+    press_menu_button(cx, &button);
+    h.settle(cx);
+    assert!(h.view.read_with(cx, |bar, _| bar.menu_open()));
+    press_menu_button(cx, &button);
+    h.settle(cx);
+    assert!(!h.view.read_with(cx, |bar, _| bar.menu_open()));
+    let remotes = h.state.core.watched_remotes_path().to_owned();
+    std::fs::create_dir_all(remotes.parent().unwrap()).unwrap();
+    std::fs::write(&remotes, "studio\nbox\n").unwrap();
+    h.state.core.refresh_remotes(true);
+    h.state.settle();
+    h.settle(cx);
+    press_menu_button(cx, &button);
+    h.settle(cx);
+    assert!(h.view.read_with(cx, |bar, _| bar.menu_open()));
+    // File is the first submenu: Down lands on it, Right opens it
+    cx.simulate_keystrokes("down right");
+    cx.run_until_parked();
+    // a menu row runs on a click once the pointer is over it, as a user's click comes
+    let row = cx
+        .debug_bounds("app-menu-item-openRemoteWindow")
+        .expect("File lists Open Remote Window…")
+        .center();
+    cx.simulate_mouse_move(row, None, gpui_kit::Modifiers::default());
+    click(cx, "app-menu-item-openRemoteWindow");
+    h.settle(cx);
+    assert!(
+        h.state.core.modal_pending(h.window),
+        "Open Remote Window… ran: it asks which of the two servers"
+    );
+}
