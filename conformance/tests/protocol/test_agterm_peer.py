@@ -515,7 +515,8 @@ def test_a_remote_window_onto_an_agterm_server_mirrors_it_through_agtermctl_and_
     assert find_session(tree, build["id"])["name"] == "build"
     asked = [call["argv"] for call in server.calls("agtermctl")]
     assert ["version", "--json"] in asked and ["catalog", "subscribe"] in asked, asked
-    assert server.catalog_received()[0] == {"kind": "hello", "hello": {"version": 1}}
+    # upstream RemoteCatalogClient.swift: a viewer's opening hello says it shows page rows
+    assert server.catalog_received()[0] == {"kind": "hello", "hello": {"version": 1, "pageRows": True}}
 
     # the row's pane attaches through agterm-server's zmx, under its variables
     attach = server.wait_call(lambda call: call["argv"][:2] == ["attach", daemon], program="zmx")
