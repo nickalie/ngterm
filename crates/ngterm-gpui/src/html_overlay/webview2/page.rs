@@ -104,6 +104,8 @@ struct PageState {
     reported: Option<HtmlPageInfo>,
     /// The main-frame navigation the policy refused last, whose end is that refusal's.
     refused: Option<u64>,
+    /// The latest main-frame navigation that went ahead: an earlier one's end is a replaced load's.
+    latest: Option<u64>,
     /// The main-frame navigation a link page's source refused at its decision, with the source's reason.
     link_refusal: Option<(u64, String)>,
     /// A text load the app started is the next main-frame navigation, at the text's address.
@@ -290,6 +292,7 @@ impl Page {
                 engine: Shown::default(),
                 reported: None,
                 refused: None,
+                latest: None,
                 link_refusal: None,
                 text_pending: false,
                 network: NetworkGate::initial(overlay),
@@ -841,6 +844,9 @@ impl Page {
     fn navigation(&self, navigation: &Navigation, allowed: bool, cx: &mut App) {
         if allowed {
             if !navigation.redirect {
+                let mut state = self.state.borrow_mut();
+                state.latest = state.latest.max(Some(navigation.id));
+                drop(state);
                 self.load_event(&LoadEvent::Started);
             }
             return;
@@ -912,16 +918,16 @@ impl Page {
     }
 
     /// A main-frame navigation ended: loaded (an HTTP error page is a page, as `WebKit` reads it, unless the app's own
-    /// protocol refused the read), superseded, or failed; one the policy refused ended at its refusal.
+    /// protocol refused the read), superseded, or failed; one the policy refused ended at its refusal, and one a newer
+    /// navigation replaced ends nothing, however `WebView2` names its end.
     fn completed(&self, id: u64, success: bool, status: i32, http: i32) {
-        if self
-            .state
-            .borrow_mut()
-            .refused
-            .take_if(|refused| *refused == id)
-            .is_some()
         {
-            return;
+            let mut state = self.state.borrow_mut();
+            if state.refused.take_if(|refused| *refused == id).is_some()
+                || state.latest.is_some_and(|latest| id < latest)
+            {
+                return;
+            }
         }
         let event = if success && http >= 400 {
             match self.protocol_refusal() {
