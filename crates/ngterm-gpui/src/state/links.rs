@@ -105,10 +105,13 @@ impl AppState {
                 // The raw report, so the control-character guard of `locations` still applies; a scratch that has
                 // not reported yet uses its start directory.
                 let reported = self.link_directories.get(&(session, token.to_owned())).cloned();
-                if scratch {
-                    reported.or_else(|| Some(found.cwd_for(role).to_owned()))
-                } else {
+                if !scratch {
                     reported
+                } else if found.catalog_scratch.is_some() {
+                    // a remote window's scratch runs on its server, whose directories name nothing here
+                    None
+                } else {
+                    reported.or_else(|| Some(found.cwd_for(role).to_owned()))
                 }
             })
             .flatten();

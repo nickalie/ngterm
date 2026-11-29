@@ -1205,6 +1205,30 @@ fn scratch_relative_links_use_the_start_directory_before_a_pwd_report() {
     assert_eq!(state.frontend.reveals.len(), 1);
 }
 
+/// Upstream's `linkClickCwd`: a remote window's scratch runs on its server, so a relative link there names no file here.
+#[test]
+fn a_remote_windows_scratch_passes_no_directory_for_relative_links() {
+    let (mut state, _, session) = state_with_terminal();
+    let (main_loop, _held) = record(&mut state);
+    let directory = tempfile::tempdir().unwrap();
+    std::fs::write(directory.path().join("scratch.bin"), "scratch file").unwrap();
+    let found = state
+        .core
+        .library_mut()
+        .store_for_session_mut(session)
+        .unwrap()
+        .session_mut(session)
+        .unwrap();
+    found.scratch_cwd = Some(directory.path().to_string_lossy().into_owned());
+    found.catalog_scratch = Some(ngterm_core::model::CatalogScratchMark {
+        identity: Uuid::new_v4(),
+        shown: true,
+    });
+    found.scratch_surface.replace(Box::new(FakeSurface::new("S")));
+    click(&mut state, &main_loop, "./scratch.bin", session, "S");
+    assert!(state.frontend.reveals.is_empty());
+}
+
 #[test]
 fn scratch_relative_links_refuse_a_reported_directory_with_a_control_character() {
     let (mut state, _, session) = state_with_terminal();

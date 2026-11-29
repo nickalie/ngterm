@@ -723,6 +723,44 @@ fn a_scratch_command_uses_its_local_directory_and_no_attach_host() {
     assert_eq!(last_env(&host, "AGT_PANE").as_deref(), Some("left"));
 }
 
+/// Upstream's `testTokensInARemoteWindowNameTheServerSessionHostAndScratch`: a remote window's row is its server's
+/// session, and its server scratch runs there, so the scratch keeps the host and, with no terminal here, the server's
+/// pane identity.
+#[test]
+fn tokens_in_a_remote_window_name_the_server_session_host_and_scratch() {
+    let (mut host, command, _) = chord_host();
+    let window = host.fixture.window;
+    let store = host.fixture.store_mut().unwrap();
+    let workspace = store.workspaces()[0].id();
+    let id = store
+        .add_session(
+            workspace,
+            crate::model::NewSession {
+                remote_host: Some("box".to_owned()),
+                ..crate::model::NewSession::at_cwd("/srv")
+            },
+        )
+        .unwrap();
+    let scratch = Uuid::new_v4();
+    store.session_mut(id).unwrap().catalog_scratch = Some(crate::model::CatalogScratchMark {
+        identity: scratch,
+        shown: false,
+    });
+
+    assert_eq!(host.fixture.core.run_custom_command(&command, window, id), None);
+    assert_eq!(last_env(&host, "AGT_SESSION_ID"), Some(wire(id)));
+    assert_eq!(last_env(&host, "AGT_SESSION_HOST").as_deref(), Some("box"));
+    let pane = crate::keymap::CommandPane::Scratch;
+    assert_eq!(
+        host.fixture
+            .core
+            .run_custom_command_in(&command, window, id, pane, None),
+        None
+    );
+    assert_eq!(last_env(&host, "AGT_SESSION_HOST").as_deref(), Some("box"));
+    assert_eq!(last_env(&host, "AGT_PANE_ID"), Some(wire(scratch)));
+}
+
 #[test]
 fn a_chord_runs_for_the_terminal_typed_in_not_the_selected_session() {
     // a zoomed session shows and takes the keyboard without being selected: the chord is its own

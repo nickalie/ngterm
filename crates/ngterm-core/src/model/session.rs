@@ -654,10 +654,11 @@ impl Session {
         }
     }
 
-    /// The host of a pane's shell. A scratch shell runs locally, also on an attached session.
+    /// The host of a pane's shell (upstream's `remoteHost(for:)`). A scratch shell runs locally, also on an attached
+    /// session, except a remote window's, which attaches its server's shell.
     #[must_use]
     pub fn remote_host_for(&self, pane: StatusPane) -> Option<&str> {
-        if pane == StatusPane::Scratch {
+        if pane == StatusPane::Scratch && self.catalog_scratch.is_none() {
             None
         } else {
             self.remote_host()
@@ -960,6 +961,21 @@ mod tests {
         assert_eq!(remote.remote_host_for(StatusPane::Left), Some("box"));
         assert_eq!(remote.remote_host_for(StatusPane::Right), Some("box"));
         assert_eq!(remote.remote_host_for(StatusPane::Scratch), None);
+    }
+
+    /// Upstream's `testTokensInARemoteWindowNameTheServerSessionHostAndScratch`, the host half.
+    #[test]
+    fn a_remote_windows_server_scratch_keeps_its_host() {
+        let mut row = Session::new(SessionSeed {
+            remote_host: Some("box".to_owned()),
+            ..SessionSeed::default()
+        });
+        row.catalog_scratch = Some(CatalogScratchMark {
+            identity: Uuid::new_v4(),
+            shown: false,
+        });
+        assert_eq!(row.remote_host_for(StatusPane::Scratch), Some("box"));
+        assert_eq!(row.remote_host_for(StatusPane::Left), Some("box"));
     }
 
     #[test]

@@ -89,11 +89,15 @@ impl PaneSpec {
         })
     }
 
-    /// A local scratch shell in the primary directory, or `home` if that directory exists only on the remote host.
+    /// A local scratch shell in the primary directory, or `home` if that directory exists only on the remote host. Its
+    /// start directory is the scratch's first, except for a remote window's server scratch, whose directory is the
+    /// server's.
     #[must_use]
     pub fn scratch(window: Uuid, workspace: Uuid, session: &mut Session, home: &str) -> Self {
         let cwd = session.local_working_directory(session.effective_cwd(), home);
-        session.scratch_cwd = Some(cwd.clone());
+        if session.catalog_scratch.is_none() {
+            session.scratch_cwd = Some(cwd.clone());
+        }
         Self {
             window,
             workspace,

@@ -295,6 +295,13 @@ impl Core {
             pane_id: slot
                 .get()
                 .map(|surface| surface.pane_token().to_owned())
+                .or_else(|| {
+                    // a remote window's server scratch with no terminal here yet is named by the server's identity
+                    (role == StatusPane::Scratch)
+                        .then_some(state.catalog_scratch)
+                        .flatten()
+                        .map(|mark| uuid_string(mark.identity))
+                })
                 .unwrap_or_default(),
             selection: selection
                 .or_else(|| slot.get().and_then(ngterm_host::Surface::read_selection))

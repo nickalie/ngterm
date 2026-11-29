@@ -70,6 +70,21 @@ fn remote_clipboard_destination_follows_both_session_panes() {
     );
 }
 
+#[test]
+fn a_remote_windows_server_scratch_takes_no_local_start_directory() {
+    let mut session = Session::new(ngterm_core::model::SessionSeed {
+        initial_cwd: "/srv".to_owned(),
+        remote_host: Some("box".to_owned()),
+        ..ngterm_core::model::SessionSeed::default()
+    });
+    session.catalog_scratch = Some(ngterm_core::model::CatalogScratchMark {
+        identity: Uuid::new_v4(),
+        shown: true,
+    });
+    let _ = PaneSpec::scratch(Uuid::new_v4(), Uuid::new_v4(), &mut session, "/local/home");
+    assert_eq!(session.scratch_cwd, None);
+}
+
 /// A window of one workspace holding three sessions, the first selected.
 pub(crate) fn three_sessions() -> (WindowLibrary, Uuid, Vec<Uuid>) {
     let mut library = WindowLibrary::seeded("/home/u");
