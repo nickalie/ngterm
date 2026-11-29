@@ -1261,6 +1261,42 @@ fn a_failed_navigation_names_why_and_a_superseded_one_is_not_a_failure(cx: &mut 
 }
 
 #[gpui_kit::test]
+fn a_navigation_a_newer_one_replaced_ends_as_neither_load_nor_failure(cx: &mut TestAppContext) {
+    let mut driven = realized(&url_overlay());
+    for id in [5, 6] {
+        driven.report(
+            Report::Navigation {
+                navigation: navigation(NEXT, true, false, false, id),
+                allowed: true,
+            },
+            cx,
+        );
+    }
+    driven.report(Report::Committed, cx);
+    // a replaced navigation can end aborted, not cancelled, when its document was loading
+    driven.report(
+        Report::Completed {
+            id: 5,
+            success: false,
+            status: 9,
+            http: 0,
+        },
+        cx,
+    );
+    assert_eq!(driven.load(), (HtmlLoadState::Loading, None));
+    driven.report(
+        Report::Completed {
+            id: 6,
+            success: true,
+            status: 0,
+            http: 200,
+        },
+        cx,
+    );
+    assert_eq!(driven.load(), (HtmlLoadState::Loaded, None));
+}
+
+#[gpui_kit::test]
 fn a_refused_navigation_of_the_load_in_flight_fails_it_and_its_end_is_the_refusals(cx: &mut TestAppContext) {
     let mut driven = realized(&url_overlay());
     driven.report(
