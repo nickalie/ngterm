@@ -1353,6 +1353,85 @@ fn a_newer_navigation_cancelled_before_it_commits_leaves_the_earlier_end_to_sett
 }
 
 #[gpui_kit::test]
+fn only_the_shown_documents_end_settles_a_load_a_later_navigation_abandoned(cx: &mut TestAppContext) {
+    for shown_status in [0, 9] {
+        let mut driven = realized(&url_overlay());
+        start_navigations(&mut driven, &[5], cx);
+        driven.report(Report::Committed, cx);
+        start_navigations(&mut driven, &[6], cx);
+        end_navigation(&mut driven, 5, shown_status, cx);
+        start_navigations(&mut driven, &[7], cx);
+        end_navigation(&mut driven, 6, OPERATION_CANCELED, cx);
+        assert_eq!(driven.load(), (HtmlLoadState::Loading, None));
+        end_navigation(&mut driven, 7, OPERATION_CANCELED, cx);
+        assert_eq!(
+            driven.load(),
+            (HtmlLoadState::Loaded, None),
+            "shown status {shown_status}"
+        );
+    }
+}
+
+#[gpui_kit::test]
+fn a_shown_document_that_ends_aborted_under_an_abandoned_navigation_does_not_fail_the_load(cx: &mut TestAppContext) {
+    for shown_first in [true, false] {
+        let mut driven = realized(&url_overlay());
+        start_navigations(&mut driven, &[5], cx);
+        driven.report(Report::Committed, cx);
+        start_navigations(&mut driven, &[6], cx);
+        if shown_first {
+            end_navigation(&mut driven, 5, 9, cx);
+        }
+        end_navigation(&mut driven, 6, OPERATION_CANCELED, cx);
+        if !shown_first {
+            end_navigation(&mut driven, 5, 9, cx);
+        }
+        assert_eq!(
+            driven.load(),
+            (HtmlLoadState::Loaded, None),
+            "shown first {shown_first}"
+        );
+    }
+}
+
+#[gpui_kit::test]
+fn a_newer_navigation_that_fails_before_it_commits_keeps_its_failure_whenever_the_shown_document_ends(
+    cx: &mut TestAppContext,
+) {
+    for shown_first in [true, false] {
+        let mut driven = realized(&url_overlay());
+        start_navigations(&mut driven, &[5], cx);
+        driven.report(Report::Committed, cx);
+        start_navigations(&mut driven, &[6], cx);
+        if shown_first {
+            end_navigation(&mut driven, 5, 9, cx);
+        }
+        end_navigation(&mut driven, 6, 13, cx);
+        if !shown_first {
+            end_navigation(&mut driven, 5, 9, cx);
+        }
+        assert_eq!(
+            driven.load(),
+            (HtmlLoadState::Failed, Some(error_text(13))),
+            "shown first {shown_first}"
+        );
+    }
+}
+
+#[gpui_kit::test]
+fn a_navigation_cancelled_over_a_loaded_document_settles_the_load(cx: &mut TestAppContext) {
+    let mut driven = realized(&url_overlay());
+    start_navigations(&mut driven, &[5], cx);
+    driven.report(Report::Committed, cx);
+    end_navigation(&mut driven, 5, 0, cx);
+    assert_eq!(driven.load(), (HtmlLoadState::Loaded, None));
+    start_navigations(&mut driven, &[6], cx);
+    assert_eq!(driven.load(), (HtmlLoadState::Loading, None));
+    end_navigation(&mut driven, 6, OPERATION_CANCELED, cx);
+    assert_eq!(driven.load(), (HtmlLoadState::Loaded, None));
+}
+
+#[gpui_kit::test]
 fn a_refused_navigation_of_the_load_in_flight_fails_it_and_its_end_is_the_refusals(cx: &mut TestAppContext) {
     let mut driven = realized(&url_overlay());
     driven.report(
