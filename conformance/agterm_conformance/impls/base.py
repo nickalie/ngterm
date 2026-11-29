@@ -192,7 +192,8 @@ CAPABILITIES: Mapping[str, str] = {
     "listing answered without a prompt, in a plain pane and in a Live one through the session server",
     "agterm-peer": "Rust-only: a Mac running upstream agterm is a remote origin too: `live tree HOST` and `live attach "
     "HOST ID` reach its `agtermctl zmx`, its panes attach through its own zmx, `agterm:HOST` and `ngterm:HOST` pin the "
-    "app, and the listing and the title bar name what agterm lacks",
+    "app, and the listing and the title bar name what agterm lacks; `window remote open agterm:HOST` mirrors an "
+    "agterm-server's catalog",
     "web-worker-faults": "Rust-only, Linux: the HTML pages' engine runs in a worker process (`ngterm-web`) a launch "
     "can make misbehave (`launch(web_worker_fault=...)`): end before its hello, fail its read before it, stop "
     "reading after it, say hello only once its app is gone, answer an evaluation with a second hello, send a frame "
