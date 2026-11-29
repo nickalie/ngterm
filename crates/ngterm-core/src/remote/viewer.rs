@@ -182,6 +182,8 @@ pub(crate) struct ViewerRuntime {
     pub(crate) link_refusal_huds: HashMap<Uuid, u64>,
     /// The remote windows' connections, by window ([`super::catalog`]).
     pub(crate) catalogs: HashMap<Uuid, super::catalog::run::CatalogRun>,
+    /// The server of each page a remote window made there, for the app's lifetime: its outcome is that server's.
+    pub(crate) forwarded_pages: HashMap<Uuid, String>,
     /// The id of the last client made, so a row's recreated client never reuses an earlier one's link keys.
     pub(super) last_client: u64,
 }

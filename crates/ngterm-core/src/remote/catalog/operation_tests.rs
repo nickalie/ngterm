@@ -282,3 +282,85 @@ fn a_workspace_drop_is_one_move_step_or_nothing() {
         );
     }
 }
+
+/// Upstream's `newPage` words: each value joined to its flag, the flags set and the background color.
+#[test]
+fn a_page_row_names_its_page_and_flags_after_the_anchor() {
+    use crate::html::{HtmlPageFlags, HtmlSource};
+    let anchor = id(7);
+    let target = uuid_string(anchor);
+    let file = RemotePageOptions {
+        source: HtmlSource::File {
+            path: "-r.html".to_owned(),
+            grant_root: Some("/srv".to_owned()),
+        },
+        flags: HtmlPageFlags::default(),
+        background_color: Some("#102030".to_owned()),
+    };
+    let url = RemotePageOptions {
+        source: HtmlSource::Url(url::Url::parse("https://example.com/a").unwrap()),
+        flags: HtmlPageFlags {
+            navigation: true,
+            javascript: true,
+            chromeless: false,
+            persistent: true,
+            browse: true,
+        },
+        background_color: None,
+    };
+    check(vec![
+        (
+            RemoteOperation::NewPage {
+                anchor,
+                companion: true,
+                page: file,
+            },
+            owned(&[
+                "session",
+                "overlay",
+                "open",
+                "--companion",
+                "--target",
+                &target,
+                "--html=-r.html",
+                "--cwd=/srv",
+                "--background-color=#102030",
+            ]),
+            vec![],
+        ),
+        (
+            RemoteOperation::NewPage {
+                anchor,
+                companion: false,
+                page: url.clone(),
+            },
+            owned(&[
+                "session",
+                "overlay",
+                "open",
+                "--page",
+                "--target",
+                &target,
+                "--url=https://example.com/a",
+                "--navigation",
+                "--js",
+                "--persistent",
+                "--browse",
+            ]),
+            vec![],
+        ),
+    ]);
+    let companion = RemoteOperation::NewPage {
+        anchor,
+        companion: true,
+        page: url.clone(),
+    };
+    let session = RemoteOperation::NewPage {
+        anchor,
+        companion: false,
+        page: url,
+    };
+    assert_eq!(companion.label(), "New Page Companion");
+    assert_eq!(session.label(), "New Page Session");
+    assert_eq!(session.target(), Some(RemoteOperationTarget::Session(anchor)));
+}

@@ -485,3 +485,47 @@ fn a_new_session_after_an_anchor_and_commands_outside_the_set_are_read() {
     let tree = rows.parse(Command::Tree, None, |_| {});
     assert_eq!(tree, Err("tree is not sent to a remote window's server".to_owned()));
 }
+
+/// Upstream's `sessionCompanionPage` and `sessionPage` cases: the page's own checks, a server path as it came, `--follow`.
+#[test]
+fn a_page_row_request_is_a_new_page_on_the_server_after_its_own_checks() {
+    let rows = Rows::new();
+    let parsed = rows.parse(session(SessionCmd::Page), Some(rows.second), |a| {
+        a.url = Some("https://example.com/".to_owned());
+        a.follow = Some(true);
+    });
+    let (operation, select) = parsed.unwrap();
+    assert!(select, "--follow selects the row it makes");
+    let RemoteOperation::NewPage {
+        anchor,
+        companion,
+        page,
+    } = operation
+    else {
+        panic!("{operation:?}");
+    };
+    assert_eq!((anchor, companion), (rows.second, false));
+    assert_eq!(
+        page.source,
+        crate::html::HtmlSource::Url(url::Url::parse("https://example.com/").unwrap())
+    );
+
+    let file = rows.parse(session(SessionCmd::CompanionPage), None, |a| {
+        a.html = Some("/srv/r.html".to_owned());
+    });
+    let (operation, select) = file.unwrap();
+    assert!(!select);
+    assert!(
+        matches!(&operation, RemoteOperation::NewPage { anchor, companion: true, page }
+            if *anchor == rows.first && matches!(&page.source, crate::html::HtmlSource::File { path, .. } if path == "/srv/r.html")),
+        "{operation:?}"
+    );
+    let program = rows.parse(session(SessionCmd::CompanionPage), None, |a| {
+        a.command = Some("top".to_owned());
+    });
+    assert_eq!(program.unwrap_err(), "a page companion needs --html or --url");
+    let unknown = rows.parse(session(SessionCmd::Page), Some(Uuid::from_u128(9)), |a| {
+        a.url = Some("https://example.com/".to_owned());
+    });
+    assert!(unknown.is_err());
+}

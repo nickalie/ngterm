@@ -46,6 +46,7 @@ use ngterm_proto::{Command, Response};
 
 use uuid::Uuid;
 
+use super::catalog::pool::SshConnectionPool;
 use super::frames::{
     self, Body, PageShown, PresentationPage, PresentationPageAction, PresentationPageChange, PresentationPageCommand,
     PresentationPageResult, PresentationPageSource, PresentationPageState,
@@ -286,6 +287,8 @@ struct ReplicaRecord {
     companion: Option<String>,
     /// The forward a loopback page loads through.
     tunnel: Option<Tunnel>,
+    /// The remote window's ssh channel a page row's channel rides, held while the page is shown.
+    lease: Option<(SshConnectionPool, String)>,
     /// Why the page is leaving its slot, set before it goes when that is no close of the page; the first reason holds.
     departure: Option<Departure>,
     /// The origin's text actions waiting for the one that runs, each run after the one before it.
@@ -559,6 +562,7 @@ impl Core {
                 reported: None,
                 companion,
                 tunnel: None,
+                lease: None,
                 departure: None,
                 text_actions: VecDeque::new(),
                 text_running: false,
@@ -583,6 +587,24 @@ impl Core {
     ) {
         self.follow_replica(local, row, origin, Some(host.to_owned()));
         self.start_page_helper(local, serve);
+    }
+
+    /// Follows page `local`, the view remote window row `row` shows of its server `host`'s page `origin`, and starts its
+    /// channel, which holds its lease of the window's ssh connections while the page is shown (upstream's
+    /// `showCatalogPage` record).
+    pub(crate) fn follow_catalog_replica(
+        &mut self,
+        local: Uuid,
+        row: Uuid,
+        origin: Uuid,
+        host: &str,
+        channel: super::catalog::page::PageChannel,
+    ) {
+        self.follow_replica(local, row, origin, Some(host.to_owned()));
+        if let Some(record) = self.remote.viewer.pages.records.get_mut(&local) {
+            record.lease = channel.lease;
+        }
+        self.start_page_helper(local, &channel.argv);
     }
 
     /// Places `page` in the mapped pane or the session-wide slot under a new id (upstream's `presentReplicaPage`): no
@@ -845,7 +867,9 @@ impl Core {
             Err(reason) => {
                 tracing::warn!(%reason, "a page's helper did not start; closing the page");
                 self.depart_replica(local, Departure::Detached);
-                self.library_mut().close_html_overlay(local);
+                if !self.catalog_page_channel_ended(local) {
+                    self.library_mut().close_html_overlay(local);
+                }
             }
         }
     }
@@ -1178,6 +1202,9 @@ impl Core {
         if let Some(tunnel) = &record.tunnel {
             tunnel.stop();
         }
+        if let Some((pool, user)) = &record.lease {
+            pool.release(user);
+        }
         if let Some(mut link) = record.link {
             let events = link.channel.close("page closed");
             let mut settled = Settled::default();
@@ -1422,7 +1449,7 @@ impl Core {
             self.settle_channel(id, closing);
             return;
         }
-        if !closed {
+        if !closed || self.catalog_page_channel_ended(id) {
             return;
         }
         let companion = self.remote.viewer.pages.records.get(&id).and_then(|record| {

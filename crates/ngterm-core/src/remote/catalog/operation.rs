@@ -4,6 +4,7 @@
 
 use uuid::Uuid;
 
+use crate::html::{HtmlPageFlags, HtmlSource};
 use crate::pane_env::uuid_string;
 
 /// Where [`RemoteOperation::MoveSession`] puts a session: another workspace, beside an anchor session, or one step
@@ -38,6 +39,49 @@ impl RemoteShellOptions {
     }
 }
 
+/// The page a new page row on the server shows (upstream's `RemotePageOptions`): a file there or a URL, its page
+/// flags and its background color.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct RemotePageOptions {
+    pub source: HtmlSource,
+    pub flags: HtmlPageFlags,
+    pub background_color: Option<String>,
+}
+
+impl RemotePageOptions {
+    /// Each value joined to its flag, so a value that starts with `-` is never read as an option.
+    fn words(&self) -> Vec<String> {
+        let mut words = match &self.source {
+            HtmlSource::File { path, grant_root } => {
+                let mut words = vec![format!("--html={path}")];
+                words.extend(grant_root.iter().map(|root| format!("--cwd={root}")));
+                words
+            }
+            HtmlSource::Url(url) => vec![format!("--url={url}")],
+            _ => Vec::new(),
+        };
+        let flags = [
+            (self.flags.navigation, "--navigation"),
+            (self.flags.javascript, "--js"),
+            (self.flags.chromeless, "--chromeless"),
+            (self.flags.persistent, "--persistent"),
+            (self.flags.browse, "--browse"),
+        ];
+        words.extend(
+            flags
+                .into_iter()
+                .filter(|(set, _)| *set)
+                .map(|(_, flag)| flag.to_owned()),
+        );
+        words.extend(
+            self.background_color
+                .iter()
+                .map(|color| format!("--background-color={color}")),
+        );
+        words
+    }
+}
+
 /// The row an operation acts on, which its pending or unknown mark is shown with.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub enum RemoteOperationTarget {
@@ -57,6 +101,12 @@ pub enum RemoteOperation {
     NewCompanion {
         parent: Uuid,
         shell: RemoteShellOptions,
+    },
+    /// A page row: a page companion of `anchor`, or a top-level page session after its group.
+    NewPage {
+        anchor: Uuid,
+        companion: bool,
+        page: RemotePageOptions,
     },
     SetSplit {
         session: Uuid,
@@ -111,6 +161,8 @@ impl RemoteOperation {
         match self {
             Self::NewSession { .. } => "New Session",
             Self::NewCompanion { .. } => "New Companion",
+            Self::NewPage { companion: true, .. } => "New Page Companion",
+            Self::NewPage { companion: false, .. } => "New Page Session",
             Self::SetSplit { shown: true, .. } => "Show Split",
             Self::SetSplit { shown: false, .. } => "Hide Split",
             Self::SetScratch { shown: true, .. } => "Show Scratch",
@@ -136,6 +188,7 @@ impl RemoteOperation {
             | Self::DeleteWorkspace(workspace)
             | Self::MoveWorkspace { workspace, .. } => Some(RemoteOperationTarget::Workspace(*workspace)),
             Self::NewCompanion { parent: session, .. }
+            | Self::NewPage { anchor: session, .. }
             | Self::SetSplit { session, .. }
             | Self::SetScratch { session, .. }
             | Self::CloseSplit(session)
@@ -189,6 +242,16 @@ impl RemoteOperation {
                 let mut words = owned(&["session", "new", "--parent"]);
                 words.push(uuid_string(*parent));
                 words.extend(shell.words());
+                words
+            }
+            Self::NewPage {
+                anchor,
+                companion,
+                page,
+            } => {
+                let row = if *companion { "--companion" } else { "--page" };
+                let mut words = targeted(&["session", "overlay", "open", row], *anchor);
+                words.extend(page.words());
                 words
             }
             Self::SetSplit { session, shown, axis } => {

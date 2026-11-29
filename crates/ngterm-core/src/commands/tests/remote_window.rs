@@ -43,6 +43,8 @@ struct Runner {
     refuse: Mutex<Option<String>>,
     /// No shared connection's master comes up.
     masters_down: AtomicBool,
+    /// The page rows' `page-attach` calls and their answers ([`pages`]).
+    page_attaches: pages::Attaches,
 }
 
 /// Whether `argv` checks, starts or ends a shared connection's master rather than run a command on the server.
@@ -98,6 +100,9 @@ impl RemoteCommandRunner for Runner {
         let line = argv
             .last()
             .map_or_else(String::new, |line| line.replace(['\'', '\\'], ""));
+        if let Some(answered) = self.page_attaches.answer(&line) {
+            return answered;
+        }
         let operation = line.contains("--op-id ") || line.contains(" catalog op ");
         if !operation {
             return self.version.lock().unwrap().clone();
@@ -114,12 +119,13 @@ impl RemoteCommandRunner for Runner {
                 "receipt": {"opID": op_id, "epoch": "e1", "outcome": "refused", "rev": *rev, "error": error}
             }}));
         }
-        let created = line
-            .contains("session new")
+        let created = (line.contains("session new") || line.contains("session overlay open"))
             .then(|| *self.created.lock().unwrap())
             .flatten();
+        let page = line.contains("session overlay open").then(pages::created_page);
         answer(&json!({"ok": true, "result": {
             "id": created.map(wire),
+            "pageID": page.map(wire),
             "receipt": {"opID": op_id, "epoch": "e1", "outcome": "applied", "rev": *rev}
         }}))
     }
@@ -168,6 +174,7 @@ impl Remote {
             lose: AtomicBool::new(false),
             refuse: Mutex::new(None),
             masters_down: AtomicBool::new(false),
+            page_attaches: pages::Attaches::default(),
         });
         fixture.core.set_remote_runner(runner.clone());
         let transport = Rc::new(Transport::default());
@@ -1225,6 +1232,9 @@ mod detach;
 
 #[path = "remote_window_menu.rs"]
 mod menu;
+
+#[path = "remote_window_pages.rs"]
+mod pages;
 
 // Windows' OpenSSH shares no connections, so a Windows viewer has no pool
 #[cfg(unix)]

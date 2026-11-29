@@ -13,6 +13,7 @@ use ngterm_proto::{AppIdentity, CatalogVersions, ControlRemoteWindow, ControlRes
 use uuid::Uuid;
 
 use super::actions::RemoteActions;
+use super::page::PageClaim;
 use super::pool::{SshConnectionPool, pane_user, run_pooled_off_thread};
 use super::stream::{CatalogState, CatalogStream};
 use super::view_state::RemoteWindowViewState;
@@ -72,6 +73,10 @@ pub(crate) struct CatalogRun {
     pub(crate) pool: Option<SshConnectionPool>,
     /// A created row to select once the catalog brings it, unless the selection moved from the baseline.
     pub(crate) pending_selection: Option<(Uuid, Option<Uuid>)>,
+    /// Whether this machine shows the server's page rows; a viewer without web views is sent none.
+    page_rows: bool,
+    /// The page rows' claims of a view of their server's page, by row.
+    pub(crate) pages: HashMap<Uuid, PageClaim>,
 }
 
 impl std::fmt::Debug for CatalogRun {
@@ -112,6 +117,8 @@ impl CatalogRun {
             actions: RemoteActions::with_pool(pool.clone()),
             pool,
             pending_selection: None,
+            page_rows: false,
+            pages: HashMap::new(),
         }
     }
 
@@ -163,7 +170,7 @@ impl CatalogRun {
         }
     }
 
-    /// Subscribes: the stream opens with this window's hello, which asks for no page rows.
+    /// Subscribes: the stream opens with this window's hello, which asks for page rows when this machine shows them.
     fn open(&mut self, transport: Option<&dyn PresentationTransport>, now: Instant) {
         let (Some(transport), Ok(mut argv)) = (transport, ssh::catalog_command(self.stream.host())) else {
             return;
@@ -185,6 +192,7 @@ impl CatalogRun {
         );
         if let Ok(hello) = frames::encode(&CatalogFrame::Hello(CatalogHello {
             version: frames::VERSION,
+            page_rows: self.page_rows.then_some(true),
             ..CatalogHello::default()
         })) {
             link.send(&hello);
@@ -425,6 +433,7 @@ impl Core {
         let now = (self.remote.clock)();
         self.remote.viewer.last_client += 1;
         let mut run = CatalogRun::new(window, self.remote.viewer.last_client, &host, view, pool, now);
+        run.page_rows = self.shows_replica_pages();
         run.connect(&self.remote.runner, now);
         self.remote.viewer.catalogs.insert(window, run);
         self.catalog_state_changed(window);
@@ -525,14 +534,16 @@ impl Core {
                 self.catalog_state_changed(window);
             }
             self.poll_remote_actions(window);
+            self.tick_catalog_pages(window, now);
         }
     }
 
     /// Whether a remote window waits on its probe, or holds a connection at all: `(probing, any)`.
     pub(crate) fn catalog_wake(&self) -> (bool, bool) {
         let catalogs = &self.remote.viewer.catalogs;
-        let busy = |run: &CatalogRun| run.probing() || run.actions.busy();
-        (catalogs.values().any(busy), !catalogs.is_empty())
+        let busy =
+            |(window, run): (&Uuid, &CatalogRun)| run.probing() || run.actions.busy() || self.page_claims_busy(*window);
+        (catalogs.iter().any(busy), !catalogs.is_empty())
     }
 
     /// Ends every remote window's stream (the quit path).
@@ -637,17 +648,9 @@ impl Core {
         self.follow_remote_rows(streams);
         // a pane the shown catalog dropped gives its channel back; the attaches above leased the ones it lists
         if let Some(pool) = &pool {
-            let panes = shown
-                .iter()
-                .flat_map(|workspace| &workspace.sessions)
-                .flat_map(|session| {
-                    let scratch = session.fields.scratch.as_ref().map(|scratch| &scratch.pane);
-                    session.panes.iter().chain(scratch)
-                })
-                .map(|pane| pane_user(pane.identity))
-                .collect();
-            pool.retain(&panes, "pane:");
+            release_dropped_panes(pool, &shown);
         }
+        self.attach_catalog_pages(window);
         if forgot {
             self.save_window_checked(window);
         }
@@ -771,6 +774,20 @@ impl Core {
             _ => Some(window),
         }
     }
+}
+
+/// Gives back the channels of `pool` held by panes `shown` no longer lists.
+fn release_dropped_panes(pool: &SshConnectionPool, shown: &[CatalogWorkspace]) {
+    let panes = shown
+        .iter()
+        .flat_map(|workspace| &workspace.sessions)
+        .flat_map(|session| {
+            let scratch = session.fields.scratch.as_ref().map(|scratch| &scratch.pane);
+            session.panes.iter().chain(scratch)
+        })
+        .map(|pane| pane_user(pane.identity))
+        .collect();
+    pool.retain(&panes, "pane:");
 }
 
 /// Brings `store`'s rows to `shown`, the catalog without what the window detached: a row it creates gets back the view

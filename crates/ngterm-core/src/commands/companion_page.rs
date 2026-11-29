@@ -92,6 +92,24 @@ const PAGE_REFUSED: [SessionCmd; 18] = [
     SessionCmd::HudOpen,
 ];
 
+/// Which page row a remote window asks its server for.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum PageRowKind {
+    Companion,
+    Session,
+}
+
+/// The page a remote window's `session.companion.page` or `session.page` asks its server to show, once the page's own
+/// checks passed: a file page's path and `--cwd` are the server's, sent as they came and checked there.
+pub(crate) fn server_page(args: &Args, kind: PageRowKind) -> Result<PageOpening, ControlError> {
+    let row = match kind {
+        PageRowKind::Companion => COMPANION_ROW,
+        PageRowKind::Session => SESSION_ROW,
+    };
+    let source = validated_source(args, None, row)?;
+    Ok(PageOpening::from_args(source, args, None, OverlayPointSize::default()))
+}
+
 /// `session.companion.page` (upstream's `dispatchCompanionPage`): the page's own checks as `session.overlay.open`'s, a
 /// program refused, then anything but full size and a malformed color, before the target resolves.
 pub(crate) fn page(core: &mut Core, target: Option<&str>, args: &Args) -> Outcome {

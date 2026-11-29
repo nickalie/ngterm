@@ -22,6 +22,7 @@ pub mod detach;
 mod gestures;
 pub(crate) mod menu;
 pub mod operation;
+pub(crate) mod page;
 pub mod pool;
 pub(crate) mod request;
 mod route;
@@ -34,7 +35,9 @@ use std::time::Duration;
 pub use self::actions::RemoteOperationMark;
 pub use self::close::{RemoteClose, RemoteCloseAsk, RemoteCloseQuestion, RemoteWindowFacts, unknown_outcome_notice};
 pub use self::detach::{CloseScope, DetachedItem, DetachedKind};
-pub use self::operation::{RemoteOperation, RemoteOperationTarget, RemoteSessionPlacement, RemoteShellOptions};
+pub use self::operation::{
+    RemoteOperation, RemoteOperationTarget, RemotePageOptions, RemoteSessionPlacement, RemoteShellOptions,
+};
 pub use self::stream::{CatalogState, CatalogStream, version_refusal};
 pub use self::view_state::{RemoteWindowViewState, SessionView};
 

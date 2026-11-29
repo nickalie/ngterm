@@ -76,14 +76,8 @@ fn a_command_that_makes_a_local_shell_or_row_is_refused_and_sends_nothing() {
         ),
         (
             session_cmd(SessionCmd::CompanionDuplicate),
-            Some(row.clone()),
-            "session.companion.duplicate",
-        ),
-        (session_cmd(SessionCmd::Page), Some(row.clone()), "session.page"),
-        (
-            session_cmd(SessionCmd::CompanionPage),
             Some(row),
-            "session.companion.page",
+            "session.companion.duplicate",
         ),
         (Command::Live(LiveCmd::Attach), None, "live.attach"),
         (Command::Live(LiveCmd::AttachGroup), None, "live.attach.group"),

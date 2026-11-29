@@ -907,6 +907,8 @@ impl Core {
                     operation,
                     select,
                 } => self.perform_remote(window, operation, select),
+                // no action reads a page's outcome
+                Route::PageResult { .. } => false,
                 Route::Refused(error) => {
                     tracing::debug!(cmd = %cmd, %error, "keymap action refused");
                     false

@@ -6,19 +6,22 @@ use ngterm_proto::command::{SessionCmd, WorkspaceCmd};
 use ngterm_proto::{Args, Command, Request};
 use uuid::Uuid;
 
-use super::operation::{RemoteOperation, RemoteSessionPlacement, RemoteShellOptions};
+use super::operation::{RemoteOperation, RemotePageOptions, RemoteSessionPlacement, RemoteShellOptions};
 use crate::commands::ToggleMode;
+use crate::commands::companion_page::{self, PageRowKind};
 use crate::dispatch::OPERATION_RECEIPTS_ERROR;
 use crate::error::Noun;
 use crate::model::{AppStore, ReorderDirection, SplitAxis};
 use crate::resolve::{ACTIVE, resolve_id, session_ids, trimmed, workspace_ids};
 
 /// The commands a remote window sends to its server instead of running on this machine (upstream's
-/// `structuralCommands`, its page rows left to the page commands).
-pub(crate) const STRUCTURAL_COMMANDS: [Command; 14] = [
+/// `structuralCommands`).
+pub(crate) const STRUCTURAL_COMMANDS: [Command; 16] = [
     Command::Session(SessionCmd::New),
     Command::Session(SessionCmd::Duplicate),
     Command::Session(SessionCmd::CompanionNew),
+    Command::Session(SessionCmd::CompanionPage),
+    Command::Session(SessionCmd::Page),
     Command::Session(SessionCmd::Split),
     Command::Session(SessionCmd::SplitClose),
     Command::Session(SessionCmd::Swap),
@@ -75,6 +78,8 @@ fn parse_session(cmd: SessionCmd, target: Option<&str>, args: &Args, store: &App
             let parent = session(target, store)?;
             Ok((RemoteOperation::NewCompanion { parent, shell }, select))
         }
+        SessionCmd::CompanionPage => new_page(target, args, store, PageRowKind::Companion),
+        SessionCmd::Page => new_page(target, args, store, PageRowKind::Session),
         SessionCmd::Split => split(target, args, store),
         SessionCmd::Scratch => scratch(target, args, store),
         SessionCmd::SplitClose => Ok((RemoteOperation::CloseSplit(session(target, store)?), false)),
@@ -136,6 +141,24 @@ fn new_session(args: &Args, store: &AppStore, shell: RemoteShellOptions, select:
         },
         select,
     ))
+}
+
+/// A page row the server makes (upstream's `sessionCompanionPage` and `sessionPage` arms): the page's own checks, a
+/// file page's path left to the server's rules, then the anchor row.
+fn new_page(target: Option<&str>, args: &Args, store: &AppStore, kind: PageRowKind) -> Parsed {
+    let opening = companion_page::server_page(args, kind).map_err(|error| error.to_string())?;
+    let anchor = session(target, store)?;
+    let page = RemotePageOptions {
+        source: opening.source,
+        flags: opening.flags,
+        background_color: opening.background_color,
+    };
+    let operation = RemoteOperation::NewPage {
+        anchor,
+        companion: kind == PageRowKind::Companion,
+        page,
+    };
+    Ok((operation, opening.follow))
 }
 
 fn split(target: Option<&str>, args: &Args, store: &AppStore) -> Parsed {

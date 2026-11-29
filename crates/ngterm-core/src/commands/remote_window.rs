@@ -11,16 +11,16 @@ use crate::Core;
 use crate::dispatch::Dispatched;
 use crate::error::ControlError;
 use crate::error::Noun;
+use crate::remote::catalog::RemoteOperation;
 use crate::remote::catalog::request::{self, STRUCTURAL_COMMANDS};
+use crate::remote::frames;
 use crate::resolve::{ACTIVE, Resolver, TargetResolution, resolution_error, resolve, session_ids, trimmed};
 
 /// The commands that make shells or rows on this machine, which a remote window shows only from its server
-/// (upstream's `localOnlyCommands`), with the page rows a remote window does not show yet.
-const LOCAL_ONLY_COMMANDS: [Command; 7] = [
+/// (upstream's `localOnlyCommands`).
+const LOCAL_ONLY_COMMANDS: [Command; 5] = [
     Command::Session(SessionCmd::CompanionDuplicate),
     Command::Session(SessionCmd::CompanionConvert),
-    Command::Session(SessionCmd::CompanionPage),
-    Command::Session(SessionCmd::Page),
     Command::Live(LiveCmd::Attach),
     Command::Live(LiveCmd::AttachGroup),
     Command::Recent(RecentCmd::Open),
@@ -34,6 +34,11 @@ pub(crate) enum Route {
         operation: crate::remote::catalog::RemoteOperation,
         select: bool,
     },
+    /// `session.overlay.result --page` of a page a remote window made on its server, which holds its outcome.
+    PageResult {
+        host: String,
+        page: Uuid,
+    },
     Refused(ControlError),
 }
 
@@ -45,6 +50,16 @@ pub(crate) fn route(core: &Core, request: &Request) -> Option<Route> {
         && let Some(target) = close_target(request)
     {
         return close_route(core, request, target);
+    }
+    if cmd == Command::Session(SessionCmd::OverlayClose)
+        && let Some(route) = page_row_close_route(core, request)
+    {
+        return Some(route);
+    }
+    if cmd == Command::Session(SessionCmd::OverlayResult)
+        && let Some(route) = page_result_route(core, request)
+    {
+        return Some(route);
     }
     let structural = STRUCTURAL_COMMANDS.contains(&cmd);
     if !structural && !LOCAL_ONLY_COMMANDS.contains(&cmd) {
@@ -60,6 +75,41 @@ pub(crate) fn route(core: &Core, request: &Request) -> Option<Route> {
         ))));
     }
     send_route(core, request, window)
+}
+
+/// A server page row's session-wide close (upstream's `pageRowCloseRoute`): the row closes on its server, as its page's
+/// own close does; a page row attached from another machine keeps the local close, which ends only this view.
+fn page_row_close_route(core: &Core, request: &Request) -> Option<Route> {
+    let args = request.args.as_ref();
+    if args.is_some_and(|args| args.pane.is_some()) {
+        return None;
+    }
+    let window = args.and_then(|args| args.window.as_deref());
+    let target = Resolver::new(core.library())
+        .session(request.target.as_deref(), window)
+        .ok()?;
+    core.library().store(target.window)?.catalog_page_row(target.session)?;
+    let operation = RemoteOperation::CloseSession(target.session);
+    Some(Route::Send {
+        window: target.window,
+        operation,
+        select: false,
+    })
+}
+
+/// The outcome read of a page a remote window made on its server (upstream's `pageResult` route), when this machine
+/// holds no outcome of its own for it.
+fn page_result_route(core: &Core, request: &Request) -> Option<Route> {
+    let page = request
+        .args
+        .as_ref()
+        .and_then(|args| args.page.as_deref())
+        .and_then(frames::parse_uuid)?;
+    if core.holds_page_outcome(page) {
+        return None;
+    }
+    let host = core.remote.viewer.forwarded_pages.get(&page)?.clone();
+    Some(Route::PageResult { host, page })
 }
 
 /// A close's id or prefix, `None` for `active`.
@@ -125,8 +175,12 @@ fn catalog_sessions(core: &Core, window: Uuid) -> Vec<Uuid> {
         .unwrap_or_default()
 }
 
-/// `request` read as an operation for remote window `window`'s server.
+/// `request` read as an operation for remote window `window`'s server. A command a page row cannot take is refused
+/// here first: the row lists no pane, which the operation would read as an ended session.
 fn send_route(core: &Core, request: &Request, window: Uuid) -> Option<Route> {
+    if let Some(refusal) = super::companion_page::refusal(core, request) {
+        return Some(Route::Refused(refusal));
+    }
     let store = core.library().store(window)?;
     let catalog = catalog_sessions(core, window);
     Some(match request::parse(request, store, &catalog) {
@@ -147,6 +201,7 @@ pub(crate) fn begin(core: &mut Core, request: &Request) -> Option<Dispatched> {
             operation,
             select,
         } => core.begin_remote_operation(window, operation, select),
+        Route::PageResult { host, page } => core.begin_server_page_result(&host, page),
         Route::Refused(error) => Dispatched::done(Err(error)),
     })
 }

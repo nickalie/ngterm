@@ -732,6 +732,11 @@ impl Core {
         self.pages.outcomes.is_pending(page)
     }
 
+    /// Whether this machine holds page `page`'s outcome, answered or not.
+    pub(crate) fn holds_page_outcome(&self, page: Uuid) -> bool {
+        self.pages.outcomes.outcome(page).is_some()
+    }
+
     /// Where page `page`'s outcome stands: the tests' read.
     #[cfg(test)]
     pub(crate) fn page_outcome(&self, page: Uuid) -> Option<ngterm_proto::ControlHtmlPageOutcome> {

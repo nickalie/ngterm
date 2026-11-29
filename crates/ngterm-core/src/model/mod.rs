@@ -7,6 +7,7 @@
 mod ask;
 mod ask_form;
 mod background;
+mod catalog_page;
 mod catalog_rows;
 mod companions;
 mod duplicate;

@@ -15,7 +15,12 @@ use crate::Core;
 use crate::dispatch::Dispatched;
 use crate::error::ControlError;
 use crate::model::AppStore;
+use crate::pane_env::uuid_string;
 use crate::remote::frames;
+use crate::remote::peer::RemotePeer;
+use crate::remote::ssh;
+use crate::remote::tree::tree_deadline;
+use crate::remote::viewer::{Answer, run_off_thread, take_answer};
 
 /// How often a control request whose action is out looks for its reply.
 const REPLY_POLL: Duration = Duration::from_millis(20);
@@ -43,11 +48,21 @@ impl Core {
         operation: RemoteOperation,
         select: bool,
     ) -> Dispatched {
-        let lost = lost_reply(&self.remote_host(window), operation.label());
+        let host = self.remote_host(window);
+        let lost = lost_reply(&host, operation.label());
+        // a page the server makes keeps its outcome there, which `session.overlay.result --page` reads
+        let page_host = matches!(operation, RemoteOperation::NewPage { .. }).then_some(host);
         match self.send_remote(window, operation, Asker::Control, select) {
             Ok(op_id) => {
                 let client = self.remote.viewer.catalogs.get(&window).map(CatalogRun::client);
-                await_reply(window, client, op_id, lost)
+                let awaited = Awaited {
+                    window,
+                    client,
+                    op_id,
+                    lost,
+                    page_host,
+                };
+                await_reply(awaited)
             }
             Err(error) => Dispatched::done(Err(ControlError::rejected(error))),
         }
@@ -77,6 +92,24 @@ impl Core {
             .remote_source(window)
             .map(|source| source.host.clone())
             .unwrap_or_default()
+    }
+
+    /// Reads page `page`'s outcome on `host`, which holds it (upstream's `serverPageResult`): the page a remote window
+    /// made there is only viewed here.
+    pub(crate) fn begin_server_page_result(&self, host: &str, page: Uuid) -> Dispatched {
+        let id = uuid_string(page);
+        let unanswered = format!("{host} did not answer for page {id}");
+        let Ok(argv) = ssh::control_command(
+            host,
+            RemotePeer::Ngterm,
+            &["session", "overlay", "result", "--page", &id],
+        ) else {
+            return Dispatched::done(Err(ControlError::rejected(format!("{host} cannot be addressed"))));
+        };
+        match run_off_thread(&self.remote.runner, argv, tree_deadline(host)) {
+            Some(answer) => await_page_result(answer, unanswered),
+            None => Dispatched::Done(Response::failure(unanswered)),
+        }
     }
 
     /// Takes the answers of window `window`'s actions that came.
@@ -217,26 +250,62 @@ impl Core {
     }
 }
 
-/// Waits for the reply of `op_id` from the run of `client`; `lost` answers when that run ended first (the window
-/// closed, or closed and opened again) and its reply can no longer come.
-fn await_reply(window: Uuid, client: Option<u64>, op_id: String, lost: String) -> Dispatched {
+fn await_page_result(answer: Answer, unanswered: String) -> Dispatched {
+    Dispatched::Pending {
+        after: REPLY_POLL,
+        resume: Box::new(move |_core: &mut Core| match take_answer(&answer) {
+            None => await_page_result(answer, unanswered),
+            Some(result) => Dispatched::Done(
+                serde_json::from_str::<Response>(result.stdout.trim())
+                    .unwrap_or_else(|_| Response::failure(unanswered)),
+            ),
+        }),
+    }
+}
+
+/// A control request's operation waiting for its reply.
+struct Awaited {
+    window: Uuid,
+    /// The run the operation went out on.
+    client: Option<u64>,
+    op_id: String,
+    /// The answer once that run ended first (the window closed, or closed and opened again) and the reply can no
+    /// longer come.
+    lost: String,
+    /// The server of a page row the operation makes.
+    page_host: Option<String>,
+}
+
+/// Waits for the reply of `awaited`'s operation; a page row the server made is remembered with its server.
+fn await_reply(awaited: Awaited) -> Dispatched {
     Dispatched::Pending {
         after: REPLY_POLL,
         resume: Box::new(move |core: &mut Core| {
+            let window = awaited.window;
             core.poll_remote_actions(window);
             let Some(run) = core
                 .remote
                 .viewer
                 .catalogs
                 .get_mut(&window)
-                .filter(|run| Some(run.client()) == client)
+                .filter(|run| Some(run.client()) == awaited.client)
             else {
-                return Dispatched::Done(Response::failure(lost));
+                return Dispatched::Done(Response::failure(awaited.lost));
             };
-            match run.actions.take_reply(&op_id) {
-                Some(reply) => Dispatched::Done(reply),
-                None => await_reply(window, client, op_id, lost),
+            let Some(reply) = run.actions.take_reply(&awaited.op_id) else {
+                return await_reply(awaited);
+            };
+            let page = reply
+                .result
+                .as_ref()
+                .filter(|_| reply.ok)
+                .and_then(|result| result.get("pageID"))
+                .and_then(serde_json::Value::as_str)
+                .and_then(frames::parse_uuid);
+            if let (Some(page), Some(host)) = (page, awaited.page_host) {
+                core.remote.viewer.forwarded_pages.insert(page, host);
             }
+            Dispatched::Done(reply)
         }),
     }
 }
