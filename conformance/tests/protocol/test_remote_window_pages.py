@@ -3,7 +3,8 @@
 server, a page row made from the window is made on the server and keeps its outcome there, and closing that row's page
 closes the row on the server. The server refuses a page row of its own loopback, which no viewer would reach, also when
 the window asks for it. A row whose view is cut shows why and then its page again; terminal commands on a page row are
-refused in the window, and a custom command run there names the server's session and host.
+refused in the window, and a custom command run there names the server's session and host. A page row keeps its
+presentation stream up, and the window's commands still answer beside more page rows than one ssh connection carries.
 
 The remote window is upstream's v0.42.0 feature; these cases need a Live origin in any login shell, which only the Rust
 build claims (`live-any-shell`), so the reference skips them, as test_remote_window_mirror.py's. The page's view rides
@@ -12,6 +13,7 @@ the window's ssh to the server, which the harness's sshd gives only on a POSIX h
 
 import os
 import shlex
+import time
 
 import pytest
 from agterm_conformance.command_line import read_written
@@ -228,3 +230,64 @@ def test_a_page_row_made_from_the_window_lives_on_the_server(remote_origin, remo
     finally:
         if row is not None and row in session_ids(origin.tree()):
             assert_ok(origin.request("session.close", row))
+
+
+def _stream_state(viewer, window, row):
+    """The state of the presentation stream of the window's row `row`."""
+    return (find_session(_tree(viewer, window), row).get("presentation") or {}).get("state")
+
+
+@pytest.mark.covers("session.page", "field:tree.session.presentation")
+def test_a_page_rows_presentation_stream_stays_up(remote_origin, remote_viewer, window):
+    origin, viewer = Ctl(remote_origin.instance), remote_viewer
+    opened, anchor = window
+    row = assert_ok(origin.request("session.page", anchor, html=str(_page_file(origin, "streamed-board"))))["id"]
+    try:
+        wait_until(lambda: _loaded(viewer, opened, row, "streamed-board"), timeout=VIEW)
+        # a refused stream is retried with a new ssh channel each time, for as long as the row lives
+        wait_until(lambda: _stream_state(viewer, opened, row) == "connected", timeout=CONNECT)
+        pages = find_session(_tree(viewer, opened), row).get("htmlOverlays") or []
+        assert [page.get("title") for page in pages] == ["streamed-board"], pages
+    finally:
+        assert_ok(origin.request("session.close", row))
+    wait_until(lambda: row not in session_ids(_tree(viewer, opened)), timeout=CONNECT)
+
+
+# More page rows than one ssh connection carries (the pool's 8 channels, under stock sshd's MaxSessions 10).
+MANY_ROWS = 9
+# A command the window sends its server answers well inside the window's 30 s wait for an unanswered one.
+ANSWER = 10.0
+
+
+@pytest.mark.covers("session.page", "session.companion.page", "session.overlay.close")
+def test_the_windows_commands_work_beside_many_page_rows(remote_origin, remote_viewer, window):
+    origin, viewer = Ctl(remote_origin.instance), remote_viewer
+    opened, anchor = window
+    client = viewer.instance.client(40)
+
+    def answered(cmd, *target, **args):
+        started = time.monotonic()
+        result = assert_ok(client.request(cmd, *target, window=opened, **args))
+        took = time.monotonic() - started
+        assert took < ANSWER, (cmd, took)
+        return result
+
+    rows = []
+    try:
+        for index in range(MANY_ROWS):
+            name = f"many-{index}"
+            made = answered("session.companion.page", anchor, html=str(_page_file(origin, name)))
+            rows.append(made["id"])
+            wait_until(lambda: _loaded(viewer, opened, made["id"], name), timeout=VIEW)
+        for row in rows:
+            wait_until(lambda: _stream_state(viewer, opened, row) == "connected", timeout=CONNECT)
+        last = answered("session.page", anchor, html=str(_page_file(origin, "many-last")))["id"]
+        rows.append(last)
+        wait_until(lambda: _loaded(viewer, opened, last, "many-last"), timeout=VIEW)
+        answered("session.overlay.close", last)
+        wait_until(lambda: last not in session_ids(origin.tree()), timeout=CONNECT)
+    finally:
+        for row in rows:
+            if row in session_ids(origin.tree()):
+                assert_ok(origin.request("session.close", row))
+    wait_until(lambda: not set(rows) & set(session_ids(_tree(viewer, opened))), timeout=CONNECT)

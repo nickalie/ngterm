@@ -202,6 +202,25 @@ fn present_takes_a_session_with_no_live_pane_while_its_server_scratch_runs() {
     assert_eq!(super::answered_id(&response), Some(session));
 }
 
+/// Upstream's agterm-server `openPresentation` (696edcf0): a page row has no live pane, and its stream stays up, as a
+/// refused one would be retried with a new ssh channel each time for as long as the row lives.
+#[test]
+fn present_takes_a_page_session_and_its_viewer_gets_the_snapshot() {
+    let (mut fixture, _) = super::overlay_page::fixture_with_host(0);
+    let anchor = fixture.sessions[0];
+    let made = fixture.session(
+        SessionCmd::Page,
+        Some(&wire(anchor)),
+        args(|a| a.html = Some(crate::html::os_path("/tmp/p.html"))),
+    );
+    let page = super::answered_id(&made).expect("a page session");
+
+    let (_, viewer) = subscribe(&mut fixture.core, page, "mirror");
+
+    assert_eq!(viewer.kinds(), ["hello", "snapshot"]);
+    assert!(!viewer.0.borrow().closed, "the stream stays open");
+}
+
 #[test]
 fn a_viewer_gets_hello_then_the_snapshot_then_each_change() {
     let mut live = live();

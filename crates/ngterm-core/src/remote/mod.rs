@@ -105,7 +105,7 @@ use crate::commands::Outcome;
 pub use crate::commands::overlay::LineChannel;
 use crate::dispatch::Dispatched;
 use crate::error::ControlError;
-use crate::model::{AgentStatus, OverlayPane, Session, StatusPane};
+use crate::model::{AgentStatus, OverlayPane, Session, SessionContent, StatusPane};
 use crate::pane_env::uuid_string;
 use crate::resolve::{Resolver, trimmed};
 
@@ -253,8 +253,10 @@ pub(crate) fn open_presentation(core: &mut Core, target: Option<&str>) -> Outcom
         .store(resolved.window)
         .and_then(|store| store.session(resolved.session))
         .ok_or_else(|| ControlError::rejected("no such session"))?;
-    // a session whose panes are gone keeps a stream while its server scratch still runs
-    if !core.session_backed(session) && session.scratch_identity.is_none() {
+    // a session whose panes are gone keeps a stream while its server scratch still runs; a page row has no live pane
+    // but takes its asks and picks through one
+    if !core.session_backed(session) && session.scratch_identity.is_none() && session.content() != SessionContent::Page
+    {
         return Err(ControlError::rejected(NOT_LIVE));
     }
     // a dormant session's panes attach now, for the viewer that watches it
