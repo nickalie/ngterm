@@ -860,6 +860,7 @@ pub(crate) fn exchange_within<T: Send + 'static>(
             stream,
             deadline: Instant::now() + timeout,
             timeout,
+            late_since: None,
         };
         let value = exchange(&mut deadlined)?;
         let Deadlined { stream, .. } = deadlined;
@@ -881,7 +882,9 @@ pub(crate) type Exchanging = Deadlined;
 pub(crate) type Exchanging = Stream;
 
 /// A Unix stream whose every read and write waits at most for the time left before one deadline, so a peer that
-/// answers slowly, or a byte at a time, cannot stretch an exchange past it.
+/// answers slowly, or a byte at a time, cannot stretch an exchange much past it. Past the deadline a read or write
+/// still takes what the socket gives at once, for one more timeout from the first late one: a caller that was paused
+/// (a stopped process) reads the answer that came in time.
 #[cfg(unix)]
 #[derive(Debug)]
 pub(crate) struct Deadlined {
@@ -889,21 +892,41 @@ pub(crate) struct Deadlined {
     deadline: Instant,
     /// The whole exchange's, for the error.
     timeout: Duration,
+    /// When the first read or write after the deadline began.
+    late_since: Option<Instant>,
 }
 
 #[cfg(unix)]
 impl Deadlined {
     /// The time left before the deadline, at least a millisecond (a zero socket timeout would be none); a
-    /// [`io::ErrorKind::TimedOut`] error once it passed.
-    fn left(&self) -> io::Result<Duration> {
-        let left = self.deadline.saturating_duration_since(Instant::now());
-        if left.is_zero() {
-            return Err(io::Error::new(
-                io::ErrorKind::TimedOut,
-                format!("the peer did not answer within {}s", self.timeout.as_secs_f32()),
-            ));
+    /// [`io::ErrorKind::TimedOut`] error once the late reads and writes have had their own timeout.
+    fn left(&mut self) -> io::Result<Duration> {
+        let now = Instant::now();
+        if now >= self.deadline && now - *self.late_since.get_or_insert(now) >= self.timeout {
+            return Err(self.timed_out());
         }
-        Ok(left.max(Duration::from_millis(1)))
+        Ok(self
+            .deadline
+            .saturating_duration_since(now)
+            .max(Duration::from_millis(1)))
+    }
+
+    fn timed_out(&self) -> io::Error {
+        io::Error::new(
+            io::ErrorKind::TimedOut,
+            format!("the peer did not answer within {}s", self.timeout.as_secs_f32()),
+        )
+    }
+
+    /// `result`, with a socket timeout reported as the peer's silence for the whole exchange.
+    fn within<T>(&self, result: io::Result<T>) -> io::Result<T> {
+        result.map_err(|error| {
+            if matches!(error.kind(), io::ErrorKind::TimedOut | io::ErrorKind::WouldBlock) {
+                self.timed_out()
+            } else {
+                error
+            }
+        })
     }
 }
 
@@ -912,7 +935,8 @@ impl io::Read for Deadlined {
     fn read(&mut self, buf: &mut [u8]) -> io::Result<usize> {
         let left = self.left()?;
         super::set_recv_timeout(&self.stream, Some(left));
-        self.stream.read(buf)
+        let read = self.stream.read(buf);
+        self.within(read)
     }
 }
 
@@ -922,7 +946,8 @@ impl io::Write for Deadlined {
         use interprocess::local_socket::traits::Stream as _;
         let left = self.left()?;
         let _ = self.stream.set_send_timeout(Some(left));
-        self.stream.write(buf)
+        let written = self.stream.write(buf);
+        self.within(written)
     }
 
     fn flush(&mut self) -> io::Result<()> {
@@ -1669,5 +1694,77 @@ mod tests {
         gone.terminate(other.id());
         kill_process(Pid::from_raw(i32::try_from(other.id()).unwrap()).unwrap(), Signal::TERM).unwrap();
         assert_eq!(other.wait().unwrap().signal(), Some(libc::SIGTERM));
+    }
+
+    #[cfg(unix)]
+    fn connected_pair() -> (tempfile::TempDir, Stream, Stream) {
+        let directory = tempfile::tempdir().unwrap();
+        let endpoint = Endpoint::new(directory.path().join("exchange"));
+        let listener = endpoint.bind().unwrap();
+        let accepting = thread::spawn(move || listener.accept().unwrap());
+        let client = endpoint.connect().unwrap();
+        (directory, client, accepting.join().unwrap())
+    }
+
+    /// A caller paused past its deadline (a stopped process) still reads the answer its peer sent in time.
+    #[cfg(unix)]
+    #[test]
+    fn an_answer_that_came_in_time_is_read_after_the_caller_was_paused_past_the_deadline() {
+        use std::io::{Read as _, Write as _};
+
+        let (_directory, client, mut peer) = connected_pair();
+        peer.write_all(b"answer").unwrap();
+        let (_stream, answer) = exchange_within(client, Duration::from_millis(50), |stream| {
+            thread::sleep(Duration::from_millis(200));
+            let mut answer = [0_u8; 6];
+            stream.read_exact(&mut answer).map_err(FramingError::Io)?;
+            Ok(answer)
+        })
+        .unwrap();
+        assert_eq!(&answer, b"answer");
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn a_peer_that_never_answers_times_out_at_the_deadline() {
+        use std::io::Read as _;
+
+        let (_directory, client, _peer) = connected_pair();
+        let started = Instant::now();
+        let error = exchange_within(client, Duration::from_millis(50), |stream| {
+            let mut answer = [0_u8; 6];
+            stream.read_exact(&mut answer).map_err(FramingError::Io)?;
+            Ok(answer)
+        })
+        .unwrap_err();
+        assert!(started.elapsed() < Duration::from_secs(5), "{:?}", started.elapsed());
+        assert!(error.to_string().contains("did not answer within 0.05s"), "{error}");
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn a_peer_that_never_stops_sending_cannot_stretch_the_exchange() {
+        use std::io::{Read as _, Write as _};
+
+        let (_directory, client, mut peer) = connected_pair();
+        let sending = thread::spawn(move || {
+            let until = Instant::now() + Duration::from_secs(3);
+            while Instant::now() < until && peer.write_all(&[b'x'; 4096]).is_ok() {}
+        });
+        let started = Instant::now();
+        let error = exchange_within(
+            client,
+            Duration::from_millis(50),
+            |stream| -> Result<(), FramingError> {
+                let mut chunk = [0_u8; 64];
+                loop {
+                    stream.read_exact(&mut chunk).map_err(FramingError::Io)?;
+                }
+            },
+        )
+        .unwrap_err();
+        assert!(started.elapsed() < Duration::from_secs(1), "{:?}", started.elapsed());
+        assert!(error.to_string().contains("did not answer within 0.05s"), "{error}");
+        sending.join().unwrap();
     }
 }
