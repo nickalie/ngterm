@@ -1,7 +1,10 @@
 """A remote window whose server has not answered yet reports `connecting`, the state its connection strip shows as
 `Connecting to <host>…` (test_remote_window_ui.py). The viewer's PATH starts with an `ssh` whose connection check
 never answers, so the window stays connecting until the viewer gives the check up. `window.remote.open` answers once
-the window stops connecting or its own wait ends, so the open waits on a thread while the test reads the window."""
+the window stops connecting or its own wait ends, so the open waits on a thread while the test reads the window.
+
+The remote window is upstream's v0.42.0 feature, but this case has no since("0.42.0"): the Rust build claims a lower
+parity level and must run it too."""
 
 import stat
 import threading
@@ -12,10 +15,7 @@ from agterm_conformance.match import assert_ok
 from agterm_conformance.plugin import Ctl
 from agterm_conformance.wait import wait_until
 
-pytestmark = [
-    pytest.mark.since("0.42.0"),
-    pytest.mark.requires("posix-command-line", reason="the stand-in ssh is a POSIX shell script"),
-]
+pytestmark = pytest.mark.requires("posix-command-line", reason="the stand-in ssh is a POSIX shell script")
 
 SILENT = "ngterm-silent.invalid"
 # the master check never answers, so the window connects until its 15 s deadline; the sleep outlasts it and ends

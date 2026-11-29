@@ -22,10 +22,10 @@ from agterm_conformance.plugin import Ctl
 from agterm_conformance.remote_origin import ORIGIN_HOST
 from agterm_conformance.wait import WaitTimeout, wait_until
 
-pytestmark = [
-    pytest.mark.since("0.42.0"),
-    pytest.mark.requires("posix-command-line", reason="the stand-in ssh is a POSIX shell script"),
-]
+pytestmark = pytest.mark.requires("posix-command-line", reason="the stand-in ssh is a POSIX shell script")
+# the remote window is upstream's v0.42.0 feature; the cases without it run on the Rust build, which claims a lower
+# parity level
+SINCE_REMOTE_WINDOW = pytest.mark.since("0.42.0")
 
 UNREACHABLE = "ngterm-ui-unreachable.invalid"
 FAILING_SSH = "#!/bin/sh\necho 'ssh: Could not resolve hostname: Name or service not known' >&2\nexit 255\n"
@@ -57,6 +57,12 @@ def _remote(viewer, window):
     pytest.fail(f"window {window} is not in window.list")
 
 
+def _open(viewer, host):
+    """`window.remote.open` answers once the window settles, up to 20 s later: past the client's default wait."""
+    reply = viewer.instance.client().send({"cmd": "window.remote.open", "args": {"host": host}}, timeout=OPENED)
+    return assert_ok(reply)["id"]
+
+
 def _window_of(viewer, host):
     nodes = assert_ok(viewer.request("window.list"))["windows"]
     return next((node["id"] for node in nodes if (node.get("remote") or {}).get("host") == host), None)
@@ -85,13 +91,14 @@ def _strip_text(ui, ui_id, prefix=""):
         pytest.fail(f"no {ui_id} text starting with {prefix!r}:\n{ui.tree_dump()}")
 
 
+@SINCE_REMOTE_WINDOW
 @pytest.mark.covers("window.remote.open", "field:window.remote", "ui:remote-connection")
 def test_a_server_no_ssh_reaches_shows_disconnected_with_its_reason(launch, ui_for, tmp_path):
     viewer = launch(path_prefix=[_ssh_on_path(tmp_path, FAILING_SSH)])
     ui = ui_for(viewer)
     ui.absent("remote-connection")
 
-    window = assert_ok(viewer.request("window.remote.open", host=UNREACHABLE))["id"]
+    window = _open(viewer, UNREACHABLE)
 
     remote = wait_until(
         lambda: (node := _remote(viewer, window)).get("state") == "disconnected" and node, timeout=CONNECT
@@ -133,7 +140,7 @@ def test_a_host_without_a_catalog_shows_its_refusal(remote_origin, remote_viewer
     whole of it, so the user reads why the window stays empty."""
     viewer = remote_viewer
     ui = ui_for(viewer)
-    window = assert_ok(viewer.request("window.remote.open", host=ORIGIN_HOST))["id"]
+    window = _open(viewer, ORIGIN_HOST)
 
     remote = wait_until(lambda: (node := _remote(viewer, window)).get("state") == "refused" and node, timeout=REFUSED)
     assert remote["reason"].startswith(f"{ORIGIN_HOST} runs "), remote
@@ -142,6 +149,7 @@ def test_a_host_without_a_catalog_shows_its_refusal(remote_origin, remote_viewer
     assert not ui.all("remote-unknown")
 
 
+@SINCE_REMOTE_WINDOW
 @pytest.mark.requires("live-any-shell", reason="ngterm-headless runs every session Live, in any login shell")
 @pytest.mark.parametrize("remote_origin", ["headless"], indirect=True)
 @pytest.mark.covers(
@@ -155,7 +163,7 @@ def test_a_lost_reply_is_counted_until_its_dismiss(remote_origin, remote_viewer,
     sid = assert_ok(origin.request("session.new", name="lost-reply"))["id"]
     pid = remote_origin.instance.process.pid
     try:
-        window = assert_ok(viewer.request("window.remote.open", host=ORIGIN_HOST))["id"]
+        window = _open(viewer, ORIGIN_HOST)
         wait_until(lambda: _remote(viewer, window).get("state") == "connected", timeout=CONNECTED)
         wait_until(lambda: sid in session_ids(assert_ok(viewer.request("tree", window=window))), timeout=CONNECTED)
         replies = []
