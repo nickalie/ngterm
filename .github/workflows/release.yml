@@ -548,6 +548,10 @@ jobs:
             arch: arm64
     runs-on: ${{ matrix.os }}
     timeout-minutes: 30
+    # One per leg: the job's result can read success with a leg cancelled, so publish checks these (release-legs.py)
+    outputs:
+      verified_x86_64: ${{ steps.passed.outputs.verified_x86_64 }}
+      verified_arm64: ${{ steps.passed.outputs.verified_arm64 }}
     env:
       MACOS: ${{ needs.macos-sign.outputs.manifest }}
     steps:
@@ -644,6 +648,11 @@ jobs:
               grep -q 'ngterm throwaway Developer ID Installer' "$RUNNER_TEMP/pkg-signature"
               ;;
           esac
+      - name: Passed
+        id: passed
+        env:
+          ARCH: ${{ matrix.arch }}
+        run: echo "verified_$ARCH=true" >> "$GITHUB_OUTPUT"
 
   # The iOS app as an unsigned IPA: the unsigned Release archive of scripts/build-ios.sh (the same checks as an
   # ios-release.yml dry run), its app zipped under Payload/. It installs only once re-signed; the signed app goes
@@ -1029,6 +1038,7 @@ jobs:
       - linux
       - windows-build
       - windows-verify
+      - macos-build
       - macos-sign
       - macos-verify
       - ios-build
@@ -1037,7 +1047,8 @@ jobs:
       - checksums
       - ios-tests
     # Publishing needs every job to succeed. A rehearsal may build a subset of platforms, so there a skipped job is
-    # accepted; a failed or cancelled one (a job past its timeout ends cancelled, not failed) never is
+    # accepted; a failed or cancelled one (a job past its timeout ends cancelled, not failed) never is. A matrix job's
+    # result can read success with a leg cancelled, so the first step checks each leg (scripts/release-legs.py)
     if: >-
       ${{ !cancelled() && needs.version.outputs.signed_run == 'true' && needs.approve.result == 'success'
       && needs.checksums.result == 'success'
@@ -1063,6 +1074,10 @@ jobs:
         with:
           ref: ${{ needs.version.outputs.commit }}
           persist-credentials: false
+      - name: Every matrix leg passed
+        env:
+          NEEDS: ${{ toJSON(needs) }}
+        run: python3 scripts/release-legs.py
       # A publishing run builds every platform: an empty manifest is a job that failed to report, never one left out. A
       # rehearsal's left-out platforms have none
       - name: Artifact ids

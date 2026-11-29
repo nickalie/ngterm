@@ -63,6 +63,11 @@ minisign key their source commit carries, `crates/ngterm-update/trust/minisign.p
    If a UI test fails or passes only on its retry, nothing is published: fix the cause, or run the failed jobs
    again for a flaky test.
 4. When `publish` succeeds, the release is out of draft. A failure anywhere before `publish` publishes nothing.
+   `publish` needs each job to succeed, and each leg of each matrix job too (`linux`, `macos-build` and
+   `macos-verify`, one leg per architecture). Each leg writes an output when it passes. The first step of `publish`
+   (`scripts/release-legs.py`) stops if an output is missing. Thus a leg that is cancelled, skipped or failed, or that
+   got no runner, stops `publish`, also when GitHub gives the job the result "success". Run the failed jobs again
+   (`gh run rerun <id> --failed`).
 
 To rehearse before publication, use this procedure after you commit and push the version change to `main`:
 

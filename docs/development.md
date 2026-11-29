@@ -241,7 +241,8 @@ installed app's signing key; Android asks you to allow installs from ngterm the 
 To release, set the workspace version and lockfile, commit, and push the matching tag (for example `v0.1.0`); the
 `release` workflow builds, signs, verifies and publishes every platform, with no approval step. Its `ios-tests` job
 runs the full iOS test suite (`ios.yml` with `suite: full`, see [CI](#ci)) on the tag's commit beside the builds,
-and it publishes only when that suite passes. A dispatch with
+and it publishes only when that suite passes and each leg of each build, sign and verify job passed (a cancelled leg
+also stops it). A dispatch with
 **rehearse** on a tag signs with the real keys and publishes nothing; one without it is a dry run on any ref.
 [docs/release-signing.md](release-signing.md) covers the runs, the keys and the signing mode.
 Tag/version mismatches fail before any builds. Packaging tool versions, checksums, and the WPE source checksum live

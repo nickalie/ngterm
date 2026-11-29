@@ -23,7 +23,10 @@ text, so a line can't slip from one job to another:
   `SHA256SUMS` to its download ids and digest check, every platform's to its asset list, and its `gh release upload`
   sends the assets, `SHA256SUMS` and the signature. Linux marks its runtime with `--web-engine` in the manifest.
   Both Linux manifests go to the `web-engine-publish` step, which comes before the step that takes the app release
-  out of draft, so no published app pins a runtime not yet hosted.
+  out of draft, so no published app pins a runtime not yet hosted;
+- matrix legs: `publish` needs every matrix job, and its first step after the checkout runs
+  scripts/release-legs.py over `toJSON(needs)`. The script's LEGS names each matrix job with exactly its legs'
+  arches, and each leg's output is one the job declares.
 
 What it guards against: an honest edit that breaks one of these, caught by the lint CI. It doesn't parse the shell a
 job runs, so that a signing job never starts a program it downloaded is left to review (user, 2026-11-07); and
@@ -35,6 +38,7 @@ Usage: scripts/check-release-workflow.py [WORKFLOW]   check it (default .github/
 """
 
 import copy
+import importlib.util
 import re
 import sys
 from pathlib import Path
@@ -243,6 +247,50 @@ def check_linux_web_engine(linux):
     return []
 
 
+def release_legs():
+    spec = importlib.util.spec_from_file_location("release_legs", ROOT / "scripts/release-legs.py")
+    module = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(module)
+    return module.LEGS
+
+
+def check_legs(jobs, legs):
+    """Every matrix job's legs reach the gate that runs first in `publish`."""
+    problems = []
+    publish = jobs.get("publish", {})
+    needs = publish.get("needs") or []
+    needs = [needs] if isinstance(needs, str) else needs
+    for name, job in jobs.items():
+        matrix = (job.get("strategy") or {}).get("matrix")
+        if not matrix:
+            continue
+        if name not in needs:
+            problems.append(f"publish: doesn't need the matrix job {name}")
+        arches = {leg.get("arch") for leg in matrix.get("include") or []}
+        if name not in legs:
+            problems.append(f"{name}: a matrix job release-legs.py doesn't check")
+        elif set(legs[name]) != arches:
+            problems.append(f"{name}: release-legs.py checks legs {sorted(legs[name])}, the matrix has {sorted(arches)}")
+        else:
+            declared = job.get("outputs") or {}
+            for output in legs[name].values():
+                if output not in declared:
+                    problems.append(f"{name}: declares no output {output}, which release-legs.py checks")
+    for name in legs:
+        if not (jobs.get(name, {}).get("strategy") or {}).get("matrix"):
+            problems.append(f"{name}: release-legs.py checks it, yet it is no matrix job")
+    order = steps(publish)
+    gate = next((i for i, step in enumerate(order) if "scripts/release-legs.py" in step.get("run", "")), None)
+    if gate is None:
+        problems.append("publish: no step runs scripts/release-legs.py")
+    else:
+        if (order[gate].get("env") or {}).get("NEEDS", "").replace(" ", "") != "${{toJSON(needs)}}":
+            problems.append("publish: release-legs.py doesn't get NEEDS: ${{ toJSON(needs) }}")
+        if any(step.get("run") for step in order[:gate]) or len(order[:gate]) != 1:
+            problems.append("publish: release-legs.py isn't the first step after the checkout")
+    return problems
+
+
 def check_gate(jobs):
     approve = jobs.get("approve")
     if approve is None:
@@ -252,7 +300,7 @@ def check_gate(jobs):
     return []
 
 
-def check(workflow):
+def check(workflow, legs=None):
     """The list of violations, empty when the workflow keeps every invariant."""
     problems = []
     if any(SECRETS.search(str(value)) for value in (workflow.get("env") or {}).values()):
@@ -264,6 +312,7 @@ def check(workflow):
         problems += check_job(name, job)
     problems += check_gate(jobs)
     problems += check_linux_web_engine(jobs.get("linux", {}))
+    problems += check_legs(jobs, release_legs() if legs is None else legs)
     if "publish" in jobs:
         problems += check_publish(jobs["publish"])
     else:
@@ -409,6 +458,33 @@ def self_test():
         job_steps.remove(engine)
         job_steps.append(engine)
     caught("leaves draft before", undraft_first)
+    # matrix legs
+    caught("publish: doesn't need the matrix job macos-verify",
+           lambda j, w: j["publish"]["needs"].remove("macos-verify"))
+    caught("macos-verify: declares no output verified_arm64",
+           lambda j, w: j["macos-verify"]["outputs"].pop("verified_arm64"))
+    caught("the matrix has ['aarch64', 'riscv64', 'x86_64']",
+           lambda j, w: j["linux"]["strategy"]["matrix"]["include"].append({"os": "x", "arch": "riscv64"}))
+    caught("windows-build: a matrix job release-legs.py doesn't check",
+           lambda j, w: j["windows-build"].update(strategy={"matrix": {"include": [{"arch": "x86_64"}]}}))
+    caught("macos-verify: release-legs.py checks it, yet it is no matrix job",
+           lambda j, w: j["macos-verify"].pop("strategy"))
+    caught("publish: no step runs scripts/release-legs.py", lambda j, w: j["publish"]["steps"].__setitem__(
+        slice(None), [s for s in j["publish"]["steps"] if "release-legs.py" not in s.get("run", "")]))
+    caught("release-legs.py doesn't get NEEDS",
+           lambda j, w: next(s for s in j["publish"]["steps"] if "release-legs.py" in s.get("run", ""))
+           .update(env={"NEEDS": "${{ toJSON(needs.version) }}"}))
+
+    def gate_late(j, w):
+        job_steps = j["publish"]["steps"]
+        gate = next(s for s in job_steps if "release-legs.py" in s.get("run", ""))
+        job_steps.remove(gate)
+        job_steps.append(gate)
+    caught("isn't the first step after the checkout", gate_late)
+    broken = copy.deepcopy(release_legs())
+    broken["macos-verify"].pop("arm64")
+    found = check(workflow, broken)
+    assert any("macos-verify: release-legs.py checks legs ['x86_64']" in p for p in found), found
     print("check-release-workflow self-test: ok")
 
 
