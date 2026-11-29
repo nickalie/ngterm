@@ -21,6 +21,7 @@ CONFORMANCE = Path(clock.__file__).resolve().parents[1]
 PAUSE = 3.0
 # Room for a loaded host on top of a deadline, for the waits that must still end at it.
 LATE = 0.4
+REAPED = 3.0
 
 
 class Child:
@@ -210,12 +211,13 @@ def test_a_wait_that_never_holds_still_times_out_at_its_deadline() -> None:
 
 def killed_at_timeout(
     monkeypatch: pytest.MonkeyPatch, argv: list[str], ready: Path, timeout: float, **popen: object
-) -> tuple[float, subprocess.TimeoutExpired]:
+) -> tuple[float, float, subprocess.TimeoutExpired]:
     """`clock.run(argv, timeout)` once the command touched `ready`: the `clock.monotonic()` seconds from the start
-    of the timeout to the one kill, and the error. The spawn before the timeout and the reap after the kill are not
-    in them: on a starved host each takes some tenths of a second. A command in a session of its own loses its
-    whole process group at the end."""
+    of the timeout to the one kill, the seconds from the kill to the raise, and the error. The spawn before the
+    timeout is not in them: on a starved host it takes some tenths of a second. A command in a session of its own
+    loses its whole process group at the end."""
     spans: list[float] = []
+    kills: list[float] = []
     pids: list[int] = []
     communicate = clock.communicate
 
@@ -228,7 +230,8 @@ def killed_at_timeout(
         started, kill = clock.monotonic(), process.kill
 
         def timed_kill() -> None:
-            spans.append(clock.monotonic() - started)
+            kills.append(clock.monotonic())
+            spans.append(kills[-1] - started)
             kill()
 
         monkeypatch.setattr(process, "kill", timed_kill)
@@ -238,20 +241,22 @@ def killed_at_timeout(
     try:
         with pytest.raises(subprocess.TimeoutExpired) as raised:
             clock.run(argv, timeout, capture_output=True, text=True, **popen)
+        raised_at = clock.monotonic()
     finally:
         if popen.get("start_new_session"):
             for pid in pids:
                 with suppress(ProcessLookupError):
                     os.killpg(pid, signal.SIGKILL)
     (span,) = spans
-    return span, raised.value
+    return span, raised_at - kills[0], raised.value
 
 
 def test_a_command_that_outlives_its_timeout_is_killed_at_it(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> None:
     ready = tmp_path / "ready"
     body = "import pathlib, sys, time; print('up', flush=True); pathlib.Path(sys.argv[1]).touch(); time.sleep(30)"
-    span, error = killed_at_timeout(monkeypatch, [sys.executable, "-c", body, os.fspath(ready)], ready, 1.0)
+    span, reaped, error = killed_at_timeout(monkeypatch, [sys.executable, "-c", body, os.fspath(ready)], ready, 1.0)
     assert 1.0 <= span < 1.0 + LATE
+    assert reaped < REAPED
     assert error.timeout == 1.0
     assert text(error.output).strip() == "up"
 
@@ -262,11 +267,12 @@ def test_a_command_whose_descendant_holds_its_output_is_killed_at_its_timeout(
 ) -> None:
     ready, ended = tmp_path / "ready", tmp_path / "ended"
     script = 'echo up; (sleep 30; touch "$2") & touch "$1"; sleep 30'
-    span, error = killed_at_timeout(
+    span, reaped, error = killed_at_timeout(
         monkeypatch, ["sh", "-c", script, "sh", os.fspath(ready), os.fspath(ended)], ready, 1.0, start_new_session=True
     )
     assert not ended.exists(), "the run waited for the descendant that holds the pipes"
     assert 1.0 <= span < 1.0 + LATE
+    assert reaped < REAPED, "the run waited for the pipes after the kill"
     assert text(error.output).strip() == "up"
 
 
