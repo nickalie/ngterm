@@ -18,7 +18,7 @@ impl AppStore {
     /// Applies `layout` to session `id`'s existing replicas (upstream's `applyRemoteLayout`): only when both panes here
     /// are realized replicas of exactly the origin's two panes does it swap, set the axis and show or hide the split.
     /// With `order` false, the panes keep their order here and only the axis, the visibility and the removals follow
-    /// `layout`. The local identities a removal frame now lets close. A remote window's row only keeps the layout: its
+    /// `layout`. The local identities a removal frame now lets close. A remote window's row ignores the layout: its
     /// server's catalog alone moves, hides and closes its panes.
     fn follow_remote_layout(&mut self, layout: &PresentationLayout, id: Uuid, order: bool) -> Vec<Uuid> {
         if !layout.is_valid() {
@@ -27,13 +27,11 @@ impl AppStore {
         let Some(state) = self
             .session_mut(id)
             .and_then(|session| session.remote_presentation.as_mut())
+            .filter(|state| !state.binding.catalog_owned)
         else {
             return Vec::new();
         };
         state.layout = Some(layout.clone());
-        if state.binding.catalog_owned {
-            return Vec::new();
-        }
         if let Some(swap) = self.session(id).and_then(|session| replicas_follow(session, layout)) {
             if swap && order && self.swap_panes(id).is_err() {
                 return Vec::new();
@@ -340,6 +338,28 @@ mod tests {
         assert!(session.split.exists);
         let removal = layout(vec![a.origin_b], a.origin_b, None, false);
         assert_eq!(a.store.follow_remote_layout(&removal, a.id, true), [primary]);
+    }
+
+    #[test]
+    fn a_remote_window_row_ignores_a_layout_that_differs_from_its_catalog() {
+        let mut a = attached();
+        let session = a.store.session_mut(a.id).unwrap();
+        let (primary, split, axis) = (session.pane_identity, session.split_pane_identity, session.split.axis);
+        session.remote_presentation.as_mut().unwrap().binding.catalog_owned = true;
+        let other_axis = if axis == SplitAxis::TopBottom {
+            "vertical"
+        } else {
+            "horizontal"
+        };
+        let swapped = layout(vec![a.origin_b, a.origin_a], a.origin_b, Some(other_axis), false);
+        assert!(a.store.follow_remote_layout(&swapped, a.id, true).is_empty());
+        let removal = layout(vec![a.origin_b], a.origin_b, None, false);
+        assert!(a.store.follow_remote_layout(&removal, a.id, true).is_empty());
+        let session = a.store.session(a.id).unwrap();
+        assert_eq!((session.pane_identity, session.split_pane_identity), (primary, split));
+        assert_eq!(session.split.axis, axis);
+        assert!(session.split.exists && session.split.shown);
+        assert_eq!(session.remote_presentation().unwrap().layout, None);
     }
 
     #[test]
