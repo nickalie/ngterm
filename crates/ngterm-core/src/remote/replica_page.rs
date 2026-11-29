@@ -151,10 +151,12 @@ pub(crate) fn refuse_origin_loopback(host: &str, page: &PresentationPage) -> Res
 /// Refuses persistent `page` when `web` has no usable saved store: the origin's browser profile says nothing about
 /// this machine's.
 pub(crate) fn refuse_unusable_store(web: &dyn crate::html::HtmlHost, page: &PresentationPage) -> Result<(), String> {
-    match web.persistent_store_failure() {
-        Some(failure) if page.persistent => Err(failure),
-        _ => Ok(()),
+    if page.persistent
+        && let Some(failure) = web.persistent_store_failure()
+    {
+        return Err(failure);
     }
+    Ok(())
 }
 
 /// One launch of a page's helper, as its reports name it: a report from an earlier helper of the same page is dropped.
