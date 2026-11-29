@@ -6,6 +6,8 @@
 //!   session and process group of its own; Windows' pseudoconsole (`ConPTY`), where the child and every process it
 //!   starts run in a job object that kills them all when it closes (what a packaged program starts leaves the job,
 //!   and the job takes it back). It returns the PTY's [`Master`] and the [`Child`].
+//!   On Linux and macOS a PowerShell finds .NET's named-mutex directories made first, so PowerShell processes
+//!   started at once do not race to make them (`unix::dotnet`).
 //! - [`Child::killer`]'s [`Killer`] ends the child's tree: on Windows by terminating the job, at any time; on Unix
 //!   by signalling the process group, which is never signalled once the child is reaped (its id may be reused by
 //!   then), so a caller kills the tree before it waits for the child, or the group's survivors live on. On Windows
@@ -220,6 +222,8 @@ pub struct Spawned {
 ///
 /// The PTY could not be opened (or, on Windows, the child's job created), or the program could not be started.
 pub fn spawn(command: &Command, size: Size) -> io::Result<Spawned> {
+    #[cfg(unix)]
+    unix::dotnet::prepare(command);
     sys::spawn(command.builder(), size)
 }
 

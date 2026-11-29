@@ -7,6 +7,7 @@
 //! before its group; on macOS, libnotify's setup finished before the fork.
 
 mod actor;
+pub(crate) mod dotnet;
 mod fd;
 
 use std::io;
