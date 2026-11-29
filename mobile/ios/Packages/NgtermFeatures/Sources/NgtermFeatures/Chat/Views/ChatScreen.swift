@@ -113,7 +113,8 @@ internal struct ChatScreen: View {
             onSend: { model.send() },
             onAttach: { picked in model.attach(name: picked.name, size: picked.size, read: picked.read) },
             onCancelUpload: { model.cancelUpload() },
-            onUploadShown: { model.uploadShown() }
+            onUploadShown: { model.uploadShown() },
+            takesHandover: { [keyboard, isSelected] in isSelected && keyboard.takeChatHandover() }
         )
     }
 

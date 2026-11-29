@@ -69,6 +69,29 @@ internal struct ChatFocusTests {
         await Wait.until { keyboard.chatField == nil }
     }
 
+    @Test("a selected chat back in its window takes the keyboard handed over while it was out of it")
+    internal func handoverBackInTheWindow() async throws {
+        let keyboard = TerminalKeyboard(hardware: HardwareKeyboard(fixed: false))
+        let chat = Self.chat()
+        let host = UIHostingController(rootView: Self.screen(chat, keyboard: keyboard, isSelected: true))
+        let made = (UIWindow.self as UIView.Type).init(frame: CGRect(origin: .zero, size: ScreenVariant.size))
+        let window = try #require(made as? UIWindow)
+        window.rootViewController = host
+        window.makeKeyAndVisible()
+        defer { window.isHidden = true }
+        for _ in 0..<Self.passes {
+            window.layoutIfNeeded()
+            await Task.yield()
+        }
+        #expect(keyboard.chatField == nil, "nothing was handed over yet")
+        // a page pushed over the session takes the chat out of the window until Back
+        host.view.removeFromSuperview()
+        keyboard.chatField = AnyHashable("another chat's prompt")
+        keyboard.handOver()
+        window.addSubview(host.view)
+        await Wait.until { keyboard.chatField == Self.prompt }
+    }
+
     @Test("a chat selected while the keyboard wasn't in use leaves it down")
     internal func noHandover() async throws {
         let keyboard = TerminalKeyboard(hardware: HardwareKeyboard(fixed: false))

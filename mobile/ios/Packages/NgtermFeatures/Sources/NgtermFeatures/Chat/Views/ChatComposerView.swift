@@ -78,6 +78,9 @@ internal struct ChatComposerView: View {
         .font(.body)
         .textInputAutocapitalization(.sentences)
         .focused($isFieldFocused)
+        .background {
+            FieldArrival(takes: actions.takesHandover)
+        }
         .padding(.vertical, Spacing.medium)
         .frame(maxWidth: .infinity, alignment: .leading)
         .accessibilityIdentifier("chat-prompt")
