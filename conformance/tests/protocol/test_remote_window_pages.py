@@ -1,14 +1,20 @@
 """Page rows in a remote window (#978), against a real `ngterm-headless` behind the harness's own sshd on loopback
 (`remote_origin`): a page session the server holds shows in the window's row through a view the row claims from the
 server, a page row made from the window is made on the server and keeps its outcome there, and closing that row's page
-closes the row on the server. The server refuses a page row of its own loopback, which no viewer would reach.
+closes the row on the server. The server refuses a page row of its own loopback, which no viewer would reach, also when
+the window asks for it. A row whose view is cut shows why and then its page again; terminal commands on a page row are
+refused in the window, and a custom command run there names the server's session and host.
 
 The remote window is upstream's v0.42.0 feature; these cases need a Live origin in any login shell, which only the Rust
 build claims (`live-any-shell`), so the reference skips them, as test_remote_window_mirror.py's. The page's view rides
 the window's ssh to the server, which the harness's sshd gives only on a POSIX host.
 """
 
+import os
+import shlex
+
 import pytest
+from agterm_conformance.command_line import read_written
 from agterm_conformance.match import assert_error, assert_ok, find_session, session_ids
 from agterm_conformance.plugin import Ctl
 from agterm_conformance.remote_origin import ORIGIN_HOST
@@ -27,6 +33,12 @@ CONNECT = 60.0
 # A page row's view: the claim's ssh, then the page channel's, then the page's load.
 VIEW = 60.0
 SERVER_LOOPBACK = "a page on ngterm-headless's loopback cannot be a page session: no Mac would reach it"
+# What a page row shows while it has no view of its server's page (upstream's `claimCatalogPage` and `onClose`).
+NO_VIEW = {
+    f"waiting for {ORIGIN_HOST}",
+    f"{ORIGIN_HOST} cannot be reached, retrying",
+    f"the page's connection to {ORIGIN_HOST} ended, reconnecting",
+}
 
 
 def _tree(viewer, window):
@@ -56,6 +68,15 @@ def _loaded(viewer, window, row, title):
         return False
     pages = find_session(tree, row).get("htmlOverlays") or []
     return any(page.get("state") == "loaded" and page.get("title") == title for page in pages)
+
+
+def _no_view_reason(viewer, window, row):
+    """Why row `row` shows no page, once its view is gone, else None."""
+    tree = _tree(viewer, window)
+    if row not in session_ids(tree):
+        return None
+    pages = find_session(tree, row).get("htmlOverlays") or []
+    return next((page["error"] for page in pages if page.get("state") == "failed" and page.get("error")), None)
 
 
 @pytest.fixture(scope="module")
@@ -93,6 +114,98 @@ def test_the_server_refuses_a_page_row_of_its_own_loopback(remote_origin, window
     assert_error(origin.request("session.page", anchor, url="http://127.0.0.1:9/"), SERVER_LOOPBACK)
     assert_error(origin.request("session.companion.page", anchor, url="http://localhost:9/"), SERVER_LOOPBACK)
     assert session_ids(origin.tree()) == before
+
+
+@pytest.mark.covers("session.page", "session.companion.page")
+def test_the_server_refuses_a_loopback_page_row_the_window_asks_for(remote_origin, remote_viewer, window):
+    origin, viewer = Ctl(remote_origin.instance), remote_viewer
+    opened, anchor = window
+    before = session_ids(origin.tree())
+    for cmd, url in (("session.page", "http://127.0.0.1:9/"), ("session.companion.page", "http://localhost:9/")):
+        refused = viewer.request(cmd, anchor, url=url, window=opened)
+        assert_error(refused, SERVER_LOOPBACK)
+        assert refused.result["receipt"]["outcome"] == "refused", refused.raw
+    assert session_ids(origin.tree()) == before
+
+
+@pytest.mark.covers("session.page")
+def test_a_page_row_with_no_view_shows_why_and_shows_its_page_again(remote_origin, remote_viewer, window):
+    origin, viewer = Ctl(remote_origin.instance), remote_viewer
+    opened, anchor = window
+    row = assert_ok(origin.request("session.page", anchor, html=str(_page_file(origin, "cut-board"))))["id"]
+    try:
+        wait_until(lambda: _loaded(viewer, opened, row, "cut-board"), timeout=VIEW)
+        remote_origin.sever()
+        reason = wait_until(lambda: _no_view_reason(viewer, opened, row), timeout=CONNECT)
+        assert reason in NO_VIEW, reason
+        wait_until(lambda: _loaded(viewer, opened, row, "cut-board"), timeout=CONNECT + VIEW)
+        assert row in session_ids(origin.tree())
+    finally:
+        assert_ok(origin.request("session.close", row))
+    wait_until(lambda: row not in session_ids(_tree(viewer, opened)), timeout=CONNECT)
+
+
+@pytest.mark.covers("session.split", "session.type", "session.scratch")
+def test_terminal_commands_on_a_server_page_row_are_refused_in_the_window(remote_origin, remote_viewer, window):
+    origin, viewer = Ctl(remote_origin.instance), remote_viewer
+    opened, anchor = window
+    row = assert_ok(origin.request("session.page", anchor, html=str(_page_file(origin, "still-board"))))["id"]
+    try:
+        wait_until(lambda: row in session_ids(_tree(viewer, opened)), timeout=CONNECT)
+        for cmd, args in (("session.split", {"mode": "on"}), ("session.type", {"text": "x"}),
+                          ("session.scratch", {"mode": "on"})):
+            assert_error(viewer.request(cmd, row, window=opened, **args), f"{cmd}: not available on a page session")
+        node = find_session(origin.tree(), row)
+        assert node.get("content") == "page" and not node.get("split") and not node.get("scratch"), node
+    finally:
+        assert_ok(origin.request("session.close", row))
+    wait_until(lambda: row not in session_ids(_tree(viewer, opened)), timeout=CONNECT)
+
+
+@pytest.mark.covers("session.companion.page", "session.overlay.close")
+def test_a_page_companion_made_from_the_window_lives_on_the_server_under_its_parent(
+    remote_origin, remote_viewer, window
+):
+    origin, viewer = Ctl(remote_origin.instance), remote_viewer
+    opened, anchor = window
+    page = _page_file(origin, "window-companion")
+    made = assert_ok(viewer.request("session.companion.page", anchor, html=str(page), window=opened))
+    row = made["id"]
+    try:
+        assert made["parent"] == anchor, made
+        node = find_session(origin.tree(), row)
+        assert node.get("content") == "page" and node.get("parent") == anchor, node
+        wait_until(lambda: _loaded(viewer, opened, row, "window-companion"), timeout=VIEW)
+        assert find_session(_tree(viewer, opened), row).get("parent") == anchor
+        assert_ok(viewer.request("session.overlay.close", row, window=opened))
+        wait_until(lambda: row not in session_ids(origin.tree()), timeout=CONNECT)
+        wait_until(lambda: row not in session_ids(_tree(viewer, opened)), timeout=CONNECT)
+        row = None
+    finally:
+        if row is not None and row in session_ids(origin.tree()):
+            assert_ok(origin.request("session.close", row))
+
+
+@pytest.mark.covers("keymap.run", "keymap.reload")
+def test_a_custom_command_run_in_the_window_names_the_servers_session_and_host(remote_viewer, window):
+    viewer = remote_viewer
+    opened, anchor = window
+    keymap = viewer.instance.state_dir / "config" / "keymap.conf"
+    marker = viewer.instance.root / "window-command"
+    tmp = shlex.quote(f"{marker}.tmp")
+    keymap.parent.mkdir(parents=True, exist_ok=True)
+    keymap.write_text(
+        f"command \"where\" printf '%s|%s' \"$AGT_SESSION_ID\" \"$AGT_SESSION_HOST\" "
+        f"> {tmp} && mv {tmp} {shlex.quote(os.fspath(marker))}\n"
+    )
+    try:
+        assert assert_ok(viewer.request("keymap.reload")) == {"count": 0}
+        assert assert_ok(viewer.request("keymap.run", anchor, name="where", window=opened)) == {"id": anchor}
+        written = wait_until(lambda: marker.exists() and read_written(marker), timeout=CONNECT)
+        assert written == f"{anchor}|{ORIGIN_HOST}", written
+    finally:
+        keymap.unlink(missing_ok=True)
+        assert assert_ok(viewer.request("keymap.reload")) == {"count": 0}
 
 
 @pytest.mark.covers("session.page", "session.overlay.result", "session.overlay.close", "field:result.pageOutcome")
