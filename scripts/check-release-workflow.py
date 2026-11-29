@@ -280,17 +280,31 @@ def called_matrix_jobs(job, load_called):
     return jobs, outputs
 
 
+def check_step_output(name, job, output):
+    """A leg's job output passes on the step output of the same name, so it can't read another leg's."""
+    value = str((job.get("outputs") or {}).get(output, ""))
+    if not re.fullmatch(rf"\$\{{\{{\s*steps\.[\w-]+\.outputs\.{re.escape(output)}\s*\}}\}}", value.strip()):
+        return [f"{name}: output {output} isn't the step output {output}"]
+    return []
+
+
 def check_called_legs(name, matrix_jobs, outputs, legs):
-    """Each leg output of a called workflow is one of its outputs, from a job output of its matrix job."""
+    """Each leg output of a called workflow is one of its outputs, from its matrix job's `passed_<leg>` output."""
     problems = []
-    for output in legs.values():
+    for leg, output in legs.items():
         value = str((outputs.get(output) or {}).get("value", ""))
         source = re.fullmatch(r"\$\{\{\s*jobs\.([\w-]+)\.outputs\.([\w-]+)\s*\}\}", value.strip())
+        expected = f"passed_{leg.replace('-', '_')}"
         if not source:
             problems.append(f"{name}: the called workflow has no output {output} from a job, which release-legs.py "
                             "checks")
-        elif source.group(2) not in (matrix_jobs.get(source.group(1), {}).get("outputs") or {}):
-            problems.append(f"{name}: the called workflow's {source.group(1)} declares no output {source.group(2)}")
+        elif source.group(2) != expected:
+            problems.append(f"{name}: the called workflow's output {output} reads {source.group(2)}, not {expected}")
+        elif source.group(1) not in matrix_jobs or expected not in (matrix_jobs[source.group(1)].get("outputs") or {}):
+            problems.append(f"{name}: the called workflow's {source.group(1)} declares no output {expected}")
+        else:
+            problems += check_step_output(f"{name}: the called workflow's {source.group(1)}",
+                                          matrix_jobs[source.group(1)], expected)
     return problems
 
 
@@ -323,9 +337,13 @@ def check_legs(jobs, legs, load_called):
             problems += check_called_legs(name, matrix_jobs, outputs, legs[name])
         else:
             declared = job.get("outputs") or {}
+            if len(set(legs[name].values())) != len(legs[name]):
+                problems.append(f"{name}: release-legs.py gives two legs the same output")
             for output in legs[name].values():
                 if output not in declared:
                     problems.append(f"{name}: declares no output {output}, which release-legs.py checks")
+                else:
+                    problems += check_step_output(name, job, output)
     for name in legs:
         if name not in gated:
             problems.append(f"{name}: release-legs.py checks it, yet it is no matrix job")
@@ -515,6 +533,9 @@ def self_test():
     # matrix legs
     caught("publish: doesn't need the matrix job macos-verify",
            lambda j, w: j["publish"]["needs"].remove("macos-verify"))
+    caught("macos-verify: output verified_arm64 isn't the step output verified_arm64",
+           lambda j, w: j["macos-verify"]["outputs"].update(
+               verified_arm64="${{ steps.passed.outputs.verified_x86_64 }}"))
     caught("macos-verify: declares no output verified_arm64",
            lambda j, w: j["macos-verify"]["outputs"].pop("verified_arm64"))
     caught("the matrix has ['aarch64', 'riscv64', 'x86_64']",
@@ -549,6 +570,14 @@ def self_test():
     called_caught("ios-tests: release-legs.py checks legs",
                   lambda w: w["jobs"]["ui"]["strategy"]["matrix"].update(include=w["jobs"]["ui"]["strategy"]["matrix"][
                       "include"].replace('"ui-tablet-2"', '"ui-tablet-3"')))
+    called_caught("ios-tests: the called workflow's output ui_tablet_2 reads passed_ui_tablet_1, not "
+                  "passed_ui_tablet_2", lambda w: w[True]["workflow_call"]["outputs"]["ui_tablet_2"].update(
+                      value="${{ jobs.ui.outputs.passed_ui_tablet_1 }}"))
+    called_caught("ios-tests: the called workflow's ui: output passed_ui_tablet_2 isn't the step output",
+                  lambda w: w["jobs"]["ui"]["outputs"].update(
+                      passed_ui_tablet_2="${{ steps.passed.outputs.passed_ui_tablet_1 }}"))
+    called_caught("ios-tests: calls a workflow with more than one matrix job",
+                  lambda w: w["jobs"]["unit"].update(strategy={"matrix": {"include": [{"leg": "x"}]}}))
     called_caught("ios-tests: release-legs.py checks it, yet it is no matrix job",
                   lambda w: w["jobs"]["ui"].pop("strategy"))
     caught("publish: doesn't need the matrix job ios-tests", lambda j, w: j["publish"]["needs"].remove("ios-tests"))
@@ -556,6 +585,10 @@ def self_test():
     broken["macos-verify"].pop("arm64")
     found = check(workflow, broken)
     assert any("macos-verify: release-legs.py checks legs ['x86_64']" in p for p in found), found
+    broken = copy.deepcopy(release_legs())
+    broken["macos-verify"]["arm64"] = "verified_x86_64"
+    found = check(workflow, broken)
+    assert any("macos-verify: release-legs.py gives two legs the same output" in p for p in found), found
     print("check-release-workflow self-test: ok")
 
 
