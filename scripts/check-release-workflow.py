@@ -25,8 +25,10 @@ text, so a line can't slip from one job to another:
   Both Linux manifests go to the `web-engine-publish` step, which comes before the step that takes the app release
   out of draft, so no published app pins a runtime not yet hosted;
 - matrix legs: `publish` needs every matrix job, and its first step after the checkout runs
-  scripts/release-legs.py over `toJSON(needs)`. The script's LEGS names each matrix job with exactly its legs'
-  arches, and each leg's output is one the job declares.
+  scripts/release-legs.py over `toJSON(needs)`. The script's LEGS names each matrix job with exactly its legs, and
+  each leg's output is one the job declares. A job that calls a local workflow with a matrix job (`ios-tests`) counts
+  as a matrix job with that matrix's legs (of the full suite), and its leg outputs come from the called workflow's
+  outputs.
 
 What it guards against: an honest edit that breaks one of these, caught by the lint CI. It doesn't parse the shell a
 job runs, so that a signing job never starts a program it downloaded is left to review (user, 2026-11-07); and
@@ -39,6 +41,7 @@ Usage: scripts/check-release-workflow.py [WORKFLOW]   check it (default .github/
 
 import copy
 import importlib.util
+import json
 import re
 import sys
 from pathlib import Path
@@ -254,30 +257,77 @@ def release_legs():
     return module.LEGS
 
 
-def check_legs(jobs, legs):
-    """Every matrix job's legs reach the gate that runs first in `publish`."""
+def matrix_legs(matrix):
+    """A matrix's legs by `arch` or `leg`. An include that is an expression gives the legs of its first JSON list,
+    the full suite's in ios.yml."""
+    include = matrix.get("include") or []
+    if isinstance(include, str):
+        found = re.search(r"'(\[.*?\])'", include, re.DOTALL)
+        include = json.loads(found.group(1)) if found else []
+    return {leg.get("arch") or leg.get("leg") for leg in include}
+
+
+def called_matrix_jobs(job, load_called):
+    """The matrix jobs of the local workflow a job calls with `uses:`, and that workflow's `workflow_call` outputs."""
+    uses = job.get("uses", "")
+    if not uses.startswith("./"):
+        return {}, {}
+    called = load_called(uses)
+    trigger = called.get("on", called.get(True)) or {}
+    outputs = (trigger.get("workflow_call") or {}).get("outputs") or {}
+    jobs = {name: inner for name, inner in (called.get("jobs") or {}).items()
+            if (inner.get("strategy") or {}).get("matrix")}
+    return jobs, outputs
+
+
+def check_called_legs(name, matrix_jobs, outputs, legs):
+    """Each leg output of a called workflow is one of its outputs, from a job output of its matrix job."""
+    problems = []
+    for output in legs.values():
+        value = str((outputs.get(output) or {}).get("value", ""))
+        source = re.fullmatch(r"\$\{\{\s*jobs\.([\w-]+)\.outputs\.([\w-]+)\s*\}\}", value.strip())
+        if not source:
+            problems.append(f"{name}: the called workflow has no output {output} from a job, which release-legs.py "
+                            "checks")
+        elif source.group(2) not in (matrix_jobs.get(source.group(1), {}).get("outputs") or {}):
+            problems.append(f"{name}: the called workflow's {source.group(1)} declares no output {source.group(2)}")
+    return problems
+
+
+def check_legs(jobs, legs, load_called):
+    """Every matrix job's legs reach the gate that runs first in `publish`, a called workflow's matrix job's too."""
     problems = []
     publish = jobs.get("publish", {})
     needs = publish.get("needs") or []
     needs = [needs] if isinstance(needs, str) else needs
+    gated = set()
     for name, job in jobs.items():
         matrix = (job.get("strategy") or {}).get("matrix")
+        matrix_jobs, outputs = called_matrix_jobs(job, load_called)
+        if len(matrix_jobs) > 1:
+            problems.append(f"{name}: calls a workflow with more than one matrix job, which release-legs.py can't key")
+            continue
+        if matrix_jobs:
+            matrix = next(iter(matrix_jobs.values()))["strategy"]["matrix"]
         if not matrix:
             continue
+        gated.add(name)
         if name not in needs:
             problems.append(f"publish: doesn't need the matrix job {name}")
-        arches = {leg.get("arch") for leg in matrix.get("include") or []}
+        arches = matrix_legs(matrix)
         if name not in legs:
             problems.append(f"{name}: a matrix job release-legs.py doesn't check")
         elif set(legs[name]) != arches:
             problems.append(f"{name}: release-legs.py checks legs {sorted(legs[name])}, the matrix has {sorted(arches)}")
+        elif matrix_jobs:
+            problems += check_called_legs(name, matrix_jobs, outputs, legs[name])
         else:
             declared = job.get("outputs") or {}
             for output in legs[name].values():
                 if output not in declared:
                     problems.append(f"{name}: declares no output {output}, which release-legs.py checks")
     for name in legs:
-        if not (jobs.get(name, {}).get("strategy") or {}).get("matrix"):
+        if name not in gated:
             problems.append(f"{name}: release-legs.py checks it, yet it is no matrix job")
     order = steps(publish)
     gate = next((i for i, step in enumerate(order) if "scripts/release-legs.py" in step.get("run", "")), None)
@@ -300,7 +350,11 @@ def check_gate(jobs):
     return []
 
 
-def check(workflow, legs=None):
+def load_local(uses):
+    return load(ROOT / uses)
+
+
+def check(workflow, legs=None, load_called=load_local):
     """The list of violations, empty when the workflow keeps every invariant."""
     problems = []
     if any(SECRETS.search(str(value)) for value in (workflow.get("env") or {}).values()):
@@ -312,7 +366,7 @@ def check(workflow, legs=None):
         problems += check_job(name, job)
     problems += check_gate(jobs)
     problems += check_linux_web_engine(jobs.get("linux", {}))
-    problems += check_legs(jobs, release_legs() if legs is None else legs)
+    problems += check_legs(jobs, release_legs() if legs is None else legs, load_called)
     if "publish" in jobs:
         problems += check_publish(jobs["publish"])
     else:
@@ -481,6 +535,23 @@ def self_test():
         job_steps.remove(gate)
         job_steps.append(gate)
     caught("isn't the first step after the checkout", gate_late)
+    ios = load(ROOT / ".github/workflows/ios.yml")
+
+    def called_caught(expected, change):
+        broken = copy.deepcopy(ios)
+        change(broken)
+        found = check(workflow, load_called=lambda uses: broken)
+        assert any(expected in problem for problem in found), (expected, found)
+    called_caught("ios-tests: the called workflow has no output ui_tablet_2",
+                  lambda w: w[True]["workflow_call"]["outputs"].pop("ui_tablet_2"))
+    called_caught("ios-tests: the called workflow's ui declares no output passed_ui_phone",
+                  lambda w: w["jobs"]["ui"]["outputs"].pop("passed_ui_phone"))
+    called_caught("ios-tests: release-legs.py checks legs",
+                  lambda w: w["jobs"]["ui"]["strategy"]["matrix"].update(include=w["jobs"]["ui"]["strategy"]["matrix"][
+                      "include"].replace('"ui-tablet-2"', '"ui-tablet-3"')))
+    called_caught("ios-tests: release-legs.py checks it, yet it is no matrix job",
+                  lambda w: w["jobs"]["ui"].pop("strategy"))
+    caught("publish: doesn't need the matrix job ios-tests", lambda j, w: j["publish"]["needs"].remove("ios-tests"))
     broken = copy.deepcopy(release_legs())
     broken["macos-verify"].pop("arm64")
     found = check(workflow, broken)

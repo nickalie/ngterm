@@ -3,7 +3,8 @@
 
 GitHub gives `publish` one result per job, not per matrix leg, and that result can be `success` while a leg was
 cancelled: on v0.2.10 `macos-verify (arm64)` got no runner and was cancelled, yet `publish` ran. So each matrix leg
-that `publish` needs writes its own output under a per-arch name, and only a leg that ran to its end writes it. The
+that `publish` needs writes its own output under a per-leg name, and only a leg that ran to its end writes it. The
+legs of the iOS UI suite (`ui` in ios.yml, which `ios-tests` calls) come through that workflow's outputs. The
 first step of `publish` runs this script over `toJSON(needs)`: for each job in LEGS that ran (not skipped), each of
 its legs' outputs must be set. A skipped job has no legs to check: `publish`'s condition accepts a skipped job only on
 a rehearsal of some platforms. scripts/check-release-workflow.py keeps LEGS equal to the workflow's matrices.
@@ -18,11 +19,13 @@ import json
 import os
 import sys
 
-# job -> {matrix arch: the output only that leg writes when it passed}
+# job -> {matrix leg: the output only that leg writes when it passed}
 LEGS = {
     "linux": {"x86_64": "manifest_x86_64", "aarch64": "manifest_aarch64"},
     "macos-build": {"x86_64": "manifest_x86_64", "arm64": "manifest_arm64"},
     "macos-verify": {"x86_64": "verified_x86_64", "arm64": "verified_arm64"},
+    # ios.yml's `ui` matrix (the full suite), through that workflow's outputs
+    "ios-tests": {"ui-phone": "ui_phone", "ui-tablet-1": "ui_tablet_1", "ui-tablet-2": "ui_tablet_2"},
 }
 
 
@@ -55,6 +58,8 @@ def self_test():
                             "outputs": {"manifest_x86_64": '{"id":3}', "manifest_arm64": '{"id":4}'}},
             "macos-verify": {"result": "success",
                              "outputs": {"verified_x86_64": "true", "verified_arm64": "true"}},
+            "ios-tests": {"result": "success",
+                          "outputs": {"ui_phone": "true", "ui_tablet_1": "true", "ui_tablet_2": "true"}},
         }
 
     assert check(passed()) == [], check(passed())
@@ -71,6 +76,11 @@ def self_test():
     needs = passed()
     needs["linux"]["outputs"].pop("manifest_aarch64")
     assert check(needs) == ["linux (aarch64): no manifest_aarch64, so this leg did not pass"], check(needs)
+
+    # the same with a UI shard of the called ios.yml
+    needs = passed()
+    del needs["ios-tests"]["outputs"]["ui_tablet_2"]
+    assert check(needs) == ["ios-tests (ui-tablet-2): no ui_tablet_2, so this leg did not pass"], check(needs)
 
     for result in ("cancelled", "failure"):
         needs = passed()

@@ -124,6 +124,15 @@ on:
         description: "The UI tests to run: full or smoke"
         default: full
         type: string
+    # One per leg of the full suite: the job's result can read success with a leg cancelled, so release.yml's
+    # publish checks these (scripts/release-legs.py)
+    outputs:
+      ui_phone:
+        value: ${{ jobs.ui.outputs.passed_ui_phone }}
+      ui_tablet_1:
+        value: ${{ jobs.ui.outputs.passed_ui_tablet_1 }}
+      ui_tablet_2:
+        value: ${{ jobs.ui.outputs.passed_ui_tablet_2 }}
 
 permissions:
   contents: read
@@ -388,6 +397,10 @@ jobs:
           {"leg": "ui-smoke-tablet", "args": "--device tablet smoke"}
           ]') }}
     name: ${{ matrix.leg }}
+    outputs:
+      passed_ui_phone: ${{ steps.passed.outputs.passed_ui_phone }}
+      passed_ui_tablet_1: ${{ steps.passed.outputs.passed_ui_tablet_1 }}
+      passed_ui_tablet_2: ${{ steps.passed.outputs.passed_ui_tablet_2 }}
     env:
       LEG: ${{ matrix.leg }}
     steps:
@@ -409,6 +422,9 @@ jobs:
       - *runner-log
       - *simulator-log
       - *upload-failure-diffs
+      - name: Passed
+        id: passed
+        run: echo "passed_${LEG//-/_}=true" >> "$GITHUB_OUTPUT"
 
   # what the unit and ui jobs kept, under the names a run of one job gave them
   results:
