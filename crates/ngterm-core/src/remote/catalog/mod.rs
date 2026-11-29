@@ -1,6 +1,6 @@
 //! Remote windows (upstream's `RemoteCatalogClient.swift`, `RemoteCatalogMirror.swift`, `RemoteWindowViewState.swift`
-//! and `ControlServer+RemoteCatalog.swift`): a window that shows one `ngterm-headless` server's catalog, its rows the
-//! server's sessions, each pane an attach to the server's pane.
+//! and `ControlServer+RemoteCatalog.swift`): a window that shows one `ngterm-headless` server's catalog, or an
+//! agterm-server's through an `agterm:HOST` pin, its rows the server's sessions, each pane an attach to the server's pane.
 //!
 //! - [`stream`] takes the catalog stream's frames and judges the server's versions.
 //! - [`run`] connects one window: it asks the server's `version` first, so a server that cannot serve a catalog is

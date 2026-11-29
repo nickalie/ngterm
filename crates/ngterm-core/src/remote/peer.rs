@@ -38,6 +38,11 @@ use crate::live::lead::LeadAttachment;
 /// `ZmxSupport.swift` and `ZmxLead.swift`). An agterm peer's wire constants: nothing of this build's own runs under
 /// them.
 pub mod agterm {
+    /// A presenter's capability of reaching an agterm-server's loopback URL page through an ssh forward it opens
+    /// (upstream's `pageForwardKind`), this build's [`crate::remote::page_tunnel::TUNNEL_KIND`] under agterm's name.
+    /// Not in [`crate::remote::hub::SUPPORTED_KINDS`]: only a viewer of an agterm origin lists it, and this origin
+    /// sends no forwarded page.
+    pub const PAGE_FORWARD_KIND: &str = "page.forward";
     /// The CLI an agterm origin answers with.
     pub const CLI: &str = "agtermctl";
     /// Its command group for live sessions, this build's `live`.

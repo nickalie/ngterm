@@ -293,7 +293,7 @@ every OS (`CAPABILITIES` in `ngterm-gpui`'s `app.rs`), and every conformance job
 origin for in its own suite. Its tests (`tests/*/test_agterm_peer*.py`) run the instance's real ssh against a loopback
 `sshd` (`agterm_conformance/loopback_ssh.py`) whose far side answers as agterm v0.42.3 does, from upstream's sources and
 fixtures (`agterm_conformance/fake_agterm.py`: `agtermctl zmx tree|present`, the session commands, the bundled zmx's
-attach, and on an agterm-server `version`, `catalog subscribe` and a rename sent with an operation id); they skip with the reason on a host without OpenSSH's server, and fail under `CI`. They require
+attach, `version`, and on an agterm-server `catalog subscribe` and a rename sent with an operation id); they skip with the reason on a host without OpenSSH's server, and fail under `CI`. They require
 `posix-command-line` too, as Windows runs no unprivileged `sshd`; the Windows viewer's argument list
 (`test_agterm_peer_windows.py`, which requires `cmd-command-line`) is tested on Windows alone. The build claims it on
 every OS (`CAPABILITIES` in `ngterm-gpui`'s `app.rs`), and every conformance job that judges the ratchet runs with

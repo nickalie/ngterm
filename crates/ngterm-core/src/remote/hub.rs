@@ -330,11 +330,6 @@ pub const SUPPORTED_KINDS: [&str; 33] = [
     PICK_KINDS[3],
 ];
 
-/// A presenter's capability of reaching an agterm-server's loopback URL page through an ssh forward it opens (upstream's
-/// `pageForwardKind`), this build's [`super::page_tunnel::TUNNEL_KIND`] under agterm's name. Not in [`SUPPORTED_KINDS`]:
-/// only a viewer of an agterm origin lists it, and this origin sends no forwarded page.
-pub const PAGE_FORWARD_KIND: &str = "page.forward";
-
 /// A presenter's capability of taking a headless origin's pending interactions as one batch (upstream's
 /// `pendingSnapshotKind`): the chunks and the commit of [`PresentationHub::commit_batch`].
 pub const PENDING_SNAPSHOT_KIND: &str = "pending.snapshot";

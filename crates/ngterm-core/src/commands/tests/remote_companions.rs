@@ -140,8 +140,11 @@ fn reply(id: &str) -> RemoteCommandResult {
 }
 
 fn page_attach(id: &str) -> RemoteCommandResult {
-    let page = json!({"page": PAGE_ID, "token": "tok-1",
-        "source": {"file": {"path": "/srv/report.html", "grantRoot": "/srv"}}, "identity": "report.html",
+    page_attach_from(id, &json!({"file": {"path": "/srv/report.html", "grantRoot": "/srv"}}))
+}
+
+fn page_attach_from(id: &str, source: &Value) -> RemoteCommandResult {
+    let page = json!({"page": PAGE_ID, "token": "tok-1", "source": source, "identity": "report.html",
         "chromeless": false, "javascript": true, "navigation": false, "browse": false, "persistent": false,
         "follow": false});
     let stdout = json!({"ok": true, "result": {"id": id, "parent": ORIGIN, "companionPage": page}});
@@ -804,6 +807,25 @@ fn a_loopback_page_is_refused_before_the_origin_is_asked() {
     );
     assert!(remote.runner.calls().is_empty());
     assert!(remote.companions().is_empty());
+}
+
+#[test]
+fn a_page_on_the_origins_loopback_is_not_shown_here_however_it_comes() {
+    for source in [
+        json!({"url": {"_0": "http://127.0.0.1:3000/"}}),
+        json!({"forwarded": {"_0": "http://127.0.0.1:3000/"}}),
+    ] {
+        let mut remote = Remote::new(vec![origin(), reply(CREATED), page_attach_from(CREATED, &source)]);
+
+        let response = remote.page_companion(page_file);
+
+        assert!(
+            error(&response).contains("a page on buildbox's loopback cannot be shown on this Mac"),
+            "{source}: {response:?}"
+        );
+        assert!(remote.companions().is_empty(), "{source}");
+        assert!(remote.launcher.0.borrow().is_empty(), "{source}: no channel opened");
+    }
 }
 
 #[test]

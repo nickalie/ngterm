@@ -653,7 +653,7 @@ pub enum PresentationPageSource {
         path: String,
     },
     /// A URL on an agterm-server's own loopback, which the presenter reaches through an ssh forward it opens
-    /// (`{"forwarded": {"_0": <address>}}`); sent only to a presenter listing [`super::hub::PAGE_FORWARD_KIND`].
+    /// (`{"forwarded": {"_0": <address>}}`); sent only to a presenter listing [`super::peer::agterm::PAGE_FORWARD_KIND`].
     Forwarded {
         #[serde(rename = "_0")]
         address: String,
