@@ -37,7 +37,7 @@ impl Attaches {
         if line.contains("session overlay result --page") {
             self.results.fetch_add(1, Ordering::SeqCst);
             return Some(super::answer(&json!({"ok": true, "result": {
-                "id": wire(PAGE), "pageOutcome": {"state": "submitted", "value": {"answer": 42}}
+                "id": wire(PAGE), "pageOutcome": {"pageID": wire(PAGE), "outcome": "submitted", "value": "42"}
             }})));
         }
         if !line.contains("session overlay page-attach") {
@@ -564,7 +564,7 @@ fn the_outcome_of_a_page_made_from_the_window_is_read_on_its_server() {
 
     assert!(outcome.ok, "{outcome:?}");
     assert_eq!(
-        outcome.result.as_ref().unwrap()["pageOutcome"]["state"],
+        outcome.result.as_ref().unwrap()["pageOutcome"]["outcome"],
         json!("submitted")
     );
     assert_eq!(pages.attaches().results.load(Ordering::SeqCst), 1);

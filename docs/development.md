@@ -1038,6 +1038,10 @@ an id whose command still runs with the in-flight `applied` marker; here the id 
 answers, so both get "operation ID is still running" instead. A command that is dropped before it answers (a
 panicked handler, a step that was never resumed) leaves its id `unknown`, written before the next window write;
 the quit save does the same for a command that still waits.
+Its page sessions (`session.page`, `session.companion.page`, made with no web view there) are the catalog's page rows,
+sent only to a viewer whose hello asks for them: a remote window on a machine with web views shows each one through a
+view it claims with `page-attach`, over the window's shared ssh connections, and claims again when the view's channel
+ends. A page on the server's own loopback is refused as a page row, since no viewer would reach it.
 
 ```sh
 # on the server: the staged layout (scripts/stage.sh), ngtermctl on PATH (~/.local/bin or /usr/local/bin)
