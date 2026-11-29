@@ -8,7 +8,8 @@
 # - OSC 133 marks: A where the prompt starts (ahead of what the profile's prompt writes to the host), B where its
 #   input starts, C when a command line is accepted (through PSReadLine, when it is loaded), D with the last command's
 #   status before the next prompt; a prompt a Ctrl+C stopped (PowerShell takes one late, on a thread of its own, and
-#   shows its bare PS> in place of the prompt it stopped) is drawn again with its marks before PSReadLine reads;
+#   shows its bare PS> in place of the prompt it stopped) is drawn again with its marks before PSReadLine reads, with
+#   the text the wrapped prompt last returned (PowerShell's own before it returned one);
 # - OSC 7 with the working directory, in Ghostty's kitty-shell-cwd form; a Windows path is written with `/` after a
 #   leading one (`/C:/Users/me`), any other path as it is; control characters are left out of the host and the path,
 #   as Ghostty's integrations do (#14859), so a directory's name cannot end the report and start a sequence of its own;
@@ -40,19 +41,61 @@ $global:__NgtermIntegration = & {
         ReadLine = if ($readLine) { $readLine.ScriptBlock } else { $null }
         # whether a C mark waits for its D
         Running  = $false
-        # whether the last prompt ran to its end; a Ctrl+C PowerShell takes late stops it, and the shell shows its
-        # bare PS> in its place, which the line reader then draws again
-        Drawn    = $false
-        # the status the running prompt read, which a redraw shows again: the line reader's own $? is not the command's
-        Unfinished = $null
-        # whether the line reader draws the prompt again
-        Redraw   = $false
+        # whether a prompt is due and has not ended: still set when the line reader runs, a Ctrl+C PowerShell took
+        # late stopped it, and the shell showed its bare PS> in its place, which the line reader then draws again
+        Pending  = $true
+        # the status the due prompt read, $null before it read it
+        Status   = $null
+        # the text the wrapped prompt last returned, which a redraw shows: running it again could hang where a Ctrl+C
+        # no longer stops it
+        Text     = $null
         # whether the codex function's program failed, which its caller's $? cannot show
         CodexFailed = $false
         Title    = $features -contains 'title'
         Cursor   = $cursor
         # the host name the terminal compares with its own: Windows' computer name, gethostname elsewhere
         HostName = if ($env:OS -eq 'Windows_NT') { $env:COMPUTERNAME } else { [System.Net.Dns]::GetHostName() }
+        # no command has set the exit code yet in a fresh shell
+        ExitCode = {
+            Microsoft.PowerShell.Utility\Get-Variable -Name LASTEXITCODE -Scope Global -ValueOnly -ErrorAction Ignore
+        }
+        # PowerShell's own prompt, for no wrapped prompt or no text of its yet
+        DefaultText = {
+            $location = $ExecutionContext.SessionState.Path.CurrentLocation
+            "PS $($location -replace '\p{Cc}', '')$('>' * ($NestedPromptLevel + 1)) "
+        }
+        # writes what comes before the prompt's text: the last command's D mark, the directory, the title, the cursor
+        # and the A mark, ahead of what the wrapped prompt writes to the host itself (Write-Host)
+        Begin = {
+            param($succeeded, $exitCode)
+            $state = $global:__NgtermIntegration
+            $esc = [char]27
+            $bel = [char]7
+            $marks = ''
+            if ($state.Running) {
+                # a status the stopped prompt did not read yet is left out, not taken for a success
+                $marks += if ($null -eq $succeeded) { "$esc]133;D$bel" }
+                elseif ($succeeded) { "$esc]133;D;0$bel" }
+                elseif ($exitCode -is [int] -and $exitCode -ne 0) { "$esc]133;D;$exitCode$bel" }
+                else { "$esc]133;D;1$bel" }
+            }
+            $location = $ExecutionContext.SessionState.Path.CurrentLocation
+            if ($location.Provider.Name -eq 'FileSystem') {
+                $marks += & $state.CwdReport $state.HostName $location.ProviderPath
+            }
+            if ($state.Title) {
+                $title = $location.Path
+                if ($HOME -and $title.StartsWith($HOME, [System.StringComparison]::OrdinalIgnoreCase) -and
+                    ($title.Length -eq $HOME.Length -or '\/'.Contains($title[$HOME.Length]))) {
+                    $title = '~' + $title.Substring($HOME.Length)
+                }
+                $marks += "$esc]2;$($title -replace '\p{Cc}', '')$bel"
+            }
+            if ($state.Cursor) { $marks += "$esc[$($state.Cursor) q" }
+            [System.Console]::Write("$marks$esc]133;A$bel")
+            # only once its D mark is out, so a redraw after a stop before it still writes the mark
+            $state.Running = $false
+        }
         # the OSC 7 report of the file system path $path on the host $hostName, without their control characters
         # (C0, DEL and C1): a raw ESC or BEL in a directory's name would end the report early, and what follows would
         # reach the terminal as a sequence of its own, an OSC 52 clipboard write say. Text is written as it is, a
@@ -70,68 +113,55 @@ $global:__NgtermIntegration = & {
 }
 
 function global:prompt {
-    # first, before any statement replaces them; no command has set the exit code yet in a fresh shell
+    # first, before any statement replaces it
     $succeeded = $?
-    $exitCode = Microsoft.PowerShell.Utility\Get-Variable -Name LASTEXITCODE -Scope Global -ValueOnly `
-        -ErrorAction Ignore
     $state = $global:__NgtermIntegration
-    if ($state.Redraw -and $state.Unfinished) { $succeeded, $exitCode = $state.Unfinished }
-    $state.Unfinished = @($succeeded, $exitCode)
-    $esc = [char]27
-    $bel = [char]7
-    $marks = ''
-    if ($state.CodexFailed) {
-        $succeeded = $false
-        $state.CodexFailed = $false
-    }
-    if ($state.Running) {
-        $status = if ($succeeded) { 0 } elseif ($exitCode -is [int] -and $exitCode -ne 0) { $exitCode } else { 1 }
-        $marks += "$esc]133;D;$status$bel"
-        $state.Running = $false
-    }
-    $location = $ExecutionContext.SessionState.Path.CurrentLocation
-    if ($location.Provider.Name -eq 'FileSystem') {
-        $marks += & $state.CwdReport $state.HostName $location.ProviderPath
-    }
-    if ($state.Title) {
-        $title = $location.Path
-        if ($HOME -and $title.StartsWith($HOME, [System.StringComparison]::OrdinalIgnoreCase) -and
-            ($title.Length -eq $HOME.Length -or '\/'.Contains($title[$HOME.Length]))) {
-            $title = '~' + $title.Substring($HOME.Length)
-        }
-        $marks += "$esc]2;$($title -replace '\p{Cc}', '')$bel"
-    }
-    if ($state.Cursor) { $marks += "$esc[$($state.Cursor) q" }
-    # the prompt starts here, before the wrapped prompt runs: what it writes to the host itself (Write-Host) comes out
-    # ahead of the text it returns
-    [System.Console]::Write("$marks$esc]133;A$bel")
+    $state.Status = $succeeded -and -not $state.CodexFailed
+    $state.CodexFailed = $false
+    $exitCode = & $state.ExitCode
+    & $state.Begin $state.Status $exitCode
     # the wrapped prompt sees the command's status: its exit code, and $? false through an ignored error
     if ($null -ne $exitCode) { $global:LASTEXITCODE = $exitCode }
-    if (-not $succeeded) { Microsoft.PowerShell.Utility\Write-Error -Message 'failed' -ErrorAction Ignore }
+    if (-not $state.Status) { Microsoft.PowerShell.Utility\Write-Error -Message 'failed' -ErrorAction Ignore }
     $text = if ($state.Prompt) {
-        -join @(& $state.Prompt)
+        try {
+            -join @(& $state.Prompt)
+        } catch {
+            # a prompt that fails is not drawn again: the shell's PS> and the line reader stay as they were
+            if ($_.Exception -isnot [System.Management.Automation.PipelineStoppedException]) {
+                $state.Pending = $false
+            }
+            throw
+        }
     } else {
-        "PS $($location -replace '\p{Cc}', '')$('>' * ($NestedPromptLevel + 1)) "
+        & $state.DefaultText
     }
     if ($null -ne $exitCode) { $global:LASTEXITCODE = $exitCode }
-    $state.Unfinished = $null
-    $state.Drawn = $true
-    "$text$esc]133;B$bel"
+    if ($state.Prompt) { $state.Text = $text }
+    $state.Pending = $false
+    "$text$([char]27)]133;B$([char]7)"
 }
 
 if ($global:__NgtermIntegration.ReadLine) {
     function global:PSConsoleHostReadLine {
         $state = $global:__NgtermIntegration
-        if (-not $state.Drawn) {
-            # the bare prompt's line cleared first, as the prompt writes its marks while it runs
-            [System.Console]::Write("`r$([char]27)[K")
-            $state.Redraw = $true
-            try { [System.Console]::Write((-join @(prompt))) } finally { $state.Redraw = $false }
-        }
-        $state.Drawn = $false
-        $line = -join @(& $state.ReadLine)
         $esc = [char]27
         $bel = [char]7
+        # in a remote session (Enter-PSSession) the shell shows the remote prompt, and the local one never runs
+        $remote = $Host -is [System.Management.Automation.Host.IHostSupportsInteractiveSession] -and
+            $Host.IsRunspacePushed
+        if ($state.Pending -and -not $remote) {
+            $text = if ($state.Prompt -and $null -ne $state.Text) { $state.Text } else { & $state.DefaultText }
+            # the bare prompt's line cleared first
+            [System.Console]::Write("`r$esc[K")
+            & $state.Begin $state.Status (& $state.ExitCode)
+            [System.Console]::Write("$text$esc]133;B$bel")
+        }
+        $state.Pending = $false
+        $line = -join @(& $state.ReadLine)
+        # the next prompt is due from here
+        $state.Status = $null
+        $state.Pending = $true
         $marks = ''
         if ($state.Cursor) { $marks += "$esc[0 q" }
         if ($line.Trim()) {

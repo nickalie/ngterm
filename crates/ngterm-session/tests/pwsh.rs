@@ -535,12 +535,13 @@ fn an_interrupted_powershell_replay_leaves_the_integrated_prompt() -> TestResult
     Ok(())
 }
 
-/// A Ctrl+C while the prompt is evaluated still leaves the integrated prompt, which shows the status of the command
-/// before it. PowerShell takes a Ctrl+C on a thread of its own and stops the prompt it finds running, which shows its
-/// bare `PS>` in place of the integration's: a replay whose program is interrupted gets its Ctrl+C there whenever the
-/// shell takes it after the program ended, which is what made
-/// [`an_interrupted_powershell_replay_leaves_the_integrated_prompt`] fail under load. The prompt the integration wraps
-/// holds while `$held` is false until it is interrupted, so the Ctrl+C always lands in it.
+/// A Ctrl+C while the prompt is evaluated still leaves the integrated prompt. PowerShell takes a Ctrl+C on a thread of
+/// its own and stops the prompt it finds running, which shows its bare `PS>` in place of the integration's: a replay
+/// whose program is interrupted gets its Ctrl+C there whenever the shell takes it after the program ended, which is
+/// what made [`an_interrupted_powershell_replay_leaves_the_integrated_prompt`] fail under load. The prompt the
+/// integration wraps holds while `$hold` is set, so the Ctrl+C always lands in it, and a redraw that ran it again would
+/// hang where no Ctrl+C stops it. The redraw shows the text the wrapped prompt last returned, PowerShell's own before
+/// it returned one.
 #[test]
 fn a_ctrl_c_during_the_prompt_leaves_the_integrated_prompt() -> TestResult {
     let Some(shell) = pwsh()? else {
@@ -550,7 +551,7 @@ fn a_ctrl_c_during_the_prompt_leaves_the_integrated_prompt() -> TestResult {
     let dir = tempfile::tempdir()?;
     let resources = staged_resources(dir.path())?;
     let environment = session_environment(dir.path(), &resources)?;
-    let held_prompt = "function global:prompt { $ok = $? ; if (-not $global:held) { $global:held = $true ; \
+    let held_prompt = "$global:hold = $true ; function global:prompt { $ok = $? ; if ($global:hold) { \
                        [System.Console]::Write('<held>') ; Microsoft.PowerShell.Utility\\Start-Sleep -Seconds 600 } ; \
                        if ($ok) { 'ok> ' } else { 'failed> ' } }";
     let mut argv = vec![shell.clone()];
@@ -562,18 +563,69 @@ fn a_ctrl_c_during_the_prompt_leaves_the_integrated_prompt() -> TestResult {
         session(argv, &environment, dir.path()),
     ))?;
     let mut client = Client::new(creator);
-    expect_raw(&mut client, b"\x1b]133;A\x07<held>");
+    let held = expect_raw_after(&mut client, b"\x1b]133;A\x07<held>", 0);
     pane.write(b"\x03")?;
+    let default = expect_raw_after(&mut client, b"\x1b]133;A\x07PS ", held);
+    expect_raw_after(&mut client, INPUT_MARK, default);
     type_at_prompt(
         &pane,
         &mut client,
         1,
-        &format!("$global:held = $false ; {}", exit_three()),
+        &format!("$global:hold = $false ; {}", exit_three()),
     )?;
-    let ran = expect_raw_after(&mut client, b"\x1b]133;D;3\x07", 0);
-    let held = expect_raw_after(&mut client, b"<held>", ran);
+    let ran = expect_raw_after(&mut client, b"\x1b]133;D;3\x07\x1b", 0);
+    expect_raw_after(&mut client, b"failed> \x1b]133;B\x07", ran);
+    type_at_prompt(&pane, &mut client, 2, "$global:hold = $true")?;
+    let held = expect_raw_after(&mut client, b"\x1b]133;D;0\x07", ran);
+    let held = expect_raw_after(&mut client, b"<held>", held);
     pane.write(b"\x03")?;
-    expect_raw_after(&mut client, b"\x1b]133;A\x07failed> \x1b]133;B\x07", held);
+    let redrawn = expect_raw_after(&mut client, b"\x1b]133;A\x07failed> \x1b]133;B\x07", held);
+    type_at_prompt(&pane, &mut client, 3, &exit_three())?;
+    expect_raw_after(&mut client, b"\x1b]133;D;3\x07", redrawn);
+    pane.kill(true)?;
+    Ok(())
+}
+
+/// A wrapped prompt that fails is not drawn again: the shell shows its bare `PS>` as it does with no integration, and
+/// `PSReadLine` still reads the line, so the command's marks follow.
+#[test]
+fn a_failing_prompt_keeps_the_line_editor_and_its_marks() -> TestResult {
+    let Some(shell) = pwsh()? else {
+        eprintln!("SKIPPED: no pwsh on PATH");
+        return Ok(());
+    };
+    let dir = tempfile::tempdir()?;
+    let resources = staged_resources(dir.path())?;
+    let environment = session_environment(dir.path(), &resources)?;
+    let mut argv = vec![shell.clone()];
+    argv.extend(LoginShell::Pwsh.script_flags().iter().map(|flag| (*flag).to_owned()));
+    argv.push(format!(
+        "function global:prompt {{ throw 'broken' }} ; {}",
+        shell_integration::PWSH_LOAD
+    ));
+    let (pane, creator) = Pane::spawn(config(
+        "pwsh-prompt-failing",
+        dir.path(),
+        session(argv, &environment, dir.path()),
+    ))?;
+    let mut client = Client::new(creator);
+    let bare = expect_raw_after(&mut client, b"\x1b]133;A\x07PS>", 0);
+    let reading = if cfg!(unix) {
+        expect_raw_after(&mut client, CURSOR_QUERY, bare)
+    } else {
+        bare
+    };
+    pane.write(b"'echoed'")?;
+    expect_raw_after(&mut client, b"'echoed'", reading);
+    pane.write(b"\r")?;
+    let accepted = expect_raw_after(&mut client, b"\x1b]133;C\x07", reading);
+    expect_raw_after(&mut client, b"\x1b]133;D;0\x07", accepted);
+    assert_eq!(
+        find_end(&client.output, b"\x1b]133;A\x07", bare),
+        find_end(&client.output, b"\x1b]133;A\x07", accepted),
+        "a failing prompt is not drawn again: {:?}",
+        String::from_utf8_lossy(&client.output)
+    );
     pane.kill(true)?;
     Ok(())
 }
