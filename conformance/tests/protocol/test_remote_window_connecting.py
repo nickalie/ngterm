@@ -18,10 +18,12 @@ from agterm_conformance.wait import wait_until
 pytestmark = pytest.mark.requires("posix-command-line", reason="the stand-in ssh is a POSIX shell script")
 
 SILENT = "ngterm-silent.invalid"
-# the master check never answers, so the window connects until its 15 s deadline; the sleep outlasts it and ends
-# soon after a viewer that stopped first. `ssh -G` prints its config at once and the rest fail at once, as ssh's own
-# do, so no ssh is left running behind a shell the viewer ended
-SILENT_SSH = '#!/bin/sh\ncase " $* " in *" -G "*) exit 0 ;; *" -O check "*) exec sleep 40 ;; esac\nexit 255\n'
+# the master check and the master start never answer, so the window connects until both 15 s deadlines end; the
+# sleep outlasts each and ends soon after a viewer that stopped first. `ssh -G` prints its config at once and the rest
+# fail at once, as ssh's own do, so no ssh is left running behind a shell the viewer ended
+SILENT_SSH = (
+    '#!/bin/sh\ncase " $* " in *" -G "*) exit 0 ;; *" -O check "*|*" -M "*) exec sleep 40 ;; esac\nexit 255\n'
+)
 # the longest the open's answer may take, with room for a loaded host
 GIVEN_UP = 120.0
 

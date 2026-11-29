@@ -23,8 +23,8 @@ from agterm_conformance.remote_origin import ORIGIN_HOST
 from agterm_conformance.wait import WaitTimeout, wait_until
 
 pytestmark = pytest.mark.requires("posix-command-line", reason="the stand-in ssh is a POSIX shell script")
-# the remote window is upstream's v0.42.0 feature; the cases without it run on the Rust build, which claims a lower
-# parity level
+# the remote window is upstream's v0.42.0 feature; only the Disconnected case keeps that level, the other cases also
+# run on the Rust build, which claims a lower parity level
 SINCE_REMOTE_WINDOW = pytest.mark.since("0.42.0")
 
 UNREACHABLE = "ngterm-ui-unreachable.invalid"
@@ -149,7 +149,6 @@ def test_a_host_without_a_catalog_shows_its_refusal(remote_origin, remote_viewer
     assert not ui.all("remote-unknown")
 
 
-@SINCE_REMOTE_WINDOW
 @pytest.mark.requires("live-any-shell", reason="ngterm-headless runs every session Live, in any login shell")
 @pytest.mark.parametrize("remote_origin", ["headless"], indirect=True)
 @pytest.mark.covers(
