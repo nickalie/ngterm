@@ -76,11 +76,14 @@ impl Attaches {
     }
 }
 
-struct Host;
+/// This machine's web views; `store_failure` is why the saved browser store cannot be used.
+struct Host {
+    store_failure: Option<String>,
+}
 
 impl HtmlHost for Host {
     fn persistent_store_failure(&self) -> Option<String> {
-        None
+        self.store_failure.clone()
     }
 
     fn navigate(&self, _page: Uuid, _navigation: HtmlNavigation) -> Result<(), String> {
@@ -123,8 +126,17 @@ struct Pages {
 
 impl Pages {
     fn new() -> Self {
+        Self::built(|_| {})
+    }
+
+    /// [`Pages::new`], with `setup` run on the viewer before the window opens.
+    fn built(setup: impl FnOnce(&mut Remote)) -> Self {
         let mut remote = Remote::new(&server_version());
-        remote.fixture.core.set_html_host(Box::new(Host));
+        remote
+            .fixture
+            .core
+            .set_html_host(Box::new(Host { store_failure: None }));
+        setup(&mut remote);
         let launcher = Rc::new(Launcher::default());
         remote.fixture.core.set_page_helper_launcher(launcher.clone());
         remote.window = answered_id(&remote.open("box")).unwrap();
@@ -612,4 +624,56 @@ fn a_terminal_command_on_a_server_page_row_is_refused_here() {
         Some("session.split: not available on a page session")
     );
     assert!(pages.remote.runner.operations().is_empty());
+}
+
+#[test]
+fn a_claim_waits_while_the_window_is_not_connected() {
+    let mut pages = Pages::new();
+    pages.attaches().script(&[String::new()]);
+    pages.feed(0, vec![page_row()]);
+    pages.until("the first retry", |pages| pages.failure().is_some());
+    let link = pages.remote.link();
+
+    pages.remote.close(&link, "connection reset");
+    pages.until("the wait", |pages| {
+        pages.failure().as_deref() == Some("waiting for box")
+    });
+
+    assert_eq!(
+        pages.attaches().count(),
+        1,
+        "nothing is asked of a server not connected"
+    );
+    assert!(pages.row().is_some());
+}
+
+#[test]
+fn a_persistent_page_needs_this_machines_saved_store() {
+    let mut pages = Pages::built(|remote| {
+        let failure = Some("the saved browser store is locked".to_owned());
+        remote
+            .fixture
+            .core
+            .set_html_host(Box::new(Host { store_failure: failure }));
+    });
+    let persistent = handed("t40").replace("\"persistent\":false", "\"persistent\":true");
+    pages.attaches().script(&[persistent]);
+
+    pages.feed(0, vec![page_row()]);
+    pages.until("the refusal", |pages| pages.failure().is_some());
+
+    assert_eq!(pages.failure().as_deref(), Some("the saved browser store is locked"));
+    assert!(pages.launches().is_empty());
+}
+
+#[test]
+fn a_window_without_shared_connections_runs_the_views_channel_on_its_own() {
+    let mut pages = Pages::built(|remote| remote.fixture.core.remote.viewer.ssh_pool_root = None);
+    pages.attaches().script(&[handed("t41")]);
+
+    pages.feed(0, vec![page_row()]);
+    pages.until("the view", |pages| pages.viewing(1));
+
+    let launch = &pages.launches()[0];
+    assert!(launch.contains("t41") && !launch.contains("ControlPath"), "{launch}");
 }
