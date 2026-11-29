@@ -113,6 +113,50 @@ pub(crate) fn replica_source(source: &PresentationPageSource) -> Option<HtmlSour
     }
 }
 
+/// The page flags `page` carries from its origin.
+pub(crate) fn replica_flags(page: &PresentationPage) -> HtmlPageFlags {
+    HtmlPageFlags {
+        navigation: page.navigation,
+        javascript: page.javascript,
+        chromeless: page.chromeless,
+        persistent: page.persistent,
+        browse: page.browse,
+    }
+}
+
+/// The origin's page id of handed-over `page`, and the overlay that shows it here under a new id; `None` for a page id
+/// or an address that this machine cannot show.
+pub(crate) fn handed_over_overlay(page: &PresentationPage) -> Option<(Uuid, HtmlOverlay)> {
+    let origin = frames::parse_uuid(&page.page)?;
+    let source = replica_source(&page.source)?;
+    let overlay = HtmlOverlay {
+        replica_of: Some(origin),
+        ..HtmlOverlay::new(source, replica_flags(page))
+    };
+    Some((origin, overlay))
+}
+
+/// Refuses `page` when it is on the loopback of its origin `host`, which this machine cannot reach.
+pub(crate) fn refuse_origin_loopback(host: &str, page: &PresentationPage) -> Result<(), String> {
+    match &page.source {
+        PresentationPageSource::Url { address } | PresentationPageSource::Forwarded { address }
+            if crate::html::is_loopback(address) =>
+        {
+            Err(format!("a page on {host}'s loopback cannot be shown on this Mac"))
+        }
+        _ => Ok(()),
+    }
+}
+
+/// Refuses persistent `page` when `web` has no usable saved store: the origin's browser profile says nothing about
+/// this machine's.
+pub(crate) fn refuse_unusable_store(web: &dyn crate::html::HtmlHost, page: &PresentationPage) -> Result<(), String> {
+    match web.persistent_store_failure() {
+        Some(failure) if page.persistent => Err(failure),
+        _ => Ok(()),
+    }
+}
+
 /// One launch of a page's helper, as its reports name it: a report from an earlier helper of the same page is dropped.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub struct HelperKey {
@@ -629,13 +673,7 @@ impl Core {
                     .ok_or(crate::commands::hud::PANE_NOT_VISIBLE)?,
             ),
         };
-        let flags = HtmlPageFlags {
-            navigation: request.navigation,
-            javascript: request.javascript,
-            chromeless: request.chromeless,
-            persistent: request.persistent,
-            browse: request.browse,
-        };
+        let flags = replica_flags(request);
         let text_log = request.text_log.filter(|_| remote_text::is_text(&source));
         // the origin's grant keeps a Markdown page's navigation; without one it has none
         let mut overlay = HtmlOverlay::linked(source, flags, request.markdown_links.clone()).with_text_log(text_log);

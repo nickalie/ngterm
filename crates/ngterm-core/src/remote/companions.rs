@@ -27,17 +27,18 @@ use uuid::Uuid;
 
 use super::attach::{ActionPanel, AttachRequest, ERROR_SECONDS, PROGRESS_SECONDS, Placement};
 use super::connect_timeout::after_connect;
-use super::frames::{self, PresentationCompanion, PresentationPage, PresentationPageSource};
+use super::frames::{self, PresentationCompanion, PresentationPage};
 use super::origin_replies::{
     COMPANION_DEADLINE, NOT_ATTACHABLE, PAUSE, READY_BUDGET, origin_created, read_peer_tree, reply_of, unattached,
 };
+use super::replica_page;
 use super::ssh::{control_command, page_serve_command};
 use super::tree::{RemoteCommandResult, tree_deadline};
 use super::viewer::{Answer, run_off_thread, take_answer};
 use crate::Core;
 use crate::dispatch::Dispatched;
 use crate::error::ControlError;
-use crate::html::{self, HtmlOverlay, HtmlPageFlags, HtmlSource};
+use crate::html::{HtmlPageFlags, HtmlSource};
 use crate::model::{
     CompanionOptions, RemoteBinding, RemoteOrigin, ReplicaPageRefusal, ReplicaPageRoot, ReplicaPageSeed,
     SessionContent, SidebarTint,
@@ -693,20 +694,10 @@ impl Core {
                 return Ok(self.reuse_page_companion(attach, shown));
             }
         }
-        let cannot_show = || "the page cannot be shown here".to_owned();
-        let origin = frames::parse_uuid(&page.page).ok_or_else(cannot_show)?;
-        let source = super::replica_page::replica_source(&page.source).ok_or_else(cannot_show)?;
+        let (origin, overlay) =
+            replica_page::handed_over_overlay(page).ok_or_else(|| "the page cannot be shown here".to_owned())?;
         let serve = page_serve_command(host, attach.peer, &page.token)
             .map_err(|_| format!("the page cannot be reached on {host}"))?;
-        let flags = HtmlPageFlags {
-            navigation: page.navigation,
-            javascript: page.javascript,
-            chromeless: page.chromeless,
-            persistent: page.persistent,
-            browse: page.browse,
-        };
-        let mut overlay = HtmlOverlay::new(source, flags);
-        overlay.replica_of = Some(origin);
         let local = overlay.id;
         let seed = ReplicaPageSeed {
             overlay,
@@ -738,22 +729,12 @@ impl Core {
     /// Whether this machine can show `page` from `host`: never one on that machine's loopback, only with web views
     /// that run, and a persistent one only with a usable browser store.
     fn check_origin_page(&self, host: &str, page: &PresentationPage) -> Result<(), String> {
-        if let PresentationPageSource::Url { address } | PresentationPageSource::Forwarded { address } = &page.source
-            && html::is_loopback(address)
-        {
-            return Err(format!("a page on {host}'s loopback cannot be shown on this Mac"));
-        }
+        replica_page::refuse_origin_loopback(host, page)?;
         let web = self.html_host().filter(|web| web.web_views_unavailable().is_none());
         let Some(web) = web else {
             return Err(super::client::PAGES_UNSUPPORTED.to_owned());
         };
-        // the other machine's browser profile says nothing about this one's
-        if page.persistent
-            && let Some(failure) = web.persistent_store_failure()
-        {
-            return Err(failure);
-        }
-        Ok(())
+        replica_page::refuse_unusable_store(web, page)
     }
 
     /// Adds the row showing `seed` at the attach's spot, read only now: the ssh wait lets the parent row, the window

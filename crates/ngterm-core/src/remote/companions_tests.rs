@@ -6,6 +6,7 @@ use serde_json::json;
 use super::*;
 use crate::html::{HtmlHost, HtmlNavigation};
 use crate::model::{NewSession, WindowLibrary};
+use crate::remote::frames::PresentationPageSource;
 use crate::{CoreConfig, CoreState};
 
 fn core() -> (Core, Uuid, Uuid) {

@@ -12,12 +12,11 @@ use uuid::Uuid;
 
 use super::pool::{NOT_SENT, SshConnectionPool, run_pooled_off_thread};
 use crate::Core;
-use crate::html::{self, HtmlOverlay, HtmlPageFlags};
 use crate::pane_env::uuid_string;
-use crate::remote::frames::{self, PresentationPage, PresentationPageSource};
+use crate::remote::frames::PresentationPage;
 use crate::remote::origin_replies::{COMPANION_DEADLINE, reply_of};
 use crate::remote::peer::RemotePeer;
-use crate::remote::replica_page::replica_source;
+use crate::remote::replica_page::{handed_over_overlay, refuse_origin_loopback, refuse_unusable_store};
 use crate::remote::ssh;
 use crate::remote::viewer::{Answer, take_answer};
 
@@ -200,33 +199,12 @@ impl Core {
         host: &str,
         page: &PresentationPage,
     ) -> Result<(), String> {
-        if let PresentationPageSource::Url { address } = &page.source
-            && html::is_loopback(address)
-        {
-            return Err(format!("a page on {host}'s loopback cannot be shown on this Mac"));
-        }
-        // the server's page names no browser profile; the one used is this machine's
-        if page.persistent
-            && let Some(failure) = self
-                .html_host()
-                .and_then(crate::html::HtmlHost::persistent_store_failure)
-        {
-            return Err(failure);
+        refuse_origin_loopback(host, page)?;
+        if let Some(web) = self.html_host() {
+            refuse_unusable_store(web, page)?;
         }
         let cannot_show = || "the page cannot be shown here".to_owned();
-        let origin = frames::parse_uuid(&page.page).ok_or_else(cannot_show)?;
-        let source = replica_source(&page.source).ok_or_else(cannot_show)?;
-        let flags = HtmlPageFlags {
-            navigation: page.navigation,
-            javascript: page.javascript,
-            chromeless: page.chromeless,
-            persistent: page.persistent,
-            browse: page.browse,
-        };
-        let overlay = HtmlOverlay {
-            replica_of: Some(origin),
-            ..HtmlOverlay::new(source, flags)
-        };
+        let (origin, overlay) = handed_over_overlay(page).ok_or_else(cannot_show)?;
         let local = overlay.id;
         let unreached = || format!("the page cannot be reached on {host}");
         let serve = ssh::page_serve_command(host, RemotePeer::Ngterm, &page.token).map_err(|_| unreached())?;
