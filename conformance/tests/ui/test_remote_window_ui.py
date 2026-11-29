@@ -1,11 +1,14 @@
-"""A remote window's connection strip over its terminals (upstream's `RemoteConnectionStrip`): while its server
-cannot be reached the strip says `Disconnected: <reason>. Retrying.`, and while actions have an outcome the window
-could not learn it counts them, with a Dismiss that forgets them.
+"""A remote window's connection strip over its terminals (upstream's `RemoteConnectionStrip`): before its server
+answers the strip says `Connecting to <host>…`; while the server cannot be reached it says `Disconnected: <reason>.
+Retrying.`; a server that cannot serve the window shows its refusal; and while actions have an outcome the window could
+not learn it counts them, with a Dismiss that forgets them.
 
 The unreachable server is a host no ssh can reach: the viewer's PATH starts with an `ssh` that fails at once, and a
-build that runs another `ssh` gets a host name that never resolves (`.invalid`). The lost reply needs a real server
-(`remote_origin`'s `ngterm-headless`) stopped with SIGSTOP after it took the action, so that case needs a POSIX host and
-a Live origin in any login shell, which only the Rust build claims."""
+build that runs another `ssh` gets a host name that never resolves (`.invalid`). The server that has not answered yet
+is an `ssh` on PATH whose connection check never answers, until the viewer gives it up. The refusal needs an app with
+windows behind the harness's sshd (`remote_origin` of kind `instance`), and the lost reply a real server
+(`remote_origin`'s `ngterm-headless`) stopped with SIGSTOP after it took the action; so those cases need a POSIX host
+and a Live origin in any login shell, which only the Rust build claims."""
 
 import os
 import signal
@@ -26,6 +29,15 @@ pytestmark = [
 
 UNREACHABLE = "ngterm-ui-unreachable.invalid"
 FAILING_SSH = "#!/bin/sh\necho 'ssh: Could not resolve hostname: Name or service not known' >&2\nexit 255\n"
+SILENT = "ngterm-ui-silent.invalid"
+# the master check never answers, so the window connects until its 15 s deadline; the sleep outlasts it and ends
+# soon after a viewer that stopped first. `ssh -G` prints its config at once and the rest fail at once, as ssh's own
+# do, so no ssh is left running behind a shell the viewer ended
+SILENT_SSH = '#!/bin/sh\ncase " $* " in *" -G "*) exit 0 ;; *" -O check "*) exec sleep 40 ;; esac\nexit 255\n'
+# the longest the open's answer may take while the window connects, with room for a loaded host
+OPENED = 120.0
+# the refusal of a host without a catalog
+REFUSED = 60.0
 # the window's first answer: a `version` probe over ssh, which fails at once here
 CONNECT = 60.0
 # the window's first snapshot after its probe and catalog stream
@@ -41,6 +53,20 @@ def _remote(viewer, window):
         if node["id"] == window:
             return node.get("remote") or {}
     pytest.fail(f"window {window} is not in window.list")
+
+
+def _window_of(viewer, host):
+    nodes = assert_ok(viewer.request("window.list"))["windows"]
+    return next((node["id"] for node in nodes if (node.get("remote") or {}).get("host") == host), None)
+
+
+def _ssh_on_path(tmp_path, body):
+    bin_dir = tmp_path / "bin"
+    bin_dir.mkdir()
+    ssh = bin_dir / "ssh"
+    ssh.write_text(body)
+    ssh.chmod(ssh.stat().st_mode | stat.S_IXUSR)
+    return bin_dir
 
 
 def _strip_text(ui, ui_id, prefix=""):
@@ -59,12 +85,7 @@ def _strip_text(ui, ui_id, prefix=""):
 
 @pytest.mark.covers("window.remote.open", "field:window.remote", "ui:remote-connection")
 def test_a_server_no_ssh_reaches_shows_disconnected_with_its_reason(launch, ui_for, tmp_path):
-    bin_dir = tmp_path / "bin"
-    bin_dir.mkdir()
-    ssh = bin_dir / "ssh"
-    ssh.write_text(FAILING_SSH)
-    ssh.chmod(ssh.stat().st_mode | stat.S_IXUSR)
-    viewer = launch(path_prefix=[bin_dir])
+    viewer = launch(path_prefix=[_ssh_on_path(tmp_path, FAILING_SSH)])
     ui = ui_for(viewer)
     ui.absent("remote-connection")
 
@@ -76,6 +97,47 @@ def test_a_server_no_ssh_reaches_shows_disconnected_with_its_reason(launch, ui_f
     assert remote["reason"], remote
     notice = _strip_text(ui, "remote-connection", "Disconnected: ")
     assert notice.endswith(". Retrying."), notice
+    assert not ui.all("remote-unknown")
+
+
+@pytest.mark.covers("window.remote.open", "field:window.remote", "ui:remote-connection")
+def test_a_server_that_has_not_answered_shows_connecting(launch, ui_for, tmp_path):
+    """`window.remote.open` answers once the window stops connecting or its own wait ends, so the open waits on a
+    thread while the strip is read."""
+    viewer = launch(path_prefix=[_ssh_on_path(tmp_path, SILENT_SSH)])
+    ui = ui_for(viewer)
+    replies = []
+    payload = {"cmd": "window.remote.open", "args": {"host": SILENT}}
+    opening = threading.Thread(target=lambda: replies.append(viewer.instance.client().send(payload, timeout=OPENED)))
+    opening.start()
+    try:
+        window = wait_until(lambda: _window_of(viewer, SILENT))
+        assert _remote(viewer, window) == {"host": SILENT, "state": "connecting"}
+
+        notice = _strip_text(ui, "remote-connection", "Connecting to ")
+
+        assert notice == f"Connecting to {SILENT}…", notice
+        assert _remote(viewer, window)["state"] == "connecting", "the strip was read after the connecting ended"
+        assert not ui.all("remote-unknown")
+    finally:
+        assert clock.join(opening, OPENED + 10), "window.remote.open got no answer"
+    assert replies[0].ok, replies[0].raw
+
+
+@pytest.mark.requires("live-any-shell", reason="the origin's sessions must be Live in any login shell")
+@pytest.mark.parametrize("remote_origin", ["instance"], indirect=True)
+@pytest.mark.covers("window.remote.open", "field:window.remote", "ui:remote-connection")
+def test_a_host_without_a_catalog_shows_its_refusal(remote_origin, remote_viewer, ui_for):
+    """An app with windows cannot serve a remote window: the strip shows the refusal that `window.list` reports, the
+    whole of it, so the user reads why the window stays empty."""
+    viewer = remote_viewer
+    ui = ui_for(viewer)
+    window = assert_ok(viewer.request("window.remote.open", host=ORIGIN_HOST))["id"]
+
+    remote = wait_until(lambda: (node := _remote(viewer, window)).get("state") == "refused" and node, timeout=REFUSED)
+    assert remote["reason"].startswith(f"{ORIGIN_HOST} runs "), remote
+    notice = _strip_text(ui, "remote-connection", f"{ORIGIN_HOST} runs ")
+    assert notice == remote["reason"], notice
     assert not ui.all("remote-unknown")
 
 

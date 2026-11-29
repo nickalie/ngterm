@@ -12,6 +12,7 @@
 //! - [`operation`] and [`request`] are the structural actions the window sends its server, and the control requests
 //!   read as them; `actions` keeps each one marked until its receipt settles it, and `route` sends them for a control
 //!   request or the window's own controls.
+//! - [`strip`] is what the window's connection strip says.
 //!
 //! The stream rides the presentation transport ([`super::PresentationTransport`]): its link key names the window
 //! where a row's names the session, so [`crate::Core::viewer_line`] routes each line to its owner.
@@ -28,6 +29,7 @@ pub(crate) mod request;
 mod route;
 pub(crate) mod run;
 pub mod stream;
+pub mod strip;
 pub mod view_state;
 
 use std::time::Duration;
@@ -39,6 +41,7 @@ pub use self::operation::{
     RemoteOperation, RemoteOperationTarget, RemotePageOptions, RemoteSessionPlacement, RemoteShellOptions,
 };
 pub use self::stream::{CatalogState, CatalogStream, version_refusal};
+pub use self::strip::{ConnectionNotice, RemoteWindowStrip};
 pub use self::view_state::{RemoteWindowViewState, SessionView};
 
 /// The waits between a lost stream's retries (upstream's `RemoteCatalogClient.retryDelays`); the last one repeats.

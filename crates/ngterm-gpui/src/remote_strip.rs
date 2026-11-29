@@ -8,10 +8,8 @@ use gpui_kit::{
     AnyElement, App, ClickEvent, InteractiveElement as _, IntoElement as _, ParentElement as _, SharedString,
     StatefulInteractiveElement as _, Styled as _, Window, div, px,
 };
-use ngterm_core::Core;
 use ngterm_core::chrome::ChromeColors;
-use ngterm_core::remote::catalog::unknown_outcome_notice;
-use uuid::Uuid;
+use ngterm_core::remote::catalog::RemoteWindowStrip;
 
 use crate::row_icon::{self, Glyph};
 
@@ -23,49 +21,18 @@ pub const UNKNOWN_ID: &str = "remote-unknown";
 pub const MARGIN: f32 = 8.;
 const GAP: f32 = 6.;
 
-/// What remote window's strip says now; both `None` hides it.
-#[derive(Debug, Clone, Default, PartialEq, Eq)]
-pub struct StripState {
-    /// The connection's notice (upstream's `windowNotice`), and whether the server refused the window for good.
-    pub connection: Option<(String, bool)>,
-    /// The line about the actions with an unknown outcome.
-    pub unknown: Option<String>,
-}
-
-impl StripState {
-    /// Window `window`'s strip: nothing for a local window or a connected one with every outcome known.
-    #[must_use]
-    pub fn of(core: &Core, window: Uuid) -> Self {
-        let Some(host) = core.library().remote_source(window).map(|source| source.host.clone()) else {
-            return Self::default();
-        };
-        let connection = core
-            .remote_window_state(window)
-            .and_then(|state| Some((state.window_notice(&host)?, state.is_refused())));
-        Self {
-            connection,
-            unknown: unknown_outcome_notice(core.remote_unknown_count(window), &host),
-        }
-    }
-
-    #[must_use]
-    pub fn is_shown(&self) -> bool {
-        self.connection.is_some() || self.unknown.is_some()
-    }
-}
-
 /// The strip's lines in a column, `dismiss` run by the unknown line's Dismiss; `None` when it shows nothing.
 pub fn render(
-    state: &StripState,
+    state: &RemoteWindowStrip,
     colors: ChromeColors,
     dismiss: impl Fn(&mut Window, &mut App) + 'static,
 ) -> Option<AnyElement> {
     if !state.is_shown() {
         return None;
     }
-    let connection = state.connection.as_ref().map(|(notice, refused)| {
-        let mark = if *refused { Mark::Badge("!") } else { Mark::Cloud };
-        line(CONNECTION_ID, notice, colors, mark, None)
+    let connection = state.connection.as_ref().map(|notice| {
+        let mark = if notice.refused { Mark::Badge("!") } else { Mark::Cloud };
+        line(CONNECTION_ID, &notice.text, colors, mark, None)
     });
     let unknown = state.unknown.as_ref().map(|notice| {
         let button = div()

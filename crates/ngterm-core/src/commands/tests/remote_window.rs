@@ -24,7 +24,7 @@ use crate::palette::{PaletteAction, PaletteMode};
 use crate::palette_catalog::PaletteCommand;
 use crate::pane_env::StatusPane;
 use crate::persist::LibraryPersistence;
-use crate::remote::catalog::CatalogState;
+use crate::remote::catalog::{CatalogState, ConnectionNotice, RemoteWindowStrip};
 use crate::remote::catalog::{RemoteWindowViewState, SessionView};
 use crate::remote::frames::PresentationLayout;
 use crate::remote::tree::{RemoteCommandResult, RemoteCommandRunner};
@@ -619,6 +619,61 @@ fn a_lost_stream_keeps_the_rows_shows_disconnected_and_reconnects_after_the_back
     remote.settle();
     assert_eq!(remote.streams().len(), 2);
     assert_eq!(remote.state(), CatalogState::Connecting);
+}
+
+impl Remote {
+    fn strip(&self) -> RemoteWindowStrip {
+        self.fixture.core.remote_window_strip(self.window)
+    }
+}
+
+fn connection(text: &str, refused: bool) -> RemoteWindowStrip {
+    RemoteWindowStrip {
+        connection: Some(ConnectionNotice {
+            text: text.to_owned(),
+            refused,
+        }),
+        unknown: None,
+    }
+}
+
+#[test]
+fn the_strip_says_connecting_until_the_snapshot_and_disconnected_with_the_reason_after_a_lost_stream() {
+    let mut remote = Remote::opened(&server_version());
+    assert_eq!(remote.strip(), connection("Connecting to box…", false));
+    assert!(remote.strip().is_shown());
+
+    remote.snapshot(snapshot(vec![workspace(Uuid::new_v4(), "w", vec![session("a")])]));
+    assert_eq!(remote.strip(), RemoteWindowStrip::default());
+    assert!(!remote.strip().is_shown());
+
+    let link = remote.link();
+    remote.close(&link, "exit 255");
+    assert_eq!(
+        remote.strip(),
+        connection(
+            "Disconnected: the catalog stream from box ended: exit 255. Retrying.",
+            false
+        )
+    );
+}
+
+#[test]
+fn the_strip_shows_a_refusal_as_final_and_nothing_for_a_local_window() {
+    let remote = Remote::opened(&app_version());
+    assert_eq!(
+        remote.strip(),
+        connection(
+            "box runs ngterm 0.9.0 without a catalog, an app with windows rather than ngterm-headless; a remote \
+             window needs ngterm-headless",
+            true
+        )
+    );
+    let local = remote.fixture.window;
+    assert_eq!(
+        remote.fixture.core.remote_window_strip(local),
+        RemoteWindowStrip::default()
+    );
 }
 
 #[test]

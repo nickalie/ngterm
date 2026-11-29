@@ -602,10 +602,17 @@ fn the_strip_counts_lost_replies_and_its_dismiss_clears_them() {
     remote.settle_actions();
     assert!(!rename.ok);
     assert_eq!(remote.fixture.core.remote_unknown_count(window), 1);
+    let strip = remote.fixture.core.remote_window_strip(window);
+    assert_eq!(
+        strip.unknown.as_deref(),
+        Some("1 action on box with an unknown outcome")
+    );
+    assert_eq!(strip.connection, None, "the stream is still up");
 
     remote.fixture.core.dismiss_remote_unknown_outcomes(window);
 
     assert_eq!(remote.fixture.core.remote_unknown_count(window), 0);
+    assert!(!remote.fixture.core.remote_window_strip(window).is_shown());
     assert_eq!(remote.window_node()["remote"].get("operations"), None);
     assert_eq!(remote.fixture.core.remote_unknown_count(remote.fixture.window), 0);
 }

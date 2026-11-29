@@ -229,7 +229,7 @@ pub struct WindowView {
     settings: Option<(Entity<SettingsView>, [Subscription; 2])>,
     search: Entity<SearchBar>,
     /// What a remote window's connection strip says ([`crate::remote_strip`]).
-    strip: crate::remote_strip::StripState,
+    strip: ngterm_core::remote::catalog::RemoteWindowStrip,
     /// The sidebar's session search field, which the title bar or the sidebar draws.
     search_field: Entity<crate::sidebar_search::SearchField>,
     switcher: Entity<SessionSwitcher>,
@@ -372,7 +372,7 @@ impl WindowView {
             palette: None,
             settings: None,
             search,
-            strip: crate::remote_strip::StripState::default(),
+            strip: ngterm_core::remote::catalog::RemoteWindowStrip::default(),
             search_field,
             switcher,
             alert_up: false,
@@ -1000,7 +1000,7 @@ impl WindowView {
         // after the deck, which may have given a terminal the keyboard: a bar that came up takes it unless a modal
         // holds it
         self.search.update(cx, |bar, cx| bar.sync(core, !modal, window, cx));
-        self.strip = crate::remote_strip::StripState::of(core, id);
+        self.strip = core.remote_window_strip(id);
         let inset = terminal_area_inset(core, id);
         self.switcher.update(cx, |switcher, cx| switcher.sync(core, inset, cx));
         self.sidebar.update(cx, |sidebar, cx| sidebar.sync(core, cx));
