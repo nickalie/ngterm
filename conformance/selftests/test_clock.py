@@ -212,25 +212,37 @@ def killed_at_timeout(
     monkeypatch: pytest.MonkeyPatch, argv: list[str], ready: Path, timeout: float, **popen: object
 ) -> tuple[float, subprocess.TimeoutExpired]:
     """`clock.run(argv, timeout)` once the command touched `ready`: the `clock.monotonic()` seconds from the start
-    of the timeout to the kill, and the error. The spawn before the timeout and the reap after the kill are not
-    in them: on a starved host each takes some tenths of a second."""
+    of the timeout to the one kill, and the error. The spawn before the timeout and the reap after the kill are not
+    in them: on a starved host each takes some tenths of a second. A command in a session of its own loses its
+    whole process group at the end."""
     spans: list[float] = []
+    pids: list[int] = []
     communicate = clock.communicate
 
     def timed(process: subprocess.Popen[str], input: object, seconds: float | None) -> tuple[object, object]:
+        pids.append(process.pid)
         deadline = time.monotonic() + 30
         while not ready.exists():
             assert time.monotonic() < deadline, "the command did not start"
             time.sleep(0.01)
-        started = clock.monotonic()
-        try:
-            return communicate(process, input, seconds)
-        finally:
+        started, kill = clock.monotonic(), process.kill
+
+        def timed_kill() -> None:
             spans.append(clock.monotonic() - started)
+            kill()
+
+        monkeypatch.setattr(process, "kill", timed_kill)
+        return communicate(process, input, seconds)
 
     monkeypatch.setattr(clock, "communicate", timed)
-    with pytest.raises(subprocess.TimeoutExpired) as raised:
-        clock.run(argv, timeout, capture_output=True, text=True, **popen)
+    try:
+        with pytest.raises(subprocess.TimeoutExpired) as raised:
+            clock.run(argv, timeout, capture_output=True, text=True, **popen)
+    finally:
+        if popen.get("start_new_session"):
+            for pid in pids:
+                with suppress(ProcessLookupError):
+                    os.killpg(pid, signal.SIGKILL)
     (span,) = spans
     return span, raised.value
 
@@ -248,17 +260,12 @@ def test_a_command_that_outlives_its_timeout_is_killed_at_it(monkeypatch: pytest
 def test_a_command_whose_descendant_holds_its_output_is_killed_at_its_timeout(
     monkeypatch: pytest.MonkeyPatch, tmp_path: Path
 ) -> None:
-    ready, ended = tmp_path / "ready", tmp_path / "ready.end"
-    script = 'echo up; (sleep 30; touch "$1.end") & echo $$ > "$1.part"; mv "$1.part" "$1"; sleep 30'
-    try:
-        span, error = killed_at_timeout(
-            monkeypatch, ["sh", "-c", script, "sh", os.fspath(ready)], ready, 1.0, start_new_session=True
-        )
-        assert not ended.exists(), "the run waited for the descendant that holds the pipes"
-    finally:
-        if ready.exists():
-            with suppress(ProcessLookupError):
-                os.killpg(int(ready.read_text()), signal.SIGKILL)
+    ready, ended = tmp_path / "ready", tmp_path / "ended"
+    script = 'echo up; (sleep 30; touch "$2") & touch "$1"; sleep 30'
+    span, error = killed_at_timeout(
+        monkeypatch, ["sh", "-c", script, "sh", os.fspath(ready), os.fspath(ended)], ready, 1.0, start_new_session=True
+    )
+    assert not ended.exists(), "the run waited for the descendant that holds the pipes"
     assert 1.0 <= span < 1.0 + LATE
     assert text(error.output).strip() == "up"
 
