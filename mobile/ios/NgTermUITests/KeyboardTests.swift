@@ -59,13 +59,16 @@ internal final class KeyboardTests: XCTestCase {
         XCTAssertEqual(label, text, "\(line) reads '\(label ?? "nothing: no read found it")', not '\(text)'")
     }
 
-    // reads the bench's `line` a beat apart for `steadyWait`, and fails on a read that is not `text`
+    // reads the bench's `line` a beat apart for `steadyWait`, and fails on a read that is not `text`, on a read that
+    // did not find the line, and when no read found it
     @MainActor
     private static func expectSteady(_ line: String, reads text: String, in app: XCUIApplication) {
         let element = app.staticTexts[line]
         var other: String?
-        ScreenRead.Wait(lasting: steadyWait, beat: readBeat).poll {
+        var found = 0
+        let polled = ScreenRead.Wait(reads: 1, lasting: steadyWait, beat: readBeat).poll {
             ScreenRead.shows(element) { snapshot in
+                found += 1
                 if snapshot.label != text {
                     other = snapshot.label
                 }
@@ -73,6 +76,8 @@ internal final class KeyboardTests: XCTestCase {
             }
         }
         XCTAssertNil(other, "\(line) read '\(other ?? "")' in \(steadyWait) s after it read '\(text)'")
+        XCTAssertGreaterThan(found, 0, "no read found \(line) in \(Int(polled.seconds)) s (\(polled.failed) failed)")
+        XCTAssertEqual(polled.reads, found, "\(polled.reads - found) of \(polled.reads) reads did not find \(line)")
     }
 
     // the middle of the extra key `name` (or a point `across` it), or of the terminal, high over the keys, for nil
