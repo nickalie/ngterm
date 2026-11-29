@@ -77,13 +77,17 @@ impl Attaches {
     }
 }
 
-/// This machine's web views; `store_failure` is why the saved browser store cannot be used.
+/// This machine's web views; `store_failure` is why the saved browser store cannot be used, and `asked` counts the
+/// times the store was checked (a real host makes the store's profile on disk when it checks).
+#[derive(Default)]
 struct Host {
     store_failure: Option<String>,
+    asked: Rc<Cell<usize>>,
 }
 
 impl HtmlHost for Host {
     fn persistent_store_failure(&self) -> Option<String> {
+        self.asked.set(self.asked.get() + 1);
         self.store_failure.clone()
     }
 
@@ -123,7 +127,7 @@ impl PageHelperLauncher for Launcher {
 struct Pages {
     remote: Remote,
     launcher: Rc<Launcher>,
-    clock: Instant,
+    clock: Rc<Cell<Instant>>,
 }
 
 impl Pages {
@@ -134,10 +138,10 @@ impl Pages {
     /// [`Pages::new`], with `setup` run on the viewer before the window opens.
     fn built(setup: impl FnOnce(&mut Remote)) -> Self {
         let mut remote = Remote::new(&server_version());
-        remote
-            .fixture
-            .core
-            .set_html_host(Box::new(Host { store_failure: None }));
+        let clock = Rc::new(Cell::new(Instant::now()));
+        let reading = Rc::clone(&clock);
+        remote.fixture.core.remote.clock = Box::new(move || reading.get());
+        remote.fixture.core.set_html_host(Box::new(Host::default()));
         setup(&mut remote);
         let launcher = Rc::new(Launcher::default());
         remote.fixture.core.set_page_helper_launcher(launcher.clone());
@@ -146,7 +150,7 @@ impl Pages {
         Self {
             remote,
             launcher,
-            clock: Instant::now(),
+            clock,
         }
     }
 
@@ -161,10 +165,16 @@ impl Pages {
         self.remote.snapshot(catalog);
     }
 
-    /// Ticks the core more than one claim pause after the last tick, so each pause is over by the next tick.
+    /// Ticks the core more than one claim pause after the last tick, so each pause is over by the next tick. A
+    /// connected window's server pings on each tick, so the jumps do not make its link go silent.
     fn tick(&mut self) {
-        self.clock += CLAIM_PAUSE + Duration::from_secs(1);
-        self.remote.fixture.core.remote_tick(self.clock);
+        let now = self.clock.get() + CLAIM_PAUSE + Duration::from_secs(1);
+        self.clock.set(now);
+        let window = self.remote.window;
+        if self.remote.fixture.core.remote_window_state(window) == Some(&CatalogState::Connected) {
+            self.remote.frame(&CatalogFrame::Ping);
+        }
+        self.remote.fixture.core.remote_tick(now);
         self.remote.fixture.core.commit();
     }
 
@@ -653,10 +663,10 @@ fn a_claim_waits_while_the_window_is_not_connected() {
 fn a_persistent_page_needs_this_machines_saved_store() {
     let mut pages = Pages::built(|remote| {
         let failure = Some("the saved browser store is locked".to_owned());
-        remote
-            .fixture
-            .core
-            .set_html_host(Box::new(Host { store_failure: failure }));
+        remote.fixture.core.set_html_host(Box::new(Host {
+            store_failure: failure,
+            ..Host::default()
+        }));
     });
     let persistent = handed("t40").replace("\"persistent\":false", "\"persistent\":true");
     pages.attaches().script(&[persistent]);
@@ -669,6 +679,22 @@ fn a_persistent_page_needs_this_machines_saved_store() {
 }
 
 #[test]
+fn a_page_that_is_not_persistent_does_not_check_the_saved_store() {
+    let asked = Rc::new(Cell::new(0));
+    let host = Host {
+        store_failure: Some("the saved browser store is locked".to_owned()),
+        asked: Rc::clone(&asked),
+    };
+    let mut pages = Pages::built(|remote| remote.fixture.core.set_html_host(Box::new(host)));
+    pages.attaches().script(&[handed("t40")]);
+
+    pages.feed(0, vec![page_row()]);
+    pages.until("the view", |pages| pages.viewing(1));
+
+    assert_eq!(asked.get(), 0);
+}
+
+#[test]
 fn a_window_without_shared_connections_runs_the_views_channel_on_its_own() {
     let mut pages = Pages::built(|remote| remote.fixture.core.remote.viewer.ssh_pool_root = None);
     pages.attaches().script(&[handed("t41")]);
@@ -678,4 +704,20 @@ fn a_window_without_shared_connections_runs_the_views_channel_on_its_own() {
 
     let launch = &pages.launches()[0];
     assert!(launch.contains("t41") && !launch.contains("ControlPath"), "{launch}");
+}
+
+#[test]
+fn a_viewed_page_row_keeps_its_one_view_and_stream_over_many_ticks() {
+    let mut pages = Pages::new();
+    pages.attaches().script(&[handed("t40")]);
+    pages.feed(0, vec![page_row()]);
+    pages.until("the view", |pages| pages.viewing(1));
+
+    for _ in 0..30 {
+        pages.tick();
+    }
+
+    assert!(pages.viewing(1));
+    assert_eq!(pages.attaches().count(), 1);
+    assert_eq!(pages.remote.streams().len(), 1);
 }
