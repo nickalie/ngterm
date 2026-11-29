@@ -95,6 +95,7 @@ internal final class SettingsTests: XCTestCase {
         FormScroll.scroll(to: own, in: form, swipes: Self.swipes)
         for wrong in ["2", "61"] {
             E2EMachine.fill("machine-timeout", with: wrong, in: app)
+            E2EMachine.closeNumberPad(in: app)
             app.buttons["machine-save"].tap()
             FakeApp.expect(problem, "the problem under a timeout of \(wrong)")
             XCTAssertTrue(form.exists, "Save took a timeout of \(wrong)")
@@ -115,6 +116,7 @@ internal final class SettingsTests: XCTestCase {
         FormScroll.scroll(to: own, in: form, swipes: Self.swipes)
         E2EMachine.fill("machine-timeout", with: "45", in: app)
         FakeApp.expectGone(problem, "the problem under a timeout of 45")
+        E2EMachine.closeNumberPad(in: app)
         app.buttons["machine-save"].tap()
         let trust = app.buttons["trust-host-key"]
         FakeApp.expect(trust, "host key sheet")
@@ -124,6 +126,7 @@ internal final class SettingsTests: XCTestCase {
         MachineMenu.edit("build-01.lan", in: app)
         XCTAssertEqual(own.value as? String, "45", "the machine's own timeout")
         E2EMachine.fill("machine-timeout", with: String(repeating: XCUIKeyboardKey.delete.rawValue, count: 2), in: app)
+        E2EMachine.closeNumberPad(in: app)
         app.buttons["machine-save"].tap()
         FakeApp.expectGone(form, "the form, after Save,")
         FakeApp.expectRow("build-01.lan", reads: "Connected", in: app)

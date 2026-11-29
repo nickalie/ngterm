@@ -4,6 +4,10 @@ import XCTest
 internal struct E2EMachine {
     private static let tries = 3
     private static let focusWait: TimeInterval = 5
+    // where a tap closes the floating number pad: the window's leading edge, halfway down, clear of the pad and the
+    // form sheet
+    private static let padDismissEdge: CGFloat = 0.02
+    private static let padDismissHeight: CGFloat = 0.5
 
     /// The machine's address, port and user.
     internal let host: String
@@ -37,6 +41,21 @@ internal struct E2EMachine {
             passphrase: secret,
             fingerprint: digest
         )
+    }
+
+    /// Closes the number pad that floats over the machine form, when one shows; the field keeps its focus.
+    ///
+    /// With a hardware keyboard (the simulator's, after a test's hardware key), an iPad shows a number field's keys in
+    /// a popover, and a tap outside it only closes it: a tap on Save then saves nothing.
+    @MainActor
+    internal static func closeNumberPad(in app: XCUIApplication) {
+        let pad = app.popovers.firstMatch
+        guard ScreenRead.now({ ScreenRead.isShown(pad) }) == .holds else {
+            return
+        }
+        let outside = CGVector(dx: padDismissEdge, dy: padDismissHeight)
+        app.windows.firstMatch.coordinate(withNormalizedOffset: outside).tap()
+        FakeApp.expectGone(pad, "the floating number pad")
     }
 
     /// Replaces the text of the machine form's field `identifier` (a default port, say) with `text`.
