@@ -1,7 +1,7 @@
 """Attaching a Mac that runs upstream agterm, not ngterm (`agterm-peer`, a Rust-only extension): `ngtermctl live tree
-HOST`, `live attach HOST ID` and what an attached session then shows, and a remote window onto an agterm-server
-(`window.remote.open agterm:HOST`), against loopback machines whose far side answers as agterm v0.42.3 does
-(`agterm_conformance.fake_agterm`), reached by the instance's own ssh through a real `sshd`
+HOST`, `live attach HOST ID` and what an attached session then shows, a remote window onto an agterm-server
+(`window.remote.open agterm:HOST`) and a page on its loopback, against loopback machines whose far side answers as
+agterm v0.42.3 does (`agterm_conformance.fake_agterm`), reached by the instance's own ssh through a real `sshd`
 (`agterm_conformance.loopback_ssh`).
 
 The module's viewer runs with the machines' ssh client first on its PATH. `studio` runs agterm alone; `both` runs agterm
@@ -11,9 +11,13 @@ between tests that a test reads."""
 
 import re
 import shlex
+import uuid
+from http.server import BaseHTTPRequestHandler
+from urllib.parse import urlsplit
 
 import pytest
 from agterm_conformance.agterm_mac import LISTING_HEADER, AgtermMac, AgtermWorld
+from agterm_conformance.loopback import serve
 from agterm_conformance.match import assert_ok, find_session, session_ids, sessions
 from agterm_conformance.plugin import Cli, Ctl, launch_options
 from agterm_conformance.wait import wait_text, wait_until
@@ -537,3 +541,72 @@ def test_a_remote_window_onto_an_agterm_mac_app_is_refused_in_upstreams_words(vi
     ), remote
     assert ["version", "--json"] in [call["argv"] for call in fresh.calls("agtermctl")]
     assert not any(call["argv"][:2] == ["catalog", "subscribe"] for call in fresh.calls("agtermctl"))
+
+
+# -- a page on an agterm-server's loopback
+
+PAGE_TITLE = "Server Board"
+PAGE_BODY = f"<!doctype html><title>{PAGE_TITLE}</title><p>served on the agterm-server</p>".encode()
+
+
+class _Board(BaseHTTPRequestHandler):
+    def do_GET(self):
+        self.send_response(200 if self.path == "/board" else 404)
+        self.send_header("Content-Type", "text/html; charset=utf-8")
+        self.send_header("Content-Length", str(len(PAGE_BODY)))
+        self.end_headers()
+        self.wfile.write(PAGE_BODY)
+
+    def log_message(self, *args):
+        pass
+
+
+def _forwarded_page(page, address):
+    """agterm's `page.request` for a page on its own loopback (`PresentationPageSource.forwarded`)."""
+    return {
+        "page": page,
+        "token": f"token-{page}",
+        "source": {"forwarded": {"_0": address}},
+        "identity": address,
+        "chromeless": False,
+        "javascript": False,
+        "navigation": True,
+        "browse": False,
+        "persistent": False,
+        "follow": False,
+    }
+
+
+def test_an_agterm_servers_loopback_page_loads_through_a_forward_of_the_viewers_own(viewer, vcli, server):
+    server.remove_all()
+    build = server.add_session("site")
+    local = _attach(vcli, "agterm:server", build["id"])
+    try:
+        kinds = server.wait_received(build["id"], "hello")["hello"]["kinds"]
+        assert "page.forward" in kinds, kinds
+        with serve(_Board) as board:
+            port = board.server_port
+            address = f"http://127.0.0.1:{port}/board"
+            server.push(build["id"], "page.request", page=_forwarded_page(str(uuid.uuid4()).upper(), address))
+
+            def loaded(tree):
+                pages = find_session(tree, local).get("htmlOverlays", [])
+                assert len(pages) == 1, pages
+                assert pages[0]["state"] == "loaded" and pages[0].get("title") == PAGE_TITLE, pages
+                return True
+
+            loaded.__qualname__ = f"the forwarded page loaded in {local}"
+            (page,) = find_session(viewer.wait_tree(loaded, timeout=CONNECT), local)["htmlOverlays"]
+            shown = urlsplit(page["url"])
+            assert (shown.hostname, shown.path) == ("127.0.0.1", "/board"), page
+            assert shown.port != port, f"the server's port {port} is busy here, so the forward takes its own: {page}"
+            assert page.get("replica") is True, page
+
+        # a forwarded address off the loopback names no server of the origin's: the viewer refuses it
+        off = str(uuid.uuid4()).upper()
+        server.push(build["id"], "page.request", page=_forwarded_page(off, "http://example.com/"))
+        rejected = server.wait_received(build["id"], "page.rejected")["page"]
+        assert rejected == {"page": off, "reason": "invalid url"}, rejected
+    finally:
+        viewer.request("session.close", local)
+        server.remove_all()
