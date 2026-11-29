@@ -219,7 +219,14 @@ internal final class ChatTerminalKeyboardTests: XCTestCase {
             "the terminal's extra keys after Show chat",
             lasting: Self.wait
         )
-        guard let onChat = try SoftKeyboard.shown(in: app, lasting: Self.wait) else {
+        let shownOnChat: XCUIElement?
+        do {
+            shownOnChat = try SoftKeyboard.shown(in: app, lasting: Self.wait)
+        } catch is XCTSkip {
+            XCTFail("no soft keyboard on the chat prompt after Show chat, though the terminal had one")
+            return
+        }
+        guard let onChat = shownOnChat else {
             return
         }
         keep(
