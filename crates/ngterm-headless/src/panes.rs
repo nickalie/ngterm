@@ -736,7 +736,11 @@ impl Panes {
         let ran = cell.ran.get();
         for event in &events {
             match event {
-                PaneEvent::Exited(_) => cell.ended.set(true),
+                PaneEvent::Exited(status) => {
+                    cell.ended.set(true);
+                    let signal = status.signal.as_deref();
+                    tracing::info!(%session, token, code = status.code, signal, lost, "headless terminal ended");
+                }
                 PaneEvent::ClipboardRead(read) => pane.answer_clipboard_read(read.id, ClipboardAnswer::Denied),
                 PaneEvent::ClipboardWrite(write) => pane.answer_clipboard_write(
                     write.id,

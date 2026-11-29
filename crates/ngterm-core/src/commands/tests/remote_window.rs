@@ -26,6 +26,7 @@ use crate::pane_env::StatusPane;
 use crate::persist::LibraryPersistence;
 use crate::remote::catalog::CatalogState;
 use crate::remote::catalog::{RemoteWindowViewState, SessionView};
+use crate::remote::frames::PresentationLayout;
 use crate::remote::tree::{RemoteCommandResult, RemoteCommandRunner};
 use crate::remote::viewer_run::readable;
 use crate::sidebar_actions::SidebarAction;
@@ -744,6 +745,46 @@ fn a_split_added_and_closed_on_the_server_opens_and_closes_here() {
     let row = remote.row(a.id());
     assert!(!row.split.exists);
     assert_eq!(row.split_pane_identity, None);
+}
+
+/// Upstream's `catalogOwned`: the presentation snapshot the row's stream took before the server split it arrives after
+/// the catalog's split, and neither it nor the split replica's ended ssh closes the split the catalog still lists.
+#[test]
+fn a_presentation_layout_older_than_the_catalog_never_closes_a_rows_split() {
+    let mut remote = Remote::opened(&server_version());
+    let a = session("a");
+    remote.snapshot(snapshot(vec![workspace(Uuid::new_v4(), "w", vec![a.clone()])]));
+    let right = pane();
+    remote.delta(
+        1,
+        CatalogChange::PaneAdded {
+            pane: right.clone(),
+            session: a.id(),
+        },
+    );
+    let mut shown = a.fields.clone();
+    shown.shown = true;
+    shown.axis = Some("vertical".to_owned());
+    remote.delta(2, CatalogChange::SessionChanged(shown));
+    let before_the_split = PresentationLayout {
+        panes: vec![a.fields.primary],
+        primary: a.fields.primary,
+        axis: None,
+        shown: false,
+    };
+    remote.fixture.core.apply_remote_layout(&before_the_split, a.id());
+    remote.fixture.core.commit();
+    let row = remote.row(a.id());
+    assert_eq!(row.split_pane_identity, Some(right.identity));
+    assert!(row.split.exists && row.split.shown);
+    remote
+        .fixture
+        .core
+        .remote_pane_held(a.id(), &crate::pane_env::uuid_string(right.identity));
+    remote.fixture.core.commit();
+    let row = remote.row(a.id());
+    assert_eq!(row.split_pane_identity, Some(right.identity));
+    assert!(row.split.exists && row.split.shown);
 }
 
 #[test]

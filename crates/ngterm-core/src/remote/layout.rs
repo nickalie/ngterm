@@ -18,7 +18,8 @@ impl AppStore {
     /// Applies `layout` to session `id`'s existing replicas (upstream's `applyRemoteLayout`): only when both panes here
     /// are realized replicas of exactly the origin's two panes does it swap, set the axis and show or hide the split.
     /// With `order` false, the panes keep their order here and only the axis, the visibility and the removals follow
-    /// `layout`. The local identities a removal frame now lets close.
+    /// `layout`. The local identities a removal frame now lets close. A remote window's row only keeps the layout: its
+    /// server's catalog alone moves, hides and closes its panes.
     fn follow_remote_layout(&mut self, layout: &PresentationLayout, id: Uuid, order: bool) -> Vec<Uuid> {
         if !layout.is_valid() {
             return Vec::new();
@@ -30,6 +31,9 @@ impl AppStore {
             return Vec::new();
         };
         state.layout = Some(layout.clone());
+        if state.binding.catalog_owned {
+            return Vec::new();
+        }
         if let Some(swap) = self.session(id).and_then(|session| replicas_follow(session, layout)) {
             if swap && order && self.swap_panes(id).is_err() {
                 return Vec::new();
@@ -52,13 +56,16 @@ impl AppStore {
     }
 
     /// Whether a confirmed removal on the origin lets this replica close without discarding a pending local split
-    /// (upstream's `canCloseRemovedRemotePane`).
+    /// (upstream's `canCloseRemovedRemotePane`); never for a remote window's row, whose panes only its catalog closes.
     #[must_use]
     pub fn can_close_removed_remote_pane(&self, local: Uuid, id: Uuid) -> bool {
         let Some(session) = self.session(id) else {
             return false;
         };
-        let Some(state) = session.remote_presentation() else {
+        let Some(state) = session
+            .remote_presentation()
+            .filter(|state| !state.binding.catalog_owned)
+        else {
             return false;
         };
         let (Some(layout), Some(remote)) = (state.layout.as_ref(), state.binding.remote_pane(local)) else {
