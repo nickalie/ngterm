@@ -635,7 +635,7 @@ impl Core {
         self.start_page_helper(local, serve);
     }
 
-    /// Follows page `local`, the view remote window row `row` shows of its server `host`'s page `origin`, and starts its
+    /// Follows page `local`, the view remote window row `row` shows of its server's page `origin`, and starts its
     /// channel, which holds its lease of the window's ssh connections while the page is shown (upstream's
     /// `showCatalogPage` record).
     pub(crate) fn follow_catalog_replica(
@@ -643,14 +643,13 @@ impl Core {
         local: Uuid,
         row: Uuid,
         origin: Uuid,
-        host: &str,
-        channel: super::catalog::page::PageChannel,
+        serve: super::catalog::page::ServeCommand,
     ) {
-        self.follow_replica(local, row, origin, Some(host.to_owned()));
+        self.follow_replica(local, row, origin, None);
         if let Some(record) = self.remote.viewer.pages.records.get_mut(&local) {
-            record.lease = channel.lease;
+            record.lease = serve.lease;
         }
-        self.start_page_helper(local, &channel.argv);
+        self.start_page_helper(local, &serve.argv);
     }
 
     /// Places `page` in the mapped pane or the session-wide slot under a new id (upstream's `presentReplicaPage`): no

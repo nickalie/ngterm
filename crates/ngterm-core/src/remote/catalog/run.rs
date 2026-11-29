@@ -127,6 +127,11 @@ impl CatalogRun {
         self.probe.is_some()
     }
 
+    /// Whether a page row's claim waits on the server.
+    fn claims_busy(&self) -> bool {
+        self.pages.values().any(|claim| matches!(claim, PageClaim::Asking(_)))
+    }
+
     /// Asks the server's `version`, unless a probe or a stream is already up or the window was refused.
     fn connect(&mut self, runner: &Arc<dyn RemoteCommandRunner>, now: Instant) {
         self.retry_at = None;
@@ -541,9 +546,8 @@ impl Core {
     /// Whether a remote window waits on its probe, or holds a connection at all: `(probing, any)`.
     pub(crate) fn catalog_wake(&self) -> (bool, bool) {
         let catalogs = &self.remote.viewer.catalogs;
-        let busy =
-            |(window, run): (&Uuid, &CatalogRun)| run.probing() || run.actions.busy() || self.page_claims_busy(*window);
-        (catalogs.iter().any(busy), !catalogs.is_empty())
+        let busy = |run: &CatalogRun| run.probing() || run.actions.busy() || run.claims_busy();
+        (catalogs.values().any(busy), !catalogs.is_empty())
     }
 
     /// Ends every remote window's stream (the quit path).

@@ -29,12 +29,13 @@ pub(crate) enum PageClaim {
     Paused(Instant),
     /// `page-attach` is out.
     Asking(Answer),
-    /// The page shows, or the server refused it; nothing more until the row is replaced.
+    /// Nothing more to try: the page shows (until its channel ends), or it was refused.
     Settled,
 }
 
-/// A page row's view channel: its ssh, and the remote window's connection it rides while the page is shown.
-pub(crate) struct PageChannel {
+/// The command that starts a page row's view channel, and the remote window's connection it rides while the page is
+/// shown.
+pub(crate) struct ServeCommand {
     pub(crate) argv: Vec<String>,
     pub(crate) lease: Option<(SshConnectionPool, String)>,
 }
@@ -150,15 +151,6 @@ impl Core {
         }
     }
 
-    /// Whether a claim of window `window` waits on its server.
-    pub(super) fn page_claims_busy(&self, window: Uuid) -> bool {
-        self.remote
-            .viewer
-            .catalogs
-            .get(&window)
-            .is_some_and(|run| run.pages.values().any(|claim| matches!(claim, PageClaim::Asking(_))))
-    }
-
     /// Shows what `page-attach` answered for row `row`.
     fn claim_answered(&mut self, window: Uuid, row: Uuid, answer: &Answer) -> Attempt {
         let Some(result) = take_answer(answer) else {
@@ -220,21 +212,21 @@ impl Core {
             .catalogs
             .get(&window)
             .and_then(|run| run.pool.clone());
-        let channel = match pool {
+        let command = match pool {
             Some(pool) => {
                 let user = format!("page:{}", page.token);
                 let path = pool.lease(&user);
-                PageChannel {
+                ServeCommand {
                     argv: ssh::waiting_for_connection(&ssh::pooled(serve, &path), host, &path),
                     lease: Some((pool, user)),
                 }
             }
-            None => PageChannel {
+            None => ServeCommand {
                 argv: serve,
                 lease: None,
             },
         };
-        self.follow_catalog_replica(local, row, origin, host, channel);
+        self.follow_catalog_replica(local, row, origin, command);
         Ok(())
     }
 

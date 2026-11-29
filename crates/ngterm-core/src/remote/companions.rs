@@ -817,8 +817,9 @@ impl Core {
     // MARK: - a headless origin's handover
 
     /// Attaches under row `row` the page companion its origin created and handed over (this build's
-    /// `companion.page`), unless it is shown here or on its way already. A failure is reported, never retried: the
-    /// group's `live attach` attaches it later.
+    /// `companion.page`), unless it is shown here or on its way already. A remote window's row ignores it: its catalog
+    /// lists and claims that page as a page row. A failure is reported, never retried: the group's `live attach`
+    /// attaches it later.
     pub(crate) fn attach_handed_companion(&mut self, row: Uuid, companion: &PresentationCompanion) {
         let origin_session = companion.session.as_str();
         let pending = self
@@ -834,6 +835,11 @@ impl Core {
             .library()
             .held_session(row)
             .filter(|found| found.parent_id().is_none())
+            .filter(|found| {
+                !found
+                    .remote_presentation()
+                    .is_some_and(|state| state.binding.catalog_owned)
+            })
             .and_then(|found| found.remote_host())
             .map(str::to_owned);
         let Some(host) = host else {

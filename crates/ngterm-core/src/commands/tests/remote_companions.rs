@@ -666,6 +666,29 @@ fn a_page_companion_its_origin_hands_over_attaches_under_the_row_once() {
 }
 
 #[test]
+fn a_remote_window_row_leaves_a_handed_over_companion_to_its_catalog() {
+    let mut remote = Remote::new(vec![page_attach(CREATED)]);
+    let row = remote.row;
+    remote
+        .fixture
+        .store_mut()
+        .unwrap()
+        .session_mut(row)
+        .unwrap()
+        .remote_presentation
+        .as_mut()
+        .unwrap()
+        .binding
+        .catalog_owned = true;
+
+    hand_over(&mut remote);
+    remote.ticks(5);
+
+    assert!(remote.companions().is_empty(), "the catalog's page row shows it");
+    assert!(remote.runner.calls().is_empty(), "no attachment asked for");
+}
+
+#[test]
 fn a_handover_racing_this_machines_own_create_shows_one_row() {
     let mut remote = Remote::new(vec![page_attach(CREATED)]);
     hand_over(&mut remote);
