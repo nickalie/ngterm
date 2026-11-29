@@ -9,7 +9,10 @@ beside more page rows than one ssh connection carries.
 
 The remote window is upstream's v0.42.0 feature; these cases need a Live origin in any login shell, which only the Rust
 build claims (`live-any-shell`), so the reference skips them, as test_remote_window_mirror.py's. The page's view rides
-the window's ssh to the server, which the harness's sshd gives only on a POSIX host.
+the window's ssh to the server: on Windows that is the harness's stand-in (`remote_origin`), which has no connection to
+cut, no proxy that counts connections and no connection sharing. The cases that need one of these, or a POSIX command
+line of their own, need a POSIX host (`POSIX_ORIGIN`): Windows skips them as unsupported, as its build claims no
+`posix-command-line`.
 """
 
 import os
@@ -25,12 +28,14 @@ from agterm_conformance.wait import wait_until
 
 pytestmark = [
     pytest.mark.requires("live-any-shell", reason="ngterm-headless runs every session Live, in any login shell"),
-    pytest.mark.requires(
-        "posix-command-line", reason="the page's view rides the window's ssh, which the harness gives on POSIX only"
-    ),
     pytest.mark.parametrize("remote_origin", ["headless"], indirect=True),
 ]
 
+# A case that cuts the window's ssh, counts its connections, fills a shared connection or writes a POSIX command line:
+# the Windows stand-in ssh holds no connection and shares none.
+POSIX_ORIGIN = pytest.mark.requires(
+    "posix-command-line", reason="the case needs the harness's sshd and its proxy, which only a POSIX host has"
+)
 # The window's first snapshot comes after an ssh `version` probe and an ssh catalog stream.
 CONNECT = 60.0
 # A page row's view: the claim's ssh, then the page channel's, then the page's load.
@@ -131,6 +136,7 @@ def test_the_server_refuses_a_loopback_page_row_the_window_asks_for(remote_origi
     assert session_ids(origin.tree()) == before
 
 
+@POSIX_ORIGIN
 @pytest.mark.covers("session.page")
 def test_a_page_row_with_no_view_shows_why_and_shows_its_page_again(remote_origin, remote_viewer, window):
     origin, viewer = Ctl(remote_origin.instance), remote_viewer
@@ -213,6 +219,7 @@ def _companions_while_quiet(viewer, window, parent):
     return seen
 
 
+@POSIX_ORIGIN
 @pytest.mark.covers("session.companion.page")
 def test_a_page_companion_the_server_makes_under_a_shown_row_shows_once_in_the_window(
     remote_origin, remote_viewer, window
@@ -233,6 +240,7 @@ def test_a_page_companion_the_server_makes_under_a_shown_row_shows_once_in_the_w
     wait_until(lambda: row not in session_ids(_tree(viewer, opened)), timeout=CONNECT)
 
 
+@POSIX_ORIGIN
 @pytest.mark.covers("keymap.run", "keymap.reload")
 def test_a_custom_command_run_in_the_window_names_the_servers_session_and_host(remote_viewer, window):
     viewer = remote_viewer
@@ -304,6 +312,7 @@ MANY_ROWS = 9
 ANSWER = 10.0
 
 
+@POSIX_ORIGIN
 @pytest.mark.covers("session.page", "session.companion.page", "session.overlay.close")
 def test_the_windows_commands_work_beside_many_page_rows(remote_origin, remote_viewer, window):
     origin, viewer = Ctl(remote_origin.instance), remote_viewer
