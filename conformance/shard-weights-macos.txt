@@ -17,7 +17,6 @@
 17.8 tests/cli/test_cli_only.py
 91.9 tests/cli/test_cli_output.py
 12.6 tests/cli/test_document_pages_cli.py
-0.0 tests/cli/test_registered_ahead_cli.py
 12.3 tests/cli/test_remote_window_cli.py
 10.7 tests/cli/test_socket_resolution.py
 17.5 tests/protocol/test_addressing.py

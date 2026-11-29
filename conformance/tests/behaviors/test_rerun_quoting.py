@@ -14,7 +14,7 @@ import sys
 
 import pytest
 from agterm_conformance import clock
-from agterm_conformance.command_line import env_has_argv0
+from agterm_conformance.command_line import env_has_argv0, root_reads_no_ghostty_terminfo
 from agterm_conformance.match import assert_ok, find_session, program_argv, sessions
 from agterm_conformance.plugin import Ctl
 from agterm_conformance.shell_profiles import SHELL_PROFILES
@@ -205,6 +205,12 @@ BRACE_PAIRING = {
 }
 
 
+def _skip_a_bash_that_cannot_paste(shell):
+    """The pairing binding gets the typed replay of a bash that keeps bracketed paste off."""
+    if shell == "bash" and root_reads_no_ghostty_terminfo():
+        pytest.skip("as root, ncurses ignores TERMINFO and this host has no xterm-ghostty entry: bash cannot paste")
+
+
 def _shell_home(ctl, pairing=False):
     home = ctl.instance.home
     # without a startup file, an interactive zsh starts its new-user menu instead of a prompt
@@ -222,6 +228,7 @@ def test_rerun_replays_the_same_bytes_into_each_shell(launch, shell):
     path = shutil.which(shell, path="/usr/bin:/bin")
     if path is None:
         pytest.skip(f"no {shell} on this machine")
+    _skip_a_bash_that_cannot_paste(shell)
     ctl = launch(settings={"restoreMode": "rerun"}, pane_shell=path)
     _shell_home(ctl, pairing=True)
     sid = _new(ctl)
@@ -238,6 +245,7 @@ def test_rerun_types_a_pinned_line_with_quotes_and_brackets_into_each_shell(laun
     path = shutil.which(shell, path="/usr/bin:/bin")
     if path is None:
         pytest.skip(f"no {shell} on this machine")
+    _skip_a_bash_that_cannot_paste(shell)
     ctl = launch(settings={"restoreMode": "rerun"}, pane_shell=path)
     _shell_home(ctl, pairing=True)
     sid = _new(ctl)

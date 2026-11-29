@@ -51,6 +51,19 @@ def env_has_argv0(env: str = "/usr/bin/env") -> bool:
     return run.returncode == 0
 
 
+def root_reads_no_ghostty_terminfo(tput: str = "tput") -> bool:
+    """Whether this process runs as root on a host with no system `xterm-ghostty` entry. ncurses ignores `TERMINFO`
+    for root, so a pane's bash there finds no entry for its terminal, and readline keeps bracketed paste off."""
+    if getattr(os, "geteuid", lambda: -1)() != 0:
+        return False
+    env = {key: value for key, value in os.environ.items() if not key.startswith("TERMINFO")}
+    try:
+        run = subprocess.run([tput, "-T", "xterm-ghostty", "longname"], env=env, capture_output=True, check=False)
+    except OSError:
+        return True
+    return run.returncode != 0
+
+
 def read_written(path) -> str:
     """The text of a file that [`CommandLines.write`] renamed into place.
 

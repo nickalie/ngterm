@@ -16,7 +16,8 @@ from agterm_conformance.wait import wait_until
 
 # the panes run /bin/sh, which reports no directory: a typed `cd` is followed by the OSC 7 a shell integration sends
 REPORT_PWD = "printf '\\033]7;file://localhost%s\\007' \"$PWD\""
-PROMPT = r"\$ "
+# `#` for root, as in CI's container
+PROMPT = r"[$#] "
 
 
 def _stderr_into(lines, command, path):

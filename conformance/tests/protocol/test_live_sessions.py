@@ -20,6 +20,7 @@ import contextlib
 import itertools
 import json
 import os
+import sys
 import shlex
 import socket
 import time
@@ -1970,19 +1971,22 @@ def test_a_link_grant_goes_only_to_a_presenter_listing_page_links_and_its_channe
         page_id, request = _handed_over(live, sid, presenter, markdownFile=str(readme), navigation=True)
         assert request["navigation"] is True
         grant = request["markdownLinks"]
-        assert grant["root"] in {real, foundation_resolved(real)}, grant
-        assert grant == {"path": f"{grant['root']}/README.md", "root": grant["root"]}
+        # a Windows origin spells its grant as `canonicalize` does, behind `\\?\`, where only `\` separates
+        verbatim = sys.platform == "win32"
+        sep = "\\" if verbatim else "/"
+        assert grant["root"] in {real, foundation_resolved(real), *([f"\\\\?\\{real}"] if verbatim else [])}, grant
+        assert grant == {"path": f"{grant['root']}{sep}README.md", "root": grant["root"]}
         root = grant["root"]
         with live.stream("session.overlay.page.serve", request["token"]) as helper:
             assert helper.reply.ok, helper.reply.raw
             assert helper.reply.result == {"id": page_id}
             for request_id, (path, expected) in enumerate([
                 (grant["path"], (TEXT_MIME, readme.read_bytes(), None)),
-                (f"{root}/sub/guide.md", (TEXT_MIME, b"# guide\n", None)),
-                (f"{root}/sub/plot.png", ("image/png", PNG, None)),
-                (f"{root}/.env", (None, b"", NOT_A_PICTURE)),
-                (f"{root}/secret.md", (None, b"", "file is outside the page's folder")),
-                (f"{root}/../outside.md", (None, b"", "file is outside the page's folder")),
+                (sep.join([root, "sub", "guide.md"]), (TEXT_MIME, b"# guide\n", None)),
+                (sep.join([root, "sub", "plot.png"]), ("image/png", PNG, None)),
+                (sep.join([root, ".env"]), (None, b"", NOT_A_PICTURE)),
+                (sep.join([root, "secret.md"]), (None, b"", "file is outside the page's folder")),
+                (sep.join([root, "..", "outside.md"]), (None, b"", "file is outside the page's folder")),
             ], start=1):
                 helper.send({"kind": "resource", "id": request_id, "path": path})
                 assert _transfer(helper, request_id) == expected, path
