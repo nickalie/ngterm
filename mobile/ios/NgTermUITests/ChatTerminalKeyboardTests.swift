@@ -7,7 +7,8 @@ import XCTest
 /// The simulator has the Mac's keyboard attached, so the app's terminals see a hardware keyboard, unless the app is
 /// told to see none (`-ngterm-fake-no-hardware-keyboard`). With one, the terminal takes the keys with no soft keyboard
 /// over it, so its grid has the whole height; with none, the soft keyboard goes from the prompt field to the terminal.
-/// Either way the prompt's draft is there again on Show chat.
+/// Either way the prompt's draft is there again on Show chat, with the focus; with no hardware keyboard, the soft
+/// keyboard comes back to the prompt field without the terminal's extra keys.
 internal final class ChatTerminalKeyboardTests: XCTestCase {
     private static let wait: TimeInterval = 15
     private static let noHardwareKeyboard = "-ngterm-fake-no-hardware-keyboard"
@@ -213,6 +214,18 @@ internal final class ChatTerminalKeyboardTests: XCTestCase {
         }
         viewSwitch.tap()
         Self.expectDraft(in: app, "kept on Show chat, with none of the terminal's keys")
+        FakeApp.expectGone(
+            app.descendants(matching: .any)["extra-key-escape"],
+            "the terminal's extra keys after Show chat",
+            lasting: Self.wait
+        )
+        guard let onChat = try SoftKeyboard.shown(in: app, lasting: Self.wait) else {
+            return
+        }
+        keep(
+            "chat after Show chat, no hardware keyboard",
+            frames: "soft keyboard \(String(describing: Self.frame(of: onChat, "the soft keyboard on the chat")))"
+        )
     }
 
     deinit {
