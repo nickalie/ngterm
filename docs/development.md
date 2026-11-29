@@ -255,7 +255,7 @@ release a shipped version pins ([docs/release-signing.md](release-signing.md)).
 
 ## Parity
 
-The build claims upstream v0.41.1 behavior, reported by `version` as `conformance.parityLevel`
+The build claims upstream v0.42.3 behavior, reported by `version` as `conformance.parityLevel`
 ([rust-build.md](../conformance/docs/rust-build.md) defines the claim). What upstream brought from v0.37.0 up to that release,
 and how this build does it where the OS matters:
 
@@ -407,6 +407,56 @@ and how this build does it where the OS matters:
   panes run gives a slow session server 300 ms.
 - `tree.snapshotUnsaved` (v0.41) reports a window whose state saves keep failing. A pane admits one queued title at a
   time, and the OS window title changes at most twice a second (v0.41.1).
+- `session go --to N` (v0.42) selects the Nth session in sidebar order, the order that next and previous use.
+- Agent status (v0.42): Claude's row stays active while background subagents or workflows run, and the tool activity
+  of a subagent does not overwrite a status that the main agent set; `session status --if-idle` sets a status only on
+  an idle row. Install the hooks again from Help ▸ Install Agent Status Hooks to get this. The installers put Codex
+  skills and hooks under `CODEX_HOME` when it is set, keep the file mode of a shell rc file that they change, and make
+  the hook wrappers executable.
+- Session links (v0.42): an `ngterm://session/<id>` terminal link selects that session on a Ctrl-click on Linux and
+  Windows (⌘-click on macOS). In a pane attached from another machine the id is that machine's and
+  selects the matching attached row; a pane attached from an agterm origin reads `agterm://session/<id>` too. An
+  unknown id does nothing. The Android and iOS apps open session links of their sessions.
+- Badge reset (v0.42): typing in a session clears its unseen badge. Settings ▸ Notifications ▸ Badge reset selects On
+  first key (default), On Enter or Disabled. `session type` input never clears it.
+- `remoteSessionID` (v0.42): `tree` and the `remote.opened` and `remote.closed` events give the origin's id of an
+  attached row, so a hook can attach the same sessions again after a relaunch.
+- With "Current session's directory" (v0.42), a new session made from the row of another workspace takes the folder of
+  that workspace's most recent session.
+- The scratch terminal's directory (v0.42.1): a custom command run from the scratch terminal gets the scratch shell's
+  directory in `AGT_SESSION_PWD`; relative links in a local scratch resolve against it, and `tree` reads it back as
+  `scratchCwd`.
+- The color scheme report (v0.42): the color scheme query (`CSI ? 996 n`) and mode 2031 follow the system appearance
+  with any theme, also with one theme for both appearances or with theme sync off. A program in mode 2031 gets one
+  report for each change. The Android and iOS apps report the app's appearance.
+- Text and log pages (v0.42) show a log's terminal color codes as colors and remove the other escape sequences.
+- Markdown pages (v0.42) follow relative links to adjacent `.md` and `.markdown` files, with back and forward to the
+  previous file at its scroll position (`session overlay open --markdown FILE --navigation`). Links stay inside the
+  folder of the first file, and a file directly in `/` or in the home folder keeps its links as text. A page shown for
+  another machine follows its links too, when that viewer lists `page.links`.
+- Page sessions (v0.42): `session overlay open --html FILE --page` (or `--url`) makes a top-level page row that holds
+  companions as a session does. Page rows are saved and restored in each restore mode, Open Recent brings back a page
+  group whole, and another machine attaches a page row with its companions. A page row that another machine serves is
+  never saved.
+- Session-bound picks (v0.42): `pick --session S` binds a picker to a session, so it shows where that session is
+  presented, on another machine or a phone too. `pick --timeout SEC` and `ask open --timeout SEC` cancel a picker or
+  a dialog that nobody answered.
+- Re-run (v0.42) sends the same bytes to fish for doubled or trailing backslashes, and escapes an apostrophe before a
+  combining mark or an emoji modifier. A command that holds `!` for a csh or tcsh pane starts a plain shell, since
+  those shells expand history inside single quotes.
+- The device-attributes answer (v0.42): a new pane's prompt shows no stray `62;22c`, since the session server answers
+  a terminal query once during attach.
+- Locks (v0.42): a new instance is not refused the control socket or the state dir while a process that the earlier
+  instance started holds a copy of its lock: the build releases each lock before it closes.
+- A split session attached from another machine (v0.42) opens with its left pane focused.
+- Idle `ngtermctl events`, `session wait` and `msg read --wait` followers (v0.42) use much less CPU.
+- Sidebar (v0.42): a click on a workspace row's icon folds or unfolds it at once; a rename does not stop the app; in
+  the flat and plain flagged lists the row icon stays inside the selection highlight. A switch to or from a left/right
+  split with the compact toolbar keeps the size of both panes (v0.42.3).
+- An unnamed session on an `ngterm-headless` server (v0.42.3) follows its terminal title in a remote window.
+- Remote windows (v0.42): a window that shows the sessions of an `ngterm-headless` server
+  ([A server without a display](#a-server-without-a-display)), and `ngtermctl server install HOST`, which installs
+  that server on a Linux host.
 - Selecting text stays off the system clipboard ([The selection clipboard](#the-selection-clipboard)).
 
 ## Prerequisites
@@ -1058,6 +1108,22 @@ ngtermctl session new --name build      # sessions to attach; they outlive ngter
 ngtermctl live tree SERVER && ngtermctl live attach SERVER SESSION-ID
 ```
 
+A remote window (upstream's #949, `crates/ngterm-core/src/remote/catalog`, `crates/ngterm-gpui/src/remote`) shows
+such a server's catalog on a desktop: File ▸ Open Remote Window… (`open_remote_window`, no default chord) or `ngtermctl
+window remote open HOST`, which answers the window that already shows that host. The window asks the server's
+`version` first and refuses for good a server without a catalog (an app with windows); other failures retry after 1,
+2, 5, 10 and 30 s, with the connection strip (`remote-connection`) over the terminal area. Its rows keep the server's
+ids and mirror the catalog; status, HUD, asks, pickers and pages draw on the desktop over the rows' presentation
+streams, and the window's ssh channels share pooled connections. A row action is sent to the server with an operation
+id; a reply that is lost counts as an action with an unknown outcome in the strip (`remote-unknown`) until its
+Dismiss. Closing rows asks Detach (default), Terminate or Cancel: `session detach|reattach` and `workspace
+detach|reattach` hide rows on this machine only, and File ▸ Detached Sessions… shows them again. A session whose live
+session is lost stays as an ended row ("Ended on HOST"); the server's scratch runs as a live session of its own. A
+remote window writes no window snapshot: the window index keeps its host and catalog id, and its view state goes to
+`remote/<id>.view.json` in the state dir. `tree` and `window.list` give its `remote` node (host, catalog id, state,
+reason). The desktop's Attach Remote stays beside it, and a remote window's rows are never saved as attached rows. A
+remote window onto an agterm-server takes an `agterm:HOST` pin ([An agterm origin](#an-agterm-origin)).
+
 `ngtermctl server install [-p port] [-i identity] [-J jump] [-F config] [--from FILE] HOST` (`crates/ngterm-ctl/src/server.rs`,
 upstream's `ServerCommands.swift`) installs or upgrades the server on a Linux host from a desktop of any OS: three ssh
 connections, run as `terminfo install` runs its one (in the terminal's foreground group, a prompt answered there).
@@ -1172,7 +1238,12 @@ reaches machines running ngterm (`ngterm-headless` on a server, or a desktop ins
 does, and Macs running upstream agterm ([An agterm origin](#an-agterm-origin)): their machine card, sessions screen and
 session bar carry an "agterm" badge (on the sessions screen and the session bar a tap says what agterm lacks), and their sessions offer no chat view. It lists a machine's live sessions (an `ngterm-headless` machine's list follows its catalog live, its ended sessions and page rows marked and never attached), makes, duplicates, renames and ends them, and attaches them: their panes (one at a time on a
 phone, the origin's split on a tablet), status, context, HUD and notifications. Asks show as dialogs, or as
-notification actions while the app is in the background; a foreground service keeps attached sessions connected. Its
+notification actions while the app is in the background; a foreground service keeps attached sessions connected. A
+pick bound to a session (`pick --session`) shows as a sheet over that session, and one that a headless machine held
+for the next viewer shows when the phone presents the session. A tap on an ended row whose server scratch runs opens
+that scratch. The app draws the checkmark status shape, opens `ngterm://session/<id>` links to sessions of the same
+machine, reports its light or dark appearance to programs that ask for the color scheme, and each key typed there
+clears the session's unseen badge by the origin's Badge reset rule. Its
 design system is `mobile/android/DESIGN.md`.
 
 ```sh
@@ -1314,6 +1385,8 @@ as before, with no error. A Windows origin can't be reached at all yet, as above
 - Background App Refresh lists each machine's sessions and notifies the agents that turned waiting or done, without
   attaching.
 - On an iPad each session opens in a window of its own.
+- A pick bound to a session shows in the sheet over that session; the terminal reports the color scheme that SwiftUI
+  gives it.
 - Its Settings > Logs is Android's (`Logs/` in its features package): the log is in Application Support, kept out of
   backups, and Share hands the system's share sheet a file of its own each time. An Objective-C exception is logged
   as it ends the process; any other crash (a Swift trap, a signal) is logged at the next start, from the report the

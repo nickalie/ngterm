@@ -42,7 +42,8 @@ model. A scratch terminal, floating overlays, and companion sessions that stay p
 rest.
 
 **More than text.** Open images, Markdown, source files, diffs, live-following logs and full HTML pages over a session.
-Click a file path in the terminal and it opens right there.
+Click a file path in the terminal and it opens right there, also in a session attached from another computer.
+Markdown pages follow their links to adjacent files, and a page can be a session of its own in the sidebar.
 
 **Scriptable from end to end.** `ngtermctl` drives almost everything: create sessions, type into them, ask a question
 in a dialog, post a notification, wait for an agent to finish. Install the agent skill, and your agent can arrange its
@@ -176,6 +177,13 @@ Give it a few seconds to start, then create a session to attach to:
 ```sh
 ngtermctl session new --name build
 ```
+
+To work with the server's sessions, choose **File ▸ Open Remote Window…** on your desktop (or run
+`ngtermctl window remote open HOST`). A window opens with the server's sidebar: its workspaces and sessions, their
+status, and the dialogs, pickers and pages they open. The sessions run on the server, so they keep running when your
+computer sleeps or the network drops; the window reconnects by itself and tells you while it waits. Closing a session
+there asks whether to detach it, which only hides it here, or end it on the server. **File ▸ Detached Sessions…**
+shows a detached session again.
 
 `ngtermctl` has to be on the `PATH` of ssh logins. The `.deb`, `.rpm`, Arch and Windows `.msi` packages take care of
 that, and a portable Windows folder adds itself the first time `ngterm-headless` starts there. With a portable or macOS

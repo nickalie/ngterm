@@ -9,7 +9,7 @@ Rust build reports, and no other key (`assert_version_result` in `agterm_conform
 ```json
 {"app": {"version": "0.1.0", "commit": "abc1234"},
  "installed": {"version": "0.1.0", "commit": "abc1234"},
- "conformance": {"parityLevel": "0.41.1", "capabilities": ["posix-shell", "live-sessions"]}}
+ "conformance": {"parityLevel": "0.42.3", "capabilities": ["posix-shell", "live-sessions"]}}
 ```
 
 - `app.version`: a non-empty string; `app.commit` is optional, and the CLI's `version` prints `version (commit)`.
@@ -23,9 +23,9 @@ Rust build reports, and no other key (`assert_version_result` in `agterm_conform
   `v` (no suffix such as `-beta`).
   A test marked `since(V)` above it skips as `not-yet-at-level`, and `--must-pass` excuses that skip
   (conformance/README.md > Markers).
-  The Rust build claims `0.41.1` (`PARITY_LEVEL` in `ngterm-proto`), raised after the release's feature ports.
+  The Rust build claims `0.42.3` (`PARITY_LEVEL` in `ngterm-proto`), raised after the release's feature ports.
   The catalog independently names the reference release: a mechanical catalog bump does not raise the Rust claim.
-  Tests through v0.41.1 are eligible at this level; capabilities and host requirements still govern execution.
+  Tests through v0.42.3 are eligible at this level; capabilities and host requirements still govern execution.
 - `conformance.capabilities`: names from the vocabulary below; a test whose `requires` names one missing skips as
   `unsupported`.
   Names outside the vocabulary match nothing.
@@ -475,6 +475,50 @@ Recorded divergences, each a platform adaptation of upstream's macOS mechanism r
   points shorter than upstream's. With workspace chevrons hidden, nested rows shift by the strip less a disclosure
   width, since session icons sit under their workspace's here. To fit the new picker, Settings ▸ Appearance pairs its
   Terminal fields in two columns and the popup takes upstream's 540x710.
+
+## Release behavior at v0.42.3
+
+The claim covers v0.42.0 to v0.42.3; the [parity notes](../../docs/development.md#parity) describe the user-facing
+additions and how each OS does them. Their observable contracts are:
+
+- Sessions: `session go --to N` (`session.go`) selects the Nth session in sidebar order; `session status --if-idle`
+  sets a status only on an idle row; `session convert --companion` (`session.companion.convert`) moves a running
+  session and its companions under a fresh login shell in its slot. The status shapes take `checkmark`, sent only to a
+  viewer that lists `status.checkmark`.
+- `tree` gives `scratchCwd` (the scratch shell's own directory) and `remoteSessionID` (the origin's id of an attached
+  row, also in `remote.opened` and `remote.closed`); `session.type` input never clears the unseen badge.
+- Pages: `session overlay wrap on|off|toggle` (`session.overlay.wrap`) and `htmlOverlays[].text.wrap`; `session overlay
+  open --markdown FILE --navigation` follows local links; `session overlay open --page` (`session.page`) makes a page
+  session, saved and restored with its companions; `live.tree` and `live.attach` take a page root with its group.
+- Picks and asks: `pick --session S`, `pick --timeout SEC` and `ask open --timeout SEC` (`pick.open`, `ask.open`).
+- Presentation kinds: `page.text` (log pages and text-page actions run on the presenter), `page.links` (a Markdown
+  page shown for another machine follows its links) and `link.click`/`link.refused` (a path clicked in an attached
+  pane resolved by its origin), each sent only to a viewer that lists it.
+- `ngterm-headless` serves `catalog.subscribe`, `catalog.op` and operation receipts, holds asks, picks and overlay
+  jobs for the next presenter, keeps a session whose live session is lost as an ended row, runs its scratch as a live
+  session of its own and serves page rows. `window.remote.open` opens a remote window onto it; `session.detach`,
+  `session.reattach`, `workspace.detach` and `workspace.reattach` hide and show that window's rows on this machine.
+- `ngtermctl server install HOST` installs the matching `ngterm-headless` release on a Linux host.
+
+Recorded divergences:
+
+- Forwarded clicks (Task 21 of the sync, upstream #923): only a viewer that shows pages lists `link.click`, so the
+  Android and iOS apps send no click ([Presentation kinds](#presentation-kinds)). The click is a Ctrl-click or
+  Super-click on Linux and Windows, where upstream has ⌘-click. An origin answers `notFound` for an absolute path of
+  another OS (a drive path on Linux or macOS, a `/` path on Windows), since such a path names no file there. A refusal
+  that cannot show its HUD plays the alert sound.
+- The session host (Task 25, upstream #972, #987, #968): one session server per namespace with an update handoff in
+  place of a host per helper build, and `liveHostStale`/`splitLiveHostStale` set only on macOS
+  ([The session host](#the-session-host-upstream-v0421-and-v0422)). The two fields stay exempted in `catalog.yaml`.
+- `server install` (Task 33, upstream #949): the command runs on a desktop of any OS, where upstream's runs on macOS
+  only; the host must be Linux with a systemd user manager, as upstream's; a macOS or Windows host keeps the manual
+  install (docs/development.md > A server without a display), since neither has a user manager that keeps a server
+  running after logout. The archive is checked against the release's signed `SHA256SUMS`, not a checksum sealed into
+  the app ([Other strings of the build's own](#other-strings-of-the-builds-own)).
+- agterm-server is `ngterm-headless`: the strings that name it name `ngterm-headless`, each in the table of
+  [Other strings of the build's own](#other-strings-of-the-builds-own). It runs on all three OSes, with one session
+  server, no zmx daemons and no systemd scope per pane. A remote window onto an agterm-server takes an `agterm:HOST`
+  pin and keeps upstream's words.
 
 ## Pane messaging identity
 
