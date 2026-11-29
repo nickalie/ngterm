@@ -384,9 +384,12 @@ class ChatViewSettingE2eTest {
         /** The stand-in Claude Code the script puts on the machine's PATH. */
         const val AGENT_COMMAND = "e2e-claude"
 
-        /** Typed until the shell prints [READY], which the typed line itself does not hold; any POSIX shell or fish. */
-        const val PING = "echo%sqaready%s|%str%sa-z%sA-Z"
-        const val READY = "QAREADY"
+        /**
+         * Typed until the shell prints [READY], which no part of the typed line holds, in any POSIX shell or fish. Part
+         * of a line that the starting shell drops leaves no command that reads the next lines (as a bare `tr` does).
+         */
+        const val PING = "expr%s123400%s+%s567"
+        const val READY = "123967"
         const val PING_WAIT_MS = 3_000L
 
         const val MESSAGE = "Read the build log and tell me what failed."
