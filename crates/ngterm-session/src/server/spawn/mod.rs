@@ -832,7 +832,8 @@ fn probe_wait(deadline: Instant, cap: Duration) -> Duration {
 }
 
 /// Sends `hello` and reads the welcome, giving up after `timeout` (a hung server, or another process holding the
-/// endpoint) with an I/O error a stopping server's also gives ([`is_stopping`]), as [`exchange_within`] does.
+/// endpoint) with an I/O error a stopping server's also gives ([`is_stopping`]), with [`exchange_within`]'s late
+/// window on Unix.
 fn handshake(stream: Stream, hello: &Hello, timeout: Duration) -> Result<(Stream, Welcome), FramingError> {
     let hello = hello.clone();
     exchange_within(stream, timeout, move |stream| exchange_hello(stream, &hello))
@@ -840,7 +841,8 @@ fn handshake(stream: Stream, hello: &Hello, timeout: Duration) -> Result<(Stream
 
 /// Runs `exchange` on `stream` within `timeout`, the whole exchange together however many reads and writes it makes:
 /// on Unix each of them waits only for the time left (the socket's send and receive timeouts, [`Deadlined`], cleared
-/// again after a completed exchange), on Windows, whose pipes take no timeout, the exchange's pending I/O is cancelled
+/// again after a completed exchange), and past the deadline still takes what the socket gives at once for one more
+/// `timeout`, so the exchange ends within about twice `timeout`; on Windows, whose pipes take no timeout, the exchange's pending I/O is cancelled
 /// once the time is up (`windows::exchange_within`). The stream comes back only from a completed exchange; one that
 /// failed or timed out is dropped, since a frame may be cut in it. The client library's api calls and attach run under
 /// it too (`crate::client`).
@@ -890,7 +892,7 @@ pub(crate) type Exchanging = Stream;
 pub(crate) struct Deadlined {
     stream: Stream,
     deadline: Instant,
-    /// The whole exchange's, for the error.
+    /// The whole exchange's, for the error, and the length of the late window.
     timeout: Duration,
     /// When the first read or write after the deadline began.
     late_since: Option<Instant>,
