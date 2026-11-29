@@ -125,8 +125,8 @@ internal final class ChatViewSettingTests: XCTestCase {
         Self.setAgentChat(to: "1", in: app)
         Self.openSession(in: app)
         Self.expectWithNoReconnect(chat, "the chat with the setting on again", in: app)
-        let catchUp = FakeApp.element(containing: Self.catchUp, in: app)
-        Self.expectWithNoReconnect(catchUp, "the catch-up's reply again", in: app)
+        let reply = FakeApp.element(containing: Self.catchUp, in: app)
+        Self.expectWithNoReconnect(reply, "the catch-up's reply again", in: app)
 
         // the session's own More turns its chat off, and Settings stays on
         app.buttons["session-menu"].tap()
