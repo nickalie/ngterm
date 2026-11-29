@@ -2,12 +2,11 @@ Teach the bundled skill about this build's own cookbook (cookbook/ in nickalie/n
 and installed as they stand) beside upstream's, whose recipes are still translated first: both indexes are listed,
 ngterm's first, the acquisition URLs name nickalie/ngterm and main for its recipes, and a bug in one goes to this
 repository. Applied after 0023-remote-companion-ended.patch.
-
 diff --git a/SKILL.md b/SKILL.md
-index e8573623..4843fb7f 100644
+index e104163..3f1d364 100644
 --- a/SKILL.md
 +++ b/SKILL.md
-@@ -1091,8 +1091,8 @@ Full detail, templates, and the exact `gh` commands are in **troubleshooting.md*
+@@ -1141,8 +1141,8 @@ Full detail, templates, and the exact `gh` commands are in **troubleshooting.md*
    `{AGT_X}` tokens).
  - **examples.md** — copy-paste ngtermctl examples for common tasks (build a layout, run a program in a
    blocking overlay and read its status, type into a fresh session, notify, inspect the tree).
@@ -19,7 +18,7 @@ index e8573623..4843fb7f 100644
    bug-issue / feature-Discussion reporting workflow (draft-first, scrub, never post without approval).
  - **scripts/show-image.sh** — bundled helper that displays an image inline in an overlay (see above);
 diff --git a/cookbook.md b/cookbook.md
-index b8142c24..10feaf8a 100644
+index b8142c2..10feaf8 100644
 --- a/cookbook.md
 +++ b/cookbook.md
 @@ -1,8 +1,13 @@
@@ -100,10 +99,10 @@ index b8142c24..10feaf8a 100644
 +`cookbook/CONTRIBUTING.md` in each repository holds the rules for adding a recipe to that cookbook. Fetch it when asked;
  do not summarize them from memory.
 diff --git a/troubleshooting.md b/troubleshooting.md
-index b86154c7..6088d353 100644
+index 4bf30b0..dd207cf 100644
 --- a/troubleshooting.md
 +++ b/troubleshooting.md
-@@ -403,7 +403,9 @@ setting, so ⌘ alone (ctrl on Linux and Windows) opens them again.
+@@ -414,7 +414,9 @@ setting, so ⌘ alone (ctrl on Linux and Windows) opens them again.
  
  ## Reporting: decide bug vs unsupported FIRST
  

@@ -1,11 +1,10 @@
 A loopback --url page on a presented session loads on the presenting machine through an ssh port forward, where
 upstream's presenter refuses it. Applied after 0012-remote-new-end-session.patch.
-
 diff --git a/reference.md b/reference.md
-index ec8cc05..17ca209 100644
+index 4fa5439..ea293bc 100644
 --- a/reference.md
 +++ b/reference.md
-@@ -2422,9 +2422,16 @@ Nothing has to be set up beyond the `ngtermctl` PATH precondition above. What to
+@@ -2539,9 +2539,16 @@ Nothing has to be set up beyond the `ngtermctl` PATH precondition above. What to
    keeps its own `--persistent` storage. A file page's files and its `data-ngterm`/`ngterm.request` commands
    go back to the origin over a channel the presenting Mac opens (`ngtermctl session overlay page-serve`,
    plumbing not meant to be typed), so commands act on the origin's session and `overlay submit` answers the

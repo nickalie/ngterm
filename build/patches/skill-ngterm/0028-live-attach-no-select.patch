@@ -1,12 +1,11 @@
 Tell the bundled skill about `live attach --no-select`: the new row is attached without taking the selection or the
 keyboard focus, so a viewer hook that attaches a companion does not make the window show it for a moment. Applied
 after 0027-sidebar-search.patch.
-
 diff --git a/reference.md b/reference.md
-index f94fff3da..36dc85112 100644
+index 769dded..9e9a50c 100644
 --- a/reference.md
 +++ b/reference.md
-@@ -2397,8 +2397,10 @@ fails with exit 127. A Windows machine cannot be the far side yet: every remote
+@@ -2513,8 +2513,10 @@ fails with exit 127. A Windows machine cannot be the far side yet: every remote
  line, which its sshd does not run, so its sessions cannot be listed or attached elsewhere and no remote companion
  can be created there.
  

@@ -1,12 +1,11 @@
 The viewer's Attach All, New Session and End Session in File > Attach Remote and a remote row's menu, which upstream's
 viewer leaves to the other machine. Applied after 0011-codex-own-process.patch.
-
 diff --git a/reference.md b/reference.md
-index b42d87b..ec8cc05 100644
+index 21a1b67..4fa5439 100644
 --- a/reference.md
 +++ b/reference.md
-@@ -2349,10 +2349,21 @@ Companions created on the origin later are not followed.
-
+@@ -2465,10 +2465,21 @@ Companions created on the origin later are not followed.
+ 
  File ▸ Attach Remote… is the same flow in the GUI and has no command of its own: it offers the machines in
  `<config dir>/remotes.conf` (one `destination [label]` per line, `#` comments), asks which in the picker
 -when there are several, then lists that machine's sessions and attaches the picked one, with its
@@ -27,17 +26,17 @@ index b42d87b..ec8cc05 100644
 +running programs and every companion it has there with it, attached here or not, then the row closes here. A failure
 +shows in a timed HUD over the row, and each is asked of the machine once, never retried. A script runs
 +`ssh HOST ngtermctl session close --target ID`.
-
+ 
  A program in an attached session runs on the origin and talks to the origin's ngterm, so what it asks
- ngterm to draw would show there only. Every attach therefore also opens a presentation stream, and this
-@@ -2437,8 +2448,8 @@ Nothing has to be set up beyond the `ngtermctl` PATH precondition above. What to
+ ngterm to draw would show there only. Every terminal attach therefore also opens a presentation stream (a page row
+@@ -2561,8 +2572,8 @@ Nothing has to be set up beyond the `ngtermctl` PATH precondition above. What to
  bridges it to stdio as newline-delimited JSON. ngterm runs it over ssh on the origin; it is not meant to
  be typed.
-
+ 
 -Closing a remote session here ends only this side's connection: the far-side processes keep running and
 -nothing ngterm does from this end can kill them. It is never written to disk, so it does not come back
 +Closing a remote session here ends only this side's connection: the far-side processes keep running, and only End
 +Session on HOST… in the row's menu ends them from this end. It is never written to disk, so it does not come back
  after a relaunch whatever the restore mode is.
-
+ 
  The pane reports the far side's working directory, and the local launches that would inherit it pick

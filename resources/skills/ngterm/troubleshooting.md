@@ -146,6 +146,17 @@ Check these in order:
   session keeps the session host it was created with through app updates. `ngtermctl live list` marks such rows
   `outdated`; Ngterm ▸ Reset Live Sessions… (or `ngtermctl live reset --force`) recreates them on the current
   session host, with the same cost as any reset: running work stops and agent conversations need resuming.
+- **An older live session cannot reach the local network after an update, or reports `No user exists for
+  uid 501` after a forced logout.** A changed helper build or a new login gets its own session host, and a session
+  keeps the host it started under; `ngtermctl tree --json` marks it `liveHostStale`. Ngterm ▸ Reset Live
+  Sessions… (or `ngtermctl live reset --force`) moves it to the current host, with the same cost as any reset;
+  at every launch ngterm asks each earlier host to stop, and one stops once no live session runs under it.
+- **Live sessions close about 30 seconds after a GUI program starts from one.** macOS force-quits a program
+  switched off in System Settings ▸ General ▸ Login Items ▸ Allow in the Background, together with the
+  coalition it started in (#985). On macOS 27 and later the session host runs as its own launchd job, so
+  only the program goes. A session under a host from an earlier build stays exposed until Ngterm ▸ Reset Live
+  Sessions…; one whose host fell back after a `session host job ... failed` log line stays exposed, and a
+  reset does not help. Switching the program on in Allow in the Background stops it in every case.
 - **Switching modes ends detached live processes.** Selecting Fresh shells or Re-run commands and restarting
   reaps the live daemons in this state directory. An unavailable launch that still requests Live sessions
   preserves its claimed daemons for a later eligible launch.
@@ -170,7 +181,7 @@ turn comes; a queued right pane shows no tag, since `realized` describes the mai
 no tags is not proof the launch has finished. While a pane waits for its permit, its captured command stays
 on the session.
 Selecting it, or a command that must act on it (`session type`, `session search`, `session paste`,
-`session selectall`, `font inc`/`dec`/`reset`), brings it up at once; reads such as `session text` and
+`session select-all`, `font inc`/`dec`/`reset`), brings it up at once; reads such as `session text` and
 `session copy` answer `session not realized` and leave it queued. A main pane still `(not realized)` long
 after its neighbours came up is a different fault, not pacing.
 

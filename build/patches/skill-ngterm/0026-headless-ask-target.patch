@@ -3,12 +3,11 @@ draws nothing, so it hands an `ask open` to the presenting machine whatever the 
 attached session gives `--target "$NGTERM_SESSION_ID"` to `ask`: without a target, a terminal ask goes to the
 session that the origin has selected, and a GUI ask stays in the origin's window. Applied after
 0025-attach-all-first.patch.
-
 diff --git a/SKILL.md b/SKILL.md
-index 59e9d44..4843fb7 100644
+index 3f1d364..86b6d8e 100644
 --- a/SKILL.md
 +++ b/SKILL.md
-@@ -781,7 +781,8 @@ notifications, HUD and the layout of attached panes over a stream that reconnect
+@@ -791,7 +791,8 @@ notifications, HUD and the layout of attached panes over a stream that reconnect
  attached row per session holds the presenter role: an `ask open` or `session overlay open` newly aimed at
  the session on the origin is handed to it only when the target pane reports `follower` there, or every
  existing pane does for session-wide placement. Mixed, unknown or unowned roles stay local; one already
@@ -19,10 +18,10 @@ index 59e9d44..4843fb7 100644
  ([details](reference.md#restore)). Both run ssh non-interactively, so key-based auth must already work, and
  the far side needs `ngtermctl` installed by the Help action: the remote call runs it on the ssh `PATH` plus
 diff --git a/reference.md b/reference.md
-index 88a8886..0fbafd7 100644
+index 79e150a..30a0cd8 100644
 --- a/reference.md
 +++ b/reference.md
-@@ -2488,7 +2488,10 @@ Nothing has to be set up beyond the `ngtermctl` PATH precondition above. What to
+@@ -2612,7 +2612,10 @@ Nothing has to be set up beyond the `ngtermctl` PATH precondition above. What to
    An `ask open` or `session overlay open` newly aimed at it on the origin goes to the presenting Mac only
    when the target pane reports `follower` there, or every existing pane does for session-wide placement.
    Mixed, unknown or unowned roles stay local; one already open stays where it is when the lead changes.

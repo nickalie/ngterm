@@ -3,7 +3,6 @@ show-image.sh opens its overlay in the app that spawned the session: `ngtermctl`
 set, as the skill tells every other call to, instead of letting a bare call resolve the default socket, which may
 belong to another running instance. Upstream's script has the same gap; drop this patch once upstream's passes the
 socket. Applied after 0005-restore-adapter.patch.
-
 diff --git a/scripts/show-image.sh b/scripts/show-image.sh
 index 3f1fdfb..de84154 100755
 --- a/scripts/show-image.sh

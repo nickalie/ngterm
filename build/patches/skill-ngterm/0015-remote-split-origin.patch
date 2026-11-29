@@ -1,14 +1,13 @@
 Viewer splits are created on their origin and attached here, rather than opening a local shell.
 Applied after 0014-remote-rows-relaunch.patch.
-
 diff --git a/reference.md b/reference.md
-index 94b6dfb..7c3a832 100644
+index 1ac95d2..7864bd0 100644
 --- a/reference.md
 +++ b/reference.md
-@@ -2379,12 +2379,13 @@ Nothing has to be set up beyond the `ngtermctl` PATH precondition above. What to
+@@ -2496,12 +2496,13 @@ Nothing has to be set up beyond the `ngtermctl` PATH precondition above. What to
    `--clear` here reveals the origin's again. Origin expiry clears the mirrored line; a line set on this
    Mac remains until cleared or its own expiry.
-
+ 
 -- Two existing remote panes follow the origin's split axis, hide/show and swaps. Local panes, divider
 -  ratio and focus stay local. A layout never opens a pane: an origin split opened later requires closing
 -  and attaching the row again, and a replica closed here stays closed. Older origins leave layout alone.
@@ -24,16 +23,16 @@ index 94b6dfb..7c3a832 100644
    or reconnecting per the attach section above.
  - `presentation.state` in `tree` reports the stream. `connected` means mirroring works; it is not a claim
    about the panes' ssh connections. An origin too old for it reads `unsupported` and the attach still works.
-@@ -2469,11 +2470,14 @@ The pane reports the far side's working directory, and the local launches that w
- their start directory by one rule: the reported path when it exists here as a directory, else local
+@@ -2594,11 +2595,14 @@ their start directory by one rule: the reported path when it exists here as a di
  HOME. Those launches are a custom command (its `$AGT_SESSION_PWD` keeps the reported path and
- `$AGT_SESSION_HOST` names the destination), the scratch terminal, an overlay opened without `--cwd`,
+ `$AGT_SESSION_HOST` names the destination; one fired from the local scratch gets that shell's directory and an
+ empty host), the scratch terminal, an overlay opened without `--cwd`,
 -the quick terminal, a local split (the first one on a remote session that arrived without a split, or
 -one opened after the attach-time split is closed), Duplicate Session, and New Session when it is set
 +the quick terminal, Duplicate Session, and New Session when it is set
  to open in the current session's directory. An explicit overlay `--cwd` is used as given. Quote both
  variables; an existing local path is not checked to be the same repository as the remote one.
-
+ 
 +A split opened on a remote row runs on the origin, including one opened after the original replica was closed.
 +Its ssh process starts in the row's original local directory, regardless of remote working-directory reports.
 +If creation or attachment fails, the pane shows an error and never starts a local interactive shell.

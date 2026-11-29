@@ -4,13 +4,12 @@ command keeps its output instead of hitting upstream's ensure/attach race; a cap
 clean quit and `session restart --command` still return to the persistent shell (ngterm_core::live::support).
 The real-pane short and past-one-screen wait regressions in crates/ngterm-term/tests/live.rs cover retained output.
 Applied after 0009-other-platforms.patch.
-
 diff --git a/SKILL.md b/SKILL.md
-index c4c3a22..0debd71 100644
+index e1a78b1..7538981 100644
 --- a/SKILL.md
 +++ b/SKILL.md
-@@ -201,9 +201,10 @@ ngtermctl session new --cwd ~/proj --name worker \
-
+@@ -203,9 +203,10 @@ ngtermctl session new --cwd ~/proj --name worker \
+ 
  The session closes when this command exits unless `--wait` holds the final output. In Live sessions mode the
  command is a create-only live-session payload, which bypasses the 1,024-byte PTY input cap. A surviving daemon ignores
 -the payload; a new daemon runs it. A command that ends within a moment of the pane's creation can lose its
@@ -20,14 +19,14 @@ index c4c3a22..0debd71 100644
 +operation, so a quickly ending command keeps its output. After a clean quit, a missing daemon replays the
 +captured running command inside a new persistent shell that stays open after it exits, as after
 +`session restart --command`. The exclusions above start a fresh shell.
-
+ 
  `session type` drives an ALREADY-RUNNING program — it is not a launcher. Its keystrokes land in a line
  buffer you do not own: a newline submits (a multi-line brief becomes N premature Enters), and the user
 diff --git a/reference.md b/reference.md
-index 85bc403..b42d87b 100644
+index 83defe3..21a1b67 100644
 --- a/reference.md
 +++ b/reference.md
-@@ -488,10 +488,11 @@ buys nothing. A caller with no tree uses `version`.
+@@ -496,10 +496,11 @@ buys nothing. A caller with no tree uses `version`.
    so a restored command session that starts its command again also holds; read it back on `tree`'s
    `commandWait`. Live sessions mode passes the command as a create-only live-session payload, which bypasses the
    1,024-byte PTY input cap. A surviving daemon ignores the payload; a new daemon runs it, and the pane closes or,

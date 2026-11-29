@@ -1,10 +1,10 @@
 Document the sidebar session search, this build's own (upstream has none): the tree's `sidebarSearch`
 read-back and the `focus_sidebar_search` keymap action. Applied after the 0026 patch.
-
 diff --git a/SKILL.md b/SKILL.md
+index 86b6d8e..ff5664a 100644
 --- a/SKILL.md
 +++ b/SKILL.md
-@@ -129,7 +129,8 @@ points — the read side of `sidebar width`, on `tree` only), `workspaceFilter`,
+@@ -131,7 +131,8 @@ points — the read side of `sidebar width`, on `tree` only), `workspaceFilter`,
  quick terminal is shown — the read side of the write-only `quick` command; app-level, so every window
  reports the same value), `zoomedSurface`, the four `dashboard*` fields, `pickPending`, `askPending` (GUI asks only), and `app` (the
  serving app's `version`, plus `commit` when the build recorded one — the same value `ngtermctl version`
@@ -15,9 +15,10 @@ diff --git a/SKILL.md b/SKILL.md
  (the live frame `{x, y, width, height, display}` in the units `window move`/`window resize` take — the
  read side, so record it then restore the exact frame), and `fullscreen`/`zoomed`/`minimized` (the read side
 diff --git a/reference.md b/reference.md
+index 30a0cd8..769dded 100644
 --- a/reference.md
 +++ b/reference.md
-@@ -359,7 +359,10 @@ reading the tree gets its version floor without a second round-trip; it is not d
+@@ -367,7 +367,10 @@ reading the tree gets its version floor without a second round-trip; it is not d
  `window.list`, where a caller uses `version` instead), `indexUnsaved` (true while the last write of
  the window index failed, omitted otherwise; app-wide, and it clears on the next index write that lands),
  and `snapshotUnsaved` (true while the last save of this window's sessions failed, omitted otherwise; per
@@ -29,9 +30,9 @@ diff --git a/reference.md b/reference.md
  `idleMs` is live
  and grows while the window is idle, so it is on `tree` only, never `window.list`; `sidebarVisible` is on
  both; `sidebarMode`, `sidebarWidth`, `workspaceFilter`, `quickVisible`, `zoomedSurface`, the four
-@@ -2081,7 +2084,8 @@ so `{AGT_SESSION_NAME}` and `{AGT_SESSION_PWD}` are as untrusted as `{AGT_SELECT
+@@ -2194,7 +2197,8 @@ so `{AGT_SESSION_NAME}` and `{AGT_SESSION_PWD}` are as untrusted as `{AGT_SELECT
  Built-in action names for `map` include: `new_window`, `new_workspace`, `new_session`,
- `open_directory`, `rename_session`, `duplicate_session`, `new_companion`, `duplicate_companion`, `close_session`, `reopen_recent`, `undo_close`, `clear_status`, `increase_font_size`,
+ `open_directory`, `rename_session`, `duplicate_session`, `new_companion`, `duplicate_companion`, `convert_companion`, `close_session`, `reopen_recent`, `undo_close`, `clear_status`, `increase_font_size`,
  `decrease_font_size`, `reset_font_size`, `toggle_split`, `toggle_horizontal_split`, `toggle_scratch`, `toggle_sidebar`,
 -`focus_workspace`, `toggle_workspace_filter`, `edit_flagged_sessions`, `edit_focused_workspaces`, `quick_terminal`,
 +`focus_workspace`, `toggle_workspace_filter`, `edit_flagged_sessions`, `edit_focused_workspaces`,

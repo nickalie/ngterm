@@ -1,49 +1,47 @@
 Attached rows come back after a relaunch: each window's file lists them and the next launch attaches them again,
 where upstream never writes them. Applied after 0013-loopback-page-forward.patch.
-
 diff --git a/SKILL.md b/SKILL.md
-index 0debd71..fe1546a 100644
+index 7538981..d6915ec 100644
 --- a/SKILL.md
 +++ b/SKILL.md
-@@ -276,7 +276,7 @@ entries in `surfaces` report their own Boolean, while scratch and overlays omit
- `liveAttribution` and `splitLiveAttribution` (local Live pane attribution, including hidden splits;
- [values and omission rules](reference.md#tree)),
+@@ -280,7 +280,7 @@ entries in `surfaces` report their own Boolean, while scratch and overlays omit
+ `liveHostStale` and `splitLiveHostStale` (true for a pane whose session host is from an earlier ngterm
+ build or login, which `live reset` moves to the current one; omitted otherwise),
  `remoteHost` (the machine an attached session came from, the read side of `live attach`; omitted for a local
--session, and never present after a relaunch because a remote session is not persisted),
-+session; after a relaunch the row comes back under a new id once that machine answers),
+-session; a remote row is not persisted, so a per-session attach is gone after a relaunch, while a remote window rebuilds its rows),
++session; after a relaunch the row comes back under a new id once that machine answers, and a remote window rebuilds its rows),
+ `remoteSessionID` (the origin's id for the session an attached row shows, the id `live attach` takes; on a remote window's row it equals the row's `id`; omitted for a local session),
  `presentation` (attached session only: the mirroring stream's `state` - `connecting`, `connected`,
  `unsupported`, or `failed` with `error` - not the ssh connection's - plus `mode`, `presenter` while its stream holds that role, else `mirror`),
- `presenters` (origin session: `mirrors`, the streams mirroring it without presenting, and `presenter: true`
-@@ -763,9 +763,10 @@ HOST SESSION [--window W]` - open one of them here, marked remote and carrying i
+@@ -773,9 +773,9 @@ HOST SESSION [--window W]` - open one of them here, marked remote and carrying i
  chosen open local window's current workspace (default: frontmost after discovery). A background target
  keeps the frontmost window unchanged; an invalid or closed target fails. Takes the ID from that
  listing, not the name, and resolves the remote again first, so a session that has gone fails instead of
 -handing back a fresh shell wearing its name. Closing it here ends only this side's connection and it is
 -never restored after a relaunch. Add `--companions` to attach the group; see
--[details](reference.md#restore). The attached row mirrors the origin session's status, context, `notify`
+-[details](reference.md#restore). An attached page row shows the origin's page over its page channel and mirrors
 +handing back a fresh shell wearing its name. Closing it here ends only this side's connection and forgets the
 +row; a row still open at quit is attached again on the next launch, where it stood, once that machine answers.
-+Add `--companions` to attach the group; see [details](reference.md#restore).
-+The attached row mirrors the origin session's status, context, `notify`
++Add `--companions` to attach the group; see [details](reference.md#restore). An attached page row shows the origin's page over its page channel and mirrors
+ nothing; an attached terminal row mirrors the origin session's status, context, `notify`
  notifications, HUD and the layout of attached panes over a stream that reconnects by itself
  ([details](reference.md#restore)); read
- `presentation.state` in `tree`, and expect mirrored status, context and HUD to clear while it is down. One
 diff --git a/reference.md b/reference.md
-index 17ca209..94b6dfb 100644
+index ea293bc..1ac95d2 100644
 --- a/reference.md
 +++ b/reference.md
-@@ -170,7 +170,7 @@ dead responsible process, and `unknown` an unavailable reading or an unrelated l
- omitted for non-Live and remote panes; the split field includes hidden splits and is omitted without a
- split; these describe attribution, not permission grants),
+@@ -173,7 +173,7 @@ split; these describe attribution, not permission grants),
+ `liveHostStale` and `splitLiveHostStale` (true for a `supervisor` pane whose host is from an earlier ngterm
+ build or login, which `live reset` moves to the current one; omitted otherwise),
  `remoteHost` (the machine an attached session came from — the read side of `live attach`; omitted for a
--local session, and never present after a relaunch because a remote session is never written to disk),
-+local session; after a relaunch the row comes back under a new session id once that machine answers),
- `presentation` (on an attached session only: `state` is `connecting`, `connected`, `unsupported` for an
- origin too old to stream, or `failed` with the reason in `error`, and `mode` is `presenter` when this
- row's stream holds the presenter role (see Remote sessions) or `mirror` when it does not; it says whether the stream is up,
-@@ -2456,8 +2456,14 @@ bridges it to stdio as newline-delimited JSON. ngterm runs it over ssh on the or
+-local session; a remote row is never written to disk, so a per-session attach is gone after a relaunch, while a
++local session; after a relaunch the row comes back under a new session id once that machine answers, and a
+ remote window rebuilds its rows from the server's catalog),
+ `remoteSessionID` (the origin's id for the session an attached row shows, companions and page rows included,
+ the id `live attach` takes; on a remote window's row it equals the row's `id`; omitted for a local session),
+@@ -2580,8 +2580,14 @@ bridges it to stdio as newline-delimited JSON. ngterm runs it over ssh on the or
  be typed.
-
+ 
  Closing a remote session here ends only this side's connection: the far-side processes keep running, and only End
 -Session on HOST… in the row's menu ends them from this end. It is never written to disk, so it does not come back
 -after a relaunch whatever the restore mode is.
@@ -55,6 +53,6 @@ index 17ca209..94b6dfb 100644
 +after, until it has failed for a week in a row, an hour of it in the current run. A session gone there, or one that
 +cannot be attached, is dropped and named in a banner, and a row whose workspace was closed meanwhile is dropped.
 +Attaching the session by hand meanwhile takes the saved row over; closing the row is what forgets it.
-
+ 
  The pane reports the far side's working directory, and the local launches that would inherit it pick
  their start directory by one rule: the reported path when it exists here as a directory, else local

@@ -191,7 +191,7 @@ holds the pane the shortcut fired from, so `session type --pane "$AGT_PANE"` typ
 Run a command AS the session's process (closes when it exits, no echoed command line):
 
 ```bash
-ngtermctl session new --command "ssh host -p 22"     # a default-PATH binary: argv-split (quotes respected), no shell, no echo
+ngtermctl session new --command "ssh host -p 22"     # a default-PATH binary, no echoed command line; wrap a ; or && list in sh -c
 ngtermctl session new --command "zsh -lc 'htop'"     # Homebrew/non-default binary: --command has the app's GUI PATH, so wrap in a login shell (or use an absolute path); bare "htop" exits 127
 ngtermctl session new --command "zsh -lc 'make test'" --wait   # HOLD the row open after the command exits (press any key to close) so its final output stays readable; --wait needs --command
 ```
@@ -549,7 +549,7 @@ ngtermctl session flag clear                              # unflag everything in
 
 An orchestrator relaying a session's output elsewhere (Telegram, another agent) fires `notify` to signal
 "your turn", which raises the session's red unseen badge. Nothing normally clears that badge except
-visiting the session — which pulls the selection to it. `session seen` clears it in place, so the badge
+typing in the session (as Settings ▸ Notifications ▸ Badge reset allows) or visiting it, which pulls the selection to it. `session seen` clears it in place, so the badge
 stays a real attention signal on the sessions a human tends while the driven ones stay clean.
 
 ```bash
@@ -1136,6 +1136,7 @@ file is read once per command; nothing watches it, so push each change with an `
 ```bash
 ngtermctl session go --to next            # step selection to the next session
 ngtermctl session go --to next-attention  # jump to the next blocked/completed session (plus active when enabled)
+ngtermctl session go --to 3               # select the third session in sidebar order
 ngtermctl workspace go --to next          # step a whole workspace, landing on its first session
 ngtermctl workspace go --to prev          # wraps at both ends; no --target, it is relative
 w=$(ngtermctl window new "scratch" --json | jq -r '.result.id')
