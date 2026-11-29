@@ -1976,6 +1976,7 @@ def test_gpui_renders_on_lavapipe_alone(
     env = RustAdapter(None).build_env(tmp_path)
     assert env["VK_DRIVER_FILES"] == env["VK_ICD_FILENAMES"] == str(lavapipe)
     assert env["LIBGL_ALWAYS_SOFTWARE"] == "1"
+    assert env["MESA_SHADER_CACHE_DISABLE"] == "true"
     assert env["__EGL_VENDOR_LIBRARY_FILENAMES"] == str(mesa_vendor)
     assert not (set(inherited) - {"VK_ICD_FILENAMES"}) & env.keys()
 

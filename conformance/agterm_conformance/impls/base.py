@@ -1134,6 +1134,7 @@ def software_rendering_env(env: dict[str, str], icd: str) -> None:
     env["VK_DRIVER_FILES"] = icd
     env["VK_ICD_FILENAMES"] = icd  # the loader's name for it before 1.3.234
     env["LIBGL_ALWAYS_SOFTWARE"] = "1"
+    env["MESA_SHADER_CACHE_DISABLE"] = "true"  # its nice-19 writer thread can hold up exit under load
     if vendor := mesa_egl_vendor():
         env[EGL_VENDOR_VARIABLE] = vendor
 
