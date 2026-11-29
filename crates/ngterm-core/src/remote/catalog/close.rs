@@ -97,14 +97,6 @@ impl RemoteWindowFacts {
     }
 }
 
-/// The connection strip's line about `count` actions on `host` whose outcome is unknown (upstream's
-/// `WindowContentView.remoteConnectionLayer`); `None` while there are none.
-#[must_use]
-pub fn unknown_outcome_notice(count: usize, host: &str) -> Option<String> {
-    let plural = if count == 1 { "" } else { "s" };
-    (count > 0).then(|| format!("{count} action{plural} on {host} with an unknown outcome"))
-}
-
 impl Core {
     /// What remote window `window`'s sidebar knows of its server; `None` for a local window.
     #[must_use]

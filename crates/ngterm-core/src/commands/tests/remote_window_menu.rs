@@ -575,7 +575,7 @@ impl Remote {
 
 #[test]
 fn the_unknown_outcome_line_counts_its_actions() {
-    use crate::remote::catalog::unknown_outcome_notice;
+    use crate::remote::catalog::strip::unknown_outcome_notice;
     assert_eq!(unknown_outcome_notice(0, "box"), None);
     assert_eq!(
         unknown_outcome_notice(1, "box").as_deref(),

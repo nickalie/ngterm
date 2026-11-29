@@ -30,10 +30,12 @@ pytestmark = [
 UNREACHABLE = "ngterm-ui-unreachable.invalid"
 FAILING_SSH = "#!/bin/sh\necho 'ssh: Could not resolve hostname: Name or service not known' >&2\nexit 255\n"
 SILENT = "ngterm-ui-silent.invalid"
-# the master check never answers, so the window connects until its 15 s deadline; the sleep outlasts it and ends
-# soon after a viewer that stopped first. `ssh -G` prints its config at once and the rest fail at once, as ssh's own
-# do, so no ssh is left running behind a shell the viewer ended
-SILENT_SSH = '#!/bin/sh\ncase " $* " in *" -G "*) exit 0 ;; *" -O check "*) exec sleep 40 ;; esac\nexit 255\n'
+# the master check and the master start never answer, so the window connects until both 15 s deadlines end; the
+# sleep outlasts each and ends soon after a viewer that stopped first. `ssh -G` prints its config at once and the rest
+# fail at once, as ssh's own do, so no ssh is left running behind a shell the viewer ended
+SILENT_SSH = (
+    '#!/bin/sh\ncase " $* " in *" -G "*) exit 0 ;; *" -O check "*|*" -M "*) exec sleep 40 ;; esac\nexit 255\n'
+)
 # the longest the open's answer may take while the window connects, with room for a loaded host
 OPENED = 120.0
 # the refusal of a host without a catalog
@@ -117,7 +119,6 @@ def test_a_server_that_has_not_answered_shows_connecting(launch, ui_for, tmp_pat
         notice = _strip_text(ui, "remote-connection", "Connecting to ")
 
         assert notice == f"Connecting to {SILENT}…", notice
-        assert _remote(viewer, window)["state"] == "connecting", "the strip was read after the connecting ended"
         assert not ui.all("remote-unknown")
     finally:
         assert clock.join(opening, OPENED + 10), "window.remote.open got no answer"

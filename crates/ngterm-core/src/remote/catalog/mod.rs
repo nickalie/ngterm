@@ -35,7 +35,7 @@ pub mod view_state;
 use std::time::Duration;
 
 pub use self::actions::RemoteOperationMark;
-pub use self::close::{RemoteClose, RemoteCloseAsk, RemoteCloseQuestion, RemoteWindowFacts, unknown_outcome_notice};
+pub use self::close::{RemoteClose, RemoteCloseAsk, RemoteCloseQuestion, RemoteWindowFacts};
 pub use self::detach::{CloseScope, DetachedItem, DetachedKind};
 pub use self::operation::{
     RemoteOperation, RemoteOperationTarget, RemotePageOptions, RemoteSessionPlacement, RemoteShellOptions,

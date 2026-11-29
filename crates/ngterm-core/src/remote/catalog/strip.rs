@@ -3,7 +3,6 @@
 
 use uuid::Uuid;
 
-use super::close::unknown_outcome_notice;
 use crate::Core;
 
 /// The strip's connection line (upstream's `windowNotice(host:)`).
@@ -46,4 +45,12 @@ impl Core {
             unknown: unknown_outcome_notice(self.remote_unknown_count(window), host),
         }
     }
+}
+
+/// The connection strip's line about `count` actions on `host` whose outcome is unknown (upstream's
+/// `WindowContentView.remoteConnectionLayer`); `None` while there are none.
+#[must_use]
+pub(crate) fn unknown_outcome_notice(count: usize, host: &str) -> Option<String> {
+    let plural = if count == 1 { "" } else { "s" };
+    (count > 0).then(|| format!("{count} action{plural} on {host} with an unknown outcome"))
 }
