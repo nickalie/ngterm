@@ -9,6 +9,7 @@ use std::sync::atomic::AtomicUsize;
 
 use super::*;
 use crate::html::{HtmlHost, HtmlNavigation, HtmlSource};
+use crate::remote::catalog::page::CLAIM_PAUSE;
 use crate::remote::page_channel::{ChannelLink, Permits};
 use crate::remote::replica_page::{HelperKey, PageHelperLauncher};
 
@@ -122,6 +123,7 @@ impl PageHelperLauncher for Launcher {
 struct Pages {
     remote: Remote,
     launcher: Rc<Launcher>,
+    clock: Instant,
 }
 
 impl Pages {
@@ -141,7 +143,11 @@ impl Pages {
         remote.fixture.core.set_page_helper_launcher(launcher.clone());
         remote.window = answered_id(&remote.open("box")).unwrap();
         remote.settle();
-        Self { remote, launcher }
+        Self {
+            remote,
+            launcher,
+            clock: Instant::now(),
+        }
     }
 
     fn attaches(&self) -> &Attaches {
@@ -155,14 +161,17 @@ impl Pages {
         self.remote.snapshot(catalog);
     }
 
-    /// Ticks, each pause between claims over at once, until `done` holds.
+    /// Ticks the core more than one claim pause after the last tick, so each pause is over by the next tick.
+    fn tick(&mut self) {
+        self.clock += CLAIM_PAUSE + Duration::from_secs(1);
+        self.remote.fixture.core.remote_tick(self.clock);
+        self.remote.fixture.core.commit();
+    }
+
+    /// Ticks until `done` holds.
     fn until(&mut self, what: &str, mut done: impl FnMut(&mut Self) -> bool) {
         for _ in 0..400 {
-            self.remote
-                .fixture
-                .core
-                .remote_tick(Instant::now() + Duration::from_secs(3));
-            self.remote.fixture.core.commit();
+            self.tick();
             if done(self) {
                 return;
             }
@@ -296,11 +305,8 @@ fn a_refused_claim_is_the_rows_failed_page_and_is_not_tried_again() {
         pages.failure().is_some() && !pages.remote.fixture.core.catalog_wake().0
     });
     for _ in 0..5 {
-        pages
-            .remote
-            .fixture
-            .core
-            .remote_tick(Instant::now() + Duration::from_secs(3));
+        pages.tick();
+        std::thread::sleep(Duration::from_millis(5));
     }
 
     assert_eq!(pages.failure().as_deref(), Some("no such page"));
@@ -374,11 +380,7 @@ fn closing_the_window_stops_a_claim_that_is_being_retried() {
     let closed = pages.command(Command::Window(WindowCmd::Close), Some(&window), |_| {});
     assert!(closed.ok, "{closed:?}");
     for _ in 0..5 {
-        pages
-            .remote
-            .fixture
-            .core
-            .remote_tick(Instant::now() + Duration::from_secs(3));
+        pages.tick();
         std::thread::sleep(Duration::from_millis(5));
     }
 
