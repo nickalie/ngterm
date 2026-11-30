@@ -275,6 +275,28 @@ fn a_powershell_login_shell_finds_dotnets_mutex_directories() -> TestResult {
     Ok(())
 }
 
+// a pinned restore command types its PowerShell into a login shell that does not name it
+#[cfg(any(target_os = "linux", target_os = "macos"))]
+#[test]
+fn a_powershell_typed_into_the_login_shell_finds_dotnets_mutex_directories() -> TestResult {
+    let dir = tempfile::tempdir()?;
+    let pwsh = dir.path().join("pwsh");
+    std::os::unix::fs::symlink("/bin/sh", &pwsh)?;
+    let runtime = dir.path().join("run");
+    std::fs::create_dir(&runtime)?;
+    let mut launch = Launch {
+        initial_input: Some(PaneInput::Line(format!("{} -c 'exit 0'; exit 0", pwsh.display()))),
+        ..launch(None)
+    };
+    for key in ["XDG_RUNTIME_DIR", "TMPDIR"] {
+        launch.env.push((key.to_owned(), runtime.display().to_string()));
+    }
+    let pane = Pane::launch(&launch, &host("/bin/sh", None), &PaneConfig::new(SIZE))?;
+    assert_eq!(exit_of(&pane).code, 0);
+    assert!(runtime.join(".dotnet/shm").is_dir());
+    Ok(())
+}
+
 #[test]
 fn initial_input_is_typed_into_the_login_shell() -> TestResult {
     let pane = Pane::launch(

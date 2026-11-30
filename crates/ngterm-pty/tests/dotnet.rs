@@ -3,7 +3,8 @@
 //! environment names (`XDG_RUNTIME_DIR` on Linux, `TMPDIR` on macOS), so the PowerShell processes a restore starts at
 //! once never race to create them. Without that variable they go in `$HOME/.dotnet/corefx/Runtime/SharedMemory`, as
 //! .NET puts them there. A shell's script that names PowerShell counts too, as the live wrap's script for a pane's creation
-//! command. Any other program, a runtime directory that does not exist, or a directory on the way that is a symlink or
+//! command, and so does a PowerShell that a caller types into the shell after it starts
+//! (`prepare_typed_powershell`). Any other program, a runtime directory that does not exist, or a directory on the way that is a symlink or
 //! writable by others gets nothing made.
 //!
 //! The PowerShell is `/bin/sh` under that name: what is made is made before the program runs.
@@ -96,6 +97,20 @@ fn a_powershell_that_a_shell_script_runs_finds_them_too() -> TestResult {
         run_command(command)?;
         assert_owner_only_directories(&runtime, &MUTEX_DIRECTORIES, &script)?;
     }
+    Ok(())
+}
+
+#[test]
+fn a_powershell_typed_into_the_shell_finds_them_before_the_shell_starts() -> TestResult {
+    let dir = tempfile::tempdir()?;
+    let runtime = runtime_directory(dir.path())?;
+    let shell = Command::new("/bin/sh")
+        .env("XDG_RUNTIME_DIR", &runtime)
+        .env("TMPDIR", &runtime);
+    ngterm_pty::prepare_typed_powershell(&shell, b"echo hi\n");
+    assert!(!runtime.join(".dotnet").exists(), "a line that runs no PowerShell");
+    ngterm_pty::prepare_typed_powershell(&shell, b"/usr/local/bin/pwsh -NoLogo\r");
+    assert_owner_only_directories(&runtime, &MUTEX_DIRECTORIES, "a typed PowerShell")?;
     Ok(())
 }
 

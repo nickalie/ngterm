@@ -790,6 +790,9 @@ impl Pane {
     /// [`crate::PaneEvent::Exited`] (a command that is not found ends with status 127 instead, 1 under `cmd.exe`).
     pub fn launch(launch: &Launch, host: &Host, config: &PaneConfig) -> Result<Self, PaneError> {
         let prepared = host.prepare(launch, &ProcessEnv);
+        if let Some(typed) = prepared.initial_input.as_deref().filter(|_| launch.painter.is_none()) {
+            ngterm_pty::prepare_typed_powershell(&prepared.command, typed);
+        }
         let mut input = prepared.initial_input.unwrap_or_default();
         let held_input = prepared.pasted_input.map(|pasted| crate::HeldInput {
             pasted,

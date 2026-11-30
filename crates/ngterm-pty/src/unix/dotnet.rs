@@ -11,8 +11,10 @@
 //! without it, .NET uses `$HOME/.dotnet/corefx/Runtime/SharedMemory`. A runtime directory or home that does not exist
 //! is left to .NET, and so is a directory on the way that is a symlink, another user's, or writable by others.
 //! A command gets them when a word of its program or arguments names PowerShell: the launcher and the live wrap put a
-//! pane's PowerShell inside a shell's script (`/bin/sh -c`, a login shell's `eval`, a replay), and the price of a word
-//! that names it without running it is empty owner-only directories. Windows' named mutexes are kernel objects, with
+//! pane's PowerShell inside a shell's script (`/bin/sh -c`, a login shell's `eval`, a live pane's replay), and the
+//! price of a word that names it without running it is empty owner-only directories. A restored pane can also type
+//! its PowerShell into the login shell after it starts, so the caller gives that input to
+//! `crate::prepare_typed_powershell` before the start, and a word of it gets them the same way. Windows' named mutexes are kernel objects, with
 //! no such directory.
 
 use std::ffi::OsStr;
@@ -31,9 +33,20 @@ const OWNER_ONLY: u32 = 0o700;
 
 /// Make .NET's named-mutex directories for `command` when it runs PowerShell.
 pub(super) fn prepare(command: &CommandBuilder) {
-    if !runs_powershell(command.get_argv()) {
-        return;
+    if runs_powershell(command.get_argv()) {
+        make_directories(command);
     }
+}
+
+/// Make .NET's named-mutex directories for `command` when `typed`, the input typed into the shell it runs, runs
+/// PowerShell.
+pub(crate) fn prepare_typed(command: &CommandBuilder, typed: &[u8]) {
+    if runs_powershell(&[String::from_utf8_lossy(typed).into_owned().into()]) {
+        make_directories(command);
+    }
+}
+
+fn make_directories(command: &CommandBuilder) {
     let Some((root, base)) = mutex_root(command) else {
         return;
     };

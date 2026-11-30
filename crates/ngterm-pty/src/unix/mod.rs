@@ -8,6 +8,8 @@
 
 mod actor;
 mod dotnet;
+
+pub(crate) use dotnet::prepare_typed;
 mod fd;
 
 use std::io;

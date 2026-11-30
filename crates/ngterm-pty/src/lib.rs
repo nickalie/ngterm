@@ -7,7 +7,8 @@
 //!   starts run in a job object that kills them all when it closes (what a packaged program starts leaves the job,
 //!   and the job takes it back). It returns the PTY's [`Master`] and the [`Child`].
 //!   On Linux and macOS a PowerShell finds .NET's named-mutex directories made first, so PowerShell processes
-//!   started at once do not race to make them (`unix::dotnet`).
+//!   started at once do not race to make them (`unix::dotnet`); [`prepare_typed_powershell`] makes them for a
+//!   PowerShell that a caller types into the shell after it starts.
 //! - [`Child::killer`]'s [`Killer`] ends the child's tree: on Windows by terminating the job, at any time; on Unix
 //!   by signalling the process group, which is never signalled once the child is reaped (its id may be reused by
 //!   then), so a caller kills the tree before it waits for the child, or the group's survivors live on. On Windows
@@ -223,6 +224,15 @@ pub struct Spawned {
 /// The PTY could not be opened (or, on Windows, the child's job created), or the program could not be started.
 pub fn spawn(command: &Command, size: Size) -> io::Result<Spawned> {
     sys::spawn(command.builder(), size)
+}
+
+/// Make .NET's named-mutex directories in `command`'s environment, as [`spawn`] does for a PowerShell it starts, when
+/// `typed`, the input a caller types into the shell that `command` runs, runs PowerShell. Nothing on Windows.
+pub fn prepare_typed_powershell(command: &Command, typed: &[u8]) {
+    #[cfg(unix)]
+    unix::prepare_typed(&command.builder(), typed);
+    #[cfg(windows)]
+    let _ = (command, typed);
 }
 
 /// portable-pty's errors (`anyhow` ones, its causes joined) as `io::Error`s.
