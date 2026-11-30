@@ -42,13 +42,17 @@ class Child:
         self.process.stdin.write(text + "\n")
         self.process.stdin.flush()
 
-    def pause(self, seconds: float = PAUSE) -> None:
+    def pause(self, seconds: float = PAUSE) -> float:
+        """Stops the group for `seconds` and returns the `time.monotonic()` seconds in which it was surely stopped."""
         os.killpg(self.process.pid, signal.SIGSTOP)
+        start = time.monotonic()
         try:
             self.stopped.touch()
             time.sleep(seconds)
         finally:
+            end = time.monotonic()
             os.killpg(self.process.pid, signal.SIGCONT)
+        return end - start
 
 
 @contextmanager
@@ -130,11 +134,12 @@ def test_a_stop_of_the_process_does_not_advance_the_clock(tmp_path: Path) -> Non
     """
     with child(body, tmp_path) as proc:
         before, wall_before = map(float, proc.line().split())
-        proc.pause()
+        stopped = proc.pause()
         proc.send("go")
         after, wall_after = map(float, proc.line().split())
     assert wall_after - wall_before >= PAUSE
-    assert after - before <= clock.STOP_GRACE + LATE
+    # The child's run time around the stop counts on the clock, and on a starved host it is long.
+    assert after - before <= wall_after - wall_before - stopped + clock.STOP_GRACE + LATE
 
 
 # The server replies when the test releases it, after the client's first wait after the SIGCONT.
