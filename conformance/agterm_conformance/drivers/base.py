@@ -255,7 +255,8 @@ class Driver(ABC):
     @action
     def click(self, target: str | Element) -> None:
         """The accessibility press. A snapshot whose node the app has since dropped (a hover-only button that the
-        tree showed on the row the pointer left) presses the element drawn in its place, as `frame` reads it."""
+        tree showed on the row the pointer left) presses the one live element with its id and name, as `frame` reads
+        it, wherever that element is drawn."""
         element = self._resolve(target)
         if not self._live(element):
             wanted = _describe(element)
