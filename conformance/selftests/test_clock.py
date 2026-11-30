@@ -10,7 +10,9 @@ import time
 from collections.abc import Callable, Iterator
 from concurrent.futures import Future
 from contextlib import contextmanager, suppress
+from dataclasses import dataclass
 from pathlib import Path
+from typing import Any, TypeVar
 
 import pytest
 from agterm_conformance import clock
@@ -19,9 +21,10 @@ POSIX_ONLY = pytest.mark.skipif(sys.platform == "win32", reason="Windows has no 
 CONFORMANCE = Path(clock.__file__).resolve().parents[1]
 # Longer than each deadline below, as a heat pause of minutes is longer than the harness's 10s deadlines.
 PAUSE = 3.0
-# Room for a loaded host on top of a deadline, for the waits that must still end at it.
+# Room for a loaded host in the child's run time around a stop.
 LATE = 0.4
-REAPED = 3.0
+T = TypeVar("T")
+E = TypeVar("E", bound=BaseException)
 
 
 class Child:
@@ -291,49 +294,106 @@ def timed_once_up(
     monkeypatch.setattr(clock, "communicate", once_up)
 
 
-def test_a_request_with_no_reply_still_times_out_at_its_deadline(tmp_path: Path) -> None:
+@dataclass(frozen=True)
+class Wait:
+    began: float
+    asked: float | None
+    ended: float
+
+
+class Waits:
+    """The real blocking waits under a harness wait, on `clock.monotonic()`, the clock of its deadline.
+
+    On a starved host each wake of the OS comes late by an amount with no bound, thus a real-time upper bound on the
+    whole wait fails at times. What the harness controls is what it asks: each wait asks for no more than the time left,
+    and no wait starts after one that ended past the deadline. `assert_end_at` checks that, which no load can break."""
+
+    def __init__(self) -> None:
+        self.waits: list[Wait] = []
+
+    def wrap(self, wait: Callable[..., Any], asked: Callable[..., float | None]) -> Callable[..., Any]:
+        def recorded(*args: Any, **kwargs: Any) -> Any:
+            seconds, began = asked(*args, **kwargs), clock.monotonic()
+            try:
+                return wait(*args, **kwargs)
+            finally:
+                self.waits.append(Wait(began, seconds, clock.monotonic()))
+
+        return recorded
+
+    def assert_end_at(self, started: float, timeout: float, slack: float = clock.MIN_WAIT) -> None:
+        """`started` is a `clock.monotonic()` read before the harness set its deadline. The deadline is at most
+        `latest`, as the harness set it before its first wait. A wait asks for the time left after the end of the one
+        before it (or `started`) at most, and only a wait that ended before the deadline has a next one. `slack` is the
+        part of a wait that the harness asks past the deadline by design."""
+        assert self.waits, "the harness did not wait"
+        latest = self.waits[0].began + timeout
+        before = started
+        for index, wait in enumerate(self.waits):
+            assert wait.asked is not None, f"wait {index} has no timeout"
+            assert before + wait.asked <= latest + slack, f"wait {index} asked {wait.asked}s past the deadline"
+            if index < len(self.waits) - 1:
+                assert wait.ended < latest, f"wait {index} ended past the deadline and the harness waited again"
+            before = wait.ended
+
+
+def test_a_request_with_no_reply_still_times_out_at_its_deadline(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    import socket
+
     from agterm_conformance import transport
     from agterm_conformance.client import Client, ClientTimeout
 
+    waits = Waits()
+    for kind in (socket.socket, transport.PipeConnection):
+        monkeypatch.setattr(kind, "recv", waits.wrap(kind.recv, lambda sock, *_: sock.gettimeout()))
     path = tmp_path / "control.sock"
     listener = transport.Listener(path)
     try:
-        started = time.monotonic()
+        started, wall = clock.monotonic(), time.monotonic()
         with pytest.raises(ClientTimeout):
             Client(path, tmp_path, timeout=1.0).request("version")
-        took = time.monotonic() - started
+        took, wall_took = clock.monotonic() - started, time.monotonic() - wall
     finally:
         listener.close()
-    assert 1.0 <= took < 1.0 + LATE
+    assert took >= 1.0 and wall_took >= 1.0
+    waits.assert_end_at(started, 1.0)
 
 
-def test_a_wait_that_never_holds_still_times_out_at_its_deadline() -> None:
+def test_a_wait_that_never_holds_still_times_out_at_its_deadline(monkeypatch: pytest.MonkeyPatch) -> None:
+    from agterm_conformance import wait
     from agterm_conformance.wait import WaitTimeout, wait_until
 
-    started = time.monotonic()
+    waits = Waits()
+    monkeypatch.setattr(wait, "_pause", waits.wrap(wait._pause, lambda seconds: seconds))
+    started, wall = clock.monotonic(), time.monotonic()
     with pytest.raises(WaitTimeout):
         wait_until(lambda: False, timeout=0.6)
-    assert 0.6 <= time.monotonic() - started < 0.6 + LATE
+    assert clock.monotonic() - started >= 0.6 and time.monotonic() - wall >= 0.6
+    # A poll waits its whole interval, also the last one before the deadline.
+    waits.assert_end_at(started, 0.6, slack=wait.POLL_INTERVAL)
 
 
 def killed_at_timeout(
     monkeypatch: pytest.MonkeyPatch, argv: list[str], ready: Path, timeout: float, **popen: object
-) -> tuple[float, float, subprocess.TimeoutExpired]:
-    """`clock.run(argv, timeout)` once the command touched `ready`: the `clock.monotonic()` seconds from the start
-    of the timeout to the one kill, the seconds from the kill to the raise, and the error. The spawn before the
-    timeout is not in them, as `timed_once_up` says. A command in a session of its own
-    loses its whole process group at the end."""
+) -> tuple[subprocess.Popen[str], subprocess.TimeoutExpired]:
+    """`clock.run(argv, timeout)` once the command touched `ready`: the command and the error. It checks that the one
+    kill came at the timeout, from its start, as `Waits` says. The spawn before the timeout is not in it, as
+    `timed_once_up` says. A command in a session of its own loses its whole process group at the end."""
     spans: list[float] = []
-    kills: list[float] = []
-    pids: list[int] = []
+    processes: list[subprocess.Popen[str]] = []
+    waits = Waits()
 
     def timed(process: subprocess.Popen[str]) -> None:
-        pids.append(process.pid)
+        processes.append(process)
         started, kill = clock.monotonic(), process.kill
+        communicate = waits.wrap(process.communicate, lambda _input=None, timeout=None: timeout)
+        process.communicate = communicate  # type: ignore[method-assign]
 
         def timed_kill() -> None:
-            kills.append(clock.monotonic())
-            spans.append(kills[-1] - started)
+            spans.append(clock.monotonic() - started)
+            waits.assert_end_at(started, timeout)
             kill()
 
         monkeypatch.setattr(process, "kill", timed_kill)
@@ -342,22 +402,23 @@ def killed_at_timeout(
     try:
         with pytest.raises(subprocess.TimeoutExpired) as raised:
             clock.run(argv, timeout, capture_output=True, text=True, **popen)
-        raised_at = clock.monotonic()
     finally:
         if popen.get("start_new_session"):
-            for pid in pids:
+            for process in processes:
                 with suppress(ProcessLookupError):
-                    os.killpg(pid, signal.SIGKILL)
+                    os.killpg(process.pid, signal.SIGKILL)
     (span,) = spans
-    return span, raised_at - kills[0], raised.value
+    assert span >= timeout
+    (process,) = processes
+    return process, raised.value
 
 
 def test_a_command_that_outlives_its_timeout_is_killed_at_it(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> None:
     ready = tmp_path / "ready"
     body = "import pathlib, sys, time; print('up', flush=True); pathlib.Path(sys.argv[1]).touch(); time.sleep(30)"
-    span, reaped, error = killed_at_timeout(monkeypatch, [sys.executable, "-c", body, os.fspath(ready)], ready, 1.0)
-    assert 1.0 <= span < 1.0 + LATE
-    assert reaped < REAPED
+    process, error = killed_at_timeout(monkeypatch, [sys.executable, "-c", body, os.fspath(ready)], ready, 1.0)
+    # Reaped, and by the kill: a run that waited for the command's own end would see it exit with 0.
+    assert process.returncode == (-signal.SIGKILL if clock.POSIX else 1)
     assert error.timeout == 1.0
     assert text(error.output).strip() == "up"
 
@@ -368,12 +429,12 @@ def test_a_command_whose_descendant_holds_its_output_is_killed_at_its_timeout(
 ) -> None:
     ready, ended = tmp_path / "ready", tmp_path / "ended"
     script = 'echo up; (sleep 30; touch "$2") & touch "$1"; sleep 30'
-    span, reaped, error = killed_at_timeout(
+    process, error = killed_at_timeout(
         monkeypatch, ["sh", "-c", script, "sh", os.fspath(ready), os.fspath(ended)], ready, 1.0, start_new_session=True
     )
+    # The descendant touches `ended` and then closes the pipes: a run that waited for them would find it.
     assert not ended.exists(), "the run waited for the descendant that holds the pipes"
-    assert 1.0 <= span < 1.0 + LATE
-    assert reaped < REAPED, "the run waited for the pipes after the kill"
+    assert process.returncode == -signal.SIGKILL
     assert text(error.output).strip() == "up"
 
 
@@ -402,27 +463,43 @@ def text(output: str | bytes | None) -> str:
     return output.decode() if isinstance(output, bytes) else output or ""
 
 
-def test_a_process_wait_a_queue_get_and_a_future_time_out_at_their_deadline() -> None:
+def times_out_at_deadline(timed_out: Callable[[], T], waits: Waits, timeout: float) -> T:
+    """`timed_out()` ends past `timeout`, never before it, and its waits end at the deadline, as `Waits` says."""
+    started, wall = clock.monotonic(), time.monotonic()
+    result = timed_out()
+    assert clock.monotonic() - started >= timeout and time.monotonic() - wall >= timeout
+    waits.assert_end_at(started, timeout)
+    return result
+
+
+def test_a_process_wait_a_queue_get_and_a_future_time_out_at_their_deadline(monkeypatch: pytest.MonkeyPatch) -> None:
     import queue
+
+    def raises(error: type[E], call: Callable[[], object]) -> Callable[[], pytest.ExceptionInfo[E]]:
+        def timed_out() -> pytest.ExceptionInfo[E]:
+            with pytest.raises(error) as raised:
+                call()
+            return raised
+
+        return timed_out
 
     with subprocess.Popen([sys.executable, "-c", "import time; time.sleep(30)"]) as process:
         try:
-            started = time.monotonic()
-            with pytest.raises(subprocess.TimeoutExpired) as raised:
-                clock.wait_process(process, 0.7)
-            assert 0.7 <= time.monotonic() - started < 0.7 + LATE
+            waits = Waits()
+            process.wait = waits.wrap(process.wait, lambda seconds=None: seconds)  # type: ignore[method-assign]
+            raised = times_out_at_deadline(
+                raises(subprocess.TimeoutExpired, lambda: clock.wait_process(process, 0.7)), waits, 0.7
+            )
             assert raised.value.timeout == 0.7
         finally:
             process.kill()
         assert clock.wait_process(process, 5) != 0
-    started = time.monotonic()
-    with pytest.raises(queue.Empty):
-        clock.queue_get(queue.Queue(), 0.7)
-    assert 0.7 <= time.monotonic() - started < 0.7 + LATE
-    started = time.monotonic()
-    with pytest.raises(TimeoutError):
-        clock.result(Future(), 0.7)
-    assert 0.7 <= time.monotonic() - started < 0.7 + LATE
+    waits, empty = Waits(), queue.Queue[object]()
+    empty.get = waits.wrap(empty.get, lambda timeout=None: timeout)  # type: ignore[method-assign]
+    times_out_at_deadline(raises(queue.Empty, lambda: clock.queue_get(empty, 0.7)), waits, 0.7)
+    waits = Waits()
+    monkeypatch.setattr(clock, "wait_futures", waits.wrap(clock.wait_futures, lambda _futures, seconds: seconds))
+    times_out_at_deadline(raises(TimeoutError, lambda: clock.result(Future(), 0.7)), waits, 0.7)
 
 
 class SteppedTime:
