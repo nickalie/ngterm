@@ -1605,3 +1605,4 @@ tests/ui/test_titlebar.py::test_split_toggle_reads_back_the_split
 tests/ui/test_titlebar.py::test_terminal_zoom_exit_button_ends_the_zoom
 tests/ui/test_welcome.py::test_welcome_offers_both_installs_and_later_dismisses_it
 tests/ui/test_workspace_icon.py::test_a_workspace_icon_click_folds_it_with_the_row_click_setting_off
+tests/ui/test_workspace_icon.py::test_a_workspace_icon_double_click_folds_twice_without_a_rename
