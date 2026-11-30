@@ -103,6 +103,7 @@ on:
       - scripts/ios-sim-runner.sh
       - scripts/ios-privacy-check.sh
       - scripts/ios-coverage.py
+      - scripts/ios-ui-idle-watch.py
       - scripts/ios-legs.py
       - scripts/build-ghostty-vt.sh
       - scripts/lib/native.sh
@@ -425,6 +426,15 @@ jobs:
       - *runner-log
       - *simulator-log
       - *upload-failure-diffs
+      # what scripts/ios-ui-idle-watch.py found when XCTest's wait for the app to be idle timed out, on a job that
+      # passed too: such a test passes minutes late, and nothing else says why
+      - name: upload what the app held when it never went idle
+        if: always() && hashFiles('mobile/ios/build/ui-idle/summary.txt') != ''
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: ios-ui-idle-${{ env.LEG }}
+          path: mobile/ios/build/ui-idle/
+          retention-days: 14
       - name: Passed
         id: passed
         run: echo "passed_${LEG//-/_}=true" >> "$GITHUB_OUTPUT"

@@ -531,17 +531,47 @@ ui_shard_options() {
 
 # The UI plan: a UI test that fails runs once more; report_retried_tests then judges each that passed so, red runs
 # included. Status 0 only when the plan passed and none was flaky.
+#
+# scripts/ios-ui-idle-watch.py watches the runs for XCTest's idle waits that time out (a minute each, with nothing in
+# xcodebuild's output or in a passed test's result to say so). It ends nothing and fails nothing: when one did, the
+# plan's run says how many and in which tests, and mobile/ios/build/ui-idle/ holds what the app held at the first
+# one (the animations on its layers among it), which CI keeps.
 run_ui_plan() {
-  local status=0 options option shard=()
+  local status=0 options option shard=() watcher idle="$BUILD_DIR/ui-idle"
   rm -f "$BUILD_DIR/retried-tests.txt"
+  mkdir -p "$BUILD_DIR"
+  # not an earlier run's: the watcher reads each simulator's bundle while its run writes it, and may end before it
+  # has started
+  rm -rf "${BUILD_DIR:?}/UI-"*.xcresult "${idle:?}"
+  scripts/ios-ui-idle-watch.py --bundles "$BUILD_DIR/UI-*.xcresult" --parent $$ --out "$idle" &
+  watcher=$!
   options="$(ui_shard_options)"
   while IFS= read -r option; do
     [[ -z "$option" ]] || shard+=("$option")
   done <<<"$options"
   run_test_plan UI -retry-tests-on-failure -test-iterations 2 ${shard[@]+"${shard[@]}"} ${ONLY[@]+"${ONLY[@]}"} ||
     status=$?
+  kill "$watcher" 2>/dev/null || true
+  wait "$watcher" 2>/dev/null || true
+  report_idle_timeouts "$idle"
   report_retried_tests "$BUILD_DIR/UI.xcresult" "$BUILD_DIR/retried-tests.txt" || status=1
   return "$status"
+}
+
+# Says what the idle watcher found in $1 (ios-ui-idle-watch.py's summary), as a warning on CI. It only reports: no
+# status of its own.
+report_idle_timeouts() {
+  [[ -s "$1/summary.txt" ]] || return 0
+  local summary
+  summary="$(<"$1/summary.txt")"
+  if [[ "${GITHUB_ACTIONS:-}" == true ]]; then
+    # a workflow command ends at its first newline and decodes %-sequences
+    summary="${summary//%/%25}"
+    echo "::warning title=UI tests waited for an app that never went idle::${summary//$'\n'/%0A}"
+  else
+    echo "build-ios.sh: $summary" >&2
+  fi
+  echo "build-ios.sh: what the app held at the first of them is in $1/" >&2
 }
 
 # The Unit plan's coverage (scripts/ios-coverage.py): summarize reads the profiles the run left in the derived data

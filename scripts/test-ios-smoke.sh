@@ -28,6 +28,20 @@ case "$4" in
     action_smoke
     action_ui
     ;;
+  idle)
+    # a run whose test runner logs two idle waits that timed out, and goes on until the watcher has read them
+    run_test_plan() {
+      local log="$BUILD_DIR/UI-ngterm-tablet.xcresult/Staging/1_Test/Diagnostics/A/B" tries=0
+      mkdir -p "$log"
+      {
+        echo "Test Case '-[NgTermUITests.ChatTests testA]' started (Iteration 1 of 2)."
+        echo "    t =    84.13s App animations complete notification not received, will attempt to continue."
+        echo "    t =   145.34s App animations complete notification not received, will attempt to continue."
+      } >"$log/StandardOutputAndStandardError.txt"
+      until [[ -s "$BUILD_DIR/ui-idle/summary.txt" ]] || ((tries++ >= 150)); do sleep 0.1; done
+    }
+    action_ui
+    ;;
   wrong-class)
     UI_SMOKE_TESTS=(FirstRunTests/testLaunchesOnTheFakeCore)
     action_smoke
@@ -74,6 +88,21 @@ out="$(run filter)" || status=$?
 check "smoke preserves an existing UI filter and succeeds" test "$status" -eq 0
 check "smoke preserves an existing UI filter" \
   test "$out" = "$smoke"$'\n'"$full -only-testing:NgTermUITests/SettingsTests"
+status=0
+(cd "$source_root" && run idle) >"$work/out" 2>"$work/err" || status=$?
+check "idle waits that timed out do not fail the UI plan" test "$status" -eq 0
+check "idle waits that timed out are counted per test" \
+  grep -q 'timed out 2 times.*testA\]: 2' <(tr '\n' ' ' <"$work/err")
+check "the watcher's findings are named" grep -q "what the app held at the first of them is in $work/build/ui-idle/" \
+  "$work/err"
+status=0
+(cd "$source_root" && GITHUB_ACTIONS=true run idle) >"$work/out" 2>"$work/err" || status=$?
+check "on CI they are one warning" \
+  grep -q '^::warning title=UI tests waited for an app that never went idle::.*timed out 2 times.*%0A.*testA\]: 2$' \
+  "$work/out"
+status=0
+(cd "$source_root" && run ui) >"$work/out" 2>"$work/err" || status=$?
+check "a run with no such wait says nothing of them" test ! -s "$work/err"
 for invalid in wrong-class missing-class missing-method; do
   status=0
   run "$invalid" >"$work/out" 2>"$work/err" || status=$?

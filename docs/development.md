@@ -1473,6 +1473,14 @@ scripts/test-ios-e2e.sh [--profile release|debug] [--device phone|tablet] [--evi
   are counts of reads, and a simulator that answers each query a minute late makes them take hours. The tests with
   an owner check on a real machine (`ExportKeyOnAMachineTests`, `KeyPassphraseOnAMachineTests`) set a shorter
   `executionTimeAllowance`.
+- `scripts/ios-ui-idle-watch.py` watches each run of the UI plan for XCTest's idle waits that time out ("App
+  animations complete notification not received", a minute each): they still happen on the iPad simulator now and
+  then, and a test with them passes minutes late or runs to its allowance with nothing else to say why. The watcher
+  ends nothing and fails nothing. When one timed out, the plan's run says how many did and in which tests (a
+  warning on CI), and `mobile/ios/build/ui-idle/` holds what the app held at the first one of each app process: a
+  sample of the app and of the test runner, and the animations on the app's layers, read through `lldb` (an
+  animation on a layer with speed 0 never ends). CI keeps that directory as `ios-ui-idle-<leg>`, on a job that
+  passed too.
 - Snapshot goldens live in each package's `Tests/*/__Snapshots__/`, one per simulator (`-on-phone`, `-on-tablet`),
   recorded on the pinned runtime, which CI verifies them on. A missing golden is recorded by the run that first
   meets it, which fails; the next run checks it. To re-record the ones that fail, run
