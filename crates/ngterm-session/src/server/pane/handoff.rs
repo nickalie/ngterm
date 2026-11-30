@@ -725,9 +725,10 @@ mod tests {
     }
 
     /// The PTY and program of `pane`, as a handoff passes them (here into this same process).
-    fn taken_over(pane: &Pane) -> (Master, Child) {
+    fn taken_over(pane: &Pane, state: &PaneState) -> (Master, Child) {
         #[cfg(unix)]
         {
+            let _ = state;
             (Master::from_fd(pane.master().unwrap()), Child::adopt(pane.pid()))
         }
         #[cfg(windows)]
@@ -736,14 +737,7 @@ mod tests {
                 crate::server::handoff::Support::of_this_host(),
                 crate::server::handoff::Support::Supported
             );
-            // SAFETY: the layout gate passes on this host (just above).
-            let console = unsafe { pane.console() }.unwrap();
-            let (process, job) = pane.origin();
-            let child = Child::from_handoff(process.try_clone_to_owned().unwrap(), job.try_clone_to_owned().unwrap());
-            (
-                Master::from_handoff(console, ngterm_pty::Size::cells(24, 80), pane.win32_input_mode()).unwrap(),
-                child.unwrap(),
-            )
+            crate::server::handoff::pass_in_this_process(pane, state).unwrap()
         }
     }
 
@@ -797,7 +791,14 @@ mod tests {
         assert_eq!(cut.state.vt, encoding);
         assert_eq!(cut.state.vt_len, cut.vt.len() as u64);
         assert_eq!(cut.state.pid, pane.pid());
-        let imported = Pane::import(&cut.state, &cut.vt, &cut.replies, taken_over(&pane), Limits::default()).unwrap();
+        let imported = Pane::import(
+            &cut.state,
+            &cut.vt,
+            &cut.replies,
+            taken_over(&pane, &cut.state),
+            Limits::default(),
+        )
+        .unwrap();
         // not this server's until activated: a drop before would end nothing
         assert!(imported.handed_over.load(Ordering::Acquire));
         #[cfg(windows)]
@@ -851,7 +852,14 @@ mod tests {
         assert!(pane.freeze());
         pane.quiesce(Duration::from_secs(5)).unwrap();
         let cut = pane.cut(VtEncoding::Binary).unwrap();
-        let imported = Pane::import(&cut.state, &cut.vt, &cut.replies, taken_over(&pane), Limits::default()).unwrap();
+        let imported = Pane::import(
+            &cut.state,
+            &cut.vt,
+            &cut.replies,
+            taken_over(&pane, &cut.state),
+            Limits::default(),
+        )
+        .unwrap();
         drop(imported);
         pane.resume(true);
 
@@ -1009,7 +1017,14 @@ mod tests {
         assert_eq!(cut.state.clipboard_alias_key, Some(alias_key.clone()));
         let size = GridSize { cols: 100, rows: 30 };
         cut.state.size = size;
-        let imported = Pane::import(&cut.state, &cut.vt, &cut.replies, taken_over(&pane), Limits::default()).unwrap();
+        let imported = Pane::import(
+            &cut.state,
+            &cut.vt,
+            &cut.replies,
+            taken_over(&pane, &cut.state),
+            Limits::default(),
+        )
+        .unwrap();
         assert_eq!(
             imported.with_terminal(|terminal| (terminal.cols(), terminal.rows())),
             (size.cols, size.rows)

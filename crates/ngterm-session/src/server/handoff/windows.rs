@@ -285,22 +285,49 @@ pub(super) fn send_handles(
     let mut line = HandlesLine { panes: Vec::new() };
     for pane in panes {
         // SAFETY: the layout gate passed for this process's ConPTY just above.
-        let console = unsafe { pane.console() }?;
-        let (process, job) = pane.origin();
-        check_console(&console)?;
-        line.panes.push(PaneHandles {
-            input: duplicate_into(console.input.as_raw_handle(), target)?,
-            output: duplicate_into(console.output.as_raw_handle(), target)?,
-            signal: duplicate_into(console.console[0].as_raw_handle(), target)?,
-            reference: duplicate_into(console.console[1].as_raw_handle(), target)?,
-            conhost: duplicate_into(console.console[2].as_raw_handle(), target)?,
-            process: duplicate_into(process.as_raw_handle(), target)?,
-            job: duplicate_into(job.as_raw_handle(), target)?,
-            win32_input_mode: pane.win32_input_mode(),
-        });
-        // the local duplicates close here
+        line.panes.push(unsafe { pane_handles(pane, target) }?);
     }
     write_line(stream, &serde_json::to_string(&line).map_err(io::Error::other)?)
+}
+
+/// `pane`'s handles duplicated into `target`, their values there.
+///
+/// # Safety
+///
+/// The layout gate ([`support`]) passed for this process's ConPTY.
+unsafe fn pane_handles(pane: &Pane, target: BorrowedHandle<'_>) -> io::Result<PaneHandles> {
+    // SAFETY: the caller checked the layout gate.
+    let console = unsafe { pane.console() }?;
+    let (process, job) = pane.origin();
+    check_console(&console)?;
+    Ok(PaneHandles {
+        input: duplicate_into(console.input.as_raw_handle(), target)?,
+        output: duplicate_into(console.output.as_raw_handle(), target)?,
+        signal: duplicate_into(console.console[0].as_raw_handle(), target)?,
+        reference: duplicate_into(console.console[1].as_raw_handle(), target)?,
+        conhost: duplicate_into(console.console[2].as_raw_handle(), target)?,
+        process: duplicate_into(process.as_raw_handle(), target)?,
+        job: duplicate_into(job.as_raw_handle(), target)?,
+        win32_input_mode: pane.win32_input_mode(),
+    })
+    // the local duplicates close here
+}
+
+/// `pane`'s PTY and program as a handoff passes them, through the handles' line, here into this same process.
+#[cfg(test)]
+pub(crate) fn pass_in_this_process(pane: &Pane, state: &PaneState) -> io::Result<(Master, Child)> {
+    if let Support::Refused(reason) = support() {
+        return Err(io::Error::other(reason));
+    }
+    // SAFETY: GetCurrentProcess returns a pseudo-handle that needs no closing and is always valid.
+    let this = unsafe { BorrowedHandle::borrow_raw(GetCurrentProcess()) };
+    // SAFETY: the layout gate passed just above.
+    let line = HandlesLine {
+        panes: vec![unsafe { pane_handles(pane, this) }?],
+    };
+    let sent = serde_json::to_string(&line).map_err(io::Error::other)?;
+    let received: HandlesLine = serde_json::from_str(&sent).map_err(io::Error::other)?;
+    rebuild(&received.panes[0], state)
 }
 
 /// The checks after the read (module docs): the handles open, the signal a pipe, the console host a live
@@ -633,6 +660,13 @@ mod tests {
             Ok(_) => panic!("{line} was taken"),
             Err(error) => error.to_string(),
         }
+    }
+
+    #[test]
+    fn an_older_servers_line_reads_as_no_win32_input_mode() {
+        let line = r#"{"panes":[{"input":1,"output":2,"signal":3,"reference":4,"conhost":5,"process":6,"job":7}]}"#;
+        let line: HandlesLine = serde_json::from_str(line).unwrap();
+        assert!(!line.panes[0].win32_input_mode);
     }
 
     #[test]
