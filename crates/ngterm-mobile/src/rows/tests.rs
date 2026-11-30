@@ -447,6 +447,12 @@ fn the_handle_packs_its_current_terminal_and_refuses_with_none() {
     let (terminal, _feed, _out) = ngterm_term::Pane::stream(&crate::pane::config(grid, Arc::new(|| {}))).unwrap();
     let terminal = Arc::new(terminal);
     slot.install(Arc::clone(&terminal), grid);
+    terminal.stall_next_paint();
+    let before_paint = decode(&pane.frame(0).unwrap());
+    assert_eq!(before_paint.flags & FRAME_STALE, FRAME_STALE);
+    assert_eq!((before_paint.cols, before_paint.rows), (0, 0), "no frame made yet");
+
+    terminal.stall_next_paint();
     let decoded = fresh_handle_frame(&pane);
     assert_eq!((decoded.cols, decoded.rows), (10, 2));
 
