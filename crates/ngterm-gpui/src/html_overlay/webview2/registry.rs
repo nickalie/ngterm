@@ -571,13 +571,15 @@ pub fn bury(native: Rc<dyn NativeView>, folder: Option<PathBuf>) {
     send(Job::Bury);
 }
 
-/// Where page `id`'s in-memory profile keeps its folder.
+/// Where page `id`'s in-memory profile keeps its folder; none while the anchor holds it (the next start sweeps it).
 pub fn page_profile_folder(id: Uuid) -> Option<PathBuf> {
     let state_dir = with(|registry| registry.state_dir.clone())?;
-    Some(store::profile_folder(
-        &store::user_data_folder(&state_dir),
-        &store::page_profile(id),
-    ))
+    let profile = store::page_profile(id);
+    #[cfg(windows)]
+    if native::anchors(&profile) {
+        return None;
+    }
+    Some(store::profile_folder(&store::user_data_folder(&state_dir), &profile))
 }
 
 /// Whether a layer the app draws covers `window` (`set_covered`).

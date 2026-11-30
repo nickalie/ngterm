@@ -49,7 +49,7 @@ use wry::{
 
 use super::super::policy::GrantRoot;
 use super::native_view::NativeView;
-use super::{scheme, store};
+use super::scheme;
 
 /// A page's content area in its window, in logical pixels.
 #[derive(Debug, Clone, Copy, PartialEq)]
@@ -1240,8 +1240,8 @@ fn start_clear(profile: &ICoreWebView2Profile2, done: Box<dyn FnOnce(Result<(), 
 /// of its own ([`host_window`]), which no GPUI window's close takes with it.
 ///
 /// The browser process has the same life: it ends a moment after its last web view closes, and a next page then starts
-/// a new one, the seconds of a cold start every time the last page closed. So with no saved store to anchor, an
-/// in-memory profile's anchor keeps the browser for the next page ([`hold_profile`]).
+/// a new one, the seconds of a cold start every time the last page closed. So with no saved store to anchor, the first
+/// in-memory page's profile is anchored and keeps the browser for the next page ([`hold_profile`]).
 struct Anchor {
     profile: String,
     view: WebView,
@@ -1343,18 +1343,28 @@ fn host_window() -> Result<isize, String> {
 }
 
 /// Makes the anchor beside page web view `native`, never before its first load started, since making one waits on
-/// `WebView2` (over a second on CI for the saved store's first): the saved store's for a page on it, else one that only
-/// keeps the browser, unless an anchor already does. Its in-memory profile's name is a page's, so its folder is swept
-/// with theirs.
+/// `WebView2` (over a second on CI for the saved store's first), unless an anchor already keeps the browser
+/// ([`anchor_profile`]).
 fn hold_profile(store: &Store, native: &Native) {
-    let keeper = store::page_profile(uuid::Uuid::nil());
-    let profile = if store.private { &keeper } else { &store.profile };
-    if store.private && ANCHOR.with_borrow(Option::is_some) {
+    let Some(profile) = anchor_profile(store, ANCHOR.with_borrow(Option::is_some)) else {
         return;
-    }
+    };
     if let Err(err) = anchor(profile, store.private, &store.user_data, Some(native.environment())) {
         tracing::warn!(err, "WebView2 could not make the anchor");
     }
+}
+
+/// The profile the anchor beside a page on `store` holds, if one is made (`anchored`: one exists): the page's own.
+/// For an in-memory page, a profile of its own keeps the browser just as well, and a new one would stall it: `WebView2`
+/// made a further in-memory profile beside a loading page in about five seconds on a third of CI's instances, and held
+/// the page's load until then.
+fn anchor_profile(store: &Store, anchored: bool) -> Option<&str> {
+    (!(store.private && anchored)).then_some(store.profile.as_str())
+}
+
+/// Whether the anchor holds profile `profile`, whose folder then stays until the next start sweeps it.
+pub fn anchors(profile: &str) -> bool {
+    ANCHOR.with_borrow(|anchor| anchor.as_ref().is_some_and(|anchor| anchor.profile == profile))
 }
 
 /// Lets the anchor go at the quit without closing it, as the pages' web views are (`registry::shutdown`).
@@ -1364,7 +1374,26 @@ pub fn forget_anchor() {
 
 #[cfg(test)]
 mod tests {
+    use super::super::store;
     use super::*;
+
+    fn store(profile: &str, private: bool) -> Store {
+        Store {
+            environment: None,
+            user_data: std::env::temp_dir(),
+            profile: profile.to_owned(),
+            private,
+        }
+    }
+
+    #[test]
+    fn the_anchor_takes_the_pages_own_profile_and_an_in_memory_one_only_once() {
+        let page = store::page_profile(uuid::Uuid::new_v4());
+        assert_eq!(anchor_profile(&store(&page, true), false), Some(page.as_str()));
+        assert_eq!(anchor_profile(&store(&page, true), true), None);
+        let saved = store::saved_profile(uuid::Uuid::new_v4());
+        assert_eq!(anchor_profile(&store(&saved, false), true), Some(saved.as_str()));
+    }
 
     #[test]
     fn the_browser_switches_copy_the_defaults_of_the_locked_wry() {
