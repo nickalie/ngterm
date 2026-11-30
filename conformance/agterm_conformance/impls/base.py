@@ -353,7 +353,7 @@ def unique_app_id() -> str:
     return f"{DEFAULT_APP_ID}.conformance.i{uuid.uuid4().hex[:12]}"
 
 
-# The variables a local GitHub token is read from (`ngterm-update`'s `github_auth`).
+# The GitHub token variables: an instance never gets the run's, and its release check must ignore them.
 GITHUB_TOKEN_VARIABLES = ("GH_TOKEN", "GITHUB_TOKEN")
 
 
@@ -717,7 +717,7 @@ class Adapter:
         `web_worker_fault` names the fault the Rust build's page worker plays (`web-worker-faults`), kept by relaunches.
         `releases_api` points an instrumented Rust build's release checks at a local stand-in for GitHub's API, kept by
         relaunches. The instance runs from a private install that the updater checks (`make_updatable`), and it gets
-        no GitHub token of the run's, only `github_token` as `GH_TOKEN`.
+        no GitHub token of the run's, only `github_token` as `GH_TOKEN`, which the check must not send.
         """
         self.executable()  # refuses before anything exists
         headless = self.headless

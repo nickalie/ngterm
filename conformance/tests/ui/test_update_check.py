@@ -18,7 +18,6 @@ from agterm_conformance import clock, llvm_profiles
 from agterm_conformance.loopback import serve
 from agterm_conformance.releases_api import (
     API_PATH,
-    FAKE_TOKEN,
     NEWER_RELEASE,
     StandIn,
     rate_limited,
@@ -136,7 +135,6 @@ def test_an_automatic_check_with_no_matching_asset_shows_the_button(launch, ui_f
 @pytest.mark.parametrize(
     ("answers", "low", "high"),
     [
-        # The local token's retry meets the limit too; the alert names the wait of that last answer.
         ([rate_limited], 590, 600),
         ([lambda: too_many_requests(120)], 120, 120),
     ],
@@ -146,7 +144,7 @@ def test_check_for_updates_reports_a_rate_limit_with_the_retry_time(launch, ui_f
     stand_in = StandIn(answers)
     with serve(stand_in.handler()) as server:
         # No automatic check: only the menu's check reaches the stand-in.
-        ctl = launch(releases_api=_url(server), github_token=FAKE_TOKEN, settings={"autoUpdate": False})
+        ctl = launch(releases_api=_url(server), settings={"autoUpdate": False})
         ui = ui_for(ctl)
         ui.menu("Help", "Check for Updates…")
         wait_until(lambda: RELEASE_DOWNLOADS in ui.tree_dump(), timeout=CHECK_TIMEOUT)
@@ -158,7 +156,8 @@ def test_check_for_updates_reports_a_rate_limit_with_the_retry_time(launch, ui_f
     # The alert's heading and body are not in the accessibility tree (QA 1028 Q2). Its body is the check's error,
     # which the app logs with it.
     log = _log(ctl)
-    match = re.search(r"release update failed.*GitHub's API rate limit was reached\. Retry in (\d+) seconds\.", log)
+    match = re.search(r"release update failed.*GitHub's API rate limit was reached\. Retry in (\d+) seconds or use Release Downloads\.", log)
     assert match, log
     assert low <= int(match.group(1)) <= high, match.group(0)
+    assert stand_in.count() == 1
     assert DEFERRED not in log

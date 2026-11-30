@@ -40,10 +40,6 @@ def release(metadata: dict | None = None) -> Answer:
     return 200, {"Content-Type": "application/json"}, json.dumps(metadata or OLD_RELEASE).encode()
 
 
-def bad_credentials() -> Answer:
-    return 401, {}, b'{"message": "Bad credentials"}'
-
-
 @dataclass(frozen=True)
 class Request:
     path: str

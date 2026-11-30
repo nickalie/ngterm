@@ -11,7 +11,6 @@
 mod download;
 #[cfg(any(test, feature = "fakes"))]
 pub mod fakes;
-mod github_auth;
 mod install;
 mod privileged;
 pub mod release_asset;
@@ -25,7 +24,7 @@ use std::path::{Path, PathBuf};
 
 use semver::Version;
 
-pub use download::{Release, Source, Trigger};
+pub use download::{Release, Source};
 pub use install::Prepared;
 pub use privileged::{PrivilegedInstall, PromptOutcome, TerminalInstall, TerminalStatus};
 

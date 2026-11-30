@@ -73,128 +73,91 @@ fn test_agent() -> ureq::Agent {
 
 const LIMITED: &str = "403 Forbidden\r\nX-RateLimit-Remaining: 0\r\nX-RateLimit-Reset: 0";
 
+fn limit_text(wait: &str) -> String {
+    format!("GitHub's API rate limit was reached. Retry {wait} or use Release Downloads.")
+}
+
 #[test]
-fn a_success_or_unrelated_refusal_never_reads_credentials() {
+fn each_answer_comes_from_one_anonymous_request() {
     for (status, success) in [
         ("200 OK", true),
         ("403 Forbidden", false),
         ("429 Too Many Requests", false),
         ("403 Forbidden\r\nX-RateLimit-Remaining: 3", false),
         ("403 Forbidden\r\nX-RateLimit-Remaining: 0\r\nRetry-After: 60", false),
+        (LIMITED, false),
+        ("429 Too Many Requests\r\nX-RateLimit-Remaining: 0", false),
     ] {
         let server = Server::new(vec![status]);
-        let result = metadata_response(&test_agent(), &server.url, || panic!("must not read credentials"));
-        assert_eq!(result.is_ok(), success);
-        assert!(!server.finish()[0].contains("authorization:"));
-    }
-}
-
-#[test]
-fn only_the_single_retry_carries_authorization() {
-    for status in [LIMITED, "429 Too Many Requests\r\nX-RateLimit-Remaining: 0"] {
-        let server = Server::new(vec![status, "200 OK"]);
-        assert!(metadata_response(&test_agent(), &server.url, || Some("test-token".into())).is_ok());
+        assert_eq!(
+            metadata_response(&test_agent(), &server.url).is_ok(),
+            success,
+            "{status}"
+        );
         let requests = server.finish();
-        assert!(!requests[0].contains("authorization:"));
-        assert!(requests[1].contains("authorization: bearer test-token\r\n"));
+        assert!(!requests[0].contains("authorization:"), "{status}");
+        assert!(requests[0].contains("accept: application/vnd.github+json\r\n"));
+        assert!(requests[0].contains("user-agent: ngterm/"));
     }
 }
 
 #[test]
-fn no_token_and_failed_authentication_stop_with_a_useful_error() {
-    let server = Server::new(vec![LIMITED]);
-    let error = metadata_response(&test_agent(), &server.url, || None)
-        .unwrap_err()
-        .to_string();
-    assert_eq!(
-        error,
-        "GitHub's API rate limit was reached. Retry in 0 seconds. Check local GitHub authentication or use Release \
-         Downloads."
+fn a_rate_limited_answer_makes_no_second_authenticated_request() {
+    let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+    listener.set_nonblocking(true).unwrap();
+    let url = format!("http://{}/latest", listener.local_addr().unwrap());
+    let request = std::thread::scope(|scope| {
+        let first = scope.spawn(|| serve(&listener, LIMITED));
+        let error = metadata_response(&test_agent(), &url).unwrap_err();
+        assert_eq!(error.to_string(), limit_text("in 0 seconds"));
+        first.join().unwrap()
+    });
+    assert!(!request.contains("authorization:"));
+    assert!(
+        matches!(listener.accept(), Err(e) if e.kind() == std::io::ErrorKind::WouldBlock),
+        "the check asked again after the limit"
     );
-    server.finish();
-    let refused = "GitHub's API rate limit was reached. Retry in 0 seconds. GitHub refused the local token \
-                   (GH_TOKEN, GITHUB_TOKEN or gh auth token). Check local GitHub authentication or use Release \
-                   Downloads.";
-    for (second, expected) in [
-        ("401 Unauthorized", refused),
-        ("403 Forbidden", refused),
-        (
-            LIMITED,
-            "GitHub's API rate limit was reached. Retry in 0 seconds. Check local GitHub authentication or use \
-             Release Downloads.",
-        ),
-        (
-            "403 Forbidden\r\nRetry-After: 45",
-            "GitHub's API rate limit was reached. Retry in 45 seconds. Check local GitHub authentication or use \
-             Release Downloads.",
-        ),
+}
+
+#[test]
+fn the_limit_text_names_the_wait_and_release_downloads_only() {
+    for (status, expected) in [
+        (LIMITED, limit_text("in 0 seconds")),
+        ("403 Forbidden\r\nRetry-After: 45", limit_text("in 45 seconds")),
         (
             "403 Forbidden\r\n\r\n{\"message\":\"You have exceeded a secondary rate limit.\"}",
-            "GitHub's API rate limit was reached. Retry in 60 seconds. Check local GitHub authentication or use \
-             Release Downloads.",
+            limit_text("in 60 seconds"),
         ),
+        ("403 Forbidden\r\nX-RateLimit-Remaining: 0", limit_text("later")),
     ] {
-        let server = Server::new(vec![LIMITED, second]);
-        let error = metadata_response(&test_agent(), &server.url, || Some("secret-token".into()))
-            .unwrap_err()
-            .to_string();
+        let server = Server::new(vec![status]);
+        let error = metadata_response(&test_agent(), &server.url).unwrap_err().to_string();
+        assert_eq!(server.finish().len(), 1);
         assert_eq!(error, expected);
-        assert_eq!(server.finish().len(), 2);
+        for word in ["token", "gh ", "authentication"] {
+            assert!(!error.to_lowercase().contains(word), "{error}");
+        }
     }
 }
 
 #[test]
-fn metadata_redirects_are_not_followed_even_after_authentication() {
-    let redirect = "302 Found\r\nLocation: http://127.0.0.1:1/must-not-contact";
-    let server = Server::new(vec![redirect]);
+fn metadata_redirects_are_not_followed() {
+    let server = Server::new(vec!["302 Found\r\nLocation: http://127.0.0.1:1/must-not-contact"]);
     assert!(matches!(
-        metadata_response(&test_agent(), &server.url, || panic!("no token")),
+        metadata_response(&test_agent(), &server.url),
         Err(Error::Http(ureq::Error::StatusCode(302)))
     ));
-    server.finish();
-    let server = Server::new(vec![LIMITED, redirect]);
-    assert!(matches!(
-        metadata_response(&test_agent(), &server.url, || Some("test-token".into())),
-        Err(Error::Http(ureq::Error::StatusCode(302)))
-    ));
-    assert_eq!(server.finish().len(), 2);
-}
-
-#[test]
-fn a_credential_that_is_not_a_header_value_is_never_sent() {
-    let server = Server::new(vec![LIMITED]);
-    let error = metadata_response(&test_agent(), &server.url, || Some("bad\ntoken".into()))
-        .unwrap_err()
-        .to_string();
-    assert!(error.contains("rate limit"));
     assert_eq!(server.finish().len(), 1);
 }
 
 #[test]
-fn only_the_github_api_reads_credentials() {
-    assert_eq!(github_only(API, || Some("token".into())), Some("token".into()));
-    assert_eq!(github_only(API, || None), None);
-    assert_eq!(
-        github_only("https://api.github.com/other", || panic!("not GitHub's API")),
-        None
-    );
-    let server = crate::fakes::Server::start().unwrap();
-    assert_eq!(github_only(&server.source().api, || panic!("not GitHub's API")), None);
-}
-
-#[test]
-fn a_source_other_than_github_reports_the_limit_without_credentials() {
+fn a_check_reports_the_limit_after_one_request() {
     let server = crate::fakes::Server::start().unwrap();
     server.route("/latest", LIMITED, "{}");
     let install = crate::tests::installation(std::path::Path::new("/tmp/ngterm"));
-    let error = server
-        .source()
-        .check_with(&install, "0.1.0", &Trust::default(), || {
-            panic!("must not read credentials")
-        })
-        .unwrap_err()
-        .to_string();
-    assert!(error.starts_with("GitHub's API rate limit was reached. Retry in 0 seconds."));
+    let error = server.source().check(&install, "0.1.0", &Trust::default()).unwrap_err();
+    assert_eq!(error.to_string(), limit_text("in 0 seconds"));
+    assert_eq!(error.retry_after(), Some(Duration::ZERO));
     assert_eq!(server.requests(), ["/latest"]);
 }
 
@@ -249,28 +212,25 @@ fn a_limit_gives_the_wait_that_github_asks_for() {
         ("403 Forbidden\r\nRetry-After: soon\r\nX-RateLimit-Reset: 1", 60..=60),
     ] {
         let server = Server::new(vec![status]);
-        let error = metadata_response(&test_agent(), &server.url, || None).unwrap_err();
+        let error = metadata_response(&test_agent(), &server.url).unwrap_err();
         server.finish();
         assert!(error.is_transient(), "{status}");
         let seconds = error.retry_after().expect("the limit gives a wait").as_secs();
         assert!(wait.contains(&seconds), "{status}: {seconds}");
         assert!(
-            error.to_string().contains(&format!(" Retry in {seconds} seconds.")),
+            error.to_string().contains(&format!(" Retry in {seconds} seconds ")),
             "{error}"
         );
     }
     let server = Server::new(vec!["403 Forbidden\r\n\r\n{\"message\":\"Resource not accessible\"}"]);
-    let error = metadata_response(&test_agent(), &server.url, || None).unwrap_err();
+    let error = metadata_response(&test_agent(), &server.url).unwrap_err();
     server.finish();
     assert!(matches!(error, Error::Http(ureq::Error::StatusCode(403))), "{error}");
     let server = Server::new(vec!["403 Forbidden\r\nX-RateLimit-Remaining: 0"]);
-    let error = metadata_response(&test_agent(), &server.url, || None).unwrap_err();
+    let error = metadata_response(&test_agent(), &server.url).unwrap_err();
     server.finish();
     assert_eq!(error.retry_after(), None);
-    assert_eq!(
-        error.to_string(),
-        "GitHub's API rate limit was reached. Check local GitHub authentication or use Release Downloads."
-    );
+    assert_eq!(error.to_string(), limit_text("later"));
 }
 
 #[test]
@@ -298,6 +258,6 @@ fn only_a_limit_a_lost_connection_or_a_server_error_is_transient() {
     let closed = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
     let url = format!("http://{}/latest", closed.local_addr().unwrap());
     drop(closed);
-    let error = metadata_response(&test_agent(), &url, || None).unwrap_err();
+    let error = metadata_response(&test_agent(), &url).unwrap_err();
     assert!(error.is_transient(), "{error:?}");
 }

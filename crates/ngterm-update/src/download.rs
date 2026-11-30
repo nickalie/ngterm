@@ -83,32 +83,13 @@ impl Source {
     }
 
     /// Queries the latest stable release. Never installs prereleases, downgrades or the running version. With a
-    /// trusted signing key, a release without `SHA256SUMS.minisig` is refused. After a primary rate limit, the
-    /// GitHub source retries once with a local token; only a [`Trigger::Manual`] check asks `gh` for it.
+    /// trusted signing key, a release without `SHA256SUMS.minisig` is refused. The request is anonymous: a rate limit
+    /// gives [`Error::RateLimited`] with GitHub's wait.
     ///
     /// # Errors
-    /// Returns network, metadata or incompatible release errors.
-    pub fn check(
-        &self,
-        installation: &Installation,
-        current: &str,
-        trust: &Trust,
-        trigger: Trigger,
-    ) -> Result<Option<Release>, Error> {
-        self.check_with(installation, current, trust, || {
-            crate::github_auth::local_token(trigger)
-        })
-    }
-
-    /// [`Source::check`] with the token lookup that it uses after a rate limit.
-    pub(crate) fn check_with(
-        &self,
-        installation: &Installation,
-        current: &str,
-        trust: &Trust,
-        lookup: impl FnOnce() -> Option<String>,
-    ) -> Result<Option<Release>, Error> {
-        let mut response = metadata_response(&self.agent, &self.api, || github_only(&self.api, lookup))?;
+    /// Returns network, metadata, rate-limit or incompatible release errors.
+    pub fn check(&self, installation: &Installation, current: &str, trust: &Trust) -> Result<Option<Release>, Error> {
+        let mut response = metadata_response(&self.agent, &self.api)?;
         let bytes = bounded_read(response.body_mut().as_reader(), METADATA_LIMIT)?;
         select(
             &serde_json::from_slice(&bytes)?,
@@ -120,28 +101,8 @@ impl Source {
     }
 }
 
-/// Who starts a release check.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum Trigger {
-    /// A background check: it uses only `GH_TOKEN` or `GITHUB_TOKEN`, never `gh`.
-    Automatic,
-    /// A check that the user starts: it can also ask `gh` for its token.
-    Manual,
-}
-
-/// The token lookup runs only for GitHub's own API, so no other source ever gets a local token.
-fn github_only(api: &str, lookup: impl FnOnce() -> Option<String>) -> Option<String> {
-    #[cfg(coverage)]
-    let api = if crate::stand_in::is_api(api) { API } else { api };
-    (api == API).then(lookup).flatten()
-}
-
-fn metadata_request(
-    agent: &ureq::Agent,
-    url: &str,
-    authorization: Option<ureq::http::HeaderValue>,
-) -> Result<ureq::http::Response<ureq::Body>, Error> {
-    let mut request = agent
+fn metadata_response(agent: &ureq::Agent, url: &str) -> Result<ureq::http::Response<ureq::Body>, Error> {
+    let mut response = agent
         .get(url)
         .config()
         .http_status_as_error(false)
@@ -149,37 +110,8 @@ fn metadata_request(
         .build()
         .header("User-Agent", concat!("ngterm/", env!("CARGO_PKG_VERSION")))
         .header("Accept", "application/vnd.github+json")
-        .header("X-GitHub-Api-Version", "2022-11-28");
-    if let Some(value) = authorization {
-        request = request.header("Authorization", value);
-    }
-    Ok(request.call()?)
-}
-
-fn metadata_response(
-    agent: &ureq::Agent,
-    url: &str,
-    credentials: impl FnOnce() -> Option<String>,
-) -> Result<ureq::http::Response<ureq::Body>, Error> {
-    let mut response = metadata_request(agent, url, None)?;
-    if primary_limit(&response)
-        && !response.headers().contains_key("retry-after")
-        && let Some(token) = credentials()
-        && let Ok(mut authorization) = ureq::http::HeaderValue::try_from(format!("Bearer {token}"))
-    {
-        authorization.set_sensitive(true);
-        let wait = limit_wait(&response);
-        response = metadata_request(agent, url, Some(authorization))?;
-        if let Some(error) = rate_limit(&mut response) {
-            return Err(error);
-        }
-        if matches!(response.status().as_u16(), 401 | 403) {
-            return Err(limit_error(
-                wait,
-                " GitHub refused the local token (GH_TOKEN, GITHUB_TOKEN or gh auth token).",
-            ));
-        }
-    }
+        .header("X-GitHub-Api-Version", "2022-11-28")
+        .call()?;
     if let Some(error) = rate_limit(&mut response) {
         return Err(error);
     }
@@ -198,7 +130,7 @@ fn rate_limit(response: &mut ureq::http::Response<ureq::Body>) -> Option<Error> 
     } else {
         return None;
     };
-    Some(limit_error(wait, ""))
+    Some(limit_error(wait))
 }
 
 fn header_seconds(response: &ureq::http::Response<ureq::Body>, name: &str) -> Option<u64> {
@@ -242,12 +174,10 @@ fn server_now(response: &ureq::http::Response<ureq::Body>) -> std::time::SystemT
         .unwrap_or_else(std::time::SystemTime::now)
 }
 
-fn limit_error(wait: Option<Duration>, note: &str) -> Error {
-    let retry = wait.map_or_else(String::new, |wait| format!(" Retry in {} seconds.", wait.as_secs()));
+fn limit_error(wait: Option<Duration>) -> Error {
+    let retry = wait.map_or_else(|| "later".to_owned(), |wait| format!("in {} seconds", wait.as_secs()));
     Error::RateLimited {
-        message: format!(
-            "GitHub's API rate limit was reached.{retry}{note} Check local GitHub authentication or use Release Downloads."
-        ),
+        message: format!("GitHub's API rate limit was reached. Retry {retry} or use Release Downloads."),
         retry_after: wait,
     }
 }

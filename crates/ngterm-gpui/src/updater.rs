@@ -18,7 +18,7 @@ use ngterm_proto::command::SessionCmd;
 use ngterm_proto::{Args, Command, Request};
 use ngterm_update::{
     Installation, Prepared, PrivilegedInstall, PromptOutcome, RELEASES_URL, Source, TerminalInstall, TerminalStatus,
-    Trigger, Trust,
+    Trust,
 };
 
 use crate::chrome::button::Button;
@@ -229,7 +229,6 @@ fn start_check(manual: Option<AnyWindowHandle>, cx: &mut App) {
     updater.cancelled = Some(Arc::clone(&cancelled));
     cx.refresh_windows();
     let Releases { source, trust } = cx.global::<Updater>().releases.clone();
-    let trigger = manual.map_or(Trigger::Automatic, |_| Trigger::Manual);
     let task = cx.spawn(async move |cx| {
         let checked = cx
             .background_spawn({
@@ -238,7 +237,7 @@ fn start_check(manual: Option<AnyWindowHandle>, cx: &mut App) {
                     let _ = installation.cleanup_stale();
                     let trust = trust()?;
                     source
-                        .check(&installation, env!("CARGO_PKG_VERSION"), &trust, trigger)
+                        .check(&installation, env!("CARGO_PKG_VERSION"), &trust)
                         .map(|release| release.map(|release| (release, trust)))
                 }
             })
@@ -1457,7 +1456,7 @@ mod tests {
     #[cfg(target_os = "linux")]
     fn rate_limit_wait(text: &str) -> u64 {
         text.strip_prefix("GitHub's API rate limit was reached. Retry in ")
-            .and_then(|rest| rest.strip_suffix(" seconds. Check local GitHub authentication or use Release Downloads."))
+            .and_then(|rest| rest.strip_suffix(" seconds or use Release Downloads."))
             .and_then(|seconds| seconds.parse().ok())
             .unwrap_or_else(|| panic!("not the rate limit's text: {text:?}"))
     }
