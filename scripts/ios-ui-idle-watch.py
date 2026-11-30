@@ -22,9 +22,10 @@ It examines only the apps of the simulator that the file SIMULATOR_FILE names (b
 simulator's UDID into it), not an app of the same name in another simulator on the Mac. While that file names no
 simulator, it examines no app. Without --simulator-file it examines each app of that name.
 
-It ends when the process PARENT is gone, or at SIGTERM, with the command it runs and each process that command
-started; build-ios.sh ends it when the plan's runs are over. OUT is the caller's to
-empty before a run: a watcher ended as it starts would leave an earlier run's summary there.
+It ends when the process PARENT is gone, or at SIGTERM, with the command it runs and each process in that command's
+process group (lldb's debugserver has a group of its own, and ends when lldb's connection closes); build-ios.sh
+ends it when the plan's runs are over. OUT is the caller's to empty before a run: a watcher ended as it starts would
+leave an earlier run's summary there.
 
 Usage: scripts/ios-ui-idle-watch.py --bundles GLOB --parent PID --out DIR [--app NAME] [--simulator-file FILE]
        scripts/ios-ui-idle-watch.py --self-test
@@ -436,8 +437,6 @@ def sigterm_ends_what_the_watcher_runs(temp, udid, timed_out):
                 time.sleep(0.05)
             with open(held_pid, encoding="utf-8") as started:
                 sleeper = int(started.read())
-            group = os.getpgid(sleeper)
-            watcher.send_signal(signal.SIGTERM)
             watcher.send_signal(signal.SIGTERM)
             ended = watcher.wait(timeout=10)
         finally:
@@ -446,7 +445,7 @@ def sigterm_ends_what_the_watcher_runs(temp, udid, timed_out):
     deadline = time.monotonic() + 5
     while not gone(sleeper):
         if time.monotonic() > deadline:
-            os.killpg(group, signal.SIGKILL)
+            os.kill(sleeper, signal.SIGKILL)
             raise AssertionError("the diagnosis outlived the watcher")
         time.sleep(0.05)
     assert ended == 128 + signal.SIGTERM, ended

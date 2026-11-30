@@ -7,6 +7,7 @@ trap 'rm -rf "${work:?}"' EXIT
 
 sed -n '/^ui_test_classes() {/,/^action_coverage() {/p' "$source_root/scripts/build-ios.sh" |
   sed '$d' >"$work/functions.sh"
+sed -n '/^run_test_plan() {/,/^}/p' "$source_root/scripts/build-ios.sh" >"$work/run-test-plan.sh"
 cat >"$work/run.sh" <<'EOF'
 set -euo pipefail
 source "$1"
@@ -39,7 +40,7 @@ case "$4" in
         echo "    t =   145.34s App animations complete notification not received, will attempt to continue."
       } >"$log/StandardOutputAndStandardError.txt"
       until [[ -s "$BUILD_DIR/ui-idle/summary.txt" ]] || ((tries++ >= 150)); do sleep 0.1; done
-      pgrep -af "ios-ui-idle-watch.py --bundles $BUILD_DIR/" >"$BUILD_DIR/watcher-args" || true
+      ps -axo args= | grep -F "ios-ui-idle-watch.py --bundles $BUILD_DIR/" >"$BUILD_DIR/watcher-args" || true
     }
     action_ui
     ;;
@@ -51,16 +52,46 @@ case "$4" in
     }
     action_ui
     ;;
-  stop)
-    # a process that lives on after the first TERM, as the watcher does when that TERM comes before its exec
+  stop | stop-ignored)
+    # stop: a process that lives on after the first TERM, as the watcher does when that TERM comes before its exec;
+    # stop-ignored: one that ignores each TERM, as the watcher does in its cleanup
+    rm -f "$BUILD_DIR/ready"
     python3 -c 'import signal, sys, time
-signal.signal(signal.SIGTERM, lambda *_: signal.signal(signal.SIGTERM, signal.SIG_DFL))
+if sys.argv[2] == "stop":
+    signal.signal(signal.SIGTERM, lambda *_: signal.signal(signal.SIGTERM, signal.SIG_DFL))
+else:
+    signal.signal(signal.SIGTERM, signal.SIG_IGN)
 open(sys.argv[1], "w").close()
-time.sleep(60)' "$BUILD_DIR/ready" &
+time.sleep(60)' "$BUILD_DIR/ready" "$4" &
     until [[ -e "$BUILD_DIR/ready" ]]; do sleep 0.1; done
+    pid=$!
+    # a stop_background that never ends the process fails the check below, not the whole run
+    (sleep 30 && kill -KILL "$pid" 2>/dev/null) &
     start=$SECONDS
-    stop_background $!
-    echo "$((SECONDS - start))"
+    stop_background "$pid"
+    echo "$((SECONDS - start)) $pid"
+    kill $! 2>/dev/null || true
+    ;;
+  booted)
+    # the real run_test_plan, with the Mac's tools replaced: xcodebuild notes the simulator file as it starts
+    source "$5"
+    NATIVE_ROOT="$BUILD_DIR/native"
+    DERIVED_DATA="$BUILD_DIR/DerivedData"
+    IOS_SIM_PHONE_NAME=phone
+    IOS_SIM_TABLET_NAME=tablet
+    SIMCTL_SECONDS=1
+    mkdir -p "$NATIVE_ROOT/scripts"
+    printf '#!/bin/sh\necho booted-udid\n' >"$NATIVE_ROOT/scripts/setup-ios.sh"
+    chmod +x "$NATIVE_ROOT/scripts/setup-ios.sh"
+    rm -f "$BUILD_DIR/booted-simulator"
+    build_test_plan() { return 0; }
+    simctl_bounded() { return 0; }
+    ios_sim_forget_hardware_keyboard() { return 0; }
+    bound_wallpaper_cache() { return 0; }
+    ios_sim_quiet_keyboard_introduction() { return 0; }
+    report_test_counts() { return 0; }
+    project_xcodebuild() { cat "$BUILD_DIR/booted-simulator" 2>/dev/null || echo "no simulator file"; }
+    run_test_plan UI
     ;;
   wrong-class)
     UI_SMOKE_TESTS=(FirstRunTests/testLaunchesOnTheFakeCore)
@@ -78,7 +109,7 @@ esac
 EOF
 
 run() {
-  bash "$work/run.sh" "$work/functions.sh" "$source_root/mobile/ios" "$work/build" "$1"
+  bash "$work/run.sh" "$work/functions.sh" "$source_root/mobile/ios" "$work/build" "$1" "$work/run-test-plan.sh"
 }
 failures=0
 check() {
@@ -113,12 +144,8 @@ status=0
 check "idle waits that timed out do not fail the UI plan" test "$status" -eq 0
 check "idle waits that timed out are counted per test" \
   grep -q 'timed out 2 times.*testA\]: 2' <(tr '\n' ' ' <"$work/err")
-# run_test_plan writes the booted simulator's UDID into the file that the watcher reads it from
 check "the watcher reads the file that names the simulator under test" \
-  grep -q -- "--simulator-file $work/build/booted-simulator\( \|$\)" "$work/build/watcher-args"
-# shellcheck disable=SC2016
-check "the booted simulator is written into that file" \
-  grep -q 'echo "$udid" >"$BUILD_DIR/booted-simulator"$' "$source_root/scripts/build-ios.sh"
+  grep -qE -- "--simulator-file $work/build/booted-simulator( |$)" "$work/build/watcher-args"
 check "the watcher's findings are named" grep -q "what the app held at the first of them is in $work/build/ui-idle/" \
   "$work/err"
 status=0
@@ -140,8 +167,16 @@ status=0
 (cd "$source_root" && run idle-die) >"$work/out" 2>"$work/err" || status=$?
 check "a run that dies fails" test "$status" -ne 0
 check "a run that dies ends the watcher with it" watcher_gone
+status=0
+out="$(run booted)" || status=$?
+check "the booted simulator is in that file when its run starts" test "$status" -eq 0 -a "$out" = booted-udid
 mkdir -p "$work/build"
-check "a process that a TERM missed is stopped" test "$(run stop)" -lt 10
+read -r took _ <<<"$(run stop)"
+check "a process that a TERM missed is stopped" test "$took" -lt 10
+read -r took pid <<<"$(run stop-ignored)"
+check "a process that ignores TERM is killed after 10 s" test "$took" -ge 9 -a "$took" -lt 15
+process_gone() { ! ps -p "$1" >/dev/null; }
+check "a process that ignores TERM is gone after" process_gone "$pid"
 for invalid in wrong-class missing-class missing-method; do
   status=0
   run "$invalid" >"$work/out" 2>"$work/err" || status=$?
