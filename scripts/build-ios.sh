@@ -531,6 +531,19 @@ ui_shard_options() {
   ((index >= shares)) || die "build-ios.sh: --ui-shard $UI_SHARD, but there are $index UI test classes"
 }
 
+# Ends the background process $1 and waits for it. A TERM that reaches its shell before that runs the command is lost:
+# it gets TERM again every 2 s, and KILL after 10 s.
+stop_background() {
+  local tries=0 state
+  while state="$(ps -o stat= -p "$1" 2>/dev/null)" && [[ -n "$state" && "$state" != Z* ]] && ((tries < 100)); do
+    ((tries % 20)) || kill "$1" 2>/dev/null || true
+    tries=$((tries + 1))
+    sleep 0.1
+  done
+  ((tries < 100)) || kill -KILL "$1" 2>/dev/null || true
+  wait "$1" 2>/dev/null || true
+}
+
 # The UI plan: a UI test that fails runs once more; report_retried_tests then judges each that passed so, red runs
 # included. Status 0 only when the plan passed and none was flaky.
 #
@@ -557,8 +570,7 @@ run_ui_plan() {
   trap "kill $watcher 2>/dev/null || true" EXIT
   run_test_plan UI -retry-tests-on-failure -test-iterations 2 ${shard[@]+"${shard[@]}"} ${ONLY[@]+"${ONLY[@]}"} ||
     status=$?
-  kill "$watcher" 2>/dev/null || true
-  wait "$watcher" 2>/dev/null || true
+  stop_background "$watcher"
   trap - EXIT
   report_idle_timeouts "$idle"
   report_retried_tests "$BUILD_DIR/UI.xcresult" "$BUILD_DIR/retried-tests.txt" || status=1

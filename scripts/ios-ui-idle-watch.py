@@ -19,11 +19,11 @@ and ends nothing. In OUT it keeps:
   seconds: a test that queries the app then waits that long too.
 
 It examines only the apps of the simulator that the file SIMULATOR_FILE names (build-ios.sh writes the booted
-simulator's UDID into it), not an app of the same name in another simulator on the Mac. Without that file it
-examines each app of that name.
+simulator's UDID into it), not an app of the same name in another simulator on the Mac. While that file names no
+simulator, it examines no app. Without --simulator-file it examines each app of that name.
 
-It ends when the process PARENT is gone, or at SIGTERM, with the command it runs; build-ios.sh ends it when the
-plan's runs are over. OUT is the caller's to
+It ends when the process PARENT is gone, or at SIGTERM, with the command it runs and each process that command
+started; build-ios.sh ends it when the plan's runs are over. OUT is the caller's to
 empty before a run: a watcher ended as it starts would leave an earlier run's summary there.
 
 Usage: scripts/ios-ui-idle-watch.py --bundles GLOB --parent PID --out DIR [--app NAME] [--simulator-file FILE]
@@ -149,11 +149,25 @@ def pids(name, simulator=None):
     return matching(done.stdout, name, simulator)
 
 
-def save(out, name, command):
+def held(command, timeout=COMMAND_TIMEOUT):
+    """What `command` prints. It runs in its own process group, which ends with it, at its time limit too."""
+    # a launcher such as xcrun or the lldb shim can leave its child running when only the launcher is killed
+    with subprocess.Popen(
+        command, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True, start_new_session=True
+    ) as process:
+        try:
+            return process.communicate(timeout=timeout)[0]
+        finally:
+            try:
+                os.killpg(process.pid, signal.SIGKILL)
+            except (ProcessLookupError, PermissionError):
+                pass
+
+
+def save(out, name, command, timeout=COMMAND_TIMEOUT):
     """Writes what `command` prints into OUT/name: best effort, a diagnosis never fails the watcher."""
     try:
-        done = subprocess.run(command, capture_output=True, text=True, timeout=COMMAND_TIMEOUT, check=False)
-        text = done.stdout + done.stderr
+        text = held(command, timeout)
     except (OSError, subprocess.SubprocessError) as error:
         text = "couldn't run " + " ".join(command) + ": " + str(error) + "\n"
     with open(os.path.join(out, name), "w", encoding="utf-8") as report:
@@ -339,10 +353,106 @@ def self_test():
         write(named, udid + "\n")
         assert booted(named) == udid
 
+        # with --simulator-file, only that simulator's apps, and none while the file names no simulator
+        found = []
+
+        def find(name, simulator=None):
+            found.append((name, simulator))
+            return [1]
+
+        def examine_with(where, app, apps, running):
+            found.append(("examined", running(app + "UITests-Runner")))
+
+        missing = os.path.join(temp, "no-simulator-yet")
+        assert runners(missing, find)[0]("NgTerm") == [] and not found
+        running, examine = runners(named, find, examine_with)
+        assert running("NgTerm") == [1] and found == [("NgTerm", udid)], found
+        examine(out, "NgTerm", [1])
+        assert found[1:] == [("NgTermUITests-Runner", udid), ("examined", [1])], found
+        found.clear()
+        assert runners(None, find)[0]("NgTerm") == [1] and found == [("NgTerm", None)], found
+
+        # a command that runs too long ends, with what it started
+        start = time.monotonic()
+        save(out, "slow.txt", ["sh", "-c", "sleep 30 & wait"], timeout=0.5)
+        assert time.monotonic() - start < 10
+        with open(os.path.join(out, "slow.txt"), encoding="utf-8") as report:
+            assert "couldn't run" in report.read()
+
+        sigterm_ends_what_the_watcher_runs(temp, udid, timed_out)
+
         # diagnose never fails, whatever tools the host lacks
         diagnose(out, "NoSuchAppOfThisName", [os.getpid()])
         assert os.path.isfile(os.path.join(out, "app-" + str(os.getpid()), "animations.txt"))
     print("ios-ui-idle-watch self-test: ok")
+
+
+WATCHER_UNDER_TEST = """\
+import importlib.util, os, sys
+path, bundles, out, simulator_file, record, held_pid = sys.argv[1:]
+spec = importlib.util.spec_from_file_location("watcher", path)
+watcher = importlib.util.module_from_spec(spec)
+spec.loader.exec_module(watcher)
+def pids(name, simulator=None):
+    with open(record, "a", encoding="utf-8") as calls:
+        calls.write(name + " " + str(simulator) + "\\n")
+    return [4242]
+def diagnose(out, app, apps, running):
+    running(app + "UITests-Runner")
+    watcher.save(out, "held.txt", ["sh", "-c", "sleep 60 & echo $! > " + held_pid + "; wait"])
+watcher.pids = pids
+watcher.diagnose = diagnose
+args = ["--bundles", bundles, "--parent", str(os.getppid()), "--out", out, "--simulator-file", simulator_file]
+sys.exit(watcher.main(args))
+"""
+
+
+def gone(pid):
+    """Whether the process `pid` has ended (a zombie has)."""
+    state = subprocess.run(["ps", "-o", "stat=", "-p", str(pid)], capture_output=True, text=True, check=False)
+    return state.stdout.strip()[:1] in ("", "Z")
+
+
+def sigterm_ends_what_the_watcher_runs(temp, udid, timed_out):
+    """main at SIGTERM ends a diagnosis that runs, the child of a launcher too; it examines only the simulator given."""
+    where = os.path.join(temp, "term")
+    log = os.path.join(where, "UI-x.xcresult", "Staging", "1_Test", "Diagnostics", "A", "B")
+    os.makedirs(log)
+    with open(os.path.join(log, "StandardOutputAndStandardError.txt"), "w", encoding="utf-8") as runner_log:
+        runner_log.write(timed_out)
+    simulator_file = os.path.join(where, "booted-simulator")
+    with open(simulator_file, "w", encoding="utf-8") as named:
+        named.write(udid + "\n")
+    record = os.path.join(where, "calls.txt")
+    held_pid = os.path.join(where, "held.pid")
+    bundles = os.path.join(where, "UI-*.xcresult")
+    out = os.path.join(where, "ui-idle")
+    command = [sys.executable, "-c", WATCHER_UNDER_TEST, os.path.abspath(__file__), bundles, out]
+    with subprocess.Popen(command + [simulator_file, record, held_pid]) as watcher:
+        try:
+            deadline = time.monotonic() + 20
+            while not (os.path.isfile(held_pid) and os.path.getsize(held_pid)):
+                assert watcher.poll() is None and time.monotonic() < deadline, "the diagnosis never started"
+                time.sleep(0.05)
+            with open(held_pid, encoding="utf-8") as started:
+                sleeper = int(started.read())
+            group = os.getpgid(sleeper)
+            watcher.send_signal(signal.SIGTERM)
+            watcher.send_signal(signal.SIGTERM)
+            ended = watcher.wait(timeout=10)
+        finally:
+            if watcher.poll() is None:
+                watcher.kill()
+    deadline = time.monotonic() + 5
+    while not gone(sleeper):
+        if time.monotonic() > deadline:
+            os.killpg(group, signal.SIGKILL)
+            raise AssertionError("the diagnosis outlived the watcher")
+        time.sleep(0.05)
+    assert ended == 128 + signal.SIGTERM, ended
+    with open(record, encoding="utf-8") as calls:
+        said = calls.read().splitlines()
+    assert said == ["NgTerm " + udid, "NgTermUITests-Runner " + udid], said
 
 
 def alive(pid):
@@ -356,8 +466,27 @@ def alive(pid):
 
 
 def stop(signum, frame):
-    # subprocess.run kills its command when SystemExit reaches it: no sample or lldb outlives the watcher
+    # SystemExit goes through held, which kills the process group of a sample or lldb that runs; a TERM sent again
+    # must not cut that short
+    signal.signal(signal.SIGTERM, signal.SIG_IGN)
     sys.exit(128 + signum)
+
+
+def runners(simulator_file, find=None, examine_with=None):
+    """The `running` and `examine` of watch for the simulator that the file `simulator_file` names, if given."""
+    find = find or pids
+    examine_with = examine_with or diagnose
+
+    def running(name):
+        if simulator_file is None:
+            return find(name)
+        simulator = booted(simulator_file)
+        return [] if simulator is None else find(name, simulator)
+
+    def examine(out, app, apps):
+        examine_with(out, app, apps, running=running)
+
+    return running, examine
 
 
 def main(argv):
@@ -373,12 +502,7 @@ def main(argv):
     parser.add_argument("--simulator-file")
     args = parser.parse_args(argv)
 
-    def running(name):
-        return pids(name, booted(args.simulator_file))
-
-    def examine(out, app, apps):
-        diagnose(out, app, apps, running=running)
-
+    running, examine = runners(args.simulator_file)
     return watch(args.bundles, args.out, lambda: alive(args.parent), app=args.app, examine=examine, running=running)
 
 
