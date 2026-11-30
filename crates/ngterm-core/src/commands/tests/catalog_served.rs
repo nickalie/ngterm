@@ -436,3 +436,54 @@ fn an_ended_session_is_published_ended_with_no_pane() {
     assert_eq!(ended.fields.lifecycle, frames::Lifecycle::Ended);
     assert!(ended.panes.is_empty());
 }
+
+/// The frontend's preparer runs before every refresh while a viewer subscribes, an operation's included, and before
+/// a new subscriber's snapshot: a session that `session.new` adds is in the model when it runs, before any frame lists
+/// it, so `ngterm-headless` starts its daemon first. With no subscriber nothing can list it, and it does not run.
+#[test]
+fn the_preparer_runs_before_the_catalog_lists_a_new_session() {
+    let mut fixture = served(0);
+    let calls: Rc<RefCell<Vec<(usize, usize)>>> = Rc::default();
+    let frames: Rc<RefCell<Option<Rc<Wire>>>> = Rc::default();
+    let (seen, wire) = (Rc::clone(&calls), Rc::clone(&frames));
+    fixture.core.prepare_catalog_with(Box::new(move |core| {
+        let sessions = core.library().all_open_sessions().len();
+        let sent = wire.borrow().as_ref().map_or(0, |wire| wire.frames().len());
+        seen.borrow_mut().push((sessions, sent));
+    }));
+    let unseen = committed(&mut fixture, Command::Session(SessionCmd::New), None, Args::default());
+    assert!(unseen.ok, "{unseen:?}");
+    assert!(calls.borrow().is_empty(), "no subscriber: {:?}", calls.borrow());
+
+    let (serial, stream) = adopt(&mut fixture);
+    *frames.borrow_mut() = Some(Rc::clone(&stream));
+    let hello = r#"{"kind":"hello","hello":{"version":1}}"#;
+    fixture.core.catalog_line(serial, hello.as_bytes());
+    assert_eq!(*calls.borrow(), [(2, 0)], "before the hello's answer and its snapshot");
+    calls.borrow_mut().clear();
+    let response = super::catalog_receipts::serve(
+        &mut fixture,
+        Command::Session(SessionCmd::New),
+        None,
+        Args::default(),
+        "new",
+    );
+
+    let created = answered_id(&response).expect("a session");
+    let listed = stream
+        .frames()
+        .iter()
+        .position(|frame| {
+            matches!(frame, CatalogFrame::Delta { change: CatalogChange::SessionAdded { session, .. }, .. }
+                if session.id() == created)
+        })
+        .expect("the new session's delta");
+    let first = calls.borrow().iter().position(|(sessions, _)| *sessions == 3);
+    let first = first.expect("no refresh saw the new session");
+    assert_eq!(
+        calls.borrow()[first].1,
+        listed,
+        "the preparer ran right before the frame that lists the session: {:?}",
+        calls.borrow()
+    );
+}

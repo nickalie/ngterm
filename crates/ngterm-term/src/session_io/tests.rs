@@ -507,6 +507,10 @@ fn a_refused_attach_writes_why_and_ends_the_pane_with_the_clis_status() {
         &crate::PaneConfig::new(SIZE),
     )
     .unwrap();
+    assert!(
+        pane.wait_first_attach(std::time::Duration::from_secs(20)),
+        "a refusal answers the first attach"
+    );
     let status = wait_exit(&pane, &mut Vec::new());
     assert_eq!(status.code, u32::from(EXIT_FAILED));
     assert_eq!(status.signal, None);
@@ -531,7 +535,16 @@ fn a_refused_attach_writes_why_and_ends_the_pane_with_the_clis_status() {
 fn a_pane_that_left_is_not_ended_by_its_attach_failing() {
     let pane = pane();
     let live = Arc::new(Live::new(ReadPause::new(), 1024, true));
+    assert!(!live.wait_first_answer(std::time::Duration::ZERO));
     live.leave();
+    assert!(
+        live.wait_first_answer(std::time::Duration::ZERO),
+        "no attach waits on a pane that left"
+    );
+    assert!(
+        pane.wait_first_attach(std::time::Duration::ZERO),
+        "a pane with no session has no attach to wait for"
+    );
     Reader {
         live,
         shared: Arc::clone(pane.shared()),

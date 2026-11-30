@@ -5,6 +5,9 @@
 //!
 //! - Eager, not lazy: every session wakes ([`Core::wake_session`]), since a session is offered to a viewer only once
 //!   every pane of it has a running daemon (`ngterm_core::remote::tree`), and nobody here ever shows one.
+//! - While a viewer subscribes to the catalog, every refresh syncs first and waits until each live pane started has
+//!   its daemon ([`Panes::prepare_catalog`], [`Pane::wait_first_attach`]), so no viewer is shown a pane before its
+//!   daemon runs.
 //! - A pane's terminal asks for its seed once mounted ([`Core::request_pane_spawn`]) and starts with it, or once the
 //!   core grants it ([`Core::take_spawn_grants`]): a live pane attaches to its daemon in process. Its client leads the
 //!   pty size only while no viewer does: a viewer's attach claims the lead (`ngterm_core::live::lead`), and the grid
@@ -30,6 +33,7 @@ use std::rc::Rc;
 use std::str::FromStr as _;
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
+use std::time::{Duration, Instant};
 
 use ngterm_core::ghostty_config::GhosttyConfig;
 use ngterm_core::ghostty_config::binds::{Action, KeyAction, Mods, PhysicalKey};
@@ -54,6 +58,10 @@ pub const DEFAULT_GRID: (u16, u16) = (80, 24);
 
 /// The cell the grid reports to programs (`TIOCSWINSZ`'s pixel size), in pixels.
 const CELL: (u32, u32) = (8, 16);
+
+/// How long a catalog refresh waits for the daemons of the live panes started (upstream's `ProcessZmxRunner.timeout`,
+/// which bounds its server's create): a session server that does not answer by then holds the refresh no longer.
+const DAEMON_WAIT: Duration = Duration::from_secs(10);
 
 /// What every shell of this instance is told about it, and how its terminals start.
 pub struct PaneEnvironment {
@@ -372,6 +380,10 @@ pub struct Panes {
     scratches: HashMap<Key, Rc<Cell_>>,
     /// The terminals that did not start since the last sync, reported to the core as lost.
     failed: RefCell<Vec<Key>>,
+    /// The live terminals whose first attach was not answered at the last sync, which a catalog refresh waits for.
+    starting: RefCell<Vec<Rc<Cell_>>>,
+    /// A sync before a catalog refresh changed the model, which the caller has not settled yet.
+    unsettled: bool,
 }
 
 impl Panes {
@@ -384,7 +396,21 @@ impl Panes {
             specs: HashMap::new(),
             scratches: HashMap::new(),
             failed: RefCell::new(Vec::new()),
+            starting: RefCell::new(Vec::new()),
+            unsettled: false,
         }
+    }
+
+    /// The sync before a catalog refresh ([`Core::prepare_catalog_with`]); [`Self::take_unsettled`] tells whether it
+    /// changed the model.
+    pub fn prepare_catalog(&mut self, core: &mut Core) {
+        self.unsettled |= self.sync(core);
+        self.wait_daemons();
+    }
+
+    /// Whether a sync before a catalog refresh changed the model since the last call.
+    pub fn take_unsettled(&mut self) -> bool {
+        std::mem::take(&mut self.unsettled)
     }
 
     /// How many terminals are mounted.
@@ -450,7 +476,31 @@ impl Panes {
             self.retain(&layout(core), &held);
             self.sync_scratches(core, &held);
         }
+        // what a later catalog refresh waits for: the attaches still unanswered
+        self.starting.borrow_mut().retain(|cell| {
+            cell.pane
+                .borrow()
+                .as_ref()
+                .is_some_and(|pane| !pane.wait_first_attach(Duration::ZERO))
+        });
         changed
+    }
+
+    /// Waits until each live terminal started and not yet answered has its daemon (module docs).
+    fn wait_daemons(&self) {
+        let deadline = Instant::now() + DAEMON_WAIT;
+        for cell in std::mem::take(&mut *self.starting.borrow_mut()) {
+            let Some(pane) = cell.pane.borrow().clone() else {
+                continue;
+            };
+            let left = deadline.saturating_duration_since(Instant::now());
+            if !pane.wait_first_attach(left) {
+                tracing::warn!(
+                    token = cell.token,
+                    "a live pane's daemon did not answer its first attach in time"
+                );
+            }
+        }
     }
 
     /// Ends the scratches the model dropped and starts the ones it shows without a terminal (module docs). A session
@@ -625,6 +675,9 @@ impl Panes {
         match Pane::launch(launch, &self.environment.host, &config) {
             Ok(pane) => {
                 *cell.pane.borrow_mut() = Some(Rc::new(pane));
+                if live {
+                    self.starting.borrow_mut().push(Rc::clone(cell));
+                }
                 tracing::info!(%session, token = cell.token, live, "headless terminal started");
             }
             Err(error) => {

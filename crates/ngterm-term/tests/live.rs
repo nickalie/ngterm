@@ -589,6 +589,22 @@ fn a_wait_command_keeps_scrollback_after_attached_exit() -> TestResult {
     waiting_command_keeps_output(300)
 }
 
+/// A live pane's first attach is answered once the server runs its session, so a viewer's attach after it (whose gone
+/// guard would otherwise create the session and exit) joins that session.
+#[test]
+fn a_live_panes_first_attach_is_answered_once_its_session_runs() -> TestResult {
+    let live = Live::new()?;
+    let configuration = live.configuration()?;
+    let pane = live.pane(&configuration)?;
+    assert!(pane.wait_first_attach(PATIENCE), "the first attach was never answered");
+    let listed = live.session_host().list()?;
+    assert!(
+        listed.iter().any(|record| record.name == configuration.daemon_name),
+        "{listed:?}"
+    );
+    Ok(())
+}
+
 #[test]
 fn a_live_pane_ends_when_its_session_is_gone() -> TestResult {
     let live = Live::new()?;

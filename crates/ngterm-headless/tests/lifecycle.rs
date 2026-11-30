@@ -266,7 +266,7 @@ fn ready(fixture: &Fixture, child: &mut Running) -> io::Result<Connection> {
 /// On Linux, where the headless e2e coverage is measured (scripts/test-mobile-e2e.sh --coverage): waits until the
 /// first pane of a launch that runs live has failed its attach over the inert session host (the log says both), so
 /// every run of a test quits after that failure, never before it, and an instrumented build's coverage does not vary
-/// with how soon a test ends. Nothing for a launch that does not run live.
+/// with how soon a test ends. Nothing for a launch that started no live pane (one whose sessions all ended).
 fn first_pane_settled(fixture: &Fixture) {
     if !cfg!(target_os = "linux") {
         return;
@@ -274,7 +274,8 @@ fn first_pane_settled(fixture: &Fixture) {
     let deadline = Instant::now() + Duration::from_secs(20);
     loop {
         let log = fixture.log();
-        if !log.contains("this launch runs live") || log.contains("a live pane's attach failed") {
+        let started = log.contains("this launch runs live") && log.contains("live=true");
+        if !started || log.contains("a live pane's attach failed") {
             return;
         }
         assert!(

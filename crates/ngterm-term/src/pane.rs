@@ -680,6 +680,18 @@ impl Pane {
         self.pid
     }
 
+    /// Waits up to `timeout` for a live pane's first attach to be answered: its session then runs on the session
+    /// server (created by this attach or found), or the attach failed and the pane's exit is queued. Whether it was
+    /// answered; true at once for every other pane.
+    #[cfg(feature = "local")]
+    #[must_use]
+    pub fn wait_first_attach(&self, timeout: std::time::Duration) -> bool {
+        match &self.io {
+            Io::Live(live) => live.wait_first_answer(timeout),
+            Io::Pty { .. } | Io::Painted(_) | Io::Stream(_) => true,
+        }
+    }
+
     /// Whether a live pane's session was lost (no attach reached it: the first, or one after its connection ended)
     /// rather than its program ending: read once [`PaneEvent::Exited`] came. False for every other pane.
     #[must_use]

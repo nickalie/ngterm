@@ -812,7 +812,7 @@ fn a_terminal_that_cannot_start_leaves_its_session_ended() {
     let (mut state, _, session) = fixture();
     let window = state.core.library().active_window_id().unwrap();
     let config = ngterm_core::ghostty_config::GhosttyConfig::default();
-    state.panes = Panes::new(
+    *state.panes.borrow_mut() = Panes::new(
         PaneEnvironment {
             socket: "private.sock".into(),
             program_version: "test".into(),
@@ -852,7 +852,7 @@ fn land_and_drain_deliver_real_terminal_reports_then_remove_closed_panes() {
     }
     let config = ngterm_core::ghostty_config::GhosttyConfig::default();
     let (sender, wake) = std::sync::mpsc::channel();
-    state.panes = Panes::new(
+    *state.panes.borrow_mut() = Panes::new(
         PaneEnvironment {
             socket: "private.sock".into(),
             program_version: "test".into(),
@@ -898,7 +898,7 @@ fn a_followers_poll_leaves_the_terminals_to_the_next_task() {
     for poll in polls {
         let (mut state, _, _) = fixture();
         let config = ngterm_core::ghostty_config::GhosttyConfig::default();
-        state.panes = Panes::new(
+        *state.panes.borrow_mut() = Panes::new(
             PaneEnvironment {
                 socket: "private.sock".into(),
                 program_version: "test".into(),
@@ -1162,4 +1162,36 @@ fn a_remotes_conf_edit_reaches_the_next_ssh_without_a_restart() {
         "a torn-down instance stops reading"
     );
     connect_timeout::install(connect_timeout::ConnectTimeouts::default());
+}
+
+/// A catalog line channel that keeps nothing.
+struct Discard;
+
+impl ngterm_core::LineChannel for Discard {
+    fn send(&self, _: Vec<u8>) -> bool {
+        true
+    }
+
+    fn shutdown(&self) {}
+}
+
+/// While a viewer subscribes to the catalog, the terminals follow the model before each refresh: its snapshot comes
+/// after the seeded session's pane started, and `session.new`'s own reply after the new one's, with no land in
+/// between, so the viewer is never shown a pane whose daemon does not run yet.
+#[test]
+fn a_subscribed_catalog_starts_each_terminal_before_it_lists_it() {
+    let (mut state, _main_loop, _) = fixture();
+    state.core.serve_catalog(Uuid::new_v4(), None);
+    let serial = state.core.adopt_catalog_stream(Box::new(Discard));
+
+    state
+        .core
+        .catalog_line(serial, br#"{"kind":"hello","hello":{"version":1}}"#);
+    assert_eq!(state.terminals(), 1, "the seeded session's terminal");
+    let reply = state.handle_request(&request(Command::Session(SessionCmd::New), None, json!({})));
+
+    assert!(reply.response.ok, "{reply:?}");
+    assert_eq!(state.terminals(), 2, "and the new one's");
+    state.teardown();
+    assert_eq!(state.terminals(), 0);
 }

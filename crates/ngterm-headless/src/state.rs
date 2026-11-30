@@ -12,7 +12,9 @@
 //! the viewer presents (asks, program overlays, pages) runs on the viewer. What would be drawn here (banners, sounds,
 //! windows, the welcome) has no display: banners are logged, the rest is dropped.
 
+use std::cell::RefCell;
 use std::panic::{self, AssertUnwindSafe};
+use std::rc::Rc;
 use std::sync::{Arc, Weak};
 use std::time::{Duration, Instant};
 
@@ -142,7 +144,8 @@ struct Armed {
 pub struct HeadlessState {
     pub core: Core,
     poster: Poster,
-    panes: Panes,
+    /// Shared with the core's catalog preparer ([`Panes::prepare_catalog`]).
+    panes: Rc<RefCell<Panes>>,
     phase: Phase,
     armed: Armed,
     /// The last task changed nothing the terminals follow ([`ngterm_core::settles_after`]): [`Self::land`] skips them.
@@ -192,6 +195,14 @@ impl HeadlessState {
     pub fn new(mut core: Core, poster: Poster, panes: Panes) -> Self {
         core.set_presentation_transport(std::rc::Rc::new(ProcessTransport::new(poster.clone())));
         core.set_page_helper_launcher(std::rc::Rc::new(PageHelperProcess::new(poster.clone())));
+        let panes = Rc::new(RefCell::new(panes));
+        let preparing = Rc::clone(&panes);
+        core.prepare_catalog_with(Box::new(move |core| {
+            // a refresh that a sync itself caused finds its panes in line already
+            if let Ok(mut panes) = preparing.try_borrow_mut() {
+                panes.prepare_catalog(core);
+            }
+        }));
         Self {
             core,
             poster,
@@ -244,7 +255,7 @@ impl HeadlessState {
     /// How many terminals run.
     #[must_use]
     pub fn terminals(&self) -> usize {
-        self.panes.len()
+        self.panes.borrow().len()
     }
 
     /// The end of every mutation: commit, arm the loop's timers, take what has no display here.
@@ -278,11 +289,14 @@ impl HeadlessState {
         if std::mem::take(&mut self.unchanged) || self.quitting() {
             return;
         }
-        let before = self.panes.len();
-        let changed = self.panes.sync(&mut self.core);
+        let mut panes = self.panes.borrow_mut();
+        let before = panes.len();
+        let changed = panes.sync(&mut self.core) | panes.take_unsettled();
+        let after = panes.len();
+        drop(panes);
         drop(self.core.take_window_requests());
         self.core.clear_pane_focus_requests();
-        if changed || before != self.panes.len() {
+        if changed || before != after {
             self.settle();
         }
     }
@@ -305,7 +319,8 @@ impl HeadlessState {
             return;
         }
         let mut changed = false;
-        for report in self.panes.drain(session, token) {
+        let reports = self.panes.borrow().drain(session, token);
+        for report in reports {
             changed |= match report {
                 Report::Pane(report) => self.core.report_pane(session, token, &report),
                 Report::Notification { title, body } => self.core.terminal_notification(session, token, &title, &body),
@@ -678,7 +693,7 @@ impl HeadlessState {
     /// Detaches every terminal from its session (after the quit save).
     pub fn teardown(&mut self) {
         drop(self.remotes_watcher.take());
-        self.panes.teardown_all();
+        self.panes.borrow_mut().teardown_all();
     }
 }
 

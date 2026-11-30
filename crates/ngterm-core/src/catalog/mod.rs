@@ -94,12 +94,16 @@ pub(crate) struct Served {
     pub(crate) running: receipts::RunningOperations,
 }
 
+/// What the frontend runs before each catalog refresh ([`Core::prepare_catalog_with`]).
+pub type CatalogPreparer = Box<dyn FnMut(&mut Core)>;
+
 /// The catalog's runtime; [`Self::served`] is `None` on an app with windows.
 #[derive(Default)]
 pub(crate) struct CatalogRuntime {
     pub(crate) served: Option<Served>,
     streams: BTreeMap<u64, Stream>,
     next_serial: u64,
+    prepare: Option<CatalogPreparer>,
 }
 
 impl std::fmt::Debug for CatalogRuntime {
@@ -108,7 +112,7 @@ impl std::fmt::Debug for CatalogRuntime {
             .field("served", &self.served.as_ref().map(|served| &served.hub))
             .field("streams", &self.streams.keys().collect::<Vec<_>>())
             .field("next_serial", &self.next_serial)
-            .finish()
+            .finish_non_exhaustive()
     }
 }
 
@@ -267,9 +271,33 @@ impl Core {
         let Some(catalog_id) = self.catalog.served.as_ref().map(|served| served.catalog_id) else {
             return;
         };
+        if self
+            .catalog
+            .served
+            .as_ref()
+            .is_some_and(|served| served.hub.subscriber_count() > 0)
+        {
+            self.prepare_catalog();
+        }
         let source = self.catalog_source(catalog_id);
         if let Some(served) = self.catalog.served.as_mut() {
             served.hub.refresh(source);
+        }
+    }
+
+    /// Runs `prepare` before each catalog refresh while a viewer subscribes, and before a new subscriber's snapshot.
+    /// `ngterm-headless` starts the daemons of the panes the model added there, so no viewer is shown a pane before its
+    /// daemon runs, as upstream's server starts it inside the command (`ServerPanes.start`): a viewer's attach that
+    /// came first would create the daemon with its gone guard, which exits at once.
+    pub fn prepare_catalog_with(&mut self, prepare: CatalogPreparer) {
+        self.catalog.prepare = Some(prepare);
+    }
+
+    /// Runs the frontend's preparer ([`Core::prepare_catalog_with`]), if it has one.
+    fn prepare_catalog(&mut self) {
+        if let Some(mut prepare) = self.catalog.prepare.take() {
+            prepare(self);
+            self.catalog.prepare.get_or_insert(prepare);
         }
     }
 
@@ -319,6 +347,7 @@ impl Core {
             channel.shutdown();
             return;
         };
+        self.prepare_catalog();
         let source = self.catalog_source(catalog_id);
         let versions = self.catalog_versions();
         let Some(served) = self.catalog.served.as_mut() else {

@@ -38,7 +38,7 @@
 use std::collections::{HashMap, VecDeque};
 use std::path::PathBuf;
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
-use std::sync::{Arc, Condvar, Mutex};
+use std::sync::{Arc, Condvar, Mutex, PoisonError};
 use std::time::Duration;
 
 use ngterm_core::live::support::LiveAttach;
@@ -241,6 +241,9 @@ pub(crate) struct Live {
     metadata: Mutex<ReplyMetadata>,
     /// The pane's terminal shows Kitty graphics.
     kitty_graphics: AtomicBool,
+    /// The first attach was answered (its session created or found, or the attach failed and the pane's end was
+    /// reported), or the pane left.
+    first_answer: (Mutex<bool>, Condvar),
 }
 
 impl Live {
@@ -257,7 +260,25 @@ impl Live {
             next_read: AtomicU64::new(0),
             metadata: Mutex::new(ReplyMetadata::default()),
             kitty_graphics: AtomicBool::new(kitty_graphics),
+            first_answer: (Mutex::new(false), Condvar::new()),
         }
+    }
+
+    /// The first attach was answered, or no attach will come.
+    fn first_answered(&self) {
+        *lock(&self.first_answer.0) = true;
+        self.first_answer.1.notify_all();
+    }
+
+    /// Whether the first attach was answered within `timeout` ([`crate::Pane::wait_first_attach`]).
+    pub(crate) fn wait_first_answer(&self, timeout: Duration) -> bool {
+        let answered = lock(&self.first_answer.0);
+        let (answered, _) = self
+            .first_answer
+            .1
+            .wait_timeout_while(answered, timeout, |answered| !*answered)
+            .unwrap_or_else(PoisonError::into_inner);
+        *answered
     }
 
     fn post(&self, message: Message) {
@@ -407,6 +428,7 @@ impl Live {
     /// let the threads end.
     pub(crate) fn leave(&self) {
         self.leaving.store(true, Ordering::Release);
+        self.first_answered();
         let writer = {
             let mut outbox = lock(&self.outbox);
             outbox.closed = true;
@@ -599,14 +621,21 @@ impl Reader {
     pub(crate) fn run(self) {
         let session = match &self.session {
             Ok(session) => session.clone(),
-            Err(refusal) => return self.lose(refusal),
+            Err(refusal) => {
+                self.lose(refusal);
+                return self.live.first_answered();
+            }
         };
         let client = Client::new(&session.directory).starting(StartOptions::new(&session.executable));
         let attached = client.attach(self.request(&session, Some(session.spec.clone()), Claim::AsAsked));
         let mut attachment = match attached {
             Ok(attachment) => attachment,
-            Err(error) => return self.lose(&Outcome::failed(error.to_string())),
+            Err(error) => {
+                self.lose(&Outcome::failed(error.to_string()));
+                return self.live.first_answered();
+            }
         };
+        self.live.first_answered();
         let mut role = None;
         let mut connection = 0;
         loop {
