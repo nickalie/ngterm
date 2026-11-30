@@ -10,7 +10,8 @@
 #   status before the next prompt; a prompt a Ctrl+C stopped (PowerShell takes one late, on a thread of its own, and
 #   shows its bare PS> in place of the prompt it stopped) is drawn again with its marks before PSReadLine reads, with
 #   the text the wrapped prompt last returned to the shell (PowerShell's own before that, or for text that is only
-#   white space); not in a remote session, whose prompt the shell shows;
+#   white space), so a prompt whose text shows the status shows the last prompt's form, and the D mark the status of
+#   the command before it; not in a remote session, whose prompt the shell shows;
 # - OSC 7 with the working directory, in Ghostty's kitty-shell-cwd form; a Windows path is written with `/` after a
 #   leading one (`/C:/Users/me`), any other path as it is; control characters are left out of the host and the path,
 #   as Ghostty's integrations do (#14859), so a directory's name cannot end the report and start a sequence of its own;
@@ -48,7 +49,7 @@ $global:__NgtermIntegration = & {
         # the status the due prompt read, $null before it read it
         Status   = $null
         # the text the wrapped prompt last returned when the shell ran it, which a redraw shows: running it again could
-        # hang where a Ctrl+C no longer stops it
+        # hang where a Ctrl+C no longer stops it, so a status the stopped prompt read shows only in the D mark
         Text     = $null
         # whether the codex function's program failed, which its caller's $? cannot show
         CodexFailed = $false

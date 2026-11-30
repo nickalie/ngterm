@@ -157,6 +157,48 @@ fn expect_raw_after(client: &mut Client, needle: &[u8], from: usize) -> usize {
     }
 }
 
+/// Read `client` until it shows a prompt at or after the offset `from`: the integration's prompt mark, then `text` and
+/// its input mark, with only what a terminal renders the same between the mark and the text (a carriage return, a
+/// CSI sequence), as Windows' pseudoconsole moves its cursor there when the line editor redraws the screen. Where
+/// the input mark ends.
+fn expect_prompt_after(client: &mut Client, text: &[u8], from: usize) -> usize {
+    let shown = [text, INPUT_MARK].concat();
+    let end = expect_raw_after(client, &shown, from);
+    let start = end - shown.len();
+    let output = &client.output;
+    let mark = output[from..start]
+        .windows(PROMPT_MARK.len())
+        .rposition(|window| window == PROMPT_MARK)
+        .map(|at| from + at + PROMPT_MARK.len());
+    assert!(
+        mark.is_some_and(|mark| only_rendering(&output[mark..start])),
+        "no prompt mark right before {:?} after {from}: {:?}",
+        String::from_utf8_lossy(text),
+        String::from_utf8_lossy(output)
+    );
+    end
+}
+
+/// Whether `bytes` hold only carriage returns and CSI sequences: nothing that shows as text.
+fn only_rendering(mut bytes: &[u8]) -> bool {
+    while let Some((&first, rest)) = bytes.split_first() {
+        bytes = match (first, rest) {
+            (b'\r', _) => rest,
+            (0x1b, [b'[', sequence @ ..]) => {
+                let body = sequence.iter().take_while(|byte| (0x20..=0x3f).contains(*byte)).count();
+                match sequence.get(body) {
+                    Some(0x40..=0x7e) => &sequence[body + 1..],
+                    _ => return false,
+                }
+            }
+            _ => return false,
+        };
+    }
+    true
+}
+
+/// The integration's mark where a prompt starts.
+const PROMPT_MARK: &[u8] = b"\x1b]133;A\x07";
 /// The integration's mark where a prompt's input starts.
 const INPUT_MARK: &[u8] = b"\x1b]133;B\x07";
 /// The cursor query `PSReadLine` sends on Unix once it reads a line, its terminal out of the cooked mode.
@@ -587,12 +629,14 @@ fn a_ctrl_c_during_the_prompt_leaves_the_integrated_prompt() -> TestResult {
     expect_raw_after(&mut client, b"failed> \x1b]133;B\x07", ran);
     wait_for_prompt(&mut client, 2);
     pane.write(b"\x0c")?;
-    let transient = expect_raw_after(&mut client, b"\x1b]133;A\x07transient> \x1b]133;B\x07", ran);
+    let transient = expect_prompt_after(&mut client, b"transient> ", ran);
     type_from(&pane, &mut client, transient, "$global:hold = $true")?;
     let held = expect_raw_after(&mut client, b"\x1b]133;D;0\x07", transient);
     let held = expect_raw_after(&mut client, b"<held>", held);
     pane.write(b"\x03")?;
-    let redrawn = expect_raw_after(&mut client, b"\x1b]133;A\x07failed> \x1b]133;B\x07", held);
+    // the text of the last prompt the shell ran (prompt 2's), not of this one, which would show `ok> `: the redraw does
+    // not run the prompt again, and the D mark before it holds this command's status
+    let redrawn = expect_prompt_after(&mut client, b"failed> ", held);
     assert!(
         find_end(&client.output[..redrawn], b"\x1b]133;D", held).is_none(),
         "the redraw wrote a second D mark: {:?}",
