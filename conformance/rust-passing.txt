@@ -604,6 +604,7 @@ tests/protocol/test_headless_catalog.py::test_a_subscriber_gets_the_snapshot_the
 tests/protocol/test_headless_catalog.py::test_an_ended_session_keeps_its_scratch_until_its_close[headless]
 tests/protocol/test_headless_catalog.py::test_an_operation_runs_once_and_answers_its_receipt[headless]
 tests/protocol/test_headless_catalog.py::test_the_scratch_is_a_live_session_of_its_own_that_a_hide_keeps_and_the_close_ends[headless]
+tests/protocol/test_headless_catalog.py::test_while_a_viewer_subscribes_a_new_pane_answers_and_is_listed_once_its_live_session_runs[headless]
 tests/protocol/test_hud.py::test_hud_and_program_share_one_slot
 tests/protocol/test_hud.py::test_hud_font_size_range[font-high]
 tests/protocol/test_hud.py::test_hud_font_size_range[font-low]

@@ -221,6 +221,63 @@ def test_the_scratch_is_a_live_session_of_its_own_that_a_hide_keeps_and_the_clos
     wait_until(lambda: replaced not in _live_daemons(origin), timeout=30)
 
 
+def _added_daemons(frame):
+    """The live sessions of the panes a catalog change adds: a new session's panes, a split's pane, a scratch."""
+    kind = frame.get("kind")
+    if kind == "session.added":
+        return {pane["daemon"] for pane in frame["session"]["panes"]}
+    if kind == "pane.added":
+        return {frame["pane"]["daemon"]}
+    if kind == "session.changed" and (frame["session"].get("scratch") or {}).get("pane"):
+        return {frame["session"]["scratch"]["pane"]["daemon"]}
+    return set()
+
+
+def _running(origin):
+    return {daemon for daemon, row in _live_daemons(origin).items() if row.get("observation") == "running"}
+
+
+def _added_once_running(origin, stream, request):
+    """Sends `request` while `stream` subscribes, takes the running live sessions as soon as it answers, then reads the
+    catalog to the change that adds its pane: that pane's live session must have run before the answer."""
+    assert_ok(request())
+    running = _running(origin)
+    deadline = clock.monotonic() + 30
+    while (remaining := deadline - clock.monotonic()) > 0:
+        frame = stream.read(remaining)
+        if frame.get("kind") == "ping":
+            stream.send({"kind": "ack"})
+        if added := _added_daemons(frame):
+            assert added <= running, (frame, sorted(running))
+            return added
+    pytest.fail("no catalog change added a pane within 30s")
+
+
+@pytest.mark.covers("catalog.subscribe", "session.new", "session.split", "session.scratch", "live.list",
+                    streams=("catalog.subscribe",))
+def test_while_a_viewer_subscribes_a_new_pane_answers_and_is_listed_once_its_live_session_runs(remote_origin):
+    """A viewer attaches each pane the catalog lists, and an attach that finds no live session makes one that only
+    says the remote session is gone. So while a viewer subscribes, a command that adds a pane (a session, a split, a
+    scratch) answers, and the catalog lists the pane, only once the pane's live session runs."""
+    origin = Ctl(remote_origin.instance)
+    with origin.stream("catalog.subscribe") as stream:
+        assert stream.reply.ok, stream.reply.raw
+        stream.send({"kind": "hello", "hello": {"version": 1}})
+        _frame(stream, "snapshot")
+        sid = None
+
+        def new():
+            nonlocal sid
+            reply = origin.request("session.new", noSelect=True)
+            sid = assert_ok(reply)["id"]
+            return reply
+
+        _added_once_running(origin, stream, new)
+        _added_once_running(origin, stream, lambda: origin.request("session.split", sid, mode="on"))
+        _added_once_running(origin, stream, lambda: origin.request("session.scratch", sid, mode="on"))
+    assert_ok(origin.request("session.close", sid))
+
+
 def _assert_scratch_daemon_name(origin, daemon, identity):
     """Upstream's `scratchDaemonName`: the vocabulary's prefix, `scratch-`, then the identity's 32 lowercase hex
     digits."""
