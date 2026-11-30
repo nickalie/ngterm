@@ -21,6 +21,8 @@
 //!   stops no fresh press. The script's word can lag the host's: a stopped key
 //!   the keymap no longer takes goes back into the page ([`redelivery`]) so it is never lost. That script runs in the
 //!   top frame alone, so a tail typed inside an iframe goes on reaching the frame.
+//! - on Windows, on a page with its JavaScript on, a `window.close()` called before the load ends waits for that end
+//!   (`close_after_load`).
 //!
 //! With the page's JavaScript off (`IsScriptEnabled`), `WebView2` still runs these scripts and nothing of the page's.
 //! The guard script ([`GUARD_SCRIPT`]), in every frame, keeps a page from what the WPE host refuses natively: file
@@ -69,10 +71,21 @@ pub fn page_script(nonce: &str, themed: bool, javascript: bool) -> String {
         typed = typed(),
         keydown = keydown(),
     );
+    if javascript {
+        script.push_str(close_after_load());
+    }
     if themed {
-        let _ = write!(
-            script,
-            r#"  const waiting = new Map();
+        push_bridge(&mut script, javascript);
+    }
+    script.push_str("})();");
+    script
+}
+
+/// The bridge's handler on a themed page: core's relay on a scripted one, then its adapter.
+fn push_bridge(script: &mut String, javascript: bool) {
+    let _ = write!(
+        script,
+        r#"  const waiting = new Map();
   let next = 0;
   listen('message', (event) => {{
     const data = event.data;
@@ -90,16 +103,37 @@ pub fn page_script(nonce: &str, themed: bool, javascript: bool) -> String {
     send('bridge', ',"id":' + id + ',"body":' + text);
   }})}});
 "#
-        );
-        if javascript {
-            script.push_str(&RELAY_SCRIPT.replace(WEBKIT_HANDLER, HANDLER));
-            script.push('\n');
-        }
-        script.push_str(&ADAPTER_SCRIPT.replace(WEBKIT_HANDLER, HANDLER));
+    );
+    if javascript {
+        script.push_str(&RELAY_SCRIPT.replace(WEBKIT_HANDLER, HANDLER));
         script.push('\n');
     }
-    script.push_str("})();");
-    script
+    script.push_str(&ADAPTER_SCRIPT.replace(WEBKIT_HANDLER, HANDLER));
+    script.push('\n');
+}
+
+/// On Windows, a `window.close()` the page calls before its load ends waits for that end. `WebView2` aborts the load
+/// of a document that closes itself (`CONNECTION_ABORTED`, before `WindowCloseRequested`), where `WebKit` finishes it
+/// and then asks for the close (upstream's `webViewDidClose`): a page session's own close held by a pending pick then
+/// showed a failed page. The real `close()` still runs, so Chromium's rule on which windows may close holds.
+fn close_after_load() -> &'static str {
+    #[cfg(not(target_os = "macos"))]
+    {
+        r"  const closeNow = Function.call.bind(window.close);
+  const later = setTimeout;
+  let loaded = false;
+  let asked = false;
+  window.addEventListener('load', () => later(() => { loaded = true; if (asked) closeNow(window); }), true);
+  try {
+    Object.defineProperty(window, 'close', {value: {close() { if (loaded) closeNow(window); else asked = true; }}.close,
+      writable: true, enumerable: true, configurable: true});
+  } catch (error) {}
+"
+    }
+    #[cfg(target_os = "macos")]
+    {
+        ""
+    }
 }
 
 /// Host-specific transports are selected explicitly, so edits to the Windows setup cannot disable macOS.

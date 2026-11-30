@@ -314,6 +314,7 @@ fn browser_child() {
     saved_profile_clear(parent, &native.environment(), dir.path());
     local_protocol_pages(parent, &native.environment(), dir.path());
     close_single_page(parent, &native.environment(), dir.path());
+    close_while_loading(parent, &native.environment(), dir.path());
     network_pages(parent, &native, dir.path(), &reports);
     script_stops_a_live_sequences_keys(parent, &native.environment(), dir.path());
     consumed_keys_stay_off_a_real_page(parent, &native.environment(), dir.path());
@@ -1056,6 +1057,33 @@ fn close_single_page(parent: isize, environment: &ICoreWebView2Environment, dir:
             .ExecuteScript(&HSTRING::from("window.close()"), &handler)
     }
     .unwrap();
+    take_report(&reports, |r| matches!(r, Report::CloseRequested));
+}
+
+/// A page whose script closes it as it loads finishes that load, then asks for its close, as `WebKit` does:
+/// `WebView2` aborted the load (`CONNECTION_ABORTED`) of a document that closed itself.
+fn close_while_loading(parent: isize, environment: &ICoreWebView2Environment, dir: &Path) {
+    let reports = Rc::new(RefCell::new(Vec::new()));
+    let mut closing = spec(parent, dir, &reports);
+    closing.store.environment = Some(environment.clone());
+    closing.store.profile = "coverage-close-loading".into();
+    closing.trusted_document_script = None;
+    closing.text_channel = false;
+    closing.scripts = vec![super::super::bridge::page_script("request:reply", false, true)];
+    closing
+        .text
+        .as_ref()
+        .unwrap()
+        .lock()
+        .unwrap()
+        .replace("<title>Closing</title><script>window.close()</script><p>bye</p>".into());
+    let native = Native::create(&closing).unwrap();
+    native.load_url(&scheme::text_address(uuid::Uuid::new_v4()));
+    let completed = take_report(&reports, |r| matches!(r, Report::Completed { .. }));
+    assert!(
+        matches!(completed, Report::Completed { success: true, .. }),
+        "{completed:?}"
+    );
     take_report(&reports, |r| matches!(r, Report::CloseRequested));
 }
 
