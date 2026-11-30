@@ -1,7 +1,9 @@
 //! .NET's named-mutex directories before a PowerShell starts on a PTY, on Linux and macOS: a program named `pwsh` or
 //! `powershell` finds `.dotnet`, `.dotnet/shm` and `.dotnet/lockfiles`, owner-only, in the runtime directory its
 //! environment names (`XDG_RUNTIME_DIR` on Linux, `TMPDIR` on macOS), so the PowerShell processes a restore starts at
-//! once never race to create them. Any other program, or a runtime directory that does not exist, gets nothing made.
+//! once never race to create them. Without that variable they go in `$HOME/.dotnet/corefx/Runtime/SharedMemory`, as
+//! .NET puts them there. PowerShell run by a `/bin/sh -c` line counts too. Any other program, a runtime directory that
+//! does not exist, or a directory on the way that is a symlink or writable by others gets nothing made.
 //!
 //! The PowerShell is `/bin/sh` under that name: what is made is made before the program runs.
 
@@ -21,11 +23,15 @@ const MUTEX_DIRECTORIES: [&str; 3] = [".dotnet", ".dotnet/shm", ".dotnet/lockfil
 fn run(program: &Path, runtime: &Path) -> TestResult {
     let command = Command::new(program)
         .args(["-c", "exit 0"])
-        .env_clear()
-        .env("PATH", "/usr/bin:/bin")
         .env("XDG_RUNTIME_DIR", runtime)
         .env("TMPDIR", runtime);
-    let Spawned { master, mut child } = ngterm_pty::spawn(&command, Size::cells(24, 80))?;
+    run_command(command)
+}
+
+/// Run `command` to its end on a PTY, with no environment but `PATH` and its own.
+fn run_command(mut command: Command) -> TestResult {
+    command.env.insert(0, ("PATH".into(), "/usr/bin:/bin".into()));
+    let Spawned { master, mut child } = ngterm_pty::spawn(&command.env_clear(), Size::cells(24, 80))?;
     assert!(child.wait()?.success());
     drop(master);
     Ok(())
@@ -47,22 +53,76 @@ fn runtime_directory(dir: &Path) -> TestResult<std::path::PathBuf> {
     Ok(runtime)
 }
 
+fn assert_owner_only_directories(root: &Path, directories: &[&str], what: &str) -> TestResult {
+    for below in directories {
+        let metadata = fs::symlink_metadata(root.join(below))?;
+        assert!(metadata.is_dir(), "{what}: {below} is no directory");
+        assert_eq!(
+            metadata.permissions().mode() & 0o7777,
+            0o700,
+            "{what}: the mode of {below}"
+        );
+    }
+    Ok(())
+}
+
 #[test]
 fn a_powershell_finds_dotnets_mutex_directories_made_owner_only() -> TestResult {
     for name in ["pwsh", "powershell", "PWSH"] {
         let dir = tempfile::tempdir()?;
         let runtime = runtime_directory(dir.path())?;
         run(&shell_named(dir.path(), name)?, &runtime)?;
-        for below in MUTEX_DIRECTORIES {
-            let metadata = fs::symlink_metadata(runtime.join(below))?;
-            assert!(metadata.is_dir(), "{name}: {below} is no directory");
-            assert_eq!(
-                metadata.permissions().mode() & 0o7777,
-                0o700,
-                "{name}: the mode of {below}"
-            );
-        }
+        assert_owner_only_directories(&runtime, &MUTEX_DIRECTORIES, name)?;
     }
+    Ok(())
+}
+
+#[test]
+fn a_powershell_that_a_posix_shell_line_runs_finds_them_too() -> TestResult {
+    let dir = tempfile::tempdir()?;
+    let runtime = runtime_directory(dir.path())?;
+    let pwsh = shell_named(dir.path(), "pwsh")?;
+    let command = Command::new("/bin/sh")
+        .args(["-c", &format!("exec '{}' -c 'exit 0'", pwsh.display())])
+        .env("XDG_RUNTIME_DIR", &runtime)
+        .env("TMPDIR", &runtime);
+    run_command(command)?;
+    assert_owner_only_directories(&runtime, &MUTEX_DIRECTORIES, "sh -c")
+}
+
+#[test]
+fn without_a_runtime_directory_they_go_in_the_home_where_dotnet_puts_them() -> TestResult {
+    let dir = tempfile::tempdir()?;
+    let home = runtime_directory(dir.path())?;
+    let command = Command::new(shell_named(dir.path(), "pwsh")?)
+        .args(["-c", "exit 0"])
+        .env("HOME", &home);
+    run_command(command)?;
+    let base = ".dotnet/corefx/Runtime/SharedMemory";
+    assert_owner_only_directories(
+        &home,
+        &[".dotnet", ".dotnet/corefx", ".dotnet/corefx/Runtime", base],
+        "home",
+    )?;
+    assert_owner_only_directories(&home.join(base), &MUTEX_DIRECTORIES, "home")
+}
+
+#[test]
+fn nothing_is_made_through_a_symlink_or_a_directory_others_can_write() -> TestResult {
+    let dir = tempfile::tempdir()?;
+    let pwsh = shell_named(dir.path(), "pwsh")?;
+    let elsewhere = dir.path().join("elsewhere");
+    fs::create_dir(&elsewhere)?;
+    let linked = runtime_directory(dir.path())?;
+    symlink(&elsewhere, linked.join(".dotnet"))?;
+    run(&pwsh, &linked)?;
+    assert_eq!(fs::read_dir(&elsewhere)?.count(), 0);
+
+    let open = dir.path().join("open");
+    fs::create_dir_all(open.join(".dotnet"))?;
+    fs::set_permissions(open.join(".dotnet"), fs::Permissions::from_mode(0o777))?;
+    run(&pwsh, &open)?;
+    assert_eq!(fs::read_dir(open.join(".dotnet"))?.count(), 0);
     Ok(())
 }
 

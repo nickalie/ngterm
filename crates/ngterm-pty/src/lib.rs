@@ -222,8 +222,6 @@ pub struct Spawned {
 ///
 /// The PTY could not be opened (or, on Windows, the child's job created), or the program could not be started.
 pub fn spawn(command: &Command, size: Size) -> io::Result<Spawned> {
-    #[cfg(unix)]
-    unix::dotnet::prepare(command);
     sys::spawn(command.builder(), size)
 }
 

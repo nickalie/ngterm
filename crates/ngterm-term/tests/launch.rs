@@ -251,6 +251,30 @@ fn a_command_not_waited_for_ends_its_pane() -> TestResult {
     Ok(())
 }
 
+// `ngterm-pty`'s .NET mutex directories reach a login shell that a plain pane runs as a `/bin/sh -c` line
+#[cfg(any(target_os = "linux", target_os = "macos"))]
+#[test]
+fn a_powershell_login_shell_finds_dotnets_mutex_directories() -> TestResult {
+    let dir = tempfile::tempdir()?;
+    let pwsh = dir.path().join("pwsh");
+    std::os::unix::fs::symlink("/bin/sh", &pwsh)?;
+    let runtime = dir.path().join("run");
+    std::fs::create_dir(&runtime)?;
+    let mut launch = launch(None);
+    for key in ["XDG_RUNTIME_DIR", "TMPDIR"] {
+        launch.env.push((key.to_owned(), runtime.display().to_string()));
+    }
+    let pane = Pane::launch(
+        &launch,
+        &host(&pwsh.display().to_string(), None),
+        &PaneConfig::new(SIZE),
+    )?;
+    pane.write(b"exit 0\n")?;
+    assert_eq!(exit_of(&pane).code, 0);
+    assert!(runtime.join(".dotnet/shm").is_dir());
+    Ok(())
+}
+
 #[test]
 fn initial_input_is_typed_into_the_login_shell() -> TestResult {
     let pane = Pane::launch(

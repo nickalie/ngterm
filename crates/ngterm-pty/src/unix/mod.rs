@@ -7,7 +7,7 @@
 //! before its group; on macOS, libnotify's setup finished before the fork.
 
 mod actor;
-pub(crate) mod dotnet;
+mod dotnet;
 mod fd;
 
 use std::io;
@@ -362,6 +362,7 @@ fn openpty_errno(err: &(dyn std::error::Error + 'static)) -> Option<i32> {
 }
 
 pub(crate) fn spawn(builder: CommandBuilder, size: Size) -> io::Result<Spawned> {
+    dotnet::prepare(&builder);
     #[cfg(target_os = "macos")]
     settle_libnotify();
     let pair = retry_clone_race(|| native_pty_system().openpty(size.pty()))?;
