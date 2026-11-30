@@ -7,7 +7,7 @@ import subprocess
 import sys
 import textwrap
 import time
-from collections.abc import Iterator
+from collections.abc import Callable, Iterator
 from concurrent.futures import Future
 from contextlib import contextmanager, suppress
 from pathlib import Path
@@ -135,19 +135,22 @@ def test_a_request_that_a_stop_interrupts_gets_its_reply(tmp_path: Path) -> None
 @POSIX_ONLY
 def test_a_wait_that_a_stop_interrupts_does_not_time_out(tmp_path: Path) -> None:
     body = """
+        import sys
+        from pathlib import Path
         from agterm_conformance.wait import wait_until
 
+        go = Path(sys.argv[1]) / "go"
         polls = 0
 
-        def enough():
+        def released():
             global polls
             polls += 1
-            if polls == 5:
+            if polls == 1:
                 print("polling", flush=True)
-            return polls >= 30
+            return go.exists()
 
         try:
-            wait_until(enough, timeout=3.0)
+            wait_until(released, timeout=3.0)
             print("ok")
         except AssertionError as error:
             print(type(error).__name__, error)
@@ -155,33 +158,89 @@ def test_a_wait_that_a_stop_interrupts_does_not_time_out(tmp_path: Path) -> None
     with child(body, tmp_path) as proc:
         assert proc.line() == "polling"
         proc.pause(PAUSE + 1)
+        release(tmp_path)
         assert proc.line() == "ok"
+
+
+# A command that ends when the test releases it: it has no timed steps, as each wake on a starved host comes late.
+RELEASED = """
+    import os, pathlib, sys, time
+
+    ready, go = map(pathlib.Path, sys.argv[1:])
+    ready.touch()
+    while not go.exists():
+        time.sleep(0.01)
+    print("done", flush=True)
+    os._exit(0)
+"""
 
 
 @POSIX_ONLY
 def test_a_command_that_a_stop_interrupts_does_not_time_out(tmp_path: Path) -> None:
     body = """
-        import sys
+        import sys, time
+        from pathlib import Path
         from agterm_conformance import clock
 
-        steps = "import time\\nfor _ in range(20): time.sleep(0.05)\\nprint('done')"
-        print("started", flush=True)
+        root = Path(sys.argv[1])
+        ready, go = root / "ready", root / "go"
+        communicate = clock.communicate
+
+        def once_up(process, input, seconds):
+            while not ready.exists():
+                time.sleep(0.01)
+            print("started", flush=True)
+            return communicate(process, input, seconds)
+
+        clock.communicate = once_up
+        argv = [sys.executable, str(root / "released.py"), str(ready), str(go)]
         try:
-            print(clock.run([sys.executable, "-c", steps], 3.0, capture_output=True, text=True).stdout.strip())
+            print(clock.run(argv, 3.0, capture_output=True, text=True).stdout.strip())
         except Exception as error:
             print(type(error).__name__, error)
     """
+    (tmp_path / "released.py").write_text(textwrap.dedent(RELEASED))
     with child(body, tmp_path) as proc:
         assert proc.line() == "started"
         time.sleep(0.3)
         proc.pause(PAUSE + 1)
+        release(tmp_path)
         assert proc.line() == "done"
 
 
-def test_a_command_gets_its_input_once_across_slices() -> None:
-    echo = "import sys, time; data = sys.stdin.read(); time.sleep(1.2); print(data)"
-    done = clock.run([sys.executable, "-c", echo], 5, input="once", capture_output=True, text=True)
+def release(tmp_path: Path) -> None:
+    """Lets the child end its wait a moment after the SIGCONT: a deadline that counted the pause has passed then."""
+    time.sleep(0.2)
+    (tmp_path / "go").touch()
+
+
+def test_a_command_gets_its_input_once_across_slices(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> None:
+    ready = tmp_path / "ready"
+    echo = (
+        "import os, pathlib, sys, time; pathlib.Path(sys.argv[1]).touch(); data = sys.stdin.read(); time.sleep(1.2); "
+        "sys.stdout.write(data + '\\n'); sys.stdout.flush(); os._exit(0)"
+    )
+    timed_once_up(monkeypatch, ready)
+    done = clock.run([sys.executable, "-c", echo, os.fspath(ready)], 5, input="once", capture_output=True, text=True)
     assert (done.returncode, done.stdout) == (0, "once\n")
+
+
+def timed_once_up(
+    monkeypatch: pytest.MonkeyPatch, ready: Path, started: Callable[[subprocess.Popen[str]], None] = lambda _: None
+) -> None:
+    """`clock.run` starts its timeout once the command touched `ready`, and then calls `started` with the process:
+    on a starved host the spawn of Python takes some seconds."""
+    communicate = clock.communicate
+
+    def once_up(process: subprocess.Popen[str], input: object, seconds: float | None) -> tuple[object, object]:
+        deadline = time.monotonic() + 120
+        while not ready.exists():
+            assert time.monotonic() < deadline, "the command did not start"
+            time.sleep(0.01)
+        started(process)
+        return communicate(process, input, seconds)
+
+    monkeypatch.setattr(clock, "communicate", once_up)
 
 
 def test_a_request_with_no_reply_still_times_out_at_its_deadline(tmp_path: Path) -> None:
@@ -219,14 +278,9 @@ def killed_at_timeout(
     spans: list[float] = []
     kills: list[float] = []
     pids: list[int] = []
-    communicate = clock.communicate
 
-    def timed(process: subprocess.Popen[str], input: object, seconds: float | None) -> tuple[object, object]:
+    def timed(process: subprocess.Popen[str]) -> None:
         pids.append(process.pid)
-        deadline = time.monotonic() + 30
-        while not ready.exists():
-            assert time.monotonic() < deadline, "the command did not start"
-            time.sleep(0.01)
         started, kill = clock.monotonic(), process.kill
 
         def timed_kill() -> None:
@@ -235,9 +289,8 @@ def killed_at_timeout(
             kill()
 
         monkeypatch.setattr(process, "kill", timed_kill)
-        return communicate(process, input, seconds)
 
-    monkeypatch.setattr(clock, "communicate", timed)
+    timed_once_up(monkeypatch, ready, timed)
     try:
         with pytest.raises(subprocess.TimeoutExpired) as raised:
             clock.run(argv, timeout, capture_output=True, text=True, **popen)
@@ -324,24 +377,53 @@ def test_a_process_wait_a_queue_get_and_a_future_time_out_at_their_deadline() ->
     assert 0.7 <= time.monotonic() - started < 0.7 + LATE
 
 
-def test_a_future_whose_job_raised_a_timeout_raises_it_at_once() -> None:
+class SteppedTime:
+    """`clock.monotonic` for the logic of a wait, free of the host's load: each read moves it by `READ`, and each
+    wait by the seconds it asks."""
+
+    READ = 0.001
+
+    def __init__(self) -> None:
+        self.now = 100.0
+
+    def read(self) -> float:
+        self.now += self.READ
+        return self.now
+
+    def wait(self, seconds: float | None) -> None:
+        self.now += seconds or 0.0
+
+
+@pytest.fixture
+def stepped(monkeypatch: pytest.MonkeyPatch) -> SteppedTime:
+    time_ = SteppedTime()
+    monkeypatch.setattr(clock, "monotonic", time_.read)
+    return time_
+
+
+def test_a_future_whose_job_raised_a_timeout_raises_it_at_once(stepped: SteppedTime) -> None:
     future: Future[None] = Future()
     future.set_exception(TimeoutError("the job's own"))
-    started = time.monotonic()
+    started = clock.monotonic()
     with pytest.raises(TimeoutError, match="the job's own"):
         clock.result(future, 5)
-    assert time.monotonic() - started < LATE
+    assert clock.monotonic() - started < 10 * SteppedTime.READ
 
 
-def test_a_thread_join_ends_at_its_deadline_or_when_the_thread_ends() -> None:
+def test_a_thread_join_ends_at_its_deadline_or_when_the_thread_ends(stepped: SteppedTime) -> None:
     import threading
 
+    class SteppedThread(threading.Thread):
+        def join(self, timeout: float | None = None) -> None:
+            stepped.wait(timeout)
+            super().join(timeout)
+
     stop = threading.Event()
-    thread = threading.Thread(target=stop.wait, daemon=True)
+    thread = SteppedThread(target=stop.wait, daemon=True)
     thread.start()
-    started = time.monotonic()
+    started = clock.monotonic()
     assert not clock.join(thread, 0.7)
-    assert 0.7 <= time.monotonic() - started < 0.7 + LATE
+    assert 0.7 <= clock.monotonic() - started < 0.7 + 10 * SteppedTime.READ
     stop.set()
     assert clock.join(thread, 5)
 
@@ -418,13 +500,15 @@ def test_windows_keeps_the_plain_monotonic_clock() -> None:
     assert abs(clock.monotonic() - time.monotonic()) < 0.1
 
 
-def test_a_windows_wait_takes_all_the_time_left_and_waits_again_when_it_ends_early(monkeypatch) -> None:
+def test_a_windows_wait_takes_all_the_time_left_and_waits_again_when_it_ends_early(
+    monkeypatch: pytest.MonkeyPatch, stepped: SteppedTime
+) -> None:
     monkeypatch.setattr(clock, "POSIX", False)
     asked: list[float | None] = []
 
     def early(seconds: float | None) -> None:
         asked.append(seconds)
-        time.sleep(max(0.0, (seconds or 0) - 0.02))
+        stepped.wait(max(0.0, (seconds or 0) - 0.02))
         raise TimeoutError
 
     deadline = clock.monotonic() + 1.0
