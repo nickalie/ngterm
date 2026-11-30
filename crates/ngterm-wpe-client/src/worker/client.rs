@@ -484,8 +484,21 @@ pub fn probe_system() -> Option<String> {
     probe_image(image.as_raw_fd())
 }
 
+/// How long a probe may make no progress, and how long it may take in all.
+#[derive(Debug, Clone, Copy)]
+struct ProbeBounds {
+    idle: Duration,
+    limit: Duration,
+}
+
+/// A cold load of the engine's libraries under load can take long, but it faults pages in, runs or waits on disk.
+const PROBE_BOUNDS: ProbeBounds = ProbeBounds {
+    idle: Duration::from_secs(5),
+    limit: Duration::from_secs(60),
+};
+
 fn probe_image(image: i32) -> Option<String> {
-    match run_probe(probe_command(image), Duration::from_secs(5)) {
+    match run_probe(probe_command(image), PROBE_BOUNDS) {
         Ok(version) => Some(version),
         Err(error) => {
             tracing::warn!(%error, "cannot probe the system web engine");
@@ -521,11 +534,11 @@ fn probe_command(image: i32) -> Command {
     command
 }
 
-fn run_probe(mut command: Command, timeout: Duration) -> Result<String, String> {
+fn run_probe(mut command: Command, bounds: ProbeBounds) -> Result<String, String> {
     let mut child = command
         .spawn()
         .map_err(|error| format!("cannot start probe: {error}"))?;
-    let waited = wait_for_probe(&mut child, timeout);
+    let waited = wait_for_probe(&mut child, bounds);
     if waited.is_err() {
         let _ = child.kill();
     }
@@ -542,15 +555,59 @@ fn run_probe(mut command: Command, timeout: Duration) -> Result<String, String> 
         .map_err(|error| format!("invalid probe version: {error}; stderr: {stderr}"))
 }
 
-fn wait_for_probe(child: &mut Child, timeout: Duration) -> Result<(), String> {
-    let deadline = Instant::now() + timeout;
+fn wait_for_probe(child: &mut Child, bounds: ProbeBounds) -> Result<(), String> {
+    let start = Instant::now();
+    let mut last = ProcessActivity::read(child.id());
+    let mut active_at = start;
     loop {
         match child.try_wait() {
             Ok(Some(_)) => return Ok(()),
-            Ok(None) if Instant::now() < deadline => std::thread::sleep(Duration::from_millis(10)),
-            Ok(None) => return Err(format!("probe timed out after {timeout:?}")),
+            Ok(None) => {}
             Err(error) => return Err(format!("cannot wait for probe: {error}")),
         }
+        let now = Instant::now();
+        let current = ProcessActivity::read(child.id());
+        if ProcessActivity::progressed(current.as_ref(), last.as_ref()) {
+            active_at = now;
+        }
+        last = current;
+        if now.duration_since(start) >= bounds.limit {
+            return Err(format!("probe timed out after {:?}", bounds.limit));
+        }
+        if now.duration_since(active_at) >= bounds.idle {
+            return Err(format!("probe timed out: no progress for {:?}", bounds.idle));
+        }
+        std::thread::sleep(Duration::from_millis(10));
+    }
+}
+
+/// What `/proc/<pid>/stat` tells of a process's progress: its state, page faults and CPU time.
+#[derive(Debug, Clone, PartialEq, Eq)]
+struct ProcessActivity {
+    state: char,
+    counters: [u64; 4],
+}
+
+impl ProcessActivity {
+    fn read(pid: u32) -> Option<Self> {
+        Self::parse(&std::fs::read_to_string(format!("/proc/{pid}/stat")).ok()?)
+    }
+
+    fn parse(stat: &str) -> Option<Self> {
+        // The command name in parentheses can hold spaces and parentheses itself.
+        let fields: Vec<&str> = stat.get(stat.rfind(')')? + 1..)?.split_whitespace().collect();
+        let state = fields.first()?.chars().next()?;
+        let counter = |index: usize| fields.get(index)?.parse().ok();
+        // minflt, majflt, utime and stime: fields 10, 12, 14 and 15 of proc_pid_stat(5).
+        let counters = [counter(7)?, counter(9)?, counter(11)?, counter(12)?];
+        Some(Self { state, counters })
+    }
+
+    /// A process that runs, waits on disk or moved its counters is alive; one that only sleeps is not.
+    /// An unreadable sample counts as progress: the next `try_wait` sees an exit.
+    fn progressed(current: Option<&Self>, last: Option<&Self>) -> bool {
+        let Some(current) = current else { return true };
+        matches!(current.state, 'R' | 'D') || last.is_none_or(|last| last.counters != current.counters)
     }
 }
 
@@ -1136,20 +1193,99 @@ mod tests {
         )
         .unwrap();
         let image = open_worker(&path).unwrap();
-        let error = run_probe(probe_command(image.as_raw_fd()), Duration::from_secs(1)).unwrap_err();
+        let error = run_probe(probe_command(image.as_raw_fd()), bounds(1000, 10_000)).unwrap_err();
         assert!(error.contains("42"), "{error}");
         assert!(error.contains("undefined symbol: wpe_platform_display_new"), "{error}");
 
         ngterm_host::fakes::write_executable(&path, "#!/bin/sh\necho 'probe still loading' >&2\nexec sleep 10\n")
             .unwrap();
         let image = open_worker(&path).unwrap();
-        let error = run_probe(probe_command(image.as_raw_fd()), Duration::from_millis(100)).unwrap_err();
-        assert!(error.contains("timed out"), "{error}");
+        let started = Instant::now();
+        let error = run_probe(probe_command(image.as_raw_fd()), bounds(300, 10_000)).unwrap_err();
+        assert!(error.contains("timed out: no progress for 300ms"), "{error}");
+        assert!(
+            started.elapsed() < Duration::from_secs(5),
+            "a sleeping probe took {:?}",
+            started.elapsed()
+        );
         assert!(error.contains("probe still loading"), "{error}");
 
         ngterm_host::fakes::write_executable(&path, "#!/bin/sh\necho 2.54.1\n").unwrap();
         let image = open_worker(&path).unwrap();
         assert_eq!(probe_image(image.as_raw_fd()).as_deref(), Some("2.54.1"));
+    }
+
+    fn bounds(idle_ms: u64, limit_ms: u64) -> ProbeBounds {
+        ProbeBounds {
+            idle: Duration::from_millis(idle_ms),
+            limit: Duration::from_millis(limit_ms),
+        }
+    }
+
+    #[test]
+    fn a_probe_that_works_past_the_idle_bound_reports_its_version() {
+        let root = tempfile::tempdir().unwrap();
+        let path = root.path().join("probe");
+        ngterm_host::fakes::write_executable(
+            &path,
+            "#!/bin/bash\nwhile [ $SECONDS -lt 2 ]; do :; done\necho 2.54.1\n",
+        )
+        .unwrap();
+        let image = open_worker(&path).unwrap();
+        let version = run_probe(probe_command(image.as_raw_fd()), bounds(300, 30_000));
+        assert_eq!(version.as_deref(), Ok("2.54.1"));
+    }
+
+    #[test]
+    fn a_probe_that_never_ends_fails_at_the_limit_even_while_it_runs() {
+        let root = tempfile::tempdir().unwrap();
+        let path = root.path().join("probe");
+        ngterm_host::fakes::write_executable(&path, "#!/bin/bash\necho 'probe spins' >&2\nwhile :; do :; done\n")
+            .unwrap();
+        let image = open_worker(&path).unwrap();
+        let started = Instant::now();
+        let error = run_probe(probe_command(image.as_raw_fd()), bounds(300, 1000)).unwrap_err();
+        assert!(error.contains("probe timed out after 1s"), "{error}");
+        assert!(error.contains("probe spins"), "{error}");
+        assert!(
+            started.elapsed() < Duration::from_secs(5),
+            "a spinning probe took {:?}",
+            started.elapsed()
+        );
+    }
+
+    #[test]
+    fn process_activity_reads_state_faults_and_cpu_time_past_an_odd_command_name() {
+        let stat = "42 (a) b (c) S 1 42 42 0 -1 4194560 120 0 3 0 17 5 0 0 20 0 1 0 9 0 0";
+        let activity = ProcessActivity::parse(stat).unwrap();
+        assert_eq!(
+            activity,
+            ProcessActivity {
+                state: 'S',
+                counters: [120, 3, 17, 5]
+            }
+        );
+        assert_eq!(ProcessActivity::parse("42 (a) S 1"), None);
+
+        let sleeping = Some(&activity);
+        assert!(!ProcessActivity::progressed(sleeping, sleeping));
+        let faulted = ProcessActivity {
+            counters: [121, 3, 17, 5],
+            ..activity.clone()
+        };
+        assert!(ProcessActivity::progressed(Some(&faulted), sleeping));
+        let on_disk = ProcessActivity {
+            state: 'D',
+            ..activity.clone()
+        };
+        assert!(ProcessActivity::progressed(Some(&on_disk), Some(&on_disk)));
+        let runnable = ProcessActivity {
+            state: 'R',
+            ..activity.clone()
+        };
+        assert!(ProcessActivity::progressed(Some(&runnable), Some(&runnable)));
+        assert!(ProcessActivity::progressed(None, sleeping));
+        assert!(ProcessActivity::progressed(sleeping, None));
     }
 
     #[test]
