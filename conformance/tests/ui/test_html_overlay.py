@@ -256,6 +256,32 @@ def test_w_over_a_text_page_wraps_its_long_lines_and_the_control_reads_it(ctl, u
         ctl.request("session.close", sid)
 
 
+# a page that draws nothing: its title spells the keys that reach it
+KEYS_PAGE = """<!doctype html><title>page-ready</title><body><script>
+let typed = "";
+addEventListener("keydown", (event) => { typed += event.key; document.title = `page-${typed}`; });
+</script>"""
+
+
+@pytest.mark.covers("ui:htmlOverlay.page", "session.overlay.open")
+def test_keys_typed_over_a_page_nobody_clicked_reach_the_page(ctl, ui):
+    # An opened page takes the keyboard (upstream's `HtmlOverlayView.updateNSView`), so every key typed the moment it
+    # loads, the pointer only resting over it, reaches it: WebView2 dropped them while Chromium held a blank page's
+    # first paint.
+    sid = _new(ctl)
+    page = ctl.instance.root / "keys-page.html"
+    page.write_text(KEYS_PAGE, encoding="utf-8")
+    try:
+        assert_ok(ctl.request("session.overlay.open", sid, html=str(page), javascript=True))
+        _state(ctl, sid, "loaded", "page-ready")
+        ui.move("htmlOverlay.page")
+        ui.press(*"typed")
+        _state(ctl, sid, "loaded", "page-typed")
+    finally:
+        ctl.request("session.overlay.close", sid)
+        ctl.request("session.close", sid)
+
+
 def _search_query(ctl, sid, query, timeout=2.0):
     """Waits for the session-wide text page's search to read back `query`."""
 
