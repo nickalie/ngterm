@@ -18,6 +18,8 @@
 
 use std::collections::{HashMap, HashSet};
 use std::ops::Range;
+use std::sync::Arc;
+use std::sync::atomic::{AtomicBool, Ordering};
 
 use ngterm_core::model::{AppStore, SearchHit, Session, SidebarMode, SidebarTint, Workspace};
 use ngterm_core::persist::AppSettings;
@@ -458,9 +460,24 @@ pub struct Expansion {
     revealed: Option<Uuid>,
     /// The view the rows were last built for (mode and flagged layout).
     view: Option<(SidebarMode, Option<FlaggedViewLayout>)>,
-    /// The workspace rows the user opened or folded whose write the store has not taken yet: a refresh in between
-    /// keeps them, so a second click toggles what the row shows.
-    unwritten: HashMap<Uuid, bool>,
+    /// The workspace rows the user opened or folded whose posted write has not run yet: a refresh in between keeps
+    /// them, so a second click toggles what the row shows.
+    unwritten: HashMap<Uuid, (bool, UserToggle)>,
+}
+
+/// A user toggle of a workspace row posted to the app: once it ran, taken or refused, the row follows the store again.
+#[derive(Debug, Clone, Default)]
+pub struct UserToggle(Arc<AtomicBool>);
+
+impl UserToggle {
+    /// The posted write ran.
+    pub fn ran(&self) {
+        self.0.store(true, Ordering::Release);
+    }
+
+    fn has_run(&self) -> bool {
+        self.0.load(Ordering::Acquire)
+    }
 }
 
 impl Expansion {
@@ -472,6 +489,7 @@ impl Expansion {
             if store.session(id).is_some() {
                 self.set_parent(id, expanded);
             } else {
+                self.unwritten.remove(&id);
                 self.set(id, expanded);
             }
         }
@@ -489,12 +507,14 @@ impl Expansion {
                 .filter(|workspace| workspace.is_expanded)
                 .map(Workspace::id),
         );
-        self.unwritten.retain(|id, want| {
-            store
-                .workspace(*id)
-                .is_some_and(|workspace| workspace.is_expanded != *want)
+        self.unwritten.retain(|id, (want, toggle)| {
+            !toggle.has_run()
+                && store
+                    .workspace(*id)
+                    .is_some_and(|workspace| workspace.is_expanded != *want)
         });
-        for (id, want) in self.unwritten.clone() {
+        let wanted: Vec<(Uuid, bool)> = self.unwritten.iter().map(|(id, (want, _))| (*id, *want)).collect();
+        for (id, want) in wanted {
             self.set(id, want);
         }
         self.sync_parents(store);
@@ -541,10 +561,13 @@ impl Expansion {
         }
     }
 
-    /// Records the user's open or fold of workspace row `id`, kept over each refresh until the store has it.
-    pub fn set_by_user(&mut self, id: Uuid, expanded: bool) {
+    /// Records the user's open or fold of workspace row `id`, kept over each refresh until the store has it or the
+    /// returned toggle's posted write ran.
+    pub fn set_by_user(&mut self, id: Uuid, expanded: bool) -> UserToggle {
         self.set(id, expanded);
-        self.unwritten.insert(id, expanded);
+        let toggle = UserToggle::default();
+        self.unwritten.insert(id, (expanded, toggle.clone()));
+        toggle
     }
 
     /// Records an open or fold of a parent row's companions.
@@ -690,6 +713,30 @@ mod tests {
         assert!(store.take_sidebar_expansion_requests().is_empty());
         store.select_session(Some(first));
         assert!(expansion.sync(&store, None).workspaces.contains(&one));
+    }
+
+    #[test]
+    fn a_user_fold_holds_until_its_write_runs_or_a_request_comes() {
+        let (mut store, [_, two], _) = store();
+        let mut expansion = Expansion::default();
+        let _ = expansion.sync(&store, None);
+        let toggle = expansion.set_by_user(two, false);
+        assert!(
+            !expansion.sync(&store, None).workspaces.contains(&two),
+            "kept before the write"
+        );
+        toggle.ran();
+        assert!(
+            expansion.sync(&store, None).workspaces.contains(&two),
+            "a refused write lets the row follow the store"
+        );
+        let _ = expansion.set_by_user(two, false);
+        store.set_workspace_expanded_in_outline(two, true);
+        expansion.apply_requests(&mut store);
+        assert!(
+            expansion.sync(&store, None).workspaces.contains(&two),
+            "a later request wins"
+        );
     }
 
     #[test]

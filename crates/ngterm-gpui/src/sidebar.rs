@@ -543,9 +543,12 @@ impl Sidebar {
             RowKind::Session { .. } => return,
         };
         if row.is_workspace() {
-            self.expansion.set_by_user(id, expanded);
+            let toggle = self.expansion.set_by_user(id, expanded);
             let window = self.window;
-            self.post(move |state: &mut AppState| state.sidebar_toggle_workspace(window, id, expanded));
+            self.post(move |state: &mut AppState| {
+                state.sidebar_toggle_workspace(window, id, expanded);
+                toggle.ran();
+            });
         } else {
             self.expansion.set_parent(id, expanded);
             self.act(SidebarAction::SetSessionExpanded { session: id, expanded });

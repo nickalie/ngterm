@@ -730,6 +730,36 @@ fn a_refresh_before_the_first_fold_is_written_keeps_it_for_the_second_click(cx: 
     assert_eq!(h.names(cx).len(), 5);
 }
 
+/// A picker that comes up before the app takes a click's fold refuses the fold: the row follows the store again.
+#[gpui_kit::test]
+fn a_fold_the_app_refuses_lets_the_row_follow_the_store(cx: &mut TestAppContext) {
+    let (library, _) = library();
+    let (mut h, cx) = harness(cx, library, AppSettings::default());
+    let two = h.id_of("two", cx);
+    let icon = workspace_icon_at(&h, cx, "two");
+    click_at(cx, icon, 1);
+    cx.run_until_parked();
+    let response = h.state.core.dispatch(&ngterm_proto::Request {
+        cmd: ngterm_proto::Command::Pick(ngterm_proto::command::PickCmd::Open),
+        target: None,
+        args: Some(ngterm_proto::Args {
+            items: Some(vec![ngterm_proto::PickItem {
+                id: "one".into(),
+                label: "One".into(),
+                ..ngterm_proto::PickItem::default()
+            }]),
+            ..ngterm_proto::Args::default()
+        }),
+    });
+    assert!(response.ok, "{response:?}");
+    h.settle(cx);
+    assert!(
+        h.store().workspace(two).unwrap().is_expanded,
+        "the picker refused the fold"
+    );
+    assert_eq!(h.names(cx).len(), 5, "the row follows the store");
+}
+
 #[gpui_kit::test]
 fn a_double_click_renames_enter_commits_and_escape_cancels(cx: &mut TestAppContext) {
     let (library, _) = library();
