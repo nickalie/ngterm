@@ -39,7 +39,8 @@ case "$4" in
         echo "    t =    84.13s App animations complete notification not received, will attempt to continue."
         echo "    t =   145.34s App animations complete notification not received, will attempt to continue."
       } >"$log/StandardOutputAndStandardError.txt"
-      until [[ -s "$BUILD_DIR/ui-idle/summary.txt" ]] || ((tries++ >= 150)); do sleep 0.1; done
+      # both waits: a poll between the writes reads only the first, and the next poll comes 5 s later
+      until grep -qs "timed out 2 times" "$BUILD_DIR/ui-idle/summary.txt" || ((tries++ >= 150)); do sleep 0.1; done
       ps -axo args= | grep -F "ios-ui-idle-watch.py --bundles $BUILD_DIR/" >"$BUILD_DIR/watcher-args" || true
     }
     action_ui

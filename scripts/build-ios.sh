@@ -534,13 +534,19 @@ ui_shard_options() {
 # Ends the background process $1 and waits for it. A TERM that reaches its shell before that runs the command is lost:
 # it gets TERM again every 2 s, and KILL after 10 s.
 stop_background() {
-  local tries=0 state
-  while state="$(ps -o stat= -p "$1" 2>/dev/null)" && [[ -n "$state" && "$state" != Z* ]] && ((tries < 100)); do
-    ((tries % 20)) || kill "$1" 2>/dev/null || true
-    tries=$((tries + 1))
+  # by the clock, not by polls: each ps adds to the 0.1 s sleep, as much as a loaded runner makes it
+  local start=$SECONDS termed=$((SECONDS - 2)) state
+  while state="$(ps -o stat= -p "$1" 2>/dev/null)" && [[ -n "$state" && "$state" != Z* ]]; do
+    if ((SECONDS - start >= 10)); then
+      kill -KILL "$1" 2>/dev/null || true
+      break
+    fi
+    if ((SECONDS - termed >= 2)); then
+      kill "$1" 2>/dev/null || true
+      termed=$SECONDS
+    fi
     sleep 0.1
   done
-  ((tries < 100)) || kill -KILL "$1" 2>/dev/null || true
   wait "$1" 2>/dev/null || true
 }
 
