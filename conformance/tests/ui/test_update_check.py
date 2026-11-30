@@ -12,18 +12,22 @@ from __future__ import annotations
 import re
 import sys
 import time
+from pathlib import Path
 
 import pytest
 from agterm_conformance import clock, llvm_profiles
 from agterm_conformance.loopback import serve
 from agterm_conformance.releases_api import (
     API_PATH,
+    FAKE_TOKEN,
     NEWER_RELEASE,
     StandIn,
+    exhausted,
     rate_limited,
     release,
     server_error,
     too_many_requests,
+    unmarked_secondary_limit,
 )
 from agterm_conformance.wait import WaitTimeout, wait_until
 
@@ -51,6 +55,14 @@ def _url(server) -> str:
 
 def _log(ctl) -> str:
     return ctl.instance.log.read_text(encoding="utf-8", errors="replace")
+
+
+def _fake_gh(folder: Path, log: Path) -> None:
+    """A `gh` that logs each run and prints a token, for POSIX and Windows lookup alike."""
+    script = folder / "gh"
+    script.write_text(f'#!/bin/sh\necho "$@" >> "{log}"\necho {FAKE_TOKEN}\n', encoding="utf-8")
+    script.chmod(0o755)
+    (folder / "gh.cmd").write_text(f'@echo %* >> "{log}"\r\n@echo {FAKE_TOKEN}\r\n', encoding="utf-8")
 
 
 def _assert_quiet(ui) -> None:
@@ -133,18 +145,23 @@ def test_an_automatic_check_with_no_matching_asset_shows_the_button(launch, ui_f
 
 
 @pytest.mark.parametrize(
-    ("answers", "low", "high"),
+    ("answer", "retry"),
     [
-        ([rate_limited], 590, 600),
-        ([lambda: too_many_requests(120)], 120, 120),
+        (rate_limited, range(590, 601)),
+        (lambda: too_many_requests(120), range(120, 121)),
+        (unmarked_secondary_limit, range(60, 61)),
+        (exhausted, None),
     ],
-    ids=["403-ratelimit-reset", "429-retry-after"],
+    ids=["403-ratelimit-reset", "429-retry-after", "403-secondary-no-wait", "403-no-reset"],
 )
-def test_check_for_updates_reports_a_rate_limit_with_the_retry_time(launch, ui_for, answers, low, high):
-    stand_in = StandIn(answers)
+def test_check_for_updates_reports_a_rate_limit_with_the_retry_time(launch, ui_for, tmp_path, answer, retry):
+    # With no token in the environment, a check that asked for one would run `gh`.
+    gh_runs = tmp_path / "gh-runs.log"
+    _fake_gh(tmp_path, gh_runs)
+    stand_in = StandIn([answer])
     with serve(stand_in.handler()) as server:
         # No automatic check: only the menu's check reaches the stand-in.
-        ctl = launch(releases_api=_url(server), settings={"autoUpdate": False})
+        ctl = launch(releases_api=_url(server), settings={"autoUpdate": False}, path_prefix=[tmp_path])
         ui = ui_for(ctl)
         ui.menu("Help", "Check for Updates…")
         wait_until(lambda: RELEASE_DOWNLOADS in ui.tree_dump(), timeout=CHECK_TIMEOUT)
@@ -156,8 +173,18 @@ def test_check_for_updates_reports_a_rate_limit_with_the_retry_time(launch, ui_f
     # The alert's heading and body are not in the accessibility tree (QA 1028 Q2). Its body is the check's error,
     # which the app logs with it.
     log = _log(ctl)
-    match = re.search(r"release update failed.*GitHub's API rate limit was reached\. Retry in (\d+) seconds or use Release Downloads\.", log)
+    match = re.search(
+        r"release update failed.*GitHub's API rate limit was reached\. Retry (in (\d+) seconds|later) or use Release "
+        r"Downloads\.",
+        log,
+    )
     assert match, log
-    assert low <= int(match.group(1)) <= high, match.group(0)
-    assert stand_in.count() == 1
+    if retry is None:
+        assert match.group(1) == "later", match.group(0)
+    else:
+        assert match.group(2) and int(match.group(2)) in retry, match.group(0)
+    assert not re.search(r"token|\bgh\b|authenticat", match.group(0), re.IGNORECASE), match.group(0)
+    (request,) = stand_in.requests
+    assert "authorization" not in request.headers
+    assert not gh_runs.exists(), gh_runs.read_text(encoding="utf-8")
     assert DEFERRED not in log

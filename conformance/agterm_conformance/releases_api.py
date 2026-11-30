@@ -32,6 +32,16 @@ def too_many_requests(retry_after: int) -> Answer:
     return 429, {"retry-after": str(retry_after)}, b'{"message": "You have exceeded a secondary rate limit."}'
 
 
+def unmarked_secondary_limit() -> Answer:
+    """GitHub's secondary limit as a 403 with no wait in its headers: only the message names it."""
+    return 403, {}, b'{"message": "You have exceeded a secondary rate limit. Please wait a few minutes."}'
+
+
+def exhausted() -> Answer:
+    """A primary limit that names no reset time: the quota is empty and no header gives the wait."""
+    return 403, {"x-ratelimit-remaining": "0"}, b'{"message": "API rate limit exceeded"}'
+
+
 def server_error() -> Answer:
     return 503, {}, b'{"message": "Service Unavailable"}'
 
