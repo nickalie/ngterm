@@ -1925,7 +1925,10 @@ mod tests {
         let packet = FromWorker::event_packet(Event::Frame(frame)).unwrap();
         wire::send(theirs.as_fd(), &packet).unwrap();
         drop(packet);
-        assert!(events.recv_blocking().is_err(), "the reader ended on the broken frame");
+        // a reader that dropped the frame delivers the marker, so the test fails and does not hang
+        wire::send(theirs.as_fd(), &marker(view)).unwrap();
+        let next = events.recv_blocking();
+        assert!(next.is_err(), "the reader ended on the broken frame: {next:?}");
         drop(theirs);
         client.shutdown();
     }
