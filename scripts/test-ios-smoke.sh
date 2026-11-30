@@ -70,6 +70,13 @@ time.sleep(60)' "$BUILD_DIR/ready" "$4" &
     # off the caller's pipe, or its sleep holds the command substitution open
     (sleep 30 && kill -KILL "$pid") >/dev/null 2>&1 &
     watchdog=$!
+    # a slow ps: a stop_background that counts polls, not the clock, then stops far after 10 s
+    if [[ "$4" == stop-ignored ]]; then
+      ps() {
+        sleep 0.4
+        command ps "$@"
+      }
+    fi
     start=$SECONDS
     stop_background "$pid"
     echo "$((SECONDS - start)) $pid"
