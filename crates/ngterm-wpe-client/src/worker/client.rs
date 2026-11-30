@@ -26,6 +26,7 @@
 
 use std::collections::{BTreeMap, HashMap, VecDeque};
 use std::ffi::{OsStr, OsString};
+use std::io::Read;
 use std::os::fd::{AsFd as _, AsRawFd as _, BorrowedFd, OwnedFd};
 use std::os::unix::process::{CommandExt as _, ExitStatusExt as _};
 use std::path::PathBuf;
@@ -538,21 +539,43 @@ fn run_probe(mut command: Command, bounds: ProbeBounds) -> Result<String, String
     let mut child = command
         .spawn()
         .map_err(|error| format!("cannot start probe: {error}"))?;
+    // A probe blocked on a full pipe makes no progress, so drain both pipes while it runs.
+    let stdout = drain(child.stdout.take());
+    let stderr = drain(child.stderr.take());
     let waited = wait_for_probe(&mut child, bounds);
     if waited.is_err() {
         let _ = child.kill();
     }
-    let output = child
-        .wait_with_output()
-        .map_err(|error| format!("cannot read probe output: {error}"))?;
-    let stderr = String::from_utf8_lossy(&output.stderr);
+    let status = child
+        .wait()
+        .map_err(|error| format!("cannot wait for probe: {error}"))?;
+    let stdout = collect(stdout)?;
+    let stderr = collect(stderr)?;
+    let stderr = String::from_utf8_lossy(&stderr);
     waited.map_err(|error| format!("{error}; stderr: {stderr}"))?;
-    if !output.status.success() {
-        return Err(format!("probe ended with {}; stderr: {stderr}", output.status));
+    if !status.success() {
+        return Err(format!("probe ended with {status}; stderr: {stderr}"));
     }
-    String::from_utf8(output.stdout)
+    String::from_utf8(stdout)
         .map(|value| value.trim().to_owned())
         .map_err(|error| format!("invalid probe version: {error}; stderr: {stderr}"))
+}
+
+fn drain(pipe: Option<impl Read + Send + 'static>) -> std::thread::JoinHandle<std::io::Result<Vec<u8>>> {
+    std::thread::spawn(move || {
+        let mut bytes = Vec::new();
+        if let Some(mut pipe) = pipe {
+            pipe.read_to_end(&mut bytes)?;
+        }
+        Ok(bytes)
+    })
+}
+
+fn collect(reader: std::thread::JoinHandle<std::io::Result<Vec<u8>>>) -> Result<Vec<u8>, String> {
+    reader
+        .join()
+        .map_err(|_| "cannot read probe output: the reader panicked".to_owned())?
+        .map_err(|error| format!("cannot read probe output: {error}"))
 }
 
 fn wait_for_probe(child: &mut Child, bounds: ProbeBounds) -> Result<(), String> {
@@ -604,7 +627,7 @@ impl ProcessActivity {
     }
 
     /// A process that runs, waits on disk or moved its counters is alive; one that only sleeps is not.
-    /// An unreadable sample counts as progress: the next `try_wait` sees an exit.
+    /// An unreadable sample counts as progress, so a failed read falls back to the overall limit, not an idle timeout.
     fn progressed(current: Option<&Self>, last: Option<&Self>) -> bool {
         let Some(current) = current else { return true };
         matches!(current.state, 'R' | 'D') || last.is_none_or(|last| last.counters != current.counters)
@@ -1233,6 +1256,20 @@ mod tests {
         .unwrap();
         let image = open_worker(&path).unwrap();
         let version = run_probe(probe_command(image.as_raw_fd()), bounds(300, 30_000));
+        assert_eq!(version.as_deref(), Ok("2.54.1"));
+    }
+
+    #[test]
+    fn a_probe_that_writes_more_than_a_pipe_buffer_reports_its_version() {
+        let root = tempfile::tempdir().unwrap();
+        let path = root.path().join("probe");
+        ngterm_host::fakes::write_executable(
+            &path,
+            "#!/bin/sh\nhead -c 1048576 /dev/zero | tr '\\0' ' ' >&2\nhead -c 1048576 /dev/zero | tr '\\0' ' '\necho 2.54.1\n",
+        )
+        .unwrap();
+        let image = open_worker(&path).unwrap();
+        let version = run_probe(probe_command(image.as_raw_fd()), bounds(300, 10_000));
         assert_eq!(version.as_deref(), Ok("2.54.1"));
     }
 
