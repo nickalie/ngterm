@@ -379,6 +379,9 @@ pub(super) struct TextPage {
     /// The page's own toggles posted to the model and not yet in it: until they are, an apply carries the model's
     /// older wrap, which must not undo them (upstream's model takes them in place).
     wrap_posts: Cell<u32>,
+    /// The wrap the latest document was built with. Its renderer already shows it, and the page's own toggle can
+    /// change it before the ready report arrives here, so the ready report pushes only a wrap that differs.
+    built_wrap: Cell<bool>,
     /// The revisions the page's own field produced, so their pushes reach it as echoes and never overwrite its typing.
     typed: RefCell<BTreeSet<u64>>,
     /// The ticks while they run; dropping it ends them.
@@ -423,6 +426,7 @@ impl TextPage {
             search: RefCell::new(search_state(overlay)),
             wrap: Cell::new(overlay.text_wrap),
             wrap_posts: Cell::new(0),
+            built_wrap: Cell::new(overlay.text_wrap),
             typed: RefCell::new(BTreeSet::new()),
             ticks: RefCell::new(None),
             posted_following: Cell::new(None),
@@ -449,6 +453,7 @@ impl TextPage {
             let mut follower = follower.borrow_mut();
             follower.set_search(self.search.borrow().clone());
             follower.set_wrap(self.wrap.get());
+            self.built_wrap.set(self.wrap.get());
             follower.load_document(fresh, &self.sink())
         };
         if let Some(read) = read {
@@ -527,6 +532,7 @@ impl TextPage {
             wrap: self.wrap.get(),
             ..PageState::default()
         };
+        self.built_wrap.set(state.wrap);
         let style = super::documents::text_style();
         channel.show_document(core_text::html(
             text,
@@ -610,7 +616,7 @@ impl TextPage {
                 };
                 if released {
                     self.push_search();
-                    self.run(wrap_call(self.wrap.get()));
+                    self.push_wrap_changed_in_build();
                 }
                 self.update_ticks();
             }
@@ -618,9 +624,17 @@ impl TextPage {
                 if self.page.pending.get() && load == self.page.load.get() {
                     self.page.pending.set(false);
                     self.push_search();
-                    self.run(wrap_call(self.wrap.get()));
+                    self.push_wrap_changed_in_build();
                 }
             }
+        }
+    }
+
+    /// Hands a ready renderer a wrap the model changed during its build. Upstream pushes the wrap at each ready report,
+    /// but on `WebView2` that report can arrive after the user's first `w`, and the push then undid the page's toggle.
+    fn push_wrap_changed_in_build(&self) {
+        if self.wrap.get() != self.built_wrap.get() {
+            self.run(wrap_call(self.wrap.get()));
         }
     }
 
