@@ -1,13 +1,17 @@
-"""scripts/test-android-e2e.sh: where it makes its scratch directory, which holds the private control socket. Each case
-runs the real script over a copy of it, its library and the pins, with stand-in uname, setup-android.sh, adb, sshd,
-cargo and a stage.sh that fails, so the run stops right after the scratch directory is made and names it; nothing is
-built and no device is used."""
+"""scripts/test-android-e2e.sh: where it makes its scratch directory, which holds the private control socket, and how it
+starts and stops its sshd. Each case runs the real script over a copy of it, its library and the pins, with stand-in
+uname, setup-android.sh, adb, sshd, cargo and a stage.sh that fails, so the run stops right after the scratch directory
+is made and names it; nothing is built and no device is used. The sshd cases stage stand-in binaries instead, and their
+stand-in sshd answers from a given try on, so the run goes through its sshd tries to a stand-in build-android.sh."""
 
+import contextlib
 import os
 import re
+import signal
 import shutil
 import subprocess
 import tempfile
+import time
 from collections.abc import Iterator
 from pathlib import Path
 
@@ -15,6 +19,7 @@ import pytest
 
 REPO = Path(__file__).resolve().parents[2]
 SCRIPT = "scripts/test-android-e2e.sh"
+COPIED = (SCRIPT, "scripts/lib/native.sh", "build/pins.env", "conformance/agterm_conformance/fake_agterm.py")
 KEPT = re.compile(r"its scratch directory is kept: (.+)\n")
 
 TOOLS = {
@@ -32,7 +37,7 @@ class Checkout:
     def __init__(self, root: Path, short: Path) -> None:
         self.root = root
         self.short = short
-        for name in (SCRIPT, "scripts/lib/native.sh", "build/pins.env"):
+        for name in COPIED:
             destination = root / name
             destination.parent.mkdir(parents=True, exist_ok=True)
             shutil.copy2(REPO / name, destination)
@@ -84,6 +89,11 @@ def checkout(tmp_path: Path) -> Iterator[Checkout]:
     try:
         yield Checkout(tmp_path / "repo", short)
     finally:
+        # a run that failed to stop its stand-in sshds must not leave them to the next test
+        record = tmp_path / "repo" / "sshd.record"
+        for pid in tries(record) if record.exists() else []:
+            with contextlib.suppress(ProcessLookupError):
+                os.kill(pid, signal.SIGKILL)
         shutil.rmtree(short)
 
 
@@ -139,3 +149,119 @@ def test_a_work_root_override_too_long_for_the_socket_is_refused_before_the_devi
         "give a shorter path\n"
     )
     assert checkout.calls() == []
+
+
+def test_a_work_root_override_that_cannot_be_made_is_refused_before_the_device_and_cargo(checkout: Checkout) -> None:
+    blocker = checkout.short / "file"
+    blocker.write_text("")
+    root = blocker / "root"
+    result = checkout.run(MOBILE_E2E_WORK_ROOT=str(root))
+    assert result.returncode == 1
+    assert result.stderr.endswith(f"android e2e: cannot make MOBILE_E2E_WORK_ROOT ({root})\n")
+    assert checkout.calls() == []
+
+
+@pytest.mark.skipif(os.geteuid() == 0, reason="root enters a directory without the search permission")
+def test_a_tmpdir_that_cannot_be_entered_is_passed_over_for_tmp(checkout: Checkout) -> None:
+    closed = checkout.short / "closed"
+    closed.mkdir(mode=0o600)
+    try:
+        result = checkout.run(CARGO_TARGET_DIR=str(padded(checkout.short, 78)), TMPDIR=str(closed))
+        work = checkout.work(result)
+        try:
+            assert work.parent == Path("/tmp")
+        finally:
+            shutil.rmtree(work)
+    finally:
+        closed.chmod(0o700)
+
+
+# a stand-in sshd: -G accepts PerSourcePenalties when $1 says so; a daemon records its try, pid and config in $2, never
+# writes its pid file, and answers on its ports with an SSH banner only from try $3 on (before that it never answers)
+STAND_IN_SSHD = """
+import os, signal, socket, sys, threading
+accepts, record, first_answering = sys.argv[1], sys.argv[2], int(sys.argv[3])
+args = sys.argv[4:]
+if "-G" in args:
+    sys.exit(0 if accepts == "yes" or not any("PerSourcePenalties" in one for one in args) else 1)
+config = args[args.index("-f") + 1]
+text = open(config).read()
+with open(record, "a+") as log:
+    log.seek(0)
+    attempt = sum(1 for _ in log) + 1
+    log.write(f"{attempt} {os.getpid()}\\n")
+with open(f"{record}.{attempt}", "w") as copy:
+    copy.write(text)
+if attempt < first_answering:
+    signal.pause()
+def serve(listener):
+    while True:
+        connection, _ = listener.accept()
+        connection.sendall(b"SSH-2.0-stand-in\\r\\n")
+        connection.close()
+for line in text.splitlines():
+    if line.startswith("Port "):
+        listener = socket.create_server(("127.0.0.1", int(line.split()[1])))
+        threading.Thread(target=serve, args=(listener,), daemon=True).start()
+signal.pause()
+"""
+
+
+def sshd_checkout(checkout: Checkout, penalties: str, first_answering: int) -> Path:
+    record = checkout.root / "sshd.record"
+    (checkout.root / "sshd.py").write_text(STAND_IN_SSHD)
+    checkout.script(
+        "bin/sshd",
+        f'exec /usr/bin/env python3 -I {checkout.root / "sshd.py"} {penalties} {record} {first_answering} "$@"',
+    )
+    # the probes' pauses: a try that never answers ends at once, not after 15 seconds
+    checkout.script("bin/sleep", "exit 0")
+    checkout.script(
+        "scripts/stage.sh",
+        'echo "stage $1" >>"$TOOL_LOG"\nmkdir -p "$1/bin"\n'
+        'for b in ngterm-headless ngtermctl; do\n'
+        '  printf "#!/bin/sh\\nexit 0\\n" >"$1/bin/$b"\n'
+        '  chmod 755 "$1/bin/$b"\n'
+        'done',
+    )
+    checkout.script("scripts/build-android.sh", 'echo "build-android $3" >>"$TOOL_LOG"')
+    return record
+
+
+def tries(record: Path) -> list[int]:
+    return [int(line.split()[1]) for line in record.read_text().splitlines()]
+
+
+def stopped(pid: int) -> bool:
+    deadline = time.monotonic() + 5
+    while time.monotonic() < deadline:
+        try:
+            state = Path(f"/proc/{pid}/stat").read_text().rsplit(")", 1)[1].split()[0]
+        except FileNotFoundError:
+            return True
+        if state == "Z":
+            return True
+        time.sleep(0.05)
+    return False
+
+
+@pytest.mark.parametrize("accepts", [True, False])
+def test_the_sshd_config_turns_off_per_source_penalties_only_where_sshd_knows_them(
+    checkout: Checkout, accepts: bool
+) -> None:
+    record = sshd_checkout(checkout, "yes" if accepts else "no", 1)
+    result = checkout.run(MOBILE_E2E_WORK_ROOT=str(checkout.short / "root"))
+    assert result.returncode == 0, result.stderr
+    lines = Path(f"{record}.1").read_text().splitlines()
+    assert ("PerSourcePenalties no" in lines) == accepts
+    assert all(stopped(pid) for pid in tries(record))
+
+
+def test_each_sshd_try_that_never_answers_is_stopped_and_the_answering_one_at_exit(checkout: Checkout) -> None:
+    record = sshd_checkout(checkout, "yes", 3)
+    result = checkout.run(MOBILE_E2E_WORK_ROOT=str(checkout.short / "root"))
+    assert result.returncode == 0, result.stderr
+    pids = tries(record)
+    assert len(pids) == 3
+    assert [pid for pid in pids if not stopped(pid)] == []
+    assert "build-android :app:connectedGithubDebugAndroidTest" in checkout.calls()

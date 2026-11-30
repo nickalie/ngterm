@@ -629,14 +629,15 @@ verify_ghostty_resources() {
 e2e_work_root() {
   local name="$1" tail="$2" target="$3" root
   if [[ -n "${MOBILE_E2E_WORK_ROOT:-}" ]]; then
-    mkdir -p "$MOBILE_E2E_WORK_ROOT"
-    root="$(cd "$MOBILE_E2E_WORK_ROOT" && pwd)"
+    # the callers run this in a command substitution, where set -e is off: each failure must stop it explicitly
+    { mkdir -p "$MOBILE_E2E_WORK_ROOT" && root="$(cd "$MOBILE_E2E_WORK_ROOT" && pwd)"; } ||
+      die "$name: cannot make MOBILE_E2E_WORK_ROOT ($MOBILE_E2E_WORK_ROOT)"
     socket_path_fits "$root$tail" ||
       die "$name: MOBILE_E2E_WORK_ROOT is too long for the control socket ($root$tail): give a shorter path"
   elif socket_path_fits "$target$tail"; then
     root="$target"
-  elif [[ -n "${TMPDIR:-}" && -d "$TMPDIR" ]] && socket_path_fits "$(cd "$TMPDIR" && pwd)$tail"; then
-    root="$(cd "$TMPDIR" && pwd)"
+  elif [[ -n "${TMPDIR:-}" ]] && root="$(cd "$TMPDIR" 2>/dev/null && pwd)" && socket_path_fits "$root$tail"; then
+    :
   else
     root=/tmp
   fi

@@ -190,6 +190,7 @@ OFF_PORT=
 AGTERM="$WORK/agterm"
 BOTH="$WORK/both"
 OFF="$WORK/agterm-off"
+sshd_pid=
 
 # of the given pids (all this user's when none is given), those of the processes the logins of the stand-in agterm
 # machines (the agterm Mac, the not-Live Mac) and of the host that runs both started: each has that machine's private
@@ -216,12 +217,14 @@ reap() {
       kill -TERM "$pid" 2>/dev/null || true
     fi
   fi
-  if [[ -s "$WORK/sshd/sshd.pid" ]]; then
-    pid="$(<"$WORK/sshd/sshd.pid")"
+  # the last try's sshd by its own pid too: an exit before it wrote its pid file, or an earlier try's sshd that removed
+  # the shared pid file as it stopped, leaves that file without it
+  for pid in "$sshd_pid" "$([[ ! -s "$WORK/sshd/sshd.pid" ]] || cat "$WORK/sshd/sshd.pid")"; do
+    [[ -n "$pid" ]] || continue
     if tr '\0' ' ' 2>/dev/null <"/proc/$pid/cmdline" | grep -qF "$WORK/sshd/sshd_config"; then
       kill -TERM "$pid" 2>/dev/null || true
     fi
-  fi
+  done
   if [[ -s "$WORK/live-dir" && -x "$session" ]]; then
     namespace="$(<"$WORK/live-dir")"
     names="$("${PRIVATE[@]}" "NGTERM_LIVE_DIR=$namespace" "$session" list --short 2>/dev/null || true)"
@@ -441,6 +444,9 @@ EOF
   done
   # by its own pid: a slow sshd may not have written its pid file yet, and the next try's sshd overwrites it
   kill -TERM "$sshd_pid" 2>/dev/null || true
+  # gone before the next try starts: OpenSSH removes its pid file as it stops, which is the next try's file too
+  wait "$sshd_pid" 2>/dev/null || true
+  sshd_pid=
   PORT=
   AGTERM_PORT=
   BOTH_PORT=
