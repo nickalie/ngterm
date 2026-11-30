@@ -34,7 +34,7 @@ import socket
 import sys
 import threading
 from pathlib import Path
-from typing import TYPE_CHECKING
+from typing import TYPE_CHECKING, Any
 
 import pytest
 
@@ -45,6 +45,7 @@ from agterm_conformance.ssh_stand_in import LocalOriginSsh
 if TYPE_CHECKING:
     from collections.abc import Sequence
 
+    from agterm_conformance.client import Response
     from agterm_conformance.impls.base import Adapter, Instance
 
 WINDOWS = sys.platform == "win32"
@@ -56,6 +57,9 @@ LIVE_SETTINGS = {"restoreMode": "live"}
 ACCEPT_POLL = 0.2
 CONNECT_TIMEOUT = 5.0
 BUFFER = 16 * 1024
+# A request that waits on ssh (`window.remote.open`, `live.attach` of a host) answers within ssh's connect timeout and
+# the far side's 10 s: up to 20 s later, past the client's default wait, with room for a loaded host.
+SSH_BOUND_REPLY = 120.0
 
 
 def require(step: str, reason: str | None) -> None:
@@ -67,6 +71,16 @@ def require(step: str, reason: str | None) -> None:
     if os.environ.get("CI"):
         pytest.exit(message, returncode=2)
     pytest.skip(message)
+
+
+def ssh_bound_request(ctl: Any, cmd: str, target: str | None = None, **args: Any) -> Response:
+    """`ctl.request` given the wait of a request that waits on ssh (`SSH_BOUND_REPLY`)."""
+    payload: dict[str, Any] = {"cmd": cmd}
+    if target is not None:
+        payload["target"] = target
+    if args:
+        payload["args"] = args
+    return ctl.instance.client().send(payload, timeout=SSH_BOUND_REPLY)
 
 
 def _connect_target(port: int) -> socket.socket:

@@ -15,7 +15,7 @@ import signal
 import pytest
 from agterm_conformance.match import assert_error, assert_ok, find_session, session_ids
 from agterm_conformance.plugin import Cli, Ctl
-from agterm_conformance.remote_origin import ORIGIN_HOST
+from agterm_conformance.remote_origin import ORIGIN_HOST, ssh_bound_request
 from agterm_conformance.wait import wait_until
 
 pytestmark = [
@@ -61,7 +61,7 @@ def window(remote_origin, remote_viewer):
     """The viewer's remote window of the origin, connected."""
     origin, viewer = Ctl(remote_origin.instance), remote_viewer
     anchor = assert_ok(origin.request("session.new", name="anchor"))["id"]
-    opened = assert_ok(viewer.request("window.remote.open", host=ORIGIN_HOST))["id"]
+    opened = assert_ok(ssh_bound_request(viewer, "window.remote.open", host=ORIGIN_HOST))["id"]
     wait_until(lambda: _remote(viewer, opened).get("state") == "connected", timeout=CONNECT)
     wait_until(lambda: anchor in session_ids(_tree(viewer, opened)), timeout=CONNECT)
     return opened
@@ -133,7 +133,7 @@ def test_a_detach_outlives_the_window_and_a_close_leaves_every_session_running(
 
     assert_ok(viewer.request("window.close", window))
     assert sorted(session_ids(origin.tree())) == served, "closing the window ends nothing on the server"
-    assert assert_ok(viewer.request("window.remote.open", host=ORIGIN_HOST))["id"] == window
+    assert assert_ok(ssh_bound_request(viewer, "window.remote.open", host=ORIGIN_HOST))["id"] == window
     wait_until(lambda: _remote(viewer, window).get("state") == "connected", timeout=CONNECT)
     wait_until(lambda: "anchor" in [find_session(_tree(viewer, window), sid)["name"]
                                     for sid in session_ids(_tree(viewer, window))], timeout=CONNECT)

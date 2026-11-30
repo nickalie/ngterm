@@ -8,12 +8,17 @@ import re
 import pytest
 from agterm_conformance.match import assert_ok, find_session, sessions
 from agterm_conformance.plugin import Ctl
+from agterm_conformance.remote_origin import ssh_bound_request
 from agterm_conformance.wait import wait_until
 
 pytestmark = [
     pytest.mark.requires("posix-command-line", reason="the private sshd uses a POSIX shell"),
     pytest.mark.requires("live-any-shell", reason="the origin's session must be Live in any login shell"),
 ]
+
+# A change that goes over ssh, and a pane that it mounts on the origin or attaches on the viewer, with room for a
+# loaded host.
+OVER_SSH = 30.0
 
 
 def _listed(origin, sid):
@@ -25,8 +30,9 @@ def _listed(origin, sid):
 
 def _attach(viewer, remote_origin, sid):
     _listed(Ctl(remote_origin.instance), sid)
-    local = assert_ok(viewer.request(viewer.vocabulary.command("live.attach"), sid, host=remote_origin.host))["id"]
-    viewer.wait_mounted(local, "left")
+    attached = ssh_bound_request(viewer, viewer.vocabulary.command("live.attach"), sid, host=remote_origin.host)
+    local = assert_ok(attached)["id"]
+    viewer.wait_mounted(local, "left", timeout=OVER_SSH)
     return local
 
 
@@ -37,9 +43,9 @@ def _detach(viewer, local):
 
 def _split_on_the_viewer(viewer, local, origin, sid):
     assert_ok(viewer.request("session.split", local, mode="on"))
-    origin.wait_tree(lambda tree: find_session(tree, sid).get("split") is True, timeout=30)
-    origin.wait_mounted(sid, "right")
-    viewer.wait_mounted(local, "right")
+    origin.wait_tree(lambda tree: find_session(tree, sid).get("split") is True, timeout=OVER_SSH)
+    origin.wait_mounted(sid, "right", timeout=OVER_SSH)
+    viewer.wait_mounted(local, "right", timeout=OVER_SSH)
 
 
 def _mark(origin, sid, pane, marker):
@@ -60,7 +66,7 @@ def test_a_split_closed_on_the_viewer_is_gone_on_the_origin_and_on_the_next_atta
         local = _attach(remote_viewer, remote_origin, sid)
         _split_on_the_viewer(remote_viewer, local, origin, sid)
         assert_ok(remote_viewer.request("session.split.close", local))
-        origin.wait_tree(lambda tree: not find_session(tree, sid).get("hasSplit"), timeout=30)
+        origin.wait_tree(lambda tree: not find_session(tree, sid).get("hasSplit"), timeout=OVER_SSH)
         _detach(remote_viewer, local)
         local = None
         local = _attach(remote_viewer, remote_origin, sid)
@@ -85,14 +91,14 @@ def test_a_split_hidden_on_the_viewer_stays_hidden_on_the_origin_and_on_the_next
         local = _attach(remote_viewer, remote_origin, sid)
         _split_on_the_viewer(remote_viewer, local, origin, sid)
         assert_ok(remote_viewer.request("session.split", local, mode="off"))
-        origin.wait_tree(lambda tree: find_session(tree, sid)["split"] is False, timeout=30)
+        origin.wait_tree(lambda tree: find_session(tree, sid)["split"] is False, timeout=OVER_SSH)
         assert find_session(origin.tree(), sid).get("hasSplit") is True, "hidden, not closed"
         _detach(remote_viewer, local)
         local = None
         local = _attach(remote_viewer, remote_origin, sid)
         remote_viewer.wait_tree(
             lambda tree: (find_session(tree, local)["split"], find_session(tree, local).get("hasSplit")) == (False, True),
-            timeout=30,
+            timeout=OVER_SSH,
         )
     finally:
         if local is not None:
@@ -114,7 +120,7 @@ def test_closing_a_split_swapped_on_the_viewer_keeps_the_pane_shown_on_the_left(
         _mark(origin, sid, "right", "QA-SECOND-PANE")
         assert_ok(remote_viewer.request("session.swap", local))
         assert_ok(remote_viewer.request("session.split.close", local))
-        origin.wait_tree(lambda tree: not find_session(tree, sid).get("hasSplit"), timeout=30)
+        origin.wait_tree(lambda tree: not find_session(tree, sid).get("hasSplit"), timeout=OVER_SSH)
         text = assert_ok(origin.request("session.text", sid, all=True))["text"]
         assert "QA-SECOND-PANE" in text and "QA-FIRST-PANE" not in text, text
     finally:
@@ -142,7 +148,7 @@ def test_close_split_on_a_row_whose_origin_session_is_gone_says_why_over_the_row
             node = find_session(remote_viewer.tree(), local)
             return ((node or {}).get("hud") or {}).get("message")
 
-        shown = wait_until(message, timeout=30)
+        shown = wait_until(message, timeout=OVER_SSH)
         assert shown.startswith("Close Split: ") and sid.lower() in shown.lower(), shown
     finally:
         if local is not None:
