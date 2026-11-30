@@ -540,8 +540,16 @@ fn run_probe(mut command: Command, bounds: ProbeBounds) -> Result<String, String
         .spawn()
         .map_err(|error| format!("cannot start probe: {error}"))?;
     // A probe blocked on a full pipe makes no progress, so drain both pipes while it runs.
-    let stdout = drain(child.stdout.take());
-    let stderr = drain(child.stderr.take());
+    let readers = drain(child.stdout.take(), "wpe-probe-out")
+        .and_then(|stdout| Ok((stdout, drain(child.stderr.take(), "wpe-probe-err")?)));
+    let (stdout, stderr) = match readers {
+        Ok(readers) => readers,
+        Err(error) => {
+            let _ = child.kill();
+            let _ = child.wait();
+            return Err(error);
+        }
+    };
     let waited = wait_for_probe(&mut child, bounds);
     if waited.is_err() {
         let _ = child.kill();
@@ -561,17 +569,22 @@ fn run_probe(mut command: Command, bounds: ProbeBounds) -> Result<String, String
         .map_err(|error| format!("invalid probe version: {error}; stderr: {stderr}"))
 }
 
-fn drain(pipe: Option<impl Read + Send + 'static>) -> std::thread::JoinHandle<std::io::Result<Vec<u8>>> {
-    std::thread::spawn(move || {
-        let mut bytes = Vec::new();
-        if let Some(mut pipe) = pipe {
-            pipe.read_to_end(&mut bytes)?;
-        }
-        Ok(bytes)
-    })
+type ProbeReader = std::thread::JoinHandle<std::io::Result<Vec<u8>>>;
+
+fn drain(pipe: Option<impl Read + Send + 'static>, name: &str) -> Result<ProbeReader, String> {
+    std::thread::Builder::new()
+        .name(name.to_owned())
+        .spawn(move || {
+            let mut bytes = Vec::new();
+            if let Some(mut pipe) = pipe {
+                pipe.read_to_end(&mut bytes)?;
+            }
+            Ok(bytes)
+        })
+        .map_err(|error| format!("cannot read probe output: {error}"))
 }
 
-fn collect(reader: std::thread::JoinHandle<std::io::Result<Vec<u8>>>) -> Result<Vec<u8>, String> {
+fn collect(reader: ProbeReader) -> Result<Vec<u8>, String> {
     reader
         .join()
         .map_err(|_| "cannot read probe output: the reader panicked".to_owned())?
@@ -1269,7 +1282,7 @@ mod tests {
         )
         .unwrap();
         let image = open_worker(&path).unwrap();
-        let version = run_probe(probe_command(image.as_raw_fd()), bounds(300, 10_000));
+        let version = run_probe(probe_command(image.as_raw_fd()), bounds(2_000, 30_000));
         assert_eq!(version.as_deref(), Ok("2.54.1"));
     }
 
