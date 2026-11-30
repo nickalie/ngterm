@@ -20,7 +20,6 @@ import contextlib
 import itertools
 import json
 import os
-import sys
 import shlex
 import socket
 import time
@@ -1972,9 +1971,8 @@ def test_a_link_grant_goes_only_to_a_presenter_listing_page_links_and_its_channe
         assert request["navigation"] is True
         grant = request["markdownLinks"]
         # a Windows origin spells its grant as `canonicalize` does, behind `\\?\`, where only `\` separates
-        verbatim = sys.platform == "win32"
-        sep = "\\" if verbatim else "/"
-        assert grant["root"] in {real, foundation_resolved(real), *([f"\\\\?\\{real}"] if verbatim else [])}, grant
+        sep = "\\" if WINDOWS else "/"
+        assert grant["root"] in {real, foundation_resolved(real), *([f"\\\\?\\{real}"] if WINDOWS else [])}, grant
         assert grant == {"path": f"{grant['root']}{sep}README.md", "root": grant["root"]}
         root = grant["root"]
         with live.stream("session.overlay.page.serve", request["token"]) as helper:

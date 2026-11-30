@@ -22,10 +22,10 @@ from agterm_conformance.plugin import Ctl
 from agterm_conformance.remote_origin import ORIGIN_HOST
 from agterm_conformance.wait import WaitTimeout, wait_until
 
-pytestmark = pytest.mark.requires("posix-command-line", reason="the stand-in ssh is a POSIX shell script")
-# the remote window is upstream's v0.42.0 feature; only the Disconnected case keeps that level, the other cases also
-# run on the Rust build, which claims a lower parity level
-SINCE_REMOTE_WINDOW = pytest.mark.since("0.42.0")
+pytestmark = [
+    pytest.mark.requires("posix-command-line", reason="the stand-in ssh is a POSIX shell script"),
+    pytest.mark.since("0.42.0"),
+]
 
 UNREACHABLE = "ngterm-ui-unreachable.invalid"
 FAILING_SSH = "#!/bin/sh\necho 'ssh: Could not resolve hostname: Name or service not known' >&2\nexit 255\n"
@@ -91,7 +91,6 @@ def _strip_text(ui, ui_id, prefix=""):
         pytest.fail(f"no {ui_id} text starting with {prefix!r}:\n{ui.tree_dump()}")
 
 
-@SINCE_REMOTE_WINDOW
 @pytest.mark.covers("window.remote.open", "field:window.remote", "ui:remote-connection")
 def test_a_server_no_ssh_reaches_shows_disconnected_with_its_reason(launch, ui_for, tmp_path):
     viewer = launch(path_prefix=[_ssh_on_path(tmp_path, FAILING_SSH)])
