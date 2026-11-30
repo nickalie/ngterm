@@ -4,9 +4,9 @@
 use std::time::Duration;
 
 use crate::Source;
-use crate::download::DOWNLOADS;
 
-/// The stand-in's API URL, for `http://127.0.0.1` too.
+/// The stand-in's API URL, for `http://127.0.0.1` too. Its downloads are under `download/` beside the URL's last
+/// segment, as GitHub's `releases/latest` and `releases/download/` are.
 pub(crate) const VARIABLE: &str = "NGTERM_TEST_RELEASES_API";
 
 fn api() -> Option<String> {
@@ -18,9 +18,12 @@ pub(crate) fn source() -> Option<Source> {
 }
 
 fn source_for(api: Option<String>) -> Option<Source> {
+    let api = api.filter(|api| !api.is_empty())?;
+    let base = api.rsplit_once('/').map_or(api.as_str(), |(base, _)| base);
+    let downloads = format!("{base}/download/");
     Some(Source {
-        api: api.filter(|api| !api.is_empty())?,
-        downloads: DOWNLOADS.into(),
+        api,
+        downloads,
         agent: ureq::Agent::config_builder()
             .timeout_global(Some(Duration::from_secs(30)))
             .build()
@@ -39,10 +42,23 @@ mod tests {
         let server = crate::fakes::Server::start().unwrap();
         server.route("/latest", "403 Forbidden\r\nRetry-After: 5", "{}");
         let source = source_for(Some(server.source().api)).expect("a stand-in source");
-        assert_eq!(source.downloads, DOWNLOADS);
         let install = crate::tests::installation(std::path::Path::new("/tmp/ngterm"));
         let error = source.check(&install, "0.1.0", &crate::Trust::default()).unwrap_err();
         assert_eq!(error.retry_after(), Some(Duration::from_secs(5)));
         assert_eq!(server.requests(), ["/latest"]);
+    }
+
+    #[test]
+    fn the_stand_in_serves_downloads_beside_its_api() {
+        let server = crate::fakes::Server::start().unwrap();
+        let version = semver::Version::new(0, 2, 0);
+        let asset = crate::Format::LinuxArchive
+            .asset(&version, std::env::consts::ARCH)
+            .unwrap();
+        server.publish("0.2.0", &[(&asset, b"archive"), ("SHA256SUMS", b"sums")]);
+        let source = source_for(Some(server.source().api)).expect("a stand-in source");
+        let install = crate::tests::installation(std::path::Path::new("/tmp/ngterm"));
+        let release = source.check(&install, "0.1.0", &crate::Trust::default());
+        assert_eq!(release.unwrap().map(|release| release.version), Some(version));
     }
 }

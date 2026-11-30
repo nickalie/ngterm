@@ -12,6 +12,8 @@ from dataclasses import dataclass
 from http.server import BaseHTTPRequestHandler
 
 API_PATH = "/repos/nickalie/ngterm/releases/latest"
+# Where the stand-in serves a release's files: `download/` beside the API's last segment, as `ngterm-update` reads it.
+DOWNLOAD_PATH = API_PATH.rsplit("/", 1)[0] + "/download/"
 FAKE_TOKEN = "conformance-fake-github-token"
 # Below every release: the check finds no newer one and downloads nothing.
 OLD_RELEASE = {"tag_name": "v0.0.1", "draft": False, "prerelease": False, "assets": []}
@@ -57,13 +59,26 @@ class Request:
     at: float
 
 
-class StandIn:
-    """Records each request with its arrival time and gives the next answer of `answers`, then `then`."""
+def downloads_url(port: int) -> str:
+    """The base of a release's `browser_download_url` on the stand-in at `port`."""
+    return f"http://127.0.0.1:{port}{DOWNLOAD_PATH}"
 
-    def __init__(self, answers: list[Callable[[], Answer]], then: Callable[[], Answer] = rate_limited) -> None:
+
+class StandIn:
+    """Records each API request with its arrival time and gives the next answer of `answers`, then `then`. A request
+    for a path of `files` gets that file and goes to `downloads` instead."""
+
+    def __init__(
+        self,
+        answers: list[Callable[[], Answer]],
+        then: Callable[[], Answer] = rate_limited,
+        files: dict[str, bytes] | None = None,
+    ) -> None:
         self.answers = answers
         self.then = then
+        self.files = files or {}
         self.requests: list[Request] = []
+        self.downloads: list[str] = []
         self.lock = threading.Lock()
 
     def handler(self) -> type[BaseHTTPRequestHandler]:
@@ -71,11 +86,18 @@ class StandIn:
 
         class Handler(BaseHTTPRequestHandler):
             def do_GET(self) -> None:  # noqa: N802 - http.server's name
+                if self.path in stand_in.files:
+                    with stand_in.lock:
+                        stand_in.downloads.append(self.path)
+                    self._answer(200, {}, stand_in.files[self.path])
+                    return
                 with stand_in.lock:
                     index = len(stand_in.requests)
                     headers = {k.lower(): v for k, v in self.headers.items()}
                     stand_in.requests.append(Request(self.path, headers, time.monotonic()))
-                status, headers, body = (stand_in.answers[index] if index < len(stand_in.answers) else stand_in.then)()
+                self._answer(*(stand_in.answers[index] if index < len(stand_in.answers) else stand_in.then)())
+
+            def _answer(self, status: int, headers: dict[str, str], body: bytes) -> None:
                 self.send_response(status)
                 for name, value in headers.items():
                     self.send_header(name, value)
