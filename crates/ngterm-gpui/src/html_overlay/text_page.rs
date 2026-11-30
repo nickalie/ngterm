@@ -1124,7 +1124,8 @@ mod tests {
         page.message(&ready(&built));
         assert_eq!(
             channel.take_calls(),
-            [r#"ngtermTextSearchSet("tw",2,false)"#, "ngtermTextSetWrap(false)"]
+            [r#"ngtermTextSearchSet("tw",2,false)"#],
+            "the wrap the document carries is not pushed again"
         );
         page.apply(&searched(&overlay, "tw", 2), true);
         assert!(
