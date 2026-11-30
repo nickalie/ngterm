@@ -1263,7 +1263,7 @@ mod tests {
         let mut late = resized(1, at);
         assert_eq!(late.take(now, deadline), Lead::Wait(RESIZE_SETTLE / 10));
         late.pending += 1;
-        late.at = deadline - RESIZE_SETTLE / 20;
+        late.at = at + RESIZE_SETTLE / 4;
         assert_eq!(late.take(deadline, deadline), Lead::Write(2));
         assert_eq!(late.pending, 1);
     }

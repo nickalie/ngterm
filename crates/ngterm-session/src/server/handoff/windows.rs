@@ -294,7 +294,7 @@ pub(super) fn send_handles(
 ///
 /// # Safety
 ///
-/// The layout gate ([`support`]) passed for this process's ConPTY.
+/// The layout gate ([`support`]) passed for this process's `ConPTY`.
 unsafe fn pane_handles(pane: &Pane, target: BorrowedHandle<'_>) -> io::Result<PaneHandles> {
     // SAFETY: the caller checked the layout gate.
     let console = unsafe { pane.console() }?;
@@ -319,12 +319,13 @@ pub(crate) fn pass_in_this_process(pane: &Pane, state: &PaneState) -> io::Result
     if let Support::Refused(reason) = support() {
         return Err(io::Error::other(reason));
     }
-    // SAFETY: GetCurrentProcess returns a pseudo-handle that needs no closing and is always valid.
-    let this = unsafe { BorrowedHandle::borrow_raw(GetCurrentProcess()) };
+    // SAFETY: GetCurrentProcess takes no arguments.
+    let current = unsafe { GetCurrentProcess() };
+    // SAFETY: the current process's pseudo-handle needs no closing and is always valid.
+    let this = unsafe { BorrowedHandle::borrow_raw(current) };
     // SAFETY: the layout gate passed just above.
-    let line = HandlesLine {
-        panes: vec![unsafe { pane_handles(pane, this) }?],
-    };
+    let handles = unsafe { pane_handles(pane, this) }?;
+    let line = HandlesLine { panes: vec![handles] };
     let sent = serde_json::to_string(&line).map_err(io::Error::other)?;
     let received: HandlesLine = serde_json::from_str(&sent).map_err(io::Error::other)?;
     rebuild(&received.panes[0], state)
