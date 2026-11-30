@@ -493,7 +493,8 @@ class UiaDriver(Driver):
         if node is None:
             return True
         try:
-            node.element.GetCurrentPropertyValue(RUNTIME_ID)
+            # the runtime id answers for a dropped node too; a property read looks the node up
+            node.element.GetCurrentPropertyValue(CONTROL_TYPE)
         except self._com_error:
             return False
         return True
