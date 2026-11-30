@@ -1,10 +1,11 @@
 #![cfg(feature = "local")]
 //! A live pane's PowerShell 7 (`pwsh`) with this repository's integration, over a real PTY and the pane's terminal:
-//! after a Ctrl+C stops the prompt, the prompt drawn again is a prompt the terminal knows, so `jump_to_prompt` lands
-//! on it and on the prompts around it.
+//! after a Ctrl+C stops the prompt, the prompt drawn again carries its own marks on its own row, so `jump_to_prompt`
+//! lands on it and on the prompts around it.
 //!
 //! Linux only, and only with a `pwsh` on `PATH` (every CI runner carries one): Windows' pseudoconsole re-renders the
-//! screen, and on the macOS runner the shell's output stopped when the screen was full, for a cause not found yet.
+//! screen, and on the macOS runner the shell's output stopped when the screen was full, for a cause not found yet
+//! (`docs/backlog/pwsh-output-in-an-ngterm-term-pane-stops-at-a-full-screen-on-macos.md`).
 //! `ngterm-session`'s PowerShell tests check the marks on every OS.
 #![cfg(target_os = "linux")]
 
@@ -16,13 +17,18 @@ use std::fs;
 use std::path::{Path, PathBuf};
 
 use ngterm_core::live::shell_integration::{self, Inherited, LoginShell};
-use ngterm_term::{Pane, PaneCommand, PaneConfig, Scroll};
-use support::{SIZE, TestResult, wait_frame, wait_text};
+use ngterm_term::{Pane, PaneCommand, PaneConfig, PaneEvent, Scroll};
+use support::{SIZE, TestResult, wait_events, wait_frame, wait_text};
 
-/// The profile's prompt: held until a Ctrl+C while `$global:hold` is set.
+/// The profile's prompt: held until a Ctrl+C while `$global:hold` is set, its mark left on the row above the one the
+/// shell draws its prompt on next.
 const HELD_PROMPT: &str = "$global:hold = $true ; function global:prompt { if ($global:hold) { \
-                           [System.Console]::Write('<held>') ; Microsoft.PowerShell.Utility\\Start-Sleep -Seconds 600 \
-                           } ; 'ok> ' }";
+                           [System.Console]::WriteLine('<held>') ; Microsoft.PowerShell.Utility\\Start-Sleep \
+                           -Seconds 600 } ; 'ok> ' }";
+
+/// F12 sets the title to `probe <n>`, the count of its presses: only the line editor reads it, as a key.
+const PROBE_KEY: &str = "$global:probe = 0 ; Set-PSReadLineKeyHandler -Chord F12 -ScriptBlock { $global:probe++ ; \
+                         [System.Console]::Write(\"$([char]27)]2;probe $global:probe$([char]7)\") }";
 
 fn pwsh() -> Option<PathBuf> {
     std::env::split_paths(&std::env::var_os("PATH")?)
@@ -65,6 +71,21 @@ fn environment(dir: &Path) -> TestResult<BTreeMap<String, String>> {
     Ok(environment)
 }
 
+/// Type `line` and Return once the line editor reads keys: a line typed before, while the terminal is still in its
+/// cooked mode, gets its Return turned into a line feed, which the line editor takes for Ctrl+J.
+fn type_line(pane: &Pane, probes: &mut usize, line: &str) -> TestResult {
+    *probes += 1;
+    let title = format!("probe {probes}");
+    pane.write(b"\x1b[24~")?;
+    wait_events(pane, |events| {
+        events
+            .iter()
+            .any(|event| matches!(event, PaneEvent::Title(shown) if *shown == title))
+    });
+    pane.write(format!("{line}\r").as_bytes())?;
+    Ok(())
+}
+
 fn top_line(pane: &Pane) -> String {
     pane.frame().frame.lines()[0].clone()
 }
@@ -78,7 +99,10 @@ fn a_prompt_drawn_again_after_a_ctrl_c_is_a_prompt_to_jump_to() -> TestResult {
     let dir = tempfile::tempdir()?;
     let command = PaneCommand::new(shell)
         .args(LoginShell::Pwsh.script_flags())
-        .arg(format!("{HELD_PROMPT} ; {}", shell_integration::PWSH_LOAD))
+        .arg(format!(
+            "{HELD_PROMPT} ; {PROBE_KEY} ; {}",
+            shell_integration::PWSH_LOAD
+        ))
         .cwd(dir.path())
         .env_clear();
     let command = environment(dir.path())?
@@ -86,20 +110,19 @@ fn a_prompt_drawn_again_after_a_ctrl_c_is_a_prompt_to_jump_to() -> TestResult {
         .fold(command, |command, (key, value)| command.env(key, value));
     let pane = Pane::spawn(&command, &PaneConfig::new(SIZE))?;
 
+    let mut probes = 0;
     wait_text(&pane, "<held>");
     pane.write(b"\x03")?;
-    wait_text(&pane, "PS /");
-    pane.write(b"$global:hold = $false ; 1..30 | % { \"first $_\" }\r")?;
+    type_line(&pane, &mut probes, "$global:hold = $false ; 1..30 | % { \"first $_\" }")?;
     wait_text(&pane, "first 30");
-    wait_text(&pane, "ok>");
-    pane.write(b"$global:hold = $true ; no-such-command-qa191\r")?;
+    type_line(&pane, &mut probes, "$global:hold = $true ; no-such-command-qa191")?;
     wait_text(&pane, "<held>");
     pane.write(b"\x03")?;
-    wait_frame(&pane, |frame| {
-        frame.lines().iter().any(|line| line.starts_with("ok>"))
-            && !frame.lines().iter().any(|line| line.contains("<held>"))
-    });
-    pane.write(b"$global:hold = $false ; 1..30 | % { \"second $_\" }\r")?;
+    type_line(
+        &pane,
+        &mut probes,
+        "$global:hold = $false ; 1..30 | % { \"second $_\" }",
+    )?;
     wait_text(&pane, "second 30");
     wait_frame(&pane, |frame| {
         frame
@@ -121,6 +144,8 @@ fn a_prompt_drawn_again_after_a_ctrl_c_is_a_prompt_to_jump_to() -> TestResult {
         top_line(&pane)
     );
     pane.scroll(Scroll::Prompts(-1));
+    wait_frame(&pane, |frame| frame.lines()[0] == "<held>");
+    pane.scroll(Scroll::Prompts(-1));
     wait_frame(&pane, |frame| frame.lines()[0].starts_with(ok));
     pane.scroll(Scroll::Prompts(-1));
     wait_frame(&pane, |frame| {
@@ -128,6 +153,8 @@ fn a_prompt_drawn_again_after_a_ctrl_c_is_a_prompt_to_jump_to() -> TestResult {
     });
     pane.scroll(Scroll::Prompts(1));
     wait_frame(&pane, |frame| frame.lines()[0].starts_with(ok));
+    pane.scroll(Scroll::Prompts(1));
+    wait_frame(&pane, |frame| frame.lines()[0] == "<held>");
     pane.scroll(Scroll::Prompts(1));
     wait_frame(&pane, |frame| frame.lines()[0].starts_with(redrawn));
     drop(pane);
