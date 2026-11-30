@@ -1,6 +1,6 @@
 ---
 worth: yes
-where: crates/ngterm-term/tests/pwsh.rs:9
+where: crates/ngterm-term/tests/pwsh.rs:10
 added: 2026-11-30
 ---
 # PowerShell output in an `ngterm-term` pane stops at a full screen on macOS
@@ -16,4 +16,10 @@ or a property of the test only. A possible start: .NET's Unix console asks for t
 for the answer, and the pane must answer it while the output scrolls.
 
 Until the cause is found, the test runs on Linux only (`#![cfg(target_os = "linux")]`). Find the cause on a Mac, fix it
-if it is in `ngterm-term`, and then remove the Linux-only limit.
+if it is in `ngterm-term`, and then let the test also run on macOS (for example `#![cfg(not(windows))]`). Keep Windows
+out: its pseudoconsole re-renders the screen.
+
+Before the test can pass on macOS, also change one more thing. The working directory of the test is below the long
+`TMPDIR` of the macOS runner (`/private/var/folders/.../T/`), so the first prompt and its command wrap onto two rows of
+the 80-column pane. The last `Prompts(-1)` check needs the full `first` command on row 0, so it cannot match. Give the
+pane a short working directory, or make that check not need the full command on row 0.
