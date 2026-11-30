@@ -78,12 +78,13 @@ internal struct ChatComposerView: View {
         .font(.body)
         .textInputAutocapitalization(.sentences)
         .focused($isFieldFocused)
+        // on the field alone: after the background it also names a container, which a query finds first
+        .accessibilityIdentifier("chat-prompt")
         .background {
             FieldArrival(takes: actions.takesHandover)
         }
         .padding(.vertical, Spacing.medium)
         .frame(maxWidth: .infinity, alignment: .leading)
-        .accessibilityIdentifier("chat-prompt")
         .onKeyPress(keys: [.upArrow, .downArrow, .return, .tab, .escape]) { press in
             key(press)
         }
