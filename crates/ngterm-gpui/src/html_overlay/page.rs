@@ -2408,7 +2408,7 @@ mod document_tests {
     /// reaches the renderer in its world.
     #[gpui_kit::test]
     fn a_pages_own_wrap_reaches_the_model_and_a_later_control_wrap_reaches_the_page(cx: &mut gpui_kit::TestAppContext) {
-        let (page, recorder, mut model, built) = text_page(cx);
+        let (page, recorder, mut model, built) = text_page();
         let source = model.overlay().clone();
         assert!(!built.contains("data-wrap"), "{built}");
         let world = Some(crate::html_overlay::documents::WORLD.to_owned());
@@ -2440,9 +2440,7 @@ mod document_tests {
     }
 
     /// A static text page's `Page`, realized on a recorder, with the model it posts to and its built document.
-    fn text_page(
-        cx: &mut gpui_kit::TestAppContext,
-    ) -> (
+    fn text_page() -> (
         Rc<Page>,
         Rc<Recorder>,
         crate::html_overlay::registry::tests::Model,
@@ -2478,7 +2476,7 @@ mod document_tests {
     /// pushes no wrap the document already carries, so the toggle stays and reaches the model.
     #[gpui_kit::test]
     fn a_ready_report_after_the_pages_own_wrap_does_not_undo_it(cx: &mut gpui_kit::TestAppContext) {
-        let (page, recorder, mut model, built) = text_page(cx);
+        let (page, recorder, mut model, built) = text_page();
         assert!(!built.contains("data-wrap"), "{built}");
         cx.update(|cx| {
             page.event(&renderer_message(&page, &ready(&built)), cx);
@@ -2501,7 +2499,7 @@ mod document_tests {
     /// A control wrap while the document builds reaches the renderer at its ready report.
     #[gpui_kit::test]
     fn a_wrap_the_model_changed_during_the_build_reaches_the_ready_renderer(cx: &mut gpui_kit::TestAppContext) {
-        let (page, recorder, mut model, built) = text_page(cx);
+        let (page, recorder, mut model, built) = text_page();
         let id = model.overlay().id;
         assert!(model.state.core.library_mut().set_text_wrap(id, true));
         let world = Some(crate::html_overlay::documents::WORLD.to_owned());
