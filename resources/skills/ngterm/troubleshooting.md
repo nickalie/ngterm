@@ -76,7 +76,7 @@ The program exited immediately. Check `ngtermctl session overlay result --json` 
 "command not found": `session overlay open`, `session scratch --command`, and `session new --command`
 run the program with the app's GUI `PATH` (the launchd default — no `/opt/homebrew/bin`), NOT your login
 shell's PATH, so a bare Homebrew or other non-default binary isn't found. Fix: give an absolute path
-(`/opt/homebrew/bin/htop`) or wrap in a login shell (`zsh -lc 'htop'`). Any OTHER exit code just means
+(`/opt/homebrew/bin/htop`) or wrap in a login shell (`$SHELL -lc 'htop'`). Any OTHER exit code just means
 the program ran and exited on its own — the overlay/session closes when its command finishes, by design.
 
 ⌘C/⌘V/⌘A copy/paste/select-all on any layout by default, via two layers.

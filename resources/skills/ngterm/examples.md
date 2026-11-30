@@ -192,8 +192,8 @@ Run a command AS the session's process (closes when it exits, no echoed command 
 
 ```bash
 ngtermctl session new --command "ssh host -p 22"     # a default-PATH binary, no echoed command line; outside Live sessions it runs as /bin/sh -c <line> (cmd.exe /D /S /C on Windows)
-ngtermctl session new --command "zsh -lc 'htop'"     # Homebrew/non-default binary: --command has the app's GUI PATH, so wrap in a login shell (or use an absolute path); bare "htop" exits 127
-ngtermctl session new --command "zsh -lc 'make test'" --wait   # HOLD the row open after the command exits (press any key to close) so its final output stays readable; --wait needs --command
+ngtermctl session new --command "$SHELL -lc 'htop'"     # Homebrew/non-default binary: --command has the app's GUI PATH, so wrap in a login shell (or use an absolute path); bare "htop" exits 127
+ngtermctl session new --command "$SHELL -lc 'make test'" --wait   # HOLD the row open after the command exits (press any key to close) so its final output stays readable; --wait needs --command
 ```
 
 Create a session pre-named (label set at creation, no follow-up rename):
@@ -326,7 +326,7 @@ Floating panel variant (session stays visible behind it). Like a full overlay it
 without switching the user; add `--follow` when you want the user pulled to the overlay:
 
 ```bash
-ngtermctl session overlay open "zsh -lc 'htop'" --target "$NGTERM_SESSION_ID" --size-percent 70   # login shell so Homebrew's htop is on PATH; bare "htop" flashes open then vanishes (exit 127)
+ngtermctl session overlay open "$SHELL -lc 'htop'" --target "$NGTERM_SESSION_ID" --size-percent 70   # login shell so Homebrew's htop is on PATH; bare "htop" flashes open then vanishes (exit 127)
 # tint the overlay pane so it stands out from the session behind it:
 ngtermctl session overlay open "revdiff HEAD~3" --target "$NGTERM_SESSION_ID" --size-percent 80 --background-color "#2a1a3a"
 # switch the user to the target as it opens:
@@ -509,7 +509,7 @@ ngtermctl session scratch on        # show; a --target that is not on screen sta
 ngtermctl session scratch on --target "$NGTERM_SESSION_ID" --follow   # show and switch to it
 ngtermctl session scratch off       # hide, shell stays alive
 ngtermctl session scratch toggle
-ngtermctl session scratch on --command "zsh -lc 'lazygit'"   # run a program instead of a shell (run-once); login-shell wrap so Homebrew's PATH is found (bare "lazygit" exits 127)
+ngtermctl session scratch on --command "$SHELL -lc 'lazygit'"   # run a program instead of a shell (run-once); login-shell wrap so Homebrew's PATH is found (bare "lazygit" exits 127)
 ```
 
 ## Drive the quick terminal
@@ -753,7 +753,7 @@ From a project directory the agent already trusts, start a worker there and bloc
 finishes or asks for input, giving up after ten minutes:
 
 ```bash
-id=$(ngtermctl session new --cwd "$PWD" --command "zsh -lc 'claude \"fix the failing tests\"'" --no-select --json | jq -r '.result.id')
+id=$(ngtermctl session new --cwd "$PWD" --command "$SHELL -lc 'claude \"fix the failing tests\"'" --no-select --json | jq -r '.result.id')
 status=$(ngtermctl session wait --target "$id" --until completed --until blocked --timeout 600)
 case $? in
   0) echo "worker $status" ;;

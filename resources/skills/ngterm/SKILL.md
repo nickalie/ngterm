@@ -199,7 +199,7 @@ process, so no shell line is involved:
 
 ```bash
 ngtermctl session new --cwd ~/proj --name worker \
-  --command "zsh -lc 'claude \"\$(cat ~/brief.md)\"'"   # GUI PATH: wrap a non-default binary
+  --command "$SHELL -lc 'claude \"\$(cat ~/brief.md)\"'"   # GUI PATH: wrap a non-default binary
 ```
 
 The session closes when this command exits unless `--wait` holds the final output. In Live sessions mode the
@@ -358,7 +358,7 @@ omitted when expanded).
   workspace when absent. `--command` runs that program as the session process instead of a login shell
   (outside Live sessions it runs as `/bin/sh -c <line>`, `cmd.exe /D /S /C` command text on Windows,
   and it gets the app's GUI `PATH` — a Homebrew/non-default binary needs an absolute path or a
-  `zsh -lc '…'` wrapper, else exit 127; same caveat for `session scratch --command` and `session overlay
+  `$SHELL -lc '…'` wrapper (`$SHELL` is the login shell of the caller, bash or zsh or another; never hardcode one), else exit 127; same caveat for `session scratch --command` and `session overlay
   open` below; in Live sessions the pane's Live shell runs it with that shell's syntax and `PATH`);
   `--wait` (with `--command`, else an error) HOLDS the session open after the command exits, showing the
   press-any-key prompt with the final output intact instead of closing (persists across restart, unlike an
