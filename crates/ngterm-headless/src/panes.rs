@@ -384,6 +384,8 @@ pub struct Panes {
     starting: RefCell<Vec<Rc<Cell_>>>,
     /// A sync before a catalog refresh changed the model, which the caller has not settled yet.
     unsettled: bool,
+    /// A terminal mounted since the last sync returned.
+    mounted: bool,
     /// How long a catalog refresh waits for the daemons of the live terminals that started, all of them together.
     daemon_wait: Duration,
 }
@@ -400,6 +402,7 @@ impl Panes {
             failed: RefCell::new(Vec::new()),
             starting: RefCell::new(Vec::new()),
             unsettled: false,
+            mounted: false,
             daemon_wait: DAEMON_WAIT,
         }
     }
@@ -409,7 +412,6 @@ impl Panes {
     pub fn prepare_catalog(&mut self, core: &mut Core) {
         let before = self.len();
         let changed = self.sync(core);
-        // a mount changes the model too (the pane's surface, its spawn), which the caller's own count does not see
         self.unsettled |= changed || before != self.len();
         self.wait_daemons();
     }
@@ -432,8 +434,8 @@ impl Panes {
 
     /// Brings the terminals in line with the model: the replacements the core asked for, the panes it dropped torn
     /// down, the ones it lays out mounted, every session woken, and the seeds granted handed to their terminals.
-    /// Whether the model changed (a replacement dropped, or a terminal that did not start ended its pane or session),
-    /// which the caller settles.
+    /// Whether the model changed (a terminal mounted into a slot, a replacement dropped, or a terminal that did not
+    /// start ended its pane or session), which the caller settles.
     pub fn sync(&mut self, core: &mut Core) -> bool {
         let mut changed = self.replace(core);
         let wanted = layout(core);
@@ -489,7 +491,7 @@ impl Panes {
                 .as_ref()
                 .is_some_and(|pane| !pane.wait_first_attach(Duration::ZERO))
         });
-        changed
+        changed | std::mem::take(&mut self.mounted)
     }
 
     /// Waits until each live terminal started and not yet answered has its daemon (module docs).
@@ -593,6 +595,7 @@ impl Panes {
             ..LaunchSeed::default()
         });
         let launch = Launch::from_seed(&seed, Some(PathBuf::from(&spec.cwd)), &spec.env(&self.environment));
+        self.mounted = true;
         self.scratches.insert(
             Key {
                 session: slot.session,
@@ -640,6 +643,7 @@ impl Panes {
             session: spec.session,
             token: spec.token.clone(),
         };
+        self.mounted = true;
         self.cells.insert(key.clone(), cell);
         self.specs.insert(key, spec.clone());
     }

@@ -469,7 +469,7 @@ fn sync_mounts_all_split_panes_once_and_follows_the_models_roles_and_closes() {
             let _ = sender.send(());
         }),
     );
-    assert!(!panes.sync(&mut core));
+    assert!(panes.sync(&mut core), "the mounts changed the model");
     assert_eq!(panes.len(), 2);
     let deadline = std::time::Instant::now() + std::time::Duration::from_secs(10);
     let mut reports = Vec::new();
@@ -686,6 +686,32 @@ fn an_ended_sessions_scratch_starts_once_in_its_directory_and_a_hide_keeps_it() 
     panes.teardown_all();
     assert!(panes.is_empty());
     assert!(host.kills().is_empty());
+}
+
+/// A shown scratch that the model tears down for a new command (`session scratch --command` on a shown scratch)
+/// swaps its terminal in one sync: the count stays, and the mount still changes the model.
+#[cfg(unix)]
+#[test]
+fn a_catalog_sync_that_swaps_a_terminal_leaves_the_model_unsettled() {
+    let (mut core, session, _host) = scratch_core();
+    session_mut(&mut core, session).ended = true;
+    show_scratch(&mut core, session, "exec cat");
+    let mut panes = Panes::new(shell_environment(), Arc::new(|_, _| {}));
+    assert!(panes.sync(&mut core));
+    let first = scratch_token(&core, session).unwrap();
+    let found = session_mut(&mut core, session);
+    found.scratch_surface.teardown();
+    found.scratch_command = Some("exec cat".to_owned());
+
+    panes.prepare_catalog(&mut core);
+
+    assert_eq!(panes.len(), 1);
+    assert_ne!(scratch_token(&core, session).unwrap(), first);
+    assert!(
+        panes.take_unsettled(),
+        "the swap changed the model, which the caller settles"
+    );
+    panes.teardown_all();
 }
 
 /// After upstream's `closingTheSessionEndsItsScratch` and `onWithACommandReplacesTheScratch`: what drops a live
