@@ -162,9 +162,10 @@ These installs happen only from the button, since a quit can't ask for a passwor
 
 Release metadata is requested anonymously, with no GitHub token and no `gh`, as upstream does. A primary GitHub API
 limit (`403` or `429` with `X-RateLimit-Remaining: 0`) is a rate limit, and the check does not ask again. A secondary
-limit (`403` or `429` with `Retry-After`, or a message that names a secondary rate limit) is also a rate limit, and so is any other `429`. The
-wait is `Retry-After` (seconds or an HTTP date against the answer's `Date`). Without it, a primary limit waits until
-`X-RateLimit-Reset` against `Date` (the local clock only without one), and a secondary limit or a bare `429` waits one minute. No wait
+limit (a `403` with `Retry-After` or a message that names a secondary rate limit) is also a rate limit, and so is any
+`429`. The wait is `Retry-After` (seconds or an HTTP date against the answer's `Date`). Without it, a primary limit
+waits until `X-RateLimit-Reset` against `Date` (the local clock only without one), and a secondary limit or a `429`
+with neither header waits one minute. No wait
 is longer than an hour. A background check keeps a rate limit, a lost connection or a server error quiet: no alert and
 no titlebar button. After a rate limit with a wait, on a background check or on Check for Updates, the next background
 check runs 30 seconds after that wait and the six-hour interval continues from it. Each rate limit in a row doubles

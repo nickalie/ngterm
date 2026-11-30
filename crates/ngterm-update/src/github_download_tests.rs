@@ -198,10 +198,6 @@ fn a_limit_gives_the_wait_that_github_asks_for() {
             60..=60,
         ),
         (
-            "429 Too Many Requests\r\n\r\nYou have exceeded a Secondary Rate Limit",
-            60..=60,
-        ),
-        (
             "429 Too Many Requests\r\nRetry-After: Wed, 21 Oct 2015 07:30:00 GMT\r\nDate: Wed, 21 Oct 2015 07:28:00 GMT",
             120..=120,
         ),
@@ -211,6 +207,11 @@ fn a_limit_gives_the_wait_that_github_asks_for() {
         ),
         ("403 Forbidden\r\nRetry-After: soon\r\nX-RateLimit-Reset: 1", 60..=60),
         ("429 Too Many Requests", 60..=60),
+        ("429 Too Many Requests\r\nX-RateLimit-Remaining: 0", 60..=60),
+        (
+            "429 Too Many Requests\r\nX-RateLimit-Remaining: 0\r\nX-RateLimit-Reset: 1445413080\r\nDate: Wed, 21 Oct 2015 07:28:00 GMT",
+            600..=600,
+        ),
     ] {
         let server = Server::new(vec![status]);
         let error = metadata_response(&test_agent(), &server.url).unwrap_err();

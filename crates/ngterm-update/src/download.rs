@@ -123,9 +123,10 @@ fn metadata_response(agent: &ureq::Agent, url: &str) -> Result<ureq::http::Respo
 
 /// The error of a rate-limit answer, with its wait, or `None` when the answer is not a rate limit.
 fn rate_limit(response: &mut ureq::http::Response<ureq::Body>) -> Option<Error> {
+    let too_many = response.status() == 429;
     let wait = if primary_limit(response) {
-        limit_wait(response)
-    } else if secondary_limit(response) || response.status() == 429 || unmarked_secondary_limit(response) {
+        limit_wait(response).or_else(|| too_many.then_some(SECONDARY_WAIT))
+    } else if too_many || secondary_limit(response) || unmarked_secondary_limit(response) {
         Some(retry_after(response).unwrap_or(SECONDARY_WAIT).min(LIMIT_WAIT_MAX))
     } else {
         return None;
@@ -182,14 +183,14 @@ fn limit_error(wait: Option<Duration>) -> Error {
     }
 }
 
-/// GitHub's secondary limit: a refusal with `Retry-After`.
+/// GitHub's secondary limit as a 403 with `Retry-After`.
 fn secondary_limit(response: &ureq::http::Response<ureq::Body>) -> bool {
-    matches!(response.status().as_u16(), 403 | 429) && response.headers().contains_key("retry-after")
+    response.status() == 403 && response.headers().contains_key("retry-after")
 }
 
-/// GitHub's secondary limit with no wait in its headers: only the answer's message names it.
+/// GitHub's secondary limit as a 403 with no wait in its headers: only the answer's message names it.
 fn unmarked_secondary_limit(response: &mut ureq::http::Response<ureq::Body>) -> bool {
-    matches!(response.status().as_u16(), 403 | 429)
+    response.status() == 403
         && bounded_read(response.body_mut().as_reader(), METADATA_LIMIT).is_ok_and(|body| {
             String::from_utf8_lossy(&body)
                 .to_ascii_lowercase()
