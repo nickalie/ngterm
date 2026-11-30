@@ -357,24 +357,24 @@ fn a_replica_link_pages_address_spells_the_origins_path_on_any_host() {
             path: path.to_owned(),
             root: root.to_owned(),
         };
-        let url = replica_link_url(page, path).unwrap();
+        let url = replica_file_url(page, path).unwrap();
         assert!(replica_url_of(&url, page), "{url}");
         assert!(url.query().is_none() && url.fragment().is_none(), "{url}");
-        assert_eq!(replica_link_path(&url, &grant).as_deref(), Some(path), "{url}");
+        assert_eq!(replica_file_path(&url, &grant.root).as_deref(), Some(path), "{url}");
         let followed = url.join("sub/b.md").unwrap();
         assert_eq!(
-            replica_link_path(&followed, &grant).as_deref(),
+            replica_file_path(&followed, &grant.root).as_deref(),
             Some(linked),
             "{followed}"
         );
         assert!(replica_link_follows(linked, &grant), "{linked}");
         let outside = url.join("../x.md").unwrap();
-        let outside = replica_link_path(&outside, &grant).unwrap();
+        let outside = replica_file_path(&outside, &grant.root).unwrap();
         assert!(!replica_link_follows(&outside, &grant), "{outside}");
         assert!(!replica_link_follows(&linked.replace("b.md", "b.txt"), &grant));
     }
     let other = Url::parse("ngterm-file:///docs/a.md").unwrap();
-    assert_eq!(replica_link_path(&other, &link_grant_of("/docs")), None);
+    assert_eq!(replica_file_path(&other, "/docs"), None);
 }
 
 /// A Windows origin reads a link without a drive or share, a `/`-rooted one or one that climbs above the root, on the
@@ -394,22 +394,15 @@ fn a_windows_replica_links_rootless_path_is_on_the_grants_root() {
             path: format!(r"{root}\a.md"),
             root: root.to_owned(),
         };
-        let url = replica_link_url(page, &grant.path).unwrap();
+        let url = replica_file_url(page, &grant.path).unwrap();
         let root_relative = url.join("/docs/sub/b.md").unwrap();
-        let path = replica_link_path(&root_relative, &grant).unwrap();
+        let path = replica_file_path(&root_relative, &grant.root).unwrap();
         assert_eq!(path, rooted, "{root_relative}");
         assert!(replica_link_follows(&path, &grant), "{path}");
         let above = url.join("../../../../../x.md").unwrap();
-        let path = replica_link_path(&above, &grant).unwrap();
+        let path = replica_file_path(&above, &grant.root).unwrap();
         assert_eq!(path, climbed, "{above}");
         assert!(!replica_link_follows(&path, &grant), "{path}");
-    }
-}
-
-fn link_grant_of(root: &str) -> markdown_page::MarkdownLinkGrant {
-    markdown_page::MarkdownLinkGrant {
-        path: format!("{root}/a.md"),
-        root: root.to_owned(),
     }
 }
 

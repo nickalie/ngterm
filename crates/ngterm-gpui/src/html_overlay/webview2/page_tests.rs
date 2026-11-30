@@ -884,7 +884,7 @@ fn a_replica_link_page_follows_a_link_only_once_the_origin_read_it(cx: &mut Test
     };
     let source = HtmlOverlay::linked(replica, flags, Some(grant.clone()));
     let mut driven = realized(&source);
-    let readme = scheme::replica_link_address(source.id, &grant.path).unwrap();
+    let readme = scheme::replica_address(source.id, &grant.path).unwrap();
     assert!(driven.view.take().contains(&Call::Load(readme.clone())));
     assert!(driven.page.allows(&navigation(&readme, true, false, false, 1)));
     driven.report(Report::Committed, cx);
@@ -897,11 +897,11 @@ fn a_replica_link_page_follows_a_link_only_once_the_origin_read_it(cx: &mut Test
         },
         cx,
     );
-    let outside = scheme::replica_link_address(source.id, "/nowhere/other/x.md").unwrap();
+    let outside = scheme::replica_address(source.id, "/nowhere/other/x.md").unwrap();
     assert!(!driven.page.allows(&navigation(&outside, true, true, false, 2)));
 
     let path = "/nowhere/docs/sub/guide.md".to_owned();
-    let guide = scheme::replica_link_address(source.id, &path).unwrap();
+    let guide = scheme::replica_address(source.id, &path).unwrap();
     let follow = navigation(&guide, true, true, false, 3);
     assert!(!driven.page.allows(&follow), "held until the origin read the link");
     driven.report(
@@ -958,7 +958,7 @@ fn realized_replica_link_page(cx: &mut TestAppContext) -> (Driven, HtmlOverlay, 
     };
     let source = HtmlOverlay::linked(replica, flags, Some(grant.clone()));
     let driven = realized(&source);
-    let readme = scheme::replica_link_address(source.id, &grant.path).unwrap();
+    let readme = scheme::replica_address(source.id, &grant.path).unwrap();
     driven.view.take();
     assert!(driven.page.allows(&navigation(&readme, true, false, false, 1)));
     driven.report(Report::Source(readme.clone()), cx);
@@ -972,7 +972,7 @@ fn realized_replica_link_page(cx: &mut TestAppContext) -> (Driven, HtmlOverlay, 
 fn a_replica_link_pages_later_load_replaces_a_held_link(cx: &mut TestAppContext) {
     let (driven, source, readme) = realized_replica_link_page(cx);
     let path = "/nowhere/docs/sub/guide.md".to_owned();
-    let guide = scheme::replica_link_address(source.id, &path).unwrap();
+    let guide = scheme::replica_address(source.id, &path).unwrap();
     let follow = navigation(&guide, true, true, false, 2);
     assert!(!driven.page.allows(&follow), "held until the origin read the link");
     driven.report(
@@ -1013,7 +1013,7 @@ fn a_replica_link_pages_anchor_in_its_own_document_is_not_held(cx: &mut TestAppC
             .page
             .allows(&navigation(&format!("{readme}#usage"), true, true, false, 2))
     );
-    let guide = scheme::replica_link_address(source.id, "/nowhere/docs/sub/guide.md").unwrap();
+    let guide = scheme::replica_address(source.id, "/nowhere/docs/sub/guide.md").unwrap();
     assert!(
         !driven
             .page
@@ -1027,7 +1027,7 @@ fn a_replica_link_pages_anchor_in_its_own_document_is_not_held(cx: &mut TestAppC
 fn a_replica_link_pages_anchor_keeps_a_held_link(cx: &mut TestAppContext) {
     let (driven, source, readme) = realized_replica_link_page(cx);
     let path = "/nowhere/docs/sub/guide.md".to_owned();
-    let guide = scheme::replica_link_address(source.id, &path).unwrap();
+    let guide = scheme::replica_address(source.id, &path).unwrap();
     let follow = navigation(&guide, true, true, false, 2);
     assert!(!driven.page.allows(&follow), "held until the origin read the link");
     driven.report(
@@ -1061,7 +1061,7 @@ fn a_replica_link_pages_click_on_the_shown_anchor_keeps_a_held_link(cx: &mut Tes
     let anchor = format!("{readme}#usage");
     driven.report(Report::Source(anchor.clone()), cx);
     let path = "/nowhere/docs/sub/guide.md".to_owned();
-    let guide = scheme::replica_link_address(source.id, &path).unwrap();
+    let guide = scheme::replica_address(source.id, &path).unwrap();
     let follow = navigation(&guide, true, true, false, 2);
     assert!(!driven.page.allows(&follow), "held until the origin read the link");
     driven.report(
@@ -1086,7 +1086,7 @@ fn a_replica_link_pages_reload_at_an_anchor_replaces_a_held_link(cx: &mut TestAp
     let anchor = format!("{readme}#usage");
     driven.report(Report::Source(anchor.clone()), cx);
     let path = "/nowhere/docs/sub/guide.md".to_owned();
-    let guide = scheme::replica_link_address(source.id, &path).unwrap();
+    let guide = scheme::replica_address(source.id, &path).unwrap();
     let follow = navigation(&guide, true, true, false, 2);
     assert!(!driven.page.allows(&follow), "held until the origin read the link");
     driven.report(

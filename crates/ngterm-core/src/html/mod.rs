@@ -381,11 +381,11 @@ pub fn markdown_link_path(url: &Url) -> Option<String> {
     Url::parse(&file).ok()?.to_file_path().ok()?.to_str().map(str::to_owned)
 }
 
-/// The address a Markdown link page shown for another machine loads `path`, a file on that machine, from: its
-/// [`replica_url`], with a Windows path spelled in `/` after a leading one, so a relative link resolves in the file's
-/// folder whatever OS this machine runs.
+/// The address a page shown for another machine loads `path`, a file on that machine, from: its [`replica_url`], with a
+/// Windows path spelled in `/` after a leading one, so a relative link resolves in the file's folder whatever OS this
+/// machine runs, and no engine respells its `\`.
 #[must_use]
-pub fn replica_link_url(page: uuid::Uuid, path: &str) -> Option<Url> {
+pub fn replica_file_url(page: uuid::Uuid, path: &str) -> Option<Url> {
     if origin_path::is_windows(path) {
         replica_url(page, &format!("/{}", path.replace('\\', "/")))
     } else {
@@ -393,20 +393,20 @@ pub fn replica_link_url(page: uuid::Uuid, path: &str) -> Option<Url> {
     }
 }
 
-/// The file on the machine that opened a Markdown link page with `grant` its address names ([`replica_link_url`]),
-/// spelled as that machine spells it, a Windows path without a drive or share on the grant's; `None` for an address of
-/// another scheme.
+/// The file on the machine that opened a page its address names ([`replica_file_url`]), spelled as that machine spells
+/// `origin`, one of its paths (the page's file or its grant): a Windows path without a drive or share on `origin`'s;
+/// `None` for an address of another scheme.
 #[must_use]
-pub fn replica_link_path(url: &Url, grant: &markdown_page::MarkdownLinkGrant) -> Option<String> {
+pub fn replica_file_path(url: &Url, origin: &str) -> Option<String> {
     let path = replica_path(url)?;
-    if !origin_path::is_windows(&grant.root) {
+    if !origin_path::is_windows(origin) {
         return Some(path);
     }
     let path = path.strip_prefix('/').unwrap_or(&path).replace('/', "\\");
     if origin_path::is_windows(&path) {
         return Some(path);
     }
-    origin_path::on_root_of(&path, &grant.root)
+    origin_path::on_root_of(&path, origin)
 }
 
 /// Whether `path`, a file on the machine that opened a link page with `grant`, is Markdown strictly inside the grant's

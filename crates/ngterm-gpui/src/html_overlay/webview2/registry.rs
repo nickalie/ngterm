@@ -858,16 +858,12 @@ fn replica_read(page_id: Uuid, uri: &str, reply: ReadReply) {
         }
         return serve_linked(policy::markdown_link_read(uri, page_id), grant, reply);
     }
-    let path = page(page_id).and_then(|page| {
-        matches!(
-            page.overlay().source,
-            HtmlSource::Replica {
-                content: ReplicaContent::Html,
-                ..
-            }
-        )
-        .then(|| policy::replica_read(uri, page_id))
-        .flatten()
+    let path = page(page_id).and_then(|page| match page.overlay().source {
+        HtmlSource::Replica {
+            path,
+            content: ReplicaContent::Html,
+        } => policy::replica_read(uri, page_id, &path),
+        _ => None,
     });
     let poster = with(|registry| registry.poster.clone());
     let (Some(path), Some(poster)) = (path, poster) else {

@@ -893,7 +893,7 @@ fn a_replica_link_page_reads_its_linked_files_from_the_origin() {
         registry.replica_reads = Some(reads);
         registry.linked_reads = Some(linked);
     });
-    let guide = ngterm_core::html::replica_link_url(page.id(), &grant.path)
+    let guide = ngterm_core::html::replica_file_url(page.id(), &grant.path)
         .unwrap()
         .join("sub/guide.md")
         .unwrap();
@@ -926,7 +926,7 @@ fn a_replica_link_page_reads_its_linked_files_from_the_origin() {
     );
 
     let mut wrong = request.clone();
-    wrong.uri = ngterm_core::html::replica_link_url(Uuid::new_v4(), &grant.path)
+    wrong.uri = ngterm_core::html::replica_file_url(Uuid::new_v4(), &grant.path)
         .unwrap()
         .into();
     serve_replica(&wrong);

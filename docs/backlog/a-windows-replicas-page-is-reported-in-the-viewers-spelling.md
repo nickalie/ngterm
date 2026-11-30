@@ -14,6 +14,6 @@ and the share form names a different path (`C:\server\share\...`).
 
 Plain replica pages had this spelling before the Markdown link pages (task #868) used it. Reviewer's suggested fix: let
 `page_info` carry the origin's path as the origin spells it for every `HtmlSource::Replica` page (the grant's path or
-`replica_link_path`), not a round trip through a host `file:` URL, and assert that spelling in
+`replica_file_path`), not a round trip through a host `file:` URL, and assert that spelling in
 `a_windows_replica_link_page_reports_its_file_on_any_host`. It changes the page info of all replica pages on all three
 engines, so it is larger than a review fix. Found in the revmux review of task #868, round 2.

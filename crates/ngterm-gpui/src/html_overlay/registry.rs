@@ -1220,18 +1220,13 @@ fn serve_replica(request: &SchemeRequest) {
         let path = policy::markdown_link_read(&request.uri, page.id());
         return serve_linked(request.token, path, grant);
     }
-    let path = page.as_ref().and_then(|page| {
-        let overlay = page.overlay();
-        // a replica built here from its fetched bytes loads nothing through the scheme
-        matches!(
-            overlay.source,
-            HtmlSource::Replica {
-                content: ReplicaContent::Html,
-                ..
-            }
-        )
-        .then(|| policy::replica_read(&request.uri, page.id()))
-        .flatten()
+    // a replica built here from its fetched bytes loads nothing through the scheme
+    let path = page.as_ref().and_then(|page| match page.overlay().source {
+        HtmlSource::Replica {
+            path,
+            content: ReplicaContent::Html,
+        } => policy::replica_read(&request.uri, page.id(), &path),
+        _ => None,
     });
     match (page, path, replica_link()) {
         (Some(page), Some(path), Some(link)) => link.fetch(page.id(), path, request.token),

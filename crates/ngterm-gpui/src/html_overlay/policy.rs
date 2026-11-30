@@ -124,12 +124,15 @@ pub fn is_replica_uri(uri: &str) -> bool {
         .is_some_and(|rest| rest.starts_with(':'))
 }
 
-/// The file on the machine that opened page `page` a replica-scheme read of `uri` asks for; `None` for an address that
-/// names another page (upstream's `HtmlPageSchemeHandler` host check).
+/// The file on the machine that opened page `page`, whose own file there is `origin`, a replica-scheme read of `uri`
+/// asks for, spelled as that machine spells it; `None` for an address that names another page (upstream's
+/// `HtmlPageSchemeHandler` host check).
 #[must_use]
-pub fn replica_read(uri: &str, page: uuid::Uuid) -> Option<String> {
+pub fn replica_read(uri: &str, page: uuid::Uuid, origin: &str) -> Option<String> {
     let url = Url::parse(uri).ok()?;
-    replica_url_of(&url, page).then(|| replica_path(&url)).flatten()
+    replica_url_of(&url, page)
+        .then(|| ngterm_core::html::replica_file_path(&url, origin))
+        .flatten()
 }
 
 /// Whether a link page's navigation to `url` reaches a file its source reads (`documents::read_linked`), checked before
@@ -170,7 +173,7 @@ pub fn replica_link_read(
 ) -> Option<String> {
     let url = Url::parse(uri).ok()?;
     replica_url_of(&url, page)
-        .then(|| ngterm_core::html::replica_link_path(&url, grant))
+        .then(|| ngterm_core::html::replica_file_path(&url, &grant.root))
         .flatten()
 }
 
@@ -178,7 +181,7 @@ pub fn replica_link_read(
 /// The address a replica page loads its file from (upstream's `HtmlPageSchemeHandler.url(pageID:path:)`).
 #[must_use]
 pub fn replica_uri(page: uuid::Uuid, path: &str) -> Option<String> {
-    ngterm_core::html::replica_url(page, path).map(String::from)
+    ngterm_core::html::replica_file_url(page, path).map(String::from)
 }
 
 /// Why the grant's handler refuses a read.
@@ -452,11 +455,11 @@ pub fn page_url(overlay: &HtmlOverlay, shown: Option<&Url>, web: Option<&Url>) -
                     .map_or_else(|| file_url(path), |shown| file_url(&shown));
             }
             HtmlSource::Replica { .. } => {
-                let shown = shown.and_then(|shown| ngterm_core::html::replica_link_path(shown, grant));
+                let shown = shown.and_then(|shown| ngterm_core::html::replica_file_path(shown, &grant.root));
                 let path = shown.as_deref().unwrap_or(&grant.path);
                 // a path no host URL spells (a Windows one here) is reported as its page address spells it
                 return file_url(path).or_else(|| {
-                    let address = ngterm_core::html::replica_link_url(overlay.id, path)?;
+                    let address = ngterm_core::html::replica_file_url(overlay.id, path)?;
                     file_url(&replica_path(&address)?)
                 });
             }
@@ -1250,12 +1253,40 @@ mod tests {
             "before its first load it shows its source"
         );
         let asset = web.join("img/a.png").unwrap();
+        let origin = "/origin/my docs/index.html";
         assert_eq!(
-            replica_read(asset.as_str(), page).as_deref(),
+            replica_read(asset.as_str(), page, origin).as_deref(),
             Some("/origin/my docs/img/a.png")
         );
-        assert_eq!(replica_read(asset.as_str(), uuid::Uuid::new_v4()), None);
-        assert_eq!(replica_read("ngterm-file:///origin/my%20docs/a.png", page), None);
+        assert_eq!(replica_read(asset.as_str(), uuid::Uuid::new_v4(), origin), None);
+        assert_eq!(
+            replica_read("ngterm-file:///origin/my%20docs/a.png", page, origin),
+            None
+        );
+    }
+
+    /// A replica of a Windows machine's page reads that machine's files in its spelling, whatever OS shows it and
+    /// even after the engine respelled the address's `\` as `/`, as `WebView2` does.
+    #[test]
+    fn a_replica_of_a_windows_page_reads_the_files_as_windows_spells_them() {
+        let page = uuid::Uuid::new_v4();
+        let origin = r"C:\Users\u\my docs\index.html";
+        let address = ngterm_core::html::replica_file_url(page, origin).unwrap();
+        assert!(!address.as_str().contains('\\'), "{address}");
+        assert_eq!(replica_read(address.as_str(), page, origin).as_deref(), Some(origin));
+        let respelled = format!("ngterm-page://{page}/C:/Users/u/my%20docs/index.html");
+        assert_eq!(replica_read(&respelled, page, origin).as_deref(), Some(origin));
+        let asset = address.join("img/a.png").unwrap();
+        assert_eq!(
+            replica_read(asset.as_str(), page, origin).as_deref(),
+            Some(r"C:\Users\u\my docs\img\a.png")
+        );
+        let rooted = address.join("/site.css").unwrap();
+        assert_eq!(
+            replica_read(rooted.as_str(), page, origin).as_deref(),
+            Some(r"C:\site.css")
+        );
+        assert_eq!(replica_read(asset.as_str(), uuid::Uuid::new_v4(), origin), None);
     }
 
     #[test]
@@ -1480,7 +1511,7 @@ mod tests {
             page.flags,
             Some(grant.clone()),
         );
-        let missing = ngterm_core::html::replica_link_url(replica.id, &format!("{}/sub/missing.md", grant.root));
+        let missing = ngterm_core::html::replica_file_url(replica.id, &format!("{}/sub/missing.md", grant.root));
         assert_eq!(
             link_readable(&replica, &missing.unwrap()),
             Ok(()),
@@ -1507,7 +1538,7 @@ mod tests {
             },
             Some(grant.clone()),
         );
-        let guide = ngterm_core::html::replica_link_url(page.id, "/nowhere/docs/sub/guide.md").unwrap();
+        let guide = ngterm_core::html::replica_file_url(page.id, "/nowhere/docs/sub/guide.md").unwrap();
         let reported = |shown: Option<&Url>| page_url(&page, shown, Some(&guide)).map(|url| file_path(&url));
         assert_eq!(reported(Some(&guide)).as_deref(), Some("/nowhere/docs/sub/guide.md"));
         assert_eq!(reported(None).as_deref(), Some("/nowhere/docs/README.md"));
@@ -1542,7 +1573,7 @@ mod tests {
                 },
                 Some(grant.clone()),
             );
-            let guide = ngterm_core::html::replica_link_url(page.id, &format!(r"{root}\sub\guide.md")).unwrap();
+            let guide = ngterm_core::html::replica_file_url(page.id, &format!(r"{root}\sub\guide.md")).unwrap();
             let shown = page_url(&page, Some(&guide), Some(&guide)).map(|url| file_path(&url));
             let own = page_url(&page, None, None).map(|url| file_path(&url));
             let (folder, separator) = if cfg!(windows) { (windows, r"\") } else { (posix, "/") };

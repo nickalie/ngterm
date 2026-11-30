@@ -99,22 +99,17 @@ fn granted_file_uri(rest: &str) -> String {
 const LOOPBACK_NAME: &str = "localhost";
 const LOOPBACK_ADDRESS: &str = "127.0.0.1";
 
-/// The address `WebView2` loads file `path` of replica page `page` from (upstream's `HtmlPageSchemeHandler.url`).
+/// The address `WebView2` loads file `path` of replica page `page`, a file on the machine that opened it, from
+/// (upstream's `HtmlPageSchemeHandler.url`).
 #[must_use]
 pub fn replica_address(page: Uuid, path: &str) -> Option<String> {
-    engine_address(&ngterm_core::html::replica_url(page, path)?)
+    engine_address(&ngterm_core::html::replica_file_url(page, path)?)
 }
 
 /// The address `WebView2` loads file `path` of Markdown link page `page` from, a file on this machine.
 #[must_use]
 pub fn markdown_address(page: Uuid, path: &str) -> Option<String> {
     engine_address(&ngterm_core::html::markdown_link_url(page, path)?)
-}
-
-/// The address `WebView2` loads file `path` of Markdown link page `page` from, a file on the machine that opened it.
-#[must_use]
-pub fn replica_link_address(page: Uuid, path: &str) -> Option<String> {
-    engine_address(&ngterm_core::html::replica_link_url(page, path)?)
 }
 
 /// A page-scheme address as `WebView2` serves it, under the replica protocol's host.

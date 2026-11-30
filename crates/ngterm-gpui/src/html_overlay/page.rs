@@ -837,7 +837,7 @@ impl Page {
             // a replica's files come from the machine that opened it: an HTML file or a link page's Markdown files read
             // through the replica scheme, any other page built here from its fetched bytes
             HtmlSource::Replica { .. } if let Some(grant) = links => {
-                match ngterm_core::html::replica_link_url(self.id, &grant.path) {
+                match ngterm_core::html::replica_file_url(self.id, &grant.path) {
                     Some(url) => Load::Uri(url.into()),
                     None => return self.fail(errors::REMOTE_FILE.to_owned()),
                 }
@@ -1445,7 +1445,7 @@ mod tests {
         };
         let mut source = HtmlOverlay::linked(replica, flags, Some(grant.clone()));
         assert!(!source.text_loaded());
-        let address = |path: &str| -> String { ngterm_core::html::replica_link_url(source.id, path).unwrap().into() };
+        let address = |path: &str| -> String { ngterm_core::html::replica_file_url(source.id, path).unwrap().into() };
         let (readme, guide) = (address(&grant.path), address("/nowhere/docs/sub/guide.md"));
         let (page, web, mut model) = model_page(&source);
         source.reload_revision += 1;

@@ -185,7 +185,7 @@ fn follows_link(action: &HtmlNavigationAction, overlay: &HtmlOverlay) -> bool {
     }
     // a page shown for another machine names that machine's files, never this one's
     if matches!(overlay.source, HtmlSource::Replica { .. }) {
-        return super::replica_link_path(&action.url, grant)
+        return super::replica_file_path(&action.url, &grant.root)
             .is_some_and(|path| super::replica_link_follows(&path, grant));
     }
     super::markdown_link_path(&action.url).is_some_and(|path| {
@@ -700,7 +700,7 @@ mod tests {
                 Some(grant.clone()),
             );
             let decided = |path: &str, target| {
-                let url = super::super::replica_link_url(page.id, path).unwrap();
+                let url = super::super::replica_file_url(page.id, path).unwrap();
                 decide(&action(url.as_str(), target, true), &page)
             };
             assert_eq!(decided(&grant.path, MainFrame), Allow, "{root}");
@@ -708,7 +708,7 @@ mod tests {
             assert_eq!(decided(inside, Subframe), Cancel, "{inside}");
             assert_eq!(decided(outside, MainFrame), Cancel, "{outside}");
             assert_eq!(decided(&inside.replace(".md", ".txt"), MainFrame), Cancel, "{inside}");
-            let other = super::super::replica_link_url(uuid::Uuid::new_v4(), inside).unwrap();
+            let other = super::super::replica_file_url(uuid::Uuid::new_v4(), inside).unwrap();
             assert_eq!(decide(&action(other.as_str(), MainFrame, true), &page), Cancel);
         }
     }

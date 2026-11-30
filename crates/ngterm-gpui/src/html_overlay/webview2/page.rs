@@ -244,7 +244,7 @@ impl PageState {
         if !matches!(self.overlay.source, HtmlSource::Replica { .. }) {
             return None;
         }
-        ngterm_core::html::replica_link_path(url, grant)
+        ngterm_core::html::replica_file_path(url, &grant.root)
     }
 
     /// Whether `url` only moves to a place in the document the page shows, which the engine scrolls to without a read.
@@ -1477,7 +1477,7 @@ impl Page {
             // a replica's files come from the machine that opened it: an HTML file or a link page's Markdown files read
             // through its own protocol, any other page built here from its fetched bytes
             HtmlSource::Replica { .. } if let Some(grant) = links => {
-                match scheme::replica_link_address(self.id, &grant.path) {
+                match scheme::replica_address(self.id, &grant.path) {
                     Some(address) => address,
                     None => return self.fail(errors::REMOTE_FILE.to_owned()),
                 }
