@@ -252,6 +252,10 @@ pub struct PaneHandles {
     pub conhost: u64,
     pub process: u64,
     pub job: u64,
+    /// The console host asked for win32-input-mode (`ngterm_pty::ActorHandle::win32_input_mode`); absent from an
+    /// older server's line.
+    #[serde(default)]
+    pub win32_input_mode: bool,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -292,6 +296,7 @@ pub(super) fn send_handles(
             conhost: duplicate_into(console.console[2].as_raw_handle(), target)?,
             process: duplicate_into(process.as_raw_handle(), target)?,
             job: duplicate_into(job.as_raw_handle(), target)?,
+            win32_input_mode: pane.win32_input_mode(),
         });
         // the local duplicates close here
     }
@@ -413,7 +418,8 @@ fn rebuild(handles: &PaneHandles, state: &PaneState) -> io::Result<(Master, Chil
     let (process, job) = (take(handles.process)?, take(handles.job)?);
     check_console(&handoff)?;
     let child = Child::from_handoff(process, job)?;
-    let master = Master::from_handoff(handoff, Size::cells(state.size.rows, state.size.cols))?;
+    let size = Size::cells(state.size.rows, state.size.cols);
+    let master = Master::from_handoff(handoff, size, handles.win32_input_mode)?;
     Ok((master, child))
 }
 
@@ -643,6 +649,7 @@ mod tests {
             conhost: 0,
             process: 0,
             job: 0,
+            win32_input_mode: false,
         };
         let line = serde_json::to_string(&HandlesLine { panes: vec![null] }).unwrap();
         assert_eq!(receive_refusal(&line, &[pane()]), "the handoff sent a null handle");
@@ -662,6 +669,7 @@ mod tests {
             conhost: duplicate(process_handle(&child)),
             process: duplicate(process_handle(&child)),
             job: duplicate(pipe()),
+            win32_input_mode: true,
         };
         let line = serde_json::to_string(&HandlesLine { panes: vec![handles] }).unwrap();
         assert_eq!(

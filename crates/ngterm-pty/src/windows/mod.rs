@@ -43,6 +43,8 @@ pub struct Master {
     input: File,
     /// The read end of the console's output pipe.
     output: File,
+    /// The console host asked for win32-input-mode before this process took the console over.
+    win32_input_mode: bool,
 }
 
 impl std::fmt::Debug for Master {
@@ -50,19 +52,25 @@ impl std::fmt::Debug for Master {
         f.debug_struct("Master")
             .field("input", &self.input)
             .field("output", &self.output)
+            .field("win32_input_mode", &self.win32_input_mode)
             .finish_non_exhaustive()
     }
 }
 
 impl Master {
     /// A master over a session another process handed over (the session server's handoff), of the size the giver
-    /// last set; it owns every handle of `handoff`.
+    /// last set and with the giver's [`crate::ActorHandle::win32_input_mode`], as the console host asks for it only
+    /// as it starts; it owns every handle of `handoff`.
     ///
     /// # Errors
     ///
     /// The pipes could not be taken from the rebuilt master.
-    pub fn from_handoff(handoff: ConPtyHandoff, size: Size) -> io::Result<Self> {
-        Self::new(Box::new(ConPtyMasterPty::from_handoff(handoff, size.pty())))
+    pub fn from_handoff(handoff: ConPtyHandoff, size: Size, win32_input_mode: bool) -> io::Result<Self> {
+        let master = Self::new(Box::new(ConPtyMasterPty::from_handoff(handoff, size.pty())))?;
+        Ok(Self {
+            win32_input_mode,
+            ..master
+        })
     }
 
     fn new(conpty: Box<ConPtyMasterPty>) -> io::Result<Self> {
@@ -71,6 +79,7 @@ impl Master {
             conpty,
             input: File::from(input),
             output: File::from(output),
+            win32_input_mode: false,
         })
     }
 }

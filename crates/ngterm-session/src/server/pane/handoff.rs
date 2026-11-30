@@ -272,6 +272,12 @@ impl Pane {
         unsafe { self.actor.duplicate_for_handoff() }
     }
 
+    /// Whether the pseudoconsole's console host asked for win32-input-mode, for the server taking the pane over.
+    #[cfg(windows)]
+    pub(crate) fn win32_input_mode(&self) -> bool {
+        self.actor.win32_input_mode()
+    }
+
     /// The program's process handle and its job, borrowed, for the server taking the pane over.
     #[cfg(windows)]
     pub(crate) fn origin(

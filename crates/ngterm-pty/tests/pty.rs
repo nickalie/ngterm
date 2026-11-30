@@ -604,6 +604,11 @@ fn a_released_pty_passes_to_a_second_actor_with_the_child_alive() -> TestResult 
     let second = Actor::spawn(config)?;
     assert_eq!(second.write_input(b"x"), Err(WriteError::Closed));
     second.rollback_handoff()?;
+    #[cfg(windows)]
+    assert!(
+        second.win32_input_mode(),
+        "the console host's win32-input-mode request did not pass to the second actor"
+    );
     let session = Session {
         handle: second,
         child: first.child,
@@ -665,7 +670,11 @@ fn take_over(handle: &ActorHandle) -> TestResult<Master> {
     // SAFETY: the HPCON layout this test reads is the one the session server's Task 2 probe found on the Windows
     // versions CI runs (docs/spikes/20261018-session-server.md, Windows: ConPTY handoff).
     let handoff = unsafe { handle.duplicate_for_handoff() }?;
-    Ok(Master::from_handoff(handoff, Size::cells(24, 80))?)
+    Ok(Master::from_handoff(
+        handoff,
+        Size::cells(24, 80),
+        handle.win32_input_mode(),
+    )?)
 }
 
 /// What a quiesced actor holds goes through its read callback, the actor staying quiesced; a resize can be checked.
