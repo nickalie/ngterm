@@ -430,6 +430,7 @@ Match LocalPort $OFF_PORT
 EOF
   env -i PATH=/usr/bin:/bin:/usr/sbin:/sbin "$SSHD" -D -f "$WORK/sshd/sshd_config" -E "$WORK/sshd/sshd.log" \
     </dev/null >/dev/null 2>&1 &
+  sshd_pid=$!
   for ((i = 0; i < 150; i++)); do
     banner="$(timeout 2 bash -c "exec 3<>/dev/tcp/127.0.0.1/$PORT && head -c 4 <&3" 2>/dev/null || true)"
     other="$(timeout 2 bash -c "exec 3<>/dev/tcp/127.0.0.1/$AGTERM_PORT && head -c 4 <&3" 2>/dev/null || true)"
@@ -438,7 +439,8 @@ EOF
     [[ "$banner" == SSH- && "$other" == SSH- && "$third" == SSH- && "$fourth" == SSH- ]] && break 2
     sleep 0.1
   done
-  [[ -s "$WORK/sshd/sshd.pid" ]] && kill -TERM "$(<"$WORK/sshd/sshd.pid")" 2>/dev/null || true
+  # by its own pid: a slow sshd may not have written its pid file yet, and the next try's sshd overwrites it
+  kill -TERM "$sshd_pid" 2>/dev/null || true
   PORT=
   AGTERM_PORT=
   BOTH_PORT=
