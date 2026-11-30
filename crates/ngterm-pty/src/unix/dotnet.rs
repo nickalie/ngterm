@@ -10,8 +10,10 @@
 //! The runtime directory is `XDG_RUNTIME_DIR` on Linux when it is not empty, and `TMPDIR` on macOS when it is set;
 //! without it, .NET uses `$HOME/.dotnet/corefx/Runtime/SharedMemory`. A runtime directory or home that does not exist
 //! is left to .NET, and so is a directory on the way that is a symlink, another user's, or writable by others.
-//! PowerShell is the program, or the program line's first word when `/bin/sh -c` runs it (a plain pane's login shell
-//! or command). Windows' named mutexes are kernel objects, with no such directory.
+//! A command gets them when a word of its program or arguments names PowerShell: the launcher and the live wrap put a
+//! pane's PowerShell inside a shell's script (`/bin/sh -c`, a login shell's `eval`, a replay), and the price of a word
+//! that names it without running it is empty owner-only directories. Windows' named mutexes are kernel objects, with
+//! no such directory.
 
 use std::ffi::OsStr;
 use std::fs::{DirBuilder, File, OpenOptions, Permissions};
@@ -88,45 +90,19 @@ fn home_fallback(command: &CommandBuilder) -> Option<(PathBuf, &'static str)> {
 }
 
 fn runs_powershell(argv: &[std::ffi::OsString]) -> bool {
-    match argv {
-        [program, ..] if is_powershell(program) => true,
-        [shell, flag, line] if Path::new(shell).file_name() == Some(OsStr::new("sh")) && flag == "-c" => line
-            .to_str()
-            .and_then(line_program)
-            .is_some_and(|program| is_powershell(OsStr::new(program))),
-        _ => false,
-    }
+    argv.iter().any(|argument| {
+        argument
+            .to_string_lossy()
+            .split(|c: char| c.is_whitespace() || "'\"`;&|(){}<>=$\\".contains(c))
+            .any(|word| is_powershell(OsStr::new(word)))
+    })
 }
 
 fn is_powershell(program: &OsStr) -> bool {
     let name = Path::new(program).file_name().unwrap_or(program);
-    name.eq_ignore_ascii_case("pwsh") || name.eq_ignore_ascii_case("powershell")
-}
-
-/// The program a `/bin/sh -c` line runs: its first word after variable assignments and `exec`, unquoted.
-fn line_program(line: &str) -> Option<&str> {
-    let mut rest = line;
-    loop {
-        let text = rest.trim_start();
-        let (word, after) = match text.chars().next()? {
-            quote @ ('\'' | '"') => {
-                let end = text[1..].find(quote)? + 1;
-                (&text[1..end], &text[end + 1..])
-            }
-            _ => text.split_at(text.find(char::is_whitespace).unwrap_or(text.len())),
-        };
-        if word != "exec" && !is_assignment(word) {
-            return Some(word);
-        }
-        rest = after;
-    }
-}
-
-fn is_assignment(word: &str) -> bool {
-    word.split_once('=').is_some_and(|(name, _)| {
-        name.starts_with(|first: char| first.is_ascii_alphabetic() || first == '_')
-            && name.chars().all(|c| c.is_ascii_alphanumeric() || c == '_')
-    })
+    ["pwsh", "pwsh-lts", "pwsh-preview", "powershell"]
+        .iter()
+        .any(|known| name.eq_ignore_ascii_case(known))
 }
 
 fn owner_only_directory(path: &Path) -> io::Result<()> {
@@ -169,41 +145,42 @@ mod tests {
             "/usr/bin/pwsh",
             "/opt/microsoft/powershell/7/pwsh",
             "PowerShell",
+            "/usr/bin/pwsh-lts",
+            "/usr/local/bin/pwsh-preview",
         ] {
             assert!(is_powershell(OsStr::new(program)), "{program}");
         }
-        for program in ["sh", "/usr/bin/pwsh-preview", "pwsh.sh", "/pwsh/bash", "mypwsh"] {
+        for program in ["sh", "pwsh.sh", "/pwsh/bash", "mypwsh", "pwsh-helper", ""] {
             assert!(!is_powershell(OsStr::new(program)), "{program}");
         }
     }
 
     #[test]
-    fn a_shell_line_runs_the_program_of_its_first_word() {
-        for (line, program) in [
-            ("/usr/bin/pwsh", Some("/usr/bin/pwsh")),
-            ("  pwsh -NoLogo", Some("pwsh")),
-            ("exec pwsh", Some("pwsh")),
-            ("A=1 B_2=x pwsh -c 'x=1'", Some("pwsh")),
-            ("'/opt/my apps/pwsh' -NoLogo", Some("/opt/my apps/pwsh")),
-            ("\"/opt/pwsh\"", Some("/opt/pwsh")),
-            ("ls /tmp/pwsh", Some("ls")),
-            ("./x=1", Some("./x=1")),
-            ("'unclosed pwsh", None),
-            ("   ", None),
-            ("A=1", None),
-        ] {
-            assert_eq!(line_program(line), program, "{line}");
-        }
-    }
-
-    #[test]
-    fn powershell_runs_directly_or_as_a_posix_shell_line() {
+    fn powershell_runs_when_a_word_of_the_command_names_it() {
         let argv = |words: &[&str]| words.iter().map(Into::into).collect::<Vec<std::ffi::OsString>>();
-        assert!(runs_powershell(&argv(&["/usr/bin/pwsh", "-NoLogo"])));
-        assert!(runs_powershell(&argv(&["/bin/sh", "-c", "/usr/bin/pwsh"])));
-        assert!(!runs_powershell(&argv(&["/bin/sh", "-c", "bash"])));
-        assert!(!runs_powershell(&argv(&["/bin/bash", "-c", "pwsh"])));
-        assert!(!runs_powershell(&argv(&["/bin/sh", "-x", "pwsh"])));
-        assert!(!runs_powershell(&argv(&[])));
+        for words in [
+            &["/usr/bin/pwsh", "-NoLogo"][..],
+            &["/bin/sh", "-c", "exec /usr/bin/pwsh"],
+            &["/bin/sh", "-c", "A=1 env pwsh -NoLogo"],
+            &["/bin/sh", "-c", "exec -a name pwsh"],
+            &["/bin/sh", "-c", r"/opt/my\ apps/pwsh"],
+            &["/bin/bash", "-c", "'builtin' 'eval' -- '/usr/bin/pwsh -NoLogo'"],
+            &[
+                "/usr/bin/fish",
+                "-c",
+                "builtin status job-control full; builtin eval \"pwsh\"",
+            ],
+            &["/bin/zsh", "-c", "x; 'pwsh'"],
+        ] {
+            assert!(runs_powershell(&argv(words)), "{words:?}");
+        }
+        for words in [
+            &["/bin/sh", "-c", "bash"][..],
+            &["/bin/sh", "-c", "pwsh.sh; mypwsh"],
+            &["/usr/bin/vim", "notes-pwsh"],
+            &[],
+        ] {
+            assert!(!runs_powershell(&argv(words)), "{words:?}");
+        }
     }
 }

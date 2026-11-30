@@ -6,7 +6,8 @@
 //! and the pane would close. Both forms: a captured argv and a durable creation line, the latter also as a list. A
 //! hangup, how the session server ends a program, ends the session instead, the final shell never started, and so
 //! does an explicit `exit` in a durable line (bash's interrupt-only `EXIT` trap; fish's form; zsh's `always` block
-//! is upstream's own, so only the hangup is checked under zsh).
+//! is upstream's own, so only the hangup is checked under zsh). A pane's PowerShell, which its creation line or a replayed
+//! argv starts inside the shell's script, finds .NET's mutex directories made (`ngterm-pty`'s `unix::dotnet`).
 //!
 //! The command and the final "shell" are stand-ins: the command logs that it ran, records its process group and the
 //! terminal's foreground group, then sends SIGINT to its group; the final shell records the variables the replay
@@ -401,5 +402,57 @@ fn exited_replay(shell: &Shell, case: &str, line: &str) -> TestResult {
         "{what}: no final shell is started: {}",
         client.text()
     );
+    Ok(())
+}
+
+/// Runs `script`, which starts a PowerShell, under `shell` with a runtime directory of its own, and checks that
+/// `ngterm-pty` made .NET's mutex directories there before the session's program started.
+fn powershell_session(shell: &Shell, what: &str, script: impl FnOnce(&Path, &FinalShell<'_>) -> String) -> TestResult {
+    let dir = tempfile::tempdir()?;
+    let bin = dir.path().join("bin");
+    fs::create_dir(&bin)?;
+    let pwsh = bin.join("pwsh");
+    std::os::unix::fs::symlink("/bin/sh", &pwsh)?;
+    let runtime = dir.path().join("run");
+    fs::create_dir(&runtime)?;
+    let (probe_path, rearm) = final_shell_probe(shell, dir.path())?;
+    let final_shell = FinalShell {
+        path: &probe_path,
+        kind: shell.kind,
+        rearm: &rearm,
+    };
+    let mut spec = session(shell, script(&pwsh, &final_shell), dir.path())?;
+    spec.env.retain(|(key, _)| key != "XDG_RUNTIME_DIR" && key != "TMPDIR");
+    for key in ["XDG_RUNTIME_DIR", "TMPDIR"] {
+        spec.env.push((key.to_owned(), runtime.display().to_string()));
+    }
+    let name = format!("pwsh-{}-{what}", shell.kind.name());
+    let (_pane, creator) = Pane::spawn(config(&name, dir.path(), spec))?;
+    let mut client = Client::new(creator);
+    let status = client.finish();
+    let what = format!("{} {what}", shell.kind.name());
+    assert!(
+        matches!(status, ExitStatus::Exited { code: 0, .. }),
+        "{what}: {status:?}: {}",
+        client.text()
+    );
+    assert!(runtime.join(".dotnet/shm").is_dir(), "{what}: {}", client.text());
+    Ok(())
+}
+
+#[test]
+fn a_powershell_that_a_live_pane_recreates_finds_dotnets_mutex_directories() -> TestResult {
+    for shell in shells() {
+        powershell_session(&shell, "ending", |pwsh, _| {
+            let line = shell_quoted_line(&[&pwsh.display().to_string(), "-c", "exit 0"]);
+            replay::render_ending(&line, shell.kind)
+        })?;
+        powershell_session(&shell, "replay", |pwsh, final_shell| {
+            replay::render_argv(
+                &[pwsh.display().to_string(), "-c".to_owned(), "exit 0".to_owned()],
+                final_shell,
+            )
+        })?;
+    }
     Ok(())
 }

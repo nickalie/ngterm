@@ -2,8 +2,9 @@
 //! `powershell` finds `.dotnet`, `.dotnet/shm` and `.dotnet/lockfiles`, owner-only, in the runtime directory its
 //! environment names (`XDG_RUNTIME_DIR` on Linux, `TMPDIR` on macOS), so the PowerShell processes a restore starts at
 //! once never race to create them. Without that variable they go in `$HOME/.dotnet/corefx/Runtime/SharedMemory`, as
-//! .NET puts them there. PowerShell run by a `/bin/sh -c` line counts too. Any other program, a runtime directory that
-//! does not exist, or a directory on the way that is a symlink or writable by others gets nothing made.
+//! .NET puts them there. A shell's script that names PowerShell counts too, as the live wrap's script for a pane's creation
+//! command. Any other program, a runtime directory that does not exist, or a directory on the way that is a symlink or
+//! writable by others gets nothing made.
 //!
 //! The PowerShell is `/bin/sh` under that name: what is made is made before the program runs.
 
@@ -78,16 +79,24 @@ fn a_powershell_finds_dotnets_mutex_directories_made_owner_only() -> TestResult 
 }
 
 #[test]
-fn a_powershell_that_a_posix_shell_line_runs_finds_them_too() -> TestResult {
+fn a_powershell_that_a_shell_script_runs_finds_them_too() -> TestResult {
     let dir = tempfile::tempdir()?;
-    let runtime = runtime_directory(dir.path())?;
-    let pwsh = shell_named(dir.path(), "pwsh")?;
-    let command = Command::new("/bin/sh")
-        .args(["-c", &format!("exec '{}' -c 'exit 0'", pwsh.display())])
-        .env("XDG_RUNTIME_DIR", &runtime)
-        .env("TMPDIR", &runtime);
-    run_command(command)?;
-    assert_owner_only_directories(&runtime, &MUTEX_DIRECTORIES, "sh -c")
+    let pwsh = shell_named(dir.path(), "pwsh-lts")?;
+    for script in [
+        format!("exec '{}' -c 'exit 0'", pwsh.display()),
+        format!("eval 'env {} -c \"exit 0\"'", pwsh.display()),
+    ] {
+        let runtime = dir.path().join("run");
+        let _ = fs::remove_dir_all(&runtime);
+        let runtime = runtime_directory(dir.path())?;
+        let command = Command::new("/bin/sh")
+            .args(["-c", &script])
+            .env("XDG_RUNTIME_DIR", &runtime)
+            .env("TMPDIR", &runtime);
+        run_command(command)?;
+        assert_owner_only_directories(&runtime, &MUTEX_DIRECTORIES, &script)?;
+    }
+    Ok(())
 }
 
 #[test]
@@ -113,6 +122,7 @@ fn nothing_is_made_through_a_symlink_or_a_directory_others_can_write() -> TestRe
     let pwsh = shell_named(dir.path(), "pwsh")?;
     let elsewhere = dir.path().join("elsewhere");
     fs::create_dir(&elsewhere)?;
+    fs::set_permissions(&elsewhere, fs::Permissions::from_mode(0o700))?;
     let linked = runtime_directory(dir.path())?;
     symlink(&elsewhere, linked.join(".dotnet"))?;
     run(&pwsh, &linked)?;
@@ -132,6 +142,9 @@ fn directories_already_there_keep_what_they_hold() -> TestResult {
     let runtime = runtime_directory(dir.path())?;
     let session = runtime.join(".dotnet/shm/session1");
     fs::create_dir_all(&session)?;
+    for below in [".dotnet", ".dotnet/shm"] {
+        fs::set_permissions(runtime.join(below), fs::Permissions::from_mode(0o700))?;
+    }
     run(&shell_named(dir.path(), "pwsh")?, &runtime)?;
     assert!(session.is_dir());
     assert!(runtime.join(".dotnet/lockfiles").is_dir());
