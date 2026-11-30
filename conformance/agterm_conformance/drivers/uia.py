@@ -488,6 +488,16 @@ class UiaDriver(Driver):
     def _pattern(self, node: Node, pattern_id: int, interface: Any) -> Any:
         return node.element.GetCurrentPattern(pattern_id).QueryInterface(interface)
 
+    def _live(self, element: Element) -> bool:
+        node: Node | None = element.handle
+        if node is None:
+            return True
+        try:
+            node.element.GetCurrentPropertyValue(RUNTIME_ID)
+        except self._com_error:
+            return False
+        return True
+
     def _press_element(self, element: Element) -> None:
         """The accessibility press: Invoke, else Toggle, else SelectionItem's Select, else Expand/Collapse."""
         self._menu_path = None

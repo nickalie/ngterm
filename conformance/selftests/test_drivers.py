@@ -70,6 +70,9 @@ class FakeDriver(Driver):
     def _tab(self, name: str) -> Element | None:
         return next((tab for tab in self.tabs if tab.name == name), None)
 
+    def _live(self, element: Element) -> bool:
+        return element.handle is None or any(element.handle == el.handle for el in self.elements)
+
     def _press_element(self, element: Element) -> None:
         self.pressed.append(element)
 
@@ -257,14 +260,16 @@ def test_click_and_text_resolve_an_id_or_take_an_element() -> None:
 def test_click_presses_the_live_element_behind_a_stale_snapshot() -> None:
     old = Element("add-session", "button", "New Session", handle="old")
     new = Element("add-session", "button", "New Session", handle="new")
-    driver = FakeDriver([new])
+    driver = FakeDriver([old, new])
     driver.click(old)
-    assert [element.handle for element in driver.pressed] == ["new"]
+    driver.elements = [new]
+    driver.click(old)
+    assert [element.handle for element in driver.pressed] == ["old", "new"]
     assert driver.frame(old) == (10, 20, 100, 40), "the press and the frame take one element"
     driver.elements = []
     with pytest.raises(ElementNotFound):
         driver.click(old)
-    assert len(driver.pressed) == 1
+    assert len(driver.pressed) == 2
 
 
 def test_texts_resolve_an_id_and_leave_out_blanks() -> None:

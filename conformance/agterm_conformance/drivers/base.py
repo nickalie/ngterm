@@ -254,14 +254,13 @@ class Driver(ABC):
 
     @action
     def click(self, target: str | Element) -> None:
-        """The accessibility press on the live element behind `target`, as the pointer actions take it: a snapshot of a
-        control the app drew again (a hover-only button the tree showed on the row the pointer left) presses the one
-        drawn now, as `frame` reads it."""
-        if isinstance(target, str):
-            self._press_element(self.find(target))
-            return
-        wanted = _describe(target)
-        self._press_element(self._wait(lambda: self._pointer_element(target, enabled=False), f"live {wanted}", None))
+        """The accessibility press. A snapshot whose node the app has since dropped (a hover-only button that the
+        tree showed on the row the pointer left) presses the element drawn in its place, as `frame` reads it."""
+        element = self._resolve(target)
+        if not self._live(element):
+            wanted = _describe(element)
+            element = self._wait(lambda: self._pointer_element(element, enabled=False), f"live {wanted}", None)
+        self._press_element(element)
 
     @action
     def text(self, target: str | Element) -> str:
@@ -295,6 +294,10 @@ class Driver(ABC):
         parsed = [parse_chord(chord) for chord in chords]
         for chord in parsed:
             self._post_chord(chord)
+
+    def _live(self, element: Element) -> bool:
+        """Whether `element`'s own node is still in the app's tree; a driver that cannot tell cheaply says it is."""
+        return True
 
     def _pointer_element(self, target: str | Element, enabled: bool = True) -> Element:
         if isinstance(target, str):
