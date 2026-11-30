@@ -125,7 +125,7 @@ fn metadata_response(agent: &ureq::Agent, url: &str) -> Result<ureq::http::Respo
 fn rate_limit(response: &mut ureq::http::Response<ureq::Body>) -> Option<Error> {
     let wait = if primary_limit(response) {
         limit_wait(response)
-    } else if secondary_limit(response) || unmarked_secondary_limit(response) {
+    } else if secondary_limit(response) || response.status() == 429 || unmarked_secondary_limit(response) {
         Some(retry_after(response).unwrap_or(SECONDARY_WAIT).min(LIMIT_WAIT_MAX))
     } else {
         return None;

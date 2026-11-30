@@ -76,7 +76,7 @@ fn filter(env: &dyn Env) -> EnvFilter {
         .unwrap_or_else(|| EnvFilter::new(DEFAULT_FILTER))
 }
 
-/// The `log` target of ureq's wire dump: at trace it writes each request unredacted, the updater's GitHub token too.
+/// The `log` target of ureq's wire dump: at trace it writes each request unredacted.
 const WIRE_DUMP_TARGET: &str = "ureq_proto";
 
 /// Whether an event may reach the sinks at any level [`LOG_ENV`] asks for: never the wire dump of ureq.

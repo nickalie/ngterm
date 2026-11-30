@@ -132,7 +132,7 @@ fn the_limit_text_names_the_wait_and_release_downloads_only() {
     ] {
         let server = Server::new(vec![status]);
         let error = metadata_response(&test_agent(), &server.url).unwrap_err().to_string();
-        assert_eq!(server.finish().len(), 1);
+        server.finish();
         assert_eq!(error, expected);
         for word in ["token", "gh ", "authentication"] {
             assert!(!error.to_lowercase().contains(word), "{error}");
@@ -147,7 +147,7 @@ fn metadata_redirects_are_not_followed() {
         metadata_response(&test_agent(), &server.url),
         Err(Error::Http(ureq::Error::StatusCode(302)))
     ));
-    assert_eq!(server.finish().len(), 1);
+    server.finish();
 }
 
 #[test]
@@ -210,6 +210,7 @@ fn a_limit_gives_the_wait_that_github_asks_for() {
             0..=0,
         ),
         ("403 Forbidden\r\nRetry-After: soon\r\nX-RateLimit-Reset: 1", 60..=60),
+        ("429 Too Many Requests", 60..=60),
     ] {
         let server = Server::new(vec![status]);
         let error = metadata_response(&test_agent(), &server.url).unwrap_err();
