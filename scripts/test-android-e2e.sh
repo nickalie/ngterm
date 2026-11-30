@@ -171,6 +171,10 @@ for candidate in "$(command -v sshd 2>/dev/null || true)" /usr/sbin/sshd /usr/lo
   [[ -n "$candidate" && -x "$candidate" ]] && SSHD="$candidate" && break
 done
 [[ -n "$SSHD" ]] || die "no sshd on this machine"
+# OpenSSH 9.8+ blocks a source address after connections that never authenticate: the readiness probes below are such
+# connections, many under load, and the device's connections come from the same 127.0.0.1
+PENALTIES=
+"$SSHD" -G -f /dev/null -o PerSourcePenalties=no >/dev/null 2>&1 && PENALTIES="PerSourcePenalties no"
 
 cargo build -p ngterm-headless -p ngterm-ctl -p ngterm-session
 
@@ -416,6 +420,7 @@ X11Forwarding no
 PrintMotd no
 ForceCommand '$WORK/force-command.sh'
 LogLevel VERBOSE
+$PENALTIES
 Match LocalPort $AGTERM_PORT
   ForceCommand '$WORK/agterm-command.sh'
 Match LocalPort $BOTH_PORT
