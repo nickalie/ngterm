@@ -3,6 +3,7 @@ package com.nickalie.ngterm.android.e2e
 import android.os.ParcelFileDescriptor
 import android.util.Base64
 import android.util.Log
+import android.view.KeyEvent
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.semantics.SemanticsProperties
 import androidx.compose.ui.semantics.getOrNull
@@ -158,20 +159,19 @@ internal class SessionLinkDriver {
     // it runs from a file, so it reads the terminal and not its own text
     fun run(script: String) {
         val encoded = Base64.encodeToString(script.toByteArray(), Base64.NO_WRAP)
-        // `input text` loses keys of a long text, or of one sent before the last one's keys landed: the line goes in
-        // short pieces, each once the shell echoed the one before
-        val pieces = listOf("echo%s") + encoded.chunked(TYPED_PIECE) + "|base64%s-d>qa-run.sh;sh%sqa-run.sh"
+        // the line goes in short pieces, each once the shell echoed the one before, so a lost key fails at its piece
+        val pieces = listOf("echo ") + encoded.chunked(TYPED_PIECE) + "|base64 -d>qa-run.sh;sh qa-run.sh"
         var typed = ""
         pieces.forEach { piece ->
-            shell("input text $piece")
-            typed += piece.replace("%s", " ")
+            instrumentation.typeKeys(piece)
+            typed += piece
             val echoed =
                 runCatching {
                     compose.waitUntil(CONNECT_WAIT_MS) { typed.trimEnd() in terminalText().replace("\n", "") }
                 }.isSuccess
             assertTrue("the shell never echoed $typed:\n${terminalText()}", echoed)
         }
-        shell("input keyevent KEYCODE_ENTER")
+        instrumentation.pressKey(KeyEvent.KEYCODE_ENTER)
     }
 
     // a finger's tap on the screen's first cell, which the programs above cover with their link
@@ -255,7 +255,7 @@ internal class SessionLinkDriver {
         /** Inside the first cell from the terminal's top left corner, at any text size the app offers. */
         private const val TAP_INSET_PX = 6f
 
-        /** A piece of the base64 text short enough for `input text` to type whole. */
+        /** A piece of the base64 text: a lost key fails the test at the piece it was in. */
         private const val TYPED_PIECE = 32
 
         private const val EVIDENCE_DIR = "/data/local/tmp/ngterm-e2e"
