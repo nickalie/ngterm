@@ -707,6 +707,29 @@ fn a_click_on_a_workspace_icon_folds_at_once_and_a_double_click_never_renames(cx
     assert_eq!(h.names(cx).len(), 5);
 }
 
+/// A refresh between the two clicks of a double-click on the icon, before the app took the first click's fold, keeps
+/// the fold the row shows, so the second click opens the workspace again.
+#[gpui_kit::test]
+fn a_refresh_before_the_first_fold_is_written_keeps_it_for_the_second_click(cx: &mut TestAppContext) {
+    let (library, _) = library();
+    let (mut h, cx) = harness(cx, library, AppSettings::default());
+    let two = h.id_of("two", cx);
+    let icon = workspace_icon_at(&h, cx, "two");
+    click_at(cx, icon, 1);
+    cx.run_until_parked();
+    let core = &mut h.state.core;
+    h.view.update(cx, |sidebar, cx| sidebar.sync(core, cx));
+    assert_eq!(
+        h.names(cx),
+        ["w:workspace 1", "s:u", "s:srv*", "w:two"],
+        "the refresh keeps the fold"
+    );
+    click_at(cx, icon, 2);
+    h.settle(cx);
+    assert!(h.store().workspace(two).unwrap().is_expanded, "folded and opened again");
+    assert_eq!(h.names(cx).len(), 5);
+}
+
 #[gpui_kit::test]
 fn a_double_click_renames_enter_commits_and_escape_cancels(cx: &mut TestAppContext) {
     let (library, _) = library();

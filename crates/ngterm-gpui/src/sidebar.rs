@@ -543,6 +543,7 @@ impl Sidebar {
             RowKind::Session { .. } => return,
         };
         if row.is_workspace() {
+            self.expansion.set_by_user(id, expanded);
             let window = self.window;
             self.post(move |state: &mut AppState| state.sidebar_toggle_workspace(window, id, expanded));
         } else {

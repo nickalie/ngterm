@@ -458,6 +458,9 @@ pub struct Expansion {
     revealed: Option<Uuid>,
     /// The view the rows were last built for (mode and flagged layout).
     view: Option<(SidebarMode, Option<FlaggedViewLayout>)>,
+    /// The workspace rows the user opened or folded whose write the store has not taken yet: a refresh in between
+    /// keeps them, so a second click toggles what the row shows.
+    unwritten: HashMap<Uuid, bool>,
 }
 
 impl Expansion {
@@ -486,6 +489,14 @@ impl Expansion {
                 .filter(|workspace| workspace.is_expanded)
                 .map(Workspace::id),
         );
+        self.unwritten.retain(|id, want| {
+            store
+                .workspace(*id)
+                .is_some_and(|workspace| workspace.is_expanded != *want)
+        });
+        for (id, want) in self.unwritten.clone() {
+            self.set(id, want);
+        }
         self.sync_parents(store);
         // a switch of the view moves the selected row, maybe under a folded workspace: reveal it again
         let view = Some((store.sidebar().mode, layout));
@@ -528,6 +539,12 @@ impl Expansion {
         } else {
             self.open.workspaces.remove(&id);
         }
+    }
+
+    /// Records the user's open or fold of workspace row `id`, kept over each refresh until the store has it.
+    pub fn set_by_user(&mut self, id: Uuid, expanded: bool) {
+        self.set(id, expanded);
+        self.unwritten.insert(id, expanded);
     }
 
     /// Records an open or fold of a parent row's companions.
