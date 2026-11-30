@@ -490,7 +490,7 @@ buys nothing. A caller with no tree uses `version`.
   text. It inherits the
   app's GUI `PATH` (the launchd default — no `/opt/homebrew/bin`), so a bare Homebrew or other
   non-default binary fails with exit 127.
-  Wrap in a login shell for both shell features and `PATH` — `--command "zsh -lc 'htop'"` — or give an absolute path
+  Wrap in a login shell for both shell features and `PATH` — `--command "$SHELL -lc 'htop'"` — or give an absolute path
   (`/opt/homebrew/bin/htop`). All of that describes Fresh shells and Re-run commands. In Live sessions
   mode the command is instead a create-only live-session payload the pane's Live shell runs, so
   the line uses that shell's syntax (zsh, fish, bash or PowerShell), shell operators are interpreted, and the `PATH` is that shell's rather than the launchd default.
@@ -769,7 +769,7 @@ error keeps those names for compatibility.
   `--command` (only when showing) runs that program as the
   scratch's process instead of a login shell — run as `session new --command` runs it (`/bin/sh -c <line>`,
   `cmd.exe /D /S /C` on Windows, and it inherits the app's GUI
-  `PATH`, so the same exit-127 caveat as `session new --command`: wrap in `"zsh -lc '…'"` or use an
+  `PATH`, so the same exit-127 caveat as `session new --command`: wrap in `"$SHELL -lc '…'"` or use an
   absolute path) and RUN-ONCE like `session new --command` (after it exits, the next `on` is a plain
   shell). A scratch is expendable, so passing `--command` while one is already open respawns it. Not
   persisted. Unknown mode errors. The tree's `scratch` flag tracks visibility.
@@ -1006,7 +1006,7 @@ error keeps those names for compatibility.
   `command` runs through `sh -c` (so shell operators DO work here) but with the app's GUI `PATH` (no
   `/opt/homebrew/bin`), so a bare Homebrew or other non-default binary fails with exit 127 — the overlay
   flashes open then vanishes and `session overlay result` reports 127; give an absolute path or wrap in
-  `"zsh -lc '…'"`.
+  `"$SHELL -lc '…'"`.
   Full-size by default (hides the session); `--size-percent N` (1–100) makes it a floating framed panel
   with the session visible behind, and a percent outside that range is an error. **By default the
   overlay does NOT switch the active session** — full and floating both open on `--target` and run

@@ -1,0 +1,111 @@
+Make the skill's login-shell wrapper shell-neutral: examples and notes wrapped a `--command` line in `zsh -lc '…'`, which exits 127 on a
+system without zsh (most Linux installs). They use `$SHELL -lc '…'` now, the login shell of the caller (zsh on macOS, bash or fish
+elsewhere), and the main note says not to hardcode one. Applied after 0029-sync-v0.42.3-fixes.patch.
+diff --git a/SKILL.md b/SKILL.md
+index 4b4eb98d..88f38e1b 100644
+--- a/SKILL.md
++++ b/SKILL.md
+@@ -199,7 +199,7 @@ process, so no shell line is involved:
+ 
+ ```bash
+ ngtermctl session new --cwd ~/proj --name worker \
+-  --command "zsh -lc 'claude \"\$(cat ~/brief.md)\"'"   # GUI PATH: wrap a non-default binary
++  --command "$SHELL -lc 'claude \"\$(cat ~/brief.md)\"'"   # GUI PATH: wrap a non-default binary
+ ```
+ 
+ The session closes when this command exits unless `--wait` holds the final output. In Live sessions mode the
+@@ -358,7 +358,7 @@ omitted when expanded).
+   workspace when absent. `--command` runs that program as the session process instead of a login shell
+   (outside Live sessions it runs as `/bin/sh -c <line>`, `cmd.exe /D /S /C` command text on Windows,
+   and it gets the app's GUI `PATH` — a Homebrew/non-default binary needs an absolute path or a
+-  `zsh -lc '…'` wrapper, else exit 127; same caveat for `session scratch --command` and `session overlay
++  `$SHELL -lc '…'` wrapper (`$SHELL` is the login shell of the caller, bash or zsh or another; never hardcode one), else exit 127; same caveat for `session scratch --command` and `session overlay
+   open` below; in Live sessions the pane's Live shell runs it with that shell's syntax and `PATH`);
+   `--wait` (with `--command`, else an error) HOLDS the session open after the command exits, showing the
+   press-any-key prompt with the final output intact instead of closing (persists across restart, unlike an
+diff --git a/examples.md b/examples.md
+index bef28691..6671f8cb 100644
+--- a/examples.md
++++ b/examples.md
+@@ -192,8 +192,8 @@ Run a command AS the session's process (closes when it exits, no echoed command
+ 
+ ```bash
+ ngtermctl session new --command "ssh host -p 22"     # a default-PATH binary, no echoed command line; outside Live sessions it runs as /bin/sh -c <line> (cmd.exe /D /S /C on Windows)
+-ngtermctl session new --command "zsh -lc 'htop'"     # Homebrew/non-default binary: --command has the app's GUI PATH, so wrap in a login shell (or use an absolute path); bare "htop" exits 127
+-ngtermctl session new --command "zsh -lc 'make test'" --wait   # HOLD the row open after the command exits (press any key to close) so its final output stays readable; --wait needs --command
++ngtermctl session new --command "$SHELL -lc 'htop'"     # Homebrew/non-default binary: --command has the app's GUI PATH, so wrap in a login shell (or use an absolute path); bare "htop" exits 127
++ngtermctl session new --command "$SHELL -lc 'make test'" --wait   # HOLD the row open after the command exits (press any key to close) so its final output stays readable; --wait needs --command
+ ```
+ 
+ Create a session pre-named (label set at creation, no follow-up rename):
+@@ -326,7 +326,7 @@ Floating panel variant (session stays visible behind it). Like a full overlay it
+ without switching the user; add `--follow` when you want the user pulled to the overlay:
+ 
+ ```bash
+-ngtermctl session overlay open "zsh -lc 'htop'" --target "$NGTERM_SESSION_ID" --size-percent 70   # login shell so Homebrew's htop is on PATH; bare "htop" flashes open then vanishes (exit 127)
++ngtermctl session overlay open "$SHELL -lc 'htop'" --target "$NGTERM_SESSION_ID" --size-percent 70   # login shell so Homebrew's htop is on PATH; bare "htop" flashes open then vanishes (exit 127)
+ # tint the overlay pane so it stands out from the session behind it:
+ ngtermctl session overlay open "revdiff HEAD~3" --target "$NGTERM_SESSION_ID" --size-percent 80 --background-color "#2a1a3a"
+ # switch the user to the target as it opens:
+@@ -509,7 +509,7 @@ ngtermctl session scratch on        # show; a --target that is not on screen sta
+ ngtermctl session scratch on --target "$NGTERM_SESSION_ID" --follow   # show and switch to it
+ ngtermctl session scratch off       # hide, shell stays alive
+ ngtermctl session scratch toggle
+-ngtermctl session scratch on --command "zsh -lc 'lazygit'"   # run a program instead of a shell (run-once); login-shell wrap so Homebrew's PATH is found (bare "lazygit" exits 127)
++ngtermctl session scratch on --command "$SHELL -lc 'lazygit'"   # run a program instead of a shell (run-once); login-shell wrap so Homebrew's PATH is found (bare "lazygit" exits 127)
+ ```
+ 
+ ## Drive the quick terminal
+@@ -753,7 +753,7 @@ From a project directory the agent already trusts, start a worker there and bloc
+ finishes or asks for input, giving up after ten minutes:
+ 
+ ```bash
+-id=$(ngtermctl session new --cwd "$PWD" --command "zsh -lc 'claude \"fix the failing tests\"'" --no-select --json | jq -r '.result.id')
++id=$(ngtermctl session new --cwd "$PWD" --command "$SHELL -lc 'claude \"fix the failing tests\"'" --no-select --json | jq -r '.result.id')
+ status=$(ngtermctl session wait --target "$id" --until completed --until blocked --timeout 600)
+ case $? in
+   0) echo "worker $status" ;;
+diff --git a/reference.md b/reference.md
+index 232d50c7..552c6f19 100644
+--- a/reference.md
++++ b/reference.md
+@@ -490,7 +490,7 @@ buys nothing. A caller with no tree uses `version`.
+   text. It inherits the
+   app's GUI `PATH` (the launchd default — no `/opt/homebrew/bin`), so a bare Homebrew or other
+   non-default binary fails with exit 127.
+-  Wrap in a login shell for both shell features and `PATH` — `--command "zsh -lc 'htop'"` — or give an absolute path
++  Wrap in a login shell for both shell features and `PATH` — `--command "$SHELL -lc 'htop'"` — or give an absolute path
+   (`/opt/homebrew/bin/htop`). All of that describes Fresh shells and Re-run commands. In Live sessions
+   mode the command is instead a create-only live-session payload the pane's Live shell runs, so
+   the line uses that shell's syntax (zsh, fish, bash or PowerShell), shell operators are interpreted, and the `PATH` is that shell's rather than the launchd default.
+@@ -769,7 +769,7 @@ error keeps those names for compatibility.
+   `--command` (only when showing) runs that program as the
+   scratch's process instead of a login shell — run as `session new --command` runs it (`/bin/sh -c <line>`,
+   `cmd.exe /D /S /C` on Windows, and it inherits the app's GUI
+-  `PATH`, so the same exit-127 caveat as `session new --command`: wrap in `"zsh -lc '…'"` or use an
++  `PATH`, so the same exit-127 caveat as `session new --command`: wrap in `"$SHELL -lc '…'"` or use an
+   absolute path) and RUN-ONCE like `session new --command` (after it exits, the next `on` is a plain
+   shell). A scratch is expendable, so passing `--command` while one is already open respawns it. Not
+   persisted. Unknown mode errors. The tree's `scratch` flag tracks visibility.
+@@ -1006,7 +1006,7 @@ error keeps those names for compatibility.
+   `command` runs through `sh -c` (so shell operators DO work here) but with the app's GUI `PATH` (no
+   `/opt/homebrew/bin`), so a bare Homebrew or other non-default binary fails with exit 127 — the overlay
+   flashes open then vanishes and `session overlay result` reports 127; give an absolute path or wrap in
+-  `"zsh -lc '…'"`.
++  `"$SHELL -lc '…'"`.
+   Full-size by default (hides the session); `--size-percent N` (1–100) makes it a floating framed panel
+   with the session visible behind, and a percent outside that range is an error. **By default the
+   overlay does NOT switch the active session** — full and floating both open on `--target` and run
+diff --git a/troubleshooting.md b/troubleshooting.md
+index 09fe09de..e0f969c6 100644
+--- a/troubleshooting.md
++++ b/troubleshooting.md
+@@ -76,7 +76,7 @@ The program exited immediately. Check `ngtermctl session overlay result --json`
+ "command not found": `session overlay open`, `session scratch --command`, and `session new --command`
+ run the program with the app's GUI `PATH` (the launchd default — no `/opt/homebrew/bin`), NOT your login
+ shell's PATH, so a bare Homebrew or other non-default binary isn't found. Fix: give an absolute path
+-(`/opt/homebrew/bin/htop`) or wrap in a login shell (`zsh -lc 'htop'`). Any OTHER exit code just means
++(`/opt/homebrew/bin/htop`) or wrap in a login shell (`$SHELL -lc 'htop'`). Any OTHER exit code just means
+ the program ran and exited on its own — the overlay/session closes when its command finishes, by design.
+ 
+ ⌘C/⌘V/⌘A copy/paste/select-all on any layout by default, via two layers.
