@@ -34,8 +34,8 @@
 #   --seed-pages  the instance starts with page sessions (above); CatalogOnAMachineTests sets it, and runs alone, since
 #                 it stops the instance and ends its session server
 #   TEST: a class or Class/method of NgTermUITests (default: LogsOnAMachineTests), each run on its own after a fresh
-#   install. MOBILE_E2E_WORK_ROOT overrides where the scratch directory is made (default: cargo's target dir); keep it
-#   short, since the private control socket lives under it.
+#   install. MOBILE_E2E_WORK_ROOT overrides where the scratch directory is made (default: cargo's target dir, or
+#   $TMPDIR or /tmp when the private control socket under it would be too long); one too long is refused at the start.
 set -euo pipefail
 
 # shellcheck source=lib/native.sh
@@ -100,16 +100,18 @@ fi
 take_ios_build_lock test-ios-e2e.sh "$0" ${ARGS[@]+"${ARGS[@]}"}
 
 cd "$NATIVE_ROOT"
+TARGET="${CARGO_TARGET_DIR:-$NATIVE_ROOT/target}"
+mkdir -p "$TARGET"
+# the scratch directory's path is its physical one (below): /tmp and $TMPDIR are links on macOS
+TARGET="$(cd "$TARGET" && pwd -P)"
+ROOT="$(e2e_work_root "ios e2e" /ie2e.XXXXXX/s/ngterm.sock "$TARGET")"
 SSHD=/usr/sbin/sshd
 [[ -x "$SSHD" ]] || die "no sshd on this Mac"
 
 scripts/build-ios.sh --profile "$PROFILE" build
 eval "$(scripts/setup-ios.sh --check)"
-TARGET="${CARGO_TARGET_DIR:-$NATIVE_ROOT/target}"
 cargo build -p ngterm-headless -p ngterm-ctl -p ngterm-session
 
-ROOT="${MOBILE_E2E_WORK_ROOT:-$TARGET}"
-mkdir -p "$ROOT"
 WORK="$(mktemp -d "$ROOT/ie2e.XXXXXX")"
 WORK="$(cd "$WORK" && pwd -P)"
 USER_NAME="$(id -un)"
@@ -204,7 +206,6 @@ trap 'exit 130' INT
 trap 'exit 143' TERM
 
 SOCKET="$WORK/s/ngterm.sock"
-((${#SOCKET} <= 103)) || die "the control socket path is too long ($SOCKET): set a shorter MOBILE_E2E_WORK_ROOT"
 scripts/stage.sh "$WORK/stage" --profile debug
 mkdir -p "$WORK/s" "$WORK/home" "$WORK/sshd" "$WORK/bin" "$WORK/client"
 printf '#!/bin/sh\nexec %q -I %q --standalone "$@"\n' "$(command -v python3)" \

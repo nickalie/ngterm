@@ -624,22 +624,23 @@ verify_ghostty_resources() {
 
 # Prints where an e2e run ($1, its name in the error) makes its scratch directory, whose longest Unix socket path is
 # that directory and $2 (from "/<scratch name>.XXXXXX/..."); $3 is cargo's target dir. MOBILE_E2E_WORK_ROOT when set
-# (one too long is an error); else the target dir when the socket fits, else $TMPDIR when it fits, else /tmp. macOS's
-# sun_path holds 104 bytes with the NUL.
+# (one too long is an error); else the target dir when the socket fits, else $TMPDIR when it fits, else /tmp. A root
+# it resolves is printed in its physical form, which a link on macOS (/tmp, $TMPDIR) makes longer. macOS's sun_path
+# holds 104 bytes with the NUL.
 e2e_work_root() {
   local name="$1" tail="$2" target="$3" root
   if [[ -n "${MOBILE_E2E_WORK_ROOT:-}" ]]; then
     # the callers run this in a command substitution, where set -e is off: each failure must stop it explicitly
-    { mkdir -p "$MOBILE_E2E_WORK_ROOT" && root="$(cd "$MOBILE_E2E_WORK_ROOT" && pwd)"; } ||
+    { mkdir -p "$MOBILE_E2E_WORK_ROOT" && root="$(cd "$MOBILE_E2E_WORK_ROOT" && pwd -P)"; } ||
       die "$name: cannot make MOBILE_E2E_WORK_ROOT ($MOBILE_E2E_WORK_ROOT)"
     socket_path_fits "$root$tail" ||
       die "$name: MOBILE_E2E_WORK_ROOT is too long for the control socket ($root$tail): give a shorter path"
   elif socket_path_fits "$target$tail"; then
     root="$target"
-  elif [[ -n "${TMPDIR:-}" ]] && root="$(cd "$TMPDIR" 2>/dev/null && pwd)" && socket_path_fits "$root$tail"; then
+  elif [[ -n "${TMPDIR:-}" ]] && root="$(cd "$TMPDIR" 2>/dev/null && pwd -P)" && socket_path_fits "$root$tail"; then
     :
   else
-    root=/tmp
+    root="$(cd /tmp && pwd -P)"
   fi
   echo "$root"
 }
