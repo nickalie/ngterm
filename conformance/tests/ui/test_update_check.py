@@ -9,6 +9,7 @@ in seconds shows the wait."""
 
 from __future__ import annotations
 
+import os
 import re
 import sys
 import time
@@ -57,12 +58,33 @@ def _log(ctl) -> str:
     return ctl.instance.log.read_text(encoding="utf-8", errors="replace")
 
 
+_FAKE_GH = """\
+import sys
+
+with open({log!r}, "a", encoding="utf-8") as out:
+    out.write(" ".join(sys.argv[1:]) + "\\n")
+print({token!r})
+"""
+
+
 def _fake_gh(folder: Path, log: Path) -> None:
-    """A `gh` that logs each run and prints a token, for POSIX and Windows lookup alike."""
-    script = folder / "gh"
-    script.write_text(f'#!/bin/sh\necho "$@" >> "{log}"\necho {FAKE_TOKEN}\n', encoding="utf-8")
-    script.chmod(0o755)
-    (folder / "gh.cmd").write_text(f'@echo %* >> "{log}"\r\n@echo {FAKE_TOKEN}\r\n', encoding="utf-8")
+    """A `gh` in `folder` that logs each run and prints a token. Windows finds a program by `.exe` alone, so there it
+    is distlib's script launcher (as pip makes console scripts) over a Python script."""
+    body = _FAKE_GH.format(log=os.fspath(log), token=FAKE_TOKEN)
+    if sys.platform != "win32":
+        script = folder / "gh"
+        script.write_text(f"#!{sys.executable}\n{body}", encoding="utf-8")
+        script.chmod(0o755)
+        return
+    from distlib.scripts import ScriptMaker
+
+    source = folder / "gh-source"
+    source.mkdir()
+    (source / "gh.py").write_text(f"#!python\n{body}", encoding="utf-8")
+    maker = ScriptMaker(os.fspath(source), os.fspath(folder))
+    maker.executable = sys.executable
+    maker.make("gh.py")
+    assert (folder / "gh.exe").is_file(), sorted(os.listdir(folder))
 
 
 def _assert_quiet(ui) -> None:
@@ -175,15 +197,17 @@ def test_check_for_updates_reports_a_rate_limit_with_the_retry_time(launch, ui_f
     log = _log(ctl)
     match = re.search(
         r"release update failed.*GitHub's API rate limit was reached\. Retry (in (\d+) seconds|later) or use Release "
-        r"Downloads\.",
+        r"Downloads\.\r?$",
         log,
+        re.MULTILINE,
     )
     assert match, log
     if retry is None:
         assert match.group(1) == "later", match.group(0)
     else:
         assert match.group(2) and int(match.group(2)) in retry, match.group(0)
-    assert not re.search(r"token|\bgh\b|authenticat", match.group(0), re.IGNORECASE), match.group(0)
+    line = log[log.rfind("\n", 0, match.start()) + 1 : match.end()]
+    assert not re.search(r"token|\bgh\b|authenticat", line, re.IGNORECASE), line
     (request,) = stand_in.requests
     assert "authorization" not in request.headers
     assert not gh_runs.exists(), gh_runs.read_text(encoding="utf-8")
