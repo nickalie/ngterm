@@ -45,8 +45,11 @@ class Child:
     def pause(self, seconds: float = PAUSE) -> float:
         """Stops the group for `seconds` and returns the `time.monotonic()` seconds in which it was surely stopped."""
         os.killpg(self.process.pid, signal.SIGSTOP)
-        start = time.monotonic()
         try:
+            # SIGSTOP is asynchronous: the child can run on for a while on a starved host.
+            _, status = os.waitpid(self.process.pid, os.WUNTRACED)
+            assert os.WIFSTOPPED(status), f"the child did not stop: {status}"
+            start = time.monotonic()
             self.stopped.touch()
             time.sleep(seconds)
         finally:
@@ -118,7 +121,7 @@ HELPERS = textwrap.dedent("""
         deadline = time.monotonic() + 120
         while not path.exists():
             if time.monotonic() > deadline:
-                raise SystemExit(f"no {{path.name}} in 120s")
+                raise SystemExit(f"no {path.name} in 120s")
             time.sleep(0.01)
 """)
 
