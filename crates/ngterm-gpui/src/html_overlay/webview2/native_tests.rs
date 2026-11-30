@@ -127,6 +127,8 @@ fn last_page_child() {
     assert_eq!(before, focused);
     let native = Native::create(&first).unwrap();
     native.keep_profile();
+    assert!(anchors("coverage"), "the anchor holds the first private page's profile");
+    assert!(!anchors("coverage-next"));
     // SAFETY: reads only this thread's focus window after the hidden anchor is made.
     let after = unsafe { GetFocus() };
     assert_eq!(after, focused, "the hidden anchor took keyboard focus");

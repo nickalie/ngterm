@@ -2,9 +2,10 @@
 //! `<state>/browser/webview2`, holding a profile per store (`WebView2`'s multi-profile support). The saved store is
 //! the profile named by the state directory's browser profile id (`ngterm_core::html::profile`, as the WPE host keys
 //! `<state>/browser/<id>/` by it), so saved logins outlive the page, the session and the app; every other page gets
-//! an `InPrivate` profile of its own, kept in memory and gone with the page. `WebView2` still makes a folder for each
-//! such profile, which is removed once the page closed, and any left behind (the app ended first) when the next
-//! environment is made.
+//! an `InPrivate` profile of its own, kept in memory and gone with the page, except the profile the anchor holds, which
+//! stays loaded until the app quits. `WebView2` still makes a folder for each such profile, which is removed once the
+//! page closed; the anchored profile's folder and any left behind (the app ended first) go when the next environment
+//! is made.
 
 use std::path::{Path, PathBuf};
 

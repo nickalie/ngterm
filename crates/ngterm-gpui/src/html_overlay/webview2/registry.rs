@@ -464,8 +464,12 @@ fn build(id: Uuid) {
                     registry.environment.get_or_insert(environment);
                 });
             }
+            // a closed in-memory page's folder is buried with its web view, so the anchor must not hold its profile
+            let anchors = page.active() || page.uses_saved_store();
             page.realized(Rc::clone(&native));
-            native.keep_profile();
+            if anchors {
+                native.keep_profile();
+            }
         }
         Err(failure) => {
             tracing::warn!(page = %id, failure, "WebView2 could not make the page's web view");

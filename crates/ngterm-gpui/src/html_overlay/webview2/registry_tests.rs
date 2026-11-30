@@ -553,6 +553,25 @@ fn a_saved_page_loads_before_its_profile_is_kept_and_a_closed_one_still_keeps_it
 }
 
 #[gpui_kit::test]
+fn an_in_memory_page_closed_while_its_web_view_was_made_is_not_anchored(cx: &mut TestAppContext) {
+    let engine = pumped(cx);
+    let directory = TempDir::new().unwrap();
+    state_dir_at(directory.path());
+    let source = url_overlay();
+    let model = Model::new(&source);
+    let closed = page_of(&source, Storage::Ephemeral, &model);
+    closed.place_in(3);
+    cx.update(|cx| closed.close(cx));
+    build(closed.id());
+    assert_eq!(engine.made(), 1);
+    assert!(
+        engine.probe(0).take().is_empty(),
+        "the closed page's folder is buried, so its profile must not be kept"
+    );
+    settle_until(cx, || engine.probe(0).dropped());
+}
+
+#[gpui_kit::test]
 fn a_saved_page_uses_the_saved_profile_kept_in_the_state_directory(cx: &mut TestAppContext) {
     let engine = pumped(cx);
     let directory = TempDir::new().unwrap();
