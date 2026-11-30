@@ -66,11 +66,14 @@ time.sleep(60)' "$BUILD_DIR/ready" "$4" &
     until [[ -e "$BUILD_DIR/ready" ]]; do sleep 0.1; done
     pid=$!
     # a stop_background that never ends the process fails the check below, not the whole run
-    (sleep 30 && kill -KILL "$pid" 2>/dev/null) &
+    # off the caller's pipe, or its sleep holds the command substitution open
+    (sleep 30 && kill -KILL "$pid") >/dev/null 2>&1 &
+    watchdog=$!
     start=$SECONDS
     stop_background "$pid"
     echo "$((SECONDS - start)) $pid"
-    kill $! 2>/dev/null || true
+    pkill -P "$watchdog" 2>/dev/null || true
+    kill "$watchdog" 2>/dev/null || true
     ;;
   booted)
     # the real run_test_plan, with the Mac's tools replaced: xcodebuild notes the simulator file as it starts
