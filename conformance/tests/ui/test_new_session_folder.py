@@ -50,16 +50,14 @@ def _new_session(ctl, ui, wid, name, entry):
     before = set(session_ids(ctl.tree(), wid))
     row = _row(ui, name)
     if entry == "button":
-        # Drawn only under the pointer.
-        ui.hover(row)
-        ui.click(
-            wait_until(
-                lambda: next(
-                    (b for b in ui.all("workspace-add-session") if b.role == "button" and _in_row(ui, b, row)), None
-                ),
-                timeout=ui.timeout,
-            )
-        )
+        # Drawn only under the pointer. The row moves down once the sidebar draws the session the step before made,
+        # so each poll hovers it where it is now.
+        def button():
+            ui.hover(row)
+            shown = ui.all("workspace-add-session")
+            return next((b for b in shown if b.role == "button" and _in_row(ui, b, row)), None)
+
+        ui.click(wait_until(button, timeout=ui.timeout))
     else:
         ui.mouse_click(row, button="right")
         ui.click(ui.menu_item("New Session"))
