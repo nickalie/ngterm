@@ -14,6 +14,8 @@
 //! and scrollback while resetting input reports, SGR and colours; an unmanaged terminal gets RIS as well.
 //! Creation and attachment are one request: there is no ensure/second-attach gap in which an ended command could
 //! be replaced with a shell. Reconnects explicitly carry no creation payload (`Loop::reattach`).
+//! A first attach whose connection breaks before the server answers is tried again ([`attach_first`]): the server
+//! drops an attach whose request comes past its handshake timeout, as from a client stopped meanwhile.
 
 use std::path::{Path, PathBuf};
 use std::sync::mpsc::{self, Receiver, RecvTimeoutError, Sender};
@@ -30,7 +32,7 @@ use crate::attach_tty::input::{Held, InputParser, Token};
 use crate::attach_tty::owner::{Effects, Outgoing, Relay};
 use crate::attach_tty::{Tty, TtyEvent, write_out};
 use crate::client::{AttachEvent, AttachReader, AttachWriter, Attachment, Client, ClientError};
-use crate::protocol::{AttachRefusal, AttachRequest, ExitStatus, LeadRole, Managed, SessionSpec};
+use crate::protocol::{AttachRefusal, AttachRequest, ExitStatus, FramingError, LeadRole, Managed, SessionSpec};
 use crate::server::spawn::StartOptions;
 use crate::server::{EXIT_FAILED, snapshot};
 
@@ -246,6 +248,39 @@ pub(super) fn with_fish_data_dirs(mut env: Vec<(String, String)>) -> Vec<(String
     env
 }
 
+/// Attaches for the first time through `client`, creating the session when the request carries a spec: a connection
+/// that breaks before the server's answer is tried again for up to [`REATTACH_WAIT`] after it broke, each try with
+/// the request `request` makes. Trying a create again is safe: the server attaches to the session the first try
+/// made, by its name.
+///
+/// # Errors
+///
+/// The refusal or the failure the last try ended with.
+pub fn attach_first(client: &Client, mut request: impl FnMut() -> AttachRequest) -> Result<Attachment, ClientError> {
+    let mut deadline = None;
+    loop {
+        match client.attach(request()) {
+            Err(error)
+                if broke(&error)
+                    && Instant::now() < *deadline.get_or_insert_with(|| Instant::now() + REATTACH_WAIT) =>
+            {
+                tracing::debug!(%error, "a first attach's connection broke; trying again");
+                thread::sleep(REATTACH_POLL);
+            }
+            result => return result,
+        }
+    }
+}
+
+/// Whether `error` is a connection that broke, not an answer of the server.
+fn broke(error: &ClientError) -> bool {
+    matches!(
+        error,
+        ClientError::Disconnected
+            | ClientError::Framing(FramingError::Closed | FramingError::UnexpectedEof | FramingError::Io(_))
+    )
+}
+
 /// Attaches again to a session of `directory`'s server after its connection ended, without creating it (module
 /// docs): for up to [`REATTACH_WAIT`], each try with the request `request` makes; `None` once it makes none (the
 /// client left).
@@ -409,16 +444,14 @@ impl<'a> Loop<'a> {
 
     fn first_attach(&mut self) -> Result<(), Outcome> {
         let client = Client::new(&self.session.directory).starting(StartOptions::new(&self.session.executable));
-        let request = AttachRequest {
+        let request = || AttachRequest {
             name: self.session.name.clone(),
             create: Some(self.session.spec.clone()),
             size: self.tty.size().grid,
             managed: self.session.managed.clone(),
             metadata: self.relay.attach_metadata(),
         };
-        let attachment = client
-            .attach(request)
-            .map_err(|error| Outcome::failed(error.to_string()))?;
+        let attachment = attach_first(&client, request).map_err(|error| Outcome::failed(error.to_string()))?;
         self.connect(attachment);
         let typed = std::mem::take(&mut self.typed);
         if !typed.is_empty() {

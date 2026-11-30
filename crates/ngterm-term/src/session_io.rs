@@ -28,7 +28,8 @@
 //!   flags too, as the attach CLI's does.
 //! - **End**: the session's exit ends the pane under its [`crate::ExitPolicy`], as the attach CLI's exit with the
 //!   program's status did; an attach that fails (no session to reattach, the server refusing, a broken contract)
-//!   writes why and ends it with the CLI's status. Dropping the pane detaches it, leaving the session running.
+//!   writes why and ends it with the CLI's status. A first attach whose connection broke before the server answered
+//!   is tried again first, as the CLI's is ([`attach_first`]). Dropping the pane detaches it, leaving the session running.
 //!
 //! The snapshot is the server's formatter snapshot, the one the CLI and remote attaches take, not libghostty-vt's
 //! binary codec: the codec decodes into a new terminal of the server's settings (the pane's has the frontend's theme,
@@ -43,7 +44,8 @@ use std::time::Duration;
 
 use ngterm_core::live::support::LiveAttach;
 use ngterm_session::cli::{
-    Contract, Origin, Outcome, Prepared, attach_again, prepare, process_environment, same_variable, variable,
+    Contract, Origin, Outcome, Prepared, attach_again, attach_first, prepare, process_environment, same_variable,
+    variable,
 };
 use ngterm_session::client::{
     AttachEvent, AttachReader, AttachWriter, Attachment, Barrier, Client, ClientError, Delegated,
@@ -627,7 +629,9 @@ impl Reader {
             }
         };
         let client = Client::new(&session.directory).starting(StartOptions::new(&session.executable));
-        let attached = client.attach(self.request(&session, Some(session.spec.clone()), Claim::AsAsked));
+        let attached = attach_first(&client, || {
+            self.request(&session, Some(session.spec.clone()), Claim::AsAsked)
+        });
         let mut attachment = match attached {
             Ok(attachment) => attachment,
             Err(error) => {

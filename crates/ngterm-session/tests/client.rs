@@ -20,6 +20,7 @@ use std::sync::mpsc;
 use std::thread;
 use std::time::{Duration, Instant};
 
+use ngterm_session::cli::{REATTACH_WAIT, attach_first};
 use ngterm_session::client::{
     AttachEvent, AttachReader, Attachment, Barrier, Client, ClientError, DETACH_WAIT, Delegated,
 };
@@ -29,7 +30,7 @@ use ngterm_session::protocol::{
     SessionRecord, SessionSpec,
 };
 use ngterm_session::server::lifecycle::StopReason;
-use peer::{Answer, Server, Step, api_peer, attach_peer, next_message};
+use peer::{Answer, Server, Step, api_peer, attach_peer, dropping_attach_peer, next_message};
 use support::{PATIENCE, SIZE, TestResult, shell, shown, tagged};
 
 const OTHER: GridSize = GridSize { cols: 100, rows: 40 };
@@ -319,6 +320,45 @@ fn a_refused_attach_is_an_error_with_the_servers_reason() -> TestResult {
         other => return Err(format!("not refused: {:?}", other.map(|attachment| attachment.welcome)).into()),
     }
     assert!(matches!(next_message(&received)?, AttachClientMessage::Attach(_)));
+    Ok(())
+}
+
+/// The server drops an attach whose request came past its handshake timeout, as from a client stopped meanwhile: the
+/// first attach tries again and gets the session.
+#[test]
+fn a_first_attach_whose_connection_broke_before_the_answer_tries_again() -> TestResult {
+    let (peer, received, taken) = dropping_attach_peer(1, vec![owner(), begin(1, 0), end(1)])?;
+    let Attachment { mut reader, .. } = attach_first(&Client::new(peer.directory()), || request("again", None))?;
+    while event(&mut reader)? != AttachEvent::SnapshotEnd {}
+    assert!(matches!(next_message(&received)?, AttachClientMessage::Attach(_)));
+    assert_eq!(taken.load(std::sync::atomic::Ordering::SeqCst), 2);
+    Ok(())
+}
+
+#[test]
+fn a_first_attach_gives_up_once_its_connection_kept_breaking_for_the_wait() -> TestResult {
+    let (peer, _received, _taken) = dropping_attach_peer(usize::MAX, Vec::new())?;
+    let started = Instant::now();
+    let result = attach_first(&Client::new(peer.directory()), || request("broken", None));
+    assert!(
+        matches!(result, Err(ClientError::Framing(_) | ClientError::Disconnected)),
+        "{:?}",
+        result.err()
+    );
+    assert!(started.elapsed() >= REATTACH_WAIT, "{:?}", started.elapsed());
+    Ok(())
+}
+
+#[test]
+fn a_first_attach_takes_a_refusal_at_once() -> TestResult {
+    let refused = Step::Send(AttachServerMessage::Refused {
+        reason: AttachRefusal::Gone,
+        message: "no live session named \"x\"".to_owned(),
+    });
+    let (peer, _received, taken) = dropping_attach_peer(0, vec![refused])?;
+    let result = attach_first(&Client::new(peer.directory()), || request("x", None));
+    assert!(matches!(result, Err(ClientError::Refused { .. })), "{:?}", result.err());
+    assert_eq!(taken.load(std::sync::atomic::Ordering::SeqCst), 1);
     Ok(())
 }
 

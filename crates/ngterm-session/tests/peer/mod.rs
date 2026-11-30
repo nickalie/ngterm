@@ -3,7 +3,7 @@
 
 use std::io::{Read as _, Write as _};
 use std::path::{Path, PathBuf};
-use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 use std::sync::mpsc::{self, Receiver, Sender};
 use std::sync::{Arc, Mutex, PoisonError};
 use std::thread::{self, JoinHandle};
@@ -224,6 +224,28 @@ pub fn attach_peer(steps: Vec<Step>) -> TestResult<(Peer, Receiver<AttachClientM
         }
     })?;
     Ok((peer, received))
+}
+
+/// A peer that closes its first `drops` attach connections once welcomed, unread, as a server whose handshake timeout
+/// ran out does, then serves the next one as [`attach_peer`] does; also how many attach connections it took.
+pub fn dropping_attach_peer(
+    drops: usize,
+    steps: Vec<Step>,
+) -> TestResult<(Peer, Receiver<AttachClientMessage>, Arc<AtomicUsize>)> {
+    let (sender, received) = mpsc::channel();
+    let script = Mutex::new(Some((steps, sender)));
+    let taken = Arc::new(AtomicUsize::new(0));
+    let counter = Arc::clone(&taken);
+    let peer = Peer::start(move |stream, role| {
+        if role != Role::Attach || counter.fetch_add(1, Ordering::SeqCst) < drops {
+            return;
+        }
+        if let Some((steps, sender)) = script.lock().unwrap_or_else(PoisonError::into_inner).take() {
+            play(&stream, steps, &sender);
+            endpoint::close(&stream);
+        }
+    })?;
+    Ok((peer, received, taken))
 }
 
 fn play(stream: &Stream, steps: Vec<Step>, sender: &Sender<AttachClientMessage>) {
