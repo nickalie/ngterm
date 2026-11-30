@@ -1925,8 +1925,13 @@ mod tests {
         let packet = FromWorker::event_packet(Event::Frame(frame)).unwrap();
         wire::send(theirs.as_fd(), &packet).unwrap();
         drop(packet);
-        // a reader that dropped the frame delivers the marker, so the test fails and does not hang
-        wire::send(theirs.as_fd(), &marker(view)).unwrap();
+        // a reader that dropped the frame delivers the marker, so the test fails and does not hang;
+        // a reader that already shut the broken transport refuses it
+        match wire::send(theirs.as_fd(), &marker(view)) {
+            Ok(()) => {}
+            Err(WireError::Io(error)) if error.kind() == std::io::ErrorKind::BrokenPipe => {}
+            Err(error) => panic!("the marker send failed: {error}"),
+        }
         let next = events.recv_blocking();
         assert!(next.is_err(), "the reader ended on the broken frame: {next:?}");
         drop(theirs);
