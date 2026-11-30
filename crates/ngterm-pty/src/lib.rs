@@ -229,10 +229,7 @@ pub fn spawn(command: &Command, size: Size) -> io::Result<Spawned> {
 /// Make .NET's named-mutex directories in `command`'s environment, as [`spawn`] does for a PowerShell it starts, when
 /// `typed`, the input a caller types into the shell that `command` runs, runs PowerShell. Nothing on Windows.
 pub fn prepare_typed_powershell(command: &Command, typed: &[u8]) {
-    #[cfg(unix)]
-    unix::prepare_typed(&command.builder(), typed);
-    #[cfg(windows)]
-    let _ = (command, typed);
+    sys::prepare_typed(&command.builder(), typed);
 }
 
 /// portable-pty's errors (`anyhow` ones, its causes joined) as `io::Error`s.

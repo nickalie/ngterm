@@ -8,8 +8,6 @@
 
 mod actor;
 mod dotnet;
-
-pub(crate) use dotnet::prepare_typed;
 mod fd;
 
 use std::io;
@@ -19,6 +17,7 @@ use std::sync::{Arc, Mutex};
 use portable_pty::{CommandBuilder, ExitStatus, native_pty_system};
 
 pub(crate) use actor::{Control, spawn_actor};
+pub(crate) use dotnet::prepare_typed;
 
 use crate::actor::lock;
 use crate::{Size, Spawned, pty_error};

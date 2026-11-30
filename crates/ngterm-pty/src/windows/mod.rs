@@ -433,6 +433,8 @@ fn let_children_take_ctrl_c() {
     unsafe { SetConsoleCtrlHandler(None, FALSE) };
 }
 
+pub(crate) fn prepare_typed(_: &CommandBuilder, _: &[u8]) {}
+
 pub(crate) fn spawn(builder: CommandBuilder, size: Size) -> io::Result<Spawned> {
     spawn_with(builder, size, create)
 }
