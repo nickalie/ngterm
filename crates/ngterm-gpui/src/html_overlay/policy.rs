@@ -163,20 +163,6 @@ pub fn markdown_link_read(uri: &str, page: uuid::Uuid) -> Option<String> {
     replica_url_of(&url, page).then(|| markdown_link_path(&url)).flatten()
 }
 
-/// The file on the machine that opened Markdown link page `page`, shown here with `grant`, a read of `uri` asks for,
-/// spelled as that machine spells it; `None` for an address that names another page.
-#[must_use]
-pub fn replica_link_read(
-    uri: &str,
-    page: uuid::Uuid,
-    grant: &ngterm_core::html::markdown_page::MarkdownLinkGrant,
-) -> Option<String> {
-    let url = Url::parse(uri).ok()?;
-    replica_url_of(&url, page)
-        .then(|| ngterm_core::html::replica_file_path(&url, &grant.root))
-        .flatten()
-}
-
 #[cfg(target_os = "linux")]
 /// The address a replica page loads its file from (upstream's `HtmlPageSchemeHandler.url(pageID:path:)`).
 #[must_use]
@@ -1543,10 +1529,10 @@ mod tests {
         assert_eq!(reported(Some(&guide)).as_deref(), Some("/nowhere/docs/sub/guide.md"));
         assert_eq!(reported(None).as_deref(), Some("/nowhere/docs/README.md"));
         assert_eq!(
-            replica_link_read(guide.as_str(), page.id, &grant).as_deref(),
+            replica_read(guide.as_str(), page.id, &grant.root).as_deref(),
             Some("/nowhere/docs/sub/guide.md")
         );
-        assert_eq!(replica_link_read(guide.as_str(), uuid::Uuid::new_v4(), &grant), None);
+        assert_eq!(replica_read(guide.as_str(), uuid::Uuid::new_v4(), &grant.root), None);
     }
 
     /// A Markdown link page shown for a Windows machine reports the file it shows on any host, so its history and

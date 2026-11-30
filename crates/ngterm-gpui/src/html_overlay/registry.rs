@@ -1214,7 +1214,7 @@ fn serve_replica(request: &SchemeRequest) {
         .and_then(|page| Some((page, page.overlay().markdown_links?)))
     {
         if matches!(page.overlay().source, HtmlSource::Replica { .. }) {
-            let path = policy::replica_link_read(&request.uri, page.id(), &grant);
+            let path = policy::replica_read(&request.uri, page.id(), &grant.root);
             return serve_replica_linked(request.token, page.id(), path);
         }
         let path = policy::markdown_link_read(&request.uri, page.id());

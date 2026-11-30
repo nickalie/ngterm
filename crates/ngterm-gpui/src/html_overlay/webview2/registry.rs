@@ -854,7 +854,7 @@ fn replica_read(page_id: Uuid, uri: &str, reply: ReadReply) {
         && let Some(grant) = overlay.markdown_links
     {
         if matches!(overlay.source, HtmlSource::Replica { .. }) {
-            return serve_replica_linked(page_id, policy::replica_link_read(uri, page_id, &grant), reply);
+            return serve_replica_linked(page_id, policy::replica_read(uri, page_id, &grant.root), reply);
         }
         return serve_linked(policy::markdown_link_read(uri, page_id), grant, reply);
     }

@@ -864,6 +864,34 @@ fn replicas_read_only_their_own_origin_and_relay_the_body_unchanged() {
         }));
 }
 
+/// A replica page of a Windows machine loads from an address in which a relative link resolves inside the page's
+/// folder, and that machine gets each read spelled as it spells its own files.
+#[test]
+fn a_replica_of_a_windows_page_loads_its_relative_files_from_the_origin() {
+    replies();
+    let path = r"C:\docs\a b.html";
+    let source = overlay(HtmlSource::Replica {
+        path: path.to_owned(),
+        content: ngterm_core::html::ReplicaContent::Html,
+    });
+    let page = register(&source, Storage::Ephemeral);
+    realize_waiting();
+    let link = Rc::new(Link::default());
+    set_replica_link(link.clone());
+    let read = |uri: String| {
+        serve_replica(&SchemeRequest {
+            token: SchemeToken::from_raw(1),
+            view: page.view_id(),
+            uri,
+        });
+    };
+    let uri = policy::replica_uri(page.id(), path).unwrap();
+    read(uri.clone());
+    read(url::Url::parse(&uri).unwrap().join("img/a.png").unwrap().into());
+    let reads: Vec<String> = link.reads.borrow().iter().map(|(_, file, _)| file.clone()).collect();
+    assert_eq!(reads, [path, r"C:\docs\img\a.png"]);
+}
+
 /// Upstream's `replicaLinkSource` on WPE: a Markdown link page shown for another machine reads each file its scheme is
 /// asked for there, under the Markdown cap and by that machine's path, never from this machine's files, and answers
 /// the document built with its links; a read naming another page fails unread.

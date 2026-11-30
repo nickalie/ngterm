@@ -315,8 +315,9 @@ pub enum HtmlPageKind {
 /// own name, as every scheme it registers).
 pub const REPLICA_SCHEME: &str = "ngterm-page";
 
-/// The address replica `page` loads `path` from, `path` being the file's path on the machine that opened it (upstream's
-/// `HtmlPageSchemeHandler.url`): the page's own id, lowercased, is the host, so a relative address resolves inside it.
+/// The replica-scheme address of page `page` with `path` as given; a replica page loads its file from
+/// [`replica_file_url`], which spells a Windows path for it first. The page's own id, lowercased, is the host, so a
+/// relative address resolves inside it.
 /// The path is a file name, not an address: a literal `%` in it is escaped (as `URLComponents.path` does), so
 /// [`replica_path`] gives back the same file; `set_path` escapes the rest (space, `?`, `#`).
 #[must_use]
@@ -381,7 +382,8 @@ pub fn markdown_link_path(url: &Url) -> Option<String> {
     Url::parse(&file).ok()?.to_file_path().ok()?.to_str().map(str::to_owned)
 }
 
-/// The address a page shown for another machine loads `path`, a file on that machine, from: its [`replica_url`], with a
+/// The address a page shown for another machine loads `path`, a file on that machine, from (upstream's
+/// `HtmlPageSchemeHandler.url`): its [`replica_url`], with a
 /// Windows path spelled in `/` after a leading one, so a relative link resolves in the file's folder whatever OS this
 /// machine runs, and no engine respells its `\`.
 #[must_use]
