@@ -389,7 +389,8 @@ fn duplicate_into(handle: RawHandle, target: BorrowedHandle<'_>) -> io::Result<u
     // SAFETY: GetCurrentProcess returns a pseudo-handle that needs no closing and is always valid.
     let current = unsafe { GetCurrentProcess() };
     // SAFETY: duplicates a handle of this process into `target`, whose handle (with PROCESS_DUP_HANDLE, from its
-    // start) is open; `out` outlives the call and holds a value in `target`'s table, never used here.
+    // start) is open; `out` outlives the call and holds a value in `target`'s table, used here only when `target`
+    // is this process (the test-only `pass_in_this_process`).
     let duplicated = unsafe {
         DuplicateHandle(
             current,

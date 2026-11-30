@@ -1307,20 +1307,36 @@ mod tests {
         assert_eq!(written, [KEY_UP.repeat(keys).as_slice(), b"a"].concat());
     }
 
+    /// The write wakes from its first wait before its deadline, while the second resize still settles, so it waits
+    /// again. Only an `a` seen before the second resize settled proves the write went out while it settled.
     #[test]
     fn a_resize_while_a_write_waits_leads_the_next_write_too() {
         let (actor, pipes) = win32_input_actor();
+        let first = Instant::now();
         actor.handle.try_resize(Size::cells(30, 100)).expect("a resize");
+        std::thread::sleep(RESIZE_SETTLE / 5);
         actor.handle.write_input(b"a").expect("queued");
-        std::thread::sleep(RESIZE_SETTLE / 2);
+        std::thread::sleep((first + RESIZE_SETTLE / 2).saturating_duration_since(Instant::now()));
+        let second = Instant::now();
         actor.handle.try_resize(Size::cells(30, 101)).expect("a resize");
         let mut written = Vec::new();
         while written.last() != Some(&b'a') {
             written.extend(pipes.written(1));
         }
+        let settling = second.elapsed() < RESIZE_SETTLE;
         assert!(written.starts_with(KEY_UP), "{written:?}");
         actor.handle.write_input(b"b").expect("queued");
-        assert_eq!(pipes.written(KEY_UP.len() + 1), [KEY_UP, b"b"].concat());
+        if settling {
+            assert_eq!(pipes.written(KEY_UP.len() + 1), [KEY_UP, b"b"].concat());
+        } else {
+            let lead = pipes.written(1);
+            let written = if lead == b"b" {
+                lead
+            } else {
+                [lead, pipes.written(KEY_UP.len())].concat()
+            };
+            assert!(written == b"b" || written == [KEY_UP, b"b"].concat(), "{written:?}");
+        }
     }
 
     #[test]
