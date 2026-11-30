@@ -21,8 +21,8 @@
 //!   stops no fresh press. The script's word can lag the host's: a stopped key
 //!   the keymap no longer takes goes back into the page ([`redelivery`]) so it is never lost. That script runs in the
 //!   top frame alone, so a tail typed inside an iframe goes on reaching the frame.
-//! - on Windows, on a page with its JavaScript on, a `window.close()` called before the load ends waits for that end
-//!   (`close_after_load`).
+//! - on Windows, on a page with its JavaScript on, a `window.close()` called before the load ends waits for that end,
+//!   but no longer than a short limit (`close_after_load`).
 //!
 //! With the page's JavaScript off (`IsScriptEnabled`), `WebView2` still runs these scripts and nothing of the page's.
 //! The guard script ([`GUARD_SCRIPT`]), in every frame, keeps a page from what the WPE host refuses natively: file
@@ -72,7 +72,7 @@ pub fn page_script(nonce: &str, themed: bool, javascript: bool) -> String {
         keydown = keydown(),
     );
     if javascript {
-        script.push_str(close_after_load());
+        script.push_str(&close_after_load());
     }
     if themed {
         push_bridge(&mut script, javascript);
@@ -112,29 +112,39 @@ fn push_bridge(script: &mut String, javascript: bool) {
     script.push('\n');
 }
 
-/// On Windows, a `window.close()` the page calls before its load ends waits for that end. `WebView2` aborts the load
-/// of a document that closes itself (`CONNECTION_ABORTED`, before `WindowCloseRequested`), where `WebKit` finishes it
-/// and then asks for the close (upstream's `webViewDidClose`): a page session's own close held by a pending pick then
-/// showed a failed page. The real `close()` still runs, so Chromium's rule on which windows may close holds.
-fn close_after_load() -> &'static str {
+/// On Windows, a `window.close()` the page calls before its load ends waits for that end, for at most
+/// [`CLOSE_HOLD_MS`]. `WebView2` aborts the load of a document that closes itself (`CONNECTION_ABORTED`, before
+/// `WindowCloseRequested`), where `WebKit` finishes it and then asks for the close (upstream's `webViewDidClose`): a page
+/// session's own close held by a pending pick then showed a failed page. A load that a stalled subresource holds open
+/// does not hold the close past the limit. The real `close()` still runs, so Chromium's rule on which windows may close
+/// holds.
+fn close_after_load() -> String {
     #[cfg(not(target_os = "macos"))]
     {
-        r"  const closeNow = Function.call.bind(window.close);
+        format!(
+            r"  const closeNow = Function.call.bind(window.close);
   const later = setTimeout;
   let loaded = false;
-  let asked = false;
-  window.addEventListener('load', () => later(() => { loaded = true; if (asked) closeNow(window); }), true);
-  try {
-    Object.defineProperty(window, 'close', {value: {close() { if (loaded) closeNow(window); else asked = true; }}.close,
-      writable: true, enumerable: true, configurable: true});
-  } catch (error) {}
+  let held = false;
+  const release = () => {{ if (held) {{ held = false; closeNow(window); }} }};
+  window.addEventListener('load', () => later(() => {{ loaded = true; release(); }}), true);
+  try {{
+    Object.defineProperty(window, 'close', {{value: {{close() {{
+      if (loaded) closeNow(window); else if (!held) {{ held = true; later(release, {CLOSE_HOLD_MS}); }}
+    }}}}.close, writable: true, enumerable: true, configurable: true}});
+  }} catch (error) {{}}
 "
+        )
     }
     #[cfg(target_os = "macos")]
     {
-        ""
+        String::new()
     }
 }
+
+/// The longest wait of a held `window.close()` for its page's load ([`close_after_load`]).
+#[cfg(not(target_os = "macos"))]
+const CLOSE_HOLD_MS: u32 = 2000;
 
 /// Host-specific transports are selected explicitly, so edits to the Windows setup cannot disable macOS.
 fn transport() -> &'static str {

@@ -315,6 +315,7 @@ fn browser_child() {
     local_protocol_pages(parent, &native.environment(), dir.path());
     close_single_page(parent, &native.environment(), dir.path());
     close_while_loading(parent, &native.environment(), dir.path());
+    close_while_a_subresource_stalls(parent, &native.environment(), dir.path());
     network_pages(parent, &native, dir.path(), &reports);
     script_stops_a_live_sequences_keys(parent, &native.environment(), dir.path());
     consumed_keys_stay_off_a_real_page(parent, &native.environment(), dir.path());
@@ -1085,6 +1086,28 @@ fn close_while_loading(parent: isize, environment: &ICoreWebView2Environment, di
         "{completed:?}"
     );
     take_report(&reports, |r| matches!(r, Report::CloseRequested));
+}
+
+/// A load that a stalled subresource holds open does not hold the page's own close past its limit: the image's
+/// server takes the connection and never answers.
+fn close_while_a_subresource_stalls(parent: isize, environment: &ICoreWebView2Environment, dir: &Path) {
+    let stalled = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+    let image = format!("http://{}/stalled.png", stalled.local_addr().unwrap());
+    let reports = Rc::new(RefCell::new(Vec::new()));
+    let mut closing = spec(parent, dir, &reports);
+    closing.store.environment = Some(environment.clone());
+    closing.store.profile = "coverage-close-stalled".into();
+    closing.trusted_document_script = None;
+    closing.text_channel = false;
+    closing.block_network = false;
+    closing.scripts = vec![super::super::bridge::page_script("request:reply", false, true)];
+    closing.text.as_ref().unwrap().lock().unwrap().replace(format!(
+        "<title>Stalled</title><img src='{image}'><script>window.close()</script>"
+    ));
+    let native = Native::create(&closing).unwrap();
+    native.load_url(&scheme::text_address(uuid::Uuid::new_v4()));
+    take_report(&reports, |r| matches!(r, Report::CloseRequested));
+    drop(stalled);
 }
 
 struct Fixture {
