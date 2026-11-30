@@ -779,6 +779,20 @@ jobs:
         run: >-
           conformance/tools/stage-archive.sh unpack "target/${{ matrix.leg.stage }}.tar"
           "target/${{ matrix.leg.stage }}"
+      # The suite runs as root, and root's ncurses ignores TERMINFO. Without the entry in the system database, each
+      # pane's shell has no terminal description (no clear to end of line, no bracketed paste), which a user's has.
+      - name: the stage's xterm-ghostty in the system terminfo
+        shell: bash
+        run: |
+          terminfo="$PWD/target/${{ matrix.leg.stage }}/share/terminfo"
+          if missing=$(TERMINFO="$terminfo" infocmp -x xterm-ghostty 2>&1 >/dev/null); then
+            echo "as $(id -un), TERMINFO gives xterm-ghostty"
+          else
+            echo "as $(id -un), TERMINFO gives no xterm-ghostty: $missing"
+          fi
+          tic -x -o /usr/share/terminfo "$terminfo/ghostty.terminfo"
+          env -u TERMINFO -u TERMINFO_DIRS infocmp -x xterm-ghostty >/dev/null
+          echo "as $(id -un), the system terminfo gives xterm-ghostty"
       # Exits with the ratchet's status over the listed ids this shard ran; check_ratchet.py lists the newly green ids
       # in the job summary.
       - name: shard ${{ matrix.shard }}/3 under a ${{ matrix.leg.shell }} login shell (protocol, cli, behaviors, ui)
