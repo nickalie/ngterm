@@ -35,7 +35,8 @@ pytestmark = [
 # A case that cuts the window's ssh, counts its connections, fills a shared connection or writes a POSIX command line:
 # the Windows stand-in ssh holds no connection and shares none.
 POSIX_ORIGIN = pytest.mark.requires(
-    "posix-command-line", reason="the case needs the harness's sshd and its proxy, which only a POSIX host has"
+    "posix-command-line",
+    reason="the case needs the harness's sshd and its proxy, or a POSIX command line, which only a POSIX host has",
 )
 # A case that waits for a page row's view to load: no Windows run has loaded a handed-over page in a viewer yet, and
 # through the stand-in ssh the view stays unloaded, so these wait for the harness's sshd.
@@ -302,6 +303,15 @@ def _views(viewer, window, row):
     return find_session(tree, row).get("htmlOverlays") or []
 
 
+def _replica_view(viewer, window, row):
+    """The window's row `row` shows one view of its server's page that did not fail; a refusal shows as a failed view
+    that is not a replica, and the row claims again after it."""
+    views = _views(viewer, window, row)
+    assert len(views) == 1, views
+    assert views[0].get("replica") is True and views[0].get("state") != "failed", views
+    return views
+
+
 @pytest.mark.parametrize("maker", ["server", "window"])
 @pytest.mark.covers("session.page", "session.overlay.result", "session.overlay.close", "field:result.pageOutcome")
 def test_a_page_row_shows_a_view_of_the_servers_page_whoever_made_it(remote_origin, remote_viewer, window, maker):
@@ -317,10 +327,8 @@ def test_a_page_row_shows_a_view_of_the_servers_page_whoever_made_it(remote_orig
     try:
         node = find_session(origin.tree(), row)
         assert node.get("content") == "page" and "parent" not in node, node
-        # the claim hands the row a view of the server's page, which loads on this machine
-        views = wait_until(lambda: _views(viewer, opened, row), timeout=VIEW)
-        assert len(views) == 1, views
-        assert views[0].get("replica") is True and views[0].get("state") != "failed", views
+        # the claim hands the row a view of the server's page; it need not load (`LOADS_THE_VIEW`)
+        wait_until(lambda: _replica_view(viewer, opened, row), timeout=VIEW)
         assert find_session(_tree(viewer, opened), row).get("content") == "page"
         # the server holds the page's outcome, and a close in the window closes the page there
         outcome = assert_ok(origin.request("session.overlay.result", page=page_id))["pageOutcome"]
