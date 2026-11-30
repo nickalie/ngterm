@@ -124,8 +124,8 @@ pub fn is_replica_uri(uri: &str) -> bool {
         .is_some_and(|rest| rest.starts_with(':'))
 }
 
-/// The file on the machine that opened page `page`, whose own file there is `origin`, a replica-scheme read of `uri`
-/// asks for, spelled as that machine spells it; `None` for an address that names another page (upstream's
+/// The file on the machine that opened page `page`, spelled as that machine spells `origin` (the page's file, or a
+/// link page's grant root), that a replica-scheme read of `uri` asks for; `None` for an address that names another page (upstream's
 /// `HtmlPageSchemeHandler` host check).
 #[must_use]
 pub fn replica_read(uri: &str, page: uuid::Uuid, origin: &str) -> Option<String> {
