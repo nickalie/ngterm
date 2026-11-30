@@ -69,12 +69,13 @@ impl Sshd {
         write_private(&host_key, setup.host_key)?;
         let authorized = setup.directory.join("authorized_keys");
         write_private(&authorized, format!("{}\n", setup.authorized_key).as_bytes())?;
+        let penalties = penalties_option(setup.binary);
         let mut last = String::new();
         // a free port is taken back from the kernel before sshd binds it, so another process may win it
         for _ in 0..3 {
             let port = free_port().map_err(|error| format!("no free port: {error}"))?;
             let config = setup.directory.join("sshd_config");
-            let text = config_text(setup, port, &host_key, &authorized);
+            let text = config_text(setup, port, &host_key, &authorized) + penalties;
             fs::write(&config, text).map_err(|error| format!("writing {}: {error}", config.display()))?;
             match Self::spawn(setup, &config, port) {
                 Ok(sshd) => return Ok(sshd),
@@ -171,6 +172,20 @@ fn config_text(setup: &SshdSetup<'_>, port: u16, host_key: &Path, authorized: &P
         // sshd hands the rest of the line to the account's shell as is
         force = quoted(&setup.force_command.display().to_string()),
     )
+}
+
+/// OpenSSH 9.8+ penalises a source for each connection that never authenticates, as the readiness probe's do, and
+/// the test's clients come from the same 127.0.0.1: the line that turns it off, where `sshd` knows the option.
+fn penalties_option(binary: &Path) -> &'static str {
+    let known = Command::new(binary)
+        .args(["-G", "-f", "/dev/null", "-o", "PerSourcePenalties=no"])
+        .env_clear()
+        .stdin(Stdio::null())
+        .stdout(Stdio::null())
+        .stderr(Stdio::null())
+        .status()
+        .is_ok_and(|status| status.success());
+    if known { "PerSourcePenalties no\n" } else { "" }
 }
 
 /// `path` as one double-quoted `sshd_config` argument, which may hold spaces.
