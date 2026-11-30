@@ -5,6 +5,8 @@ headless server, which the suite's no-network constraints exclude, so the socket
 windows answers. `server install` is local-only and runs through `cli.local`; a destination ssh cannot be given is
 refused before anything runs."""
 
+import re
+
 import pytest
 from agterm_conformance.match import assert_ok, find_session, session_ids
 
@@ -35,6 +37,38 @@ def _failed(result, message):
 
 def _server_only(cli, command):
     return cli.vocabulary.text(f"{command} is served only by ngterm-headless")
+
+
+LEAVES = [
+    "session convert",
+    "session detach",
+    "session reattach",
+    "session overlay wrap",
+    "workspace detach",
+    "workspace reattach",
+    "window remote open",
+    "window remote dismiss",
+    "catalog subscribe",
+    "catalog op",
+    "server install",
+]
+
+
+def test_help_lists_the_v042_subcommands_and_options(cli):
+    for leaf in LEAVES:
+        *groups, name = leaf.split()
+        listing = cli.local(*groups, "--help")
+        assert (listing.returncode, listing.stderr) == (0, ""), leaf
+        assert re.search(rf"^  {name}\s", listing.stdout, re.MULTILINE), listing.stdout
+        own = cli.local(*groups, name, "--help")
+        assert (own.returncode, own.stderr) == (0, ""), leaf
+        assert f"USAGE: {own.program} {leaf}" in own.stdout, own.stdout
+    root = cli.local("--help").stdout
+    for group in ("catalog", "server"):
+        assert re.search(rf"^  {group}\s", root, re.MULTILINE), root
+    options = cli.local("session", "overlay", "open", "--help").stdout
+    for option in ("--page", "--op-id <op-id>", "--epoch <epoch>", "--expect-panes <expect-panes>"):
+        assert re.search(rf"^  {option}\s", options, re.MULTILINE), options
 
 
 # -- catalog

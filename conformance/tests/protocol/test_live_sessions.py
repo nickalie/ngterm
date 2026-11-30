@@ -1982,7 +1982,7 @@ def test_a_link_grant_goes_only_to_a_presenter_listing_page_links_and_its_channe
             assert helper.reply.result == {"id": page_id}
             for request_id, (path, expected) in enumerate([
                 (grant["path"], (TEXT_MIME, readme.read_bytes(), None)),
-                (sep.join([root, "sub", "guide.md"]), (TEXT_MIME, b"# guide\n", None)),
+                (sep.join([root, "sub", "guide.md"]), (TEXT_MIME, guide.read_bytes(), None)),
                 (sep.join([root, "sub", "plot.png"]), ("image/png", PNG, None)),
                 (sep.join([root, ".env"]), (None, b"", NOT_A_PICTURE)),
                 (sep.join([root, "secret.md"]), (None, b"", "file is outside the page's folder")),
