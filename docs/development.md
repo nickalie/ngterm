@@ -1479,7 +1479,8 @@ scripts/test-ios-e2e.sh [--profile release|debug] [--device phone|tablet] [--evi
   ends nothing and fails nothing. When one timed out, the plan's run says how many did and in which tests (a
   warning on CI), and `mobile/ios/build/ui-idle/` holds what the app held at the first one of each app process: a
   sample of the app and of the test runner, and the animations on the app's layers, read through `lldb` (an
-  animation on a layer with speed 0 never ends). CI keeps that directory as `ios-ui-idle-<leg>`, on a job that
+  animation on a layer with speed 0 never ends; `lldb` stops the app for some seconds while it reads them). It
+  examines only the apps of the simulator under test. CI keeps that directory as `ios-ui-idle-<leg>`, on a job that
   passed too.
 - Snapshot goldens live in each package's `Tests/*/__Snapshots__/`, one per simulator (`-on-phone`, `-on-tablet`),
   recorded on the pinned runtime, which CI verifies them on. A missing golden is recorded by the run that first

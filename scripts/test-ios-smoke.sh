@@ -42,6 +42,14 @@ case "$4" in
     }
     action_ui
     ;;
+  idle-die)
+    # a run that dies on the way, once the watcher is up
+    run_test_plan() {
+      sleep 0.5
+      die "build-ios.sh: the simulator is not ready"
+    }
+    action_ui
+    ;;
   wrong-class)
     UI_SMOKE_TESTS=(FirstRunTests/testLaunchesOnTheFakeCore)
     action_smoke
@@ -103,6 +111,17 @@ check "on CI they are one warning" \
 status=0
 (cd "$source_root" && run ui) >"$work/out" 2>"$work/err" || status=$?
 check "a run with no such wait says nothing of them" test ! -s "$work/err"
+watcher_gone() {
+  local tries=0
+  while pgrep -f "ios-ui-idle-watch.py --bundles $work/build/" >/dev/null; do
+    ((tries++ < 10)) || return 1
+    sleep 0.1
+  done
+}
+status=0
+(cd "$source_root" && run idle-die) >"$work/out" 2>"$work/err" || status=$?
+check "a run that dies fails" test "$status" -ne 0
+check "a run that dies ends the watcher with it" watcher_gone
 for invalid in wrong-class missing-class missing-method; do
   status=0
   run "$invalid" >"$work/out" 2>"$work/err" || status=$?

@@ -15,12 +15,18 @@ and ends nothing. In OUT it keeps:
 - at the first timed-out wait of each app process, what the app holds then (each best effort): the simulators'
   states, the processes, a sample of the test runner and of the app, and the animations on the app's layers, read
   through lldb. An animation that cannot end names the view: one on a layer with speed 0 never runs, so its
-  delegate (a UIViewAnimationState) is never told it stopped.
+  delegate (a UIViewAnimationState) is never told it stopped. lldb stops the app while it reads them, for some
+  seconds: a test that queries the app then waits that long too.
 
-It ends when the process PARENT is gone; build-ios.sh ends it when the plan's runs are over. OUT is the caller's to
+It examines only the apps of the simulator that the file SIMULATOR_FILE names (build-ios.sh writes the booted
+simulator's UDID into it), not an app of the same name in another simulator on the Mac. Without that file it
+examines each app of that name.
+
+It ends when the process PARENT is gone, or at SIGTERM, with the command it runs; build-ios.sh ends it when the
+plan's runs are over. OUT is the caller's to
 empty before a run: a watcher ended as it starts would leave an earlier run's summary there.
 
-Usage: scripts/ios-ui-idle-watch.py --bundles GLOB --parent PID --out DIR [--app NAME]
+Usage: scripts/ios-ui-idle-watch.py --bundles GLOB --parent PID --out DIR [--app NAME] [--simulator-file FILE]
        scripts/ios-ui-idle-watch.py --self-test
 """
 
@@ -28,6 +34,7 @@ import argparse
 import glob
 import os
 import shutil
+import signal
 import subprocess
 import sys
 import tempfile
@@ -67,7 +74,7 @@ def runner_logs(bundles):
 
 
 def read_stalls(path):
-    """The tests of the log `path` with an idle wait that timed out, each with how many did."""
+    """The tests of the log `path` with an idle wait that timed out, each with how many did; None if it can't be read."""
     stalls = {}
     test = "before the first test"
     try:
@@ -78,7 +85,7 @@ def read_stalls(path):
                 elif line.startswith("Test Case '") and "' started" in line:
                     test = line.split("'")[1]
     except OSError:
-        pass
+        return None
     return stalls
 
 
@@ -102,9 +109,44 @@ def summary_text(seen):
     return "\n".join(lines) + "\n"
 
 
-def pids(name):
-    done = subprocess.run(["pgrep", "-x", name], capture_output=True, text=True, check=False)
-    return [int(word) for word in done.stdout.split()]
+def matching(listing, name, simulator=None):
+    """The pids in `listing` (ps's "pid args" lines) that run NAME.app/NAME, of the simulator `simulator` if given.
+
+    Not by the process name: macOS keeps 16 characters of it, and "NgTermUITests-Runner" is longer.
+    """
+    binary = "/" + name + ".app/" + name
+    device = None if simulator is None else "/Devices/" + simulator + "/"
+    found = []
+    for line in listing.splitlines():
+        pid, _, args = line.strip().partition(" ")
+        args = args.lstrip()
+        end = args.find(binary)
+        if end < 0 or args[end + len(binary) : end + len(binary) + 1] not in ("", " "):
+            continue
+        if device is not None and device not in args[:end]:
+            continue
+        if pid.isdigit():
+            found.append(int(pid))
+    return found
+
+
+def booted(path):
+    """The simulator UDID in the file `path`, or None when there is none."""
+    if path is None:
+        return None
+    try:
+        with open(path, encoding="utf-8") as named:
+            return named.read().strip() or None
+    except OSError:
+        return None
+
+
+def pids(name, simulator=None):
+    try:
+        done = subprocess.run(["ps", "-axo", "pid=,args="], capture_output=True, text=True, check=False)
+    except OSError:
+        return []
+    return matching(done.stdout, name, simulator)
 
 
 def save(out, name, command):
@@ -118,14 +160,14 @@ def save(out, name, command):
         report.write(text)
 
 
-def diagnose(out, app, apps):
+def diagnose(out, app, apps, running=pids):
     """What the app processes `apps` hold while XCTest waits for one of them, into OUT/app-<pid>/."""
     for pid in apps:
         where = os.path.join(out, "app-" + str(pid))
         os.makedirs(where, exist_ok=True)
         save(where, "simulators.txt", ["xcrun", "simctl", "list", "devices"])
         save(where, "processes.txt", ["ps", "-axo", "pid,ppid,etime,state,comm"])
-        for runner in pids(app + "UITests-Runner"):
+        for runner in running(app + "UITests-Runner"):
             save(where, "runner-" + str(runner) + ".sample.txt", ["sample", str(runner), "5"])
         save(where, "app.sample.txt", ["sample", str(pid), "5"])
         script = os.path.join(where, "animations.lldb")
@@ -134,7 +176,7 @@ def diagnose(out, app, apps):
         save(where, "animations.txt", ["lldb", "--batch", "-p", str(pid), "-s", script])
 
 
-def watch(bundles, out, parent_alive, app="NgTerm", poll=POLL, examine=diagnose, running=pids):
+def watch(bundles, out, parent_alive, app="NgTerm", poll=POLL, examine=diagnose, running=pids, read=read_stalls):
     """Watches the runs until `parent_alive` says no. `running` lists the pids of the processes named `app`."""
     os.makedirs(out, exist_ok=True)
     seen = {}
@@ -144,8 +186,10 @@ def watch(bundles, out, parent_alive, app="NgTerm", poll=POLL, examine=diagnose,
     while True:
         alive = parent_alive()
         for path in runner_logs(bundles):
-            # a log xcodebuild has removed keeps what was read from it
-            seen[path] = read_stalls(path)
+            # a log xcodebuild has removed, even between the glob and the read, keeps what was read from it
+            stalls = read(path)
+            if stalls is not None:
+                seen[path] = stalls
         text = summary_text(seen)
         if text != written:
             written = text
@@ -193,7 +237,7 @@ def self_test():
         assert runner_logs(bundles) == [phone, tablet], runner_logs(bundles)
         assert runner_logs(os.path.join(temp, "none-*.xcresult")) == []
         assert read_stalls(phone) == {}
-        assert read_stalls(os.path.join(temp, "gone.txt")) == {}
+        assert read_stalls(os.path.join(temp, "gone.txt")) is None
         a, b = "-[NgTermUITests.ChatTests testA]", "-[NgTermUITests.ChatTests testB]"
         assert read_stalls(tablet) == {"before the first test": 1, a: 2, b: 1}, read_stalls(tablet)
 
@@ -206,9 +250,11 @@ def self_test():
         def examine(where, app, apps):
             examined.append((app, list(apps)))
 
-        def run(polls, apps):
+        def run(polls, apps, read=read_stalls):
             turns = iter(polls)
-            return watch(bundles, out, lambda: next(turns), poll=0.01, examine=examine, running=lambda name: apps)
+            return watch(
+                bundles, out, lambda: next(turns), poll=0.01, examine=examine, running=lambda name: apps, read=read
+            )
 
         # a run with no timed-out wait leaves nothing and examines nothing
         write(tablet, started + waited)
@@ -257,6 +303,42 @@ def self_test():
         with open(os.path.join(out, SUMMARY), encoding="utf-8") as report:
             assert "timed out 1 times" in report.read()
 
+        # a log removed between the glob and the read keeps its count
+        removed = iter([True, False])
+
+        def remove_on_read(path):
+            if path == tablet and next(removed, False):
+                return read_stalls(path)
+            return None
+
+        write(phone, started + waited)
+        os.makedirs(tablet_session)
+        write(tablet, started + timed_out)
+        assert run([True, True, False], [11], read=remove_on_read) == 0
+        with open(os.path.join(out, SUMMARY), encoding="utf-8") as report:
+            assert "timed out 1 times" in report.read()
+
+        # the apps are found by their path, the runner's name past 16 characters too, and only on the simulator given
+        udid = "0A1B2C3D-0000-1111-2222-333344445555"
+        container = "/Users/me/Library/Developer/CoreSimulator/Devices/"
+        listing = "\n".join(
+            [
+                "  101 " + container + udid + "/data/Containers/Bundle/Application/X/NgTerm.app/NgTerm",
+                "  102 " + container + "OTHER/data/Containers/Bundle/Application/Y/NgTerm.app/NgTerm -flag",
+                "  103 " + container + udid + "/data/Containers/Bundle/Application/Z/"
+                "NgTermUITests-Runner.app/NgTermUITests-Runner",
+                "  104 " + container + udid + "/data/Containers/Bundle/Application/W/NgTerm.app/NgTermHelper",
+                "  105 python3 scripts/ios-ui-idle-watch.py --app NgTerm",
+            ]
+        )
+        assert matching(listing, "NgTerm", udid) == [101], matching(listing, "NgTerm", udid)
+        assert matching(listing, "NgTerm") == [101, 102], matching(listing, "NgTerm")
+        assert matching(listing, "NgTermUITests-Runner", udid) == [103]
+        named = os.path.join(temp, "booted-simulator")
+        assert booted(named) is None and booted(None) is None
+        write(named, udid + "\n")
+        assert booted(named) == udid
+
         # diagnose never fails, whatever tools the host lacks
         diagnose(out, "NoSuchAppOfThisName", [os.getpid()])
         assert os.path.isfile(os.path.join(out, "app-" + str(os.getpid()), "animations.txt"))
@@ -273,17 +355,31 @@ def alive(pid):
     return True
 
 
+def stop(signum, frame):
+    # subprocess.run kills its command when SystemExit reaches it: no sample or lldb outlives the watcher
+    sys.exit(128 + signum)
+
+
 def main(argv):
     if argv == ["--self-test"]:
         self_test()
         return 0
+    signal.signal(signal.SIGTERM, stop)
     parser = argparse.ArgumentParser(description="Watch the iOS UI test plan's idle waits (see the header).")
     parser.add_argument("--bundles", required=True)
     parser.add_argument("--parent", required=True, type=int)
     parser.add_argument("--out", required=True)
     parser.add_argument("--app", default="NgTerm")
+    parser.add_argument("--simulator-file")
     args = parser.parse_args(argv)
-    return watch(args.bundles, args.out, lambda: alive(args.parent), app=args.app)
+
+    def running(name):
+        return pids(name, booted(args.simulator_file))
+
+    def examine(out, app, apps):
+        diagnose(out, app, apps, running=running)
+
+    return watch(args.bundles, args.out, lambda: alive(args.parent), app=args.app, examine=examine, running=running)
 
 
 if __name__ == "__main__":

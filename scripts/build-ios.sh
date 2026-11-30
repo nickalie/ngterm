@@ -455,6 +455,8 @@ run_test_plan() {
     udid="$("$NATIVE_ROOT/scripts/setup-ios.sh" --simulator "$name")" ||
       die "the $name simulator on iOS $IOS_SIMULATOR_RUNTIME is not ready (see above)"
     booted="$udid"
+    # the simulator whose apps ios-ui-idle-watch.py examines
+    echo "$udid" >"$BUILD_DIR/booted-simulator"
     ios_sim_quiet_keyboard_introduction "$udid" || die "couldn't set simulator $udid's keyboard preferences"
     bundle="$BUILD_DIR/$plan-$name.xcresult"
     start=$SECONDS
@@ -539,20 +541,25 @@ ui_shard_options() {
 run_ui_plan() {
   local status=0 options option shard=() watcher idle="$BUILD_DIR/ui-idle"
   rm -f "$BUILD_DIR/retried-tests.txt"
-  mkdir -p "$BUILD_DIR"
-  # not an earlier run's: the watcher reads each simulator's bundle while its run writes it, and may end before it
-  # has started
-  rm -rf "${BUILD_DIR:?}/UI-"*.xcresult "${idle:?}"
-  scripts/ios-ui-idle-watch.py --bundles "$BUILD_DIR/UI-*.xcresult" --parent $$ --out "$idle" &
-  watcher=$!
   options="$(ui_shard_options)"
   while IFS= read -r option; do
     [[ -z "$option" ]] || shard+=("$option")
   done <<<"$options"
+  mkdir -p "$BUILD_DIR"
+  # not an earlier run's: the watcher reads each simulator's bundle while its run writes it, and may end before it
+  # has started
+  rm -rf "${BUILD_DIR:?}/UI-"*.xcresult "${idle:?}" "${BUILD_DIR:?}/booted-simulator"
+  scripts/ios-ui-idle-watch.py --bundles "$BUILD_DIR/UI-*.xcresult" --parent $$ --out "$idle" \
+    --simulator-file "$BUILD_DIR/booted-simulator" &
+  watcher=$!
+  # a die on the way must not leave it diagnosing beside the next run, which takes the build lock at once
+  # shellcheck disable=SC2064
+  trap "kill $watcher 2>/dev/null || true" EXIT
   run_test_plan UI -retry-tests-on-failure -test-iterations 2 ${shard[@]+"${shard[@]}"} ${ONLY[@]+"${ONLY[@]}"} ||
     status=$?
   kill "$watcher" 2>/dev/null || true
   wait "$watcher" 2>/dev/null || true
+  trap - EXIT
   report_idle_timeouts "$idle"
   report_retried_tests "$BUILD_DIR/UI.xcresult" "$BUILD_DIR/retried-tests.txt" || status=1
   return "$status"
