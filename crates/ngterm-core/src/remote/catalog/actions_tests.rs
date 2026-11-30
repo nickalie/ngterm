@@ -327,8 +327,11 @@ fn a_lost_reply_is_settled_by_a_lookup_where_it_was_sent() {
     h.catalog.rev = 3;
     h.queue(lost());
     h.queue_lookup(applied(3));
+    let open = h.script.hold_next_lookup();
     let response = h.send(h.rename());
+    h.wait_until_held();
     let marked = h.unknown_marks();
+    open.send(()).unwrap();
     h.settle_lookups();
     assert!(!response.ok);
     assert_eq!(
