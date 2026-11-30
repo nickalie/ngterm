@@ -204,6 +204,14 @@ fn send(shared: &Shared, pane: &Pane, keys: impl IntoIterator<Item = KeyStroke>)
     }
 }
 
+/// Typing follows the live `selection-clear-on-typing`, for a key and for committed text alike.
+fn set_typing(shared: &Shared, pane: &Pane) {
+    pane.set_typing(Typing {
+        scroll_to_bottom: true,
+        clear_selection: shared.config().selection_clear_on_typing,
+    });
+}
+
 impl TerminalView {
     /// A key press the interceptor handed this view (module docs); whether the terminal took it.
     pub(super) fn key_down(&mut self, stroke: &KeyStroke, _window: &mut Window, cx: &mut Context<Self>) -> bool {
@@ -234,10 +242,7 @@ impl TerminalView {
             self.shared.set_preedit(None);
         }
         let config = self.shared.config();
-        pane.set_typing(Typing {
-            scroll_to_bottom: true,
-            clear_selection: config.selection_clear_on_typing,
-        });
+        set_typing(&self.shared, &pane);
         let surface = TerminalSurface::new(Rc::clone(&self.shared));
         let KeyState { keyboard, queued, .. } = &mut self.keys;
         let mut performer = KeyPerformer {
@@ -434,12 +439,13 @@ impl TerminalView {
     }
 
     fn send_text(&self, text: &str) {
-        if text.is_empty() || self.shared.is_readonly() {
+        if text.is_empty() || self.shared.is_readonly() || self.shared.held_key() {
             return;
         }
         let Some(pane) = self.shared.pane().filter(|_| self.shared.is_realized()) else {
             return;
         };
+        set_typing(&self.shared, &pane);
         if let Err(err) = pane.type_text(text) {
             tracing::warn!(target: "ngterm::surface", %err, "input method text did not reach the terminal");
         }

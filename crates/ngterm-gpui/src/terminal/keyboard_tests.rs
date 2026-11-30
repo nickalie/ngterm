@@ -6,6 +6,7 @@ use super::super::input::{KeyStroke, Source};
 use super::super::surface::tests::{ECHO, Fixture, config};
 use super::super::{Terminal, TerminalConfig, TerminalSpec, ViewRole};
 use super::*;
+use ngterm_term::GridPoint;
 
 #[gpui_kit::test]
 fn an_unstarted_view_refuses_keys_and_has_no_candidate_rectangle(cx: &mut TestAppContext) {
@@ -132,6 +133,40 @@ fn committed_text_is_typed_not_pasted_under_bracketed_paste(cx: &mut TestAppCont
     f.wait("ok");
     assert!(f.text().contains("typed-ok"), "{}", f.text());
     assert!(!f.text().contains("^["), "{}", f.text());
+}
+
+#[gpui_kit::test]
+#[cfg_attr(windows, ignore = "drives its pane with a POSIX sh script")]
+fn committed_text_keeps_the_selection_when_typing_does_not_clear_it(cx: &mut TestAppContext) {
+    let mut f = Fixture::new(cx, "printf 'ready'; exec cat", "selection-clear-on-typing = false\n");
+    let view = f.view.clone();
+    f.pane()
+        .select(GridPoint::viewport(0, 0), GridPoint::viewport(4, 0), false)
+        .unwrap();
+    f.cx.update(|window, cx| view.update(cx, |view, cx| view.replace_text_in_range(None, "kept", window, cx)));
+    f.wait("kept");
+    assert_eq!(f.selection().as_deref(), Some("ready"));
+    f.configure("selection-clear-on-typing = true\n");
+    f.cx.update(|window, cx| view.update(cx, |view, cx| view.replace_text_in_range(None, "gone", window, cx)));
+    f.wait("gone");
+    assert_eq!(f.selection(), None);
+}
+
+#[gpui_kit::test]
+#[cfg_attr(windows, ignore = "drives its pane with a POSIX sh script")]
+fn committed_text_runs_the_key_hold_instead_of_reaching_the_program(cx: &mut TestAppContext) {
+    let mut f = Fixture::new(cx, "printf 'ready'; exec cat", "");
+    let view = f.view.clone();
+    let held = Rc::new(std::cell::Cell::new(0));
+    let count = Rc::clone(&held);
+    f.shared().hold_keys(Some(Rc::new(move || count.set(count.get() + 1))));
+    f.cx.update(|window, cx| view.update(cx, |view, cx| view.replace_text_in_range(None, "held", window, cx)));
+    assert_eq!(held.get(), 1);
+    f.shared().hold_keys(None);
+    f.cx.update(|window, cx| view.update(cx, |view, cx| view.replace_text_in_range(None, "barrier", window, cx)));
+    f.wait("barrier");
+    assert!(!f.text().contains("held"), "{}", f.text());
+    assert_eq!(held.get(), 1);
 }
 
 #[gpui_kit::test]
