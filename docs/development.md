@@ -143,10 +143,12 @@ integrations, license notices and, on Linux, the HTML overlays' worker `ngterm-w
 together. Linux archives start through `ngterm/AppRun`;
 Windows binaries are under `ngterm/bin`; the macOS binary archive has `bin` and `share`. Native Linux packages install
 under `/opt/ngterm` and put all four commands on `PATH`. Root's ncurses ignores `TERMINFO`, so the packages also
-give the system terminfo the `xterm-ghostty` entry, for `sudo -i` in a pane. Arch's package depends on Arch's
-`ghostty-terminfo`. The other packages copy the entry to `/usr/share/terminfo/x/` only if no package has it
-(`packaging/linux/system-terminfo.sh`): openSUSE's `terminfo-ghostty` owns that path, so a packaged file would
-conflict. `scripts/check-linux-package-terminfo.sh` installs each package in a container to check this. The macOS PKG installs `ngterm.app` into `/Applications`;
+give the system terminfo the `xterm-ghostty` entry, for `sudo -i` in a pane. The x86_64 Arch package depends on
+Arch's `ghostty-terminfo`. Arch Linux ARM has no Ghostty package, and pacman refuses a file that no package owns, so
+the aarch64 Arch package gives root no entry. The `.deb` and `.rpm` copy the entry to `/usr/share/terminfo/x/` only if
+the file is missing (`packaging/linux/system-terminfo.sh`), and remove only their own copy: openSUSE's
+`terminfo-ghostty` owns that path, so a packaged file would conflict. `scripts/check-linux-package-terminfo.sh`
+installs each package in a container to check this. The macOS PKG installs `ngterm.app` into `/Applications`;
 the app's Help menu can install the CLI. Windows ZIPs include the same app-local VC++ runtime as the MSI.
 
 Every official release checks GitHub for stable updates at launch and every six hours. Updates download in the background and are verified against the release's
