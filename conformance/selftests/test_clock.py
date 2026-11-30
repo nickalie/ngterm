@@ -27,8 +27,9 @@ REAPED = 3.0
 class Child:
     """A Python child in a process group of its own, which the test stops and continues as a heat guard does."""
 
-    def __init__(self, process: subprocess.Popen[str]) -> None:
+    def __init__(self, process: subprocess.Popen[str], stopped: Path) -> None:
         self.process = process
+        self.stopped = stopped
 
     def line(self) -> str:
         assert self.process.stdout is not None
@@ -44,6 +45,7 @@ class Child:
     def pause(self, seconds: float = PAUSE) -> None:
         os.killpg(self.process.pid, signal.SIGSTOP)
         try:
+            self.stopped.touch()
             time.sleep(seconds)
         finally:
             os.killpg(self.process.pid, signal.SIGCONT)
@@ -64,7 +66,7 @@ def child(body: str, tmp_path: Path) -> Iterator[Child]:
         start_new_session=True,
     )
     try:
-        yield Child(process)
+        yield Child(process, tmp_path / "stopped")
     finally:
         # An unreaped child keeps its pid, thus the group is still its own: a grandchild ends with it.
         if process.returncode is None:
@@ -74,25 +76,37 @@ def child(body: str, tmp_path: Path) -> Iterator[Child]:
         process.communicate(timeout=10)
 
 
-# Helpers for a child. `observed(call)` prints "resumed" at the first end of `call` that comes more than PAUSE after
-# the one before it, thus after a SIGCONT. The test releases the wait only then: a harness that counted the pause has
-# passed its deadline at that end, and it gives up before the release. `wait_for` has a bound, so that a test never
-# hangs on a file that never comes.
-HELPERS = textwrap.dedent(f"""
-    import time
+# Helpers for a child. `announced(call, line)` prints `line` when `call` starts for the first time: the timed wait has
+# its deadline then, so the test can stop the child at once. `observed(call)` prints "resumed" at the first end of
+# `call` after `Child.pause` touched `stopped`, which it does while the child is stopped: that end comes after the
+# SIGCONT. Observe the call whose "not yet" result makes the harness compare its deadline. The test releases the wait
+# only after "resumed": a harness that counted the pause gives up at that comparison, before the release. `wait_for`
+# has a bound, so that a test never hangs on a file that never comes.
+HELPERS = textwrap.dedent("""
+    import sys, time
+    from pathlib import Path
+
+    def announced(call, line):
+        started = [False]
+
+        def wrapper(*args, **kwargs):
+            if not started[0]:
+                started[0] = True
+                print(line, flush=True)
+            return call(*args, **kwargs)
+
+        return wrapper
 
     def observed(call):
-        last, seen = [time.monotonic()], [False]
+        stopped, seen = Path(sys.argv[1]) / "stopped", [False]
 
         def wrapper(*args, **kwargs):
             try:
                 return call(*args, **kwargs)
             finally:
-                now = time.monotonic()
-                if now - last[0] > {PAUSE} and not seen[0]:
+                if not seen[0] and stopped.exists():
                     seen[0] = True
                     print("resumed", flush=True)
-                last[0] = now
 
         return wrapper
 
@@ -173,10 +187,9 @@ def test_a_wait_that_a_stop_interrupts_does_not_time_out(tmp_path: Path) -> None
         from agterm_conformance.wait import wait_until
 
         go = Path(sys.argv[1]) / "go"
-        print("polling", flush=True)
 
         try:
-            wait_until(observed(go.exists), timeout=3.0)
+            wait_until(observed(announced(go.exists, "polling")), timeout=3.0)
             print("ok")
         except AssertionError as error:
             print(type(error).__name__, error)
@@ -217,8 +230,7 @@ def test_a_command_that_a_stop_interrupts_does_not_time_out(tmp_path: Path) -> N
                 if process.poll() is not None or time.monotonic() > deadline:
                     raise RuntimeError("the command did not start")
                 time.sleep(0.01)
-            process.communicate = observed(process.communicate)
-            print("started", flush=True)
+            process.communicate = observed(announced(process.communicate, "started"))
             return communicate(process, input, seconds)
 
         clock.communicate = once_up
@@ -231,7 +243,6 @@ def test_a_command_that_a_stop_interrupts_does_not_time_out(tmp_path: Path) -> N
     (tmp_path / "released.py").write_text(HELPERS + textwrap.dedent(RELEASED))
     with child(body, tmp_path) as proc:
         assert proc.line() == "started"
-        time.sleep(0.3)
         proc.pause(PAUSE + 1)
         released(proc, tmp_path)
         assert proc.line() == "done"
@@ -465,16 +476,15 @@ def test_a_thread_join_that_a_stop_interrupts_does_not_time_out(tmp_path: Path) 
         from agterm_conformance import clock
 
         class Observed(threading.Thread):
-            join = observed(threading.Thread.join)
+            join = announced(threading.Thread.join, "started")
+            is_alive = observed(threading.Thread.is_alive)
 
         thread = Observed(target=wait_for, args=(Path(sys.argv[1]) / "go",))
         thread.start()
-        print("started", flush=True)
         print("ok" if clock.join(thread, 3.0) else "timed out")
     """
     with child(body, tmp_path) as proc:
         assert proc.line() == "started"
-        time.sleep(0.3)
         proc.pause(PAUSE + 1)
         released(proc, tmp_path)
         assert proc.line() == "ok"
