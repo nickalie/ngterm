@@ -446,7 +446,7 @@ fn the_preparer_runs_before_the_catalog_lists_a_new_session() {
     let calls: Rc<RefCell<Vec<(usize, usize)>>> = Rc::default();
     let frames: Rc<RefCell<Option<Rc<Wire>>>> = Rc::default();
     let (seen, wire) = (Rc::clone(&calls), Rc::clone(&frames));
-    fixture.core.prepare_catalog_with(Box::new(move |core| {
+    fixture.core.set_catalog_preparer(Box::new(move |core| {
         let sessions = core.library().all_open_sessions().len();
         let sent = wire.borrow().as_ref().map_or(0, |wire| wire.frames().len());
         seen.borrow_mut().push((sessions, sent));

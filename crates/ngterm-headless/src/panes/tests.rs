@@ -841,6 +841,54 @@ fn a_catalog_sync_returns_once_its_live_terminals_first_attach_is_answered() {
     let surface = scratch_surface(&panes, session, &token);
     let pane = surface.0.pane.borrow().clone().expect("the live terminal started");
     assert!(pane.wait_first_attach(std::time::Duration::ZERO));
+    assert!(
+        panes.take_unsettled(),
+        "the mount changed the model, which the caller settles"
+    );
     assert!(!panes.take_unsettled());
     panes.teardown_all();
+}
+
+/// The sync before a catalog refresh waits for the live terminals' first attaches no longer than its bound: here a
+/// session server accepts the attach and never answers it.
+#[cfg(unix)]
+#[test]
+fn a_catalog_sync_gives_up_on_a_daemon_that_never_answers() {
+    let resources = tempfile::tempdir().unwrap();
+    let integration = resources.path().join("shell-integration/zsh");
+    std::fs::create_dir_all(&integration).unwrap();
+    std::fs::write(integration.join(".zshenv"), "").unwrap();
+    let state_dir = resources.path().join("state");
+    let silent = ngterm_session::endpoint::Endpoint::new(ngterm_core::live::socket_directory(&state_dir))
+        .bind()
+        .unwrap();
+    let (mut core, session, _host) = scratch_core_with(ngterm_core::live::support::Inputs {
+        executable: PathBuf::from("/bin/sh"),
+        login_shell: Some("/bin/zsh".to_owned()),
+        resources_dir: Some(resources.path().to_path_buf()),
+        state_dir,
+        ..ngterm_core::live::support::Inputs::default()
+    });
+    session_mut(&mut core, session).ended = true;
+    let mut panes = Panes::new(environment(), Arc::new(|_, _| {}));
+    panes.daemon_wait = std::time::Duration::from_millis(200);
+    show_scratch(&mut core, session, "exec cat");
+
+    let started = Instant::now();
+    panes.prepare_catalog(&mut core);
+
+    assert!(
+        started.elapsed() < std::time::Duration::from_secs(2),
+        "{:?}",
+        started.elapsed()
+    );
+    let token = scratch_token(&core, session).unwrap();
+    let surface = scratch_surface(&panes, session, &token);
+    let pane = surface.0.pane.borrow().clone().expect("the live terminal started");
+    assert!(
+        !pane.wait_first_attach(std::time::Duration::ZERO),
+        "the silent server answered"
+    );
+    panes.teardown_all();
+    drop(silent);
 }

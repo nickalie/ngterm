@@ -94,7 +94,7 @@ pub(crate) struct Served {
     pub(crate) running: receipts::RunningOperations,
 }
 
-/// What the frontend runs before each catalog refresh ([`Core::prepare_catalog_with`]).
+/// What the frontend runs before each catalog refresh ([`Core::set_catalog_preparer`]).
 pub type CatalogPreparer = Box<dyn FnMut(&mut Core)>;
 
 /// The catalog's runtime; [`Self::served`] is `None` on an app with windows.
@@ -289,11 +289,11 @@ impl Core {
     /// `ngterm-headless` starts the daemons of the panes the model added there, so no viewer is shown a pane before its
     /// daemon runs, as upstream's server starts it inside the command (`ServerPanes.start`): a viewer's attach that
     /// came first would create the daemon with its gone guard, which exits at once.
-    pub fn prepare_catalog_with(&mut self, prepare: CatalogPreparer) {
+    pub fn set_catalog_preparer(&mut self, prepare: CatalogPreparer) {
         self.catalog.prepare = Some(prepare);
     }
 
-    /// Runs the frontend's preparer ([`Core::prepare_catalog_with`]), if it has one.
+    /// Runs the frontend's preparer ([`Core::set_catalog_preparer`]), if it has one.
     fn prepare_catalog(&mut self) {
         if let Some(mut prepare) = self.catalog.prepare.take() {
             prepare(self);

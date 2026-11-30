@@ -384,6 +384,8 @@ pub struct Panes {
     starting: RefCell<Vec<Rc<Cell_>>>,
     /// A sync before a catalog refresh changed the model, which the caller has not settled yet.
     unsettled: bool,
+    /// How long a catalog refresh waits for the daemons of the live terminals that started, all of them together.
+    daemon_wait: Duration,
 }
 
 impl Panes {
@@ -398,13 +400,17 @@ impl Panes {
             failed: RefCell::new(Vec::new()),
             starting: RefCell::new(Vec::new()),
             unsettled: false,
+            daemon_wait: DAEMON_WAIT,
         }
     }
 
-    /// The sync before a catalog refresh ([`Core::prepare_catalog_with`]); [`Self::take_unsettled`] tells whether it
+    /// The sync before a catalog refresh ([`Core::set_catalog_preparer`]); [`Self::take_unsettled`] tells whether it
     /// changed the model.
     pub fn prepare_catalog(&mut self, core: &mut Core) {
-        self.unsettled |= self.sync(core);
+        let before = self.len();
+        let changed = self.sync(core);
+        // a mount changes the model too (the pane's surface, its spawn), which the caller's own count does not see
+        self.unsettled |= changed || before != self.len();
         self.wait_daemons();
     }
 
@@ -488,7 +494,7 @@ impl Panes {
 
     /// Waits until each live terminal started and not yet answered has its daemon (module docs).
     fn wait_daemons(&self) {
-        let deadline = Instant::now() + DAEMON_WAIT;
+        let deadline = Instant::now() + self.daemon_wait;
         for cell in std::mem::take(&mut *self.starting.borrow_mut()) {
             let Some(pane) = cell.pane.borrow().clone() else {
                 continue;

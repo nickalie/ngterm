@@ -197,10 +197,14 @@ impl HeadlessState {
         core.set_page_helper_launcher(std::rc::Rc::new(PageHelperProcess::new(poster.clone())));
         let panes = Rc::new(RefCell::new(panes));
         let preparing = Rc::clone(&panes);
-        core.prepare_catalog_with(Box::new(move |core| {
-            // a refresh that a sync itself caused finds its panes in line already
+        core.set_catalog_preparer(Box::new(move |core| {
+            // no sync refreshes the catalog, so a held borrow is a bug: skip the wait rather than panic
             if let Ok(mut panes) = preparing.try_borrow_mut() {
                 panes.prepare_catalog(core);
+            } else {
+                tracing::warn!(
+                    "a catalog refresh came while the terminals were borrowed; its daemons were not waited for"
+                );
             }
         }));
         Self {
