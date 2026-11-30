@@ -92,8 +92,9 @@ def checkout(tmp_path: Path) -> Iterator[Checkout]:
         # a run that failed to stop its stand-in sshds must not leave them to the next test
         record = tmp_path / "repo" / "sshd.record"
         for pid in tries(record) if record.exists() else []:
-            with contextlib.suppress(ProcessLookupError):
-                os.kill(pid, signal.SIGKILL)
+            if stand_in(pid, tmp_path / "repo" / "sshd.py"):
+                with contextlib.suppress(ProcessLookupError):
+                    os.kill(pid, signal.SIGKILL)
         shutil.rmtree(short)
 
 
@@ -230,6 +231,14 @@ def sshd_checkout(checkout: Checkout, penalties: str, first_answering: int) -> P
 
 def tries(record: Path) -> list[int]:
     return [int(line.split()[1]) for line in record.read_text().splitlines()]
+
+
+# a recorded pid that is free again can belong to another process of the user: kill only this checkout's stand-in
+def stand_in(pid: int, program: Path) -> bool:
+    try:
+        return str(program).encode() in Path(f"/proc/{pid}/cmdline").read_bytes().split(b"\0")
+    except (FileNotFoundError, ProcessLookupError):
+        return False
 
 
 def stopped(pid: int) -> bool:
