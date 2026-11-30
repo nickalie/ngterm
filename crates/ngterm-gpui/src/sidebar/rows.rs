@@ -489,7 +489,6 @@ impl Expansion {
             if store.session(id).is_some() {
                 self.set_parent(id, expanded);
             } else {
-                self.unwritten.remove(&id);
                 self.set(id, expanded);
             }
         }
@@ -716,8 +715,8 @@ mod tests {
     }
 
     #[test]
-    fn a_user_fold_holds_until_its_write_runs_or_a_request_comes() {
-        let (mut store, [_, two], _) = store();
+    fn a_user_fold_holds_until_its_write_runs() {
+        let (store, [_, two], _) = store();
         let mut expansion = Expansion::default();
         let _ = expansion.sync(&store, None);
         let toggle = expansion.set_by_user(two, false);
@@ -730,13 +729,19 @@ mod tests {
             expansion.sync(&store, None).workspaces.contains(&two),
             "a refused write lets the row follow the store"
         );
-        let _ = expansion.set_by_user(two, false);
-        store.set_workspace_expanded_in_outline(two, true);
+    }
+
+    #[test]
+    fn the_write_of_an_older_click_keeps_a_newer_click_unfolded() {
+        let (mut store, [_, two], _) = store();
+        let mut expansion = Expansion::default();
+        let _ = expansion.sync(&store, None);
+        let fold = expansion.set_by_user(two, false);
+        let _open = expansion.set_by_user(two, true);
+        store.set_workspace_expanded_in_outline(two, false);
+        fold.ran();
         expansion.apply_requests(&mut store);
-        assert!(
-            expansion.sync(&store, None).workspaces.contains(&two),
-            "a later request wins"
-        );
+        assert!(expansion.sync(&store, None).workspaces.contains(&two));
     }
 
     #[test]
