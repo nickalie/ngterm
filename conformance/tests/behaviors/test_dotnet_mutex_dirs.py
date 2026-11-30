@@ -7,10 +7,14 @@ line editor fails at every prompt. The build makes the directories, owner-only, 
 of another shell gets none.
 
 Linux only: the instance's runtime directory is the harness's private one there (on macOS .NET uses `TMPDIR`, which the
-harness shares with the host). The PowerShell test needs a `pwsh` on PATH and skips without one."""
+harness shares with the host). CI has no PowerShell on Linux, so a program named `pwsh` that runs `/bin/sh` holds the
+directories there. The test with a real PowerShell needs a `pwsh` on PATH and skips without one, so it is a local
+check: without the fix it fails on the missing `.dotnet/lockfiles` on x86-64, and on the pane that loses the race on
+any architecture."""
 
 import os
 import re
+import shlex
 import shutil
 import stat
 import sys
@@ -49,6 +53,21 @@ def _runs_a_typed_line(ctl, sid, line, marker, prompt=None):
     ctl.wait_text(sid, rf"(?m)^{marker}$", timeout=SHELL_START)
 
 
+def _fake_pwsh(directory):
+    """A program named `pwsh` that runs /bin/sh: the build knows PowerShell only by its name."""
+    directory.mkdir(parents=True, exist_ok=True)
+    path = directory / "pwsh"
+    path.write_text("#!/bin/sh\nexec /bin/sh\n")
+    path.chmod(0o755)
+    return str(path)
+
+
+def _assert_owner_only_directories(runtime):
+    for below in MUTEX_DIRECTORIES:
+        mode = os.lstat(os.path.join(runtime, below)).st_mode
+        assert stat.S_ISDIR(mode) and stat.S_IMODE(mode) == 0o700, (below, oct(mode))
+
+
 @pytest.mark.requires("posix-shell", reason="the panes run /bin/sh")
 def test_panes_of_another_shell_make_no_dotnet_directory(launch):
     ctl = launch()
@@ -60,15 +79,28 @@ def test_panes_of_another_shell_make_no_dotnet_directory(launch):
     assert not os.path.lexists(os.path.join(_runtime_dir(ctl), ".dotnet"))
 
 
+@pytest.mark.requires("posix-shell", reason="the fake pwsh runs /bin/sh")
+def test_panes_of_a_program_named_pwsh_get_owner_only_dotnet_directories(launch, tmp_path):
+    ctl = launch(pane_shell=_fake_pwsh(tmp_path / "shells"))
+    sids = [*session_ids(ctl.tree()), _new(ctl), _new(ctl)]
+    for sid in sids:
+        ctl.wait_mounted(sid, "left")
+        marker = _marker()
+        _runs_a_typed_line(ctl, sid, f"printf '%s%s\\n' {marker[:4]} {marker[4:]}\n", marker)
+    _assert_owner_only_directories(_runtime_dir(ctl))
+
+
+@pytest.mark.requires("posix-shell", reason="the launch's own pane runs /bin/sh")
 def test_powershell_panes_opened_at_once_each_read_typed_lines(launch):
     pwsh = shutil.which("pwsh")
     if pwsh is None:
         pytest.skip("no pwsh on PATH")
-    ctl = launch(pane_shell=os.path.realpath(pwsh))
+    ctl = launch()
     runtime = _runtime_dir(ctl)
-    # a session made at runtime starts its shell at once: these start together on the launch's new runtime directory
-    created = [assert_ok(ctl.request("session.new"))["id"] for _ in range(POWERSHELL_PANES)]
-    sids = list(dict.fromkeys([*session_ids(ctl.tree()), *created]))
+    assert not os.path.lexists(os.path.join(runtime, ".dotnet"))
+    # the launch's own pane runs /bin/sh, so these start together on a runtime directory with no .dotnet yet
+    command = shlex.quote(pwsh)
+    sids = [assert_ok(ctl.request("session.new", command=command))["id"] for _ in range(POWERSHELL_PANES)]
     for sid in sids:
         ctl.wait_mounted(sid, "left", timeout=SHELL_START)
         marker = _marker()
@@ -76,6 +108,4 @@ def test_powershell_panes_opened_at_once_each_read_typed_lines(launch):
         _runs_a_typed_line(ctl, sid, line, marker, prompt=r"(?m)^PS [^\n]*>\s*\Z")
     text = "\n".join(assert_ok(ctl.request("session.text", sid, all=True))["text"] for sid in sids)
     assert not re.search(r"ENOENT|Oops, something went wrong", text), text
-    for below in MUTEX_DIRECTORIES:
-        mode = os.lstat(os.path.join(runtime, below)).st_mode
-        assert stat.S_ISDIR(mode) and stat.S_IMODE(mode) == 0o700, (below, oct(mode))
+    _assert_owner_only_directories(runtime)
