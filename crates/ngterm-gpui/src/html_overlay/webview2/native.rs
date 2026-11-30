@@ -1249,6 +1249,8 @@ struct Anchor {
 
 thread_local! {
     static ANCHOR: RefCell<Option<Anchor>> = const { RefCell::new(None) };
+    /// The profile of the anchor being made: its page may close while the make pumps messages.
+    static ANCHORING: RefCell<Option<String>> = const { RefCell::new(None) };
     /// The anchor's hidden window, once made: it lives as long as the app.
     static HOST: std::cell::Cell<isize> = const { std::cell::Cell::new(0) };
 }
@@ -1291,7 +1293,10 @@ fn anchor(
     if let Some(environment) = environment {
         builder = builder.with_environment(environment);
     }
-    let view = builder.build_as_child(&Parent(parent)).map_err(|err| err.to_string())?;
+    let view = {
+        let _anchoring = Anchoring::mark(profile);
+        builder.build_as_child(&Parent(parent)).map_err(|err| err.to_string())?
+    };
     let made = (view.webview(), view.environment());
     let replaced = ANCHOR.replace(Some(Anchor {
         profile: profile.to_owned(),
@@ -1299,6 +1304,22 @@ fn anchor(
     }));
     drop(replaced);
     Ok(made)
+}
+
+/// Marks `profile` as the anchor's for as long as it lives, so [`anchors`] keeps its folder while the anchor is made.
+struct Anchoring;
+
+impl Anchoring {
+    fn mark(profile: &str) -> Self {
+        ANCHORING.set(Some(profile.to_owned()));
+        Self
+    }
+}
+
+impl Drop for Anchoring {
+    fn drop(&mut self) {
+        ANCHORING.set(None);
+    }
 }
 
 /// The anchor's hidden top-level window on this (the main) thread, made on first use: a `STATIC` window, never shown
@@ -1362,9 +1383,11 @@ fn anchor_profile(store: &Store, anchored: bool) -> Option<&str> {
     (!(store.private && anchored)).then_some(store.profile.as_str())
 }
 
-/// Whether the anchor holds profile `profile`, whose folder then stays until the next start sweeps it.
+/// Whether the anchor holds profile `profile`, or is being made for it, whose folder then stays until the next start
+/// sweeps it.
 pub fn anchors(profile: &str) -> bool {
-    ANCHOR.with_borrow(|anchor| anchor.as_ref().is_some_and(|anchor| anchor.profile == profile))
+    ANCHORING.with_borrow(|anchoring| anchoring.as_deref() == Some(profile))
+        || ANCHOR.with_borrow(|anchor| anchor.as_ref().is_some_and(|anchor| anchor.profile == profile))
 }
 
 /// Lets the anchor go at the quit without closing it, as the pages' web views are (`registry::shutdown`).
@@ -1393,6 +1416,20 @@ mod tests {
         assert_eq!(anchor_profile(&store(&page, true), true), None);
         let saved = store::saved_profile(uuid::Uuid::new_v4());
         assert_eq!(anchor_profile(&store(&saved, false), true), Some(saved.as_str()));
+    }
+
+    #[test]
+    fn a_profile_counts_as_anchored_while_its_anchor_is_made() {
+        let page = store::page_profile(uuid::Uuid::new_v4());
+        assert!(!anchors(&page));
+        let anchoring = Anchoring::mark(&page);
+        assert!(
+            anchors(&page),
+            "a page closed while its anchor is made must keep its folder"
+        );
+        assert!(!anchors(&store::page_profile(uuid::Uuid::new_v4())));
+        drop(anchoring);
+        assert!(!anchors(&page));
     }
 
     #[test]
