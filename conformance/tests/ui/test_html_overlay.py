@@ -265,7 +265,7 @@ addEventListener("keydown", (event) => { typed += event.key; document.title = `p
 
 @pytest.mark.covers("ui:htmlOverlay.page", "session.overlay.open")
 def test_keys_typed_over_a_page_nobody_clicked_reach_the_page(ctl, ui):
-    # An opened page takes the keyboard (upstream's `HtmlOverlayView.updateNSView`), so every key typed the moment it
+    # An opened page takes the keyboard (upstream's `HtmlWebViewHost.updateNSView`), so every key typed the moment it
     # loads, the pointer only resting over it, reaches it: WebView2 dropped them while Chromium held a blank page's
     # first paint.
     sid = _new(ctl)
