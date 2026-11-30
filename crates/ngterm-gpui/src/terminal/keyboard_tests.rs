@@ -123,6 +123,19 @@ fn candidate_rectangle_follows_surface_scale_and_enlarged_font_metrics(cx: &mut 
 
 #[gpui_kit::test]
 #[cfg_attr(windows, ignore = "drives its pane with a POSIX sh script")]
+fn committed_text_is_typed_not_pasted_under_bracketed_paste(cx: &mut TestAppContext) {
+    let mut f = Fixture::new(cx, "stty raw -echo; printf '\\033[?2004hready\\r\\n'; exec cat -v", "");
+    let view = f.view.clone();
+    for text in ["t", "yped", "-ok"] {
+        f.cx.update(|window, cx| view.update(cx, |view, cx| view.replace_text_in_range(None, text, window, cx)));
+    }
+    f.wait("ok");
+    assert!(f.text().contains("typed-ok"), "{}", f.text());
+    assert!(!f.text().contains("^["), "{}", f.text());
+}
+
+#[gpui_kit::test]
+#[cfg_attr(windows, ignore = "drives its pane with a POSIX sh script")]
 fn text_system_input_reports_other_and_empty_input_reports_nothing(cx: &mut TestAppContext) {
     let f = Fixture::new(cx, ECHO, "");
     let view = f.view.clone();

@@ -17,6 +17,7 @@ Backspace or Escape right after a dead key cancels only its accent: the program 
 
 import contextlib
 import ctypes
+import os
 import re
 import sys
 
@@ -71,6 +72,87 @@ def test_text_typed_as_unicode_key_events_reaches_the_pane_as_typed(ctl, ui):
         ui.press("return")
         # MSYS2's echo writes byte by byte and breaks a split 4-byte character: only cat's copy, after it, is whole
         ctl.wait_text(sid, rf"(?m)^{re.escape(UNICODE_TEXT[:-1])}.*\n{re.escape(UNICODE_TEXT)}$")
+    finally:
+        ctl.request("session.close", sid)
+
+
+# A program that turned bracketed paste on (mode 2004, as a shell's line editor does) and prints back, with each control
+# character shown as `^X`, what it read before a Return. On Windows it asks the pseudoconsole for the terminal's input
+# as it came (ENABLE_VIRTUAL_TERMINAL_INPUT, as a Git Bash program does), so a bracketed paste's marks reach it there
+# too. The command line is the probe's words alone, unquoted, as `test_pane_keys`' probe's.
+TEXT_PROBE = r"""
+import os
+
+
+def say(text):
+    os.write(1, (text + "\r\n").encode())
+
+
+def shown(text):
+    return "".join(f"^{chr(ord(c) ^ 0x40)}" if ord(c) < 0x20 or c == "\x7f" else c for c in text)
+
+
+if os.name == "nt":
+    import ctypes
+    from ctypes import wintypes
+
+    kernel32 = ctypes.windll.kernel32
+    out, inp = kernel32.GetStdHandle(-11), kernel32.GetStdHandle(-10)
+    mode = wintypes.DWORD()
+    if kernel32.GetConsoleMode(out, ctypes.byref(mode)):
+        kernel32.SetConsoleMode(out, mode.value | 0x1 | 0x4)
+    kernel32.SetConsoleMode(inp, 0x200)
+    # `say` writes UTF-8 bytes, which the console decodes with its output code page
+    kernel32.SetConsoleOutputCP(65001)
+    buffer, count = ctypes.create_unicode_buffer(256), wintypes.DWORD()
+
+    def read():
+        if not kernel32.ReadConsoleW(inp, buffer, len(buffer), ctypes.byref(count), None):
+            return ""
+        return buffer[: count.value]
+else:
+    import tty
+
+    tty.setraw(0)
+    pending = b""
+
+    def read():
+        global pending
+        pending += os.read(0, 256)
+        whole = pending.decode("utf-8", "ignore")
+        pending = pending[len(whole.encode()):]
+        return whole
+
+os.write(1, b"\x1b[?2004h")
+say("text-ready")
+line = ""
+while chunk := read():
+    line += chunk
+    while "\r" in line:
+        typed, line = line.split("\r", 1)
+        say(f"typed {shown(typed)}")
+"""
+TYPED_WORDS = "typed-ж"
+
+
+@pytest.mark.covers("session.text", "behavior:pane.typing")
+def test_typed_text_reaches_a_program_in_bracketed_paste_mode_as_keys(ctl, ui, tmp_path):
+    """Text the OS types as Unicode key events (Windows: VK_PACKET, which GPUI gives the terminal as the input
+    method's committed text) is typed, not pasted: upstream sends committed text as a key press that carries it, so a
+    line editor never gets one bracketed paste per character (`^[[200~t^[[201~`)."""
+    probe = tmp_path / "text_probe.py"
+    probe.write_text(TEXT_PROBE, encoding="utf-8")
+    words = [sys.executable, "-I", os.fspath(probe)]
+    if any(" " in word for word in words):
+        pytest.fail(f"the probe's words go unquoted to every pane shell, so none may hold a space: {words}")
+    sid = assert_ok(ctl.request("session.new", command=" ".join(words)))["id"]
+    ctl.wait_mounted(sid, "left")
+    try:
+        ctl.wait_text(sid, "text-ready")
+        ui.type_text(TYPED_WORDS)
+        ui.press("return")
+        typed = ctl.wait_text(sid, r"(?m)^typed (.*?)\s*$")[1]
+        assert typed == TYPED_WORDS, assert_ok(ctl.request("session.text", sid, all=True))["text"]
     finally:
         ctl.request("session.close", sid)
 
