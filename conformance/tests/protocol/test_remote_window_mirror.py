@@ -10,11 +10,10 @@ action while the server is not connected is refused and never sent later, a repl
 until `window remote dismiss` clears it, and a scratch shown in the window is the server's scratch, typed into from
 either side.
 
-The remote window is upstream's v0.42.0 feature, and test_remote_window.py keeps its since("0.42.0") cases. These cases
-need a Live origin in any login shell, which only the Rust build claims (`live-any-shell`), so the reference skips them.
-On Windows the origin's ssh is the harness's stand-in (`remote_origin`), and the cases that stop the server with
-SIGSTOP need a POSIX host (`STOPS_THE_SERVER`): Windows skips them as unsupported, as its build claims no
-`posix-command-line`.
+The remote window is upstream's v0.42.0 feature. These cases need a Live origin in any login shell, which only the Rust
+build claims (`live-any-shell`), so the reference skips them. On Windows the origin's ssh is the harness's stand-in
+(`remote_origin`), and the cases that stop the server with SIGSTOP need a POSIX host (`STOPS_THE_SERVER`): Windows skips
+them as unsupported, as its build claims no `posix-command-line`.
 """
 
 import os
@@ -36,6 +35,7 @@ from agterm_conformance.remote_origin import ORIGIN_HOST
 from agterm_conformance.wait import wait_until
 
 pytestmark = [
+    pytest.mark.since("0.42.0"),
     pytest.mark.requires("live-any-shell", reason="ngterm-headless runs every session Live, in any login shell"),
     pytest.mark.parametrize("remote_origin", ["headless"], indirect=True),
 ]

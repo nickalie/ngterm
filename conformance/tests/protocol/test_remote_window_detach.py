@@ -5,9 +5,8 @@ detaches it, and the window opened again still hides what it detached. A close b
 server. A parent takes its companions, a row under a detached parent or workspace waits for it, and the window
 detaches and reattaches while its server does not answer, as nothing goes to the server.
 
-The remote window is upstream's v0.42.0 feature, and test_remote_window.py keeps its since("0.42.0") refusals. These
-cases need a Live origin in any login shell, which only the Rust build claims (`live-any-shell`), so the reference skips
-them.
+The remote window is upstream's v0.42.0 feature. These cases need a Live origin in any login shell, which only the Rust
+build claims (`live-any-shell`), so the reference skips them.
 """
 
 import os
@@ -20,6 +19,7 @@ from agterm_conformance.remote_origin import ORIGIN_HOST
 from agterm_conformance.wait import wait_until
 
 pytestmark = [
+    pytest.mark.since("0.42.0"),
     pytest.mark.requires("posix-command-line", reason="the private sshd uses a POSIX shell"),
     pytest.mark.requires("live-any-shell", reason="ngterm-headless runs every session Live, in any login shell"),
     pytest.mark.parametrize("remote_origin", ["headless"], indirect=True),

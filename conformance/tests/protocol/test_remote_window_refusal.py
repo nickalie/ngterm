@@ -4,8 +4,7 @@ build's version refusal and starts no more ssh to it.
 
 Upstream's refusal names a Mac app and agterm-server; this build's names an app with windows and ngterm-headless
 (conformance/docs/rust-build.md > Other strings of the build's own). The case needs a Live origin in any login shell,
-which only the Rust build claims (`live-any-shell`), so the reference skips it. test_remote_window.py keeps the
-since("0.42.0") cases of the feature."""
+which only the Rust build claims (`live-any-shell`), so the reference skips it."""
 
 import time
 
@@ -16,6 +15,7 @@ from agterm_conformance.remote_origin import ORIGIN_HOST
 from agterm_conformance.wait import wait_until
 
 pytestmark = [
+    pytest.mark.since("0.42.0"),
     pytest.mark.requires("posix-command-line", reason="the private sshd uses a POSIX shell"),
     pytest.mark.requires("live-any-shell", reason="the origin's sessions must be Live in any login shell"),
     pytest.mark.parametrize("remote_origin", ["instance"], indirect=True),

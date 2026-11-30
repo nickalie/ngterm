@@ -9,8 +9,8 @@ window is not connected, a command that makes or changes its rows is refused wit
 later, a command that makes a local shell or row is refused as in any remote window, and nothing is left to dismiss.
 A closed remote window starts no more ssh.
 
-The remote window is upstream's v0.42.0 feature, above the build's parity level; the Rust build's Windows viewer runs
-these cases (`cmd-command-line`), and the reference skips them."""
+The remote window is upstream's v0.42.0 feature; the Rust build's Windows viewer runs these cases (`cmd-command-line`),
+and the reference skips them."""
 
 import json
 import time
@@ -21,10 +21,13 @@ from agterm_conformance.plugin import Ctl
 from agterm_conformance.ssh_stand_in import SshStandIn
 from agterm_conformance.wait import wait_until
 
-pytestmark = pytest.mark.requires(
-    "cmd-command-line",
-    reason="a Windows viewer has no remote origin in the suite: POSIX hosts run the remote window against a real one",
-)
+pytestmark = [
+    pytest.mark.since("0.42.0"),
+    pytest.mark.requires(
+        "cmd-command-line",
+        reason="a Windows viewer has no remote origin in the suite: POSIX hosts run the window against a real one",
+    ),
+]
 
 # A probe that fails, then the retries after 1 and 2 seconds, on a loaded host.
 SETTLE = 60.0

@@ -28,6 +28,7 @@ from agterm_conformance.remote_origin import ORIGIN_HOST
 from agterm_conformance.wait import wait_until
 
 pytestmark = [
+    pytest.mark.since("0.42.0"),
     pytest.mark.requires("live-any-shell", reason="ngterm-headless runs every session Live, in any login shell"),
     pytest.mark.parametrize("remote_origin", ["headless"], indirect=True),
 ]
