@@ -52,7 +52,7 @@ class Child:
 @contextmanager
 def child(body: str, tmp_path: Path) -> Iterator[Child]:
     script = tmp_path / "child.py"
-    script.write_text(textwrap.dedent(body))
+    script.write_text(HELPERS + textwrap.dedent(body))
     env = {**os.environ, "PYTHONPATH": os.pathsep.join([os.fspath(CONFORMANCE), os.environ.get("PYTHONPATH", "")])}
     process = subprocess.Popen(
         [sys.executable, "-u", os.fspath(script), os.fspath(tmp_path)],
@@ -66,10 +66,43 @@ def child(body: str, tmp_path: Path) -> Iterator[Child]:
     try:
         yield Child(process)
     finally:
-        if process.poll() is None:
-            os.killpg(process.pid, signal.SIGCONT)
-            process.kill()
+        # An unreaped child keeps its pid, thus the group is still its own: a grandchild ends with it.
+        if process.returncode is None:
+            with suppress(ProcessLookupError):
+                os.killpg(process.pid, signal.SIGCONT)
+                os.killpg(process.pid, signal.SIGKILL)
         process.communicate(timeout=10)
+
+
+# Helpers for a child. `observed(call)` prints "resumed" at the first end of `call` that comes more than PAUSE after
+# the one before it, thus after a SIGCONT. The test releases the wait only then: a harness that counted the pause has
+# passed its deadline at that end, and it gives up before the release. `wait_for` has a bound, so that a test never
+# hangs on a file that never comes.
+HELPERS = textwrap.dedent(f"""
+    import time
+
+    def observed(call):
+        last, seen = [time.monotonic()], [False]
+
+        def wrapper(*args, **kwargs):
+            try:
+                return call(*args, **kwargs)
+            finally:
+                now = time.monotonic()
+                if now - last[0] > {PAUSE} and not seen[0]:
+                    seen[0] = True
+                    print("resumed", flush=True)
+                last[0] = now
+
+        return wrapper
+
+    def wait_for(path):
+        deadline = time.monotonic() + 120
+        while not path.exists():
+            if time.monotonic() > deadline:
+                raise SystemExit(f"no {{path.name}} in 120s")
+            time.sleep(0.01)
+""")
 
 
 @POSIX_ONLY
@@ -90,14 +123,14 @@ def test_a_stop_of_the_process_does_not_advance_the_clock(tmp_path: Path) -> Non
     assert after - before <= clock.STOP_GRACE + LATE
 
 
-# The server counts its delay in steps, so that the pause counts as one step at most: the reply comes after the
-# SIGCONT, when the deadline that counted the pause has passed.
+# The server replies when the test releases it, after the client's first wait after the SIGCONT.
 SERVER = """
-    import socket, sys, threading, time
+    import socket, sys, threading
     from pathlib import Path
     from agterm_conformance.client import Client
 
     root = Path(sys.argv[1])
+    socket.socket.recv = observed(socket.socket.recv)
     path = root / "control.sock"
     listener = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM)
     listener.bind(str(path))
@@ -110,8 +143,7 @@ SERVER = """
             while not data.endswith(b"\\n"):
                 data += conn.recv(4096)
             print("received", flush=True)
-            for _ in range(10):
-                time.sleep(0.05)
+            wait_for(root / "go")
             conn.sendall(b'{"ok":true,"result":{}}\\n')
 
     threading.Thread(target=serve, daemon=True).start()
@@ -122,13 +154,14 @@ SERVER = """
 def test_a_request_that_a_stop_interrupts_gets_its_reply(tmp_path: Path) -> None:
     body = SERVER + """
     try:
-        print("ok" if Client(path, root, timeout=2.0).request("version").ok else "refused")
+        print("ok" if Client(path, root, timeout=3.0).request("version").ok else "refused")
     except Exception as error:
         print(type(error).__name__, error)
     """
     with child(body, tmp_path) as proc:
         assert proc.line() == "received"
-        proc.pause()
+        proc.pause(PAUSE + 1)
+        released(proc, tmp_path)
         assert proc.line() == "ok"
 
 
@@ -140,17 +173,10 @@ def test_a_wait_that_a_stop_interrupts_does_not_time_out(tmp_path: Path) -> None
         from agterm_conformance.wait import wait_until
 
         go = Path(sys.argv[1]) / "go"
-        polls = 0
-
-        def released():
-            global polls
-            polls += 1
-            if polls == 1:
-                print("polling", flush=True)
-            return go.exists()
+        print("polling", flush=True)
 
         try:
-            wait_until(released, timeout=3.0)
+            wait_until(observed(go.exists), timeout=3.0)
             print("ok")
         except AssertionError as error:
             print(type(error).__name__, error)
@@ -158,18 +184,17 @@ def test_a_wait_that_a_stop_interrupts_does_not_time_out(tmp_path: Path) -> None
     with child(body, tmp_path) as proc:
         assert proc.line() == "polling"
         proc.pause(PAUSE + 1)
-        release(tmp_path)
+        released(proc, tmp_path)
         assert proc.line() == "ok"
 
 
 # A command that ends when the test releases it: it has no timed steps, as each wake on a starved host comes late.
 RELEASED = """
-    import os, pathlib, sys, time
+    import os, pathlib, sys
 
     ready, go = map(pathlib.Path, sys.argv[1:])
     ready.touch()
-    while not go.exists():
-        time.sleep(0.01)
+    wait_for(go)
     print("done", flush=True)
     os._exit(0)
 """
@@ -178,7 +203,7 @@ RELEASED = """
 @POSIX_ONLY
 def test_a_command_that_a_stop_interrupts_does_not_time_out(tmp_path: Path) -> None:
     body = """
-        import sys, time
+        import sys
         from pathlib import Path
         from agterm_conformance import clock
 
@@ -187,8 +212,12 @@ def test_a_command_that_a_stop_interrupts_does_not_time_out(tmp_path: Path) -> N
         communicate = clock.communicate
 
         def once_up(process, input, seconds):
+            deadline = time.monotonic() + 120
             while not ready.exists():
+                if process.poll() is not None or time.monotonic() > deadline:
+                    raise RuntimeError("the command did not start")
                 time.sleep(0.01)
+            process.communicate = observed(process.communicate)
             print("started", flush=True)
             return communicate(process, input, seconds)
 
@@ -199,18 +228,18 @@ def test_a_command_that_a_stop_interrupts_does_not_time_out(tmp_path: Path) -> N
         except Exception as error:
             print(type(error).__name__, error)
     """
-    (tmp_path / "released.py").write_text(textwrap.dedent(RELEASED))
+    (tmp_path / "released.py").write_text(HELPERS + textwrap.dedent(RELEASED))
     with child(body, tmp_path) as proc:
         assert proc.line() == "started"
         time.sleep(0.3)
         proc.pause(PAUSE + 1)
-        release(tmp_path)
+        released(proc, tmp_path)
         assert proc.line() == "done"
 
 
-def release(tmp_path: Path) -> None:
-    """Lets the child end its wait a moment after the SIGCONT: a deadline that counted the pause has passed then."""
-    time.sleep(0.2)
+def released(proc: Child, tmp_path: Path) -> None:
+    """Lets the child end its wait once its first wait after the SIGCONT ended."""
+    assert proc.line() == "resumed"
     (tmp_path / "go").touch()
 
 
@@ -273,7 +302,7 @@ def killed_at_timeout(
 ) -> tuple[float, float, subprocess.TimeoutExpired]:
     """`clock.run(argv, timeout)` once the command touched `ready`: the `clock.monotonic()` seconds from the start
     of the timeout to the one kill, the seconds from the kill to the raise, and the error. The spawn before the
-    timeout is not in them: on a starved host it takes some tenths of a second. A command in a session of its own
+    timeout is not in them, as `timed_once_up` says. A command in a session of its own
     loses its whole process group at the end."""
     spans: list[float] = []
     kills: list[float] = []
@@ -431,14 +460,14 @@ def test_a_thread_join_ends_at_its_deadline_or_when_the_thread_ends(stepped: Ste
 @POSIX_ONLY
 def test_a_thread_join_that_a_stop_interrupts_does_not_time_out(tmp_path: Path) -> None:
     body = """
-        import threading, time
+        import sys, threading
+        from pathlib import Path
         from agterm_conformance import clock
 
-        def steps():
-            for _ in range(20):
-                time.sleep(0.05)
+        class Observed(threading.Thread):
+            join = observed(threading.Thread.join)
 
-        thread = threading.Thread(target=steps)
+        thread = Observed(target=wait_for, args=(Path(sys.argv[1]) / "go",))
         thread.start()
         print("started", flush=True)
         print("ok" if clock.join(thread, 3.0) else "timed out")
@@ -447,6 +476,7 @@ def test_a_thread_join_that_a_stop_interrupts_does_not_time_out(tmp_path: Path) 
         assert proc.line() == "started"
         time.sleep(0.3)
         proc.pause(PAUSE + 1)
+        released(proc, tmp_path)
         assert proc.line() == "ok"
 
 
