@@ -5,7 +5,8 @@
 //! reattach through the library starts from a snapshot that shows the very screen `screen` read; `type` reaches the
 //! attached client, the client's input reaches `screen`; `print` reaches an attached client; a binary of another
 //! build hands the server over on its attach, keeping the screen, the printed text on it; `list`, `kill` (a program
-//! that ignores the hangup outlives it, on Unix) and `kill --force` end it all, and the server stops by itself.
+//! that ignores the hangup outlives it, on Unix) and `kill --force` end it all, and the server stops by itself. On
+//! Linux and macOS, a session whose script names PowerShell finds .NET's named-mutex directories made first.
 //!
 //! Each test has a private namespace that only `NGTERM_LIVE_DIR` names, every child the test's environment without the
 //! live ngterm's `NGTERM_*` and `AGTERM_*` variables (`binary::Namespace`); its sessions are killed at its
@@ -367,5 +368,74 @@ fn list_both_unattached(namespace: &Namespace) -> TestResult {
         assert!(line.starts_with(&format!("name={name}\tpid=")), "{line}");
         assert!(line.contains("\tclients=0\tcreated="), "{line}");
     }
+    Ok(())
+}
+
+/// .NET's named-mutex directories before a session's PowerShell starts (`ngterm-pty`'s `unix::dotnet`), through the
+/// server's own spawn: a session whose script names `pwsh` finds them owner-only in its runtime directory, or under
+/// its home without one; a runtime directory that does not exist, or a `.dotnet` that others can write, gets nothing
+/// more made, and a session without PowerShell gets nothing.
+#[cfg(any(target_os = "linux", target_os = "macos"))]
+#[test]
+fn a_session_that_runs_powershell_finds_the_dotnet_mutex_directories_made_first() -> TestResult {
+    use std::fs;
+    use std::os::unix::fs::PermissionsExt;
+
+    const MUTEX_DIRECTORIES: [&str; 3] = [".dotnet", ".dotnet/shm", ".dotnet/lockfiles"];
+    let mode = |path: &Path| fs::metadata(path).map(|metadata| metadata.permissions().mode() & 0o777);
+    let namespace = Namespace::new()?;
+    let root = tempfile::tempdir()?;
+    let start = |name: &str, script: &str, runtime: Option<&Path>, home: &Path| -> TestResult {
+        let mut spec = spec(vec![
+            "/bin/sh".to_owned(),
+            "-c".to_owned(),
+            format!("echo ready-{name}; {script}; exec cat"),
+        ]);
+        spec.env
+            .retain(|(key, _)| !["XDG_RUNTIME_DIR", "TMPDIR", "HOME"].contains(&key.as_str()));
+        spec.env.push(("HOME".to_owned(), home.to_string_lossy().into_owned()));
+        spec.cwd = Some(root.path().to_string_lossy().into_owned());
+        if let Some(runtime) = runtime {
+            for key in ["XDG_RUNTIME_DIR", "TMPDIR"] {
+                spec.env.push((key.to_owned(), runtime.to_string_lossy().into_owned()));
+            }
+        }
+        namespace.create(name, spec)?;
+        screen_showing(&namespace, name, false, &format!("ready-{name}"));
+        Ok(())
+    };
+    let unused_home = root.path().join("unused-home");
+
+    let runtime = root.path().join("runtime");
+    fs::create_dir(&runtime)?;
+    start("pwsh", ": pwsh -NoLogo", Some(&runtime), &unused_home)?;
+    for below in MUTEX_DIRECTORIES {
+        assert_eq!(mode(&runtime.join(below))?, 0o700, "{below}");
+    }
+
+    let home = root.path().join("home");
+    fs::create_dir(&home)?;
+    start("home", ": /usr/bin/pwsh", None, &home)?;
+    let shared = home.join(".dotnet/corefx/Runtime/SharedMemory");
+    for below in ["", ".dotnet", ".dotnet/shm", ".dotnet/lockfiles"] {
+        assert_eq!(mode(&shared.join(below))?, 0o700, "{below}");
+    }
+
+    let open = root.path().join("open");
+    fs::create_dir_all(open.join(".dotnet"))?;
+    fs::set_permissions(open.join(".dotnet"), fs::Permissions::from_mode(0o777))?;
+    start("open", ": powershell", Some(&open), &unused_home)?;
+    assert_eq!(mode(&open.join(".dotnet"))?, 0o777);
+    assert!(!open.join(".dotnet/shm").exists());
+
+    let missing = root.path().join("missing");
+    start("missing", ": pwsh", Some(&missing), &unused_home)?;
+    assert!(!missing.exists());
+
+    let plain = root.path().join("plain");
+    fs::create_dir(&plain)?;
+    start("plain", ": bash", Some(&plain), &unused_home)?;
+    assert_eq!(fs::read_dir(&plain)?.count(), 0);
+    assert!(!unused_home.exists());
     Ok(())
 }

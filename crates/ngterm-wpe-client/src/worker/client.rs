@@ -1305,6 +1305,56 @@ mod tests {
     }
 
     #[test]
+    fn a_probe_that_prints_no_text_gives_an_invalid_version() {
+        let root = tempfile::tempdir().unwrap();
+        let path = root.path().join("probe");
+        ngterm_host::fakes::write_executable(&path, "#!/bin/sh\necho 'probe loaded' >&2\nprintf '\\377\\n'\n").unwrap();
+        let image = open_worker(&path).unwrap();
+        let error = run_probe(probe_command(image.as_raw_fd()), bounds(2_000, 30_000)).unwrap_err();
+        assert!(error.starts_with("invalid probe version: "), "{error}");
+        assert!(error.contains("probe loaded"), "{error}");
+    }
+
+    struct FailingPipe;
+
+    impl Read for FailingPipe {
+        fn read(&mut self, _: &mut [u8]) -> std::io::Result<usize> {
+            Err(std::io::Error::other("the pipe broke"))
+        }
+    }
+
+    struct PanickingPipe;
+
+    impl Read for PanickingPipe {
+        fn read(&mut self, _: &mut [u8]) -> std::io::Result<usize> {
+            panic!("the pipe panicked")
+        }
+    }
+
+    #[test]
+    fn a_probe_pipe_that_fails_or_panics_gives_an_error_and_no_pipe_gives_no_output() {
+        let failed = collect(drain(Some(FailingPipe), "failing-pipe").unwrap());
+        assert_eq!(failed, Err("cannot read probe output: the pipe broke".to_owned()));
+        let panicked = collect(drain(Some(PanickingPipe), "panicking-pipe").unwrap());
+        assert_eq!(
+            panicked,
+            Err("cannot read probe output: the reader panicked".to_owned())
+        );
+        assert_eq!(collect(drain(None::<FailingPipe>, "no-pipe").unwrap()), Ok(Vec::new()));
+    }
+
+    #[test]
+    fn a_probe_that_another_waiter_reaped_gives_a_wait_error() {
+        let mut child = Command::new("/bin/true").spawn().unwrap();
+        let pid = libc::pid_t::try_from(child.id()).unwrap();
+        let mut status = 0;
+        // SAFETY: waitpid reaps only this test's own child, which nothing else waits for.
+        assert_eq!(unsafe { libc::waitpid(pid, &raw mut status, 0) }, pid);
+        let error = wait_for_probe(&mut child, bounds(1_000, 10_000)).unwrap_err();
+        assert!(error.starts_with("cannot wait for probe: "), "{error}");
+    }
+
+    #[test]
     fn process_activity_reads_state_faults_and_cpu_time_past_an_odd_command_name() {
         let stat = "42 (a) b (c) S 1 42 42 0 -1 4194560 120 0 3 0 17 5 0 0 20 0 1 0 9 0 0";
         let activity = ProcessActivity::parse(stat).unwrap();
@@ -1863,6 +1913,19 @@ mod tests {
             "{next:?}"
         );
         assert!(!open_paths().contains(&path), "the dropped frame's plane closed");
+        drop(theirs);
+        client.shutdown();
+    }
+
+    #[test]
+    fn a_dmabuf_frame_of_a_page_the_app_has_whose_plane_is_no_dmabuf_breaks_the_transport() {
+        let view = ViewId(5);
+        let (client, events, theirs) = with_page(view);
+        let (frame, _path) = dmabuf_frame(view, 1);
+        let packet = FromWorker::event_packet(Event::Frame(frame)).unwrap();
+        wire::send(theirs.as_fd(), &packet).unwrap();
+        drop(packet);
+        assert!(events.recv_blocking().is_err(), "the reader ended on the broken frame");
         drop(theirs);
         client.shutdown();
     }
