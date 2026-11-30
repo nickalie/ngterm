@@ -3,10 +3,11 @@
 use std::os::windows::fs::OpenOptionsExt as _;
 use std::time::{Duration, Instant};
 
+use windows_sys::Win32::Foundation::HWND;
 use windows_sys::Win32::System::Com::{COINIT_APARTMENTTHREADED, CoInitializeEx, CoUninitialize};
 use windows_sys::Win32::UI::Input::KeyboardAndMouse::{GetFocus, SetFocus};
 use windows_sys::Win32::UI::WindowsAndMessaging::{
-    DestroyWindow, DispatchMessageW, MSG, PM_REMOVE, PeekMessageW, TranslateMessage,
+    DestroyWindow, DispatchMessageW, KillTimer, MSG, PM_REMOVE, PeekMessageW, SetTimer, TranslateMessage,
 };
 
 use super::*;
@@ -126,7 +127,15 @@ fn last_page_child() {
     let before = unsafe { GetFocus() };
     assert_eq!(before, focused);
     let native = Native::create(&first).unwrap();
+    // SAFETY: a thread timer that the anchor's make dispatches while it pumps this thread's messages.
+    let timer = unsafe { SetTimer(std::ptr::null_mut(), 0, 0, Some(record_anchoring)) };
+    assert_ne!(timer, 0);
     native.keep_profile();
+    assert_eq!(
+        ANCHORED_WHILE_MADE.take(),
+        Some(true),
+        "a page closed while its anchor is made must keep its folder"
+    );
     assert!(anchors("coverage"), "the anchor holds the first private page's profile");
     assert!(!anchors("coverage-next"));
     // SAFETY: reads only this thread's focus window after the hidden anchor is made.
@@ -165,6 +174,17 @@ fn last_page_child() {
     // SAFETY: balances this thread's successful apartment initialization.
     unsafe { CoUninitialize() };
     profiles_released(dir);
+}
+
+thread_local! {
+    /// Whether the first page's profile counted as anchored when [`record_anchoring`] ran, once it ran.
+    static ANCHORED_WHILE_MADE: std::cell::Cell<Option<bool>> = const { std::cell::Cell::new(None) };
+}
+
+unsafe extern "system" fn record_anchoring(_: HWND, _: u32, timer: usize, _: u32) {
+    // SAFETY: stops this thread's own timer, so it records only once.
+    unsafe { KillTimer(std::ptr::null_mut(), timer) };
+    ANCHORED_WHILE_MADE.set(Some(anchors("coverage")));
 }
 
 fn browser_pid(native: &Native) -> u32 {
