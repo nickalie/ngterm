@@ -35,8 +35,10 @@
 # Usage: scripts/test-android-e2e.sh [--profile release|debug] [--evidence DIR] [TEST...]
 #   TEST: a class or Class#method of com.nickalie.ngterm.android.e2e (default: every class of the package), each
 #   run on its own
-#   One device: the one adb sees, or ANDROID_SERIAL's. MOBILE_E2E_WORK_ROOT overrides where the scratch directory is
-#   made (default: cargo's target dir); keep it short, since the private control socket lives under it.
+#   One device: the one adb sees, or ANDROID_SERIAL's. The scratch directory holds the private control socket, so its
+#   path must leave it inside the 103 bytes every Unix takes. It is made in cargo's target dir when that is short
+#   enough, else in $TMPDIR when that is, else in /tmp. MOBILE_E2E_WORK_ROOT overrides where it is made; one too long
+#   is refused before the build.
 set -euo pipefail
 
 # shellcheck source=lib/native.sh
@@ -82,6 +84,10 @@ if [[ -n "$EVIDENCE" ]]; then
 fi
 
 cd "$NATIVE_ROOT"
+TARGET="${CARGO_TARGET_DIR:-$NATIVE_ROOT/target}"
+mkdir -p "$TARGET"
+TARGET="$(cd "$TARGET" && pwd)"
+ROOT="$(e2e_work_root "android e2e" /ae2e.XXXXXX/s/ngterm.sock "$TARGET")"
 eval "$(scripts/setup-android.sh --check)"
 ADB="$ANDROID_HOME/platform-tools/adb"
 [[ -x "$ADB" ]] || ADB="$(command -v adb)" || die "no adb"
@@ -166,11 +172,8 @@ for candidate in "$(command -v sshd 2>/dev/null || true)" /usr/sbin/sshd /usr/lo
 done
 [[ -n "$SSHD" ]] || die "no sshd on this machine"
 
-TARGET="${CARGO_TARGET_DIR:-$NATIVE_ROOT/target}"
 cargo build -p ngterm-headless -p ngterm-ctl -p ngterm-session
 
-ROOT="${MOBILE_E2E_WORK_ROOT:-$TARGET}"
-mkdir -p "$ROOT"
 WORK="$(mktemp -d "$ROOT/ae2e.XXXXXX")"
 WORK="$(cd "$WORK" && pwd)"
 USER_NAME="$(id -un)"
@@ -267,7 +270,7 @@ on_exit() {
   reap
   collect
   if ((status == 0)); then
-    rm -rf "$WORK"
+    rm -rf "${WORK:?}"
   else
     echo "→ android e2e failed; its scratch directory is kept: $WORK" >&2
   fi
@@ -277,7 +280,6 @@ trap 'exit 130' INT
 trap 'exit 143' TERM
 
 SOCKET="$WORK/s/ngterm.sock"
-((${#SOCKET} <= 103)) || die "the control socket path is too long ($SOCKET): set a shorter MOBILE_E2E_WORK_ROOT"
 scripts/stage.sh "$WORK/stage" --profile debug
 mkdir -p "$WORK/s" "$WORK/home" "$WORK/sshd" "$WORK/bin"
 printf '#!/bin/sh\nexec %q -I %q --standalone "$@"\n' "$(command -v python3)" \

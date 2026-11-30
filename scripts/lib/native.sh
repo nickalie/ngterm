@@ -1,7 +1,7 @@
 # shellcheck shell=bash
 # Shared helpers of the native build scripts (build-ghostty-vt.sh, build-weston.sh, fetch-wpe.sh, fetch-lavapipe.sh,
-# fetch-fonts.sh, gen-wpe-bindings.sh, gen-ghostty-config-keys.sh, pkg-config.sh, stage.sh, lib/dev-instance.sh, and
-# the iOS scripts).
+# fetch-fonts.sh, gen-wpe-bindings.sh, gen-ghostty-config-keys.sh, pkg-config.sh, stage.sh, lib/dev-instance.sh, the iOS
+# scripts, and the mobile and Android e2e).
 # Sourced, not run.
 #
 # Each native dependency lives in its own vendored prefix, ${NGTERM_VENDOR:-~/.cache/ngterm/vendor}/<name>-<key>/,
@@ -620,4 +620,31 @@ verify_ghostty_resources() {
     }
   fi
   echo "→ verified Ghostty resources from $LIBGHOSTTY_VT_REV ($theme_count themes + xterm-ghostty)"
+}
+
+# Prints where an e2e run ($1, its name in the error) makes its scratch directory, whose longest Unix socket path is
+# that directory and $2 (from "/<scratch name>.XXXXXX/..."); $3 is cargo's target dir. MOBILE_E2E_WORK_ROOT when set
+# (one too long is an error); else the target dir when the socket fits, else $TMPDIR when it fits, else /tmp. macOS's
+# sun_path holds 104 bytes with the NUL.
+e2e_work_root() {
+  local name="$1" tail="$2" target="$3" root
+  if [[ -n "${MOBILE_E2E_WORK_ROOT:-}" ]]; then
+    mkdir -p "$MOBILE_E2E_WORK_ROOT"
+    root="$(cd "$MOBILE_E2E_WORK_ROOT" && pwd)"
+    socket_path_fits "$root$tail" ||
+      die "$name: MOBILE_E2E_WORK_ROOT is too long for the control socket ($root$tail): give a shorter path"
+  elif socket_path_fits "$target$tail"; then
+    root="$target"
+  elif [[ -n "${TMPDIR:-}" && -d "$TMPDIR" ]] && socket_path_fits "$(cd "$TMPDIR" && pwd)$tail"; then
+    root="$(cd "$TMPDIR" && pwd)"
+  else
+    root=/tmp
+  fi
+  echo "$root"
+}
+
+socket_path_fits() {
+  # sun_path counts bytes, and ${#1} counts characters in a UTF-8 locale
+  local LC_ALL=C
+  ((${#1} <= 103))
 }

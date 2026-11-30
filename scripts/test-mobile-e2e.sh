@@ -81,26 +81,8 @@ TARGET="$(cd "$TARGET" && pwd)"
 release=()
 [[ "$PROFILE" == debug ]] || release=(--release)
 
-# The longest Unix socket path the tests make is the scratch directory (ROOT/me2e.XXXXXX) and the both-apps
-# machine's control socket under it; macOS's sun_path holds 104 bytes with the NUL
-SOCKET_TAIL="/me2e.XXXXXX/b/s/ngterm.sock"
-socket_fits() {
-  # sun_path counts bytes, and ${#1} counts characters in a UTF-8 locale
-  local LC_ALL=C
-  ((${#1} + ${#SOCKET_TAIL} <= 103))
-}
-if [[ -n "${MOBILE_E2E_WORK_ROOT:-}" ]]; then
-  mkdir -p "$MOBILE_E2E_WORK_ROOT"
-  ROOT="$(cd "$MOBILE_E2E_WORK_ROOT" && pwd)"
-  socket_fits "$ROOT" ||
-    die "mobile e2e: MOBILE_E2E_WORK_ROOT is too long for the control socket ($ROOT$SOCKET_TAIL): give a shorter path"
-elif socket_fits "$TARGET"; then
-  ROOT="$TARGET"
-elif [[ -n "${TMPDIR:-}" && -d "$TMPDIR" ]] && socket_fits "$(cd "$TMPDIR" && pwd)"; then
-  ROOT="$(cd "$TMPDIR" && pwd)"
-else
-  ROOT=/tmp
-fi
+# the longest Unix socket path the tests make: the both-apps machine's control socket
+ROOT="$(e2e_work_root "mobile e2e" /me2e.XXXXXX/b/s/ngterm.sock "$TARGET")"
 
 python=""
 if [[ -n "$COVERAGE" ]]; then
