@@ -10,8 +10,9 @@
 //! - Releases come through the view's key-up listener: the binds consume the release of a press they consumed, the
 //!   encoder reports the rest only under the Kitty protocol's event reporting.
 //! - The input method: the owner view is GPUI's input handler while focused. A composition is the terminal's preedit
-//!   (drawn at the cursor, never sent); a commit of several characters is sent as text (Ghostty's `textCallback`, a
-//!   paste of `PasteSource::Text`), one character comes as a key with no position. The candidate window is placed at
+//!   (drawn at the cursor, never sent); a commit is typed, never pasted: one press of a key with no position that
+//!   carries the text ([`Pane::type_text`]), as upstream's `insertText` and Ghostty's committed text do. Windows
+//!   gives `VK_PACKET` input (on-screen keyboards, automation) this way too. The candidate window is placed at
 //!   the cursor's cell. On macOS a dead key never goes to the input method: the terminal composes it with the next key
 //!   (`input::DeadKeys`), its accent the preedit meanwhile, and drops it when the view loses the keyboard.
 //! - Focus reports (mode 1004): the view holds the keyboard and its window is active; sent on each change.
@@ -26,7 +27,7 @@ use gpui_kit::{
 };
 use ngterm_core::ghostty_config::binds::{Action, KeyEffect, Keyboard, Mods, Performer, Queued};
 use ngterm_core::keymap::TypingSurface;
-use ngterm_term::{ClipboardLocation, Pane, PasteSource, SelectionText, Typing};
+use ngterm_term::{ClipboardLocation, Pane, SelectionText, Typing};
 
 use super::input::{DeadKeys, KeyStroke};
 use super::{Shared, TerminalSurface, TerminalView};
@@ -425,7 +426,7 @@ impl TerminalView {
         }
     }
 
-    /// Text an input method committed: sent as text, the composition ended.
+    /// Text an input method committed: typed, the composition ended.
     fn commit(&mut self, text: &str) {
         self.keys.dead_keys.clear();
         self.shared.set_preedit(None);
@@ -439,7 +440,7 @@ impl TerminalView {
         let Some(pane) = self.shared.pane().filter(|_| self.shared.is_realized()) else {
             return;
         };
-        if let Err(err) = pane.paste(text, PasteSource::Text, ClipboardLocation::Standard, true) {
+        if let Err(err) = pane.type_text(text) {
             tracing::warn!(target: "ngterm::surface", %err, "input method text did not reach the terminal");
         }
     }
