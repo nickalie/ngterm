@@ -741,7 +741,7 @@ mod tests {
             let (process, job) = pane.origin();
             let child = Child::from_handoff(process.try_clone_to_owned().unwrap(), job.try_clone_to_owned().unwrap());
             (
-                Master::from_handoff(console, ngterm_pty::Size::cells(24, 80)).unwrap(),
+                Master::from_handoff(console, ngterm_pty::Size::cells(24, 80), pane.win32_input_mode()).unwrap(),
                 child.unwrap(),
             )
         }
@@ -800,6 +800,11 @@ mod tests {
         let imported = Pane::import(&cut.state, &cut.vt, &cut.replies, taken_over(&pane), Limits::default()).unwrap();
         // not this server's until activated: a drop before would end nothing
         assert!(imported.handed_over.load(Ordering::Acquire));
+        #[cfg(windows)]
+        assert!(
+            imported.win32_input_mode(),
+            "the console host's win32-input-mode did not cross"
+        );
         // the output goes on from the cut's offset; read before the activation, since the shell's own output may
         // come in right after it (on Windows the pseudoconsole paints the prompt or the title late, seen on CI)
         assert_eq!(imported.offset(), cut.state.offset);

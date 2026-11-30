@@ -1245,21 +1245,26 @@ mod tests {
         assert_eq!(past.pending, 1, "the next write leads with a key-up too");
     }
 
+    /// Resize between 101 and 100 columns every few milliseconds while `resizing` holds, as a drag does.
+    fn resize_while(handle: &ActorHandle, resizing: &AtomicBool) {
+        let started = Instant::now();
+        for cols in [101, 100].into_iter().cycle() {
+            if !resizing.load(Ordering::Acquire) || started.elapsed() > PATIENCE {
+                return;
+            }
+            handle.try_resize(Size::cells(30, cols)).expect("a resize");
+            std::thread::sleep(Duration::from_millis(5));
+        }
+    }
+
     #[test]
     fn a_write_during_a_stream_of_resizes_goes_out_before_the_stream_ends() {
         let (actor, pipes) = win32_input_actor();
+        actor.handle.try_resize(Size::cells(30, 100)).expect("a resize");
         let resizing = Arc::new(AtomicBool::new(true));
         let resizer = {
             let (handle, resizing) = (actor.handle.clone(), Arc::clone(&resizing));
-            std::thread::spawn(move || {
-                let started = Instant::now();
-                let mut cols = 100;
-                while resizing.load(Ordering::Acquire) && started.elapsed() < PATIENCE {
-                    cols = if cols == 100 { 101 } else { 100 };
-                    handle.try_resize(Size::cells(30, cols)).expect("a resize");
-                    std::thread::sleep(Duration::from_millis(5));
-                }
-            })
+            std::thread::spawn(move || resize_while(&handle, &resizing))
         };
         actor.handle.write_input(b"a").expect("queued");
         let mut written = Vec::new();
