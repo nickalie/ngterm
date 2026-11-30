@@ -439,7 +439,7 @@ impl TerminalView {
     }
 
     fn send_text(&self, text: &str) {
-        if text.is_empty() || self.shared.is_readonly() || self.shared.held_key() {
+        if text.is_empty() || self.shared.held_key() || self.shared.is_readonly() {
             return;
         }
         let Some(pane) = self.shared.pane().filter(|_| self.shared.is_realized()) else {

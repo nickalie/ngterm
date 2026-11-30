@@ -162,11 +162,15 @@ fn committed_text_runs_the_key_hold_instead_of_reaching_the_program(cx: &mut Tes
     f.shared().hold_keys(Some(Rc::new(move || count.set(count.get() + 1))));
     f.cx.update(|window, cx| view.update(cx, |view, cx| view.replace_text_in_range(None, "held", window, cx)));
     assert_eq!(held.get(), 1);
+    f.shared().set_readonly(true);
+    f.cx.update(|window, cx| view.update(cx, |view, cx| view.replace_text_in_range(None, "held", window, cx)));
+    assert_eq!(held.get(), 2);
+    f.shared().set_readonly(false);
     f.shared().hold_keys(None);
     f.cx.update(|window, cx| view.update(cx, |view, cx| view.replace_text_in_range(None, "barrier", window, cx)));
     f.wait("barrier");
     assert!(!f.text().contains("held"), "{}", f.text());
-    assert_eq!(held.get(), 1);
+    assert_eq!(held.get(), 2);
 }
 
 #[gpui_kit::test]
