@@ -1552,8 +1552,9 @@ scripts/ios-mac-run.sh clean     # remove this branch's scratch when its Mac wor
   tracked file.
 - Run the full coverage plan (`coverage`, or `test`) one time for each task. A fix round runs only the tests that
   are related to the fix: `--only <Class>` for UI tests.
-- `test-ios-e2e.sh` puts its control socket below the scratch, and a socket path has a length limit. If it says
-  that the path is too long, give the run a shorter `--name`.
+- `test-ios-e2e.sh` puts its control socket below its scratch directory, and a socket path has a length limit. When
+  cargo's target dir is too deep for the socket, the script makes the scratch directory in `$TMPDIR` or `/tmp`. Only
+  a `MOBILE_E2E_WORK_ROOT` that is too long stops the run, before the builds: give it a shorter path.
 - `test-ios-e2e.sh CatalogOnAMachineTests` runs alone and starts its instance with `--seed-pages`, which the script
   sets for it: the test needs the seeded page sessions, and it stops the instance and ends its session server.
 - A scratch directory with its build output takes some GB. Remove yours when the task's Mac work is done. The

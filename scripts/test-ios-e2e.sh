@@ -6,16 +6,16 @@
 #
 # It takes the iOS build lock for the whole run, as scripts/build-ios.sh does (one xcodebuild at a time on a Mac), and
 # runs build-ios.sh's build under it. It builds ngterm-headless, ngtermctl and ngterm-session, stages them
-# (scripts/stage.sh) into a scratch directory under cargo's target dir, starts the instance in a private state dir and
-# home there (every NGTERM_* stripped, so nothing it starts can reach an ngterm the script was started from), makes a
-# throwaway host key and a client key under a throwaway passphrase, installs the app anew on the simulator (the app
-# removed, the simulator's keychain reset: a test signs in as from a fresh install), and runs each test with the
-# machine in the test runner's environment (TEST_RUNNER_IOS_E2E_*: host, port, user, the client key's file, its
-# passphrase and its fingerprint). The machine's PATH also holds `e2e-claude`, the mobile e2e's stand-in Claude Code in
-# its standalone form (crates/ngterm-mobile/tests/support/fake_agent.py --standalone), which a test starts in a
-# session's shell as a person starts Claude Code, and `e2e-clip-read`, which reads the clipboard once with OSC 52 and
-# prints the answer. Each test runs with the app allowed to read another app's copy in the simulator (its pasteboard
-# row in the simulator's TCC.db, put back after the test and on any exit).
+# (scripts/stage.sh) into a scratch directory (in cargo's target dir, else $TMPDIR or /tmp: see below), starts the
+# instance in a private state dir and home there (every NGTERM_* stripped, so nothing it starts can reach an ngterm the
+# script was started from), makes a throwaway host key and a client key under a throwaway passphrase, installs the app
+# anew on the simulator (the app removed, the simulator's keychain reset: a test signs in as from a fresh install), and
+# runs each test with the machine in the test runner's environment (TEST_RUNNER_IOS_E2E_*: host, port, user, the client
+# key's file, its passphrase and its fingerprint). The machine's PATH also holds `e2e-claude`, the mobile e2e's stand-in
+# Claude Code in its standalone form (crates/ngterm-mobile/tests/support/fake_agent.py --standalone), which a test
+# starts in a session's shell as a person starts Claude Code, and `e2e-clip-read`, which reads the clipboard once with
+# OSC 52 and prints the answer. Each test runs with the app allowed to read another app's copy in the simulator (its
+# pasteboard row in the simulator's TCC.db, put back after the test and on any exit).
 #
 # With --seed-pages, the instance starts from a saved window that holds a file page session, a web page session and a
 # terminal session, as a desktop ngterm saves them: a headless machine cannot open a page itself. A test that makes the
@@ -95,18 +95,21 @@ if [[ -n "$EVIDENCE" ]]; then
   EVIDENCE="$(cd "$EVIDENCE" && pwd)"
 fi
 
+# before the lock, so that a MOBILE_E2E_WORK_ROOT too long for the socket does not wait for it; physical, as /tmp and
+# $TMPDIR are links on macOS and the scratch directory's path is its physical one
+TARGET="$(cd "$NATIVE_ROOT" && mkdir -p "${CARGO_TARGET_DIR:-target}" && cd "${CARGO_TARGET_DIR:-target}" && pwd -P)"
+ROOT="$(e2e_work_root "ios e2e" /ie2e.XXXXXX/s/ngterm.sock "$TARGET")"
+
 # The build lock, as build-ios.sh takes it (its header says why); build-ios.sh, run below with BUILD_IOS_LOCK_HELD
 # set, then runs under this run's hold.
 take_ios_build_lock test-ios-e2e.sh "$0" ${ARGS[@]+"${ARGS[@]}"}
 
 cd "$NATIVE_ROOT"
-TARGET="${CARGO_TARGET_DIR:-$NATIVE_ROOT/target}"
-mkdir -p "$TARGET"
-# the scratch directory's path is its physical one (below): /tmp and $TMPDIR are links on macOS
-TARGET="$(cd "$TARGET" && pwd -P)"
-ROOT="$(e2e_work_root "ios e2e" /ie2e.XXXXXX/s/ngterm.sock "$TARGET")"
-SSHD=/usr/sbin/sshd
-[[ -x "$SSHD" ]] || die "no sshd on this Mac"
+SSHD=
+for candidate in "$(command -v sshd 2>/dev/null || true)" /usr/sbin/sshd; do
+  [[ -n "$candidate" && -x "$candidate" ]] && SSHD="$candidate" && break
+done
+[[ -n "$SSHD" ]] || die "no sshd on this Mac"
 
 scripts/build-ios.sh --profile "$PROFILE" build
 eval "$(scripts/setup-ios.sh --check)"

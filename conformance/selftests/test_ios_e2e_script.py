@@ -1,7 +1,7 @@
 """scripts/test-ios-e2e.sh: where it makes its scratch directory, which holds the private control socket. Each case runs
 the real script over a copy of it, its library and the pins, as on a Mac that holds the iOS build lock, with stand-in
-uname, sshd, build-ios.sh, setup-ios.sh, cargo and a stage.sh that fails, so the run stops right after the scratch
-directory is made and names it; nothing is built and no simulator is used."""
+uname, sshd, lockf, build-ios.sh, setup-ios.sh, cargo and a stage.sh that fails, so the run stops right after the
+scratch directory is made and names it; nothing is built and no simulator is used."""
 
 import os
 import re
@@ -17,12 +17,12 @@ REPO = Path(__file__).resolve().parents[2]
 SCRIPT = "scripts/test-ios-e2e.sh"
 COPIED = (SCRIPT, "scripts/lib/native.sh", "build/pins.env")
 KEPT = re.compile(r"its scratch directory is kept: (.+)\n")
-SSHD_LINE = "SSHD=/usr/sbin/sshd\n"
 
 TOOLS = {
     "uname": "echo Darwin",
     "sshd": "exit 0",
     "cargo": 'echo "cargo $*" >>"$TOOL_LOG"',
+    "lockf": 'echo "lockf $*" >>"$TOOL_LOG"',
 }
 
 
@@ -37,11 +37,6 @@ class Checkout:
             destination.parent.mkdir(parents=True, exist_ok=True)
             shutil.copy2(REPO / name, destination)
         bin_dir = root / "bin"
-        # the script runs /usr/sbin/sshd by its path, which a Linux host may not have
-        script = root / SCRIPT
-        text = script.read_text()
-        assert text.count(SSHD_LINE) == 1
-        script.write_text(text.replace(SSHD_LINE, f"SSHD={bin_dir / 'sshd'}\n"))
         self.log = root / "calls.log"
         self.script("scripts/build-ios.sh", 'echo "build-ios $*" >>"$TOOL_LOG"')
         self.script("scripts/setup-ios.sh", 'echo "setup-ios $*" >>"$TOOL_LOG"')
@@ -157,9 +152,9 @@ def test_the_work_root_override_wins_over_a_short_target_dir(checkout: Checkout)
     assert checkout.work(result).parent == root
 
 
-def test_a_work_root_override_too_long_for_the_socket_is_refused_before_the_builds(checkout: Checkout) -> None:
+def test_a_work_root_override_too_long_for_the_socket_is_refused_before_the_lock(checkout: Checkout) -> None:
     root = padded(checkout.short, 78)
-    result = checkout.run(MOBILE_E2E_WORK_ROOT=str(root))
+    result = checkout.run(MOBILE_E2E_WORK_ROOT=str(root), BUILD_IOS_LOCK_HELD="")
     assert result.returncode == 1
     assert result.stderr == (
         f"ios e2e: MOBILE_E2E_WORK_ROOT is too long for the control socket ({root}/ie2e.XXXXXX/s/ngterm.sock): "

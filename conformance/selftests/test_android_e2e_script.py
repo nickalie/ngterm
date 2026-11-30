@@ -85,7 +85,7 @@ class Checkout:
 @pytest.fixture
 def checkout(tmp_path: Path) -> Iterator[Checkout]:
     # pytest's tmp_path is too long for the control socket: TMPDIR is a short one, removed with what runs left in it
-    short = Path(tempfile.mkdtemp(prefix="ae2e-st", dir="/tmp"))
+    short = Path(tempfile.mkdtemp(prefix="ae2e-st", dir="/tmp")).resolve()
     try:
         yield Checkout(tmp_path / "repo", short)
     finally:
@@ -128,7 +128,7 @@ def test_with_a_long_tmpdir_as_well_the_scratch_directory_goes_to_tmp(checkout: 
     result = checkout.run(CARGO_TARGET_DIR=str(long / "target"), TMPDIR=str(long))
     work = checkout.work(result)
     try:
-        assert work.parent == Path("/tmp")
+        assert work.parent == Path("/tmp").resolve()
     finally:
         shutil.rmtree(work)
 
@@ -170,7 +170,7 @@ def test_a_tmpdir_that_cannot_be_entered_is_passed_over_for_tmp(checkout: Checko
         result = checkout.run(CARGO_TARGET_DIR=str(padded(checkout.short, 78)), TMPDIR=str(closed))
         work = checkout.work(result)
         try:
-            assert work.parent == Path("/tmp")
+            assert work.parent == Path("/tmp").resolve()
         finally:
             shutil.rmtree(work)
     finally:
