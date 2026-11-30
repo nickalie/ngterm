@@ -55,7 +55,7 @@ class Checkout:
             TOOL_LOG=str(self.log),
             TMPDIR=str(short),
             XDG_CACHE_HOME=str(cache),
-            # the iOS build lock as an outer run holds it: no lockf, which Linux does not have
+            # the iOS build lock as an outer run holds it: the stand-in lockf would end the run, not run the script again
             BUILD_IOS_LOCK_HELD=str(cache / "ngterm" / "build-ios.flock"),
         )
 
