@@ -9,10 +9,20 @@
 //! writer to drain, a read that completed meanwhile is held back and delivered on rollback or handed on by the
 //! release, and a release leaves the pseudoconsole open for its new owner; a shutdown drains the output pipe only of
 //! a console the actor owns, so an actor over a taken-over console that never rolled back reads nothing of it.
+//!
+//! The first write after a resize leads with an inert key-up ([`KEY_UP`]), for the MSYS2 and Cygwin runtime (Git
+//! Bash and its tools): when its console read meets the resize's `WINDOW_BUFFER_SIZE_EVENT`, it lets go of its
+//! input mutex to send `SIGWINCH`, and its console thread can take the event out of the queue meanwhile, so the read
+//! then discards the record after it (`fhandler_console::process_input_message`, `send_winch_maybe` and
+//! `cons_master_thread` in winsup/cygwin/fhandler/console.cc). The key-up is that record. The console host reads the
+//! resize and the input from two pipes on two threads, so a write within [`RESIZE_SETTLE`] of a resize waits out the
+//! rest of it, for the event to come first. Only a console host that asked for win32-input-mode gets the key-up, as
+//! only it reads the sequence.
 
 use std::fs::File;
 use std::io::{self, Read, Write};
 use std::os::windows::io::{AsRawHandle, BorrowedHandle, OwnedHandle, RawHandle};
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Condvar, Mutex, MutexGuard};
 use std::thread::JoinHandle;
 use std::time::{Duration, Instant};
@@ -32,6 +42,14 @@ const READ_BUFFER: usize = 256 * 1024;
 const WAIT_SLICE: Duration = Duration::from_millis(10);
 /// How long the writer sleeps on an empty outbox before it looks again (a fallback: every queued chunk notifies it).
 const IDLE_WAIT: Duration = Duration::from_secs(1);
+/// How long after a resize the console host may take to queue its `WINDOW_BUFFER_SIZE_EVENT` (module docs).
+const RESIZE_SETTLE: Duration = Duration::from_millis(50);
+/// A win32-input-mode key-up with no key and no character, which console programs ignore (module docs).
+const KEY_UP: &[u8] = b"\x1b[0;0;0;0;0;1_";
+/// The most key-ups one write leads with, however many resizes came before it.
+const MAX_KEY_UPS: u8 = 4;
+/// What a console host that reads win32-input-mode writes as it starts.
+const WIN32_INPUT_MODE: &[u8] = b"\x1b[?9001h";
 
 /// What the reader does next.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -74,6 +92,41 @@ struct ReaderState {
     held: Vec<u8>,
 }
 
+/// The resizes the writer has not yet led a write with a key-up for.
+#[derive(Debug)]
+struct Resized {
+    /// The console's size in cells, rows and columns: a resize to it changes nothing.
+    size: (u16, u16),
+    /// Resizes that changed the size since the last write.
+    pending: u8,
+    /// When the last of them went to the console host.
+    at: Instant,
+}
+
+/// Looks for [`WIN32_INPUT_MODE`] in the console's output, across reads.
+#[derive(Debug, Default)]
+struct Win32InputWatch {
+    seen: bool,
+    tail: Vec<u8>,
+}
+
+impl Win32InputWatch {
+    /// Look at the next read; whether the request was seen, in it or before.
+    fn see(&mut self, bytes: &[u8]) -> bool {
+        if self.seen {
+            return true;
+        }
+        self.tail.extend_from_slice(bytes);
+        self.seen = self
+            .tail
+            .windows(WIN32_INPUT_MODE.len())
+            .any(|window| window == WIN32_INPUT_MODE);
+        let keep = self.tail.len().saturating_sub(WIN32_INPUT_MODE.len() - 1);
+        self.tail.drain(..keep);
+        self.seen
+    }
+}
+
 /// What the handles and the two threads share beside the outbox.
 struct Inner {
     reader: Mutex<ReaderState>,
@@ -82,6 +135,9 @@ struct Inner {
     reader_thread: Mutex<Option<JoinHandle<()>>>,
     /// The pseudoconsole: resized here, closed on shutdown, left open (leaked) on release.
     conpty: Mutex<Option<Box<ConPtyMasterPty>>>,
+    resized: Mutex<Resized>,
+    /// The console host asked for win32-input-mode, so it reads [`KEY_UP`].
+    win32_input: AtomicBool,
     input: File,
     output: File,
 }
@@ -89,6 +145,37 @@ struct Inner {
 impl Inner {
     fn reader(&self) -> MutexGuard<'_, ReaderState> {
         lock(&self.reader)
+    }
+
+    fn note_resize(&self, size: Size) {
+        let mut resized = lock(&self.resized);
+        if resized.size == (size.rows, size.cols) {
+            return;
+        }
+        resized.size = (size.rows, size.cols);
+        resized.pending = resized.pending.saturating_add(1).min(MAX_KEY_UPS);
+        resized.at = Instant::now();
+    }
+
+    /// What the next write leads with: a key-up for each resize since the last write, once [`RESIZE_SETTLE`] has
+    /// passed since the last of them (module docs).
+    fn resize_lead(&self) -> Vec<u8> {
+        let mut keys = 0_u8;
+        loop {
+            let mut resized = lock(&self.resized);
+            if resized.pending == 0 {
+                break;
+            }
+            keys = keys.saturating_add(resized.pending).min(MAX_KEY_UPS);
+            resized.pending = 0;
+            let wait = (resized.at + RESIZE_SETTLE).saturating_duration_since(Instant::now());
+            drop(resized);
+            if !self.win32_input.load(Ordering::Acquire) {
+                return Vec::new();
+            }
+            std::thread::sleep(wait);
+        }
+        KEY_UP.repeat(usize::from(keys))
     }
 
     /// Cancel the reader's blocked `ReadFile`, if it is in one; called with the reader's state locked, so the thread
@@ -182,7 +269,9 @@ impl ActorHandle {
     pub fn try_resize(&self, size: Size) -> io::Result<()> {
         let conpty = lock(&self.inner().conpty);
         let conpty = conpty.as_ref().ok_or_else(closed)?;
-        conpty.resize(size.pty()).map_err(|err| crate::pty_error(&err))
+        conpty.resize(size.pty()).map_err(|err| crate::pty_error(&err))?;
+        self.inner().note_resize(size);
+        Ok(())
     }
 
     /// Make the reader look at its [`crate::ReadPause`] again, after it was turned off.
@@ -401,6 +490,7 @@ pub(crate) fn spawn_actor(config: ActorConfig) -> io::Result<ActorHandle> {
         on_exit,
     } = config;
     let Master { conpty, input, output } = master;
+    let size = conpty.get_size().map_or((0, 0), |size| (size.rows, size.cols));
     let shared = Arc::new(Shared::new(on_read, input_limit, initially_quiesced, read_pause));
     let inner = Arc::new(Inner {
         reader: Mutex::new(ReaderState {
@@ -422,6 +512,12 @@ pub(crate) fn spawn_actor(config: ActorConfig) -> io::Result<ActorHandle> {
         reader_changed: Condvar::new(),
         reader_thread: Mutex::new(None),
         conpty: Mutex::new(Some(conpty)),
+        resized: Mutex::new(Resized {
+            size,
+            pending: 0,
+            at: Instant::now(),
+        }),
+        win32_input: AtomicBool::new(false),
         input,
         output,
     });
@@ -432,7 +528,7 @@ pub(crate) fn spawn_actor(config: ActorConfig) -> io::Result<ActorHandle> {
         let (writer_shared, writer_inner) = (Arc::clone(&shared), Arc::clone(&inner));
         std::thread::Builder::new()
             .name(format!("pty-write-{name}"))
-            .spawn(move || write_loop(&writer_shared, &writer_inner.input))
+            .spawn(move || write_loop(&writer_shared, &writer_inner))
     };
     if let Err(err) = writer {
         control.shutdown(&shared);
@@ -472,6 +568,7 @@ fn run_reader(shared: &Shared, inner: &Inner, on_exit: Option<ExitCallback>) {
 /// Read until the pipe ends or the actor is released; returns why it stopped.
 fn read_loop(shared: &Shared, inner: &Inner) -> ExitReason {
     let mut buffer = vec![0_u8; READ_BUFFER];
+    let mut watch = Win32InputWatch::default();
     loop {
         if let Some(reason) = wait_to_read(inner, &shared.read_pause) {
             return reason;
@@ -484,6 +581,9 @@ fn read_loop(shared: &Shared, inner: &Inner) -> ExitReason {
             Ok(read) => match state.mode {
                 Mode::Running => {
                     drop(state);
+                    if watch.see(&buffer[..read]) {
+                        inner.win32_input.store(true, Ordering::Release);
+                    }
                     shared.deliver(&buffer[..read]);
                 }
                 Mode::Quiesced | Mode::Released | Mode::Stopped => state.held.extend_from_slice(&buffer[..read]),
@@ -566,11 +666,16 @@ fn next_chunk(shared: &Shared) -> Option<Vec<u8>> {
     }
 }
 
-/// Write the outbox into the console's input pipe, a chunk at a time, until it closes or a write fails.
-fn write_loop(shared: &Shared, input: &File) {
+/// Write the outbox into the console's input pipe, a chunk at a time, until it closes or a write fails; a chunk
+/// after a resize leads with [`Inner::resize_lead`].
+fn write_loop(shared: &Shared, inner: &Inner) {
     while let Some(chunk) = next_chunk(shared) {
-        let mut writer = input;
-        let result = writer.write_all(&chunk).and_then(|()| writer.flush());
+        let mut writer = &inner.input;
+        let lead = inner.resize_lead();
+        let result = writer
+            .write_all(&lead)
+            .and_then(|()| writer.write_all(&chunk))
+            .and_then(|()| writer.flush());
         shared.outbox().busy = false;
         shared.outbox_changed.notify_all();
         if let Err(err) = result {
@@ -1016,5 +1121,79 @@ mod tests {
         );
         actor.handle.shutdown();
         assert_eq!(actor.stopped(), ExitReason::Shutdown);
+    }
+
+    #[test]
+    fn the_watch_finds_the_win32_input_mode_request_split_across_reads() {
+        let mut watch = Win32InputWatch::default();
+        assert!(!watch.see(b"\x1b[?25l\x1b[?90"));
+        assert!(watch.see(b"01h\x1b[?1004h"));
+        assert!(watch.see(b"later output"));
+        let mut other = Win32InputWatch::default();
+        assert!(!other.see(b"\x1b[?9001l\x1b[?1001h"));
+    }
+
+    /// An actor over test pipes whose console host asked for win32-input-mode.
+    fn win32_input_actor() -> (Started, Pipes) {
+        let (master, pipes) = piped_master();
+        let actor = start(master, |_| {});
+        pipes.feed(WIN32_INPUT_MODE);
+        actor.received(WIN32_INPUT_MODE.len());
+        (actor, pipes)
+    }
+
+    #[test]
+    fn the_first_write_after_a_resize_waits_for_it_to_settle_and_leads_with_a_key_up() {
+        let (actor, pipes) = win32_input_actor();
+        let resized = Instant::now();
+        actor.handle.try_resize(Size::cells(30, 100)).expect("a resize");
+        actor.handle.write_input(b"a").expect("queued");
+        assert_eq!(pipes.written(KEY_UP.len() + 1), [KEY_UP, b"a"].concat());
+        assert!(
+            resized.elapsed() >= RESIZE_SETTLE,
+            "written {:?} after the resize",
+            resized.elapsed()
+        );
+        actor.handle.write_input(b"b").expect("queued");
+        assert_eq!(pipes.written(1), b"b");
+    }
+
+    #[test]
+    fn a_write_long_after_a_resize_leads_with_a_key_up_at_once() {
+        let (actor, pipes) = win32_input_actor();
+        actor.handle.try_resize(Size::cells(30, 100)).expect("a resize");
+        std::thread::sleep(RESIZE_SETTLE * 2);
+        let written = Instant::now();
+        actor.handle.write_input(b"a").expect("queued");
+        assert_eq!(pipes.written(KEY_UP.len() + 1), [KEY_UP, b"a"].concat());
+        assert!(written.elapsed() < RESIZE_SETTLE, "held {:?}", written.elapsed());
+    }
+
+    #[test]
+    fn many_resizes_lead_one_write_with_a_bounded_count_of_key_ups() {
+        let (actor, pipes) = win32_input_actor();
+        for cols in 90..100 {
+            actor.handle.try_resize(Size::cells(30, cols)).expect("a resize");
+        }
+        actor.handle.write_input(b"a").expect("queued");
+        let lead = KEY_UP.repeat(usize::from(MAX_KEY_UPS));
+        assert_eq!(pipes.written(lead.len() + 1), [lead.as_slice(), b"a"].concat());
+    }
+
+    #[test]
+    fn a_resize_to_the_same_size_leads_with_nothing() {
+        let (actor, pipes) = win32_input_actor();
+        actor.handle.try_resize(Size::cells(24, 80)).expect("a resize");
+        actor.handle.write_input(b"a").expect("queued");
+        assert_eq!(pipes.written(1), b"a");
+    }
+
+    #[test]
+    fn a_console_host_without_win32_input_mode_gets_no_key_up() {
+        let (master, pipes) = piped_master();
+        let actor = start(master, |_| {});
+        actor.handle.try_resize(Size::cells(30, 100)).expect("a resize");
+        actor.handle.write_input(b"a").expect("queued");
+        assert_eq!(pipes.written(1), b"a");
     }
 }
