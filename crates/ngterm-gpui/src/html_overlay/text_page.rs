@@ -604,7 +604,8 @@ impl TextPage {
         }
     }
 
-    /// The document built as `load` can take updates: the latest search and the wrap go to it, and a log page's state.
+    /// The document built as `load` can take updates: the latest search goes to it, the wrap when it differs from the
+    /// one the document was built with, and a log page's state.
     fn renderer_ready(&self, load: u64) {
         match &self.follower {
             Some(follower) => {
@@ -1209,6 +1210,43 @@ mod tests {
         assert!(
             channel.last_document().contains(" data-wrap "),
             "a rebuild shows the toggle's wrap"
+        );
+    }
+
+    /// A log page's rebuild carries the wrap the model holds then, and a model change during that build reaches the
+    /// ready renderer, though it matches the wrap of the page's first build.
+    #[test]
+    fn a_log_page_pushes_a_wrap_changed_during_its_rebuild() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("app.log");
+        std::fs::write(&path, "one\n").unwrap();
+        let (overlay, _, _) = static_page(&path, "", 0);
+        let log = ngterm_core::html::text_page::TextLog {
+            tail: 100,
+            follow: false,
+        };
+        let overlay = overlay.with_text_log(Some(log));
+        let channel = Rc::new(Channel::default());
+        let engine: Rc<dyn PageChannel> = channel.clone();
+        let page = TextPage::new(&overlay, Rc::downgrade(&engine), &crate::state::detached_poster()).unwrap();
+        assert!(page.is_log());
+        page.load_document(true);
+        page.message(&ready(&channel.last_document()));
+        page.apply(&wrapped(&overlay, true), true);
+        assert!(channel.take_calls().contains(&"ngtermTextSetWrap(true)".to_owned()));
+
+        page.load_document(false);
+        let rebuilt = channel.last_document();
+        assert!(rebuilt.contains(" data-wrap "), "{rebuilt}");
+        page.apply(&wrapped(&overlay, false), true);
+        assert!(
+            channel.take_calls().is_empty(),
+            "nothing goes into a document still loading"
+        );
+        page.message(&ready(&rebuilt));
+        assert!(
+            channel.take_calls().contains(&"ngtermTextSetWrap(false)".to_owned()),
+            "the wrap the model set during the build reaches the renderer"
         );
     }
 
