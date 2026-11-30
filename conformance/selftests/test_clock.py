@@ -12,7 +12,7 @@ from concurrent.futures import Future
 from contextlib import contextmanager, suppress
 from dataclasses import dataclass
 from pathlib import Path
-from typing import Any, TypeVar
+from typing import Any
 
 import pytest
 from agterm_conformance import clock
@@ -23,8 +23,6 @@ CONFORMANCE = Path(clock.__file__).resolve().parents[1]
 PAUSE = 3.0
 # Room for a loaded host in the child's run time around a stop.
 LATE = 0.4
-T = TypeVar("T")
-E = TypeVar("E", bound=BaseException)
 
 
 class Child:
@@ -325,8 +323,11 @@ class Waits:
         """`started` is a `clock.monotonic()` read before the harness set its deadline. The deadline is at most
         `latest`, as the harness set it before its first wait. A wait asks for the time left after the end of the one
         before it (or `started`) at most, and only a wait that ended before the deadline has a next one. `slack` is the
-        part of a wait that the harness asks past the deadline by design."""
-        assert self.waits, "the harness did not wait"
+        part of a wait that the harness asks past the deadline by design. A deadline that passed before the first wait
+        needs no wait."""
+        if not self.waits:
+            assert clock.monotonic() - started >= timeout, "the harness did not wait"
+            return
         latest = self.waits[0].began + timeout
         before = started
         for index, wait in enumerate(self.waits):
@@ -335,6 +336,13 @@ class Waits:
             if index < len(self.waits) - 1:
                 assert wait.ended < latest, f"wait {index} ended past the deadline and the harness waited again"
             before = wait.ended
+
+
+def test_a_deadline_that_passed_before_the_first_wait_needs_no_wait() -> None:
+    now = clock.monotonic()
+    Waits().assert_end_at(now - 1.0, 1.0)
+    with pytest.raises(AssertionError, match="the harness did not wait"):
+        Waits().assert_end_at(now, 1.0)
 
 
 def test_a_request_with_no_reply_still_times_out_at_its_deadline(
@@ -393,8 +401,8 @@ def killed_at_timeout(
 
         def timed_kill() -> None:
             spans.append(clock.monotonic() - started)
-            waits.assert_end_at(started, timeout)
             kill()
+            waits.assert_end_at(started, timeout)
 
         monkeypatch.setattr(process, "kill", timed_kill)
 
@@ -463,43 +471,36 @@ def text(output: str | bytes | None) -> str:
     return output.decode() if isinstance(output, bytes) else output or ""
 
 
-def times_out_at_deadline(timed_out: Callable[[], T], waits: Waits, timeout: float) -> T:
-    """`timed_out()` ends past `timeout`, never before it, and its waits end at the deadline, as `Waits` says."""
+@contextmanager
+def times_out_at_deadline(waits: Waits, timeout: float) -> Iterator[None]:
+    """The block ends past `timeout`, never before it, and its waits end at the deadline, as `Waits` says."""
     started, wall = clock.monotonic(), time.monotonic()
-    result = timed_out()
+    yield
     assert clock.monotonic() - started >= timeout and time.monotonic() - wall >= timeout
     waits.assert_end_at(started, timeout)
-    return result
 
 
 def test_a_process_wait_a_queue_get_and_a_future_time_out_at_their_deadline(monkeypatch: pytest.MonkeyPatch) -> None:
     import queue
 
-    def raises(error: type[E], call: Callable[[], object]) -> Callable[[], pytest.ExceptionInfo[E]]:
-        def timed_out() -> pytest.ExceptionInfo[E]:
-            with pytest.raises(error) as raised:
-                call()
-            return raised
-
-        return timed_out
-
     with subprocess.Popen([sys.executable, "-c", "import time; time.sleep(30)"]) as process:
         try:
             waits = Waits()
             process.wait = waits.wrap(process.wait, lambda seconds=None: seconds)  # type: ignore[method-assign]
-            raised = times_out_at_deadline(
-                raises(subprocess.TimeoutExpired, lambda: clock.wait_process(process, 0.7)), waits, 0.7
-            )
+            with times_out_at_deadline(waits, 0.7), pytest.raises(subprocess.TimeoutExpired) as raised:
+                clock.wait_process(process, 0.7)
             assert raised.value.timeout == 0.7
         finally:
             process.kill()
         assert clock.wait_process(process, 5) != 0
     waits, empty = Waits(), queue.Queue[object]()
     empty.get = waits.wrap(empty.get, lambda timeout=None: timeout)  # type: ignore[method-assign]
-    times_out_at_deadline(raises(queue.Empty, lambda: clock.queue_get(empty, 0.7)), waits, 0.7)
+    with times_out_at_deadline(waits, 0.7), pytest.raises(queue.Empty):
+        clock.queue_get(empty, 0.7)
     waits = Waits()
     monkeypatch.setattr(clock, "wait_futures", waits.wrap(clock.wait_futures, lambda _futures, seconds: seconds))
-    times_out_at_deadline(raises(TimeoutError, lambda: clock.result(Future(), 0.7)), waits, 0.7)
+    with times_out_at_deadline(waits, 0.7), pytest.raises(TimeoutError):
+        clock.result(Future(), 0.7)
 
 
 class SteppedTime:
