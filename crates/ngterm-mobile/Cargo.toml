@@ -65,6 +65,8 @@ tokio = { workspace = true, features = ["test-util"] }
 # a stand-in far `ngtermctl` the chat's remote lines are run against, and the scratch home, vendor root and stubs
 # of scripts/setup-ios.sh's tests
 tempfile.workspace = true
+# `Pane::stall_next_paint`: a paint that finds the terminal busy, as the IO thread can make it for a moment
+ngterm-term = { path = "../ngterm-term", default-features = false, features = ["screen-read", "test-support"] }
 
 [lints]
 workspace = true

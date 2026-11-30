@@ -423,6 +423,20 @@ fn a_stale_frame_says_so() {
     assert_eq!((decoded.seq, decoded.rows), (0, 0));
 }
 
+/// The handle's frame, asked for again while it is stale, as the apps do: the IO thread can hold a lock for a moment,
+/// and the frame made last (the empty one before the first paint) is then all there is.
+fn fresh_handle_frame(pane: &Pane) -> Decoded {
+    let deadline = Instant::now() + DEADLINE;
+    loop {
+        let decoded = decode(&pane.frame(0).unwrap());
+        if decoded.flags & FRAME_STALE == 0 {
+            return decoded;
+        }
+        assert!(Instant::now() < deadline, "the terminal stayed busy");
+        std::thread::sleep(Duration::from_millis(5));
+    }
+}
+
 #[test]
 fn the_handle_packs_its_current_terminal_and_refuses_with_none() {
     let grid = size(10, 2);
@@ -431,9 +445,15 @@ fn the_handle_packs_its_current_terminal_and_refuses_with_none() {
     assert_eq!(pane.frame(0), Err(PaneInputError::Closed));
 
     let (terminal, _feed, _out) = ngterm_term::Pane::stream(&crate::pane::config(grid, Arc::new(|| {}))).unwrap();
-    slot.install(Arc::new(terminal), grid);
-    let decoded = decode(&pane.frame(0).unwrap());
+    let terminal = Arc::new(terminal);
+    slot.install(Arc::clone(&terminal), grid);
+    let decoded = fresh_handle_frame(&pane);
     assert_eq!((decoded.cols, decoded.rows), (10, 2));
+
+    terminal.stall_next_paint();
+    let stalled = decode(&pane.frame(0).unwrap());
+    assert_eq!(stalled.flags & FRAME_STALE, FRAME_STALE);
+    assert_eq!((stalled.cols, stalled.rows), (10, 2), "the frame made last");
 }
 
 /// The golden fixture's screen: colors, attributes, a wide character, a cluster, a wide cluster, a wrapped row, a bar cursor and a
