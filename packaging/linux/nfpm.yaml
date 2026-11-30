@@ -12,6 +12,10 @@ deb:
   compression: xz
 rpm:
   compression: xz
+# pacman runs no post_install on an upgrade
+archlinux:
+  scripts:
+    postupgrade: packaging/linux/postinstall.sh
 scripts:
   postinstall: packaging/linux/postinstall.sh
   preremove: packaging/linux/preremove.sh
@@ -39,6 +43,10 @@ contents:
   - src: packaging/linux/apparmor/ngterm-release
     dst: /etc/apparmor.d/ngterm-release
     type: config
+  - src: packaging/linux/system-terminfo.sh
+    dst: /opt/ngterm/usr/share/ngterm/system-terminfo.sh
+    file_info:
+      mode: 0755
 overrides:
   deb:
     depends:
@@ -168,6 +176,8 @@ overrides:
       - gstreamer-plugins-libav
   archlinux:
     depends:
+      # the system's xterm-ghostty (packaging/linux/system-terminfo.sh); dropped for Arch Linux ARM, which has none
+      - ghostty-terminfo
       - "wpewebkit>=2.54"
       - gst-plugins-base
       - gst-plugins-good

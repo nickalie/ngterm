@@ -220,6 +220,9 @@ jobs:
           # the packaging tools' API fallback (scripts/lib/fetch-tool.sh): unauthenticated calls hit the shared limit
           GH_TOKEN: ${{ github.token }}
         run: scripts/package-release.sh "$RUNNER_TEMP/stage" "${{ needs.version.outputs.version }}" dist
+      # A root shell in a pane: each package installs beside its distro's terminfo packages, and root finds the entry.
+      - name: Native packages give root xterm-ghostty
+        run: scripts/check-linux-package-terminfo.sh dist
       # The packaged worker on the runtime an install gets, through the real `--install-web-engine` and the pins, with
       # the build's WPE prefix out of reach so nothing falls back to it. The harness runs the worker beside its own
       # target directory and takes its private data home from the variable. The profile is what lets WebKit's sandbox

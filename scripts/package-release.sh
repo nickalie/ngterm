@@ -121,13 +121,8 @@ case "$(host_os)" in
     export PACKAGE_ROOT="$root" PACKAGE_VERSION="$version"
     case "$arch" in x86_64) PACKAGE_ARCH=amd64 ;; aarch64) PACKAGE_ARCH=arm64 ;; *) die "unsupported arch: $arch" ;; esac
     export PACKAGE_ARCH
-    python3 - "$NATIVE_ROOT/packaging/linux/nfpm.yaml" "$work/nfpm.yaml" <<'PY'
-import os
-import pathlib
-import sys
-
-pathlib.Path(sys.argv[2]).write_text(os.path.expandvars(pathlib.Path(sys.argv[1]).read_text()))
-PY
+    [[ -f "$root/usr/share/terminfo/x/xterm-ghostty" ]] || die "the stage has no compiled xterm-ghostty for the packages"
+    python3 "$NATIVE_ROOT/scripts/render-nfpm-config.py" "$NATIVE_ROOT/packaging/linux/nfpm.yaml" "$work/nfpm.yaml"
     sha_var="NFPM_${key}_SHA256"
     nfpm_arch="$arch"
     [[ "$arch" != aarch64 ]] || nfpm_arch=arm64

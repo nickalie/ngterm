@@ -5,6 +5,7 @@ set -eu
 case "${1:-}" in
   upgrade|1) exit 0 ;;
 esac
+/opt/ngterm/usr/share/ngterm/system-terminfo.sh remove
 if [ "$(cat /sys/module/apparmor/parameters/enabled 2>/dev/null || true)" = Y ] \
   && command -v apparmor_parser >/dev/null 2>&1 \
   && [ -f /etc/apparmor.d/ngterm-release ]; then

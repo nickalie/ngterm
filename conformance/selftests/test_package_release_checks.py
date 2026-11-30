@@ -151,3 +151,26 @@ def test_rpm_requires_every_host_library() -> None:
     assert {"libxkbcommon.so.0", "libglib-2.0.so.0", "libgio-2.0.so.0"} <= set(hosts)
     missing = [name for name in hosts if not any(entry.startswith(f"{name}(") for entry in required)]
     assert not missing, missing
+
+
+def render_nfpm_config(arch: str) -> dict:
+    environ = {"PACKAGE_ROOT": "/stage", "PACKAGE_VERSION": "1.2.3", "PACKAGE_ARCH": arch, "PATH": os.environ["PATH"]}
+    result = run("python3", REPO / "scripts/render-nfpm-config.py", REPO / "packaging/linux/nfpm.yaml", "/dev/stdout",
+                 env=environ)
+    assert result.returncode == 0, result.stderr
+    return yaml.safe_load(result.stdout)
+
+
+@pytest.mark.parametrize(("arch", "depends"), [("amd64", True), ("arm64", False)])
+def test_only_arch_linux_takes_xterm_ghostty_from_ghostty_terminfo(arch: str, depends: bool) -> None:
+    # Arch Linux ARM packages no Ghostty, so an arm64 package that needs ghostty-terminfo could not install there.
+    config = render_nfpm_config(arch)
+    assert config["arch"] == arch and config["version"] == "1.2.3"
+    assert ("ghostty-terminfo" in config["overrides"]["archlinux"]["depends"]) == depends
+    assert {"src": "/stage/", "dst": "/opt/ngterm", "type": "tree"} in config["contents"]
+
+
+def test_native_packages_own_no_terminfo_entry() -> None:
+    # Arch's ghostty-terminfo, openSUSE's terminfo-ghostty and ncurses-term own these paths: system-terminfo.sh copies.
+    config = render_nfpm_config("amd64")
+    assert not [item for item in config["contents"] if item["dst"].startswith("/usr/share/terminfo")]
