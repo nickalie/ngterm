@@ -144,7 +144,8 @@ check "smoke preserves an existing UI filter and succeeds" test "$status" -eq 0
 check "smoke preserves an existing UI filter" \
   test "$out" = "$smoke"$'\n'"$full -only-testing:NgTermUITests/SettingsTests"
 status=0
-(cd "$source_root" && run idle) >"$work/out" 2>"$work/err" || status=$?
+# off CI, though the lint workflow runs this on CI
+(unset GITHUB_ACTIONS && cd "$source_root" && run idle) >"$work/out" 2>"$work/err" || status=$?
 check "idle waits that timed out do not fail the UI plan" test "$status" -eq 0
 check "idle waits that timed out are counted per test" \
   grep -q 'timed out 2 times.*testA\]: 2' <(tr '\n' ' ' <"$work/err")
