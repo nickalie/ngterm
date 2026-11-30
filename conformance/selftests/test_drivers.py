@@ -254,6 +254,19 @@ def test_click_and_text_resolve_an_id_or_take_an_element() -> None:
     assert driver.text("add-session") == "label"
 
 
+def test_click_presses_the_live_element_behind_a_stale_snapshot() -> None:
+    old = Element("add-session", "button", "New Session", handle="old")
+    new = Element("add-session", "button", "New Session", handle="new")
+    driver = FakeDriver([new])
+    driver.click(old)
+    assert [element.handle for element in driver.pressed] == ["new"]
+    assert driver.frame(old) == (10, 20, 100, 40), "the press and the frame take one element"
+    driver.elements = []
+    with pytest.raises(ElementNotFound):
+        driver.click(old)
+    assert len(driver.pressed) == 1
+
+
 def test_texts_resolve_an_id_and_leave_out_blanks() -> None:
     shown = Element("add-session", "group", value="Disconnected: box. Retrying.")
     blank = Element("session-row", "group", value="")

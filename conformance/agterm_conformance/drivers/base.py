@@ -254,7 +254,14 @@ class Driver(ABC):
 
     @action
     def click(self, target: str | Element) -> None:
-        self._press_element(self._resolve(target))
+        """The accessibility press on the live element behind `target`, as the pointer actions take it: a snapshot of a
+        control the app drew again (a hover-only button the tree showed on the row the pointer left) presses the one
+        drawn now, as `frame` reads it."""
+        if isinstance(target, str):
+            self._press_element(self.find(target))
+            return
+        wanted = _describe(target)
+        self._press_element(self._wait(lambda: self._pointer_element(target, enabled=False), f"live {wanted}", None))
 
     @action
     def text(self, target: str | Element) -> str:
