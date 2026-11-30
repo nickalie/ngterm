@@ -144,7 +144,7 @@ fn close_after_load() -> String {
 
 /// The longest wait of a held `window.close()` for its page's load ([`close_after_load`]).
 #[cfg(not(target_os = "macos"))]
-const CLOSE_HOLD_MS: u32 = 2000;
+pub(super) const CLOSE_HOLD_MS: u32 = 2000;
 
 /// Host-specific transports are selected explicitly, so edits to the Windows setup cannot disable macOS.
 fn transport() -> &'static str {

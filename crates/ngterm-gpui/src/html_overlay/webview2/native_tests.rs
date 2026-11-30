@@ -1092,6 +1092,7 @@ fn close_while_loading(parent: isize, environment: &ICoreWebView2Environment, di
 /// server takes the connection and never answers.
 fn close_while_a_subresource_stalls(parent: isize, environment: &ICoreWebView2Environment, dir: &Path) {
     let stalled = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+    stalled.set_nonblocking(true).unwrap();
     let image = format!("http://{}/stalled.png", stalled.local_addr().unwrap());
     let reports = Rc::new(RefCell::new(Vec::new()));
     let mut closing = spec(parent, dir, &reports);
@@ -1105,9 +1106,25 @@ fn close_while_a_subresource_stalls(parent: isize, environment: &ICoreWebView2En
         "<title>Stalled</title><img src='{image}'><script>window.close()</script>"
     ));
     let native = Native::create(&closing).unwrap();
+    let started = Instant::now();
     native.load_url(&scheme::text_address(uuid::Uuid::new_v4()));
-    take_report(&reports, |r| matches!(r, Report::CloseRequested));
-    drop(stalled);
+    let mut connection = None;
+    pump_until(|| {
+        connection = connection.take().or_else(|| stalled.accept().ok());
+        connection.is_some() && reports.borrow().contains(&Report::CloseRequested)
+    });
+    let held = started.elapsed();
+    let reports = reports.borrow();
+    let close = reports.iter().position(|r| r == &Report::CloseRequested).unwrap();
+    assert!(
+        !reports[..close]
+            .iter()
+            .any(|r| matches!(r, Report::Completed { success: true, .. })),
+        "{reports:?}"
+    );
+    let limit = Duration::from_millis(super::super::bridge::CLOSE_HOLD_MS.into());
+    assert!(held >= limit && held < limit * 3, "{held:?}");
+    drop(connection);
 }
 
 struct Fixture {
