@@ -1089,10 +1089,10 @@ fn close_while_loading(parent: isize, environment: &ICoreWebView2Environment, di
 }
 
 /// A load that a stalled subresource holds open does not hold the page's own close past its limit: the image's
-/// server takes the connection and never answers.
+/// server never answers. The image does not always connect before the limit: with the system's proxy auto-detection
+/// on, the browser holds the request until a new profile's WPAD detection ends, and that took up to 3 s on CI.
 fn close_while_a_subresource_stalls(parent: isize, environment: &ICoreWebView2Environment, dir: &Path) {
     let stalled = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
-    stalled.set_nonblocking(true).unwrap();
     let image = format!("http://{}/stalled.png", stalled.local_addr().unwrap());
     let reports = Rc::new(RefCell::new(Vec::new()));
     let mut closing = spec(parent, dir, &reports);
@@ -1108,11 +1108,7 @@ fn close_while_a_subresource_stalls(parent: isize, environment: &ICoreWebView2En
     let native = Native::create(&closing).unwrap();
     let started = Instant::now();
     native.load_url(&scheme::text_address(uuid::Uuid::new_v4()));
-    let mut connection = None;
-    pump_until(|| {
-        connection = connection.take().or_else(|| stalled.accept().ok());
-        connection.is_some() && reports.borrow().contains(&Report::CloseRequested)
-    });
+    pump_until(|| reports.borrow().contains(&Report::CloseRequested));
     let held = started.elapsed();
     let reports = reports.borrow();
     let close = reports.iter().position(|r| r == &Report::CloseRequested).unwrap();
@@ -1124,7 +1120,7 @@ fn close_while_a_subresource_stalls(parent: isize, environment: &ICoreWebView2En
     );
     let limit = Duration::from_millis(super::super::bridge::CLOSE_HOLD_MS.into());
     assert!(held >= limit && held < limit * 3, "{held:?}");
-    drop(connection);
+    drop(stalled);
 }
 
 struct Fixture {
