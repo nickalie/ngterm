@@ -75,6 +75,9 @@ pub struct ControlTree {
     /// The server a remote window mirrors and its connection; absent for a local window.
     #[serde(default)]
     pub remote: Option<ControlRemoteWindow>,
+    /// How many viewers mirror the projected window as a remote window; absent at none.
+    #[serde(default)]
+    pub catalog_viewers: Option<i64>,
     /// The live-sessions reset state (`live.reset`'s read-back), app-wide.
     #[serde(default)]
     pub live_reset: Option<Value>,
@@ -111,6 +114,9 @@ pub struct ControlWorkspaceNode {
     /// The row parts the tint colors; present exactly when `tint` is.
     #[serde(default)]
     pub tint_on: Option<Vec<String>>,
+    /// True for the window's root container of top-level sessions; absent for a named workspace.
+    #[serde(default)]
+    pub root: Option<bool>,
     pub sessions: Vec<ControlSessionNode>,
 }
 
@@ -190,6 +196,12 @@ pub struct ControlSessionNode {
     /// True while a remote window row's scratch is the server's; absent otherwise.
     #[serde(default)]
     pub scratch_backed: Option<bool>,
+    /// A server scratch's mail address, while its pane is absent here; absent otherwise.
+    #[serde(default, rename = "scratchPaneID")]
+    pub scratch_pane_id: Option<String>,
+    /// That server scratch's unacked message count; absent otherwise.
+    #[serde(default)]
+    pub scratch_pending_messages: Option<i64>,
     /// The asks, picks, pages and jobs the session holds for a presenter; absent when there are none.
     #[serde(default)]
     pub interactions: Option<Vec<ControlInteraction>>,
@@ -230,6 +242,9 @@ pub struct ControlSessionNode {
     /// Epoch seconds.
     #[serde(default)]
     pub status_changed_at: Option<f64>,
+    /// The panes still reporting `active` (`left`, `right`, `scratch`), whatever the row shows; absent when unset.
+    #[serde(default)]
+    pub active_panes: Option<Vec<String>>,
     /// When the session was last selected, as epoch seconds; absent before any selection was recorded.
     #[serde(default)]
     pub last_selected_at: Option<f64>,
@@ -276,6 +291,9 @@ pub struct ControlSessionNode {
     pub presentation: Option<ControlPresentationNode>,
     #[serde(default)]
     pub presenters: Option<ControlPresentersNode>,
+    /// True while an attached top-level row holds its origin's companion list and attaches new ones; absent otherwise.
+    #[serde(default)]
+    pub follows_companions: Option<bool>,
     #[serde(default)]
     pub remote_overlays: Option<Vec<ControlRemoteOverlayNode>>,
     #[serde(default)]
@@ -321,6 +339,8 @@ impl ControlSessionNode {
             ended: None,
             pending: None,
             scratch_backed: None,
+            scratch_pane_id: None,
+            scratch_pending_messages: None,
             interactions: None,
             context: None,
             info: None,
@@ -340,6 +360,7 @@ impl ControlSessionNode {
             status_color: None,
             status_shape: None,
             status_changed_at: None,
+            active_panes: None,
             last_selected_at: None,
             tint: None,
             tint_on: None,
@@ -358,6 +379,7 @@ impl ControlSessionNode {
             remote_session_id: None,
             presentation: None,
             presenters: None,
+            follows_companions: None,
             remote_overlays: None,
             html_overlays: None,
             hidden_overlays: None,
@@ -728,6 +750,7 @@ mod tests {
         node.status_color = Some(String::new());
         node.status_shape = Some(String::new());
         node.status_changed_at = Some(1.0);
+        set_v045_fields(&mut node);
         set_selection_tint_and_companion_fields(&mut node);
         node.background = Some(json!({}));
         node.pane_backgrounds = Some(json!({}));
@@ -778,6 +801,15 @@ mod tests {
         node.remote_session_id = Some(String::new());
     }
 
+    /// The v0.45 fields: the server scratch's two after `scratchBacked`, `activePanes` after `statusChangedAt` and
+    /// `followsCompanions` after `presenters`.
+    fn set_v045_fields(node: &mut ControlSessionNode) {
+        node.scratch_pane_id = Some("T".to_owned());
+        node.scratch_pending_messages = Some(2);
+        node.active_panes = Some(vec!["left".to_owned()]);
+        node.follows_companions = Some(true);
+    }
+
     /// The v0.39 fields between `statusChangedAt` and `background`.
     fn set_selection_tint_and_companion_fields(node: &mut ControlSessionNode) {
         node.last_selected_at = Some(2.0);
@@ -789,7 +821,7 @@ mod tests {
     }
 
     /// The catalog's `field:tree.session.*` order (upstream's `backedByZmx` is `backedByLive` here).
-    const SESSION_FIELDS: [&str; 67] = [
+    const SESSION_FIELDS: [&str; 71] = [
         "id",
         "name",
         "cwd",
@@ -820,6 +852,8 @@ mod tests {
         "ended",
         "pending",
         "scratchBacked",
+        "scratchPaneID",
+        "scratchPendingMessages",
         "interactions",
         "context",
         "commandWait",
@@ -836,6 +870,7 @@ mod tests {
         "statusColor",
         "statusShape",
         "statusChangedAt",
+        "activePanes",
         "lastSelectedAt",
         "tint",
         "tintOn",
@@ -854,6 +889,7 @@ mod tests {
         "remoteSessionID",
         "presentation",
         "presenters",
+        "followsCompanions",
         "remoteOverlays",
         "htmlOverlays",
         "hiddenOverlays",
@@ -893,6 +929,7 @@ mod tests {
                 detached_workspaces: None,
                 operations: None,
             }),
+            catalog_viewers: Some(2),
             live_reset: Some(json!({})),
             index_unsaved: Some(true),
             snapshot_unsaved: Some(true),
@@ -925,6 +962,7 @@ mod tests {
                 "askPending",
                 "app",
                 "remote",
+                "catalogViewers",
                 "liveReset",
                 "indexUnsaved",
                 "snapshotUnsaved",
@@ -949,6 +987,7 @@ mod tests {
             collapsed: Some(true),
             tint: Some("blue".to_owned()),
             tint_on: Some(vec!["icon".to_owned(), "name".to_owned()]),
+            root: Some(true),
             sessions: vec![],
         };
         let value = serde_json::to_value(&node).unwrap();
@@ -962,6 +1001,7 @@ mod tests {
                 "collapsed",
                 "tint",
                 "tintOn",
+                "root",
                 "sessions"
             ]
         );
@@ -970,6 +1010,7 @@ mod tests {
         node.tint_on = None;
         node.focused = None;
         node.collapsed = None;
+        node.root = None;
         let plain = serde_json::to_value(&node).unwrap();
         assert_eq!(keys(&plain), ["id", "name", "active", "sessions"]);
     }

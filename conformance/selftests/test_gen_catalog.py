@@ -573,13 +573,13 @@ def test_reads_the_tag_with_git_archive_without_touching_the_checkout(
 
 def test_the_committed_catalog_parses_and_names_its_tag() -> None:
     data = yaml.safe_load((TOOLS.parent / "catalog.yaml").read_text())
-    assert data["upstream"] == "v0.42.3"
-    assert len(data["commands"]) == 146
+    assert data["upstream"] == "v0.45.0"
+    assert len(data["commands"]) == 156
     assert data["cli"]["session wait"] == {"status": "uncovered", "uses": ["events.read", "window.list", "tree"]}
     assert data["cli"]["session new"] == {
         "status": "uncovered",
         "wire": "session.new",
-        "variants": {"--parent": "session.companion.new"},
+        "variants": {"--parent": "session.companion.new", "--remote": "session.remote.new"},
     }
     assert data["commands"]["session.overlay.page.serve"]["mode"] == "page-serve-stream"
     assert set(gc.GENERATED_SECTIONS) | {"upstream", "behaviors", "exemptions"} == set(data)
@@ -853,8 +853,8 @@ def test_ui_ids_path_can_be_given(mini: Path, tmp_path: Path) -> None:
 
 def test_the_committed_ui_ids_parse_and_name_their_tag() -> None:
     data = yaml.safe_load((TOOLS.parent / "ui-ids.yaml").read_text())
-    assert data["upstream"] == "v0.42.3"
-    assert len(data["ids"]) == 117
+    assert data["upstream"] == "v0.45.0"
+    assert len(data["ids"]) == 121
     assert len(data["manual"]) == 17
     assert data["ids"]["ask-choice-{id}"]["at"] == ["agterm/Views/AskFormViews.swift:435"]
     assert all(entry["site"].startswith("agterm/") for entry in data["manual"].values())

@@ -92,6 +92,7 @@ pub(crate) fn window_nodes(core: &Core) -> Vec<ControlWindowNode> {
                 zoomed: live.map(|state| state.zoomed),
                 minimized: live.map(|state| state.minimized.unwrap_or(false)),
                 remote: core.remote_window_node(info.id),
+                catalog_viewers: None,
             }
         })
         .collect()

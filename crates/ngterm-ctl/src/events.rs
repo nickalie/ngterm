@@ -402,6 +402,17 @@ fn format_human(event: &ControlEvent, zone: Zone) -> String {
             payload.from.as_deref().unwrap_or("-"),
             payload.message_id.as_deref().unwrap_or("-")
         ),
+        EventKind::OpenerRun => format!(
+            "{time} {kind} {name} {} selector={} path={}{}",
+            payload.pane.as_deref().unwrap_or("-"),
+            payload.selector.as_deref().unwrap_or("-"),
+            payload.path.as_deref().unwrap_or("-"),
+            payload
+                .host
+                .as_ref()
+                .map(|host| format!(" host={host}"))
+                .unwrap_or_default()
+        ),
         EventKind::Notify => format!(
             "{time} {kind} {name} {}: {}",
             payload.title.as_deref().unwrap_or(name),
@@ -868,6 +879,21 @@ mod tests {
             (
                 json!({"kind": "pane.focused", "payload": {"name": "api", "pane": "left"}}),
                 "00:00:00 pane.focused api left pane-id=-",
+            ),
+        ]);
+    }
+
+    /// Upstream's `openerRun` line: the pane, the rule's selector and the file, and the host only when one is set.
+    #[test]
+    fn the_human_form_of_opener_run_names_the_rule_and_the_file() {
+        assert_human_forms([
+            (
+                json!({"kind": "opener.run", "payload": {"name": "api", "pane": "right", "selector": "*.md", "path": "/tmp/a.md"}}),
+                "00:00:00 opener.run api right selector=*.md path=/tmp/a.md",
+            ),
+            (
+                json!({"kind": "opener.run", "payload": {"name": "api", "host": "box"}}),
+                "00:00:00 opener.run api - selector=- path=- host=box",
             ),
         ]);
     }

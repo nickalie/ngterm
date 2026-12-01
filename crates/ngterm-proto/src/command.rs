@@ -43,6 +43,7 @@ pub enum Group {
     Live,
     Catalog,
     Agent,
+    Update,
 }
 
 /// Declares one group's command enum, each variant with its full dotted wire name.
@@ -130,6 +131,8 @@ group_commands!(
         New = "session.new",
         Duplicate = "session.duplicate",
         Close = "session.close",
+        Terminate = "session.terminate",
+        Undo = "session.undo",
         Select = "session.select",
         Go = "session.go",
         Rename = "session.rename",
@@ -145,11 +148,15 @@ group_commands!(
         Restore = "session.restore",
         Collapse = "session.collapse",
         CompanionNew = "session.companion.new",
+        // a session on another host, attached here: its own command, so an older app refuses it
+        RemoteNew = "session.remote.new",
         CompanionPage = "session.companion.page",
         // a top-level page session: its own command, so an older app refuses it
         Page = "session.page",
         CompanionDuplicate = "session.companion.duplicate",
         CompanionConvert = "session.companion.convert",
+        CompanionMove = "session.companion.move",
+        CompanionPromote = "session.companion.promote",
         // a viewer asking for one attachment of a page companion: a single-use token for `session.overlay.page.serve`
         // plus what the page shows
         CompanionPageAttach = "session.companion.page.attach",
@@ -165,6 +172,7 @@ group_commands!(
         Resize = "session.resize",
         Copy = "session.copy",
         Paste = "session.paste",
+        PasteText = "session.paste.text",
         SelectAll = "session.selectall",
         Text = "session.text",
         Search = "session.search",
@@ -183,7 +191,9 @@ group_commands!(
         OverlayFollow = "session.overlay.follow",
         OverlaySearch = "session.overlay.search",
         OverlayChanges = "session.overlay.changes",
+        OverlayFiles = "session.overlay.files",
         OverlayWrap = "session.overlay.wrap",
+        OverlayExpand = "session.overlay.expand",
         OverlayJobRun = "session.overlay.job.run",
         OverlayPageServe = "session.overlay.page.serve",
         HudOpen = "session.hud.open",
@@ -264,6 +274,8 @@ group_commands!(
         List = "live.list",
         Prune = "live.prune",
         Kill = "live.kill",
+        // `live.kill` pinned to a pane token: its own verb, so an app predating the pin refuses it as unknown
+        KillPane = "live.kill.pane",
         Reset = "live.reset",
         Tree = "live.tree",
         Attach = "live.attach",
@@ -276,6 +288,11 @@ group_commands!(
 group_commands!(
     /// `catalog.*`: the headless server's catalog stream and its operation receipts.
     CatalogCmd { Subscribe = "catalog.subscribe", Op = "catalog.op" }
+);
+
+group_commands!(
+    /// `update.*`: the app's update check.
+    UpdateCmd { Check = "update.check" }
 );
 
 group_commands!(
@@ -313,6 +330,7 @@ pub enum Command {
     Live(LiveCmd),
     Catalog(CatalogCmd),
     Agent(AgentCmd),
+    Update(UpdateCmd),
 }
 
 impl Command {
@@ -346,6 +364,7 @@ impl Command {
             Self::Live(c) => c.into(),
             Self::Catalog(c) => c.into(),
             Self::Agent(c) => c.into(),
+            Self::Update(c) => c.into(),
         }
     }
 
@@ -379,6 +398,7 @@ impl Command {
             Self::Live(_) => Group::Live,
             Self::Catalog(_) => Group::Catalog,
             Self::Agent(_) => Group::Agent,
+            Self::Update(_) => Group::Update,
         }
     }
 
@@ -408,6 +428,7 @@ impl Command {
         all.extend(LiveCmd::iter().map(Self::Live));
         all.extend(CatalogCmd::iter().map(Self::Catalog));
         all.extend(AgentCmd::iter().map(Self::Agent));
+        all.extend(UpdateCmd::iter().map(Self::Update));
         all
     }
 }
@@ -475,6 +496,7 @@ impl FromStr for Command {
             Group::Live => LiveCmd::from_str(name).ok().map(Self::Live),
             Group::Catalog => CatalogCmd::from_str(name).ok().map(Self::Catalog),
             Group::Agent => AgentCmd::from_str(name).ok().map(Self::Agent),
+            Group::Update => UpdateCmd::from_str(name).ok().map(Self::Update),
         };
         command.ok_or_else(|| UnknownCommand(name.to_owned()))
     }
@@ -550,6 +572,21 @@ mod tests {
     }
 
     #[test]
+    fn parses_the_v045_wire_names() {
+        assert_eq!(
+            "session.paste.text".parse(),
+            Ok(Command::Session(SessionCmd::PasteText))
+        );
+        assert_eq!(
+            "session.companion.promote".parse(),
+            Ok(Command::Session(SessionCmd::CompanionPromote))
+        );
+        assert_eq!("live.kill.pane".parse(), Ok(Command::Live(LiveCmd::KillPane)));
+        assert_eq!("update.check".parse(), Ok(Command::Update(UpdateCmd::Check)));
+        assert!("update".parse::<Command>().is_err());
+    }
+
+    #[test]
     fn refuses_names_outside_the_protocol() {
         for name in [
             "",
@@ -576,7 +613,7 @@ mod tests {
     #[test]
     fn every_command_round_trips_through_its_wire_name() {
         let all = Command::all();
-        assert_eq!(all.len(), 151);
+        assert_eq!(all.len(), 161);
         for command in all {
             assert_eq!(command.wire_name().parse(), Ok(command));
             assert_eq!(
@@ -587,8 +624,8 @@ mod tests {
     }
 
     #[test]
-    fn has_twenty_six_groups() {
-        assert_eq!(Group::iter().count(), 26);
+    fn has_twenty_seven_groups() {
+        assert_eq!(Group::iter().count(), 27);
     }
 
     #[test]

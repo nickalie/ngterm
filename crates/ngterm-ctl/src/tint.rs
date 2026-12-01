@@ -73,6 +73,11 @@ pub struct TintCreateOptions {
 }
 
 impl TintCreateOptions {
+    /// Whether a creation tint or its placement was given.
+    pub const fn is_set(&self) -> bool {
+        self.tint.is_some() || self.tint_on.is_some()
+    }
+
     /// Checks the creation tint (upstream's `TintCreateOptions.validate`): a placement needs a color.
     pub fn validate(&self) -> Result<(), String> {
         let Some(tint) = &self.tint else {

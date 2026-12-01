@@ -472,3 +472,20 @@ def test_the_wheel_scrolls_a_settings_tab(seeded, ui_for):
     finally:
         ui.scroll("settings-inactive-pane-mute", -30)
     wait_until(lambda: abs(ui.frame("settings-font-family")[1] - top) <= 1, timeout=ui.timeout)
+
+
+@pytest.mark.since("0.45.0")
+@pytest.mark.covers("ui:settings-confirm-quit")
+def test_confirm_quit_toggle_persists(seeded, ui_for):
+    """On by default with no key stored; off stores false, as the quit alert's "Don't ask again" does."""
+    ui = ui_for(seeded)
+    _open(ui, "General")
+    toggle = "settings-confirm-quit"
+    ui.click(ui.find(toggle, role="checkbox", value=1))
+    try:
+        wait_until(lambda: _settings(seeded).get("confirmQuit") is False)
+        ui.find(toggle, role="checkbox", value=0)
+    finally:
+        # The module's instance outlives a failed attempt: the toggle goes back on whatever was stored.
+        ui.click(ui.find(toggle, role="checkbox", value=0))
+    wait_until(lambda: "confirmQuit" not in _settings(seeded))

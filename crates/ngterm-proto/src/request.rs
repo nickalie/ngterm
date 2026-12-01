@@ -101,6 +101,9 @@ pub struct Args {
     pub panes: Option<Vec<String>>,
     /// The target session's scratch identity, or `none`, when the operation was decided.
     pub scratch: Option<String>,
+    /// The caller attaches a pane this command creates, so a headless server holds its command until that attach; an
+    /// app with windows ignores it.
+    pub attach_pending: Option<bool>,
     /// How many seconds an `ask.open` or `pick.open` waits for an answer before its origin cancels it.
     pub timeout: Option<f64>,
     /// The offer token a `session.overlay.job.run` helper claims its job with.
@@ -122,6 +125,8 @@ pub struct Args {
     pub minimized: Option<bool>,
     pub force: Option<bool>,
     pub host: Option<String>,
+    /// `window.remote.open` and `session.remote.new`: the origin's window, an id or unique prefix there.
+    pub origin_window: Option<String>,
     pub no_select: Option<bool>,
     pub text: Option<String>,
     pub select: Option<bool>,
@@ -148,6 +153,10 @@ pub struct Args {
     pub identity: Option<String>,
     pub ack: Option<bool>,
     pub ids: Option<Vec<String>>,
+    /// The top-level session `session.companion.move` puts the target companion under.
+    pub parent: Option<String>,
+    /// The companion's slot among the new parent's companions for `session.companion.move`; absent appends.
+    pub index: Option<i64>,
     pub after: Option<String>,
     pub before: Option<String>,
     pub run: Option<String>,
@@ -535,6 +544,46 @@ mod tests {
         let keys: Vec<&str> = map.keys().map(String::as_str).collect();
         assert_eq!(keys, ["targets", "undoable", "collapsed", "tint", "tintOn", "mode"]);
         assert_eq!(serde_json::to_string(&Args::default()).unwrap(), "{}");
+    }
+
+    /// The v0.45 args keep upstream's wire names: `attachPending` after `scratch`, `originWindow` after `host`, and
+    /// `parent` and `index` after `ids`.
+    #[test]
+    fn v045_args_round_trip_in_upstreams_order() {
+        let wire = json!({
+            "cmd": "session.companion.move",
+            "target": "c",
+            "args": {"scratch": "none", "attachPending": true, "host": "box", "originWindow": "W", "ids": ["m"],
+                     "parent": "P", "index": 2}
+        });
+        let request: Request = serde_json::from_value(wire.clone()).unwrap();
+        let args = request.args.clone().unwrap();
+        assert_eq!(
+            (
+                args.attach_pending,
+                args.origin_window.as_deref(),
+                args.parent.as_deref(),
+                args.index
+            ),
+            (Some(true), Some("W"), Some("P"), Some(2))
+        );
+        assert_eq!(serde_json::to_value(&request).unwrap(), wire);
+        let Value::Object(map) = serde_json::to_value(args).unwrap() else {
+            panic!("args is not an object")
+        };
+        let keys: Vec<&str> = map.keys().map(String::as_str).collect();
+        assert_eq!(
+            keys,
+            [
+                "scratch",
+                "attachPending",
+                "host",
+                "originWindow",
+                "ids",
+                "parent",
+                "index"
+            ]
+        );
     }
 
     /// Upstream's `ControlArgs` declares the operation fields first.

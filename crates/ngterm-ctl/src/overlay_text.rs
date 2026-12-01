@@ -242,6 +242,106 @@ impl RequestCommand for Changes {
     }
 }
 
+/// `ngtermctl session overlay files --go N|PATH`: the file rides the wire as `to`.
+#[derive(Debug, clap::Args)]
+#[command(
+    about = "Jump a diff page to one of its files.",
+    long_about = "A file is named by its number from 1 or by its path as the page's file list shows it. The jump \
+                  prints the file it reached as N of M: path; tree reads the file in view as \
+                  htmlOverlays[].text.files."
+)]
+pub struct Files {
+    #[arg(
+        long,
+        help = "The file to show: its number from 1, or its path as the page lists it."
+    )]
+    go: String,
+
+    #[arg(long, help = PANE_HELP)]
+    pane: Option<String>,
+
+    #[command(flatten)]
+    target: TargetOptions,
+
+    #[command(flatten)]
+    options: ClientOptions,
+}
+
+impl RequestCommand for Files {
+    fn options(&self) -> &BasicOptions {
+        &self.options.basic
+    }
+
+    fn validate(&self) -> Result<(), String> {
+        if self.go.is_empty() {
+            return Err("--go needs a file number or path".to_owned());
+        }
+        validate_overlay_pane(self.pane.as_deref())
+    }
+
+    fn make_request(&self) -> Request {
+        let args = Args {
+            pane: self.pane.clone(),
+            to: Some(self.go.clone()),
+            ..Args::default()
+        };
+        session_request(
+            SessionCmd::OverlayFiles,
+            Some(self.target.target.clone()),
+            Some(args),
+            &self.options,
+        )
+    }
+}
+
+/// `ngtermctl session overlay expand on|off|toggle [--pane PANE]`.
+#[derive(Debug, clap::Args)]
+#[command(
+    about = "Lay a JSON Lines page's records out over indented rows, show them as written, or toggle.",
+    long_about = "Acts on a .jsonl or .ndjson text page, not a log page. Prints the state left behind, expanded or \
+                  collapsed; tree reads it as htmlOverlays[].text.expand."
+)]
+pub struct Expand {
+    #[arg(help = "on, off or toggle.")]
+    mode: String,
+
+    #[arg(long, help = PANE_HELP)]
+    pane: Option<String>,
+
+    #[command(flatten)]
+    target: TargetOptions,
+
+    #[command(flatten)]
+    options: ClientOptions,
+}
+
+impl RequestCommand for Expand {
+    fn options(&self) -> &BasicOptions {
+        &self.options.basic
+    }
+
+    fn validate(&self) -> Result<(), String> {
+        if !["on", "off", "toggle"].contains(&self.mode.as_str()) {
+            return Err("mode must be on, off or toggle".to_owned());
+        }
+        validate_overlay_pane(self.pane.as_deref())
+    }
+
+    fn make_request(&self) -> Request {
+        let args = Args {
+            mode: Some(self.mode.clone()),
+            pane: self.pane.clone(),
+            ..Args::default()
+        };
+        session_request(
+            SessionCmd::OverlayExpand,
+            Some(self.target.target.clone()),
+            Some(args),
+            &self.options,
+        )
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use std::ffi::OsString;
@@ -384,5 +484,41 @@ mod tests {
         ] {
             assert_eq!(outcome(argv), Err(error.to_owned()), "{argv:?}");
         }
+    }
+
+    /// Upstream's `OverlayCommandsTests` files cases: the file rides the wire as `to`, and an empty one is refused.
+    #[test]
+    fn files_sends_the_file_as_to_and_refuses_an_empty_one() {
+        assert_eq!(
+            request(&["files", "--go", "2", "--pane", "right", "--target", "s"]),
+            json!({"cmd": "session.overlay.files", "target": "s", "args": {"pane": "right", "to": "2"}})
+        );
+        assert_eq!(
+            request(&["files", "--go", "src/a.rs", "--window", "w"]),
+            json!({"cmd": "session.overlay.files", "target": "active", "args": {"to": "src/a.rs", "window": "w"}})
+        );
+        assert_eq!(
+            outcome(&["files", "--go", ""]),
+            Err("--go needs a file number or path".to_owned())
+        );
+        assert!(outcome(&["files"]).is_err());
+        assert!(outcome(&["files", "--go", "1", "--pane", "scratch"]).is_err());
+    }
+
+    /// Upstream's `OverlayCommandsTests` expand cases.
+    #[test]
+    fn expand_sends_its_mode_pane_and_target_and_refuses_a_bad_one() {
+        for mode in ["on", "off", "toggle"] {
+            assert_eq!(
+                request(&["expand", mode, "--pane", "left", "--target", "s"]),
+                json!({"cmd": "session.overlay.expand", "target": "s", "args": {"mode": mode, "pane": "left"}})
+            );
+        }
+        assert_eq!(
+            outcome(&["expand", "maybe"]),
+            Err("mode must be on, off or toggle".to_owned())
+        );
+        assert!(outcome(&["expand"]).is_err());
+        assert!(outcome(&["expand", "on", "--pane", "scratch"]).is_err());
     }
 }

@@ -833,6 +833,8 @@ impl Core {
             installed: self.installed.as_ref().and_then(InstalledSource::read),
             headless: self.presenter_only().then_some(true),
             versions: self.presenter_only().then(|| self.catalog_versions()),
+            mac_catalog: None,
+            updates: None,
             conformance: ConformanceProfile {
                 parity_level: PARITY_LEVEL.to_owned(),
                 capabilities: self.capabilities.clone(),
@@ -977,7 +979,8 @@ impl Core {
             Command::Agent(cmd) => result_of(&commands::agent::dispatch(self, cmd, request)?),
             Command::Catalog(cmd) => commands::catalog::dispatch(self, cmd, request),
             // `browser.clear` and `config.reload` start through `deferred`
-            cmd @ (Command::Browser(BrowserCmd::Clear) | Command::Config(_) | Command::Live(_)) => {
+            cmd
+            @ (Command::Browser(BrowserCmd::Clear) | Command::Config(_) | Command::Live(_) | Command::Update(_)) => {
                 Err(ControlError::NotSupported(cmd))
             }
         }
@@ -1033,6 +1036,35 @@ mod tests {
         Command::Recent(RecentCmd::List),
         Command::Recent(RecentCmd::Clear),
     ];
+
+    /// The v0.43 to v0.45 commands are registered ahead of their handlers and refused by name, with nothing changed,
+    /// until those land.
+    #[test]
+    fn registered_v045_commands_refuse_by_name_until_their_feature_handlers_land() {
+        let mut core = core();
+        let before = core.dispatch(&Request::new(Command::Tree));
+        for name in [
+            "session.terminate",
+            "session.undo",
+            "session.remote.new",
+            "session.companion.move",
+            "session.companion.promote",
+            "session.paste.text",
+            "session.overlay.files",
+            "session.overlay.expand",
+            "update.check",
+            "live.kill.pane",
+        ] {
+            let response = core.dispatch(&Request::new(name.parse().unwrap()));
+            assert_eq!(
+                (response.ok, response.error.as_deref()),
+                (false, Some(format!("{name} is not supported by this host").as_str())),
+                "{name}"
+            );
+            assert!(response.result.is_none(), "{name}");
+        }
+        assert_eq!(core.dispatch(&Request::new(Command::Tree)), before);
+    }
 
     /// Upstream's `aMacAppRefusesAnOperationIdOnAnyCommand`: the refusal comes before the command runs.
     #[test]

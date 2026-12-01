@@ -571,8 +571,11 @@ SUBCOMMANDS:
   catalog                 Carry ngterm-headless's catalog to a remote window on
                           a Mac.
   terminfo                The terminal's terminfo entry on other hosts.
+  paste                   Files pasted into a pane whose program runs on this
+                          host.
   server                  ngterm-headless on Linux hosts.
   clipboard               The clipboard of the terminals showing this pane.
+  update                  In-app updates of the app serving the socket.
   agent                   The coding agent a pane runs, for the Android chat
                           view.
   version                 Print the version of the app serving the socket.
@@ -1274,6 +1277,69 @@ fn convert_prints_the_fresh_parent_and_an_app_too_old_is_named() -> TestResult {
     Ok(())
 }
 
+/// The v0.43 to v0.45 forms that send a new wire command name an app that cannot decode it, each with upstream's
+/// words, the raw reply kept under `--json`; `update check` prints a refusal as usual.
+#[test]
+fn an_app_too_old_for_the_v045_commands_is_named_by_each() -> TestResult {
+    let dir = short_dir()?;
+    let old = dir.path().join("old.sock");
+    let _old = serve(&old, (), |(), request: Request| {
+        Response::failure(format!(
+            "invalid request: Cannot initialize Command from invalid String value {}",
+            request.cmd
+        ))
+        .into()
+    })?;
+    let cases: [(&[&str], &str); 5] = [
+        (&["session", "new", "--remote", "mac"], "remote sessions"),
+        (&["session", "move", "--parent", "p1"], "companion moves"),
+        (&["session", "move", "--top-level"], "companion promotion"),
+        (&["session", "undo", "--target", "U1"], "session undo"),
+        (&["session", "paste", "--stdin"], "text paste"),
+    ];
+    for (argv, feature) in cases {
+        let expected = (
+            Some(1),
+            String::new(),
+            format!("error: the running app is too old for {feature}\n"),
+        );
+        assert_eq!(
+            outcome(&run_with_input(dir.path(), &old, argv, b"hi")?),
+            expected,
+            "{argv:?}"
+        );
+    }
+    let json = run_with_input(dir.path(), &old, &["session", "undo", "--target", "U1", "--json"], b"")?;
+    let line = "{\"ok\":false,\"error\":\"invalid request: Cannot initialize Command from invalid String value \
+                session.undo\"}\n";
+    assert_eq!(outcome(&json), (Some(1), line.to_owned(), String::new()));
+    assert_eq!(
+        outcome(&run_on(dir.path(), &old, &["update", "check"])?),
+        (
+            Some(1),
+            String::new(),
+            "error: invalid request: Cannot initialize Command from invalid String value update.check\n".to_owned()
+        )
+    );
+    Ok(())
+}
+
+/// `paste receive` is local: it takes no socket, and refuses piped input until its staging lands.
+#[test]
+fn paste_receive_refuses_locally() -> TestResult {
+    let dir = short_dir()?;
+    let output = run(dir.path(), &[], ["paste", "receive"])?;
+    assert_eq!(
+        outcome(&output),
+        (
+            Some(1),
+            String::new(),
+            "Error: paste receive is not supported by this build\n".to_owned()
+        )
+    );
+    Ok(())
+}
+
 /// `server install` is local: it takes no socket, names a destination ssh cannot be given, and refuses a development
 /// build, which has no release to install, before ssh runs.
 #[test]
@@ -1390,9 +1456,7 @@ fn restore_background_and_restart_refuse_bad_forms_before_connecting() -> TestRe
     Ok(())
 }
 
-const MOVE_USAGE: &str = "Usage: ngtermctl session move [<workspace>] [--to <to>] [--after <after>] [--before \
-                          <before>] [--target <target> ...] [--socket <socket>] [--json] [--window <window>] [--op-id \
-                          <op-id>] [--epoch <epoch>] [--expect-panes <expect-panes>]\n  See 'ngtermctl session move \
+const MOVE_USAGE: &str = "Usage: ngtermctl session move [<options>] [<workspace>]\n  See 'ngtermctl session move \
                           --help' for more information.\n";
 const NEW_USAGE: &str = "Usage: ngtermctl session new <options>\n  See 'ngtermctl session new --help' for more \
                          information.\n";
@@ -1410,7 +1474,7 @@ fn validation_refusals_are_usage_errors_before_connecting() -> TestResult {
         ),
         (
             &["session", "move"],
-            "provide a destination workspace, --to, or --after/--before",
+            "provide a destination workspace, --to, --after/--before, or --parent",
             MOVE_USAGE,
         ),
         (
@@ -1490,6 +1554,7 @@ SUBCOMMANDS:
   duplicate               Duplicate a session: a fresh shell in its directory,
                           placed right after it.
   close                   Close a session.
+  undo                    Undo an undoable close while its grace lasts.
   detach                  Hide a remote window's sessions on this Mac and leave
                           them running on the server.
   reattach                Show a detached session of a remote window again.
@@ -1500,8 +1565,10 @@ SUBCOMMANDS:
   reveal                  Reveal a session's focused working directory in
                           Finder.
   move                    Move a session: to another workspace, reorder with
-                          --to, or place relative to an anchor with
-                          --after/--before.
+                          --to, place relative to an anchor with
+                          --after/--before, put a companion under another
+                          session with --parent, or make one a top-level
+                          session with --top-level.
   type                    Inject text into a session.
   split                   Show, hide, or close a session split.
   swap                    Exchange a split session's two panes, including their
@@ -1514,7 +1581,8 @@ SUBCOMMANDS:
                           primary-pane fraction).
   copy                    Print a session's selected text (does not touch the
                           system clipboard).
-  paste                   Paste the system clipboard into a session (like ⌘V).
+  paste                   Paste the system clipboard into a session (like ⌘V),
+                          or with --stdin paste text read from stdin.
   select-all              Select a session's entire terminal buffer (like ⌘A).
   text                    Print a session's terminal buffer as plain text (does
                           not touch the system clipboard).
@@ -1586,6 +1654,15 @@ OPTIONS:
   --parent <parent>       Create a companion of this session
                           (id/prefix/active), placed under it in the sidebar; a
                           companion target means its parent.
+  --remote <remote>       Create the session on this host (an ssh destination
+                          running ngterm or ngterm-headless) and attach it
+                          here, in the window's current workspace;
+                          --workspace-name names the workspace there, default
+                          the current one's name.
+  --origin-window <origin-window>
+                          With --remote on a desktop ngterm: the window there
+                          to create in, an id or unique prefix; needed when it
+                          has several open.
   --tint <tint>           Create it tinted this color
                           (red|orange|yellow|green|blue|purple|gray|teal|pink|brown|indigo|mint,
                           or a #rrggbb hex).
@@ -1730,10 +1807,11 @@ OPTIONS:
 ";
 
 const SESSION_MOVE_HELP: &str = "\
-OVERVIEW: Move a session: to another workspace, reorder with --to, or place
-relative to an anchor with --after/--before.
+OVERVIEW: Move a session: to another workspace, reorder with --to, place
+relative to an anchor with --after/--before, put a companion under another
+session with --parent, or make one a top-level session with --top-level.
 
-USAGE: ngtermctl session move [<workspace>] [--to <to>] [--after <after>] [--before <before>] [--target <target> ...] [--socket <socket>] [--json] [--window <window>] [--op-id <op-id>] [--epoch <epoch>] [--expect-panes <expect-panes>]
+USAGE: ngtermctl session move [<options>] [<workspace>]
 
 ARGUMENTS:
   <workspace>             Destination workspace id/prefix (relocate). Omit with
@@ -1747,6 +1825,14 @@ OPTIONS:
                           workspace (relocates + positions in one shot).
   --before <before>       Place right BEFORE this anchor session
                           (id/prefix/active); mirror of --after.
+  --parent <parent>       Move the target under this top-level session
+                          (id/prefix) instead; a top-level target brings its
+                          companions.
+  --index <index>         With --parent: the slot among the new parent's
+                          companions, 0 first; omitted appends.
+  --top-level             Make the target companion a top-level session: after
+                          its group, or in the workspace or beside the
+                          --after/--before anchor given.
   --target <target>       Target session id, prefix, or 'active'. Repeat for a
                           batch.
   --socket <socket>       Override the control socket path.
@@ -2328,7 +2414,7 @@ fn io_and_metadata_refusals_are_usage_errors_before_connecting() -> TestResult {
         (
             &["session", "paste", "--pane", "middle"],
             "--pane must be left, right, or scratch",
-            usage("paste", "[--pane <pane>] "),
+            usage("paste", "[--pane <pane>] [--stdin] [--pane-id <pane-id>] "),
         ),
         (
             &["session", "status", "blocked", "--color", "nope"],
@@ -4099,8 +4185,11 @@ SUBCOMMANDS:
   search                  Search a text or log page: set the query, step to the
                           next or previous match, or close it.
   changes                 Step a diff page to its next or previous change.
+  files                   Jump a diff page to one of its files.
   wrap                    Wrap a text page's long lines, unwrap them, or toggle
                           between the two.
+  expand                  Lay a JSON Lines page's records out over indented
+                          rows, show them as written, or toggle.
   resize                  Resize an open overlay: floating at a percent or in
                           points, or back to full-pane.
   reload                  Reload an HTML overlay: the file or URL it was opened

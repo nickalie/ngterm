@@ -106,6 +106,7 @@ fn workspace_node(
         collapsed: (!workspace.is_expanded).then_some(true),
         tint: workspace.tint.map(|tint| tint.color().wire()),
         tint_on: workspace.tint.map(|tint| tint.parts().wire_names()),
+        root: None,
         sessions: workspace
             .sessions
             .iter()

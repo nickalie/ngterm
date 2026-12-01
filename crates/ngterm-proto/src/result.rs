@@ -121,6 +121,12 @@ pub struct ControlResult {
     /// `session.close`: every session id it closed, a parent's companions included.
     #[serde(default)]
     pub closed: Option<Vec<String>>,
+    /// A single-target `session.close`: the Recent Closed entry it wrote, which `recent.open` takes.
+    #[serde(default, rename = "recentID")]
+    pub recent_id: Option<String>,
+    /// An undoable close: its pending record, which `session.undo` takes while the grace lasts.
+    #[serde(default, rename = "undoID")]
+    pub undo_id: Option<String>,
     /// `session.companion.page.attach`: the page it handed out, token included. Upstream's `PresentationPage`, whose
     /// Rust type (`ngterm_core::remote::frames::PresentationPage`) lives above this crate, so it travels as its JSON,
     /// as `ControlLiveInventory::live_reset` does.
@@ -730,6 +736,9 @@ pub struct ControlWindowNode {
     /// The server a remote window mirrors; its `state` is absent for a closed window, which has no stream.
     #[serde(default)]
     pub remote: Option<ControlRemoteWindow>,
+    /// How many viewers mirror this window as a remote window; absent at none.
+    #[serde(default)]
+    pub catalog_viewers: Option<i64>,
 }
 
 /// What became of an operation the headless server ran under an id (upstream's `CatalogReceipt`). The outcome
@@ -1064,6 +1073,7 @@ mod tests {
             zoomed: Some(false),
             minimized: Some(false),
             remote: None,
+            catalog_viewers: None,
         };
         let text = serde_json::to_string(&ControlResult::windows(vec![node.clone()])).unwrap();
         assert_eq!(
@@ -1077,7 +1087,7 @@ mod tests {
         assert_eq!(back.windows, Some(vec![node]));
     }
 
-    /// Upstream's order: a window's `remote` rides last, a result's `receipt` before `restore`; both absent when unset.
+    /// Upstream's order: a window's `remote` rides before its `catalogViewers`, a result's `receipt` before `restore`; both absent when unset.
     #[test]
     fn a_remote_window_and_a_receipt_keep_upstreams_order() {
         let remote = ControlRemoteWindow {
@@ -1107,6 +1117,7 @@ mod tests {
             zoomed: None,
             minimized: Some(false),
             remote: Some(remote.clone()),
+            catalog_viewers: Some(1),
         };
         let text = serde_json::to_string(&node).unwrap();
         assert_eq!(
@@ -1115,7 +1126,7 @@ mod tests {
                 r#"{"id":"W","name":"w","open":true,"active":false,"minimized":false,"remote":{"host":"box","#,
                 r#""catalogID":"C","state":"disconnected","reason":"gone","detachedSessions":["S"],"#,
                 r#""detachedWorkspaces":["W"],"operations":[{"id":"op","action":"Close","session":"S","#,
-                r#""state":"pending"}]}}"#
+                r#""state":"pending"}]},"catalogViewers":1}"#
             )
         );
         assert_eq!(serde_json::from_str::<ControlWindowNode>(&text).unwrap(), node);
@@ -1176,16 +1187,18 @@ mod tests {
             closed: Some(vec!["C".to_owned(), "K".to_owned()]),
             parent: Some("P".to_owned()),
             undoable: Some(true),
+            recent_id: Some("R".to_owned()),
+            undo_id: Some("U".to_owned()),
             ..ControlResult::default()
         };
         let text = serde_json::to_string(&result).unwrap();
         assert_eq!(
             text,
-            r#"{"id":"C","affected":2,"undoable":true,"parent":"P","closed":["C","K"],"companionPage":{"page":"p","token":"t"}}"#
+            r#"{"id":"C","affected":2,"undoable":true,"parent":"P","closed":["C","K"],"recentID":"R","undoID":"U","companionPage":{"page":"p","token":"t"}}"#
         );
         assert_eq!(serde_json::from_str::<ControlResult>(&text).unwrap(), result);
         let plain = serde_json::to_string(&ControlResult::affected(1)).unwrap();
-        for key in ["undoable", "parent", "closed", "companionPage"] {
+        for key in ["undoable", "parent", "closed", "recentID", "undoID", "companionPage"] {
             assert!(!plain.contains(key), "{plain}");
         }
         let not_undoable = ControlResult {

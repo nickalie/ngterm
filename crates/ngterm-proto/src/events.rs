@@ -47,6 +47,8 @@ pub enum EventKind {
     AppLaunched,
     #[strum(serialize = "message")]
     Message,
+    #[strum(serialize = "opener.run")]
+    OpenerRun,
 }
 
 impl EventKind {
@@ -114,6 +116,12 @@ pub struct EventPayload {
     /// `remote.opened`/`remote.closed`: the origin session id.
     #[serde(default, rename = "remoteSessionID")]
     pub remote_session_id: Option<String>,
+    /// `opener.run`: the file the rule's command received.
+    #[serde(default)]
+    pub path: Option<String>,
+    /// `opener.run`: the rule's selector list as `keymap.conf` wrote it.
+    #[serde(default)]
+    pub selector: Option<String>,
 }
 
 /// One immutable ring entry (upstream's `ControlEvent`). The identities are upper-case UUIDs, absent when the event
@@ -178,6 +186,23 @@ mod tests {
         let old: EventPayload = serde_json::from_value(json!({"host": "buildbox"})).unwrap();
         assert_eq!(old.remote_session_id, None);
         assert_eq!(serde_json::to_value(old).unwrap(), json!({"host": "buildbox"}));
+    }
+
+    #[test]
+    fn opener_run_carries_its_path_and_selector_after_the_older_fields() {
+        let payload = EventPayload {
+            name: Some("api".to_owned()),
+            remote_session_id: Some("r1".to_owned()),
+            path: Some("/tmp/a.md".to_owned()),
+            selector: Some("*.md".to_owned()),
+            ..EventPayload::default()
+        };
+        let text = serde_json::to_string(&payload).unwrap();
+        assert_eq!(
+            text,
+            r#"{"name":"api","remoteSessionID":"r1","path":"/tmp/a.md","selector":"*.md"}"#
+        );
+        assert_eq!(serde_json::from_str::<EventPayload>(&text).unwrap(), payload);
     }
 
     #[test]
@@ -328,6 +353,7 @@ mod tests {
                 "remote.closed",
                 "app.launched",
                 "message",
+                "opener.run",
             ]
         );
     }

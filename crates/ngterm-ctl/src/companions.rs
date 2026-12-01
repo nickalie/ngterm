@@ -17,6 +17,13 @@ pub const TOO_OLD: &str = "error: the running app is too old for companions";
 pub const TOO_OLD_FOR_PAGES: &str = "error: the running app is too old for page sessions";
 pub const TOO_OLD_FOR_CONVERT: &str = "error: the running app is too old for convert";
 
+/// The same for an app that does not know the v0.43 to v0.45 commands each names (upstream's `tooOld:` texts).
+pub const TOO_OLD_FOR_REMOTE_SESSIONS: &str = "error: the running app is too old for remote sessions";
+pub const TOO_OLD_FOR_COMPANION_MOVES: &str = "error: the running app is too old for companion moves";
+pub const TOO_OLD_FOR_COMPANION_PROMOTION: &str = "error: the running app is too old for companion promotion";
+pub const TOO_OLD_FOR_TEXT_PASTE: &str = "error: the running app is too old for text paste";
+pub const TOO_OLD_FOR_SESSION_UNDO: &str = "error: the running app is too old for session undo";
+
 /// Whether `response` is the refusal an app predating `command` gives: it could not decode the command, so it refused
 /// the request before doing anything. Every other error is the server's own.
 #[must_use]

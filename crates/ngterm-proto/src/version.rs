@@ -47,7 +47,7 @@ pub struct ConformanceProfile {
 
 /// The `version` result: `app`, the build on disk as `installed` when it can be read, and `conformance`.
 #[skip_serializing_none]
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct VersionResult {
     pub app: AppIdentity,
     /// The build metadata of the installed layout on disk, read at request time (upstream's `result.installed`): it
@@ -61,7 +61,26 @@ pub struct VersionResult {
     /// What a headless server advertises; absent from an app with windows.
     #[serde(default)]
     pub versions: Option<CatalogVersions>,
+    /// What an app with windows serving remote windows advertises, apart from `versions`, so a viewer that predates
+    /// such origins still reads it as one it cannot open. Upstream's key.
+    #[serde(default, rename = "macCatalog")]
+    pub mac_catalog: Option<CatalogVersions>,
+    /// The update schedule; absent from a build with no update feed.
+    #[serde(default)]
+    pub updates: Option<ControlUpdateStatus>,
     pub conformance: ConformanceProfile,
+}
+
+/// The app's update schedule on `version` (upstream's `ControlUpdateStatus`).
+#[skip_serializing_none]
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ControlUpdateStatus {
+    /// Whether the app checks for updates on its own.
+    pub automatic_checks: bool,
+    /// When the last check ran, in seconds since the Unix epoch; absent before the first one.
+    #[serde(default)]
+    pub last_check: Option<f64>,
 }
 
 #[cfg(test)]
@@ -77,6 +96,8 @@ mod tests {
             installed: None,
             headless: None,
             versions: None,
+            mac_catalog: None,
+            updates: None,
             conformance: ConformanceProfile {
                 parity_level: PARITY_LEVEL.to_owned(),
                 capabilities: vec!["posix-shell".to_owned(), "live-sessions".to_owned()],
@@ -142,6 +163,44 @@ mod tests {
         let without = serde_json::to_string(&sample()).unwrap();
         assert!(
             !without.contains("headless") && !without.contains("versions"),
+            "{without}"
+        );
+    }
+
+    /// Upstream's order: `macCatalog` rides after `versions`, then `updates`; each is omitted while unset.
+    #[test]
+    fn mac_catalog_and_updates_ride_after_versions_and_are_omitted_when_absent() {
+        let versions = CatalogVersions {
+            server: "0.2.0".to_owned(),
+            protocol: 1,
+            catalog: 1,
+        };
+        let served = VersionResult {
+            versions: Some(versions.clone()),
+            mac_catalog: Some(versions),
+            updates: Some(ControlUpdateStatus {
+                automatic_checks: true,
+                last_check: Some(1_700_000_000.5),
+            }),
+            ..sample()
+        };
+        let text = serde_json::to_string(&served).unwrap();
+        assert!(
+            text.contains(
+                r#""versions":{"server":"0.2.0","protocol":1,"catalog":1},"macCatalog":{"server":"0.2.0","protocol":1,"catalog":1},"updates":{"automaticChecks":true,"lastCheck":1700000000.5},"conformance""#
+            ),
+            "{text}"
+        );
+        assert_eq!(serde_json::from_str::<VersionResult>(&text).unwrap(), served);
+
+        let never = ControlUpdateStatus {
+            automatic_checks: false,
+            last_check: None,
+        };
+        assert_eq!(serde_json::to_value(&never).unwrap(), json!({"automaticChecks": false}));
+        let without = serde_json::to_string(&sample()).unwrap();
+        assert!(
+            !without.contains("macCatalog") && !without.contains("updates"),
             "{without}"
         );
     }

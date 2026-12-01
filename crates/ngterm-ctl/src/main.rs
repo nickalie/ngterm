@@ -26,6 +26,7 @@ mod output;
 mod overlay_job;
 mod overlay_page;
 mod overlay_text;
+mod paste;
 mod pick;
 mod quick;
 mod read_wake;
@@ -49,6 +50,7 @@ mod terminfo;
 mod theme;
 mod tint;
 mod tree;
+mod update;
 mod usage;
 mod version;
 mod viewer_run;
@@ -110,8 +112,10 @@ enum Command {
     Live(live::Live),
     Catalog(catalog::Catalog),
     Terminfo(terminfo::Terminfo),
+    Paste(paste::Paste),
     Server(server::Server),
     Clipboard(clipboard::Clipboard),
+    Update(update::Update),
     Agent(agent::Agent),
     Version(version::Version),
 }
@@ -145,7 +149,8 @@ impl Command {
             Self::Terminfo(command) => command.check(),
             Self::Agent(command) => command.check(),
             Self::Pick(command) => command.check(),
-            Self::Server(_) | Self::Clipboard(_) | Self::Version(_) => Ok(()),
+            Self::Update(command) => command.check(),
+            Self::Paste(_) | Self::Server(_) | Self::Clipboard(_) | Self::Version(_) => Ok(()),
         }
     }
 
@@ -175,8 +180,10 @@ impl Command {
             Self::Live(command) => command.execute(env),
             Self::Catalog(command) => command.execute(env),
             Self::Terminfo(command) => command.execute(),
+            Self::Paste(command) => command.execute(),
             Self::Server(command) => command.execute(),
             Self::Clipboard(command) => command.execute(),
+            Self::Update(command) => command.execute(env),
             Self::Agent(command) => command.execute(env),
             Self::Version(command) => command.run(env),
         }

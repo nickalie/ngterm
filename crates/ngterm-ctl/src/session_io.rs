@@ -5,6 +5,7 @@
 use std::io::{self, Read};
 
 use ngterm_core::pane_env::StatusPane;
+use ngterm_core::paths::Env;
 use ngterm_proto::command::SessionCmd;
 use ngterm_proto::{Args, Request};
 
@@ -139,9 +140,10 @@ impl RequestCommand for Copy {
     }
 }
 
-/// `ngtermctl session paste`. The abstract is upstream's, `⌘V` included.
+/// `ngtermctl session paste`. The abstract is upstream's, `⌘V` included. `--stdin` sends its own wire command
+/// (`session.paste.text`), so an app predating it refuses it instead of pasting the clipboard.
 #[derive(Debug, clap::Args)]
-#[command(about = "Paste the system clipboard into a session (like ⌘V).")]
+#[command(about = "Paste the system clipboard into a session (like ⌘V), or with --stdin paste text read from stdin.")]
 pub struct Paste {
     #[arg(
         long,
@@ -150,11 +152,46 @@ pub struct Paste {
     )]
     pane: Option<String>,
 
+    #[arg(
+        long,
+        help = "Paste the text read from stdin instead of the clipboard; the clipboard is left alone."
+    )]
+    stdin: bool,
+
+    #[arg(
+        long = "pane-id",
+        help = "Stable pane token ($NGTERM_PANE_ID), with --stdin only; overrides --pane, and unknown without --pane \
+                is an error."
+    )]
+    pane_id: Option<String>,
+
     #[command(flatten)]
     target: TargetOptions,
 
     #[command(flatten)]
     options: ClientOptions,
+}
+
+impl Paste {
+    /// The `--stdin` request: the text must be UTF-8 and not empty.
+    fn request_for_input(&self, input: Vec<u8>) -> Result<Request, Failure> {
+        let text = String::from_utf8(input).map_err(|_| Failure::Usage("stdin must be valid UTF-8".to_owned()))?;
+        if text.is_empty() {
+            return Err(Failure::Usage("stdin is empty: nothing to paste".to_owned()));
+        }
+        let args = Args {
+            text: Some(text),
+            pane: self.pane.clone(),
+            pane_id: self.pane_id.clone(),
+            ..Args::default()
+        };
+        Ok(session_request(
+            SessionCmd::PasteText,
+            Some(self.target.target.clone()),
+            Some(args),
+            &self.options,
+        ))
+    }
 }
 
 impl RequestCommand for Paste {
@@ -163,15 +200,38 @@ impl RequestCommand for Paste {
     }
 
     fn validate(&self) -> Result<(), String> {
-        validate_pane(self.pane.as_deref())
+        validate_pane(self.pane.as_deref())?;
+        if self.pane_id.is_some() && !self.stdin {
+            return Err("--pane-id requires --stdin".to_owned());
+        }
+        Ok(())
     }
 
+    /// The clipboard request; a `--stdin` run goes through [`Self::run_request`], which reads the text.
     fn make_request(&self) -> Request {
         let args = self.pane.clone().map(|pane| Args {
             pane: Some(pane),
             ..Args::default()
         });
         session_request(SessionCmd::Paste, Some(self.target.target.clone()), args, &self.options)
+    }
+
+    fn run_request(&self) -> Result<Request, Failure> {
+        if !self.stdin {
+            return Ok(self.make_request());
+        }
+        let mut input = Vec::new();
+        io::stdin()
+            .read_to_end(&mut input)
+            .map_err(|error| Failure::Local(format!("could not read stdin: {}", os_message(&error))))?;
+        self.request_for_input(input)
+    }
+
+    fn invoke(&self, env: &dyn Env) -> Result<(), Failure> {
+        if self.stdin {
+            return crate::companions::run_naming(self, env, crate::companions::TOO_OLD_FOR_TEXT_PASTE);
+        }
+        self.default_run(env)
     }
 }
 
@@ -568,6 +628,44 @@ mod tests {
         assert_eq!(
             request(&["type", "", "--select", "--pane", "scratch", "--target", "S"]),
             json!({"cmd":"session.type","target":"S","args":{"text":"","select":true,"pane":"scratch"}})
+        );
+    }
+
+    /// Upstream's `session paste --stdin` cases: the text goes out as `session.paste.text` with the pane and token.
+    #[test]
+    fn paste_stdin_sends_the_text_command_with_its_pane_and_token() {
+        #[derive(Debug, Parser)]
+        struct PasteOnly {
+            #[command(flatten)]
+            command: Paste,
+        }
+        let argv = ["paste", "--stdin", "--pane", "right", "--pane-id", "T", "--target", "s"];
+        let paste = PasteOnly::try_parse_from(argv).unwrap().command;
+        let sent = paste.request_for_input(b"hi\n".to_vec()).ok().unwrap();
+        assert_eq!(
+            serde_json::to_value(sent).unwrap(),
+            json!({"cmd": "session.paste.text", "target": "s", "args": {"text": "hi\n", "pane": "right", "paneID": "T"}})
+        );
+        assert!(matches!(
+            paste.request_for_input(Vec::new()),
+            Err(Failure::Usage(message)) if message == "stdin is empty: nothing to paste"
+        ));
+        assert!(matches!(
+            paste.request_for_input(vec![0xFF]),
+            Err(Failure::Usage(message)) if message == "stdin must be valid UTF-8"
+        ));
+        assert_eq!(
+            request(&["paste", "--pane", "right"]),
+            json!({"cmd": "session.paste", "target": "active", "args": {"pane": "right"}})
+        );
+    }
+
+    #[test]
+    fn paste_pane_id_requires_stdin() {
+        assert_eq!(refusal(&["paste", "--pane-id", "T"]), "--pane-id requires --stdin");
+        assert_eq!(
+            refusal(&["paste", "--stdin", "--pane", "middle"]),
+            "--pane must be left, right, or scratch"
         );
     }
 }

@@ -647,9 +647,11 @@ it no longer does:
 | `a page on agterm-server's loopback cannot be a page session: no Mac would reach it` (a page row of a loopback URL) | the same refusal naming `ngterm-headless` (`ngterm-core`'s `commands/companion_page.rs`) |
 | `server install`: `this agtermctl is not inside a release agterm.app; scripts/install-server.sh installs from a source tree` | `this ngtermctl is not part of an ngterm release; a development build has no release to install`: a release is an install its packaging marked (`share/ngterm/update-format`) or a running AppImage, which carries no marker, on every desktop OS, not a bundle only |
 | `server install`: `this app's agterm-server.sha256 has no usable entry for ASSET: …`, `ASSET does not match the sha256 this app was built with; nothing was installed` | `release vVERSION has no usable checksum for ASSET: …`, `ASSET does not match the sha256 release vVERSION was published with; nothing was installed`: the checksum is the release's `SHA256SUMS`, verified with the build's release key as an update verifies it, not a file sealed into the bundle (`ngterm-update`'s `release_asset.rs`) |
+| `paste receive`: `agterm sends the files on standard input` | `ngterm sends the files on standard input` (`ngterm-ctl`'s `paste.rs`) |
 | `server install`: `installed agterm-server V on HOST`, `unsupported host architecture 'A'; agterm-server is built for aarch64 and x86_64`, the host installer's `install-server:` lines | the same texts naming `ngterm-headless` and `server install:` (`ngterm-ctl`'s `server.rs`, `scripts/server-host-install.sh`) |
 
 Texts with no upstream counterpart, each the build's own: `live.reset is not supported on this platform` (above),
+`paste receive is not supported by this build` (until the paste transfer lands; `test_registered_ahead_cli.py`),
 and on Windows an HTML page's refusal without the WebView2 Runtime, `the Microsoft Edge WebView2 Runtime is not
 installed; get it from <link>` (`ngterm-gpui`'s `html_overlay/webview2/runtime.rs`). No suite test asserts either.
 

@@ -33,10 +33,11 @@ impl Session {
     /// The subcommand this invocation runs.
     pub fn command(&self) -> &dyn RequestCommand {
         match &self.command {
-            SessionCommand::New(command) => command,
+            SessionCommand::New(command) => command.as_ref(),
             SessionCommand::Duplicate(command) => command,
             SessionCommand::Close(command) => command,
             SessionCommand::Detach(command) => command,
+            SessionCommand::Undo(command) => command,
             SessionCommand::Reattach(command) => command,
             SessionCommand::Select(command) => command,
             SessionCommand::Go(command) => command,
@@ -77,9 +78,10 @@ impl Session {
 /// The subcommands, in upstream's `Session.configuration.subcommands` order.
 #[derive(Debug, clap::Subcommand)]
 enum SessionCommand {
-    New(New),
+    New(Box<New>),
     Duplicate(Duplicate),
     Close(Close),
+    Undo(Undo),
     Detach(crate::detach::SessionDetach),
     Reattach(crate::detach::SessionReattach),
     Select(Select),
@@ -215,6 +217,21 @@ pub struct New {
     )]
     parent: Option<String>,
 
+    #[arg(
+        long,
+        help = "Create the session on this host (an ssh destination running ngterm or ngterm-headless) and attach it \
+                here, in the window's current workspace; --workspace-name names the workspace there, default the \
+                current one's name."
+    )]
+    remote: Option<String>,
+
+    #[arg(
+        long,
+        help = "With --remote on a desktop ngterm: the window there to create in, an id or unique prefix; needed when \
+                it has several open."
+    )]
+    origin_window: Option<String>,
+
     #[command(flatten)]
     tint: TintCreateOptions,
 
@@ -238,6 +255,7 @@ impl RequestCommand for New {
         // the option group checks first, as ArgumentParser validates a decoded `@OptionGroup` before its command
         self.tint.validate()?;
         self.operation.validate()?;
+        self.validate_remote()?;
         let placed = self.after.is_some() || self.before.is_some();
         let addressed = self.workspace.is_some() || self.workspace_name.is_some();
         let message = if self.parent.is_some() && (placed || addressed || self.create_workspace) {
@@ -261,6 +279,9 @@ impl RequestCommand for New {
     }
 
     fn invoke(&self, env: &dyn Env) -> Result<(), Failure> {
+        if self.remote.is_some() {
+            return companions::run_naming(self, env, companions::TOO_OLD_FOR_REMOTE_SESSIONS);
+        }
         if self.parent.is_some() {
             return companions::run(self, env);
         }
@@ -268,11 +289,46 @@ impl RequestCommand for New {
     }
 
     fn make_request(&self) -> Request {
+        // its own wire command: an app predating it would drop `host` and create a local session
+        if let Some(remote) = &self.remote {
+            let args = Args {
+                cwd: self.cwd.clone(),
+                workspace_name: self.workspace_name.clone(),
+                host: Some(remote.clone()),
+                origin_window: self.origin_window.clone(),
+                command: self.command.clone(),
+                ..Args::default()
+            };
+            return session_request(SessionCmd::RemoteNew, None, Some(args), &self.options);
+        }
         self.operation.stamp(self.unstamped())
     }
 }
 
 impl New {
+    /// Upstream's `--remote` checks: the row lands appended and selected in the window's current workspace, so no
+    /// placement, creation or operation field rides with it.
+    fn validate_remote(&self) -> Result<(), String> {
+        if self.origin_window.is_some() && self.remote.is_none() {
+            return Err("--origin-window requires --remote".to_owned());
+        }
+        if self.remote.is_none() {
+            return Ok(());
+        }
+        if self.parent.is_some()
+            || self.workspace.is_some()
+            || self.create_workspace
+            || self.after.is_some()
+            || self.before.is_some()
+        {
+            return Err("--remote takes no --parent, --workspace, --create-workspace, --after or --before".to_owned());
+        }
+        if self.wait || self.name.is_some() || self.no_select || self.tint.is_set() || self.operation.is_set() {
+            return Err("--remote takes no --wait, --name, --no-select, --tint or --op-id".to_owned());
+        }
+        Ok(())
+    }
+
     /// The request before its operation id.
     fn unstamped(&self) -> Request {
         if let Some(parent) = &self.parent {
@@ -419,6 +475,49 @@ impl Close {
     }
 }
 
+/// `ngtermctl session undo --target UNDO_ID`: undoes an undoable close while its grace lasts. Its wire command
+/// (`session.undo`) is new, so an app predating it is named as too old.
+#[derive(Debug, clap::Args)]
+#[command(
+    about = "Undo an undoable close while its grace lasts.",
+    long_about = "Takes the undoID a `session close --undoable` reply carries (--json). Once the grace has ended the \
+                  close is final and this is refused; `recent open` reopens it from Recent Closed instead. A close \
+                  made through an ngterm-headless window is undone with the same --window."
+)]
+pub struct Undo {
+    #[arg(long, help = "The undoID a 'session close --undoable --json' reply carried.")]
+    target: String,
+
+    #[command(flatten)]
+    options: ClientOptions,
+
+    #[command(flatten)]
+    operation: crate::catalog::OperationOptions,
+}
+
+impl RequestCommand for Undo {
+    fn options(&self) -> &BasicOptions {
+        &self.options.basic
+    }
+
+    fn validate(&self) -> Result<(), String> {
+        self.operation.validate()
+    }
+
+    fn invoke(&self, env: &dyn Env) -> Result<(), Failure> {
+        companions::run_naming(self, env, companions::TOO_OLD_FOR_SESSION_UNDO)
+    }
+
+    fn make_request(&self) -> Request {
+        self.operation.stamp(session_request(
+            SessionCmd::Undo,
+            Some(self.target.clone()),
+            None,
+            &self.options,
+        ))
+    }
+}
+
 /// `ngtermctl session select`.
 #[derive(Debug, clap::Args)]
 #[command(about = "Select a session.")]
@@ -550,11 +649,14 @@ impl RequestCommand for Reveal {
 }
 
 /// `ngtermctl session move`: exactly one placement intent among a destination workspace (relocate), `--to`
-/// (reorder) and `--after`/`--before` (anchor-relative), checked before anything is sent.
+/// (reorder) and `--after`/`--before` (anchor-relative), checked before anything is sent. `--parent` and
+/// `--top-level` send their own wire commands (`session.companion.move`, `session.companion.promote`): an app
+/// predating them would drop the field and run a plain move.
 #[derive(Debug, clap::Args)]
 #[command(
-    about = "Move a session: to another workspace, reorder with --to, or place relative to an anchor with \
-             --after/--before."
+    about = "Move a session: to another workspace, reorder with --to, place relative to an anchor with \
+             --after/--before, put a companion under another session with --parent, or make one a top-level session \
+             with --top-level."
 )]
 pub struct Move {
     #[arg(help = "Destination workspace id/prefix (relocate). Omit with --to or --after/--before.")]
@@ -576,6 +678,27 @@ pub struct Move {
     )]
     before: Option<String>,
 
+    #[arg(
+        long,
+        help = "Move the target under this top-level session (id/prefix) instead; a top-level target brings its \
+                companions."
+    )]
+    parent: Option<String>,
+
+    #[arg(
+        long,
+        allow_negative_numbers = true,
+        help = "With --parent: the slot among the new parent's companions, 0 first; omitted appends."
+    )]
+    index: Option<i64>,
+
+    #[arg(
+        long = "top-level",
+        help = "Make the target companion a top-level session: after its group, or in the workspace or beside the \
+                --after/--before anchor given."
+    )]
+    top_level: bool,
+
     #[command(flatten)]
     target: BatchTargetOptions,
 
@@ -593,6 +716,12 @@ impl RequestCommand for Move {
 
     fn validate(&self) -> Result<(), String> {
         self.operation.validate()?;
+        if self.top_level {
+            return self.validate_promotion();
+        }
+        if self.parent.is_some() || self.index.is_some() {
+            return self.validate_companion_move();
+        }
         let message = if self.after.is_some() && self.before.is_some() {
             "use either --after or --before, not both"
         } else if self.after.is_some() || self.before.is_some() {
@@ -608,12 +737,22 @@ impl RequestCommand for Move {
             "session.move --target can be repeated only with a workspace or --after/--before"
         } else {
             match (&self.workspace, &self.to) {
-                (None, None) => "provide a destination workspace, --to, or --after/--before",
+                (None, None) => "provide a destination workspace, --to, --after/--before, or --parent",
                 (Some(_), Some(_)) => "provide a destination workspace or --to, not both",
                 _ => return Ok(()),
             }
         };
         Err(message.to_owned())
+    }
+
+    fn invoke(&self, env: &dyn Env) -> Result<(), Failure> {
+        if self.top_level {
+            return companions::run_naming(self, env, companions::TOO_OLD_FOR_COMPANION_PROMOTION);
+        }
+        if self.parent.is_some() {
+            return companions::run_naming(self, env, companions::TOO_OLD_FOR_COMPANION_MOVES);
+        }
+        self.default_run(env)
     }
 
     fn make_request(&self) -> Request {
@@ -622,8 +761,69 @@ impl RequestCommand for Move {
 }
 
 impl Move {
+    /// Upstream's `validateCompanionMove`: one session goes under the parent, so no other placement rides along.
+    fn validate_companion_move(&self) -> Result<(), String> {
+        let message = if self.parent.is_none() {
+            "--index requires --parent"
+        } else if self.workspace.is_some() || self.to.is_some() || self.after.is_some() || self.before.is_some() {
+            "--parent takes no workspace, --to, --after or --before"
+        } else if self.target.targets.len() > 1 {
+            "--parent moves one session"
+        } else if self.index.is_some_and(|index| index < 0) {
+            "--index must be 0 or more"
+        } else {
+            return Ok(());
+        };
+        Err(message.to_owned())
+    }
+
+    /// Upstream's `validateCompanionPromotion`: one session takes at most one placement.
+    fn validate_promotion(&self) -> Result<(), String> {
+        let placements = [&self.workspace, &self.after, &self.before]
+            .into_iter()
+            .filter(|placement| placement.is_some())
+            .count();
+        let message = if self.parent.is_some() || self.index.is_some() || self.to.is_some() {
+            "--top-level takes no --parent, --index or --to"
+        } else if self.target.targets.len() > 1 {
+            "--top-level moves one session"
+        } else if placements > 1 {
+            "--top-level takes one of a workspace, --after or --before"
+        } else {
+            return Ok(());
+        };
+        Err(message.to_owned())
+    }
+
     /// The request before its operation id.
     fn unstamped(&self) -> Request {
+        if self.top_level {
+            let args = Args {
+                workspace: self.workspace.clone(),
+                after: self.after.clone(),
+                before: self.before.clone(),
+                ..Args::default()
+            };
+            return session_request(
+                SessionCmd::CompanionPromote,
+                Some(self.target.first()),
+                Some(args),
+                &self.options,
+            );
+        }
+        if self.parent.is_some() {
+            let args = Args {
+                parent: self.parent.clone(),
+                index: self.index,
+                ..Args::default()
+            };
+            return session_request(
+                SessionCmd::CompanionMove,
+                Some(self.target.first()),
+                Some(args),
+                &self.options,
+            );
+        }
         let mut args = if let Some(after) = &self.after {
             Args {
                 after: Some(after.clone()),
@@ -990,7 +1190,10 @@ mod tests {
     #[test]
     fn move_refuses_a_missing_or_conflicting_intent_before_sending() {
         let cases: [(&[&str], &str); 7] = [
-            (&[], "provide a destination workspace, --to, or --after/--before"),
+            (
+                &[],
+                "provide a destination workspace, --to, --after/--before, or --parent",
+            ),
             (
                 &["ws2", "--to", "up"],
                 "provide a destination workspace or --to, not both",
@@ -1178,5 +1381,173 @@ mod tests {
         ] {
             assert_eq!(parsed(argv).command().echoes_result_id(), echoes, "{argv:?}");
         }
+    }
+
+    /// Upstream's `sessionNewWithRemoteSendsTheRemoteCommand`: its own wire command, the host as `host`.
+    #[test]
+    fn new_with_remote_sends_the_remote_command() {
+        assert_eq!(
+            request(&[
+                "new",
+                "--remote",
+                "mac",
+                "--origin-window",
+                "6f1c",
+                "--workspace-name",
+                "dev",
+                "--cwd",
+                "/srv",
+                "--command",
+                "top",
+                "--window",
+                "win",
+            ]),
+            json!({"cmd": "session.remote.new", "args": {"cwd": "/srv", "workspaceName": "dev", "host": "mac",
+                   "originWindow": "6f1c", "command": "top", "window": "win"}})
+        );
+        assert_eq!(
+            request(&["new", "--remote", "srv"]),
+            json!({"cmd": "session.remote.new", "args": {"host": "srv"}})
+        );
+    }
+
+    /// Upstream's `sessionNewWithRemoteRefusesWhatTheRowCannotCarry` and `originWindowNeedsRemote`.
+    #[test]
+    fn new_with_remote_refuses_what_the_row_cannot_carry() {
+        let placement = "--remote takes no --parent, --workspace, --create-workspace, --after or --before";
+        let creation = "--remote takes no --wait, --name, --no-select, --tint or --op-id";
+        let cases: [(&[&str], &str); 10] = [
+            (&["--parent", "p1"], placement),
+            (&["--workspace", "w"], placement),
+            (&["--workspace-name", "w", "--create-workspace"], placement),
+            (&["--after", "a"], placement),
+            (&["--before", "b"], placement),
+            (&["--command", "top", "--wait"], creation),
+            (&["--name", "n"], creation),
+            (&["--no-select"], creation),
+            (&["--tint", "red"], creation),
+            (&["--op-id", "op-1", "--epoch", "e1"], creation),
+        ];
+        for (extra, message) in cases {
+            let argv: Vec<&str> = ["new", "--remote", "mac"].iter().chain(extra).copied().collect();
+            assert_eq!(refusal(&argv), message, "{extra:?}");
+        }
+        assert_eq!(
+            refusal(&["new", "--origin-window", "6f1c"]),
+            "--origin-window requires --remote"
+        );
+    }
+
+    /// Upstream's `sessionMoveWithParentSendsTheCompanionMoveCommand` and its operation id case.
+    #[test]
+    fn move_with_parent_sends_the_companion_move_command() {
+        assert_eq!(
+            request(&[
+                "move", "--target", "c1", "--parent", "p2", "--index", "0", "--window", "win"
+            ]),
+            json!({"cmd": "session.companion.move", "target": "c1", "args": {"parent": "p2", "index": 0, "window": "win"}})
+        );
+        assert_eq!(
+            request(&["move", "--parent", "p2"]),
+            json!({"cmd": "session.companion.move", "target": "active", "args": {"parent": "p2"}})
+        );
+        assert_eq!(request(&["move", "w1", "--target", "c1"])["cmd"], "session.move");
+        let stamped = request(&[
+            "move", "--target", "c1", "--parent", "p2", "--op-id", "op-1", "--epoch", "e1",
+        ]);
+        assert_eq!(stamped["cmd"], "session.companion.move");
+        assert_eq!(
+            (&stamped["args"]["opID"], &stamped["args"]["epoch"]),
+            (&json!("op-1"), &json!("e1"))
+        );
+    }
+
+    /// Upstream's `sessionMoveWithParentRefusesConflictingOptions`.
+    #[test]
+    fn move_with_parent_refuses_conflicting_options() {
+        let placement = "--parent takes no workspace, --to, --after or --before";
+        let cases: [(&[&str], &str); 7] = [
+            (&["--index", "1"], "--index requires --parent"),
+            (&["--parent", "p2", "w1"], placement),
+            (&["--parent", "p2", "--to", "up"], placement),
+            (&["--parent", "p2", "--after", "a"], placement),
+            (&["--parent", "p2", "--before", "b"], placement),
+            (
+                &["--parent", "p2", "--target", "c1", "--target", "c2"],
+                "--parent moves one session",
+            ),
+            (&["--parent", "p2", "--index", "-1"], "--index must be 0 or more"),
+        ];
+        for (extra, message) in cases {
+            let argv: Vec<&str> = ["move"].iter().chain(extra).copied().collect();
+            assert_eq!(refusal(&argv), message, "{extra:?}");
+        }
+    }
+
+    /// Upstream's `sessionMoveTopLevelSendsTheCompanionPromoteCommand`.
+    #[test]
+    fn move_top_level_sends_the_companion_promote_command() {
+        assert_eq!(
+            request(&["move", "--target", "c1", "--top-level", "--window", "win"]),
+            json!({"cmd": "session.companion.promote", "target": "c1", "args": {"window": "win"}})
+        );
+        assert_eq!(request(&["move", "--top-level", "w1"])["args"]["workspace"], "w1");
+        assert_eq!(
+            request(&["move", "--top-level", "--after", "a1"])["args"]["after"],
+            "a1"
+        );
+        assert_eq!(
+            request(&["move", "--top-level", "--before", "b1"])["args"]["before"],
+            "b1"
+        );
+        let stamped = request(&[
+            "move",
+            "--target",
+            "c1",
+            "--top-level",
+            "--op-id",
+            "op-1",
+            "--epoch",
+            "e1",
+        ]);
+        assert_eq!(
+            (&stamped["cmd"], &stamped["args"]["opID"]),
+            (&json!("session.companion.promote"), &json!("op-1"))
+        );
+    }
+
+    /// Upstream's `sessionMoveTopLevelRefusesConflictingOptions`.
+    #[test]
+    fn move_top_level_refuses_conflicting_options() {
+        let fields = "--top-level takes no --parent, --index or --to";
+        let placements = "--top-level takes one of a workspace, --after or --before";
+        let cases: [(&[&str], &str); 6] = [
+            (&["--parent", "p2"], fields),
+            (&["--index", "1"], fields),
+            (&["--to", "up"], fields),
+            (&["w1", "--after", "a"], placements),
+            (&["--after", "a", "--before", "b"], placements),
+            (&["--target", "c1", "--target", "c2"], "--top-level moves one session"),
+        ];
+        for (extra, message) in cases {
+            let argv: Vec<&str> = ["move", "--top-level"].iter().chain(extra).copied().collect();
+            assert_eq!(refusal(&argv), message, "{extra:?}");
+        }
+    }
+
+    /// `session undo` sends the undo id as its target, with `--window` and an operation id when given.
+    #[test]
+    fn undo_sends_the_undo_id_as_its_target() {
+        assert_eq!(
+            request(&["undo", "--target", "U1"]),
+            json!({"cmd": "session.undo", "target": "U1"})
+        );
+        assert_eq!(
+            request(&[
+                "undo", "--target", "U1", "--window", "w", "--op-id", "op-1", "--epoch", "e1"
+            ]),
+            json!({"cmd": "session.undo", "target": "U1", "args": {"opID": "op-1", "epoch": "e1", "window": "w"}})
+        );
+        assert!(!parses(&["undo"]));
     }
 }
