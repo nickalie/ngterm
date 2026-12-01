@@ -46,6 +46,19 @@ Upstream v0.36.0 (commit `6cef448a`) on the GitHub `macos-15` arm64 runner, not 
   It came up while tests served pages with Python's `HTTPServer`, whose bind resolves the host with `getfqdn`.
   Pages are now served by `agterm_conformance.loopback`, which skips that lookup, and the prompt has not
   come back.
+- From v0.43.0, a launch can stay with no socket because of Sparkle's question "Check for updates automatically?"
+  (confirmed 2026-12-01, run 46709908259). The release bundle has `SUFeedURL`, so `UpdateController` starts Sparkle.
+  The first launch on the account sets `SUHasLaunchedBefore` in the shared defaults domain. After that, Sparkle asks
+  its question at each launch, because neither the defaults nor `Info.plist` set `SUEnableAutomaticChecks`.
+  - Sometimes the question window appears before SwiftUI opens its launch window. Upstream's `launch` log then stops
+    at `did finish launching exit windows=1`, with no `scene task` and no `socket`. That one window is Sparkle's
+    437x189 window, which the screenshot shows. SwiftUI opens no window, so the scene task that binds the socket
+    never runs. Each of the 9 failed launches in that run showed this.
+  - `SwiftMacosAdapter` sets `SUEnableAutomaticChecks = false` in the `Info.plist` of the bundle copy of each
+    instance. Sparkle then asks no question and does no scheduled check. The account's defaults stay as they are.
+  - A launch that keeps running with no socket writes `launch-diagnosis.txt` (the windows on the screen, the app's
+    unified log, Sparkle's log) and `launch-screen.png` into its root. `reference-macos.yml` keeps the two files with
+    the app logs.
 - `CFFIXED_USER_HOME` moves `NSHomeDirectory()`: the reference writes `Library/Caches` and
   `Library/Application Support` under the isolated home.
   It does not move the defaults, which cfprefsd keeps per account: every instance reads and writes the account's
