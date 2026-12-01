@@ -671,8 +671,8 @@ def self_test():
     called_caught("ios-tests: ios-legs.py checks smoke legs",
                   lambda w: w["jobs"]["ui"]["strategy"]["matrix"].update(include=w["jobs"]["ui"]["strategy"]["matrix"][
                       "include"].replace('"ui-smoke-tablet"', '"ui-smoke-tablet-2"')))
-    called_caught("ios-tests: the called workflow's matrix jobs are ['unit', 'ui']",
-                  lambda w: w["jobs"]["unit"].update(strategy={"matrix": {"include": [{"leg": "x"}]}}))
+    called_caught("ios-tests: the called workflow's matrix jobs are ['lint', 'ui']",
+                  lambda w: w["jobs"]["lint"].update(strategy={"matrix": {"include": [{"leg": "x"}]}}))
     called_caught("ios-tests: the called workflow's matrix jobs are []", lambda w: w["jobs"]["ui"].pop("strategy"))
     called_caught("ios-tests: the called workflow's passed runs no scripts/ios-legs.py",
                   lambda w: w["jobs"]["passed"]["steps"].pop(1))

@@ -12,8 +12,10 @@ out of its report from one build to the next (NgtermPlatform, NgtermTerminal on 
 simulator's run, not both. Each target's objects hold every function of its sources, run or not, so code no test
 reaches counts at 0%.
 
-- summarize: write mobile/ios/build/Unit.coverage.json and Unit.coverage.txt (and Unit.profdata), right after the
-  Unit plan's run (the UI plan's run replaces the derived data's profiles). Each file counts toward the target its
+- summarize [--simulators N]: write mobile/ios/build/Unit.coverage.json and Unit.coverage.txt (and Unit.profdata),
+  right after the Unit plan's run (the UI plan's run replaces the derived data's profiles). With --simulators, fail
+  unless the derived data holds the profiles of exactly N simulators: CI runs the plan per simulator, each on its own
+  Mac, and summarizes the profiles of both runs over the objects of one, so a run that left no profile must not pass. Each file counts toward the target its
   source lives in: mobile/ios/NgTerm/ is the NgTerm target, mobile/ios/Packages/<package>/Sources/<target>/ is
   <target>; what the build generates (under mobile/ios/build/, a resource bundle's accessor) is left out, and any
   other file in a target's objects fails the summary. The JSON is {"targets": [{"name", "covered", "executable",
@@ -27,7 +29,7 @@ reaches counts at 0%.
   derived data of that run (scripts/build-ios.sh test or coverage), and the Xcode that ran it (eval the exports of
   `scripts/setup-ios.sh --check` first, as build-ios.sh does).
 
-Usage: scripts/ios-coverage.py summarize|check
+Usage: scripts/ios-coverage.py summarize [--simulators N]|check
        scripts/ios-coverage.py uncovered FILE...
        scripts/ios-coverage.py --self-test
 """
@@ -55,7 +57,7 @@ APP_TARGET = "NgTerm"
 APP_CONTAINER = "container:NgTerm.xcodeproj"
 CONFIGURATION = "Debug-iphonesimulator"
 
-USAGE = """usage: scripts/ios-coverage.py summarize|check
+USAGE = """usage: scripts/ios-coverage.py summarize [--simulators N]|check
        scripts/ios-coverage.py uncovered FILE...
        scripts/ios-coverage.py --self-test"""
 
@@ -130,10 +132,13 @@ def object_args(objects):
     return args
 
 
-def merge_profiles(derived_data, out):
+def merge_profiles(derived_data, out, simulators=None):
     profiles = sorted((derived_data / "Build/ProfileData").glob("*/Coverage.profdata"))
     if not profiles:
         raise CoverageError(f"no Coverage.profdata under {derived_data}/Build/ProfileData: did the Unit plan run?")
+    if simulators is not None and len(profiles) != simulators:
+        raise CoverageError(f"the profiles of {len(profiles)} simulators under {derived_data}/Build/ProfileData, "
+                            f"expected {simulators}: did each simulator's Unit run end?")
     result = subprocess.run(
         ["xcrun", "llvm-profdata", "merge", "-sparse", *map(str, profiles), "-o", str(out)],
         capture_output=True,
@@ -180,10 +185,10 @@ def summary_text(summary):
     return "\n".join(lines) + "\n"
 
 
-def summarize():
+def summarize(simulators=None):
     root = ROOT.resolve()
     targets = plan_targets(json.loads(PLAN.read_text()))
-    count = merge_profiles(DERIVED_DATA, PROFDATA)
+    count = merge_profiles(DERIVED_DATA, PROFDATA, simulators)
     summary = []
     for name, is_app in sorted(targets):
         objects = target_objects(name, is_app, DERIVED_DATA)
@@ -328,6 +333,16 @@ def self_test():
             (app / name).write_bytes(b"")
         assert [o.name for o in target_objects("NgTerm", True, derived)] == ["A.o", "B.o"]
         expect_error(lambda: merge_profiles(derived, derived / "out.profdata"), "no Coverage.profdata")
+        for simulator in ("PHONE", "TABLET"):
+            (derived / "Build/ProfileData" / simulator).mkdir(parents=True)
+        (derived / "Build/ProfileData/PHONE/Coverage.profdata").write_bytes(b"")
+        expect_error(lambda: merge_profiles(derived, derived / "out.profdata", 2), "the profiles of 1 simulators")
+        (derived / "Build/ProfileData/TABLET/Coverage.profdata").write_bytes(b"")
+        with mock.patch("subprocess.run") as run:
+            run.return_value = subprocess.CompletedProcess([], 0, "", "")
+            assert merge_profiles(derived, derived / "out.profdata", 2) == 2
+            assert [Path(a).parent.name for a in run.call_args.args[0] if a.endswith("Coverage.profdata")] == \
+                ["PHONE", "TABLET"]
     assert object_args([Path("a.o"), Path("b.o"), Path("c.o")]) == ["a.o", "-object", "b.o", "-object", "c.o"]
 
     root = Path("/repo")
@@ -411,6 +426,8 @@ def main(argv):
             self_test()
         elif argv == ["summarize"]:
             summarize()
+        elif len(argv) == 3 and argv[:2] == ["summarize", "--simulators"] and argv[2].isdigit() and int(argv[2]) > 0:
+            summarize(int(argv[2]))
         elif argv == ["check"]:
             check(f"{SUMMARY}.json", FLOORS)
         elif len(argv) >= 2 and argv[0] == "uncovered":

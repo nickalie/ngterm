@@ -1408,9 +1408,10 @@ as before, with no error. A Windows origin can't be reached at all yet, as above
 ```sh
 scripts/setup-ios.sh [--check]    # the pinned toolchain (iOS toolchain); build-ios.sh takes its exports itself
 scripts/setup-ios.sh --simulator ngterm-phone   # the phone simulator made again if gone, booted; prints its UDID
-scripts/build-ios.sh [--profile release|debug] [--no-xcode] [lint|build|test|coverage|ui|smoke|archive...]   # default: build
+scripts/build-ios.sh [--profile release|debug] [--no-xcode] [lint|build|test|coverage|unit|ui|smoke|archive...]   # default: build
 scripts/build-ios.sh lint test    # the lint gate, then the Unit and UI test plans on both simulators, as CI checks them
 scripts/build-ios.sh coverage     # the Unit plan alone, its line coverage summary and floor check, as test measures it
+scripts/build-ios.sh --device tablet unit   # the Unit plan alone on one simulator, no summary (CI's unit-* jobs)
 scripts/build-ios.sh --device tablet --ui-shard 1/2 ui   # the UI plan alone: one simulator, a share of its classes
 scripts/build-ios.sh --device phone --only LogsTests ui   # only these UI tests (a class or Class/method; repeat --only)
 scripts/build-ios.sh smoke        # the smoke set of the UI plan (build-ios.sh's UI_SMOKE_TESTS), as CI runs it per push
@@ -1889,8 +1890,10 @@ already holds changes no file, so the path-filtered workflows don't start on it.
 - `ios.yml` (path-filtered to the mobile core, the crates under it, `mobile/ios/`, the shared fonts and the iOS
   scripts and pins), on the `xcode-27` image: `core` builds the core's XCFramework and
   bindings once (main caches them by their inputs) and `core-tests` runs the core's Rust tests in the phone simulator; then,
-  side by side over that core, `lint` (`scripts/build-ios.sh lint`), `unit` (`build-ios.sh coverage`: the Unit plan
-  on both simulators and its coverage floors), the UI legs of the suite and `archive` (`build-ios.sh archive`,
+  side by side over that core, `lint` (`scripts/build-ios.sh lint`), `unit-phone` and `unit-tablet` (`build-ios.sh
+  --device <simulator> unit`: the Unit plan on one simulator, each on its own Mac, because a second simulator boot on
+  one Mac stalled it until GitHub cancelled the job), then `coverage` (`ios-coverage.py summarize --simulators 2` and
+  `check`: the coverage floors over both jobs' profiles), the UI legs of the suite and `archive` (`build-ios.sh archive`,
   unsigned); `results` gathers the result bundles and the failed snapshots' images of the test jobs that failed;
   `passed` (`scripts/ios-legs.py`) is the run's one verdict: it checks that every job and every UI leg of the suite
   passed and writes the `passed` output that `release.yml`'s publish checks.
@@ -1904,7 +1907,7 @@ already holds changes no file, so the path-filtered workflows don't start on it.
   The two suites have the same other jobs and the same gate: a UI test that passes only on its retry fails its
   leg. The coverage floors come from the Unit plan alone, so each push checks them. A run of one suite does not
   cancel a run of the other suite. A push takes about 35 min when main has the core of its inputs in the cache, and
-  about 50 min when `core` builds it: then `lint` and `unit`, about 30 min each, are the longest jobs. A full run
+  about 50 min when `core` builds it: then `lint`, about 30 min, is the longest job. A full run
   takes about 60 to 80 min.
 
   ```sh

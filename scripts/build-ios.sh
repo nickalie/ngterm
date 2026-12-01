@@ -42,6 +42,9 @@
 #      counted per simulator and its test classes' times;
 #    - coverage: the Unit plan alone on both simulators, its coverage summary and the floor check, as test measures
 #      them;
+#    - unit: the Unit plan alone, with no summary and no floor check, so it takes --device: its profiles stay in the
+#      derived data for scripts/ios-coverage.py (CI runs it per simulator, each on its own Mac, and a later job merges
+#      both simulators' profiles);
 #    - ui: the UI plan alone, as test runs it;
 #    - smoke: the smoke set of the UI plan alone (UI_SMOKE_TESTS, below), on the simulators that ui uses, with the same
 #      retry and the same check of retried tests. Each push and pull request runs it in CI. The nightly run runs the
@@ -83,7 +86,7 @@
 #                    (default 8192) of the disk stay free.
 #
 # Usage: scripts/build-ios.sh [--profile release|debug] [--no-xcode] [--prebuilt-core] [--device phone|tablet]
-#                             [--ui-shard K/N] [--only CLASS[/METHOD]]... [lint|build|test|coverage|ui|smoke|archive...]
+#                             [--ui-shard K/N] [--only CLASS[/METHOD]]... [lint|build|test|coverage|unit|ui|smoke|archive...]
 #   --profile   the cargo profile of the archives (default: release)
 #   --no-xcode  stop after step 7, the outputs
 set -euo pipefail
@@ -97,7 +100,7 @@ source "$(dirname "$0")/lib/ios-sim-cache.sh"
 
 usage() {
   die "usage: scripts/build-ios.sh [--profile release|debug] [--no-xcode] [--prebuilt-core] [--device phone|tablet]
-                            [--ui-shard K/N] [--only CLASS[/METHOD]]... [lint|build|test|coverage|ui|smoke|archive...]"
+                            [--ui-shard K/N] [--only CLASS[/METHOD]]... [lint|build|test|coverage|unit|ui|smoke|archive...]"
 }
 
 ARGS=("$@") # for the re-run under the build lock
@@ -139,7 +142,7 @@ while (($#)); do
       ONLY+=("-only-testing:NgTermUITests/$2")
       shift 2
       ;;
-    lint | build | test | coverage | ui | smoke | archive)
+    lint | build | test | coverage | unit | ui | smoke | archive)
       ACTIONS+=("$1")
       shift
       ;;
@@ -650,9 +653,13 @@ action_smoke() {
   action_ui
 }
 
-action_coverage() {
+action_unit() {
   rm -rf "$BUILD_DIR/snapshot-failures"
   run_test_plan Unit
+}
+
+action_coverage() {
+  action_unit
   coverage_summarize
   scripts/ios-coverage.py check
 }

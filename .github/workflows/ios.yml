@@ -17,9 +17,15 @@
 #   tests, through scripts/ios-sim-runner.sh). It needs no XCFramework, so it starts with `core`;
 # - `lint`: scripts/build-ios.sh lint: SwiftLint with its analyzer rules, swift-format, the suppression reasons, Swift
 #   6 with warnings as errors. Its build log is kept as `ios-lint-log` when it fails;
-# - `unit`: scripts/build-ios.sh coverage, the Unit test plan on both simulators and its line coverage, over both
-#   simulators' profiles, checked against the floors of mobile/ios/coverage-floors.txt; the coverage summary
-#   (Unit.coverage.txt and .json) is kept as `ios-coverage` on every run that wrote it;
+# - `unit-phone` and `unit-tablet`: scripts/build-ios.sh --device <simulator> unit, the Unit test plan on one
+#   simulator, each on its own Mac. Its profiles, and the phone job's objects that they measure, go to `coverage` as
+#   `ios-unit-coverage-<simulator>`. In one job, the tablet booted after the phone's run on the same Mac in 457 to
+#   590 s (against about 290 s on a fresh Mac, in the `ui` tablet legs). Its simulator's render server took 5.5 GB of
+#   the 7 GB, the Mac stalled for 410 s at a load of 937, and the runner's lease renewal timed out: GitHub cancelled
+#   the job (main runs 46601328292, attempts 1 and 2, and 46654521679);
+# - `coverage`: the Unit plan's line coverage over both simulators' profiles (scripts/ios-coverage.py summarize
+#   --simulators 2, which fails unless both are there), checked against the floors of mobile/ios/coverage-floors.txt;
+#   the coverage summary (Unit.coverage.txt and .json) is kept as `ios-coverage` on every run that wrote it;
 # - `ui`: the UI test plan, in the suite that the trigger selects (see "Suites" below). The full suite is
 #   scripts/build-ios.sh ui, a job per simulator, and the tablet's, the slower, in two shares of the test classes
 #   (--ui-shard, which makes the shares the whole plan). The smoke suite is scripts/build-ios.sh smoke, the smoke set
@@ -30,7 +36,7 @@
 #   a UI test that fails runs once more, and each that passed on its retry is named with what failed it: a warning
 #   when XCTest gave up on the app, as it now and then does on these virtual Macs, and otherwise a flaky test that
 #   fails the job (build-ios.sh's report_retried_tests);
-# - `results`: when a `unit` or `ui` job fails (or runs out of time, or retried a test:
+# - `results`: when a `unit-*` or `ui` job fails (or runs out of time, or retried a test:
 #   mobile/ios/build/retried-tests.txt) its result bundles are kept, and the failed snapshots' images
 #   (mobile/ios/build/snapshot-failures/) with the failed tests' attachments exported from the result bundles (each
 #   snapshot's reference, failure and difference images, the UI audits' screenshots), and the Mac's load samples with
@@ -51,7 +57,7 @@
 # tablet simulators, SwiftLint). The simulator runtimes of the image are mounted for minutes after the Mac starts, and
 # until then the pinned runtime and the simulators on it can disappear: setup-ios.sh waits for them, and each test run
 # readies its simulators right before it starts (setup-ios.sh --simulator: made again when gone, booted, with a time
-# limit on the boot), after the plan's build (build-ios.sh builds before any simulator boots). `unit` and
+# limit on the boot), after the plan's build (build-ios.sh builds before any simulator boots). The `unit-*` jobs and
 # `ui` end with their tests counted per simulator, so the split can be checked against `scripts/build-ios.sh test`,
 # which runs both plans whole.
 #
@@ -68,7 +74,7 @@
 #   input is `full` unless it is set to `smoke`), and the release (release.yml calls this workflow with `suite:
 #   full` and publishes only when it passes).
 #
-# The coverage floors come from the Unit plan alone (the `unit` job), so the two suites check the same floors. A run of
+# The coverage floors come from the Unit plan alone (the `coverage` job), so the two suites check the same floors. A run of
 # one suite does not cancel a run of the other suite on the same ref: a push to main does not stop the nightly run.
 # Because the release runs this workflow, its actions are pinned by commit SHA (the tag in a comment) and no checkout
 # keeps its credentials, as in release.yml.
@@ -286,13 +292,14 @@ jobs:
           path: mobile/ios/build/lint-analyze.log
           if-no-files-found: ignore
 
-  unit:
+  unit-phone:
     needs: core
     runs-on: xcode-27
     timeout-minutes: 90
     env:
-      LEG: unit
-    steps:
+      LEG: unit-phone
+      DEVICE: phone
+    steps: &unit-steps
       - *checkout
       - *rust-toolchain
       - *vendor-restore
@@ -304,15 +311,27 @@ jobs:
       - &host-monitor
         name: sample the Mac's load in the background
         run: nohup scripts/ci-host-monitor.sh mobile/ios/build/host-diagnostics/load.log </dev/null >/dev/null 2>&1 &
-      - name: the Unit test plan on the phone and tablet, its coverage floors
-        run: scripts/build-ios.sh --prebuilt-core coverage
-      - name: upload the coverage summary
-        if: always()
-        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+      - name: the Unit test plan on the ${{ env.DEVICE }} simulator
+        run: scripts/build-ios.sh --prebuilt-core --device "$DEVICE" unit
+      # the paths are those of the derived data's Build/, where the coverage job unpacks them. One job's objects are
+      # enough: both jobs build them from the same sources with the same Xcode
+      - name: pack the Unit plan's profiles for the coverage job
+        run: |
+          archive="$PWD/mobile/ios/build/unit-coverage-$DEVICE.tar"
+          cd mobile/ios/build/DerivedData/Build
+          paths=(ProfileData/*/Coverage.profdata)
+          if [[ "$DEVICE" == phone ]]; then
+            paths+=(Products/Debug-iphonesimulator/*.o
+              Intermediates.noindex/NgTerm.build/Debug-iphonesimulator/NgTerm.build/Objects-normal/arm64/*.o)
+          fi
+          tar -cf "$archive" "${paths[@]}"
+          ls -l "$archive"
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
-          name: ios-coverage
-          path: mobile/ios/build/Unit.coverage.*
-          if-no-files-found: ignore
+          name: ios-unit-coverage-${{ env.DEVICE }}
+          path: mobile/ios/build/unit-coverage-${{ env.DEVICE }}.tar
+          if-no-files-found: error
+          retention-days: 1
       - &upload-results
         name: upload the result bundles
         if: failure() || cancelled() || hashFiles('mobile/ios/build/retried-tests.txt') != ''
@@ -381,6 +400,47 @@ jobs:
           if-no-files-found: ignore
           retention-days: 1
 
+  unit-tablet:
+    needs: core
+    runs-on: xcode-27
+    timeout-minutes: 90
+    env:
+      LEG: unit-tablet
+      DEVICE: tablet
+    steps: *unit-steps
+
+  # it reads only Xcode's llvm-cov and llvm-profdata, so it needs no toolchain setup and no simulator
+  coverage:
+    needs: [unit-phone, unit-tablet]
+    runs-on: xcode-27
+    timeout-minutes: 30
+    steps:
+      - *checkout
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          pattern: ios-unit-coverage-*
+          path: mobile/ios/build/unit-coverage
+          merge-multiple: true
+      - name: the Unit plan's line coverage over both simulators' profiles, its floors
+        run: |
+          source build/pins.env
+          export DEVELOPER_DIR="/Applications/Xcode_$IOS_XCODE_VERSION.app/Contents/Developer"
+          found="$(xcodebuild -version | head -n1)"
+          [[ "$found" == "Xcode $IOS_XCODE_VERSION" ]] || { echo "$found at $DEVELOPER_DIR, not the pinned Xcode"; exit 1; }
+          mkdir -p mobile/ios/build/DerivedData/Build
+          for archive in mobile/ios/build/unit-coverage/*.tar; do
+            tar -xf "$archive" -C mobile/ios/build/DerivedData/Build
+          done
+          scripts/ios-coverage.py summarize --simulators 2
+          scripts/ios-coverage.py check
+      - name: upload the coverage summary
+        if: always()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: ios-coverage
+          path: mobile/ios/build/Unit.coverage.*
+          if-no-files-found: ignore
+
   ui:
     needs: core
     runs-on: xcode-27
@@ -439,9 +499,9 @@ jobs:
         id: passed
         run: echo "passed_${LEG//-/_}=true" >> "$GITHUB_OUTPUT"
 
-  # what the unit and ui jobs kept, under the names a run of one job gave them
+  # what the unit-* and ui jobs kept, under the names a run of one job gave them
   results:
-    needs: [unit, ui]
+    needs: [unit-phone, unit-tablet, ui]
     if: always()
     runs-on: ubuntu-26.04
     timeout-minutes: 30
@@ -481,7 +541,7 @@ jobs:
 
   # the run's one verdict: each job passed, and each leg of the suite wrote its output (scripts/ios-legs.py)
   passed:
-    needs: [core, core-tests, lint, unit, ui, archive]
+    needs: [core, core-tests, lint, unit-phone, unit-tablet, coverage, ui, archive]
     if: ${{ !cancelled() }}
     runs-on: ubuntu-26.04
     timeout-minutes: 10

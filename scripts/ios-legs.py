@@ -48,7 +48,9 @@ def self_test():
             "core": {"result": "success", "outputs": {}},
             "core-tests": {"result": "success", "outputs": {}},
             "lint": {"result": "success", "outputs": {}},
-            "unit": {"result": "success", "outputs": {}},
+            "unit-phone": {"result": "success", "outputs": {}},
+            "unit-tablet": {"result": "success", "outputs": {}},
+            "coverage": {"result": "success", "outputs": {}},
             MATRIX_JOB: {"result": "success", "outputs": {output: "true" for output in LEGS[suite].values()}},
             "archive": {"result": "success", "outputs": {}},
         }
