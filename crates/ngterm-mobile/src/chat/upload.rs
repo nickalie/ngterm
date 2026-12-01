@@ -32,7 +32,7 @@ pub(crate) const CHUNK: usize = 32 * 1024;
 pub(crate) const WINDOW: usize = 256 * 1024;
 
 /// How often a held upload looks at the backlog again.
-const POLL: Duration = Duration::from_millis(20);
+pub(crate) const POLL: Duration = Duration::from_millis(20);
 
 /// How long an upload may move nothing (no byte sent, no answer) before it fails.
 pub(crate) const STALL: Duration = Duration::from_secs(30);
@@ -116,19 +116,22 @@ pub(crate) async fn upload<C: Connection>(
     tokio::pin!(cancelled);
     let command = upload_tail(connection.origin_shell(), name, bytes.len());
     let channel = tokio::select! {
+        biased;
+        () = &mut cancelled => return Err(MobileError::Cancelled),
         opened = connection.exec(&command, None) => {
             opened.map_err(|error| MobileError::Remote { reason: error.to_string() })?
         }
-        () = &mut cancelled => return Err(MobileError::Cancelled),
     };
     let closer = channel.writer.clone();
     tokio::select! {
-        answer = transfer(channel, bytes, progress) => answer,
+        // a cancel already made wins over a transfer step that would queue the rest of the file and its end
+        biased;
         () = &mut cancelled => {
             // a channel already gone has nothing to close
             let _ = closer.close();
             Err(MobileError::Cancelled)
         }
+        answer = transfer(channel, bytes, progress) => answer,
     }
 }
 

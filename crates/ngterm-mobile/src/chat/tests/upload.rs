@@ -6,7 +6,7 @@ use std::future;
 use std::time::Duration;
 
 use crate::api::{Machine, MobileError};
-use crate::chat::upload::{CHUNK, STALL, STALLED, UploadCancel, WINDOW, upload, upload_tail};
+use crate::chat::upload::{CHUNK, POLL, STALL, STALLED, UploadCancel, WINDOW, upload, upload_tail};
 use crate::transport::fake::{FakeConnection, FakeTransport, Opened, Script};
 use crate::transport::{ChannelEnd, ChannelInput, Transport};
 
@@ -228,6 +228,39 @@ async fn a_cancel_token_stops_the_upload_as_a_dropped_call_does() {
     early.cancel();
     let answer = upload(&connection, "b.bin", &[1, 2, 3], &|_, _| {}, early.cancelled()).await;
     assert_eq!(answer, Err(MobileError::Cancelled));
+}
+
+/// One upload of `file` whose origin takes the first window, lets the upload's next look at the backlog fall due,
+/// cancels, and reads the rest: whether the end of input came.
+async fn cancelled_while_a_look_is_due(transport: &FakeTransport, connection: &FakeConnection, file: &[u8]) -> bool {
+    let token = UploadCancel::new();
+    let sending = upload(connection, "a.bin", file, &|_, _| {}, token.cancelled());
+    let origin = async {
+        let mut opened = opened(transport).await;
+        while opened.peer.try_input().is_some() {}
+        std::thread::sleep(POLL * 2);
+        token.cancel();
+        take_all(&mut opened).await.1
+    };
+    let (answer, ended) = tokio::join!(sending, origin);
+    assert_eq!(answer, Err(MobileError::Cancelled));
+    ended
+}
+
+/// A cancel made while bytes are still to go wins even when the upload's next look at the backlog is due at the same
+/// time: it never queues the rest of the file and its end before it sees the cancel.
+#[tokio::test(flavor = "current_thread")]
+async fn a_cancel_wins_over_a_backlog_look_that_is_due_with_it() {
+    let (transport, connection) = connected().await;
+    let file = vec![1_u8; WINDOW * 2];
+    let local = tokio::task::LocalSet::new();
+    // each round is a coin toss for a select that picks its branch at random
+    for round in 0..32 {
+        let ended = local
+            .run_until(cancelled_while_a_look_is_due(&transport, &connection, &file))
+            .await;
+        assert!(!ended, "round {round}: a cancelled upload sends no end of input");
+    }
 }
 
 /// The point the app stops offering Cancel: progress tells every byte sent only once the input's end is queued
