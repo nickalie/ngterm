@@ -627,3 +627,21 @@ fn what_an_answer_sends_the_server_goes_before_the_keys_typed_after_it() {
         .expect("the new appearance");
     assert!(scheme < input, "{steps:?}");
 }
+
+#[test]
+fn a_first_attach_is_tried_again_only_for_a_connection_the_server_closed() {
+    let io = |kind: std::io::ErrorKind| ClientError::Framing(FramingError::Io(std::io::Error::from(kind)));
+    assert!(closed(&ClientError::Disconnected));
+    assert!(closed(&ClientError::Framing(FramingError::UnexpectedEof)));
+    assert!(closed(&io(std::io::ErrorKind::BrokenPipe)));
+    assert!(closed(&io(std::io::ErrorKind::ConnectionReset)));
+    assert!(
+        !closed(&io(std::io::ErrorKind::TimedOut)),
+        "a silent server is not tried again"
+    );
+    assert!(!closed(&io(std::io::ErrorKind::WouldBlock)));
+    assert!(!closed(&ClientError::Refused {
+        reason: AttachRefusal::Gone,
+        message: String::new(),
+    }));
+}

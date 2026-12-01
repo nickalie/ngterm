@@ -28,7 +28,7 @@
 //!   flags too, as the attach CLI's does.
 //! - **End**: the session's exit ends the pane under its [`crate::ExitPolicy`], as the attach CLI's exit with the
 //!   program's status did; an attach that fails (no session to reattach, the server refusing, a broken contract)
-//!   writes why and ends it with the CLI's status. A first attach whose connection broke before the server answered
+//!   writes why and ends it with the CLI's status. A first attach whose connection the server closed before its answer
 //!   is tried again first, as the CLI's is ([`attach_first`]). Dropping the pane detaches it, leaving the session running.
 //!
 //! The snapshot is the server's formatter snapshot, the one the CLI and remote attaches take, not libghostty-vt's
@@ -630,10 +630,11 @@ impl Reader {
         };
         let client = Client::new(&session.directory).starting(StartOptions::new(&session.executable));
         let attached = attach_first(&client, || {
-            self.request(&session, Some(session.spec.clone()), Claim::AsAsked)
+            (!self.live.leaving()).then(|| self.request(&session, Some(session.spec.clone()), Claim::AsAsked))
         });
         let mut attachment = match attached {
-            Ok(attachment) => attachment,
+            Ok(Some(attachment)) => attachment,
+            Ok(None) => return self.live.first_answered(),
             Err(error) => {
                 self.lose(&Outcome::failed(error.to_string()));
                 return self.live.first_answered();

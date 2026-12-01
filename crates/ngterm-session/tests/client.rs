@@ -328,7 +328,8 @@ fn a_refused_attach_is_an_error_with_the_servers_reason() -> TestResult {
 #[test]
 fn a_first_attach_whose_connection_broke_before_the_answer_tries_again() -> TestResult {
     let (peer, received, taken) = dropping_attach_peer(1, vec![owner(), begin(1, 0), end(1)])?;
-    let Attachment { mut reader, .. } = attach_first(&Client::new(peer.directory()), || request("again", None))?;
+    let Attachment { mut reader, .. } =
+        attach_first(&Client::new(peer.directory()), || Some(request("again", None)))?.ok_or("no attach")?;
     while event(&mut reader)? != AttachEvent::SnapshotEnd {}
     assert!(matches!(next_message(&received)?, AttachClientMessage::Attach(_)));
     assert_eq!(taken.load(std::sync::atomic::Ordering::SeqCst), 2);
@@ -339,7 +340,7 @@ fn a_first_attach_whose_connection_broke_before_the_answer_tries_again() -> Test
 fn a_first_attach_gives_up_once_its_connection_kept_breaking_for_the_wait() -> TestResult {
     let (peer, _received, _taken) = dropping_attach_peer(usize::MAX, Vec::new())?;
     let started = Instant::now();
-    let result = attach_first(&Client::new(peer.directory()), || request("broken", None));
+    let result = attach_first(&Client::new(peer.directory()), || Some(request("broken", None)));
     assert!(
         matches!(result, Err(ClientError::Framing(_) | ClientError::Disconnected)),
         "{:?}",
@@ -356,9 +357,24 @@ fn a_first_attach_takes_a_refusal_at_once() -> TestResult {
         message: "no live session named \"x\"".to_owned(),
     });
     let (peer, _received, taken) = dropping_attach_peer(0, vec![refused])?;
-    let result = attach_first(&Client::new(peer.directory()), || request("x", None));
+    let result = attach_first(&Client::new(peer.directory()), || Some(request("x", None)));
     assert!(matches!(result, Err(ClientError::Refused { .. })), "{:?}", result.err());
     assert_eq!(taken.load(std::sync::atomic::Ordering::SeqCst), 1);
+    Ok(())
+}
+
+#[test]
+fn a_first_attach_stops_once_its_client_makes_no_request() -> TestResult {
+    let (peer, _received, taken) = dropping_attach_peer(usize::MAX, Vec::new())?;
+    let mut tries = 0;
+    let started = Instant::now();
+    let result = attach_first(&Client::new(peer.directory()), || {
+        tries += 1;
+        (tries <= 2).then(|| request("left", None))
+    })?;
+    assert!(result.is_none());
+    assert!(started.elapsed() < REATTACH_WAIT, "{:?}", started.elapsed());
+    assert_eq!(taken.load(std::sync::atomic::Ordering::SeqCst), 2);
     Ok(())
 }
 

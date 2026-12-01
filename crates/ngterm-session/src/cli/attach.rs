@@ -14,7 +14,7 @@
 //! and scrollback while resetting input reports, SGR and colours; an unmanaged terminal gets RIS as well.
 //! Creation and attachment are one request: there is no ensure/second-attach gap in which an ended command could
 //! be replaced with a shell. Reconnects explicitly carry no creation payload (`Loop::reattach`).
-//! A first attach whose connection breaks before the server answers is tried again ([`attach_first`]): the server
+//! A first attach whose connection the server closes before its answer is tried again ([`attach_first`]): the server
 //! drops an attach whose request comes past its handshake timeout, as from a client stopped meanwhile.
 
 use std::path::{Path, PathBuf};
@@ -249,36 +249,43 @@ pub(super) fn with_fish_data_dirs(mut env: Vec<(String, String)>) -> Vec<(String
 }
 
 /// Attaches for the first time through `client`, creating the session when the request carries a spec: a connection
-/// that breaks before the server's answer is tried again for up to [`REATTACH_WAIT`] after it broke, each try with
-/// the request `request` makes. Trying a create again is safe: the server attaches to the session the first try
-/// made, by its name.
+/// that the server closed before its answer is tried again for up to [`REATTACH_WAIT`] after it closed, each try with
+/// the request `request` makes; `None` once it makes none (the client left). A create tried again attaches to the
+/// session of the first try while it runs; it starts the session again if it ended, or its server died, between the
+/// tries.
 ///
 /// # Errors
 ///
 /// The refusal or the failure the last try ended with.
-pub fn attach_first(client: &Client, mut request: impl FnMut() -> AttachRequest) -> Result<Attachment, ClientError> {
+pub fn attach_first(
+    client: &Client,
+    mut request: impl FnMut() -> Option<AttachRequest>,
+) -> Result<Option<Attachment>, ClientError> {
     let mut deadline = None;
     loop {
-        match client.attach(request()) {
+        let Some(request) = request() else {
+            return Ok(None);
+        };
+        match client.attach(request) {
             Err(error)
-                if broke(&error)
+                if closed(&error)
                     && Instant::now() < *deadline.get_or_insert_with(|| Instant::now() + REATTACH_WAIT) =>
             {
-                tracing::debug!(%error, "a first attach's connection broke; trying again");
+                tracing::debug!(%error, "the server closed a first attach's connection; trying again");
                 thread::sleep(REATTACH_POLL);
             }
-            result => return result,
+            result => return result.map(Some),
         }
     }
 }
 
-/// Whether `error` is a connection that broke, not an answer of the server.
-fn broke(error: &ClientError) -> bool {
-    matches!(
-        error,
-        ClientError::Disconnected
-            | ClientError::Framing(FramingError::Closed | FramingError::UnexpectedEof | FramingError::Io(_))
-    )
+/// Whether `error` is a connection that the server closed, not its answer or a timeout.
+fn closed(error: &ClientError) -> bool {
+    match error {
+        ClientError::Disconnected | ClientError::Framing(FramingError::Closed | FramingError::UnexpectedEof) => true,
+        ClientError::Framing(FramingError::Io(error)) => crate::endpoint::is_connection_closed_error(error),
+        _ => false,
+    }
 }
 
 /// Attaches again to a session of `directory`'s server after its connection ended, without creating it (module
@@ -444,14 +451,18 @@ impl<'a> Loop<'a> {
 
     fn first_attach(&mut self) -> Result<(), Outcome> {
         let client = Client::new(&self.session.directory).starting(StartOptions::new(&self.session.executable));
-        let request = || AttachRequest {
-            name: self.session.name.clone(),
-            create: Some(self.session.spec.clone()),
-            size: self.tty.size().grid,
-            managed: self.session.managed.clone(),
-            metadata: self.relay.attach_metadata(),
+        let request = || {
+            Some(AttachRequest {
+                name: self.session.name.clone(),
+                create: Some(self.session.spec.clone()),
+                size: self.tty.size().grid,
+                managed: self.session.managed.clone(),
+                metadata: self.relay.attach_metadata(),
+            })
         };
-        let attachment = attach_first(&client, request).map_err(|error| Outcome::failed(error.to_string()))?;
+        let attachment = attach_first(&client, request)
+            .map_err(|error| Outcome::failed(error.to_string()))?
+            .ok_or_else(|| Outcome::failed("the first attach made no request".to_owned()))?;
         self.connect(attachment);
         let typed = std::mem::take(&mut self.typed);
         if !typed.is_empty() {

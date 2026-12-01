@@ -3,7 +3,7 @@ use std::ffi::OsString;
 use std::path::Path;
 use wire::DelegatedRequest;
 
-use ngterm_session::cli::{self, Command, default_argv, variable as lookup};
+use ngterm_session::cli::{self, Command, REATTACH_WAIT, default_argv, variable as lookup};
 use ngterm_session::server::{EXIT_FAILED, EXIT_USAGE};
 
 use super::*;
@@ -602,4 +602,140 @@ fn a_role_report_mail_is_the_panes_title_event() {
         })
         .collect();
     assert_eq!(titles, ["ngterm-live-role;n1:leader:1"]);
+}
+
+/// A fake session server in a private namespace: it welcomes each attach connection, closes the first `drops` of them
+/// unread, as a server whose handshake timeout ran out does, and plays `answer` on the next one after its request; also
+/// how many attach connections it took.
+struct DroppingServer {
+    _root: tempfile::TempDir,
+    directory: PathBuf,
+    taken: Arc<std::sync::atomic::AtomicUsize>,
+}
+
+impl DroppingServer {
+    fn start(drops: usize, answer: Vec<wire::AttachServerMessage>) -> Self {
+        #[cfg(unix)]
+        let root = tempfile::Builder::new().prefix("agpn-").tempdir_in("/tmp").unwrap();
+        #[cfg(windows)]
+        let root = tempfile::tempdir().unwrap();
+        let directory = root.path().join("live");
+        let listener = ngterm_session::endpoint::Endpoint::new(&directory).bind().unwrap();
+        let taken = Arc::new(std::sync::atomic::AtomicUsize::new(0));
+        let counter = Arc::clone(&taken);
+        let answer = Mutex::new(Some(answer));
+        std::thread::spawn(move || {
+            while let Ok(stream) = listener.accept() {
+                Self::serve(stream, &counter, drops, &answer);
+            }
+        });
+        Self {
+            _root: root,
+            directory,
+            taken,
+        }
+    }
+
+    /// Welcome `stream`; an attach is counted, then closed while `counter` was under `drops`, else played `answer`.
+    fn serve(
+        mut stream: ngterm_session::endpoint::Stream,
+        counter: &std::sync::atomic::AtomicUsize,
+        drops: usize,
+        answer: &Mutex<Option<Vec<wire::AttachServerMessage>>>,
+    ) {
+        use ngterm_session::protocol::{Control, read_frame, welcome, write_control, write_message};
+        let Ok(frame) = read_frame(&mut stream) else { return };
+        let Ok(Control::Hello(hello)) = frame.control() else {
+            return;
+        };
+        let welcomed = welcome(&hello, frame.protocol, "fake", &[]);
+        if write_control(&mut stream, &Control::Welcome(welcomed)).is_err() || hello.role != wire::Role::Attach {
+            return;
+        }
+        if counter.fetch_add(1, Ordering::SeqCst) < drops {
+            return;
+        }
+        let Some(answer) = lock(answer).take() else { return };
+        if read_frame(&mut stream).is_ok() {
+            for message in answer {
+                if write_message(&mut &stream, &message).is_err() {
+                    break;
+                }
+            }
+        }
+        ngterm_session::endpoint::close(&stream);
+    }
+
+    fn prepared(&self) -> Prepared {
+        Prepared {
+            bridge_nonce: None,
+            directory: self.directory.clone(),
+            name: "dropped".to_owned(),
+            spec: SessionSpec {
+                argv: vec!["unused".to_owned()],
+                env: Vec::new(),
+                cwd: None,
+                tracked_env: Vec::new(),
+            },
+            managed: None,
+            detach_key: false,
+            executable: PathBuf::from("/nonexistent/ngterm-session"),
+        }
+    }
+
+    fn taken(&self) -> usize {
+        self.taken.load(Ordering::SeqCst)
+    }
+}
+
+#[test]
+fn a_live_panes_first_attach_whose_connection_the_server_closed_attaches_on_a_new_one() {
+    let server = DroppingServer::start(
+        1,
+        vec![
+            wire::AttachServerMessage::SnapshotBegin {
+                epoch: 1,
+                offset: 0,
+                size: grid(SIZE),
+            },
+            wire::AttachServerMessage::SnapshotEnd { epoch: 1 },
+            wire::AttachServerMessage::Output {
+                offset: 0,
+                data: b"attached".to_vec(),
+            },
+            wire::AttachServerMessage::Exit {
+                status: wire::ExitStatus::Exited { code: 0, signal: None },
+            },
+        ],
+    );
+    let pane = crate::Pane::attach_live(Ok(server.prepared()), &crate::PaneConfig::new(SIZE)).unwrap();
+    let status = wait_exit(&pane, &mut Vec::new());
+    assert_eq!((status.code, status.signal.as_deref()), (0, None), "{status:?}");
+    assert!(!pane.session_lost(), "the second attach reached the session");
+    assert_eq!(server.taken(), 2);
+}
+
+#[test]
+fn a_live_pane_that_left_stops_trying_its_first_attach_again() {
+    let server = DroppingServer::start(usize::MAX, Vec::new());
+    let pane = pane();
+    let live = Arc::new(Live::new(ReadPause::new(), 1024, true));
+    let reader = Reader {
+        live: Arc::clone(&live),
+        shared: Arc::clone(pane.shared()),
+        session: Ok(server.prepared()),
+    };
+    let started = std::time::Instant::now();
+    let running = std::thread::spawn(move || reader.run());
+    while server.taken() < 2 {
+        assert!(started.elapsed() < REATTACH_WAIT, "no attach was tried again");
+        std::thread::sleep(std::time::Duration::from_millis(5));
+    }
+    live.leave();
+    running.join().unwrap();
+    assert!(started.elapsed() < REATTACH_WAIT, "{:?}", started.elapsed());
+    assert!(
+        !live.session_lost.load(Ordering::Acquire),
+        "a pane that left lost no session"
+    );
 }
