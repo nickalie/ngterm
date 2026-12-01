@@ -1,6 +1,7 @@
 """A viewer presenting a session attached from another machine ends its status and unseen badge on the origin, under
-the origin's own rules (upstream #999): `session seen` and the selection of an auto-reset status reach the origin and
-stay applied across a reconnect; a second viewer, a mirror, changes nothing there."""
+the origin's own rules (upstream #999): `session seen` and the selection of an auto-reset status reach the origin, and
+the cleared status stays cleared across a reconnect; a second viewer, a mirror, changes nothing there. At the origin
+itself, typing into a pane clears its status and leaves its badge to `session seen`."""
 
 import pytest
 from agterm_conformance.match import assert_ok, find_session
@@ -11,7 +12,19 @@ pytestmark = [
     pytest.mark.since("0.43.0"),
     pytest.mark.requires("posix-command-line", reason="the private sshd uses a POSIX shell"),
     pytest.mark.requires("live-sessions", reason="the origin session must be Live"),
-    pytest.mark.parametrize("remote_origin", ["instance", "headless"], indirect=True),
+    pytest.mark.parametrize(
+        "remote_origin",
+        [
+            "instance",
+            pytest.param(
+                "headless",
+                marks=pytest.mark.requires(
+                    "live-any-shell", reason="ngterm-headless runs every session Live, in any login shell"
+                ),
+            ),
+        ],
+        indirect=True,
+    ),
 ]
 
 
@@ -44,14 +57,14 @@ def _origin_session(origin, name):
 
 
 @pytest.mark.covers("live.attach", "session.seen", "notify", "field:tree.session.unseen")
-def test_a_presenters_seen_lowers_the_origins_badge_and_a_mirrors_does_not(remote_origin, remote_viewer, adapter):
+def test_a_presenters_seen_lowers_the_origins_badge_and_a_mirrors_does_not(remote_origin, remote_viewer, launch):
     origin = Ctl(remote_origin.instance)
     sid = _origin_session(origin, "seen-at-origin")
-    presenter = _attach(remote_viewer, remote_origin, sid)
-    mirror_instance = adapter.launch(path_prefix=remote_origin.viewer_path)
-    mirror = Ctl(mirror_instance)
+    presenter = None
     mirrored = None
     try:
+        presenter = _attach(remote_viewer, remote_origin, sid)
+        mirror = launch(path_prefix=remote_origin.viewer_path)
         assert _mode(remote_viewer, presenter) == "presenter"
         mirrored = _attach(mirror, remote_origin, sid)
         assert _mode(mirror, mirrored) == "mirror"
@@ -70,8 +83,8 @@ def test_a_presenters_seen_lowers_the_origins_badge_and_a_mirrors_does_not(remot
     finally:
         if mirrored is not None:
             assert_ok(mirror.request("session.close", mirrored))
-        adapter.stop(mirror_instance)
-        assert_ok(remote_viewer.request("session.close", presenter))
+        if presenter is not None:
+            assert_ok(remote_viewer.request("session.close", presenter))
         assert_ok(origin.request("session.close", sid))
 
 
@@ -121,7 +134,7 @@ def test_typing_into_an_origin_pane_clears_its_status_and_seen_lowers_its_badge(
         assert_ok(origin.request("session.status", sid, status="blocked"))
         assert_ok(origin.request("notify", sid, title="build", body="done"))
         origin.wait_tree(lambda tree: find_session(tree, sid).get("unseen", 0) >= 1)
-        assert_ok(origin.request("session.type", sid, text="yes\n"))
+        assert_ok(origin.request("session.type", sid, text="\n"))
         origin.wait_tree(lambda tree: "status" not in find_session(tree, sid))
         assert _unseen(origin, sid) >= 1, "typed input leaves the unseen badge"
         assert assert_ok(origin.request("session.seen", sid)) == {"id": sid}
