@@ -121,6 +121,10 @@ def llvm_cov(*args):
     result = subprocess.run(["xcrun", "llvm-cov", *args], capture_output=True, text=True, check=False)
     if result.returncode != 0:
         raise CoverageError(f"llvm-cov {args[0]} failed:\n{result.stderr.strip()}")
+    # a profile of another build of the objects (CI measures one job's objects with another job's profile too)
+    # counts its functions as never run, and llvm-cov only warns
+    if "mismatched data" in result.stderr:
+        raise CoverageError(f"llvm-cov {args[0]}: the profiles are not of these objects:\n{result.stderr.strip()}")
     return result.stdout
 
 
@@ -344,6 +348,11 @@ def self_test():
             assert [Path(a).parent.name for a in run.call_args.args[0] if a.endswith("Coverage.profdata")] == \
                 ["PHONE", "TABLET"]
     assert object_args([Path("a.o"), Path("b.o"), Path("c.o")]) == ["a.o", "-object", "b.o", "-object", "c.o"]
+    with mock.patch("subprocess.run") as run:
+        run.return_value = subprocess.CompletedProcess([], 0, "{}", "warning: 3 functions have mismatched data\n")
+        expect_error(lambda: llvm_cov("export"), "the profiles are not of these objects")
+        run.return_value = subprocess.CompletedProcess([], 0, "{}", "")
+        assert llvm_cov("export") == "{}"
 
     root = Path("/repo")
 
