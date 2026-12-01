@@ -57,10 +57,12 @@ LIVE_SETTINGS = {"restoreMode": "live"}
 ACCEPT_POLL = 0.2
 CONNECT_TIMEOUT = 5.0
 BUFFER = 16 * 1024
-# A request whose reply waits on ssh, past the client's default wait: `window.remote.open` (20 s), `live.attach`,
-# `live.attach.group` and a page outcome of a host (ssh's connect timeout and 10 s), a remote window's row action (a
-# 30 s ssh run) and a companion made on another machine's row (its listing, a 30 s create and a 20 s ready wait, each
-# after ssh's connect timeout), with room for a loaded host.
+# A request whose reply waits on ssh, past the client's default wait. The longest contracts: `window.remote.open`
+# (20 s); `live.attach`, `live.attach.group` and a page outcome of a host (ssh's connect timeout and 10 s for the
+# listing, then the connect timeout and 30 s for each page that they hand over, one after the other); a remote window's
+# row action (the check and the start of the pooled master, 15 s each, a 30 s ssh run, then a lookup of a lost reply
+# of up to 30 s); a companion made on another machine's row (its listing, a 30 s create and a 20 s ready wait). 120 s
+# gives room for a loaded host.
 SSH_BOUND_REPLY = 120.0
 
 

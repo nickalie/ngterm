@@ -12,7 +12,7 @@ import re
 
 import pytest
 from agterm_conformance.plugin import Cli
-from agterm_conformance.remote_origin import ORIGIN_HOST, headless_program, launch_headless
+from agterm_conformance.remote_origin import ORIGIN_HOST, SSH_BOUND_REPLY, headless_program, launch_headless
 from agterm_conformance.wait import wait_until
 
 pytestmark = [
@@ -48,7 +48,7 @@ def _timeouts(argv):
 def _list(vcli, remote_origin, host=ORIGIN_HOST):
     """`ngtermctl live tree HOST`, then the ConnectTimeout of the one ssh it started."""
     before = len(remote_origin.client.invocations())
-    result = vcli("live", "tree", host)
+    result = vcli("live", "tree", host, timeout=SSH_BOUND_REPLY)
     assert (result.returncode, result.stderr) == (0, ""), result.stdout
     started = remote_origin.client.invocations()[before:]
     assert started, "live tree started no ssh"
@@ -87,7 +87,7 @@ def test_an_old_remotes_conf_without_the_setting_works_as_before(vcli, remote_vi
 
     remotes_conf.write_text(f"# my machines\n{ORIGIN_HOST} Origin\n")
     _lists_with(vcli, remote_origin, DEFAULT)
-    result = vcli("live", "tree", ORIGIN_HOST)
+    result = vcli("live", "tree", ORIGIN_HOST, timeout=SSH_BOUND_REPLY)
     assert result.returncode == 0 and re.search(r"\[[0-9A-F-]{36}\]", result.stdout), (result.stdout, result.stderr)
     assert _problems(remote_viewer)[problems:] == []
 
@@ -131,7 +131,7 @@ def test_a_bad_value_is_a_remotes_conf_problem_and_the_ssh_uses_10(vcli, remote_
     _lists_with(vcli, remote_origin, DEFAULT)
     logged = _problems(remote_viewer)[problems:]
     assert any(f"invalid connect-timeout '{value}'" in line for line in logged), logged
-    result = vcli("live", "tree", ORIGIN_HOST)
+    result = vcli("live", "tree", ORIGIN_HOST, timeout=SSH_BOUND_REPLY)
     assert result.returncode == 0, (result.stdout, result.stderr)
 
 
