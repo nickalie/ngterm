@@ -398,3 +398,104 @@ fn end_session_closes_the_rows_the_origin_reports_closed() {
     );
     assert!(viewer.fixture.store().session(local).is_some());
 }
+
+#[test]
+fn a_restart_on_a_row_whose_stream_is_down_says_so_and_sends_nothing() {
+    let mut viewer = viewer_with(true);
+    let script = Arc::new(Script::default());
+    viewer.fixture.core.set_remote_runner(script.clone());
+    let response = send(&mut viewer, Command::Session(SessionCmd::Restart), |a| {
+        a.pane = Some("left".to_owned());
+    });
+    assert_eq!(
+        response,
+        failure("the session on origin is not connected; nothing was restarted")
+    );
+    assert!(script.lines().is_empty());
+}
+
+/// A second row showing the same origin session, beside the viewer's row.
+fn twin(viewer: &mut Viewer) -> Uuid {
+    let workspace = viewer.fixture.workspace;
+    let binding = viewer.session().remote_presentation().unwrap().binding.clone();
+    let store = viewer.fixture.store_mut().unwrap();
+    let twin = store
+        .add_session(
+            workspace,
+            crate::model::NewSession {
+                remote_host: Some("origin".to_owned()),
+                ..crate::model::NewSession::at_cwd("/tmp")
+            },
+        )
+        .unwrap();
+    store.bind_remote(binding, twin);
+    twin
+}
+
+#[test]
+fn a_batch_terminate_closes_local_rows_here_and_sends_one_close_per_origin() {
+    let reply = json!({"ok": true, "result": {"closed": [ORIGIN_SESSION], "undoable": true}});
+    let (mut viewer, script) = attached(viewer_with(false), &["layout"], vec![printed(&reply)]);
+    let (row, workspace) = (viewer.session, viewer.fixture.workspace);
+    let twin = twin(&mut viewer);
+    let local = viewer.fixture.add_session(workspace);
+    let response = viewer.fixture.send(
+        Command::Session(SessionCmd::Terminate),
+        None,
+        args(|a| {
+            a.targets = Some(vec![wire(local), wire(row), wire(twin)]);
+            a.undoable = Some(true);
+        }),
+    );
+    assert!(response.ok, "{response:?}");
+    let result = response.result.unwrap();
+    assert_eq!(
+        (result["affected"].clone(), result["undoable"].clone()),
+        (json!(3), json!(true))
+    );
+    let lines = script.lines();
+    assert_eq!(lines.len(), 1, "{lines:?}");
+    assert!(
+        carries(
+            &lines[0],
+            &[
+                "session",
+                "close",
+                "--target",
+                ORIGIN_SESSION,
+                "--target",
+                ORIGIN_SESSION,
+                "--undoable"
+            ]
+        ),
+        "{lines:?}"
+    );
+    for id in [row, twin] {
+        assert!(viewer.fixture.store().session(id).is_none());
+    }
+}
+
+#[test]
+fn a_terminate_that_fails_on_the_origin_still_reports_the_local_rows_it_closed() {
+    let (mut viewer, _script) = attached(viewer_with(false), &["layout"], Vec::new());
+    let (row, workspace) = (viewer.session, viewer.fixture.workspace);
+    let local = viewer.fixture.add_session(workspace);
+    let response = viewer.fixture.send(
+        Command::Session(SessionCmd::Terminate),
+        None,
+        args(|a| a.targets = Some(vec![wire(local), wire(row)])),
+    );
+    assert!(!response.ok);
+    assert_eq!(
+        response.error.as_deref(),
+        Some(
+            format!(
+                "origin gave no answer; whether the session was ended there is unknown; closed {}",
+                wire(local)
+            )
+            .as_str()
+        )
+    );
+    assert!(viewer.fixture.store().session(row).is_some());
+    assert!(viewer.fixture.store().session(local).is_none());
+}

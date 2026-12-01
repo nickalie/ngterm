@@ -79,7 +79,7 @@ pub(crate) fn begin(core: &mut Core, request: &Request) -> Option<Dispatched> {
         Ok(forward) => forward,
         Err(refusal) => return Some(Dispatched::done(Err(ControlError::rejected(refusal)))),
     };
-    let attaches = plan.attaches_pane() && restarted_pane_is_mounted(request, row, &origin);
+    let attaches = plan.attaches_pane() && restarted_pane_is_mounted(&plan, row);
     Some(run_forward(core, plan, origin, resolved.session, attaches))
 }
 
@@ -143,11 +143,11 @@ fn restore_forward(args: &Args, row: &Session, origin: &AttachedOrigin) -> Resul
     if origin.headless {
         return Err("ngterm-headless keeps every pane running".to_owned());
     }
-    let pin = match args.mode.as_deref().unwrap_or_default() {
-        "set" => RestorePin::Set(args.command.clone().unwrap_or_default()),
-        "none" => RestorePin::None,
-        "clear" => RestorePin::Clear,
-        other => return Err(format!("invalid restore mode: {other} (set|none|clear)")),
+    // the dispatcher's own check let only these three modes through
+    let pin = match args.mode.as_deref() {
+        Some("set") => RestorePin::Set(args.command.clone().unwrap_or_default()),
+        Some("none") => RestorePin::None,
+        _ => RestorePin::Clear,
     };
     let mut pane = args.clone();
     if pane.pane.is_none() && pane.pane_id.is_none() {
@@ -212,16 +212,17 @@ fn origin_pane(
 }
 
 /// Whether a restart's pane is laid out here: with none, no terminal here would attach to release a hold.
-fn restarted_pane_is_mounted(request: &Request, row: &Session, origin: &AttachedOrigin) -> bool {
-    if request.cmd != Command::Session(SessionCmd::Restart) {
-        return true;
-    }
-    let Ok((role, _)) = origin_pane(args_of(request), row, origin, PaneToken::Strict) else {
+fn restarted_pane_is_mounted(forward: &AttachedForward, row: &Session) -> bool {
+    let AttachedForward::Restart { pane_id, .. } = forward else {
         return true;
     };
-    let pane = match role {
-        PaneRole::Left => OverlayPane::Left,
-        PaneRole::Right => OverlayPane::Right,
+    let local = Uuid::try_parse(pane_id)
+        .ok()
+        .and_then(|remote| row.remote_presentation()?.binding.local_pane(remote));
+    let pane = if local == row.split_pane_identity && local.is_some() {
+        OverlayPane::Right
+    } else {
+        OverlayPane::Left
     };
     row.renders_overlay_pane(pane)
 }
@@ -327,20 +328,18 @@ fn drive_forward(run: ForwardRun) -> Dispatched {
     }
 }
 
-/// The reason a forward that did not end in an ok reply gives.
-fn failure(outcome: AttachedOutcome, host: &str) -> String {
+/// The reason a forward that did not end in an ok reply gives; an ok reply has none.
+fn failure(outcome: AttachedOutcome) -> Result<Box<Response<ControlResult>>, String> {
     match outcome {
-        AttachedOutcome::Done(reply) => reply.error.unwrap_or_else(|| format!("the command failed on {host}")),
-        AttachedOutcome::Refused(reason) | AttachedOutcome::Unknown(reason) => reason,
+        AttachedOutcome::Done(reply) => Ok(reply),
+        AttachedOutcome::Refused(reason) | AttachedOutcome::Unknown(reason) => Err(reason),
     }
 }
 
 impl Core {
     fn follow(&self, outcome: AttachedOutcome, row: Uuid) -> Result<ControlResult, ControlError> {
-        match outcome {
-            AttachedOutcome::Done(reply) => Ok(self.local_result(reply.result, row)),
-            refused => Err(ControlError::rejected(failure(refused, ""))),
-        }
+        let reply = failure(outcome).map_err(ControlError::rejected)?;
+        Ok(self.local_result(reply.result, row))
     }
 
     /// The origin's reply as this row's: its id, and a restart receipt naming this machine's pane.
@@ -429,7 +428,10 @@ fn step_terminate(core: &mut Core, mut run: TerminateRun) -> Dispatched {
                     resume: Box::new(move |core: &mut Core| step_terminate(core, run)),
                 };
             };
-            core.finish_origin_close(&mut run, &origin, &forward, forward.outcome(&result, &origin.host));
+            let outcome = forward.outcome(&result, &origin.host);
+            if let AttachedForward::Terminate { sessions, .. } = &forward {
+                core.finish_origin_close(&mut run, &origin, sessions, outcome);
+            }
             continue;
         }
         let Some((origin, sessions)) = run.pending.next() else {
@@ -477,20 +479,17 @@ impl Core {
         &mut self,
         run: &mut TerminateRun,
         origin: &AttachedOrigin,
-        forward: &AttachedForward,
+        sessions: &[String],
         outcome: AttachedOutcome,
     ) {
-        let AttachedOutcome::Done(reply) = outcome else {
-            run.failures.push(failure(outcome, &origin.host));
-            return;
-        };
-        let AttachedForward::Terminate { sessions, .. } = forward else {
-            return;
+        let reply = match failure(outcome) {
+            Ok(reply) => reply,
+            Err(reason) => return run.failures.push(reason),
         };
         let result = reply.result.as_ref();
         let ended: HashSet<String> = result
             .and_then(|result| result.closed.clone())
-            .unwrap_or_else(|| sessions.clone())
+            .unwrap_or_else(|| sessions.to_vec())
             .into_iter()
             .collect();
         run.closed.extend(self.close_attached_rows(&ended, origin));
@@ -503,16 +502,11 @@ impl Core {
     /// Closes every row here showing a session `origin` reports it ended, in any window, and no other.
     pub(super) fn close_attached_rows(&mut self, ended: &HashSet<String>, origin: &AttachedOrigin) -> Vec<String> {
         let mut by_window: Vec<(Uuid, HashSet<Uuid>)> = Vec::new();
-        for window in self
-            .library()
-            .windows()
-            .iter()
-            .map(|window| window.id)
-            .collect::<Vec<_>>()
+        let windows: Vec<Uuid> = self.library().windows().iter().map(|window| window.id).collect();
+        for (window, store) in windows
+            .into_iter()
+            .filter_map(|window| Some((window, self.library().store(window)?)))
         {
-            let Some(store) = self.library().store(window) else {
-                continue;
-            };
             let ids: HashSet<Uuid> = store
                 .sessions()
                 .filter(|row| {
