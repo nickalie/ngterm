@@ -443,7 +443,7 @@ fn facts(connected: bool) -> RemoteWindowFacts {
         host: "box".to_owned(),
         connected,
         can_terminate_workspace: true,
-        marks_on_server: false,
+        ..RemoteWindowFacts::default()
     }
 }
 

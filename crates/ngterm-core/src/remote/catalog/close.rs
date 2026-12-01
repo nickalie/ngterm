@@ -3,6 +3,8 @@
 //! the server with no question; otherwise the user picks Detach (hide here, keep running), Terminate (end on the
 //! server) or Cancel. Terminate needs a live connection.
 
+use std::collections::HashMap;
+
 use uuid::Uuid;
 
 use crate::Core;
@@ -19,6 +21,16 @@ pub struct RemoteWindowFacts {
     pub can_terminate_workspace: bool,
     /// The server keeps flag and tint, so they are sent there (upstream's `marksOnServer`).
     pub marks_on_server: bool,
+    /// Each workspace's flags as the server keeps them, rows this window detached included; empty unless
+    /// [`Self::marks_on_server`] (upstream's `workspaceHasSessions` and `workspaceAllFlagged` over the mirror).
+    pub workspace_flags: HashMap<Uuid, WorkspaceFlags>,
+}
+
+/// A workspace's flags on its server, what its Flag All Sessions item reads and acts on.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub struct WorkspaceFlags {
+    pub has_sessions: bool,
+    pub all_flagged: bool,
 }
 
 impl RemoteWindowFacts {
@@ -112,11 +124,30 @@ impl Core {
     #[must_use]
     pub fn remote_window_facts(&self, window: Uuid) -> Option<RemoteWindowFacts> {
         let host = self.library().remote_source(window)?.host.clone();
+        let marks_on_server = self.owns_flags(window);
+        let workspace_flags = self
+            .window_catalog(window)
+            .filter(|_| marks_on_server)
+            .map(|catalog| {
+                catalog
+                    .workspaces
+                    .iter()
+                    .map(|workspace| {
+                        let flags = WorkspaceFlags {
+                            has_sessions: catalog.has_sessions(workspace.id),
+                            all_flagged: catalog.all_flagged(workspace.id),
+                        };
+                        (workspace.id, flags)
+                    })
+                    .collect()
+            })
+            .unwrap_or_default();
         Some(RemoteWindowFacts {
             host,
             connected: self.structural_actions_enabled(window),
             can_terminate_workspace: self.can_terminate_remote_workspace(window),
-            marks_on_server: crate::commands::remote_window::owns_flags(self, window),
+            marks_on_server,
+            workspace_flags,
         })
     }
 }

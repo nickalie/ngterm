@@ -142,7 +142,7 @@ impl Core {
         if library.is_remote_window(window) {
             facts |= PaletteFacts::REMOTE_WINDOW;
             facts.set(PaletteFacts::REMOTE_CONNECTED, self.structural_actions_enabled(window));
-            let marks = crate::commands::remote_window::owns_flags(self, window);
+            let marks = self.owns_flags(window);
             facts.set(PaletteFacts::REMOTE_MARKS, marks);
             // Clear Flagged unflags every session the server flagged, the rows this window detached included
             if marks {
@@ -246,9 +246,7 @@ impl Core {
             self.remote_pane_command(window, session, command == PaletteCommand::SwapPanes);
             return;
         }
-        if command == PaletteCommand::ClearFlagged
-            && self.library().is_remote_window(window)
-            && crate::commands::remote_window::owns_flags(self, window)
+        if command == PaletteCommand::ClearFlagged && self.library().is_remote_window(window) && self.owns_flags(window)
         {
             self.perform_remote(window, RemoteOperation::ClearFlags, false);
             return;

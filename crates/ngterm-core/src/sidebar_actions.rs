@@ -204,13 +204,21 @@ impl Core {
     /// the server keeps them.
     fn sent_to_server(&self, window: Uuid, action: &SidebarAction) -> bool {
         self.library().is_remote_window(window)
-            && (action.changes_rows()
-                || action.sets_marks() && crate::commands::remote_window::owns_flags(self, window))
+            && (action.changes_rows() || action.sets_marks() && self.owns_flags(window))
+    }
+
+    /// Sends `action` to window `window`'s server, a Show On pick remembered first (upstream's `menuTint`); a new pick
+    /// is news for every window's menu even when nothing is sent.
+    fn send_sidebar_action(&mut self, window: Uuid, action: SidebarAction) -> bool {
+        let before = self.tint_placement;
+        let tint_start = self.note_tint_placement(&action);
+        self.remote_sidebar_action(window, action) || tint_start != before
     }
 
     /// Performs `action` in window `window`'s sidebar. False when it did nothing: the window is gone or not open, its
     /// modal slot is held (except for a committed rename), or the action changed nothing it could. In a remote window
-    /// an action that makes or changes a row ([`SidebarAction::changes_rows`]) goes to the window's server instead.
+    /// an action that makes or changes a row ([`SidebarAction::changes_rows`]), and its flag or tint
+    /// ([`SidebarAction::sets_marks`]) when the server keeps them, goes to the window's server instead.
     /// Commit afterwards.
     pub fn sidebar_action(&mut self, window: Uuid, action: SidebarAction) -> bool {
         // a picker or ask arriving mid-rename takes the field's keyboard, and that focus loss is what commits it: the
@@ -223,7 +231,7 @@ impl Core {
             return false;
         }
         if self.sent_to_server(window, &action) {
-            return self.remote_sidebar_action(window, action);
+            return self.send_sidebar_action(window, action);
         }
         match action {
             SidebarAction::SelectSessions { active, selection } => self.select_from_sidebar(window, active, selection),

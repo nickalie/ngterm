@@ -206,7 +206,7 @@ fn flag(
 
 /// `session.flag`'s anchor, checked before the target resolves (upstream's `dispatchSessionFlag`): `move` takes exactly
 /// one of `--before`/`--after`, any other mode none. `None` for a mode other than `move`.
-fn flag_move(args: &Args) -> Result<Option<(&str, FlaggedOrderPlacement)>, ControlError> {
+pub(crate) fn flag_move(args: &Args) -> Result<Option<(&str, FlaggedOrderPlacement)>, ControlError> {
     let anchors = (args.before.as_deref(), args.after.as_deref());
     if args.mode.as_deref() != Some("move") {
         if anchors != (None, None) {

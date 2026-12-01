@@ -138,6 +138,27 @@ impl CatalogSnapshot {
         sessions(&self.workspaces).find(|session| session.id() == id)
     }
 
+    /// Whether workspace `id` holds a session, ones a viewer detached included (upstream's `hasSessions`).
+    #[must_use]
+    pub fn has_sessions(&self, id: Uuid) -> bool {
+        self.workspaces
+            .iter()
+            .any(|workspace| workspace.id == id && !workspace.sessions.is_empty())
+    }
+
+    /// Whether every session of workspace `id` is flagged, ones a viewer detached included; false for an empty or
+    /// unknown one (upstream's `allFlagged`).
+    #[must_use]
+    pub fn all_flagged(&self, id: Uuid) -> bool {
+        self.has_sessions(id)
+            && self
+                .workspaces
+                .iter()
+                .filter(|workspace| workspace.id == id)
+                .flat_map(|workspace| &workspace.sessions)
+                .all(|session| session.fields.flagged == Some(true))
+    }
+
     fn insert_session(&mut self, session: CatalogSession, workspace: Uuid, index: i64) {
         if let Some(workspace) = self.workspaces.iter_mut().find(|candidate| candidate.id == workspace) {
             let at = clamped(index, workspace.sessions.len());

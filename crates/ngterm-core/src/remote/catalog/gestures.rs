@@ -13,7 +13,8 @@ use crate::resolve::trimmed;
 use crate::sidebar_actions::SidebarAction;
 
 impl Core {
-    /// Performs `action`, one that changes rows ([`SidebarAction::changes_rows`]), in remote window `window`. True when
+    /// Performs `action` in remote window `window`: one that changes rows ([`SidebarAction::changes_rows`]), or that
+    /// sets a flag or tint ([`SidebarAction::sets_marks`]) when the server keeps them. True when
     /// the window took it: it sent an operation or shows the refusal over the row. False when the gesture makes no
     /// operation or the window is gone.
     pub(crate) fn remote_sidebar_action(&mut self, window: Uuid, action: SidebarAction) -> bool {
@@ -68,10 +69,7 @@ impl Core {
             SidebarAction::DropWorkspace { workspace, destination } => {
                 drop_workspace(store, workspace, destination).into_iter().collect()
             }
-            SidebarAction::ToggleFlags(_)
-            | SidebarAction::ToggleWorkspaceFlags(_)
-            | SidebarAction::TintSessions { .. }
-            | SidebarAction::TintWorkspace { .. } => self.mark_operations(window, action),
+            action if action.sets_marks() => self.mark_operations(window, action),
             // a shell or a row on this machine, which a remote window shows only from its server
             _ => Vec::new(),
         };
@@ -89,31 +87,21 @@ impl Core {
         let (Some(store), Some(catalog)) = (self.library.store(window), self.window_catalog(window)) else {
             return Vec::new();
         };
-        let flagged = |id: Uuid| {
-            catalog
-                .session(id)
-                .and_then(|entry| entry.fields.flagged)
-                .unwrap_or_else(|| store.session(id).is_some_and(|row| row.flagged))
-        };
+        let flagged = |id: Uuid| super::request::flagged(store, Some(catalog), id);
         let start = self.tint_placement();
         match action {
             SidebarAction::ToggleFlags(ids) => {
                 let on = !ids.iter().all(|id| flagged(*id));
                 ids.into_iter()
+                    .filter(|id| flagged(*id) != on)
                     .map(|session| RemoteOperation::SetFlag { session, on })
                     .collect()
             }
             SidebarAction::ToggleWorkspaceFlags(workspace) => {
-                let sessions = catalog
-                    .workspaces
-                    .iter()
-                    .find(|entry| entry.id == workspace)
-                    .map(|entry| entry.sessions.as_slice())
-                    .unwrap_or_default();
-                if sessions.is_empty() {
+                if !catalog.has_sessions(workspace) {
                     return Vec::new();
                 }
-                let on = !sessions.iter().all(|session| session.fields.flagged == Some(true));
+                let on = !catalog.all_flagged(workspace);
                 vec![RemoteOperation::SetWorkspaceFlag { workspace, on }]
             }
             SidebarAction::TintSessions { sessions, choice } => sessions

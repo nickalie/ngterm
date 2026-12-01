@@ -11,7 +11,7 @@ use gpui_kit::{
     Context, ElementId, IntoElement as _, ParentElement as _, SharedString, Styled as _, Text, Window, div, px,
 };
 use ngterm_core::model::{MoveTree, SessionContent, SidebarTint, TintChoice, TintColor, TintParts, TintValue};
-use ngterm_core::remote::catalog::RemoteWindowFacts;
+use ngterm_core::remote::catalog::{RemoteWindowFacts, WorkspaceFlags};
 use uuid::Uuid;
 
 /// What a session row's menu reads of its session.
@@ -85,6 +85,23 @@ impl MenuContext {
 
     fn workspace(&self, id: Uuid) -> Option<&WorkspaceFacts> {
         self.workspaces.iter().find(|workspace| workspace.id == id)
+    }
+
+    /// Whether workspace `id` has sessions and has them all flagged, as Flag All Sessions reads and acts on it: the
+    /// server's flags in a remote window whose server keeps them, detached rows included, else the shown rows'.
+    fn workspace_flags(&self, id: Uuid) -> WorkspaceFlags {
+        let server = self
+            .remote
+            .as_ref()
+            .filter(|remote| remote.marks_on_server)
+            .map(|remote| remote.workspace_flags.get(&id).copied().unwrap_or_default());
+        server.unwrap_or_else(|| {
+            let facts = self.workspace(id);
+            WorkspaceFlags {
+                has_sessions: facts.is_some_and(|facts| facts.session_count > 0),
+                all_flagged: facts.is_some_and(|facts| facts.all_flagged),
+            }
+        })
     }
 
     /// A remote window's rows change only on its server, which cannot be asked while the window is not connected
@@ -357,8 +374,10 @@ pub fn workspace_menu(context: &MenuContext, id: Uuid, expanded: bool) -> Vec<Me
         .filter(|name| !name.is_empty());
     let focused = facts.is_some_and(|facts| facts.sole_focus);
     let member = facts.is_some_and(|facts| facts.focus_member);
-    let all_flagged = facts.is_some_and(|facts| facts.all_flagged);
-    let has_sessions = facts.is_some_and(|facts| facts.session_count > 0);
+    let WorkspaceFlags {
+        has_sessions,
+        all_flagged,
+    } = context.workspace_flags(id);
     let blocked = context.server_blocked();
     vec![
         MenuEntry::Item(MenuItem {
@@ -685,6 +704,13 @@ mod tests {
             let (mut context, [one, _], [a, ..]) = remote_context(connected);
             if let Some(remote) = context.remote.as_mut() {
                 remote.marks_on_server = on_server;
+                remote.workspace_flags = HashMap::from([(
+                    one,
+                    WorkspaceFlags {
+                        has_sessions: true,
+                        all_flagged: false,
+                    },
+                )]);
             }
             let row = session_menu(&context, a, |_| true);
             let workspace = workspace_menu(&context, one, true);
@@ -711,6 +737,44 @@ mod tests {
             marked(false, false),
             ("Flag".to_owned(), "Flag All Sessions".to_owned(), false)
         );
+    }
+
+    /// Upstream's `workspaceAllFlagged` and `workspaceHasSessions` read the mirror once the server keeps flags: the
+    /// label says what the click sends, rows this window detached included.
+    #[test]
+    fn a_remote_windows_flag_all_item_reads_the_servers_flags() {
+        let item = |context: &MenuContext, id: Uuid| {
+            labels(&workspace_menu(context, id, true))
+                .into_iter()
+                .find(|label| label.contains("lag All"))
+                .unwrap()
+        };
+        let (mut context, [one, two], _) = remote_context(true);
+        context.workspaces[0].all_flagged = true;
+        context.workspaces[1].session_count = 0;
+        assert_eq!(item(&context, one), "Unflag All Sessions");
+        assert_eq!(item(&context, two), "(Flag All Sessions)");
+        if let Some(remote) = context.remote.as_mut() {
+            remote.marks_on_server = true;
+            remote.workspace_flags = HashMap::from([
+                (
+                    one,
+                    WorkspaceFlags {
+                        has_sessions: true,
+                        all_flagged: false,
+                    },
+                ),
+                (
+                    two,
+                    WorkspaceFlags {
+                        has_sessions: true,
+                        all_flagged: true,
+                    },
+                ),
+            ]);
+        }
+        assert_eq!(item(&context, one), "Flag All Sessions", "a detached row is unflagged");
+        assert_eq!(item(&context, two), "Unflag All Sessions", "every row is detached");
     }
 
     #[test]

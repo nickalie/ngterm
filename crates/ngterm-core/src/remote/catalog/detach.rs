@@ -164,6 +164,13 @@ impl Core {
         })
     }
 
+    /// Whether remote window `window`'s server keeps flag and tint (upstream's `ownsFlags`). One predating them sends no
+    /// workspace tint, and its window keeps both here; a server always keeps a workspace, so its catalog tells which.
+    pub(crate) fn owns_flags(&self, window: Uuid) -> bool {
+        self.window_catalog(window)
+            .is_some_and(|catalog| catalog.workspaces.iter().any(|workspace| workspace.tint.is_some()))
+    }
+
     /// The catalog remote window `window` last took.
     pub(crate) fn window_catalog(&self, window: Uuid) -> Option<&CatalogSnapshot> {
         self.remote.viewer.catalogs.get(&window)?.stream.catalog()

@@ -83,15 +83,19 @@ impl WorkspaceAction {
         })
     }
 
-    /// `workspace.flag`: `on`, `off` or `toggle`, `toggle` when absent.
     fn flag(args: &Args) -> Result<Self, ControlError> {
-        ToggleMode::parse(args.mode.as_deref()).map(Self::Flag).ok_or_else(|| {
-            ControlError::rejected(format!(
-                "invalid workspace flag mode: {}",
-                args.mode.as_deref().unwrap_or("toggle")
-            ))
-        })
+        flag_mode(args).map(Self::Flag)
     }
+}
+
+/// `workspace.flag`'s mode: `on`, `off` or `toggle`, `toggle` when absent.
+pub(crate) fn flag_mode(args: &Args) -> Result<ToggleMode, ControlError> {
+    ToggleMode::parse(args.mode.as_deref()).ok_or_else(|| {
+        ControlError::rejected(format!(
+            "invalid workspace flag mode: {}",
+            args.mode.as_deref().unwrap_or("toggle")
+        ))
+    })
 }
 
 /// Resolves the workspace target (default `active`, the current workspace) and applies `action` to it.

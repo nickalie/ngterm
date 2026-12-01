@@ -311,34 +311,22 @@ fn close(target: Option<&str>, args: &Args, store: &AppStore, catalog: &[Uuid]) 
 /// this one cannot invert it twice.
 fn flag(target: Option<&str>, args: &Args, store: &AppStore, catalog: Option<&CatalogSnapshot>) -> Parsed {
     let mode = args.mode.as_deref().unwrap_or("toggle");
-    if args.before.is_some() || args.after.is_some() {
-        return Err("--before and --after apply only to session.flag move".to_owned());
-    }
+    crate::commands::metadata::flag_move(args).map_err(|error| error.to_string())?;
     if mode == "clear" {
         return Ok((RemoteOperation::ClearFlags, false));
     }
     let session = session(target, store)?;
-    let flagged = catalog
-        .and_then(|catalog| catalog.session(session))
-        .and_then(|entry| entry.fields.flagged)
-        .unwrap_or_else(|| store.session(session).is_some_and(|row| row.flagged));
     let toggle = ToggleMode::parse(Some(mode)).ok_or_else(|| format!("invalid flag mode: {mode}"))?;
-    let on = toggle.desired_value(flagged);
+    let on = toggle.desired_value(flagged(store, catalog, session));
     Ok((RemoteOperation::SetFlag { session, on }, false))
 }
 
-/// Whether every session of the server's workspace `id` is flagged, rows this window detached included; false for an
-/// empty or unknown one (upstream's `allFlagged`).
-fn all_flagged(catalog: Option<&CatalogSnapshot>, id: Uuid) -> bool {
+/// Whether session `id` is flagged: the server's flag, else the row's when the server sends none.
+pub(super) fn flagged(store: &AppStore, catalog: Option<&CatalogSnapshot>, id: Uuid) -> bool {
     catalog
-        .and_then(|catalog| catalog.workspaces.iter().find(|workspace| workspace.id == id))
-        .is_some_and(|workspace| {
-            !workspace.sessions.is_empty()
-                && workspace
-                    .sessions
-                    .iter()
-                    .all(|session| session.fields.flagged == Some(true))
-        })
+        .and_then(|catalog| catalog.session(id))
+        .and_then(|entry| entry.fields.flagged)
+        .unwrap_or_else(|| store.session(id).is_some_and(|row| row.flagged))
 }
 
 fn parse_workspace(
@@ -355,14 +343,9 @@ fn parse_workspace(
             tint: creation_tint(args).map_err(|error| error.to_string())?,
         },
         WorkspaceCmd::Flag => {
-            let toggle = ToggleMode::parse(args.mode.as_deref()).ok_or_else(|| {
-                format!(
-                    "invalid workspace flag mode: {}",
-                    args.mode.as_deref().unwrap_or("toggle")
-                )
-            })?;
+            let toggle = crate::commands::workspace::flag_mode(args).map_err(|error| error.to_string())?;
             let workspace = workspace(target, store)?;
-            let on = toggle.desired_value(all_flagged(view.catalog, workspace));
+            let on = toggle.desired_value(view.catalog.is_some_and(|catalog| catalog.all_flagged(workspace)));
             RemoteOperation::SetWorkspaceFlag { workspace, on }
         }
         WorkspaceCmd::Tint => RemoteOperation::SetWorkspaceTint {

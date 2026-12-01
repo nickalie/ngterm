@@ -1067,3 +1067,125 @@ fn the_menus_flag_and_tint_go_to_a_server_that_keeps_them() {
     }
     assert!(remote.row(a.id()).tint.is_none(), "the catalog says when it is tinted");
 }
+
+/// Upstream's `sendFlag`: a toggle sends only the rows whose flag on the server differs from the one they all take.
+#[test]
+fn a_flag_toggle_sends_only_the_rows_it_changes() {
+    let (a, b, w) = (session("a"), session("b"), Uuid::new_v4());
+    let mut remote = Remote::keeping_marks(w, vec![a.clone(), b.clone()]);
+    let mut flagged = a.fields.clone();
+    flagged.flagged = Some(true);
+    remote.delta(1, CatalogChange::SessionChanged(flagged));
+    let window = remote.window;
+    let toggle = SidebarAction::ToggleFlags(vec![a.id(), b.id()]);
+    assert!(remote.fixture.core.sidebar_action(window, toggle));
+    remote.settle_actions();
+    let lines = remote.runner.operations();
+    assert_eq!(lines.len(), 1, "{lines:?}");
+    assert!(
+        lines[0].contains(&format!("session flag on --target {} --op-id", wire(b.id()))),
+        "{lines:?}"
+    );
+}
+
+/// Upstream's `menuTint`: a Show On pick is remembered before the tint goes to the server, so the next color starts
+/// an untinted row on it.
+#[test]
+fn a_show_on_pick_in_a_window_whose_server_keeps_tints_is_remembered() {
+    use crate::model::{TintChoice, TintColor, TintParts, TintValue};
+    let (a, w) = (session("a"), Uuid::new_v4());
+    let mut remote = Remote::keeping_marks(w, vec![a.clone()]);
+    let window = remote.window;
+    let core = &mut remote.fixture.core;
+    let pick = |choice| SidebarAction::TintSessions {
+        sessions: vec![a.id()],
+        choice,
+    };
+    assert!(
+        core.sidebar_action(window, pick(TintChoice::Parts(TintParts::NAME))),
+        "a new pick is news for the menus"
+    );
+    assert_eq!(core.tint_placement(), TintParts::NAME);
+    assert!(
+        remote.runner.operations().is_empty(),
+        "an untinted row has nothing to show"
+    );
+    let red = TintChoice::Color(Some(TintValue::Named(TintColor::Red)));
+    assert!(remote.fixture.core.sidebar_action(window, pick(red)));
+    remote.settle_actions();
+    let lines = remote.runner.operations();
+    assert_eq!(lines.len(), 1, "{lines:?}");
+    assert!(
+        lines[0].contains(&format!("session tint red --on name --target {} --op-id", wire(a.id()))),
+        "{lines:?}"
+    );
+}
+
+/// Upstream's `ClearFlags`, `workspaceAllFlagged` and `workspaceHasSessions`: flags reach the rows this window
+/// detached, which Clear Flagged unflags and the workspace menu counts.
+#[test]
+fn clear_flagged_and_the_workspace_flags_reach_the_detached_rows() {
+    let (a, w) = (session("a"), Uuid::new_v4());
+    let mut remote = Remote::keeping_marks(w, vec![a.clone()]);
+    remote.delta(1, CatalogChange::SessionChanged(marked(&a, true, "", &[])));
+    let window = remote.window;
+    assert!(
+        remote
+            .fixture
+            .core
+            .sidebar_action(window, SidebarAction::DetachSessions(vec![a.id()]))
+    );
+    assert!(remote.store().session(a.id()).is_none(), "detached");
+    assert_eq!(
+        remote
+            .fixture
+            .core
+            .remote_window_facts(window)
+            .and_then(|facts| facts.workspace_flags.get(&w).copied()),
+        Some(crate::remote::catalog::WorkspaceFlags {
+            has_sessions: true,
+            all_flagged: true,
+        })
+    );
+    let cleared = remote.fixture.send(
+        session_cmd(SessionCmd::Flag),
+        None,
+        args(|args| {
+            args.mode = Some("clear".to_owned());
+            args.window = Some(wire(window));
+        }),
+    );
+    assert!(cleared.ok, "{cleared:?}");
+    let lines = remote.runner.operations();
+    assert_eq!(lines.len(), 1, "{lines:?}");
+    assert!(lines[0].contains("session flag clear --op-id"), "{lines:?}");
+}
+
+/// Upstream's `marksBlocked`: flag and tint the server keeps are off while it cannot be asked; an older server leaves
+/// them on.
+#[test]
+fn flag_and_clear_flagged_are_off_while_a_server_that_keeps_them_is_offline() {
+    use crate::palette_catalog::PaletteFacts;
+    let offline = |mut remote: Remote, row: &frames::CatalogSession| {
+        remote.delta(1, CatalogChange::SessionChanged(marked(row, true, "", &[])));
+        let link = remote.link();
+        remote.close(&link, "gone");
+        let core = &remote.fixture.core;
+        let context = core.palette_context(remote.window);
+        let enabled =
+            [PaletteCommand::ToggleFlag, PaletteCommand::ClearFlagged].map(|command| command.is_enabled(&context));
+        let on_server = core
+            .remote_window_facts(remote.window)
+            .is_some_and(|facts| facts.marks_on_server);
+        (context.has(PaletteFacts::REMOTE_MARKS), on_server, enabled)
+    };
+    let (a, w) = (session("a"), Uuid::new_v4());
+    assert_eq!(
+        offline(Remote::keeping_marks(w, vec![a.clone()]), &a),
+        (true, true, [false, false])
+    );
+    let (b, older) = (session("b"), Uuid::new_v4());
+    let mut remote = Remote::showing(older, vec![b.clone()]);
+    remote.store_mut().set_flag(true, b.id());
+    assert_eq!(offline(remote, &b), (false, false, [true, true]));
+}

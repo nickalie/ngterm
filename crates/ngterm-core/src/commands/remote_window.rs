@@ -66,7 +66,7 @@ pub(crate) fn route(core: &Core, request: &Request) -> Option<Route> {
         return None;
     }
     let window = routed_window(core, request)?;
-    if !core.library().is_remote_window(window) || request::runs_locally(request, owns_flags(core, window)) {
+    if !core.library().is_remote_window(window) || request::runs_locally(request, core.owns_flags(window)) {
         return None;
     }
     if !structural {
@@ -157,13 +157,6 @@ fn close_route(core: &Core, request: &Request, target: &str) -> Option<Route> {
     send_route(core, request, window)
 }
 
-/// Whether remote window `window`'s server keeps flag and tint (upstream's `ownsFlags`). One predating them sends no
-/// workspace tint, and its window keeps both here; a server always keeps a workspace, so its catalog tells which.
-pub(crate) fn owns_flags(core: &Core, window: Uuid) -> bool {
-    core.window_catalog(window)
-        .is_some_and(|catalog| catalog.workspaces.iter().any(|workspace| workspace.tint.is_some()))
-}
-
 /// Every session the catalog of remote window `window` lists, detached ones included.
 fn catalog_sessions(core: &Core, window: Uuid) -> Vec<Uuid> {
     core.window_catalog(window)
@@ -218,7 +211,7 @@ pub(crate) fn begin(core: &mut Core, request: &Request) -> Option<Dispatched> {
 }
 
 /// The window the local dispatch would act on (upstream's `routedStore`): the placement window for a command that
-/// makes a row, else the target's owner.
+/// makes a row or clears every flag, else the target's owner.
 fn routed_window(core: &Core, request: &Request) -> Option<Uuid> {
     let resolver = Resolver::new(core.library());
     let args = request.args.as_ref();
