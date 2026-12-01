@@ -1189,3 +1189,35 @@ fn flag_and_clear_flagged_are_off_while_a_server_that_keeps_them_is_offline() {
     remote.store_mut().set_flag(true, b.id());
     assert_eq!(offline(remote, &b), (false, false, [true, true]));
 }
+
+/// Upstream's `aTerminateOnAServerRowIsAClose`: a terminate reaches the server as a close, an undoable one too.
+#[test]
+fn a_terminate_of_a_remote_windows_row_goes_to_the_server_as_a_close() {
+    let (a, b, w) = (session("a"), session("b"), Uuid::new_v4());
+    let mut remote = Remote::opened(&server_version());
+    remote.snapshot(snapshot(vec![workspace(w, "w", vec![a.clone(), b.clone()])]));
+    let row = wire(a.id());
+    let response = remote
+        .fixture
+        .send(session_cmd(SessionCmd::Terminate), Some(&row), Args::default());
+    assert!(response.ok, "{response:?}");
+    let operations = remote.runner.operations();
+    assert_eq!(operations.len(), 1, "{operations:?}");
+    assert!(
+        operations[0].contains(&format!("session close --target {row} --op-id")),
+        "{operations:?}"
+    );
+    let other = wire(b.id());
+    let undoable = remote.fixture.send(
+        session_cmd(SessionCmd::Terminate),
+        Some(&other),
+        args(|a| a.undoable = Some(true)),
+    );
+    assert!(undoable.ok, "{undoable:?}");
+    let operations = remote.runner.operations();
+    assert_eq!(operations.len(), 2, "{operations:?}");
+    assert!(
+        operations[1].contains(&format!("session close --target {other} --undoable --op-id")),
+        "{operations:?}"
+    );
+}

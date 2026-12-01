@@ -270,6 +270,39 @@ fn every_session_verb_resolves_its_target() {
     assert_eq!(batch_of_one, Ok((RemoteOperation::close(rows.first), false)));
 }
 
+/// Upstream's `aTerminateOnAServerRowIsAClose`.
+#[test]
+fn a_terminate_of_a_server_row_is_a_close() {
+    let rows = Rows::new();
+    let terminate = session(SessionCmd::Terminate);
+    assert!(STRUCTURAL_COMMANDS.contains(&terminate));
+    let close = |session, undoable| Ok((RemoteOperation::CloseSession { session, undoable }, false));
+    assert_eq!(
+        rows.parse(terminate, Some(rows.first), |_| {}),
+        close(rows.first, false)
+    );
+    assert_eq!(
+        rows.parse(terminate, None, |a| {
+            a.targets = Some(vec![uuid_string(rows.first), uuid_string(rows.second)]);
+        }),
+        Ok((
+            RemoteOperation::CloseSessions {
+                sessions: vec![rows.first, rows.second],
+                undoable: false
+            },
+            false
+        ))
+    );
+    assert_eq!(
+        rows.parse(terminate, Some(rows.first), |a| a.undoable = Some(true)),
+        close(rows.first, true)
+    );
+    assert_eq!(
+        rows.parse(terminate, None, |a| a.targets = Some(Vec::new())),
+        Err("session.terminate requires at least one --target".to_owned())
+    );
+}
+
 #[test]
 fn a_close_reaches_a_session_the_catalog_lists_beyond_the_rows() {
     let rows = Rows::new();

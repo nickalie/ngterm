@@ -106,13 +106,13 @@ fn saved_now(core: &mut Core, id: Uuid) -> bool {
         .is_some_and(|window| core.save_window_checked(window))
 }
 
-/// The `set`|`none`|`clear` mode and its command. A control character would smuggle an extra line or an escape
-/// sequence into the shell the pin is typed into, so the whole class is refused, tab included.
 /// Whether the dispatcher refuses `args` before any session resolves.
 pub(crate) fn refuses_arguments(args: &ngterm_proto::Args) -> bool {
-    parse_pin(args.mode.as_deref(), args.command.as_deref()).is_err()
+    parse_pin(args.mode.as_deref(), args.command.as_deref()).is_err() || parse_pane(args.pane.as_deref()).is_err()
 }
 
+/// The `set`|`none`|`clear` mode and its command. A control character would smuggle an extra line or an escape
+/// sequence into the shell the pin is typed into, so the whole class is refused, tab included.
 fn parse_pin(mode: Option<&str>, command: Option<&str>) -> Result<Pin, ControlError> {
     match mode.unwrap_or_default() {
         "set" => {

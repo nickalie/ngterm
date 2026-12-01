@@ -6,7 +6,7 @@ use ngterm_proto::command::{LiveCmd, SessionCmd};
 use ngterm_proto::{Command, ControlLiveEndpoint, ControlResult, Response};
 use uuid::Uuid;
 
-use super::origin_replies::reply_of;
+use super::origin_replies::{no_answer, reply_of};
 use super::tree::RemoteCommandResult;
 use crate::live::inventory::PaneRole;
 use crate::model::Session;
@@ -232,15 +232,10 @@ impl AttachedForward {
             return AttachedOutcome::Refused(too_old);
         }
         let Some(reply) = reply_of(result) else {
-            let stderr = result.stderr.trim();
-            let said = if stderr.is_empty() {
-                String::new()
-            } else {
-                format!(" ({stderr})")
-            };
-            return AttachedOutcome::Unknown(format!(
-                "{host} gave no answer{said}; whether {} there is unknown",
-                self.what()
+            return AttachedOutcome::Unknown(no_answer(
+                result,
+                host,
+                &format!("whether {} there is unknown", self.what()),
             ));
         };
         if reply.ok {

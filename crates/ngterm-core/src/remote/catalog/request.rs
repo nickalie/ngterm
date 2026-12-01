@@ -18,7 +18,7 @@ use crate::resolve::{ACTIVE, resolve_id, session_ids, trimmed, workspace_ids};
 
 /// The commands a remote window sends to its server instead of running on this machine (upstream's
 /// `structuralCommands`).
-pub(crate) const STRUCTURAL_COMMANDS: [Command; 20] = [
+pub(crate) const STRUCTURAL_COMMANDS: [Command; 21] = [
     Command::Session(SessionCmd::New),
     Command::Session(SessionCmd::Duplicate),
     Command::Session(SessionCmd::CompanionNew),
@@ -29,6 +29,7 @@ pub(crate) const STRUCTURAL_COMMANDS: [Command; 20] = [
     Command::Session(SessionCmd::Swap),
     Command::Session(SessionCmd::Rename),
     Command::Session(SessionCmd::Close),
+    Command::Session(SessionCmd::Terminate),
     Command::Session(SessionCmd::Move),
     Command::Session(SessionCmd::Scratch),
     Command::Workspace(WorkspaceCmd::New),
@@ -131,7 +132,7 @@ fn parse_session(
             let session = session(target, store)?;
             Ok((RemoteOperation::RenameSession { session, name }, false))
         }
-        SessionCmd::Close => close(target, args, store, view.sessions),
+        SessionCmd::Close | SessionCmd::Terminate => close(cmd, target, args, store, view.sessions),
         SessionCmd::Move => {
             if args.targets.as_ref().is_some_and(Vec::is_empty) {
                 return Err("session.move requires at least one --target".to_owned());
@@ -287,9 +288,9 @@ fn move_sessions(ids: Vec<Uuid>, args: &Args, store: &AppStore) -> Result<Remote
 
 /// A close ends the session on the server, so it reaches every session the catalog lists; several targets close as
 /// one server command.
-fn close(target: Option<&str>, args: &Args, store: &AppStore, catalog: &[Uuid]) -> Parsed {
+fn close(cmd: SessionCmd, target: Option<&str>, args: &Args, store: &AppStore, catalog: &[Uuid]) -> Parsed {
     if args.targets.as_ref().is_some_and(Vec::is_empty) {
-        return Err("session.close requires at least one --target".to_owned());
+        return Err(format!("{} requires at least one --target", Command::Session(cmd)));
     }
     let undoable = args.undoable == Some(true);
     let operation = match args.targets.as_deref() {

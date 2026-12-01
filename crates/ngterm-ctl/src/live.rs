@@ -219,6 +219,12 @@ pub struct Kill {
     #[arg(long, help = "Required. Confirms destroying the process running in that pane.")]
     force: bool,
 
+    #[arg(
+        long = "pane-id",
+        help = "The pane's stable token ($NGTERM_PANE_ID); refuses, killing nothing, when it is no longer that pane."
+    )]
+    pane_id: Option<String>,
+
     #[arg(long, help = "Session id or unique prefix. Required; 'active' is not accepted.")]
     target: String,
 
@@ -227,12 +233,6 @@ pub struct Kill {
         help = "Window id or unique prefix to disambiguate. Omit to search every window; 'active' is not accepted."
     )]
     window: Option<String>,
-
-    #[arg(
-        long = "pane-id",
-        help = "The pane's stable token ($NGTERM_PANE_ID); refuses, killing nothing, when it is no longer that pane."
-    )]
-    pane_id: Option<String>,
 
     #[command(flatten)]
     options: BasicOptions,

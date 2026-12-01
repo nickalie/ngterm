@@ -47,9 +47,16 @@ enum PaneToken {
 /// A `session.terminate` split by where each root runs: one origin close per origin, and the rows closed here as
 /// `session.close` closes them.
 struct TerminatePlan {
-    groups: Vec<(AttachedOrigin, Vec<String>)>,
+    groups: Vec<TerminateGroup>,
     local: Vec<Uuid>,
     undoable: bool,
+}
+
+/// One origin's share of a terminate, with a row here that shows it to choose the peer by.
+struct TerminateGroup {
+    origin: AttachedOrigin,
+    row: Uuid,
+    sessions: Vec<String>,
 }
 
 /// Starts `request` on its row's origin when the row is attached from another machine; `None` runs it here.
@@ -252,7 +259,7 @@ fn terminate_plan(core: &Core, request: &Request) -> Option<TerminatePlan> {
         .ok()?;
     let store = core.library().store(window)?;
     let roots: HashSet<Uuid> = crate::commands::session::close_roots(store, &ids).into_iter().collect();
-    let mut groups: Vec<(AttachedOrigin, Vec<String>)> = Vec::new();
+    let mut groups: Vec<TerminateGroup> = Vec::new();
     let mut local = Vec::new();
     for id in ids {
         let Some(origin) = store.session(id).and_then(AttachedOrigin::of) else {
@@ -262,11 +269,15 @@ fn terminate_plan(core: &Core, request: &Request) -> Option<TerminatePlan> {
             continue;
         };
         // every attached id goes to its origin, whose own grouping decides what else ends there
-        if let Some((_, sessions)) = groups.iter_mut().find(|(shown, _)| shown.shares(&origin)) {
-            sessions.push(origin.session.clone());
+        if let Some(group) = groups.iter_mut().find(|group| group.origin.shares(&origin)) {
+            group.sessions.push(origin.session.clone());
         } else {
-            let session = origin.session.clone();
-            groups.push((origin, vec![session]));
+            let sessions = vec![origin.session.clone()];
+            groups.push(TerminateGroup {
+                origin,
+                row: id,
+                sessions,
+            });
         }
     }
     (!groups.is_empty()).then_some(TerminatePlan {
@@ -364,8 +375,8 @@ impl Core {
 
 /// A terminate's origin closes, sent one after another, and what they closed so far.
 struct TerminateRun {
-    pending: std::vec::IntoIter<(AttachedOrigin, Vec<String>)>,
-    current: Option<(AttachedOrigin, AttachedForward, Answer)>,
+    pending: std::vec::IntoIter<TerminateGroup>,
+    current: Option<(AttachedOrigin, Vec<String>, Answer)>,
     undoable: bool,
     closed: Vec<String>,
     failures: Vec<String>,
@@ -420,45 +431,40 @@ fn run_terminate(core: &mut Core, plan: TerminatePlan) -> Dispatched {
 
 fn step_terminate(core: &mut Core, mut run: TerminateRun) -> Dispatched {
     loop {
-        if let Some((origin, forward, answer)) = run.current.take() {
+        if let Some((origin, sessions, answer)) = run.current.take() {
             let Some(result) = take_answer(&answer) else {
-                run.current = Some((origin, forward, answer));
+                run.current = Some((origin, sessions, answer));
                 return Dispatched::Pending {
                     after: POLL,
                     resume: Box::new(move |core: &mut Core| step_terminate(core, run)),
                 };
             };
-            let outcome = forward.outcome(&result, &origin.host);
-            if let AttachedForward::Terminate { sessions, .. } = &forward {
-                core.finish_origin_close(&mut run, &origin, sessions, outcome);
-            }
+            let outcome = terminate_forward(&run, sessions.clone()).outcome(&result, &origin.host);
+            core.finish_origin_close(&mut run, &origin, &sessions, outcome);
             continue;
         }
-        let Some((origin, sessions)) = run.pending.next() else {
+        let Some(group) = run.pending.next() else {
             return Dispatched::Done(terminate_reply(&run));
         };
-        let forward = AttachedForward::Terminate {
-            sessions,
-            undoable: run.undoable,
-        };
-        // a group has no row of its own; the first open row of that origin chooses the peer
-        let row = core
-            .library()
-            .all_open_sessions()
-            .into_iter()
-            .find(|row| AttachedOrigin::of(row).is_some_and(|shown| shown.shares(&origin)))
-            .map(Session::id);
-        match row.and_then(|row| ask(core, row, &origin, &forward)) {
-            Some(answer) => run.current = Some((origin, forward, answer)),
+        let forward = terminate_forward(&run, group.sessions.clone());
+        match ask(core, group.row, &group.origin, &forward) {
+            Some(answer) => run.current = Some((group.origin, group.sessions, answer)),
             None => run.failures.push("invalid host".to_owned()),
         }
+    }
+}
+
+fn terminate_forward(run: &TerminateRun, sessions: Vec<String>) -> AttachedForward {
+    AttachedForward::Terminate {
+        sessions,
+        undoable: run.undoable,
     }
 }
 
 fn terminate_reply(run: &TerminateRun) -> Response {
     let result = ControlResult {
         affected: Some(i64::try_from(run.closed.len()).unwrap_or(i64::MAX)),
-        undoable: run.undoable.then_some(run.all_undoable.unwrap_or(false)),
+        undoable: if run.undoable { run.all_undoable } else { None },
         closed: Some(run.closed.clone()),
         ..ControlResult::default()
     };

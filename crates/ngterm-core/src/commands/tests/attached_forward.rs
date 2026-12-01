@@ -336,10 +336,7 @@ fn a_terminate_the_origin_did_not_confirm_keeps_the_row_and_says_why() {
     });
     assert!(!response.ok);
     assert_eq!(response.error.as_deref(), Some("no such session"));
-    assert_eq!(
-        response.result.unwrap(),
-        json!({"affected": 0, "undoable": false, "closed": []})
-    );
+    assert_eq!(response.result.unwrap(), json!({"affected": 0, "closed": []}));
     assert!(viewer.fixture.store().session(row).is_some());
 }
 
@@ -498,4 +495,125 @@ fn a_terminate_that_fails_on_the_origin_still_reports_the_local_rows_it_closed()
     );
     assert!(viewer.fixture.store().session(row).is_some());
     assert!(viewer.fixture.store().session(local).is_none());
+}
+
+#[test]
+fn a_restore_with_a_pane_the_dispatcher_refuses_never_leaves_this_machine() {
+    let (mut viewer, script) = attached(viewer_with(true), &["layout"], Vec::new());
+    let (left, _) = local_panes(&viewer);
+    for (pane, pane_id) in [("bogus", None), ("bogus", Some(uuid_string(left))), ("LEFT", None)] {
+        let response = send(&mut viewer, Command::Session(SessionCmd::Restore), |a| {
+            a.mode = Some("clear".to_owned());
+            a.pane = Some(pane.to_owned());
+            a.pane_id.clone_from(&pane_id);
+        });
+        assert_eq!(response, failure("--pane must be left, right, or scratch"), "{pane}");
+    }
+    assert!(script.lines().is_empty());
+}
+
+#[test]
+fn a_kill_after_a_swap_here_sends_the_role_the_pane_holds_on_the_origin() {
+    let ok = json!({"ok": true, "result": {"id": ORIGIN_SESSION, "text": "killed x", "pane": "right"}});
+    let (mut viewer, script) = attached(viewer_with(true), &["layout"], vec![printed(&ok)]);
+    let (origin_left, origin_right) = viewer.origin;
+    let row = viewer.session;
+    viewer.fixture.core.apply_remote_layout(
+        &crate::remote::frames::PresentationLayout {
+            panes: vec![origin_left, origin_right],
+            primary: origin_left,
+            axis: Some("vertical".to_owned()),
+            shown: true,
+            scratch: None,
+            scratch_shown: None,
+        },
+        row,
+    );
+    viewer.fixture.store_mut().unwrap().swap_panes(row).unwrap();
+    let response = send(&mut viewer, Command::Live(LiveCmd::Kill), |a| {
+        (a.pane, a.force) = (Some("left".to_owned()), Some(true));
+    });
+    assert!(response.ok, "{response:?}");
+    let lines = script.lines();
+    assert!(
+        carries(&lines[0], &["--pane", "right", "--pane-id", &uuid_string(origin_right)]),
+        "{lines:?}"
+    );
+}
+
+/// A row attached from `host` showing the origin session `origin_session`, nested under `parent` when given.
+fn attached_beside(viewer: &mut Viewer, host: &str, origin_session: &str, parent: Option<Uuid>) -> Uuid {
+    let workspace = viewer.fixture.workspace;
+    let mut binding = viewer.session().remote_presentation().unwrap().binding.clone();
+    binding.remote_session_id = origin_session.to_owned();
+    if let Some(origin) = binding.origin.as_mut() {
+        origin.host = host.to_owned();
+    }
+    let store = viewer.fixture.store_mut().unwrap();
+    let row = store
+        .add_session(
+            workspace,
+            crate::model::NewSession {
+                remote_host: Some(host.to_owned()),
+                parent,
+                ..crate::model::NewSession::at_cwd("/tmp")
+            },
+        )
+        .unwrap();
+    store.bind_remote(binding, row);
+    row
+}
+
+#[test]
+fn a_companion_the_origin_did_not_end_outlives_its_terminated_parent_here() {
+    const COMPANION_SESSION: &str = "0A0B0C0D-0000-0000-0000-00000000000B";
+    let reply = json!({"ok": true, "result": {"closed": [ORIGIN_SESSION]}});
+    let (mut viewer, script) = attached(viewer_with(false), &["layout"], vec![printed(&reply)]);
+    let parent = viewer.session;
+    let companion = attached_beside(&mut viewer, "origin", COMPANION_SESSION, Some(parent));
+    assert_eq!(
+        viewer.fixture.store().session(companion).unwrap().parent_id(),
+        Some(parent)
+    );
+    let response = send(&mut viewer, Command::Session(SessionCmd::Terminate), |_| {});
+    assert!(response.ok, "{response:?}");
+    assert_eq!(response.result.unwrap()["closed"], json!([wire(parent)]));
+    let lines = script.lines();
+    assert!(
+        carries(&lines[0], &["session", "close", "--target", ORIGIN_SESSION]),
+        "{lines:?}"
+    );
+    assert!(!lines[0].contains(COMPANION_SESSION), "{lines:?}");
+    assert!(viewer.fixture.store().session(parent).is_none());
+    let kept = viewer.fixture.store().session(companion).expect("the companion stays");
+    assert_eq!(kept.parent_id(), None);
+}
+
+#[test]
+fn a_terminate_still_asks_an_origin_whose_rows_closed_here_while_an_earlier_origin_answered() {
+    const OTHER_SESSION: &str = "0A0B0C0D-0000-0000-0000-00000000000C";
+    let first = json!({"ok": true, "result": {"closed": [ORIGIN_SESSION]}});
+    let second = json!({"ok": true, "result": {"closed": [OTHER_SESSION]}});
+    let (mut viewer, script) = attached(viewer_with(false), &["layout"], vec![printed(&first), printed(&second)]);
+    let row = viewer.session;
+    let other = attached_beside(&mut viewer, "elsewhere", OTHER_SESSION, None);
+    let mut step = viewer.fixture.core.begin(&ngterm_proto::Request {
+        cmd: Command::Session(SessionCmd::Terminate),
+        target: None,
+        args: Some(args(|a| a.targets = Some(vec![wire(row), wire(other)]))),
+    });
+    viewer.fixture.store_mut().unwrap().close_session(other);
+    let response = loop {
+        match step {
+            crate::dispatch::Dispatched::Done(response) => break response,
+            crate::dispatch::Dispatched::Pending { resume, .. } => step = resume(&mut viewer.fixture.core),
+        }
+    };
+    assert!(response.ok, "{response:?}");
+    let lines = script.lines();
+    assert_eq!(lines.len(), 2, "{lines:?}");
+    assert!(
+        carries(&lines[1], &["session", "close", "--target", OTHER_SESSION]),
+        "{lines:?}"
+    );
 }

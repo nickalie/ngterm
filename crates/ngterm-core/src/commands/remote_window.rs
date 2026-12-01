@@ -46,7 +46,7 @@ pub(crate) enum Route {
 /// a target that does not resolve, whose own dispatch names the error.
 pub(crate) fn route(core: &Core, request: &Request) -> Option<Route> {
     let cmd = request.cmd;
-    if cmd == Command::Session(SessionCmd::Close)
+    if matches!(cmd, Command::Session(SessionCmd::Close | SessionCmd::Terminate))
         && let Some(target) = close_target(request)
     {
         return close_route(core, request, target);

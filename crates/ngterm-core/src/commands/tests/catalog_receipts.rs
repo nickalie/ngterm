@@ -1170,3 +1170,20 @@ fn an_app_with_windows_refuses_an_operation_id_and_catalog_op_checks_its_argumen
     let result: Value = lookup(&mut f, "a", None).result.unwrap();
     assert_eq!(result["receipt"]["outcome"], json!("fenced"));
 }
+
+/// Upstream's `aTerminateTakesAnOperationIdAsACloseDoes`.
+#[test]
+fn a_terminate_takes_an_operation_id_as_a_close_does() {
+    let mut f = served(0);
+    let created = serve(&mut f, SESSION_NEW, None, Args::default(), "new");
+    let id = wire(answered_id(&created).expect("a session"));
+    let reply = serve(
+        &mut f,
+        Command::Session(SessionCmd::Terminate),
+        Some(&id),
+        Args::default(),
+        "end",
+    );
+    assert!(reply.ok, "{reply:?}");
+    assert_eq!(receipt_of(&reply).map(|r| r.outcome), Some(outcome::APPLIED.to_owned()));
+}
