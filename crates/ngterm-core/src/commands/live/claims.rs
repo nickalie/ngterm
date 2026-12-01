@@ -368,6 +368,44 @@ mod tests {
         );
     }
 
+    /// Deleting a closed window ends its saved Live scratch's live session with its panes'.
+    #[test]
+    fn deleting_a_closed_window_ends_its_saved_live_scratch() {
+        use ngterm_host::fakes::FakeSessionHost;
+        let dir = tempfile::tempdir().unwrap();
+        let mut core = core(dir.path());
+        let host = std::sync::Arc::new(FakeSessionHost::new());
+        core.install_live_sessions(crate::LiveInstall {
+            host: std::sync::Arc::clone(&host) as std::sync::Arc<dyn ngterm_host::SessionHost>,
+            endpoint: ngterm_proto::ControlLiveEndpoint {
+                peer: None,
+                attach_bridge: None,
+                executable: "/opt/ngterm/bin/ngterm-session".to_owned(),
+                socket_directory: "/tmp/ngterm-live-test".to_owned(),
+            },
+            wrap: crate::live::support::Inputs::default(),
+            state_dir: dir.path().join("state"),
+            outdated_before: None,
+        });
+        let _open = core.library_mut().new_window(Some("open"));
+        let id = core.library_mut().new_window(Some("closed"));
+        core.library_mut().close_window(id);
+        let persistence = core.persistence.as_ref().unwrap();
+        std::fs::create_dir_all(persistence.directory().join("windows")).unwrap();
+        let (primary, scratch) = (uuid::Uuid::new_v4(), uuid::Uuid::new_v4());
+        let mut saved = snapshot(Some(primary), None, false);
+        saved.workspaces[0].sessions[0].has_split = None;
+        saved.workspaces[0].sessions[0].scratch_pane_identity = Some(scratch);
+        std::fs::write(persistence.window_path(id), serde_json::to_vec(&saved).unwrap()).unwrap();
+        core.remove_window(id);
+        let _ = core.commit();
+        let mut killed: Vec<String> = host.kills().into_iter().map(|(name, _)| name).collect();
+        killed.sort();
+        let mut expected = vec![crate::live::daemon_name(primary), crate::live::daemon_name(scratch)];
+        expected.sort();
+        assert_eq!(killed, expected);
+    }
+
     #[test]
     fn an_unenumerable_windows_directory_makes_the_claim_walk_incomplete() {
         let dir = tempfile::tempdir().unwrap();

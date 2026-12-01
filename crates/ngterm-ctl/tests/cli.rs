@@ -2807,8 +2807,8 @@ Mac. Read each pane's `lead` from `tree`.
 USAGE: ngtermctl session lead [--pane <pane>] [--target <target>] [--socket <socket>] [--json] [--window <window>]
 
 OPTIONS:
-  --pane <pane>           Which pane: primary/left/top or split/right/bottom.
-                          Defaults to primary.
+  --pane <pane>           Which pane: primary/left/top, split/right/bottom, or
+                          a Live scratch. Defaults to primary.
   --target <target>       Target session/workspace id, unique prefix, or
                           'active'. (default: active)
   --socket <socket>       Override the control socket path.

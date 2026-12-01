@@ -20,8 +20,8 @@ use crate::persist::RestoreMode;
 use crate::restore::spawn_plan::LaunchSeed;
 
 impl Core {
-    /// Whether a shown scratch runs as a live session of its own: on a server, which serves the catalog, where this
-    /// instance wraps panes.
+    /// Whether a shown server scratch runs as a live session of its own: on a server, which serves the catalog, where
+    /// this instance wraps panes.
     #[must_use]
     pub(crate) fn scratch_runs_live(&self) -> bool {
         self.serves_catalog() && self.live.host().is_some() && self.live.wrap.is_some()

@@ -3136,7 +3136,6 @@ mod tests {
         }
     }
 
-    /// Upstream's `PresentationLayoutTests`.
     /// The layout names the origin's scratch as upstream encodes it, and a bad scratch drops alone.
     #[test]
     fn a_layout_carries_the_origins_scratch_and_a_bad_one_drops_alone() {
@@ -3172,6 +3171,7 @@ mod tests {
         assert_eq!((decoded.scratch, decoded.scratch_shown), (None, None));
     }
 
+    /// Upstream's `PresentationLayoutTests`.
     #[test]
     fn layout_validity_and_lossy_decoding() {
         let (a, b) = (Uuid::new_v4(), Uuid::new_v4());

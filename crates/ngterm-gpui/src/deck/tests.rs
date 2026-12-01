@@ -1729,6 +1729,27 @@ fn a_scratch_command_replaces_a_shown_scratch(cx: &mut TestAppContext) {
     assert!(h.shown(ids[0], &fresh) && h.focused(ids[0], &fresh));
     let last = h.launches.lock().unwrap().last().cloned().expect("a launch");
     assert_eq!(last.command.as_deref(), Some("htop -d 5"), "the new program runs");
+    assert_eq!(h.session(ids[0]).scratch_command, None, "the command is spent");
+
+    let exited = ngterm_term::ExitStatus {
+        code: 0,
+        signal: None,
+        held: false,
+    };
+    h.deck.update_in(h.cx, |deck, window, cx| {
+        let event = TerminalEvent::Pane(ngterm_term::PaneEvent::Exited(exited));
+        deck.terminal_event(ids[0], &fresh, &event, window, cx);
+    });
+    h.until("the exited scratch to go", |h| !h.realized(ids[0], StatusPane::Scratch));
+    h.dispatch(Command::Session(SessionCmd::Scratch), ids[0], |a| {
+        a.mode = Some("on".into());
+    });
+    h.until("the scratch to start again", |h| {
+        h.realized(ids[0], StatusPane::Scratch)
+    });
+    assert_ne!(h.token(ids[0], StatusPane::Scratch), fresh);
+    let respawn = h.launches.lock().unwrap().last().cloned().expect("a launch");
+    assert_eq!(respawn.command, None, "a respawn is a login shell");
 }
 
 /// Installs the HUD's body directory and the cell estimate, as the app does at launch.

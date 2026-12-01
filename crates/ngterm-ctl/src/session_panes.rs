@@ -186,7 +186,7 @@ impl Swap {
 pub struct Lead {
     #[arg(
         long,
-        help = "Which pane: primary/left/top or split/right/bottom. Defaults to primary."
+        help = "Which pane: primary/left/top, split/right/bottom, or a Live scratch. Defaults to primary."
     )]
     pane: Option<String>,
 
