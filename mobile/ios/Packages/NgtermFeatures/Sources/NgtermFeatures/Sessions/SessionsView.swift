@@ -9,10 +9,10 @@ import SwiftUI
 /// A machine running another app than ngterm (agterm) has its badge in the title and what it lacks under the list.
 ///
 /// Instead of the list, or over it while connected (``SessionsListing``), it shows what the machine's link or listing
-/// calls for (``SessionsBody``), always with the one action that moves on. End session confirms; a failure the list can't show is a banner at its end. A tap on a
-/// session attaches it, then `onOpen` opens it; a session's Duplicate opens its copy the same way, in control. While a
-/// create is under way, from any screen, New session and Duplicate take no tap. When the machine is removed meanwhile,
-/// `onGone` lets the screen go.
+/// calls for (``SessionsBody``), always with the one action that moves on. End session confirms; a failure the list
+/// can't show is a banner at its end. A tap on a session attaches it, then `onOpen` opens it; a session's Duplicate
+/// opens its copy the same way, in control. While a create is under way, from any screen, New session and Duplicate
+/// take no tap. When the machine is removed meanwhile, `onGone` lets the screen go.
 public struct SessionsView: View {
     // where the far side's setup is explained: the README's section on running ngterm on a server
     private static let serverSetup = URL(string: "https://github.com/nickalie/ngterm#a-server-without-a-display")
