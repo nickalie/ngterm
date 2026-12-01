@@ -11,7 +11,7 @@ import time
 import pytest
 from agterm_conformance.match import assert_ok
 from agterm_conformance.plugin import Ctl
-from agterm_conformance.remote_origin import ORIGIN_HOST
+from agterm_conformance.remote_origin import ORIGIN_HOST, ssh_bound_request
 from agterm_conformance.wait import wait_until
 
 pytestmark = [
@@ -41,7 +41,7 @@ def test_a_host_without_a_catalog_is_refused_for_good(remote_origin, remote_view
         f"{ORIGIN_HOST} runs ngterm {version} without a catalog, an app with windows rather than ngterm-headless; "
         "a remote window needs ngterm-headless"
     )
-    window = assert_ok(viewer.request("window.remote.open", host=ORIGIN_HOST))["id"]
+    window = assert_ok(ssh_bound_request(viewer, "window.remote.open", host=ORIGIN_HOST))["id"]
     remote = wait_until(lambda: (node := _remote(viewer, window)).get("state") == "refused" and node, timeout=SETTLE)
     assert remote == {"host": ORIGIN_HOST, "state": "refused", "reason": reason}, remote
     tree = assert_ok(viewer.request("tree", window=window))

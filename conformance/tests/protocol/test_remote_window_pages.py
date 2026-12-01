@@ -23,7 +23,7 @@ import pytest
 from agterm_conformance.command_line import read_written
 from agterm_conformance.match import assert_error, assert_ok, find_session, session_ids
 from agterm_conformance.plugin import Ctl
-from agterm_conformance.remote_origin import ORIGIN_HOST
+from agterm_conformance.remote_origin import ORIGIN_HOST, ssh_bound_request
 from agterm_conformance.wait import wait_until
 
 pytestmark = [
@@ -94,7 +94,7 @@ def window(remote_origin, remote_viewer):
     """The viewer's remote window of the origin, connected, and a terminal session of the origin's it shows."""
     origin, viewer = Ctl(remote_origin.instance), remote_viewer
     anchor = assert_ok(origin.request("session.new", name="anchor"))["id"]
-    opened = assert_ok(viewer.request("window.remote.open", host=ORIGIN_HOST))["id"]
+    opened = assert_ok(ssh_bound_request(viewer, "window.remote.open", host=ORIGIN_HOST))["id"]
     wait_until(lambda: _remote_state(viewer, opened) == "connected", timeout=CONNECT)
     wait_until(lambda: anchor in session_ids(_tree(viewer, opened)), timeout=CONNECT)
     return opened, anchor
@@ -132,7 +132,7 @@ def test_the_server_refuses_a_loopback_page_row_the_window_asks_for(remote_origi
     opened, anchor = window
     before = session_ids(origin.tree())
     for cmd, url in (("session.page", "http://127.0.0.1:9/"), ("session.companion.page", "http://localhost:9/")):
-        refused = viewer.request(cmd, anchor, url=url, window=opened)
+        refused = ssh_bound_request(viewer, cmd, anchor, url=url, window=opened)
         assert_error(refused, SERVER_LOOPBACK)
         assert refused.result["receipt"]["outcome"] == "refused", refused.raw
     assert session_ids(origin.tree()) == before
@@ -180,7 +180,7 @@ def test_a_page_companion_made_from_the_window_lives_on_the_server_under_its_par
     origin, viewer = Ctl(remote_origin.instance), remote_viewer
     opened, anchor = window
     page = _page_file(origin, "window-companion")
-    made = assert_ok(viewer.request("session.companion.page", anchor, html=str(page), window=opened))
+    made = assert_ok(ssh_bound_request(viewer, "session.companion.page", anchor, html=str(page), window=opened))
     row = made["id"]
     try:
         assert made["parent"] == anchor, made
@@ -188,7 +188,7 @@ def test_a_page_companion_made_from_the_window_lives_on_the_server_under_its_par
         assert node.get("content") == "page" and node.get("parent") == anchor, node
         wait_until(lambda: _loaded(viewer, opened, row, "window-companion"), timeout=VIEW)
         assert _companions_while_quiet(viewer, opened, anchor) == [[row]]
-        assert_ok(viewer.request("session.overlay.close", row, window=opened))
+        assert_ok(ssh_bound_request(viewer, "session.overlay.close", row, window=opened))
         wait_until(lambda: row not in session_ids(origin.tree()), timeout=CONNECT)
         wait_until(lambda: row not in session_ids(_tree(viewer, opened)), timeout=CONNECT)
         row = None
@@ -270,15 +270,15 @@ def test_a_page_row_made_from_the_window_lives_on_the_server(remote_origin, remo
     origin, viewer = Ctl(remote_origin.instance), remote_viewer
     opened, anchor = window
     page = _page_file(origin, "window-board")
-    made = assert_ok(viewer.request("session.page", anchor, html=str(page), window=opened))
+    made = assert_ok(ssh_bound_request(viewer, "session.page", anchor, html=str(page), window=opened))
     row, page_id = made["id"], made["pageID"]
     try:
         assert find_session(origin.tree(), row).get("content") == "page"
         wait_until(lambda: _loaded(viewer, opened, row, "window-board"), timeout=VIEW)
         # the server holds the page's outcome; the window shows only a view of it
-        outcome = assert_ok(viewer.request("session.overlay.result", page=page_id))["pageOutcome"]
+        outcome = assert_ok(ssh_bound_request(viewer, "session.overlay.result", page=page_id))["pageOutcome"]
         assert outcome == {"pageID": page_id, "outcome": "pending"}, outcome
-        assert_ok(viewer.request("session.overlay.close", row, window=opened))
+        assert_ok(ssh_bound_request(viewer, "session.overlay.close", row, window=opened))
         wait_until(lambda: row not in session_ids(origin.tree()), timeout=CONNECT)
         wait_until(lambda: row not in session_ids(_tree(viewer, opened)), timeout=CONNECT)
         row = None
@@ -313,7 +313,7 @@ def test_a_page_row_shows_a_view_of_the_servers_page_whoever_made_it(remote_orig
     made = assert_ok(
         origin.request("session.page", anchor, html=page)
         if maker == "server"
-        else viewer.request("session.page", anchor, html=page, window=opened)
+        else ssh_bound_request(viewer, "session.page", anchor, html=page, window=opened)
     )
     row, page_id = made["id"], made["pageID"]
     try:
@@ -325,7 +325,7 @@ def test_a_page_row_shows_a_view_of_the_servers_page_whoever_made_it(remote_orig
         # the server holds the page's outcome, and a close in the window closes the page there
         outcome = assert_ok(origin.request("session.overlay.result", page=page_id))["pageOutcome"]
         assert outcome == {"pageID": page_id, "outcome": "pending"}, outcome
-        assert_ok(viewer.request("session.overlay.close", row, window=opened))
+        assert_ok(ssh_bound_request(viewer, "session.overlay.close", row, window=opened))
         wait_until(lambda: row not in session_ids(origin.tree()), timeout=CONNECT)
         wait_until(lambda: row not in session_ids(_tree(viewer, opened)), timeout=CONNECT)
         row = None

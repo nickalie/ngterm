@@ -13,6 +13,7 @@ from io import BytesIO
 import pytest
 from agterm_conformance.match import assert_ok, find_session, session_ids
 from agterm_conformance.plugin import Ctl
+from agterm_conformance.remote_origin import ssh_bound_request
 from agterm_conformance.wait import WaitTimeout, wait_until
 
 pytestmark = [
@@ -104,7 +105,7 @@ def _presented(remote_origin, remote_viewer, page, **options):
         # the origin hands a page over only while its pane follows the viewer's lead, and its own window leads the
         # session it shows: it shows another one
         assert_ok(origin.request("session.select", sorted(before)[0]))
-        local = assert_ok(remote_viewer.request("live.attach", sid, host=remote_origin.host))["id"]
+        local = assert_ok(ssh_bound_request(remote_viewer, "live.attach", sid, host=remote_origin.host))["id"]
         remote_viewer.wait_tree(lambda tree: find_session(tree, local).get("realized"))
         origin.wait_tree(lambda tree: _follows(tree, sid))
         assert_ok(origin.request("session.overlay.open", sid, markdownFile=str(page), **options))

@@ -16,6 +16,7 @@ import pytest
 from agterm_conformance.loopback import serve
 from agterm_conformance.match import assert_absent, assert_error, assert_ok, assert_subset, find_session, session_ids
 from agterm_conformance.plugin import Ctl
+from agterm_conformance.remote_origin import ssh_bound_request
 
 # the loopback machine's sshd is POSIX only
 POSIX_SSHD = pytest.mark.requires(
@@ -48,7 +49,7 @@ def _origin_session(origin):
 def _attach(viewer, host, sid, rows=None):
     """`live attach HOST ID` on the viewer: the local row's id, once its pane reads back. `rows` gets the id before the
     wait, so that a caller can close a row whose pane never reads back."""
-    local = assert_ok(viewer.request("live.attach", sid, host=host))["id"]
+    local = assert_ok(ssh_bound_request(viewer, "live.attach", sid, host=host))["id"]
     if rows is not None:
         rows.append(local)
     viewer.wait_tree(lambda tree: find_session(tree, local).get("realized"))
@@ -172,7 +173,7 @@ def test_a_top_level_page_session_attaches_from_another_machine_as_a_top_level_r
         assert_subset(rows[held], {"content": "page", "parent": root, "panes": []})
 
         reply = assert_ok(
-            remote_viewer.request(remote_viewer.vocabulary.command("live.attach.group"), root, host=host)
+            ssh_bound_request(remote_viewer, remote_viewer.vocabulary.command("live.attach.group"), root, host=host)
         )
         local = reply["id"]
         tree = _page_loaded(remote_viewer, local, "dash")
@@ -186,7 +187,7 @@ def test_a_top_level_page_session_attaches_from_another_machine_as_a_top_level_r
         assert [find_session(tree, member).get("content") for member in members] == [None, "page"]
 
         # New Companion on the page's row has the origin make one under its page
-        created = assert_ok(remote_viewer.request("session.companion.new", local, noSelect=True))
+        created = assert_ok(ssh_bound_request(remote_viewer, "session.companion.new", local, noSelect=True))
         assert created["parent"] == local
         origin_tree = origin.tree()
         under_root = [row for row in session_ids(origin_tree) if find_session(origin_tree, row).get("parent") == root]
@@ -220,13 +221,15 @@ def test_a_top_level_page_session_attaches_alone_and_its_companions_attach_under
     held = assert_ok(origin.request("session.companion.page", root, html=str(_page_file(origin, "later"))))["id"]
     local = None
     try:
-        local = assert_ok(remote_viewer.request("live.attach", root, host=host))["id"]
+        local = assert_ok(ssh_bound_request(remote_viewer, "live.attach", root, host=host))["id"]
         tree = _page_loaded(remote_viewer, local, "alone")
         assert_subset(find_session(tree, local), {"content": "page", "remoteHost": host})
         assert_absent(find_session(tree, local), "parent")
         assert _rows_under(tree, local) == []
 
-        attached = [assert_ok(remote_viewer.request("live.attach", sid, host=host))["id"] for sid in (terminal, held)]
+        attached = [
+            assert_ok(ssh_bound_request(remote_viewer, "live.attach", sid, host=host))["id"] for sid in (terminal, held)
+        ]
         tree = _page_loaded(remote_viewer, attached[1], "later")
         tree = remote_viewer.wait_tree(lambda tree: find_session(tree, attached[0]).get("realized"))
         assert _rows_under(tree, local) == attached

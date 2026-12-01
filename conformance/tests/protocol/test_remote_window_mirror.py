@@ -31,7 +31,7 @@ from agterm_conformance.match import (
     window_ids,
 )
 from agterm_conformance.plugin import Cli, Ctl
-from agterm_conformance.remote_origin import ORIGIN_HOST
+from agterm_conformance.remote_origin import ORIGIN_HOST, SSH_BOUND_REPLY, ssh_bound_request
 from agterm_conformance.wait import wait_until
 
 pytestmark = [
@@ -99,7 +99,7 @@ def mirror(remote_origin, remote_viewer):
     """The viewer's remote window of the origin, connected, with one session the origin made before the open."""
     origin, viewer = Ctl(remote_origin.instance), remote_viewer
     sid = assert_ok(origin.request("session.new", name="before-open"))["id"]
-    window = assert_ok(viewer.request("window.remote.open", host=ORIGIN_HOST))["id"]
+    window = assert_ok(ssh_bound_request(viewer, "window.remote.open", host=ORIGIN_HOST))["id"]
     wait_until(lambda: _state(viewer, window) == "connected", timeout=CONNECT)
     wait_until(lambda: sid in session_ids(_tree(viewer, window)), timeout=CONNECT)
     return window, sid
@@ -175,9 +175,9 @@ def test_a_second_open_of_the_server_answers_the_window_that_shows_it(remote_ori
     window that already shows that catalog, and the window it opened for it goes."""
     viewer = remote_viewer
     window, _ = mirror
-    assert assert_ok(viewer.request("window.remote.open", host=ORIGIN_HOST))["id"] == window
+    assert assert_ok(ssh_bound_request(viewer, "window.remote.open", host=ORIGIN_HOST))["id"] == window
     alias = f"{remote_origin.user}@{ORIGIN_HOST}"
-    assert assert_ok(viewer.request("window.remote.open", host=alias))["id"] == window
+    assert assert_ok(ssh_bound_request(viewer, "window.remote.open", host=alias))["id"] == window
     wait_until(lambda: _remote_windows(viewer) == [window])
     assert _state(viewer, window) == "connected"
 
@@ -214,15 +214,15 @@ def test_a_row_command_in_a_remote_window_runs_on_the_server(remote_origin, remo
     origin, viewer = Ctl(remote_origin.instance), remote_viewer
     window, _ = mirror
     assert_ok(viewer.request("window.select", window))
-    made = assert_ok(viewer.request("session.new", window=window, name="made-here"))["id"]
+    made = assert_ok(ssh_bound_request(viewer, "session.new", window=window, name="made-here"))["id"]
     copy = None
     workspace = None
     try:
         assert made in session_ids(origin.tree())
         _settled(viewer, window, origin, lambda tree, _: made in session_ids(tree))
 
-        assert_ok(viewer.request("session.rename", made, name="-renamed-here"))
-        assert_ok(viewer.request("session.split", made, mode="on"))
+        assert_ok(ssh_bound_request(viewer, "session.rename", made, name="-renamed-here"))
+        assert_ok(ssh_bound_request(viewer, "session.split", made, mode="on"))
         tree = _settled(
             viewer, window, origin,
             lambda tree, served: find_session(served, made)["name"] == "-renamed-here"
@@ -233,9 +233,9 @@ def test_a_row_command_in_a_remote_window_runs_on_the_server(remote_origin, remo
         assert tree["tree"]["remote"]["state"] == "connected"
         assert "operations" not in tree["tree"]["remote"], tree["tree"]["remote"]
 
-        copy = assert_ok(viewer.request("session.duplicate", made))["id"]
-        workspace = assert_ok(viewer.request("workspace.new", window=window, name="made-here"))["id"]
-        assert_ok(viewer.request("workspace.rename", workspace, name="renamed-here"))
+        copy = assert_ok(ssh_bound_request(viewer, "session.duplicate", made))["id"]
+        workspace = assert_ok(ssh_bound_request(viewer, "workspace.new", window=window, name="made-here"))["id"]
+        assert_ok(ssh_bound_request(viewer, "workspace.rename", workspace, name="renamed-here"))
         _settled(
             viewer, window, origin,
             lambda tree, served: copy in session_ids(tree) and copy in session_ids(served)
@@ -244,9 +244,9 @@ def test_a_row_command_in_a_remote_window_runs_on_the_server(remote_origin, remo
     finally:
         for closed in (copy, made):
             if closed:
-                assert_ok(viewer.request("session.close", closed, window=window))
+                assert_ok(ssh_bound_request(viewer, "session.close", closed, window=window))
         if workspace:
-            assert_ok(viewer.request("workspace.delete", workspace, window=window))
+            assert_ok(ssh_bound_request(viewer, "workspace.delete", workspace, window=window))
     _settled(
         viewer, window, origin,
         lambda tree, served: made not in session_ids(served) and copy not in session_ids(served)
@@ -330,6 +330,11 @@ def _cli(adapter, viewer, window):
     return Cli(adapter.ctl_path, viewer.instance, adapter.ctl_name)
 
 
+def _on_server(cli, *args):
+    """A CLI row action of the remote window: its reply waits on the server's ssh run (`SSH_BOUND_REPLY`)."""
+    return cli(*args, timeout=SSH_BOUND_REPLY)
+
+
 def _made(result):
     """The id a CLI `--json` reply of a command that makes a row carries."""
     assert (result.returncode, result.stderr) == (0, ""), (result.argv, result.returncode, result.stderr)
@@ -372,7 +377,7 @@ def _close_on_origin(origin, *sids):
 def _probe(viewer, window, origin, name):
     """Makes a session in the remote window and waits until the mirror shows it settled: an action sent before it,
     queued or not, has reached the server by then."""
-    probe = assert_ok(viewer.request("session.new", window=window, name=name, noSelect=True))["id"]
+    probe = assert_ok(ssh_bound_request(viewer, "session.new", window=window, name=name, noSelect=True))["id"]
     _settled(viewer, window, origin, lambda tree, served: probe in session_ids(tree) and probe in session_ids(served))
     return probe
 
@@ -384,14 +389,14 @@ def test_a_row_made_in_a_remote_window_is_selected_when_it_arrives(adapter, remo
     cli = _cli(adapter, viewer, window)
     picked = quiet = None
     try:
-        picked = _made(cli("session", "new", "--window", window, "--name", "picked", "--json"))
+        picked = _made(_on_server(cli, "session", "new", "--window", window, "--name", "picked", "--json"))
         tree = _settled(
             viewer, window, origin, lambda tree, served: picked in session_ids(served) and picked in session_ids(tree)
         )
         wait_until(lambda: active_session_id(_tree(viewer, window)) == picked)
         assert find_session(tree, picked)["name"] == "picked"
 
-        quiet = _made(cli("session", "new", "--window", window, "--name", "quiet", "--no-select", "--json"))
+        quiet = _made(_on_server(cli, "session", "new", "--window", window, "--name", "quiet", "--no-select", "--json"))
         _settled(
             viewer, window, origin, lambda tree, served: quiet in session_ids(served) and quiet in session_ids(tree)
         )
@@ -414,10 +419,10 @@ def test_split_swap_and_a_companion_in_a_remote_window_run_on_the_server(
     cli = _cli(adapter, viewer, window)
     made = companion = None
     try:
-        made = _made(cli("session", "new", "--window", window, "--name", "panes", "--no-select", "--json"))
+        made = _made(_on_server(cli, "session", "new", "--window", window, "--name", "panes", "--no-select", "--json"))
         _settled(viewer, window, origin, lambda tree, served: made in session_ids(tree) and made in session_ids(served))
 
-        _done(cli("session", "split", "on", "--target", made))
+        _done(_on_server(cli, "session", "split", "on", "--target", made))
         _settled(
             viewer, window, origin,
             lambda tree, served: find_session(served, made).get("hasSplit") is True
@@ -425,18 +430,18 @@ def test_split_swap_and_a_companion_in_a_remote_window_run_on_the_server(
             and len(_panes(served, made)) == 2,
         )
         before = _panes(origin.tree(), made)
-        _done(cli("session", "swap", "--target", made))
+        _done(_on_server(cli, "session", "swap", "--target", made))
         swapped = {"left": before["right"], "right": before["left"]}
         _settled(viewer, window, origin, lambda _, served: _panes(served, made) == swapped)
 
-        _done(cli("session", "split", "close", "--target", made))
+        _done(_on_server(cli, "session", "split", "close", "--target", made))
         _settled(
             viewer, window, origin,
             lambda tree, served: not find_session(served, made).get("hasSplit")
             and not find_session(tree, made).get("hasSplit"),
         )
 
-        companion = _made(cli("session", "new", "--parent", made, "--no-select", "--json"))
+        companion = _made(_on_server(cli, "session", "new", "--parent", made, "--no-select", "--json"))
         tree = _settled(
             viewer, window, origin,
             lambda tree, served: companion in session_ids(served) and companion in session_ids(tree),
@@ -457,10 +462,12 @@ def test_a_scratch_shown_or_hidden_in_a_remote_window_runs_on_the_server(adapter
     cli = _cli(adapter, viewer, window)
     made = None
     try:
-        made = _made(cli("session", "new", "--window", window, "--name", "scratch", "--no-select", "--json"))
+        made = _made(
+            _on_server(cli, "session", "new", "--window", window, "--name", "scratch", "--no-select", "--json")
+        )
         _settled(viewer, window, origin, lambda tree, served: made in session_ids(tree) and made in session_ids(served))
         for mode, shown in (("on", True), ("off", False)):
-            _done(cli("session", "scratch", mode, "--target", made))
+            _done(_on_server(cli, "session", "scratch", mode, "--target", made))
             _settled(
                 viewer, window, origin,
                 lambda tree, served, shown=shown: find_session(served, made)["scratch"] is shown
@@ -492,9 +499,9 @@ def test_a_scratch_in_a_remote_window_is_the_servers_scratch_both_ways(adapter, 
     server_cli = Cli(adapter.ctl_path, remote_origin.instance, adapter.ctl_name)
     made = None
     try:
-        made = _made(cli("session", "new", "--window", window, "--name", "shared", "--no-select", "--json"))
+        made = _made(_on_server(cli, "session", "new", "--window", window, "--name", "shared", "--no-select", "--json"))
         _settled(viewer, window, origin, lambda tree, served: made in session_ids(tree) and made in session_ids(served))
-        _done(cli("session", "scratch", "on", "--target", made, "--window", window))
+        _done(_on_server(cli, "session", "scratch", "on", "--target", made, "--window", window))
         _settled(
             viewer, window, origin,
             lambda tree, served: find_session(served, made)["scratch"] and find_session(tree, made)["scratch"],
@@ -519,8 +526,8 @@ def test_a_session_and_a_workspace_moved_in_a_remote_window_move_on_the_server(
     cli = _cli(adapter, viewer, window)
     workspace = made = None
     try:
-        workspace = _made(cli("workspace", "new", "moved-to", "--window", window, "--json"))
-        made = _made(cli("session", "new", "--window", window, "--name", "mover", "--no-select", "--json"))
+        workspace = _made(_on_server(cli, "workspace", "new", "moved-to", "--window", window, "--json"))
+        made = _made(_on_server(cli, "session", "new", "--window", window, "--name", "mover", "--no-select", "--json"))
         _settled(
             viewer, window, origin,
             lambda tree, served: workspace in _workspace_ids(served) and workspace in _workspace_ids(tree)
@@ -528,14 +535,14 @@ def test_a_session_and_a_workspace_moved_in_a_remote_window_move_on_the_server(
         )
         assert _workspace_of(origin.tree(), made) != workspace
 
-        _done(cli("session", "move", workspace, "--target", made))
+        _done(_on_server(cli, "session", "move", workspace, "--target", made))
         _settled(
             viewer, window, origin,
             lambda tree, served: _workspace_of(served, made) == workspace and _workspace_of(tree, made) == workspace,
         )
 
         for to, index in (("top", 0), ("bottom", -1)):
-            _done(cli("workspace", "move", "--to", to, "--target", workspace))
+            _done(_on_server(cli, "workspace", "move", "--to", to, "--target", workspace))
             tree = _settled(
                 viewer, window, origin,
                 lambda tree, served, index=index: _workspace_ids(served)[index] == workspace

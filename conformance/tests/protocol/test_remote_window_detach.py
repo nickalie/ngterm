@@ -149,7 +149,7 @@ def test_a_close_by_id_ends_a_detached_session_on_the_server(remote_origin, remo
     origin, viewer = Ctl(remote_origin.instance), remote_viewer
     assert_ok(viewer.request("session.detach", row, window=window))
 
-    assert_ok(viewer.request("session.close", row))
+    assert_ok(ssh_bound_request(viewer, "session.close", row))
 
     wait_until(lambda: row not in session_ids(origin.tree()), timeout=CONNECT)
     wait_until(lambda: "detachedSessions" not in _remote(viewer, window), timeout=CONNECT)

@@ -17,6 +17,7 @@ from agterm_conformance import clock
 from agterm_conformance.command_line import env_has_argv0, root_reads_no_ghostty_terminfo
 from agterm_conformance.match import assert_ok, find_session, program_argv, sessions
 from agterm_conformance.plugin import Ctl
+from agterm_conformance.remote_origin import ssh_bound_request
 from agterm_conformance.shell_profiles import SHELL_PROFILES
 from agterm_conformance.wait import wait_until
 
@@ -408,11 +409,11 @@ def test_a_remote_companion_line_keeps_apostrophes_beside_marks(remote_origin, r
     try:
         origin.wait_mounted(parent, "left")
         attach = remote_viewer.vocabulary.command("live.attach")
-        local = assert_ok(remote_viewer.request(attach, parent, host=remote_origin.host))["id"]
+        local = assert_ok(ssh_bound_request(remote_viewer, attach, parent, host=remote_origin.host))["id"]
         argv = _program(*MARKED, *OTHER)
         name = "it'\u0301s; echo INJECTED x'\ufe0f y'\U0001f3fb"
         command = _line(argv, "sh").rstrip("\n")
-        assert_ok(remote_viewer.request("session.companion.new", local, command=command, name=name))
+        assert_ok(ssh_bound_request(remote_viewer, "session.companion.new", local, command=command, name=name))
 
         def companion(tree):
             rows = [row for row in sessions(tree) if row.get("parent") == parent]

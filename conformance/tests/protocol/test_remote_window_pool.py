@@ -18,7 +18,7 @@ from pathlib import Path
 import pytest
 from agterm_conformance.match import assert_ok, find_session, session_ids
 from agterm_conformance.plugin import Cli, Ctl
-from agterm_conformance.remote_origin import ORIGIN_HOST
+from agterm_conformance.remote_origin import ORIGIN_HOST, ssh_bound_request
 from agterm_conformance.wait import wait_until
 
 pytestmark = [
@@ -93,7 +93,7 @@ def window(remote_origin, remote_viewer):
     wait_until(lambda: remote_origin.proxy.connections() == 0, timeout=CLOSED)
     anchor = assert_ok(origin.request("session.new", name="anchor"))["id"]
     remote_origin.client.calls.unlink(missing_ok=True)
-    opened = assert_ok(viewer.request("window.remote.open", host=ORIGIN_HOST))["id"]
+    opened = assert_ok(ssh_bound_request(viewer, "window.remote.open", host=ORIGIN_HOST))["id"]
     try:
         wait_until(lambda: _remote(viewer, opened).get("state") == "connected", timeout=CONNECT)
         wait_until(lambda: anchor in session_ids(_tree(viewer, opened)), timeout=CONNECT)
@@ -113,10 +113,10 @@ def test_actions_and_pane_attaches_share_one_master_and_the_close_ends_it(
     opened, anchor = window
     made = None
     try:
-        made = assert_ok(viewer.request("session.new", window=opened, name="pooled", noSelect=True))["id"]
+        made = assert_ok(ssh_bound_request(viewer, "session.new", window=opened, name="pooled", noSelect=True))["id"]
         wait_until(lambda: made in session_ids(_tree(viewer, opened)) and made in session_ids(origin.tree()),
                    timeout=CONNECT)
-        assert_ok(viewer.request("session.rename", made, name="pooled-renamed"))
+        assert_ok(ssh_bound_request(viewer, "session.rename", made, name="pooled-renamed"))
         wait_until(lambda: find_session(origin.tree(), made)["name"] == "pooled-renamed", timeout=CONNECT)
         attaches = {
             sid: _control_path(wait_until(lambda sid=sid: _pane_attach(_tree(viewer, opened), sid), timeout=CONNECT))
@@ -169,7 +169,9 @@ def test_an_action_whose_master_cannot_come_up_is_refused_and_never_sent(
             assert _remote(viewer, opened).get("state") == "connected"
             assert "operations" not in _tree(viewer, opened)["tree"]["remote"]
 
-        made = assert_ok(viewer.request("session.new", window=opened, name="after-master", noSelect=True))["id"]
+        made = assert_ok(
+            ssh_bound_request(viewer, "session.new", window=opened, name="after-master", noSelect=True)
+        )["id"]
         wait_until(lambda: made in session_ids(origin.tree()), timeout=CONNECT)
         assert _is_socket(path), "the next action starts a new master at the window's path"
         served = origin.tree()

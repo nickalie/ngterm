@@ -11,6 +11,7 @@ stands for its Esc."""
 import pytest
 from agterm_conformance.match import assert_absent, assert_ok, find_session, held_interactions, session_ids
 from agterm_conformance.plugin import Ctl
+from agterm_conformance.remote_origin import ssh_bound_request
 from agterm_conformance.wait import wait_response
 
 pytestmark = [
@@ -31,7 +32,7 @@ def _presented(origin, viewer, host):
     origin.wait_mounted(sid, "left")
     # a desktop origin's window leads the session it shows: it shows another one
     assert_ok(origin.request("session.select", sorted(before)[0]))
-    local = assert_ok(viewer.request("live.attach", sid, host=host))["id"]
+    local = assert_ok(ssh_bound_request(viewer, "live.attach", sid, host=host))["id"]
     viewer.wait_tree(lambda tree: find_session(tree, local).get("realized"))
 
     def follows(tree):
@@ -155,7 +156,7 @@ def test_a_headless_origins_pick_waits_for_a_viewer_and_behind_its_busy_slot(rem
     pick_id = _open(origin, sid)
     assert held_interactions(origin.tree(), sid) == [("pick", "unpresented")]
 
-    local = assert_ok(remote_viewer.request("live.attach", sid, host=remote_origin.host))["id"]
+    local = assert_ok(ssh_bound_request(remote_viewer, "live.attach", sid, host=remote_origin.host))["id"]
     _replica(remote_viewer, local, pick_id)
     origin.wait_tree(lambda tree: held_interactions(tree, sid) == [("pick", "offered")])
     assert_ok(remote_viewer.request("session.close", local))
@@ -164,7 +165,7 @@ def test_a_headless_origins_pick_waits_for_a_viewer_and_behind_its_busy_slot(rem
     assert_ok(origin.request("pick.cancel", pick_id))
     origin.wait_tree(lambda tree: held_interactions(tree, sid) == [])
 
-    local = assert_ok(remote_viewer.request("live.attach", sid, host=remote_origin.host))["id"]
+    local = assert_ok(ssh_bound_request(remote_viewer, "live.attach", sid, host=remote_origin.host))["id"]
     remote_viewer.wait_tree(lambda tree: find_session(tree, local).get("realized"))
     origin.wait_tree(lambda tree: find_session(tree, sid).get("presenters", {}).get("presenter") is True)
     busy = assert_ok(remote_viewer.request("pick.open", items=ITEMS))["id"]

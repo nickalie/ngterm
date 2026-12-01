@@ -5,6 +5,7 @@ what the viewer types runs there. A viewer that attaches after the restart reads
 import pytest
 from agterm_conformance.match import assert_ok, find_session
 from agterm_conformance.plugin import Ctl
+from agterm_conformance.remote_origin import ssh_bound_request
 
 pytestmark = [
     pytest.mark.requires("posix-command-line", reason="the private sshd uses a POSIX shell"),
@@ -23,7 +24,7 @@ ECHOED = "replayed-cat-line"
 
 
 def _attach(viewer, host, sid, pane):
-    local = assert_ok(viewer.request(viewer.vocabulary.command("live.attach"), sid, host=host))["id"]
+    local = assert_ok(ssh_bound_request(viewer, viewer.vocabulary.command("live.attach"), sid, host=host))["id"]
     viewer.wait_tree(lambda tree: find_session(tree, local).get("realized"))
     viewer.wait_mounted(local, pane)
     viewer.wait_tree(lambda tree: _lead(tree, local, pane) == "leader")

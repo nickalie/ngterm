@@ -11,6 +11,7 @@ import time
 import pytest
 from agterm_conformance.match import assert_ok, find_session, session_ids
 from agterm_conformance.plugin import Ctl
+from agterm_conformance.remote_origin import ssh_bound_request
 from agterm_conformance.wait import wait_until
 
 HELD_PROMPT = r"Process exited\. Press any key to close the terminal\."
@@ -55,7 +56,9 @@ def test_a_row_whose_session_ended_on_its_origin_stops_its_stream(remote_origin,
             origin.vocabulary.command("live.tree"), None,
             lambda response: any(row["id"] == sid for row in assert_ok(response)["remote"]["sessions"]),
         )
-        local = assert_ok(viewer.request(viewer.vocabulary.command("live.attach"), sid, host=remote_origin.host))["id"]
+        local = assert_ok(
+            ssh_bound_request(viewer, viewer.vocabulary.command("live.attach"), sid, host=remote_origin.host)
+        )["id"]
         viewer.wait_mounted(local, "left")
         viewer.wait_tree(lambda tree: _state(tree, local) == "connected")
         assert _presents(remote_origin, sid), remote_origin.client.invocations()

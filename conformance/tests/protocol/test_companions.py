@@ -19,6 +19,7 @@ from agterm_conformance.match import (
 )
 from agterm_conformance.command_line import CommandLines
 from agterm_conformance.plugin import Cli, Ctl
+from agterm_conformance.remote_origin import ssh_bound_request
 from agterm_conformance.wait import wait_until
 
 UNKNOWN = "zzz"
@@ -799,7 +800,9 @@ def test_convert_refuses_a_row_attached_from_another_machine_and_forwards_nothin
             lambda response: any(row["id"] == sid for row in assert_ok(response)["remote"]["sessions"]),
         )
         local = assert_ok(
-            remote_viewer.request(remote_viewer.vocabulary.command("live.attach"), sid, host=remote_origin.host)
+            ssh_bound_request(
+                remote_viewer, remote_viewer.vocabulary.command("live.attach"), sid, host=remote_origin.host
+            )
         )["id"]
         viewer_before, origin_before = session_ids(remote_viewer.tree()), session_ids(origin.tree())
         refusal = "convert it on the Mac it runs on"

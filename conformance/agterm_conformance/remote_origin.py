@@ -57,8 +57,10 @@ LIVE_SETTINGS = {"restoreMode": "live"}
 ACCEPT_POLL = 0.2
 CONNECT_TIMEOUT = 5.0
 BUFFER = 16 * 1024
-# A request that waits on ssh (`window.remote.open`, `live.attach` of a host) answers within ssh's connect timeout and
-# the far side's 10 s: up to 20 s later, past the client's default wait, with room for a loaded host.
+# A request whose reply waits on ssh, past the client's default wait: `window.remote.open` (20 s), `live.attach`,
+# `live.attach.group` and a page outcome of a host (ssh's connect timeout and 10 s), a remote window's row action (a
+# 30 s ssh run) and a companion made on another machine's row (its listing, a 30 s create and a 20 s ready wait, each
+# after ssh's connect timeout), with room for a loaded host.
 SSH_BOUND_REPLY = 120.0
 
 

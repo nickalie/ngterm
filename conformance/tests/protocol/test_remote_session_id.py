@@ -6,6 +6,7 @@ import pytest
 from agterm_conformance import cli_format
 from agterm_conformance.match import assert_ok, find_session
 from agterm_conformance.plugin import Cli, Ctl
+from agterm_conformance.remote_origin import ssh_bound_request
 
 pytestmark = [
     pytest.mark.since("0.42.0"),
@@ -31,7 +32,9 @@ def test_attached_rows_and_events_report_the_origin_session_id(remote_origin, re
             lambda response: any(row["id"] == sid for row in assert_ok(response)["remote"]["sessions"]),
         )
         local = assert_ok(
-            remote_viewer.request(remote_viewer.vocabulary.command("live.attach"), sid, host=remote_origin.host)
+            ssh_bound_request(
+                remote_viewer, remote_viewer.vocabulary.command("live.attach"), sid, host=remote_origin.host
+            )
         )["id"]
         node = find_session(remote_viewer.tree(), local)
         assert local != sid
@@ -65,14 +68,18 @@ def test_page_companion_rows_and_human_events_report_the_origin_id(remote_origin
             lambda response: any(row["id"] == parent for row in assert_ok(response)["remote"]["sessions"]),
         )
         local = assert_ok(
-            remote_viewer.request(remote_viewer.vocabulary.command("live.attach"), parent, host=remote_origin.host)
+            ssh_bound_request(
+                remote_viewer, remote_viewer.vocabulary.command("live.attach"), parent, host=remote_origin.host
+            )
         )["id"]
         path = origin.instance.root / "origin-id.html"
         path.write_text("<!doctype html><title>Origin ID</title><p>Origin page companion</p>")
         page = assert_ok(origin.request("session.companion.page", parent, html=str(path)))["id"]
         cursor = remote_viewer.events_baseline()
         attached = assert_ok(
-            remote_viewer.request(remote_viewer.vocabulary.command("live.attach"), page, host=remote_origin.host)
+            ssh_bound_request(
+                remote_viewer, remote_viewer.vocabulary.command("live.attach"), page, host=remote_origin.host
+            )
         )["id"]
         node = find_session(remote_viewer.tree(), attached)
         assert node["remoteSessionID"] == page

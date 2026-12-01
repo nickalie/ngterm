@@ -21,6 +21,7 @@ import sys
 import pytest
 from agterm_conformance.match import assert_ok, find_session
 from agterm_conformance.plugin import Ctl
+from agterm_conformance.remote_origin import ssh_bound_request
 
 WINDOWS = sys.platform == "win32"
 CHORDS = ("escape", "shift+tab", "ctrl+c") + (() if sys.platform == "darwin" else ("alt+v",))
@@ -129,7 +130,7 @@ def test_keys_reach_a_program_in_a_session_attached_from_a_posix_origin(remote_o
     local = None
     try:
         origin.wait_text(sid, "keys-ready")
-        local = assert_ok(remote_viewer.request("live.attach", sid, host=remote_origin.host))["id"]
+        local = assert_ok(ssh_bound_request(remote_viewer, "live.attach", sid, host=remote_origin.host))["id"]
         remote_viewer.wait_tree(lambda tree: find_session(tree, local).get("realized"))
         remote_viewer.wait_text(local, "keys-ready")
         ui = ui_for(remote_viewer)
@@ -183,7 +184,7 @@ def test_a_viewer_of_a_posix_origin_takes_the_lead_back_and_its_keys_reach_the_p
     local = None
     try:
         origin.wait_text(sid, "keys-ready")
-        local = assert_ok(remote_viewer.request("live.attach", sid, host=remote_origin.host))["id"]
+        local = assert_ok(ssh_bound_request(remote_viewer, "live.attach", sid, host=remote_origin.host))["id"]
         remote_viewer.wait_tree(lambda tree: find_session(tree, local).get("realized"))
         remote_viewer.wait_text(local, "keys-ready")
         remote_viewer.wait_tree(lambda tree: _lead(tree, local) == "leader")

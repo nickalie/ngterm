@@ -5,6 +5,7 @@ import sys
 import pytest
 from agterm_conformance.match import assert_ok, find_session, session_ids
 from agterm_conformance.plugin import Ctl
+from agterm_conformance.remote_origin import ssh_bound_request
 
 pytestmark = [
     pytest.mark.since("0.42.1"),
@@ -26,7 +27,9 @@ def test_close_undo_keeps_the_origin_id_in_the_row_and_events(remote_origin, rem
             lambda response: any(row["id"] == sid for row in assert_ok(response)["remote"]["sessions"]),
         )
         local = assert_ok(
-            remote_viewer.request(remote_viewer.vocabulary.command("live.attach"), sid, host=remote_origin.host)
+            ssh_bound_request(
+                remote_viewer, remote_viewer.vocabulary.command("live.attach"), sid, host=remote_origin.host
+            )
         )["id"]
         cursor = remote_viewer.events_baseline()
         receipt = assert_ok(remote_viewer.request("session.close", local, undoable=True))

@@ -4,6 +4,7 @@ pane: attached alone, or as a group member attached in the background and select
 import pytest
 from agterm_conformance.match import assert_ok, find_session
 from agterm_conformance.plugin import Ctl
+from agterm_conformance.remote_origin import ssh_bound_request
 
 pytestmark = [
     pytest.mark.since("0.42.0"),
@@ -42,7 +43,9 @@ def test_an_attached_split_session_opens_on_its_left_pane(remote_origin, remote_
         _split(origin, sid)
         _listed(origin, sid)
         local = assert_ok(
-            remote_viewer.request(remote_viewer.vocabulary.command("live.attach"), sid, host=remote_origin.host)
+            ssh_bound_request(
+                remote_viewer, remote_viewer.vocabulary.command("live.attach"), sid, host=remote_origin.host
+            )
         )["id"]
         _opens_on_the_left(remote_viewer, local)
     finally:
@@ -64,8 +67,8 @@ def test_a_split_companion_attached_in_the_background_opens_on_its_left_pane_whe
         _split(origin, companion)
         _listed(origin, parent, companion)
         attached = assert_ok(
-            remote_viewer.request(
-                remote_viewer.vocabulary.command("live.attach.group"), parent, host=remote_origin.host
+            ssh_bound_request(
+                remote_viewer, remote_viewer.vocabulary.command("live.attach.group"), parent, host=remote_origin.host
             )
         )
         local = attached["id"]

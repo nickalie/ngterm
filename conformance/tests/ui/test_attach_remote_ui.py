@@ -10,6 +10,7 @@ import pytest
 from agterm_conformance import clock
 from agterm_conformance.match import assert_ok, sessions
 from agterm_conformance.plugin import Ctl
+from agterm_conformance.remote_origin import ssh_bound_request
 from agterm_conformance.wait import wait_until
 
 pytestmark = [
@@ -156,7 +157,7 @@ def test_attach_all_and_new_session_come_first_and_enter_attaches_every_session(
 def test_attach_all_offers_the_one_session_not_attached_here(launch, remote_origin, ui_for):
     with _origin_sessions(remote_origin, "kept", "left") as made:
         viewer = _viewer(launch, remote_origin)
-        assert_ok(viewer.request("live.attach", made["kept"], host=remote_origin.host))
+        assert_ok(ssh_bound_request(viewer, "live.attach", made["kept"], host=remote_origin.host))
         _wait_attached(viewer, ["kept"])
         ui = ui_for(viewer)
         _open_picker(ui, ATTACH_ALL, NEW_SESSION)

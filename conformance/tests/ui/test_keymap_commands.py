@@ -12,6 +12,7 @@ import pytest
 from agterm_conformance.command_line import CommandLines, read_written
 from agterm_conformance.match import active_session_id, assert_ok, find_session, session_ids
 from agterm_conformance.plugin import Ctl
+from agterm_conformance.remote_origin import ssh_bound_request
 from agterm_conformance.wait import wait_until
 
 # the panes run /bin/sh, which reports no directory: a typed `cd` is followed by the OSC 7 a shell integration sends
@@ -171,7 +172,9 @@ def test_an_attached_sessions_scratch_is_a_local_shell(adapter, remote_origin, r
             origin.wait_mounted(made[-1], "left")
         gone.rmdir()
         for sid in made:
-            attached.append(assert_ok(remote_viewer.request("live.attach", sid, host=remote_origin.host))["id"])
+            attached.append(
+                assert_ok(ssh_bound_request(remote_viewer, "live.attach", sid, host=remote_origin.host))["id"]
+            )
             remote_viewer.wait_tree(lambda tree: find_session(tree, attached[-1]).get("realized"))
         home = os.fspath(remote_viewer.instance.home)
         for local, start in zip(attached, (os.fspath(kept), home), strict=True):

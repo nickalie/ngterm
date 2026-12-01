@@ -20,6 +20,7 @@ from agterm_conformance.agterm_mac import LISTING_HEADER, AgtermMac, AgtermWorld
 from agterm_conformance.loopback import serve
 from agterm_conformance.match import assert_ok, find_session, session_ids, sessions
 from agterm_conformance.plugin import Cli, Ctl, launch_options
+from agterm_conformance.remote_origin import ssh_bound_request
 from agterm_conformance.wait import wait_text, wait_until
 
 pytestmark = [
@@ -489,7 +490,7 @@ def remote_window(viewer):
     opened = []
 
     def open_window(host):
-        window = assert_ok(viewer.request("window.remote.open", host=host))["id"]
+        window = assert_ok(ssh_bound_request(viewer, "window.remote.open", host=host))["id"]
         opened.append(window)
         return window
 
@@ -524,7 +525,7 @@ def test_a_remote_window_onto_an_agterm_server_mirrors_it_through_agtermctl_and_
     assert attach["ngterm"] == [], attach
 
     # a rename goes to agtermctl with an operation id, and the catalog's delta renames the row
-    assert_ok(viewer.request("session.rename", build["id"], name="renamed-here"))
+    assert_ok(ssh_bound_request(viewer, "session.rename", build["id"], name="renamed-here"))
     rename = server.wait_call(lambda call: call["argv"][:2] == ["session", "rename"], program="agtermctl")["argv"]
     assert rename[rename.index("--target") + 1] == build["id"], rename
     assert "--op-id" in rename and "--epoch" in rename, rename

@@ -18,6 +18,7 @@ import time
 import pytest
 from agterm_conformance.match import assert_error, assert_ok, session_ids
 from agterm_conformance.plugin import Ctl
+from agterm_conformance.remote_origin import ssh_bound_request
 from agterm_conformance.ssh_stand_in import SshStandIn
 from agterm_conformance.wait import wait_until
 
@@ -63,7 +64,7 @@ def opened(viewer, stand_in):
     windows = []
 
     def open_window(host):
-        window = assert_ok(viewer.request("window.remote.open", host=host))["id"]
+        window = assert_ok(ssh_bound_request(viewer, "window.remote.open", host=host))["id"]
         windows.append(window)
         return window
 
@@ -118,7 +119,7 @@ def test_a_host_that_never_answers_shows_disconnected_and_is_tried_again(viewer,
     assert tree["tree"]["remote"] == remote, tree["tree"]
     assert session_ids(tree) == []
     wait_until(lambda: len(_calls(stand_in, "nowhere", VERSION)) >= 2, timeout=SETTLE)
-    assert assert_ok(viewer.request("window.remote.open", host="nowhere"))["id"] == window
+    assert assert_ok(ssh_bound_request(viewer, "window.remote.open", host="nowhere"))["id"] == window
 
 
 @pytest.mark.covers("workspace.new", "session.new", "window.remote.dismiss", "field:window.remote")

@@ -9,6 +9,7 @@ import shlex
 import pytest
 from agterm_conformance.match import assert_ok, find_session
 from agterm_conformance.plugin import Ctl
+from agterm_conformance.remote_origin import ssh_bound_request
 from agterm_conformance.wait import wait_until
 
 pytestmark = [
@@ -42,7 +43,7 @@ def test_an_ask_from_a_headless_origin_is_answered_on_the_viewer(remote_origin, 
     home = remote_origin.instance.home
     sid = assert_ok(origin.request("session.new"))["id"]
     origin.wait_mounted(sid, "left")
-    local = assert_ok(remote_viewer.request("live.attach", sid, host=remote_origin.host))["id"]
+    local = assert_ok(ssh_bound_request(remote_viewer, "live.attach", sid, host=remote_origin.host))["id"]
     remote_viewer.wait_tree(lambda tree: find_session(tree, local).get("realized"))
     origin.wait_tree(lambda tree: find_session(tree, sid).get("presenters", {}).get("presenter") is True)
     origin.wait_tree(_lead(sid, "follower"))

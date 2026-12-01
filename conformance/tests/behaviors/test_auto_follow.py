@@ -9,6 +9,7 @@ from typing import Any
 import pytest
 from agterm_conformance.match import assert_ok, find_session, session_ids
 from agterm_conformance.plugin import Ctl
+from agterm_conformance.remote_origin import ssh_bound_request
 from agterm_conformance.wait import Cursor, WaitTimeout, wait_until
 
 # The longest grace Settings offers below a minute: a row that ends right after its status arrives holds its exit well
@@ -65,7 +66,7 @@ def _listed(origin: Ctl, *sids: str) -> None:
 
 
 def _attach(viewer: Ctl, host: str, sid: str) -> str:
-    local = assert_ok(viewer.request(viewer.vocabulary.command("live.attach"), sid, host=host))["id"]
+    local = assert_ok(ssh_bound_request(viewer, viewer.vocabulary.command("live.attach"), sid, host=host))["id"]
     viewer.wait_mounted(local, "left")
     return local
 

@@ -12,6 +12,7 @@ import shlex
 import pytest
 from agterm_conformance.match import assert_ok, find_session, held_interactions, session_ids
 from agterm_conformance.plugin import Ctl
+from agterm_conformance.remote_origin import ssh_bound_request
 from agterm_conformance.wait import wait_until
 
 pytestmark = [
@@ -33,7 +34,7 @@ def _origin_session(origin):
 
 def _attach(viewer, host, sid):
     """`live attach HOST ID` on the viewer: the local row's id, once its pane reads back."""
-    local = assert_ok(viewer.request("live.attach", sid, host=host))["id"]
+    local = assert_ok(ssh_bound_request(viewer, "live.attach", sid, host=host))["id"]
     viewer.wait_tree(lambda tree: find_session(tree, local).get("realized"))
     return local
 
