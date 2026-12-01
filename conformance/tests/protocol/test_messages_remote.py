@@ -162,7 +162,7 @@ def _window_row(viewer, window, sid):
 @pytest.mark.covers("msg.send", "msg.read", "window.remote.open", "window.close")
 def test_a_remote_window_row_gets_the_origins_message_events_and_counts(remote_origin, remote_viewer):
     """The remote window's half of upstream's `testAQueuedMessageEmitsHereAndReachesEveryViewerOfTheRecipientsSession`
-    and `testAnAttachedRowsTreeReadsTheOriginsMailCounts`: a row of a remote window that mirrors the headless origin
+    and `aRowReadsBackItsServersMailCountsWithNoReattachAndDropsThemAtZero`: a row of a remote window that mirrors the headless origin
     gets a `message` event for each message queued on the origin, and its pane reads the origin's count back until the
     message is acked there."""
     origin, viewer = Ctl(remote_origin.instance), remote_viewer
@@ -189,6 +189,8 @@ def test_a_remote_window_row_gets_the_origins_message_events_and_counts(remote_o
         assert_ok(origin.request("msg.read", identity=address, ack=True))
         wait_until(lambda: "pendingMessages" not in _left(_window_row(viewer, window, sid)))
     finally:
-        if window is not None:
-            assert_ok(viewer.request("window.close", window))
-        assert_ok(origin.request("session.close", sid))
+        try:
+            if window is not None:
+                assert_ok(viewer.request("window.close", window))
+        finally:
+            assert_ok(origin.request("session.close", sid))
