@@ -35,6 +35,7 @@ use self::operations::CatalogOperationTable;
 use crate::Core;
 use crate::LineChannel;
 use crate::html::HtmlSource;
+use crate::messages::MessageBus;
 use crate::model::{Session, SessionContent};
 
 /// How long a subscriber may leave a ping unanswered (upstream's `CatalogHub(staleTimeout: 30)`).
@@ -145,8 +146,9 @@ fn load_table(path: &Path) -> CatalogOperationTable {
     }
 }
 
-/// `session`'s catalog entry, its panes reached through `endpoint`.
-fn catalog_session(session: &Session, endpoint: &ControlLiveEndpoint) -> CatalogSession {
+/// `session`'s catalog entry, its panes reached through `endpoint` and their unacked mail counted on `messages`.
+fn catalog_session(session: &Session, endpoint: &ControlLiveEndpoint, messages: &MessageBus) -> CatalogSession {
+    let mail = |pane: Uuid| Some(messages.pending(pane)).filter(|count| *count > 0);
     let page = (session.content() == SessionContent::Page)
         .then(|| session.overlay.page())
         .flatten()
@@ -170,6 +172,7 @@ fn catalog_session(session: &Session, endpoint: &ControlLiveEndpoint) -> Catalog
                 identity,
                 daemon: crate::live::daemon_name(identity),
                 endpoint: endpoint.clone(),
+                pending_messages: mail(identity),
             })
             .collect()
     };
@@ -195,6 +198,7 @@ fn catalog_session(session: &Session, endpoint: &ControlLiveEndpoint) -> Catalog
                 identity,
                 daemon: crate::live::scratch_daemon_name(identity),
                 endpoint: endpoint.clone(),
+                pending_messages: mail(identity),
             },
             shown: session.scratch_active,
         }),
@@ -253,7 +257,7 @@ impl Core {
                     .sessions
                     .iter()
                     .filter(|session| session.remote_host().is_none())
-                    .map(|session| catalog_session(session, &endpoint))
+                    .map(|session| catalog_session(session, &endpoint, &self.library.messages))
                     .collect(),
             })
             .collect();

@@ -215,6 +215,22 @@ impl ViewerRuntime {
     }
 }
 
+/// What a frame puts on the row itself: its status, info, context, name and mode, an origin's message event and its
+/// mail counts.
+fn apply_to_row(store: &mut crate::model::AppStore, effect: ClientEffect, session: Uuid) {
+    match effect {
+        ClientEffect::Status(status) => store.apply_remote_status(status.as_ref(), session),
+        ClientEffect::SnapshotStatus(status) => store.apply_remote_snapshot_status(status.as_ref(), session),
+        ClientEffect::Info(info) => store.apply_remote_info(info.as_ref(), session),
+        ClientEffect::Context(context) => store.apply_remote_context(context.as_deref(), session),
+        ClientEffect::Name(name) => store.apply_remote_name(&name, session),
+        ClientEffect::Mode(mode) => store.set_remote_mode(mode, session),
+        ClientEffect::Message(message) => store.emit_remote_message(&message, session),
+        ClientEffect::Mail(mail) => store.apply_remote_mail(mail, session),
+        _ => {}
+    }
+}
+
 #[cfg(test)]
 impl ViewerRuntime {
     /// Whether no reconnect probe is running.
@@ -542,34 +558,16 @@ impl Core {
 
     fn apply_client_effect(&mut self, session: Uuid, effect: ClientEffect) {
         match effect {
-            ClientEffect::Status(status) => {
+            effect @ (ClientEffect::Status(_)
+            | ClientEffect::SnapshotStatus(_)
+            | ClientEffect::Info(_)
+            | ClientEffect::Context(_)
+            | ClientEffect::Name(_)
+            | ClientEffect::Mode(_)
+            | ClientEffect::Message(_)
+            | ClientEffect::Mail(_)) => {
                 if let Some(store) = self.library_mut().store_for_session_mut(session) {
-                    store.apply_remote_status(status.as_ref(), session);
-                }
-            }
-            ClientEffect::SnapshotStatus(status) => {
-                if let Some(store) = self.library_mut().store_for_session_mut(session) {
-                    store.apply_remote_snapshot_status(status.as_ref(), session);
-                }
-            }
-            ClientEffect::Info(info) => {
-                if let Some(store) = self.library_mut().store_for_session_mut(session) {
-                    store.apply_remote_info(info.as_ref(), session);
-                }
-            }
-            ClientEffect::Context(context) => {
-                if let Some(store) = self.library_mut().store_for_session_mut(session) {
-                    store.apply_remote_context(context.as_deref(), session);
-                }
-            }
-            ClientEffect::Name(name) => {
-                if let Some(store) = self.library_mut().store_for_session_mut(session) {
-                    store.apply_remote_name(&name, session);
-                }
-            }
-            ClientEffect::Mode(mode) => {
-                if let Some(store) = self.library_mut().store_for_session_mut(session) {
-                    store.set_remote_mode(mode, session);
+                    apply_to_row(store, effect, session);
                 }
             }
             ClientEffect::Connection(connection) => self.set_remote_connection(session, connection),

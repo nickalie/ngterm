@@ -125,7 +125,7 @@ fn attach(core: &mut Core, host: Option<&str>, session: Option<&str>) -> Respons
     })
 }
 
-fn viewer_with(split: bool) -> Viewer {
+pub(super) fn viewer_with(split: bool) -> Viewer {
     viewer_built(split, |_| {})
 }
 

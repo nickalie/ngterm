@@ -164,6 +164,9 @@ pub struct RemotePresentationState {
     /// The overlay slot generation of the HUD the bridge opened. A panel this machine's own program opens afterwards
     /// has another generation, so it is never the bridge's to close.
     pub(crate) hud_generation: Option<u64>,
+    /// The origin's unacked mail keyed by origin pane, as the stream last reported it; `None` while the origin sends
+    /// none. A catalog-owned row reads its catalog instead.
+    pub(crate) mail: Option<crate::remote::frames::PresentationMail>,
 }
 
 impl RemotePresentationState {
@@ -184,6 +187,7 @@ impl RemotePresentationState {
             status_bridged: false,
             status_owner_resolved: true,
             hud_generation: None,
+            mail: None,
         }
     }
 
@@ -430,6 +434,7 @@ impl AppStore {
         }
         self.apply_remote_context(None, id);
         self.apply_remote_info(None, id);
+        self.apply_remote_mail(None, id);
         let bridged = self
             .session(id)
             .and_then(Session::remote_presentation)

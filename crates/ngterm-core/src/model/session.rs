@@ -308,6 +308,8 @@ pub struct Session {
     /// A remote window's row: the scratch its server runs for the session ([`super::catalog_rows`]), `None` for any
     /// other row or while the server runs none. Ephemeral.
     pub catalog_scratch: Option<CatalogScratchMark>,
+    /// A remote window's row: its unacked mail per pane identity, as its server's catalog last listed it. Ephemeral.
+    pub(crate) catalog_mail: std::collections::HashMap<Uuid, usize>,
 }
 
 /// The scratch a remote window's server runs for a row (upstream's `Session.ScratchDaemon`): its pane identity, and
@@ -409,6 +411,7 @@ impl Session {
             remote_overlays: super::remote_overlay::RemoteOverlays::default(),
             remote_presentation: None,
             catalog_scratch: None,
+            catalog_mail: std::collections::HashMap::new(),
         }
     }
 

@@ -41,6 +41,7 @@ pub(crate) fn terminal(n: u128, name: &str, parent: Option<u128>) -> CatalogSess
             identity: pane,
             daemon: ngterm_core::live::daemon_name(pane),
             endpoint: endpoint(),
+            pending_messages: None,
         }],
     )
 }
@@ -87,6 +88,7 @@ pub(crate) fn scratched(n: u128, name: &str, scratch: Uuid) -> CatalogSession {
             identity: scratch,
             daemon: ngterm_core::live::scratch_daemon_name(scratch),
             endpoint: endpoint(),
+            pending_messages: None,
         },
         shown: false,
     });

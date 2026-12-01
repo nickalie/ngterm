@@ -137,6 +137,24 @@ fn stdin_and_broadcast_request_and_utf8_refusal() {
 }
 
 #[test]
+fn a_rejection_with_a_detail_prints_the_detail() {
+    let response = reply(
+        Some(
+            json!({"messageID":"id","delivered":[],"rejected":[{"address":"r:left","reason":"unknown pane","detail":"remote session"}]}),
+        ),
+        true,
+    );
+    assert_eq!(
+        parse(&["send", "hi", "--to", "r:left"]).output(&response).unwrap(),
+        MessageOutput {
+            stdout: "id\n".into(),
+            stderr: "rejected r:left: remote session\n".into(),
+            failed: true
+        }
+    );
+}
+
+#[test]
 fn send_reports_partial_rejections_without_losing_raw_json() {
     let response = reply(
         Some(

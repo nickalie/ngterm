@@ -691,3 +691,76 @@ fn restart_discards_old_mail_after_shutdown_immediately_before_replacement() {
     }
     assert_eq!(live.fixture.core.library.messages.pending(pane), 0);
 }
+
+#[test]
+fn a_remote_row_is_refused_by_name_and_a_missing_local_pane_is_not() {
+    let (mut f, id, panes) = fixture();
+    let (remote, remote_pane) = mounted_remote(&mut f);
+    let missing = address(id, Uuid::new_v4());
+    let remote_left = format!("{}:left", wire(remote));
+    let sent = send(
+        &mut f,
+        vec![remote_left.clone(), missing.clone(), address(id, panes[0])],
+    );
+    assert_eq!(sent.delivered.unwrap(), [address(id, panes[0])]);
+    assert_eq!(
+        serde_json::to_value(sent.rejected.unwrap()).unwrap(),
+        json!([
+            {"address": remote_left, "reason": "unknown pane", "detail": "remote session"},
+            {"address": missing, "reason": "unknown pane"},
+        ])
+    );
+    let refused = dispatch(
+        &mut f,
+        MsgCmd::Read,
+        Args {
+            identity: Some(address(remote, remote_pane)),
+            ..Args::default()
+        },
+    );
+    assert_eq!(
+        refused.error.as_deref(),
+        Some(
+            format!(
+                "session {} is a remote session: a local pane cannot message it",
+                wire(remote)
+            )
+            .as_str()
+        )
+    );
+}
+
+#[test]
+fn an_ended_row_drops_its_main_and_split_mail_and_its_scratch_keeps_its_own() {
+    let (mut f, id, panes) = fixture();
+    send(&mut f, panes.iter().map(|pane| address(id, *pane)).collect());
+    assert_eq!(pending(&f, panes), [1, 1, 1]);
+    assert!(f.store_mut().unwrap().mark_session_ended(id));
+    assert_eq!(pending(&f, panes), [0, 0, 1]);
+}
+
+#[test]
+fn a_server_scratch_reads_back_its_address_and_count_on_the_session() {
+    let (mut f, id, panes) = fixture();
+    let scratch = panes[2];
+    let node = |f: &mut Fixture| {
+        let tree = serde_json::to_value(f.core.tree(Some(&wire(f.window))).unwrap()).unwrap();
+        tree["workspaces"][0]["sessions"][0].clone()
+    };
+    let local = node(&mut f);
+    assert!(local.get("scratchPaneID").is_none() && local.get("scratchPendingMessages").is_none());
+
+    f.store_mut().unwrap().session_mut(id).unwrap().scratch_identity = Some(scratch);
+    send(&mut f, vec![address(id, scratch)]);
+    send(&mut f, vec![address(id, scratch)]);
+    let served = node(&mut f);
+    assert_eq!(served["scratchPaneID"], json!(wire(scratch)));
+    assert_eq!(served["scratchPendingMessages"], json!(2));
+
+    f.store_mut().unwrap().close_session(id).unwrap();
+    assert_eq!(
+        pending(&f, panes),
+        [0, 0, 0],
+        "a closed session takes its server scratch's mail"
+    );
+}

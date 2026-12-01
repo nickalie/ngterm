@@ -12,8 +12,8 @@ use std::time::{Duration, Instant};
 use uuid::Uuid;
 
 use super::frames::{
-    self, Body, PresentationFrame, PresentationHello, PresentationInput, PresentationLayout, PresentationMode,
-    PresentationPageChange, PresentationSnapshot, PresentationStatus, negotiated_version,
+    self, Body, PresentationFrame, PresentationHello, PresentationInput, PresentationLayout, PresentationMail,
+    PresentationMode, PresentationPageChange, PresentationSnapshot, PresentationStatus, negotiated_version,
 };
 
 /// Where the hub hands a subscriber's frames. The bounded queue and the socket live behind it; the hub only learns
@@ -106,6 +106,8 @@ struct Subscriber {
     presents: bool,
     /// The closes of pages it was told to drop while they stay open here that it has not answered yet, by page.
     dropped_pages: HashMap<String, u32>,
+    /// The mail counts it last took, from its snapshot or a mail frame.
+    mail: Option<PresentationMail>,
 }
 
 impl Subscriber {
@@ -294,10 +296,12 @@ pub const PANE_INPUT_KIND: &str = "pane.input";
 /// presenter ([`PresentationHub::send_to_presenter`]) is refused when its kind is listed here but missing from that
 /// presenter's hello, so an older presenter leaves that work on the origin. Published state ([`PresentationHub::publish`])
 /// goes to every viewer whatever its hello listed, as upstream's; this build's [`OPT_IN_KINDS`] are the exception.
-pub const SUPPORTED_KINDS: [&str; 33] = [
+pub const SUPPORTED_KINDS: [&str; 35] = [
     "status",
     "hud",
     "notify",
+    "message",
+    "mail",
     "context",
     "info",
     "layout",
@@ -458,6 +462,7 @@ impl PresentationHub {
                 held: Some(Vec::new()),
                 presents: hello.mode == PresentationMode::Presenter,
                 dropped_pages: HashMap::new(),
+                mail: None,
             },
         );
         let state = snapshot(self);
@@ -631,6 +636,27 @@ impl PresentationHub {
         self.publish(&Body::Layout(layout), session);
     }
 
+    /// Sends `session`'s mail counts to each viewer whose last counts differ (upstream's `publishMail`), so every viewer
+    /// converges on the current map whatever it saw in between; one still taking its snapshot gets them after.
+    pub fn publish_mail(&mut self, mail: &PresentationMail, session: Uuid) {
+        let ids: Vec<SubscriberId> = self
+            .subscribers
+            .iter()
+            .filter(|(_, subscriber)| subscriber.session == session)
+            .map(|(id, _)| *id)
+            .collect();
+        for id in ids {
+            let Some(subscriber) = self.subscribers.get_mut(&id) else {
+                continue;
+            };
+            if let Some(held) = subscriber.held.as_mut() {
+                held.push(Body::Mail(mail.clone()));
+            } else if subscriber.mail.as_ref() != Some(mail) {
+                self.send(Body::Mail(mail.clone()), id);
+            }
+        }
+    }
+
     /// Sends `body` to every viewer of `session`, or of an opt-in kind ([`OPT_IN_KINDS`]) to those whose hello listed
     /// it; one still taking its snapshot gets it after.
     pub fn publish(&mut self, body: &Body, session: Uuid) {
@@ -779,6 +805,11 @@ impl PresentationHub {
             return false;
         }
         subscriber.revision += 1;
+        match frame.body {
+            Body::Snapshot(snapshot) => subscriber.mail = snapshot.mail,
+            Body::Mail(mail) => subscriber.mail = Some(mail),
+            _ => {}
+        }
         true
     }
 
@@ -1440,6 +1471,66 @@ mod tests {
         }
     }
 
+    fn mail(count: usize, pane: Uuid) -> PresentationMail {
+        PresentationMail::counted([(pane, count)])
+    }
+
+    fn mails(seen: &Rc<RefCell<Seen>>) -> Vec<Option<PresentationMail>> {
+        bodies(seen)
+            .into_iter()
+            .filter_map(|body| match body {
+                Body::Mail(mail) => Some(Some(mail)),
+                Body::Snapshot(snapshot) => Some(snapshot.mail),
+                _ => None,
+            })
+            .collect()
+    }
+
+    /// Upstream's `anUnchangedMailMapSendsNothing` and `everyViewerConvergesWhenOneSubscribesBetweenAnAckAndANewSend`.
+    #[test]
+    fn each_viewer_gets_only_counts_that_differ_from_its_last() {
+        let (mut hub, _) = hub();
+        let (session, pane) = (Uuid::new_v4(), Uuid::new_v4());
+        let (_, early) = subscribe(&mut hub, session, PresentationMode::Mirror);
+        hub.publish_mail(&mail(1, pane), session);
+        hub.publish_mail(&mail(1, pane), session);
+        let (late_sink, late) = sink();
+        hub.subscribe(session, &hello(PresentationMode::Mirror), late_sink, |_| {
+            PresentationSnapshot {
+                mail: Some(mail(0, pane)),
+                ..PresentationSnapshot::default()
+            }
+        })
+        .unwrap();
+        hub.publish_mail(&mail(2, pane), session);
+        hub.publish_mail(&mail(0, pane), session);
+        hub.publish_mail(&mail(0, pane), Uuid::new_v4());
+        assert_eq!(
+            mails(&early),
+            [None, Some(mail(1, pane)), Some(mail(2, pane)), Some(mail(0, pane))]
+        );
+        assert_eq!(
+            mails(&late),
+            [Some(mail(0, pane)), Some(mail(2, pane)), Some(mail(0, pane))]
+        );
+    }
+
+    /// Upstream's `mailPublishedWhileTheSnapshotIsTakenLandsAfterIt`.
+    #[test]
+    fn mail_published_while_the_snapshot_is_taken_lands_after_it() {
+        let (mut hub, _) = hub();
+        let (session, pane) = (Uuid::new_v4(), Uuid::new_v4());
+        let (sink, seen) = sink();
+        hub.subscribe(session, &hello(PresentationMode::Mirror), sink, |hub| {
+            hub.publish_mail(&mail(4, pane), session);
+            PresentationSnapshot::default()
+        })
+        .unwrap();
+        let kinds: Vec<String> = bodies(&seen).iter().map(|body| body.kind().to_owned()).collect();
+        assert_eq!(kinds, ["hello", "snapshot", "mail"]);
+        assert_eq!(mails(&seen), [None, Some(mail(4, pane))]);
+    }
+
     #[test]
     fn the_kinds_follow_upstreams_order() {
         // upstream's, with this build's loopback forward, companion pages, page detach and typed keys before the page
@@ -1450,6 +1541,8 @@ mod tests {
                 "status",
                 "hud",
                 "notify",
+                "message",
+                "mail",
                 "context",
                 "info",
                 "layout",

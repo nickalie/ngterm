@@ -243,10 +243,10 @@ impl Msg {
             MsgCommand::Send(_) => MessageOutput {
                 stdout: result.message_id.as_deref().unwrap_or_default().to_owned() + "\n",
                 stderr: rejected.iter().fold(String::new(), |mut output, item| {
-                    let reason = match item.reason {
+                    let reason = item.detail.as_deref().unwrap_or(match item.reason {
                         ngterm_proto::MessageRejectionReason::MailboxFull => "mailbox full",
                         ngterm_proto::MessageRejectionReason::UnknownPane => "unknown pane",
-                    };
+                    });
                     let _ = writeln!(output, "rejected {}: {reason}", item.address);
                     output
                 }),

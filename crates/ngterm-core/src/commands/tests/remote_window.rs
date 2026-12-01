@@ -1295,3 +1295,64 @@ mod pages;
 #[cfg(unix)]
 #[path = "remote_window_pool.rs"]
 mod pool;
+
+/// Upstream's `aRowReadsBackItsServersMailCountsWithNoReattachAndDropsThemAtZero` and
+/// `aReplacedScratchDropsTheOldCountAndAnEndedRowsScratchKeepsCounting` (#996): the counts the catalog lists read back
+/// on the row's panes and its scratch, a count change attaches nothing again, and a count gone reads back as none.
+#[test]
+fn a_rows_tree_reads_back_its_servers_mail_counts_with_no_reattach() {
+    let mut remote = Remote::opened(&server_version());
+    let mut a = session("a");
+    a.panes[0].pending_messages = Some(2);
+    let scratch = pane();
+    a.fields.scratch = Some(CatalogScratch {
+        pane: frames::CatalogPane {
+            pending_messages: Some(1),
+            ..scratch.clone()
+        },
+        shown: false,
+    });
+    remote.snapshot(snapshot(vec![workspace(Uuid::new_v4(), "w", vec![a.clone()])]));
+    let node = |remote: &mut Remote| remote.tree()["workspaces"][0]["sessions"][0].clone();
+    let left = |node: &Value| {
+        node["surfaces"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|surface| surface["kind"] == "left")
+            .and_then(|surface| surface.get("pendingMessages").cloned())
+    };
+    let row = node(&mut remote);
+    assert_eq!(left(&row), Some(json!(2)));
+    assert_eq!(row["scratchPaneID"], json!(wire(scratch.identity)));
+    assert_eq!(row["scratchPendingMessages"], json!(1));
+    let command = remote.row(a.id()).launch.command.clone();
+    let links = remote.links().len();
+
+    let mut quiet = a.panes[0].clone();
+    quiet.pending_messages = None;
+    remote.delta(
+        1,
+        CatalogChange::PaneChanged {
+            pane: quiet,
+            session: a.id(),
+        },
+    );
+    let mut replaced = a.fields.clone();
+    let fresh = pane();
+    replaced.scratch = Some(CatalogScratch {
+        pane: fresh.clone(),
+        shown: false,
+    });
+    remote.delta(2, CatalogChange::SessionChanged(replaced));
+    let row = node(&mut remote);
+    assert_eq!(left(&row), None);
+    assert_eq!(row["scratchPaneID"], json!(wire(fresh.identity)));
+    assert!(row.get("scratchPendingMessages").is_none(), "{row}");
+    assert_eq!(
+        remote.row(a.id()).launch.command,
+        command,
+        "a count change attaches nothing"
+    );
+    assert_eq!(remote.links().len(), links);
+}

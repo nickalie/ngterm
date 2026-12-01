@@ -401,6 +401,7 @@ fn the_snapshot_connects_and_its_status_is_no_change() {
                 epoch: "e1".to_owned(),
                 generations: std::collections::BTreeMap::new(),
             }),
+            mail: None,
         };
         harness.connect(PresentationMode::Mirror, snapshot).await;
 
@@ -760,6 +761,37 @@ fn respawn_counts_are_handed_to_the_panes_and_warnings_make_no_event() {
             harness.presentations.borrow_mut().take_respawns().is_empty(),
             "each handed on once"
         );
+    });
+}
+
+#[test]
+fn mail_counts_and_message_frames_are_ignored_and_the_stream_stays_up() {
+    local(async {
+        let mut harness = Harness::attached(Some(1)).await;
+        let pane = uuid::Uuid::new_v4();
+        let mail = frames::PresentationMail::counted([(pane, 2)]);
+        let snapshot = PresentationSnapshot {
+            mail: Some(mail.clone()),
+            ..PresentationSnapshot::default()
+        };
+        harness.connect(PresentationMode::Mirror, snapshot).await;
+        harness.received().await;
+        harness.take_events();
+
+        harness.deliver(Body::Mail(mail)).await;
+        harness
+            .deliver(Body::Message(frames::PresentationMessage {
+                pane,
+                from: None,
+                message_id: uuid::Uuid::new_v4(),
+            }))
+            .await;
+
+        assert!(harness.take_events().is_empty());
+        let received = harness.received().await;
+        assert!(received.bodies.is_empty() && !received.closed, "{received:?}");
+        harness.deliver(Body::Ping).await;
+        assert_eq!(harness.received().await.bodies, [Body::Ack]);
     });
 }
 

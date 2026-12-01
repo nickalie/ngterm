@@ -24,6 +24,16 @@ fn message_receipts_and_remote_group_members_round_trip() {
 }
 
 #[test]
+fn a_rejection_detail_is_omitted_when_none_and_round_trips_when_set() {
+    let wire = json!({"rejected":[{"address":"r:left","reason":"unknown pane","detail":"remote session"},{"address":"a:b","reason":"unknown pane"}]});
+    let result: ControlResult = serde_json::from_value(wire.clone()).unwrap();
+    let rejected = result.rejected.as_deref().unwrap();
+    assert_eq!(rejected[0].detail.as_deref(), Some("remote session"));
+    assert!(rejected[1].detail.is_none());
+    assert_eq!(serde_json::to_value(result).unwrap(), wire);
+}
+
+#[test]
 fn remote_membership_distinguishes_unknown_empty_and_ordered_members() {
     let old = json!({"id":"S","name":"build","windowID":"W","windowName":"main","workspaceID":"WS",
         "workspaceName":"work","cwd":"/repo","panes":[]});

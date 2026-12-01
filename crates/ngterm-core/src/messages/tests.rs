@@ -164,7 +164,8 @@ fn mailbox_count_and_utf8_byte_caps_refuse_only_the_full_recipient() {
         sent.rejected.unwrap(),
         [MessageRejection {
             address: recipient(a).address,
-            reason: MessageRejectionReason::MailboxFull
+            reason: MessageRejectionReason::MailboxFull,
+            detail: None,
         }]
     );
     assert_eq!((bus.pending(a), bus.pending(b)), (MAX_MESSAGES, 1));

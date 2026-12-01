@@ -333,9 +333,15 @@ impl AppStore {
 
     /// Keeps session `id`, whose last pane's live session was lost, as ended rather than closing it (upstream's
     /// `markSessionEnded`): its pane terminals go, and the row stays, listing no pane, until `session.close` removes
-    /// it. False when it is gone or ended already.
+    /// it. Its main and split mail go with them; the scratch keeps running, and its mail. False when it is gone or
+    /// ended already.
     pub fn mark_session_ended(&mut self, id: Uuid) -> bool {
-        let Some(session) = self.session_mut(id).filter(|session| !session.ended) else {
+        if self.session(id).is_none_or(|session| session.ended) {
+            return false;
+        }
+        self.dispose_pane_mailbox(id, StatusPane::Left);
+        self.dispose_pane_mailbox(id, StatusPane::Right);
+        let Some(session) = self.session_mut(id) else {
             return false;
         };
         session.ended = true;

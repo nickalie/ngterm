@@ -114,14 +114,13 @@ fn workspace_node(
                 let mut node = session_node(session, selected == Some(session.id()));
                 if let Some(surfaces) = &mut node.surfaces {
                     for surface in surfaces {
-                        let count = surface
-                            .pane_id
-                            .as_deref()
-                            .and_then(|id| Uuid::parse_str(id).ok())
-                            .map_or(0, |pane| store.messages.pending(pane));
-                        surface.pending_messages = (count > 0).then_some(count);
+                        let pane = surface_pane_identity(session, &surface.kind);
+                        surface.pending_messages = store.pending_messages(session, pane, surface.pane_id.as_deref());
                     }
                 }
+                let (scratch_pane_id, scratch_pending) = store.scratch_mail(session);
+                node.scratch_pane_id = scratch_pane_id;
+                node.scratch_pending_messages = scratch_pending.and_then(|count| i64::try_from(count).ok());
                 // a page companion has no shell of its own: it reports where its parent stands
                 if session.content() == SessionContent::Page
                     && let Some(parent) = store.parent_of(session)
@@ -133,6 +132,19 @@ fn workspace_node(
                 node
             })
             .collect(),
+    }
+}
+
+/// The pane identity behind a surface of `kind` (upstream's `paneIdentity(for:)`): the main and split panes', and the
+/// server scratch's; `None` for an overlay.
+fn surface_pane_identity(session: &Session, kind: &str) -> Option<Uuid> {
+    match kind {
+        "left" => Some(session.pane_identity),
+        "right" => session.split_pane_identity,
+        "scratch" => session
+            .scratch_identity
+            .or_else(|| session.catalog_scratch.map(|scratch| scratch.identity)),
+        _ => None,
     }
 }
 

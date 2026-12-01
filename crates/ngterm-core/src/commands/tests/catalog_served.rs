@@ -487,3 +487,51 @@ fn the_preparer_runs_before_the_catalog_lists_a_new_session() {
         calls.borrow()
     );
 }
+
+/// Upstream's `theServerCatalogCarriesPendingCounts` (#996): each pane and the scratch list their unacked mail, omitted
+/// at none, and a count change is a delta.
+#[test]
+fn each_pane_lists_its_unacked_mail_and_a_count_change_is_a_delta() {
+    let mut fixture = served(0);
+    let session = fixture.sessions[0];
+    let store = fixture.store_mut().unwrap();
+    let found = store.session_mut(session).unwrap();
+    let (left, scratch) = (found.pane_identity, Uuid::new_v4());
+    found.scratch_identity = Some(scratch);
+    for (role, pane) in [
+        (crate::model::StatusPane::Left, left),
+        (crate::model::StatusPane::Scratch, scratch),
+    ] {
+        found
+            .pane_slot_mut(role)
+            .replace(Box::new(ngterm_host::fakes::FakeSurface::new(wire(pane))));
+    }
+    let _ = fixture.core.commit();
+    let stream = subscribed(&mut fixture, false);
+    let quiet = entry(&stream.snapshot(), session);
+    assert_eq!(quiet.panes[0].pending_messages, None);
+    let encoded = serde_json::to_value(&quiet).unwrap();
+    assert!(encoded["panes"][0].get("pendingMessages").is_none(), "{encoded}");
+
+    let to = |pane: Uuid| format!("{}:{}", wire(session), wire(pane));
+    for recipients in [vec![to(left), to(scratch)], vec![to(scratch)]] {
+        committed(
+            &mut fixture,
+            Command::Msg(ngterm_proto::command::MsgCmd::Send),
+            None,
+            args(|a| {
+                a.body = Some("hi".into());
+                a.recipients = Some(recipients);
+            }),
+        );
+    }
+    let changes: Vec<CatalogChange> = stream.deltas().into_iter().map(|(_, change)| change).collect();
+    assert!(
+        changes.iter().any(|change| matches!(change,
+            CatalogChange::PaneChanged { pane, .. } if pane.identity == left && pane.pending_messages == Some(1))),
+        "{changes:?}"
+    );
+    let late = entry(&subscribed(&mut fixture, false).snapshot(), session);
+    assert_eq!(late.panes[0].pending_messages, Some(1));
+    assert_eq!(late.fields.scratch.unwrap().pane.pending_messages, Some(2));
+}

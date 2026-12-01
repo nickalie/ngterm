@@ -33,6 +33,9 @@ pub struct CatalogPane {
     pub identity: Uuid,
     pub daemon: String,
     pub endpoint: ControlLiveEndpoint,
+    /// The pane's unacked mail on the server, omitted at none and by a server that predates it.
+    #[serde(rename = "pendingMessages", default, skip_serializing_if = "Option::is_none")]
+    pub pending_messages: Option<usize>,
 }
 
 /// A session's scratch on the server: its live session, attached like a pane, and whether it is shown.

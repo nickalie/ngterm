@@ -9,8 +9,7 @@ use ngterm_proto::{Args, ControlResult, MessageRejection, MessageRejectionReason
 use super::{Outcome, args_of};
 use crate::Core;
 use crate::error::ControlError;
-use crate::messages::{MAX_BATCH, MessageAddress, MessageRecipient, validate_body};
-use crate::pane_env::uuid_string;
+use crate::messages::{MAX_BATCH, MessageAddress, MessagePaneError, MessageRecipient, validate_body};
 use crate::persist::parse_uuid_string;
 use crate::resolve::Resolver;
 
@@ -47,18 +46,16 @@ pub(crate) fn dispatch(core: &mut Core, command: MsgCmd, request: &Request) -> O
 }
 
 fn resolve(core: &Core, text: &str, identity: bool) -> Result<MessageRecipient, ControlError> {
-    let address = MessageAddress::parse(text, identity)?;
+    Ok(resolve_pane(core, &MessageAddress::parse(text, identity)?)?)
+}
+
+/// The recipient `address` names; a failure to find its session is the resolver's error, with no detail.
+fn resolve_pane(core: &Core, address: &MessageAddress<'_>) -> Result<MessageRecipient, MessagePaneError> {
     let target = Resolver::new(core.library()).session(Some(address.session), None)?;
-    core.library()
-        .store(target.window)
-        .and_then(|store| store.message_recipient(target.session, address.pane))
-        .ok_or_else(|| {
-            ControlError::rejected(format!(
-                "pane {} is not a live pane of session {}",
-                address.pane.text(),
-                uuid_string(target.session)
-            ))
-        })
+    match core.library().store(target.window) {
+        Some(store) => store.message_pane(target.session, address.pane),
+        None => Err(MessagePaneError::not_live(target.session, address.pane)),
+    }
 }
 
 fn require_identity(core: &Core, args: &Args, command: &str) -> Result<MessageRecipient, ControlError> {
@@ -101,12 +98,16 @@ fn send(core: &mut Core, args: &Args) -> Outcome {
     let mut result = core.library.messages.send(body, from, &targets, now)?;
     rejected.extend(result.rejected.take().unwrap_or_default());
     result.rejected = Some(rejected);
-    let delivered = result.delivered.as_deref().unwrap_or_default();
+    let delivered = result.delivered.clone().unwrap_or_default();
+    let id = result.message_id.as_deref().unwrap_or_default();
     for target in targets.iter().filter(|target| delivered.contains(&target.address)) {
-        for window in core.library.open_ids() {
-            if let Some(store) = core.library.store_mut(window) {
-                store.emit_message_queued(result.message_id.as_deref().unwrap_or_default(), from, target.pane);
-            }
+        let held = core.library.open_ids().into_iter().find_map(|window| {
+            core.library
+                .store_mut(window)
+                .and_then(|store| store.emit_message_queued(id, from, target.pane))
+        });
+        if let (Some(session), Some(message)) = (held, parse_uuid_string(id)) {
+            core.publish_message_queued(session, target.pane, from, message);
         }
     }
     Ok(result)
@@ -137,12 +138,13 @@ fn recipients(
     let mut targets = Vec::new();
     let mut rejected = Vec::new();
     for text in args.recipients.as_deref().unwrap_or_default() {
-        MessageAddress::parse(text, false)?;
-        match resolve(core, text, false) {
+        let address = MessageAddress::parse(text, false)?;
+        match resolve_pane(core, &address) {
             Ok(recipient) => targets.push(recipient),
-            Err(_) => rejected.push(MessageRejection {
+            Err(error) => rejected.push(MessageRejection {
                 address: text.clone(),
                 reason: MessageRejectionReason::UnknownPane,
+                detail: error.detail,
             }),
         }
     }

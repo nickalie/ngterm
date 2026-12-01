@@ -31,6 +31,7 @@ pub(crate) fn pane_with(identity: Uuid, daemon: Option<&str>) -> CatalogPane {
         identity,
         daemon: daemon.map_or_else(|| crate::live::daemon_name(identity), str::to_owned),
         endpoint: endpoint(),
+        pending_messages: None,
     }
 }
 

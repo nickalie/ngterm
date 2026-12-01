@@ -466,6 +466,7 @@ impl Core {
             layout: presentation_layout(found),
             name: Some(presentation_name(found)),
             respawns,
+            mail: self.presentation_mail(session),
         }
     }
 
@@ -695,6 +696,25 @@ impl Core {
 
     // MARK: - publishing
 
+    /// `session`'s mail counts for its viewers, `None` for a session no open window hosts here.
+    fn presentation_mail(&self, session: Uuid) -> Option<frames::PresentationMail> {
+        self.library()
+            .store_for_session(session)
+            .and_then(|store| store.presentation_mail(session))
+    }
+
+    /// Hands mail queued for `pane` of `session` to every viewer of the session, presenter or not (upstream's
+    /// `publishMessageQueued`): a live event without the body.
+    pub(crate) fn publish_message_queued(&mut self, session: Uuid, pane: Uuid, from: Option<&str>, id: Uuid) {
+        let message = frames::PresentationMessage {
+            pane,
+            from: from.map(str::to_owned),
+            message_id: id,
+        };
+        self.remote.hub.publish(&Body::Message(message), session);
+        self.run_hub_events();
+    }
+
     /// Publishes a control-origin notification to `session`'s viewers: a live event, never part of a snapshot.
     pub(crate) fn publish_notify(&mut self, session: Uuid, title: String, body: &str) {
         let notify = PresentationNotify {
@@ -832,6 +852,9 @@ impl Core {
         }
         if let Some(layout) = layout {
             self.remote.hub.publish_layout(layout, session);
+        }
+        if let Some(mail) = self.presentation_mail(session) {
+            self.remote.hub.publish_mail(&mail, session);
         }
         // after the layout, so the presenter lays the pane out before its page arrives
         if pane_shown {

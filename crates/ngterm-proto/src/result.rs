@@ -830,6 +830,10 @@ pub struct BusMessage {
 pub struct MessageRejection {
     pub address: String,
     pub reason: MessageRejectionReason,
+    /// Why beyond `reason` (`remote session`), omitted with nothing to add. A field rather than a new reason, so a
+    /// client that predates it still decodes the whole reply.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub detail: Option<String>,
 }
 
 /// A failed recipient's reason (upstream's `MessageRejection.Reason` in `MessageBus.swift`).

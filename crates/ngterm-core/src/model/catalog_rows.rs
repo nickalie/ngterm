@@ -179,6 +179,7 @@ impl AppStore {
             self.emit_pane_visibility(EventKind::PaneSplit, id, true);
         }
         self.apply_catalog_scratch(id, fields.scratch.as_ref(), context);
+        self.apply_catalog_mail(id, entry);
         Some(id)
     }
 
@@ -206,6 +207,7 @@ impl AppStore {
             self.schedule_tree_changed();
         }
         self.apply_catalog_scratch(id, fields.scratch.as_ref(), context);
+        self.apply_catalog_mail(id, entry);
         if fields.lifecycle == Lifecycle::Ended {
             self.end_catalog_row(id, fields.scratch.as_ref(), context);
             return;

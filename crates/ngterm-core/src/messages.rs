@@ -70,6 +70,49 @@ impl<'a> MessageAddress<'a> {
     }
 }
 
+/// Why an address names no live pane here (upstream's `MessagePaneError`): the command's error, and the detail an
+/// unresolved recipient's [`MessageRejection`] carries.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) struct MessagePaneError {
+    pub(crate) error: ControlError,
+    pub(crate) detail: Option<String>,
+}
+
+impl MessagePaneError {
+    pub(crate) fn remote(session: Uuid) -> Self {
+        Self {
+            error: ControlError::rejected(format!(
+                "session {} is a remote session: a local pane cannot message it",
+                uuid_string(session)
+            )),
+            detail: Some("remote session".to_owned()),
+        }
+    }
+
+    pub(crate) fn not_live(session: Uuid, pane: MessagePane) -> Self {
+        Self {
+            error: ControlError::rejected(format!(
+                "pane {} is not a live pane of session {}",
+                pane.text(),
+                uuid_string(session)
+            )),
+            detail: None,
+        }
+    }
+}
+
+impl From<ControlError> for MessagePaneError {
+    fn from(error: ControlError) -> Self {
+        Self { error, detail: None }
+    }
+}
+
+impl From<MessagePaneError> for ControlError {
+    fn from(error: MessagePaneError) -> Self {
+        error.error
+    }
+}
+
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) struct MessageRecipient {
     pub(crate) pane: Uuid,
@@ -109,6 +152,7 @@ impl MessageBus {
                 rejected.push(MessageRejection {
                     address: recipient.address.clone(),
                     reason: MessageRejectionReason::MailboxFull,
+                    detail: None,
                 });
                 continue;
             }

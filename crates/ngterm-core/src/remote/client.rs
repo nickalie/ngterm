@@ -108,6 +108,10 @@ pub enum ClientEffect {
     SnapshotStatus(Option<PresentationStatus>),
     Hud(Option<PresentationHud>),
     Notify(PresentationNotify),
+    /// Mail queued on the origin for one of the session's panes, to every viewer alike.
+    Message(super::frames::PresentationMessage),
+    /// Replaces the origin's unacked counts per origin pane; `None` from a snapshot of an origin that sends none.
+    Mail(Option<super::frames::PresentationMail>),
     /// A status sound the origin handed over instead of playing it; nothing is sent back.
     Sound(PresentationSound),
     Connection(RemoteConnection),
@@ -436,26 +440,29 @@ impl PresentationClient {
         true
     }
 
+    fn apply_snapshot(&mut self, snapshot: super::frames::PresentationSnapshot, effects: &mut Vec<ClientEffect>) {
+        self.failures = 0;
+        self.warned_reason = None;
+        self.report(RemoteConnection::Connected, effects);
+        if let Some(layout) = snapshot.layout {
+            apply_layout(layout, effects);
+        }
+        effects.push(ClientEffect::SnapshotStatus(snapshot.status));
+        effects.push(ClientEffect::Hud(snapshot.hud));
+        effects.push(ClientEffect::Context(snapshot.context));
+        effects.push(ClientEffect::Info(snapshot.info));
+        effects.push(ClientEffect::Mail(snapshot.mail));
+        if let Some(name) = snapshot.name {
+            effects.push(ClientEffect::Name(name));
+        }
+        if let Some(respawns) = snapshot.respawns {
+            effects.push(ClientEffect::Respawns(respawns, true));
+        }
+    }
+
     fn apply(&mut self, body: Body, effects: &mut Vec<ClientEffect>) {
         match body {
-            Body::Snapshot(snapshot) => {
-                self.failures = 0;
-                self.warned_reason = None;
-                self.report(RemoteConnection::Connected, effects);
-                if let Some(layout) = snapshot.layout {
-                    apply_layout(layout, effects);
-                }
-                effects.push(ClientEffect::SnapshotStatus(snapshot.status));
-                effects.push(ClientEffect::Hud(snapshot.hud));
-                effects.push(ClientEffect::Context(snapshot.context));
-                effects.push(ClientEffect::Info(snapshot.info));
-                if let Some(name) = snapshot.name {
-                    effects.push(ClientEffect::Name(name));
-                }
-                if let Some(respawns) = snapshot.respawns {
-                    effects.push(ClientEffect::Respawns(respawns, true));
-                }
-            }
+            Body::Snapshot(snapshot) => self.apply_snapshot(snapshot, effects),
             Body::Status(status) => effects.push(ClientEffect::Status(status)),
             Body::Context(context) => effects.push(ClientEffect::Context(context)),
             Body::Info(info) => effects.push(ClientEffect::Info(info)),
@@ -463,6 +470,8 @@ impl PresentationClient {
             Body::Layout(layout) => apply_layout(layout, effects),
             Body::Hud(hud) => effects.push(ClientEffect::Hud(hud)),
             Body::Notify(notify) => effects.push(ClientEffect::Notify(notify)),
+            Body::Message(message) => effects.push(ClientEffect::Message(message)),
+            Body::Mail(mail) => effects.push(ClientEffect::Mail(Some(mail))),
             Body::Sound(sound) => effects.push(ClientEffect::Sound(sound)),
             Body::Ping => self.answer(Body::Ack),
             Body::Hello(answer) => {
@@ -1250,6 +1259,35 @@ mod tests {
         assert_eq!(
             harness.connections(),
             [RemoteConnection::Connecting, RemoteConnection::Connected]
+        );
+    }
+
+    /// Upstream's `aMirrorReportsEveryMessageFrameAndASnapshotReportsNone` and
+    /// `aSnapshotReportsItsMailEvenWhenAbsentAndAMailFrameReplacesIt`.
+    #[test]
+    fn a_mirror_reports_each_message_and_every_snapshot_reports_its_mail() {
+        let mut harness = Harness::started();
+        harness.connect(PresentationSnapshot::default(), 7, PresentationMode::Mirror);
+        let mail = frames::PresentationMail::counted([(Uuid::new_v4(), 1)]);
+        let message = frames::PresentationMessage {
+            pane: Uuid::new_v4(),
+            from: None,
+            message_id: Uuid::new_v4(),
+        };
+        harness.deliver(&line(Body::Mail(mail.clone()), 7, 2));
+        harness.deliver(&line(Body::Message(message.clone()), 7, 3));
+        let effects: Vec<&ClientEffect> = harness
+            .effects
+            .iter()
+            .filter(|effect| matches!(effect, ClientEffect::Mail(_) | ClientEffect::Message(_)))
+            .collect();
+        assert_eq!(
+            effects,
+            [
+                &ClientEffect::Mail(None),
+                &ClientEffect::Mail(Some(mail)),
+                &ClientEffect::Message(message)
+            ]
         );
     }
 

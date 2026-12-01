@@ -6,6 +6,7 @@
 //! over from an earlier connection. A kind this build does not speak decodes to [`Body::Unknown`], keeping its place
 //! in the order, so a newer peer does not break the stream.
 
+use std::collections::BTreeMap;
 use std::fmt;
 
 use base64::Engine as _;
@@ -257,6 +258,48 @@ pub struct PresentationNotify {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub pane: Option<PresentationPane>,
     pub source: String,
+}
+
+/// Mail queued on the origin for one of the session's panes, without its body (upstream's `PresentationMessage`): a
+/// live event to every viewer, never part of a snapshot. `pane` is the origin's.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct PresentationMessage {
+    #[serde(serialize_with = "serialize_uuid")]
+    pub pane: Uuid,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub from: Option<String>,
+    #[serde(rename = "messageID", serialize_with = "serialize_uuid")]
+    pub message_id: Uuid,
+}
+
+/// A session's unacked mail count per origin pane, keyed by the pane's identity, zeros omitted (upstream's
+/// `PresentationMail`). Always a full replacement: an empty map clears every count.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct PresentationMail {
+    pub panes: BTreeMap<String, usize>,
+}
+
+impl PresentationMail {
+    /// The counts of `panes` that are above zero, keyed as upstream keys them.
+    pub fn counted(panes: impl IntoIterator<Item = (Uuid, usize)>) -> Self {
+        Self {
+            panes: panes
+                .into_iter()
+                .filter(|(_, count)| *count > 0)
+                .map(|(pane, count)| (uuid_string(pane), count))
+                .collect(),
+        }
+    }
+
+    /// The origin pane `pane`'s count, matched in either case; `None` at none.
+    #[must_use]
+    pub fn count(&self, pane: Uuid) -> Option<usize> {
+        self.panes
+            .iter()
+            .find(|(key, _)| parse_uuid(key) == Some(pane))
+            .map(|(_, count)| *count)
+            .filter(|count| *count > 0)
+    }
 }
 
 /// A status sound the origin hands its presenter to play instead of playing it itself (upstream's
@@ -1242,6 +1285,9 @@ pub struct PresentationSnapshot {
     /// `None` from an origin that predates parent respawn.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub respawns: Option<PresentationRespawns>,
+    /// `None` from an origin that predates mail counts.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub mail: Option<PresentationMail>,
 }
 
 /// What one frame carries (upstream's `PresentationFrame.Body`).
@@ -1260,6 +1306,10 @@ pub enum Body {
     Layout(PresentationLayout),
     Hud(Option<PresentationHud>),
     Notify(PresentationNotify),
+    /// Mail queued for one of the session's panes, to every viewer.
+    Message(PresentationMessage),
+    /// The session's mail counts; sent to a viewer only when they changed for it.
+    Mail(PresentationMail),
     Sound(PresentationSound),
     /// A viewer asking to be the session's sole presenter; sent only after the origin's hello offered it.
     PresenterAcquire,
@@ -1337,6 +1387,8 @@ impl Body {
             Self::Layout(_) => "layout",
             Self::Hud(_) => "hud",
             Self::Notify(_) => "notify",
+            Self::Message(_) => "message",
+            Self::Mail(_) => "mail",
             Self::Sound(_) => "sound",
             Self::PresenterAcquire => "presenter.acquire",
             Self::PresenterGranted => "presenter.granted",
@@ -1387,6 +1439,8 @@ impl Body {
             Self::Layout(layout) => entry("layout", serde_json::to_value(layout)),
             Self::Hud(Some(hud)) => entry("hud", serde_json::to_value(hud)),
             Self::Notify(notify) => entry("notify", serde_json::to_value(notify)),
+            Self::Message(message) => entry("message", serde_json::to_value(message)),
+            Self::Mail(mail) => entry("mail", serde_json::to_value(mail)),
             Self::Sound(sound) => entry("sound", serde_json::to_value(sound)),
             Self::AskRequest(ask) => entry("ask", serde_json::to_value(ask)),
             Self::AskResolve(answer) => entry("ask", serde_json::to_value(answer)),
@@ -1662,6 +1716,8 @@ fn body(kind: &str, object: &mut Map<String, Value>) -> Result<Body, FrameError>
         ),
         "hud" => Body::Hud(optional(object, "hud")?),
         "notify" => Body::Notify(required(object, "notify")?),
+        "message" => Body::Message(required(object, "message")?),
+        "mail" => Body::Mail(required(object, "mail")?),
         "sound" => Body::Sound(required(object, "sound")?),
         "presenter.acquire" => Body::PresenterAcquire,
         "presenter.granted" => Body::PresenterGranted,
@@ -2220,6 +2276,80 @@ mod tests {
     }
 
     /// Upstream's `aSizedFrameFromAnOriginWithoutPointSizesDecodesWithNone`, for each sized wire shape.
+    /// Upstream's `aMessageFrameCarriesPaneSenderAndIDButNoBody`.
+    #[test]
+    fn a_message_frame_carries_pane_sender_and_id_but_no_body() {
+        let (pane, id) = (Uuid::new_v4(), Uuid::new_v4());
+        for from in [Some("S:P".to_owned()), None] {
+            let frame = PresentationFrame {
+                generation: 1,
+                rev: 2,
+                body: Body::Message(PresentationMessage {
+                    pane,
+                    from: from.clone(),
+                    message_id: id,
+                }),
+            };
+            let bytes = encode(&frame).unwrap();
+            let value: Value = serde_json::from_slice(&bytes).unwrap();
+            let mut expected = json!({"pane": uuid_string(pane), "messageID": uuid_string(id)});
+            if let Some(from) = &from {
+                expected["from"] = json!(from);
+            }
+            assert_eq!(
+                (value["kind"].clone(), value["message"].clone()),
+                (json!("message"), expected)
+            );
+            assert_eq!(decode(&bytes[..bytes.len() - 1]).unwrap(), frame);
+        }
+    }
+
+    /// Upstream's `aMailFrameAndSnapshotCarryCountsAsAnObjectKeyedByPane` and
+    /// `aSnapshotFromAnOriginWithoutMailDecodesWithNone`.
+    #[test]
+    fn a_mail_frame_and_snapshot_carry_counts_keyed_by_pane_and_an_older_snapshot_has_none() {
+        let (pane, quiet) = (Uuid::new_v4(), Uuid::new_v4());
+        let mail = PresentationMail::counted([(pane, 2), (quiet, 0)]);
+        assert_eq!((mail.count(pane), mail.count(quiet)), (Some(2), None));
+        let lower = PresentationMail {
+            panes: [(pane.hyphenated().to_string(), 3)].into(),
+        };
+        assert_eq!(lower.count(pane), Some(3), "an origin's key matches in either case");
+        let counts = json!({"panes": {uuid_string(pane): 2}});
+        for body in [
+            Body::Mail(mail.clone()),
+            Body::Snapshot(PresentationSnapshot {
+                mail: Some(mail.clone()),
+                ..PresentationSnapshot::default()
+            }),
+        ] {
+            let frame = PresentationFrame {
+                generation: 1,
+                rev: 2,
+                body,
+            };
+            let bytes = encode(&frame).unwrap();
+            let value: Value = serde_json::from_slice(&bytes).unwrap();
+            let carried = value.get("mail").or_else(|| value["snapshot"].get("mail"));
+            assert_eq!(carried, Some(&counts), "{value}");
+            assert_eq!(decode(&bytes[..bytes.len() - 1]).unwrap(), frame);
+        }
+        let older = decode(br#"{"kind":"snapshot","gen":1,"rev":2,"snapshot":{}}"#).unwrap();
+        let Body::Snapshot(snapshot) = older.body else {
+            panic!("{older:?}")
+        };
+        assert_eq!(snapshot.mail, None);
+        let encoded: Value = serde_json::from_slice(
+            &encode(&PresentationFrame {
+                body: Body::Snapshot(snapshot),
+                ..older
+            })
+            .unwrap(),
+        )
+        .unwrap();
+        assert!(encoded["snapshot"].get("mail").is_none(), "{encoded}");
+    }
+
     #[test]
     fn old_sized_frames_decode_without_points_and_omit_absent_axes() {
         for (kind, key, payload) in sized_frames() {
