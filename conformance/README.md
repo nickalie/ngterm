@@ -242,7 +242,8 @@ path), so the tests compare it by the program's name (`match.program_argv`).
 Before the suite `tools/warm_webview2.py` opens one page in an instance of the stage: the first web view after a boot
 pays the WebView2 runtime's cold start (seconds past a test's read-back wait on a runner), and would charge it to
 whichever test opens the suite's first page. Under `--coverage` it runs without the profile directory, so its profile
-stays out of the report.
+stays out of the report. The instance roots are on the runner's work disk (`RUNNER_TEMP`) when it has one: an fsync on
+a hosted runner's system disk can stall for seconds and keep an app's quit save past the stop's deadline.
 The rest of this section describes the Linux runner.
 
 `tools/run-linux.sh` builds the workspace (release), stages it with `scripts/stage.sh` into

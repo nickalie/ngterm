@@ -8,6 +8,10 @@ second, each in an instance of its own. The protocol tests give a page's load th
 whichever test opened the first page failed on the machine, not on the app. Run by `run-windows.sh` before the suite;
 a warm-up that fails is reported and the suite runs anyway.
 
+The time it prints is the whole warm-up, not the page alone: 15-25 s on a runner. The launch takes 0.2 s and the first
+page 5-13 s. The stop takes 8.5-9 s: the harness's reap waits `REAP_SETTLE` (8 s) for the daemon of the instance's
+first pane, which the inventory lists as claimed and absent, since that pane runs Git's sh outside a live session.
+
     python conformance/tools/warm_webview2.py --bin <stage>\\bin\\ngterm.exe [--timeout SECONDS]
 
 Exits 0 once the page loaded, 1 when it did not (failed, or not within the timeout), 2 on a usage error.

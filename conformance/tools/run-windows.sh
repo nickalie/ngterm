@@ -4,10 +4,10 @@
 # bin\ngterm-session.exe and bin\ngterm-headless.exe, whose --install-agent-hooks the agent hooks' tests run, beside
 # share\ghostty and share\terminfo), run the protocol, cli, behaviors and ui layers against the stage, then hold the
 # Windows ratchet: every id in conformance/rust-passing-windows.txt must still pass. Every instance comes from the
-# harness (a fresh root under this run's own %TEMP%\agt-run-* parent holding its home, application data, state dir and
-# control socket, whose named pipe its path names; NGTERM_* and AGTERM_* stripped; its process tree reaped by
-# pid at the stop). Its window opens on this desktop: run it on a CI runner or a throwaway VM only, never beside a
-# live ngterm.
+# harness (a fresh root under this run's own agt-run-* parent in %RUNNER_TEMP%, else %TEMP%, holding its home,
+# application data, state dir and control socket, whose named pipe its path names; NGTERM_* and AGTERM_* stripped;
+# its process tree reaped by pid at the stop). Its window opens on this desktop: run it on a CI runner or a throwaway
+# VM only, never beside a live ngterm.
 #
 #   conformance/tools/run-windows.sh [--stage DIR] [--out DIR] [--tests DIR] [--coverage] [--build-only]
 #                                         [--shard I/N]
@@ -173,8 +173,9 @@ if [[ -n "$coverage" ]]; then
     rm -f "$cov_target"/*.profraw "$cov_target/lost-profiles.txt"
     export CONFORMANCE_COVERAGE_DIR="$(win "$cov_target")"
 fi
-# A per-run parent under %TEMP%, so a concurrent run's roots are neither blamed on this one nor listed for removal.
-parent="$(mktemp -d "$(cygpath -u "${TEMP:-/tmp}")/agt-run-XXXXXX")"
+# A per-run parent, so a concurrent run's roots are neither blamed on this one nor listed for removal. On a hosted
+# runner it is on the work disk: an fsync on its system disk (%TEMP%) can stall for seconds and hold a quit's save.
+parent="$(mktemp -d "$(cygpath -u "${RUNNER_TEMP:-${TEMP:-/tmp}}")/agt-run-XXXXXX")"
 trap 'rmdir "$parent" 2>/dev/null || true' EXIT
 export CONFORMANCE_TMP="$(win "$parent")"
 
