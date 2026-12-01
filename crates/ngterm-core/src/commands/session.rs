@@ -22,7 +22,8 @@ use crate::Core;
 use crate::error::{ControlError, Noun};
 use crate::model::{AppStore, NewSession, ReorderDirection, Session, SessionLocation, SessionNavigation, Workspace};
 use crate::pane_env::uuid_string;
-use crate::resolve::{ACTIVE, resolve_id, workspace_ids};
+use crate::remote::attached::AttachedOrigin;
+use crate::resolve::{ACTIVE, Resolver, resolve_id, workspace_ids};
 use crate::sidebar_drop::{DropIndex, SessionDropTarget, SessionSource, resolve_relative, resolve_sessions};
 
 /// Answers a `session.*` command; those not implemented yet are refused by name.
@@ -34,6 +35,7 @@ pub(crate) fn dispatch(core: &mut Core, cmd: SessionCmd, request: &Request) -> O
         SessionCmd::New => new(core, args),
         SessionCmd::Duplicate => duplicate(core, target, window),
         SessionCmd::Close => close(core, target, args),
+        SessionCmd::Terminate => terminate(core, target, args),
         SessionCmd::Select => {
             let (store, id) = session_store(core, target, window)?;
             store.select_session(Some(id));
@@ -229,6 +231,41 @@ fn close(core: &mut Core, target: Option<&str>, args: &Args) -> Outcome {
     result.undoable = undoable.then_some(grace_undo && !closed.is_empty());
     result.closed = Some(closed.into_iter().map(uuid_string).collect());
     Ok(result)
+}
+
+/// `session.terminate` on rows that run here: closes them as `session.close` does. The attached route sends a row
+/// attached from another machine to its origin first, so one reaching this is refused rather than detached.
+fn terminate(core: &mut Core, target: Option<&str>, args: &Args) -> Outcome {
+    if args.targets.as_ref().is_some_and(Vec::is_empty) {
+        return Err(ControlError::rejected(
+            "session.terminate requires at least one --target",
+        ));
+    }
+    let targets = args
+        .targets
+        .clone()
+        .unwrap_or_else(|| vec![target.unwrap_or(ACTIVE).to_owned()]);
+    let window = args.window.as_deref();
+    let resolver = Resolver::new(core.library());
+    let attached = targets.iter().any(|target| {
+        resolver
+            .session(Some(target), window)
+            .ok()
+            .and_then(|resolved| core.library().store(resolved.window)?.session(resolved.session))
+            .is_some_and(|row| AttachedOrigin::of(row).is_some())
+    });
+    if attached {
+        return Err(ControlError::rejected(
+            "session.terminate on an attached session must run on its origin",
+        ));
+    }
+    let mut close_args = args.clone();
+    if targets.len() == 1 {
+        close_args.targets = None;
+        return close(core, targets.first().map(String::as_str), &close_args);
+    }
+    close_args.targets = Some(targets);
+    close(core, None, &close_args)
 }
 
 /// One resolved session's close: soft as the close chord's when `undoable` asks and grace undo is on, else for good. A

@@ -126,6 +126,9 @@ impl Core {
 
 /// Starts a command that may wait on the frontend; `None` for every other command.
 pub(crate) fn deferred(core: &mut Core, request: &Request) -> Option<Dispatched> {
+    if let Some(attached) = crate::remote::attached_route::begin(core, request) {
+        return Some(attached);
+    }
     if let Some(remote) = super::companions::begin_remote(core, request) {
         return Some(remote);
     }

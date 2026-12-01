@@ -66,7 +66,7 @@ use crate::resolve::{ACTIVE, Resolver, resolve_id, session_ids};
 pub(crate) type Outcome = Result<ControlResult, ControlError>;
 
 /// The request's args, absent ones read as all unset.
-fn args_of(request: &Request) -> &Args {
+pub(crate) fn args_of(request: &Request) -> &Args {
     static NONE: std::sync::LazyLock<Args> = std::sync::LazyLock::new(Args::default);
     request.args.as_ref().unwrap_or(&NONE)
 }

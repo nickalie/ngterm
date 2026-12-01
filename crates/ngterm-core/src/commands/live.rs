@@ -33,7 +33,7 @@ use ngterm_proto::command::LiveCmd;
 use ngterm_proto::{Command, ControlLiveEndpoint};
 use uuid::Uuid;
 
-pub(crate) use self::inventory::{control_inventory, dispatch};
+pub(crate) use self::inventory::{control_inventory, dispatch, kill_arguments, pin_refusal};
 pub use self::lead::LeadCover;
 pub(crate) use self::lead::{LeadBook, PaneSource};
 pub use self::live_reset::{LiveQuit, ResetPrompt, ResetRefusal};
@@ -270,7 +270,13 @@ impl Core {
 pub(crate) fn answers(cmd: LiveCmd) -> bool {
     matches!(
         cmd,
-        LiveCmd::List | LiveCmd::Prune | LiveCmd::Kill | LiveCmd::Screen | LiveCmd::Reset | LiveCmd::Present
+        LiveCmd::List
+            | LiveCmd::Prune
+            | LiveCmd::Kill
+            | LiveCmd::KillPane
+            | LiveCmd::Screen
+            | LiveCmd::Reset
+            | LiveCmd::Present
     )
 }
 

@@ -296,7 +296,7 @@ pub const PANE_INPUT_KIND: &str = "pane.input";
 /// presenter ([`PresentationHub::send_to_presenter`]) is refused when its kind is listed here but missing from that
 /// presenter's hello, so an older presenter leaves that work on the origin. Published state ([`PresentationHub::publish`])
 /// goes to every viewer whatever its hello listed, as upstream's; this build's [`OPT_IN_KINDS`] are the exception.
-pub const SUPPORTED_KINDS: [&str; 36] = [
+pub const SUPPORTED_KINDS: [&str; 37] = [
     "status",
     "hud",
     "notify",
@@ -322,6 +322,7 @@ pub const SUPPORTED_KINDS: [&str; 36] = [
     PAGE_DETACHED_KIND,
     PAGE_TEXT_KIND,
     super::status_clear::STATUS_CLEAR_KIND,
+    super::attached_route::RESTART_RESPAWN_KIND,
     PANE_INPUT_KIND,
     PAGE_KINDS[0],
     PAGE_KINDS[1],
@@ -1572,6 +1573,7 @@ mod tests {
                 "page.detached",
                 "page.text",
                 "status.clear",
+                "restart.respawn",
                 "pane.input",
                 "page.request",
                 "page.rejected",

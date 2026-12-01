@@ -1,0 +1,372 @@
+//! Upstream's `AttachedForwardTests.swift`, on this build's words and names.
+
+use std::collections::HashMap;
+
+use super::*;
+use crate::model::{AppStore, NewSession, RemoteBinding, RemoteOrigin};
+use crate::remote::peer::{RemotePeer, daemon_name};
+
+fn kill() -> AttachedForward {
+    AttachedForward::KillPane {
+        session: "s1".to_owned(),
+        pane: PaneRole::Left,
+        pane_id: "p1".to_owned(),
+    }
+}
+
+fn too_old() -> AttachedOutcome {
+    AttachedOutcome::Refused("the ngterm on box is too old for this".to_owned())
+}
+
+fn endpoint() -> ControlLiveEndpoint {
+    ControlLiveEndpoint {
+        peer: None,
+        attach_bridge: None,
+        executable: "/bin/ngterm-session".to_owned(),
+        socket_directory: "/tmp/live".to_owned(),
+    }
+}
+
+fn printed(response: &serde_json::Value, status: i32) -> RemoteCommandResult {
+    RemoteCommandResult {
+        status,
+        stdout: response.to_string(),
+        stderr: String::new(),
+    }
+}
+
+fn reply(response: &serde_json::Value) -> Response<ControlResult> {
+    serde_json::from_value(response.clone()).unwrap()
+}
+
+fn s(text: &str) -> String {
+    text.to_owned()
+}
+
+#[test]
+fn a_forward_that_starts_a_program_this_machine_attaches_holds_it() {
+    let held = [
+        AttachedForward::Restart {
+            session: s("s"),
+            pane_id: s("p"),
+            command: None,
+        },
+        AttachedForward::Scratch {
+            session: s("s"),
+            mode: s("on"),
+            command: Some(s("top")),
+        },
+    ];
+    let split = |mode: &str| AttachedForward::Split {
+        session: s("s"),
+        mode: s(mode),
+        axis: None,
+    };
+    let scratch = |mode: &str| AttachedForward::Scratch {
+        session: s("s"),
+        mode: s(mode),
+        command: None,
+    };
+    let plain = [
+        AttachedForward::Convert { session: s("s") },
+        AttachedForward::Duplicate {
+            after: s("s"),
+            cwd: None,
+        },
+        split("on"),
+        split("toggle"),
+        scratch("on"),
+        split("off"),
+        scratch("off"),
+        AttachedForward::CloseSplit { session: s("s") },
+        AttachedForward::Terminate {
+            sessions: vec![s("s")],
+            undoable: false,
+        },
+        kill(),
+    ];
+    assert!(held.iter().all(AttachedForward::attaches_pane));
+    assert!(!plain.iter().any(AttachedForward::attaches_pane));
+    let off_with_command = AttachedForward::Scratch {
+        session: s("s"),
+        mode: s("off"),
+        command: Some(s("top")),
+    };
+    assert!(!off_with_command.attaches_pane());
+}
+
+type WordCase = (AttachedForward, Vec<&'static str>, Command);
+
+/// The terminate, restart, kill and convert forwards with their words and wire commands.
+fn lifecycle_cases() -> Vec<WordCase> {
+    vec![
+        (
+            AttachedForward::Terminate {
+                sessions: vec![s("a"), s("b")],
+                undoable: true,
+            },
+            vec!["session", "close", "--target", "a", "--target", "b", "--undoable"],
+            Command::Session(SessionCmd::Close),
+        ),
+        (
+            AttachedForward::Restart {
+                session: s("a"),
+                pane_id: s("p"),
+                command: Some(s("-x top")),
+            },
+            vec![
+                "session",
+                "restart",
+                "--target",
+                "a",
+                "--pane-id",
+                "p",
+                "--command=-x top",
+            ],
+            Command::Session(SessionCmd::Restart),
+        ),
+        (
+            AttachedForward::KillPane {
+                session: s("a"),
+                pane: PaneRole::Right,
+                pane_id: s("p"),
+            },
+            vec![
+                "live",
+                "kill",
+                "--target",
+                "a",
+                "--pane",
+                "right",
+                "--pane-id",
+                "p",
+                "--force",
+            ],
+            Command::Live(LiveCmd::KillPane),
+        ),
+        (
+            AttachedForward::Convert { session: s("a") },
+            vec!["session", "convert", "--companion", "--target", "a"],
+            Command::Session(SessionCmd::CompanionConvert),
+        ),
+    ]
+}
+
+/// The duplicate, split, scratch and restore forwards with their words and wire commands.
+fn layout_cases() -> Vec<WordCase> {
+    vec![
+        (
+            AttachedForward::Duplicate {
+                after: s("a"),
+                cwd: Some(s("-dir")),
+            },
+            vec!["session", "new", "--after", "a", "--no-select", "--cwd=-dir"],
+            Command::Session(SessionCmd::New),
+        ),
+        (
+            AttachedForward::Split {
+                session: s("a"),
+                mode: s("on"),
+                axis: Some(s("vertical")),
+            },
+            vec![
+                "session",
+                "split",
+                "visibility",
+                "on",
+                "--target",
+                "a",
+                "--axis",
+                "vertical",
+            ],
+            Command::Session(SessionCmd::Split),
+        ),
+        (
+            AttachedForward::CloseSplit { session: s("a") },
+            vec!["session", "split", "close", "--target", "a"],
+            Command::Session(SessionCmd::SplitClose),
+        ),
+        (
+            AttachedForward::Scratch {
+                session: s("a"),
+                mode: s("toggle"),
+                command: Some(s("htop")),
+            },
+            vec!["session", "scratch", "toggle", "--target", "a", "--command=htop"],
+            Command::Session(SessionCmd::Scratch),
+        ),
+        (
+            AttachedForward::Restore {
+                session: s("a"),
+                pane_id: s("p"),
+                pin: RestorePin::None,
+            },
+            vec!["session", "restore", "--target", "a", "--pane-id", "p", "--none"],
+            Command::Session(SessionCmd::Restore),
+        ),
+        (
+            AttachedForward::Restore {
+                session: s("a"),
+                pane_id: s("p"),
+                pin: RestorePin::Clear,
+            },
+            vec!["session", "restore", "--target", "a", "--pane-id", "p", "--clear"],
+            Command::Session(SessionCmd::Restore),
+        ),
+    ]
+}
+
+#[test]
+fn each_forward_is_the_origins_own_cli_words_with_values_joined_to_their_flags() {
+    for (forward, words, command) in lifecycle_cases().into_iter().chain(layout_cases()) {
+        assert_eq!(forward.words(), words, "{forward:?}");
+        assert_eq!(forward.command(), command, "{forward:?}");
+        assert!(forward.operands().is_empty(), "{forward:?}");
+    }
+    let pinned = AttachedForward::Restore {
+        session: s("a"),
+        pane_id: s("p"),
+        pin: RestorePin::Set(s("-v run")),
+    };
+    assert_eq!(
+        pinned.words(),
+        ["session", "restore", "--target", "a", "--pane-id", "p"]
+    );
+    assert_eq!(pinned.operands(), ["-v run"]);
+}
+
+#[test]
+fn an_ok_reply_is_done() {
+    let response = serde_json::json!({"ok": true, "result": {"id": "s1"}});
+    assert_eq!(
+        kill().outcome(&printed(&response, 0), "box"),
+        AttachedOutcome::Done(Box::new(reply(&response)))
+    );
+}
+
+#[test]
+fn an_origin_rejecting_its_arguments_is_too_old() {
+    let result = RemoteCommandResult {
+        status: 64,
+        stdout: String::new(),
+        stderr: s("Error: Unknown option '--pane-id'"),
+    };
+    assert_eq!(kill().outcome(&result, "box"), too_old());
+}
+
+#[test]
+fn an_origin_refusing_the_command_as_unknown_is_too_old() {
+    let response = serde_json::json!({"ok": false, "error": "invalid request: unknown command live.kill.pane"});
+    assert_eq!(kill().outcome(&printed(&response, 1), "box"), too_old());
+}
+
+#[test]
+fn an_origin_refusal_keeps_its_reason() {
+    let refused = serde_json::json!({"ok": false, "error": "no such session"});
+    assert_eq!(
+        kill().outcome(&printed(&refused, 1), "box"),
+        AttachedOutcome::Refused(s("no such session"))
+    );
+    let bare = serde_json::json!({"ok": false});
+    assert_eq!(
+        kill().outcome(&printed(&bare, 1), "box"),
+        AttachedOutcome::Refused(s("the command failed on box"))
+    );
+}
+
+#[test]
+fn an_unreadable_reply_is_unknown_naming_the_host() {
+    for (stderr, reason) in [
+        ("", "box gave no answer; whether the pane was killed there is unknown"),
+        (
+            "ssh: timeout\n",
+            "box gave no answer (ssh: timeout); whether the pane was killed there is unknown",
+        ),
+    ] {
+        let result = RemoteCommandResult {
+            status: 255,
+            stdout: s("{\"ok\":"),
+            stderr: s(stderr),
+        };
+        assert_eq!(kill().outcome(&result, "box"), AttachedOutcome::Unknown(s(reason)));
+    }
+}
+
+fn attached_row(store: &mut AppStore, host: &str, remote_pane: Uuid, origin: bool, catalog_owned: bool) -> Uuid {
+    let workspace = store.workspaces()[0].id();
+    let row = store
+        .add_session(
+            workspace,
+            NewSession {
+                remote_host: Some(host.to_owned()),
+                ..NewSession::at_cwd("/a")
+            },
+        )
+        .unwrap();
+    let local = store.session(row).unwrap().pane_identity;
+    let origin = origin.then(|| RemoteOrigin {
+        host: host.to_owned(),
+        endpoint: endpoint(),
+        session_name: s("o1"),
+    });
+    let mut binding = RemoteBinding::new(
+        "o1",
+        HashMap::from([(local, daemon_name(RemotePeer::Ngterm, remote_pane))]),
+        Some(1),
+        origin,
+    );
+    binding.catalog_owned = catalog_owned;
+    binding.origin_headless = true;
+    store.bind_remote(binding, row);
+    row
+}
+
+fn store() -> AppStore {
+    let mut store = AppStore::new();
+    store.add_workspace("w");
+    store
+}
+
+#[test]
+fn an_attached_row_names_its_origin_and_the_origins_pane_token() {
+    let mut store = store();
+    let remote_pane = Uuid::new_v4();
+    let row = attached_row(&mut store, "box", remote_pane, true, false);
+    let sibling = attached_row(&mut store, "box", Uuid::new_v4(), true, false);
+    let elsewhere = attached_row(&mut store, "other", Uuid::new_v4(), true, false);
+    let origin_of = |id| AttachedOrigin::of(store.session(id).unwrap()).unwrap();
+    let origin = origin_of(row);
+    assert_eq!(origin.host, "box");
+    assert_eq!(origin.endpoint, endpoint());
+    assert_eq!(origin.session, "o1");
+    assert!(origin.headless);
+    let session = store.session(row).unwrap();
+    assert_eq!(
+        AttachedOrigin::origin_pane_id(session, session.pane_identity),
+        Some(uuid_string(remote_pane))
+    );
+    assert_eq!(AttachedOrigin::origin_pane_id(session, Uuid::new_v4()), None);
+    assert!(origin.shares(&origin_of(sibling)));
+    assert!(!origin.shares(&origin_of(elsewhere)));
+}
+
+#[test]
+fn a_row_that_cannot_reach_an_origin_has_none() {
+    let mut store = store();
+    let workspace = store.workspaces()[0].id();
+    let local = store.add_session(workspace, NewSession::at_cwd("/a")).unwrap();
+    let unbound = store
+        .add_session(
+            workspace,
+            NewSession {
+                remote_host: Some(s("box")),
+                ..NewSession::at_cwd("/a")
+            },
+        )
+        .unwrap();
+    let catalog = attached_row(&mut store, "box", Uuid::new_v4(), true, true);
+    let no_origin = attached_row(&mut store, "box", Uuid::new_v4(), false, false);
+    for id in [local, unbound, catalog, no_origin] {
+        assert_eq!(AttachedOrigin::of(store.session(id).unwrap()), None);
+    }
+}

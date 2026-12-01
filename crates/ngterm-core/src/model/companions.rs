@@ -204,6 +204,46 @@ impl AppStore {
             .is_none_or(|last| now.saturating_duration_since(last) >= RESPAWN_MINIMUM_UPTIME)
     }
 
+    /// Closes exactly the sessions `ids` names and returns those closed: a companion outside `ids` stays, top-level, as
+    /// the origin kept it (upstream's `closeExactly`).
+    pub fn close_exactly(&mut self, ids: &std::collections::HashSet<Uuid>) -> Vec<Uuid> {
+        let roots: Vec<Uuid> = self
+            .workspaces
+            .iter()
+            .flat_map(|workspace| workspace.sessions.iter().map(Session::id))
+            .filter(|id| ids.contains(id))
+            .collect();
+        let mut closed = Vec::new();
+        for id in roots {
+            if self.session(id).is_none() {
+                continue;
+            }
+            let group: Vec<Uuid> = self.companions(id).into_iter().map(Session::id).collect();
+            let (closing, survivors): (Vec<Uuid>, Vec<Uuid>) = group.iter().partition(|member| ids.contains(member));
+            if !survivors.is_empty() {
+                for member in &closing {
+                    self.close_session(*member);
+                }
+                self.make_top_level(&survivors);
+            }
+            self.close_session(id);
+            closed.extend(
+                std::iter::once(id)
+                    .chain(closing)
+                    .filter(|member| self.session(*member).is_none()),
+            );
+        }
+        closed
+    }
+
+    fn make_top_level(&mut self, ids: &[Uuid]) {
+        for id in ids {
+            if let Some(session) = self.session_mut(*id) {
+                session.companion.parent = None;
+            }
+        }
+    }
+
     /// The parent of `session`; `None` for a top-level session.
     #[must_use]
     pub fn parent_of(&self, session: &Session) -> Option<&Session> {

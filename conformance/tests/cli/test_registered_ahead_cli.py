@@ -8,7 +8,7 @@ raises the build's level removes the module."""
 import re
 
 import pytest
-from agterm_conformance.match import assert_error, assert_ok, find_session, session_ids, window_ids, workspace_ids
+from agterm_conformance.match import assert_ok, find_session, session_ids, window_ids, workspace_ids
 
 LEVEL = "0.43.0"
 
@@ -107,21 +107,6 @@ def test_a_command_registered_ahead_of_its_feature_is_refused_by_name(cli, ctl, 
     raw = cli(*argv, "--json", input=stdin)
     assert (raw.returncode, raw.stderr) == (1, ""), raw
     assert raw.json() == {"ok": False, "error": refusal}
-    assert _holds(ctl) == before
-
-
-@pytest.mark.parametrize(
-    ("command", "target", "args"),
-    [
-        pytest.param("session.terminate", "SESSION", {}, id="terminate"),
-        pytest.param("live.kill.pane", "SESSION", {"pane": "left", "force": True, "paneID": "T"}, id="kill-pane"),
-    ],
-)
-def test_a_wire_command_without_its_subcommand_yet_is_refused_by_name(ctl, row, command, target, args):
-    before = _holds(ctl)
-    response = ctl.request(command, row[target], **args)
-    assert_error(response, f"{command} is not supported by this host")
-    assert response.result is None, response.raw
     assert _holds(ctl) == before
 
 

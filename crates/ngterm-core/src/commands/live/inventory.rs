@@ -6,7 +6,7 @@ use std::collections::BTreeSet;
 
 use ngterm_host::KillOutcome;
 use ngterm_proto::command::LiveCmd;
-use ngterm_proto::{Args, ControlLiveEntry, ControlLiveInventory, ControlResult, Request};
+use ngterm_proto::{Args, Command, ControlLiveEntry, ControlLiveInventory, ControlResult, Request};
 
 use super::{UNAVAILABLE, live_reset, not_yet, readback};
 use crate::Core;
@@ -34,7 +34,7 @@ pub(crate) fn dispatch(core: &mut Core, cmd: LiveCmd, request: &Request) -> Outc
     match cmd {
         LiveCmd::List => list(core),
         LiveCmd::Prune => prune(core),
-        LiveCmd::Kill => kill(core, request.target.as_deref(), args),
+        LiveCmd::Kill | LiveCmd::KillPane => kill(core, cmd, request.target.as_deref(), args),
         LiveCmd::Screen => screen(core, args),
         LiveCmd::Reset => live_reset::reset(core, args),
         LiveCmd::Present => crate::remote::open_presentation(core, request.target.as_deref()),
@@ -159,18 +159,8 @@ fn prune_report(outcomes: &[(&String, KillOutcome)]) -> String {
 /// `live.kill`: destroys one pane's daemon, then drives the transition the pane's own exit would have. Resolution runs
 /// against the inventory, so it reaches closed and unindexed claims no window shows; nothing about it falls back to
 /// what is in front of the user, so `active` is refused for both selectors.
-fn kill(core: &mut Core, target: Option<&str>, args: &Args) -> Outcome {
-    let target = target
-        .filter(|target| !target.is_empty())
-        .ok_or_else(|| ControlError::rejected("live.kill requires an explicit --target"))?;
-    let pane = args
-        .pane
-        .as_deref()
-        .and_then(PaneRole::from_control_name)
-        .ok_or_else(|| ControlError::rejected("live.kill requires --pane left|right"))?;
-    if args.force != Some(true) {
-        return Err(ControlError::rejected("live.kill requires --force"));
-    }
+fn kill(core: &mut Core, cmd: LiveCmd, target: Option<&str>, args: &Args) -> Outcome {
+    let (target, pane, pinned) = kill_arguments(cmd, target, args)?;
     let inventory = core.inventory()?;
     if target == ACTIVE {
         return Err(ControlError::rejected(
@@ -185,6 +175,12 @@ fn kill(core: &mut Core, target: Option<&str>, args: &Args) -> Outcome {
     }
     let row = kill_row(&inventory, target, window, pane)?;
     if let Some(refusal) = kill_refusal(&row) {
+        return Err(ControlError::rejected(refusal));
+    }
+    if let Some(pinned) = pinned
+        && let Some(claim) = &row.claim
+        && let Some(refusal) = pin_refusal(pinned, claim.pane_identity, pane)
+    {
         return Err(ControlError::rejected(refusal));
     }
     let host = core.live.require_host()?;
@@ -216,6 +212,43 @@ fn kill(core: &mut Core, target: Option<&str>, args: &Args) -> Outcome {
         text: Some(format!("killed {}", row.daemon)),
         pane: Some(<&str>::from(pane).to_owned()),
         ..ControlResult::default()
+    })
+}
+
+/// A checked `live.kill` or `live.kill.pane` (upstream's `killArguments`): the target, the pane and, for the pinned
+/// form alone, the pane token. Nothing defaults: this destroys a backend process, not a model object.
+pub(crate) fn kill_arguments<'a>(
+    cmd: LiveCmd,
+    target: Option<&'a str>,
+    args: &'a Args,
+) -> Result<(&'a str, PaneRole, Option<&'a str>), ControlError> {
+    let name = Command::Live(cmd).wire_name();
+    let target = target
+        .filter(|target| !target.is_empty())
+        .ok_or_else(|| ControlError::rejected(format!("{name} requires an explicit --target")))?;
+    let pane = args
+        .pane
+        .as_deref()
+        .and_then(PaneRole::from_control_name)
+        .ok_or_else(|| ControlError::rejected(format!("{name} requires --pane left|right")))?;
+    if args.force != Some(true) {
+        return Err(ControlError::rejected(format!("{name} requires --force")));
+    }
+    if cmd != LiveCmd::KillPane {
+        return Ok((target, pane, None));
+    }
+    let pane_id =
+        trimmed(args.pane_id.as_deref()).ok_or_else(|| ControlError::rejected("live.kill.pane requires --pane-id"))?;
+    Ok((target, pane, Some(pane_id)))
+}
+
+/// Why a kill pinned to `pane_id` must not touch the `pane` claim holding `identity`; `None` when it may.
+pub(crate) fn pin_refusal(pane_id: &str, identity: uuid::Uuid, pane: PaneRole) -> Option<String> {
+    (uuid::Uuid::try_parse(pane_id).ok() != Some(identity)).then(|| {
+        format!(
+            "pane {pane_id} is no longer the {} pane; nothing was killed",
+            <&str>::from(pane)
+        )
     })
 }
 

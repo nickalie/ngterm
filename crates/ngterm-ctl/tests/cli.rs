@@ -1290,8 +1290,23 @@ fn an_app_too_old_for_the_v045_commands_is_named_by_each() -> TestResult {
         ))
         .into()
     })?;
-    let cases: [(&[&str], &str); 5] = [
+    let cases: [(&[&str], &str); 7] = [
         (&["session", "new", "--remote", "mac"], "remote sessions"),
+        (&["session", "close", "--terminate"], "terminate"),
+        (
+            &[
+                "live",
+                "kill",
+                "--target",
+                "s1",
+                "--pane",
+                "left",
+                "--force",
+                "--pane-id",
+                "p1",
+            ],
+            "a pinned pane kill",
+        ),
         (&["session", "move", "--parent", "p1"], "companion moves"),
         (&["session", "move", "--top-level"], "companion promotion"),
         (&["session", "undo", "--target", "U1"], "session undo"),
@@ -1710,7 +1725,7 @@ OPTIONS:
 const SESSION_CLOSE_HELP: &str = "\
 OVERVIEW: Close a session.
 
-USAGE: ngtermctl session close [--target <target> ...] [--undoable] [--socket <socket>] [--json] [--window <window>] [--op-id <op-id>] [--epoch <epoch>] [--expect-panes <expect-panes>]
+USAGE: ngtermctl session close [--target <target> ...] [--undoable] [--terminate] [--socket <socket>] [--json] [--window <window>] [--op-id <op-id>] [--epoch <epoch>] [--expect-panes <expect-panes>]
 
 OPTIONS:
   --target <target>       Target session id, prefix, or 'active'. Repeat for a
@@ -1718,6 +1733,9 @@ OPTIONS:
   --undoable              Give a single close ⌘W's undo grace, so undo inside
                           it brings the running shell back; closes at once when
                           Settings turns undo off.
+  --terminate             End a session attached from another host on that
+                          host, not only here; any other session closes as
+                          without it.
   --socket <socket>       Override the control socket path.
   --json                  Print the raw JSON response.
   --window <window>       Target window id, unique prefix, or 'active'

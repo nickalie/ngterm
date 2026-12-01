@@ -228,6 +228,12 @@ pub struct Kill {
     )]
     window: Option<String>,
 
+    #[arg(
+        long = "pane-id",
+        help = "The pane's stable token ($NGTERM_PANE_ID); refuses, killing nothing, when it is no longer that pane."
+    )]
+    pane_id: Option<String>,
+
     #[command(flatten)]
     options: BasicOptions,
 }
@@ -235,6 +241,13 @@ pub struct Kill {
 impl RequestCommand for Kill {
     fn options(&self) -> &BasicOptions {
         &self.options
+    }
+
+    fn invoke(&self, env: &dyn Env) -> Result<(), Failure> {
+        if self.pane_id.is_none() {
+            return self.default_run(env);
+        }
+        crate::companions::run_naming(self, env, crate::companions::TOO_OLD_FOR_PINNED_KILL)
     }
 
     fn validate(&self) -> Result<(), String> {
@@ -258,9 +271,15 @@ impl RequestCommand for Kill {
             force: Some(true),
             window: self.window.clone(),
             pane: Some(self.pane.clone()),
+            pane_id: self.pane_id.clone(),
             ..Args::default()
         };
-        live_request(LiveCmd::Kill, Some(self.target.clone()), Some(args))
+        let cmd = if self.pane_id.is_some() {
+            LiveCmd::KillPane
+        } else {
+            LiveCmd::Kill
+        };
+        live_request(cmd, Some(self.target.clone()), Some(args))
     }
 }
 
@@ -912,6 +931,7 @@ agterm on studio is not in Live sessions mode: set \
             force,
             target: target.to_owned(),
             window: window.map(str::to_owned),
+            pane_id: None,
             options: BasicOptions {
                 socket: None,
                 json: false,
@@ -934,5 +954,32 @@ agterm on studio is not in Live sessions mode: set \
             Err("--window must name a window; 'active' is not accepted here".to_owned())
         );
         assert_eq!(kill("bottom", true, "S", Some("W")).validate(), Ok(()));
+    }
+
+    /// A kill pinned to a pane token sends its own command, so an app predating the pin refuses it unknown.
+    #[test]
+    fn a_pane_id_pins_the_kill() {
+        let parsed = |pane_id: Option<&str>| {
+            let kill = Kill {
+                pane: "left".to_owned(),
+                force: true,
+                target: "S".to_owned(),
+                window: None,
+                pane_id: pane_id.map(str::to_owned),
+                options: BasicOptions {
+                    socket: None,
+                    json: false,
+                },
+            };
+            serde_json::to_value(kill.make_request()).unwrap()
+        };
+        assert_eq!(
+            parsed(Some("P1")),
+            serde_json::json!({"cmd": "live.kill.pane", "target": "S", "args": {"force": true, "pane": "left", "paneID": "P1"}})
+        );
+        assert_eq!(
+            parsed(None),
+            serde_json::json!({"cmd": "live.kill", "target": "S", "args": {"force": true, "pane": "left"}})
+        );
     }
 }

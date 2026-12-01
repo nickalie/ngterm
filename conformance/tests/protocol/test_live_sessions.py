@@ -744,6 +744,28 @@ def test_a_second_client_takes_a_live_scratchs_lead_and_session_lead_takes_it_ba
     _gone(live, daemon)
 
 
+@LIVE_IN_ANY_SHELL
+@pytest.mark.since("0.43.0")
+@pytest.mark.covers("live.kill.pane", "field:result.pane")
+def test_a_pinned_kill_ends_only_the_pane_its_token_still_names(live):
+    """`live.kill.pane` refuses a token that is not the named role's pane and kills nothing; the role's own token
+    kills it as `live.kill` does."""
+    sid = _live_session(live, split=True)
+    surfaces = {s["kind"]: s["paneID"] for s in find_session(live.tree(), sid)["surfaces"]}
+    daemon = _entries(live, sid)["right"]["daemon"]
+    command = live.vocabulary.command("live.kill.pane")
+    try:
+        stale = live.request(command, sid, pane="right", force=True, paneID=surfaces["left"])
+        assert_error(stale, f"pane {surfaces['left']} is no longer the right pane; nothing was killed")
+        assert _entries(live, sid)["right"]["daemon"] == daemon
+        result = assert_ok(live.request(command, sid, pane="right", force=True, paneID=surfaces["right"]))
+        assert result == {"id": sid, "text": f"killed {daemon}", "pane": "right"}
+        live.wait_tree(lambda tree: "hasSplit" not in find_session(tree, sid))
+        _gone(live, daemon)
+    finally:
+        assert_ok(live.request("session.close", sid))
+
+
 # -- presentation streams
 
 

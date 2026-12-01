@@ -90,6 +90,8 @@ pub(crate) struct EndRun {
     window: Uuid,
     session: Uuid,
     host: String,
+    /// Where the row runs, which settles the rows its origin reports closed; `None` for a row bound without one.
+    origin: Option<super::attached::AttachedOrigin>,
     owned_hud: Option<u64>,
     answer: Answer,
 }
@@ -349,6 +351,7 @@ impl Core {
             return true;
         }
         let row = self.library().store(window).and_then(|store| store.session(session));
+        let attached = row.and_then(super::attached::AttachedOrigin::of);
         let Some((host, origin)) = row.and_then(|row| {
             let host = row.remote_host()?.to_owned();
             Some((host, row.remote_presentation()?.binding.remote_session_id.clone()))
@@ -373,6 +376,7 @@ impl Core {
             window,
             session,
             host,
+            origin: attached,
             owned_hud,
             answer,
         });
@@ -398,6 +402,18 @@ impl Core {
             tracing::info!(reason, "a remote session was not ended");
             self.action_failed(END_SESSION, run.window, Some(run.session), &reason);
             return;
+        }
+        // the rows of every window showing a session the origin reports it ended close, and a companion it kept stays
+        if let Some(origin) = &run.origin
+            && let Some(closed) = super::origin_replies::reply_of(result)
+                .and_then(|reply| reply.result)
+                .and_then(|result| result.closed)
+        {
+            let ended = closed.into_iter().collect();
+            self.close_attached_rows(&ended, origin);
+            if self.library().store_for_session(run.session).is_some() {
+                return;
+            }
         }
         // the origin's own removal may have closed the row first; one parked by a soft close is made final, as Undo would
         // bring back a session that ended; a companion here goes with its parent, as the origin's did

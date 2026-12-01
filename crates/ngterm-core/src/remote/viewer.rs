@@ -213,6 +213,11 @@ impl ViewerRuntime {
     pub(crate) fn streams(&self, session: Uuid) -> bool {
         self.clients.contains_key(&session)
     }
+
+    /// Session `session`'s presentation client, running or not.
+    pub(crate) fn client(&self, session: Uuid) -> Option<&PresentationClient> {
+        self.clients.get(&session)
+    }
 }
 
 /// What a frame puts on the row itself: its status, info, context, name and mode, an origin's message event and its

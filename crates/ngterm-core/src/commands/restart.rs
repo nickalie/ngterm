@@ -113,6 +113,11 @@ fn parse<'a>(
     Ok(RestartOptions { pane, pane_id, command })
 }
 
+/// Whether the dispatcher refuses `args` before any session resolves.
+pub(crate) fn refuses_arguments(args: &ngterm_proto::Args) -> bool {
+    parse(args.command.as_deref(), args.pane.as_deref(), args.pane_id.as_deref()).is_err()
+}
+
 /// The pane a restart addresses, with upstream's refusals in its order. A token that resolves to nothing is refused
 /// even beside `--pane`: the role may by now name a different terminal than the one the caller meant to end.
 fn resolve_pane(session: &Session, options: &RestartOptions<'_>) -> Result<StatusPane, ControlError> {

@@ -6,6 +6,7 @@ mod agent;
 mod ask;
 mod ask_form;
 mod attach_remote;
+mod attached_forward;
 mod attention_nav;
 mod auto_follow;
 mod background;

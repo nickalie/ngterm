@@ -332,6 +332,47 @@ fn a_confirmed_kill_closes_the_split_and_is_not_finalized_twice() {
     assert_eq!(live.host.kills(), [(daemon, true)]);
 }
 
+/// Upstream's `zmx.kill.pane` cases: the pinned form checks its token after the kill refusals and before any kill.
+#[test]
+fn a_pinned_kill_requires_its_token_and_refuses_one_that_is_no_longer_that_pane() {
+    let mut live = live();
+    let split = live.split();
+    let daemon = daemon_name(split);
+    live.host.set_record(&daemon, Some(1), Some(20), None);
+    let sid = wire(live.session);
+    let pinned = |live: &mut Live, token: Option<&str>| {
+        live.send(LiveCmd::KillPane, Some(&sid), |a| {
+            (a.pane, a.force, a.pane_id) = (Some("right".to_owned()), Some(true), token.map(str::to_owned));
+        })
+    };
+    assert_eq!(
+        live.send(LiveCmd::KillPane, None, |a| (a.pane, a.force) =
+            (Some("left".to_owned()), Some(true))),
+        failure("live.kill.pane requires an explicit --target")
+    );
+    assert_eq!(
+        live.send(LiveCmd::KillPane, Some(&sid), |a| a.pane = Some("left".to_owned())),
+        failure("live.kill.pane requires --force")
+    );
+    assert_eq!(pinned(&mut live, None), failure("live.kill.pane requires --pane-id"));
+    assert_eq!(
+        pinned(&mut live, Some("  ")),
+        failure("live.kill.pane requires --pane-id")
+    );
+    let left = uuid_string(live.left);
+    assert_eq!(
+        pinned(&mut live, Some(&left)),
+        failure(&format!("pane {left} is no longer the right pane; nothing was killed"))
+    );
+    assert!(live.host.kills().is_empty());
+    let response = pinned(&mut live, Some(&uuid_string(split)));
+    assert_eq!(
+        result(&response),
+        json!({"id": sid, "text": format!("killed {daemon}"), "pane": "right"})
+    );
+    assert_eq!(live.host.kills(), [(daemon, true)]);
+}
+
 #[test]
 fn a_killed_parent_respawns_and_its_new_daemon_ends_with_the_session() {
     let mut live = live();

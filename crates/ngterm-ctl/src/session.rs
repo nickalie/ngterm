@@ -441,6 +441,13 @@ pub struct Close {
     )]
     undoable: bool,
 
+    #[arg(
+        long,
+        help = "End a session attached from another host on that host, not only here; any other session closes as \
+                without it."
+    )]
+    terminate: bool,
+
     #[command(flatten)]
     options: ClientOptions,
 
@@ -457,6 +464,13 @@ impl RequestCommand for Close {
         self.operation.validate()
     }
 
+    fn invoke(&self, env: &dyn Env) -> Result<(), Failure> {
+        if !self.terminate {
+            return self.default_run(env);
+        }
+        companions::run_naming(self, env, companions::TOO_OLD_FOR_TERMINATE)
+    }
+
     fn make_request(&self) -> Request {
         self.operation.stamp(self.unstamped())
     }
@@ -471,7 +485,12 @@ impl Close {
             ..Args::default()
         };
         let args = (args != Args::default()).then_some(args);
-        session_request(SessionCmd::Close, Some(self.target.first()), args, &self.options)
+        let cmd = if self.terminate {
+            SessionCmd::Terminate
+        } else {
+            SessionCmd::Close
+        };
+        session_request(cmd, Some(self.target.first()), args, &self.options)
     }
 }
 
@@ -1533,6 +1552,19 @@ mod tests {
             let argv: Vec<&str> = ["move", "--top-level"].iter().chain(extra).copied().collect();
             assert_eq!(refusal(&argv), message, "{extra:?}");
         }
+    }
+
+    /// `--terminate` sends `session.terminate` with the same target and batch shapes as a plain close.
+    #[test]
+    fn close_terminate_sends_its_own_command() {
+        assert_eq!(
+            request(&["close", "--terminate"]),
+            json!({"cmd": "session.terminate", "target": "active"})
+        );
+        assert_eq!(
+            request(&["close", "--terminate", "--target", "a", "--target", "b", "--undoable"]),
+            json!({"cmd": "session.terminate", "target": "a", "args": {"targets": ["a", "b"], "undoable": true}})
+        );
     }
 
     /// `session undo` sends the undo id as its target, with `--window` and an operation id when given.

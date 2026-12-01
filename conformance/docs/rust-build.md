@@ -544,7 +544,7 @@ Remote overlays and pages retain origin-requested point axes and send them to pr
 
 | upstream | Rust build |
 |---|---|
-| `zmx.list`, `zmx.prune`, `zmx.kill`, `zmx.reset`, `zmx.tree`, `zmx.attach`, `zmx.attach.group`, `zmx.present`, `zmx.screen` | `live.list`, `live.prune`, `live.kill`, `live.reset`, `live.tree`, `live.attach`, `live.attach.group`, `live.present`, `live.screen` |
+| `zmx.list`, `zmx.prune`, `zmx.kill`, `zmx.kill.pane`, `zmx.reset`, `zmx.tree`, `zmx.attach`, `zmx.attach.group`, `zmx.present`, `zmx.screen` | `live.list`, `live.prune`, `live.kill`, `live.kill.pane`, `live.reset`, `live.tree`, `live.attach`, `live.attach.group`, `live.present`, `live.screen` |
 | `agtermctl zmx <subcommand>` | `ngtermctl live <subcommand>` |
 | `result.zmx` (the inventory) | `result.live` |
 | `tree.session.backedByZmx`, `surfaces[].backedByZmx` | `backedByLive` |
@@ -555,6 +555,7 @@ Every other field, every semantic and every error string that names no zmx is up
 | upstream | Rust build |
 |---|---|
 | `zmx.kill requires an explicit --target`, `… requires --pane left\|right`, `… requires --force`, `… needs a session id; 'active' is not accepted`, `… needs a window id; 'active' is not accepted` | the same under `live.kill` |
+| `zmx.kill.pane requires --pane-id`, and the `zmx.kill` refusals under `zmx.kill.pane` | the same under `live.kill.pane` |
 | `zmx.screen requires a daemon name` | `live.screen requires a daemon name` |
 | `zmx.reset requires --force`, `… requires Live sessions mode both configured and active for this launch`, `… could not read the live session list`, `… refused: the pane inventory is incomplete`, `… found no live session to reset` | the same under `live.reset` (and `live.reset is not supported on this platform`, the build's own) |
 | `zmx.present requires a session` | `live.present requires a session` |
@@ -644,6 +645,8 @@ it no longer does:
 | `--width/--height are not supported for an overlay this Mac shows for another Mac; resize it on that Mac` | the same refusal naming “this computer”, “another computer” and “that computer” on every ngterm platform |
 | `infocmp exited N: …` (`terminfo install`, the local dump failing) | `could not read <file>: <reason>`: the CLI decompiles the staged compiled entry itself on every OS (`ngterm-ctl`'s `terminfo/source.rs`, a port of ncurses' entry reader and `infocmp -x`'s layout), since Windows has no `infocmp` |
 | `the agterm on HOST is too old to open clicked files` (a forwarded click's `originTooOld` panel) | the same text naming `ngterm` (`ngterm-core`'s `remote/link_click.rs`) |
+| `the agterm on HOST is too old for this`, `the agterm on HOST is too old to restart a pane from here` (a request on an attached row sent to its origin) | the same texts naming `ngterm` (`ngterm-core`'s `remote/attached.rs`, `remote/attached_route.rs`) |
+| `agterm-server keeps every pane running` (`session.restore` on a row attached from a headless origin) | the same refusal naming `ngterm-headless` (`ngterm-core`'s `remote/attached_route.rs`) |
 | `catalog.subscribe is served only by agterm-server`, `catalog.op is served only by agterm-server`, `operation receipts are served only by agterm-server` | the same refusals naming `ngterm-headless`, this build's server (`ngterm-core`'s `commands/catalog.rs` and `dispatch.rs`) |
 | `HOST runs agterm V without a catalog, a Mac app rather than agterm-server; a remote window needs agterm-server` (a remote window's refusal) | `HOST runs ngterm V without a catalog, an app with windows rather than ngterm-headless; a remote window needs ngterm-headless`: an app with windows runs on every platform; a window onto an `agterm:HOST` pin keeps upstream's words (`ngterm-core`'s `remote/catalog/stream.rs`) |
 | `NAME is not available on agterm-server: it drives a window on the Mac showing it` | `NAME is not available on ngterm-headless: it drives a window on the machine showing it` (`ngterm-core`'s `commands/headless.rs`) |

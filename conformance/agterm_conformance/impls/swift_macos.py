@@ -129,6 +129,7 @@ ZMX_TEXTS: Mapping[str, str] = {
     f"{GROUP}.kill requires --force": "zmx.kill requires --force",
     f"{GROUP}.kill needs a session id; 'active' is not accepted": "zmx.kill needs a session id; 'active' is not accepted",
     f"{GROUP}.kill needs a window id; 'active' is not accepted": "zmx.kill needs a window id; 'active' is not accepted",
+    f"{GROUP}.kill.pane requires --pane-id": "zmx.kill.pane requires --pane-id",
     f"{GROUP}.screen requires a daemon name": "zmx.screen requires a daemon name",
     f"{GROUP}.reset requires --force": "zmx.reset requires --force",
     f"{GROUP}.present requires a session": "zmx.present requires a session",

@@ -23,6 +23,8 @@ pub const TOO_OLD_FOR_COMPANION_MOVES: &str = "error: the running app is too old
 pub const TOO_OLD_FOR_COMPANION_PROMOTION: &str = "error: the running app is too old for companion promotion";
 pub const TOO_OLD_FOR_TEXT_PASTE: &str = "error: the running app is too old for text paste";
 pub const TOO_OLD_FOR_SESSION_UNDO: &str = "error: the running app is too old for session undo";
+pub const TOO_OLD_FOR_TERMINATE: &str = "error: the running app is too old for terminate";
+pub const TOO_OLD_FOR_PINNED_KILL: &str = "error: the running app is too old for a pinned pane kill";
 
 /// Whether `response` is the refusal an app predating `command` gives: it could not decode the command, so it refused
 /// the request before doing anything. Every other error is the server's own.

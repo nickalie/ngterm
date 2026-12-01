@@ -1,0 +1,400 @@
+//! A row attached from another machine runs its lifecycle on its origin (upstream's
+//! `ControlServerAttachedForwardTests.swift`): `session.terminate`, `session.restart`, `live.kill`, `live.kill.pane` and
+//! `session.restore` run once through the origin's `ngtermctl`, a request the dispatcher refuses on its own arguments
+//! never leaves this machine, and a terminate closes here only the rows the origin reports closed.
+
+use std::collections::VecDeque;
+use std::sync::{Arc, Mutex};
+use std::time::Duration;
+
+use ngterm_proto::command::{LiveCmd, SessionCmd};
+use ngterm_proto::{Args, Command, Response};
+use serde_json::{Value, json};
+use uuid::Uuid;
+
+use super::viewer::{Viewer, headless_viewer_built, viewer_with};
+use super::{args, failure, wire};
+use crate::pane_env::uuid_string;
+use crate::remote::attached_route::RESTART_RESPAWN_KIND;
+use crate::remote::tree::{RemoteCommandResult, RemoteCommandRunner};
+
+const ORIGIN_SESSION: &str = "0A0B0C0D-0000-0000-0000-00000000000A";
+
+/// Answers each ssh call with the next scripted reply, recording the remote command line.
+#[derive(Default)]
+struct Script {
+    replies: Mutex<VecDeque<RemoteCommandResult>>,
+    lines: Mutex<Vec<String>>,
+}
+
+impl RemoteCommandRunner for Script {
+    fn run(&self, argv: &[String], _deadline: Duration) -> RemoteCommandResult {
+        self.lines
+            .lock()
+            .unwrap()
+            .push(argv.last().cloned().unwrap_or_default());
+        self.replies.lock().unwrap().pop_front().unwrap_or(RemoteCommandResult {
+            status: 255,
+            stdout: String::new(),
+            stderr: String::new(),
+        })
+    }
+}
+
+impl Script {
+    fn lines(&self) -> Vec<String> {
+        self.lines.lock().unwrap().clone()
+    }
+}
+
+fn printed(body: &Value) -> RemoteCommandResult {
+    RemoteCommandResult {
+        status: 0,
+        stdout: body.to_string(),
+        stderr: String::new(),
+    }
+}
+
+/// A split row attached from `origin`, its stream up with the origin's hello listing `kinds`, every later ssh call
+/// answered from `replies`.
+fn attached(viewer: Viewer, kinds: &[&str], replies: Vec<RemoteCommandResult>) -> (Viewer, Arc<Script>) {
+    let mut viewer = viewer;
+    viewer.connect_listing(kinds, &json!({}));
+    let script = Arc::new(Script {
+        replies: Mutex::new(replies.into()),
+        ..Script::default()
+    });
+    viewer.fixture.core.set_remote_runner(script.clone());
+    (viewer, script)
+}
+
+fn restartable(replies: Vec<RemoteCommandResult>) -> (Viewer, Arc<Script>) {
+    attached(viewer_with(true), &["layout", RESTART_RESPAWN_KIND], replies)
+}
+
+fn local_panes(viewer: &Viewer) -> (Uuid, Uuid) {
+    let row = viewer.session();
+    (row.pane_identity, row.split_pane_identity.unwrap())
+}
+
+fn send(viewer: &mut Viewer, cmd: Command, edit: impl FnOnce(&mut Args)) -> Response {
+    let row = wire(viewer.session);
+    viewer.fixture.send(cmd, Some(&row), args(edit))
+}
+
+/// Whether `line` carries `words` in order as the origin's CLI reads them, each quoted for its `/bin/sh -c` line.
+fn carries(line: &str, words: &[&str]) -> bool {
+    let quoted: Vec<String> = words.iter().map(|word| format!("'\\''{word}'\\''")).collect();
+    line.contains(&quoted.join(" "))
+}
+
+// MARK: - restart
+
+#[test]
+fn a_restart_runs_on_the_origin_with_its_pane_token_and_answers_with_this_machines_pane() {
+    let (mut viewer, script) = restartable(Vec::new());
+    let origin_left_pane = uuid_string(viewer.origin.0);
+    let reply = json!({"ok": true, "result": {"id": ORIGIN_SESSION,
+        "restart": {"paneID": origin_left_pane, "oldPid": 10, "newPid": 11}}});
+    script.replies.lock().unwrap().push_back(printed(&reply));
+    let (left, _) = local_panes(&viewer);
+    let response = send(&mut viewer, Command::Session(SessionCmd::Restart), |a| {
+        a.pane_id = Some(uuid_string(left));
+        a.command = Some("-v top".to_owned());
+    });
+    assert!(response.ok, "{response:?}");
+    let result = response.result.unwrap();
+    assert_eq!(result["id"], json!(wire(viewer.session)));
+    assert_eq!(result["restart"]["paneID"], json!(uuid_string(left)));
+    assert_eq!(
+        (result["restart"]["oldPid"].clone(), result["restart"]["newPid"].clone()),
+        (json!(10), json!(11))
+    );
+    let lines = script.lines();
+    assert_eq!(lines.len(), 1, "{lines:?}");
+    assert!(
+        carries(
+            &lines[0],
+            &[
+                "session",
+                "restart",
+                "--target",
+                ORIGIN_SESSION,
+                "--pane-id",
+                &origin_left_pane,
+                "--command=-v top"
+            ]
+        ),
+        "{lines:?}"
+    );
+}
+
+#[test]
+fn a_restart_needs_an_origin_that_publishes_the_respawn_and_sends_nothing_otherwise() {
+    let (mut viewer, script) = attached(viewer_with(true), &["layout"], Vec::new());
+    let response = send(&mut viewer, Command::Session(SessionCmd::Restart), |a| {
+        a.pane = Some("left".to_owned());
+    });
+    assert_eq!(
+        response,
+        failure("the ngterm on origin is too old to restart a pane from here")
+    );
+    assert!(script.lines().is_empty());
+}
+
+#[test]
+fn a_restart_refused_on_its_arguments_or_an_unknown_token_never_leaves_this_machine() {
+    let (mut viewer, script) = restartable(Vec::new());
+    let unnamed = send(&mut viewer, Command::Session(SessionCmd::Restart), |_| {});
+    assert_eq!(unnamed, failure("session.restart requires --pane-id or --pane"));
+    let token = uuid_string(Uuid::new_v4());
+    let unknown = send(&mut viewer, Command::Session(SessionCmd::Restart), |a| {
+        a.pane = Some("left".to_owned());
+        a.pane_id = Some(token.clone());
+    });
+    assert_eq!(unknown, failure(&format!("unknown pane id: {token}")));
+    assert!(script.lines().is_empty());
+}
+
+#[test]
+fn an_origin_that_gives_no_answer_leaves_the_outcome_unknown_and_is_not_asked_again() {
+    let (mut viewer, script) = restartable(vec![RemoteCommandResult {
+        status: 255,
+        stdout: String::new(),
+        stderr: "ssh: timeout".to_owned(),
+    }]);
+    let response = send(&mut viewer, Command::Session(SessionCmd::Restart), |a| {
+        a.pane = Some("right".to_owned());
+    });
+    assert_eq!(
+        response,
+        failure("origin gave no answer (ssh: timeout); whether the pane was restarted there is unknown")
+    );
+    assert_eq!(script.lines().len(), 1);
+}
+
+// MARK: - kill
+
+#[test]
+fn a_kill_sends_the_role_and_token_the_pane_holds_on_the_origin() {
+    let ok = json!({"ok": true, "result": {"id": ORIGIN_SESSION, "text": "killed x", "pane": "right"}});
+    let (mut viewer, script) = attached(viewer_with(true), &["layout"], vec![printed(&ok), printed(&ok)]);
+    let (_, right) = local_panes(&viewer);
+    let origin_right = uuid_string(viewer.origin.1);
+    let pinned = send(&mut viewer, Command::Live(LiveCmd::KillPane), |a| {
+        (a.pane, a.force, a.pane_id) = (Some("right".to_owned()), Some(true), Some(uuid_string(right)));
+    });
+    assert_eq!(
+        pinned.result.as_ref().unwrap()["id"],
+        json!(wire(viewer.session)),
+        "{pinned:?}"
+    );
+    let plain = send(&mut viewer, Command::Live(LiveCmd::Kill), |a| {
+        (a.pane, a.force) = (Some("bottom".to_owned()), Some(true));
+    });
+    assert!(plain.ok, "{plain:?}");
+    let lines = script.lines();
+    for line in &lines {
+        assert!(
+            carries(
+                line,
+                &[
+                    "live",
+                    "kill",
+                    "--target",
+                    ORIGIN_SESSION,
+                    "--pane",
+                    "right",
+                    "--pane-id",
+                    &origin_right,
+                    "--force"
+                ]
+            ),
+            "{lines:?}"
+        );
+    }
+    assert_eq!(lines.len(), 2);
+}
+
+#[test]
+fn a_pinned_kill_whose_token_is_not_that_pane_is_refused_here() {
+    let (mut viewer, script) = attached(viewer_with(true), &["layout"], Vec::new());
+    let (left, _) = local_panes(&viewer);
+    let response = send(&mut viewer, Command::Live(LiveCmd::KillPane), |a| {
+        (a.pane, a.force, a.pane_id) = (Some("right".to_owned()), Some(true), Some(uuid_string(left)));
+    });
+    assert_eq!(
+        response,
+        failure(&format!(
+            "pane {} is no longer the right pane; nothing was killed",
+            uuid_string(left)
+        ))
+    );
+    let unforced = send(&mut viewer, Command::Live(LiveCmd::Kill), |a| {
+        a.pane = Some("left".to_owned());
+    });
+    assert_eq!(unforced, failure("live.kill requires --force"));
+    assert!(script.lines().is_empty());
+}
+
+// MARK: - restore
+
+#[test]
+fn a_restore_pin_goes_to_the_origins_pane_with_its_line_after_the_operands_marker() {
+    let ok = json!({"ok": true, "result": {"id": ORIGIN_SESSION}});
+    let (mut viewer, script) = attached(viewer_with(true), &["layout"], vec![printed(&ok), printed(&ok)]);
+    let origin_left = uuid_string(viewer.origin.0);
+    let set = send(&mut viewer, Command::Session(SessionCmd::Restore), |a| {
+        a.mode = Some("set".to_owned());
+        a.command = Some("-x run".to_owned());
+    });
+    assert!(set.ok, "{set:?}");
+    let clear = send(&mut viewer, Command::Session(SessionCmd::Restore), |a| {
+        a.mode = Some("clear".to_owned());
+    });
+    assert!(clear.ok, "{clear:?}");
+    let lines = script.lines();
+    assert!(
+        carries(
+            &lines[0],
+            &[
+                "session",
+                "restore",
+                "--target",
+                ORIGIN_SESSION,
+                "--pane-id",
+                &origin_left
+            ]
+        ),
+        "{lines:?}"
+    );
+    assert!(carries(&lines[0], &["--json", "--", "-x run"]), "{lines:?}");
+    assert!(
+        carries(
+            &lines[1],
+            &[
+                "session",
+                "restore",
+                "--target",
+                ORIGIN_SESSION,
+                "--pane-id",
+                &origin_left,
+                "--clear"
+            ]
+        ),
+        "{lines:?}"
+    );
+}
+
+#[test]
+fn a_headless_origin_keeps_every_pane_running_so_a_restore_is_refused_here() {
+    let (mut viewer, script) = attached(headless_viewer_built(true), &["layout"], Vec::new());
+    let response = send(&mut viewer, Command::Session(SessionCmd::Restore), |a| {
+        a.mode = Some("none".to_owned());
+    });
+    assert_eq!(response, failure("ngterm-headless keeps every pane running"));
+    let bad = send(&mut viewer, Command::Session(SessionCmd::Restore), |a| {
+        a.mode = Some("sometimes".to_owned());
+    });
+    assert_eq!(bad, failure("invalid restore mode: sometimes (set|none|clear)"));
+    assert!(script.lines().is_empty());
+}
+
+// MARK: - terminate
+
+#[test]
+fn a_terminate_closes_here_only_the_rows_the_origin_reports_closed() {
+    let reply = json!({"ok": true, "result": {"affected": 1, "closed": [ORIGIN_SESSION]}});
+    let (mut viewer, script) = attached(viewer_with(true), &["layout"], vec![printed(&reply)]);
+    let row = viewer.session;
+    let response = send(&mut viewer, Command::Session(SessionCmd::Terminate), |_| {});
+    assert_eq!(
+        response.result.clone().unwrap(),
+        json!({"affected": 1, "closed": [wire(row)]}),
+        "{response:?}"
+    );
+    assert!(response.ok);
+    assert!(viewer.fixture.store().session(row).is_none());
+    let lines = script.lines();
+    assert!(
+        carries(&lines[0], &["session", "close", "--target", ORIGIN_SESSION]),
+        "{lines:?}"
+    );
+    assert!(!lines[0].contains("--undoable"));
+}
+
+#[test]
+fn a_terminate_the_origin_did_not_confirm_keeps_the_row_and_says_why() {
+    let (mut viewer, _script) = attached(
+        viewer_with(true),
+        &["layout"],
+        vec![printed(&json!({"ok": false, "error": "no such session"}))],
+    );
+    let row = viewer.session;
+    let response = send(&mut viewer, Command::Session(SessionCmd::Terminate), |a| {
+        a.undoable = Some(true);
+    });
+    assert!(!response.ok);
+    assert_eq!(response.error.as_deref(), Some("no such session"));
+    assert_eq!(
+        response.result.unwrap(),
+        json!({"affected": 0, "undoable": false, "closed": []})
+    );
+    assert!(viewer.fixture.store().session(row).is_some());
+}
+
+#[test]
+fn a_terminate_of_a_local_row_closes_it_as_a_close_does() {
+    let mut viewer = viewer_with(false);
+    let workspace = viewer.fixture.workspace;
+    let local = viewer.fixture.add_session(workspace);
+    let response = viewer.fixture.send(
+        Command::Session(SessionCmd::Terminate),
+        Some(&wire(local)),
+        Args::default(),
+    );
+    assert_eq!(
+        response.result.unwrap(),
+        json!({"id": wire(local), "closed": [wire(local)]})
+    );
+    assert!(viewer.fixture.store().session(local).is_none());
+    let empty = viewer.fixture.send(
+        Command::Session(SessionCmd::Terminate),
+        None,
+        args(|a| a.targets = Some(Vec::new())),
+    );
+    assert_eq!(empty, failure("session.terminate requires at least one --target"));
+}
+
+/// End Session from a row's menu closes the rows, in any window, of the sessions its origin reports ended.
+#[test]
+fn end_session_closes_the_rows_the_origin_reports_closed() {
+    let reply = json!({"ok": true, "result": {"id": ORIGIN_SESSION, "closed": [ORIGIN_SESSION]}});
+    let (mut viewer, _script) = attached(viewer_with(false), &["layout"], vec![printed(&reply)]);
+    let (row, window, workspace) = (viewer.session, viewer.fixture.window, viewer.fixture.workspace);
+    let binding = viewer.session().remote_presentation().unwrap().binding.clone();
+    let store = viewer.fixture.store_mut().unwrap();
+    let twin = store
+        .add_session(
+            workspace,
+            crate::model::NewSession {
+                remote_host: Some("origin".to_owned()),
+                ..crate::model::NewSession::at_cwd("/tmp")
+            },
+        )
+        .unwrap();
+    store.bind_remote(binding, twin);
+    let local = viewer.fixture.add_session(workspace);
+    assert!(viewer.fixture.core.begin_end_remote_session(window, row));
+    let deadline = std::time::Instant::now() + Duration::from_secs(10);
+    while viewer.fixture.store().session(row).is_some() {
+        assert!(std::time::Instant::now() < deadline, "the row stayed open");
+        std::thread::sleep(Duration::from_millis(5));
+        viewer.fixture.core.advance_end_flows();
+    }
+    assert!(
+        viewer.fixture.store().session(twin).is_none(),
+        "the other row of that session"
+    );
+    assert!(viewer.fixture.store().session(local).is_some());
+}

@@ -1044,7 +1044,6 @@ mod tests {
         let mut core = core();
         let before = core.dispatch(&Request::new(Command::Tree));
         for name in [
-            "session.terminate",
             "session.undo",
             "session.remote.new",
             "session.companion.move",
@@ -1053,7 +1052,6 @@ mod tests {
             "session.overlay.files",
             "session.overlay.expand",
             "update.check",
-            "live.kill.pane",
         ] {
             let response = core.dispatch(&Request::new(name.parse().unwrap()));
             assert_eq!(

@@ -450,3 +450,29 @@ fn companion_entries_naming_each_other_their_parent_lack_a_parent_and_do_not_reo
     }
     assert_eq!(library.recent_closed_items().len(), 2);
 }
+
+/// Upstream's `closeExactly`: a terminate closes only the sessions its origin reported; a companion it kept stays,
+/// top-level, where it was.
+#[test]
+fn closing_exactly_keeps_a_companion_left_out_at_top_level() {
+    let mut group = Group::new();
+    let ids: std::collections::HashSet<Uuid> = [group.parent, group.first].into_iter().collect();
+    let closed = group.store.close_exactly(&ids);
+    assert_eq!(closed, [group.parent, group.first]);
+    assert_eq!(group.order(), [group.second, group.after]);
+    assert_eq!(group.store.session(group.second).unwrap().parent_id(), None);
+
+    let mut whole = Group::new();
+    let all: std::collections::HashSet<Uuid> = [whole.parent, whole.first, whole.second].into_iter().collect();
+    let mut closed = whole.store.close_exactly(&all);
+    closed.sort();
+    let mut expected = vec![whole.parent, whole.first, whole.second];
+    expected.sort();
+    assert_eq!(closed, expected);
+    assert_eq!(whole.order(), [whole.after]);
+
+    let mut lone = Group::new();
+    let companion: std::collections::HashSet<Uuid> = [lone.second].into_iter().collect();
+    assert_eq!(lone.store.close_exactly(&companion), [lone.second]);
+    assert_eq!(lone.order(), [lone.parent, lone.first, lone.after]);
+}
