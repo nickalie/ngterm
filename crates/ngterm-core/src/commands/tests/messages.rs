@@ -764,3 +764,21 @@ fn a_server_scratch_reads_back_its_address_and_count_on_the_session() {
         "a closed session takes its server scratch's mail"
     );
 }
+
+#[test]
+fn a_closed_session_takes_its_server_scratchs_mail_without_its_surface() {
+    let (mut f, id, panes) = fixture();
+    let scratch = panes[2];
+    f.store_mut().unwrap().session_mut(id).unwrap().scratch_identity = Some(scratch);
+    send(&mut f, vec![address(id, scratch)]);
+    f.store_mut()
+        .unwrap()
+        .session_mut(id)
+        .unwrap()
+        .pane_slot_mut(StatusPane::Scratch)
+        .take();
+    assert_eq!(pending(&f, panes), [0, 0, 1]);
+
+    f.store_mut().unwrap().close_session(id).unwrap();
+    assert_eq!(pending(&f, panes), [0, 0, 0]);
+}

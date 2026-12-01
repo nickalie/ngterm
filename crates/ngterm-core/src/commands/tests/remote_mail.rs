@@ -201,3 +201,19 @@ fn an_attached_rows_tree_reads_the_origins_counts_through_its_panes() {
         "an origin that sends no counts clears them"
     );
 }
+
+#[test]
+fn a_stream_that_leaves_connected_clears_the_origins_counts() {
+    let mut viewer = viewer_with(false);
+    let left = viewer.origin.0;
+    viewer.connect(
+        &json!({"layout": {"panes": [wire(left)], "primary": wire(left), "shown": false},
+        "mail": {"panes": {wire(left): 2}}}),
+    );
+    assert_eq!(pending(&mut viewer, "left"), json!(2));
+
+    let key = viewer.link().0.borrow().key.unwrap();
+    viewer.fixture.core.viewer_closed(key, "gone");
+    viewer.fixture.core.commit();
+    assert_eq!(pending(&mut viewer, "left"), Value::Null);
+}

@@ -2275,7 +2275,6 @@ mod tests {
         }
     }
 
-    /// Upstream's `aSizedFrameFromAnOriginWithoutPointSizesDecodesWithNone`, for each sized wire shape.
     /// Upstream's `aMessageFrameCarriesPaneSenderAndIDButNoBody`.
     #[test]
     fn a_message_frame_carries_pane_sender_and_id_but_no_body() {
@@ -2350,6 +2349,7 @@ mod tests {
         assert!(encoded["snapshot"].get("mail").is_none(), "{encoded}");
     }
 
+    /// Upstream's `aSizedFrameFromAnOriginWithoutPointSizesDecodesWithNone`, for each sized wire shape.
     #[test]
     fn old_sized_frames_decode_without_points_and_omit_absent_axes() {
         for (kind, key, payload) in sized_frames() {

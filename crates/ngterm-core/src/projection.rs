@@ -141,9 +141,7 @@ fn surface_pane_identity(session: &Session, kind: &str) -> Option<Uuid> {
     match kind {
         "left" => Some(session.pane_identity),
         "right" => session.split_pane_identity,
-        "scratch" => session
-            .scratch_identity
-            .or_else(|| session.catalog_scratch.map(|scratch| scratch.identity)),
+        "scratch" => session.mail_scratch_identity(),
         _ => None,
     }
 }

@@ -772,8 +772,9 @@ impl Core {
     }
 
     /// Brings the viewers in line with the model after a mutation, on every commit: the remote overlays the model
-    /// closed and the jobs that ended, a withdrawn HUD, and each watched session's status, context, info, name, layout
-    /// and (for the viewers that list it) each pane's agent where they changed since its viewers last got them.
+    /// closed and the jobs that ended, a withdrawn HUD, and each watched session's status, context, info, name, layout,
+    /// mail counts and (for the viewers that list it) each pane's agent where they changed since its viewers last got
+    /// them.
     pub(crate) fn sync_presentation(&mut self) {
         self.settle_remote_overlays();
         self.drop_orphaned_presentation_streams();

@@ -333,6 +333,9 @@ and how this build does it where the OS matters:
   `NGTERM_SESSION_ID`/`NGTERM_PANE_ID` pair. Mail stays with its pane through swaps, is not saved, and is discarded
   when that pane closes or restarts. Reads repeat until acknowledged; `read --ack` consumes one bounded batch,
   `read --wait --timeout SEC` exits 124 on timeout. The tree reports nonzero `pendingMessages`; `message` events omit bodies.
+  Across machines (v0.43): attached and remote-window rows show the origin's unread counts, and a session node
+  reports `scratchPaneID` and `scratchPendingMessages` for its server scratch. A send from this machine to the panes
+  of a remote row is refused with the detail `remote session`.
 - Agent mail (this build's own): with the agent-status hooks installed, mail sent to a pane running Claude Code or
   Codex reaches the agent by itself (`ngtermctl agent mail`, run by the hooks): after each tool call, at the end of a
   turn (which then goes on), with Codex's next prompt, and an idle Claude Code is woken by an `asyncRewake` waiter.

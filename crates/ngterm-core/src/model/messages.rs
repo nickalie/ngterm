@@ -126,9 +126,7 @@ impl AppStore {
     /// The server scratch's mail address and unacked count (upstream's `scratchPaneID`, `scratchPendingMessages`): on
     /// the server its own scratch, on a remote window's row the scratch its server runs.
     pub(crate) fn scratch_mail(&self, session: &Session) -> (Option<String>, Option<usize>) {
-        let scratch = session
-            .scratch_identity
-            .or_else(|| session.catalog_scratch.map(|scratch| scratch.identity));
+        let scratch = session.mail_scratch_identity();
         let token = scratch.map(uuid_string);
         let count = self.pending_messages(session, scratch, token.as_deref());
         (token, count)

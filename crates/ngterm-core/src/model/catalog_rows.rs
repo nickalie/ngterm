@@ -47,6 +47,14 @@ impl Session {
     pub fn presents_catalog(&self) -> bool {
         !self.ended || self.catalog_scratch.is_some()
     }
+
+    /// The server scratch's mail address: the scratch this session runs, or on a remote window's row the scratch its
+    /// server runs.
+    #[must_use]
+    pub(crate) fn mail_scratch_identity(&self) -> Option<Uuid> {
+        self.scratch_identity
+            .or_else(|| self.catalog_scratch.map(|scratch| scratch.identity))
+    }
 }
 
 impl AppStore {

@@ -414,9 +414,9 @@ impl AppStore {
     }
 
     /// Moves the stream's state (upstream's `setRemoteConnection`). Leaving `connected` withdraws what the bridge put on
-    /// the row: the mirrored context, a bridged status, a bridged HUD and a replica ask, since the origin takes a
-    /// handed-over ask back when the stream goes. Whether the stream left `connected`, so the caller orphans the
-    /// replica overlays.
+    /// the row: the mirrored context and info, the mail counts, a bridged status, a bridged HUD and a replica ask,
+    /// since the origin takes a handed-over ask back when the stream goes. Whether the stream left `connected`, so the
+    /// caller orphans the replica overlays.
     pub fn set_remote_connection(&mut self, connection: RemoteConnection, id: Uuid) -> bool {
         let Some(state) = self
             .session_mut(id)
