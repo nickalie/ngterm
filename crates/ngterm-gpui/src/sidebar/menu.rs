@@ -97,6 +97,11 @@ impl MenuContext {
     fn remote_window(&self) -> bool {
         self.remote.is_some()
     }
+
+    /// Flag and tint are the server's and it cannot be asked now (upstream's `marksBlocked`).
+    fn marks_blocked(&self) -> bool {
+        self.remote.as_ref().is_some_and(RemoteWindowFacts::marks_blocked)
+    }
 }
 
 /// What a menu item does.
@@ -233,10 +238,10 @@ pub fn session_menu(context: &MenuContext, clicked: Uuid, reveal_enabled: impl F
         (false, true) => "Unflag Sessions",
         (false, false) => "Flag Sessions",
     };
-    menu.push(MenuEntry::Item(MenuItem::new(
-        flag,
-        MenuAction::ToggleFlags(targets.clone()),
-    )));
+    menu.push(MenuEntry::Item(MenuItem {
+        enabled: !context.marks_blocked(),
+        ..MenuItem::new(flag, MenuAction::ToggleFlags(targets.clone()))
+    }));
     menu.push(session_tint_submenu(context, &targets));
     if single && let Some(facts) = context.sessions.get(&clicked) {
         menu.push(MenuEntry::Item(MenuItem {
@@ -392,7 +397,7 @@ pub fn workspace_menu(context: &MenuContext, id: Uuid, expanded: bool) -> Vec<Me
         MenuEntry::Separator,
         // every session of the workspace, the ones the flagged tree layout hides included
         MenuEntry::Item(MenuItem {
-            enabled: has_sessions,
+            enabled: has_sessions && !context.marks_blocked(),
             ..MenuItem::new(
                 if all_flagged {
                     "Unflag All Sessions"
@@ -402,11 +407,9 @@ pub fn workspace_menu(context: &MenuContext, id: Uuid, expanded: bool) -> Vec<Me
                 MenuAction::ToggleWorkspaceFlags(id),
             )
         }),
-        tint_submenu(
-            &[facts.and_then(|facts| facts.tint)],
-            context.tint_placement,
-            |choice| MenuAction::TintWorkspace { workspace: id, choice },
-        ),
+        tint_submenu(&[facts.and_then(|facts| facts.tint)], context, |choice| {
+            MenuAction::TintWorkspace { workspace: id, choice }
+        }),
         MenuEntry::Separator,
         // a remote window detaches any shown workspace, its last one too (upstream's `canCloseWorkspace`)
         MenuEntry::Item(MenuItem {
@@ -422,7 +425,7 @@ fn session_tint_submenu(context: &MenuContext, targets: &[Uuid]) -> MenuEntry {
         .iter()
         .map(|id| context.sessions.get(id).and_then(|facts| facts.tint))
         .collect();
-    tint_submenu(&tints, context.tint_placement, |choice| MenuAction::Tint {
+    tint_submenu(&tints, context, |choice| MenuAction::Tint {
         sessions: targets.to_vec(),
         choice,
     })
@@ -431,12 +434,14 @@ fn session_tint_submenu(context: &MenuContext, targets: &[Uuid]) -> MenuEntry {
 /// The Tint submenu (upstream's `tintMenuItem`): None and the twelve colors with their swatches, a checked "Custom
 /// #rrggbb" entry while every target shares one hex (the menu has no picker: a hex comes from the control API), then
 /// Show On's placements, enabled only while every target is tinted. An entry is checked only when every target shares
-/// it; an untinted target counts as on `placement`, the last Show On pick, which a color from here starts it on.
+/// it; an untinted target counts as on the last Show On pick, which a color from here starts it on. Every entry is off
+/// while the tint is a server's that cannot be asked.
 fn tint_submenu(
     current: &[Option<SidebarTint>],
-    placement: TintParts,
+    context: &MenuContext,
     action: impl Fn(TintChoice) -> MenuAction,
 ) -> MenuEntry {
+    let placement = context.tint_placement;
     let colors: Vec<Option<TintValue>> = current.iter().map(|tint| tint.map(SidebarTint::color)).collect();
     let shared = |color: Option<TintValue>| !colors.is_empty() && colors.iter().all(|each| *each == color);
     let swatched = |label: String, value: TintValue| {
@@ -479,6 +484,13 @@ fn tint_submenu(
             checked: placed(parts),
             ..MenuItem::new(title, action(TintChoice::Parts(parts)))
         }));
+    }
+    if context.marks_blocked() {
+        for item in &mut items {
+            if let MenuEntry::Item(item) = item {
+                item.enabled = false;
+            }
+        }
     }
     MenuEntry::Submenu {
         label: "Tint".to_owned(),
@@ -662,6 +674,42 @@ mod tests {
         assert!(
             labels(&menu).contains(&"Close Session".to_owned()),
             "a detach needs no server"
+        );
+    }
+
+    /// Upstream's `marksBlocked` (#999): flag and tint a server keeps are off while it cannot be asked; a server
+    /// predating them leaves both to this machine, offline too.
+    #[test]
+    fn a_remote_windows_flag_and_tint_are_off_while_a_server_that_keeps_them_is_offline() {
+        let marked = |connected: bool, on_server: bool| {
+            let (mut context, [one, _], [a, ..]) = remote_context(connected);
+            if let Some(remote) = context.remote.as_mut() {
+                remote.marks_on_server = on_server;
+            }
+            let row = session_menu(&context, a, |_| true);
+            let workspace = workspace_menu(&context, one, true);
+            let flag = labels(&row).into_iter().find(|label| label.contains("Flag")).unwrap();
+            let all = labels(&workspace)
+                .into_iter()
+                .find(|label| label.contains("Flag All"))
+                .unwrap();
+            let tint_off = row.iter().any(|entry| {
+                matches!(entry, MenuEntry::Submenu { label, items } if label == "Tint"
+                    && items.iter().all(|item| !matches!(item, MenuEntry::Item(item) if item.enabled)))
+            });
+            (flag, all, tint_off)
+        };
+        assert_eq!(
+            marked(false, true),
+            ("(Flag)".to_owned(), "(Flag All Sessions)".to_owned(), true)
+        );
+        assert_eq!(
+            marked(true, true),
+            ("Flag".to_owned(), "Flag All Sessions".to_owned(), false)
+        );
+        assert_eq!(
+            marked(false, false),
+            ("Flag".to_owned(), "Flag All Sessions".to_owned(), false)
         );
     }
 
