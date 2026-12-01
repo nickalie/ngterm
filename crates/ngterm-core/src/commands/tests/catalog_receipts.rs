@@ -79,6 +79,45 @@ fn mode(mode: &str) -> Args {
 
 const SESSION_NEW: Command = Command::Session(SessionCmd::New);
 
+type Step = (Command, String, Args, &'static str);
+
+/// The served mark commands, each a catalog change of its own.
+fn mark_steps(session: &str, workspace: &str) -> Vec<Step> {
+    let tint = |color: &str| {
+        let color = color.to_owned();
+        args(move |a| {
+            a.mode = Some("set".into());
+            a.tint = Some(color);
+        })
+    };
+    vec![
+        (
+            Command::Session(SessionCmd::Flag),
+            session.to_owned(),
+            mode("on"),
+            "flag",
+        ),
+        (
+            Command::Session(SessionCmd::Tint),
+            session.to_owned(),
+            tint("red"),
+            "tint",
+        ),
+        (
+            Command::Workspace(WorkspaceCmd::Flag),
+            workspace.to_owned(),
+            mode("off"),
+            "ws-flag",
+        ),
+        (
+            Command::Workspace(WorkspaceCmd::Tint),
+            workspace.to_owned(),
+            tint("green"),
+            "ws-tint",
+        ),
+    ]
+}
+
 /// Upstream's `everyStructuralCommandAnswersAppliedAtTheRevisionItsChangeReached`.
 #[test]
 fn every_structural_command_answers_applied_at_the_revision_its_change_reached() {
@@ -94,7 +133,7 @@ fn every_structural_command_answers_applied_at_the_revision_its_change_reached()
         .to_owned();
     let session = |cmd| Command::Session(cmd);
     let workspace_cmd = |cmd| Command::Workspace(cmd);
-    let steps: Vec<(Command, String, Args, &str)> = vec![
+    let mut steps: Vec<Step> = vec![
         (session(SessionCmd::Rename), id.clone(), named("build"), "rename"),
         (session(SessionCmd::Split), id.clone(), mode("on"), "split"),
         (
@@ -135,6 +174,8 @@ fn every_structural_command_answers_applied_at_the_revision_its_change_reached()
             "ws-delete",
         ),
     ];
+    let close = steps.iter().position(|step| step.3 == "close").unwrap();
+    steps.splice(close..close, mark_steps(&id, &ws));
     let mut replies = vec![created, workspace];
     for (cmd, target, base, op) in steps {
         replies.push(serve(&mut f, cmd, Some(&target), base, op));

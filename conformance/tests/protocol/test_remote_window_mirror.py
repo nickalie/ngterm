@@ -705,8 +705,8 @@ def test_flag_tint_and_the_creation_options_in_a_remote_window_run_on_the_server
     remote_origin, remote_viewer, mirror
 ):
     """Upstream's #999 option parity: a remote window sends `session new --workspace-name --create-workspace --tint`,
-    flag and tint, which the server keeps and the window reads back, `workspace new --collapsed`, folded on this
-    machine only, and a batch close, as one server command each."""
+    flag and tint, which the server keeps and the window reads back, `workspace new --collapsed`, which folds the
+    workspace on the server too, and a batch close, as one server command each."""
     origin, viewer = Ctl(remote_origin.instance), remote_viewer
     window, _ = mirror
     made = assert_ok(ssh_bound_request(
@@ -736,7 +736,7 @@ def test_flag_tint_and_the_creation_options_in_a_remote_window_run_on_the_server
         folded = assert_ok(ssh_bound_request(viewer, "workspace.new", window=window, name="folded", collapsed=True))["id"]
         tree = _settled(viewer, window, origin, lambda tree, _: _workspace(tree, "folded") is not None)
         assert _workspace(tree, "folded").get("collapsed") is True
-        assert "collapsed" not in _workspace(origin.tree(), "folded"), "a fold is each machine's own"
+        assert _workspace(origin.tree(), "folded").get("collapsed") is True, "the option goes to the server"
 
         other = assert_ok(ssh_bound_request(viewer, "session.new", window=window, name="other"))["id"]
         _settled(viewer, window, origin, lambda tree, _: other in session_ids(tree))

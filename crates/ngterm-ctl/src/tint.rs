@@ -128,6 +128,9 @@ pub struct SessionTint {
 
     #[command(flatten)]
     options: ClientOptions,
+
+    #[command(flatten)]
+    operation: crate::catalog::OperationOptions,
 }
 
 impl RequestCommand for SessionTint {
@@ -136,17 +139,18 @@ impl RequestCommand for SessionTint {
     }
 
     fn validate(&self) -> Result<(), String> {
+        self.operation.validate()?;
         validate(&self.value, self.on.as_deref())
     }
 
     fn make_request(&self) -> Request {
-        Request {
+        self.operation.stamp(Request {
             cmd: Command::Session(SessionCmd::Tint),
             target: Some(self.target.target.clone()),
             args: self
                 .options
                 .with_window(Some(tint_args(&self.value, self.on.as_deref()))),
-        }
+        })
     }
 }
 
@@ -169,6 +173,9 @@ pub struct WorkspaceTint {
 
     #[command(flatten)]
     options: ClientOptions,
+
+    #[command(flatten)]
+    operation: crate::catalog::OperationOptions,
 }
 
 impl RequestCommand for WorkspaceTint {
@@ -177,17 +184,18 @@ impl RequestCommand for WorkspaceTint {
     }
 
     fn validate(&self) -> Result<(), String> {
+        self.operation.validate()?;
         validate(&self.value, self.on.as_deref())
     }
 
     fn make_request(&self) -> Request {
-        Request {
+        self.operation.stamp(Request {
             cmd: Command::Workspace(WorkspaceCmd::Tint),
             target: Some(self.target.target.clone()),
             args: self
                 .options
                 .with_window(Some(tint_args(&self.value, self.on.as_deref()))),
-        }
+        })
     }
 }
 

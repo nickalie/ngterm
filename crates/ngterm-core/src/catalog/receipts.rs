@@ -15,7 +15,7 @@ use crate::dispatch::Dispatched;
 use crate::resolve::Resolver;
 
 /// The served structural commands; any other command refuses an `opID`.
-const RECEIPT_COMMANDS: [Command; 15] = [
+const RECEIPT_COMMANDS: [Command; 19] = [
     Command::Session(SessionCmd::New),
     Command::Session(SessionCmd::Split),
     Command::Session(SessionCmd::SplitClose),
@@ -31,6 +31,10 @@ const RECEIPT_COMMANDS: [Command; 15] = [
     Command::Workspace(WorkspaceCmd::Delete),
     Command::Workspace(WorkspaceCmd::Move),
     Command::Session(SessionCmd::Scratch),
+    Command::Session(SessionCmd::Flag),
+    Command::Session(SessionCmd::Tint),
+    Command::Workspace(WorkspaceCmd::Flag),
+    Command::Workspace(WorkspaceCmd::Tint),
 ];
 
 const PANES_CHANGED: &str = "the session's panes changed; take the catalog again";

@@ -50,9 +50,9 @@ def test_text_lines_reach_the_scrollback_on_the_origin(remote_origin):
     sid = _session(origin)
     assert_ok(origin.request("session.type", sid, text="seq 1 200\n"))
     origin.wait_text(sid, r"(?m)^200$")
-    text = assert_ok(origin.request("session.text", sid, lines=150))["text"]
-    assert "\n60\n" in text and "\n200\n" in text, text
-    assert "\n60\n" not in assert_ok(origin.request("session.text", sid))["text"]
+    lines = assert_ok(origin.request("session.text", sid, lines=150))["text"].splitlines()
+    assert "60" in lines and "200" in lines, lines
+    assert "60" not in assert_ok(origin.request("session.text", sid))["text"].splitlines()
     assert_ok(origin.request("session.close", sid))
 
 

@@ -2068,7 +2068,7 @@ OPTIONS:
 const WORKSPACE_FLAG_HELP: &str = "\
 OVERVIEW: Flag or unflag every session in a workspace (on|off|toggle).
 
-USAGE: ngtermctl workspace flag [<mode>] [--target <target>] [--socket <socket>] [--json] [--window <window>]
+USAGE: ngtermctl workspace flag [<mode>] [--target <target>] [--socket <socket>] [--json] [--window <window>] [--op-id <op-id>] [--epoch <epoch>] [--expect-panes <expect-panes>]
 
 ARGUMENTS:
   <mode>                  Mode: on, off, or toggle (default; unflags only when
@@ -2081,6 +2081,13 @@ OPTIONS:
   --json                  Print the raw JSON response.
   --window <window>       Target window id, unique prefix, or 'active'
                           (defaults to the frontmost).
+  --op-id <op-id>         Operation id ngterm-headless keeps a receipt under;
+                          needs --epoch.
+  --epoch <epoch>         The catalog epoch the operation was decided at; needs
+                          --op-id.
+  --expect-panes <expect-panes>
+                          Comma-separated pane identities the target session
+                          must still have; needs --op-id.
   -h, --help              Show help information.
 
 ";
@@ -2124,8 +2131,8 @@ fn workspace_modes_are_refused_before_connecting() -> TestResult {
         (
             &["workspace", "flag", "clear"],
             "Error: mode must be on, off, or toggle\nUsage: ngtermctl workspace flag [<mode>] [--target <target>] \
-             [--socket <socket>] [--json] [--window <window>]\n  See 'ngtermctl workspace flag --help' for more \
-             information.\n",
+             [--socket <socket>] [--json] [--window <window>] [--op-id <op-id>] [--epoch <epoch>] [--expect-panes \
+             <expect-panes>]\n  See 'ngtermctl workspace flag --help' for more information.\n",
         ),
     ] {
         assert_eq!(
@@ -2428,7 +2435,10 @@ fn io_and_metadata_refusals_are_usage_errors_before_connecting() -> TestResult {
         (
             &["session", "flag", "bogus"],
             "mode must be on, off, toggle, clear, or move",
-            usage("flag", "[<mode>] [--before <before>] [--after <after>] "),
+            usage("flag", "[<mode>] [--before <before>] [--after <after>] ").replace(
+                "[--window <window>]",
+                "[--window <window>] [--op-id <op-id>] [--epoch <epoch>] [--expect-panes <expect-panes>]",
+            ),
         ),
         (
             &["session", "context"],
@@ -2525,7 +2535,7 @@ const SESSION_FLAG_HELP: &str = "\
 OVERVIEW: Flag a session for the flagged working-set view
 (on|off|toggle|clear|move).
 
-USAGE: ngtermctl session flag [<mode>] [--before <before>] [--after <after>] [--target <target>] [--socket <socket>] [--json] [--window <window>]
+USAGE: ngtermctl session flag [<mode>] [--before <before>] [--after <after>] [--target <target>] [--socket <socket>] [--json] [--window <window>] [--op-id <op-id>] [--epoch <epoch>] [--expect-panes <expect-panes>]
 
 ARGUMENTS:
   <mode>                  Mode: on, off, toggle (default), clear (unflag all;
@@ -2543,6 +2553,13 @@ OPTIONS:
   --json                  Print the raw JSON response.
   --window <window>       Target window id, unique prefix, or 'active'
                           (defaults to the frontmost).
+  --op-id <op-id>         Operation id ngterm-headless keeps a receipt under;
+                          needs --epoch.
+  --epoch <epoch>         The catalog epoch the operation was decided at; needs
+                          --op-id.
+  --expect-panes <expect-panes>
+                          Comma-separated pane identities the target session
+                          must still have; needs --op-id.
   -h, --help              Show help information.
 
 ";

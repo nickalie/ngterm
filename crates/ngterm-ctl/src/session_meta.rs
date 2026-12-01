@@ -144,6 +144,9 @@ pub struct Flag {
 
     #[command(flatten)]
     options: ClientOptions,
+
+    #[command(flatten)]
+    operation: crate::catalog::OperationOptions,
 }
 
 impl RequestCommand for Flag {
@@ -152,6 +155,7 @@ impl RequestCommand for Flag {
     }
 
     fn validate(&self) -> Result<(), String> {
+        self.operation.validate()?;
         if !["on", "off", "toggle", "clear", "move"].contains(&self.mode.as_str()) {
             return Err("mode must be on, off, toggle, clear, or move".to_owned());
         }
@@ -175,12 +179,12 @@ impl RequestCommand for Flag {
             after: self.after.clone(),
             ..Args::default()
         };
-        session_request(
+        self.operation.stamp(session_request(
             SessionCmd::Flag,
             Some(self.target.target.clone()),
             Some(args),
             &self.options,
-        )
+        ))
     }
 }
 

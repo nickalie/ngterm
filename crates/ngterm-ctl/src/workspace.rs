@@ -414,6 +414,9 @@ pub struct Flag {
 
     #[command(flatten)]
     options: ClientOptions,
+
+    #[command(flatten)]
+    operation: crate::catalog::OperationOptions,
 }
 
 impl RequestCommand for Flag {
@@ -422,6 +425,7 @@ impl RequestCommand for Flag {
     }
 
     fn validate(&self) -> Result<(), String> {
+        self.operation.validate()?;
         if ["on", "off", "toggle"].contains(&self.mode.as_str()) {
             Ok(())
         } else {
@@ -434,7 +438,12 @@ impl RequestCommand for Flag {
             mode: Some(self.mode.clone()),
             ..Args::default()
         };
-        workspace_request(WorkspaceCmd::Flag, Some(&self.target), Some(args), &self.options)
+        self.operation.stamp(workspace_request(
+            WorkspaceCmd::Flag,
+            Some(&self.target),
+            Some(args),
+            &self.options,
+        ))
     }
 }
 
@@ -631,6 +640,8 @@ mod tests {
             (&["rename", "x"], "workspace.rename"),
             (&["delete", "--target", "w1"], "workspace.delete"),
             (&["move", "--to", "up"], "workspace.move"),
+            (&["flag", "on", "--target", "w1"], "workspace.flag"),
+            (&["tint", "red", "--target", "w1"], "workspace.tint"),
         ] {
             let argv = [argv, &["--op-id", "op-1", "--epoch", "e1"]].concat();
             let sent = request(&argv);

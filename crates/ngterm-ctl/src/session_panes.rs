@@ -740,6 +740,8 @@ mod tests {
             (&["split", "visibility"][..], "session.split"),
             (&["split", "close"], "session.split.close"),
             (&["scratch"], "session.scratch"),
+            (&["flag", "on"], "session.flag"),
+            (&["tint", "red"], "session.tint"),
         ] {
             let argv = [argv, &["--op-id", "op-1", "--epoch", "e1"]].concat();
             let sent = request(&argv);
