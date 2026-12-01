@@ -94,6 +94,13 @@ jobs:
     timeout-minutes: 75
     steps:
       - uses: actions/checkout@v7
+      # The tests' temporary directories (WebView2 profiles among them) go on the work disk: on the system disk C:, a
+      # saved profile's cookie store took up to 17.8 s to load (on D:, 5.6 s at most), and its page missed its wait.
+      - name: temporary directories on the work disk
+        if: runner.os == 'Windows'
+        run: |
+          echo "TMP=$RUNNER_TEMP" >> "$GITHUB_ENV"
+          echo "TEMP=$RUNNER_TEMP" >> "$GITHUB_ENV"
       - name: rust toolchain (rust-toolchain.toml), the only one installed
         run: scripts/ci-rust-toolchain.sh
       # only main saves caches: a branch's would crowd main's out of the repository's cache space
