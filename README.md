@@ -9,7 +9,9 @@
   <a href="LICENSE"><img src="https://img.shields.io/github/license/nickalie/ngterm" alt="MIT license"></a>
 </p>
 
-<p align="center"><img src="docs/images/ngterm.png" alt="ngterm with several workspaces, agent status in the sidebar and a split session" width="900"></p>
+https://github.com/user-attachments/assets/7669b416-bf05-4db0-9bcd-01520c751ece
+
+<p align="center"><em>The two-minute ngterm film. More at <a href="https://ngterm.com">ngterm.com</a>.</em></p>
 
 Run three or four coding agents and a row of tabs stops helping: which one finished, which one is stuck, which one is
 waiting for your answer? ngterm gives every agent a named session, groups sessions into workspaces, and shows who needs
