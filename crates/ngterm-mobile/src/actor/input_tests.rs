@@ -110,6 +110,8 @@ impl Agents {
                 primary: pane_uuid(),
                 axis: None,
                 shown: false,
+                scratch: None,
+                scratch_shown: None,
             }),
             ..PresentationSnapshot::default()
         });
@@ -886,6 +888,8 @@ fn a_pane_swapped_while_its_answer_waits_is_still_the_one_told_of() {
         primary: other,
         axis: Some("vertical".to_owned()),
         shown: true,
+        scratch: None,
+        scratch_shown: None,
     });
     let frame = PresentationFrame {
         generation: 1,

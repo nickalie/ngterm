@@ -328,6 +328,11 @@ pub struct SessionSnapshot {
     /// Written only when true ([`crate::model::Session::ended`]).
     #[serde(default, deserialize_with = "lossy", skip_serializing_if = "Option::is_none")]
     pub ended: Option<bool>,
+    /// The live session behind a Live scratch, so a relaunch adopts it hidden
+    /// ([`crate::model::Session::live_scratch_identity`]).
+    #[serde(default, deserialize_with = "lossy", serialize_with = "upper::option")]
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub scratch_pane_identity: Option<Uuid>,
 }
 
 /// A persisted session's content beside a terminal.

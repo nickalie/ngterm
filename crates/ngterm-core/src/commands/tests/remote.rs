@@ -233,7 +233,8 @@ fn a_viewer_gets_hello_then_the_snapshot_then_each_change() {
     let snapshot = viewer.last("snapshot").unwrap()["snapshot"].clone();
     assert_eq!(
         snapshot["layout"],
-        json!({"panes": [wire(live.left)], "primary": wire(live.left), "shown": false})
+        json!({"panes": [wire(live.left)], "primary": wire(live.left), "shown": false, "scratchShown": false}),
+        "an origin that runs no Live scratch still says it shows none, so a viewer follows its scratch"
     );
     assert!(snapshot.get("status").is_none(), "idle travels as no status");
     assert_eq!(node(&mut live.fixture, session)["presenters"], json!({"mirrors": 1}));

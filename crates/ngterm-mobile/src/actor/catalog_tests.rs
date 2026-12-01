@@ -1034,6 +1034,8 @@ async fn present_layout(peer: &ChannelPeer, panes: &[Uuid]) {
                 primary: panes[0],
                 axis: None,
                 shown: false,
+                scratch: None,
+                scratch_shown: None,
             }),
             ..PresentationSnapshot::default()
         }),

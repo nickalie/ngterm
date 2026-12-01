@@ -280,6 +280,8 @@ fn layout() -> PresentationLayout {
         primary: pane,
         axis: None,
         shown: false,
+        scratch: None,
+        scratch_shown: None,
     }
 }
 
@@ -438,6 +440,40 @@ fn the_snapshot_connects_and_its_status_is_no_change() {
                     name: "Fix Linux".to_owned(),
                 },
             ]
+        );
+    });
+}
+
+/// The phones show the primary and the split only: a layout naming the origin's scratch reaches the app as the same
+/// panes, the scratch left out.
+#[test]
+fn a_layout_naming_the_origins_scratch_reaches_the_app_without_it() {
+    local(async {
+        let mut harness = Harness::attached(Some(1)).await;
+        harness
+            .connect(PresentationMode::Mirror, PresentationSnapshot::default())
+            .await;
+        harness.take_events();
+
+        let scratch = PresentationLayout {
+            scratch: Some(Uuid::new_v4()),
+            scratch_shown: Some(true),
+            ..layout()
+        };
+        harness.deliver(Body::Layout(scratch)).await;
+
+        assert_eq!(
+            harness.take_events(),
+            [MobileEvent::SessionLayout {
+                machine_id: MACHINE.to_owned(),
+                session_id: SESSION.to_owned(),
+                layout: RemoteLayout {
+                    panes: vec![PANE.to_owned()],
+                    primary: PANE.to_owned(),
+                    axis: None,
+                    shown: false,
+                },
+            }]
         );
     });
 }

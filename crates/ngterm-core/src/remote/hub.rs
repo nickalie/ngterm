@@ -1130,12 +1130,16 @@ mod tests {
                 primary,
                 axis: None,
                 shown: false,
+                scratch: None,
+                scratch_shown: None,
             };
             let changed = PresentationLayout {
                 panes: vec![primary, Uuid::new_v4()],
                 primary,
                 axis: Some("vertical".to_owned()),
                 shown: true,
+                scratch: None,
+                scratch_shown: None,
             };
             let (first_sink, first) = sink();
             let layout = initial.clone();

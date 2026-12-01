@@ -319,19 +319,26 @@ fn swap_error(refusal: SwapRefusal) -> ControlError {
 /// role has no lead to take.
 fn lead(core: &mut Core, target: Option<&str>, args: &Args) -> Outcome {
     let pane = parse_surface_pane(args.pane.as_deref())?;
-    if pane == Some(StatusPane::Scratch) {
-        return Err(ControlError::rejected("the scratch terminal has no lead"));
-    }
     let (store, id) = session_store(core, target, args.window.as_deref())?;
     let session = store.session(id).ok_or_else(not_realized)?;
     let right = pane == Some(StatusPane::Right);
     if right && !session.split_surface.is_present() {
         return Err(no_split_pane());
     }
-    let slot = if right {
-        &session.split_surface
-    } else {
-        &session.surface
+    // only a Live scratch runs in a live session another machine can lead
+    let scratch = pane == Some(StatusPane::Scratch);
+    if scratch
+        && !session
+            .scratch_surface
+            .get()
+            .is_some_and(ngterm_host::Surface::is_live_session)
+    {
+        return Err(ControlError::rejected("the scratch terminal has no lead"));
+    }
+    let slot = match pane {
+        Some(StatusPane::Right) => &session.split_surface,
+        Some(StatusPane::Scratch) => &session.scratch_surface,
+        _ => &session.surface,
     };
     let Some(token) = slot
         .get()
@@ -380,8 +387,8 @@ fn scratch(core: &mut Core, target: Option<&str>, args: &Args) -> Outcome {
     // replacing a shown scratch's program ends shown as it started, so neither half emits `pane.scratch`
     let respawning_visible = want && active && session.scratch_surface.is_present() && command.is_some();
     if want && let Some(command) = command {
-        // the close hides it, so the toggle below shows it again with the new command
-        store.close_scratch(id, !respawning_visible);
+        // the close hides it, so the toggle below shows it again with the new command in a new live session
+        store.replace_scratch(id, !respawning_visible);
         if let Some(session) = store.session_mut(id) {
             session.scratch_command = Some(command.to_owned());
         }

@@ -337,6 +337,14 @@ and how this build does it where the OS matters:
   Across machines (v0.43): attached and remote-window rows show the origin's unread counts, and a session node
   reports `scratchPaneID` and `scratchPendingMessages` for its server scratch. A send from this machine to the panes
   of a remote row is refused with the detail `remote session`.
+- The Live scratch (v0.43): in Live sessions mode a local scratch runs in a live session of its own, named like a
+  pane's. The window saves it, and a relaunch brings it back hidden and attaches it again on its next show. The claims,
+  the launch reap and Live reset count it as a pane's (`live list` reads it back as pane `scratch`), and `session lead
+  --pane scratch` takes its lead back. Its shell's exit, its session's close and `session scratch --command` end it.
+  A requested Live launch that fell back runs a plain scratch shell and keeps the saved one for the next Live launch;
+  any other launch outside Live forgets it. The presentation layout (`scratch`, `scratchShown`) and the tree
+  (`scratchPaneID`) name it; an attached row reads its origin's scratch mail through it. The Android and iOS apps show
+  the primary and the split only and ignore the layout's scratch.
 - Agent mail (this build's own): with the agent-status hooks installed, mail sent to a pane running Claude Code or
   Codex reaches the agent by itself (`ngtermctl agent mail`, run by the hooks): after each tool call, at the end of a
   turn (which then goes on), with Codex's next prompt, and an idle Claude Code is woken by an `asyncRewake` waiter.

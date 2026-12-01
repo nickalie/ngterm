@@ -295,6 +295,8 @@ impl Core {
         let role = match pane {
             PaneRole::Left => StatusPane::Left,
             PaneRole::Right => StatusPane::Right,
+            // `live.kill` addresses only the left and right panes
+            PaneRole::Scratch => return,
         };
         let backed = self
             .library()

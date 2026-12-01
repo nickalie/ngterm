@@ -285,6 +285,10 @@ pub struct Session {
     /// when a served catalog's `session.scratch` shows a scratch, before its terminal starts. Cleared when the
     /// scratch closes. Ephemeral.
     pub scratch_identity: Option<Uuid>,
+    /// The live session a desktop Live scratch runs in (upstream's `Session.scratchDaemon` on a Mac), named like a
+    /// pane's ([`crate::live::daemon_name`]): recorded when its terminal starts, saved, so a relaunch adopts it hidden,
+    /// and forgotten when it ends. Never set on a remote row.
+    pub live_scratch_identity: Option<Uuid>,
     /// The scratch shell's start or reported directory. Cleared when the scratch closes.
     pub scratch_cwd: Option<String>,
     /// The in-terminal search. Ephemeral.
@@ -402,6 +406,7 @@ impl Session {
             split_surface: SurfaceSlot::default(),
             scratch_surface: SurfaceSlot::default(),
             scratch_identity: None,
+            live_scratch_identity: None,
             scratch_cwd: None,
             search: SearchState::default(),
             overlay: OverlaySlot::default(),
@@ -519,8 +524,8 @@ impl Session {
         }
     }
 
-    /// The pane identities this instance's live-session daemons own: none for a remote session, whose panes run
-    /// ssh, nor for a page, which has no panes.
+    /// The pane identities this instance's live-session daemons own, a Live scratch's included: none for a remote
+    /// session, whose panes run ssh, nor for a page, which has no panes.
     #[must_use]
     pub fn locally_managed_pane_identities(&self) -> Vec<Uuid> {
         if self.remote_host.is_some() || self.content != SessionContent::Terminal {
@@ -528,6 +533,7 @@ impl Session {
         }
         std::iter::once(self.pane_identity)
             .chain(self.split_pane_identity)
+            .chain(self.live_scratch_identity)
             .collect()
     }
 

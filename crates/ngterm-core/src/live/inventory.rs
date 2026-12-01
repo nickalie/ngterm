@@ -39,17 +39,19 @@ pub enum OwnerWindowState {
     Unindexed,
 }
 
-/// Which pane of a session a claim belongs to; the scratch pane is never wrapped.
+/// Which pane of a session a claim belongs to; `scratch` is a Live scratch's live session, claimed and read back but
+/// never addressed.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, strum::IntoStaticStr)]
 #[strum(serialize_all = "camelCase")]
 pub enum PaneRole {
     Left,
     Right,
+    Scratch,
 }
 
 impl PaneRole {
     /// The spellings the rest of the API takes for a pane, so `--pane primary` means here what it means everywhere
-    /// else; read-back stays `left`/`right`.
+    /// else; read-back stays `left`/`right`, and `scratch` is never accepted.
     #[must_use]
     pub fn from_control_name(name: &str) -> Option<Self> {
         match name.to_lowercase().as_str() {

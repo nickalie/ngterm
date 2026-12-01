@@ -54,11 +54,12 @@ pub fn cover(core: &Core, token: &str) -> PaneCover {
     }
 }
 
-/// The pane role an element id names: `left` or `right`.
+/// The pane role an element id names: `left`, `right` or `scratch`.
 fn role(slot: Slot) -> &'static str {
     match slot {
+        Slot::Primary => "left",
         Slot::Split => "right",
-        Slot::Primary | Slot::Scratch => "left",
+        Slot::Scratch => "scratch",
     }
 }
 
@@ -205,6 +206,7 @@ mod tests {
     fn element_ids_name_the_pane_role() {
         assert_eq!(role(Slot::Primary), "left");
         assert_eq!(role(Slot::Split), "right");
+        assert_eq!(role(Slot::Scratch), "scratch");
     }
     struct CoverView {
         cover: PaneCover,
@@ -254,8 +256,8 @@ mod tests {
                 .find(|(_, node)| node.author_id() == Some(id))
                 .and_then(|(_, node)| node.bounds())
         };
-        let pane = bounds("pane-lead-cover-left").expect("the pane's cover root");
-        let note = bounds("remote-reconnect-note-left").expect("the note strip is drawn");
+        let pane = bounds("pane-lead-cover-scratch").expect("the pane's cover root");
+        let note = bounds("remote-reconnect-note-scratch").expect("the note strip is drawn");
         assert!(
             (note.y1 - pane.y1).abs() < f64::EPSILON && note.y0 > pane.y0,
             "a strip at the bottom: {note:?} in {pane:?}"

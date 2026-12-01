@@ -31,7 +31,16 @@ impl AppStore {
         else {
             return Vec::new();
         };
+        let scratch_moved = state
+            .layout
+            .as_ref()
+            .map(|old| (old.scratch, old.scratch_shown.is_some()))
+            != Some((layout.scratch, layout.scratch_shown.is_some()));
         state.layout = Some(layout.clone());
+        // the tree names the origin's scratch as the row's mail address
+        if scratch_moved {
+            self.schedule_tree_changed();
+        }
         if let Some(swap) = self.session(id).and_then(|session| replicas_follow(session, layout)) {
             if swap && order && self.swap_panes(id).is_err() {
                 return Vec::new();
@@ -316,6 +325,8 @@ mod tests {
             primary,
             axis: axis.map(str::to_owned),
             shown,
+            scratch: None,
+            scratch_shown: None,
         }
     }
 

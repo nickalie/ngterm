@@ -136,15 +136,17 @@ impl Core {
 /// A live session's claims, through its ownership projection: an empty list is a session whose daemons are not this
 /// instance's to claim.
 fn claim_live(site: &Site<'_>, session: &Session, walk: &mut ClaimWalk) {
-    let mut owned = session.locally_managed_pane_identities().into_iter();
-    let Some(primary) = owned.next() else {
+    if session.locally_managed_pane_identities().is_empty() {
         return;
-    };
-    walk.claims.push(site.claim(PaneRole::Left, primary));
+    }
+    walk.claims.push(site.claim(PaneRole::Left, session.pane_identity));
+    if let Some(scratch) = session.live_scratch_identity {
+        walk.claims.push(site.claim(PaneRole::Scratch, scratch));
+    }
     if !session.split.exists {
         return;
     }
-    match owned.next() {
+    match session.split_pane_identity {
         Some(split) => walk.claims.push(site.claim(PaneRole::Right, split)),
         None => walk.complete = false,
     }
@@ -167,6 +169,9 @@ fn claim_snapshot(origin: &Origin, snapshot: &Snapshot, walk: &mut ClaimWalk) {
             match session.pane_identity {
                 Some(identity) => walk.claims.push(site.claim(PaneRole::Left, identity)),
                 None => walk.complete = false,
+            }
+            if let Some(scratch) = session.scratch_pane_identity {
+                walk.claims.push(site.claim(PaneRole::Scratch, scratch));
             }
             if !session.has_split.unwrap_or(false) && !session.is_split.unwrap_or(false) {
                 continue;
@@ -334,6 +339,32 @@ mod tests {
         assert_eq!(
             walk.claims.iter().map(|claim| claim.pane_identity).collect::<Vec<_>>(),
             [primary]
+        );
+    }
+
+    /// A closed window's saved Live scratch keeps its live session claimed, so the reap and a prune leave it.
+    #[test]
+    fn a_closed_windows_saved_live_scratch_is_claimed_as_a_scratch() {
+        use crate::live::inventory::PaneRole;
+        let dir = tempfile::tempdir().unwrap();
+        let mut core = core(dir.path());
+        let id = core.library_mut().new_window(Some("closed"));
+        core.library_mut().close_window(id);
+        let persistence = core.persistence.as_ref().unwrap();
+        std::fs::create_dir_all(persistence.directory().join("windows")).unwrap();
+        let (primary, scratch) = (uuid::Uuid::new_v4(), uuid::Uuid::new_v4());
+        let mut saved = snapshot(Some(primary), None, false);
+        saved.workspaces[0].sessions[0].has_split = None;
+        saved.workspaces[0].sessions[0].scratch_pane_identity = Some(scratch);
+        std::fs::write(persistence.window_path(id), serde_json::to_vec(&saved).unwrap()).unwrap();
+        let walk = core.pane_claims();
+        assert!(walk.complete);
+        assert_eq!(
+            walk.claims
+                .iter()
+                .map(|claim| (claim.pane_identity, claim.pane))
+                .collect::<Vec<_>>(),
+            [(primary, PaneRole::Left), (scratch, PaneRole::Scratch)]
         );
     }
 

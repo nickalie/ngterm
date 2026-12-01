@@ -80,9 +80,9 @@ impl AppStore {
         self.emit(EventKind::Message, workspace, Some(session), payload);
     }
 
-    /// The unacked mail of `session`'s main, split and server scratch panes for its viewers, keyed by the identities its
-    /// layout names (upstream's `presentationMail`); `None` for a session this store does not host or that runs no
-    /// terminal: a remote row's mail is its origin's.
+    /// The unacked mail of `session`'s main, split and server or Live scratch panes for its viewers, keyed by the
+    /// identities its layout names (upstream's `presentationMail`); `None` for a session this store does not host or
+    /// that runs no terminal: a remote row's mail is its origin's.
     pub(crate) fn presentation_mail(&self, session: Uuid) -> Option<PresentationMail> {
         let session = self.session(session)?;
         if session.remote_host().is_some() || session.content() != SessionContent::Terminal {
@@ -91,7 +91,7 @@ impl AppStore {
         let panes = [
             Some(session.pane_identity),
             session.split_pane_identity,
-            session.scratch_identity,
+            session.scratch_identity.or(session.live_scratch_identity),
         ];
         Some(PresentationMail::counted(
             panes
@@ -112,19 +112,21 @@ impl AppStore {
         } else {
             let pane = pane?;
             match session.remote_presentation() {
-                Some(state) if !state.binding.catalog_owned => state
-                    .binding
-                    .remote_pane(pane)
-                    .and_then(|origin| state.mail.as_ref()?.count(origin))
-                    .unwrap_or_default(),
+                Some(state) if !state.binding.catalog_owned => {
+                    let scratch = session.origin_scratch().filter(|scratch| *scratch == pane);
+                    scratch
+                        .or_else(|| state.binding.remote_pane(pane))
+                        .and_then(|origin| state.mail.as_ref()?.count(origin))
+                        .unwrap_or_default()
+                }
                 _ => session.catalog_mail.get(&pane).copied().unwrap_or_default(),
             }
         };
         (count > 0).then_some(count)
     }
 
-    /// The server scratch's mail address and unacked count (upstream's `scratchPaneID`, `scratchPendingMessages`): on
-    /// the server its own scratch, on a remote window's row the scratch its server runs.
+    /// The mail address and unacked count of a scratch in a live session of its own (upstream's `scratchPaneID`,
+    /// `scratchPendingMessages`): this instance's own, a remote window row's server's, or an attached row's origin's.
     pub(crate) fn scratch_mail(&self, session: &Session) -> (Option<String>, Option<usize>) {
         let scratch = session.mail_scratch_identity();
         let token = scratch.map(uuid_string);

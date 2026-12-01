@@ -759,3 +759,19 @@ fn classify_attributes_a_leader_by_its_responsible_process() {
     );
     assert_eq!(classify(Some(10), None), Attribution::Unknown);
 }
+
+/// Upstream's `selectTakesAnUnsupervisedScratchLikeAPane`.
+#[test]
+fn select_takes_an_unsupervised_scratch_like_a_pane() {
+    let scratch = Uuid::from_u128(0xa3);
+    let claims = walk(
+        vec![
+            claim(PANE_A, PaneRole::Left, SESSION_A),
+            claim(scratch, PaneRole::Scratch, SESSION_A),
+        ],
+        true,
+    );
+    let records = [record(PANE_A, Some(10), None), record(scratch, Some(12), None)];
+    let selection = select(&claims, &records, None, always(Attribution::App));
+    assert_eq!(selection.targets, [unsupervised(PANE_A, 10), unsupervised(scratch, 12)]);
+}

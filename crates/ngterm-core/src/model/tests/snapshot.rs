@@ -741,3 +741,38 @@ fn an_ended_session_round_trips_and_a_live_one_writes_no_key() {
     assert!(first(&restored(&snapshot, true)).ended);
     assert!(first(&restored(&snapshot, false)).ended);
 }
+
+/// Upstream's `aLiveScratchRestoresHiddenWithItsDaemon`: the snapshot saves the scratch's live session, and a relaunch
+/// brings it back hidden with no terminal, to adopt on its next show.
+#[test]
+fn a_live_scratch_restores_hidden_with_its_live_session() {
+    let (mut store, _, session) = store_with("/a");
+    let identity = Uuid::new_v4();
+    store.record_live_scratch(session, identity);
+    store.toggle_scratch(session, true);
+
+    let snapshot = store.snapshot();
+    let json = serde_json::to_value(&snapshot.workspaces[0].sessions[0]).unwrap();
+    assert_eq!(
+        json["scratchPaneIdentity"],
+        identity.hyphenated().to_string().to_uppercase()
+    );
+    let back = restored(&snapshot, true);
+
+    assert_eq!(first(&back).live_scratch_identity, Some(identity));
+    assert!(!first(&back).scratch_active);
+    assert!(!first(&back).scratch_surface.is_present());
+}
+
+/// Upstream's `aSnapshotWithoutAScratchRestoresNone`.
+#[test]
+fn a_snapshot_without_a_scratch_restores_none() {
+    let json = r#"{"id":"00000000-0000-0000-0000-000000000001","cwd":"/tmp"}"#;
+    let snapshot: SessionSnapshot = serde_json::from_str(json).unwrap();
+    assert_eq!(snapshot.scratch_pane_identity, None);
+    let back = restored(&one_workspace(vec![snapshot]), true);
+    assert_eq!(first(&back).live_scratch_identity, None);
+    let (store, _, _) = store_with("/a");
+    let json = serde_json::to_value(&store.snapshot().workspaces[0].sessions[0]).unwrap();
+    assert!(json.get("scratchPaneIdentity").is_none());
+}

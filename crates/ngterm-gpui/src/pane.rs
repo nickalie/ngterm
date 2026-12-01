@@ -89,11 +89,19 @@ impl PaneSpec {
         })
     }
 
-    /// A local scratch shell in the primary directory, or `home` if that directory exists only on the remote host. Its
-    /// start directory is the scratch's first, except for a remote window's server scratch, whose directory is the
-    /// server's.
+    /// A local scratch shell running `command` once, in the primary directory, or `home` if that directory exists only
+    /// on the remote host. Its start directory is the scratch's first, except for a remote window's server scratch,
+    /// whose directory is the server's. A Live scratch carries its live session's identity `live` as its token, any
+    /// other a fresh one.
     #[must_use]
-    pub fn scratch(window: Uuid, workspace: Uuid, session: &mut Session, home: &str) -> Self {
+    pub fn scratch(
+        window: Uuid,
+        workspace: Uuid,
+        session: &mut Session,
+        home: &str,
+        command: Option<String>,
+        live: Option<Uuid>,
+    ) -> Self {
         let cwd = session.local_working_directory(session.effective_cwd(), home);
         if session.catalog_scratch.is_none() {
             session.scratch_cwd = Some(cwd.clone());
@@ -103,9 +111,9 @@ impl PaneSpec {
             workspace,
             session: session.id(),
             pane: StatusPane::Scratch,
-            token: pane_env::uuid_string(Uuid::new_v4()),
+            token: pane_env::uuid_string(live.unwrap_or_else(Uuid::new_v4)),
             cwd,
-            command: session.scratch_command.take(),
+            command,
             wait: false,
             font_size: session.font_size,
             remote_host: None,
@@ -113,14 +121,27 @@ impl PaneSpec {
     }
 
     /// The pane spec of the session pane carrying `token` in `store` of window `window`: what a replacement
-    /// inherits; `None` for a scratch or a pane no longer there.
+    /// inherits, a scratch's (a covered Live scratch attached again) in its own directory with no command; `None` for a
+    /// pane no longer there.
     #[must_use]
     pub fn of_token(window: Uuid, store: &AppStore, session: Uuid, token: &str) -> Option<Self> {
         let found = store.session(session)?;
+        let workspace = store.workspace_for_session(session)?.id();
         match found.pane_role_for_token(token)? {
             StatusPane::Left => Self::primary(window, store, session),
-            StatusPane::Right => Self::split(window, store.workspace_for_session(session)?.id(), found),
-            StatusPane::Scratch => None,
+            StatusPane::Right => Self::split(window, workspace, found),
+            StatusPane::Scratch => Some(Self {
+                window,
+                workspace,
+                session,
+                pane: StatusPane::Scratch,
+                token: token.to_owned(),
+                cwd: found.cwd_for(StatusPane::Scratch).to_owned(),
+                command: None,
+                wait: false,
+                font_size: found.font_size,
+                remote_host: None,
+            }),
         }
     }
 

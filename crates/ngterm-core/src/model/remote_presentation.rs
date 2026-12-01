@@ -261,6 +261,18 @@ impl Session {
         self.remote_presentation.as_ref()
     }
 
+    /// The scratch live session of an attached row's origin, which only an origin publishing `scratchShown` offers
+    /// (upstream's `originScratch` over `scratchFollowsOrigin`); `None` for a remote window's row, whose scratch is its
+    /// server's, and for any other row.
+    #[must_use]
+    pub fn origin_scratch(&self) -> Option<Uuid> {
+        let state = self
+            .remote_presentation()
+            .filter(|state| !state.binding.catalog_owned)?;
+        let layout = state.layout.as_ref().filter(|layout| layout.scratch_shown.is_some())?;
+        layout.scratch
+    }
+
     /// Whether this row came from another machine and every pane of it holds its exit: nothing of the origin runs
     /// here now.
     #[must_use]

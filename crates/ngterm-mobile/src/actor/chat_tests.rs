@@ -56,6 +56,8 @@ fn layout(primary: &str, other: &str) -> PresentationLayout {
         primary: uuid(primary),
         axis: Some("vertical".to_owned()),
         shown: true,
+        scratch: None,
+        scratch_shown: None,
     }
 }
 
@@ -1324,6 +1326,8 @@ fn a_pane_the_sessions_layout_does_not_hold_has_no_chat_and_no_catalog() {
                 primary: uuid(LEFT),
                 axis: None,
                 shown: false,
+                scratch: None,
+                scratch_shown: None,
             }))
             .await;
         assert_eq!(fixture.open(RIGHT).await, Err(unknown.clone()));

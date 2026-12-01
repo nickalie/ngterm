@@ -866,11 +866,15 @@ impl Deck {
             .map(|page| {
                 page.panes
                     .iter()
-                    .filter(|pane| pane.spec.pane != StatusPane::Scratch)
                     .map(|pane| (pane.token().to_owned(), pane_lead::cover(core, pane.token())))
                     .collect()
             })
             .unwrap_or_default();
+        let scratch = self
+            .pages
+            .contains_key(&id)
+            .then(|| scratch_launch(core, sync, id))
+            .flatten();
         let Some(store) = core.library_mut().store_mut(sync.window) else {
             return;
         };
@@ -896,9 +900,9 @@ impl Deck {
         {
             mount_into(&self.env, page, session, &spec, window, cx);
         }
-        if needs.scratch {
-            let spec = PaneSpec::scratch(sync.window, workspace, session, &home);
-            mount_into(&self.env, page, session, &spec, window, cx);
+        if let Some(launch) = scratch {
+            let scratch = launch.spec(sync.window, workspace, session, &home);
+            mount_scratch_into(&self.env, page, session, scratch, window, cx);
         }
         // the first layout of a shown split seeds an even ratio, so a shown split always reports one (upstream's
         // `restoreDivider`); a zoomed window lays no split out
@@ -1239,20 +1243,8 @@ impl Deck {
                 element = element.child(wash(color, opacity), Place::Over(slot));
             }
         }
-        for (token, cover) in &page.covers {
-            let Some(slot) = plan
-                .slot_of(token)
-                .filter(|slot| plan.shows(*slot) && *slot != Slot::Scratch)
-            else {
-                continue;
-            };
-            let Some(terminal) = page.terminal(token) else { continue };
-            let handle = terminal.focus_handle(cx);
-            if let Some(cover) =
-                pane_lead::element(cover, slot, self.look.background, self.look.foreground, &handle).filter(|_| visible)
-            {
-                element = element.child(cover, Place::Over(slot));
-            }
+        if visible {
+            element = self.with_covers(element, page, plan, false, cx);
         }
         if plan.shows_divider() {
             element = element
@@ -1271,6 +1263,10 @@ impl Deck {
                 terminal_wrapper(scratch, shown, zoomed && shown),
                 Place::Pane(Slot::Scratch),
             );
+            // a Live scratch is led like a pane: its cover sits over it, above the panes it covers
+            if visible {
+                element = self.with_covers(element, page, plan, true, cx);
+            }
         }
         if let Some((regions, opacity)) = page.washes.backdrop.clone() {
             element = element.child(backdrop(regions, opacity, plan, Rc::clone(&page.state)), Place::Full);
@@ -1296,6 +1292,32 @@ impl Deck {
         element
             .report_ratio(Rc::new(move |ratio| post_ratio(&poster, session, ratio)))
             .into_any_element()
+    }
+
+    /// `element` with the lead covers of the terminals a visible `page` shows: the scratch's alone with `scratch`, else
+    /// the panes'.
+    fn with_covers(
+        &self,
+        mut element: PageElement,
+        page: &Page,
+        plan: &PanePlan,
+        scratch: bool,
+        cx: &mut Context<Self>,
+    ) -> PageElement {
+        for (token, cover) in &page.covers {
+            let Some(slot) = plan
+                .slot_of(token)
+                .filter(|slot| plan.shows(*slot) && (*slot == Slot::Scratch) == scratch)
+            else {
+                continue;
+            };
+            let Some(terminal) = page.terminal(token) else { continue };
+            let handle = terminal.focus_handle(cx);
+            if let Some(cover) = pane_lead::element(cover, slot, self.look.background, self.look.foreground, &handle) {
+                element = element.child(cover, Place::Over(slot));
+            }
+        }
+        element
     }
 
     /// The divider's grab band of `session`'s page.
@@ -1553,6 +1575,56 @@ fn mount_into(
     let surface = terminal.terminal.read(cx).surface();
     page.panes.push(terminal);
     install(session, spec, Box::new(surface));
+}
+
+/// What a scratch about to mount starts with: its run-once command, and a Live scratch's identity and seed.
+struct ScratchLaunch {
+    command: Option<String>,
+    live: Option<(Uuid, LaunchSeed)>,
+}
+
+impl ScratchLaunch {
+    /// The scratch's spec in `session`, and the seed a Live scratch starts from.
+    fn spec(self, window: Uuid, workspace: Uuid, session: &mut Session, home: &str) -> (PaneSpec, Option<LaunchSeed>) {
+        let (identity, seed) = self.live.unzip();
+        (
+            PaneSpec::scratch(window, workspace, session, home, self.command, identity),
+            seed,
+        )
+    }
+}
+
+/// The [`ScratchLaunch`] of session `id`'s scratch when its page lays one out and has no terminal for it; the command is
+/// spent on it, and in Live sessions mode the core names the live session it attaches ([`Core::live_scratch_launch`]).
+fn scratch_launch(core: &mut Core, sync: &PageSync, id: Uuid) -> Option<ScratchLaunch> {
+    let store = core.library_mut().store_mut(sync.window)?;
+    store.workspace_for_session(id)?;
+    let session = store.session_mut(id)?;
+    if !split::needs(session, sync.zoom).scratch {
+        return None;
+    }
+    let command = session.scratch_command.take();
+    let live = core.live_scratch_launch(id, command.as_deref());
+    Some(ScratchLaunch { command, live })
+}
+
+/// [`mount_into`] for the scratch: a Live scratch starts from its `seed`, any other from its spec.
+fn mount_scratch_into(
+    env: &Rc<DeckEnv>,
+    page: &mut Page,
+    session: &mut Session,
+    (spec, seed): (PaneSpec, Option<LaunchSeed>),
+    window: &mut Window,
+    cx: &mut Context<Deck>,
+) {
+    let launch = match seed {
+        Some(seed) => (spec.seeded(&seed, &env.context), seed.live),
+        None => (spec.launch(&env.context), false),
+    };
+    let terminal = mount_with(env, &spec, Some(launch), window, cx);
+    let surface = terminal.terminal.read(cx).surface();
+    page.panes.push(terminal);
+    install(session, &spec, Box::new(surface));
 }
 
 /// Puts `surface` in the slot of `spec`'s pane; a terminal already there is torn down (it never should be).

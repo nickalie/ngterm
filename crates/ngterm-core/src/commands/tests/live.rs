@@ -65,7 +65,7 @@ pub(super) fn install<H: SessionHost + 'static>(core: &mut Core, host: &Arc<H>, 
     });
 }
 
-fn live_with(extra: usize, mode: RestoreMode) -> Live {
+pub(super) fn live_with(extra: usize, mode: RestoreMode) -> Live {
     live_over(Fixture::new(extra), mode)
 }
 

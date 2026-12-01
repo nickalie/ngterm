@@ -48,12 +48,14 @@ impl Session {
         !self.ended || self.catalog_scratch.is_some()
     }
 
-    /// The server scratch's mail address: the scratch this session runs, or on a remote window's row the scratch its
-    /// server runs.
+    /// The mail address of a scratch in a live session of its own: the server scratch or the desktop Live scratch this
+    /// session runs, on a remote window's row the scratch its server runs, on another attached row its origin's.
     #[must_use]
     pub(crate) fn mail_scratch_identity(&self) -> Option<Uuid> {
         self.scratch_identity
+            .or(self.live_scratch_identity)
             .or_else(|| self.catalog_scratch.map(|scratch| scratch.identity))
+            .or_else(|| self.origin_scratch())
     }
 }
 

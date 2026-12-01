@@ -63,7 +63,7 @@ fn remote_clipboard_destination_follows_both_session_panes() {
     }
     // Scratch panes run a local shell even when the session was attached from another machine.
     assert_eq!(
-        PaneSpec::scratch(window, workspace, &mut session, "/local/home")
+        PaneSpec::scratch(window, workspace, &mut session, "/local/home", None, None)
             .terminal_spec()
             .remote_host,
         None
@@ -81,7 +81,7 @@ fn a_remote_windows_server_scratch_takes_no_local_start_directory() {
         identity: Uuid::new_v4(),
         shown: true,
     });
-    let _ = PaneSpec::scratch(Uuid::new_v4(), Uuid::new_v4(), &mut session, "/local/home");
+    let _ = PaneSpec::scratch(Uuid::new_v4(), Uuid::new_v4(), &mut session, "/local/home", None, None);
     assert_eq!(session.scratch_cwd, None);
 }
 
@@ -225,29 +225,54 @@ fn remote_pane_launches_use_a_local_directory_after_remote_pwd_reports() {
 }
 
 #[test]
-fn each_scratch_terminal_gets_a_fresh_token_and_runs_its_command_once() {
+fn each_scratch_terminal_gets_a_fresh_token_unless_it_runs_live() {
     let (mut library, window, ids) = three_sessions();
     let store = library.store_mut(window).unwrap();
     let workspace = store.workspaces()[0].id();
     let session = store.session_mut(ids[1]).unwrap();
-    session.scratch_command = Some("lazygit".to_owned());
-    let first = PaneSpec::scratch(window, workspace, session, "/local/home");
+    let first = PaneSpec::scratch(
+        window,
+        workspace,
+        session,
+        "/local/home",
+        Some("lazygit".to_owned()),
+        None,
+    );
     assert_eq!(first.command.as_deref(), Some("lazygit"));
-    assert_eq!(session.scratch_command, None, "taken: it runs once");
     let env = first.env(&context());
     assert_eq!(env["NGTERM_PANE"], "scratch");
     assert_eq!(env["NGTERM_PANE_ID"], first.token);
     assert_eq!(first.cwd, "/srv");
     assert_eq!(session.scratch_cwd.as_deref(), Some("/srv"));
     assert!(!first.wait && !first.gated(), "the scratch starts from its spec");
-    let second = PaneSpec::scratch(window, workspace, session, "/local/home");
-    assert_eq!(second.command, None, "a respawn is a login shell");
+    let second = PaneSpec::scratch(window, workspace, session, "/local/home", None, None);
     assert_ne!(second.token, first.token);
+    let identity = Uuid::new_v4();
+    let live = PaneSpec::scratch(window, workspace, session, "/local/home", None, Some(identity));
     assert_eq!(
-        PaneSpec::of_token(window, store, ids[1], &first.token),
-        None,
-        "no replacement spec for a scratch"
+        live.token,
+        ngterm_core::pane_env::uuid_string(identity),
+        "a Live scratch carries its live session"
     );
+    assert_eq!(live.env(&context())["NGTERM_PANE_ID"], live.token);
+}
+
+#[test]
+fn a_replacement_of_the_scratch_keeps_its_token_and_directory_and_runs_no_command() {
+    let (mut library, window, ids) = three_sessions();
+    let store = library.store_mut(window).unwrap();
+    let token = ngterm_core::pane_env::uuid_string(Uuid::new_v4());
+    let session = store.session_mut(ids[1]).unwrap();
+    session
+        .scratch_surface
+        .replace(Box::new(ngterm_host::fakes::FakeSurface::new(&token)));
+    session.scratch_cwd = Some("/scratch".to_owned());
+    let spec = PaneSpec::of_token(window, store, ids[1], &token).expect("the scratch's spec");
+    assert_eq!(spec.pane, StatusPane::Scratch);
+    assert_eq!(spec.token, token);
+    assert_eq!(spec.cwd, "/scratch");
+    assert_eq!(spec.command, None);
+    assert_eq!(spec.remote_host, None);
 }
 
 #[test]
@@ -264,7 +289,7 @@ fn a_scratch_records_its_local_start_directory_before_any_pwd_report() {
         });
         for reported in [&local, &missing] {
             session.set_current_cwd(reported);
-            let spec = PaneSpec::scratch(window, workspace, &mut session, &local);
+            let spec = PaneSpec::scratch(window, workspace, &mut session, &local, None, None);
             let expected = if remote.is_some() { &local } else { reported };
             assert_eq!(&spec.cwd, expected);
             assert_eq!(session.scratch_cwd.as_ref(), Some(expected));

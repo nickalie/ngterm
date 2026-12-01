@@ -1,14 +1,22 @@
-//! The server's scratch (upstream's `ServerActions+Scratch.swift` and `ServerPanes.swift` scratch parts): on
-//! `ngterm-headless` a session's scratch is a live session of its own name shape ([`scratch_daemon_name`]), which
-//! nothing that adopts, maps or prunes pane daemons claims. It outlives a hide and a viewer's detach, and ends with
-//! its own exit, its session's close, a `session scratch --command` that replaces it, or the next server start.
+//! The scratch in a live session of its own.
+//!
+//! - The server's (upstream's `ServerActions+Scratch.swift` and `ServerPanes.swift` scratch parts): on
+//!   `ngterm-headless` a session's scratch is a live session of its own name shape ([`scratch_daemon_name`]), which
+//!   nothing that adopts, maps or prunes pane daemons claims. It outlives a hide and a viewer's detach, and ends with
+//!   its own exit, its session's close, a `session scratch --command` that replaces it, or the next server start.
+//! - A desktop Live scratch (upstream's `agtermApp+Scratch.swift`): in Live sessions mode a local scratch runs in a
+//!   live session named like a pane's ([`crate::live::daemon_name`]), which the snapshot saves, the claims, the reap
+//!   and the Live reset count as a pane's, and the session's close, the scratch's own close or a replacement ends.
 
 use ngterm_host::KillOutcome;
 use uuid::Uuid;
 
 use crate::Core;
-use crate::live::support::{Creation, attach_line, live_attach, settled};
+use crate::live::lead::LeadAttachment;
+use crate::live::support::{Configuration, Creation, attach_line, live_attach, settled};
 use crate::live::{is_scratch_daemon_name, scratch_daemon_name};
+use crate::model::SessionContent;
+use crate::persist::RestoreMode;
 use crate::restore::spawn_plan::LaunchSeed;
 
 impl Core {
@@ -26,14 +34,36 @@ impl Core {
     pub fn scratch_seed(&self, identity: Uuid, command: Option<&str>) -> Option<LaunchSeed> {
         let mut configuration = self.wrap_configuration(identity, None)?;
         configuration.daemon_name = scratch_daemon_name(identity);
-        let attach = live_attach(&configuration, None, command.map(Creation::EndingPane), &[] as &[&str]);
-        Some(LaunchSeed {
-            command: Some(settled(&attach_line(&configuration, &attach))),
-            env: configuration.environment.clone().into_iter().collect(),
-            live: true,
-            attach: configuration.in_process(attach),
-            ..LaunchSeed::default()
-        })
+        Some(scratch_attach_seed(&configuration, command))
+    }
+
+    /// The launch of `session`'s desktop scratch (upstream's `liveScratch`): in Live sessions mode an attach to its
+    /// live session, which `command` creates when it is gone, under the identity its terminal carries; the session
+    /// records it, so a relaunch adopts it. `None` outside Live, where a launch that did not request Live also forgets
+    /// a saved scratch and a requested-Live fallback keeps it for the next Live launch, and for a remote row.
+    pub fn live_scratch_launch(&mut self, session: Uuid, command: Option<&str>) -> Option<(Uuid, LaunchSeed)> {
+        let window = self.library.window_holding_session(session)?;
+        let saved = self
+            .library
+            .store(window)?
+            .session(session)
+            .filter(|found| found.remote_host().is_none() && found.content() == SessionContent::Terminal)
+            .map(|found| found.live_scratch_identity)?;
+        if self.restore.decision.active != RestoreMode::Live {
+            if self.restore.decision.requested != RestoreMode::Live
+                && let Some(store) = self.library.store_mut(window)
+            {
+                store.forget_saved_scratch(session);
+            }
+            return None;
+        }
+        let identity = saved.unwrap_or_else(Uuid::new_v4);
+        let attachment = LeadAttachment::new(false);
+        let configuration = self.wrap_configuration(identity, Some(attachment.clone()))?;
+        self.library.store_mut(window)?.record_live_scratch(session, identity);
+        self.live.leads.begin(identity, attachment, false);
+        self.live.leaders.borrow_mut().note_lifecycle_change();
+        Some((identity, scratch_attach_seed(&configuration, command)))
     }
 
     /// Ends the live session of the server scratch `identity`, which its session's close or a replacement dropped.
@@ -78,5 +108,18 @@ impl Core {
                 }
             })
             .collect()
+    }
+}
+
+/// A scratch's attach to the live session `configuration` names, creating it with `command` run once in place of the
+/// login shell.
+fn scratch_attach_seed(configuration: &Configuration, command: Option<&str>) -> LaunchSeed {
+    let attach = live_attach(configuration, None, command.map(Creation::EndingPane), &[] as &[&str]);
+    LaunchSeed {
+        command: Some(settled(&attach_line(configuration, &attach))),
+        env: configuration.environment.clone().into_iter().collect(),
+        live: true,
+        attach: configuration.in_process(attach),
+        ..LaunchSeed::default()
     }
 }

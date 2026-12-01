@@ -590,7 +590,13 @@ impl LibraryPersistence {
                 for session in workspace.sessions {
                     watermark::remove_all_rendered_text(&self.directory, session.id);
                     // and its live-session daemons
-                    library.note_finalized_panes(session.pane_identity.into_iter().chain(session.split_pane_identity));
+                    library.note_finalized_panes(
+                        session
+                            .pane_identity
+                            .into_iter()
+                            .chain(session.split_pane_identity)
+                            .chain(session.scratch_pane_identity),
+                    );
                 }
             }
         }

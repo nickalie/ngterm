@@ -217,3 +217,36 @@ fn a_stream_that_leaves_connected_clears_the_origins_counts() {
     viewer.fixture.core.commit();
     assert_eq!(pending(&mut viewer, "left"), Value::Null);
 }
+
+/// Upstream's `scratchPendingMessages` on an attached row: an origin that shows its scratch names it in the layout,
+/// and the row's tree reports that scratch's address and unacked count; an older origin names none.
+#[test]
+fn an_attached_rows_tree_reads_the_origin_scratchs_count() {
+    let mut viewer = viewer_with(false);
+    let left = viewer.origin.0;
+    let scratch = Uuid::new_v4();
+    let layout = |scratch_shown: Option<bool>| {
+        let mut layout = json!({"panes": [wire(left)], "primary": wire(left), "shown": false,
+            "scratch": wire(scratch)});
+        if let Some(shown) = scratch_shown {
+            layout["scratchShown"] = json!(shown);
+        }
+        layout
+    };
+    viewer.connect(&json!({"layout": layout(None), "mail": {"panes": {wire(scratch): 2}}}));
+    assert!(
+        viewer.node().get("scratchPaneID").is_none(),
+        "an older origin offers no scratch"
+    );
+
+    let changed = viewer.frame_committed(json!({"kind": "layout", "layout": layout(Some(false))}));
+    assert!(changed > 0, "the origin's scratch changes the tree");
+    let node = viewer.node();
+    assert_eq!(node["scratchPaneID"], json!(wire(scratch)));
+    assert_eq!(node["scratchPendingMessages"], json!(2));
+
+    viewer.frame(json!({"kind": "mail", "mail": {"panes": {wire(left): 1}}}));
+    let node = viewer.node();
+    assert_eq!(node["scratchPaneID"], json!(wire(scratch)));
+    assert!(node.get("scratchPendingMessages").is_none());
+}

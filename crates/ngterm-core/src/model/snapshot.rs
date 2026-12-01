@@ -242,6 +242,7 @@ pub fn session_snapshot(session: &Session) -> SessionSnapshot {
         pages: session_pages(session),
         content: None,
         ended: session.ended.then_some(true),
+        scratch_pane_identity: session.live_scratch_identity,
     }
 }
 
@@ -312,6 +313,7 @@ pub fn session_from_snapshot(snapshot: &SessionSnapshot, launch_restore: bool, h
     });
     session.companion.expanded = !snapshot.collapsed.unwrap_or(false);
     session.ended = snapshot.ended.unwrap_or(false);
+    session.live_scratch_identity = snapshot.scratch_pane_identity;
     session.split.shown = snapshot.is_split.unwrap_or(false);
     session.split.exists = has_split;
     session.split.focused = has_split && snapshot.split_focused.unwrap_or(false);

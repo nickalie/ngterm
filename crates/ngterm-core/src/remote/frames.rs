@@ -1043,6 +1043,17 @@ pub struct PresentationLayout {
     #[serde(skip_serializing_if = "Option::is_none")]
     pub axis: Option<String>,
     pub shown: bool,
+    /// The origin's scratch in a live session of its own: a desktop's Live scratch or a server's; absent without one
+    /// and from an older origin.
+    #[serde(
+        serialize_with = "crate::persist::upper::option",
+        skip_serializing_if = "Option::is_none"
+    )]
+    pub scratch: Option<Uuid>,
+    /// Whether the origin shows its scratch. An origin that sends it lets a viewer show that scratch in place of its
+    /// own; absent from an older origin, whose viewers keep a local scratch.
+    #[serde(rename = "scratchShown", skip_serializing_if = "Option::is_none")]
+    pub scratch_shown: Option<bool>,
 }
 
 impl PresentationLayout {
@@ -1054,6 +1065,8 @@ impl PresentationLayout {
             primary: Uuid::nil(),
             axis: None,
             shown: false,
+            scratch: None,
+            scratch_shown: None,
         }
     }
 
@@ -1092,11 +1105,16 @@ impl PresentationLayout {
             Some(axis) => Some(axis.as_str()?.to_owned()),
         };
         let shown = object.get("shown")?.as_bool()?;
+        // a bad scratch drops alone, as upstream's `try?` does
+        let scratch = object.get("scratch").and_then(Value::as_str).and_then(parse_uuid);
+        let scratch_shown = object.get("scratchShown").and_then(Value::as_bool);
         Some(Self {
             panes,
             primary,
             axis,
             shown,
+            scratch,
+            scratch_shown,
         })
     }
 }
@@ -1949,6 +1967,8 @@ mod tests {
                 primary: Uuid::nil(),
                 axis: Some("vertical".to_owned()),
                 shown: true,
+                scratch: None,
+                scratch_shown: None,
             }),
             Body::Sound(PresentationSound {
                 name: Some("Glass".to_owned()),
@@ -3117,6 +3137,41 @@ mod tests {
     }
 
     /// Upstream's `PresentationLayoutTests`.
+    /// The layout names the origin's scratch as upstream encodes it, and a bad scratch drops alone.
+    #[test]
+    fn a_layout_carries_the_origins_scratch_and_a_bad_one_drops_alone() {
+        let (pane, scratch) = (Uuid::from_u128(1), Uuid::from_u128(2));
+        let layout = PresentationLayout {
+            panes: vec![pane],
+            primary: pane,
+            axis: None,
+            shown: false,
+            scratch: Some(scratch),
+            scratch_shown: Some(true),
+        };
+        let json = serde_json::to_value(&layout).unwrap();
+        assert_eq!(json["scratch"], "00000000-0000-0000-0000-000000000002");
+        assert_eq!(json["scratchShown"], true);
+        assert_eq!(serde_json::from_value::<PresentationLayout>(json).unwrap(), layout);
+        let older = PresentationLayout {
+            scratch: None,
+            scratch_shown: None,
+            ..layout.clone()
+        };
+        let json = serde_json::to_value(&older).unwrap();
+        assert!(json.get("scratch").is_none() && json.get("scratchShown").is_none());
+        let bad = serde_json::json!({
+            "panes": ["00000000-0000-0000-0000-000000000001"],
+            "primary": "00000000-0000-0000-0000-000000000001",
+            "shown": false,
+            "scratch": "not a uuid",
+            "scratchShown": "yes",
+        });
+        let decoded: PresentationLayout = serde_json::from_value(bad).unwrap();
+        assert!(decoded.is_valid());
+        assert_eq!((decoded.scratch, decoded.scratch_shown), (None, None));
+    }
+
     #[test]
     fn layout_validity_and_lossy_decoding() {
         let (a, b) = (Uuid::new_v4(), Uuid::new_v4());
@@ -3125,6 +3180,8 @@ mod tests {
             primary: a,
             axis: None,
             shown: false,
+            scratch: None,
+            scratch_shown: None,
         };
         assert!(single.is_valid());
         assert!(
@@ -3139,6 +3196,8 @@ mod tests {
             primary: a,
             axis: Some("horizontal".to_owned()),
             shown: false,
+            scratch: None,
+            scratch_shown: None,
         };
         assert!(split.is_valid());
         for broken in [

@@ -33,6 +33,7 @@ mod keymap;
 mod live;
 mod live_capture;
 mod live_scratch;
+mod live_scratch_desktop;
 mod markdown_links;
 mod messages;
 mod metadata;

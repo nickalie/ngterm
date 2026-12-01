@@ -835,6 +835,8 @@ fn a_presentation_layout_older_than_the_catalog_never_closes_a_rows_split() {
         primary: a.fields.primary,
         axis: None,
         shown: false,
+        scratch: None,
+        scratch_shown: None,
     };
     remote.fixture.core.apply_remote_layout(&before_the_split, a.id());
     remote.fixture.core.commit();

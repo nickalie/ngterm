@@ -637,6 +637,57 @@ def test_kill_ends_the_daemon_and_closes_its_pane(live):
     assert_ok(live.request("session.close", sid))
 
 
+
+def _scratch_pane(live, sid):
+    """The Live scratch's pane id once the tree names it as the session's scratch and its daemon runs claimed."""
+
+    def named(tree):
+        node = find_session(tree, sid)
+        scratch = next((s for s in node["surfaces"] if s["kind"] == "scratch"), None)
+        assert scratch is not None, "no scratch surface yet"
+        assert node.get("scratchPaneID") == scratch["paneID"], f"scratchPaneID {node.get('scratchPaneID')!r}"
+        return True
+
+    live.wait_tree(named)
+    pane = find_session(live.tree(), sid)["scratchPaneID"]
+
+    def running(response):
+        row = _rows(live, response, sid).get("scratch", {})
+        assert_subset(row, {"state": "claimed", "observation": "running"})
+        return True
+
+    live.wait_response(live.vocabulary.command("live.list"), None, running)
+    return pane
+
+
+@LIVE_IN_ANY_SHELL
+@pytest.mark.since("0.43.0")
+@pytest.mark.covers("field:tree.session.scratchPaneID")
+def test_a_live_scratch_runs_in_a_claimed_daemon_of_its_own(live):
+    sid = _live_session(live)
+    assert_absent(find_session(live.tree(), sid), "scratchPaneID")
+    assert_ok(live.request("session.scratch", sid, mode="on"))
+    pane = _scratch_pane(live, sid)
+    daemon = _entries(live, sid)["scratch"]["daemon"]
+    assert daemon != _entries(live, sid)["left"]["daemon"]
+
+    # a hide keeps its daemon, so a show attaches the same scratch
+    assert_ok(live.request("session.scratch", sid, mode="off"))
+    assert_ok(live.request("session.scratch", sid, mode="on"))
+    assert _scratch_pane(live, sid) == pane
+
+    # a command replaces it with a new daemon
+    assert_ok(live.request("session.scratch", sid, mode="on", command="sleep 600"))
+    live.wait_tree(lambda tree: find_session(tree, sid).get("scratchPaneID") not in (None, pane))
+    fresh = _scratch_pane(live, sid)
+    assert fresh != pane
+    _gone(live, daemon)
+
+    replaced = _entries(live, sid)["scratch"]["daemon"]
+    assert_ok(live.request("session.close", sid))
+    _gone(live, replaced)
+
+
 # -- presentation streams
 
 

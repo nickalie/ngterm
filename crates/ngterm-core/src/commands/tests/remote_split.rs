@@ -432,6 +432,8 @@ fn completing_a_split_reconsiders_a_primary_removal_deferred_by_its_unbound_pane
             primary: target,
             axis: None,
             shown: false,
+            scratch: None,
+            scratch_shown: None,
         },
         remote.row,
     );
@@ -460,6 +462,8 @@ fn an_old_layout_does_not_close_the_split_when_its_binding_completes() {
             primary: remote.origin_pane,
             axis: None,
             shown: false,
+            scratch: None,
+            scratch_shown: None,
         },
         remote.row,
     );
@@ -552,6 +556,8 @@ fn a_cached_origin_swap_is_applied_after_the_new_terminal_is_realized() {
             primary: target,
             axis: Some("horizontal".to_owned()),
             shown: true,
+            scratch: None,
+            scratch_shown: None,
         },
         remote.row,
     );
@@ -716,6 +722,8 @@ fn closing_a_remote_split_swapped_here_closes_the_same_pane_on_the_origin() {
             primary: remote.origin_pane,
             axis: Some("vertical".to_owned()),
             shown: true,
+            scratch: None,
+            scratch_shown: None,
         },
         remote.row,
     );
@@ -763,6 +771,8 @@ fn swappable_before_the_reconcile(cached_axis: &str) -> (Remote, Uuid, Uuid) {
             primary: remote.origin_pane,
             axis: Some(cached_axis.to_owned()),
             shown: true,
+            scratch: None,
+            scratch_shown: None,
         },
         remote.row,
     );
@@ -834,6 +844,8 @@ fn swap_then_origin_layouts(cached_axis: &str, axes: &[&str]) -> (Remote, Uuid) 
                 primary: remote.origin_pane,
                 axis: Some((*axis).to_owned()),
                 shown: true,
+                scratch: None,
+                scratch_shown: None,
             },
             remote.row,
         );
@@ -867,6 +879,8 @@ fn the_origin_answer_to_the_split_keeps_a_swap_here_when_it_comes_after_the_real
             primary: remote.origin_pane,
             axis: Some("vertical".to_owned()),
             shown: true,
+            scratch: None,
+            scratch_shown: None,
         },
         remote.row,
     );
@@ -1187,6 +1201,8 @@ fn a_refused_swap_keeps_the_origin_split_the_viewer_kept() {
             primary: remote.origin_pane,
             axis: Some("vertical".to_owned()),
             shown: true,
+            scratch: None,
+            scratch_shown: None,
         },
         remote.row,
     );

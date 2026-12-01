@@ -1633,6 +1633,70 @@ fn a_background_scratch_takes_the_keyboard_only_once_its_session_is_selected(cx:
     assert!(h.focused(ids[1], &scratch), "and takes the keyboard");
 }
 
+/// In Live sessions mode the scratch attaches a live session of its own, carrying its identity, and is led like a
+/// pane: covered while another client leads, and taken over in its own slot.
+#[gpui_kit::test]
+fn a_live_scratch_attaches_its_own_live_session_and_is_taken_over_in_its_slot(cx: &mut TestAppContext) {
+    let resources = live_resources();
+    let (library, window, ids) = three_sessions();
+    let mut h = harness(cx, live_core(library, resources.path()), window);
+    h.until("the pane to start", |h| h.realized(ids[0], StatusPane::Left));
+    h.dispatch(Command::Session(SessionCmd::Scratch), ids[0], |a| {
+        a.mode = Some("on".into());
+    });
+    h.until("the scratch to start", |h| h.realized(ids[0], StatusPane::Scratch));
+    let token = h.token(ids[0], StatusPane::Scratch);
+    let identity = h.store().session(ids[0]).unwrap().live_scratch_identity;
+    assert_eq!(identity.map(ngterm_core::pane_env::uuid_string), Some(token.clone()));
+    let launch = h.launches.lock().unwrap().last().cloned().expect("a launch");
+    let attach = launch.live.as_ref().expect("the scratch attaches a live session");
+    assert_eq!(attach.session, ngterm_core::live::daemon_name(identity.unwrap()));
+    let nonce = launch
+        .env
+        .iter()
+        .find(|(key, _)| key == "NGTERM_LIVE_MANAGED")
+        .map(|(_, nonce)| nonce.clone())
+        .expect("the scratch's attachment");
+    let shared = h.shared(ids[0], &token);
+    assert!(shared.is_live());
+
+    let report = ngterm_core::PaneReport::Title(format!("ngterm-live-role;{nonce}:follower:1"));
+    h.state.report_pane(ids[0], &token, &report);
+    h.turn();
+    let cover = h
+        .deck
+        .read_with(h.cx, |deck, _| deck.page(ids[0]).unwrap().cover(&token).cloned());
+    assert!(cover.is_some_and(|cover| cover.cover.is_some() && cover.holds_keys));
+
+    let target = ngterm_core::pane_env::uuid_string(ids[0]);
+    let lead = h.state.core.dispatch(&ngterm_proto::Request {
+        cmd: "session.lead".parse().unwrap(),
+        target: Some(target),
+        args: Some(ngterm_proto::Args {
+            pane: Some("scratch".into()),
+            ..ngterm_proto::Args::default()
+        }),
+    });
+    assert!(lead.ok, "{lead:?}");
+    let replacements = h.state.core.take_pane_replacements();
+    assert_eq!(replacements.len(), 1);
+    let (deck, state) = (h.deck.clone(), &mut h.state);
+    let replaced = h.cx.update(|window, cx| {
+        deck.update(cx, |deck, cx| {
+            deck.replace_pane(&mut state.core, &replacements[0], window, cx)
+        })
+    });
+    assert!(replaced, "the scratch is attached again in its own slot");
+    h.state.core.pane_replaced(&replacements[0]);
+    h.turn();
+    assert!(shared.is_torn_down());
+    assert_eq!(h.token(ids[0], StatusPane::Scratch), token);
+    h.until("the fresh scratch to start", |h| {
+        h.realized(ids[0], StatusPane::Scratch)
+    });
+    assert!(h.shared(ids[0], &token).is_live());
+}
+
 /// Upstream's `testScratchCommandReplacesAShownScratch` (#730): `--command` against a shown scratch tears the old one
 /// down and mounts a fresh terminal that runs the new program, all in one store call.
 #[gpui_kit::test]

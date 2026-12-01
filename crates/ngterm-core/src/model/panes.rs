@@ -10,7 +10,7 @@ use std::time::Instant;
 use ngterm_proto::EventKind;
 use uuid::Uuid;
 
-use super::companions::PrimaryPaneExit;
+use super::companions::{PrimaryPaneExit, SessionContent};
 use super::outbox::EventPayload;
 use super::overlay::OverlayPane;
 use super::pane::{PaneLaunch, PaneRestore, SplitAxis, SplitLayout, StatusPane, clamp_split_ratio};
@@ -363,8 +363,9 @@ impl AppStore {
         }
     }
 
-    /// Closes the scratch terminal: hides it and tears its terminal down, so the next show starts fresh (upstream's
-    /// `closeScratch`). False without a scratch terminal.
+    /// Closes the scratch terminal: hides it and tears its terminal down, ending the Live scratch's live session its
+    /// shell ran in, so the next show starts fresh (upstream's `closeScratch`). False without a scratch terminal: a
+    /// restored Live scratch with no terminal yet keeps its live session.
     pub fn close_scratch(&mut self, id: Uuid, emit: bool) -> bool {
         self.dispose_pane_mailbox(id, StatusPane::Scratch);
         let Some(session) = self.session_mut(id) else {
@@ -375,6 +376,13 @@ impl AppStore {
         if !session.scratch_surface.is_present() {
             return false;
         }
+        // a requested-Live fallback runs a plain shell beside the live session it keeps for the next Live launch
+        let live = session.live_scratch_identity.filter(|identity| {
+            session
+                .scratch_surface
+                .get()
+                .is_some_and(|surface| Uuid::parse_str(surface.pane_token()).ok() == Some(*identity))
+        });
         let was_shown = session.scratch_active;
         session.scratch_active = false;
         if session.search.owner == Some(StatusPane::Scratch) {
@@ -389,7 +397,67 @@ impl AppStore {
             self.emit_pane_visibility(EventKind::PaneScratch, id, false);
         }
         self.clear_indicator_owned_by(StatusPane::Scratch, id);
+        if let Some(identity) = live {
+            self.end_live_scratch(id, identity);
+        }
         true
+    }
+
+    /// Closes the scratch and ends the session's saved Live scratch whatever its terminal runs, so `session.scratch
+    /// --command` starts its program in a new live session (upstream's `replaceScratch`). False with neither to end.
+    pub fn replace_scratch(&mut self, id: Uuid, emit: bool) -> bool {
+        let closed = self.close_scratch(id, emit);
+        let Some(identity) = self.session(id).and_then(|session| session.live_scratch_identity) else {
+            return closed;
+        };
+        // a relaunch restores it hidden with no terminal; a requested-Live fallback shows a plain shell beside it
+        self.messages.dispose(identity);
+        if let Some(session) = self.session_mut(id) {
+            session.pane_backgrounds.scratch = None;
+            session.scratch_cwd = None;
+        }
+        self.clear_indicator_owned_by(StatusPane::Scratch, id);
+        self.end_live_scratch(id, identity);
+        true
+    }
+
+    /// Records `identity` as the live session behind the Live scratch of a local terminal row, so a relaunch adopts it
+    /// (upstream's `recordLiveScratch`).
+    pub fn record_live_scratch(&mut self, id: Uuid, identity: Uuid) {
+        let Some(session) = self.session_mut(id).filter(|session| {
+            session.remote_host().is_none()
+                && session.content() == SessionContent::Terminal
+                && session.live_scratch_identity != Some(identity)
+        }) else {
+            return;
+        };
+        session.live_scratch_identity = Some(identity);
+        self.save();
+        self.schedule_tree_changed();
+    }
+
+    /// Drops a saved Live scratch a launch that did not request Live sessions cannot use, leaving its live session to
+    /// the launch reap (upstream's `forgetSavedScratch`).
+    pub fn forget_saved_scratch(&mut self, id: Uuid) {
+        let Some(session) = self
+            .session_mut(id)
+            .filter(|session| session.live_scratch_identity.is_some())
+        else {
+            return;
+        };
+        session.live_scratch_identity = None;
+        self.save();
+        self.schedule_tree_changed();
+    }
+
+    /// Ends the Live scratch `identity` of session `id`: its live session and lead go with the next commit.
+    fn end_live_scratch(&mut self, id: Uuid, identity: Uuid) {
+        self.outbox.finalized_panes.push(identity);
+        if let Some(session) = self.session_mut(id) {
+            session.live_scratch_identity = None;
+        }
+        self.save();
+        self.schedule_tree_changed();
     }
 
     /// `pane.split`/`pane.scratch` with `shown` or `hidden` (upstream's `emitPaneVisibility`).

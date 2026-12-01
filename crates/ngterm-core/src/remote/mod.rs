@@ -373,8 +373,9 @@ fn presentation_status_pane(pane: Option<StatusPane>, session: &Session) -> Pres
     }
 }
 
-/// The session's pane membership and arrangement (upstream's `presentationLayout`); `None` for a remote session.
-fn presentation_layout(session: &Session) -> Option<PresentationLayout> {
+/// The session's pane membership and arrangement and its scratch's live session (upstream's `presentationLayout`);
+/// `None` for a remote session.
+pub(crate) fn presentation_layout(session: &Session) -> Option<PresentationLayout> {
     if session.remote_host().is_some() {
         return None;
     }
@@ -383,11 +384,14 @@ fn presentation_layout(session: &Session) -> Option<PresentationLayout> {
     if split && let Some(identity) = session.split_pane_identity {
         panes.push(identity);
     }
+    let scratch = session.live_scratch_identity.or(session.scratch_identity);
     Some(PresentationLayout {
         panes,
         primary: session.pane_identity,
         axis: split.then(|| session.split.axis.wire_name().to_owned()),
         shown: session.split.shown,
+        scratch,
+        scratch_shown: Some(scratch.is_some() && session.scratch_active),
     })
 }
 
