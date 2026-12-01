@@ -1,4 +1,4 @@
-<h1 align="center"><img src="resources/icons/ngterm-logo.png" alt="ngterm" width="220"></h1>
+<h1 align="center"><img src="resources/icons/ngterm-logo.svg" alt="ngterm" width="180"></h1>
 
 <p align="center"><strong>A fast, scriptable terminal for running many coding agents at once.</strong></p>
 
