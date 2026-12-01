@@ -211,42 +211,64 @@ public struct SessionsView: View {
 
     @ViewBuilder
     private func content(_ state: MachineSessions) -> some View {
-        let name = state.machine.title
-        switch SessionsBody(state) {
-        case .connecting:
-            StatePanel.loading(String(localized: "Connecting to \(name)"))
+        let shown = SessionsBody(state)
+        if let listing = SessionsListing(shown, isCreating: model.isCreating) {
+            list(state, listing)
+                .overlay {
+                    if let panel = listing.panel {
+                        self.panel(panel, state)
+                    }
+                }
+        } else {
+            switch shown {
+            case .connecting:
+                StatePanel.loading(String(localized: "Connecting to \(state.machine.title)"))
 
+            case let problem:
+                SessionsProblem(machine: state.machine.title, problem: problem, actions: problemActions)
+            }
+        }
+    }
+
+    // the sessions, with no banner while a panel shows over them: the empty one has its own
+    private func list(_ state: MachineSessions, _ listing: SessionsListing) -> some View {
+        SessionsList(
+            machine: state.machine.title,
+            attached: listing.attached,
+            others: listing.others,
+            banners: listing.panel == nil
+                ? banners(state, failure: listing.failure)
+                : SessionsBanners(isOffline: false, failure: nil, hint: nil, onRetry: refresh),
+            note: state.peerNote,
+            selection: selection,
+            onOpen: open,
+            onDetach: model.detach,
+            onDuplicate: duplicate,
+            chatView: model.chatView(sessionId:),
+            onRename: { line in
+                model.openRename(sessionId: line.id, name: line.session.name)
+            },
+            onAskEnd: { line in
+                confirming = line
+            }
+        )
+    }
+
+    // over the list: on the screen's own ground, as the panel showed in the list's place
+    @ViewBuilder
+    private func panel(_ panel: SessionsListing.Panel, _ state: MachineSessions) -> some View {
+        let name = state.machine.title
+        switch panel {
         case .reading:
             StatePanel.loading(String(localized: "Reading the sessions on \(name)"))
+                .background(Color(uiColor: .systemBackground))
 
-        case .empty where model.isCreating:
+        case .creating:
             StatePanel.loading(String(localized: "Creating a session on \(name)"))
+                .background(Color(uiColor: .systemBackground))
 
         case .empty(let failure):
             empty(state, failure: failure)
-
-        case .sessions(let attached, let others, let failure):
-            SessionsList(
-                machine: name,
-                attached: attached,
-                others: others,
-                banners: banners(state, failure: failure),
-                note: state.peerNote,
-                selection: selection,
-                onOpen: open,
-                onDetach: model.detach,
-                onDuplicate: duplicate,
-                chatView: model.chatView(sessionId:),
-                onRename: { line in
-                    model.openRename(sessionId: line.id, name: line.session.name)
-                },
-                onAskEnd: { line in
-                    confirming = line
-                }
-            )
-
-        case let problem:
-            SessionsProblem(machine: name, problem: problem, actions: problemActions)
         }
     }
 

@@ -1,7 +1,49 @@
 import XCTest
 
-/// A machine's sessions on the fake core: New session in one tap and named, each landing in its session, and End.
+/// A machine's sessions on the fake core: New session in one tap and named, each landing in its session, and End; and
+/// the New session button's menu under a press that the first listing lands in, with sessions and with none.
 internal final class SessionsTests: XCTestCase {
+    // the cue that lets the held listings land (FakeCues.Cue.listingLands)
+    private static let listingLands = "listing-lands"
+    // a press the listing lands in the middle of, however late XCTest starts it after the call
+    private static let menuPress: TimeInterval = 4
+    private static let landsInPress: TimeInterval = 2
+
+    @MainActor
+    internal func testThePlusMenuOpensWhenTheSessionsLandUnderThePress() {
+        let arguments = ["-ngterm-fake-session", "-ngterm-fake-listing-held"]
+        let app = FakeApp.launch(withKey: true, arguments: arguments, for: self)
+        app.descendants(matching: .any)["machine-row-split"].firstMatch.tap()
+        pressThePlusAsTheListingLands(on: "split", in: app)
+        // the listing landed under the press: the list shows behind the menu
+        FakeApp.expect(app.descendants(matching: .any)["session-work"].firstMatch, "the listed session")
+    }
+
+    @MainActor
+    internal func testThePlusMenuOpensWhenNoSessionsLandUnderThePress() throws {
+        let app = FakeApp.launch(withKey: true, arguments: ["-ngterm-fake-listing-held"], for: self)
+        // a host the fake world connects at once, with no sessions
+        try FakeApp.addMachine(host: "box.lan", user: "nick", in: app, audit: false)
+        FakeApp.expectRow("box.lan", reads: "Connected", in: app)
+        app.descendants(matching: .any)["machine-row-box.lan"].firstMatch.tap()
+        pressThePlusAsTheListingLands(on: "box.lan", in: app)
+        FakeApp.expect(FakeApp.element(containing: "No sessions on box.lan", in: app), "the empty state")
+    }
+
+    // a long press on the + that the held listing lands in the middle of opens its menu
+    @MainActor
+    private func pressThePlusAsTheListingLands(on machine: String, in app: XCUIApplication) {
+        let reading = FakeApp.element(containing: "Reading the sessions on \(machine)", in: app)
+        FakeApp.expect(reading, "the sessions being read")
+        let new = app.buttons["new-session"]
+        FakeApp.expect(new, "New session")
+        DispatchQueue.global().asyncAfter(deadline: .now() + Self.landsInPress) {
+            FakeApp.cue(Self.listingLands)
+        }
+        new.press(forDuration: Self.menuPress)
+        FakeApp.expect(app.buttons["new-named-session"], "New named session in the button's menu")
+    }
+
     @MainActor
     internal func testNewSessionLandsInItThenEndsFromTheList() throws {
         let app = FakeApp.launch(withKey: true, for: self)

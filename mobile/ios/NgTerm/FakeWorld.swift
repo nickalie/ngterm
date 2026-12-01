@@ -20,7 +20,8 @@
     /// (`split.lan`) is saved already, with a session `work` of two panes side by side (``FakeSessionWorld``), whose
     /// origin asks a question as it is attached, and whose first pane runs Claude Code (``FakeChatWorld``), each when
     /// asked too, its first Duplicate failing when asked; and, when asked, each Duplicate held until the test's cue
-    /// (``FakeCues/Cue/duplicateLands``); and, when asked, a Mac running agterm, `studio` (``FakeAgtermWorld``); and,
+    /// (``FakeCues/Cue/duplicateLands``); and, when asked, every listing of sessions held until the test's cue
+    /// (``FakeCues/Cue/listingLands``); and, when asked, a Mac running agterm, `studio` (``FakeAgtermWorld``); and,
     /// when asked, a Mac running agterm beside ngterm, `duo` (``FakeAgtermWorld/seedBeside(_:core:keyId:)``); and, when
     /// asked, a headless machine whose catalog is refused, `edge-01` (``FakeCatalogWorld``); and, when asked, a
     /// headless machine with an ended session whose server scratch runs, `vault-01` (``FakeEndedScratchWorld``).
@@ -110,6 +111,9 @@
             if arguments.contains(CoreChoice.fakeDuplicateSlowArgument) {
                 holdDuplicates(core, cue: cue)
             }
+            if arguments.contains(CoreChoice.fakeListingHeldArgument) {
+                holdListings(core, cue: cue)
+            }
             let stores = GraphStores(directory: directory)
             if !arguments.contains(CoreChoice.fakeNotificationQuestionArgument) {
                 try? stores.notificationPrefs.markPermissionAsked()
@@ -166,6 +170,27 @@
                     gate.open()
                     gate = core.hold("duplicateSession")
                 }
+            }
+        }
+
+        // holds every listing of sessions (the launch's status refresh, a list screen's own) until the cue
+        // `listingLands`, so a test acts on a list screen that still reads its sessions and has them land when it
+        // chooses; a listing after the cue goes through at once
+        @MainActor
+        private static func holdListings(
+            _ core: FakeMobileCore,
+            cue: @escaping @Sendable (FakeCues.Cue) async -> Void
+        ) {
+            let held = HeldListings(core: core)
+            Task {
+                while !held.hasLanded {
+                    await held.latest.reached()
+                    held.holdNext()
+                }
+            }
+            Task {
+                await cue(.listingLands)
+                held.land()
             }
         }
 

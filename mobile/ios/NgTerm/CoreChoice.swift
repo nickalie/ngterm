@@ -42,6 +42,8 @@ internal struct CoreChoice {
     internal static let fakeDuplicateFailsArgument = "-ngterm-fake-duplicate-fails"
     /// With the fake core, the launch argument that holds each Duplicate a while once it is under way.
     internal static let fakeDuplicateSlowArgument = "-ngterm-fake-duplicate-slow"
+    /// With the fake core, the launch argument that holds every listing of sessions until the test's cue.
+    internal static let fakeListingHeldArgument = "-ngterm-fake-listing-held"
     /// With the fake core, the launch argument that leaves the question about notifying to be asked.
     internal static let fakeNotificationQuestionArgument = "-ngterm-fake-notification-question"
     /// With the fake core, the launch argument that saves a Mac running agterm beside ngterm, a session of each

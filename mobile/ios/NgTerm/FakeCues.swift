@@ -23,6 +23,8 @@
             case chatBack = "com.nickalie.ngterm.fake-cue.chat-back"
             /// The Duplicate under way lands.
             case duplicateLands = "com.nickalie.ngterm.fake-cue.duplicate-lands"
+            /// The listings of sessions held so far land.
+            case listingLands = "com.nickalie.ngterm.fake-cue.listing-lands"
         }
 
         private struct Line {
