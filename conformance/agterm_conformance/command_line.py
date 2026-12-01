@@ -65,11 +65,11 @@ def root_reads_no_ghostty_terminfo(tput: str = "tput") -> bool:
 
 
 def read_written(path) -> str:
-    """The text of a file that [`CommandLines.write`] renamed into place.
+    """The text of a file that a writer renames into place: [`CommandLines.write`], or the app's own state save.
 
-    On Windows, `move` renames through a handle with delete access and closes that handle only after the rename, so
-    the file is already at its name while the handle is open. A plain `open` does not share delete access and fails
-    with a sharing violation (`PermissionError`) in that moment; this open shares it."""
+    On Windows, `move` and Rust's `fs::rename` rename through a handle with delete access and close that handle only
+    after the rename, so the file is already at its name while the handle is open. A plain `open` does not share
+    delete access and fails with a sharing violation (`PermissionError`) in that moment; this open shares it."""
     if sys.platform != "win32":
         with open(path, encoding="utf-8") as file:
             return file.read()

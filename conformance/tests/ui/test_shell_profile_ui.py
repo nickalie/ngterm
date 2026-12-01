@@ -9,6 +9,7 @@ import json
 import sys
 
 import pytest
+from agterm_conformance.command_line import read_written
 from agterm_conformance.drivers.base import ElementNotFound
 from agterm_conformance.match import find_session, session_ids
 from agterm_conformance.shell_profiles import (
@@ -61,7 +62,7 @@ def _choose(ui, item):
 
 
 def _stored_default(ctl):
-    return json.loads((ctl.instance.state_dir / "settings.json").read_text(encoding="utf-8")).get(
+    return json.loads(read_written(ctl.instance.state_dir / "settings.json")).get(
         "defaultShellProfile"
     )
 

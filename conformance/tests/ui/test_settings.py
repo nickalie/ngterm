@@ -4,6 +4,7 @@ that live-applies. One instance for the module, relaunched once so the seed can 
 import json
 
 import pytest
+from agterm_conformance.command_line import read_written
 from agterm_conformance.drivers.base import ElementNotFound
 from agterm_conformance.match import assert_ok, session_ids
 from agterm_conformance.plugin import Ctl, launch_options
@@ -190,7 +191,7 @@ def test_appearance_tab(seeded, ui_for):
 
 
 def _settings(ctl):
-    return json.loads((ctl.instance.state_dir / "settings.json").read_text())
+    return json.loads(read_written(ctl.instance.state_dir / "settings.json"))
 
 
 @pytest.mark.since("0.39.1")

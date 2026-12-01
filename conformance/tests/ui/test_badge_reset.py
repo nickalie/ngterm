@@ -5,6 +5,7 @@ import time
 
 import pytest
 from agterm_conformance import clock
+from agterm_conformance.command_line import read_written
 from agterm_conformance.drivers.base import ElementNotFound
 from agterm_conformance.match import assert_ok, find_session, session_ids
 from agterm_conformance.plugin import Ctl, launch_options
@@ -104,7 +105,7 @@ def _choose(ui, item):
 
 
 def _stored(ctl):
-    return json.loads((ctl.instance.state_dir / "settings.json").read_text(encoding="utf-8")).get("badgeReset")
+    return json.loads(read_written(ctl.instance.state_dir / "settings.json")).get("badgeReset")
 
 
 def _badge_main_pane(ctl, ui, marker):
