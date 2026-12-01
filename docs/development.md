@@ -2072,5 +2072,5 @@ The local runners run the whole suite unsharded, as before.
   each goes).
 - `docs/plans/`: implementation plans.
 - `.upstream/agterm`, `.upstream/herdr`: read-only reference clones, git-ignored through `.git/info/exclude`. When
-  missing: `git clone --depth 1 --branch v0.42.3 https://github.com/umputun/agterm .upstream/agterm` (the parity tag;
+  missing: `git clone --depth 1 --branch v0.45.0 https://github.com/umputun/agterm .upstream/agterm` (the parity tag;
   the sync skill moves it), and `HERDR_REPO` checked out at `HERDR_REV` from `build/pins.env`.
