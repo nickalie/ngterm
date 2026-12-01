@@ -443,15 +443,16 @@ def cdb_path() -> str | None:
     return None
 
 
-def thread_stacks(pid: int, symbols: Sequence[str] = ()) -> str:
-    """Best effort: each thread's call stack of process `pid`, read by `cdb` without stopping or ending the process (a
-    noninvasive attach), with the PDBs in the `symbols` directories. Why not, when it cannot."""
+def thread_stacks(pid: int) -> str:
+    """Best effort: each thread's call stack of process `pid`, read by `cdb` with the PDBs beside its image. The attach
+    is noninvasive: it does not end the process, but it pauses its threads until cdb detaches. Why not, when it
+    cannot."""
     from agterm_conformance import clock
 
     cdb = cdb_path()
     if cdb is None:
         return "no thread stacks: the Windows SDK's cdb.exe is not installed\n"
-    path = ";".join([*symbols, os.path.dirname(image_path(pid) or "") or "."])
+    path = os.path.dirname(image_path(pid) or "") or "."
     try:
         done = clock.run(
             [cdb, "-pv", "-p", str(pid), "-y", path, "-lines", "-c", "~*kn 60; qd"],

@@ -77,9 +77,10 @@ def git_bash(tmp_path: Path) -> Path:
 
 
 def run(
-    tmp_path: Path, git_bash: Path, layers: Path, *args: str, cwd: Path = REPO
+    tmp_path: Path, git_bash: Path, layers: Path, *args: str, cwd: Path = REPO, runner_temp: Path | None = None
 ) -> tuple[subprocess.CompletedProcess[str], str, list[str]]:
-    """Runs with the red OTHER_ID listed. The tests take no app, but its --bin names the rootdir, as on Windows."""
+    """Runs with the red OTHER_ID listed, on a hosted runner when `runner_temp` is given. The tests take no app, but
+    its --bin names the rootdir, as on Windows."""
     stage = tmp_path / "stage"
     (stage / "bin").mkdir(parents=True, exist_ok=True)
     (stage / "bin" / "ngterm.exe").write_text("#!/bin/sh\nexit 1\n")
@@ -91,6 +92,9 @@ def run(
     env = {key: value for key, value in os.environ.items() if not key.startswith(("NGTERM_", "AGTERM_"))}
     env.pop("PYTHONPATH", None)
     env.pop("GITHUB_STEP_SUMMARY", None)
+    env.pop("RUNNER_TEMP", None)
+    if runner_temp is not None:
+        env["RUNNER_TEMP"] = str(runner_temp)
     env.update(
         PATH=f"{git_bash}{os.pathsep}{os.environ['PATH']}",
         PYTHON=str(git_bash / "python"),
@@ -186,3 +190,24 @@ def test_a_selector_that_cannot_work_exits_2_before_anything_runs(
     assert completed.returncode == 2, completed.stdout + completed.stderr
     assert message in completed.stderr
     assert report == "" and ran == []
+
+
+@pytest.mark.parametrize("hosted", [True, False])
+def test_the_instance_roots_parent_is_on_the_runners_work_disk_else_in_temp(
+    tmp_path: Path, git_bash: Path, layers: Path, hosted: bool
+) -> None:
+    """On a hosted runner %TEMP% is on the system disk, where an fsync can stall a quit's save for seconds."""
+    recorded = tmp_path / "conformance-tmp"
+    (layers / "protocol" / "test_tmp.py").write_text(
+        f"import os\n\ndef test_tmp():\n    open({str(recorded)!r}, 'w').write(os.environ['CONFORMANCE_TMP'])\n"
+    )
+    work = tmp_path / "work"
+    work.mkdir()
+    completed, _, ran = run(
+        tmp_path, git_bash, layers, "--", "tests/protocol/test_tmp.py", runner_temp=work if hosted else None
+    )
+    assert completed.returncode == 0, completed.stdout + completed.stderr
+    assert ran == ["tests/protocol/test_tmp.py::test_tmp"]
+    parent = Path(recorded.read_text())
+    assert parent.parent == (work if hosted else tmp_path / "temp")
+    assert parent.name.startswith("agt-run-")

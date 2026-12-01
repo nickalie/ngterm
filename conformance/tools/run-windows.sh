@@ -124,6 +124,10 @@ cov_target="$target/llvm-cov-target"
 if [[ -n "$coverage" && -n "$stage" ]] && ! "$python" -m agterm_conformance.llvm_profiles "$(win "$stage/bin")"; then
     exit 2
 fi
+# Line tables and their PDBs beside the staged programs: the thread stacks of an app that outlives its quit
+# (winproc.thread_stacks) then name ngterm's functions and lines, in a shard's job too.
+export CARGO_PROFILE_RELEASE_DEBUG=line-tables-only
+stage_pdbs() { cp "$1"/release/*.pdb "$stage/bin/"; }
 if [[ -z "$stage" && -n "$coverage" ]]; then
     stage="$target/conformance-stage-cov"
     # as below, instrumented: show-env's rustc wrapper adds -C instrument-coverage and cfg(coverage) in a target dir
@@ -136,6 +140,7 @@ if [[ -z "$stage" && -n "$coverage" ]]; then
         cargo build --release -p ngterm-gpui -p ngterm-ctl -p ngterm-session -p ngterm-headless || exit
         rm -rf "$stage"
         "$repo/scripts/stage.sh" "$stage"
+        stage_pdbs "$cov_target"
     )
     "$python" -m agterm_conformance.llvm_profiles "$(win "$stage/bin")" || exit 2
 elif [[ -z "$stage" ]]; then
@@ -144,6 +149,7 @@ elif [[ -z "$stage" ]]; then
     (cd "$repo" && cargo build --release -p ngterm-gpui -p ngterm-ctl -p ngterm-session -p ngterm-headless)
     rm -rf "$stage"
     "$repo/scripts/stage.sh" "$stage"
+    stage_pdbs "$target"
 fi
 if [[ -n "$build_only" ]]; then
     echo "stage: $(win "$stage")"
