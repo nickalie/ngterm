@@ -55,6 +55,14 @@ fn a_server_that_disconnected_its_pipe_reads_as_its_peer_closed() {
 }
 
 #[test]
+fn a_raw_pipe_error_std_does_not_map_is_a_peer_gone() {
+    for code in [230, 233] {
+        assert!(is_peer_gone_error(&io::Error::from_raw_os_error(code)), "{code}");
+    }
+    assert!(!is_peer_gone_error(&io::Error::from_raw_os_error(5)));
+}
+
+#[test]
 fn a_pipe_end_the_probe_cannot_peek_fails_it() {
     // an anonymous pipe's write end: a pipe, without the read access a peek needs
     let (_reader, writer) = io::pipe().unwrap();

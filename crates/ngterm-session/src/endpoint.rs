@@ -328,6 +328,16 @@ pub fn is_connection_closed_error(error: &io::Error) -> bool {
     )
 }
 
+/// Whether `error` means the peer has gone: [`is_connection_closed_error`], or on Windows a raw pipe error that std
+/// does not map to one of its kinds (a pipe that this end or the server disconnected).
+#[must_use]
+pub fn is_peer_gone_error(error: &io::Error) -> bool {
+    is_connection_closed_error(error)
+        || error
+            .raw_os_error()
+            .is_some_and(|code| sys::PIPE_CLOSED_ERRORS.contains(&code))
+}
+
 /// The Windows pipe name of the namespace `directory`, without the `\\.\pipe\` prefix: [`PIPE_PREFIX`] and the
 /// FNV-1a 64 hash of the directory's path, case-folded, with `/` as `\` and no trailing separator, so every spelling
 /// Windows takes for one directory names one pipe ([`ngterm_core::paths::pipe_name`], the scheme the control socket's
@@ -350,6 +360,14 @@ use windows as sys;
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_closed_connection_is_a_peer_gone_and_a_timeout_is_not() {
+        assert!(is_peer_gone_error(&io::Error::from(io::ErrorKind::BrokenPipe)));
+        assert!(is_peer_gone_error(&io::Error::from(io::ErrorKind::UnexpectedEof)));
+        assert!(!is_peer_gone_error(&io::Error::from(io::ErrorKind::TimedOut)));
+        assert!(!is_peer_gone_error(&io::Error::from(io::ErrorKind::WouldBlock)));
+    }
 
     #[test]
     fn a_pipe_name_ignores_case_separators_and_a_trailing_separator() {

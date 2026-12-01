@@ -283,7 +283,7 @@ pub fn attach_first(
 fn closed(error: &ClientError) -> bool {
     match error {
         ClientError::Disconnected | ClientError::Framing(FramingError::Closed | FramingError::UnexpectedEof) => true,
-        ClientError::Framing(FramingError::Io(error)) => crate::endpoint::is_connection_closed_error(error),
+        ClientError::Framing(FramingError::Io(error)) => crate::endpoint::is_peer_gone_error(error),
         _ => false,
     }
 }

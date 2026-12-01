@@ -22,6 +22,9 @@ const SUN_PATH_LEN: usize = 108;
 #[cfg(not(any(target_os = "linux", target_os = "android")))]
 const SUN_PATH_LEN: usize = 104;
 
+/// No raw error means a gone peer beyond the kinds std maps: a socket's are all mapped.
+pub(super) const PIPE_CLOSED_ERRORS: [i32; 0] = [];
+
 /// The namespace directory's mode: only its owner reaches the socket.
 const DIRECTORY_MODE: u32 = 0o700;
 /// The socket file's mode (herdr's `SOCKET_PERMISSION_MODE`), and the lock file's.

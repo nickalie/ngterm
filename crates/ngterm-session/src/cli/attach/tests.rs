@@ -640,6 +640,13 @@ fn a_first_attach_is_tried_again_only_for_a_connection_the_server_closed() {
         "a silent server is not tried again"
     );
     assert!(!closed(&io(std::io::ErrorKind::WouldBlock)));
+    #[cfg(windows)]
+    assert!(
+        closed(&ClientError::Framing(FramingError::Io(
+            std::io::Error::from_raw_os_error(233)
+        ))),
+        "a pipe disconnected before the request was written"
+    );
     assert!(!closed(&ClientError::Refused {
         reason: AttachRefusal::Gone,
         message: String::new(),
