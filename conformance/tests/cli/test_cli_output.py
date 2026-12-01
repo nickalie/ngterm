@@ -148,13 +148,15 @@ def test_version_prints_the_installed_build_when_it_differs(launch, adapter):
     app = cli_format.identity(assert_version_result(ctl.request("version"))["app"])
 
     adapter.write_installed(ctl.instance, "99.0.0", "abc1234")
-    first, installed, client = _ok(cli("version")).splitlines()
-    assert (first, installed) == (app, "installed: 99.0.0 (abc1234)")
+    *head, client = _ok(cli("version")).splitlines()
+    assert head[:2] == [app, "installed: 99.0.0 (abc1234)"]
+    assert "\n".join(head) == cli_format.human(assert_version_result(ctl.request("version")))
     assert client.startswith("client: "), client
 
     adapter.write_installed(ctl.instance, None)
-    first, client = _ok(cli("version")).splitlines()
-    assert first == app and client.startswith("client: "), client
+    *head, client = _ok(cli("version")).splitlines()
+    assert head[0] == app and "\n".join(head) == cli_format.human(assert_version_result(ctl.request("version")))
+    assert client.startswith("client: "), client
 
 
 @pytest.fixture
