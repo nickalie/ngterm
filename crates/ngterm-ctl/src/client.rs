@@ -83,6 +83,20 @@ pub fn os_message(error: &io::Error) -> String {
     }
 }
 
+/// Standard input, whole.
+pub fn read_stdin() -> Result<Vec<u8>, crate::Failure> {
+    let mut input = Vec::new();
+    io::stdin()
+        .read_to_end(&mut input)
+        .map_err(|error| crate::Failure::Local(format!("could not read stdin: {}", os_message(&error))))?;
+    Ok(input)
+}
+
+/// A `--stdin` payload whose contract is text: an invalid byte refuses it whole (upstream's `decodeTypedStdin`).
+pub fn decode_typed_stdin(input: Vec<u8>) -> Result<String, crate::Failure> {
+    String::from_utf8(input).map_err(|_| crate::Failure::Usage("stdin must be valid UTF-8".to_owned()))
+}
+
 /// What a failed connect says after `failed: `: the OS's text on Unix; on Windows the POSIX text of the failures a
 /// socket shares with a pipe, so the message is the same whichever OS answers, and the OS's own text otherwise.
 fn connect_reason(error: &io::Error) -> String {

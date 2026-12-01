@@ -2,14 +2,12 @@
 //! subcommand, so the shell-friendly common case is `printf 'one\ntwo\n' | ngtermctl pick`; `result` and `cancel` make
 //! `--no-block` usable without speaking the protocol.
 
-use std::io::{self, Read};
-
 use ngterm_core::modal::{TIMEOUT_ERROR, is_valid_timeout};
 use ngterm_core::paths::Env;
 use ngterm_proto::command::PickCmd;
 use ngterm_proto::{Args, Command, PickItem, Request};
 
-use crate::client::os_message;
+use crate::client::read_stdin;
 use crate::modal::{Family, LiveIo, ModalIo, ModalRunner};
 use crate::{BasicOptions, ClientOptions, Failure, RequestCommand};
 
@@ -61,15 +59,6 @@ impl Pick {
             PickCommand::Cancel(command) => command.default_run(env),
         }
     }
-}
-
-/// Standard input, whole.
-fn read_stdin() -> Result<Vec<u8>, Failure> {
-    let mut input = Vec::new();
-    io::stdin()
-        .read_to_end(&mut input)
-        .map_err(|error| Failure::Local(format!("could not read stdin: {}", os_message(&error))))?;
-    Ok(input)
 }
 
 /// What separates bare lines: Foundation's `CharacterSet.newlines`.

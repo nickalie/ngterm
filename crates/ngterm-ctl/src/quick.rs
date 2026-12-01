@@ -2,13 +2,11 @@
 //! group's default subcommand ([`crate::usage::name_default_subcommands`]), so a bare `quick [show|hide|toggle]` keeps
 //! working. None of them takes `--window`: the quick terminal belongs to no window.
 
-use std::io::{self, Read};
-
 use ngterm_core::paths::Env;
 use ngterm_proto::command::QuickCmd;
 use ngterm_proto::{Args, Command, Request};
 
-use crate::client::os_message;
+use crate::client::{decode_typed_stdin, read_stdin};
 use crate::{BasicOptions, Failure, RequestCommand};
 
 /// `ngtermctl quick <subcommand>`.
@@ -117,8 +115,7 @@ impl Type {
 
     /// The request for a `--stdin` payload, whose contract is text: an invalid byte refuses it whole.
     fn request_for_input(input: Vec<u8>) -> Result<Request, Failure> {
-        let payload = String::from_utf8(input).map_err(|_| Failure::Usage("stdin must be valid UTF-8".to_owned()))?;
-        Ok(Self::request_for(payload))
+        Ok(Self::request_for(decode_typed_stdin(input)?))
     }
 }
 
@@ -136,11 +133,7 @@ impl RequestCommand for Type {
     /// Upstream refuses a missing payload only when the run builds the request.
     fn run_request(&self) -> Result<Request, Failure> {
         if self.stdin {
-            let mut input = Vec::new();
-            io::stdin()
-                .read_to_end(&mut input)
-                .map_err(|error| Failure::Local(format!("could not read stdin: {}", os_message(&error))))?;
-            return Self::request_for_input(input);
+            return Self::request_for_input(read_stdin()?);
         }
         match &self.text {
             Some(text) => Ok(Self::request_for(text.clone())),

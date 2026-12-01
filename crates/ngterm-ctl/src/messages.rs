@@ -1,7 +1,6 @@
 //! `ngtermctl msg`: pane mailbox request shapes (`agtermctlKit/MessageCommands.swift`).
 
 use std::fmt::Write as _;
-use std::io::{self, Read as _};
 use std::path::PathBuf;
 use std::process::ExitCode;
 use std::time::{Duration, Instant};
@@ -141,8 +140,7 @@ impl Msg {
         let (cmd, args) = match &self.command {
             MsgCommand::Send(command) => {
                 let body = if command.stdin {
-                    String::from_utf8(input.unwrap_or_default())
-                        .map_err(|_| Failure::Usage("stdin must be valid UTF-8".to_owned()))?
+                    client::decode_typed_stdin(input.unwrap_or_default())?
                 } else {
                     command.text.clone().unwrap_or_default()
                 };
@@ -189,11 +187,7 @@ impl Msg {
             MsgCommand::Ack(command) => &command.options,
         };
         let input = if matches!(&self.command, MsgCommand::Send(command) if command.stdin) {
-            let mut bytes = Vec::new();
-            io::stdin()
-                .read_to_end(&mut bytes)
-                .map_err(|error| Failure::Local(format!("could not read stdin: {}", client::os_message(&error))))?;
-            Some(bytes)
+            Some(client::read_stdin()?)
         } else {
             None
         };

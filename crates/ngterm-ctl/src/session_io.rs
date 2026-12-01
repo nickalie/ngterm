@@ -2,14 +2,12 @@
 //! `paste`, `select-all`, `text` and `search`. Each takes its own options first, then `--target`, then
 //! [`ClientOptions`], in upstream's declaration order, which is what its help and usage line list.
 
-use std::io::{self, Read};
-
 use ngterm_core::pane_env::StatusPane;
 use ngterm_core::paths::Env;
 use ngterm_proto::command::SessionCmd;
 use ngterm_proto::{Args, Request};
 
-use crate::client::os_message;
+use crate::client::{decode_typed_stdin, read_stdin};
 use crate::session::session_request;
 use crate::{BasicOptions, ClientOptions, Failure, RequestCommand, TargetOptions};
 
@@ -84,19 +82,6 @@ impl Type {
     fn request_for_input(&self, input: Vec<u8>) -> Result<Request, Failure> {
         Ok(self.request_for(decode_typed_stdin(input)?))
     }
-}
-
-fn read_stdin() -> Result<Vec<u8>, Failure> {
-    let mut input = Vec::new();
-    io::stdin()
-        .read_to_end(&mut input)
-        .map_err(|error| Failure::Local(format!("could not read stdin: {}", os_message(&error))))?;
-    Ok(input)
-}
-
-/// A `--stdin` payload whose contract is text: an invalid byte refuses it whole (upstream's `decodeTypedStdin`).
-fn decode_typed_stdin(input: Vec<u8>) -> Result<String, Failure> {
-    String::from_utf8(input).map_err(|_| Failure::Usage("stdin must be valid UTF-8".to_owned()))
 }
 
 impl RequestCommand for Type {

@@ -130,7 +130,10 @@ fn stdin_and_broadcast_request_and_utf8_refusal() {
         ),
         (Some("body\n"), Some("w"), Some(true), None)
     );
-    assert!(command.request(&MapEnv::default(), Some(vec![255])).is_err());
+    assert!(matches!(
+        command.request(&MapEnv::default(), Some(vec![255])),
+        Err(Failure::Usage(message)) if message == "stdin must be valid UTF-8"
+    ));
 }
 
 #[test]
