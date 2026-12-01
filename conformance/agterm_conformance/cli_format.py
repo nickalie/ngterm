@@ -65,7 +65,7 @@ def human(result: Mapping[str, Any] | None, echo_id: bool = False, vocabulary: V
     if "recentOpen" in result:
         return recent_open(result["recentOpen"])
     if "app" in result:
-        return version(result["app"], result.get("installed"))
+        return version(result["app"], result.get("installed"), result.get("updates"))
     if "text" in result:
         return result["text"]
     if "exitCode" in result:
@@ -90,13 +90,26 @@ def human(result: Mapping[str, Any] | None, echo_id: bool = False, vocabulary: V
     return "ok"
 
 
-def version(app: Mapping[str, Any], installed: Mapping[str, Any] | None = None) -> str:
-    """The running app, then an `installed:` line only when the build on disk is known and differs from it (upstream's
-    `formatResponse`)."""
+def version(
+    app: Mapping[str, Any], installed: Mapping[str, Any] | None = None, updates: Mapping[str, Any] | None = None
+) -> str:
+    """The running app, then an `installed:` line only when the build on disk is known and differs from it, then the
+    `updates:` line of a build with an update feed (upstream's `formatVersion`)."""
     line = identity(app)
     if installed is not None and _identity_key(installed) != _identity_key(app):
         line += f"\ninstalled: {identity(installed)}"
+    if updates is not None:
+        line += f"\n{update_status(updates)}"
     return line
+
+
+def update_status(updates: Mapping[str, Any]) -> str:
+    """`formatUpdates`: the check mode, then the last check in UTC as `ISO8601DateFormatter` writes it."""
+    mode = "automatic" if updates["automaticChecks"] else "manual"
+    last = updates.get("lastCheck")
+    if last is None:
+        return f"updates: {mode}, never checked"
+    return f"updates: {mode}, last checked {time.strftime('%Y-%m-%dT%H:%M:%SZ', time.gmtime(last))}"
 
 
 def identity(app: Mapping[str, Any]) -> str:

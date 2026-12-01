@@ -34,6 +34,16 @@ WID = "22FCC0D1-40EC-49AC-8CB8-D91BDD12B80B"
         ({"app": {"version": "0.36.0", "commit": "8a5f58d4"}}, False, "0.36.0 (8a5f58d4)"),
         ({"app": {"version": "0.36.0", "commit": ""}}, False, "0.36.0"),
         ({"app": {"version": "0.36.0"}}, False, "0.36.0"),
+        (
+            {"app": {"version": "0.45.0"}, "updates": {"automaticChecks": False}},
+            False,
+            "0.45.0\nupdates: manual, never checked",
+        ),
+        (
+            {"app": {"version": "0.45.0"}, "updates": {"automaticChecks": True, "lastCheck": 1796128154.9}},
+            False,
+            "0.45.0\nupdates: automatic, last checked 2026-12-01T12:29:14Z",
+        ),
         ({"recent": [], "app": {"version": "0.36.0"}}, False, "no recently closed items"),
         (
             {"recentOpen": {"item": {"kind": "workspace", "title": "infra"}, "window": WID, "complete": True}},
