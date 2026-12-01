@@ -5,6 +5,7 @@
 use uuid::Uuid;
 
 use crate::html::{HtmlPageFlags, HtmlSource};
+use crate::model::{SidebarTint, TintParts, TintUpdate};
 use crate::pane_env::uuid_string;
 
 /// Where [`RemoteOperation::MoveSession`] puts a session: another workspace, beside an anchor session, or one step
@@ -17,25 +18,65 @@ pub enum RemoteSessionPlacement {
     Step(String),
 }
 
+impl RemoteSessionPlacement {
+    /// `session move`'s placement flags; a workspace goes as an operand.
+    fn words(&self) -> Vec<String> {
+        match self {
+            Self::Workspace(_) => Vec::new(),
+            Self::After(anchor) => vec!["--after".to_owned(), uuid_string(*anchor)],
+            Self::Before(anchor) => vec!["--before".to_owned(), uuid_string(*anchor)],
+            Self::Step(step) => vec!["--to".to_owned(), step.clone()],
+        }
+    }
+}
+
 /// What a new session or companion starts with on the server; `None` leaves the server's default.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct RemoteShellOptions {
     pub name: Option<String>,
     pub cwd: Option<String>,
     pub command: Option<String>,
+    pub tint: Option<SidebarTint>,
 }
 
 impl RemoteShellOptions {
     /// Each value joined to its flag, so a value that starts with `-` is never read as an option.
     fn words(&self) -> Vec<String> {
-        [
+        let mut words: Vec<String> = [
             ("--name", &self.name),
             ("--cwd", &self.cwd),
             ("--command", &self.command),
         ]
         .into_iter()
         .filter_map(|(flag, value)| value.as_ref().map(|value| format!("{flag}={value}")))
-        .collect()
+        .collect();
+        words.extend(self.tint.map(creation_words).unwrap_or_default());
+        words
+    }
+}
+
+/// `session new`'s and `workspace new`'s tint flags.
+fn creation_words(tint: SidebarTint) -> Vec<String> {
+    vec![
+        format!("--tint={}", tint.color().wire()),
+        format!("--tint-on={}", tint.parts().wire_names().join(",")),
+    ]
+}
+
+/// `session tint`'s and `workspace tint`'s mode argument and placement.
+fn tint_words(update: TintUpdate) -> Vec<String> {
+    match update {
+        TintUpdate::Clear => vec!["clear".to_owned()],
+        TintUpdate::Set(color, parts) => {
+            let mut words = vec![color.wire()];
+            words.extend(
+                parts
+                    .map(|parts: TintParts| ["--on".to_owned(), parts.wire_names().join(",")])
+                    .into_iter()
+                    .flatten(),
+            );
+            words
+        }
     }
 }
 
@@ -98,6 +139,12 @@ pub enum RemoteOperation {
         anchor: Option<RemoteSessionPlacement>,
         shell: RemoteShellOptions,
     },
+    /// Lands in the server's workspace of that name, made there when `create` is set.
+    NewSessionInNamedWorkspace {
+        name: String,
+        create: bool,
+        shell: RemoteShellOptions,
+    },
     NewCompanion {
         parent: Uuid,
         shell: RemoteShellOptions,
@@ -129,9 +176,44 @@ pub enum RemoteOperation {
         session: Uuid,
         to: RemoteSessionPlacement,
     },
-    CloseSession(Uuid),
+    /// `undoable` keeps the close inside the server's grace.
+    CloseSession {
+        session: Uuid,
+        undoable: bool,
+    },
+    /// Several rows closed as one server command.
+    CloseSessions {
+        sessions: Vec<Uuid>,
+        undoable: bool,
+    },
+    /// Several rows moved as one server command.
+    MoveSessions {
+        sessions: Vec<Uuid>,
+        to: RemoteSessionPlacement,
+    },
+    SetFlag {
+        session: Uuid,
+        on: bool,
+    },
+    /// Unflags every session on the server, the rows this window detached included.
+    ClearFlags,
+    SetTint {
+        session: Uuid,
+        update: TintUpdate,
+    },
+    SetWorkspaceFlag {
+        workspace: Uuid,
+        on: bool,
+    },
+    SetWorkspaceTint {
+        workspace: Uuid,
+        update: TintUpdate,
+    },
+    /// Starts collapsed on this machine when `collapsed` is set: folds are each machine's own.
     NewWorkspace {
         name: Option<String>,
+        collapsed: bool,
+        tint: Option<SidebarTint>,
     },
     RenameWorkspace {
         workspace: Uuid,
@@ -155,11 +237,30 @@ impl RemoteOperation {
         }
     }
 
+    /// A plain close of `session`, outside any undo grace.
+    #[must_use]
+    pub const fn close(session: Uuid) -> Self {
+        Self::CloseSession {
+            session,
+            undoable: false,
+        }
+    }
+
+    /// A new workspace with the server's defaults, `name` or the server's next.
+    #[must_use]
+    pub const fn new_workspace(name: Option<String>) -> Self {
+        Self::NewWorkspace {
+            name,
+            collapsed: false,
+            tint: None,
+        }
+    }
+
     /// The action's name in its mark and its messages.
     #[must_use]
     pub const fn label(&self) -> &'static str {
         match self {
-            Self::NewSession { .. } => "New Session",
+            Self::NewSession { .. } | Self::NewSessionInNamedWorkspace { .. } => "New Session",
             Self::NewCompanion { .. } => "New Companion",
             Self::NewPage { companion: true, .. } => "New Page Companion",
             Self::NewPage { companion: false, .. } => "New Page Session",
@@ -171,7 +272,16 @@ impl RemoteOperation {
             Self::Swap(_) => "Swap Panes",
             Self::RenameSession { .. } => "Rename Session",
             Self::MoveSession { .. } => "Move Session",
-            Self::CloseSession(_) => "Close Session",
+            Self::CloseSession { .. } => "Close Session",
+            Self::CloseSessions { .. } => "Close Sessions",
+            Self::MoveSessions { .. } => "Move Sessions",
+            Self::SetFlag { on: true, .. } => "Flag Session",
+            Self::SetFlag { on: false, .. } => "Unflag Session",
+            Self::ClearFlags => "Clear Flagged",
+            Self::SetTint { .. } => "Tint Session",
+            Self::SetWorkspaceFlag { on: true, .. } => "Flag All Sessions",
+            Self::SetWorkspaceFlag { on: false, .. } => "Unflag All Sessions",
+            Self::SetWorkspaceTint { .. } => "Tint Workspace",
             Self::NewWorkspace { .. } => "New Workspace",
             Self::RenameWorkspace { .. } => "Rename Workspace",
             Self::DeleteWorkspace(_) => "Delete Workspace",
@@ -179,14 +289,16 @@ impl RemoteOperation {
         }
     }
 
-    /// The row the operation acts on; `None` for a new workspace.
+    /// The row the operation acts on, a batch's first; `None` for a new workspace or what acts on no one row.
     #[must_use]
-    pub const fn target(&self) -> Option<RemoteOperationTarget> {
+    pub fn target(&self) -> Option<RemoteOperationTarget> {
         match self {
             Self::NewSession { workspace, .. }
             | Self::RenameWorkspace { workspace, .. }
             | Self::DeleteWorkspace(workspace)
-            | Self::MoveWorkspace { workspace, .. } => Some(RemoteOperationTarget::Workspace(*workspace)),
+            | Self::MoveWorkspace { workspace, .. }
+            | Self::SetWorkspaceFlag { workspace, .. }
+            | Self::SetWorkspaceTint { workspace, .. } => Some(RemoteOperationTarget::Workspace(*workspace)),
             Self::NewCompanion { parent: session, .. }
             | Self::NewPage { anchor: session, .. }
             | Self::SetSplit { session, .. }
@@ -195,8 +307,13 @@ impl RemoteOperation {
             | Self::Swap(session)
             | Self::RenameSession { session, .. }
             | Self::MoveSession { session, .. }
-            | Self::CloseSession(session) => Some(RemoteOperationTarget::Session(*session)),
-            Self::NewWorkspace { .. } => None,
+            | Self::CloseSession { session, .. }
+            | Self::SetFlag { session, .. }
+            | Self::SetTint { session, .. } => Some(RemoteOperationTarget::Session(*session)),
+            Self::CloseSessions { sessions, .. } | Self::MoveSessions { sessions, .. } => {
+                sessions.first().copied().map(RemoteOperationTarget::Session)
+            }
+            Self::NewWorkspace { .. } | Self::NewSessionInNamedWorkspace { .. } | Self::ClearFlags => None,
         }
     }
 
@@ -277,20 +394,17 @@ impl RemoteOperation {
             Self::CloseSplit(session) => targeted(&["session", "split", "close"], *session),
             Self::Swap(session) => targeted(&["session", "swap"], *session),
             Self::RenameSession { session, .. } => targeted(&["session", "rename"], *session),
-            Self::MoveSession { session, to } => {
-                let mut words = targeted(&["session", "move"], *session);
-                match to {
-                    RemoteSessionPlacement::Workspace(_) => {}
-                    RemoteSessionPlacement::After(anchor) => words.extend(["--after".to_owned(), uuid_string(*anchor)]),
-                    RemoteSessionPlacement::Before(anchor) => {
-                        words.extend(["--before".to_owned(), uuid_string(*anchor)]);
-                    }
-                    RemoteSessionPlacement::Step(step) => words.extend(["--to".to_owned(), step.clone()]),
-                }
-                words
-            }
-            Self::CloseSession(session) => targeted(&["session", "close"], *session),
-            Self::NewWorkspace { .. } => owned(&["workspace", "new"]),
+            Self::MoveSession { .. }
+            | Self::MoveSessions { .. }
+            | Self::CloseSession { .. }
+            | Self::CloseSessions { .. }
+            | Self::SetFlag { .. }
+            | Self::ClearFlags
+            | Self::SetTint { .. }
+            | Self::SetWorkspaceFlag { .. }
+            | Self::SetWorkspaceTint { .. }
+            | Self::NewWorkspace { .. }
+            | Self::NewSessionInNamedWorkspace { .. } => self.row_words(),
             Self::RenameWorkspace { workspace, .. } => targeted(&["workspace", "rename"], *workspace),
             Self::DeleteWorkspace(workspace) => targeted(&["workspace", "delete"], *workspace),
             Self::MoveWorkspace { workspace, to } => {
@@ -302,12 +416,77 @@ impl RemoteOperation {
         words
     }
 
+    /// The words of a move, a close, a mark, a new workspace or a session in a named workspace: one row or a batch of
+    /// them, each by its `--target`.
+    fn row_words(&self) -> Vec<String> {
+        match self {
+            Self::NewSessionInNamedWorkspace { name, create, shell } => {
+                let mut words = vec![
+                    "session".to_owned(),
+                    "new".to_owned(),
+                    format!("--workspace-name={name}"),
+                ];
+                if *create {
+                    words.push("--create-workspace".to_owned());
+                }
+                words.extend(shell.words());
+                words
+            }
+            Self::MoveSession { session, to } => {
+                let mut words = targeted(&["session", "move"], *session);
+                words.extend(to.words());
+                words
+            }
+            Self::MoveSessions { sessions, to } => {
+                let mut words = batch(&["session", "move"], sessions);
+                words.extend(to.words());
+                words
+            }
+            Self::CloseSession { session, undoable } => {
+                let mut words = targeted(&["session", "close"], *session);
+                words.extend(undoable.then(|| "--undoable".to_owned()));
+                words
+            }
+            Self::CloseSessions { sessions, undoable } => {
+                let mut words = batch(&["session", "close"], sessions);
+                words.extend(undoable.then(|| "--undoable".to_owned()));
+                words
+            }
+            Self::SetFlag { session, on } => targeted(&["session", "flag", on_off(*on)], *session),
+            Self::ClearFlags => owned(&["session", "flag", "clear"]),
+            Self::SetTint { session, update } => {
+                let mut words = owned(&["session", "tint"]);
+                words.extend(tint_words(*update));
+                words.extend(["--target".to_owned(), uuid_string(*session)]);
+                words
+            }
+            Self::SetWorkspaceFlag { workspace, on } => targeted(&["workspace", "flag", on_off(*on)], *workspace),
+            Self::SetWorkspaceTint { workspace, update } => {
+                let mut words = owned(&["workspace", "tint"]);
+                words.extend(tint_words(*update));
+                words.extend(["--target".to_owned(), uuid_string(*workspace)]);
+                words
+            }
+            Self::NewWorkspace { collapsed, tint, .. } => {
+                let mut words = owned(&["workspace", "new"]);
+                words.extend(collapsed.then(|| "--collapsed".to_owned()));
+                words.extend(tint.map(creation_words).unwrap_or_default());
+                words
+            }
+            _ => Vec::new(),
+        }
+    }
+
     /// What follows the words after `--`: user text that may start with `-`.
     pub(crate) fn operands(&self) -> Vec<String> {
         match self {
             Self::RenameSession { name, .. } | Self::RenameWorkspace { name, .. } => vec![name.clone()],
-            Self::NewWorkspace { name } => name.iter().cloned().collect(),
+            Self::NewWorkspace { name, .. } => name.iter().cloned().collect(),
             Self::MoveSession {
+                to: RemoteSessionPlacement::Workspace(workspace),
+                ..
+            }
+            | Self::MoveSessions {
                 to: RemoteSessionPlacement::Workspace(workspace),
                 ..
             } => vec![uuid_string(*workspace)],
@@ -352,6 +531,13 @@ impl RemoteOperation {
 
 fn owned(words: &[&str]) -> Vec<String> {
     words.iter().map(|word| (*word).to_owned()).collect()
+}
+
+/// `--target` once per row, in order.
+fn batch(words: &[&str], ids: &[Uuid]) -> Vec<String> {
+    let mut words = owned(words);
+    words.extend(ids.iter().flat_map(|id| ["--target".to_owned(), uuid_string(*id)]));
+    words
 }
 
 fn targeted(words: &[&str], id: Uuid) -> Vec<String> {

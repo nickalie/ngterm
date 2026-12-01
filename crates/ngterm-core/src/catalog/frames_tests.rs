@@ -139,6 +139,8 @@ fn every_delta_round_trips() {
             CatalogChange::WorkspaceChanged {
                 id: id(),
                 name: "dev".to_owned(),
+                tint: None,
+                tint_on: None,
             },
         ),
         delta(3, CatalogChange::WorkspaceRemoved(id())),
@@ -318,4 +320,62 @@ fn a_session_decodes_with_its_primary_pane_first() {
     wire["primary"] = serde_json::Value::String(crate::pane_env::uuid_string(right.identity));
     let decoded: CatalogSession = serde_json::from_value(wire).unwrap();
     assert_eq!(decoded.panes, [right, left]);
+}
+
+/// Upstream's `flagAndTintRoundTripWithAnExplicitNoneAndAnOlderServerSendsNone`.
+#[test]
+fn flag_and_tint_round_trip_with_an_explicit_none_and_an_older_server_sends_none() {
+    let round = |fields: &CatalogSessionFields| -> CatalogSessionFields {
+        serde_json::from_str(&serde_json::to_string(fields).unwrap()).unwrap()
+    };
+    let mut fields = session("s").fields;
+    fields.flagged = Some(false);
+    fields.tint = Some(String::new());
+    let none = round(&fields);
+    assert_eq!((none.flagged, none.tint.as_deref()), (Some(false), Some("")));
+    fields.flagged = Some(true);
+    fields.tint = Some("#ff8800".to_owned());
+    fields.tint_on = Some(vec!["icon".to_owned(), "name".to_owned()]);
+    assert_eq!(round(&fields), fields);
+    let wire = serde_json::to_value(&fields).unwrap();
+    assert_eq!(wire["tintOn"], serde_json::json!(["icon", "name"]));
+    let older = round(&session("s").fields);
+    assert_eq!((older.flagged, older.tint, older.tint_on), (None, None, None));
+    let workspace: CatalogWorkspace =
+        serde_json::from_str(r#"{"id":"6F9619FF-8B86-D011-B42D-00C04FC964FF","name":"w","sessions":[]}"#).unwrap();
+    assert_eq!(workspace.tint, None);
+    let delta = CatalogFrame::Delta {
+        epoch: "e1".to_owned(),
+        rev: 2,
+        change: CatalogChange::WorkspaceChanged {
+            id: Uuid::new_v4(),
+            name: "dev".to_owned(),
+            tint: Some("red".to_owned()),
+            tint_on: Some(vec!["name".to_owned()]),
+        },
+    };
+    assert_eq!(round_trip(&delta), delta);
+}
+
+/// Upstream's `aCatalogTintReadsBackAsARowsTint`.
+#[test]
+fn a_catalog_tint_reads_back_as_a_rows_tint() {
+    use crate::model::{TintColor, TintParts, TintValue};
+    let parts = |raw: &[&str]| raw.iter().map(|part| (*part).to_owned()).collect::<Vec<_>>();
+    assert_eq!(
+        sidebar_tint(Some("#FF8800"), Some(&parts(&["name", "bogus"]))),
+        Some(SidebarTint::new(TintValue::parse("#ff8800").unwrap(), TintParts::NAME))
+    );
+    assert_eq!(
+        sidebar_tint(Some("red"), None),
+        Some(SidebarTint::on_icon(TintColor::Red))
+    );
+    assert_eq!(sidebar_tint(Some(""), None), None);
+    assert_eq!(sidebar_tint(Some("mauve-ish"), Some(&parts(&["icon"]))), None);
+    assert_eq!(sidebar_tint(None, None), None);
+    assert_eq!(catalog_tint(None), (Some(String::new()), None));
+    assert_eq!(
+        catalog_tint(Some(SidebarTint::new(TintColor::Red, TintParts::BOTH))),
+        (Some("red".to_owned()), Some(parts(&["icon", "name"])))
+    );
 }

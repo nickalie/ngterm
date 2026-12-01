@@ -52,6 +52,9 @@ pub(crate) fn fields(id: Uuid, name: &str, primary: Uuid, split: bool) -> Catalo
         scratch: None,
         page: None,
         custom_name: None,
+        flagged: None,
+        tint: None,
+        tint_on: None,
     }
 }
 
@@ -86,6 +89,8 @@ pub(crate) fn workspace(id: Uuid, name: &str, sessions: Vec<CatalogSession>) -> 
     CatalogWorkspace {
         id,
         name: name.to_owned(),
+        tint: None,
+        tint_on: None,
         sessions,
     }
 }

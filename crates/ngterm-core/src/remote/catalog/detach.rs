@@ -249,5 +249,12 @@ pub(super) fn shown_catalog(
     store
         .catalog_hidden_collapsed
         .retain(|id, _| workspace_records.contains(id));
+    for id in &workspaces {
+        if store.focus.ids.contains(id) {
+            store.catalog_hidden_focus.insert(*id);
+            store.drop_focus_member(*id);
+        }
+    }
+    store.catalog_hidden_focus.retain(|id| workspace_records.contains(id));
     (shown, forgot)
 }

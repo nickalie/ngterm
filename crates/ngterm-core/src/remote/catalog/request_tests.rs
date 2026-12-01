@@ -5,7 +5,8 @@ use ngterm_proto::{Args, Command, Request};
 use uuid::Uuid;
 
 use super::*;
-use crate::model::{AppStore, NewSession};
+use crate::catalog::fixture;
+use crate::model::{AppStore, NewSession, SidebarTint, TintColor, TintParts, TintUpdate, TintValue};
 use crate::pane_env::uuid_string;
 
 /// A command, the field it is asked with and how the field is set.
@@ -16,6 +17,8 @@ struct Rows {
     workspace: Uuid,
     first: Uuid,
     second: Uuid,
+    /// The server's catalog, as the window last mirrored it.
+    catalog: Option<CatalogSnapshot>,
 }
 
 impl Rows {
@@ -30,6 +33,7 @@ impl Rows {
             workspace,
             first,
             second,
+            catalog: None,
         }
     }
 
@@ -41,8 +45,12 @@ impl Rows {
             target: target.map(uuid_string),
             args: Some(args),
         };
-        let catalog: Vec<Uuid> = self.store.sessions().map(crate::model::Session::id).collect();
-        parse(&request, &self.store, &catalog)
+        let sessions: Vec<Uuid> = self.store.sessions().map(crate::model::Session::id).collect();
+        let view = CatalogView {
+            sessions: &sessions,
+            catalog: self.catalog.as_ref(),
+        };
+        parse(&request, &self.store, &view)
     }
 }
 
@@ -55,6 +63,7 @@ fn shell(name: Option<&str>, cwd: Option<&str>) -> RemoteShellOptions {
         name: name.map(str::to_owned),
         cwd: cwd.map(str::to_owned),
         command: None,
+        tint: None,
     }
 }
 
@@ -253,12 +262,12 @@ fn every_session_verb_resolves_its_target() {
     );
     assert_eq!(
         rows.parse(session(SessionCmd::Close), target, none),
-        Ok((RemoteOperation::CloseSession(rows.first), false))
+        Ok((RemoteOperation::close(rows.first), false))
     );
     let batch_of_one = rows.parse(session(SessionCmd::Close), None, |a| {
         a.targets = Some(vec![uuid_string(rows.first)]);
     });
-    assert_eq!(batch_of_one, Ok((RemoteOperation::CloseSession(rows.first), false)));
+    assert_eq!(batch_of_one, Ok((RemoteOperation::close(rows.first), false)));
 }
 
 #[test]
@@ -270,8 +279,12 @@ fn a_close_reaches_a_session_the_catalog_lists_beyond_the_rows() {
         target: Some(uuid_string(hidden)[..8].to_owned()),
         args: None,
     };
-    let parsed = parse(&request, &rows.store, &[rows.first, hidden]);
-    assert_eq!(parsed, Ok((RemoteOperation::CloseSession(hidden), false)));
+    let view = CatalogView {
+        sessions: &[rows.first, hidden],
+        catalog: None,
+    };
+    let parsed = parse(&request, &rows.store, &view);
+    assert_eq!(parsed, Ok((RemoteOperation::close(hidden), false)));
 }
 
 #[test]
@@ -332,12 +345,7 @@ fn every_workspace_verb_resolves_its_target() {
     let workspace = |cmd| Command::Workspace(cmd);
     assert_eq!(
         rows.parse(workspace(WorkspaceCmd::New), None, |a| a.name = Some("dev".to_owned())),
-        Ok((
-            RemoteOperation::NewWorkspace {
-                name: Some("dev".to_owned())
-            },
-            false
-        ))
+        Ok((RemoteOperation::new_workspace(Some("dev".to_owned())), false))
     );
     let rename = RemoteOperation::RenameWorkspace {
         workspace: rows.workspace,
@@ -371,29 +379,13 @@ fn every_workspace_verb_resolves_its_target() {
     );
 }
 
+/// A `--wait` pane is held by nothing on `ngterm-headless`, so a remote window still refuses it by name.
 #[test]
-fn a_field_the_server_cannot_be_asked_for_is_refused_by_name() {
+fn a_wait_the_server_cannot_hold_is_refused_by_name() {
     let rows = Rows::new();
-    let cases: [FieldCase; 9] = [
-        (session(SessionCmd::New), "--workspace-name", |a| {
-            a.workspace_name = Some("w".to_owned());
-        }),
-        (session(SessionCmd::New), "--create-workspace", |a| {
-            a.create_workspace = Some(true);
-        }),
+    let cases: [FieldCase; 2] = [
         (session(SessionCmd::New), "--wait", |a| a.wait = Some(true)),
-        (session(SessionCmd::New), "--tint", |a| a.tint = Some("red".to_owned())),
         (session(SessionCmd::CompanionNew), "--wait", |a| a.wait = Some(true)),
-        (session(SessionCmd::CompanionNew), "--tint", |a| {
-            a.tint_on = Some(vec!["icon".to_owned()]);
-        }),
-        (session(SessionCmd::Close), "--undoable", |a| a.undoable = Some(true)),
-        (Command::Workspace(WorkspaceCmd::New), "--collapsed", |a| {
-            a.collapsed = Some(true);
-        }),
-        (Command::Workspace(WorkspaceCmd::New), "--tint", |a| {
-            a.tint = Some("red".to_owned());
-        }),
     ];
     for (cmd, field, configure) in cases {
         let parsed = rows.parse(cmd, Some(rows.first), configure);
@@ -403,6 +395,262 @@ fn a_field_the_server_cannot_be_asked_for_is_refused_by_name() {
             "{cmd}"
         );
     }
+}
+
+/// What a case does to a request's args.
+type ArgsEdit = Box<dyn Fn(&mut Args)>;
+
+fn red_on_name() -> SidebarTint {
+    SidebarTint::new(TintColor::Red, TintParts::NAME)
+}
+
+fn tinted(a: &mut Args) {
+    a.tint = Some("red".to_owned());
+    a.tint_on = Some(vec!["name".to_owned()]);
+}
+
+/// Upstream's `creationOptionsGoToTheServer`.
+#[test]
+fn creation_options_go_to_the_server() {
+    let rows = Rows::new();
+    let named = rows.parse(session(SessionCmd::New), None, |a| {
+        a.workspace_name = Some("ops".to_owned());
+        a.create_workspace = Some(true);
+        tinted(a);
+    });
+    let companion = rows.parse(session(SessionCmd::CompanionNew), Some(rows.first), tinted);
+    let workspace = rows.parse(Command::Workspace(WorkspaceCmd::New), None, |a| {
+        a.name = Some("x".to_owned());
+        a.collapsed = Some(true);
+        tinted(a);
+    });
+    let shell = RemoteShellOptions {
+        tint: Some(red_on_name()),
+        ..RemoteShellOptions::default()
+    };
+    assert_eq!(
+        named,
+        Ok((
+            RemoteOperation::NewSessionInNamedWorkspace {
+                name: "ops".to_owned(),
+                create: true,
+                shell: shell.clone(),
+            },
+            true
+        ))
+    );
+    assert_eq!(
+        companion,
+        Ok((
+            RemoteOperation::NewCompanion {
+                parent: rows.first,
+                shell
+            },
+            true
+        ))
+    );
+    assert_eq!(
+        workspace,
+        Ok((
+            RemoteOperation::NewWorkspace {
+                name: Some("x".to_owned()),
+                collapsed: true,
+                tint: Some(red_on_name()),
+            },
+            false
+        ))
+    );
+}
+
+/// Upstream's `aContradictoryNewSessionIsRefusedAsLocally`.
+#[test]
+fn a_contradictory_new_session_is_refused_as_locally() {
+    let rows = Rows::new();
+    let workspace = uuid_string(rows.workspace);
+    let first = uuid_string(rows.first);
+    let cases: Vec<(ArgsEdit, String)> = vec![
+        (
+            Box::new(move |a| {
+                a.workspace = Some(workspace.clone());
+                a.workspace_name = Some("w".to_owned());
+            }),
+            "use either --workspace or --workspace-name, not both".to_owned(),
+        ),
+        (
+            Box::new(|a| a.create_workspace = Some(true)),
+            "--create-workspace requires --workspace-name".to_owned(),
+        ),
+        (
+            Box::new(move |a| {
+                a.after = Some(first.clone());
+                a.workspace_name = Some("w".to_owned());
+            }),
+            "session.new takes --after/--before or a workspace, not both".to_owned(),
+        ),
+        (
+            Box::new(|a| a.tint = Some("mauve".to_owned())),
+            format!("invalid tint: mauve ({})", TintValue::valid_values_list()),
+        ),
+    ];
+    for (configure, error) in cases {
+        assert_eq!(rows.parse(session(SessionCmd::New), None, |a| configure(a)), Err(error));
+    }
+}
+
+/// Upstream's `anUndoableCloseAsksTheServerForItsGrace`.
+#[test]
+fn an_undoable_close_asks_the_server_for_its_grace() {
+    let rows = Rows::new();
+    let single = rows.parse(session(SessionCmd::Close), Some(rows.first), |a| {
+        a.undoable = Some(true);
+    });
+    assert_eq!(
+        single,
+        Ok((
+            RemoteOperation::CloseSession {
+                session: rows.first,
+                undoable: true
+            },
+            false
+        ))
+    );
+    let batch = rows.parse(session(SessionCmd::Close), None, |a| {
+        a.targets = Some(vec![uuid_string(rows.first), uuid_string(rows.second)]);
+        a.undoable = Some(true);
+    });
+    assert_eq!(
+        batch,
+        Ok((
+            RemoteOperation::CloseSessions {
+                sessions: vec![rows.first, rows.second],
+                undoable: true
+            },
+            false
+        ))
+    );
+}
+
+/// Upstream's `aFlagIsSentAsTheValueTheRowShouldHaveAndAClearAsOne`: the server's own flag decides a toggle when its
+/// catalog carries one, else the row's.
+#[test]
+fn a_flag_is_sent_as_the_value_the_row_should_have_and_a_clear_as_one() {
+    let mut rows = Rows::new();
+    rows.store.set_flag(true, rows.second);
+    let flag = |rows: &Rows, target: Uuid, mode: Option<&str>| {
+        rows.parse(session(SessionCmd::Flag), Some(target), |a| {
+            a.mode = mode.map(str::to_owned);
+        })
+    };
+    let set = |session: Uuid, on: bool| Ok((RemoteOperation::SetFlag { session, on }, false));
+    assert_eq!(flag(&rows, rows.first, None), set(rows.first, true));
+    assert_eq!(flag(&rows, rows.second, None), set(rows.second, false));
+    assert_eq!(flag(&rows, rows.first, Some("off")), set(rows.first, false));
+    assert_eq!(
+        flag(&rows, rows.first, Some("clear")),
+        Ok((RemoteOperation::ClearFlags, false))
+    );
+    assert_eq!(
+        flag(&rows, rows.first, Some("sideways")),
+        Err("invalid flag mode: sideways".to_owned())
+    );
+    let anchored = rows.parse(session(SessionCmd::Flag), None, |a| {
+        a.mode = Some("clear".to_owned());
+        a.before = Some(uuid_string(rows.first));
+    });
+    assert_eq!(
+        anchored,
+        Err("--before and --after apply only to session.flag move".to_owned())
+    );
+    let mut catalog = fixture::snapshot(vec![fixture::workspace(
+        rows.workspace,
+        "w",
+        vec![fixture::session_with(rows.first, "a", vec![fixture::pane()])],
+    )]);
+    catalog.workspaces[0].sessions[0].fields.flagged = Some(true);
+    rows.catalog = Some(catalog);
+    assert_eq!(flag(&rows, rows.first, None), set(rows.first, false));
+    let workspace = rows.parse(Command::Workspace(WorkspaceCmd::Flag), Some(rows.workspace), |_| {});
+    assert_eq!(
+        workspace,
+        Ok((
+            RemoteOperation::SetWorkspaceFlag {
+                workspace: rows.workspace,
+                on: false
+            },
+            false
+        )),
+        "every session the server lists in it is flagged"
+    );
+    assert_eq!(
+        rows.parse(Command::Workspace(WorkspaceCmd::Flag), Some(rows.workspace), |a| {
+            a.mode = Some("clear".to_owned());
+        }),
+        Err("invalid workspace flag mode: clear".to_owned())
+    );
+}
+
+/// Upstream's `aTintIsSentAsParsedLocally`.
+#[test]
+fn a_tint_is_sent_as_parsed_locally() {
+    let rows = Rows::new();
+    let set = rows.parse(session(SessionCmd::Tint), Some(rows.first), |a| {
+        a.mode = Some("set".to_owned());
+        a.tint = Some("Red".to_owned());
+        a.tint_on = Some(vec!["name".to_owned()]);
+    });
+    assert_eq!(
+        set,
+        Ok((
+            RemoteOperation::SetTint {
+                session: rows.first,
+                update: TintUpdate::Set(TintColor::Red.into(), Some(TintParts::NAME))
+            },
+            false
+        ))
+    );
+    let clear = rows.parse(Command::Workspace(WorkspaceCmd::Tint), Some(rows.workspace), |a| {
+        a.mode = Some("clear".to_owned());
+    });
+    assert_eq!(
+        clear,
+        Ok((
+            RemoteOperation::SetWorkspaceTint {
+                workspace: rows.workspace,
+                update: TintUpdate::Clear
+            },
+            false
+        ))
+    );
+    let refused = rows.parse(session(SessionCmd::Tint), Some(rows.first), |a| {
+        a.mode = Some("clear".to_owned());
+        a.tint = Some("red".to_owned());
+    });
+    assert_eq!(
+        refused,
+        Err("session.tint clear takes no color or placement".to_owned())
+    );
+}
+
+/// Upstream's `aFlaggedOrderMoveStaysOnThisMac` and its marks against a server predating them.
+#[test]
+fn a_flagged_order_move_and_marks_on_an_older_server_stay_on_this_machine() {
+    let request = |cmd, mode: &str| Request {
+        cmd,
+        target: None,
+        args: Some(Args {
+            mode: Some(mode.to_owned()),
+            ..Args::default()
+        }),
+    };
+    let flag = session(SessionCmd::Flag);
+    assert!(runs_locally(&request(flag, "move"), true));
+    assert!(!runs_locally(&request(flag, "on"), true));
+    assert!(runs_locally(&request(flag, "on"), false));
+    assert!(runs_locally(
+        &request(Command::Workspace(WorkspaceCmd::Tint), "clear"),
+        false
+    ));
+    assert!(!runs_locally(&request(session(SessionCmd::Rename), "x"), false));
 }
 
 #[test]
@@ -425,17 +673,63 @@ fn a_request_carrying_its_own_operation_is_refused_before_anything_is_sent() {
     }
 }
 
+/// Upstream's `aBatchIsOneServerCommand` and `anEmptyBatchIsRefusedRatherThanReadAsTheActiveSession`.
 #[test]
-fn a_batch_is_refused() {
-    let rows = Rows::new();
-    let targets = Some(vec![uuid_string(rows.first), uuid_string(rows.second)]);
+fn a_batch_is_one_server_command() {
+    let mut rows = Rows::new();
+    let other = rows.store.add_workspace("o");
+    let targets = Some(vec![
+        uuid_string(rows.first),
+        uuid_string(rows.second),
+        uuid_string(rows.first),
+    ]);
     let close = rows.parse(session(SessionCmd::Close), None, |a| a.targets.clone_from(&targets));
+    assert_eq!(
+        close,
+        Ok((
+            RemoteOperation::CloseSessions {
+                sessions: vec![rows.first, rows.second],
+                undoable: false
+            },
+            false
+        ))
+    );
     let moved = rows.parse(session(SessionCmd::Move), None, |a| {
+        a.targets.clone_from(&targets);
+        a.workspace = Some(uuid_string(other));
+    });
+    assert_eq!(
+        moved,
+        Ok((
+            RemoteOperation::MoveSessions {
+                sessions: vec![rows.first, rows.second],
+                to: RemoteSessionPlacement::Workspace(other)
+            },
+            false
+        ))
+    );
+    let stepped = rows.parse(session(SessionCmd::Move), None, |a| {
         a.targets.clone_from(&targets);
         a.to = Some("up".to_owned());
     });
-    assert_eq!(close, Err("a remote window closes one session at a time".to_owned()));
-    assert_eq!(moved, Err("a remote window moves one session at a time".to_owned()));
+    assert_eq!(stepped, Err("session.move --to takes one session".to_owned()));
+    let lone = rows.parse(session(SessionCmd::Close), None, |a| {
+        a.targets = Some(vec![uuid_string(rows.second)]);
+    });
+    assert_eq!(lone, Ok((RemoteOperation::close(rows.second), false)));
+    let empty_close = rows.parse(session(SessionCmd::Close), None, |a| a.targets = Some(Vec::new()));
+    assert_eq!(
+        empty_close,
+        Err("session.close requires at least one --target".to_owned())
+    );
+    let empty_move = rows.parse(session(SessionCmd::Move), None, |a| {
+        a.targets = Some(Vec::new());
+        a.workspace = Some(uuid_string(other));
+    });
+    assert_eq!(
+        empty_move,
+        Err("session.move requires at least one --target".to_owned())
+    );
 }
 
 #[test]
@@ -450,7 +744,14 @@ fn an_unknown_target_is_refused_with_the_resolvers_error() {
         }),
     };
     assert_eq!(
-        parse(&request, &rows.store, &[]),
+        parse(
+            &request,
+            &rows.store,
+            &CatalogView {
+                sessions: &[],
+                catalog: None
+            }
+        ),
         Err("no such session: zzzz".to_owned())
     );
 }

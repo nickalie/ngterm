@@ -26,9 +26,16 @@ impl CatalogSnapshot {
                 let at = clamped(*index, self.workspaces.len());
                 self.workspaces.insert(at, workspace.clone());
             }
-            CatalogChange::WorkspaceChanged { id, name } => {
+            CatalogChange::WorkspaceChanged {
+                id,
+                name,
+                tint,
+                tint_on,
+            } => {
                 if let Some(workspace) = self.workspaces.iter_mut().find(|workspace| workspace.id == *id) {
                     workspace.name.clone_from(name);
+                    workspace.tint.clone_from(tint);
+                    workspace.tint_on.clone_from(tint_on);
                 }
             }
             CatalogChange::WorkspaceRemoved(id) => self.workspaces.retain(|workspace| workspace.id != *id),
@@ -200,14 +207,24 @@ impl Diff {
                     workspace: CatalogWorkspace {
                         id: workspace.id,
                         name: workspace.name.clone(),
+                        tint: workspace.tint.clone(),
+                        tint_on: workspace.tint_on.clone(),
                         sessions: Vec::new(),
                     },
                     index: index_of(index),
                 }),
-                Some(current) if current.name != workspace.name => self.emit(CatalogChange::WorkspaceChanged {
-                    id: workspace.id,
-                    name: workspace.name.clone(),
-                }),
+                Some(current)
+                    if current.name != workspace.name
+                        || current.tint != workspace.tint
+                        || current.tint_on != workspace.tint_on =>
+                {
+                    self.emit(CatalogChange::WorkspaceChanged {
+                        id: workspace.id,
+                        name: workspace.name.clone(),
+                        tint: workspace.tint.clone(),
+                        tint_on: workspace.tint_on.clone(),
+                    });
+                }
                 Some(_) => {}
             }
         }

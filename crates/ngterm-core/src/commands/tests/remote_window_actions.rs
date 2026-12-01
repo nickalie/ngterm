@@ -39,7 +39,7 @@ impl Remote {
             .expect("the row")
     }
 
-    fn store_mut(&mut self) -> &mut AppStore {
+    pub(super) fn store_mut(&mut self) -> &mut AppStore {
         self.fixture
             .core
             .library_mut()
@@ -608,8 +608,9 @@ fn a_request_whose_window_closed_before_the_reply_answers_its_outcome_unknown() 
     );
 }
 
+/// Upstream's batch close (#999): several targets close on the server as one command.
 #[test]
-fn a_request_the_window_cannot_send_is_refused_with_its_reason() {
+fn a_batch_close_is_one_server_command() {
     let (a, b, w) = (session("a"), session("b"), Uuid::new_v4());
     let mut remote = Remote::showing(w, vec![a.clone(), b.clone()]);
     let response = remote.fixture.send(
@@ -617,9 +618,32 @@ fn a_request_the_window_cannot_send_is_refused_with_its_reason() {
         None,
         args(|args| args.targets = Some(vec![wire(a.id()), wire(b.id())])),
     );
+    assert!(response.ok, "{response:?}");
+    let lines = remote.runner.operations();
+    assert_eq!(lines.len(), 1, "{lines:?}");
+    let batch = format!(
+        "session close --target {} --target {} --op-id",
+        wire(a.id()),
+        wire(b.id())
+    );
+    assert!(lines[0].contains(&batch), "{lines:?}");
+}
+
+#[test]
+fn a_request_the_window_cannot_send_is_refused_with_its_reason() {
+    let (a, w) = (session("a"), Uuid::new_v4());
+    let mut remote = Remote::showing(w, vec![a.clone()]);
+    let response = remote.fixture.send(
+        session_cmd(SessionCmd::New),
+        None,
+        args(|args| {
+            args.command = Some("make".to_owned());
+            args.wait = Some(true);
+        }),
+    );
     assert_eq!(
         response.error.as_deref(),
-        Some("a remote window closes one session at a time")
+        Some("--wait is not available in a remote window")
     );
     assert!(remote.runner.operations().is_empty());
 }
@@ -848,4 +872,198 @@ fn a_remote_window_onto_an_agterm_server_speaks_agtermctl_and_attaches_through_i
         "{}",
         operations[0]
     );
+}
+
+// MARK: - server-kept flag and tint
+
+impl Remote {
+    /// A connected remote window over a server that keeps flag and tint: its workspace `w` carries a tint field.
+    fn keeping_marks(w: Uuid, sessions: Vec<frames::CatalogSession>) -> Self {
+        let mut remote = Self::opened(&server_version());
+        let mut kept = workspace(w, "w", sessions);
+        kept.tint = Some(String::new());
+        remote.snapshot(snapshot(vec![kept]));
+        remote
+    }
+}
+
+fn marked(session: &frames::CatalogSession, flagged: bool, tint: &str, parts: &[&str]) -> frames::CatalogSessionFields {
+    let mut fields = session.fields.clone();
+    fields.flagged = Some(flagged);
+    fields.tint = Some(tint.to_owned());
+    fields.tint_on = (!parts.is_empty()).then(|| parts.iter().map(|part| (*part).to_owned()).collect());
+    fields
+}
+
+/// Upstream's `applyCatalogMarks` (#999): a row takes the server's flag and tint, a cleared tint included, and a
+/// server predating them leaves the ones set here.
+#[test]
+fn a_row_takes_the_servers_flag_and_tint_and_an_older_server_leaves_them_here() {
+    use crate::model::{SidebarTint, TintColor, TintParts};
+    let (a, w) = (session("a"), Uuid::new_v4());
+    let mut remote = Remote::keeping_marks(w, vec![a.clone()]);
+    remote.delta(1, CatalogChange::SessionChanged(marked(&a, true, "red", &["name"])));
+    assert!(remote.row(a.id()).flagged);
+    assert_eq!(
+        remote.row(a.id()).tint,
+        Some(SidebarTint::new(TintColor::Red, TintParts::NAME))
+    );
+    remote.delta(
+        2,
+        CatalogChange::WorkspaceChanged {
+            id: w,
+            name: "w".to_owned(),
+            tint: Some("green".to_owned()),
+            tint_on: None,
+        },
+    );
+    assert_eq!(
+        remote.store().workspace(w).unwrap().tint,
+        Some(SidebarTint::on_icon(TintColor::Green))
+    );
+    remote.delta(3, CatalogChange::SessionChanged(marked(&a, false, "", &[])));
+    assert!(!remote.row(a.id()).flagged);
+    assert_eq!(remote.row(a.id()).tint, None);
+
+    let (b, older) = (session("b"), Uuid::new_v4());
+    let mut remote = Remote::showing(older, vec![b.clone()]);
+    remote.store_mut().set_flag(true, b.id());
+    remote
+        .store_mut()
+        .set_session_tint(Some(SidebarTint::on_icon(TintColor::Red)), b.id());
+    let mut renamed = b.fields.clone();
+    renamed.name = "renamed".to_owned();
+    remote.delta(1, CatalogChange::SessionChanged(renamed));
+    assert!(remote.row(b.id()).flagged, "an older server sends no flag");
+    assert_eq!(remote.row(b.id()).tint, Some(SidebarTint::on_icon(TintColor::Red)));
+}
+
+/// Upstream's `runsLocally` (#999): flag and tint go to a server that keeps them, decided against its own flag; one
+/// predating them keeps both here, as a flagged-order move always does.
+#[test]
+fn flag_and_tint_go_to_a_server_that_keeps_them_and_stay_here_otherwise() {
+    let (a, w) = (session("a"), Uuid::new_v4());
+    let mut remote = Remote::keeping_marks(w, vec![a.clone()]);
+    let target = wire(a.id());
+    let flagged = remote
+        .fixture
+        .send(session_cmd(SessionCmd::Flag), Some(&target), Args::default());
+    assert!(flagged.ok, "{flagged:?}");
+    let tinted = remote.fixture.send(
+        Command::Workspace(WorkspaceCmd::Tint),
+        Some(&wire(w)),
+        args(|a| {
+            a.mode = Some("set".to_owned());
+            a.tint = Some("red".to_owned());
+        }),
+    );
+    assert!(tinted.ok, "{tinted:?}");
+    let lines = remote.runner.operations();
+    assert_eq!(lines.len(), 2, "{lines:?}");
+    assert!(
+        lines[0].contains(&format!("session flag on --target {target} --op-id")),
+        "{lines:?}"
+    );
+    assert!(
+        lines[1].contains(&format!("workspace tint red --target {} --op-id", wire(w))),
+        "{lines:?}"
+    );
+    assert!(!remote.row(a.id()).flagged, "the catalog says when it is flagged");
+
+    let (b, older) = (session("b"), Uuid::new_v4());
+    let mut remote = Remote::showing(older, vec![b.clone()]);
+    let flagged = remote
+        .fixture
+        .send(session_cmd(SessionCmd::Flag), Some(&wire(b.id())), Args::default());
+    assert!(flagged.ok, "{flagged:?}");
+    assert!(remote.row(b.id()).flagged);
+    assert!(remote.runner.operations().is_empty());
+}
+
+/// Upstream's `aWorkspaceCreatedCollapsedFoldsWhenItsRowArrivesAfterOtherChanges` and
+/// `aWorkspaceCreatedCollapsedThatArrivedFirstIsFoldedThroughTheSidebar`: a fold is this machine's, made once the row
+/// is here.
+#[test]
+fn a_workspace_created_collapsed_folds_whether_its_row_comes_before_or_after_the_reply() {
+    let (a, w) = (session("a"), Uuid::new_v4());
+    let new_collapsed = |remote: &mut Remote| {
+        let response = remote.fixture.send(
+            Command::Workspace(WorkspaceCmd::New),
+            None,
+            args(|a| a.collapsed = Some(true)),
+        );
+        assert!(response.ok, "{response:?}");
+        remote.settle_actions();
+    };
+    let added = |id: Uuid| CatalogChange::WorkspaceAdded {
+        workspace: workspace(id, "new", Vec::new()),
+        index: 1,
+    };
+
+    let mut remote = Remote::showing(w, vec![a.clone()]);
+    let later = Uuid::new_v4();
+    *remote.runner.created.lock().unwrap() = Some(later);
+    new_collapsed(&mut remote);
+    remote.delta(1, CatalogChange::SessionChanged(a.fields.clone()));
+    remote.delta(2, added(later));
+    assert!(!remote.store().workspace(later).unwrap().is_expanded);
+
+    let mut remote = Remote::showing(w, vec![a]);
+    let first = Uuid::new_v4();
+    remote.delta(1, added(first));
+    assert!(remote.store().workspace(first).unwrap().is_expanded);
+    *remote.runner.created.lock().unwrap() = Some(first);
+    new_collapsed(&mut remote);
+    assert!(!remote.store().workspace(first).unwrap().is_expanded);
+}
+
+/// Upstream's remote branches of `WorkspaceSidebar+ContextMenu.swift` and `+TintMenu.swift` and Clear Flagged (#999):
+/// the menus' flag and tint go to a server that keeps them, as the value each row should have.
+#[test]
+fn the_menus_flag_and_tint_go_to_a_server_that_keeps_them() {
+    use crate::model::{TintChoice, TintColor, TintValue};
+    let (a, w) = (session("a"), Uuid::new_v4());
+    let mut remote = Remote::keeping_marks(w, vec![a.clone()]);
+    let window = remote.window;
+    let core = &mut remote.fixture.core;
+    assert!(core.sidebar_action(window, SidebarAction::ToggleFlags(vec![a.id()])));
+    assert!(core.sidebar_action(window, SidebarAction::ToggleWorkspaceFlags(w)));
+    let red = TintChoice::Color(Some(TintValue::Named(TintColor::Red)));
+    assert!(core.sidebar_action(
+        window,
+        SidebarAction::TintSessions {
+            sessions: vec![a.id()],
+            choice: red
+        }
+    ));
+    assert!(core.sidebar_action(
+        window,
+        SidebarAction::TintWorkspace {
+            workspace: w,
+            choice: red
+        }
+    ));
+    let mut flagged = a.fields.clone();
+    flagged.flagged = Some(true);
+    remote.delta(1, CatalogChange::SessionChanged(flagged));
+    remote.store_mut().set_flag(false, a.id());
+    remote
+        .fixture
+        .core
+        .perform_menu_command(window, PaletteCommand::ClearFlagged);
+    remote.settle_actions();
+    let lines = remote.runner.operations();
+    let (row, ws) = (wire(a.id()), wire(w));
+    let expected = [
+        format!("session flag on --target {row} --op-id"),
+        format!("workspace flag on --target {ws} --op-id"),
+        format!("session tint red --on icon --target {row} --op-id"),
+        format!("workspace tint red --on icon --target {ws} --op-id"),
+        "session flag clear --op-id".to_owned(),
+    ];
+    assert_eq!(lines.len(), expected.len(), "{lines:?}");
+    for words in expected {
+        assert!(lines.iter().any(|line| line.contains(&words)), "{words} in {lines:?}");
+    }
+    assert!(remote.row(a.id()).tint.is_none(), "the catalog says when it is tinted");
 }

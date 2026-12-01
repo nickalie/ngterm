@@ -7,8 +7,10 @@ use ngterm_proto::{Args, Command, Request};
 use uuid::Uuid;
 
 use super::operation::{RemoteOperation, RemotePageOptions, RemoteSessionPlacement, RemoteShellOptions};
+use crate::catalog::frames::CatalogSnapshot;
 use crate::commands::ToggleMode;
 use crate::commands::companion_page::{self, PageRowKind};
+use crate::commands::tint::{creation_tint, tint_update};
 use crate::dispatch::OPERATION_RECEIPTS_ERROR;
 use crate::error::Noun;
 use crate::model::{AppStore, ReorderDirection, SplitAxis};
@@ -16,7 +18,7 @@ use crate::resolve::{ACTIVE, resolve_id, session_ids, trimmed, workspace_ids};
 
 /// The commands a remote window sends to its server instead of running on this machine (upstream's
 /// `structuralCommands`).
-pub(crate) const STRUCTURAL_COMMANDS: [Command; 16] = [
+pub(crate) const STRUCTURAL_COMMANDS: [Command; 20] = [
     Command::Session(SessionCmd::New),
     Command::Session(SessionCmd::Duplicate),
     Command::Session(SessionCmd::CompanionNew),
@@ -33,14 +35,44 @@ pub(crate) const STRUCTURAL_COMMANDS: [Command; 16] = [
     Command::Workspace(WorkspaceCmd::Rename),
     Command::Workspace(WorkspaceCmd::Delete),
     Command::Workspace(WorkspaceCmd::Move),
+    Command::Session(SessionCmd::Flag),
+    Command::Session(SessionCmd::Tint),
+    Command::Workspace(WorkspaceCmd::Flag),
+    Command::Workspace(WorkspaceCmd::Tint),
 ];
+
+/// The commands that set flag and tint, which only a server carrying them in its catalog keeps (upstream's
+/// `markCommands`).
+const MARK_COMMANDS: [Command; 4] = [
+    Command::Session(SessionCmd::Flag),
+    Command::Session(SessionCmd::Tint),
+    Command::Workspace(WorkspaceCmd::Flag),
+    Command::Workspace(WorkspaceCmd::Tint),
+];
+
+/// Whether a structural command still runs on this machine in a remote window whose server keeps flags when
+/// `owns_flags` (upstream's `runsLocally`): a flagged order, which is each machine's own, and flag or tint against a
+/// server that does not keep them.
+pub(crate) fn runs_locally(request: &Request, owns_flags: bool) -> bool {
+    if !MARK_COMMANDS.contains(&request.cmd) {
+        return false;
+    }
+    let mode = request.args.as_ref().and_then(|args| args.mode.as_deref());
+    request.cmd == Command::Session(SessionCmd::Flag) && mode == Some("move") || !owns_flags
+}
+
+/// What a request reads the server's catalog for: its sessions, which a close reaches, and the flags it keeps.
+pub(crate) struct CatalogView<'a> {
+    pub(crate) sessions: &'a [Uuid],
+    pub(crate) catalog: Option<&'a CatalogSnapshot>,
+}
 
 /// A request read as an operation, with whether its created row is selected once the window shows it; the refusal
 /// to answer with otherwise.
 pub(crate) type Parsed = Result<(RemoteOperation, bool), String>;
 
-/// Reads `request` against the remote window `store`; `catalog` lists the server's sessions, which a close reaches.
-pub(crate) fn parse(request: &Request, store: &AppStore, catalog: &[Uuid]) -> Parsed {
+/// Reads `request` against the remote window `store` and what its server's catalog holds.
+pub(crate) fn parse(request: &Request, store: &AppStore, view: &CatalogView<'_>) -> Parsed {
     let default = Args::default();
     let args = request.args.as_ref().unwrap_or(&default);
     // the caller's own id and epoch would be replaced by this window's, running what its epoch might refuse
@@ -52,19 +84,29 @@ pub(crate) fn parse(request: &Request, store: &AppStore, catalog: &[Uuid]) -> Pa
     }
     let target = request.target.as_deref();
     match request.cmd {
-        Command::Session(cmd) => parse_session(cmd, target, args, store, catalog),
-        Command::Workspace(cmd) => parse_workspace(cmd, target, args, store),
+        Command::Session(cmd) => parse_session(cmd, target, args, store, view),
+        Command::Workspace(cmd) => parse_workspace(cmd, target, args, store, view),
         cmd => Err(format!("{cmd} is not sent to a remote window's server")),
     }
 }
 
-fn parse_session(cmd: SessionCmd, target: Option<&str>, args: &Args, store: &AppStore, catalog: &[Uuid]) -> Parsed {
+fn parse_session(
+    cmd: SessionCmd,
+    target: Option<&str>,
+    args: &Args,
+    store: &AppStore,
+    view: &CatalogView<'_>,
+) -> Parsed {
     let select = args.no_select != Some(true);
-    let shell = RemoteShellOptions {
+    let mut shell = RemoteShellOptions {
         name: args.name.clone(),
         cwd: args.cwd.clone(),
         command: args.command.clone(),
+        tint: None,
     };
+    if matches!(cmd, SessionCmd::New | SessionCmd::CompanionNew) {
+        shell.tint = creation_tint(args).map_err(|error| error.to_string())?;
+    }
     match cmd {
         SessionCmd::New => new_session(args, store, shell, select),
         SessionCmd::Duplicate => {
@@ -89,17 +131,22 @@ fn parse_session(cmd: SessionCmd, target: Option<&str>, args: &Args, store: &App
             let session = session(target, store)?;
             Ok((RemoteOperation::RenameSession { session, name }, false))
         }
-        SessionCmd::Close => {
-            let target = single_target(target, args).ok_or("a remote window closes one session at a time")?;
-            // a close ends the session on the server, so it reaches every session the catalog lists
-            let id =
-                resolve_id(Noun::Session, target, catalog, store.selected_session_id()).map_err(|e| e.to_string())?;
-            Ok((RemoteOperation::CloseSession(id), false))
-        }
+        SessionCmd::Close => close(target, args, store, view.sessions),
         SessionCmd::Move => {
-            let target = single_target(target, args).ok_or("a remote window moves one session at a time")?;
-            let id = session(Some(target), store)?;
-            Ok((move_session(id, args, store)?, false))
+            if args.targets.as_ref().is_some_and(Vec::is_empty) {
+                return Err("session.move requires at least one --target".to_owned());
+            }
+            let ids = match args.targets.as_deref() {
+                Some(targets) if targets.len() > 1 => sessions(targets, store, &session_ids(store))?,
+                _ => vec![session(Some(single_target(target, args)), store)?],
+            };
+            Ok((move_sessions(ids, args, store)?, false))
+        }
+        SessionCmd::Flag => flag(target, args, store, view.catalog),
+        SessionCmd::Tint => {
+            let update = tint_update(args, "session.tint").map_err(|error| error.to_string())?;
+            let session = session(target, store)?;
+            Ok((RemoteOperation::SetTint { session, update }, false))
         }
         cmd => Err(format!(
             "{} is not sent to a remote window's server",
@@ -112,6 +159,23 @@ fn new_session(args: &Args, store: &AppStore, shell: RemoteShellOptions, select:
     if args.after.is_some() && args.before.is_some() {
         return Err("use either --after or --before, not both".to_owned());
     }
+    let anchored = args.after.is_some() || args.before.is_some();
+    if anchored && (args.workspace.is_some() || args.workspace_name.is_some()) {
+        return Err("session.new takes --after/--before or a workspace, not both".to_owned());
+    }
+    if args.workspace.is_some() && args.workspace_name.is_some() {
+        return Err("use either --workspace or --workspace-name, not both".to_owned());
+    }
+    let create = args.create_workspace == Some(true);
+    if create && args.workspace_name.is_none() {
+        return Err("--create-workspace requires --workspace-name".to_owned());
+    }
+    if let Some(name) = args.workspace_name.clone() {
+        return Ok((
+            RemoteOperation::NewSessionInNamedWorkspace { name, create, shell },
+            select,
+        ));
+    }
     let Some(anchor) = args.after.as_deref().or(args.before.as_deref()) else {
         let workspace = workspace(args.workspace.as_deref(), store)?;
         return Ok((
@@ -123,9 +187,6 @@ fn new_session(args: &Args, store: &AppStore, shell: RemoteShellOptions, select:
             select,
         ));
     };
-    if args.workspace.is_some() {
-        return Err("session.new takes --after/--before or a workspace, not both".to_owned());
-    }
     let id = session(Some(anchor), store)?;
     let workspace = workspace_of(store, id)?;
     let anchor = Some(if args.after.is_some() {
@@ -192,7 +253,8 @@ fn scratch(target: Option<&str>, args: &Args, store: &AppStore) -> Parsed {
     Ok((operation, shown && args.follow == Some(true)))
 }
 
-fn move_session(id: Uuid, args: &Args, store: &AppStore) -> Result<RemoteOperation, String> {
+/// Places `ids` as one server command, or as the single-row move a lone target always was.
+fn move_sessions(ids: Vec<Uuid>, args: &Args, store: &AppStore) -> Result<RemoteOperation, String> {
     if args.after.is_some() && args.before.is_some() {
         return Err("use either --after or --before, not both".to_owned());
     }
@@ -210,17 +272,102 @@ fn move_session(id: Uuid, args: &Args, store: &AppStore) -> Result<RemoteOperati
         }
     } else if let Some(to) = args.to.as_deref() {
         ReorderDirection::from_wire(to).ok_or("session.move --to must be up|down|top|bottom")?;
+        if ids.len() > 1 {
+            return Err("session.move --to takes one session".to_owned());
+        }
         RemoteSessionPlacement::Step(to.to_owned())
     } else {
         RemoteSessionPlacement::Workspace(workspace(args.workspace.as_deref(), store)?)
     };
-    Ok(RemoteOperation::MoveSession { session: id, to })
+    Ok(match ids.as_slice() {
+        [session] => RemoteOperation::MoveSession { session: *session, to },
+        _ => RemoteOperation::MoveSessions { sessions: ids, to },
+    })
 }
 
-fn parse_workspace(cmd: WorkspaceCmd, target: Option<&str>, args: &Args, store: &AppStore) -> Parsed {
+/// A close ends the session on the server, so it reaches every session the catalog lists; several targets close as
+/// one server command.
+fn close(target: Option<&str>, args: &Args, store: &AppStore, catalog: &[Uuid]) -> Parsed {
+    if args.targets.as_ref().is_some_and(Vec::is_empty) {
+        return Err("session.close requires at least one --target".to_owned());
+    }
+    let undoable = args.undoable == Some(true);
+    let operation = match args.targets.as_deref() {
+        Some(targets) if targets.len() > 1 => RemoteOperation::CloseSessions {
+            sessions: sessions(targets, store, catalog)?,
+            undoable,
+        },
+        _ => {
+            let target = single_target(target, args);
+            let session =
+                resolve_id(Noun::Session, target, catalog, store.selected_session_id()).map_err(|e| e.to_string())?;
+            RemoteOperation::CloseSession { session, undoable }
+        }
+    };
+    Ok((operation, false))
+}
+
+/// `session.flag` sends `on` or `off` decided against the server's own flag, never `toggle`, so a second writer racing
+/// this one cannot invert it twice.
+fn flag(target: Option<&str>, args: &Args, store: &AppStore, catalog: Option<&CatalogSnapshot>) -> Parsed {
+    let mode = args.mode.as_deref().unwrap_or("toggle");
+    if args.before.is_some() || args.after.is_some() {
+        return Err("--before and --after apply only to session.flag move".to_owned());
+    }
+    if mode == "clear" {
+        return Ok((RemoteOperation::ClearFlags, false));
+    }
+    let session = session(target, store)?;
+    let flagged = catalog
+        .and_then(|catalog| catalog.session(session))
+        .and_then(|entry| entry.fields.flagged)
+        .unwrap_or_else(|| store.session(session).is_some_and(|row| row.flagged));
+    let toggle = ToggleMode::parse(Some(mode)).ok_or_else(|| format!("invalid flag mode: {mode}"))?;
+    let on = toggle.desired_value(flagged);
+    Ok((RemoteOperation::SetFlag { session, on }, false))
+}
+
+/// Whether every session of the server's workspace `id` is flagged, rows this window detached included; false for an
+/// empty or unknown one (upstream's `allFlagged`).
+fn all_flagged(catalog: Option<&CatalogSnapshot>, id: Uuid) -> bool {
+    catalog
+        .and_then(|catalog| catalog.workspaces.iter().find(|workspace| workspace.id == id))
+        .is_some_and(|workspace| {
+            !workspace.sessions.is_empty()
+                && workspace
+                    .sessions
+                    .iter()
+                    .all(|session| session.fields.flagged == Some(true))
+        })
+}
+
+fn parse_workspace(
+    cmd: WorkspaceCmd,
+    target: Option<&str>,
+    args: &Args,
+    store: &AppStore,
+    view: &CatalogView<'_>,
+) -> Parsed {
     let operation = match cmd {
         WorkspaceCmd::New => RemoteOperation::NewWorkspace {
             name: args.name.clone(),
+            collapsed: args.collapsed == Some(true),
+            tint: creation_tint(args).map_err(|error| error.to_string())?,
+        },
+        WorkspaceCmd::Flag => {
+            let toggle = ToggleMode::parse(args.mode.as_deref()).ok_or_else(|| {
+                format!(
+                    "invalid workspace flag mode: {}",
+                    args.mode.as_deref().unwrap_or("toggle")
+                )
+            })?;
+            let workspace = workspace(target, store)?;
+            let on = toggle.desired_value(all_flagged(view.catalog, workspace));
+            RemoteOperation::SetWorkspaceFlag { workspace, on }
+        }
+        WorkspaceCmd::Tint => RemoteOperation::SetWorkspaceTint {
+            update: tint_update(args, "workspace.tint").map_err(|error| error.to_string())?,
+            workspace: workspace(target, store)?,
         },
         WorkspaceCmd::Rename => {
             let name = trimmed(args.name.as_deref()).ok_or("workspace.rename requires a name")?;
@@ -251,31 +398,31 @@ fn parse_workspace(cmd: WorkspaceCmd, target: Option<&str>, args: &Args, store: 
     Ok((operation, false))
 }
 
+/// The options a remote window cannot pass to its server yet: a `--wait` pane, which `ngterm-headless` refuses.
 fn unsupported_field(cmd: Command, args: &Args) -> Option<&'static str> {
-    let tinted = args.tint.is_some() || args.tint_on.is_some();
-    let waits = args.wait == Some(true);
-    let fields: &[(bool, &'static str)] = match cmd {
-        Command::Session(SessionCmd::New) => &[
-            (args.workspace_name.is_some(), "--workspace-name"),
-            (args.create_workspace == Some(true), "--create-workspace"),
-            (waits, "--wait"),
-            (tinted, "--tint"),
-        ],
-        Command::Session(SessionCmd::CompanionNew) => &[(waits, "--wait"), (tinted, "--tint")],
-        Command::Session(SessionCmd::Close) => &[(args.undoable == Some(true), "--undoable")],
-        Command::Workspace(WorkspaceCmd::New) => &[(args.collapsed == Some(true), "--collapsed"), (tinted, "--tint")],
-        _ => &[],
-    };
-    fields.iter().find(|(set, _)| *set).map(|(_, field)| *field)
+    let waits = matches!(cmd, Command::Session(SessionCmd::New | SessionCmd::CompanionNew)) && args.wait == Some(true);
+    waits.then_some("--wait")
 }
 
-/// The request's one target, from `target` or a one-element `targets`; `None` for a batch.
-fn single_target<'a>(target: Option<&'a str>, args: &'a Args) -> Option<&'a str> {
-    match args.targets.as_deref() {
-        None => Some(target.unwrap_or(ACTIVE)),
-        Some([only]) => Some(only.as_str()),
-        Some(_) => None,
+/// The request's one target, from a one-element `targets` or `target`.
+fn single_target<'a>(target: Option<&'a str>, args: &'a Args) -> &'a str {
+    args.targets
+        .as_deref()
+        .and_then(<[String]>::first)
+        .map_or_else(|| target.unwrap_or(ACTIVE), String::as_str)
+}
+
+/// Batch targets resolved in order, without repeats; one that does not resolve refuses the batch.
+fn sessions(targets: &[String], store: &AppStore, candidates: &[Uuid]) -> Result<Vec<Uuid>, String> {
+    let mut ids = Vec::new();
+    for target in targets {
+        let id =
+            resolve_id(Noun::Session, target, candidates, store.selected_session_id()).map_err(|e| e.to_string())?;
+        if !ids.contains(&id) {
+            ids.push(id);
+        }
     }
+    Ok(ids)
 }
 
 fn session(target: Option<&str>, store: &AppStore) -> Result<Uuid, String> {

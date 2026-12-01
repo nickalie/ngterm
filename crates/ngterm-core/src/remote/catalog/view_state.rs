@@ -1,16 +1,17 @@
 //! What a remote window keeps on this machine about how its server's sessions are shown (upstream's
-//! `RemoteWindowViewState.swift`): the selection, the collapsed workspaces, each row's focus, font size and divider,
-//! and the sessions and workspaces it detached.
-//! The sessions themselves are the server's and are never saved here; the state is saved per window, in
-//! `remote/<id>.view.json` under the state directory.
+//! `RemoteWindowViewState.swift`): the selection, the collapsed and focused workspaces with the focus filter, the
+//! flagged order, each row's focus, font size, divider, background, pane backgrounds, companion fold and context, and
+//! the sessions and workspaces it detached.
+//! The sessions themselves are the server's and are never saved here, nor is the info line, which is runtime-only
+//! everywhere; the state is saved per window, in `remote/<id>.view.json` under the state directory.
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, HashSet};
 use std::path::Path;
 
 use serde::{Deserialize, Serialize};
 use uuid::Uuid;
 
-use crate::model::{AppStore, Session};
+use crate::model::{AppStore, BackgroundWatermark, PaneBackgrounds, Session};
 use crate::persist::upper;
 
 /// One row's view (upstream's `SessionView`).
@@ -24,6 +25,18 @@ pub struct SessionView {
     pub font_size: Option<f64>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub split_ratio: Option<f64>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub background: Option<BackgroundWatermark>,
+    /// The left and right overrides by pane identity, so each follows its terminal through a swap or a promotion on
+    /// the server; the scratch's is never kept, as on a local row.
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty", with = "pairs")]
+    pub pane_backgrounds: BTreeMap<Uuid, BackgroundWatermark>,
+    /// Set when the row folds its companions.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub collapsed: Option<bool>,
+    /// This machine's own context, never the one mirrored from the server.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub context: Option<String>,
 }
 
 impl SessionView {
@@ -31,18 +44,30 @@ impl SessionView {
     #[must_use]
     pub fn of(session: &Session) -> Self {
         let focused = session.split.exists && session.split.focused;
+        let split = session.split_pane_identity.filter(|_| session.split.exists);
+        let overrides = [
+            (Some(session.pane_identity), session.pane_backgrounds.left.as_ref()),
+            (split, session.pane_backgrounds.right.as_ref()),
+        ];
         Self {
             focused_pane: focused.then_some(session.split_pane_identity).flatten(),
             font_size: session.font_size,
             split_ratio: session.split.ratio,
+            background: session.background_watermark.clone(),
+            pane_backgrounds: overrides
+                .into_iter()
+                .filter_map(|(pane, background)| Some((pane?, background?.clone())))
+                .collect(),
+            collapsed: (!session.companion.expanded).then_some(true),
+            context: session.context.clone(),
         }
     }
 
     fn is_empty(&self) -> bool {
-        self.focused_pane.is_none() && self.font_size.is_none() && self.split_ratio.is_none()
+        *self == Self::default()
     }
 
-    /// Restores this view on `session`; a focused pane the row no longer has is ignored.
+    /// Restores this view on `session`; a focused pane or a pane override the row no longer has is ignored.
     pub fn apply(&self, session: &mut Session) {
         session.font_size = self.font_size;
         session.split.ratio = self.split_ratio;
@@ -51,6 +76,15 @@ impl SessionView {
         {
             session.split.focused = session.split_pane_identity == Some(focused);
         }
+        session.background_watermark.clone_from(&self.background);
+        let split = session.split_pane_identity.filter(|_| session.split.exists);
+        session.pane_backgrounds = PaneBackgrounds {
+            left: self.pane_backgrounds.get(&session.pane_identity).cloned(),
+            right: split.and_then(|pane| self.pane_backgrounds.get(&pane).cloned()),
+            scratch: session.pane_backgrounds.scratch.take(),
+        };
+        session.companion.expanded = self.collapsed != Some(true);
+        session.context.clone_from(&self.context);
     }
 }
 
@@ -75,6 +109,13 @@ pub struct RemoteWindowViewState {
     pub detached_sessions: Vec<Uuid>,
     #[serde(default, serialize_with = "upper::slice")]
     pub detached_workspaces: Vec<Uuid>,
+    /// The window's own focus set, filter and flagged order, restored when it opens again.
+    #[serde(default, serialize_with = "upper::slice")]
+    pub focused_workspaces: Vec<Uuid>,
+    #[serde(default)]
+    pub workspace_filter: bool,
+    #[serde(default, serialize_with = "upper::slice")]
+    pub flagged_order: Vec<Uuid>,
 }
 
 impl RemoteWindowViewState {
@@ -119,6 +160,15 @@ impl RemoteWindowViewState {
             sessions: store.catalog_hidden_views.clone(),
             detached_sessions: store.catalog_detached_sessions.iter().copied().collect(),
             detached_workspaces: store.catalog_detached_workspaces.iter().copied().collect(),
+            focused_workspaces: store
+                .workspaces()
+                .iter()
+                .map(crate::model::Workspace::id)
+                .filter(|id| store.focus.ids.contains(id))
+                .chain(store.catalog_hidden_focus.iter().copied())
+                .collect(),
+            workspace_filter: store.focus.enabled,
+            flagged_order: store.flagged_order().to_vec(),
         };
         for session in store.sessions() {
             let view = SessionView::of(session);
@@ -135,6 +185,21 @@ impl RemoteWindowViewState {
             view.apply(session);
         }
     }
+
+    /// Restores the window's focus set, filter and flagged order once its rows are in `store` (upstream's
+    /// `applyWindow`), keeping the membership of detached workspaces and the slots of `parked` rows, then reselects as
+    /// a local restore does.
+    pub(crate) fn apply_window(&self, store: &mut AppStore, parked: &HashSet<Uuid>) {
+        store.restore_focus_ids(&self.focused_workspaces, self.workspace_filter);
+        store.catalog_hidden_focus = self
+            .focused_workspaces
+            .iter()
+            .copied()
+            .filter(|id| store.catalog_detached_workspaces.contains(id))
+            .collect();
+        store.restore_flagged_order(Some(&self.flagged_order), parked);
+        store.reselect_if_selection_hidden();
+    }
 }
 
 /// The alternating `[id, view, id, view, …]` array of upstream's file; an object keyed by id reads too, as earlier
@@ -148,11 +213,13 @@ mod pairs {
     use serde_json::Value;
     use uuid::Uuid;
 
-    use super::SessionView;
+    use serde::Serialize;
+    use serde::de::DeserializeOwned;
+
     use crate::pane_env::uuid_string;
 
-    pub(super) fn serialize<S: Serializer>(
-        map: &BTreeMap<Uuid, SessionView>,
+    pub(super) fn serialize<S: Serializer, V: Serialize>(
+        map: &BTreeMap<Uuid, V>,
         serializer: S,
     ) -> Result<S::Ok, S::Error> {
         let mut seq = serializer.serialize_seq(Some(map.len() * 2))?;
@@ -167,14 +234,19 @@ mod pairs {
     #[serde(untagged)]
     enum Shape {
         Pairs(Vec<Value>),
-        Keyed(BTreeMap<Uuid, SessionView>),
+        Keyed(BTreeMap<Uuid, Value>),
     }
 
-    pub(super) fn deserialize<'de, D: Deserializer<'de>>(
+    pub(super) fn deserialize<'de, D: Deserializer<'de>, V: DeserializeOwned>(
         deserializer: D,
-    ) -> Result<BTreeMap<Uuid, SessionView>, D::Error> {
+    ) -> Result<BTreeMap<Uuid, V>, D::Error> {
         let items = match Shape::deserialize(deserializer)? {
-            Shape::Keyed(map) => return Ok(map),
+            Shape::Keyed(map) => {
+                return map
+                    .into_iter()
+                    .map(|(id, value)| V::deserialize(value).map(|view| (id, view)).map_err(D::Error::custom))
+                    .collect();
+            }
             Shape::Pairs(items) => items,
         };
         if items.len() % 2 != 0 {
@@ -184,7 +256,7 @@ mod pairs {
             .chunks(2)
             .map(|pair| {
                 let id = Uuid::deserialize(&pair[0]).map_err(D::Error::custom)?;
-                let view = SessionView::deserialize(&pair[1]).map_err(D::Error::custom)?;
+                let view = V::deserialize(&pair[1]).map_err(D::Error::custom)?;
                 Ok((id, view))
             })
             .collect()

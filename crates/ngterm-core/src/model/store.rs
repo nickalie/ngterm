@@ -238,6 +238,8 @@ pub struct AppStore {
     pub(crate) catalog_hidden_views: std::collections::BTreeMap<Uuid, crate::remote::catalog::SessionView>,
     /// Whether each workspace a detach hides was collapsed.
     pub(crate) catalog_hidden_collapsed: HashMap<Uuid, bool>,
+    /// The focus-set members a detach hides, put back on reattach.
+    pub(crate) catalog_hidden_focus: BTreeSet<Uuid>,
 }
 
 impl AppStore {

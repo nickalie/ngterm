@@ -763,3 +763,132 @@ impl Remote {
             .expect("the row")
     }
 }
+
+// MARK: - the window's focus set, filter and flagged order
+
+impl Remote {
+    fn focus(&self) -> (Vec<Uuid>, bool) {
+        let store = self.store();
+        (store.focus.ids.iter().copied().collect(), store.focus.enabled)
+    }
+}
+
+fn sorted(mut ids: Vec<Uuid>) -> Vec<Uuid> {
+    ids.sort_unstable();
+    ids
+}
+
+/// A catalog over a server that keeps flags, each session in `sessions` flagged.
+fn flagged_catalog(sessions: Vec<frames::CatalogSession>) -> CatalogSnapshot {
+    let flagged = sessions
+        .into_iter()
+        .map(|mut session| {
+            session.fields.flagged = Some(true);
+            session
+        })
+        .collect();
+    let mut kept = workspace(W, "w", flagged);
+    kept.tint = Some(String::new());
+    snapshot(vec![kept])
+}
+
+/// Upstream's `aDetachedWorkspaceKeepsItsFocusMembershipThroughReopenAndReattach`.
+#[test]
+fn a_detached_workspace_keeps_its_focus_membership_through_reopen_and_reattach() {
+    let dir = tempfile::tempdir().unwrap();
+    let mut remote = Remote::persisted(dir.path());
+    let catalog = snapshot(vec![
+        workspace(W, "w", vec![session("a")]),
+        workspace(OTHER, "o", vec![session("b")]),
+    ]);
+    remote.snapshot(catalog.clone());
+    remote.store_mut().restore_focus_ids(&[W, OTHER], true);
+
+    remote.detach_workspace(OTHER);
+    let detached = remote.focus();
+    remote.reopen();
+    remote.snapshot(catalog);
+    let reopened = remote.focus();
+    assert!(remote.reattach_workspace(OTHER).ok);
+
+    assert_eq!(detached, (vec![W], true));
+    assert_eq!(reopened, (vec![W], true));
+    assert_eq!(remote.focus(), (sorted(vec![W, OTHER]), true));
+}
+
+/// Upstream's `detachingTheSoleFocusedWorkspaceTurnsTheFilterOffAndReattachKeepsItOff`.
+#[test]
+fn detaching_the_sole_focused_workspace_turns_the_filter_off_and_reattach_keeps_it_off() {
+    let mut remote = Remote::with_two(vec![session("a")], vec![session("b")]);
+    remote.store_mut().restore_focus_ids(&[OTHER], true);
+
+    remote.detach_workspace(OTHER);
+    let detached = remote.focus();
+    assert!(remote.reattach_workspace(OTHER).ok);
+
+    assert_eq!(detached, (vec![], false));
+    assert_eq!(remote.focus(), (vec![OTHER], false));
+}
+
+/// Upstream's `aReattachedFlaggedRowReturnsToItsSlotAlsoAcrossReopen`.
+#[test]
+fn a_reattached_flagged_row_returns_to_its_slot_also_across_reopen() {
+    let dir = tempfile::tempdir().unwrap();
+    let mut remote = Remote::persisted(dir.path());
+    let (first, middle, last) = (session("a"), session("b"), session("c"));
+    let order = vec![first.id(), middle.id(), last.id()];
+    let catalog = flagged_catalog(vec![first.clone(), middle.clone(), last.clone()]);
+    remote.snapshot(catalog.clone());
+    let flagged = |remote: &Remote| -> Vec<Uuid> {
+        remote
+            .store()
+            .ordered_flagged_sessions()
+            .iter()
+            .map(|session| session.id())
+            .collect()
+    };
+    assert_eq!(flagged(&remote), order);
+
+    remote.detach(&[middle.id()]);
+    let detached = flagged(&remote);
+    assert!(remote.reattach(middle.id()).ok);
+    let reattached = flagged(&remote);
+    remote.detach(&[middle.id()]);
+    remote.reopen();
+    remote.snapshot(catalog);
+    assert!(remote.reattach(middle.id()).ok);
+
+    assert_eq!(detached, [first.id(), last.id()]);
+    assert_eq!(reattached, order);
+    assert_eq!(flagged(&remote), order);
+}
+
+/// Upstream's `theWindowsFocusFilterAndFlaggedOrderComeBackOnceOnReopen`: only the first snapshot gives them back.
+#[test]
+fn the_windows_focus_filter_and_flagged_order_come_back_once_on_reopen() {
+    let dir = tempfile::tempdir().unwrap();
+    let mut remote = Remote::persisted(dir.path());
+    remote.fixture.core.close_window(remote.window);
+    let _ = remote.fixture.core.commit();
+    let (first, second) = (session("a"), session("b"));
+    let saved = RemoteWindowViewState {
+        focused_workspaces: vec![W, Uuid::new_v4()],
+        workspace_filter: true,
+        flagged_order: vec![second.id(), first.id()],
+        ..RemoteWindowViewState::default()
+    };
+    saved.save(&remote.view_path()).unwrap();
+    assert_eq!(answered_id(&remote.open("box")), Some(remote.window));
+    remote.settle();
+    let catalog = flagged_catalog(vec![first.clone(), second.clone()]);
+
+    remote.snapshot(catalog.clone());
+    let restored = (remote.focus(), remote.store().flagged_order().to_vec());
+    remote.store_mut().restore_focus_ids(&[], false);
+    let mut again = catalog;
+    again.rev = 1;
+    remote.snapshot(again);
+
+    assert_eq!(restored, ((vec![W], true), vec![second.id(), first.id()]));
+    assert_eq!(remote.focus(), (vec![], false));
+}

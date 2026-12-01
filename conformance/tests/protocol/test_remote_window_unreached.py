@@ -145,31 +145,53 @@ def test_a_row_command_while_not_connected_is_refused_and_never_sent(viewer, sta
     [
         pytest.param("session.new", {"wait": True}, "--wait is not available in a remote window", id="wait"),
         pytest.param(
-            "session.new", {"workspaceName": "w"}, "--workspace-name is not available in a remote window",
-            id="workspace-name",
-        ),
-        pytest.param(
-            "session.new", {"createWorkspace": True}, "--create-workspace is not available in a remote window",
-            id="create-workspace",
-        ),
-        pytest.param("session.new", {"tint": "red"}, "--tint is not available in a remote window", id="tint"),
-        pytest.param(
             "session.new", {"after": "a", "before": "b"}, "use either --after or --before, not both", id="after-before"
         ),
         pytest.param(
             "session.new", {"opID": "op-1", "epoch": "E"}, "operation receipts are served only by ngterm-headless",
             id="operation-id",
         ),
-        pytest.param(
-            "workspace.new", {"collapsed": True}, "--collapsed is not available in a remote window", id="collapsed"
-        ),
-        pytest.param("workspace.new", {"tint": "red"}, "--tint is not available in a remote window", id="ws-tint"),
     ],
 )
 def test_a_field_the_server_cannot_be_asked_for_is_refused_by_name(viewer, opened, cmd, args, error):
     window = opened("fields")
     assert_error(viewer.request(cmd, window=window, **args), error)
     assert session_ids(assert_ok(viewer.request("tree", window=window))) == []
+
+
+@pytest.mark.since("0.43.0")
+@pytest.mark.covers("session.new", "workspace.new")
+@pytest.mark.parametrize(
+    ("cmd", "args"),
+    [
+        pytest.param("session.new", {"workspaceName": "w", "createWorkspace": True}, id="workspace-name"),
+        pytest.param("session.new", {"tint": "red", "tintOn": ["name"]}, id="tint"),
+        pytest.param("workspace.new", {"collapsed": True}, id="collapsed"),
+        pytest.param("workspace.new", {"tint": "red"}, id="ws-tint"),
+    ],
+)
+def test_an_option_the_server_takes_is_sent_like_any_row_command(viewer, stand_in, opened, cmd, args):
+    """Upstream's #999 option parity: these options go to the server now, so a window that cannot reach it refuses
+    them as it refuses any row command, and never sends them later."""
+    window = opened("options")
+    _settled(viewer, window, "disconnected")
+    assert_error(viewer.request(cmd, window=window, **args), "options is not connected")
+    assert _calls(stand_in, "options", "session") == [], stand_in.invocations()
+    assert _calls(stand_in, "options", "workspace") == [], stand_in.invocations()
+
+
+@pytest.mark.since("0.43.0")
+@pytest.mark.covers("session.new")
+def test_a_contradictory_new_session_is_refused_as_locally(viewer, opened):
+    """Upstream's `aContradictoryNewSessionIsRefusedAsLocally`, before the window asks its server anything."""
+    window = opened("contradictions")
+    cases = [
+        ({"workspace": "w", "workspaceName": "w"}, "use either --workspace or --workspace-name, not both"),
+        ({"createWorkspace": True}, "--create-workspace requires --workspace-name"),
+        ({"after": "a", "workspaceName": "w"}, "session.new takes --after/--before or a workspace, not both"),
+    ]
+    for args, error in cases:
+        assert_error(viewer.request("session.new", window=window, **args), error)
 
 
 @pytest.mark.covers("live.attach", "recent.open")

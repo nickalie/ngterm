@@ -414,9 +414,7 @@ fn a_create_that_committed_and_lost_its_reply_is_applied_by_a_lookup_after_a_res
     let mut h = Harness::new();
     h.queue(lost());
     h.queue_lookup(lost());
-    let _ = h.send(RemoteOperation::NewWorkspace {
-        name: Some("dev".to_owned()),
-    });
+    let _ = h.send(RemoteOperation::new_workspace(Some("dev".to_owned())));
     h.settle_lookups();
     h.queue_lookup(reply("applied", "e2", Some(4), None));
     h.install("e2", 4);
@@ -645,9 +643,7 @@ fn the_remote_node_lists_workspace_and_targetless_operations() {
         workspace,
         name: "ops".to_owned(),
     });
-    let _ = h.send(RemoteOperation::NewWorkspace {
-        name: Some("dev".to_owned()),
-    });
+    let _ = h.send(RemoteOperation::new_workspace(Some("dev".to_owned())));
     let operations: Vec<ControlRemoteOperation> = h.actions.marks().iter().map(Into::into).collect();
     let actions: Vec<&str> = operations.iter().map(|operation| operation.action.as_str()).collect();
     assert_eq!(actions, ["Rename Workspace", "New Workspace"]);

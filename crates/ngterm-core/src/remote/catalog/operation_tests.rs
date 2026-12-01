@@ -24,6 +24,7 @@ fn new_rows_and_pane_actions_name_the_servers_words() {
         name: Some("-x".to_owned()),
         cwd: Some("/srv".to_owned()),
         command: Some("htop".to_owned()),
+        tint: None,
     };
     let cases: Vec<(RemoteOperation, Vec<String>, Vec<String>)> = vec![
         (
@@ -139,14 +140,12 @@ fn renames_moves_closes_and_workspace_actions_name_the_servers_words() {
             vec![],
         ),
         (
-            RemoteOperation::CloseSession(s),
+            RemoteOperation::close(s),
             owned(&["session", "close", "--target", &s_text]),
             vec![],
         ),
         (
-            RemoteOperation::NewWorkspace {
-                name: Some("dev".to_owned()),
-            },
+            RemoteOperation::new_workspace(Some("dev".to_owned())),
             owned(&["workspace", "new"]),
             owned(&["dev"]),
         ),
@@ -211,7 +210,7 @@ fn labels_name_the_action_and_its_direction() {
     assert_eq!(scratch(true).label(), "Show Scratch");
     assert_eq!(scratch(false).label(), "Hide Scratch");
     assert_eq!(RemoteOperation::new_session(s).label(), "New Session");
-    assert_eq!(RemoteOperation::NewWorkspace { name: None }.target(), None);
+    assert_eq!(RemoteOperation::new_workspace(None).target(), None);
 }
 
 #[test]
@@ -239,7 +238,7 @@ fn only_a_command_replaces_the_scratch_and_only_pane_actions_pin_panes() {
     assert!(!scratch(None).replaces_scratch());
     assert!(RemoteOperation::Swap(s).pins_panes());
     assert!(RemoteOperation::CloseSplit(s).pins_panes());
-    assert!(!RemoteOperation::CloseSession(s).pins_panes());
+    assert!(!RemoteOperation::close(s).pins_panes());
 }
 
 #[test]
@@ -363,4 +362,128 @@ fn a_page_row_names_its_page_and_flags_after_the_anchor() {
     assert_eq!(companion.label(), "New Page Companion");
     assert_eq!(session.label(), "New Page Session");
     assert_eq!(session.target(), Some(RemoteOperationTarget::Session(anchor)));
+}
+
+/// Upstream's `eachOperationSpellsItsOptionsAsTheCLIDoes`, for the options a remote window now sends.
+#[test]
+fn each_operation_spells_its_options_as_the_cli_does() {
+    use crate::model::{SidebarTint, TintColor, TintParts, TintValue};
+    let (s, o) = (id(1), id(2));
+    let (s_text, o_text) = (uuid_string(s), uuid_string(o));
+    let hex = TintValue::parse("#ff8800").unwrap();
+    let cases: Vec<(RemoteOperation, Vec<String>)> = vec![
+        (
+            RemoteOperation::NewSessionInNamedWorkspace {
+                name: "-ops".to_owned(),
+                create: true,
+                shell: RemoteShellOptions {
+                    tint: Some(SidebarTint::new(hex, TintParts::BOTH)),
+                    ..RemoteShellOptions::default()
+                },
+            },
+            owned(&[
+                "session",
+                "new",
+                "--workspace-name=-ops",
+                "--create-workspace",
+                "--tint=#ff8800",
+                "--tint-on=icon,name",
+            ]),
+        ),
+        (
+            RemoteOperation::NewWorkspace {
+                name: Some("x".to_owned()),
+                collapsed: true,
+                tint: Some(SidebarTint::on_icon(TintColor::Red)),
+            },
+            owned(&["workspace", "new", "--collapsed", "--tint=red", "--tint-on=icon"]),
+        ),
+        (
+            RemoteOperation::CloseSessions {
+                sessions: vec![s, o],
+                undoable: false,
+            },
+            owned(&["session", "close", "--target", &s_text, "--target", &o_text]),
+        ),
+        (
+            RemoteOperation::CloseSession {
+                session: s,
+                undoable: true,
+            },
+            owned(&["session", "close", "--target", &s_text, "--undoable"]),
+        ),
+        (
+            RemoteOperation::MoveSessions {
+                sessions: vec![s, o],
+                to: RemoteSessionPlacement::After(o),
+            },
+            owned(&[
+                "session", "move", "--target", &s_text, "--target", &o_text, "--after", &o_text,
+            ]),
+        ),
+    ];
+    for (operation, words) in cases {
+        assert_eq!(operation.words(), words, "{operation:?}");
+    }
+}
+
+/// Upstream's `eachOperationSpellsItsOptionsAsTheCLIDoes`, for flag and tint.
+#[test]
+fn each_mark_spells_its_options_as_the_cli_does() {
+    use crate::model::{TintColor, TintParts, TintUpdate};
+    let s = id(1);
+    let s_text = uuid_string(s);
+    let cases: Vec<(RemoteOperation, Vec<String>)> = vec![
+        (
+            RemoteOperation::SetFlag { session: s, on: false },
+            owned(&["session", "flag", "off", "--target", &s_text]),
+        ),
+        (RemoteOperation::ClearFlags, owned(&["session", "flag", "clear"])),
+        (
+            RemoteOperation::SetTint {
+                session: s,
+                update: TintUpdate::Set(TintColor::Red.into(), Some(TintParts::BOTH)),
+            },
+            owned(&["session", "tint", "red", "--on", "icon,name", "--target", &s_text]),
+        ),
+        (
+            RemoteOperation::SetTint {
+                session: s,
+                update: TintUpdate::Set(TintColor::Red.into(), None),
+            },
+            owned(&["session", "tint", "red", "--target", &s_text]),
+        ),
+        (
+            RemoteOperation::SetWorkspaceTint {
+                workspace: s,
+                update: TintUpdate::Clear,
+            },
+            owned(&["workspace", "tint", "clear", "--target", &s_text]),
+        ),
+        (
+            RemoteOperation::SetWorkspaceFlag { workspace: s, on: true },
+            owned(&["workspace", "flag", "on", "--target", &s_text]),
+        ),
+    ];
+    for (operation, words) in cases {
+        assert_eq!(operation.words(), words, "{operation:?}");
+    }
+}
+
+/// A batch is marked on its first row and moves to a workspace given as an operand; a clear names no row.
+#[test]
+fn a_batch_names_its_first_row_and_a_clear_none() {
+    let (s, o) = (id(1), id(2));
+    let o_text = uuid_string(o);
+    let batch = RemoteOperation::MoveSessions {
+        sessions: vec![s, o],
+        to: RemoteSessionPlacement::Workspace(o),
+    };
+    assert_eq!(batch.operands(), vec![o_text]);
+    assert_eq!(batch.target(), Some(RemoteOperationTarget::Session(s)));
+    assert_eq!(RemoteOperation::ClearFlags.target(), None);
+    assert_eq!(
+        RemoteOperation::SetWorkspaceFlag { workspace: o, on: true }.label(),
+        "Flag All Sessions"
+    );
 }

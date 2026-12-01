@@ -139,6 +139,16 @@ impl Core {
         if let Some((created, baseline)) = done.created {
             self.select_when_shown(window, created, baseline);
         }
+        let made = done
+            .response
+            .result
+            .as_ref()
+            .and_then(|result| result.get("id")?.as_str())
+            .and_then(frames::parse_uuid)
+            .filter(|_| done.response.ok);
+        if let (RemoteOperation::NewWorkspace { collapsed: true, .. }, Some(made)) = (&done.operation, made) {
+            self.collapse_when_shown(window, made);
+        }
         if done.asker == Asker::Gui && !done.response.ok {
             let error = done
                 .response
@@ -165,6 +175,19 @@ impl Core {
         }
         if let Some(run) = self.remote.viewer.catalogs.get_mut(&window) {
             run.pending_selection = Some((created, baseline));
+        }
+    }
+
+    /// Folds workspace `id`, made for window `window` with `--collapsed`, whether its row is shown already or arrives
+    /// later (upstream's `collapseWhenShown`): folds are each machine's own.
+    fn collapse_when_shown(&mut self, window: Uuid, id: Uuid) {
+        let Some(store) = self.library.store_mut(window) else {
+            return;
+        };
+        if store.workspace(id).is_some() {
+            store.set_workspace_expanded(id, false);
+        } else if let Some(run) = self.remote.viewer.catalogs.get_mut(&window) {
+            run.pending_collapse.insert(id);
         }
     }
 

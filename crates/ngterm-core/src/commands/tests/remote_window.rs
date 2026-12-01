@@ -32,7 +32,7 @@ use crate::remote::viewer_run::readable;
 use crate::sidebar_actions::SidebarAction;
 
 /// Answers `version` with `version`, an operation sent with an id with an applied receipt at the next revision (the
-/// created row's id for a new session), and records every run. With `lose` set, operations and lookups get no answer;
+/// created row's id for a new session or workspace), and records every run. With `lose` set, operations and lookups get no answer;
 /// with `refuse` set, an operation gets a refused receipt with that error.
 struct Runner {
     version: Mutex<RemoteCommandResult>,
@@ -119,7 +119,9 @@ impl RemoteCommandRunner for Runner {
                 "receipt": {"opID": op_id, "epoch": "e1", "outcome": "refused", "rev": *rev, "error": error}
             }}));
         }
-        let created = (line.contains("session new") || line.contains("session overlay open"))
+        let created = ["session new", "session overlay open", "workspace new"]
+            .iter()
+            .any(|made| line.contains(made))
             .then(|| *self.created.lock().unwrap())
             .flatten();
         let page = line.contains("session overlay open").then(pages::created_page);

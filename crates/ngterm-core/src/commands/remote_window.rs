@@ -66,7 +66,7 @@ pub(crate) fn route(core: &Core, request: &Request) -> Option<Route> {
         return None;
     }
     let window = routed_window(core, request)?;
-    if !core.library().is_remote_window(window) {
+    if !core.library().is_remote_window(window) || request::runs_locally(request, owns_flags(core, window)) {
         return None;
     }
     if !structural {
@@ -89,7 +89,7 @@ fn page_row_close_route(core: &Core, request: &Request) -> Option<Route> {
         .session(request.target.as_deref(), window)
         .ok()?;
     core.library().store(target.window)?.catalog_page_row(target.session)?;
-    let operation = RemoteOperation::CloseSession(target.session);
+    let operation = RemoteOperation::close(target.session);
     Some(Route::Send {
         window: target.window,
         operation,
@@ -157,6 +157,13 @@ fn close_route(core: &Core, request: &Request, target: &str) -> Option<Route> {
     send_route(core, request, window)
 }
 
+/// Whether remote window `window`'s server keeps flag and tint (upstream's `ownsFlags`). One predating them sends no
+/// workspace tint, and its window keeps both here; a server always keeps a workspace, so its catalog tells which.
+pub(crate) fn owns_flags(core: &Core, window: Uuid) -> bool {
+    core.window_catalog(window)
+        .is_some_and(|catalog| catalog.workspaces.iter().any(|workspace| workspace.tint.is_some()))
+}
+
 /// Every session the catalog of remote window `window` lists, detached ones included.
 fn catalog_sessions(core: &Core, window: Uuid) -> Vec<Uuid> {
     core.window_catalog(window)
@@ -182,8 +189,12 @@ fn send_route(core: &Core, request: &Request, window: Uuid) -> Option<Route> {
         return Some(Route::Refused(refusal));
     }
     let store = core.library().store(window)?;
-    let catalog = catalog_sessions(core, window);
-    Some(match request::parse(request, store, &catalog) {
+    let sessions = catalog_sessions(core, window);
+    let view = request::CatalogView {
+        sessions: &sessions,
+        catalog: core.window_catalog(window),
+    };
+    Some(match request::parse(request, store, &view) {
         Ok((operation, select)) => Route::Send {
             window,
             operation,
@@ -212,11 +223,14 @@ fn routed_window(core: &Core, request: &Request) -> Option<Uuid> {
     let resolver = Resolver::new(core.library());
     let args = request.args.as_ref();
     let window = args.and_then(|args| args.window.as_deref());
+    let clears_flags = request.cmd == Command::Session(SessionCmd::Flag)
+        && args.and_then(|args| args.mode.as_deref()) == Some("clear");
     match request.cmd {
         Command::Session(SessionCmd::New)
         | Command::Workspace(WorkspaceCmd::New)
         | Command::Live(_)
         | Command::Recent(_) => resolver.placement_window(window).ok().flatten(),
+        _ if clears_flags => resolver.placement_window(window).ok().flatten(),
         Command::Workspace(_) => resolver
             .workspace(request.target.as_deref(), window)
             .ok()

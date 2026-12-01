@@ -18,7 +18,7 @@ use super::session::{CatalogScratchMark, Session, SessionSeed};
 use super::store::AppStore;
 use super::workspace::Workspace;
 use crate::catalog::frames::{
-    CatalogPane, CatalogScratch, CatalogSession, CatalogSessionFields, CatalogWorkspace, Lifecycle,
+    CatalogPane, CatalogScratch, CatalogSession, CatalogSessionFields, CatalogWorkspace, Lifecycle, sidebar_tint,
 };
 use crate::pane_env::uuid_string;
 
@@ -78,15 +78,22 @@ impl AppStore {
         let mut changed = false;
         for (index, entry) in catalog.iter().enumerate() {
             let name = sanitized(&entry.name);
+            let tint = sidebar_tint(entry.tint.as_deref(), entry.tint_on.as_deref());
             if let Some(existing) = self.workspace_index(entry.id) {
                 if self.workspaces[existing].name != name {
                     self.workspaces[existing].name = name;
+                    changed = true;
+                }
+                // a server predating the tint sends none, and the workspace keeps the one set here
+                if entry.tint.is_some() && self.workspaces[existing].tint != tint {
+                    self.workspaces[existing].tint = tint;
                     changed = true;
                 }
                 continue;
             }
             let mut workspace = Workspace::with_id(entry.id, name);
             workspace.is_expanded = !collapsed.contains(&entry.id);
+            workspace.tint = tint;
             let at = index.min(self.workspaces.len());
             self.workspaces.insert(at, workspace);
             changed = true;
@@ -102,6 +109,9 @@ impl AppStore {
     pub fn finish_catalog_workspaces(&mut self, catalog: &[CatalogWorkspace]) {
         let order: Vec<Uuid> = catalog.iter().map(|workspace| workspace.id).collect();
         let before: Vec<Uuid> = self.workspaces.iter().map(Workspace::id).collect();
+        for id in before.iter().filter(|id| !order.contains(id)) {
+            self.drop_focus_member(*id);
+        }
         self.workspaces.retain(|workspace| order.contains(&workspace.id()));
         self.workspaces
             .sort_by_key(|workspace| order.iter().position(|id| *id == workspace.id()));
@@ -188,6 +198,7 @@ impl AppStore {
         }
         self.apply_catalog_scratch(id, fields.scratch.as_ref(), context);
         self.apply_catalog_mail(id, entry);
+        self.apply_catalog_marks(id, fields);
         Some(id)
     }
 
@@ -216,6 +227,7 @@ impl AppStore {
         }
         self.apply_catalog_scratch(id, fields.scratch.as_ref(), context);
         self.apply_catalog_mail(id, entry);
+        self.apply_catalog_marks(id, fields);
         if fields.lifecycle == Lifecycle::Ended {
             self.end_catalog_row(id, fields.scratch.as_ref(), context);
             return;
@@ -244,6 +256,17 @@ impl AppStore {
             }
         }
         self.refresh_catalog_binding(id, entry, context);
+    }
+
+    /// Gives row `id` the server's flag and tint (upstream's `applyCatalogMarks`); a server predating them sends
+    /// neither, and the row keeps the ones set here.
+    fn apply_catalog_marks(&mut self, id: Uuid, fields: &CatalogSessionFields) {
+        if let Some(flagged) = fields.flagged {
+            self.set_flag(flagged, id);
+        }
+        if fields.tint.is_some() {
+            self.set_session_tint(sidebar_tint(fields.tint.as_deref(), fields.tint_on.as_deref()), id);
+        }
     }
 
     /// An ended session's row: its terminals keep the last screen, a pane that never started holds the ended line,

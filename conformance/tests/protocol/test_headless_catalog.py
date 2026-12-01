@@ -358,3 +358,35 @@ def test_an_ended_session_keeps_its_scratch_until_its_close(remote_origin):
 
     assert_ok(origin.request("session.close", sid))
     wait_until(lambda: daemon not in _live_daemons(origin), timeout=30)
+
+
+@pytest.mark.since("0.43.0")
+@pytest.mark.covers("catalog.subscribe", "session.flag", "session.tint", "workspace.tint", streams=("catalog.subscribe",))
+def test_flag_and_tint_are_catalog_fields_kept_by_the_server(remote_origin):
+    """Upstream's `flagAndTintAreCatalogFieldsWithAnExplicitNone` (#999): the server keeps flag and tint, `false` and
+    `""` for none, a workspace's tint too, and each change publishes its row."""
+    origin = Ctl(remote_origin.instance)
+    sid = assert_ok(origin.request("session.new"))["id"]
+    with origin.stream("catalog.subscribe") as stream:
+        assert stream.reply.ok, stream.reply.raw
+        stream.send({"kind": "hello", "hello": {"version": 1}})
+        snapshot = _frame(stream, "snapshot")["snapshot"]
+        entry = _entry(snapshot, sid)
+        assert (entry["flagged"], entry["tint"]) == (False, ""), entry
+        assert "tintOn" not in entry, entry
+        holder = next(w for w in snapshot["workspaces"] if any(s["id"] == sid for s in w["sessions"]))
+        assert holder["tint"] == "" and "tintOn" not in holder, holder
+
+        assert_ok(origin.request("session.flag", sid, mode="on"))
+        assert _frame(stream, "session.changed")["session"]["flagged"] is True
+        assert_ok(origin.request("session.tint", sid, mode="set", tint="#FF8800", tintOn=["icon", "name"]))
+        changed = _frame(stream, "session.changed")["session"]
+        assert (changed["tint"], changed["tintOn"]) == ("#ff8800", ["icon", "name"]), changed
+        assert_ok(origin.request("workspace.tint", holder["id"], mode="set", tint="green"))
+        workspace = _frame(stream, "workspace.changed")
+        assert (workspace["id"], workspace["tint"], workspace["tintOn"]) == (holder["id"], "green", ["icon"]), workspace
+        assert_ok(origin.request("session.tint", sid, mode="clear"))
+        cleared = _frame(stream, "session.changed")["session"]
+        assert cleared["tint"] == "" and "tintOn" not in cleared, cleared
+        assert_ok(origin.request("workspace.tint", holder["id"], mode="clear"))
+    assert_ok(origin.request("session.close", sid))

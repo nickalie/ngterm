@@ -7,7 +7,7 @@ use uuid::Uuid;
 
 use super::operation::{RemoteOperation, RemoteSessionPlacement, RemoteShellOptions};
 use crate::Core;
-use crate::model::AppStore;
+use crate::model::{AppStore, TintUpdate};
 use crate::persist::settings::NewSessionPlacementSetting;
 use crate::resolve::trimmed;
 use crate::sidebar_actions::SidebarAction;
@@ -45,7 +45,7 @@ impl Core {
                     .current_workspace_id()
                     .is_some_and(|workspace| self.new_remote_session(window, workspace));
             }
-            SidebarAction::NewWorkspace => vec![RemoteOperation::NewWorkspace { name: None }],
+            SidebarAction::NewWorkspace => vec![RemoteOperation::new_workspace(None)],
             SidebarAction::DeleteWorkspace(workspace) => vec![RemoteOperation::DeleteWorkspace(workspace)],
             SidebarAction::MoveSessions { sessions, workspace } => sessions
                 .into_iter()
@@ -56,7 +56,7 @@ impl Core {
                 .collect(),
             SidebarAction::CloseSessions(ids) => crate::commands::session::close_roots(store, &ids)
                 .into_iter()
-                .map(RemoteOperation::CloseSession)
+                .map(RemoteOperation::close)
                 .collect(),
             SidebarAction::DropSessions {
                 sessions,
@@ -68,6 +68,10 @@ impl Core {
             SidebarAction::DropWorkspace { workspace, destination } => {
                 drop_workspace(store, workspace, destination).into_iter().collect()
             }
+            SidebarAction::ToggleFlags(_)
+            | SidebarAction::ToggleWorkspaceFlags(_)
+            | SidebarAction::TintSessions { .. }
+            | SidebarAction::TintWorkspace { .. } => self.mark_operations(window, action),
             // a shell or a row on this machine, which a remote window shows only from its server
             _ => Vec::new(),
         };
@@ -76,6 +80,66 @@ impl Core {
             taken |= self.perform_remote(window, operation, false);
         }
         taken
+    }
+
+    /// The flag and tint operations of a row or workspace menu pick in remote window `window`, whose server keeps them
+    /// (upstream's remote branches of `WorkspaceSidebar+ContextMenu.swift` and `+TintMenu.swift`): each one names the
+    /// value the row should have, decided against the server's own.
+    fn mark_operations(&self, window: Uuid, action: SidebarAction) -> Vec<RemoteOperation> {
+        let (Some(store), Some(catalog)) = (self.library.store(window), self.window_catalog(window)) else {
+            return Vec::new();
+        };
+        let flagged = |id: Uuid| {
+            catalog
+                .session(id)
+                .and_then(|entry| entry.fields.flagged)
+                .unwrap_or_else(|| store.session(id).is_some_and(|row| row.flagged))
+        };
+        let start = self.tint_placement();
+        match action {
+            SidebarAction::ToggleFlags(ids) => {
+                let on = !ids.iter().all(|id| flagged(*id));
+                ids.into_iter()
+                    .map(|session| RemoteOperation::SetFlag { session, on })
+                    .collect()
+            }
+            SidebarAction::ToggleWorkspaceFlags(workspace) => {
+                let sessions = catalog
+                    .workspaces
+                    .iter()
+                    .find(|entry| entry.id == workspace)
+                    .map(|entry| entry.sessions.as_slice())
+                    .unwrap_or_default();
+                if sessions.is_empty() {
+                    return Vec::new();
+                }
+                let on = !sessions.iter().all(|session| session.fields.flagged == Some(true));
+                vec![RemoteOperation::SetWorkspaceFlag { workspace, on }]
+            }
+            SidebarAction::TintSessions { sessions, choice } => sessions
+                .into_iter()
+                .filter_map(|session| {
+                    let current = store.session(session)?.tint;
+                    let next = choice.applied(current, start);
+                    (next != current).then(|| RemoteOperation::SetTint {
+                        session,
+                        update: TintUpdate::to(next),
+                    })
+                })
+                .collect(),
+            SidebarAction::TintWorkspace { workspace, choice } => {
+                let current = store.workspace(workspace).and_then(|row| row.tint);
+                let next = choice.applied(current, start);
+                (next != current)
+                    .then(|| RemoteOperation::SetWorkspaceTint {
+                        workspace,
+                        update: TintUpdate::to(next),
+                    })
+                    .into_iter()
+                    .collect()
+            }
+            _ => Vec::new(),
+        }
     }
 
     /// Whether window `window` can make, change or end rows now: a local window always, a remote one while its

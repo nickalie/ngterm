@@ -340,6 +340,12 @@ pub enum TintUpdate {
 }
 
 impl TintUpdate {
+    /// The update that leaves a row with `tint`, its parts spelled out (upstream's `ControlTintUpdate(_ tint:)`).
+    #[must_use]
+    pub fn to(tint: Option<SidebarTint>) -> Self {
+        tint.map_or(Self::Clear, |tint| Self::Set(tint.color(), Some(tint.parts())))
+    }
+
     /// The tint this update leaves on a row that has `current`: a set without parts keeps the row's own, starting at
     /// the icon.
     #[must_use]

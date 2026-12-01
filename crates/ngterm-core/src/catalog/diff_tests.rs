@@ -63,6 +63,8 @@ fn a_change_naming_something_absent_is_a_no_op() {
         CatalogChange::WorkspaceChanged {
             id: nowhere,
             name: "x".to_owned(),
+            tint: None,
+            tint_on: None,
         },
         CatalogChange::SessionAdded {
             session: session("b"),
@@ -117,4 +119,38 @@ fn an_index_out_of_range_lands_at_the_nearest_end() {
     });
     let order: Vec<Uuid> = catalog.workspaces[0].sessions.iter().map(CatalogSession::id).collect();
     assert_eq!(order, [b.id(), c.id(), a.id()]);
+}
+
+/// Upstream's `aTintOrFlagAloneIsAChangeOfItsRow`.
+#[test]
+fn a_tint_or_flag_alone_is_a_change_of_its_row() {
+    let w = Uuid::new_v4();
+    let mut session = session("s");
+    session.fields.flagged = Some(false);
+    let mut before = workspace(w, "w", vec![session.clone()]);
+    before.tint = Some(String::new());
+    let current = snapshot(vec![before]);
+    session.fields.flagged = Some(true);
+    let mut after = workspace(w, "w", vec![session.clone()]);
+    after.tint = Some("red".to_owned());
+    after.tint_on = Some(vec!["icon".to_owned()]);
+    let next = snapshot(vec![after]);
+    let changes = current.changes(&next);
+    let mut applied = current.clone();
+    for change in &changes {
+        applied.apply(change);
+    }
+    assert_eq!(
+        changes,
+        [
+            CatalogChange::WorkspaceChanged {
+                id: w,
+                name: "w".to_owned(),
+                tint: Some("red".to_owned()),
+                tint_on: Some(vec!["icon".to_owned()]),
+            },
+            CatalogChange::SessionChanged(session.fields),
+        ]
+    );
+    assert_eq!(applied.workspaces, next.workspaces);
 }

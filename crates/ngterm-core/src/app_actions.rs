@@ -142,6 +142,19 @@ impl Core {
         if library.is_remote_window(window) {
             facts |= PaletteFacts::REMOTE_WINDOW;
             facts.set(PaletteFacts::REMOTE_CONNECTED, self.structural_actions_enabled(window));
+            let marks = crate::commands::remote_window::owns_flags(self, window);
+            facts.set(PaletteFacts::REMOTE_MARKS, marks);
+            // Clear Flagged unflags every session the server flagged, the rows this window detached included
+            if marks {
+                let flagged = self.window_catalog(window).is_some_and(|catalog| {
+                    catalog
+                        .workspaces
+                        .iter()
+                        .flat_map(|workspace| &workspace.sessions)
+                        .any(|session| session.fields.flagged == Some(true))
+                });
+                facts.set(PaletteFacts::HAS_FLAGGED_SESSIONS, flagged);
+            }
             facts.set(
                 PaletteFacts::REMOTE_HAS_DETACHED,
                 !self.detached_items(window).is_empty(),
@@ -231,6 +244,13 @@ impl Core {
             && self.library().is_remote_window(window)
         {
             self.remote_pane_command(window, session, command == PaletteCommand::SwapPanes);
+            return;
+        }
+        if command == PaletteCommand::ClearFlagged
+            && self.library().is_remote_window(window)
+            && crate::commands::remote_window::owns_flags(self, window)
+        {
+            self.perform_remote(window, RemoteOperation::ClearFlags, false);
             return;
         }
         let Some(store) = self.library_mut().store_mut(window) else {

@@ -59,6 +59,9 @@ pub(crate) fn fields(n: u128, name: &str, parent: Option<u128>, primary: Uuid) -
         scratch: None,
         page: None,
         custom_name: Some(String::new()),
+        flagged: None,
+        tint: None,
+        tint_on: None,
     }
 }
 
@@ -109,6 +112,8 @@ pub(crate) fn workspace(n: u128, name: &str, sessions: Vec<CatalogSession>) -> C
     CatalogWorkspace {
         id: id(n),
         name: name.to_owned(),
+        tint: None,
+        tint_on: None,
         sessions,
     }
 }
@@ -211,6 +216,27 @@ fn a_snapshot_connects_and_each_next_revision_moves_the_rows() {
     assert!(mirror.reaches(EPOCH, 5));
     assert!(!mirror.reaches(EPOCH, 6));
     assert!(!mirror.reaches("E2", 5));
+}
+
+/// Upstream's server-kept flag and tint (#999): a `session.changed` carries them, and the mirrored row reads them.
+#[test]
+fn a_server_kept_flag_and_tint_arrive_with_the_session() {
+    let main = terminal(1, "main", None);
+    let mut mirror = mirrored(snapshot(4, vec![workspace(9, "work", vec![main.clone()])]));
+    let mut fields = main.fields;
+    fields.flagged = Some(true);
+    fields.tint = Some("#ff8800".to_owned());
+    fields.tint_on = Some(vec!["icon".to_owned(), "name".to_owned()]);
+    assert!(mirror.receive(delta(5, CatalogChange::SessionChanged(fields))).moved);
+    let row = &session(mirror.catalog().unwrap(), &uuid_string(id(1))).unwrap().fields;
+    assert_eq!(
+        (row.flagged, row.tint.as_deref(), row.tint_on.as_deref()),
+        (
+            Some(true),
+            Some("#ff8800"),
+            Some(&["icon".to_owned(), "name".to_owned()][..])
+        )
+    );
 }
 
 #[test]

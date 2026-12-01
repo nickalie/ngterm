@@ -68,6 +68,8 @@ bitflags! {
         const REMOTE_CONNECTED = 1 << 27;
         /// That window has a detached session or workspace to reattach (upstream's `remoteHasDetached`).
         const REMOTE_HAS_DETACHED = 1 << 28;
+        /// That window's server keeps flag and tint, so they are sent there (upstream's `marksOnServer`).
+        const REMOTE_MARKS = 1 << 29;
     }
 }
 
@@ -252,6 +254,13 @@ impl PaletteCommand {
                 return false;
             }
             if !context.has(PaletteFacts::REMOTE_CONNECTED) && self.is_sent_to_server() {
+                return false;
+            }
+            // flag and tint the server keeps cannot change while it cannot be asked (upstream's `marksBlocked`)
+            if context.has(PaletteFacts::REMOTE_MARKS)
+                && !context.has(PaletteFacts::REMOTE_CONNECTED)
+                && matches!(self, Self::ToggleFlag | Self::ClearFlagged)
+            {
                 return false;
             }
         }
@@ -971,6 +980,24 @@ mod tests {
             assert!(!command.is_enabled(&remote_context(true, false)), "{command:?}");
             assert!(command.is_enabled(&remote_context(true, true)), "{command:?}");
             assert!(command.is_enabled(&remote_context(false, false)), "{command:?}");
+        }
+    }
+
+    /// Upstream's `marksBlocked` in `PaletteContext` (#999): flag and tint a server keeps wait for its connection; a
+    /// server predating them leaves both here.
+    #[test]
+    fn flag_and_clear_flagged_wait_for_a_server_that_keeps_them() {
+        use PaletteCommand as C;
+        let marks = |connected: bool, on_server: bool| {
+            let mut context = remote_context(true, connected);
+            context.facts |= F::HAS_FLAGGED_SESSIONS;
+            context.facts.set(F::REMOTE_MARKS, on_server);
+            context
+        };
+        for command in [C::ToggleFlag, C::ClearFlagged] {
+            assert!(!command.is_enabled(&marks(false, true)), "{command:?}");
+            assert!(command.is_enabled(&marks(true, true)), "{command:?}");
+            assert!(command.is_enabled(&marks(false, false)), "{command:?}");
         }
     }
 

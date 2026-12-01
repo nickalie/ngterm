@@ -19,7 +19,9 @@ use super::stream::{CatalogState, CatalogStream};
 use super::view_state::RemoteWindowViewState;
 use super::{PROBE_DEADLINE, SILENCE_LIMIT, retry_delay};
 use crate::Core;
-use crate::catalog::frames::{self, CatalogFrame, CatalogHello, CatalogPane, CatalogSession, CatalogWorkspace};
+use crate::catalog::frames::{
+    self, CatalogFrame, CatalogHello, CatalogPane, CatalogSession, CatalogSnapshot, CatalogWorkspace,
+};
 use crate::dispatch::Dispatched;
 use crate::error::ControlError;
 use crate::live::lead::LeadAttachment;
@@ -77,6 +79,10 @@ pub(crate) struct CatalogRun {
     page_rows: bool,
     /// The page rows' claims of a view of their server's page, by row.
     pub(crate) pages: HashMap<Uuid, PageClaim>,
+    /// Whether the saved focus set, filter and flagged order were given back, which only the first snapshot does.
+    window_view_applied: bool,
+    /// Workspaces this window made with `--collapsed` whose rows have not arrived yet.
+    pub(crate) pending_collapse: HashSet<Uuid>,
 }
 
 impl std::fmt::Debug for CatalogRun {
@@ -119,6 +125,8 @@ impl CatalogRun {
             pending_selection: None,
             page_rows: false,
             pages: HashMap::new(),
+            window_view_applied: false,
+            pending_collapse: HashSet::new(),
         }
     }
 
@@ -591,7 +599,8 @@ impl Core {
             return;
         };
         let host = run.stream.host().to_owned();
-        let view = run.view.clone();
+        let mut view = run.view.clone();
+        view.collapsed_workspaces.extend(run.pending_collapse.iter().copied());
         let Some(store) = self.library.store_mut(window) else {
             return;
         };
@@ -626,16 +635,15 @@ impl Core {
             leads: Vec::new(),
             pool: pool.as_ref(),
         };
-        mirror_rows(store, &shown, catalog.versions.protocol, &view, &mut commands);
-        if let Some(run) = self.remote.viewer.catalogs.get_mut(&window)
-            && let Some((created, baseline)) = run.pending_selection
-            && store.session(created).is_some()
-        {
-            run.pending_selection = None;
-            if store.selected_session_id() == baseline {
-                store.select_session(Some(created));
-            }
-        }
+        let filtering = store.focus.enabled;
+        mirror_rows(store, &catalog, &shown, &view, &mut commands);
+        let view_changed = forgot || store.focus.enabled != filtering;
+        let restored = self
+            .remote
+            .viewer
+            .catalogs
+            .get_mut(&window)
+            .is_some_and(|run| follow_window_view(run, store, &catalog, &shown, &view));
         let streams: Vec<(Uuid, bool)> = store
             .sessions()
             .filter_map(|session| {
@@ -655,7 +663,7 @@ impl Core {
             release_dropped_panes(pool, &shown);
         }
         self.attach_catalog_pages(window);
-        if forgot {
+        if view_changed && !restored {
             self.save_window_checked(window);
         }
     }
@@ -794,13 +802,53 @@ fn release_dropped_panes(pool: &SshConnectionPool, shown: &[CatalogWorkspace]) {
     pool.retain(&panes, "pane:");
 }
 
+/// After a reconcile of `run`'s window: selects a created row that arrived, drops the folds owed to workspaces now
+/// shown and, on the first snapshot only, gives back the window's focus set, filter and flagged order (upstream's
+/// `applyWindow`). Whether it gave them back.
+fn follow_window_view(
+    run: &mut CatalogRun,
+    store: &mut AppStore,
+    catalog: &CatalogSnapshot,
+    shown: &[CatalogWorkspace],
+    view: &RemoteWindowViewState,
+) -> bool {
+    if let Some((created, baseline)) = run.pending_selection
+        && store.session(created).is_some()
+    {
+        run.pending_selection = None;
+        if store.selected_session_id() == baseline {
+            store.select_session(Some(created));
+        }
+    }
+    run.pending_collapse
+        .retain(|id| shown.iter().all(|workspace| workspace.id != *id));
+    if run.window_view_applied {
+        return false;
+    }
+    run.window_view_applied = true;
+    view.apply_window(store, &parked_flags(catalog, store));
+    true
+}
+
+/// The server's flagged sessions with no row here (upstream's `parkedFlags`): those the window detached, and those not
+/// shown yet.
+fn parked_flags(catalog: &CatalogSnapshot, store: &AppStore) -> HashSet<Uuid> {
+    catalog
+        .workspaces
+        .iter()
+        .flat_map(|workspace| &workspace.sessions)
+        .filter(|session| session.fields.flagged == Some(true) && store.session(session.id()).is_none())
+        .map(CatalogSession::id)
+        .collect()
+}
+
 /// Brings `store`'s rows to `shown`, the catalog without what the window detached: a row it creates gets back the view
 /// its detach kept, else `view`'s, and a selection that still names a row is kept, else the saved one is taken, else
 /// the first row.
 fn mirror_rows(
     store: &mut AppStore,
+    catalog: &CatalogSnapshot,
     shown: &[CatalogWorkspace],
-    protocol: i64,
     view: &RemoteWindowViewState,
     commands: &mut RowCommands<'_>,
 ) {
@@ -812,13 +860,18 @@ fn mirror_rows(
             collapsed.remove(id);
         }
     }
+    let flagged_order = store.flagged_order().to_vec();
     store.prepare_catalog_workspaces(shown, &collapsed);
+    store.keep_flagged_slots(&parked_flags(catalog, store), &flagged_order);
     for workspace in shown {
         store.catalog_hidden_collapsed.remove(&workspace.id);
+        if store.catalog_hidden_focus.remove(&workspace.id) {
+            store.mark_focus_member(workspace.id);
+        }
     }
     let mut context = CatalogRowContext {
         host: commands.host,
-        protocol,
+        protocol: catalog.versions.protocol,
         commands,
     };
     for workspace in shown {

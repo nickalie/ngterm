@@ -105,8 +105,11 @@ impl AppStore {
         self.sidebar.width = clamp_sidebar_width(snapshot.sidebar_width.unwrap_or(SIDEBAR_WIDTH_DEFAULT));
         self.sidebar.visible = snapshot.sidebar_visible.unwrap_or(true);
         self.sidebar.mode = snapshot.sidebar_mode.unwrap_or(SidebarMode::Tree);
-        self.restore_flagged_order(snapshot.flagged_order.as_deref());
-        self.restore_focus(snapshot);
+        self.restore_flagged_order(snapshot.flagged_order.as_deref(), &HashSet::new());
+        self.restore_focus_ids(
+            snapshot.focused_workspace_ids.as_deref().unwrap_or_default(),
+            snapshot.focus_enabled.unwrap_or(false),
+        );
         let selected = snapshot.selected_session_id.filter(|id| self.session(*id).is_some());
         self.selected_session_id = selected;
         self.replace_sidebar_selection(selected);
@@ -125,17 +128,11 @@ impl AppStore {
         self.rebaseline_pane_focus();
     }
 
-    /// The persisted focus set, pruned to the restored workspaces; enabled only with a member left.
-    fn restore_focus(&mut self, snapshot: &Snapshot) {
+    /// A saved focus set, pruned to the workspaces present; enabled only with a member left.
+    pub(crate) fn restore_focus_ids(&mut self, ids: &[Uuid], enabled: bool) {
         let present: HashSet<Uuid> = self.workspaces.iter().map(Workspace::id).collect();
-        self.focus.ids = snapshot
-            .focused_workspace_ids
-            .iter()
-            .flatten()
-            .copied()
-            .filter(|id| present.contains(id))
-            .collect();
-        self.focus.enabled = snapshot.focus_enabled.unwrap_or(false) && !self.focus.ids.is_empty();
+        self.focus.ids = ids.iter().copied().filter(|id| present.contains(id)).collect();
+        self.focus.enabled = enabled && !self.focus.ids.is_empty();
     }
 }
 

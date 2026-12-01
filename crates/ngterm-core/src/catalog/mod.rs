@@ -163,6 +163,7 @@ fn catalog_session(session: &Session, endpoint: &ControlLiveEndpoint, messages: 
             endpoint: endpoint.clone(),
         });
     let has_split = session.split.exists && session.split_pane_identity.is_some();
+    let (tint, tint_on) = frames::catalog_tint(session.tint);
     let panes = if session.ended || page.is_some() || session.content() == SessionContent::Page {
         Vec::new()
     } else {
@@ -204,6 +205,9 @@ fn catalog_session(session: &Session, endpoint: &ControlLiveEndpoint, messages: 
         }),
         page,
         custom_name: Some(session.custom_name.clone().unwrap_or_default()),
+        flagged: Some(session.flagged),
+        tint,
+        tint_on,
     };
     CatalogSession::new(fields, panes)
 }
@@ -253,6 +257,8 @@ impl Core {
             .map(|workspace| CatalogWorkspace {
                 id: workspace.id(),
                 name: workspace.name.clone(),
+                tint: frames::catalog_tint(workspace.tint).0,
+                tint_on: frames::catalog_tint(workspace.tint).1,
                 sessions: workspace
                     .sessions
                     .iter()

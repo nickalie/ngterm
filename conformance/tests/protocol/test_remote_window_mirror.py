@@ -690,3 +690,67 @@ def test_a_lost_reply_reads_unknown_until_dismissed_and_is_never_sent_again(
         assert_ok(origin.request("session.rename", sid, name=name))
     wait_until(lambda: find_session(_tree(viewer, window), sid)["name"] == name)
 
+
+
+def _workspace(tree, name):
+    return next((node for node in tree["tree"]["workspaces"] if node["name"] == name), None)
+
+
+@pytest.mark.since("0.43.0")
+@pytest.mark.covers(
+    "session.new", "session.flag", "session.tint", "workspace.new", "session.close", "tree",
+    "field:tree.session.flagged", "field:tree.session.tint", "field:tree.workspace.collapsed",
+)
+def test_flag_tint_and_the_creation_options_in_a_remote_window_run_on_the_server(
+    remote_origin, remote_viewer, mirror
+):
+    """Upstream's #999 option parity: a remote window sends `session new --workspace-name --create-workspace --tint`,
+    flag and tint, which the server keeps and the window reads back, `workspace new --collapsed`, folded on this
+    machine only, and a batch close, as one server command each."""
+    origin, viewer = Ctl(remote_origin.instance), remote_viewer
+    window, _ = mirror
+    made = assert_ok(ssh_bound_request(
+        viewer, "session.new", window=window, name="marked", workspaceName="marks", createWorkspace=True,
+        tint="red", tintOn=["name"],
+    ))["id"]
+    other = None
+    folded = None
+    try:
+        assert_ok(ssh_bound_request(viewer, "session.flag", made, mode="on"))
+        tree = _settled(
+            viewer, window, origin,
+            lambda tree, served: find_session(served, made)["flagged"] and find_session(tree, made)["flagged"]
+            and _workspace(served, "marks") is not None,
+        )
+        for side in (tree, origin.tree()):
+            node = find_session(side, made)
+            assert (node.get("tint"), node.get("tintOn")) == ("red", ["name"]), node
+        assert any(row["id"] == made for row in _workspace(origin.tree(), "marks")["sessions"])
+
+        assert_ok(ssh_bound_request(viewer, "session.tint", made, mode="clear"))
+        _settled(
+            viewer, window, origin,
+            lambda tree, served: "tint" not in find_session(served, made) and "tint" not in find_session(tree, made),
+        )
+
+        folded = assert_ok(ssh_bound_request(viewer, "workspace.new", window=window, name="folded", collapsed=True))["id"]
+        tree = _settled(viewer, window, origin, lambda tree, _: _workspace(tree, "folded") is not None)
+        assert _workspace(tree, "folded").get("collapsed") is True
+        assert "collapsed" not in _workspace(origin.tree(), "folded"), "a fold is each machine's own"
+
+        other = assert_ok(ssh_bound_request(viewer, "session.new", window=window, name="other"))["id"]
+        _settled(viewer, window, origin, lambda tree, _: other in session_ids(tree))
+        assert_ok(ssh_bound_request(viewer, "session.close", targets=[made, other]))
+        _settled(
+            viewer, window, origin,
+            lambda tree, served: not {made, other} & set(session_ids(served)) and not {made, other} & set(session_ids(tree)),
+        )
+        made = other = None
+    finally:
+        for sid in (made, other):
+            if sid is not None:
+                assert_ok(origin.request("session.close", sid))
+        for name in ("marks", "folded"):
+            node = _workspace(origin.tree(), name)
+            if node is not None:
+                assert_ok(origin.request("workspace.delete", node["id"]))

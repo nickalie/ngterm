@@ -202,6 +202,93 @@ fn a_rename_publishes_the_manual_name_beside_the_label() {
     assert_eq!(stream.deltas().iter().map(|(rev, _)| *rev).collect::<Vec<_>>(), [1, 2]);
 }
 
+/// A session change's flag, tint and tint parts.
+type Marks = (Option<bool>, Option<String>, Option<Vec<String>>);
+
+/// Upstream's `flagAndTintAreCatalogFieldsWithAnExplicitNone` (#999): the server keeps flag and tint, `false` and `""`
+/// for none, and each change publishes its row.
+#[test]
+fn flag_and_tint_are_catalog_fields_with_an_explicit_none() {
+    let mut fixture = served(0);
+    let session = fixture.sessions[0];
+    let workspace = fixture.workspace;
+    let stream = subscribed(&mut fixture, false);
+    let snapshot = stream.snapshot();
+    let fields = entry(&snapshot, session).fields;
+    assert_eq!(
+        (fields.flagged, fields.tint.as_deref(), fields.tint_on),
+        (Some(false), Some(""), None)
+    );
+    assert_eq!(
+        (
+            snapshot.workspaces[0].tint.as_deref(),
+            snapshot.workspaces[0].tint_on.clone()
+        ),
+        (Some(""), None)
+    );
+
+    let target = Some(wire(session));
+    committed(
+        &mut fixture,
+        Command::Session(SessionCmd::Flag),
+        target.as_deref(),
+        args(|a| a.mode = Some("on".into())),
+    );
+    committed(
+        &mut fixture,
+        Command::Session(SessionCmd::Tint),
+        target.as_deref(),
+        args(|a| {
+            a.mode = Some("set".into());
+            a.tint = Some("#ff8800".into());
+            a.tint_on = Some(vec!["icon".into(), "name".into()]);
+        }),
+    );
+    committed(
+        &mut fixture,
+        Command::Workspace(WorkspaceCmd::Tint),
+        Some(&wire(workspace)),
+        args(|a| {
+            a.mode = Some("set".into());
+            a.tint = Some("green".into());
+        }),
+    );
+    committed(
+        &mut fixture,
+        Command::Session(SessionCmd::Tint),
+        target.as_deref(),
+        args(|a| a.mode = Some("clear".into())),
+    );
+    let changes: Vec<CatalogChange> = stream.deltas().into_iter().map(|(_, change)| change).collect();
+    let marks: Vec<Marks> = changes
+        .iter()
+        .filter_map(|change| match change {
+            CatalogChange::SessionChanged(fields) => {
+                Some((fields.flagged, fields.tint.clone(), fields.tint_on.clone()))
+            }
+            _ => None,
+        })
+        .collect();
+    let both = Some(vec!["icon".to_owned(), "name".to_owned()]);
+    assert_eq!(
+        marks,
+        [
+            (Some(true), Some(String::new()), None),
+            (Some(true), Some("#ff8800".to_owned()), both),
+            (Some(true), Some(String::new()), None),
+        ]
+    );
+    assert!(
+        changes.contains(&CatalogChange::WorkspaceChanged {
+            id: workspace,
+            name: fixture.store().workspace(workspace).unwrap().name.clone(),
+            tint: Some("green".to_owned()),
+            tint_on: Some(vec!["icon".to_owned()]),
+        }),
+        "{changes:?}"
+    );
+}
+
 /// Upstream's `aCompanionCarriesItsParent`.
 #[test]
 fn a_companion_carries_its_parent() {

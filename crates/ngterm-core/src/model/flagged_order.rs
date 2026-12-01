@@ -121,18 +121,28 @@ impl AppStore {
         self.flagged_order.clear();
     }
 
-    /// Rebuilds the order from a snapshot's: the flagged ids it names, once each, then the flagged sessions it lacks.
-    /// A snapshot written before the order existed carries none and restores in tree order.
-    pub(crate) fn restore_flagged_order(&mut self, saved: Option<&[Uuid]>) {
+    /// Rebuilds the order from a snapshot's: the flagged or `parked` ids it names, once each, then the flagged sessions
+    /// it lacks. A snapshot written before the order existed carries none and restores in tree order.
+    pub(crate) fn restore_flagged_order(&mut self, saved: Option<&[Uuid]>, parked: &HashSet<Uuid>) {
         let flagged: HashSet<Uuid> = self.flagged_sessions().into_iter().map(Session::id).collect();
         let mut seen: HashSet<Uuid> = HashSet::new();
         self.flagged_order = saved
             .unwrap_or_default()
             .iter()
             .copied()
-            .filter(|id| flagged.contains(id) && seen.insert(*id))
+            .filter(|id| (flagged.contains(id) || parked.contains(id)) && seen.insert(*id))
             .collect();
         self.append_flagged_arrivals();
+    }
+
+    /// Writes `previous` back without the ids that are neither a row nor `parked` (upstream's `keepFlaggedSlots`): the
+    /// flagged rows a remote window's detach hides keep their slots, so a reattached row returns to its place.
+    pub(crate) fn keep_flagged_slots(&mut self, parked: &HashSet<Uuid>, previous: &[Uuid]) {
+        self.flagged_order = previous
+            .iter()
+            .copied()
+            .filter(|id| parked.contains(id) || self.session(*id).is_some())
+            .collect();
     }
 
     /// The flat and plain lists' positional neighbour of `removed` in the saved order, within `scope`: the next one,

@@ -9,6 +9,7 @@ use serde_json::{Map, Value};
 use serde_with::skip_serializing_none;
 use uuid::Uuid;
 
+use crate::model::{SidebarTint, TintPart, TintParts, TintValue};
 use crate::persist::upper;
 pub use crate::remote::frames::FrameError;
 use crate::remote::frames::MAX_FRAME_BYTES;
@@ -84,6 +85,14 @@ pub struct CatalogSessionFields {
     /// The manual name, `""` when there is none; a server predating it omits it.
     #[serde(default)]
     pub custom_name: Option<String>,
+    /// The server's flag and tint: `false` and `""` for none, `None` only from a server predating them, whose viewer
+    /// keeps its own. `tint_on` lists the parts a tint colors.
+    #[serde(default)]
+    pub flagged: Option<bool>,
+    #[serde(default)]
+    pub tint: Option<String>,
+    #[serde(default)]
+    pub tint_on: Option<Vec<String>>,
 }
 
 /// A session with its panes, the primary pane first.
@@ -132,12 +141,40 @@ impl CatalogSession {
     }
 }
 
+#[skip_serializing_none]
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
 pub struct CatalogWorkspace {
     #[serde(serialize_with = "upper::uuid")]
     pub id: Uuid,
     pub name: String,
+    /// The server's tint, as on a session: `""` for none, `None` only from a server predating it.
+    #[serde(default)]
+    pub tint: Option<String>,
+    #[serde(default)]
+    pub tint_on: Option<Vec<String>>,
     pub sessions: Vec<CatalogSession>,
+}
+
+/// A catalog tint read back as a row's (upstream's `CatalogTint.sidebarTint`): `None` when the server sent none or a
+/// color this build cannot read.
+#[must_use]
+pub fn sidebar_tint(tint: Option<&str>, parts: Option<&[String]>) -> Option<SidebarTint> {
+    let color = TintValue::parse(tint?)?;
+    let parts = parts
+        .unwrap_or_default()
+        .iter()
+        .filter_map(|part| TintPart::from_wire(part));
+    Some(SidebarTint::new(color, TintParts::of(parts)))
+}
+
+/// A row's tint as the catalog's `tint` and `tintOn`: `""` and no parts for none.
+#[must_use]
+pub fn catalog_tint(tint: Option<SidebarTint>) -> (Option<String>, Option<Vec<String>>) {
+    (
+        Some(tint.map(|tint| tint.color().wire()).unwrap_or_default()),
+        tint.map(|tint| tint.parts().wire_names()),
+    )
 }
 
 /// The whole catalog at `(epoch, rev)`. A new epoch is a restarted server, whose revisions start over and never
@@ -159,9 +196,12 @@ pub enum CatalogChange {
         workspace: CatalogWorkspace,
         index: i64,
     },
+    /// The workspace's name and tint; a server predating the tint sends none.
     WorkspaceChanged {
         id: Uuid,
         name: String,
+        tint: Option<String>,
+        tint_on: Option<Vec<String>>,
     },
     WorkspaceRemoved(Uuid),
     WorkspaceOrder(Vec<Uuid>),
@@ -370,9 +410,20 @@ fn change_fields(change: &CatalogChange, put: &mut impl FnMut(&str, Value)) -> R
             put("workspace", value_of(workspace)?);
             put("index", (*index).into());
         }
-        CatalogChange::WorkspaceChanged { id, name } => {
+        CatalogChange::WorkspaceChanged {
+            id,
+            name,
+            tint,
+            tint_on,
+        } => {
             put("id", uuid_value(*id));
             put("name", name.as_str().into());
+            if let Some(tint) = tint {
+                put("tint", tint.as_str().into());
+            }
+            if let Some(parts) = tint_on {
+                put("tintOn", value_of(parts)?);
+            }
         }
         CatalogChange::WorkspaceRemoved(id) | CatalogChange::SessionRemoved(id) => put("id", uuid_value(*id)),
         CatalogChange::WorkspaceOrder(ids) => put("ids", uuids_value(ids)),
@@ -416,6 +467,8 @@ fn change_of(kind: &str, map: &Map<String, Value>) -> Result<Option<CatalogChang
         "workspace.changed" => CatalogChange::WorkspaceChanged {
             id: field(map, "id")?,
             name: field(map, "name")?,
+            tint: optional(map, "tint")?,
+            tint_on: optional(map, "tintOn")?,
         },
         "workspace.removed" => CatalogChange::WorkspaceRemoved(field(map, "id")?),
         "workspace.order" => CatalogChange::WorkspaceOrder(field(map, "ids")?),

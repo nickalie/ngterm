@@ -17,6 +17,16 @@ pub struct RemoteWindowFacts {
     pub connected: bool,
     /// The server would delete a workspace (upstream's `canTerminateWorkspace`).
     pub can_terminate_workspace: bool,
+    /// The server keeps flag and tint, so they are sent there (upstream's `marksOnServer`).
+    pub marks_on_server: bool,
+}
+
+impl RemoteWindowFacts {
+    /// Flag and tint cannot change now: they are the server's and it cannot be asked (upstream's `marksBlocked`).
+    #[must_use]
+    pub const fn marks_blocked(&self) -> bool {
+        self.marks_on_server && !self.connected
+    }
 }
 
 /// The Detach / Terminate / Cancel question.
@@ -106,6 +116,7 @@ impl Core {
             host,
             connected: self.structural_actions_enabled(window),
             can_terminate_workspace: self.can_terminate_remote_workspace(window),
+            marks_on_server: crate::commands::remote_window::owns_flags(self, window),
         })
     }
 }

@@ -185,9 +185,29 @@ impl SidebarAction {
                 | Self::NewSessionWithProfile(_)
         )
     }
+
+    /// Whether the action sets flag or tint, which a remote window sends to a server that keeps them.
+    #[must_use]
+    pub const fn sets_marks(&self) -> bool {
+        matches!(
+            self,
+            Self::ToggleFlags(_)
+                | Self::ToggleWorkspaceFlags(_)
+                | Self::TintSessions { .. }
+                | Self::TintWorkspace { .. }
+        )
+    }
 }
 
 impl Core {
+    /// Whether `action` in window `window` goes to its server: a remote window's row change, and its flag or tint when
+    /// the server keeps them.
+    fn sent_to_server(&self, window: Uuid, action: &SidebarAction) -> bool {
+        self.library().is_remote_window(window)
+            && (action.changes_rows()
+                || action.sets_marks() && crate::commands::remote_window::owns_flags(self, window))
+    }
+
     /// Performs `action` in window `window`'s sidebar. False when it did nothing: the window is gone or not open, its
     /// modal slot is held (except for a committed rename), or the action changed nothing it could. In a remote window
     /// an action that makes or changes a row ([`SidebarAction::changes_rows`]) goes to the window's server instead.
@@ -202,7 +222,7 @@ impl Core {
         if (!rename && self.modal_pending(window)) || !self.library().is_open(window) {
             return false;
         }
-        if self.library().is_remote_window(window) && action.changes_rows() {
+        if self.sent_to_server(window, &action) {
             return self.remote_sidebar_action(window, action);
         }
         match action {
