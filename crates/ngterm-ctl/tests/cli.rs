@@ -1313,14 +1313,18 @@ fn an_app_too_old_for_the_v045_commands_is_named_by_each() -> TestResult {
     let line = "{\"ok\":false,\"error\":\"invalid request: Cannot initialize Command from invalid String value \
                 session.undo\"}\n";
     assert_eq!(outcome(&json), (Some(1), line.to_owned(), String::new()));
-    assert_eq!(
-        outcome(&run_on(dir.path(), &old, &["update", "check"])?),
-        (
+    for (argv, command) in [
+        (&["update", "check"][..], "update.check"),
+        (&["session", "overlay", "files", "--go", "1"], "session.overlay.files"),
+        (&["session", "overlay", "expand", "on"], "session.overlay.expand"),
+    ] {
+        let expected = (
             Some(1),
             String::new(),
-            "error: invalid request: Cannot initialize Command from invalid String value update.check\n".to_owned()
-        )
-    );
+            format!("error: invalid request: Cannot initialize Command from invalid String value {command}\n"),
+        );
+        assert_eq!(outcome(&run_on(dir.path(), &old, argv)?), expected, "{argv:?}");
+    }
     Ok(())
 }
 
