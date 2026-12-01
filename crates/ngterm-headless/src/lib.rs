@@ -275,7 +275,7 @@ fn launch_core(
     resources: Option<&Path>,
     poster: &Poster,
     launch: Launch,
-) -> Core {
+) -> Result<Core, Refused> {
     let env = &ProcessEnv;
     let mut core = Core::new(
         CoreConfig {
@@ -310,11 +310,18 @@ fn launch_core(
     // `session.hud.open` writes its body here; nothing paints it, an attached viewer shows it
     core.set_hud_body_dir(paths::hud_body_dir(env));
     install_live(&mut core, runtime);
+    // a start that cannot finish the closes a previous run left pending would bring those sessions back
+    core.keep_pending_close_journal(&paths::state_dir(env))
+        .map_err(|reason| {
+            Refused(format!(
+                "the closes a previous run left pending were not finished: {reason}"
+            ))
+        })?;
     core.load_keymap_at_launch();
     core.load_hooks_at_launch();
     core.load_remotes_at_launch();
     core.reattach_saved_remotes();
-    core
+    Ok(core)
 }
 
 /// Runs until the system asks it to end; the exit status.
@@ -350,7 +357,14 @@ pub fn run(options: &Options) -> i32 {
         socket: socket.clone(),
         catalog_id,
     };
-    let core = launch_core(decision, &runtime, resources.as_deref(), &poster, launch);
+    let core = match launch_core(decision, &runtime, resources.as_deref(), &poster, launch) {
+        Ok(core) => core,
+        Err(Refused(reason)) => {
+            tracing::error!("{reason}");
+            eprintln!("ngterm-headless: {reason}");
+            return 1;
+        }
+    };
     let config = terminal_config(env, resources.as_deref());
     let host = Host::new(&config, runtime.login_shell.clone(), resources, bin_dir());
     let environment = PaneEnvironment {

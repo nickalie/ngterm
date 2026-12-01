@@ -191,6 +191,8 @@ pub struct Core {
     pub(crate) tint_placement: crate::model::TintParts,
     /// The catalog a headless origin serves ([`crate::catalog`]).
     pub(crate) catalog: crate::catalog::CatalogRuntime,
+    /// `ngterm-headless`'s record of its undoable closes ([`Core::keep_pending_close_journal`]).
+    pub(crate) pending_close_journal: Option<crate::persist::pending_closes::PendingCloseJournal>,
 }
 
 /// The `tree` result: `{"tree": {...}}`.
@@ -290,6 +292,7 @@ impl Core {
             agents: commands::agent::AgentRecords::default(),
             tint_placement: crate::model::TintParts::ICON,
             catalog: crate::catalog::CatalogRuntime::default(),
+            pending_close_journal: None,
         };
         core.sync_session_naming();
         core.sync_store_settings();
@@ -681,6 +684,7 @@ impl Core {
         self.sync_remote_windows();
         self.run_hooks();
         self.refresh_catalog();
+        self.record_pending_closes();
         CommitTimers {
             debounced,
             pending_closes,

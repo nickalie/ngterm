@@ -11,6 +11,8 @@
 //!
 //! [`WindowLibrary::reopen_recent_closed_outcome`]: crate::model::WindowLibrary::reopen_recent_closed_outcome
 
+use std::path::Path;
+
 use ngterm_proto::command::RecentCmd;
 use ngterm_proto::{Command, ControlRecentItem, ControlRecentOpen, ControlResult, Request};
 use uuid::Uuid;
@@ -19,6 +21,7 @@ use crate::Core;
 use crate::error::{ControlError, Noun};
 use crate::model::RecentClosedReopen;
 use crate::pane_env::uuid_string;
+use crate::persist::pending_closes::{PENDING_CLOSES_FILE_NAME, PendingCloseEntry, PendingCloseJournal};
 use crate::persist::recent_closed::reference_date;
 use crate::persist::{RecentClosedItem, RecentClosedKind};
 use crate::resolve::{Resolver, TargetResolution, resolution_error, resolve};
@@ -145,6 +148,76 @@ pub fn resolve_recent_target(target: Option<&str>, items: &[RecentClosedItem]) -
 }
 
 impl Core {
+    /// `ngterm-headless` keeps `pending-closes.json` in `directory` (upstream's `PendingCloseJournal.recover`): first it
+    /// finishes every close a previous run left pending, a session a window still holds closing with no second Open
+    /// Recent entry and the panes of one it lacks ending; the journal empties only once the windows without them are
+    /// saved. Call it once the live sessions are installed, before any pane attaches.
+    ///
+    /// # Errors
+    ///
+    /// The journal does not read, or a write of the windows or of the emptied journal failed: serving against stale
+    /// entries would bring the closed sessions back.
+    pub fn keep_pending_close_journal(&mut self, directory: &Path) -> Result<(), String> {
+        let mut journal = PendingCloseJournal::new(directory);
+        let entries = journal.load()?;
+        if !entries.is_empty() {
+            for entry in entries {
+                match self.library.store_for_session_mut(entry.session) {
+                    Some(store) => {
+                        store.discard_session(entry.session);
+                    }
+                    None => self.library.note_finalized_panes(entry.panes),
+                }
+            }
+            let _ = self.commit();
+            if !self.save_windows() {
+                return Err("the windows without the closed sessions could not be saved".to_owned());
+            }
+            if !journal.record(Vec::new()) {
+                return Err(format!("{PENDING_CLOSES_FILE_NAME} could not be cleared"));
+            }
+        }
+        self.pending_close_journal = Some(journal);
+        Ok(())
+    }
+
+    /// Writes every open window's undoable closes to the journal when they changed; false when the write failed.
+    /// Without a journal (the app) there is nothing to write.
+    pub(crate) fn record_pending_closes(&mut self) -> bool {
+        let Some(journal) = self.pending_close_journal.as_mut() else {
+            return true;
+        };
+        let entries = self
+            .library
+            .open_ids()
+            .into_iter()
+            .filter_map(|window| self.library.store(window))
+            .flat_map(|store| store.pending_close_members())
+            .map(|member| PendingCloseEntry {
+                session: member.session.id(),
+                panes: member.session.locally_managed_pane_identities(),
+            })
+            .collect();
+        journal.record(entries)
+    }
+
+    /// Keeps a fresh undoable close of `sessions` only once the journal names it (upstream's `keepsGrace`); when that
+    /// write fails, their close is made final at once, every other pending close left as it was. Whether the close
+    /// stays undoable.
+    pub(crate) fn keeps_grace(&mut self, sessions: &[Uuid]) -> bool {
+        if self.record_pending_closes() {
+            return true;
+        }
+        for session in sessions {
+            if let Some(window) = self.library.window_holding_session(*session)
+                && let Some(store) = self.library.store_mut(window)
+            {
+                store.finalize_pending_close_of_session(*session);
+            }
+        }
+        false
+    }
+
     /// `recent.open`: resolves the `--window` placement first, so an unknown or closed window restores nothing, then
     /// the entry, then reopens it there unless another window holds its session or workspace. A lone companion whose
     /// parent is nowhere to come back under is refused by name.

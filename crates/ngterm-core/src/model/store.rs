@@ -1049,6 +1049,17 @@ impl AppStore {
         recorded.then_some(entry)
     }
 
+    /// Closes session `id` and its companions, ending their panes, with no Open Recent entry (upstream's
+    /// `discardSession`): a close a crash interrupted, whose entry written at close time keeps its id. False when no
+    /// session matches.
+    pub fn discard_session(&mut self, id: Uuid) -> bool {
+        let companions: Vec<Uuid> = self.companions(id).into_iter().map(Session::id).collect();
+        for companion in companions.iter().rev() {
+            self.close_one_session(*companion, None);
+        }
+        self.close_one_session(id, None).is_some()
+    }
+
     fn close_session_as(&mut self, id: Uuid, entry: Uuid) -> Option<Session> {
         let companions: Vec<Uuid> = self.companions(id).into_iter().map(Session::id).collect();
         // released first, so no companion writes a page its viewer holds, as the parent writes none

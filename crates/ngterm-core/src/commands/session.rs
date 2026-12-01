@@ -200,7 +200,27 @@ fn duplicate_in(store: &mut AppStore, id: Uuid, home: &str) -> Outcome {
 ///
 /// A parent closes with its companions: every reply lists the ids it `closed`, a parent's group counts in `affected`,
 /// and a batch drops a companion named beside its parent, whose close takes it into the parent's Open Recent entry.
+///
+/// On `ngterm-headless` an undoable close stays undoable only once its journal names it
+/// ([`Core::keeps_grace`]); otherwise it is final at once and answers `undoable: false` with no `undoID`.
 fn close(core: &mut Core, target: Option<&str>, args: &Args) -> Outcome {
+    let mut result = close_in_store(core, target, args)?;
+    if result.undoable == Some(true) {
+        let closed: Vec<Uuid> = result
+            .closed
+            .iter()
+            .flatten()
+            .filter_map(|id| Uuid::parse_str(id).ok())
+            .collect();
+        if !core.keeps_grace(&closed) {
+            result.undoable = Some(false);
+            result.undo_id = None;
+        }
+    }
+    Ok(result)
+}
+
+fn close_in_store(core: &mut Core, target: Option<&str>, args: &Args) -> Outcome {
     let window = args.window.as_deref();
     let undoable = args.undoable == Some(true);
     let grace_undo = core.settings().close_grace_undo_enabled.unwrap_or(true);

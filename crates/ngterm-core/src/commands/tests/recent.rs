@@ -478,7 +478,7 @@ fn open_during_the_grace_window_restores_the_original_group() {
 // MARK: - Write failures
 
 /// A core over a library bootstrapped from `dir`, committed once as the launch does.
-fn persistent_core(dir: &Path) -> (Core, Uuid) {
+pub(super) fn persistent_core(dir: &Path) -> (Core, Uuid) {
     let mut persistence = LibraryPersistence::new(dir);
     let library = persistence.bootstrap("/home/u");
     let window = library.active_window_id().expect("the seeded window");
@@ -499,10 +499,10 @@ fn persistent_core(dir: &Path) -> (Core, Uuid) {
 
 /// Makes writes into a directory fail for the guard's life (as `tests/persistence.rs`' guard): on Unix the directory
 /// read-only; on Windows each file in it read-only, which a write or a replace refuses.
-struct ReadOnly(PathBuf);
+pub(super) struct ReadOnly(PathBuf);
 
 impl ReadOnly {
-    fn new(dir: &Path) -> Self {
+    pub(super) fn new(dir: &Path) -> Self {
         Self::set(dir, true);
         Self(dir.to_owned())
     }

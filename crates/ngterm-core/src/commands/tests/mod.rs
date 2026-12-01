@@ -52,6 +52,7 @@ mod palette;
 mod palette_editors;
 mod pane_focus;
 mod panes;
+mod pending_journal;
 mod pick;
 mod quick;
 mod recent;
