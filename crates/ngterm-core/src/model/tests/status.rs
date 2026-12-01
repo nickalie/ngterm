@@ -670,6 +670,11 @@ mod presenter {
         store.set_agent_indicator(indicator(Blocked, Some(StatusPane::Right)), id);
         store.apply_presenter_clear(clear(Key, Some(PresentationPane::Identity(split))), id, FirstKey);
         assert_eq!(status(&store, id).status, Idle);
+
+        store.set_agent_indicator(indicator(Blocked, Some(StatusPane::Right)), id);
+        store.session_mut(id).unwrap().split.exists = false;
+        store.apply_presenter_clear(clear(Key, Some(PresentationPane::Identity(split))), id, FirstKey);
+        assert_eq!(status(&store, id).status, Blocked);
     }
 
     /// Upstream's `aPresenterSelectionClearsOnlyAnAutoResetStatusAndAManualClearAlways`.

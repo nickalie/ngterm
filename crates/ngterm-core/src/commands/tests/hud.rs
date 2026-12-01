@@ -926,7 +926,7 @@ fn a_notify_and_the_main_panes_terminal_banner_take_separate_slots() {
     with_terminal(&mut fixture, id, "L");
     fixture.store_mut().unwrap().select_session(Some(other));
     assert!(notify(&mut fixture, &wire(id), |a| a.body = Some("note".into())).ok);
-    assert!(fixture.core.terminal_notification(id, "L", "", "osc"));
+    assert!(fixture.core.terminal_notification(id, "L", "", "osc", true));
     assert!(notify(&mut fixture, &wire(id), |a| a.body = Some("again".into())).ok);
     let identities: Vec<(String, String)> = posts(&mut fixture.core)
         .into_iter()
@@ -1001,7 +1001,7 @@ fn a_terminal_notification_names_its_pane_and_a_click_reveals_it() {
     session.surface.replace(Box::new(FakeSurface::new("L")));
     session.split_surface.replace(Box::new(FakeSurface::new("R")));
     fixture.store_mut().unwrap().select_session(Some(second));
-    assert!(fixture.core.terminal_notification(first, "R", "", "done"));
+    assert!(fixture.core.terminal_notification(first, "R", "", "done", true));
     let post = posts(&mut fixture.core).remove(0);
     assert_eq!(post.slot, BannerSlot::Pane(PaneRole::Split));
     fixture.store_mut().unwrap().set_split_focus(first, false);

@@ -221,7 +221,7 @@ fn session_seen_reports_the_row_viewed() {
 }
 
 /// Upstream's `typingReachesTheOriginsBadgeOnceForTheFirstKeyAndTheFirstSubmitAfterANotification`: the origin's
-/// notification and a reconnect let typing reach its badge again; this machine's count is its own.
+/// notification lets typing reach its badge again; this machine's count is its own.
 #[test]
 fn typing_reaches_the_origins_badge_for_the_first_key_and_submit_after_a_notification() {
     let mut viewer = viewer(&taking_clears(), true);
@@ -240,6 +240,58 @@ fn typing_reaches_the_origins_badge_for_the_first_key_and_submit_after_a_notific
             json!({"reason": "submit"})
         ]
     );
+}
+
+/// A terminal notification in the focused pane shows nothing here, but the origin counts it, so typing reaches the
+/// origin's badge again (upstream's `NotificationManager.notify`, "terminal OSC included").
+#[test]
+fn a_suppressed_terminal_notification_lets_typing_reach_the_origins_badge_again() {
+    let mut viewer = viewer(&taking_clears(), true);
+    let (left, _) = local_tokens(&viewer);
+    type_badge(&mut viewer, &left, Other);
+    type_badge(&mut viewer, &left, Submit);
+    let session = viewer.session;
+    assert!(
+        !viewer
+            .fixture
+            .core
+            .terminal_notification(session, &left, "", "osc", false)
+    );
+    viewer.fixture.core.commit();
+    assert_eq!(viewer.session().unseen_count, 0, "suppressed here");
+    type_badge(&mut viewer, &left, Other);
+    type_badge(&mut viewer, &left, Submit);
+    assert_eq!(
+        seens(&viewer),
+        [
+            json!({"reason": "key"}),
+            json!({"reason": "submit"}),
+            json!({"reason": "key"}),
+            json!({"reason": "submit"})
+        ]
+    );
+}
+
+/// A reconnect lets typing reach the origin's badge again.
+#[test]
+fn typing_reaches_the_origins_badge_again_after_a_reconnect() {
+    let mut viewer = viewer(&taking_clears(), true);
+    let (left, _) = local_tokens(&viewer);
+    type_badge(&mut viewer, &left, Other);
+    type_badge(&mut viewer, &left, Submit);
+    assert_eq!(seens(&viewer), [json!({"reason": "key"}), json!({"reason": "submit"})]);
+    let key = viewer.link().0.borrow().key.unwrap();
+    viewer.fixture.core.viewer_closed(key, "exit 255");
+    viewer.fixture.core.commit();
+    viewer
+        .fixture
+        .core
+        .remote_tick(std::time::Instant::now() + std::time::Duration::from_secs(2));
+    viewer.connect_listing(&taking_clears(), &json!({}));
+    viewer.frame(json!({"kind": "presenter.granted"}));
+    type_badge(&mut viewer, &left, Other);
+    type_badge(&mut viewer, &left, Submit);
+    assert_eq!(seens(&viewer), [json!({"reason": "key"}), json!({"reason": "submit"})]);
 }
 
 /// A mirror and an origin without the kind hear of no typing.

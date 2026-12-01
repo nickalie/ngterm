@@ -654,6 +654,12 @@ def _hello(mode, kinds=OLDER_KINDS):
 
 
 def _subscribed(live, sid, mode, kinds=OLDER_KINDS):
+    stream, hello = _subscribed_hello(live, sid, mode, kinds)
+    return stream, hello["gen"]
+
+
+def _subscribed_hello(live, sid, mode, kinds):
+    """A `mode` subscriber of `sid` whose hello lists `kinds`, and the origin's hello answer."""
     stream = live.stream(live.vocabulary.command("live.present"), sid)
     assert stream.reply.ok, stream.reply.raw
     assert stream.reply.result == {"id": sid}
@@ -661,7 +667,7 @@ def _subscribed(live, sid, mode, kinds=OLDER_KINDS):
     hello = wait_frame(stream.read, "hello", stream.send)
     assert hello["hello"]["mode"] == mode and hello["hello"]["version"] == PRESENTATION_VERSION
     wait_frame(stream.read, "snapshot", stream.send)
-    return stream, hello["gen"]
+    return stream, hello
 
 
 def _wait_leads(live, sid):
@@ -2373,7 +2379,9 @@ def test_the_origin_applies_its_presenters_status_clear_and_seen(live):
     assert_ok(live.request("session.status", sid, status="blocked"))
     assert_ok(live.request("notify", sid, title="build", body="done"))
     live.wait_tree(lambda tree: find_session(tree, sid).get("unseen", 0) >= 1)
-    presenter, gen = _subscribed(live, sid, "presenter", STATUS_CLEAR_KINDS)
+    presenter, hello = _subscribed_hello(live, sid, "presenter", STATUS_CLEAR_KINDS)
+    assert "status.clear" in hello["hello"]["kinds"], hello
+    gen = hello["gen"]
     mirror, mirror_gen = _subscribed(live, sid, "mirror", STATUS_CLEAR_KINDS)
     with presenter, mirror:
         presenter.send({"kind": "presenter.acquire", "gen": gen, "rev": 1})

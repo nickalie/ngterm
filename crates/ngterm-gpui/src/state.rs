@@ -503,11 +503,8 @@ impl AppState {
         if self.quitting {
             return;
         }
-        if !ngterm_core::should_deliver(focus.pane, focus.active) {
-            tracing::info!(%session, "notify: the firing pane is focused; suppressed");
-            return;
-        }
-        if self.core.terminal_notification(session, token, title, body) {
+        let deliver = ngterm_core::should_deliver(focus.pane, focus.active);
+        if self.core.terminal_notification(session, token, title, body, deliver) {
             self.settle();
         }
     }

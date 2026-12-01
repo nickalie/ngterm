@@ -416,7 +416,7 @@ fn a_swap_withdraws_the_sessions_banners_and_keeps_its_badge() {
     let plain = fixture.sessions[1];
     // a background session, its split's terminal notified
     fixture.store_mut().unwrap().select_session(Some(plain));
-    assert!(fixture.core.terminal_notification(id, "R", "", "done"));
+    assert!(fixture.core.terminal_notification(id, "R", "", "done", true));
     let _ = fixture.core.take_notifications();
     ok_id(&fixture.session(SessionCmd::Swap, Some(&wire(id)), Args::default()), id);
     assert_eq!(

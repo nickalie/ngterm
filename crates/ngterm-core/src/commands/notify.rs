@@ -221,12 +221,27 @@ impl Core {
     }
 
     /// A terminal's OSC 9/777 desktop notification from the pane carrying `token` of session `session` (upstream's
-    /// `NotificationManager.notify`). The frontend has already applied [`should_deliver`]. The title falls back to the
-    /// session's name. Whether it was recorded; commit afterwards.
-    pub fn terminal_notification(&mut self, session: Uuid, token: &str, title: &str, body: &str) -> bool {
+    /// `NotificationManager.notify`). `deliver` is the frontend's [`should_deliver`]; a suppressed one still lets
+    /// typing reach an attached row's origin badge again. The title falls back to the session's name. Whether it was
+    /// recorded; commit afterwards.
+    pub fn terminal_notification(
+        &mut self,
+        session: Uuid,
+        token: &str,
+        title: &str,
+        body: &str,
+        deliver: bool,
+    ) -> bool {
         let Some(window) = self.library().window_holding_session(session) else {
             return false;
         };
+        if let Some(store) = self.library_mut().store_mut(window) {
+            store.arm_remote_seen(session);
+        }
+        if !deliver {
+            tracing::info!(%session, "notify: the firing pane is focused; suppressed");
+            return false;
+        }
         let pane = match self
             .library()
             .store(window)

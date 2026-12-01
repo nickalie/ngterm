@@ -673,6 +673,17 @@ impl AppStore {
         }
     }
 
+    /// Lets the next typing on an attached row reach its origin's badge again, since the origin counts a notification
+    /// whether or not this machine shows it (upstream's `armRemoteSeen`).
+    pub(crate) fn arm_remote_seen(&mut self, id: Uuid) {
+        if let Some(state) = self
+            .session_mut(id)
+            .and_then(|session| session.remote_presentation.as_mut())
+        {
+            state.arm_seen();
+        }
+    }
+
     /// Records a delivered notification on a session (upstream's `recordNotificationEvent` plus the manager's badge
     /// bump): the `notify` event with the effective title (the caller's, else the session's name) and the unseen
     /// count raised. The effective title; `None` for a session not in the tree, which records nothing.
@@ -686,10 +697,7 @@ impl AppStore {
             title.to_owned()
         };
         session.unseen_count += 1;
-        // the origin counts this notification too, so typing here may lower its badge again
-        if let Some(state) = session.remote_presentation.as_mut() {
-            state.arm_seen();
-        }
+        self.arm_remote_seen(id);
         let payload = EventPayload {
             name: Some(name),
             title: Some(effective.clone()),
