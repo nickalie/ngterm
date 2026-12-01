@@ -688,6 +688,53 @@ def test_a_live_scratch_runs_in_a_claimed_daemon_of_its_own(live):
     _gone(live, replaced)
 
 
+@LIVE_IN_ANY_SHELL
+@pytest.mark.since("0.43.0")
+@pytest.mark.covers("session.scratch", "field:tree.session.scratchPaneID")
+def test_an_exit_in_a_live_scratch_ends_its_live_session_and_keeps_the_session(live):
+    sid = _live_session(live)
+    assert_ok(live.request("session.scratch", sid, mode="on"))
+    _scratch_pane(live, sid)
+    daemon = _entries(live, sid)["scratch"]["daemon"]
+    assert_ok(live.request("session.type", sid, pane="scratch", text="exit\n"))
+    _gone(live, daemon)
+    live.wait_tree(lambda tree: "scratchPaneID" not in find_session(tree, sid))
+    assert sid in session_ids(live.tree())
+    assert "left" in _entries(live, sid)
+    assert_ok(live.request("session.close", sid))
+
+
+def _scratch_lead(live, sid, role):
+    def leads(tree):
+        scratch = next((s for s in find_session(tree, sid)["surfaces"] if s["kind"] == "scratch"), {})
+        assert scratch.get("lead") == role, f"scratch lead {scratch.get('lead')!r}"
+        return True
+
+    leads.__qualname__ = f"scratch of {sid} reading lead {role}"
+    live.wait_tree(leads)
+
+
+@LIVE_IN_ANY_SHELL
+@pytest.mark.since("0.43.0")
+@pytest.mark.covers("session.lead", "field:tree.session.scratchPaneID")
+def test_a_second_client_takes_a_live_scratchs_lead_and_session_lead_takes_it_back(live):
+    sid = _live_session(live)
+    assert_ok(live.request("session.scratch", sid, mode="on"))
+    pane = _scratch_pane(live, sid)
+    _scratch_lead(live, sid, "leader")
+    endpoint = assert_ok(live.request(live.vocabulary.command("live.tree")))["remote"]["endpoint"]
+    daemon = _entries(live, sid)["scratch"]["daemon"]
+    with live.vocabulary.leading_client(live.instance, endpoint, daemon):
+        _scratch_lead(live, sid, "follower")
+        assert assert_ok(live.request("session.lead", sid, pane="scratch")) == {"id": sid}
+        _scratch_lead(live, sid, "leader")
+        # the same scratch, attached again with the claim
+        assert find_session(live.tree(), sid)["scratchPaneID"] == pane
+        assert _entries(live, sid)["scratch"]["daemon"] == daemon
+    assert_ok(live.request("session.close", sid))
+    _gone(live, daemon)
+
+
 # -- presentation streams
 
 

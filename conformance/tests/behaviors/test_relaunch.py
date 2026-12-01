@@ -9,7 +9,15 @@ import sys
 import uuid
 
 import pytest
-from agterm_conformance.match import assert_absent, assert_ok, find_session, program_argv, session_ids, workspaces
+from agterm_conformance.match import (
+    assert_absent,
+    assert_error,
+    assert_ok,
+    find_session,
+    program_argv,
+    session_ids,
+    workspaces,
+)
 from agterm_conformance.wait import MOUNTED_FIELD
 
 WINDOWS = sys.platform == "win32"
@@ -415,6 +423,79 @@ def test_live_session_survives_the_relaunch(launch):
     ctl.wait_text(sid, rf"(?m)^{marker}$", all=True)
     # the relaunched app is of the server's own login, so its pane is not on an earlier helper (#972)
     assert_absent(find_session(ctl.tree(), sid), "liveHostStale")
+
+
+def _live_rows(ctl, sid):
+    rows = assert_ok(ctl.request(ctl.vocabulary.command("live.list")))[ctl.vocabulary.result_key]["entries"]
+    return {row["pane"]: row for row in rows if row.get("sessionID") == sid}
+
+
+def _running_scratch(ctl, sid):
+    def running(response):
+        rows = assert_ok(response)[ctl.vocabulary.result_key]["entries"]
+        row = next((row for row in rows if row.get("sessionID") == sid and row["pane"] == "scratch"), {})
+        assert (row.get("state"), row.get("observation")) == ("claimed", "running"), row
+        return row
+
+    return running(ctl.wait_response(ctl.vocabulary.command("live.list"), None, running))
+
+
+def _shown_live_scratch(ctl, sid):
+    assert_ok(ctl.request("session.scratch", sid, mode="on"))
+    ctl.wait_mounted(sid, "scratch")
+    ctl.wait_tree(lambda tree: find_session(tree, sid).get("scratchPaneID") is not None)
+    return find_session(ctl.tree(), sid)["scratchPaneID"], _running_scratch(ctl, sid)
+
+
+@LIVE
+@pytest.mark.since("0.43.0")
+@pytest.mark.covers("behavior:restore.live-session-survives-relaunch", "field:tree.session.scratchPaneID")
+def test_a_live_scratch_comes_back_hidden_and_shows_the_same_shell_after_a_relaunch(launch):
+    ctl = launch(settings={"restoreMode": "live"})
+    sid = _new(ctl)
+    pane, before = _shown_live_scratch(ctl, sid)
+    marker = _marker()
+    assert_ok(ctl.request("session.type", sid, pane="scratch", text=f"printf '%s%s\\n' {marker[:4]} {marker[4:]}\n"))
+    ctl.wait_text(sid, rf"(?m)^{marker}$", pane="scratch")
+
+    ctl = launch.relaunch(ctl)
+    ctl.wait_mounted(sid, "left")
+    assert find_session(ctl.tree(), sid)["scratch"] is False
+    # hidden, yet its live session runs on, claimed
+    hidden = _running_scratch(ctl, sid)
+    assert (hidden["daemon"], hidden["leaderPID"]) == (before["daemon"], before["leaderPID"])
+
+    assert _shown_live_scratch(ctl, sid)[0] == pane
+    ctl.wait_text(sid, rf"(?m)^{marker}$", pane="scratch", all=True)
+    assert _live_rows(ctl, sid)["scratch"]["leaderPID"] == before["leaderPID"]
+    assert_ok(ctl.request("session.close", sid))
+
+
+@LIVE_IN_ANY_SHELL
+@pytest.mark.since("0.43.0")
+@pytest.mark.covers("behavior:restore.live-session-survives-relaunch", "session.lead")
+def test_a_relaunch_without_live_gives_a_plain_scratch_and_forgets_the_live_one(launch):
+    ctl = launch(settings={"restoreMode": "live"})
+    sid = _new(ctl)
+    _shown_live_scratch(ctl, sid)
+    assert_ok(ctl.request("restore.mode", mode="none"))
+
+    ctl = launch.relaunch(ctl)
+    ctl.wait_mounted(sid, "left")
+    assert assert_ok(ctl.request("restore.mode"))["restore"]["active"] == "none"
+    assert_ok(ctl.request("session.scratch", sid, mode="on"))
+    ctl.wait_mounted(sid, "scratch")
+    assert_absent(find_session(ctl.tree(), sid), "scratchPaneID")
+    assert "scratch" not in _live_rows(ctl, sid)
+    assert_error(ctl.request("session.lead", sid, pane="scratch"), "the scratch terminal has no lead")
+
+    # the next Live launch has no saved scratch to bring back
+    assert_ok(ctl.request("session.scratch", sid, mode="off"))
+    assert_ok(ctl.request("restore.mode", mode="live"))
+    ctl = launch.relaunch(ctl)
+    ctl.wait_mounted(sid, "left")
+    assert "scratch" not in _live_rows(ctl, sid)
+    assert_ok(ctl.request("session.close", sid))
 
 
 @LIVE_IN_ANY_SHELL
