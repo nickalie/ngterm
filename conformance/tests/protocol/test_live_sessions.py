@@ -2397,3 +2397,40 @@ def test_the_origin_applies_its_presenters_status_clear_and_seen(live):
         presenter.send({"kind": "status.seen", "gen": gen, "rev": 3, "status": {"reason": "viewed"}})
         live.wait_tree(lambda tree: "status" not in find_session(tree, sid) and "unseen" not in find_session(tree, sid))
     assert_ok(live.request("session.close", sid))
+
+
+def _status_clear(gen, rev, reason, pane):
+    return {"kind": "status.clear", "gen": gen, "rev": rev, "status": {"reason": reason, "pane": pane}}
+
+
+@LIVE_IN_ANY_SHELL
+@pytest.mark.since("0.43.0")
+@pytest.mark.covers("live.present", "session.status", streams=("live.present",))
+def test_a_presenters_typing_clears_the_origins_status_by_the_origins_status_reset(adapter):
+    """Upstream's `applyPresenterClear` for typing: a key or a submit in the pane that owns the status clears it only as
+    the origin's own Status reset says (here `enter`), and a key in a pane that does not own it never does."""
+    instance = adapter.launch(settings={"restoreMode": "live", "statusReset": "enter"})
+    live = Ctl(instance)
+    try:
+        sid = _live_session(live)
+        assert_ok(live.request("session.status", sid, status="blocked"))
+        presenter = live.stream(live.vocabulary.command("live.present"), sid)
+        assert presenter.reply.ok, presenter.reply.raw
+        with presenter:
+            presenter.send(_hello("presenter", STATUS_CLEAR_KINDS))
+            gen = wait_frame(presenter.read, "hello", presenter.send)["gen"]
+            snapshot = wait_frame(presenter.read, "snapshot", presenter.send)["snapshot"]
+            owner = snapshot["status"].get("pane") or snapshot["layout"]["primary"]
+            presenter.send({"kind": "presenter.acquire", "gen": gen, "rev": 1})
+            wait_frame(presenter.read, "presenter.granted", presenter.send)
+            presenter.send(_status_clear(gen, 2, "key", owner))
+            presenter.send(_status_clear(gen, 3, "submit", "scratch"))
+            assert_ok(live.request("session.context", sid, mode="set", text="fence"))
+            assert "status" not in _kinds_before(presenter, "fence")
+            assert find_session(live.tree(), sid).get("status") == "blocked"
+            presenter.send(_status_clear(gen, 4, "submit", owner))
+            assert wait_frame(presenter.read, "status", presenter.send).get("status") is None
+            live.wait_tree(lambda tree: "status" not in find_session(tree, sid))
+        assert_ok(live.request("session.close", sid))
+    finally:
+        adapter.stop(instance)
