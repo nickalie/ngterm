@@ -22,6 +22,7 @@ from agterm_conformance.match import (
     assert_subset,
     assert_version_result,
     find_session,
+    presenters_read,
     sessions,
     window_ids,
     workspaces,
@@ -1734,7 +1735,7 @@ def test_live_present_bridges_the_stream(cli, live):
         send(PRESENTATION_HELLO)
         assert read(10.0)["kind"] == "hello"
         wait_frame(read, "snapshot", send)
-        live.wait_tree(lambda tree: find_session(tree, sid).get("presenters") == {"mirrors": 1})
+        live.wait_tree(lambda tree: presenters_read(tree, sid, {"mirrors": 1}))
         assert_ok(live.request("session.status", sid, status="active"))
         assert wait_frame(read, "status", send)["status"]["status"] == "active"
     live.wait_tree(lambda tree: "presenters" not in find_session(tree, sid))
@@ -1758,7 +1759,7 @@ def test_live_present_ends_when_the_origin_ends_the_stream(cli, live):
         send(PRESENTATION_HELLO)
         assert read(10.0)["kind"] == "hello"
         wait_frame(read, "snapshot", send)
-        live.wait_tree(lambda tree: find_session(tree, sid).get("presenters") == {"mirrors": 1})
+        live.wait_tree(lambda tree: presenters_read(tree, sid, {"mirrors": 1}))
         assert_ok(live.request("session.close", sid))
         ended = bridge.finish()
         assert ended.returncode == 0, (ended.stdout, ended.stderr)
@@ -1782,7 +1783,7 @@ def test_live_present_into_a_reader_that_stops_is_dropped(cli, live):
         send(PRESENTATION_HELLO)
         gen = wait_frame(read, "hello", send)["gen"]
         wait_frame(read, "snapshot", send)
-        live.wait_tree(lambda tree: find_session(tree, sid).get("presenters") == {"mirrors": 1})
+        live.wait_tree(lambda tree: presenters_read(tree, sid, {"mirrors": 1}))
         bridge.hold()
         # far past what the pipes and sockets between the app and the reader hold
         for _ in range(32):

@@ -35,6 +35,7 @@ from agterm_conformance.match import (
     assert_subset,
     find_session,
     held_interactions,
+    presenters_read,
     program_argv,
     session_ids,
 )
@@ -689,7 +690,7 @@ def _follows(tree, sid, viewer):
 
 def _presenters(live, sid, expected):
     def counted(tree):
-        assert find_session(tree, sid).get("presenters") == expected
+        assert presenters_read(tree, sid, expected), find_session(tree, sid).get("presenters")
         return True
 
     counted.__qualname__ = f"presenters of {sid} reading {expected}"
@@ -882,7 +883,7 @@ def test_viewers_that_stop_reading_together_are_dropped_while_a_reading_one_gets
             for n in range(BIG_NOTIFIES):
                 notify(f"{n:04d}{BIG_NOTIFY_BODY}")
             deadline = clock.monotonic() + 60
-            while find_session(live.tree(), sid).get("presenters") != {"mirrors": 1}:
+            while not presenters_read(live.tree(), sid, {"mirrors": 1}):
                 assert clock.monotonic() < deadline, find_session(live.tree(), sid).get("presenters")
                 assert not received.done(), received.result()
                 time.sleep(0.5)

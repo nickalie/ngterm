@@ -41,7 +41,7 @@ def test_a_key_on_the_exit_line_of_an_ended_remote_row_closes_it(remote_origin, 
             lambda response: any(row["id"] == sid for row in assert_ok(response)["remote"]["sessions"]),
         )
         local = assert_ok(
-            ssh_bound_request(viewer, viewer.vocabulary.command("live.attach"), sid, host=remote_origin.host)
+            ssh_bound_request(viewer, "live.attach", sid, host=remote_origin.host)
         )["id"]
         viewer.wait_mounted(local, "left")
         viewer.wait_tree(lambda tree: _state(tree, local) == "connected")

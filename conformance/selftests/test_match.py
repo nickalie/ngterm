@@ -15,6 +15,7 @@ from agterm_conformance.match import (
     assert_version_result,
     find_session,
     held_interactions,
+    presenters_read,
     program_argv,
     session_ids,
     window_ids,
@@ -212,8 +213,9 @@ APP = {"app": {"version": "0.36.0", "commit": "abc1234"}}
         {**APP, "conformance": {"parityLevel": "0.36.0", "capabilities": ["posix-shell"]}},
         {**APP, "conformance": {}},
         {**APP, "installed": {"version": "0.37.0"}, "conformance": {}},
+        {**APP, "macCatalog": {"tree": 3}, "updates": {"automaticChecks": True}},
     ],
-    ids=["reference", "rust-profile", "empty-profile", "installed"],
+    ids=["reference", "rust-profile", "empty-profile", "installed", "catalog-and-updates"],
 )
 def test_version_result_accepts_app_and_an_optional_profile(result: dict) -> None:
     assert assert_version_result(response({"ok": True, "result": result})) == result
@@ -230,6 +232,8 @@ def test_version_result_accepts_app_and_an_optional_profile(result: dict) -> Non
         ({"app": {"version": ""}}, "version.app"),
         ({**APP, "installed": {"version": ""}}, "version.installed"),
         ({**APP, "installed": None}, "version.installed"),
+        ({**APP, "macCatalog": None}, "version.macCatalog"),
+        ({**APP, "updates": "on"}, "version.updates"),
     ],
     ids=[
         "extra-key",
@@ -240,11 +244,36 @@ def test_version_result_accepts_app_and_an_optional_profile(result: dict) -> Non
         "empty-version",
         "empty-installed-version",
         "null-installed",
+        "null-catalog",
+        "text-updates",
     ],
 )
 def test_version_result_rejects(result: dict, text: str) -> None:
     with pytest.raises(AssertionError, match=re.escape(text)):
         assert_version_result(result)
+
+
+def _presenting(presenters: dict | None) -> dict:
+    session = {"id": "s1"} if presenters is None else {"id": "s1", "presenters": presenters}
+    return {"workspaces": [{"id": "w1", "sessions": [session]}]}
+
+
+@pytest.mark.parametrize(
+    ("presenters", "expected", "read"),
+    [
+        ({"mirrors": 1, "viewers": 1}, {"mirrors": 1}, True),
+        ({"mirrors": 1}, {"mirrors": 1}, True),
+        ({"mirrors": 2, "viewers": 2}, {"mirrors": 1}, False),
+        ({"mirrors": 0, "viewers": 0}, {"mirrors": 0, "presenter": True}, False),
+        ({"mirrors": 0, "presenter": True, "viewers": 0}, {"mirrors": 0, "presenter": True}, True),
+        (None, None, True),
+        ({"mirrors": 1}, None, False),
+        (None, {"mirrors": 1}, False),
+    ],
+    ids=["extra-key", "exact", "other-count", "named-key-absent", "two-keys", "none", "not-none", "absent"],
+)
+def test_presenters_read_compares_the_named_keys(presenters: dict | None, expected: dict | None, read: bool) -> None:
+    assert presenters_read(_presenting(presenters), "s1", expected) is read
 
 
 def test_program_argv_names_a_windows_image_by_its_program(monkeypatch: pytest.MonkeyPatch) -> None:

@@ -30,7 +30,7 @@ def _listed(origin, sid):
 
 def _attach(viewer, remote_origin, sid):
     _listed(Ctl(remote_origin.instance), sid)
-    attached = ssh_bound_request(viewer, viewer.vocabulary.command("live.attach"), sid, host=remote_origin.host)
+    attached = ssh_bound_request(viewer, "live.attach", sid, host=remote_origin.host)
     local = assert_ok(attached)["id"]
     viewer.wait_mounted(local, "left", timeout=OVER_SSH)
     return local

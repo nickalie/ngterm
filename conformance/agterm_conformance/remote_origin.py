@@ -41,6 +41,7 @@ import pytest
 from agterm_conformance import llvm_profiles
 from agterm_conformance.loopback_ssh import LOGIN_PATH, LoopbackMachine, SshClient, find_openssh
 from agterm_conformance.ssh_stand_in import LocalOriginSsh
+from agterm_conformance.vocabulary import GROUP
 
 if TYPE_CHECKING:
     from collections.abc import Sequence
@@ -78,7 +79,10 @@ def require(step: str, reason: str | None) -> None:
 
 
 def ssh_bound_request(ctl: Any, cmd: str, target: str | None = None, **args: Any) -> Response:
-    """`ctl.request` given the wait of a request that waits on ssh (`SSH_BOUND_REPLY`)."""
+    """`ctl.request` given the wait of a request that waits on ssh (`SSH_BOUND_REPLY`). A `live.*` name goes through the
+    instance's vocabulary, so the reference gets its own name."""
+    if cmd.split(".", 1)[0] == GROUP:
+        cmd = ctl.vocabulary.command(cmd)
     payload: dict[str, Any] = {"cmd": cmd}
     if target is not None:
         payload["target"] = target
