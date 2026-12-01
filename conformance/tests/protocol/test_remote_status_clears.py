@@ -11,7 +11,7 @@ from agterm_conformance.remote_origin import ssh_bound_request
 pytestmark = [
     pytest.mark.since("0.43.0"),
     pytest.mark.requires("posix-command-line", reason="the private sshd uses a POSIX shell"),
-    pytest.mark.requires("live-sessions", reason="the origin session must be Live"),
+    pytest.mark.requires("live-sessions", "live-any-shell", any=True, reason="the origin's session must be Live"),
     pytest.mark.parametrize(
         "remote_origin",
         [
