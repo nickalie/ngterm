@@ -997,6 +997,27 @@ def test_app_never_serving_times_out_and_is_stopped(
     assert spawned[0].returncode is not None
 
 
+def test_a_running_app_that_never_serves_is_diagnosed_before_its_stop(
+    roots: list[Path], fake_bin: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    alive: list[bool] = []
+
+    class Diagnosed(UpstreamVocabularyAdapter):
+        def diagnose_unserved(self, instance: Instance) -> None:
+            alive.append(instance.process.poll() is None)
+            (instance.root / "diagnosis").write_text("seen")
+
+    monkeypatch.setenv("FAKE_APP_MODE", "silent")
+    with pytest.raises(LaunchError, match="not serving after"):
+        Diagnosed(fake_bin).launch(timeout=1.0)
+    assert alive == [True]
+    assert (roots[-1] / "diagnosis").read_text() == "seen", "the failure keeps the root with the diagnosis"
+    monkeypatch.setenv("FAKE_APP_MODE", "exit")
+    with pytest.raises(LaunchError, match="exited with 3"):
+        Diagnosed(fake_bin).launch()
+    assert alive == [True], "an app that exited has nothing on screen to diagnose"
+
+
 def test_version_refused_during_launch_fails_the_launch(
     roots: list[Path], fake_bin: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
@@ -1806,6 +1827,36 @@ def test_swift_macos_execs_inside_the_bundle(tmp_path: Path) -> None:
     direct = SwiftMacosAdapter(bundle / "Contents" / "MacOS" / "agterm")
     assert direct.executable() == [str(bundle / "Contents" / "MacOS" / "agterm")]
     assert direct.ctl_path == bundle / "Contents" / "MacOS" / "agtermctl"
+
+
+@pytest.mark.parametrize("platform", ["darwin", "linux"])
+def test_swift_macos_diagnoses_an_unserved_launch_into_its_root(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, platform: str
+) -> None:
+    runs: list[list[str]] = []
+
+    def run(argv, **_kwargs):  # type: ignore[no-untyped-def]
+        runs.append(list(argv))
+        if argv[0] == "screencapture":
+            raise subprocess.TimeoutExpired(argv, 60)
+        return subprocess.CompletedProcess(argv, 0, stdout="launch: init entry\n", stderr="")
+
+    monkeypatch.setattr(sys, "platform", platform)
+    monkeypatch.setattr(swift_macos.subprocess, "run", run)
+    monkeypatch.setitem(sys.modules, "Quartz", None)
+    instance = types.SimpleNamespace(root=tmp_path, process=types.SimpleNamespace(pid=4242))
+    SwiftMacosAdapter(tmp_path / "agterm.app").diagnose_unserved(instance)
+    diagnosis = tmp_path / swift_macos.LAUNCH_DIAGNOSIS
+    if platform != "darwin":
+        assert runs == [] and not diagnosis.exists()
+        return
+    text = diagnosis.read_text()
+    assert text.startswith("pid 4242\n")
+    assert "no Quartz bindings" in text
+    assert "log exited with 0\nlaunch: init entry" in text
+    assert "screencapture: " in text, "a screenshot that fails leaves the rest of the diagnosis"
+    assert 'processID == 4242 OR subsystem BEGINSWITH "org.sparkle-project"' in runs[0]
+    assert runs[1] == ["screencapture", "-x", str(tmp_path / swift_macos.LAUNCH_SCREENSHOT)]
 
 
 @pytest.mark.parametrize(("mode", "zmx"), [("plain", False), ("uitest", False), ("uitest", True)])

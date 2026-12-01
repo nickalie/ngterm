@@ -178,13 +178,20 @@ jobs:
           plist="$HOME/Library/Preferences/com.umputun.agterm.plist"
           if [[ -f "$plist" ]]; then plutil -p "$plist" | cut -c1-120 | head -n 60; else echo "none"; fi
       - name: keep the app logs of failed launches
-        # A failed launch keeps its /tmp/agt-* root; its app log is the diagnosis.
+        # A failed launch keeps its /tmp/agt-* root: its app log, and for a launch that served no socket the
+        # adapter's diagnosis (SwiftMacosAdapter.diagnose_unserved).
         if: always()
         run: |
           for log in /tmp/agt-*/app.log; do
             if [[ -f "$log" ]]; then
               mkdir -p report/app-logs
               cp "$log" "report/app-logs/$(basename "$(dirname "$log")").log"
+            fi
+          done
+          for file in /tmp/agt-*/launch-diagnosis.txt /tmp/agt-*/launch-screen.png; do
+            if [[ -f "$file" ]]; then
+              mkdir -p report/app-logs
+              cp "$file" "report/app-logs/$(basename "$(dirname "$file")")-$(basename "$file")"
             fi
           done
       - name: upload the report

@@ -924,6 +924,11 @@ class Adapter:
     def _serving(self, instance: Instance, timeout: float) -> Instance:
         try:
             instance.version = wait_for_socket(instance, timeout)
+        except LaunchError:
+            if instance.process.poll() is None:
+                self.diagnose_unserved(instance)
+            self.stop(instance, cleanup=False)
+            raise
         except BaseException:
             self.stop(instance, cleanup=False)
             raise
@@ -974,6 +979,9 @@ class Adapter:
     def stop_helpers(self, instance: Instance) -> str | None:
         """Hook: end a helper the implementation detaches on purpose once the app is gone; returns what went wrong."""
         return None
+
+    def diagnose_unserved(self, instance: Instance) -> None:
+        """Hook: record into the instance's root, which the failure keeps, why a running app serves no socket."""
 
 
 def compositor_program() -> str:

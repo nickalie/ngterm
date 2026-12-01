@@ -51,6 +51,14 @@ VERSION_KEY = "CFBundleShortVersionString"
 COMMIT_KEY = "GitCommit"
 
 
+# What `diagnose_unserved` leaves in a failed launch's root, which reference-macos.yml keeps.
+LAUNCH_DIAGNOSIS = "launch-diagnosis.txt"
+LAUNCH_SCREENSHOT = "launch-screen.png"
+# The unified log of the app's pid and of Sparkle, over the launch wait and a margin.
+LAUNCH_LOG_WINDOW = "3m"
+DIAGNOSIS_TIMEOUT = 60.0
+
+
 # The create-only command of a second client: should the daemon have gone, attach would otherwise create one running a
 # shell.
 GONE_GUARD = "printf '%s\\n' 'agterm: remote session is gone'; exit 1"
@@ -311,6 +319,28 @@ class SwiftMacosAdapter(Adapter):
             identity is not None and identity.executable == expected and hosts_session_directory(identity.words, instance.live_dir)
         )
 
+    def diagnose_unserved(self, instance: Instance) -> None:
+        """The windows on screen, the app's unified log (upstream's `launch` milestones, Sparkle's lines) and a
+        screenshot, for a launch that keeps running with no socket."""
+        if sys.platform != "darwin":
+            return
+        pid = instance.process.pid
+        sections = [
+            f"pid {pid}",
+            "windows on screen:",
+            *_onscreen_windows(),
+            "log:",
+            _command_output(
+                [
+                    "log", "show", "--style", "compact", "--info", "--debug", "--last", LAUNCH_LOG_WINDOW,
+                    "--predicate", f'processID == {pid} OR subsystem BEGINSWITH "org.sparkle-project"',
+                ]
+            ),
+            "screenshot:",
+            _command_output(["screencapture", "-x", os.fspath(instance.root / LAUNCH_SCREENSHOT)]),
+        ]  # fmt: skip
+        (instance.root / LAUNCH_DIAGNOSIS).write_text("\n".join(sections) + "\n")
+
     def stop_helpers(self, instance: Instance) -> str | None:
         """The session host outlives the app by design and takes no stop request from outside its bundle, so the
         harness ends the one its instance started: by exact pid, ownership re-verified before every signal."""
@@ -344,6 +374,30 @@ class SwiftMacosAdapter(Adapter):
             return False  # gone, or the pid now names another process
         _send_signal(pid, signum)
         return True
+
+
+def _onscreen_windows() -> list[str]:
+    """One line per window on screen: owner, pid, layer, title and bounds."""
+    try:
+        import Quartz  # type: ignore[import-not-found]
+    except ImportError as error:
+        return [f"no Quartz bindings: {error}"]
+    options = Quartz.kCGWindowListOptionOnScreenOnly
+    windows = Quartz.CGWindowListCopyWindowInfo(options, Quartz.kCGNullWindowID) or []
+    return [
+        f"{window.get('kCGWindowOwnerName')} pid={window.get('kCGWindowOwnerPID')}"
+        f" layer={window.get('kCGWindowLayer')} name={window.get('kCGWindowName')!r}"
+        f" bounds={dict(window.get('kCGWindowBounds') or {})}"
+        for window in windows
+    ]
+
+
+def _command_output(argv: Sequence[str]) -> str:
+    try:
+        done = subprocess.run(argv, capture_output=True, text=True, timeout=DIAGNOSIS_TIMEOUT, check=False)
+    except (OSError, subprocess.TimeoutExpired) as error:
+        return f"{argv[0]}: {error}"
+    return f"{argv[0]} exited with {done.returncode}\n{done.stdout}{done.stderr}"
 
 
 def _send_signal(pid: int, signum: int) -> None:
