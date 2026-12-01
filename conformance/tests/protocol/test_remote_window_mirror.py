@@ -754,3 +754,57 @@ def test_flag_tint_and_the_creation_options_in_a_remote_window_run_on_the_server
             node = _workspace(origin.tree(), name)
             if node is not None:
                 assert_ok(origin.request("workspace.delete", node["id"]))
+
+
+def _marks(tree, sid, wid):
+    """The flag and tint of session `sid` and the tint of workspace `wid` as `tree` shows them."""
+    session = find_session(tree, sid)
+    workspace = next(node for node in tree["tree"]["workspaces"] if node["id"].lower() == wid.lower())
+    return session.get("flagged"), session.get("tint"), session.get("tintOn"), workspace.get("tint")
+
+
+@pytest.mark.since("0.43.0")
+@pytest.mark.covers(
+    "session.flag", "session.tint", "workspace.flag", "workspace.tint", "session.detach", "session.reattach",
+    "workspace.detach", "workspace.reattach", "field:tree.session.flagged", "field:tree.session.tint",
+    "field:tree.workspace.tint",
+)
+def test_flag_and_tint_set_in_a_remote_window_reach_another_viewer_and_outlive_a_detach(
+    remote_origin, remote_viewer, mirror, launch
+):
+    """Upstream's server-kept flag and tint (#999): a flag and a tint set in one remote window are the server's, so a
+    second viewer of the same server shows them, and the window shows them again after it detaches and reattaches
+    the row and its workspace."""
+    origin, viewer = Ctl(remote_origin.instance), remote_viewer
+    window, _ = mirror
+    other = launch(path_prefix=remote_origin.viewer_path)
+    other_window = assert_ok(ssh_bound_request(other, "window.remote.open", host=ORIGIN_HOST))["id"]
+    wid = assert_ok(origin.request("workspace.new", name="kept-marks"))["id"]
+    try:
+        sid = assert_ok(origin.request("session.new", workspace=wid, name="marked-here"))["id"]
+        sibling = assert_ok(origin.request("session.new", workspace=wid, name="flagged-with-workspace"))["id"]
+        wait_until(lambda: _state(other, other_window) == "connected", timeout=CONNECT)
+        for ctl, shown in ((viewer, window), (other, other_window)):
+            wait_until(lambda: {sid, sibling} <= set(session_ids(_tree(ctl, shown))), timeout=CONNECT)
+
+        assert_ok(ssh_bound_request(viewer, "session.tint", sid, mode="set", tint="red", tintOn=["name"]))
+        assert_ok(ssh_bound_request(viewer, "workspace.tint", wid, mode="set", tint="green"))
+        assert_ok(ssh_bound_request(viewer, "workspace.flag", wid, mode="on"))
+        marked = (True, "red", ["name"], "green")
+        _settled(viewer, window, origin, lambda tree, served: _marks(served, sid, wid) == marked
+                 and _marks(tree, sid, wid) == marked and find_session(tree, sibling).get("flagged") is True)
+        _settled(other, other_window, origin, lambda tree, _: _marks(tree, sid, wid) == marked
+                 and find_session(tree, sibling).get("flagged") is True)
+
+        assert_ok(viewer.request("session.detach", sid, window=window))
+        assert_ok(viewer.request("session.reattach", sid))
+        assert_ok(viewer.request("workspace.detach", wid, window=window))
+        assert_ok(viewer.request("workspace.reattach", wid, window=window))
+        tree = _tree(viewer, window)
+        assert _marks(tree, sid, wid) == marked, _marks(tree, sid, wid)
+        assert find_session(tree, sibling).get("flagged") is True
+
+        assert_ok(ssh_bound_request(other, "session.flag", sid, mode="off"))
+        _settled(viewer, window, origin, lambda tree, _: not find_session(tree, sid).get("flagged"))
+    finally:
+        assert_ok(origin.request("workspace.delete", wid))
