@@ -1703,9 +1703,11 @@ def test_swift_macos_instance_runs_its_own_copy_of_the_bundle(tmp_path: Path) ->
     root = tmp_path / "root"
     command = adapter.instance_executable(root)
     copy = root / "app" / "agterm.app"
-    assert command == [str(copy / "Contents" / "MacOS" / "agterm")]
+    assert command == [str(copy / "Contents" / "MacOS" / "agterm"), "-SUEnableAutomaticChecks", "NO"]
     assert (copy / "Contents" / "MacOS" / "agterm").read_text() == "binary"
     assert adapter.instance_executable(root) == command
+    loose = SwiftMacosAdapter(tmp_path / "agterm").instance_executable(tmp_path / "loose")
+    assert loose == [str(tmp_path / "agterm"), "-SUEnableAutomaticChecks", "NO"], "Sparkle asks no question there too"
 
 
 def test_rust_private_install_mirrors_the_stage_with_its_own_binary_and_identity(tmp_path: Path) -> None:
@@ -1797,18 +1799,6 @@ def test_a_stand_in_releases_api_reaches_the_instance_with_only_the_fake_token(
         adapter.stop(instance)
 
 
-def test_swift_macos_bundle_copy_answers_sparkles_question_and_the_bundle_keeps_its_own(tmp_path: Path) -> None:
-    bundle = tmp_path / "ref" / "agterm.app"
-    (bundle / "Contents" / "MacOS").mkdir(parents=True)
-    original = {"CFBundleName": "agterm", "SUFeedURL": "https://example.invalid/appcast.xml"}
-    (bundle / "Contents" / "Info.plist").write_bytes(plistlib.dumps(original))
-    root = tmp_path / "root"
-    SwiftMacosAdapter(bundle).instance_executable(root)
-    copied = plistlib.loads((root / "app" / "agterm.app" / "Contents" / "Info.plist").read_bytes())
-    assert copied == {**original, "SUEnableAutomaticChecks": False}
-    assert plistlib.loads((bundle / "Contents" / "Info.plist").read_bytes()) == original
-
-
 def test_swift_macos_writes_the_installed_build_into_its_bundle_copy(tmp_path: Path) -> None:
     bundle = tmp_path / "ref" / "agterm.app"
     (bundle / "Contents" / "MacOS").mkdir(parents=True)
@@ -1820,15 +1810,10 @@ def test_swift_macos_writes_the_installed_build_into_its_bundle_copy(tmp_path: P
     adapter.instance_executable(root, private_install=True)
     plist = root / "app" / "agterm.app" / "Contents" / "Info.plist"
     instance = types.SimpleNamespace(root=root)
-    answered = {swift_macos.AUTOMATIC_CHECKS_KEY: False}
     adapter.write_installed(instance, "9.9.9", "def")
-    assert plistlib.loads(plist.read_bytes()) == {
-        **original, **answered, "CFBundleShortVersionString": "9.9.9", "GitCommit": "def"
-    }
+    assert plistlib.loads(plist.read_bytes()) == {**original, "CFBundleShortVersionString": "9.9.9", "GitCommit": "def"}
     adapter.write_installed(instance, "9.9.10")
-    assert plistlib.loads(plist.read_bytes()) == {
-        "CFBundleShortVersionString": "9.9.10", "CFBundleName": "agterm", **answered
-    }
+    assert plistlib.loads(plist.read_bytes()) == {"CFBundleShortVersionString": "9.9.10", "CFBundleName": "agterm"}
     assert plistlib.loads((bundle / "Contents" / "Info.plist").read_bytes()) == original, "the bundle is untouched"
     adapter.write_installed(instance, None)
     assert not plist.exists()

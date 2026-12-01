@@ -49,10 +49,11 @@ BUNDLE_DIR = "app"
 # The bundle's build metadata keys `version`'s `installed` is read from.
 VERSION_KEY = "CFBundleShortVersionString"
 COMMIT_KEY = "GitCommit"
-# Sparkle's answer to its question "Check for updates automatically?". Without it, every launch after the account's
-# first one shows that window first, and AppKit then counts it as the launch window: SwiftUI opens none and the
-# socket is never bound (conformance/docs/spike-macos.md). In the bundle copy, so no check reaches the network.
-AUTOMATIC_CHECKS_KEY = "SUEnableAutomaticChecks"
+# Sparkle's answer to its question "Check for updates automatically?", in the argument domain that its defaults read.
+# Without it, every launch after the account's first one shows that window first, and AppKit then counts it as the
+# launch window: SwiftUI opens none and the socket is never bound (conformance/docs/spike-macos.md). An edit of the
+# bundle copy's Info.plist breaks its code signature, and the kernel kills the app at exec.
+ANSWER_UPDATE_QUESTION = ("-SUEnableAutomaticChecks", "NO")
 
 
 # What `diagnose_unserved` leaves in a failed launch's root, which reference-macos.yml keeps.
@@ -274,7 +275,7 @@ class SwiftMacosAdapter(Adapter):
         if clone is None:
             if private_install:
                 raise LaunchError(f"{self.name}: a private install needs a bundle, not {self.bin}")
-            return self.executable()
+            return [*self.executable(), *ANSWER_UPDATE_QUESTION]
         if not clone.exists():
             clone.parent.mkdir(parents=True, exist_ok=True)
             source = self.bundle()
@@ -283,8 +284,7 @@ class SwiftMacosAdapter(Adapter):
                 subprocess.run(["cp", "-c", "-R", os.fspath(source), os.fspath(clone)], check=True)
             else:
                 shutil.copytree(source, clone, symlinks=True)
-            _answer_update_question(clone / "Contents" / "Info.plist")
-        return [os.fspath(clone / "Contents" / "MacOS" / "agterm")]
+        return [os.fspath(clone / "Contents" / "MacOS" / "agterm"), *ANSWER_UPDATE_QUESTION]
 
     def write_installed(self, instance: Instance, version: str | None, commit: str | None = None) -> None:
         """The instance's bundle copy's `Info.plist`, which upstream's `AppIdentity.installed(bundleURL:)` parses on
@@ -377,14 +377,6 @@ class SwiftMacosAdapter(Adapter):
             return False  # gone, or the pid now names another process
         _send_signal(pid, signum)
         return True
-
-
-def _answer_update_question(plist: Path) -> None:
-    if not plist.exists():
-        return
-    info = plistlib.loads(plist.read_bytes())
-    info[AUTOMATIC_CHECKS_KEY] = False
-    _write_plist(plist, info)
 
 
 def _write_plist(plist: Path, info: Mapping[str, Any]) -> None:

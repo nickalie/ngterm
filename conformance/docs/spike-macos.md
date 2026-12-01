@@ -54,8 +54,12 @@ Upstream v0.36.0 (commit `6cef448a`) on the GitHub `macos-15` arm64 runner, not 
     at `did finish launching exit windows=1`, with no `scene task` and no `socket`. That one window is Sparkle's
     437x189 window, which the screenshot shows. SwiftUI opens no window, so the scene task that binds the socket
     never runs. Each of the 9 failed launches in that run showed this.
-  - `SwiftMacosAdapter` sets `SUEnableAutomaticChecks = false` in the `Info.plist` of the bundle copy of each
-    instance. Sparkle then asks no question and does no scheduled check. The account's defaults stay as they are.
+  - `SwiftMacosAdapter` launches each instance with `-SUEnableAutomaticChecks NO`. The argument domain is part of the
+    standard defaults that Sparkle reads, so Sparkle asks no question and does no scheduled check. The account's
+    defaults stay as they are.
+  - Do not write the key into the `Info.plist` of the bundle copy before a launch. The edit breaks the code
+    signature, and the kernel kills the app at exec (exit -9, run 46725182275). An edit after the launch, as
+    `write_installed` does, has no effect on the running app.
   - A launch that keeps running with no socket writes `launch-diagnosis.txt` (the windows on the screen, the app's
     unified log, Sparkle's log) and `launch-screen.png` into its root. `reference-macos.yml` keeps the two files with
     the app logs.
