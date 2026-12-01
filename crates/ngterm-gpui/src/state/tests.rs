@@ -1478,6 +1478,90 @@ fn a_notification_is_suppressed_only_when_its_pane_and_window_hold_the_keyboard(
     assert!(state.take_frontend_work().banners.is_empty());
 }
 
+/// The frames one link sent.
+type SentFrames = Rc<RefCell<Vec<serde_json::Value>>>;
+
+/// The links a presentation transport opened, with the frames each one sent.
+#[derive(Clone, Default)]
+struct OriginLinks(Rc<RefCell<Vec<(ngterm_core::remote::LinkKey, SentFrames)>>>);
+
+struct OriginLink(SentFrames);
+
+impl ngterm_core::remote::PresentationLink for OriginLink {
+    fn send(&self, line: &[u8]) {
+        self.0.borrow_mut().push(serde_json::from_slice(line).unwrap());
+    }
+
+    fn stop(&self) {}
+}
+
+impl ngterm_core::remote::PresentationTransport for OriginLinks {
+    fn open(
+        &self,
+        _argv: &[String],
+        key: ngterm_core::remote::LinkKey,
+    ) -> Box<dyn ngterm_core::remote::PresentationLink> {
+        let sent = Rc::default();
+        self.0.borrow_mut().push((key, Rc::clone(&sent)));
+        Box::new(OriginLink(sent))
+    }
+}
+
+/// A notification suppressed because its pane holds the keyboard still lets typing on an attached row this machine
+/// presents reach the origin's badge again (upstream's `armRemoteSeen` before the focus check).
+#[test]
+fn a_suppressed_notification_on_a_presented_row_lets_typing_reach_the_origins_badge_again() {
+    let (mut state, window, _) = state_with_terminal();
+    let links = OriginLinks::default();
+    state.core.set_presentation_transport(Rc::new(links.clone()));
+    let store = state.core.library_mut().store_mut(window).unwrap();
+    let row = remote_link_row(
+        store,
+        "remote",
+        Uuid::new_v4(),
+        ngterm_core::remote::peer::RemotePeer::Ngterm,
+    );
+    state.settle();
+    let (key, sent) = links.0.borrow().last().cloned().expect("the row's stream opened");
+    for (rev, frame) in [
+        serde_json::json!({"kind": "hello", "hello": {"version": 1,
+            "kinds": &ngterm_core::remote::hub::SUPPORTED_KINDS[..], "mode": "presenter"}}),
+        serde_json::json!({"kind": "snapshot", "snapshot": {}}),
+        serde_json::json!({"kind": "presenter.granted"}),
+    ]
+    .into_iter()
+    .enumerate()
+    {
+        let mut frame = frame;
+        frame["gen"] = 5.into();
+        frame["rev"] = rev.into();
+        state.core.viewer_line(key, &serde_json::to_vec(&frame).unwrap());
+        state.settle();
+    }
+    let seens = || {
+        sent.borrow()
+            .iter()
+            .filter(|frame| frame["kind"] == "status.seen")
+            .count()
+    };
+    state.pane_keystroke(row, "remote", StatusKeystroke::Other);
+    state.pane_keystroke(row, "remote", StatusKeystroke::Other);
+    assert_eq!(seens(), 1, "only the first key goes");
+    state.terminal_notification(
+        row,
+        "remote",
+        "build",
+        "done",
+        NotifyFocus {
+            pane: true,
+            active: true,
+        },
+    );
+    assert!(state.take_frontend_work().banners.is_empty(), "suppressed here");
+    state.pane_keystroke(row, "remote", StatusKeystroke::Other);
+    assert_eq!(seens(), 2, "the notification lets the next key go");
+}
+
 #[test]
 fn info_and_hud_expiries_ignore_stale_timers_and_hide_the_current_message() {
     for cmd in [SessionCmd::Info, SessionCmd::HudOpen] {
