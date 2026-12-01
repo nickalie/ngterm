@@ -42,11 +42,7 @@ def test_an_attached_split_session_opens_on_its_left_pane(remote_origin, remote_
     try:
         _split(origin, sid)
         _listed(origin, sid)
-        local = assert_ok(
-            ssh_bound_request(
-                remote_viewer, remote_viewer.vocabulary.command("live.attach"), sid, host=remote_origin.host
-            )
-        )["id"]
+        local = assert_ok(ssh_bound_request(remote_viewer, "live.attach", sid, host=remote_origin.host))["id"]
         _opens_on_the_left(remote_viewer, local)
     finally:
         if local is not None:
@@ -66,11 +62,7 @@ def test_a_split_companion_attached_in_the_background_opens_on_its_left_pane_whe
         companion = assert_ok(origin.request("session.companion.new", parent, name="split-member", noSelect=True))["id"]
         _split(origin, companion)
         _listed(origin, parent, companion)
-        attached = assert_ok(
-            ssh_bound_request(
-                remote_viewer, remote_viewer.vocabulary.command("live.attach.group"), parent, host=remote_origin.host
-            )
-        )
+        attached = assert_ok(ssh_bound_request(remote_viewer, "live.attach.group", parent, host=remote_origin.host))
         local = attached["id"]
         (member,) = attached["remoteGroup"]["companions"]
         assert member["origin"] == companion, attached

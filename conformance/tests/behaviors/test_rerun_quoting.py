@@ -408,8 +408,7 @@ def test_a_remote_companion_line_keeps_apostrophes_beside_marks(remote_origin, r
     local = None
     try:
         origin.wait_mounted(parent, "left")
-        attach = remote_viewer.vocabulary.command("live.attach")
-        local = assert_ok(ssh_bound_request(remote_viewer, attach, parent, host=remote_origin.host))["id"]
+        local = assert_ok(ssh_bound_request(remote_viewer, "live.attach", parent, host=remote_origin.host))["id"]
         argv = _program(*MARKED, *OTHER)
         name = "it'\u0301s; echo INJECTED x'\ufe0f y'\U0001f3fb"
         command = _line(argv, "sh").rstrip("\n")

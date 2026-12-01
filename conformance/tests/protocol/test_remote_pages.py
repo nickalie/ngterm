@@ -172,9 +172,7 @@ def test_a_top_level_page_session_attaches_from_another_machine_as_a_top_level_r
         assert [member["id"] for member in rows[root]["companions"]] == [terminal, held]
         assert_subset(rows[held], {"content": "page", "parent": root, "panes": []})
 
-        reply = assert_ok(
-            ssh_bound_request(remote_viewer, remote_viewer.vocabulary.command("live.attach.group"), root, host=host)
-        )
+        reply = assert_ok(ssh_bound_request(remote_viewer, "live.attach.group", root, host=host))
         local = reply["id"]
         tree = _page_loaded(remote_viewer, local, "dash")
         node = find_session(tree, local)

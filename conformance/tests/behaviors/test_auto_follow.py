@@ -66,7 +66,7 @@ def _listed(origin: Ctl, *sids: str) -> None:
 
 
 def _attach(viewer: Ctl, host: str, sid: str) -> str:
-    local = assert_ok(ssh_bound_request(viewer, viewer.vocabulary.command("live.attach"), sid, host=host))["id"]
+    local = assert_ok(ssh_bound_request(viewer, "live.attach", sid, host=host))["id"]
     viewer.wait_mounted(local, "left")
     return local
 

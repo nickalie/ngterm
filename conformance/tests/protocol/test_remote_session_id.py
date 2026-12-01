@@ -7,6 +7,7 @@ from agterm_conformance import cli_format
 from agterm_conformance.match import assert_ok, find_session
 from agterm_conformance.plugin import Cli, Ctl
 from agterm_conformance.remote_origin import ssh_bound_request
+from agterm_conformance.wait import PAGE_LIMIT
 
 pytestmark = [
     pytest.mark.since("0.42.0"),
@@ -31,11 +32,7 @@ def test_attached_rows_and_events_report_the_origin_session_id(remote_origin, re
             origin.vocabulary.command("live.tree"), None,
             lambda response: any(row["id"] == sid for row in assert_ok(response)["remote"]["sessions"]),
         )
-        local = assert_ok(
-            ssh_bound_request(
-                remote_viewer, remote_viewer.vocabulary.command("live.attach"), sid, host=remote_origin.host
-            )
-        )["id"]
+        local = assert_ok(ssh_bound_request(remote_viewer, "live.attach", sid, host=remote_origin.host))["id"]
         node = find_session(remote_viewer.tree(), local)
         assert local != sid
         assert node["remoteSessionID"] == sid
@@ -67,20 +64,12 @@ def test_page_companion_rows_and_human_events_report_the_origin_id(remote_origin
             origin.vocabulary.command("live.tree"), None,
             lambda response: any(row["id"] == parent for row in assert_ok(response)["remote"]["sessions"]),
         )
-        local = assert_ok(
-            ssh_bound_request(
-                remote_viewer, remote_viewer.vocabulary.command("live.attach"), parent, host=remote_origin.host
-            )
-        )["id"]
+        local = assert_ok(ssh_bound_request(remote_viewer, "live.attach", parent, host=remote_origin.host))["id"]
         path = origin.instance.root / "origin-id.html"
         path.write_text("<!doctype html><title>Origin ID</title><p>Origin page companion</p>")
         page = assert_ok(origin.request("session.companion.page", parent, html=str(path)))["id"]
         cursor = remote_viewer.events_baseline()
-        attached = assert_ok(
-            ssh_bound_request(
-                remote_viewer, remote_viewer.vocabulary.command("live.attach"), page, host=remote_origin.host
-            )
-        )["id"]
+        attached = assert_ok(ssh_bound_request(remote_viewer, "live.attach", page, host=remote_origin.host))["id"]
         node = find_session(remote_viewer.tree(), attached)
         assert node["remoteSessionID"] == page
         assert node["parent"] == local
@@ -90,16 +79,20 @@ def test_page_companion_rows_and_human_events_report_the_origin_id(remote_origin
         assert_ok(remote_viewer.request("session.close", attached))
         closed = remote_viewer.wait_event(cursor.past(opened), "remote.closed", {"session": attached})
         assert closed["payload"]["remoteSessionID"] == page
+        # The parent's row also follows the new page (its own `remote.opened`), and the CLI prints that event too.
+        kinds = ["remote.opened", "remote.closed"]
+        logged = assert_ok(
+            remote_viewer.request("events.read", run=cursor.run, after=str(cursor.after), kinds=kinds, limit=PAGE_LIMIT)
+        )["events"]["items"]
+        events = [event for event in logged if event["seq"] <= closed["seq"]]
         cli = Cli(adapter.ctl_path, remote_viewer.instance, adapter.ctl_name)
-        with cli.spawn(
-            "events", "--run", cursor.run, "--after", str(cursor.after),
-            "--kind", "remote.opened,remote.closed",
-        ) as stream:
-            lines = [stream.line(), stream.line()]
-        assert lines == [cli_format.event(event) for event in (opened, closed)]
-        for line, kind in zip(lines, ("remote.opened", "remote.closed")):
+        with cli.spawn("events", "--run", cursor.run, "--after", str(cursor.after), "--kind", ",".join(kinds)) as stream:
+            lines = [stream.line() for _ in events]
+        assert lines == [cli_format.event(event) for event in events]
+        for event in (opened, closed):
+            line = lines[events.index(event)]
             assert re.fullmatch(
-                rf"\d{{2}}:\d{{2}}:\d{{2}} {re.escape(kind)} .+ "
+                rf"\d{{2}}:\d{{2}}:\d{{2}} {re.escape(event['kind'])} .+ "
                 rf"host={re.escape(remote_origin.host)} remote-session-id={re.escape(page)}", line
             )
         assert find_session(origin.tree(), page)["id"] == page

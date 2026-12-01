@@ -799,11 +799,7 @@ def test_convert_refuses_a_row_attached_from_another_machine_and_forwards_nothin
             origin.vocabulary.command("live.tree"), None,
             lambda response: any(row["id"] == sid for row in assert_ok(response)["remote"]["sessions"]),
         )
-        local = assert_ok(
-            ssh_bound_request(
-                remote_viewer, remote_viewer.vocabulary.command("live.attach"), sid, host=remote_origin.host
-            )
-        )["id"]
+        local = assert_ok(ssh_bound_request(remote_viewer, "live.attach", sid, host=remote_origin.host))["id"]
         viewer_before, origin_before = session_ids(remote_viewer.tree()), session_ids(origin.tree())
         refusal = "convert it on the Mac it runs on"
         assert_error(remote_viewer.request("session.companion.convert", local), refusal)

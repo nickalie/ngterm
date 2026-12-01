@@ -78,15 +78,18 @@ def assert_absent(node: Any, *paths: str) -> None:
 
 
 def assert_version_result(result: Any) -> dict[str, Any]:
-    """`app`, the optional `installed` (the build on disk, read at request time), plus the Rust build's optional
-    `conformance` block (docs/rust-build.md), and nothing else."""
+    """`app`, the optional `installed` (the build on disk, read at request time), the optional `macCatalog` and
+    `updates` objects (agterm v0.43.0), plus the Rust build's optional `conformance` block (docs/rust-build.md), and
+    nothing else."""
     # Imported here: impls imports plugin, which imports this module.
     from agterm_conformance.impls.rust import ProfileError, profile_from_version
 
     result = _unwrap(result)
     assert isinstance(result, Mapping), f"version: expected an object, got {result!r}"
-    extra = sorted(set(result) - {"app", "installed", "conformance"})
+    extra = sorted(set(result) - {"app", "installed", "macCatalog", "updates", "conformance"})
     assert not extra, f"version: unexpected keys {extra}"
+    for key in ("macCatalog", "updates"):
+        assert key not in result or isinstance(result[key], Mapping), f"version.{key}: {result[key]!r}"
     for key in ("app", "installed") if "installed" in result else ("app",):
         identity = result.get(key)
         assert (
@@ -216,6 +219,15 @@ def find_session(source: Any, session_id: str) -> Mapping[str, Any]:
     found = [node for node in sessions(source) if node["id"] == session_id]
     assert len(found) == 1, f"expected one session {session_id!r}, found {len(found)}"
     return found[0]
+
+
+def presenters_read(source: Any, session_id: str, expected: Mapping[str, Any] | None) -> bool:
+    """Whether the session's `presenters` read `expected` in the keys it names, None for no `presenters`. A key it does
+    not name, such as `viewers` (agterm v0.43.0), does not count."""
+    presenters = find_session(source, session_id).get("presenters")
+    if expected is None or presenters is None:
+        return presenters is expected
+    return {key: presenters.get(key) for key in expected} == dict(expected)
 
 
 def held_interactions(source: Any, session_id: str) -> list[tuple[str, str]]:

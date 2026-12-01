@@ -24,7 +24,7 @@ ECHOED = "replayed-cat-line"
 
 
 def _attach(viewer, host, sid, pane):
-    local = assert_ok(ssh_bound_request(viewer, viewer.vocabulary.command("live.attach"), sid, host=host))["id"]
+    local = assert_ok(ssh_bound_request(viewer, "live.attach", sid, host=host))["id"]
     viewer.wait_tree(lambda tree: find_session(tree, local).get("realized"))
     viewer.wait_mounted(local, pane)
     viewer.wait_tree(lambda tree: _lead(tree, local, pane) == "leader")
