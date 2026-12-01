@@ -12,8 +12,9 @@ use ngterm_proto::{Command, Request};
 use crate::Core;
 use crate::error::ControlError;
 
-/// The commands only a window can carry out (upstream's `physicalWindowCommands`).
-pub(crate) const PHYSICAL_WINDOW_COMMANDS: [Command; 36] = [
+/// The commands only a window can carry out (upstream's `physicalWindowCommands`); `surface.cursor` reads a pane's
+/// terminal, which `ngterm-headless` has.
+pub(crate) const PHYSICAL_WINDOW_COMMANDS: [Command; 35] = [
     Command::Window(WindowCmd::New),
     Command::Window(WindowCmd::Select),
     Command::Window(WindowCmd::Go),
@@ -41,7 +42,6 @@ pub(crate) const PHYSICAL_WINDOW_COMMANDS: [Command; 36] = [
     Command::Quick(QuickCmd::Text),
     Command::Dashboard,
     Command::Surface(SurfaceCmd::Zoom),
-    Command::Surface(SurfaceCmd::Cursor),
     Command::Theme(ThemeCmd::Set),
     Command::Theme(ThemeCmd::List),
     Command::Keymap(KeymapCmd::Reload),

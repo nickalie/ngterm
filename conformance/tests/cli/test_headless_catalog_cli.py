@@ -91,3 +91,18 @@ def test_version_names_the_servers_catalog_version(adapter, remote_origin):
     assert result.returncode == 0, result
     line = f"server: {versions['server']}, protocol: {versions['protocol']}, catalog: {versions['catalog']}"
     assert line in result.stdout.splitlines(), result.stdout
+
+
+@pytest.mark.since("0.43.0")
+@pytest.mark.covers("cli:session wait")
+def test_session_wait_returns_on_the_origins_own_status(adapter, remote_origin):
+    """Upstream's server event ring (#999): `session wait` reads the origin's tree and events, so an agent on that host
+    waits on its own sessions."""
+    cli, origin = _cli(adapter, remote_origin), Ctl(remote_origin.instance)
+    sid = assert_ok(origin.request("session.new"))["id"]
+    assert_ok(origin.request("session.status", sid, status="active"))
+    with cli.spawn("session", "wait", "--until", "completed", "--target", sid) as waiting:
+        assert_ok(origin.request("session.status", sid, status="completed"))
+        result = waiting.finish()
+    assert (result.returncode, result.stdout, result.stderr) == (0, "completed\n", ""), result.argv
+    assert_ok(origin.request("session.close", sid))

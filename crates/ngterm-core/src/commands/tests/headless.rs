@@ -1,14 +1,22 @@
 //! What a headless origin (`ngterm-headless`) reports and refuses that an app with windows does not: `version`'s
 //! `headless` and `versions`, `live.tree`'s `headless`, and the commands it cannot carry out (upstream's
 //! `HeadlessCommandPolicy`, `ServerActions+Sessions.swift`, `ServerActions+Ask.swift`, `ServerActions+Pick.swift`).
+//! Also the host-agent reads it serves as an app does (upstream's #999 `ServerActionsSessionsTests`,
+//! `ServerActionsTests`): `surface.cursor`, `session.text --lines`, `events.read`, the tree's foreground and
+//! `live.list|screen|prune`.
 
-use ngterm_proto::command::{AskCmd, LiveCmd, PickCmd, SessionCmd};
+use ngterm_host::ProcessStat;
+use ngterm_host::fakes::{FakeProcessTable, FakeSurface, FakeSurfaceProbe};
+use ngterm_proto::command::{AskCmd, EventsCmd, LiveCmd, PickCmd, SessionCmd, SurfaceCmd};
 use ngterm_proto::{Args, AskButton, Command, PickItem, Response};
 use serde_json::json;
+use uuid::Uuid;
 
-use super::live::live;
+use super::live::{live, report, spawn_live};
 use super::{Fixture, args, failure, wire};
 use crate::commands::headless::PHYSICAL_WINDOW_COMMANDS;
+use crate::live::daemon_name;
+use crate::pane_env::uuid_string;
 
 fn headless(extra: usize) -> Fixture {
     let mut fixture = Fixture::new(extra);
@@ -219,4 +227,200 @@ fn a_headless_origin_serves_seen_and_typed_input_clears_the_owning_panes_status(
     let found = live.fixture.store().session(session).unwrap();
     assert_eq!(found.agent_indicator.status, crate::model::AgentStatus::Idle);
     assert_eq!(found.unseen_count, 0);
+}
+
+// MARK: - host-agent reads
+
+const TOKEN: &str = "11111111-2222-4333-8444-555555555555";
+
+/// A headless origin whose first session's left pane is a terminal.
+fn headless_terminal() -> (Fixture, Uuid, FakeSurfaceProbe) {
+    let mut server = headless(0);
+    let id = server.sessions[0];
+    let surface = FakeSurface::new(TOKEN);
+    let probe = surface.probe();
+    server
+        .store_mut()
+        .and_then(|store| store.session_mut(id))
+        .unwrap()
+        .surface
+        .replace(Box::new(surface));
+    (server, id, probe)
+}
+
+fn cursor(server: &mut Fixture, target: Option<&str>, pane_id: Option<&str>) -> Response {
+    server.send(
+        Command::Surface(SurfaceCmd::Cursor),
+        target,
+        args(|a| a.pane_id = pane_id.map(str::to_owned)),
+    )
+}
+
+/// Upstream's `cursorReadsTheColumnFromThePaneDaemonsScreen`, `activeCursorReadsTheSelectedSessionsFocusedPane` and
+/// `cursorRefusesQuickASurfaceIDBesideAPaneIDAndAnUnknownToken`, which upstream's server took off its window-only list.
+#[test]
+fn surface_cursor_reads_a_pane_on_a_headless_origin() {
+    let (mut server, id, probe) = headless_terminal();
+    probe.set_cursor_column(Some(4));
+    let left = format!("surface:{}:left", wire(id));
+    assert_eq!(
+        result(&cursor(&mut server, Some(&left), None)),
+        &json!({"id": left, "cursor": {"column": 4}})
+    );
+    assert_eq!(
+        result(&cursor(&mut server, Some(&wire(id)), Some(TOKEN)))["id"],
+        json!(left)
+    );
+    server.session(SessionCmd::Select, Some(&wire(id)), Args::default());
+    assert_eq!(result(&cursor(&mut server, None, None))["id"], json!(left));
+    let overlay = format!("surface:{}:overlay", wire(id));
+    let sid = wire(id);
+    let refusals = [
+        (Some("quick"), None, "surface not available: quick".to_owned()),
+        (
+            Some(left.as_str()),
+            Some("tok"),
+            "surface.cursor: --pane-id takes a session target".to_owned(),
+        ),
+        (Some(sid.as_str()), Some("tok"), "unknown pane id: tok".to_owned()),
+        (Some("nonsense"), None, "invalid surface: nonsense".to_owned()),
+        (
+            Some(overlay.as_str()),
+            None,
+            format!("surface not available: {overlay}"),
+        ),
+    ];
+    for (target, pane_id, error) in refusals {
+        assert_eq!(cursor(&mut server, target, pane_id), failure(&error), "{target:?}");
+    }
+}
+
+/// A pane a viewer leads reads its cursor from the session server's screen, not the headless terminal's grid.
+#[test]
+fn a_viewer_led_pane_s_cursor_is_its_live_session_s_on_a_headless_origin() {
+    let mut live = live();
+    live.fixture.core.set_presenter_only();
+    let token = uuid_string(live.left);
+    let nonce = spawn_live(&mut live);
+    assert!(report(&mut live, &token, &nonce, "follower", 1));
+    live.probe.set_cursor_column(Some(5));
+    live.host.insert(daemon_name(live.left), "$ ls");
+    let left = format!("surface:{}:left", wire(live.session));
+    let read = live
+        .fixture
+        .send(Command::Surface(SurfaceCmd::Cursor), Some(&left), Args::default());
+    assert_eq!(result(&read), &json!({"id": left, "cursor": {"column": 0}}));
+}
+
+/// Upstream's `textLinesReachScrollbackAboveTheScreen`: `--lines` counts from the end of the scrollback.
+#[test]
+fn text_lines_reach_the_scrollback_on_a_headless_origin() {
+    let (mut server, id, probe) = headless_terminal();
+    probe.set_lines((0..40).map(|n| format!("line {n}")));
+    let screen = server.session(SessionCmd::Text, Some(&wire(id)), Args::default());
+    assert!(!result(&screen)["text"].as_str().unwrap().contains("line 0\n"));
+    let last = server.session(SessionCmd::Text, Some(&wire(id)), args(|a| a.lines = Some(30)));
+    let text = result(&last)["text"].as_str().unwrap().to_owned();
+    assert!(text.starts_with("line 10\n") && text.ends_with("line 39"), "{text}");
+}
+
+/// Upstream's server event ring: `events.read` answers the origin's own events, which `session wait` polls.
+#[test]
+fn events_read_answers_the_origin_s_events_on_a_headless_origin() {
+    let mut server = headless(0);
+    let first = server.send(Command::Events(EventsCmd::Read), None, Args::default());
+    let events = result(&first)["events"].clone();
+    let created = server.session(SessionCmd::New, None, Args::default());
+    let sid = result(&created)["id"].clone();
+    let _ = server.core.commit();
+    let read = server.send(
+        Command::Events(EventsCmd::Read),
+        None,
+        args(|a| {
+            a.run = events["run"].as_str().map(str::to_owned);
+            a.after = events["next"].as_u64().map(|next| next.to_string());
+        }),
+    );
+    let items = result(&read)["events"]["items"].as_array().unwrap().clone();
+    assert!(
+        items
+            .iter()
+            .any(|event| event["kind"] == "session.created" && event["session"] == sid),
+        "{items:?}"
+    );
+}
+
+/// Upstream's `theTreeReportsEachPanesForegroundProgramOrShell`: the program a pane runs, or the shell at its prompt.
+#[test]
+fn the_tree_reports_each_pane_s_foreground_on_a_headless_origin() {
+    let (mut server, id, probe) = headless_terminal();
+    let table = FakeProcessTable::default();
+    let stat = |pid, ppid, pgrp| ProcessStat {
+        pid,
+        ppid,
+        pgrp,
+        session: 100,
+    };
+    table.insert(stat(100, 1, 100), Some(&["-zsh"]));
+    table.insert(stat(101, 100, 101), Some(&["vim", "notes.md"]));
+    server.core.set_process_table(Box::new(table), Some("zsh".to_owned()));
+    probe.set_realized(true);
+    let node = |server: &mut Fixture| {
+        let tree = server.send(Command::Tree, None, Args::default());
+        result(&tree)["tree"]["workspaces"][0]["sessions"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|node| node["id"] == json!(wire(id)))
+            .cloned()
+            .unwrap()
+    };
+    probe.set_foreground_pid(Some(100));
+    let at_prompt = node(&mut server);
+    assert_eq!(
+        (at_prompt.get("foreground"), &at_prompt["foregroundShell"]),
+        (None, &json!("zsh"))
+    );
+    probe.set_foreground_pid(Some(101));
+    let running = node(&mut server);
+    assert_eq!(
+        (&running["foreground"], running.get("foregroundShell")),
+        (&json!(["vim", "notes.md"]), None)
+    );
+}
+
+/// `live.list`, `live.screen` and `live.prune` cover the session server's sessions on a headless origin.
+#[test]
+fn live_list_screen_and_prune_cover_the_origin_s_sessions_on_a_headless_origin() {
+    let mut live = live();
+    live.fixture.core.set_presenter_only();
+    let daemon = daemon_name(live.left);
+    live.host.set_record(&daemon, Some(1), Some(4242), Some(10));
+    let listed = live.fixture.send(Command::Live(LiveCmd::List), None, Args::default());
+    let row = result(&listed)["live"]["entries"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|row| row["daemon"] == json!(daemon))
+        .cloned()
+        .unwrap();
+    assert_eq!(
+        (&row["state"], &row["observation"], &row["pane"]),
+        (&json!("claimed"), &json!("running"), &json!("left"))
+    );
+    live.host.insert(daemon.clone(), "one\ntwo\n");
+    let screen = live.fixture.send(
+        Command::Live(LiveCmd::Screen),
+        None,
+        args(|a| a.name = Some(daemon.clone())),
+    );
+    assert_eq!(result(&screen), &json!({"text": "one\ntwo\n"}));
+    let orphan = daemon_name(Uuid::from_u128(1));
+    live.host.set_record(&orphan, Some(0), Some(11), None);
+    let pruned = live.fixture.send(Command::Live(LiveCmd::Prune), None, Args::default());
+    assert_eq!(
+        result(&pruned),
+        &json!({"text": format!("killed {orphan}"), "affected": 1})
+    );
+    assert_eq!(live.host.kills().last(), Some(&(orphan, false)));
 }

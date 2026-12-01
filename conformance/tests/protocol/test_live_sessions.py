@@ -2232,7 +2232,6 @@ WINDOW_COMMANDS = (
     "quick.text",
     "dashboard",
     "surface.zoom",
-    "surface.cursor",
     "theme.set",
     "theme.list",
     "keymap.reload",

@@ -31,7 +31,7 @@ pub(super) struct Live {
     resources: tempfile::TempDir,
     pub(super) session: Uuid,
     pub(super) left: Uuid,
-    probe: FakeSurfaceProbe,
+    pub(super) probe: FakeSurfaceProbe,
 }
 
 /// A resources directory holding the zsh integration a wrap checks for.
