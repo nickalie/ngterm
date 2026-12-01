@@ -4,7 +4,7 @@
 //! resolves exactly as it would over the socket.
 
 use ngterm_proto::command::{
-    AskCmd, BrowserCmd, FontCmd, HooksCmd, KeymapCmd, LiveCmd, RecentCmd, SessionCmd, WindowCmd,
+    AskCmd, BrowserCmd, CatalogCmd, FontCmd, HooksCmd, KeymapCmd, LiveCmd, RecentCmd, SessionCmd, UpdateCmd, WindowCmd,
 };
 use ngterm_proto::{Args, Command, Request, Response};
 use serde_json::Value;
@@ -139,16 +139,20 @@ pub const HELPER_SCRIPT: &str = r"(() => {
 })();";
 
 /// Each needs more than one request and reply: a stream handed over, or work done after the reply.
-const REFUSED: [Command; 4] = [
+const REFUSED: [Command; 6] = [
     Command::Live(LiveCmd::Present),
+    Command::Catalog(CatalogCmd::Subscribe),
     Command::Session(SessionCmd::OverlayJobRun),
     Command::Session(SessionCmd::OverlayPageServe),
     Command::Live(LiveCmd::Reset),
+    Command::Session(SessionCmd::CompanionPageAttach),
 ];
 /// Commands that address no session, or address it some other way than by `target`.
-const NOT_SESSION_TARGETED: [Command; 4] = [
+const NOT_SESSION_TARGETED: [Command; 6] = [
     Command::Session(SessionCmd::New),
+    Command::Session(SessionCmd::RemoteNew),
     Command::Session(SessionCmd::Go),
+    Command::Session(SessionCmd::Undo),
     Command::Session(SessionCmd::OverlayJobRun),
     Command::Session(SessionCmd::OverlayPageServe),
 ];
@@ -162,7 +166,7 @@ const SESSION_TARGETED: [Command; 5] = [
 ];
 /// The page's own overlay commands, which also get its pane. Resize is one, so a pane page's own request meets the pane
 /// refusal instead of resizing the session's overlay.
-const OWN_OVERLAY: [Command; 12] = [
+const OWN_OVERLAY: [Command; 14] = [
     Command::Session(SessionCmd::OverlayClose),
     Command::Session(SessionCmd::OverlayReload),
     Command::Session(SessionCmd::OverlayResize),
@@ -174,7 +178,9 @@ const OWN_OVERLAY: [Command; 12] = [
     Command::Session(SessionCmd::OverlayFollow),
     Command::Session(SessionCmd::OverlaySearch),
     Command::Session(SessionCmd::OverlayChanges),
+    Command::Session(SessionCmd::OverlayFiles),
     Command::Session(SessionCmd::OverlayWrap),
+    Command::Session(SessionCmd::OverlayExpand),
 ];
 /// These take their window as `target`, not as `args.window`.
 const WINDOW_TARGETED: [Command; 9] = [
@@ -189,13 +195,14 @@ const WINDOW_TARGETED: [Command; 9] = [
     Command::Window(WindowCmd::Minimize),
 ];
 /// App-global commands that refuse any window.
-const WINDOWLESS: [Command; 6] = [
+const WINDOWLESS: [Command; 7] = [
     Command::Hooks(HooksCmd::Reload),
     Command::Hooks(HooksCmd::List),
     Command::Browser(BrowserCmd::Clear),
     Command::Browser(BrowserCmd::Links),
     Command::Recent(RecentCmd::List),
     Command::Recent(RecentCmd::Clear),
+    Command::Update(UpdateCmd::Check),
 ];
 /// Their ids name something else (a remote session, dashboard cells, a Recent Closed entry), and they still land in a
 /// local window.
@@ -532,10 +539,21 @@ mod tests {
             "browser.links",
             "recent.list",
             "recent.clear",
+            "update.check",
         ] {
             let built = fixture.request(&format!(r#"{{"cmd":"{cmd}"}}"#));
             assert_eq!(built.target, None, "{cmd}");
             assert_eq!(built.args, None, "{cmd}");
+        }
+    }
+
+    #[test]
+    fn a_new_remote_session_or_an_undo_acts_on_the_pages_window_not_its_session() {
+        let fixture = Fixture::new();
+        for cmd in ["session.remote.new", "session.undo"] {
+            let built = fixture.request(&format!(r#"{{"cmd":"{cmd}"}}"#));
+            assert_eq!(built.target, None, "{cmd}");
+            assert_eq!(window(&built), Some("W1"), "{cmd}");
         }
     }
 
@@ -646,7 +664,9 @@ mod tests {
             "session.overlay.follow",
             "session.overlay.search",
             "session.overlay.changes",
+            "session.overlay.files",
             "session.overlay.wrap",
+            "session.overlay.expand",
             "session.overlay.resize",
         ] {
             let built = fixture.request(&format!(r#"{{"cmd":"{cmd}"}}"#));
@@ -683,9 +703,11 @@ mod tests {
         let fixture = Fixture::new();
         for cmd in [
             "live.present",
+            "catalog.subscribe",
             "session.overlay.job.run",
             "session.overlay.page.serve",
             "live.reset",
+            "session.companion.page.attach",
         ] {
             let error = fixture.build(&format!(r#"{{"cmd":"{cmd}"}}"#)).unwrap_err();
             assert_eq!(error.message, format!("{cmd} cannot be sent from a page"));

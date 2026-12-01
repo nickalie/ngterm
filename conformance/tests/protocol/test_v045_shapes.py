@@ -314,7 +314,8 @@ def test_active_panes_name_the_panes_still_reporting_active(ctl):
 )
 def test_a_window_no_viewer_mirrors_and_its_own_sessions_carry_no_origin_fields(ctl):
     """A viewer count, a server scratch's mail and an attached row's companion list are each reported only when there
-    is one: a window no other machine mirrors, and a session that runs here, omit them."""
+    is one: a window no other machine mirrors, and a session that runs here, omit them. The plan's Tasks 6, 13, 20
+    and 31 add the cases where each field is set."""
     sid = _new(ctl)
     try:
         tree = ctl.tree()

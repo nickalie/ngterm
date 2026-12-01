@@ -653,7 +653,8 @@ it no longer does:
 Texts with no upstream counterpart, each the build's own: `live.reset is not supported on this platform` (above),
 `paste receive is not supported by this build` (until the paste transfer lands; `test_registered_ahead_cli.py`),
 and on Windows an HTML page's refusal without the WebView2 Runtime, `the Microsoft Edge WebView2 Runtime is not
-installed; get it from <link>` (`ngterm-gpui`'s `html_overlay/webview2/runtime.rs`). No suite test asserts either.
+installed; get it from <link>` (`ngterm-gpui`'s `html_overlay/webview2/runtime.rs`). Only the `paste receive`
+text has a suite test; no suite test asserts the other two.
 
 A request field with no upstream counterpart: `callerDrive`, the drive (`D:`) or share of a Windows `ngtermctl`'s
 directory, sent only with a page companion (`session overlay open --companion`) whose `--html` or `--cwd` is rooted

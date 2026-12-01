@@ -82,9 +82,21 @@ impl Type {
 
     /// The request for a `--stdin` payload, whose contract is text: an invalid byte refuses it whole.
     fn request_for_input(&self, input: Vec<u8>) -> Result<Request, Failure> {
-        let payload = String::from_utf8(input).map_err(|_| Failure::Usage("stdin must be valid UTF-8".to_owned()))?;
-        Ok(self.request_for(payload))
+        Ok(self.request_for(decode_typed_stdin(input)?))
     }
+}
+
+fn read_stdin() -> Result<Vec<u8>, Failure> {
+    let mut input = Vec::new();
+    io::stdin()
+        .read_to_end(&mut input)
+        .map_err(|error| Failure::Local(format!("could not read stdin: {}", os_message(&error))))?;
+    Ok(input)
+}
+
+/// A `--stdin` payload whose contract is text: an invalid byte refuses it whole (upstream's `decodeTypedStdin`).
+fn decode_typed_stdin(input: Vec<u8>) -> Result<String, Failure> {
+    String::from_utf8(input).map_err(|_| Failure::Usage("stdin must be valid UTF-8".to_owned()))
 }
 
 impl RequestCommand for Type {
@@ -106,11 +118,7 @@ impl RequestCommand for Type {
     /// command, not `session type`.
     fn run_request(&self) -> Result<Request, Failure> {
         if self.stdin {
-            let mut input = Vec::new();
-            io::stdin()
-                .read_to_end(&mut input)
-                .map_err(|error| Failure::Local(format!("could not read stdin: {}", os_message(&error))))?;
-            return self.request_for_input(input);
+            return self.request_for_input(read_stdin()?);
         }
         match &self.text {
             Some(text) => Ok(self.request_for(text.clone())),
@@ -175,7 +183,7 @@ pub struct Paste {
 impl Paste {
     /// The `--stdin` request: the text must be UTF-8 and not empty.
     fn request_for_input(&self, input: Vec<u8>) -> Result<Request, Failure> {
-        let text = String::from_utf8(input).map_err(|_| Failure::Usage("stdin must be valid UTF-8".to_owned()))?;
+        let text = decode_typed_stdin(input)?;
         if text.is_empty() {
             return Err(Failure::Usage("stdin is empty: nothing to paste".to_owned()));
         }
@@ -220,11 +228,7 @@ impl RequestCommand for Paste {
         if !self.stdin {
             return Ok(self.make_request());
         }
-        let mut input = Vec::new();
-        io::stdin()
-            .read_to_end(&mut input)
-            .map_err(|error| Failure::Local(format!("could not read stdin: {}", os_message(&error))))?;
-        self.request_for_input(input)
+        self.request_for_input(read_stdin()?)
     }
 
     fn invoke(&self, env: &dyn Env) -> Result<(), Failure> {
