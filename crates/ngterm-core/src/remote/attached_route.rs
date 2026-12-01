@@ -52,10 +52,9 @@ struct TerminatePlan {
     undoable: bool,
 }
 
-/// One origin's share of a terminate, with a row here that shows it to choose the peer by.
+/// One origin's share of a terminate.
 struct TerminateGroup {
     origin: AttachedOrigin,
-    row: Uuid,
     sessions: Vec<String>,
 }
 
@@ -273,11 +272,7 @@ fn terminate_plan(core: &Core, request: &Request) -> Option<TerminatePlan> {
             group.sessions.push(origin.session.clone());
         } else {
             let sessions = vec![origin.session.clone()];
-            groups.push(TerminateGroup {
-                origin,
-                row: id,
-                sessions,
-            });
+            groups.push(TerminateGroup { origin, sessions });
         }
     }
     (!groups.is_empty()).then_some(TerminatePlan {
@@ -288,8 +283,9 @@ fn terminate_plan(core: &Core, request: &Request) -> Option<TerminatePlan> {
 }
 
 /// Runs `forward`'s words on `origin.host` off the main thread; `None` for a host ssh may not take.
-fn ask(core: &Core, row: Uuid, origin: &AttachedOrigin, forward: &AttachedForward) -> Option<Answer> {
-    let peer = core.remote_row_peer(row, &origin.host);
+fn ask(core: &Core, origin: &AttachedOrigin, forward: &AttachedForward) -> Option<Answer> {
+    // the endpoint names the app even after the row closed here
+    let peer = origin.endpoint.peer();
     let argv = control_command_with_operands(&origin.host, peer, &forward.words(), &forward.operands()).ok()?;
     run_off_thread(
         &core.remote.runner,
@@ -315,7 +311,7 @@ fn run_forward(
 ) -> Dispatched {
     // the hold on a pane this machine attaches comes with the session server's hold (a later port)
     let _ = attaches;
-    let Some(answer) = ask(core, row, &origin, &forward) else {
+    let Some(answer) = ask(core, &origin, &forward) else {
         return Dispatched::done(Err(ControlError::rejected("invalid host")));
     };
     drive_forward(ForwardRun {
@@ -447,7 +443,7 @@ fn step_terminate(core: &mut Core, mut run: TerminateRun) -> Dispatched {
             return Dispatched::Done(terminate_reply(&run));
         };
         let forward = terminate_forward(&run, group.sessions.clone());
-        match ask(core, group.row, &group.origin, &forward) {
+        match ask(core, &group.origin, &forward) {
             Some(answer) => run.current = Some((group.origin, group.sessions, answer)),
             None => run.failures.push("invalid host".to_owned()),
         }

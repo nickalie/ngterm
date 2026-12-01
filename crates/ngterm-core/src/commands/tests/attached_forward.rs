@@ -543,11 +543,25 @@ fn a_kill_after_a_swap_here_sends_the_role_the_pane_holds_on_the_origin() {
 
 /// A row attached from `host` showing the origin session `origin_session`, nested under `parent` when given.
 fn attached_beside(viewer: &mut Viewer, host: &str, origin_session: &str, parent: Option<Uuid>) -> Uuid {
+    attached_from(viewer, host, None, origin_session, parent)
+}
+
+/// [`attached_beside`] with an origin whose endpoint names `peer`.
+fn attached_from(
+    viewer: &mut Viewer,
+    host: &str,
+    peer: Option<ngterm_proto::RemotePeer>,
+    origin_session: &str,
+    parent: Option<Uuid>,
+) -> Uuid {
     let workspace = viewer.fixture.workspace;
     let mut binding = viewer.session().remote_presentation().unwrap().binding.clone();
     binding.remote_session_id = origin_session.to_owned();
     if let Some(origin) = binding.origin.as_mut() {
         origin.host = host.to_owned();
+        if peer.is_some() {
+            origin.endpoint.peer = peer;
+        }
     }
     let store = viewer.fixture.store_mut().unwrap();
     let row = store
@@ -596,7 +610,13 @@ fn a_terminate_still_asks_an_origin_whose_rows_closed_here_while_an_earlier_orig
     let second = json!({"ok": true, "result": {"closed": [OTHER_SESSION]}});
     let (mut viewer, script) = attached(viewer_with(false), &["layout"], vec![printed(&first), printed(&second)]);
     let row = viewer.session;
-    let other = attached_beside(&mut viewer, "elsewhere", OTHER_SESSION, None);
+    let other = attached_from(
+        &mut viewer,
+        "elsewhere",
+        Some(ngterm_proto::RemotePeer::Agterm),
+        OTHER_SESSION,
+        None,
+    );
     let mut step = viewer.fixture.core.begin(&ngterm_proto::Request {
         cmd: Command::Session(SessionCmd::Terminate),
         target: None,
@@ -616,4 +636,61 @@ fn a_terminate_still_asks_an_origin_whose_rows_closed_here_while_an_earlier_orig
         carries(&lines[1], &["session", "close", "--target", OTHER_SESSION]),
         "{lines:?}"
     );
+    assert!(lines[1].contains(crate::remote::peer::agterm::CLI), "{lines:?}");
+}
+
+#[test]
+fn a_terminate_is_undoable_only_when_the_origin_says_so() {
+    for result in [
+        json!({"closed": [ORIGIN_SESSION]}),
+        json!({"closed": [ORIGIN_SESSION], "undoable": false}),
+    ] {
+        let reply = json!({"ok": true, "result": result});
+        let (mut viewer, _script) = attached(viewer_with(false), &["layout"], vec![printed(&reply)]);
+        let row = viewer.session;
+        let response = send(&mut viewer, Command::Session(SessionCmd::Terminate), |a| {
+            a.undoable = Some(true);
+        });
+        assert!(response.ok, "{response:?}");
+        assert_eq!(
+            response.result.unwrap(),
+            json!({"affected": 1, "closed": [wire(row)], "undoable": false}),
+            "{result}"
+        );
+    }
+}
+
+#[test]
+fn a_batch_terminate_sends_every_selected_id_and_closes_only_the_rows_the_origin_ended() {
+    const COMPANION_SESSION: &str = "0A0B0C0D-0000-0000-0000-00000000000B";
+    let reply = json!({"ok": true, "result": {"closed": [ORIGIN_SESSION]}});
+    let (mut viewer, script) = attached(viewer_with(false), &["layout"], vec![printed(&reply)]);
+    let parent = viewer.session;
+    let companion = attached_beside(&mut viewer, "origin", COMPANION_SESSION, Some(parent));
+    let response = viewer.fixture.send(
+        Command::Session(SessionCmd::Terminate),
+        None,
+        args(|a| a.targets = Some(vec![wire(parent), wire(companion)])),
+    );
+    assert!(response.ok, "{response:?}");
+    assert_eq!(response.result.unwrap()["closed"], json!([wire(parent)]));
+    let lines = script.lines();
+    assert_eq!(lines.len(), 1, "{lines:?}");
+    assert!(
+        carries(
+            &lines[0],
+            &[
+                "session",
+                "close",
+                "--target",
+                ORIGIN_SESSION,
+                "--target",
+                COMPANION_SESSION
+            ]
+        ),
+        "{lines:?}"
+    );
+    assert!(viewer.fixture.store().session(parent).is_none());
+    let kept = viewer.fixture.store().session(companion).expect("the companion stays");
+    assert_eq!(kept.parent_id(), None);
 }
