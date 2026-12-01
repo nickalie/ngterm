@@ -1,8 +1,9 @@
 Make the skill's login-shell wrapper shell-neutral: examples and notes wrapped a `--command` line in `zsh -lc '…'`, which exits 127 on a
 system without zsh (most Linux installs). They use `$SHELL -lc '…'` now, the login shell of the caller (zsh on macOS, bash or fish
-elsewhere), and the main note says not to hardcode one. Applied after 0029-sync-v0.42.3-fixes.patch.
+elsewhere), and the main note says not to hardcode one, and to give the absolute path where `-lc` does not fit (csh, PowerShell) or on
+Windows. Applied after 0029-sync-v0.42.3-fixes.patch.
 diff --git a/SKILL.md b/SKILL.md
-index 4b4eb98d..88f38e1b 100644
+index 4b4eb98d..2451fa83 100644
 --- a/SKILL.md
 +++ b/SKILL.md
 @@ -199,7 +199,7 @@ process, so no shell line is involved:
@@ -14,12 +15,14 @@ index 4b4eb98d..88f38e1b 100644
  ```
  
  The session closes when this command exits unless `--wait` holds the final output. In Live sessions mode the
-@@ -358,7 +358,7 @@ omitted when expanded).
+@@ -358,7 +358,9 @@ omitted when expanded).
    workspace when absent. `--command` runs that program as the session process instead of a login shell
    (outside Live sessions it runs as `/bin/sh -c <line>`, `cmd.exe /D /S /C` command text on Windows,
    and it gets the app's GUI `PATH` — a Homebrew/non-default binary needs an absolute path or a
 -  `zsh -lc '…'` wrapper, else exit 127; same caveat for `session scratch --command` and `session overlay
-+  `$SHELL -lc '…'` wrapper (`$SHELL` is the login shell of the caller, bash or zsh or another; never hardcode one), else exit 127; same caveat for `session scratch --command` and `session overlay
++  `$SHELL -lc '…'` wrapper, else exit 127 (`$SHELL` is the caller's login shell: never hardcode `zsh`,
++  which many Linux systems lack; `-lc` fits sh-family shells and fish, so where `$SHELL` is csh or
++  PowerShell, or on Windows, give the absolute path); same caveat for `session scratch --command` and `session overlay
    open` below; in Live sessions the pane's Live shell runs it with that shell's syntax and `PATH`);
    `--wait` (with `--command`, else an error) HOLDS the session open after the command exits, showing the
    press-any-key prompt with the final output intact instead of closing (persists across restart, unlike an

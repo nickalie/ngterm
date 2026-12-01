@@ -358,7 +358,9 @@ omitted when expanded).
   workspace when absent. `--command` runs that program as the session process instead of a login shell
   (outside Live sessions it runs as `/bin/sh -c <line>`, `cmd.exe /D /S /C` command text on Windows,
   and it gets the app's GUI `PATH` — a Homebrew/non-default binary needs an absolute path or a
-  `$SHELL -lc '…'` wrapper (`$SHELL` is the login shell of the caller, bash or zsh or another; never hardcode one), else exit 127; same caveat for `session scratch --command` and `session overlay
+  `$SHELL -lc '…'` wrapper, else exit 127 (`$SHELL` is the caller's login shell: never hardcode `zsh`,
+  which many Linux systems lack; `-lc` fits sh-family shells and fish, so where `$SHELL` is csh or
+  PowerShell, or on Windows, give the absolute path); same caveat for `session scratch --command` and `session overlay
   open` below; in Live sessions the pane's Live shell runs it with that shell's syntax and `PATH`);
   `--wait` (with `--command`, else an error) HOLDS the session open after the command exits, showing the
   press-any-key prompt with the final output intact instead of closing (persists across restart, unlike an
