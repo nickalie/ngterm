@@ -173,7 +173,7 @@
             }
         }
 
-        // holds every listing of sessions (the launch's status refresh, a list screen's own) until the cue
+        // holds every listing of sessions (a machine's listing as it connects, a list screen's own) until the cue
         // `listingLands`, so a test acts on a list screen that still reads its sessions and has them land when it
         // chooses; a listing after the cue goes through at once
         @MainActor

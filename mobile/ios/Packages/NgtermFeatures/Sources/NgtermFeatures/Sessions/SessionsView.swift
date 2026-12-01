@@ -8,8 +8,8 @@ import SwiftUI
 ///
 /// A machine running another app than ngterm (agterm) has its badge in the title and what it lacks under the list.
 ///
-/// Instead of the list it shows what the machine's link or listing calls for (``SessionsBody``), always with the one
-/// action that moves on. End session confirms; a failure the list can't show is a banner at its end. A tap on a
+/// Instead of the list, or over it while connected (``SessionsListing``), it shows what the machine's link or listing
+/// calls for (``SessionsBody``), always with the one action that moves on. End session confirms; a failure the list can't show is a banner at its end. A tap on a
 /// session attaches it, then `onOpen` opens it; a session's Duplicate opens its copy the same way, in control. While a
 /// create is under way, from any screen, New session and Duplicate take no tap. When the machine is removed meanwhile,
 /// `onGone` lets the screen go.
@@ -269,6 +269,10 @@ public struct SessionsView: View {
 
         case .empty(let failure):
             empty(state, failure: failure)
+
+        case .problem(let problem):
+            SessionsProblem(machine: name, problem: problem, actions: problemActions)
+                .background(Color(uiColor: .systemBackground))
         }
     }
 

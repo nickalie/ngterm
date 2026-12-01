@@ -1,9 +1,9 @@
 /// What a machine's sessions screen shows while the machine is connected, from the first listing's reading on: the
-/// sessions, and the panel over them that says what is under way or that there are none.
+/// sessions, and the panel over them that says what is under way, that there are none, or why the first listing failed.
 ///
-/// The list stays in place under the panel, so the screen keeps one scroll view from the reading to the sessions (and
-/// between none and some): a scroll view put in its place builds the toolbar's items again, and a long press on New
-/// session then loses its menu.
+/// The list stays in place under the panel, so its scroll view keeps its identity from the reading or a failed first
+/// listing to the sessions (and between none and some): a scroll view put in its place builds the toolbar's items
+/// again, and a long press on New session then loses its menu.
 internal struct SessionsListing {
     /// What shows over the list instead of its rows.
     internal enum Panel: Equatable {
@@ -13,6 +13,8 @@ internal struct SessionsListing {
         case creating
         /// No sessions; `failure` is why the last refresh failed, if it did.
         case empty(failure: String?)
+        /// The first listing failed (`.listFailed` or `.missingCli`); Retry lists again.
+        case problem(SessionsBody)
     }
 
     /// The sessions this app has attached, by family.
@@ -29,6 +31,9 @@ internal struct SessionsListing {
         switch body {
         case .reading:
             self.init(attached: [], others: [], failure: nil, panel: .reading)
+
+        case .listFailed, .missingCli:
+            self.init(attached: [], others: [], failure: nil, panel: .problem(body))
 
         case .empty(let failure):
             self.init(attached: [], others: [], failure: nil, panel: isCreating ? .creating : .empty(failure: failure))

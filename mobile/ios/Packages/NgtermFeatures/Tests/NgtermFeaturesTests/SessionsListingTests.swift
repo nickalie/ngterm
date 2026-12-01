@@ -19,13 +19,19 @@ internal struct SessionsListingTests {
         #expect(sessions?.failure == "timed out")
     }
 
+    @Test("a failed first listing keeps the list, with the problem over it")
+    internal func failedFirstListing() {
+        let failed = SessionsBody.listFailed(reason: "timed out")
+        #expect(SessionsListing(failed, isCreating: false)?.panel == .problem(failed))
+        let missing = SessionsBody.missingCli(reason: "ngtermctl: not found")
+        #expect(SessionsListing(missing, isCreating: false)?.panel == .problem(missing))
+    }
+
     @Test("what shows instead of the list has no list under it")
     internal func notListed() {
         let bodies: [SessionsBody] = [
             .connecting,
             .hostKeyChanged,
-            .listFailed(reason: "refused"),
-            .missingCli(reason: "not found"),
             .notConnected(isDeviceOffline: false),
             .reconnecting(retryAt: Date(timeIntervalSince1970: 42)),
             .unreachable(reason: "refused"),

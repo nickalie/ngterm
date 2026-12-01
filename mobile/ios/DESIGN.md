@@ -525,8 +525,10 @@ session** is the toolbar's `+` while the machine is connected.
   (**Review**, the changed key's sheet), `ngtermctl` missing (the shell's words read as such: **Open the README** in
   Safari's view, **Retry** under it), and a first listing that failed (**Retry**). Over the list or the empty state, a
   banner says the device is offline, and another that the list may be out of date (with Retry). An End or an attach
-  that failed is a dismissible failed banner at the list's end. Reading, empty and creating show over the list on the
-  screen's ground, so the bar keeps its `+`: a long press that the first listing lands in still opens its menu.
+  that failed is a dismissible failed banner at the list's end. Reading, empty, creating and a failed first listing
+  show over the list on the screen's ground, so while reading, empty or failed the bar keeps its `+`: a long press that
+  the first listing lands in still opens its menu. During a create on a machine with no sessions, the panel shows the
+  create's progress and the `+` steps aside.
 - **agterm outside Live sessions mode:** agterm lists only the sessions started in its Live sessions mode, so when a
   machine's agterm lists none and runs another mode, an `attention` banner over the empty state (or over ngterm's
   sessions on a machine that runs both, under the other banners) says why in the core's words: the message is what is
