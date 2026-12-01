@@ -314,7 +314,8 @@ jobs:
       - name: the Unit test plan on the ${{ env.DEVICE }} simulator
         run: scripts/build-ios.sh --prebuilt-core --device "$DEVICE" unit
       # the paths are those of the derived data's Build/, where the coverage job unpacks them. One job's objects are
-      # enough: both jobs build them from the same sources with the same Xcode
+      # enough: both jobs build them from the same sources with the same Xcode, and the coverage job fails when a
+      # profile is of another build
       - name: pack the Unit plan's profiles for the coverage job
         run: |
           archive="$PWD/mobile/ios/build/unit-coverage-$DEVICE.tar"
@@ -331,7 +332,8 @@ jobs:
           name: ios-unit-coverage-${{ env.DEVICE }}
           path: mobile/ios/build/unit-coverage-${{ env.DEVICE }}.tar
           if-no-files-found: error
-          retention-days: 1
+          # as long as "re-run failed jobs" is offered: that rerun skips the job that passed and needs its artifact
+          retention-days: 30
       - &upload-results
         name: upload the result bundles
         if: failure() || cancelled() || hashFiles('mobile/ios/build/retried-tests.txt') != ''

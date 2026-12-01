@@ -15,8 +15,10 @@ reaches counts at 0%.
 - summarize [--simulators N]: write mobile/ios/build/Unit.coverage.json and Unit.coverage.txt (and Unit.profdata),
   right after the Unit plan's run (the UI plan's run replaces the derived data's profiles). With --simulators, fail
   unless the derived data holds the profiles of exactly N simulators: CI runs the plan per simulator, each on its own
-  Mac, and summarizes the profiles of both runs over the objects of one, so a run that left no profile must not pass. Each file counts toward the target its
-  source lives in: mobile/ios/NgTerm/ is the NgTerm target, mobile/ios/Packages/<package>/Sources/<target>/ is
+  Mac, and summarizes the profiles of both runs over the objects of one, so a run that left no profile must not pass.
+  It also measures each simulator's own profile over those objects first and fails when one is of another build: the
+  merged profile can't show that, since llvm-cov takes the matching record and drops the other with no warning. Each
+  file counts toward the target its source lives in: mobile/ios/NgTerm/ is the NgTerm target, mobile/ios/Packages/<package>/Sources/<target>/ is
   <target>; what the build generates (under mobile/ios/build/, a resource bundle's accessor) is left out, and any
   other file in a target's objects fails the summary. The JSON is {"targets": [{"name", "covered", "executable",
   "percent", "files": [{"path", "covered", "executable", "percent"}]}]}, paths relative to the repository root,
@@ -121,8 +123,7 @@ def llvm_cov(*args):
     result = subprocess.run(["xcrun", "llvm-cov", *args], capture_output=True, text=True, check=False)
     if result.returncode != 0:
         raise CoverageError(f"llvm-cov {args[0]} failed:\n{result.stderr.strip()}")
-    # a profile of another build of the objects (CI measures one job's objects with another job's profile too)
-    # counts its functions as never run, and llvm-cov only warns
+    # a profile of another build of the objects counts its functions as never run, and llvm-cov only warns
     if "mismatched data" in result.stderr:
         raise CoverageError(f"llvm-cov {args[0]}: the profiles are not of these objects:\n{result.stderr.strip()}")
     return result.stdout
@@ -136,13 +137,25 @@ def object_args(objects):
     return args
 
 
-def merge_profiles(derived_data, out, simulators=None):
+def simulator_profiles(derived_data, simulators=None):
+    """The Coverage.profdata of each simulator in the derived data, exactly `simulators` of them when given."""
     profiles = sorted((derived_data / "Build/ProfileData").glob("*/Coverage.profdata"))
     if not profiles:
         raise CoverageError(f"no Coverage.profdata under {derived_data}/Build/ProfileData: did the Unit plan run?")
     if simulators is not None and len(profiles) != simulators:
         raise CoverageError(f"the profiles of {len(profiles)} simulators under {derived_data}/Build/ProfileData, "
                             f"expected {simulators}: did each simulator's Unit run end?")
+    return profiles
+
+
+def check_profile_builds(profiles, objects_by_target):
+    """Fail unless each profile alone is of the build of each target's objects (llvm_cov fails on mismatched data)."""
+    for profile in profiles:
+        for objects in objects_by_target.values():
+            llvm_cov("export", "-summary-only", "-instr-profile", str(profile), *object_args(objects))
+
+
+def merge_profiles(profiles, out):
     result = subprocess.run(
         ["xcrun", "llvm-profdata", "merge", "-sparse", *map(str, profiles), "-o", str(out)],
         capture_output=True,
@@ -151,7 +164,9 @@ def merge_profiles(derived_data, out, simulators=None):
     )
     if result.returncode != 0:
         raise CoverageError(f"llvm-profdata merge failed:\n{result.stderr.strip()}")
-    return len(profiles)
+    # a function whose counters differ between the profiles (counter mismatch) is merged as only one of them
+    if "mismatch" in result.stderr:
+        raise CoverageError(f"llvm-profdata merge: the profiles are of different builds:\n{result.stderr.strip()}")
 
 
 def target_summary(name, exported_files, root):
@@ -192,10 +207,13 @@ def summary_text(summary):
 def summarize(simulators=None):
     root = ROOT.resolve()
     targets = plan_targets(json.loads(PLAN.read_text()))
-    count = merge_profiles(DERIVED_DATA, PROFDATA, simulators)
+    profiles = simulator_profiles(DERIVED_DATA, simulators)
+    objects_by_target = {name: target_objects(name, is_app, DERIVED_DATA) for name, is_app in sorted(targets)}
+    if simulators is not None:
+        check_profile_builds(profiles, objects_by_target)
+    merge_profiles(profiles, PROFDATA)
     summary = []
-    for name, is_app in sorted(targets):
-        objects = target_objects(name, is_app, DERIVED_DATA)
+    for name, objects in objects_by_target.items():
         exported = json.loads(llvm_cov("export", "-summary-only", "-instr-profile", str(PROFDATA),
                                        *object_args(objects)))
         summary.append(target_summary(name, exported["data"][0]["files"], root))
@@ -204,7 +222,7 @@ def summarize(simulators=None):
     text = summary_text(summary)
     Path(f"{SUMMARY}.txt").write_text(text)
     print("\n".join(text.splitlines()[: 3 + len(summary["targets"])]))
-    print(f"ios-coverage: the profiles of {count} simulators, summarized in {SUMMARY}.txt and .json")
+    print(f"ios-coverage: the profiles of {len(profiles)} simulators, summarized in {SUMMARY}.txt and .json")
 
 
 def read_floors(text):
@@ -336,17 +354,37 @@ def self_test():
         for name in ("B.o", "A.o", "A.swiftdeps"):
             (app / name).write_bytes(b"")
         assert [o.name for o in target_objects("NgTerm", True, derived)] == ["A.o", "B.o"]
-        expect_error(lambda: merge_profiles(derived, derived / "out.profdata"), "no Coverage.profdata")
+        expect_error(lambda: simulator_profiles(derived), "no Coverage.profdata")
         for simulator in ("PHONE", "TABLET"):
             (derived / "Build/ProfileData" / simulator).mkdir(parents=True)
         (derived / "Build/ProfileData/PHONE/Coverage.profdata").write_bytes(b"")
-        expect_error(lambda: merge_profiles(derived, derived / "out.profdata", 2), "the profiles of 1 simulators")
+        expect_error(lambda: simulator_profiles(derived, 2), "the profiles of 1 simulators")
         (derived / "Build/ProfileData/TABLET/Coverage.profdata").write_bytes(b"")
+        profiles = simulator_profiles(derived, 2)
+        assert [p.parent.name for p in profiles] == ["PHONE", "TABLET"]
         with mock.patch("subprocess.run") as run:
             run.return_value = subprocess.CompletedProcess([], 0, "", "")
-            assert merge_profiles(derived, derived / "out.profdata", 2) == 2
+            merge_profiles(profiles, derived / "out.profdata")
             assert [Path(a).parent.name for a in run.call_args.args[0] if a.endswith("Coverage.profdata")] == \
                 ["PHONE", "TABLET"]
+            run.return_value = subprocess.CompletedProcess([], 0, "", "warning: f: counter mismatch\n")
+            expect_error(lambda: merge_profiles(profiles, derived / "out.profdata"), "of different builds")
+
+        # the tablet's own profile is of another build: only measuring it alone shows that
+        def export(*args):
+            if "-instr-profile" in args and Path(args[args.index("-instr-profile") + 1]).parent.name == "TABLET":
+                return subprocess.CompletedProcess([], 0, "{}", "warning: 2 functions have mismatched data\n")
+            return subprocess.CompletedProcess([], 0, "{}", "")
+
+        objects_by_target = {"NgTerm": [Path("A.o"), Path("B.o")], "NgtermCore": [Path("NgtermCore.o")]}
+        with mock.patch("subprocess.run", side_effect=lambda cmd, **_: export(*cmd)) as run:
+            expect_error(lambda: check_profile_builds(profiles, objects_by_target), "not of these objects")
+            run.side_effect = lambda cmd, **_: subprocess.CompletedProcess([], 0, "{}", "")
+            run.reset_mock()
+            check_profile_builds(profiles, objects_by_target)
+            measured = {(Path(c.args[0][c.args[0].index("-instr-profile") + 1]).parent.name, Path(c.args[0][6]).name)
+                        for c in run.call_args_list}
+            assert measured == {(s, o) for s in ("PHONE", "TABLET") for o in ("A.o", "NgtermCore.o")}, measured
     assert object_args([Path("a.o"), Path("b.o"), Path("c.o")]) == ["a.o", "-object", "b.o", "-object", "c.o"]
     with mock.patch("subprocess.run") as run:
         run.return_value = subprocess.CompletedProcess([], 0, "{}", "warning: 3 functions have mismatched data\n")
