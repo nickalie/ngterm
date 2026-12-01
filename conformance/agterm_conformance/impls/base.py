@@ -250,6 +250,10 @@ class LaunchRefused(LaunchError):
     """A guard rejected the launch env, either before spawning or after owned helper startup."""
 
 
+class NotServing(LaunchError):
+    """The app kept running past the launch wait with no socket that answers."""
+
+
 class StopError(Exception):
     pass
 
@@ -924,10 +928,14 @@ class Adapter:
     def _serving(self, instance: Instance, timeout: float) -> Instance:
         try:
             instance.version = wait_for_socket(instance, timeout)
-        except LaunchError:
-            if instance.process.poll() is None:
-                self.diagnose_unserved(instance)
-            self.stop(instance, cleanup=False)
+        except NotServing as error:
+            try:
+                if instance.process.poll() is None:
+                    self.diagnose_unserved(instance)
+            except Exception as diagnosis_error:
+                error.add_note(f"diagnose_unserved failed: {diagnosis_error!r}")
+            finally:
+                self.stop(instance, cleanup=False)
             raise
         except BaseException:
             self.stop(instance, cleanup=False)
@@ -981,7 +989,8 @@ class Adapter:
         return None
 
     def diagnose_unserved(self, instance: Instance) -> None:
-        """Hook: record into the instance's root, which the failure keeps, why a running app serves no socket."""
+        """Hook: record into the instance's root, which the failure keeps, why a running app serves no socket by the end
+        of the launch wait. An error it raises becomes a note on the launch error."""
 
 
 def compositor_program() -> str:
@@ -1381,7 +1390,7 @@ def wait_for_socket(instance: Instance, timeout: float) -> dict[str, Any]:
                 return response.result or {}
             raise LaunchError(f"version refused during launch: {response.error!r}")
         if clock.monotonic() >= deadline:
-            raise LaunchError(
+            raise NotServing(
                 f"socket {instance.socket} not serving after {timeout}s ({last}); app log:\n{instance.log_tail()}"
             )
         try:

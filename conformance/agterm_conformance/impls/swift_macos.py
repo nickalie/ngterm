@@ -50,8 +50,8 @@ BUNDLE_DIR = "app"
 VERSION_KEY = "CFBundleShortVersionString"
 COMMIT_KEY = "GitCommit"
 # Sparkle's answer to its question "Check for updates automatically?", in the argument domain that its defaults read.
-# Without it, every launch after the account's first one shows that window first, and AppKit then counts it as the
-# launch window: SwiftUI opens none and the socket is never bound (conformance/docs/spike-macos.md). An edit of the
+# Without it, every launch after the account's first one asks, and when that window comes first AppKit counts it as the
+# launch window: SwiftUI then opens none and the socket is never bound (conformance/docs/spike-macos.md). An edit of the
 # bundle copy's Info.plist breaks its code signature, and the kernel kills the app at exec.
 ANSWER_UPDATE_QUESTION = ("-SUEnableAutomaticChecks", "NO")
 
@@ -302,7 +302,9 @@ class SwiftMacosAdapter(Adapter):
             info.pop(COMMIT_KEY, None)
         else:
             info[COMMIT_KEY] = commit
-        _write_plist(plist, info)
+        temporary = plist.with_name(f".{plist.name}.tmp")
+        temporary.write_bytes(plistlib.dumps(info))
+        os.replace(temporary, plist)
 
     def owns_session_host(self, instance: Instance, pid: int) -> bool:
         """`pid` runs the session host of this instance's own bundle copy for its `ZMX_DIR`, derived from a state dir
@@ -377,12 +379,6 @@ class SwiftMacosAdapter(Adapter):
             return False  # gone, or the pid now names another process
         _send_signal(pid, signum)
         return True
-
-
-def _write_plist(plist: Path, info: Mapping[str, Any]) -> None:
-    temporary = plist.with_name(f".{plist.name}.tmp")
-    temporary.write_bytes(plistlib.dumps(dict(info)))
-    os.replace(temporary, plist)
 
 
 def _onscreen_windows() -> list[str]:

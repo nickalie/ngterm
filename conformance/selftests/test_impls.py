@@ -1016,6 +1016,32 @@ def test_a_running_app_that_never_serves_is_diagnosed_before_its_stop(
     with pytest.raises(LaunchError, match="exited with 3"):
         Diagnosed(fake_bin).launch()
     assert alive == [True], "an app that exited has nothing on screen to diagnose"
+    monkeypatch.setenv("FAKE_APP_MODE", "refuse")
+    with pytest.raises(LaunchError, match="not ready"):
+        Diagnosed(fake_bin).launch()
+    assert alive == [True], "an app whose socket answers is not unserved"
+
+
+def test_a_diagnosis_that_fails_keeps_the_launch_error_and_stops_the_app(
+    roots: list[Path], fake_bin: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    spawned: list[subprocess.Popen[bytes]] = []
+    popen = subprocess.Popen
+
+    def recording(*args, **kwargs):  # type: ignore[no-untyped-def]
+        spawned.append(popen(*args, **kwargs))
+        return spawned[-1]
+
+    class Failing(UpstreamVocabularyAdapter):
+        def diagnose_unserved(self, instance: Instance) -> None:
+            raise UnicodeDecodeError("utf-8", b"\xff", 0, 1, "invalid start byte")
+
+    monkeypatch.setattr(base.subprocess, "Popen", recording)
+    monkeypatch.setenv("FAKE_APP_MODE", "silent")
+    with pytest.raises(LaunchError, match="not serving after") as raised:
+        Failing(fake_bin).launch(timeout=1.0)
+    assert any("diagnose_unserved failed: UnicodeDecodeError" in note for note in raised.value.__notes__)
+    assert spawned[0].returncode is not None
 
 
 def test_version_refused_during_launch_fails_the_launch(

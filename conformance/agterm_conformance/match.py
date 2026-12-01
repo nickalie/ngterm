@@ -222,12 +222,12 @@ def find_session(source: Any, session_id: str) -> Mapping[str, Any]:
 
 
 def presenters_read(source: Any, session_id: str, expected: Mapping[str, Any] | None) -> bool:
-    """Whether the session's `presenters` read `expected` in the keys it names, None for no `presenters`. A key it does
-    not name, such as `viewers` (agterm v0.43.0), does not count."""
+    """Whether the session's `presenters` read `expected`, None for no `presenters`. Only `viewers` (agterm v0.43.0)
+    does not count: an unexpected `presenter` does."""
     presenters = find_session(source, session_id).get("presenters")
     if expected is None or presenters is None:
         return presenters is expected
-    return {key: presenters.get(key) for key in expected} == dict(expected)
+    return {key: value for key, value in presenters.items() if key != "viewers"} == dict(expected)
 
 
 def held_interactions(source: Any, session_id: str) -> list[tuple[str, str]]:

@@ -928,7 +928,8 @@ class Cli:
 
     @property
     def vocabulary(self) -> Vocabulary:
-        """The instance's names for the `ngtermctl live` group and its texts."""
+        """The instance's names for the `ngtermctl live` group and its texts. Requests send `cmd` as given, except
+        `remote_origin.ssh_bound_request`, which maps a `live.*` name itself."""
         return self.instance.vocabulary
 
     def __call__(self, *args: str, input: str | None = None, timeout: float = CLI_TIMEOUT) -> CliResult:

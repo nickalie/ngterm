@@ -266,13 +266,24 @@ def _presenting(presenters: dict | None) -> dict:
         ({"mirrors": 2, "viewers": 2}, {"mirrors": 1}, False),
         ({"mirrors": 0, "viewers": 0}, {"mirrors": 0, "presenter": True}, False),
         ({"mirrors": 0, "presenter": True, "viewers": 0}, {"mirrors": 0, "presenter": True}, True),
+        ({"mirrors": 1, "presenter": True}, {"mirrors": 1}, False),
         (None, None, True),
         ({"mirrors": 1}, None, False),
         (None, {"mirrors": 1}, False),
     ],
-    ids=["extra-key", "exact", "other-count", "named-key-absent", "two-keys", "none", "not-none", "absent"],
+    ids=[
+        "extra-key",
+        "exact",
+        "other-count",
+        "named-key-absent",
+        "two-keys",
+        "unexpected-presenter",
+        "none",
+        "not-none",
+        "absent",
+    ],
 )
-def test_presenters_read_compares_the_named_keys(presenters: dict | None, expected: dict | None, read: bool) -> None:
+def test_presenters_read_ignores_only_viewers(presenters: dict | None, expected: dict | None, read: bool) -> None:
     assert presenters_read(_presenting(presenters), "s1", expected) is read
 
 

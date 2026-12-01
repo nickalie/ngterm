@@ -469,3 +469,25 @@ def test_through_a_real_sshd_a_login_answers_for_the_origin_and_a_severed_link_d
         assert stdout == "again\n", stderr
     finally:
         started.stop()
+
+
+@pytest.mark.parametrize(
+    ("cmd", "sent"),
+    [("live.attach", "zmx.attach"), ("zmx.attach", "zmx.attach"), ("session.split", "session.split")],
+    ids=["live", "already-mapped", "other-group"],
+)
+def test_ssh_bound_request_sends_the_instance_s_own_name(cmd: str, sent: str) -> None:
+    from types import SimpleNamespace
+
+    from agterm_conformance.impls.swift_macos import UPSTREAM
+
+    payloads: list[tuple[dict, float]] = []
+
+    class Recording:
+        def send(self, payload: dict, timeout: float) -> str:
+            payloads.append((payload, timeout))
+            return "response"
+
+    ctl = SimpleNamespace(vocabulary=UPSTREAM, instance=SimpleNamespace(client=Recording))
+    assert remote_origin.ssh_bound_request(ctl, cmd, "s1", host="origin") == "response"
+    assert payloads == [({"cmd": sent, "target": "s1", "args": {"host": "origin"}}, remote_origin.SSH_BOUND_REPLY)]
