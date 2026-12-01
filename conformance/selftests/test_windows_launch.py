@@ -103,10 +103,14 @@ def test_an_app_ignoring_the_sessions_end_is_ended_and_reported(
     monkeypatch.setenv("FAKE_APP_MODE", "ignore-term")
     monkeypatch.setattr(base, "STOP_TIMEOUT", 1.0)
     instance = adapter.launch()
-    with pytest.raises(StopError, match="did not exit within 1.0s of the session's end; ended by its pid"):
+    with pytest.raises(StopError, match="did not exit within 1.0s of the session's end; ended by its pid; thread stacks in"):
         adapter.stop(instance)
     assert instance.process.poll() is not None
     assert (instance.state_dir / "fake-signals").read_text() == "ENDSESSION\n"
+    log = instance.log.read_text(errors="replace")
+    assert f"--- conformance: pid {instance.pid} did not exit within 1.0s of the session's end; its threads:" in log
+    # the runner images carry the SDK's debugger; a machine without it says so in the log
+    assert ("ntdll!" in log) if winproc.cdb_path() else ("cdb.exe is not installed" in log)
 
 
 def test_an_app_without_its_quit_window_is_ended_and_reported(

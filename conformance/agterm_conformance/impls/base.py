@@ -1546,7 +1546,7 @@ def _end_windows_app(instance: Instance) -> str | None:
     """The Windows quit: the session's end asked of the app's quit window (`winproc.ask_to_end`), SIGTERM's
     counterpart for a GUI process, which takes no console Ctrl event, or Ctrl+Break to an app on a console of its own
     (`Instance.console_quit`). An app without either, or still running STOP_TIMEOUT after it, is ended by its pid and
-    reported (no thread snapshot or core: Windows writes neither)."""
+    reported; an app that outlived its quit gets its threads' stacks (`winproc.thread_stacks`) into its log first."""
     process = instance.process
     asked = False
     unsent = None
@@ -1565,12 +1565,13 @@ def _end_windows_app(instance: Instance) -> str | None:
             if clock.monotonic() >= deadline:
                 break
             threading.Event().wait(POLL_INTERVAL)
+    snapshot = None
     if asked:
         try:
             clock.wait_process(process, STOP_TIMEOUT)
             return None
         except subprocess.TimeoutExpired:
-            pass
+            snapshot = winproc.thread_stacks(process.pid)
     process.kill()
     llvm_profiles.record_lost(process.pid, process.args[0], "stop: ended by its pid (TerminateProcess)")
     try:
@@ -1585,7 +1586,16 @@ def _end_windows_app(instance: Instance) -> str | None:
         why = f"took no Ctrl+Break on its console ({unsent})"
     else:
         why = f"showed no {instance.quit_window_class or 'quit'} window to ask the quit of"
-    return f"pid {process.pid} {why}; ended by its pid{outlived} (Windows writes no thread snapshot or core)"
+    if snapshot is None:
+        return f"pid {process.pid} {why}; ended by its pid{outlived}"
+    header = f"--- conformance: pid {process.pid} {why}; its threads:\n"
+    try:
+        with open(instance.log, "a", errors="replace") as sink:
+            sink.write(header + snapshot)
+        written, unwritten = f"thread stacks in {instance.log}", ""
+    except OSError as error:
+        written, unwritten = f"thread stacks not written to {instance.log} ({error}), below", f"\n{snapshot}"
+    return f"pid {process.pid} {why}; ended by its pid{outlived}; {written}{unwritten}"
 
 
 def reap_process_tree(instance: Instance) -> None:

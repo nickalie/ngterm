@@ -429,6 +429,42 @@ def run_held(argv: Sequence[str], env: dict[str, str], stdin: int | None) -> int
     return process.wait()
 
 
+# The console debugger of the Windows SDK's Debugging Tools, where the SDK installs it (the runner images carry it).
+_CDB_DIRS = ("Windows Kits/10/Debuggers/x64", "Windows Kits/10/Debuggers/arm64")
+CDB_TIMEOUT = 60.0
+
+
+def cdb_path() -> str | None:
+    """The SDK's `cdb.exe`, if this machine has it."""
+    for base in (os.environ.get("ProgramFiles(x86)"), os.environ.get("ProgramFiles")):
+        for sub in _CDB_DIRS:
+            if base and os.path.isfile(candidate := os.path.join(base, sub, "cdb.exe")):
+                return candidate
+    return None
+
+
+def thread_stacks(pid: int, symbols: Sequence[str] = ()) -> str:
+    """Best effort: each thread's call stack of process `pid`, read by `cdb` without stopping or ending the process (a
+    noninvasive attach), with the PDBs in the `symbols` directories. Why not, when it cannot."""
+    from agterm_conformance import clock
+
+    cdb = cdb_path()
+    if cdb is None:
+        return "no thread stacks: the Windows SDK's cdb.exe is not installed\n"
+    path = ";".join([*symbols, os.path.dirname(image_path(pid) or "") or "."])
+    try:
+        done = clock.run(
+            [cdb, "-pv", "-p", str(pid), "-y", path, "-lines", "-c", "~*kn 60; qd"],
+            CDB_TIMEOUT,
+            stdin=subprocess.DEVNULL,
+            capture_output=True,
+            text=True,
+            errors="replace",
+        )
+    except (OSError, subprocess.TimeoutExpired) as error:
+        return f"no thread stacks: cdb did not run ({error})\n"
+    return done.stdout + done.stderr
+
 if sys.platform == "win32":
 
     class _BasicLimits(ctypes.Structure):
