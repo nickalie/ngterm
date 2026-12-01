@@ -6,7 +6,7 @@ use std::rc::Rc;
 
 use ngterm_proto::command::SessionCmd;
 use ngterm_proto::{Args, Command, Response};
-use serde_json::json;
+use serde_json::{Value, json};
 use uuid::Uuid;
 
 use super::{Fixture, UNKNOWN, answered_affected, answered_id, args, core_over, failure, send, wire};
@@ -345,6 +345,11 @@ fn close_batch_of_one_session_closes_it_and_answers_its_id() {
     assert_eq!(fixture.order(fixture.workspace), [fixture.sessions[1]]);
 }
 
+/// The newest Open Recent entry's id, the one a close just wrote.
+fn newest_recent(fixture: &Fixture) -> Option<String> {
+    fixture.store().recent_closed_items().first().map(|item| wire(item.id))
+}
+
 fn undoable(on: bool, targets: Option<&[&str]>) -> Args {
     args(|a| {
         a.undoable = Some(on);
@@ -365,9 +370,13 @@ fn undoable_single_close_is_soft_while_grace_undo_is_on() {
         let mut fixture = Fixture::with_settings(1, grace(enabled));
         let closing = fixture.sessions[1];
         let response = fixture.session(SessionCmd::Close, Some(&wire(closing)), undoable(true, None));
+        let undo = fixture.store().pending_close_id(closing).map(wire);
         assert_eq!(
             serde_json::to_value(&response).unwrap(),
-            json!({"ok": true, "result": {"id": wire(closing), "undoable": true, "closed": [wire(closing)]}}),
+            json!({"ok": true, "result": {
+                "id": wire(closing), "undoable": true, "closed": [wire(closing)],
+                "recentID": newest_recent(&fixture), "undoID": undo,
+            }}),
             "{enabled:?}"
         );
         assert!(fixture.store().session(closing).is_none());
@@ -384,7 +393,9 @@ fn undoable_single_close_is_hard_and_says_so_when_grace_undo_is_off() {
     let response = fixture.session(SessionCmd::Close, Some(&wire(closing)), undoable(true, None));
     assert_eq!(
         serde_json::to_value(&response).unwrap(),
-        json!({"ok": true, "result": {"id": wire(closing), "undoable": false, "closed": [wire(closing)]}})
+        json!({"ok": true, "result": {
+            "id": wire(closing), "undoable": false, "closed": [wire(closing)], "recentID": newest_recent(&fixture),
+        }})
     );
     assert!(fixture.store().session(closing).is_none());
     assert!(fixture.store().pending_close_session(closing).is_none());
@@ -398,7 +409,7 @@ fn plain_single_close_stays_hard_without_an_undoable_answer() {
         let response = fixture.session(SessionCmd::Close, Some(&wire(closing)), request);
         assert_eq!(
             serde_json::to_value(&response).unwrap(),
-            json!({"ok": true, "result": {"id": wire(closing), "closed": [wire(closing)]}})
+            json!({"ok": true, "result": {"id": wire(closing), "closed": [wire(closing)], "recentID": newest_recent(&fixture)}})
         );
         assert!(fixture.store().pending_close_session(closing).is_none());
     }
@@ -409,9 +420,12 @@ fn a_batch_deduplicated_to_one_target_honors_undoable() {
     let mut fixture = Fixture::new(1);
     let closing = wire(fixture.sessions[0]);
     let response = fixture.session(SessionCmd::Close, None, undoable(true, Some(&[&closing, &closing])));
+    let undo = fixture.store().pending_close_id(fixture.sessions[0]).map(wire);
     assert_eq!(
         serde_json::to_value(&response).unwrap(),
-        json!({"ok": true, "result": {"id": closing, "undoable": true, "closed": [closing]}})
+        json!({"ok": true, "result": {
+            "id": closing, "undoable": true, "closed": [closing], "recentID": newest_recent(&fixture), "undoID": undo,
+        }})
     );
     assert!(fixture.store().pending_close_session(fixture.sessions[0]).is_some());
 }
@@ -422,11 +436,13 @@ fn undoable_batch_reports_whether_the_group_stayed_undoable() {
         let mut fixture = Fixture::with_settings(2, grace(enabled));
         let [first, last] = [0, 2].map(|at| wire(fixture.sessions[at]));
         let response = fixture.session(SessionCmd::Close, None, undoable(true, Some(&[&first, &last])));
-        assert_eq!(
-            serde_json::to_value(&response).unwrap(),
-            json!({"ok": true, "result": {"affected": 2, "undoable": stays, "closed": [first, last]}}),
-            "{enabled:?}"
-        );
+        let undo = fixture.store().pending_close_id(fixture.sessions[0]).map(wire);
+        assert_eq!(undo.is_some(), stays, "{enabled:?}");
+        let mut expected = json!({"ok": true, "result": {"affected": 2, "undoable": stays, "closed": [first, last]}});
+        if let Some(undo) = undo {
+            expected["result"]["undoID"] = json!(undo);
+        }
+        assert_eq!(serde_json::to_value(&response).unwrap(), expected, "{enabled:?}");
         assert_eq!(fixture.order(fixture.workspace), [fixture.sessions[1]]);
         assert_eq!(fixture.store().pending_close_summary().is_some(), stays, "{enabled:?}");
     }
@@ -448,6 +464,90 @@ fn undoable_empty_batch_is_refused_before_anything_closes() {
         failure("session.close requires at least one --target")
     );
     assert_eq!(fixture.order(fixture.workspace), fixture.sessions);
+}
+
+/// Upstream's `testASingleCloseAnswersTheRecentClosedEntryItWroteAndABatchNone`.
+#[test]
+fn a_single_close_answers_the_recent_entry_it_wrote_and_a_batch_none() {
+    let mut fixture = Fixture::new(3);
+    let [hard, soft, first, second] = [0, 1, 2, 3].map(|at| wire(fixture.sessions[at]));
+    let hard_reply = fixture.session(SessionCmd::Close, Some(&hard), Args::default());
+    let hard_entry = newest_recent(&fixture);
+    let soft_reply = fixture.session(SessionCmd::Close, Some(&soft), undoable(true, None));
+    let soft_entry = newest_recent(&fixture);
+    let batch = fixture.session(SessionCmd::Close, None, targets(&[&first, &second]));
+
+    let recent_of = |response: &Response| response.result.as_ref().unwrap().get("recentID").cloned();
+    assert!(hard_entry.is_some());
+    assert_ne!(soft_entry, hard_entry);
+    assert_eq!(recent_of(&hard_reply), hard_entry.map(Value::from));
+    assert_eq!(recent_of(&soft_reply), soft_entry.map(Value::from));
+    assert_eq!(recent_of(&batch), None);
+}
+
+// MARK: - session.undo
+
+fn undo(fixture: &mut Fixture, target: Option<&str>) -> Response {
+    fixture.session(SessionCmd::Undo, target, Args::default())
+}
+
+/// Upstream's `undoNeedsTheUndoIDAndAHostWithoutUndoRefusesIt`, on a host that keeps undo.
+#[test]
+fn undo_needs_the_undo_id_a_close_answered() {
+    let mut fixture = Fixture::new(1);
+    for target in [None, Some("active"), Some("ACTIVE"), Some("  ")] {
+        assert_eq!(
+            undo(&mut fixture, target),
+            failure("session.undo requires --target with the undo id a close answered"),
+            "{target:?}"
+        );
+    }
+    assert_eq!(undo(&mut fixture, Some(" u1 ")), failure("invalid undo id: u1"));
+    assert_eq!(
+        undo(&mut fixture, Some(&wire(Uuid::new_v4()))),
+        failure("the close is no longer undoable")
+    );
+    assert_eq!(fixture.order(fixture.workspace), fixture.sessions);
+}
+
+#[test]
+fn undo_brings_back_the_close_its_id_names_once() {
+    let mut fixture = Fixture::new(2);
+    let [first, second] = [0, 2].map(|at| wire(fixture.sessions[at]));
+    let older = fixture.session(SessionCmd::Close, Some(&first), undoable(true, None));
+    let newer = fixture.session(SessionCmd::Close, Some(&second), undoable(true, None));
+    let undo_id = |response: &Response| response.result.as_ref().unwrap()["undoID"].as_str().unwrap().to_owned();
+    let (older, newer) = (undo_id(&older), undo_id(&newer));
+    assert_ne!(older, newer);
+
+    let reply = undo(&mut fixture, Some(&older.to_lowercase()));
+    assert_eq!(
+        serde_json::to_value(&reply).unwrap(),
+        json!({"ok": true, "result": {"id": older}})
+    );
+    assert_eq!(fixture.order(fixture.workspace), fixture.sessions[..2]);
+    assert!(
+        fixture.store().pending_close_session(fixture.sessions[2]).is_some(),
+        "the newer close stays pending"
+    );
+    assert!(
+        !fixture
+            .store()
+            .recent_closed_items()
+            .iter()
+            .any(|item| wire(item.id) == older),
+        "the undone close's Open Recent entry goes"
+    );
+    assert_eq!(
+        undo(&mut fixture, Some(&older)),
+        failure("the close is no longer undoable")
+    );
+
+    fixture.store_mut().unwrap().finalize_all_pending_closes();
+    assert_eq!(
+        undo(&mut fixture, Some(&newer)),
+        failure("the close is no longer undoable")
+    );
 }
 
 // MARK: - session.select and session.go

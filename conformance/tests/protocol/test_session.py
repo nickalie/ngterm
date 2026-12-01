@@ -2,6 +2,8 @@
 The module shares one instance, so every test builds the sessions it needs and reads the rest of the tree
 relative to what is already there."""
 
+import re
+
 import pytest
 from agterm_conformance.match import (
     ANY,
@@ -19,6 +21,7 @@ from agterm_conformance.match import (
 )
 
 UNKNOWN = "zzz"
+UUID_RE = re.compile(r"[0-9A-Fa-f]{8}-[0-9A-Fa-f]{4}-[0-9A-Fa-f]{4}-[0-9A-Fa-f]{4}-[0-9A-Fa-f]{12}")
 
 
 def _window(ctl):
@@ -33,6 +36,17 @@ def _new(ctl, **args):
 def _new_workspace(ctl, sessions=0):
     wid = assert_ok(ctl.request("workspace.new"))["id"]
     return wid, [_new(ctl, workspace=wid) for _ in range(sessions)]
+
+
+def _recent_id(ctl, sid):
+    """The newest Recent Closed entry that restores `sid` first: the one a close of it just wrote."""
+    return next(item["id"] for item in assert_ok(ctl.request("recent.list"))["recent"] if item["sessionIDs"][:1] == [sid])
+
+
+def _undo_id(receipt):
+    """An undoable close's undo id: present, and a UUID."""
+    assert UUID_RE.fullmatch(receipt.get("undoID", "")), receipt
+    return receipt["undoID"]
 
 
 def _node(ctl, sid):
@@ -221,10 +235,12 @@ def test_close_undoable_keeps_the_running_shell_for_reopen(ctl):
     assert_ok(ctl.request("session.type", sid, text="echo undoable-$((40+2))\n"))
     ctl.wait_text(sid, r"(?m)^undoable-42$")
 
-    assert assert_ok(ctl.request("session.close", sid, undoable=True)) == {"id": sid, "undoable": True, "closed": [sid]}
+    receipt = assert_ok(ctl.request("session.close", sid, undoable=True))
     assert sid not in session_ids(ctl.tree())
 
     (entry,) = [item for item in assert_ok(ctl.request("recent.list"))["recent"] if item["sessionIDs"] == [sid]]
+    undo = _undo_id(receipt)
+    assert receipt == {"id": sid, "undoable": True, "closed": [sid], "recentID": entry["id"], "undoID": undo}
     assert_ok(ctl.request("recent.open", entry["id"]))
     assert sid in session_ids(ctl.tree())
     ctl.wait_text(sid, r"(?m)^undoable-42$")
@@ -237,7 +253,7 @@ def test_close_undoable_is_hard_and_says_so_when_undo_is_off(launch):
     seeded = launch(settings={"closeGraceUndoEnabled": False})
     sid = _new(seeded)
     receipt = assert_ok(seeded.request("session.close", sid, undoable=True))
-    assert receipt == {"id": sid, "undoable": False, "closed": [sid]}
+    assert receipt == {"id": sid, "undoable": False, "closed": [sid], "recentID": _recent_id(seeded, sid)}
     assert sid not in session_ids(seeded.tree())
 
 
@@ -246,7 +262,7 @@ def test_close_undoable_is_hard_and_says_so_when_undo_is_off(launch):
 def test_close_undoable_batch_reports_whether_the_group_stayed_undoable(ctl, launch):
     wid, (first, keep, last) = _new_workspace(ctl, sessions=3)
     result = assert_ok(ctl.request("session.close", targets=[first, last], undoable=True))
-    assert result == {"affected": 2, "undoable": True, "closed": [first, last]}
+    assert result == {"affected": 2, "undoable": True, "closed": [first, last], "undoID": _undo_id(result)}
     assert session_ids(ctl.tree(), wid) == [keep]
 
     seeded = launch(settings={"closeGraceUndoEnabled": False})
@@ -260,7 +276,8 @@ def test_close_undoable_batch_reports_whether_the_group_stayed_undoable(ctl, lau
 @pytest.mark.covers("session.close", "field:result.affected")
 def test_plain_close_carries_no_undoable(ctl):
     wid, (single, first, last, keep) = _new_workspace(ctl, sessions=4)
-    assert assert_ok(ctl.request("session.close", single)) == {"id": single, "closed": [single]}
+    receipt = assert_ok(ctl.request("session.close", single))
+    assert receipt == {"id": single, "closed": [single], "recentID": _recent_id(ctl, single)}
     batch = assert_ok(ctl.request("session.close", targets=[first, last], undoable=False))
     assert batch == {"affected": 2, "closed": [first, last]}
     assert session_ids(ctl.tree(), wid) == [keep]

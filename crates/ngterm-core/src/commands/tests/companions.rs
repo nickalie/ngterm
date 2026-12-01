@@ -329,8 +329,17 @@ fn an_undoable_close_of_a_parent_counts_its_group_and_one_undo_brings_it_back() 
         args(|a| a.undoable = Some(true)),
     );
 
-    let receipt =
-        json!({"id": wire(parent), "affected": 3, "undoable": true, "closed": wires(&[parent, first, second])});
+    let recent = fixture.store().recent_closed_items()[0].id;
+    let undo = fixture.store().pending_close_id(parent).unwrap();
+    assert_eq!(
+        fixture.store().pending_close_id(second),
+        Some(undo),
+        "one record holds the group"
+    );
+    let receipt = json!({
+        "id": wire(parent), "affected": 3, "undoable": true, "closed": wires(&[parent, first, second]),
+        "recentID": wire(recent), "undoID": wire(undo),
+    });
     assert_eq!(
         serde_json::to_value(&response).unwrap(),
         json!({"ok": true, "result": receipt})

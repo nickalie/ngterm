@@ -1037,6 +1037,19 @@ impl AppStore {
     /// with its companions, last first, and its one Open Recent entry carries them; a companion of its own that a
     /// soft close parked can no longer be undone, having no parent to come back under.
     pub fn close_session(&mut self, id: Uuid) -> Option<Session> {
+        self.close_session_as(id, Uuid::new_v4())
+    }
+
+    /// [`AppStore::close_session`] answering the id of the Open Recent entry it wrote; `None` when it wrote none (no such
+    /// session, or one that is not persistable).
+    pub fn close_session_recording(&mut self, id: Uuid) -> Option<Uuid> {
+        let recorded = self.session(id).is_some_and(Session::is_persistable);
+        let entry = Uuid::new_v4();
+        self.close_session_as(id, entry)?;
+        recorded.then_some(entry)
+    }
+
+    fn close_session_as(&mut self, id: Uuid, entry: Uuid) -> Option<Session> {
         let companions: Vec<Uuid> = self.companions(id).into_iter().map(Session::id).collect();
         // released first, so no companion writes a page its viewer holds, as the parent writes none
         for companion in &companions {
@@ -1047,19 +1060,19 @@ impl AppStore {
         for companion in companions.iter().rev() {
             self.close_one_session(*companion, None);
         }
-        let removed = self.close_one_session(id, Some(recorded));
+        let removed = self.close_one_session(id, Some((recorded, entry)));
         // a converted companion can still own a companion parked under it before the conversion
         let parents: Vec<Uuid> = std::iter::once(id).chain(companions).collect();
         self.finalize_parked_companions(&parents);
         removed
     }
 
-    /// One session's hard close: with `recorded`, its Open Recent entry holding those written companions; `None` records
-    /// nothing (a companion riding its parent's entry).
+    /// One session's hard close: with `recorded`, its Open Recent entry under that id holding those written companions;
+    /// `None` records nothing (a companion riding its parent's entry).
     pub(super) fn close_one_session(
         &mut self,
         id: Uuid,
-        recorded: Option<Vec<crate::persist::SessionSnapshot>>,
+        recorded: Option<(Vec<crate::persist::SessionSnapshot>, Uuid)>,
     ) -> Option<Session> {
         let at = self.location(id)?;
         self.release_leaving_session(id);
@@ -1074,8 +1087,8 @@ impl AppStore {
             workspace_index: at.workspace,
             session_index: at.session,
         };
-        if let Some(companions) = recorded {
-            self.record_recent_closed_group(&removed, companions, &place, Uuid::new_v4());
+        if let Some((companions, entry)) = recorded {
+            self.record_recent_closed_group(&removed, companions, &place, entry);
         }
         removed.teardown_surfaces();
         // the session is gone, and its rendered text and live-session daemons with it

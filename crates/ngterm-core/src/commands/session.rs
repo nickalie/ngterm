@@ -85,6 +85,7 @@ pub(crate) fn dispatch(core: &mut Core, cmd: SessionCmd, request: &Request) -> O
         | SessionCmd::CompanionPageAttach
         | SessionCmd::Collapse
         | SessionCmd::Expand => super::companions::dispatch(core, cmd, request),
+        SessionCmd::Undo => super::recent::undo_close(core, target),
         other => Err(ControlError::NotSupported(Command::Session(other))),
     }
 }
@@ -192,7 +193,8 @@ fn duplicate_in(store: &mut AppStore, id: Uuid, home: &str) -> Outcome {
 /// `session.close`: the target alone closes for good, unless `undoable` gives it the close chord's grace while
 /// close-grace undo is on (the default); a `targets` batch of two or more is one undoable soft close while close-grace
 /// undo is on, else each closes for good. A batch answers how many it closed; every target must resolve before
-/// anything closes. With `undoable` every reply carries whether the close was left undoable
+/// anything closes. With `undoable` every reply carries whether the close was left undoable, and a close left undoable
+/// its `undoID`
 /// (`ControlServer+SessionClose.swift`). Upstream's refusal of `undoable` by an older host has no target here: one
 /// dispatcher serves the app and `ngterm-headless`.
 ///
@@ -229,6 +231,11 @@ fn close(core: &mut Core, target: Option<&str>, args: &Args) -> Outcome {
     };
     let mut result = with_affected(closed.len());
     result.undoable = undoable.then_some(grace_undo && !closed.is_empty());
+    result.undo_id = closed
+        .first()
+        .filter(|_| undoable && grace_undo)
+        .and_then(|first| store.pending_close_id(*first))
+        .map(uuid_string);
     result.closed = Some(closed.into_iter().map(uuid_string).collect());
     Ok(result)
 }
@@ -269,7 +276,8 @@ fn terminate(core: &mut Core, target: Option<&str>, args: &Args) -> Outcome {
 }
 
 /// One resolved session's close: soft as the close chord's when `undoable` asks and grace undo is on, else for good. A
-/// parent's group count rides `affected`; a lone session keeps the bare receipt.
+/// parent's group count rides `affected`; a lone session keeps the bare receipt. The reply names the Open Recent entry
+/// the close wrote (`recentID`), and a soft close the pending record `session.undo` takes (`undoID`).
 fn close_one(store: &mut AppStore, id: Uuid, undoable: bool, grace_undo: bool) -> Outcome {
     let closing = closing_group(store, &[id]);
     let mut result = with_id(id);
@@ -280,9 +288,11 @@ fn close_one(store: &mut AppStore, id: Uuid, undoable: bool, grace_undo: bool) -
         }
         result.undoable = Some(true);
         result.closed = Some(closing.into_iter().map(uuid_string).collect());
+        result.recent_id = store.pending_recent_id(id).map(uuid_string);
+        result.undo_id = store.pending_close_id(id).map(uuid_string);
         return Ok(result);
     }
-    store.close_session(id);
+    result.recent_id = store.close_session_recording(id).map(uuid_string);
     result.undoable = undoable.then_some(false);
     result.closed = Some(gone(store, closing).into_iter().map(uuid_string).collect());
     Ok(result)

@@ -269,6 +269,28 @@ impl AppStore {
             .collect()
     }
 
+    /// The Open Recent entry an undoable close wrote for session `id` (upstream's `pendingRecentID(ofClosedSession:)`);
+    /// `None` when it wrote none: a companion riding its parent's entry, a session that is not persistable, or one no
+    /// session close holds.
+    #[must_use]
+    pub fn pending_recent_id(&self, id: Uuid) -> Option<Uuid> {
+        self.pending.records.iter().find_map(|(_, record)| match record {
+            PendingCloseRecord::Sessions(close) => close
+                .sessions
+                .iter()
+                .find(|member| member.session.id() == id)
+                .filter(|member| member.session.is_persistable())
+                .map(|member| member.recent_id),
+            PendingCloseRecord::Workspace(_) => None,
+        })
+    }
+
+    /// The pending close holding session `id`, the undo id `session.undo` takes (upstream's `pendingCloseID(ofSession:)`).
+    #[must_use]
+    pub fn pending_close_id(&self, id: Uuid) -> Option<Uuid> {
+        self.pending_close_id_containing_session(id)
+    }
+
     /// The newest pending close holding session `id`.
     pub(crate) fn pending_close_id_containing_session(&self, id: Uuid) -> Option<Uuid> {
         self.pending.newest_where(|record| record.holds_session(id))

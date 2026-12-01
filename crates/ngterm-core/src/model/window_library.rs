@@ -674,6 +674,14 @@ impl WindowLibrary {
         }
     }
 
+    /// Undoes the pending close `record` in the open window holding it (upstream's `undoPendingClose(_:)`); false when no
+    /// open window holds it: its grace ended, or it was undone already.
+    pub fn undo_pending_close(&mut self, record: Uuid) -> bool {
+        self.stores
+            .values_mut()
+            .any(|store| store.undo_pending_close(Some(record)))
+    }
+
     /// The open window holding `session`, in its tree or in a pending close, in window order.
     #[must_use]
     pub fn window_holding_session(&self, session: Uuid) -> Option<Uuid> {

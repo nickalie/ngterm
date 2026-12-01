@@ -31,6 +31,12 @@ pub const NO_RECENT_ITEMS: &str = "no recently closed items";
 /// `ControlServer.companionWithoutParentError`).
 pub const COMPANION_WITHOUT_PARENT: &str = "parent session is not open or in Recent Closed";
 
+/// `session.undo`'s refusal without an undo id (upstream's `dispatchRecentCommand`).
+pub const UNDO_NEEDS_TARGET: &str = "session.undo requires --target with the undo id a close answered";
+
+/// `session.undo`'s refusal once the grace ended or the close was undone (upstream's `AppStore.closeNoLongerUndoable`).
+pub const CLOSE_NO_LONGER_UNDOABLE: &str = "the close is no longer undoable";
+
 /// The Unix epoch's distance from Foundation's reference date, in seconds (`timeIntervalSince1970` minus
 /// `timeIntervalSinceReferenceDate`).
 const UNIX_TO_REFERENCE: f64 = 978_307_200.0;
@@ -61,6 +67,23 @@ pub(crate) fn dispatch(
             }
         }
     }
+}
+
+/// `session.undo`: undoes the pending close an undoable close answered as its `undoID`, in whichever window holds it
+/// (upstream's `ControlServer.undoClose`); one already final is refused. The reply names the undo id.
+pub(crate) fn undo_close(core: &mut Core, target: Option<&str>) -> Result<ControlResult, ControlError> {
+    let undo_id = target
+        .map(str::trim)
+        .filter(|target| !target.is_empty() && !target.eq_ignore_ascii_case(crate::resolve::ACTIVE))
+        .ok_or_else(|| ControlError::rejected(UNDO_NEEDS_TARGET))?;
+    let record = Uuid::parse_str(undo_id).map_err(|_| ControlError::rejected(format!("invalid undo id: {undo_id}")))?;
+    if !core.library.undo_pending_close(record) {
+        return Err(ControlError::rejected(CLOSE_NO_LONGER_UNDOABLE));
+    }
+    Ok(ControlResult {
+        id: Some(uuid_string(record)),
+        ..ControlResult::default()
+    })
 }
 
 /// One entry as `recent.list` reports it (upstream's `ControlRecentItem.init(_:)`): a session entry names its parent

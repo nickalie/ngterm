@@ -1044,7 +1044,6 @@ mod tests {
         let mut core = core();
         let before = core.dispatch(&Request::new(Command::Tree));
         for name in [
-            "session.undo",
             "session.remote.new",
             "session.companion.move",
             "session.companion.promote",

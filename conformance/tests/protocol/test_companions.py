@@ -39,6 +39,11 @@ def _workspace(ctl, sessions=1):
     return wid, [assert_ok(ctl.request("session.new", workspace=wid, cwd="/tmp"))["id"] for _ in range(sessions)]
 
 
+def _recent_id(ctl, sid):
+    """The newest Recent Closed entry that restores `sid` first: the one a close of it just wrote."""
+    return next(item["id"] for item in assert_ok(ctl.request("recent.list"))["recent"] if item["sessionIDs"][:1] == [sid])
+
+
 def _companion(ctl, parent, **args):
     return assert_ok(ctl.request("session.companion.new", parent, noSelect=True, **args))["id"]
 
@@ -149,12 +154,13 @@ def test_closing_a_parent_closes_its_group(ctl):
     wid, (parent, after) = _workspace(ctl, sessions=2)
     first, second, third = _companion(ctl, parent), _companion(ctl, parent), _companion(ctl, parent)
     # closing a companion closes only it, with the bare receipt
-    assert assert_ok(ctl.request("session.close", third)) == {"id": third, "closed": [third]}
+    receipt = assert_ok(ctl.request("session.close", third))
+    assert receipt == {"id": third, "closed": [third], "recentID": _recent_id(ctl, third)}
     assert session_ids(ctl.tree(), wid) == [parent, first, second, after]
 
     cursor = ctl.events_baseline()
     receipt = assert_ok(ctl.request("session.close", parent))
-    assert receipt == {"id": parent, "affected": 3, "closed": [parent, first, second]}
+    assert receipt == {"id": parent, "affected": 3, "closed": [parent, first, second], "recentID": _recent_id(ctl, parent)}
     assert session_ids(ctl.tree(), wid) == [after]
     # each member announces its own close, the companions last first, then the parent
     read = ctl.request("events.read", run=cursor.run, after=str(cursor.after), kinds=["session.closed"])

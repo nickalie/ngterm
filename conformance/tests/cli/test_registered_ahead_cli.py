@@ -84,7 +84,6 @@ def test_help_lists_the_v045_subcommands_and_options(cli):
 @pytest.mark.parametrize(
     ("argv", "command", "stdin"),
     [
-        pytest.param(["session", "undo", "--target", "U1"], "session.undo", None, id="session-undo"),
         pytest.param(["session", "new", "--remote", "buildbox"], "session.remote.new", None, id="remote-new"),
         pytest.param(["session", "move", "--target", "COMPANION", "--parent", "OTHER"], "session.companion.move", None,
                      id="companion-move"),

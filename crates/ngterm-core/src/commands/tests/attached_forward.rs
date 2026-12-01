@@ -350,9 +350,15 @@ fn a_terminate_of_a_local_row_closes_it_as_a_close_does() {
         Some(&wire(local)),
         Args::default(),
     );
+    let recent = viewer
+        .fixture
+        .store()
+        .recent_closed_items()
+        .first()
+        .map(|item| wire(item.id));
     assert_eq!(
         response.result.unwrap(),
-        json!({"id": wire(local), "closed": [wire(local)]})
+        json!({"id": wire(local), "closed": [wire(local)], "recentID": recent})
     );
     assert!(viewer.fixture.store().session(local).is_none());
     let empty = viewer.fixture.send(
