@@ -74,6 +74,7 @@ mod session;
 mod session_info;
 mod session_picks;
 mod sidebar;
+mod status_clears;
 mod surface;
 mod text_changes;
 mod text_pages;

@@ -214,6 +214,8 @@ pub struct AppStore {
     pub(crate) ended_asks: Vec<super::ask::EndedAsk>,
     /// Changes to the slots a viewer holds since the core last took them ([`AppStore::take_remote_overlay_changes`]).
     pub(crate) remote_overlay_changes: Vec<super::remote_overlay::RemoteOverlayChange>,
+    /// Frames for attached rows' origins since the core last took them ([`AppStore::take_origin_frames`]).
+    pub(crate) origin_frames: Vec<(Uuid, crate::remote::frames::Body)>,
     /// The selected pane identities `pane.focused` diffs ([`AppStore::emit_pane_focus_changes`]).
     pub(crate) pane_focus: super::pane_focus::PaneFocusTracking,
     /// The rows attached from other machines that the snapshot this window was restored from listed and that have not
@@ -645,7 +647,7 @@ impl AppStore {
         }
         self.disable_focus_if_selection_outside_set(id);
         if let Some(id) = id {
-            self.clear_unseen(id);
+            self.mark_seen(id);
         }
         self.clear_auto_reset_indicator(id);
         self.clear_auto_reset_indicator(previous);
@@ -660,7 +662,7 @@ impl AppStore {
             .session(id)
             .is_some_and(|session| session.agent_indicator.auto_reset)
         {
-            self.set_agent_indicator(AgentIndicator::default(), id);
+            self.clear_status(id, crate::remote::status_clear::PresentationClearReason::Select);
         }
     }
 
@@ -684,6 +686,10 @@ impl AppStore {
             title.to_owned()
         };
         session.unseen_count += 1;
+        // the origin counts this notification too, so typing here may lower its badge again
+        if let Some(state) = session.remote_presentation.as_mut() {
+            state.arm_seen();
+        }
         let payload = EventPayload {
             name: Some(name),
             title: Some(effective.clone()),

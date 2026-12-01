@@ -6,9 +6,11 @@ use ngterm_proto::PickItem;
 use uuid::Uuid;
 
 use super::pane::StatusPane;
-use super::session::{AgentIndicator, AgentStatus};
+use super::session::{AgentIndicator, AgentStatus, Session};
 use super::store::AppStore;
 use crate::interrupt;
+use crate::remote::frames::{Body, PresentationPane};
+use crate::remote::status_clear::{PresentationClearReason, PresentationSeen, PresentationStatusClear};
 
 /// The silhouette a status glyph draws, per status in the settings or per call with `session.status --shape`;
 /// `circle` is what an unset one draws (upstream's `StatusShape`). The wire name is the public name the CLI, the
@@ -335,12 +337,87 @@ impl AppStore {
         cleared
     }
 
+    /// Ends a session's status by hand or by selection (upstream's `clearStatus`). An attached row also asks its origin,
+    /// whose answer is the same, so the glyph does not come back with the next snapshot.
+    pub fn clear_status(&mut self, id: Uuid, reason: PresentationClearReason) {
+        if self
+            .session(id)
+            .and_then(Session::remote_presentation)
+            .is_some_and(|state| state.status_bridged)
+        {
+            let clear = PresentationStatusClear {
+                reason: Some(reason),
+                pane: None,
+            };
+            self.queue_origin_frame(id, Body::StatusClear(clear));
+        }
+        self.set_agent_indicator(AgentIndicator::default(), id);
+    }
+
+    /// The origin's side of `status.clear` (upstream's `applyPresenterClear`): a keystroke clears what its pane owns
+    /// under this origin's `reset`, a selection clears an auto-reset status, a manual clear always clears. A clear
+    /// naming no pane of the session, or a reason this build does not know, changes nothing.
+    pub fn apply_presenter_clear(&mut self, clear: PresentationStatusClear, id: Uuid, reset: StatusReset) {
+        let Some(session) = self
+            .session(id)
+            .filter(|session| session.agent_indicator.status != AgentStatus::Idle)
+        else {
+            return;
+        };
+        let indicator = &session.agent_indicator;
+        let clears = match clear.reason {
+            None | Some(PresentationClearReason::Viewed) => false,
+            Some(PresentationClearReason::Manual) => true,
+            Some(PresentationClearReason::Select) => indicator.auto_reset,
+            Some(reason) => match (
+                reason.keystroke(),
+                clear.pane.and_then(|pane| session.status_pane_named(pane)),
+            ) {
+                (Some(keystroke), Some(pane)) => indicator.cleared_by(pane, keystroke, reset),
+                _ => false,
+            },
+        };
+        if clears {
+            self.set_agent_indicator(AgentIndicator::default(), id);
+        }
+    }
+
+    /// The origin's side of `status.seen` (upstream's `applyPresenterSeen`): a viewed session loses its badge, and
+    /// typing does when this origin's `badge_reset` says it does.
+    pub fn apply_presenter_seen(&mut self, seen: PresentationSeen, id: Uuid, badge_reset: StatusReset) {
+        let clears = match seen.reason {
+            Some(PresentationClearReason::Viewed) => true,
+            Some(reason) => reason
+                .keystroke()
+                .is_some_and(|keystroke| badge_reset.clears_badge(keystroke)),
+            None => false,
+        };
+        if clears {
+            self.clear_unseen(id);
+        }
+    }
+
     /// Text typed into `pane` of session `id` by `session.type`: the input a blocked agent waited for has arrived, so
     /// the pane-scoped clear runs with the text classified as a submit when it carries a newline and plain typing
     /// otherwise (upstream's `injectAsUserInput`). Empty text clears nothing.
     pub fn note_typed_input(&mut self, id: Uuid, pane: StatusPane, text: &str, reset: StatusReset) {
         if !text.is_empty() {
             self.clear_status_on_input(id, pane, interrupt::classify_text(text), reset);
+        }
+    }
+}
+
+impl Session {
+    /// This session's pane that `pane` names on the wire (upstream's `originPane(_:in:)`): the primary, the split while
+    /// it exists, or the scratch; `None` for an identity of no pane here.
+    fn status_pane_named(&self, pane: PresentationPane) -> Option<StatusPane> {
+        match pane {
+            PresentationPane::Scratch => Some(StatusPane::Scratch),
+            PresentationPane::Identity(identity) if identity == self.pane_identity => Some(StatusPane::Left),
+            PresentationPane::Identity(identity) if self.split.exists && self.split_pane_identity == Some(identity) => {
+                Some(StatusPane::Right)
+            }
+            PresentationPane::Identity(_) => None,
         }
     }
 }

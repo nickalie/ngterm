@@ -511,6 +511,8 @@ impl PresentationClient {
             Body::Ack
             | Body::PresenterAcquire
             | Body::LinkClick(_)
+            | Body::StatusClear(_)
+            | Body::StatusSeen(_)
             | Body::Input(_)
             | Body::AskResolve(_)
             | Body::AskRejected(_)
@@ -690,6 +692,7 @@ mod tests {
             shape: None,
             pane: None,
             changed_at: None,
+            auto_reset: None,
         }
     }
 

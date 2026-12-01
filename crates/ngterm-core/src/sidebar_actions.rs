@@ -12,8 +12,8 @@ use uuid::Uuid;
 use crate::Core;
 use crate::commands::ToggleMode;
 use crate::model::{
-    AgentIndicator, AppStore, CompanionOptions, FlaggedOrderPlacement, NewSession, NewSessionPlacement, SidebarMode,
-    TintChoice, TintParts,
+    AppStore, CompanionOptions, FlaggedOrderPlacement, NewSession, NewSessionPlacement, SidebarMode, TintChoice,
+    TintParts,
 };
 use crate::persist::settings::NewSessionPlacementSetting;
 use crate::remote::companions::RemoteCompanionRequest;
@@ -491,7 +491,7 @@ fn store_action(store: &mut AppStore, action: SidebarAction, grace: bool, tint_s
         }
         SidebarAction::ClearStatus(ids) => {
             for id in ids {
-                store.set_agent_indicator(AgentIndicator::default(), id);
+                store.clear_status(id, crate::remote::status_clear::PresentationClearReason::Manual);
             }
         }
         SidebarAction::MarkForAttention(ids) => return store.mark_for_attention(&ids) > 0,
@@ -592,7 +592,7 @@ mod tests {
     use ngterm_proto::{AppIdentity, Args, Command, PickItem, Request};
 
     use super::*;
-    use crate::model::{AgentStatus, WindowLibrary, Workspace};
+    use crate::model::{AgentIndicator, AgentStatus, WindowLibrary, Workspace};
     use crate::persist::AppSettings;
     use crate::{CoreConfig, CoreState};
 

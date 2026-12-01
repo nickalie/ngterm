@@ -585,6 +585,15 @@ impl WindowLibrary {
         closed
     }
 
+    /// Takes the frames queued for attached rows' origins since the last take, from every open store: a row whose
+    /// window closed has no stream left to send them on.
+    pub fn take_origin_frames(&mut self) -> Vec<(Uuid, crate::remote::frames::Body)> {
+        self.stores
+            .values_mut()
+            .flat_map(AppStore::take_origin_frames)
+            .collect()
+    }
+
     /// Shows the frontmost open window's sidebar and hides every other one's (auto-hide inactive sidebars).
     pub fn apply_inactive_window_sidebar_hiding(&mut self) {
         let Some(active) = self.active_window_id() else { return };

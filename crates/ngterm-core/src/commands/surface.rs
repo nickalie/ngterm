@@ -48,14 +48,24 @@ impl Core {
         }
     }
 
-    /// Clears the unseen badge for real input in a main or split pane. Delivered banners stay visible.
+    /// Clears the unseen badge for real input in a main or split pane. Delivered banners stay visible. An attached
+    /// row's origin also hears of the key, for its own badge.
     pub fn clear_badge_on_keystroke(&mut self, session: Uuid, token: &str, keystroke: StatusKeystroke) -> bool {
-        self.clear_badge(session, keystroke, |found| {
+        let in_pane = |found: &Session| {
             matches!(
                 found.pane_role_for_token(token),
                 Some(StatusPane::Left | StatusPane::Right)
             )
-        })
+        };
+        if self
+            .library()
+            .store_for_session(session)
+            .and_then(|store| store.session(session))
+            .is_some_and(in_pane)
+        {
+            self.forward_seen_keystroke(session, keystroke);
+        }
+        self.clear_badge(session, keystroke, in_pane)
     }
 
     /// Clears the unseen badge for a key a viewer typed into a main or split pane of `session`
@@ -101,6 +111,13 @@ impl Core {
             .session(session)
             .and_then(|found| found.pane_role_for_token(token))
         else {
+            return false;
+        };
+        // a bridged status is the origin's to clear, by its own rule
+        if self.forward_status_keystroke(session, pane, keystroke) {
+            return false;
+        }
+        let Some(store) = self.library_mut().store_for_session_mut(session) else {
             return false;
         };
         store.clear_status_on_input(session, pane, keystroke, reset)

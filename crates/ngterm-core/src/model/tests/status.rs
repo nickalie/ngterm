@@ -589,3 +589,155 @@ fn badge_reset_defaults_and_round_trips_independently_of_status_reset() {
         assert_eq!(serde_json::from_value::<AppSettings>(encoded).unwrap(), settings);
     }
 }
+
+// MARK: - clears and seens a presenter sends (#999)
+
+mod presenter {
+    use uuid::Uuid;
+
+    use super::{Blocked, Enter, FirstKey, Idle, Never, blocked_left_split_session, indicator, one_session, status};
+    use crate::model::{AgentIndicator, AgentStatus, AppStore, StatusPane};
+    use crate::remote::frames::PresentationPane;
+    use crate::remote::status_clear::{PresentationClearReason, PresentationSeen, PresentationStatusClear};
+
+    use PresentationClearReason::{Interrupt, Key, Manual, Select, Submit, Viewed};
+
+    fn blocked(auto_reset: bool) -> (AppStore, Uuid) {
+        let (mut store, id) = one_session();
+        store.set_agent_indicator(
+            AgentIndicator {
+                auto_reset,
+                ..indicator(Blocked, Some(StatusPane::Left))
+            },
+            id,
+        );
+        (store, id)
+    }
+
+    fn clear(reason: PresentationClearReason, pane: Option<PresentationPane>) -> PresentationStatusClear {
+        PresentationStatusClear {
+            reason: Some(reason),
+            pane,
+        }
+    }
+
+    fn primary(store: &AppStore, id: Uuid) -> PresentationPane {
+        PresentationPane::Identity(store.session(id).unwrap().pane_identity)
+    }
+
+    /// Upstream's `aPresenterKeystrokeClearsUnderTheOriginsReset`.
+    #[test]
+    fn a_presenter_keystroke_clears_under_the_origins_reset() {
+        for (reason, reset, cleared) in [
+            (Key, FirstKey, true),
+            (Key, Enter, false),
+            (Submit, Enter, true),
+            (Interrupt, Enter, true),
+            (Submit, Never, false),
+        ] {
+            let (mut store, id) = blocked(false);
+            let pane = Some(primary(&store, id));
+            store.apply_presenter_clear(clear(reason, pane), id, reset);
+            assert_eq!(status(&store, id).status == Idle, cleared, "{reason:?} {reset:?}");
+        }
+    }
+
+    /// Upstream's `aPresenterKeystrokeInAnotherPaneOrNoPaneOfTheSessionChangesNothing`.
+    #[test]
+    fn a_presenter_keystroke_in_another_pane_or_no_pane_of_the_session_changes_nothing() {
+        let (mut store, id) = blocked_left_split_session();
+        let split = Uuid::new_v4();
+        store.session_mut(id).unwrap().split_pane_identity = Some(split);
+        for pane in [
+            Some(PresentationPane::Identity(split)),
+            Some(PresentationPane::Identity(Uuid::new_v4())),
+            Some(PresentationPane::Scratch),
+            None,
+        ] {
+            store.apply_presenter_clear(clear(Submit, pane), id, FirstKey);
+        }
+        assert_eq!(status(&store, id).status, Blocked);
+    }
+
+    /// The split names its pane only while it exists: a closed split's identity clears nothing.
+    #[test]
+    fn a_presenter_keystroke_in_the_split_clears_what_the_split_owns() {
+        let (mut store, id) = one_session();
+        let split = Uuid::new_v4();
+        let session = store.session_mut(id).unwrap();
+        session.split.exists = true;
+        session.split_pane_identity = Some(split);
+        store.set_agent_indicator(indicator(Blocked, Some(StatusPane::Right)), id);
+        store.apply_presenter_clear(clear(Key, Some(PresentationPane::Identity(split))), id, FirstKey);
+        assert_eq!(status(&store, id).status, Idle);
+    }
+
+    /// Upstream's `aPresenterSelectionClearsOnlyAnAutoResetStatusAndAManualClearAlways`.
+    #[test]
+    fn a_presenter_selection_clears_only_an_auto_reset_status_and_a_manual_clear_always() {
+        let (mut store, id) = blocked(false);
+        let (mut auto, auto_id) = blocked(true);
+        store.apply_presenter_clear(clear(Select, None), id, FirstKey);
+        auto.apply_presenter_clear(clear(Select, None), auto_id, FirstKey);
+        assert_eq!(status(&store, id).status, Blocked);
+        assert_eq!(status(&auto, auto_id).status, Idle);
+
+        store.apply_presenter_clear(clear(Viewed, None), id, FirstKey);
+        assert_eq!(status(&store, id).status, Blocked);
+        store.apply_presenter_clear(clear(Manual, None), id, Never);
+        assert_eq!(status(&store, id).status, Idle);
+    }
+
+    /// Upstream's `aPresenterSeenLowersTheBadgeUnderTheOriginsBadgeReset`.
+    #[test]
+    fn a_presenter_seen_lowers_the_badge_under_the_origins_badge_reset() {
+        for (reason, reset, cleared) in [
+            (Viewed, Never, true),
+            (Key, FirstKey, true),
+            (Key, Enter, false),
+            (Submit, Enter, true),
+            (Key, Never, false),
+            (Manual, FirstKey, false),
+            (Select, FirstKey, false),
+        ] {
+            let (mut store, id) = blocked(false);
+            store.session_mut(id).unwrap().unseen_count = 2;
+            store.apply_presenter_seen(PresentationSeen { reason: Some(reason) }, id, reset);
+            assert_eq!(
+                store.session(id).unwrap().unseen_count == 0,
+                cleared,
+                "{reason:?} {reset:?}"
+            );
+        }
+    }
+
+    /// Upstream's `aClearOrSeenWithAnUnknownReasonChangesNothing`.
+    #[test]
+    fn a_clear_or_seen_with_an_unknown_reason_changes_nothing() {
+        let (mut store, id) = blocked(false);
+        store.session_mut(id).unwrap().unseen_count = 1;
+        let pane = Some(primary(&store, id));
+        store.apply_presenter_clear(PresentationStatusClear { reason: None, pane }, id, FirstKey);
+        store.apply_presenter_seen(PresentationSeen { reason: None }, id, FirstKey);
+        assert_eq!(status(&store, id).status, Blocked);
+        assert_eq!(store.session(id).unwrap().unseen_count, 1);
+    }
+
+    /// Upstream's `clearStatusOnALocalRowSendsNothing`.
+    #[test]
+    fn clearing_a_local_rows_status_or_seeing_it_queues_nothing_for_an_origin() {
+        let (mut store, id) = blocked(true);
+        store.clear_status(id, Manual);
+        store.set_agent_indicator(
+            AgentIndicator {
+                auto_reset: true,
+                ..indicator(AgentStatus::Completed, None)
+            },
+            id,
+        );
+        store.select_session(Some(id));
+        store.mark_seen(id);
+        assert_eq!(status(&store, id).status, Idle);
+        assert!(store.take_origin_frames().is_empty());
+    }
+}

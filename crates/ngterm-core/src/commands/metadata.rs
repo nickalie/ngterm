@@ -56,7 +56,7 @@ pub(crate) fn dispatch(
         }
         SessionCmd::Seen => {
             let (store, id) = session_store(core, target, window)?;
-            store.clear_unseen(id);
+            store.mark_seen(id);
             Ok(Some(with_id(id)))
         }
         other => Err(ControlError::NotSupported(Command::Session(other))),

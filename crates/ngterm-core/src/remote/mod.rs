@@ -70,6 +70,7 @@ pub mod server_install;
 mod split;
 pub(crate) mod split_mirror;
 pub mod ssh;
+pub mod status_clear;
 pub mod tree;
 mod viewer;
 pub mod viewer_run;
@@ -355,6 +356,7 @@ fn presentation_status(session: &Session) -> Option<PresentationStatus> {
         shape: indicator.shape,
         pane: Some(presentation_status_pane(indicator.status_pane, session)),
         changed_at: session.status_changed_at.map(crate::projection::epoch_seconds),
+        auto_reset: indicator.auto_reset.then_some(true),
     })
 }
 
@@ -776,6 +778,7 @@ impl Core {
     /// mail counts and (for the viewers that list it) each pane's agent where they changed since its viewers last got
     /// them.
     pub(crate) fn sync_presentation(&mut self) {
+        self.send_queued_origin_frames();
         self.settle_remote_overlays();
         self.drop_orphaned_presentation_streams();
         self.withdraw_huds();

@@ -249,6 +249,7 @@ fn blocked() -> PresentationStatus {
         shape: None,
         pane: None,
         changed_at: Some(12.5),
+        auto_reset: None,
     }
 }
 

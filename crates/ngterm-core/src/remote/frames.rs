@@ -149,6 +149,9 @@ pub struct PresentationStatus {
     /// Epoch seconds on the origin's clock.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub changed_at: Option<f64>,
+    /// True for a status that selection ends; absent from an older origin, which never sent it.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub auto_reset: Option<bool>,
 }
 
 /// A HUD spec as it travels (upstream's `HudSpec` coding: every field optional on decode but the message).
@@ -1361,6 +1364,10 @@ pub enum Body {
     LinkClick(PresentationLinkClick),
     /// The origin did not open a forwarded click.
     LinkRefused(PresentationLinkRefusal),
+    /// The presenter saw what may end the origin's status ([`super::status_clear::STATUS_CLEAR_KIND`]).
+    StatusClear(super::status_clear::PresentationStatusClear),
+    /// The presenter saw what may lower the origin's unseen badge.
+    StatusSeen(super::status_clear::PresentationSeen),
     /// A slice of what a headless origin held for a new presenter, applied only at the commit.
     PendingChunk(PresentationPendingChunk),
     /// Applies every chunk since the presenter was granted, in order.
@@ -1419,6 +1426,8 @@ impl Body {
             Self::Agent(_) => super::hub::AGENT_KIND,
             Self::LinkClick(_) => super::hub::LINK_CLICK_KIND,
             Self::LinkRefused(_) => "link.refused",
+            Self::StatusClear(_) => super::status_clear::STATUS_CLEAR_KIND,
+            Self::StatusSeen(_) => super::status_clear::STATUS_SEEN_KIND,
             Self::PendingChunk(_) => "pending.chunk",
             Self::PendingCommit => "pending.commit",
             Self::Input(_) => super::hub::PANE_INPUT_KIND,
@@ -1468,6 +1477,8 @@ impl Body {
             Self::Agent(agent) => entry("agent", serde_json::to_value(agent)),
             Self::LinkClick(click) => entry("link", serde_json::to_value(click)),
             Self::LinkRefused(refusal) => entry("link", serde_json::to_value(refusal)),
+            Self::StatusClear(clear) => entry("status", serde_json::to_value(clear)),
+            Self::StatusSeen(seen) => entry("status", serde_json::to_value(seen)),
             Self::PendingChunk(chunk) => entry("pending", serde_json::to_value(chunk)),
             Self::Input(input) => entry("input", serde_json::to_value(input)),
             Self::Status(None)
@@ -1748,6 +1759,8 @@ fn body(kind: &str, object: &mut Map<String, Value>) -> Result<Body, FrameError>
         "agent" => Body::Agent(required(object, "agent")?),
         super::hub::LINK_CLICK_KIND => Body::LinkClick(required(object, "link")?),
         "link.refused" => Body::LinkRefused(required(object, "link")?),
+        super::status_clear::STATUS_CLEAR_KIND => Body::StatusClear(required(object, "status")?),
+        super::status_clear::STATUS_SEEN_KIND => Body::StatusSeen(required(object, "status")?),
         "pending.chunk" => Body::PendingChunk(required(object, "pending")?),
         "pending.commit" => Body::PendingCommit,
         super::hub::PANE_INPUT_KIND => Body::Input(required(object, "input")?),
@@ -1783,6 +1796,7 @@ mod tests {
             shape: Some(StatusShape::Diamond),
             pane: Some(pane()),
             changed_at: Some(1_789_000_000.0),
+            auto_reset: None,
         }
     }
 
@@ -1874,6 +1888,7 @@ mod tests {
                 color: None,
                 shape: None,
                 pane: Some(PresentationPane::Scratch),
+                auto_reset: None,
                 changed_at: None,
             })),
             Body::Hud(Some(hud())),

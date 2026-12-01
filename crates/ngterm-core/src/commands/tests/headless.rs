@@ -183,3 +183,40 @@ fn an_ask_or_a_pick_too_large_for_a_frame_is_refused_on_a_headless_origin() {
         failure("pick is too large to send to a Mac")
     );
 }
+
+/// Upstream's server half of #999: `ngterm-headless` serves `session seen`, and `session type` into a pane clears the
+/// status that pane owns, as injected input does on a desktop.
+#[test]
+fn a_headless_origin_serves_seen_and_typed_input_clears_the_owning_panes_status() {
+    let mut live = live();
+    live.fixture.core.set_presenter_only();
+    let token = crate::pane_env::uuid_string(live.left);
+    let nonce = super::live::spawn_live(&mut live);
+    assert!(super::live::report(&mut live, &token, &nonce, "leader", 1));
+    live.host.insert(crate::live::daemon_name(live.left), "");
+    let sid = wire(live.session);
+    let session = live.session;
+    let blocked = live.fixture.session(
+        SessionCmd::Status,
+        Some(&sid),
+        args(|a| a.status = Some("blocked".into())),
+    );
+    assert!(blocked.ok, "{blocked:?}");
+    live.fixture
+        .store_mut()
+        .unwrap()
+        .session_mut(session)
+        .unwrap()
+        .unseen_count = 2;
+
+    let typed = live
+        .fixture
+        .session(SessionCmd::Type, Some(&sid), args(|a| a.text = Some("yes\n".into())));
+    assert!(typed.ok, "{typed:?}");
+    let seen = live.fixture.session(SessionCmd::Seen, Some(&sid), args(|_| {}));
+    assert_eq!(result(&seen), &json!({"id": sid}));
+
+    let found = live.fixture.store().session(session).unwrap();
+    assert_eq!(found.agent_indicator.status, crate::model::AgentStatus::Idle);
+    assert_eq!(found.unseen_count, 0);
+}

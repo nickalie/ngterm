@@ -8,6 +8,7 @@ use uuid::Uuid;
 use ngterm_core::remote::frames::{self, Body, PresentationFrame, PresentationHello, PresentationMode};
 use ngterm_core::remote::hub::PANE_INPUT_KIND;
 use ngterm_core::remote::ssh::{present_tail, tree_tail};
+use ngterm_core::remote::status_clear::STATUS_CLEAR_KIND;
 
 use super::pane_tests::{Fixture, MACHINE, PANE, SESSION, contains, inputs_until, listing, send};
 use crate::api::{CellPoint, PaneColorScheme};
@@ -150,6 +151,17 @@ fn key(name: &str, mods: u8, text: &str) -> PaneKey {
 
 #[test]
 fn keys_typed_in_the_pane_reach_an_origin_that_speaks_them() {
+    keys_reach_an_origin_listing(&[PANE_INPUT_KIND]);
+}
+
+/// A phone keeps `pane.input` for its keys with an origin that also takes a desktop presenter's `status.clear` and
+/// `status.seen`: its keys still lower the origin's badge by the origin's rule.
+#[test]
+fn keys_still_go_as_pane_input_to_an_origin_that_takes_status_clears() {
+    keys_reach_an_origin_listing(&[PANE_INPUT_KIND, STATUS_CLEAR_KIND]);
+}
+
+fn keys_reach_an_origin_listing(kinds: &[&str]) {
     let mut fixture = Fixture::connected();
     block_on(fixture.core.attach_session(MACHINE.to_owned(), SESSION.to_owned())).unwrap();
     let mut stream = fixture.opened(|opened| {
@@ -157,7 +169,7 @@ fn keys_typed_in_the_pane_reach_an_origin_that_speaks_them() {
     });
     let hello = Body::Hello(PresentationHello {
         version: frames::VERSION,
-        kinds: vec![PANE_INPUT_KIND.to_owned()],
+        kinds: kinds.iter().map(|kind| (*kind).to_owned()).collect(),
         mode: PresentationMode::Mirror,
     });
     let line = frames::encode(&PresentationFrame {

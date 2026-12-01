@@ -165,7 +165,7 @@ impl Core {
             return false;
         }
         if let Some(store) = self.library_mut().store_for_session_mut(session) {
-            store.clear_unseen(session);
+            store.mark_seen(session);
             if !zoomed {
                 store.note_pane_focus(session, pane);
             }

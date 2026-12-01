@@ -14,7 +14,8 @@ use uuid::Uuid;
 
 use super::naming::{sanitized, trimmed_or_none};
 use super::{AgentIndicator, AgentStatus, AppStore, OverlayPane, Session, StatusPane, validate_context};
-use crate::remote::frames::{PresentationLayout, PresentationMode, PresentationPane, PresentationStatus};
+use crate::remote::frames::{Body, PresentationLayout, PresentationMode, PresentationPane, PresentationStatus};
+use crate::remote::status_clear::{PresentationClearReason, PresentationSeen};
 
 /// What attaching one of the origin's panes again takes (upstream's `RemoteBinding.Origin`): taking the lead back is a
 /// fresh attach, and the pane's first command line cannot be reused, since it carries that attachment's nonce.
@@ -167,6 +168,21 @@ pub struct RemotePresentationState {
     /// The origin's unacked mail keyed by origin pane, as the stream last reported it; `None` while the origin sends
     /// none. A catalog-owned row reads its catalog instead.
     pub(crate) mail: Option<crate::remote::frames::PresentationMail>,
+    /// What typing here already told the origin.
+    pub(crate) typing: OriginTyping,
+}
+
+/// What typing on an attached row already told its origin (upstream's `statusKeySent`, `seenKeySent` and
+/// `seenSubmitSent`).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub(crate) struct OriginTyping {
+    /// Plain typing on the bridged status went to the origin; a submit or an interrupt still goes, so an origin
+    /// clearing only on those hears them.
+    pub(crate) status_key_sent: bool,
+    /// The typing reported to the origin's unseen badge is bounded to the first key and the first submit after the
+    /// stream connects or a notification arrives.
+    pub(crate) seen_key_sent: bool,
+    pub(crate) seen_submit_sent: bool,
 }
 
 impl RemotePresentationState {
@@ -188,7 +204,20 @@ impl RemotePresentationState {
             status_owner_resolved: true,
             hud_generation: None,
             mail: None,
+            typing: OriginTyping::default(),
         }
+    }
+
+    /// Lets the next typing reach the origin's badge again (upstream's `armRemoteSeen`).
+    pub(crate) fn arm_seen(&mut self) {
+        self.typing.seen_key_sent = false;
+        self.typing.seen_submit_sent = false;
+    }
+
+    /// Whether this machine presents the session, so what it sees may change the origin's status and badge.
+    #[must_use]
+    pub fn presents(&self) -> bool {
+        self.mode == PresentationMode::Presenter
     }
 
     /// Whether the glyph on the row stands for a pane this machine has no counterpart for.
@@ -297,7 +326,63 @@ impl Session {
     }
 }
 
+impl Session {
+    /// The origin's pane standing for this machine's `pane` (upstream's `originPane(of:in:)`): the scratch only on a
+    /// row whose scratch runs on the origin; `None` for a pane the origin has no twin of.
+    fn origin_status_pane(&self, pane: StatusPane) -> Option<PresentationPane> {
+        let binding = &self.remote_presentation.as_ref()?.binding;
+        match pane {
+            StatusPane::Scratch => self.catalog_scratch.is_some().then_some(PresentationPane::Scratch),
+            StatusPane::Left => binding.remote_pane(self.pane_identity).map(PresentationPane::Identity),
+            StatusPane::Right => self
+                .split_pane_identity
+                .and_then(|split| binding.remote_pane(split))
+                .map(PresentationPane::Identity),
+        }
+    }
+}
+
 impl AppStore {
+    /// The origin pane typing in `pane` of the attached row `id` clears the bridged status through (the model half of
+    /// upstream's `forwardStatusKeystroke`), and whether plain typing already went for this status. `None` when the row
+    /// decides here: nothing bridged, a pane that does not own the status, which no origin rule clears, or a pane the
+    /// origin has no twin of.
+    #[must_use]
+    pub fn status_keystroke_target(&self, id: Uuid, pane: StatusPane) -> Option<(PresentationPane, bool)> {
+        let session = self.session(id)?;
+        let state = session.remote_presentation()?;
+        let owns = session.agent_indicator.status_pane.unwrap_or(StatusPane::Left) == pane;
+        if !state.status_bridged || !state.status_owner_resolved || !owns {
+            return None;
+        }
+        Some((session.origin_status_pane(pane)?, state.typing.status_key_sent))
+    }
+
+    /// Lowers the badge of a session the user is looking at, and asks an attached row's origin to lower its own
+    /// (upstream's `markSeen`).
+    pub fn mark_seen(&mut self, id: Uuid) {
+        self.clear_unseen(id);
+        let seen = PresentationSeen {
+            reason: Some(PresentationClearReason::Viewed),
+        };
+        self.queue_origin_frame(id, Body::StatusSeen(seen));
+    }
+
+    /// Queues `body` for the origin of the attached row `id`; the core sends it while this machine presents the row.
+    pub(crate) fn queue_origin_frame(&mut self, id: Uuid, body: Body) {
+        if self
+            .session(id)
+            .is_some_and(|session| session.remote_presentation.is_some())
+        {
+            self.origin_frames.push((id, body));
+        }
+    }
+
+    /// Takes the frames queued for origins since the last take, in order.
+    pub fn take_origin_frames(&mut self) -> Vec<(Uuid, Body)> {
+        std::mem::take(&mut self.origin_frames)
+    }
+
     /// Records what an attach learned about the origin (upstream's `bindRemote`), right after the row was created.
     pub fn bind_remote(&mut self, binding: RemoteBinding, id: Uuid) {
         if let Some(session) = self.session_mut(id) {
@@ -378,10 +463,10 @@ impl AppStore {
         let indicator = status.map_or_else(AgentIndicator::default, |status| AgentIndicator {
             status: status.status,
             blink: status.blink,
+            auto_reset: status.auto_reset.unwrap_or(false),
             color: status.color.clone(),
             shape: status.shape,
             status_pane: owner.and_then(|(pane, _)| pane),
-            ..AgentIndicator::default()
         });
         let bridged = indicator.status != AgentStatus::Idle;
         self.set_agent_indicator(indicator, id);
@@ -395,6 +480,7 @@ impl AppStore {
         if let Some(state) = session.remote_presentation.as_mut() {
             state.status_bridged = bridged;
             state.status_owner_resolved = owner.is_none_or(|(_, resolved)| resolved);
+            state.typing.status_key_sent = false;
         }
     }
 
@@ -425,6 +511,9 @@ impl AppStore {
             return false;
         };
         let previous = std::mem::replace(&mut state.connection, connection);
+        if state.connection == RemoteConnection::Connected {
+            state.arm_seen();
+        }
         let left = previous == RemoteConnection::Connected && state.connection != RemoteConnection::Connected;
         if previous != state.connection {
             self.schedule_tree_changed();
@@ -525,6 +614,7 @@ mod tests {
             shape: Some(StatusShape::Diamond),
             pane,
             changed_at: Some(1_000.0),
+            auto_reset: None,
         }
     }
 

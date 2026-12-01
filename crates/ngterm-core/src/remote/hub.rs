@@ -296,7 +296,7 @@ pub const PANE_INPUT_KIND: &str = "pane.input";
 /// presenter ([`PresentationHub::send_to_presenter`]) is refused when its kind is listed here but missing from that
 /// presenter's hello, so an older presenter leaves that work on the origin. Published state ([`PresentationHub::publish`])
 /// goes to every viewer whatever its hello listed, as upstream's; this build's [`OPT_IN_KINDS`] are the exception.
-pub const SUPPORTED_KINDS: [&str; 35] = [
+pub const SUPPORTED_KINDS: [&str; 36] = [
     "status",
     "hud",
     "notify",
@@ -321,6 +321,7 @@ pub const SUPPORTED_KINDS: [&str; 35] = [
     COMPANION_PAGE_KIND,
     PAGE_DETACHED_KIND,
     PAGE_TEXT_KIND,
+    super::status_clear::STATUS_CLEAR_KIND,
     PANE_INPUT_KIND,
     PAGE_KINDS[0],
     PAGE_KINDS[1],
@@ -714,7 +715,9 @@ impl PresentationHub {
             | Body::AskRejected(_)
             | Body::PickResolve(_)
             | Body::PickRejected(_)
-            | Body::LinkClick(_))
+            | Body::LinkClick(_)
+            | Body::StatusClear(_)
+            | Body::StatusSeen(_))
                 if self.grant.holder(session) == Some(from) =>
             {
                 self.events.push(HubEvent::PresenterFrame(session, Box::new(body)));
@@ -942,6 +945,7 @@ mod tests {
             shape: None,
             pane: None,
             changed_at: None,
+            auto_reset: None,
         }
     }
 
@@ -1201,6 +1205,7 @@ mod tests {
             color: Some("#ff8800".to_owned()),
             shape,
             pane: Some(frames::PresentationPane::Scratch),
+            auto_reset: None,
             changed_at: Some(42.0),
             ..blocked()
         }
@@ -1562,6 +1567,7 @@ mod tests {
                 "companion.page",
                 "page.detached",
                 "page.text",
+                "status.clear",
                 "pane.input",
                 "page.request",
                 "page.rejected",

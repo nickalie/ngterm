@@ -2356,3 +2356,36 @@ def test_a_headless_origin_holds_interactions_for_the_next_presenter(remote_orig
             origin.wait_tree(lambda tree: [kind for kind, _ in held_interactions(tree, sid)] == ["ask", "pick"])
     origin.wait_tree(lambda tree: held_interactions(tree, sid) == [("ask", "unpresented"), ("pick", "unpresented")])
     assert_ok(origin.request("session.close", sid))
+
+
+# A presenter whose clears and seens its origin applies under its own reset rules (#999).
+STATUS_CLEAR_KINDS = [*OLDER_KINDS, "status.clear"]
+
+
+@LIVE_IN_ANY_SHELL
+@pytest.mark.since("0.43.0")
+@pytest.mark.covers("live.present", "session.status", "notify", streams=("live.present",))
+def test_the_origin_applies_its_presenters_status_clear_and_seen(live):
+    """Upstream's `onlyThePresentersStatusClearAndSeenReachTheHost` and `aClearedOriginStatusIsGoneFromTheNextSnapshot`:
+    the origin lists `status.clear`; a mirror's clear and seen change nothing; the presenter's manual clear ends the
+    status, which its viewers then get as idle, and its viewed seen lowers the unseen badge."""
+    sid = _live_session(live)
+    assert_ok(live.request("session.status", sid, status="blocked"))
+    assert_ok(live.request("notify", sid, title="build", body="done"))
+    live.wait_tree(lambda tree: find_session(tree, sid).get("unseen", 0) >= 1)
+    presenter, gen = _subscribed(live, sid, "presenter", STATUS_CLEAR_KINDS)
+    mirror, mirror_gen = _subscribed(live, sid, "mirror", STATUS_CLEAR_KINDS)
+    with presenter, mirror:
+        presenter.send({"kind": "presenter.acquire", "gen": gen, "rev": 1})
+        wait_frame(presenter.read, "presenter.granted", presenter.send)
+        mirror.send({"kind": "status.clear", "gen": mirror_gen, "rev": 1, "status": {"reason": "manual"}})
+        mirror.send({"kind": "status.seen", "gen": mirror_gen, "rev": 2, "status": {"reason": "viewed"}})
+        assert_ok(live.request("session.context", sid, mode="set", text="fence"))
+        assert "status" not in _kinds_before(mirror, "fence")
+        node = find_session(live.tree(), sid)
+        assert node.get("status") == "blocked" and node.get("unseen", 0) >= 1, node
+        presenter.send({"kind": "status.clear", "gen": gen, "rev": 2, "status": {"reason": "manual"}})
+        assert wait_frame(mirror.read, "status", mirror.send).get("status") is None
+        presenter.send({"kind": "status.seen", "gen": gen, "rev": 3, "status": {"reason": "viewed"}})
+        live.wait_tree(lambda tree: "status" not in find_session(tree, sid) and "unseen" not in find_session(tree, sid))
+    assert_ok(live.request("session.close", sid))

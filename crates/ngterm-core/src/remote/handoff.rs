@@ -244,6 +244,8 @@ impl Core {
             Body::PageDetached(change) => self.detach_remote_page(session, &change.page),
             Body::PageResult(result) => self.receive_remote_text_result(session, &result),
             Body::LinkClick(click) => self.receive_forwarded_click(session, &click),
+            Body::StatusClear(clear) => self.apply_presenter_clear(session, clear),
+            Body::StatusSeen(seen) => self.apply_presenter_seen(session, seen),
             _ => {}
         }
         self.sync_modals();
