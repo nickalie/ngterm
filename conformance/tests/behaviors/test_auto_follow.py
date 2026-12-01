@@ -22,6 +22,8 @@ LIVE_ORIGIN = pytest.mark.requires(
     "live-sessions", "live-any-shell", any=True, reason="the origin's session must be Live"
 )
 EXITS = pytest.mark.requires("posix-shell", reason="the test types `exit` into a pane's shell")
+# Seconds a shell runs before its `exit`, past Ghostty's abnormal exit window with a margin.
+OUTLIVE_ABNORMAL_EXIT = 1
 
 
 @pytest.fixture(scope="module")
@@ -97,7 +99,8 @@ def test_a_blocked_session_whose_shell_exits_never_takes_the_selection(launch):
     cursor = ctl.events_baseline()
     assert_ok(ctl.request("session.status", blocked, status="blocked"))
     ctl.wait_tree(lambda tree: find_session(tree, blocked).get("status") == "blocked")
-    assert_ok(ctl.request("session.type", blocked, text="exit\n"))
+    # Ghostty holds a pane whose command ends within `abnormal-command-exit-runtime` (250 ms) as a failed launch.
+    assert_ok(ctl.request("session.type", blocked, text=f"sleep {OUTLIVE_ABNORMAL_EXIT}; exit\n"))
     ctl.wait_tree(lambda tree: blocked not in session_ids(tree))
     _no_selection_past_the_fire(ctl, cursor, kept)
 
