@@ -695,12 +695,19 @@ def test_an_exit_in_a_live_scratch_ends_its_live_session_and_keeps_the_session(l
     sid = _live_session(live)
     assert_ok(live.request("session.scratch", sid, mode="on"))
     _scratch_pane(live, sid)
-    daemon = _entries(live, sid)["scratch"]["daemon"]
+    entries = _entries(live, sid)
+    daemon = entries["scratch"]["daemon"]
+    left = entries["left"]
     assert_ok(live.request("session.type", sid, pane="scratch", text="exit\n"))
     _gone(live, daemon)
     live.wait_tree(lambda tree: "scratchPaneID" not in find_session(tree, sid))
     assert sid in session_ids(live.tree())
-    assert "left" in _entries(live, sid)
+    after = _entries(live, sid)["left"]
+    assert (after["daemon"], after["leaderPID"], after["observation"]) == (
+        left["daemon"],
+        left["leaderPID"],
+        "running",
+    ), after
     assert_ok(live.request("session.close", sid))
 
 
@@ -723,14 +730,16 @@ def test_a_second_client_takes_a_live_scratchs_lead_and_session_lead_takes_it_ba
     pane = _scratch_pane(live, sid)
     _scratch_lead(live, sid, "leader")
     endpoint = assert_ok(live.request(live.vocabulary.command("live.tree")))["remote"]["endpoint"]
-    daemon = _entries(live, sid)["scratch"]["daemon"]
+    before = _entries(live, sid)["scratch"]
+    daemon = before["daemon"]
     with live.vocabulary.leading_client(live.instance, endpoint, daemon):
         _scratch_lead(live, sid, "follower")
         assert assert_ok(live.request("session.lead", sid, pane="scratch")) == {"id": sid}
         _scratch_lead(live, sid, "leader")
         # the same scratch, attached again with the claim
         assert find_session(live.tree(), sid)["scratchPaneID"] == pane
-        assert _entries(live, sid)["scratch"]["daemon"] == daemon
+        row = _entries(live, sid)["scratch"]
+        assert (row["daemon"], row["leaderPID"], row["observation"]) == (daemon, before["leaderPID"], "running"), row
     assert_ok(live.request("session.close", sid))
     _gone(live, daemon)
 
