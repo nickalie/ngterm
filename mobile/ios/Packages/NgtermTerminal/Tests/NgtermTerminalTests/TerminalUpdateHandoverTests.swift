@@ -26,17 +26,9 @@ internal struct TerminalUpdateHandoverTests {
     }
 
     private static let frame = CGRect(x: 0, y: 0, width: 390, height: 200)
-    private static let waitSeconds = 10
 
     private static func terminals(in view: UIView) -> [TerminalView] {
         ((view as? TerminalView).map { [$0] } ?? []) + view.subviews.flatMap(terminals)
-    }
-
-    private static func until(_ condition: () -> Bool) async {
-        let deadline = ContinuousClock.now + .seconds(waitSeconds)
-        while !condition(), ContinuousClock.now < deadline {
-            try? await Task.sleep(for: .milliseconds(2))
-        }
     }
 
     @Test("a terminal a view update draws focused takes the focus handed over after the update, with the soft keyboard")
@@ -75,7 +67,7 @@ internal struct TerminalUpdateHandoverTests {
         host.view.layoutIfNeeded()
         #expect(view.drawsFocused, "the view update ran")
         #expect(!view.isFirstResponder, "the first responder moved inside the view update")
-        await Self.until { view.isFirstResponder }
+        await Eventually.until { view.isFirstResponder }
         #expect(view.isFirstResponder)
         #expect(view.softKeyboardWanted)
         #expect(keyboard.target === view)
@@ -112,7 +104,7 @@ internal struct TerminalUpdateHandoverTests {
         let view = try #require(Self.terminals(in: host.view).first)
         #expect(view.window != nil, "the view update put it in the window")
         #expect(!view.isFirstResponder, "the first responder moved inside the view update")
-        await Self.until { view.isFirstResponder }
+        await Eventually.until { view.isFirstResponder }
         #expect(view.isFirstResponder)
         #expect(view.softKeyboardWanted)
         #expect(keyboard.target === view)
