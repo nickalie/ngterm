@@ -1,5 +1,5 @@
 import NgtermCoreFakes
-import NgtermTerminal
+@testable import NgtermTerminal
 import SnapshotTesting
 import Testing
 import UIKit
@@ -187,7 +187,7 @@ internal struct ExtraKeysBarTests {
         #expect(!rig.view.softKeyboardWanted)
     }
 
-    @Test("an arrow acts on a quick tap's lift, or once held, and then repeats (KeyRepeatTests has the times)")
+    @Test("an arrow acts on a quick tap's lift, or once held, and repeats a delay after the touch")
     internal func arrowTapAndHold() async throws {
         let rig = Self.rig()
         let left = try Self.control(.leftArrow, of: rig)
@@ -199,9 +199,16 @@ internal struct ExtraKeysBarTests {
         #expect(Self.sent(rig) == ["arrow_left"], "a tap's hold and repeat stop as it lifts")
 
         Self.send(.touchDown, from: left)
-        await Eventually.until { Self.sent(rig).count >= 2 }
+        let beforeHold = await Eventually.until { Self.sent(rig).count >= 2 }
         let held = Self.sent(rig).count
         #expect(held >= 2, "the hold acted before the lift: \(Self.sent(rig))")
+        await Eventually.until { Self.sent(rig).count >= 3 }
+        let repeated = ContinuousClock.now
+        // a repeat that started with the hold still to come runs next only at the delay, not one interval later
+        #expect(
+            beforeHold.map { repeated - $0 >= .seconds(KeyRepeat.delay - KeyRepeat.hold) } == true,
+            "the first repeat came too soon after the hold"
+        )
         await Eventually.until { Self.sent(rig).count >= held + 2 }
         #expect(Self.sent(rig).count >= held + 2, "it repeats while held: \(Self.sent(rig))")
         Self.send(.touchUpInside, from: left)

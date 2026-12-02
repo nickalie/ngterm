@@ -8,12 +8,22 @@ internal enum Eventually {
     private static let pollMilliseconds = 2
 
     /// Returns once `condition` holds, or records an issue after the limit with it still false.
-    internal static func until(_ condition: () -> Bool) async {
+    ///
+    /// Returns the time of the last check that found `condition` false, which the state came after, or nil if the
+    /// first check found it true.
+    @discardableResult
+    internal static func until(_ condition: () -> Bool) async -> ContinuousClock.Instant? {
         let deadline = ContinuousClock.now + .seconds(limitSeconds)
-        while !condition() {
-            guard ContinuousClock.now < deadline else {
+        var lastFalse: ContinuousClock.Instant?
+        while true {
+            let checked = ContinuousClock.now
+            if condition() {
+                return lastFalse
+            }
+            lastFalse = checked
+            guard checked < deadline else {
                 Issue.record("timed out waiting")
-                return
+                return lastFalse
             }
             try? await Task.sleep(for: .milliseconds(pollMilliseconds))
         }

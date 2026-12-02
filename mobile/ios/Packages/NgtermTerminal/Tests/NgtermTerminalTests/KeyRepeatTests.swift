@@ -22,6 +22,19 @@ internal struct KeyRepeatTests {
         }
     }
 
+    // enough runs that several come at the interval
+    private static let runCount = 5
+
+    // each run comes no sooner after the last (or the start) than its gap: `gaps`, then the interval
+    private static func expect(_ times: [Duration], gaps: [TimeInterval]) {
+        #expect(times.count >= runCount, "\(times)")
+        let starts = [Duration.zero] + times.dropLast()
+        for (index, (time, start)) in zip(times, starts).enumerated() {
+            let gap = index < gaps.count ? gaps[index] : KeyRepeat.interval
+            #expect(time - start >= .seconds(gap), "run \(index): \(times)")
+        }
+    }
+
     @Test("a key acts after a 100 ms hold, repeats after 400 ms, then every 50 ms (mobile/android's extra keys)")
     internal func timing() {
         #expect(KeyRepeat.hold == 0.1)
@@ -29,33 +42,24 @@ internal struct KeyRepeatTests {
         #expect(KeyRepeat.interval == 0.05)
     }
 
-    @Test("a held key runs again no earlier than the delay, then no earlier than each interval")
+    @Test("a held key runs again no earlier than the delay, then no sooner than an interval after each run")
     internal func start() async {
         let repeats = KeyRepeat()
         let runs = Runs()
         repeats.start { runs.run() }
-        await Eventually.until { runs.times.count >= 2 }
+        await Eventually.until { runs.times.count >= Self.runCount }
         repeats.stop()
-        #expect(runs.times.count >= 2)
-        #expect(runs.times.first.map { $0 >= .seconds(KeyRepeat.delay) } == true, "\(runs.times)")
-        #expect(
-            runs.times.dropFirst().first.map { $0 >= .seconds(KeyRepeat.delay + KeyRepeat.interval) } == true,
-            "\(runs.times)"
-        )
+        Self.expect(runs.times, gaps: [KeyRepeat.delay])
     }
 
-    @Test("a key not acted on yet runs no earlier than the hold, then the delay, then each interval")
+    @Test("a key not acted on yet runs no earlier than the hold, then the delay, then an interval after each run")
     internal func startHeld() async {
         let repeats = KeyRepeat()
         let runs = Runs()
         repeats.startHeld { runs.run() }
-        await Eventually.until { runs.times.count >= 3 }
+        await Eventually.until { runs.times.count >= Self.runCount }
         repeats.stop()
-        let bounds = [KeyRepeat.hold, KeyRepeat.delay, KeyRepeat.delay + KeyRepeat.interval]
-        #expect(runs.times.count >= 3)
-        for (time, bound) in zip(runs.times, bounds) {
-            #expect(time >= .seconds(bound), "\(runs.times)")
-        }
+        Self.expect(runs.times, gaps: [KeyRepeat.hold, KeyRepeat.delay - KeyRepeat.hold])
     }
 
     @Test("a stopped repeat runs no more")
