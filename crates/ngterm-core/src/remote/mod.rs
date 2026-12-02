@@ -156,12 +156,17 @@ impl PresentationSink for ChannelSink {
     }
 
     fn finish(&mut self, frame: &PresentationFrame) {
-        let sent = frames::encode(frame).is_ok_and(|mut line| {
-            line.pop();
-            self.0.send_final(line)
-        });
-        if !sent {
-            self.0.shutdown();
+        match frames::encode(frame) {
+            Ok(mut line) => {
+                line.pop();
+                if !self.0.send_final(line) {
+                    self.0.shutdown();
+                }
+            }
+            Err(error) => {
+                tracing::error!(%error, "closing a presentation stream on an unsendable frame");
+                self.0.shutdown();
+            }
         }
     }
 }

@@ -48,12 +48,6 @@ impl LineChannel for Viewer {
     fn shutdown(&self) {
         self.0.borrow_mut().closed = true;
     }
-
-    fn send_final(&self, line: Vec<u8>) -> bool {
-        let sent = self.send(line);
-        self.shutdown();
-        sent
-    }
 }
 
 impl Viewer {

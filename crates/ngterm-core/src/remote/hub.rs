@@ -28,6 +28,7 @@ pub trait PresentationSink {
     /// Hands `frame` as the stream's last line, and closes the stream once it is written.
     fn finish(&mut self, frame: &PresentationFrame) {
         self.offer(frame);
+        self.close(CloseReason::Ended);
     }
 }
 
