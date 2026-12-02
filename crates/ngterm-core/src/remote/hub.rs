@@ -1183,6 +1183,32 @@ mod tests {
         assert!(hub.is_empty());
     }
 
+    struct OfferOnlySink(Rc<RefCell<Seen>>);
+
+    impl PresentationSink for OfferOnlySink {
+        fn offer(&mut self, frame: &PresentationFrame) -> bool {
+            self.0.borrow_mut().frames.push(frame.clone());
+            true
+        }
+
+        fn close(&mut self, reason: CloseReason) {
+            self.0.borrow_mut().closed = Some(reason);
+        }
+    }
+
+    #[test]
+    fn the_default_finish_offers_the_ended_frame_then_closes_the_stream() {
+        let (mut hub, _) = hub();
+        let seen = Rc::new(RefCell::new(Seen::default()));
+        hub.answer_ended(
+            &ended_hello(PresentationMode::Mirror),
+            Box::new(OfferOnlySink(Rc::clone(&seen))),
+        )
+        .unwrap();
+        assert_eq!(bodies(&seen).last(), Some(&Body::Ended));
+        assert_eq!(seen.borrow().closed, Some(CloseReason::Ended));
+    }
+
     fn frame(id: SubscriberId, body: Body) -> PresentationFrame {
         PresentationFrame {
             generation: id.generation(),

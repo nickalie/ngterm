@@ -319,6 +319,8 @@ struct Attached<C> {
     links: ChannelLinks<C>,
     /// Whether the stream is up: leaving it clears what it showed.
     connected: bool,
+    /// Whether the origin ended the session: the stream stays stopped, a reconnect of its machine included.
+    ended: bool,
     /// The asks shown and not yet answered or dismissed, with the `owner` their answer echoes.
     asks: HashMap<String, i64>,
     /// The picks shown and not yet answered or dismissed, with the `owner` their answer echoes.
@@ -388,6 +390,7 @@ impl<C: Connection> Presentations<C> {
             client,
             links,
             connected: false,
+            ended: false,
             asks: HashMap::new(),
             picks: HashMap::new(),
             respawns: Vec::new(),
@@ -448,11 +451,14 @@ impl<C: Connection> Presentations<C> {
     }
 
     /// `machine_id` is connected again, on `connection`: each of its streams starts again if stopped, and retries at
-    /// once with its backoff over.
+    /// once with its backoff over. A stream whose session the origin ended stays stopped.
     pub(crate) fn machine_up(&mut self, machine_id: &str, connection: &Rc<C>, now: Instant) -> Vec<MobileEvent> {
         let mut events = Vec::new();
         for attached in self.of_machine(machine_id) {
             attached.links.set_connection(Some(Rc::clone(connection)));
+            if attached.ended {
+                continue;
+            }
             let mut effects = attached.client.start(&attached.links, now);
             attached.client.retry_now(now);
             effects.extend(attached.client.tick(&attached.links, now));
@@ -583,7 +589,10 @@ impl<C> Attached<C> {
         let (machine_id, session_id) = (self.machine_id.clone(), self.session_id.clone());
         let event = match effect {
             ClientEffect::Connection(connection) => return self.set_connection(connection, events),
-            ClientEffect::Ended => return self.set_connection(RemoteConnection::Failed(ENDED.to_owned()), events),
+            ClientEffect::Ended => {
+                self.ended = true;
+                return self.set_connection(RemoteConnection::Failed(ENDED.to_owned()), events);
+            }
             ClientEffect::Status(status) => MobileEvent::SessionStatus {
                 machine_id,
                 session_id,

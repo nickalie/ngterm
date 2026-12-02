@@ -22,7 +22,7 @@ A row with companions closes only when every companion has ended too, or is a pa
 
 ## Requirements
 
-- an ngterm whose `tree` has `attachEnded` on a surface, and the other fields the script reads (`remoteHost`, `presentation`, `foreground`, `foregroundShell`, `parent`, `content`, `surfaces`, `overlay`, `paneOverlays`, `htmlOverlays`, `hiddenOverlays`), with `window list` and `session close` with a repeated `--target`.
+- ngterm 0.2.14 or later: `attachEnded` on a surface in `tree` shipped in it. The script also uses the `tree` fields `remoteHost`, `presentation`, `foreground`, `foregroundShell`, `parent`, `content`, `surfaces`, `overlay`, `paneOverlays`, `htmlOverlays` and `hiddenOverlays`, `window list`, and `session close` with a repeated `--target`.
 - `bash` and `jq`.
 - macOS or Linux. The script is bash, so on Windows it runs only from a bash such as Git Bash, which this recipe has not been tried in.
 

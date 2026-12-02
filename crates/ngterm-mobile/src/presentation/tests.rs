@@ -1099,6 +1099,30 @@ fn the_origins_ended_stops_the_stream_for_good_and_clears_what_it_showed() {
 }
 
 #[test]
+fn a_reconnect_of_its_machine_does_not_reopen_a_stream_the_origin_ended() {
+    local(async {
+        let mut harness = Harness::attached(Some(1)).await;
+        harness
+            .connect(PresentationMode::Mirror, PresentationSnapshot::default())
+            .await;
+        harness.deliver(Body::Ended).await;
+        harness.take_events();
+
+        harness.presentations.borrow_mut().suspend_machine(MACHINE);
+        let made = harness
+            .presentations
+            .borrow_mut()
+            .machine_up(MACHINE, &harness.connection, harness.now.get());
+        harness.tick_after(Duration::from_secs(60)).await;
+        settle().await;
+
+        assert!(harness.fake.take_opened().is_empty(), "nothing reopens the stream");
+        assert!(made.is_empty());
+        assert!(harness.take_events().is_empty());
+    });
+}
+
+#[test]
 fn a_stream_that_cannot_open_fails_with_the_transports_text() {
     local(async {
         let harness = Harness::new().await;

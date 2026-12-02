@@ -2604,9 +2604,11 @@ Nothing has to be set up beyond the `ngtermctl` PATH precondition above. What to
   as it is.
 - `presentation.state` in `tree` reports the stream. `connected` means mirroring works; it is not a claim
   about the panes' ssh connections. An origin too old for it reads `unsupported` and the attach still works.
+  A row that a local split keeps after its origin ended the session has no stream: it keeps its last state and
+  mirrors nothing.
 - When the stream drops, the mirrored status, context, info line and HUD are cleared here and come back on reconnect. Retries
   run after 1, 2, 4, 8, 16 then 30 seconds, slow to every 5 minutes after eight failures in a row, and
-  stop only when the row closes; a wake or a network change retries at once and starts that schedule over.
+  stop only when the row closes or its origin ends the session; a wake or a network change retries at once and starts that schedule over.
 - A notification raised while the stream is down is never shown here; status, context, info line and HUD are restored.
 - A terminal notification (OSC 9/777) is not mirrored: it already arrives in the pane's bytes and is
   raised here once. A mirrored `notify` records a `notify` event on each app.

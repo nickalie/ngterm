@@ -1,0 +1,116 @@
+Adapt the text of the remote ended frame and the pane notice panel to ngterm: a row whose origin ended the session
+closes with no panel and has no `ended` presentation state, a pane whose attach ended shows the ended panel, a session
+gone at relaunch is dropped silently, and retries stop when the origin ends the session. Applied after
+0030-shell-neutral-wrapper.patch.
+diff --git a/SKILL.md b/SKILL.md
+index d0bd83536..b8ec57b86 100644
+--- a/SKILL.md
++++ b/SKILL.md
+@@ -284,7 +284,7 @@ build or login, which `live reset` moves to the current one; omitted otherwise),
+ session; after a relaunch the row comes back under a new id once that machine answers, and a remote window rebuilds its rows),
+ `remoteSessionID` (the origin's id for the session an attached row shows, the id `live attach` takes; on a remote window's row it equals the row's `id`; omitted for a local session),
+ `presentation` (attached session only: the mirroring stream's `state` - `connecting`, `connected`,
+-`unsupported`, `ended` once its machine no longer has the session, or `failed` with `error` - not the ssh connection's - plus `mode`, `presenter` while its stream holds that role, else `mirror`),
++`unsupported`, or `failed` with `error` - not the ssh connection's - plus `mode`, `presenter` while its stream holds that role, else `mirror`),
+ `presenters` (origin session: `mirrors`, the streams mirroring it without presenting, and `presenter: true`
+ when one presents it) and `remoteOverlays` (origin session: overlay slots a presenting Mac holds, a page's
+ `pageID` included, `parked: true` for a page waiting for the next presenter; HTML pages follow the same placement,
+diff --git a/reference.md b/reference.md
+index 552c6f197..155ed0317 100644
+--- a/reference.md
++++ b/reference.md
+@@ -74,7 +74,7 @@ The event kinds and payloads are:
+ - `remote.opened` / `remote.closed`: session `name`, the ssh destination of a local row created by
+   `live attach` as `host`, and the origin's session id it shows as `remoteSessionID`, emitted beside `session.created` / `session.closed` for that session only. They describe the row's
+   presence in the local tree, never the ssh connection: undo re-emits `remote.opened`, and an ssh that
+-  died leaves the row holding its exit line until it is closed. Closing a remote split pane alone emits
++  died leaves the row showing a panel over the pane until it is closed or attached again. Closing a remote split pane alone emits
+   neither. The human line reads `HH:MM:SS remote.opened NAME host=HOST remote-session-id=ID`.
+ - `app.launched`: an empty payload and no window, workspace or session. Emitted once per app run, after
+   `hooks.conf` is loaded and the control socket accepts connections, so a hook on it can call
+@@ -178,7 +178,7 @@ remote window rebuilds its rows from the server's catalog),
+ `remoteSessionID` (the origin's id for the session an attached row shows, companions and page rows included,
+ the id `live attach` takes; on a remote window's row it equals the row's `id`; omitted for a local session),
+ `presentation` (on an attached session only: `state` is `connecting`, `connected`, `unsupported` for an
+-origin too old to stream, `ended` once that machine no longer has the session, or `failed` with the
++origin too old to stream, or `failed` with the
+ reason in `error`, and `mode` is `presenter` when this
+ row's stream holds the presenter role (see Remote sessions) or `mirror` when it does not; it says whether the stream is up,
+ never whether the panes' ssh connections are),
+@@ -291,7 +291,7 @@ the read side of `font --pane`; each omitted when that pane isn't realized. `fon
+ default/left target (the main pane, or the promoted split survivor once the primary exits — the same pane
+ `font --pane left` writes); only the main pane's size survives a relaunch, so the split/scratch sizes and a
+ promoted survivor are live-only — read them back here rather than from the snapshot), and `surfaces` (array
+-of `{id, kind, active, visible, backedByLive?, lead?, reconnect?, paneID?, pendingMessages?}` where `kind` is
++of `{id, kind, active, visible, backedByLive?, lead?, reconnect?, attachEnded?, paneID?, pendingMessages?}` where `kind` is
+ `left`|`right`|`scratch`|`overlay`|`overlay-left`|`overlay-right`).
+ Primary/split surfaces report `backedByLive`; scratch and overlays omit it. `paneID` is the surface's
+ stable token, the value `--pane-id` takes; it follows the terminal through a swap and is omitted for an
+@@ -299,6 +299,7 @@ overlay or a pane whose surface is not created yet. `pendingMessages` counts the
+ pane's [msg](#msg) mailbox and is omitted at zero. `lead` is `leader`, `follower`
+ or `unowned`: whether this Mac's window size is the one the pane's program sees. A pane that does not
+ lead is covered. Absent until the pane's terminal reports one (see Remote sessions).
++`attachEnded` is `true` while a remote pane shows the "SESSION on HOST ended" panel, omitted otherwise.
+ `reconnect` is present on a remote pane whose ssh lost its connection while ngterm waits to attach it
+ again: `failures` is the retry streak, the probes of its host that failed in a row plus one for a link
+ that dropped again soon after attaching, started over by a key on the pane, a wake or a network change,
+@@ -2525,9 +2526,11 @@ window leaves the frontmost window unchanged. `SESSION` is the
+ `id` from `live tree`, never the name: remote names are editable and repeat across workspaces. Returns the
+ new local session's `id`; read `remoteHost` and `remoteSessionID` on its tree node. The remote is resolved AGAIN before anything
+ is created, so a session that has gone since the listing fails and creates nothing. A connection that
+-starts and later drops is an ordinary pane exit: ssh's own 255 shows a reconnecting bar naming the host and reconnects by itself, with ssh's last
+-failed-probe message along the pane's bottom edge and on the pane's `reconnect` in `tree`; any other exit prints
+-one line naming the host, the session, the pane and the exit status and holds on Ghostty's press-any-key prompt.
++starts and later drops is an ordinary pane exit, reported in a panel over the pane rather than as terminal text: ssh's own 255 shows a
++"Connection to HOST lost" panel over the pane and reconnects by itself, with ssh's last failed-probe message in the
++panel and on the pane's `reconnect` in `tree`; any other exit shows a "SESSION on HOST ended" panel, read back as
++`attachEnded: true` on the surface node, and any key closes the pane. A session its origin closes closes the row
++here with no panel.
+ ngterm adds ssh keepalive (`ServerAliveInterval 5`, `ServerAliveCountMax 2`) to the pane's ssh unless the
+ user's config sets a nonzero interval, so a dead link is noticed within about fifteen seconds. When the
+ pane's ssh joins an existing `ControlMaster` connection, that master's settings decide instead.
+@@ -2589,23 +2592,23 @@ Nothing has to be set up beyond the `ngtermctl` PATH precondition above. What to
+   Opening a split on an attached remote row creates the split on the origin and attaches its daemon over ssh;
+   commands sent to that pane run on the origin. This also attaches an origin split opened after the row was attached,
+   or reattaches a replica closed here. A layout alone never opens a pane. Older origins leave layout alone.
+-- Confirmed origin removal closes its replica without acknowledgement, even if ssh already exited and
+-  left a hold prompt. The last replica waits for its ssh exit and may then close the row. A pending viewer
+-  split prevents automatic primary removal until its origin binding is ready; an ordinary disconnect still shows the disconnect line, held
++- Confirmed origin removal closes its replica without a keypress, even if ssh already exited and the
++  pane shows the ended panel. The last replica waits for its ssh exit and may then close the row. A pending viewer
++  split prevents automatic primary removal until its origin binding is ready; an ordinary disconnect still shows its panel, ended
+   or reconnecting per the attach section above.
+-- A remote row whose panes have all stopped on their exit prompt asks its machine for the session, again each time its
+-  stream ends. Once that machine no longer has it, a terminal companion row closes here. Any other row keeps its last
+-  line, as does a companion with a local scratch shell or overlay open on it, and its stream stops for good:
+-  `presentation.state` reads `ended`, `mode` reads `mirror`, and nothing retries. The row stays `ended` until it
+-  closes: a key on the exit line closes the pane, as on any held exit. Attach the session again later with
++- A remote row with a stream, or a terminal companion row, whose panes have all ended asks its machine for the
++  session, again each time its stream ends. Once that machine no longer has it, the row closes here with no panel, as
++  when the origin closes the session, and a local scratch or overlay on it closes with it; a local split keeps the row.
++  A companion row with no stream and a local scratch shell or overlay open on it stays. Attach the session again later with
+   `live attach` if the machine runs it again. A machine that doesn't answer, or still has the session, leaves the row
+   as it is.
+ - `presentation.state` in `tree` reports the stream. `connected` means mirroring works; it is not a claim
+   about the panes' ssh connections. An origin too old for it reads `unsupported` and the attach still works.
++  A row that a local split keeps after its origin ended the session has no stream: it keeps its last state and
++  mirrors nothing.
+ - When the stream drops, the mirrored status, context, info line and HUD are cleared here and come back on reconnect. Retries
+   run after 1, 2, 4, 8, 16 then 30 seconds, slow to every 5 minutes after eight failures in a row, and
+-  stop only once the row's machine no longer has the session (`ended`, above); a wake or a network change retries at
+-  once and starts that schedule over.
++  stop only when the row closes or its origin ends the session; a wake or a network change retries at once and starts that schedule over.
+ - A notification raised while the stream is down is never shown here; status, context, info line and HUD are restored.
+ - A terminal notification (OSC 9/777) is not mirrored: it already arrives in the pane's bytes and is
+   raised here once. A mirrored `notify` records a `notify` event on each app.
+@@ -2692,8 +2695,8 @@ file lists its attached rows whatever the restore mode is, and the next launch a
+ machine once and attaches every row that machine still offers where it stood (after the same local row), a companion
+ under its parent's row, the selection left alone, each under a new session id. A machine that does not answer
+ (asleep, offline, ssh refused) is listed again on the reconnect schedule and its rows stay listed for the launch
+-after, until it has failed for a week in a row, an hour of it in the current run. A session gone there, or one that
+-cannot be attached, is dropped and named in a banner, and a row whose workspace was closed meanwhile is dropped.
++after, until it has failed for a week in a row, an hour of it in the current run. A session gone there is dropped
++with no banner, one that cannot be attached is dropped and named in a banner, and a row whose workspace was closed meanwhile is dropped.
+ Attaching the session by hand meanwhile takes the saved row over; closing the row is what forgets it.
+ 
+ The pane reports the far side's working directory, and the local launches that would inherit it pick
