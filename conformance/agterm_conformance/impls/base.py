@@ -1802,6 +1802,12 @@ def _darwin_pidpath(pid: int) -> str | None:
     return buffer.value.decode(errors="replace") if length > 0 else None
 
 
+def processes() -> Iterable[tuple[int, str, str, list[str]]]:
+    """(pid, program name, command, words) for every readable process: the words are its argv, then its environment
+    where the OS lets another process read it (not on Windows)."""
+    return _processes()
+
+
 def _processes() -> Iterable[tuple[int, str, str, list[str]]]:
     """(pid, program name, command, argv and environ words) for every readable process."""
     if WINDOWS:

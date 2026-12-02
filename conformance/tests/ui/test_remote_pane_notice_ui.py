@@ -6,8 +6,8 @@
   closes the row while the origin keeps its session.
 - The connection is lost and the origin does not answer: the panel shows, the tree reports the failed probes and what
   ssh said, and the reason line comes under the panel. A click on the panel retries at once: it clears the backoff
-  (`reconnect.failures` 0), which only a click or a key does. When the origin answers again, a click attaches the
-  pane again and the panel goes.
+  (`reconnect.failures` 0), which only a click or a key does. When the origin answers again, the pane attaches again
+  and the panel goes.
 
 The panel is one accessible group named by its words (upstream combines its texts into one element), and the reason
 line is a text named by its words. A screen reader can press the reconnecting card: the test retries with the
@@ -19,6 +19,7 @@ import signal
 from pathlib import Path
 
 import pytest
+from agterm_conformance.impls.base import processes
 from agterm_conformance.match import assert_ok, find_session, session_ids
 from agterm_conformance.plugin import Ctl
 from agterm_conformance.remote_origin import ssh_bound_request
@@ -31,7 +32,7 @@ pytestmark = [
     pytest.mark.parametrize("remote_origin", ["headless"], indirect=True),
 ]
 
-ATTACH_WORDS = (b"attach", b"attach-bridge")
+ATTACH_WORDS = ("attach", "attach-bridge")
 LOST_WORDS = "Reconnecting… · any key or click retries now"
 EXIT_LINES = ("Process exited", "remote session is gone")
 # A probe of an origin whose sshd does not answer fails at the viewer's ConnectTimeout (10 s); with room for a loaded
@@ -46,18 +47,10 @@ def _left(tree, sid):
 def _attach_clients(home: Path) -> list[int]:
     """The pids of the origin's attach clients: processes of the origin's logins (HOME is the origin's) that run
     `<program> attach|attach-bridge <daemon> ...`."""
-    found = []
-    for entry in Path("/proc").iterdir():
-        if not entry.name.isdigit():
-            continue
-        try:
-            argv = (entry / "cmdline").read_bytes().split(b"\0")
-            environ = (entry / "environ").read_bytes().split(b"\0")
-        except OSError:
-            continue
-        if len(argv) > 1 and argv[1] in ATTACH_WORDS and b"HOME=" + os.fsencode(home) in environ:
-            found.append(int(entry.name))
-    return found
+    marker = f"HOME={home}"
+    return [
+        pid for pid, _, _, words in processes() if len(words) > 1 and words[1] in ATTACH_WORDS and marker in words
+    ]
 
 
 def _attach(remote_origin, viewer, name):
@@ -137,7 +130,11 @@ def test_a_lost_connection_shows_the_panel_with_the_ssh_reason_and_a_click_retri
             ui.click(notice)
             wait_until(lambda: _reconnect(remote_viewer, local).get("failures") == 0)
 
-        ui.mouse_click(notice)
+            # The press resets the count but leaves the running probe: wait for it to fail before the pointer click.
+            wait_until(lambda: _reconnect(remote_viewer, local).get("failures", 0) >= 1, timeout=PROBE_TIMEOUT)
+            ui.mouse_click(notice)
+            wait_until(lambda: _reconnect(remote_viewer, local).get("failures") == 0)
+
         remote_viewer.wait_tree(lambda tree: "reconnect" not in _left(tree, local), timeout=PROBE_TIMEOUT)
         ui.absent(notice)
         assert "attachEnded" not in _left(remote_viewer.tree(), local)
