@@ -172,6 +172,53 @@ impl Core {
         true
     }
 
+    /// Replaces row `session`'s running origin scratch terminal, which carries `token`, with a fresh attach under
+    /// `lead`, covered until its first report (upstream's `reattachScratch` and `PaneReattach.originScratch`): a key
+    /// press on its cover claims the lead this way. False once the layout changed that scratch.
+    pub(crate) fn reattach_origin_scratch(&mut self, session: Uuid, token: &str, lead: LeadAttachment) -> bool {
+        let Some(row) = self.library().held_session(session) else {
+            return false;
+        };
+        let Some((origin, listed, _)) = followed(row) else {
+            return false;
+        };
+        let (Some(mark), Some(client)) = (row.catalog_scratch, row.origin_scratch_client) else {
+            return false;
+        };
+        if listed != Some(mark.identity) || !row.scratch_surface.is_present() {
+            return false;
+        }
+        let label = PaneLabel {
+            session: "scratch",
+            pane: "left",
+        };
+        let daemon = origin.scratch_daemon(mark.identity);
+        let Ok(command) = attach_pane_command(&origin.host, &origin.endpoint, &daemon, label, Some(&lead)) else {
+            return false;
+        };
+        let env = crate::attach_bridge::launch_nonce(&origin.endpoint, &lead)
+            .map(|nonce| {
+                vec![(
+                    crate::attach_bridge::VARIABLE.into(),
+                    crate::attach_bridge::variable(nonce),
+                )]
+            })
+            .unwrap_or_default();
+        let legacy_keys = super::origin::needs_legacy_keys(&origin.endpoint);
+        self.begin_replacement_lead(token, client, lead, true);
+        self.request_pane_replacement(crate::commands::live::PaneReplacement {
+            session,
+            token: token.to_owned(),
+            command,
+            attach: None,
+            env,
+            cwd: None,
+            remote: true,
+            legacy_keys,
+        });
+        true
+    }
+
     /// Whether `pane` is row `session`'s key for its origin's scratch.
     pub(crate) fn is_origin_scratch(&self, session: Uuid, pane: Uuid) -> bool {
         self.library()

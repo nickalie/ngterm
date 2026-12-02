@@ -228,6 +228,9 @@ impl Core {
         let Ok(identity) = Uuid::parse_str(token) else {
             return false;
         };
+        if self.is_origin_scratch(session, identity) {
+            return self.reattach_origin_scratch(session, token, LeadAttachment::new(claim));
+        }
         let live = self
             .library()
             .store_for_session(session)

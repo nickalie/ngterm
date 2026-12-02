@@ -984,6 +984,57 @@ fn a_stopped_origin_scratch_waits_to_attach_again_while_the_origin_lists_it() {
     assert_eq!(reattached.origin_scratch_client, Some(client));
 }
 
+/// Upstream's `reattachScratch`: a key press on the cover of an origin scratch another client leads swaps its terminal
+/// for a fresh attach under the row's key that claims the lead, covered as "Taking over…" until its first report.
+#[test]
+fn a_key_on_a_covered_origin_scratch_takes_it_over() {
+    let scratch = Uuid::new_v4();
+    let (mut viewer, _script) = with_scratch(Some(scratch), Some(true));
+    let row = viewer.session;
+    let client = viewer.session().origin_scratch_client.unwrap();
+    let token = uuid_string(client);
+    let session = viewer.fixture.store_mut().unwrap().session_mut(row).unwrap();
+    session.scratch_command = None;
+    session
+        .scratch_surface
+        .replace(Box::new(ngterm_host::fakes::FakeSurface::new(token.clone())));
+    let core = &mut viewer.fixture.core;
+    let nonce = core.live.leads.nonce(client).unwrap().to_owned();
+    let follower = crate::live::lead::LeadNotice {
+        nonce: nonce.clone(),
+        role: crate::live::lead::LeadRole::Follower,
+        generation: 1,
+    };
+    assert!(core.lead_reported(row, &token, &follower));
+    let cover = core.pane_lead_cover(&token).expect("covered");
+    assert!(cover.offers_takeover, "{cover:?}");
+
+    assert!(core.take_pane_lead(row, &token));
+    let cover = core.pane_lead_cover(&token).expect("covered until the first report");
+    assert_eq!((cover.title, cover.offers_takeover), ("Taking over…", false));
+    assert!(!core.take_pane_lead(row, &token), "one takeover at a time");
+    let replacements = core.take_pane_replacements();
+    let [replacement] = replacements.as_slice() else {
+        panic!("{replacements:?}");
+    };
+    assert_eq!((replacement.session, replacement.token.as_str()), (row, token.as_str()));
+    assert!(replacement.remote && replacement.attach.is_none());
+    let command = &replacement.command;
+    assert!(command.contains(&crate::live::daemon_name(scratch)), "{command}");
+    assert!(command.contains(crate::live::lead::CLAIM_VARIABLE), "{command}");
+    let fresh = core.live.leads.nonce(client).unwrap().to_owned();
+    assert_ne!(fresh, nonce);
+    assert!(command.contains(&fresh), "{command}");
+    let leader = crate::live::lead::LeadNotice {
+        nonce: fresh,
+        role: crate::live::lead::LeadRole::Leader,
+        generation: 2,
+    };
+    core.pane_replaced(replacement);
+    assert!(core.lead_reported(row, &token, &leader));
+    assert_eq!(core.pane_lead_cover(&token), None);
+}
+
 /// Toggle Split over a shown origin scratch hides it on the origin, as upstream's `setScratchShown(false)` does: the
 /// scratch stays shown here until the origin's layout hides it.
 #[test]
