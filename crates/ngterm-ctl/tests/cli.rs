@@ -1705,7 +1705,7 @@ const SESSION_DUPLICATE_HELP: &str = "\
 OVERVIEW: Duplicate a session: a fresh shell in its directory, placed right
 after it.
 
-USAGE: ngtermctl session duplicate [--companion] [--no-select] [--target <target>] [--socket <socket>] [--json] [--window <window>]
+USAGE: ngtermctl session duplicate [--companion] [--no-select] [--target <target>] [--socket <socket>] [--json] [--window <window>] [--op-id <op-id>] [--epoch <epoch>] [--expect-panes <expect-panes>]
 
 OPTIONS:
   --companion             Create a companion copying the session's split layout
@@ -1718,6 +1718,13 @@ OPTIONS:
   --json                  Print the raw JSON response.
   --window <window>       Target window id, unique prefix, or 'active'
                           (defaults to the frontmost).
+  --op-id <op-id>         Operation id ngterm-headless keeps a receipt under;
+                          needs --epoch.
+  --epoch <epoch>         The catalog epoch the operation was decided at; needs
+                          --op-id.
+  --expect-panes <expect-panes>
+                          Comma-separated pane identities the target session
+                          must still have; needs --op-id.
   -h, --help              Show help information.
 
 ";
