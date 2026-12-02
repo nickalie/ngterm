@@ -65,9 +65,8 @@ def _env(cli, session=None, directory=None, **extra):
 VIEWER_RUN = pytest.mark.requires(
     "cmd-command-line", reason="a Unix viewer runs a remote pane's attach as a /bin/sh line, not through viewer-run"
 )
-# The bar a lost link shows, before the escapes `LostLink::output` puts around it (ASCII, as the captured stdout is
-# decoded in the console's code page).
-LOST_BAR = "Connection to box lost"
+# What a remote pane prints once its attach ends (`PANE_MODE_RESET`): what a remote program left on, switched off.
+PANE_MODE_RESET = "\x1b[0m\x1b[?1000l\x1b[?1002l\x1b[?1003l\x1b[?1006l\x1b[?1004l\x1b[?2004l\x1b[?2031l\x1b[?2048l\x1b[=0u"
 LOST_TITLE = "ngterm-remote;n1:lost"
 
 
@@ -95,26 +94,20 @@ def test_viewer_run_runs_a_program_and_ends_with_its_status(cli):
 
 
 @VIEWER_RUN
-def test_viewer_run_pane_reports_how_its_attach_ended(cli):
-    report = "ngterm: build (left) on box disconnected, exit"
-    lost = {"bar": LOST_BAR, "title": LOST_TITLE}
-    ended = _viewer_run(cli, {"kind": "pane", "attach": _exits(3), "report": report, "lost": lost})
-    assert (ended.returncode, ended.stdout) == (3, f"{report} 3\n"), ended.stderr
+def test_viewer_run_pane_resets_the_modes_and_ends_with_its_attachs_status(cli):
+    lost = {"title": LOST_TITLE}
+    ended = _viewer_run(cli, {"kind": "pane", "attach": _exits(3), "lost": lost})
+    assert (ended.returncode, ended.stdout) == (3, PANE_MODE_RESET), ended.stderr
     # without a lead, even ssh's own failure is an ordinary end
-    plain = _viewer_run(cli, {"kind": "pane", "attach": _exits(255), "report": report, "lost": None})
-    assert (plain.returncode, plain.stdout) == (255, f"{report} 255\n"), plain.stderr
+    plain = _viewer_run(cli, {"kind": "pane", "attach": _exits(255), "lost": None})
+    assert (plain.returncode, plain.stdout) == (255, PANE_MODE_RESET), plain.stderr
 
 
 @VIEWER_RUN
-def test_viewer_run_pane_shows_the_reconnecting_bar_when_ssh_lost_the_link(cli):
-    report = "ngterm: build (left) on box disconnected, exit"
-    lost = {"bar": LOST_BAR, "title": LOST_TITLE}
-    result = _viewer_run(cli, {"kind": "pane", "attach": _exits(255), "report": report, "lost": lost})
+def test_viewer_run_pane_titles_a_lost_link_and_waits_when_ssh_lost_it(cli):
+    result = _viewer_run(cli, {"kind": "pane", "attach": _exits(255), "lost": {"title": LOST_TITLE}})
     assert result.returncode == 255, result.stderr
-    assert report not in result.stdout, "the bar replaces the exit line"
-    assert f"\x1b[30;43m {LOST_BAR} \x1b[K" in result.stdout, repr(result.stdout)
-    assert f"\x1b]2;{LOST_TITLE}\x07" in result.stdout, repr(result.stdout)
-    assert result.stdout.endswith("\x1b[?25l"), repr(result.stdout)
+    assert result.stdout == f"{PANE_MODE_RESET}\x1b]2;{LOST_TITLE}\x07\x1b[?25l", repr(result.stdout)
 
 
 @VIEWER_RUN

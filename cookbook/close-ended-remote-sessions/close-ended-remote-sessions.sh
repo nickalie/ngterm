@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # Close every attached remote session that has ended, in every open window: the rows the sidebar marks with a
-# slashed cloud whose panes all stopped on their disconnect line.
+# slashed cloud whose panes all show the "SESSION on HOST ended" panel.
 #
 #   close-ended-remote-sessions.sh            close them (from a keymap.conf custom command, or a shell inside ngterm)
 #   close-ended-remote-sessions.sh --dry-run  only list them
@@ -28,29 +28,19 @@ case "${1:-}" in
     ;;
 esac
 
-# The rows worth reading the screen of: attached from another machine, the presentation stream failing, retrying or
-# stopped (the slashed cloud; `unsupported`, an origin too old to stream, has no stream to tell a live session by), no pane
-# reconnecting, no process left in any pane, and nothing of this machine's on the row that closing it would end: a
-# scratch shell or an overlay, hidden ones included. Prints `id <TAB> hasSplit` per row.
+# The ended rows: attached from another machine, the presentation stream failing or retrying (the slashed cloud;
+# `unsupported`, an origin too old to stream, has no stream to tell a live session by), each terminal pane showing the
+# ended panel (`attachEnded`), no process left in any pane, and nothing of this machine's on the row that closing it
+# would end: a scratch shell or an overlay, hidden ones included. Prints one id per row.
 candidates='
   .workspaces[].sessions[]
   | select(.remoteHost != null and .content != "page")
-  | select(.presentation.state == "failed" or .presentation.state == "connecting" or .presentation.state == "ended")
-  | select(all(.surfaces[]?; .reconnect == null and (.kind == "left" or .kind == "right")))
+  | select(.presentation.state == "failed" or .presentation.state == "connecting")
+  | select([.surfaces[]?] | length > 0 and all(.[]; (.kind == "left" or .kind == "right") and .attachEnded == true))
   | select((.overlay // false) == false and .paneOverlays == null and .htmlOverlays == null and .hiddenOverlays == null)
   | select(.foreground == null and .foregroundShell == null)
   | select((.hasSplit // false) == false or (.splitForeground == null and .splitForegroundShell == null))
-  | [.id, (.hasSplit // false)] | @tsv'
-
-# Whether a pane's screen ends on its disconnect line, `ngterm: NAME (PANE) on HOST disconnected, exit N`, and the
-# hold prompt under it. Whitespace is dropped before matching, so a line the pane's width wrapped still matches.
-pane_ended() {
-  local window=$1 session=$2 pane=$3 text
-  text=$(ctl session text --target "$session" --pane "$pane" --lines 6 --window "$window" --json 2>/dev/null |
-    jq -r '.result.text // empty') || return 1
-  tr -d ' \t\r\n' <<<"$text" |
-    grep -qE 'ngterm:.*disconnected,exit-?[0-9]*Processexited\.Pressanykeytoclosetheterminal\.$'
-}
+  | .id'
 
 # Given the ended ids, the rows to close: an ended row whose companions are all ended or pages. Closing a parent
 # closes its companions with it, so a companion whose parent closes is listed (`with`) but not targeted (`target`).
@@ -71,19 +61,10 @@ windows=$(ctl window list --json | jq -r '.result.windows[] | select(.open) | .i
 total=0
 for window in $windows; do
   tree=$(ctl tree --json --window "$window" | jq -c '.result.tree')
-  rows=$(jq -r "$candidates" <<<"$tree")
-  ended=()
-  while IFS=$'\t' read -r id split; do
-    [ -n "$id" ] || continue
-    pane_ended "$window" "$id" left || continue
-    if [ "$split" = true ]; then
-      pane_ended "$window" "$id" right || continue
-    fi
-    ended+=("$id")
-  done <<<"$rows"
-  ((${#ended[@]} > 0)) || continue
+  ended=$(jq -c "[$candidates]" <<<"$tree")
+  [ "$ended" != "[]" ] || continue
 
-  plan_rows=$(jq -r --argjson ended "$(printf '%s\n' "${ended[@]}" | jq -R . | jq -sc .)" "$plan" <<<"$tree")
+  plan_rows=$(jq -r --argjson ended "$ended" "$plan" <<<"$tree")
   targets=()
   while IFS=$'\t' read -r role id name host; do
     if [ "$role" = target ]; then

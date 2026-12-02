@@ -284,7 +284,7 @@ build or login, which `live reset` moves to the current one; omitted otherwise),
 session; after a relaunch the row comes back under a new id once that machine answers, and a remote window rebuilds its rows),
 `remoteSessionID` (the origin's id for the session an attached row shows, the id `live attach` takes; on a remote window's row it equals the row's `id`; omitted for a local session),
 `presentation` (attached session only: the mirroring stream's `state` - `connecting`, `connected`,
-`unsupported`, `ended` once its machine no longer has the session, or `failed` with `error` - not the ssh connection's - plus `mode`, `presenter` while its stream holds that role, else `mirror`),
+`unsupported`, or `failed` with `error` - not the ssh connection's - plus `mode`, `presenter` while its stream holds that role, else `mirror`),
 `presenters` (origin session: `mirrors`, the streams mirroring it without presenting, and `presenter: true`
 when one presents it) and `remoteOverlays` (origin session: overlay slots a presenting Mac holds, a page's
 `pageID` included, `parked: true` for a page waiting for the next presenter; HTML pages follow the same placement,

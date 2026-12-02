@@ -1,28 +1,28 @@
 # Close ended remote sessions
 
-One command closes every attached remote session whose session on the other machine has ended: the sidebar rows with a slashed cloud that sit on their disconnect line.
+One command closes every attached remote session whose session on the other machine has ended: the sidebar rows with a slashed cloud whose panes show the "SESSION on HOST ended" panel.
 
 Author: [@nickalie](https://github.com/nickalie)
 
 ## What it does
 
-A session attached from another machine (`live attach`, File ▸ Attach Remote…) stays in the sidebar after its session ends over there: its pane prints `ngterm: NAME (left) on HOST disconnected, exit N`, holds on *Process exited. Press any key to close the terminal.*, and the row's cloud is slashed. A machine that runs many short sessions, review agents for example, leaves a column of these behind.
+A session attached from another machine (`live attach`, File ▸ Attach Remote…) can stay in the sidebar after its attach ends: ngterm closes the row by itself once the other machine says the session is gone, but while that machine cannot say (asleep, or its link failed), the pane shows a "SESSION on HOST ended" panel and the row's cloud is slashed. A machine that runs many short sessions, review agents for example, leaves a column of these behind.
 
 `close-ended-remote-sessions.sh` finds those rows in every open window and closes them, a batch per window, then prints what it closed and how many. Fired from a chord it also shows the count in a HUD for three seconds. `--dry-run` prints the rows it would close and closes nothing.
 
 A row counts as ended only when all of these hold:
 
 - it is attached from another machine (`remoteHost` in `tree`);
-- its presentation stream is failing, retrying or stopped (`presentation.state` is `failed`, `connecting` or `ended`, the last once its machine no longer has the session), which is what slashes the cloud;
-- no pane is reconnecting, and no process runs in any pane (`foreground` and `foregroundShell` both absent, the split pane's too);
-- nothing of this machine's is on the row: no scratch terminal and no overlay, hidden ones included;
-- each pane's screen ends on its disconnect line and the hold prompt under it.
+- its presentation stream is failing or retrying (`presentation.state` is `failed` or `connecting`), which is what slashes the cloud;
+- each of its panes shows the ended panel (`attachEnded: true` on its surface in `tree`), so none is reconnecting;
+- no process runs in any pane (`foreground` and `foregroundShell` both absent, the split pane's too);
+- nothing of this machine's is on the row: no scratch terminal and no overlay, hidden ones included.
 
 A row with companions closes only when every companion has ended too, or is a page; they go with it. A companion that has ended under a parent still running closes on its own.
 
 ## Requirements
 
-- ngterm 0.1.0 or later: the `tree` fields the script reads (`remoteHost`, `presentation`, `foreground`, `foregroundShell`, `parent`, `content`, `surfaces`, `overlay`, `paneOverlays`, `htmlOverlays`, `hiddenOverlays`), `session text --lines`, `window list`, and `session close` with a repeated `--target` all shipped in it.
+- an ngterm whose `tree` has `attachEnded` on a surface, and the other fields the script reads (`remoteHost`, `presentation`, `foreground`, `foregroundShell`, `parent`, `content`, `surfaces`, `overlay`, `paneOverlays`, `htmlOverlays`, `hiddenOverlays`), with `window list` and `session close` with a repeated `--target`.
 - `bash` and `jq`.
 - macOS or Linux. The script is bash, so on Windows it runs only from a bash such as Git Bash, which this recipe has not been tried in.
 
@@ -71,9 +71,9 @@ Closed 3 ended remote sessions
 
 ## How it works
 
-The script lists the open windows (`window list`), reads each one's `tree --json`, and keeps the attached rows whose stream is down, with nothing reconnecting, nothing running in any pane and no scratch terminal or overlay of this machine's. Only those rows have their screens read: `session text --pane left --lines 6`, and `--pane right` for a session with a split. A pane has ended when its last lines are the disconnect line ngterm prints after a remote pane's ssh exits and the hold prompt under it. The match ignores whitespace, so a long session name the pane's width wrapped onto two lines still matches.
+The script lists the open windows (`window list`), reads each one's `tree --json`, and keeps the attached rows whose stream is down, with nothing reconnecting, nothing running in any pane and no scratch terminal or overlay of this machine's. A pane has ended when its surface in the tree reads `attachEnded: true`: ngterm sets it while the pane shows the "SESSION on HOST ended" panel after its ssh exits. No screen is read.
 
-No single field says a row has ended, so the script asks for all four signals. The slashed cloud alone is not enough: it shows whenever the stream to that machine is down, so a laptop that is asleep or a host that is rebooting slashes every row from it, while their panes sit on a reconnecting bar rather than the hold prompt. The pane's held screen alone is not enough either: a pane can stop while its session goes on over there, and then the stream stays connected and the cloud is whole. Such a row is left for you to reattach or close.
+No single field says a row has ended, so the script asks for all four signals. The slashed cloud alone is not enough: it shows whenever the stream to that machine is down, so a laptop that is asleep or a host that is rebooting slashes every row from it, while their panes show the "Connection to HOST lost" panel rather than the ended one. The ended panel alone is not enough either: a pane can stop while its session goes on over there, and then the stream stays connected and the cloud is whole. Such a row is left for you to reattach or close.
 
 A scratch terminal or an overlay on an attached row runs here, not on the other machine, and closing the row would end it, so such a row is kept however dead its panes are. ngterm's own cleanup of ended companion rows keeps them for the same reason.
 
@@ -81,7 +81,7 @@ The script reads the window list and each tree into variables before looping ove
 
 Each window's rows close in one `session close` with a `--target` per row, so with the undo grace on in Settings they come back as one undo record (Reopen Closed Item). A single row is closed with `--undoable` for the same grace. A companion whose parent closes is not given its own `--target`: closing the parent takes it along.
 
-`close-ended-remote-sessions.test.js` runs the script against a stub `ngtermctl` with a fixed set of windows and screens and checks which rows it closes: `node --test close-ended-remote-sessions.test.js`.
+`close-ended-remote-sessions.test.js` runs the script against a stub `ngtermctl` with a fixed set of windows and trees and checks which rows it closes: `node --test close-ended-remote-sessions.test.js`.
 
 ## Limits
 
@@ -89,16 +89,14 @@ Each window's rows close in one `session close` with a `--target` per row, so wi
 
 The scrollback of a closed row goes with it. Undo brings a batch back only while the undo grace in Settings runs, and an attached row gets no Recent Closed entry.
 
-A row whose machine is unreachable is never closed, even when its session there is long gone: its panes sit on the reconnecting bar, not the disconnect line. Run the script again once the machine answers.
+A row whose machine is unreachable is never closed, even when its session there is long gone: its panes show the "Connection to HOST lost" panel, not the ended one. Run the script again once the machine answers.
 
 A row attached from a machine whose ngterm is too old to stream (`presentation.state` `unsupported`) is never closed: with no stream there is nothing to tell an ended session from a live one whose pane merely stopped. Close those by hand.
 
 A row with a scratch terminal or an overlay open, even hidden, is kept. Close the scratch or the overlay and run it again.
 
-A row that has not drawn its terminal yet (`realized: false`, a relaunch waiting for its machine) has no screen to read and is left alone.
+A row that has not drawn its terminal yet (`realized: false`, a relaunch waiting for its machine) shows no ended panel and is left alone.
 
-The match relies on the exact wording of the disconnect line and of the hold prompt. If a future ngterm changes either, the script finds nothing until the pattern in `pane_ended` is updated; it never closes more.
-
-A program on the other machine that prints the same two lines while its session is alive does not fool it: that pane still has `ssh` in its foreground.
+A row whose panes ngterm has not marked `attachEnded` yet (a pane whose end ngterm still checks with its machine) is left alone; run the script again a moment later.
 
 Rows in closed windows are not touched.

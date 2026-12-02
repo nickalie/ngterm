@@ -85,8 +85,8 @@ Linux build unless it names another OS.
   reads it back as `sidebarSearch`, Rust-only capability `sidebar-search` (`crates/ngterm-core/src/model/sidebar_search.rs`).
 - Another extension beyond upstream: attached rows come back after a relaunch. Each window's file lists them, and the
   next launch lists each machine once and attaches every row it still offers where it stood; a machine that does not
-  answer is listed again on the reconnect schedule for up to a week, and a session gone there is named in a banner
-  (`crates/ngterm-core/src/remote/relaunch.rs`).
+  answer is listed again on the reconnect schedule for up to a week, a session gone there is dropped silently, and
+  one that cannot be attached is named in a banner (`crates/ngterm-core/src/remote/relaunch.rs`).
 - Another extension beyond upstream, which forgets it: a split's focused pane survives a relaunch (`splitFocused` in
   the session snapshot), so a hidden split shows the same pane after a relaunch. A hidden split's focused pane gets
   its terminal at once and shows, also on a `session.focus` to a pane that has no terminal yet, where upstream keeps
@@ -1612,7 +1612,7 @@ differs is where things are kept and how they are reached:
 - Attach Remote runs `ssh` by name, without a console window, where Unix goes through `/usr/bin/env`. A remote pane's
   attach and a remote overlay's job, a `/bin/sh` line on Unix, are `ngtermctl viewer-run WORD` here (the pane's
   command line goes through `cmd.exe`): the `ngtermctl` beside the app, named by its path, runs the same steps, the
-  keep-alive probe and the reconnecting bar included (`crates/ngterm-core/src/remote/viewer_run.rs`).
+  keep-alive probe and the lost-link wait included (`crates/ngterm-core/src/remote/viewer_run.rs`).
 - Install Command Line Tool… links nothing: it puts the bundled `ngtermctl.exe`'s folder on the user's `PATH`
   (`HKCU\Environment`) unless it is there already (the installer's is). Install Agent Skill… installs into the home's
   `.claude\skills\ngterm` and `.codex\skills\ngterm`.

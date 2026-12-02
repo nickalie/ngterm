@@ -1,6 +1,6 @@
 #!/usr/bin/env node
-// Runs close-ended-remote-sessions.sh against a stub ngtermctl that answers from a fixed set of windows, trees and
-// screens, and checks which rows it closes. Needs bash and jq: node --test close-ended-remote-sessions.test.js
+// Runs close-ended-remote-sessions.sh against a stub ngtermctl that answers from a fixed set of windows and trees, and
+// checks which rows it closes. Needs bash and jq: node --test close-ended-remote-sessions.test.js
 "use strict";
 
 const test = require("node:test");
@@ -11,10 +11,9 @@ const os = require("node:os");
 const path = require("node:path");
 
 const SCRIPT = path.join(__dirname, "close-ended-remote-sessions.sh");
-const PROMPT = "Process exited. Press any key to close the terminal.";
-const held = (name, pane = "left") => `last output\nngterm: ${name} (${pane}) on box disconnected, exit 1\n\n${PROMPT}`;
+const ENDED = { kind: "left", attachEnded: true };
 
-// The stub: answers `window list`, `tree`, `session text`, `session close` and `session hud` from FIXTURE and logs
+// The stub: answers `window list`, `tree`, `session close` and `session hud` from FIXTURE and logs
 // every call's arguments to LOG, one JSON array per line.
 const STUB = `#!/usr/bin/env node
 const fs = require("fs");
@@ -27,11 +26,7 @@ const reply = (result) => { process.stdout.write(JSON.stringify({ ok: true, resu
 const cmd = args.filter((a) => !a.startsWith("--")).slice(0, 2).join(" ");
 if (cmd.startsWith("window list")) reply({ windows: fx.windows });
 else if (cmd.startsWith("tree")) reply({ tree: fx.trees[opt("--window")] });
-else if (cmd === "session text") {
-  const text = fx.texts[opt("--target") + ":" + opt("--pane")];
-  if (text === undefined) { process.stderr.write("session not realized\\n"); process.exit(1); }
-  reply({ text });
-} else if (cmd === "session close") {
+else if (cmd === "session close") {
   // as the app does: every id it closed, a parent's companions included
   const targets = all("--target");
   const rows = fx.trees[opt("--window")].workspaces.flatMap((w) => w.sessions);
@@ -46,7 +41,7 @@ const remote = (id, extra = {}) => ({
   name: `row ${id}`,
   remoteHost: "box",
   presentation: { state: "failed", mode: "mirror", error: "exit 1" },
-  surfaces: [{ kind: "left" }],
+  surfaces: [ENDED],
   ...extra,
 });
 
@@ -75,16 +70,16 @@ const FIXTURE = {
             // a parent that stays, since a companion of it is still running
             remote("Q"),
             remote("H", { parent: "Q", presentation: { state: "connected", mode: "presenter" } }),
-            // a local session never counts, whatever its screen says
-            { id: "R", name: "local R", surfaces: [{ kind: "left" }] },
+            // a local session never counts, whatever its panes show
+            { id: "R", name: "local R", surfaces: [ENDED] },
             // a split whose second pane still runs something
-            remote("S", { hasSplit: true }),
-            // its disconnect line wrapped by a narrow pane, its stream stopped as its machine no longer has the session
-            remote("T", { presentation: { state: "ended", mode: "mirror" } }),
-            // not realized: its screen cannot be read
-            remote("U"),
+            remote("S", { hasSplit: true, surfaces: [ENDED, { kind: "right" }] }),
+            // a split whose two panes both ended
+            remote("T", { hasSplit: true, surfaces: [ENDED, { kind: "right", attachEnded: true }] }),
+            // a pane that stopped with no ended panel yet
+            remote("U", { surfaces: [{ kind: "left" }] }),
             // a local scratch shell, hidden or not, and a page over the row are this machine's work
-            remote("X", { surfaces: [{ kind: "left" }, { kind: "scratch", visible: false }] }),
+            remote("X", { surfaces: [ENDED, { kind: "scratch", visible: false }] }),
             remote("Y", { overlay: true, htmlOverlays: [{ id: "page" }] }),
             // an origin too old to stream: nothing tells a live session from an ended one
             remote("Z", { presentation: { state: "unsupported", mode: "mirror" } }),
@@ -96,25 +91,6 @@ const FIXTURE = {
       ],
     },
     W2: { workspaces: [{ sessions: [remote("V", { presentation: { state: "connecting", mode: "mirror" } })] }] },
-  },
-  texts: {
-    "A:left": held("row A"),
-    "B:left": held("row B"),
-    "C:left": "$ ",
-    "D:left": "Connection to box lost · reconnecting… · any key retries now",
-    "P:left": held("row P"),
-    "E:left": held("row E"),
-    "Q:left": held("row Q"),
-    "H:left": "working",
-    "R:left": held("local R"),
-    "S:left": held("row S"),
-    "S:right": "$ make test",
-    "T:left": `ngterm: a very long session name that the pane wr\napped (left) on box disconnected, exit 0\n\n${PROMPT}`,
-    "V:left": held("row V"),
-    "X:left": held("row X"),
-    "Y:left": held("row Y"),
-    "Z:left": held("row Z"),
-    "K:left": held("row K"),
   },
 };
 
@@ -159,10 +135,9 @@ test("leaves running, reconnecting, connected, local and unreadable rows alone",
   }
 });
 
-test("reads only the screens of rows that could have ended", () => {
+test("reads the trees, never a screen", () => {
   const { calls } = fullRun();
-  const read = calls.filter((c) => c[1] === "text").map((c) => c[c.indexOf("--target") + 1]);
-  assert.deepStrictEqual(read.sort(), ["A", "E", "P", "Q", "S", "S", "T", "U", "K", "V"].sort());
+  assert.deepStrictEqual(calls.filter((c) => c[1] === "text"), []);
 });
 
 test("--dry-run lists the rows and closes nothing", () => {
@@ -193,7 +168,7 @@ test("says so when nothing has ended", () => {
   try {
     const stub = path.join(dir, "ngtermctl");
     fs.writeFileSync(stub, STUB, { mode: 0o755 });
-    const fixture = { windows: [{ id: "W1", open: true }], trees: { W1: { workspaces: [] } }, texts: {} };
+    const fixture = { windows: [{ id: "W1", open: true }], trees: { W1: { workspaces: [] } } };
     fs.writeFileSync(path.join(dir, "fixture.json"), JSON.stringify(fixture));
     const env = { ...process.env, NGTERMCTL: stub, FIXTURE: path.join(dir, "fixture.json"), LOG: path.join(dir, "log") };
     delete env.AGT_WINDOW_ID;
