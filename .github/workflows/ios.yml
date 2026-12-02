@@ -128,6 +128,8 @@ on:
       - scripts/ci-host-monitor.sh
       - scripts/build-ghostty-vt.sh
       - scripts/lib/native.sh
+      - scripts/lib/ios-core-cache.sh
+      - scripts/lib/ios-sim-cache.sh
       - scripts/ci-rust-toolchain.sh
       - build/pins.env
       - build/patches/ghostty-vt/**

@@ -13,7 +13,9 @@ ends in failure, and the script runs the failed jobs once more (`gh run rerun --
   the newer run, which already tests a newer commit. ios.yml's group is the ref and the suite, so the nightly run
   shares it only with nightly runs, a pull request's run only with the pull request's runs, and a push with the other
   pushes and the runs by hand (whose suite the API does not tell). The API lists runs by the head branch's name, so a
-  pull request's runs are told apart by their head repository and pull request numbers (a fork's are not listed).
+  pull request's runs are told apart by their head repository and pull request numbers. A fork's numbers are not
+  listed, and a list can hold more than one number, so two runs are in different groups only when both lists have
+  numbers and no number is in both.
 
 The gh CLI reads GH_TOKEN and GH_REPO (the repository) from the environment.
 
@@ -62,9 +64,19 @@ def gh_api(path):
 def concurrency(run):
     event = run["event"]
     if event == "pull_request":
-        numbers = sorted(pull["number"] for pull in run.get("pull_requests") or [])
-        return event, (run.get("head_repository") or {}).get("full_name"), tuple(numbers)
+        return event, (run.get("head_repository") or {}).get("full_name")
     return event if event == "schedule" else "branch"
+
+
+def pull_numbers(run):
+    return {pull["number"] for pull in run.get("pull_requests") or []}
+
+
+def same_group(run, other):
+    if concurrency(run) != concurrency(other):
+        return False
+    numbers, other_numbers = pull_numbers(run), pull_numbers(other)
+    return not numbers or not other_numbers or bool(numbers & other_numbers)
 
 
 def newer_runs(run, runs):
@@ -74,7 +86,7 @@ def newer_runs(run, runs):
         for other in runs
         if other["created_at"] > run["created_at"]
         and other["id"] != run["id"]
-        and concurrency(other) == concurrency(run)
+        and same_group(run, other)
     ]
 
 
@@ -154,6 +166,11 @@ def self_test():
     numbered = at(40, "pull_request", 0, pulls=[5])
     assert newer_runs(numbered, [at(41, "pull_request", 1, pulls=[6])]) == []
     assert newer_runs(numbered, [at(42, "pull_request", 2, pulls=[5])]) == [42]
+    # a list with an unknown or a further number can be the same group
+    assert newer_runs(numbered, [at(43, "pull_request", 3, pulls=[5, 6])]) == [43]
+    assert newer_runs(at(44, "pull_request", 0, pulls=[5, 6]), [at(45, "pull_request", 1, pulls=[5])]) == [45]
+    assert newer_runs(at(46, "pull_request", 0), [at(47, "pull_request", 1, pulls=[5])]) == [47]
+    assert newer_runs(numbered, [at(48, "pull_request", 3)]) == [48]
 
     # the runs of every event of the branch, not only the run's own event
     path = runs_path({"head_branch": "main", "event": "push"})
