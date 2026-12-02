@@ -118,9 +118,6 @@ pub enum RemoteConnection {
     /// The origin predates the stream; final for the row, as nothing is ever launched.
     Unsupported,
     Failed(String),
-    /// The origin no longer has the session, so the stream stopped; it starts again only when a pane of the row attaches
-    /// again through the core.
-    Ended,
 }
 
 impl RemoteConnection {
@@ -135,9 +132,6 @@ impl RemoteConnection {
             )),
             Self::Failed(reason) => Some(format!(
                 "Lost the connection to {host} ({reason}), retrying. Close and reattach the session to retry now."
-            )),
-            Self::Ended => Some(format!(
-                "The session ended on {host}. Press any key in a pane to close it."
             )),
         }
     }
@@ -252,7 +246,6 @@ impl RemotePresentationState {
             RemoteConnection::Connected => ("connected", None),
             RemoteConnection::Unsupported => ("unsupported", None),
             RemoteConnection::Failed(reason) => ("failed", Some(reason.clone())),
-            RemoteConnection::Ended => ("ended", None),
         };
         ControlPresentationNode {
             state: state.to_owned(),

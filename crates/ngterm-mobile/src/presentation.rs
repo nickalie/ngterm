@@ -87,6 +87,9 @@ pub const TICK: Duration = Duration::from_secs(1);
 /// Why a stream launched while its machine's connection is down ended at once.
 pub const CONNECTION_DOWN: &str = "the connection to the machine is down";
 
+/// Why a stream stopped for good: the origin removed its session (its `ended` frame). Nothing reopens it.
+pub const ENDED: &str = "the session ended";
+
 /// Why a stream ended that sent a line over [`MAX_FRAME_BYTES`].
 pub const OVERSIZE_LINE: &str = "the presentation stream sent an oversize line";
 
@@ -580,7 +583,7 @@ impl<C> Attached<C> {
         let (machine_id, session_id) = (self.machine_id.clone(), self.session_id.clone());
         let event = match effect {
             ClientEffect::Connection(connection) => return self.set_connection(connection, events),
-            ClientEffect::Ended => return self.set_connection(RemoteConnection::Ended, events),
+            ClientEffect::Ended => return self.set_connection(RemoteConnection::Failed(ENDED.to_owned()), events),
             ClientEffect::Status(status) => MobileEvent::SessionStatus {
                 machine_id,
                 session_id,

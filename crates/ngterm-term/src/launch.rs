@@ -696,8 +696,8 @@ pub struct Launch {
     pub painter: Option<PathBuf>,
     /// Where the program's exit status is written when it ends by itself ([`PaneConfig::status_file`]).
     pub status_file: Option<PathBuf>,
-    /// `command` is a remote pane's attach, which ends on its own line naming the host and the status: its exit is
-    /// never a failure to launch ([`crate::exit`]).
+    /// `command` is a remote pane's attach, whose end the app shows in a panel over the pane: its exit is never a
+    /// failure to launch ([`crate::exit`]).
     pub remote: bool,
     /// Keys always take their legacy encodings, on top of the pane config's own ([`PaneConfig::legacy_keys`]):
     /// `command` attaches to a Windows origin, whose pseudoconsole drops the others.

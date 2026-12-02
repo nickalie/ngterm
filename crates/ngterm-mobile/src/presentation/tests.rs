@@ -1072,7 +1072,7 @@ fn the_origins_ended_stops_the_stream_for_good_and_clears_what_it_showed() {
         assert_eq!(
             harness.take_events(),
             [
-                failed("the session ended"),
+                failed(super::ENDED),
                 MobileEvent::AskDismiss {
                     machine_id: machine_id.clone(),
                     session_id: session_id.clone(),
@@ -1401,14 +1401,4 @@ fn every_typed_key_reaches_an_origin_that_speaks_them() {
             assert!(!harness.presentations.borrow_mut().typed(&pane, Submit), "{pane:?}");
         }
     });
-}
-
-#[test]
-fn an_ended_stream_reaches_the_app_as_a_failure_that_names_the_ending() {
-    assert_eq!(
-        StreamState::from(ngterm_core::model::RemoteConnection::Ended),
-        StreamState::Failed {
-            reason: "the session ended".to_owned()
-        }
-    );
 }

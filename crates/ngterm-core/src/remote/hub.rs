@@ -460,22 +460,15 @@ impl PresentationHub {
         sink: Box<dyn PresentationSink>,
         snapshot: impl FnOnce(&mut Self) -> PresentationSnapshot,
     ) -> Result<SubscriberId, SubscribeError> {
-        let version = negotiated_version(frames::VERSION, hello.version)
-            .ok_or(SubscribeError::UnsupportedVersion(hello.version))?;
+        let answer = answer_hello(hello)?;
         self.last_generation += 1;
         let id = SubscriberId(self.last_generation);
-        let kinds: Vec<String> = SUPPORTED_KINDS
-            .iter()
-            .chain(OPT_IN_KINDS.iter())
-            .filter(|kind| hello.kinds.iter().any(|theirs| theirs == *kind))
-            .map(|kind| (*kind).to_owned())
-            .collect();
         self.subscribers.insert(
             id,
             Subscriber {
                 session,
                 sink,
-                kinds: kinds.clone(),
+                kinds: answer.kinds.clone(),
                 revision: 0,
                 pinged_at: None,
                 held: Some(Vec::new()),
@@ -493,12 +486,6 @@ impl PresentationHub {
             .get_mut(&id)
             .and_then(|subscriber| subscriber.held.take())
             .unwrap_or_default();
-        // presenter is offered only to a viewer that asked for it, so an older viewer stays a mirror
-        let answer = PresentationHello {
-            version,
-            kinds,
-            mode: hello.mode,
-        };
         for body in [Body::Hello(answer), Body::Snapshot(state)].into_iter().chain(held) {
             if !self.send(body, id) {
                 break;
@@ -550,24 +537,13 @@ impl PresentationHub {
         hello: &PresentationHello,
         mut sink: Box<dyn PresentationSink>,
     ) -> Result<(), SubscribeError> {
-        let version = negotiated_version(frames::VERSION, hello.version)
-            .ok_or(SubscribeError::UnsupportedVersion(hello.version))?;
-        if !hello.kinds.iter().any(|kind| kind == ENDED_KIND) {
+        let answer = answer_hello(hello)?;
+        if !answer.kinds.iter().any(|kind| kind == ENDED_KIND) {
             sink.close(CloseReason::Ended);
             return Ok(());
         }
         self.last_generation += 1;
         let generation = self.last_generation;
-        let answer = PresentationHello {
-            version,
-            kinds: SUPPORTED_KINDS
-                .iter()
-                .chain(OPT_IN_KINDS.iter())
-                .filter(|kind| hello.kinds.iter().any(|theirs| theirs == *kind))
-                .map(|kind| (*kind).to_owned())
-                .collect(),
-            mode: hello.mode,
-        };
         let hello = PresentationFrame {
             generation,
             rev: 0,
@@ -996,6 +972,24 @@ impl PresentationHub {
             }
         }
     }
+}
+
+/// The hello that answers a viewer's `hello`: the negotiated version, the kinds both sides speak, and the mode it asked
+/// for, as presenter is offered only to a viewer that asked for it, so an older viewer stays a mirror.
+fn answer_hello(hello: &PresentationHello) -> Result<PresentationHello, SubscribeError> {
+    let version =
+        negotiated_version(frames::VERSION, hello.version).ok_or(SubscribeError::UnsupportedVersion(hello.version))?;
+    let kinds = SUPPORTED_KINDS
+        .iter()
+        .chain(OPT_IN_KINDS.iter())
+        .filter(|kind| hello.kinds.iter().any(|theirs| theirs == *kind))
+        .map(|kind| (*kind).to_owned())
+        .collect();
+    Ok(PresentationHello {
+        version,
+        kinds,
+        mode: hello.mode,
+    })
 }
 
 #[cfg(test)]

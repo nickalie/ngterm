@@ -1836,11 +1836,7 @@ fn refresh_hold(pane: &PaneTerminal, poster: &Poster, session: Uuid) {
     } else if pane.cover_holds.get() {
         Some(Rc::new(move || {
             let token = token.clone();
-            post(&poster, move |state: &mut AppState| {
-                if state.core.take_pane_lead(session, &token) {
-                    state.settle();
-                }
-            });
+            post(&poster, move |state: &mut AppState| take_lead(state, session, &token));
         }))
     } else {
         None

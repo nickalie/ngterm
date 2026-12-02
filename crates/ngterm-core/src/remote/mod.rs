@@ -751,7 +751,7 @@ impl Core {
             .filter(|stream| {
                 !stream.finishing
                     && !self.remote.ending.contains(&stream.session)
-                    && !(stream.subscriber.is_none() && self.remote.ended.contains(&stream.session))
+                    && (stream.subscriber.is_some() || !self.remote.ended.contains(&stream.session))
                     && self.presentation_source(stream.session).is_none()
             })
             .map(|stream| Rc::clone(&stream.channel))

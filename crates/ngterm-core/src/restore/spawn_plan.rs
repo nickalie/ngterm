@@ -80,8 +80,8 @@ pub struct LaunchSeed {
     /// A live pane's attach as data, which the pane runs in process in place of `command` (its shell line); `None`
     /// for any other pane, and behind a session host's client.
     pub attach: Option<LiveAttach>,
-    /// `command` is a remote session pane's attach, which ends on its own line naming the host and the status, so its
-    /// exit is never a failure to launch, however soon it came.
+    /// `command` is a remote session pane's attach, whose end the app shows in a panel over the pane, so its exit is
+    /// never a failure to launch, however soon it came.
     pub remote: bool,
     /// Keys always take their legacy encodings: `command` attaches to a Windows origin, whose pseudoconsole drops the
     /// others ([`crate::remote::origin::needs_legacy_keys`]).

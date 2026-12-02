@@ -1,5 +1,5 @@
-//! A remote row whose session ended on its origin: both are this build's additions, upstream leaves the row on its held
-//! exit line with its presentation stream retrying for as long as the row exists.
+//! A remote row whose session ended on its origin while its stream did not say so: both are this build's additions;
+//! upstream ends such a row only on its stream's `ended` or at relaunch.
 //!
 //! - A terminal companion closes here too. A companion is a worker under its parent, so a finished one has nothing left
 //!   to show.
@@ -15,8 +15,9 @@
 //! reads once. A stream that ends with "no such
 //! session" proves nothing alone either: an origin app that restarts lists the same sessions again.
 //!
-//! Closing a remote row only detaches it, so this can end nothing on the origin; a local scratch or overlay on a
-//! companion row would go with it, so one of those keeps the row, and only its stream stops.
+//! Closing a remote row only detaches it, so this can end nothing on the origin. A row with a stream ends as on
+//! `ended`, and a local scratch or overlay on it closes with it; only a companion row with no stream keeps its local
+//! work, and the row with it.
 
 use std::time::Instant;
 

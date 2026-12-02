@@ -2232,6 +2232,27 @@ fn a_connected_row_whose_session_is_gone_closes() {
     viewer.assert_ended();
 }
 
+/// A local scratch shell does not keep a streaming row whose session is gone: the row ends as on `ended`, its scratch
+/// with it.
+#[test]
+fn a_streaming_row_with_a_local_scratch_shell_closes_when_its_session_is_gone() {
+    let mut viewer = viewer_with(false);
+    viewer.connect(&json!({}));
+    let scratch = Box::new(FakeSurface::new("scratch"));
+    let store = viewer.fixture.store_mut().unwrap();
+    store
+        .session_mut(viewer.session)
+        .unwrap()
+        .scratch_surface
+        .replace(scratch);
+    *viewer.runner.list.lock().unwrap() = inventory(&[]);
+
+    viewer.primary_ends_gone();
+    viewer.settle_checks(Instant::now());
+
+    viewer.assert_ended();
+}
+
 /// A stream end reads the origin once, as each later end reads it again.
 #[test]
 fn a_stream_end_reads_the_origin_once() {

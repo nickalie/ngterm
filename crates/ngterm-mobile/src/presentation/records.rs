@@ -31,10 +31,6 @@ impl From<RemoteConnection> for StreamState {
             RemoteConnection::Connected => Self::Connected,
             RemoteConnection::Unsupported => Self::Unsupported,
             RemoteConnection::Failed(reason) => Self::Failed { reason },
-            // the stream stopped for good; the app keeps the row until it closes ended sessions itself
-            RemoteConnection::Ended => Self::Failed {
-                reason: "the session ended".to_owned(),
-            },
         }
     }
 }

@@ -493,7 +493,7 @@ fn posix_pane_command(argv: &[String], lost: Option<&LostLink>, wait: Option<(&s
     };
     let keep_alive = format!("{prelude}{keep_alive}");
     let reset = PANE_MODE_RESET.replace('\x1b', "\\033");
-    let wait = lost.map_or_else(String::new, |lost| {
+    let lost_wait = lost.map_or_else(String::new, |lost| {
         let title = shell_quoted_line(&[lost.title.as_str()]);
         format!(
             "if [ \"$status\" -eq {SSH_LOST} ]; then printf '\\033]2;%s\\007' {title}; printf '\\033[?25l'; \
@@ -501,7 +501,7 @@ fn posix_pane_command(argv: &[String], lost: Option<&LostLink>, wait: Option<(&s
         )
     });
     // the pane exits with ssh's status, not printf's zero, or a failed connection reads as a clean one
-    let script = format!("{keep_alive}; {attach}; printf '{reset}'; {wait}exit \"$status\"");
+    let script = format!("{keep_alive}; {attach}; printf '{reset}'; {lost_wait}exit \"$status\"");
     // `env` takes the exec a terminal runs its command under, and a plain `sh` beneath it reads no login profile
     shell_quoted_line(&["/usr/bin/env", "/bin/sh", "-c", script.as_str()])
 }
