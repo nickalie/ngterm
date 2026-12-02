@@ -339,6 +339,14 @@ fn a_terminate_counts_a_row_whose_ended_came_before_its_reply() {
     });
     assert!(matches!(step, crate::dispatch::Dispatched::Pending { .. }));
     viewer.frame(json!({"kind": "ended"}));
+    let waiting = viewer
+        .fixture
+        .core
+        .library()
+        .held_session(row)
+        .and_then(crate::model::Session::remote_presentation)
+        .is_some_and(|state| !state.origin_ended);
+    assert!(waiting, "the row's ended waits for the terminate's reply");
     assert!(viewer.fixture.store_mut().unwrap().close_session(kept).is_some());
     drop(held);
     let response = loop {
