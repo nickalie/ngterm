@@ -75,7 +75,8 @@
 #   full` and publishes only when it passes).
 #
 # The coverage floors come from the Unit plan alone (the `coverage` job), so the two suites check the same floors. A run of
-# one suite does not cancel a run of the other suite on the same ref: a push to main does not stop the nightly run.
+# one suite does not cancel a run of the other suite on the same ref: a push to main does not stop the nightly run. A
+# full run by hand and the nightly run do not cancel each other either.
 # Because the release runs this workflow, its actions are pinned by commit SHA (the tag in a comment) and no checkout
 # keeps its credentials, as in release.yml.
 #
@@ -145,9 +146,10 @@ on:
 permissions:
   contents: read
 
-# Separate each caller workflow and suite, so a manual run cannot cancel the release.
+# Separate each caller workflow and suite, so a manual run cannot cancel the release, and the nightly run from a run by
+# hand, so neither cancels the other.
 concurrency:
-  group: ios-${{ github.workflow }}-${{ github.ref }}-${{ (github.event_name == 'schedule' || inputs.suite == 'full') && 'full' || 'smoke' }}
+  group: ios-${{ github.workflow }}-${{ github.ref }}-${{ github.event_name == 'schedule' && 'nightly' || inputs.suite == 'full' && 'full' || 'smoke' }}
   cancel-in-progress: true
 
 env:
