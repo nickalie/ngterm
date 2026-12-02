@@ -1035,6 +1035,31 @@ fn a_key_on_a_covered_origin_scratch_takes_it_over() {
     assert_eq!(core.pane_lead_cover(&token), None);
 }
 
+/// Upstream's `reattachScratch` resolves the row's store first: a row a pending close holds has no page for a fresh
+/// attach, so its origin scratch keeps its attach and its nonce, and no replacement is queued.
+#[test]
+fn a_pending_close_keeps_its_origin_scratch_attached() {
+    let scratch = Uuid::new_v4();
+    let (mut viewer, _script) = with_scratch(Some(scratch), Some(true));
+    let row = viewer.session;
+    let client = viewer.session().origin_scratch_client.unwrap();
+    let token = uuid_string(client);
+    let session = viewer.fixture.store_mut().unwrap().session_mut(row).unwrap();
+    session.scratch_command = None;
+    session
+        .scratch_surface
+        .replace(Box::new(ngterm_host::fakes::FakeSurface::new(token.clone())));
+    let nonce = viewer.fixture.core.live.leads.nonce(client).unwrap().to_owned();
+    assert!(viewer.fixture.store_mut().unwrap().soft_close_session(row));
+    let core = &mut viewer.fixture.core;
+
+    assert!(!core.reattach_pane(row, &token, false));
+    assert!(!core.reattach_pane(row, &token, true));
+    assert!(core.take_pane_replacements().is_empty());
+    assert_eq!(core.live.leads.nonce(client), Some(nonce.as_str()));
+    assert!(!core.live.leads.reattaching(client));
+}
+
 /// Toggle Split over a shown origin scratch hides it on the origin, as upstream's `setScratchShown(false)` does: the
 /// scratch stays shown here until the origin's layout hides it.
 #[test]

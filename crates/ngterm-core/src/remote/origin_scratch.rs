@@ -174,9 +174,14 @@ impl Core {
 
     /// Replaces row `session`'s running origin scratch terminal, which carries `token`, with a fresh attach under
     /// `lead`, covered until its first report (upstream's `reattachScratch` and `PaneReattach.originScratch`): a key
-    /// press on its cover claims the lead this way. False once the layout changed that scratch.
+    /// press on its cover claims the lead this way. False once the layout changed that scratch, or while a pending
+    /// close holds the row.
     pub(crate) fn reattach_origin_scratch(&mut self, session: Uuid, token: &str, lead: LeadAttachment) -> bool {
-        let Some(row) = self.library().held_session(session) else {
+        let Some(row) = self
+            .library()
+            .store_for_session(session)
+            .and_then(|store| store.session(session))
+        else {
             return false;
         };
         let Some((origin, listed, _)) = followed(row) else {

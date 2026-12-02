@@ -10,6 +10,7 @@ import pytest
 from agterm_conformance import clock
 from agterm_conformance.match import assert_ok, find_session, session_ids
 from agterm_conformance.plugin import Cli, Ctl
+from agterm_conformance.wait import wait_until
 
 pytestmark = [
     pytest.mark.since("0.42.0"),
@@ -126,7 +127,7 @@ def _once_then_repeat(cli, epoch, op_id, *argv):
 @pytest.mark.since("0.43.0")
 @pytest.mark.covers("cli:session restart", "cli:session duplicate", "cli:session convert", "cli:live kill",
                     "field:result.receipt")
-def test_a_lifecycle_command_prints_its_receipt_and_its_repeat_runs_nothing(adapter, remote_origin):
+def test_a_lifecycle_command_prints_its_receipt_and_its_repeat_runs_nothing(adapter, remote_origin, tmp_path):
     """Upstream's `CatalogOperationBook.receiptCommands` (#999): restart, Duplicate and Convert as Companion and a pane
     kill keep a receipt on the server, so a repeat after a lost reply answers it and changes nothing."""
     cli, origin = _cli(adapter, remote_origin), Ctl(remote_origin.instance)
@@ -134,12 +135,14 @@ def test_a_lifecycle_command_prints_its_receipt_and_its_repeat_runs_nothing(adap
     sid = assert_ok(origin.request("session.new"))["id"]
     origin.wait_mounted(sid, "left")
 
+    ran = tmp_path / "restart-ran"
     _once_then_repeat(cli, epoch, "cli-restart", "session", "restart", "--target", sid, "--pane", "left",
-                      "--command", "echo restart-ran")
-    origin.wait_text(sid, r"(?m)^restart-ran$")
-    assert re.findall(r"(?m)^restart-ran$", assert_ok(origin.request("session.text", sid))["text"]) == [
-        "restart-ran"
-    ]
+                      "--command", f"echo ran >> '{ran}'")
+    wait_until(ran.exists)
+    # the shell after the restart line reads this only once every restart's line ran, so a repeat would show here
+    assert_ok(origin.request("session.type", sid, text=f"echo typed >> '{ran}'\n"))
+    wait_until(lambda: ran.read_text().endswith("typed\n"))
+    assert ran.read_text() == "ran\ntyped\n"
 
     before = set(session_ids(origin.tree()))
     _once_then_repeat(cli, epoch, "cli-duplicate", "session", "duplicate", "--companion", "--target", sid)

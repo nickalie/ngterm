@@ -220,7 +220,8 @@ impl Core {
     /// `PaneReattach.launch`), covered until its first report. The attach never creates: its trailing `/bin/sh -c`
     /// runs only when the daemon is gone, and fails, so a vanished session ends the pane rather than handing back a
     /// fresh shell under the old identity. A remote replica (not a live client here) is attached again over ssh
-    /// instead ([`Core::reattach_remote_pane`]). False when the pane is neither a live one of an open window's tree
+    /// instead ([`Core::reattach_remote_pane`]), and so is an attached row's origin scratch
+    /// ([`Core::reattach_origin_scratch`]). False when the pane is neither a live one of an open window's tree
     /// this instance can wrap nor a replica its binding can attach again: a session a pending close holds has no page
     /// to replace a terminal in (upstream's `replacePane` resolves the session's store first), so it keeps its
     /// attachment and is not left covered.
