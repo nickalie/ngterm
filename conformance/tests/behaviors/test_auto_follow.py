@@ -25,6 +25,7 @@ LIVE_ORIGIN = pytest.mark.requires(
 EXITS = pytest.mark.requires("posix-shell", reason="the test types `exit` into a pane's shell")
 # Seconds a shell runs before its `exit`, past Ghostty's abnormal exit window with a margin.
 OUTLIVE_ABNORMAL_EXIT = 1
+OVER_SSH = 30.0
 
 
 @pytest.fixture(scope="module")
@@ -113,7 +114,8 @@ def test_a_blocked_session_whose_shell_exits_never_takes_the_selection(launch):
 @pytest.mark.parametrize("companion", [False, True], ids=["top-level-row", "companion-row"])
 @pytest.mark.covers("live.attach", "session.status", "events.read", "event:session.selected")
 def test_a_blocked_remote_row_that_ends_never_takes_the_selection(remote_origin, follow_viewer, companion):
-    """The origin's `ended` closes the row, its local scratch too, and the selection stays where it was past the fire."""
+    """The origin's `ended` closes the row, the origin's scratch it shows too, and the selection stays where it was past
+    the fire."""
     origin, viewer = Ctl(remote_origin.instance), follow_viewer
     kept = _first_session(viewer)
     parent = assert_ok(origin.request("session.new", name="follow-parent"))["id"]
@@ -134,8 +136,13 @@ def test_a_blocked_remote_row_that_ends_never_takes_the_selection(remote_origin,
             assert find_session(viewer.tree(), rows[-1])["parent"] == rows[0]
         row = rows[-1]
         if companion:
-            assert_ok(viewer.request("session.scratch", row, mode="on"))
-            viewer.wait_mounted(row, "scratch")
+            # the row's scratch is its origin's, which the row may show only once the stream brings the layout
+            viewer.wait_tree(
+                lambda tree: (find_session(tree, row).get("presentation") or {}).get("state") == "connected",
+                timeout=OVER_SSH,
+            )
+            assert_ok(ssh_bound_request(viewer, "session.scratch", row, mode="on"))
+            viewer.wait_mounted(row, "scratch", timeout=OVER_SSH)
         _select(viewer, kept)
         cursor = viewer.events_baseline()
 
