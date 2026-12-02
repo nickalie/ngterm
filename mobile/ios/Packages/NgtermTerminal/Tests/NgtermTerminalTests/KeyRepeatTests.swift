@@ -13,12 +13,12 @@ internal struct KeyRepeatTests {
         let start = ContinuousClock.now
         var times: [Duration] = []
 
-        deinit {
-            // nothing to release
-        }
-
         func run() {
             times.append(ContinuousClock.now - start)
+        }
+
+        deinit {
+            // nothing to release
         }
     }
 
