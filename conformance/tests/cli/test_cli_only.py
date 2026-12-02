@@ -526,6 +526,13 @@ def test_duplicate_no_select_needs_companion(cli):
     _usage(cli("session", "duplicate", "--no-select"), "--no-select needs --companion")
 
 
+@pytest.mark.since("0.43.0")
+@pytest.mark.covers("cli:session duplicate")
+def test_duplicate_op_id_needs_companion(cli):
+    """Upstream's `SessionCommands.Duplicate` (#999): only Duplicate as Companion keeps an operation receipt."""
+    _usage(cli("session", "duplicate", "--op-id", "op-1", "--epoch", "E"), "--op-id needs --companion")
+
+
 # -- session overlay follow, search, changes and wrap, and the log options of open
 
 TAIL_NEEDS_TEXT = "--tail and --follow-file require --text"

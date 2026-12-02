@@ -6,6 +6,7 @@ import pytest
 from agterm_conformance.match import assert_error, assert_ok, find_session, sessions
 from agterm_conformance.plugin import Ctl
 from agterm_conformance.remote_origin import ssh_bound_request
+from agterm_conformance.wait import wait_until
 
 pytestmark = [
     pytest.mark.since("0.43.0"),
@@ -362,4 +363,51 @@ def test_the_scratch_of_an_attached_row_runs_on_its_origin(remote_origin, remote
         remote_viewer.wait_tree(lambda tree: not _scratch_shown(tree, local), timeout=OVER_SSH)
     finally:
         _close_if_open(remote_viewer, local)
+        _close_if_open(origin, sid)
+
+
+def _scratch_clients(origin, sid):
+    """How many clients the origin's live session of `sid`'s scratch has."""
+    key = find_session(origin.tree(), sid)["scratchPaneID"].replace("-", "").lower()
+    listed = assert_ok(origin.request(origin.vocabulary.command("live.list")))["live"]["entries"]
+    return next(entry["clients"] for entry in listed if entry["daemon"].endswith(key))
+
+
+@BOTH_ORIGINS
+@pytest.mark.covers("session.scratch", "field:tree.session.scratchPaneID", "live.list")
+def test_two_rows_of_one_origin_session_each_attach_its_scratch_under_a_key_of_their_own(
+    remote_origin, remote_viewer, launch
+):
+    """Upstream's fix "give each attached row its own key for the origin scratch" (#999): two machines attach one
+    origin session, and each row shows the origin's one scratch through an attach of its own, so neither drops the
+    other's."""
+    origin = Ctl(remote_origin.instance)
+    sid = _origin_session(origin)
+    first = _attach(remote_viewer, remote_origin, sid)
+    other = launch(path_prefix=remote_origin.viewer_path)
+    second = _attach(other, remote_origin, sid)
+    try:
+        for viewer, row in ((remote_viewer, first), (other, second)):
+            viewer.wait_tree(
+                lambda tree, row=row: (find_session(tree, row).get("presentation") or {}).get("state") == "connected",
+                timeout=OVER_SSH,
+            )
+        assert_ok(ssh_bound_request(remote_viewer, "session.scratch", first, mode="on"))
+        origin.wait_tree(lambda tree: _scratch_shown(tree, sid), timeout=OVER_SSH)
+        # the origin app shows the scratch itself and holds one more client than ngterm-headless
+        clients = 2 if remote_origin.kind == "headless" else 3
+        for viewer, row in ((remote_viewer, first), (other, second)):
+            viewer.wait_tree(lambda tree, row=row: _scratch_shown(tree, row), timeout=OVER_SSH)
+            viewer.wait_mounted(row, "scratch", timeout=OVER_SSH)
+        wait_until(lambda: _scratch_clients(origin, sid) >= clients, timeout=OVER_SSH)
+        keys = {_scratch(remote_viewer.tree(), first)["paneID"], _scratch(other.tree(), second)["paneID"]}
+        assert len(keys) == 2 and find_session(origin.tree(), sid)["scratchPaneID"] not in keys, keys
+
+        assert_ok(ssh_bound_request(other, "session.scratch", second, mode="off"))
+        origin.wait_tree(lambda tree: not _scratch_shown(tree, sid), timeout=OVER_SSH)
+        for viewer, row in ((remote_viewer, first), (other, second)):
+            viewer.wait_tree(lambda tree, row=row: not _scratch_shown(tree, row), timeout=OVER_SSH)
+    finally:
+        _close_if_open(other, second)
+        _close_if_open(remote_viewer, first)
         _close_if_open(origin, sid)

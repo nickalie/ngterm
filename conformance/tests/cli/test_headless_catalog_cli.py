@@ -8,7 +8,7 @@ import re
 
 import pytest
 from agterm_conformance import clock
-from agterm_conformance.match import assert_ok, session_ids
+from agterm_conformance.match import assert_ok, find_session, session_ids
 from agterm_conformance.plugin import Cli, Ctl
 
 pytestmark = [
@@ -106,3 +106,64 @@ def test_session_wait_returns_on_the_origins_own_status(adapter, remote_origin):
         result = waiting.finish()
     assert (result.returncode, result.stdout, result.stderr) == (0, "completed\n", ""), result.argv
     assert_ok(origin.request("session.close", sid))
+
+
+def _receipt_line(epoch, op_id):
+    return re.compile(rf"operation {op_id}: (applied at rev \d+|no change) in epoch {re.escape(epoch)}")
+
+
+def _once_then_repeat(cli, epoch, op_id, *argv):
+    """`argv` sent with `op_id`: its own output, then its receipt; the repeat prints that receipt alone."""
+    first = cli(*argv, "--op-id", op_id, "--epoch", epoch)
+    assert (first.returncode, first.stderr) == (0, ""), first
+    receipt = first.stdout.splitlines()[-1]
+    assert _receipt_line(epoch, op_id).fullmatch(receipt), first.stdout
+    repeated = cli(*argv, "--op-id", op_id, "--epoch", epoch)
+    assert (repeated.returncode, repeated.stdout, repeated.stderr) == (0, f"{receipt}\n", ""), repeated
+    return first.stdout.splitlines()[:-1]
+
+
+@pytest.mark.since("0.43.0")
+@pytest.mark.covers("cli:session restart", "cli:session duplicate", "cli:session convert", "cli:live kill",
+                    "field:result.receipt")
+def test_a_lifecycle_command_prints_its_receipt_and_its_repeat_runs_nothing(adapter, remote_origin):
+    """Upstream's `CatalogOperationBook.receiptCommands` (#999): restart, Duplicate and Convert as Companion and a pane
+    kill keep a receipt on the server, so a repeat after a lost reply answers it and changes nothing."""
+    cli, origin = _cli(adapter, remote_origin), Ctl(remote_origin.instance)
+    epoch = _hello(origin)["epoch"]
+    sid = assert_ok(origin.request("session.new"))["id"]
+    origin.wait_mounted(sid, "left")
+
+    _once_then_repeat(cli, epoch, "cli-restart", "session", "restart", "--target", sid, "--pane", "left",
+                      "--command", "echo restart-ran")
+    origin.wait_text(sid, r"(?m)^restart-ran$")
+    assert re.findall(r"(?m)^restart-ran$", assert_ok(origin.request("session.text", sid))["text"]) == [
+        "restart-ran"
+    ]
+
+    before = set(session_ids(origin.tree()))
+    _once_then_repeat(cli, epoch, "cli-duplicate", "session", "duplicate", "--companion", "--target", sid)
+    duplicated = set(session_ids(origin.tree()))
+    assert len(duplicated - before) == 1, (before, duplicated)
+    # Convert prints the fresh parent's id alone, as upstream's `Convert.run`; --json carries the receipt
+    convert = ("session", "convert", "--companion", "--target", sid, "--op-id", "cli-convert", "--epoch", epoch)
+    first = cli(*convert, "--json")
+    assert first.returncode == 0, first
+    receipt = first.json()["result"]["receipt"]
+    converted = set(session_ids(origin.tree()))
+    assert converted - duplicated == {first.json()["result"]["parent"]}, (duplicated, converted)
+    repeated = cli(*convert, "--json")
+    assert (repeated.returncode, repeated.json()["result"]) == (0, {"receipt": receipt}), repeated
+    plain = cli(*convert)
+    assert (plain.returncode, plain.stderr) == (0, ""), plain
+    assert set(session_ids(origin.tree())) == converted
+
+    assert_ok(origin.request("session.split", sid, mode="on"))
+    origin.wait_mounted(sid, "right")
+    _once_then_repeat(cli, epoch, "cli-kill", *cli.vocabulary.cli("live", "kill"), "--target", sid, "--pane", "right",
+                      "--force")
+    origin.wait_tree(lambda tree: "right" not in {s["kind"] for s in find_session(tree, sid)["surfaces"]})
+    assert set(session_ids(origin.tree())) == converted
+    for made in [*(converted - before), sid]:
+        if made in session_ids(origin.tree()):
+            assert_ok(origin.request("session.close", made))
