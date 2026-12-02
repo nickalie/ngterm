@@ -6,7 +6,7 @@ import pytest
 from agterm_conformance.match import assert_ok, find_session
 from agterm_conformance.plugin import Ctl
 from agterm_conformance.remote_origin import ssh_bound_request
-from agterm_conformance.wait import WaitTimeout, wait_until
+from agterm_conformance.wait import wait_until
 
 pytestmark = [
     pytest.mark.since("0.43.0"),
@@ -64,24 +64,16 @@ def _take_over(ui, remote_viewer, local):
     ui.absent(cover)
 
 
-def _type_reaches(ui, origin, sid, text):
-    _type_reaches_within(ui, origin, sid, text, timeout=OVER_SSH)
-
-
-def _type_reaches_within(ui, origin, sid, text, timeout):
+def _type_reaches(ui, origin, sid, text, timeout=OVER_SSH):
     ui.type_text(f"echo {text}")
     ui.press("return")
-    origin.wait_text(sid, text, pane="scratch", timeout=timeout)
+    return origin.wait_text(sid, text, pane="scratch", timeout=timeout)
 
 
 def _typed_reaches(ui, origin, sid, text):
-    """Types `text` once on a clean line, and whether it reaches the origin's scratch within a short wait."""
+    """Types `text` once on a clean line and waits a short time for it on the origin's scratch."""
     ui.press("ctrl+u")
-    try:
-        _type_reaches_within(ui, origin, sid, text, timeout=3.0)
-    except WaitTimeout:
-        return False
-    return True
+    return _type_reaches(ui, origin, sid, text, timeout=3.0)
 
 
 @pytest.mark.parametrize("remote_origin", ["instance", HEADLESS], indirect=True)
