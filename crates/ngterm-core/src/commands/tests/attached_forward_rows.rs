@@ -18,6 +18,7 @@ use crate::Core;
 use crate::dispatch::Dispatched;
 use crate::live::daemon_name;
 use crate::remote::tree::RemoteCommandResult;
+use crate::remote::viewer_run::readable;
 use crate::sidebar_actions::SidebarAction;
 
 const CREATED: &str = "0E2B7C1A-5D4F-4E3B-9A61-7C2D8F0B1A23";
@@ -392,7 +393,7 @@ fn a_layout_adding_a_split_attaches_its_origin_daemon_here_without_the_lead() {
     assert_eq!(row.split.focused, focused, "the origin's change moves no focus here");
     let pane = row.split_pane_identity.unwrap();
     assert_eq!(row.remote_presentation().unwrap().binding.local_pane(added), Some(pane));
-    let command = row.split_launch.command.as_deref().unwrap();
+    let command = readable(row.split_launch.command.as_deref().unwrap());
     assert!(
         command.contains(&daemon_name(added)) && command.contains("origin"),
         "{command}"
@@ -703,10 +704,17 @@ fn a_remote_pane_with_nothing_to_attach_gets_an_error_receipt_and_never_a_local_
     let grants = viewer.fixture.core.take_spawn_grants();
     let seed = &grants.iter().find(|grant| grant.token == wire(pane)).unwrap().seed;
     let command = seed.command.as_deref().unwrap();
-    assert!(
-        command.contains("Could not open the remote pane") && command.contains("exit 1"),
-        "{command}"
-    );
+    if cfg!(windows) {
+        assert_eq!(
+            command,
+            "echo Could not open remote pane. See notification for details. & exit /b 1"
+        );
+    } else {
+        assert!(
+            command.contains("Could not open the remote pane") && command.contains("exit 1"),
+            "{command}"
+        );
+    }
     assert!(seed.wait_after_command && seed.remote);
     assert!(script.lines().is_empty(), "nothing is asked of the origin");
 }

@@ -17,6 +17,7 @@ use super::{args, failure, wire};
 use crate::pane_env::uuid_string;
 use crate::remote::attached_route::RESTART_RESPAWN_KIND;
 use crate::remote::tree::{RemoteCommandResult, RemoteCommandRunner};
+use crate::remote::viewer_run::readable;
 
 pub(super) const ORIGIN_SESSION: &str = "0A0B0C0D-0000-0000-0000-00000000000A";
 
@@ -802,7 +803,7 @@ fn a_shown_origin_scratch_attaches_its_live_session_under_the_rows_own_key() {
     assert_eq!(row.catalog_scratch.map(|mark| mark.identity), Some(scratch));
     let client = row.origin_scratch_client.expect("the row's key");
     assert_ne!(client, scratch);
-    let command = row.scratch_command.as_deref().expect("the attach");
+    let command = readable(row.scratch_command.as_deref().expect("the attach"));
     assert!(command.contains(&crate::live::daemon_name(scratch)), "{command}");
     assert_eq!(row.remote_host_for(crate::model::StatusPane::Scratch), Some("origin"));
     assert!(viewer.fixture.core.live.leads.nonce(client).is_some());
@@ -813,7 +814,7 @@ fn a_shown_origin_scratch_attaches_its_live_session_under_the_rows_own_key() {
 fn a_headless_origins_scratch_attaches_its_scratch_daemon() {
     let scratch = Uuid::new_v4();
     let (viewer, _script) = scratch_of(headless_viewer_built(false), Some(scratch), Some(true));
-    let command = viewer.session().scratch_command.clone().expect("the attach");
+    let command = readable(&viewer.session().scratch_command.clone().expect("the attach"));
     assert!(
         command.contains(&crate::live::scratch_daemon_name(scratch)),
         "{command}"
@@ -979,7 +980,7 @@ fn a_stopped_origin_scratch_waits_to_attach_again_while_the_origin_lists_it() {
     assert!(viewer.fixture.core.replace_origin_scratch_attachment(row));
     let reattached = viewer.session();
     assert!(!reattached.scratch_surface.is_present() && reattached.scratch_active);
-    let command = reattached.scratch_command.as_deref().expect("a fresh attach");
+    let command = readable(reattached.scratch_command.as_deref().expect("a fresh attach"));
     assert!(command.contains(&crate::live::daemon_name(scratch)), "{command}");
     assert_eq!(reattached.origin_scratch_client, Some(client));
 }
@@ -1019,7 +1020,7 @@ fn a_key_on_a_covered_origin_scratch_takes_it_over() {
     };
     assert_eq!((replacement.session, replacement.token.as_str()), (row, token.as_str()));
     assert!(replacement.remote && replacement.attach.is_none());
-    let command = &replacement.command;
+    let command = readable(&replacement.command);
     assert!(command.contains(&crate::live::daemon_name(scratch)), "{command}");
     assert!(command.contains(crate::live::lead::CLAIM_VARIABLE), "{command}");
     let fresh = core.live.leads.nonce(client).unwrap().to_owned();
