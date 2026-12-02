@@ -256,14 +256,14 @@ def test_a_row_command_in_a_remote_window_runs_on_the_server(remote_origin, remo
     assert _state(viewer, window) == "connected"
 
 
-@pytest.mark.covers("session.companion.convert", "recent.open", "live.attach")
+@pytest.mark.covers("session.companion.convert", "live.attach")
 def test_a_command_that_makes_a_local_row_is_refused_in_a_remote_window(remote_origin, remote_viewer, mirror):
     origin, viewer = Ctl(remote_origin.instance), remote_viewer
     window, sid = mirror
     before, origin_before = session_ids(_tree(viewer, window)), session_ids(origin.tree())
+    # `recent.open --window` naming a remote window reopens on its server since 0.43.0 (its own case below)
     for cmd, target, args in [
         ("session.companion.convert", sid, {}),
-        ("recent.open", None, {}),
         ("live.attach", None, {"name": "x"}),
     ]:
         assert_error(viewer.request(cmd, target, window=window, **args), NOT_AVAILABLE.format(cmd=cmd))
@@ -808,3 +808,58 @@ def test_flag_and_tint_set_in_a_remote_window_reach_another_viewer_and_outlive_a
         _settled(viewer, window, origin, lambda tree, _: not find_session(tree, sid).get("flagged"))
     finally:
         assert_ok(origin.request("workspace.delete", wid))
+
+
+@pytest.mark.since("0.43.0")
+@pytest.mark.covers("session.close", "session.undo", "recent.list", "recent.open", "field:result.undoID",
+                    "field:result.recentID")
+def test_recent_closed_and_undo_naming_a_remote_window_are_its_servers(remote_origin, remote_viewer, mirror):
+    """Upstream's `historyRoute` (#999): a close in a remote window keeps the server's undo grace, `session undo` and
+    `recent list|open` with `--window` naming that window reach the server's history, and this machine's list
+    stays without the server's entry."""
+    origin, viewer = Ctl(remote_origin.instance), remote_viewer
+    window, _ = mirror
+    sid = assert_ok(origin.request("session.new", name="kept-history"))["id"]
+    try:
+        wait_until(lambda: sid in session_ids(_tree(viewer, window)), timeout=CONNECT)
+        receipt = assert_ok(ssh_bound_request(viewer, "session.close", sid, undoable=True))
+        assert receipt["undoable"] is True and receipt["undoID"], receipt
+        assert_ok(ssh_bound_request(viewer, "session.undo", receipt["undoID"], window=window))
+        wait_until(lambda: sid in session_ids(origin.tree()))
+
+        receipt = assert_ok(ssh_bound_request(viewer, "session.close", sid))
+        wait_until(lambda: sid not in session_ids(origin.tree()))
+        served = assert_ok(ssh_bound_request(viewer, "recent.list", window=window))["recent"]
+        assert any(item["id"] == receipt["recentID"] for item in served), served
+        local = assert_ok(viewer.request("recent.list"))["recent"]
+        assert all(item["id"] != receipt["recentID"] for item in local), local
+
+        assert_ok(ssh_bound_request(viewer, "recent.open", receipt["recentID"], window=window))
+        wait_until(lambda: sid in session_ids(origin.tree()))
+        wait_until(lambda: sid in session_ids(_tree(viewer, window)), timeout=CONNECT)
+    finally:
+        if sid in session_ids(origin.tree()):
+            assert_ok(origin.request("session.close", sid))
+
+
+@pytest.mark.since("0.44.0")
+@pytest.mark.covers("recent.open", "recent.list", "window.select")
+def test_a_bare_reopen_with_a_remote_window_frontmost_is_refused_and_keeps_the_entry(
+    remote_origin, remote_viewer, mirror
+):
+    """Upstream's #1070: a bare `recent open` with a server window frontmost would reopen this machine's entry into a
+    window whose rows only its server makes, so it is refused and the entry stays in this machine's list."""
+    origin, viewer = Ctl(remote_origin.instance), remote_viewer
+    window, _ = mirror
+    local = _local_window(viewer)
+    sid = assert_ok(viewer.request("session.new", window=local))["id"]
+    receipt = assert_ok(viewer.request("session.close", sid))
+    origin_before = session_ids(origin.tree())
+    assert_ok(viewer.request("window.select", window))
+
+    assert_error(viewer.request("recent.open"), NOT_AVAILABLE.format(cmd="recent.open"))
+
+    listed = assert_ok(viewer.request("recent.list"))["recent"]
+    assert any(item["id"] == receipt["recentID"] for item in listed), listed
+    assert sid not in session_ids(_tree(viewer, window))
+    assert session_ids(origin.tree()) == origin_before

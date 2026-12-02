@@ -214,6 +214,19 @@ fn every_late_delta_round_trips() {
                 index: 0,
             },
         ),
+        delta(
+            14,
+            CatalogChange::RecentChanged(vec![ngterm_proto::ControlRecentItem {
+                id: "r1".to_owned(),
+                kind: "session".to_owned(),
+                title: "a".to_owned(),
+                subtitle: None,
+                closed_at: 1.0,
+                workspace_id: "w".to_owned(),
+                session_ids: vec!["s".to_owned()],
+                host: None,
+            }]),
+        ),
     ];
     for frame in frames {
         assert_eq!(round_trip(&frame), frame);

@@ -9,6 +9,7 @@
 
 use std::collections::{HashMap, HashSet};
 use std::sync::Arc;
+use std::time::Instant;
 
 use ngterm_proto::{CatalogReceipt, ControlRemoteOperation, ControlResult, Response};
 use serde_json::Value;
@@ -19,11 +20,12 @@ use super::pool::{NOT_SENT, SshConnectionPool, run_pooled_off_thread};
 use super::stream::{CatalogState, CatalogStream};
 use crate::catalog::frames::CatalogSnapshot;
 use crate::catalog::operations::{CatalogPosition, outcome};
+use crate::model::PENDING_CLOSE_GRACE;
 use crate::pane_env::uuid_string;
 use crate::remote::origin_replies::COMPANION_DEADLINE;
 use crate::remote::peer;
 use crate::remote::ssh;
-use crate::remote::tree::RemoteCommandRunner;
+use crate::remote::tree::{RemoteCommandResult, RemoteCommandRunner};
 use crate::remote::viewer::{Answer, take_answer};
 
 /// What the window's connection offers an action: its server, whether the stream is up, and the catalog it shows.
@@ -159,6 +161,11 @@ pub(crate) struct RemoteActions {
     stopped: bool,
     changed: bool,
     replies: HashMap<String, Response>,
+    /// The undoable closes this machine sent whose grace can still run on the server, oldest first, each with when its
+    /// reply came (upstream's `undoIDs`).
+    undos: Vec<(String, Instant)>,
+    /// The plain requests a menu sent, with the label a failure shows under.
+    requests: Vec<(&'static str, Answer)>,
     /// The window's shared ssh connections, which each command rides.
     pub(crate) pool: Option<SshConnectionPool>,
 }
@@ -182,12 +189,70 @@ pub(crate) fn remote_window_only(command: &str) -> String {
     format!("{command} acts only on a remote window")
 }
 
+/// A plain request's reply from `host`: what it answered, or why there is none (upstream's `request`).
+pub(crate) fn server_reply(host: &str, result: &RemoteCommandResult) -> Response {
+    if result.status == NOT_SENT {
+        return Response::failure(format!("no connection to {host}"));
+    }
+    serde_json::from_str(result.stdout.trim()).unwrap_or_else(|_| Response::failure(format!("{host} did not answer")))
+}
+
 /// The refusal while the window's stream is down.
 pub(crate) fn not_connected(host: &str) -> String {
     format!("{host} is not connected")
 }
 
+/// How many undoable closes a window remembers (upstream's `undoDepth`).
+const UNDO_DEPTH: usize = 20;
+
 impl RemoteActions {
+    /// Notes undoable close `undo_id`, answered at `now`.
+    pub(crate) fn note_undo(&mut self, undo_id: String, now: Instant) {
+        self.undos.push((undo_id, now));
+        let excess = self.undos.len().saturating_sub(UNDO_DEPTH);
+        self.undos.drain(..excess);
+    }
+
+    /// Removes and answers the newest undo id whose grace can still run on the server at `now` (upstream's
+    /// `takeUndo`).
+    pub(crate) fn take_undo(&mut self, now: Instant) -> Option<String> {
+        self.undos
+            .retain(|(_, at)| now.duration_since(*at) < PENDING_CLOSE_GRACE);
+        self.undos.pop().map(|(id, _)| id)
+    }
+
+    /// There is a close an undo at `now` would bring back.
+    pub(crate) fn has_undo(&self, now: Instant) -> bool {
+        self.undos
+            .iter()
+            .any(|(_, at)| now.duration_since(*at) < PENDING_CLOSE_GRACE)
+    }
+
+    /// Sends `words`, a command that changes no catalog row, with no operation id: repeating it after a lost reply is
+    /// harmless (upstream's `request`). `None` when it cannot go out.
+    pub(crate) fn request(&self, host: &str, runner: &Arc<dyn RemoteCommandRunner>, words: &[&str]) -> Option<Answer> {
+        command(host, words, &[] as &[String])
+            .and_then(|argv| run_pooled_off_thread(self.pool.as_ref(), &[], runner, argv, COMPANION_DEADLINE))
+    }
+
+    /// Keeps the answer of a plain request a menu sent, whose failure shows under `label`.
+    pub(crate) fn keep_request(&mut self, label: &'static str, answer: Answer) {
+        self.requests.push((label, answer));
+    }
+
+    /// The plain requests that answered, each with its label and reply.
+    pub(crate) fn take_requests(&mut self, host: &str) -> Vec<(&'static str, Response)> {
+        let mut done = Vec::new();
+        self.requests.retain(|(label, answer)| match take_answer(answer) {
+            Some(result) => {
+                done.push((*label, server_reply(host, &result)));
+                false
+            }
+            None => true,
+        });
+        done
+    }
+
     pub(crate) fn with_pool(pool: Option<SshConnectionPool>) -> Self {
         Self {
             pool,
@@ -224,7 +289,7 @@ impl RemoteActions {
 
     /// Whether an ssh run is out.
     pub(crate) fn busy(&self) -> bool {
-        !self.sends.is_empty() || self.lookup.is_some()
+        !self.sends.is_empty() || self.lookup.is_some() || !self.requests.is_empty()
     }
 
     /// Whether the marks changed since the last call.
@@ -392,6 +457,15 @@ impl RemoteActions {
             self.settle(link, runner, &send.op_id, None);
             (Response::failure(lost_reply(link.host, operation.label())), None)
         };
+        if response.ok
+            && let Some(undo_id) = response
+                .result
+                .as_ref()
+                .filter(|result| result.get("undoable").and_then(Value::as_bool) == Some(true))
+                .and_then(|result| result.get("undoID")?.as_str())
+        {
+            self.note_undo(undo_id.to_owned(), Instant::now());
+        }
         if send.asker == Asker::Control {
             self.replies.insert(send.op_id.clone(), response.clone());
         }

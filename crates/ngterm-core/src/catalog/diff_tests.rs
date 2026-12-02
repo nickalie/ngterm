@@ -45,6 +45,45 @@ fn each_kind_of_change_is_named_for_what_changed() {
     );
 }
 
+fn recent_item(id: &str) -> ngterm_proto::ControlRecentItem {
+    ngterm_proto::ControlRecentItem {
+        id: id.to_owned(),
+        kind: "session".to_owned(),
+        title: "a".to_owned(),
+        subtitle: None,
+        closed_at: 1.0,
+        workspace_id: "w".to_owned(),
+        session_ids: vec!["s".to_owned()],
+        host: None,
+    }
+}
+
+/// Upstream's `aChangedRecentListIsOneChangeAndAServerWithoutOneSendsNone`.
+#[test]
+fn a_changed_recent_list_is_one_change_and_a_server_without_one_sends_none() {
+    let item = recent_item("r1");
+    let mut current = snapshot(vec![]);
+    current.recent = Some(Vec::new());
+    let next = CatalogSnapshot {
+        recent: Some(vec![item.clone()]),
+        ..current.clone()
+    };
+    let older = CatalogSnapshot {
+        recent: None,
+        ..current.clone()
+    };
+    let mut applied = current.clone();
+
+    let changes = current.changes(&next);
+    for change in &changes {
+        applied.apply(change);
+    }
+
+    assert_eq!(changes, [CatalogChange::RecentChanged(vec![item.clone()])]);
+    assert_eq!(applied.recent, Some(vec![item]));
+    assert!(current.changes(&older).is_empty());
+}
+
 /// Upstream's `anUnchangedCatalogHasNoChanges`.
 #[test]
 fn an_unchanged_catalog_has_no_changes() {

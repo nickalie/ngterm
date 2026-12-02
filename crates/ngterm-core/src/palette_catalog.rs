@@ -70,6 +70,8 @@ bitflags! {
         const REMOTE_HAS_DETACHED = 1 << 28;
         /// That window's server keeps flag and tint, so they are sent there (upstream's `marksOnServer`).
         const REMOTE_MARKS = 1 << 29;
+        /// That window's server keeps a Recent Closed list, which Reopen Last Closed Item reopens from.
+        const REMOTE_RECENT = 1 << 30;
     }
 }
 
@@ -250,7 +252,8 @@ impl PaletteCommand {
             return false;
         }
         if context.has(PaletteFacts::REMOTE_WINDOW) {
-            if self.is_local_only() {
+            let server_reopens = self == Self::ReopenRecent && context.has(PaletteFacts::REMOTE_RECENT);
+            if self.is_local_only() && !server_reopens {
                 return false;
             }
             if !context.has(PaletteFacts::REMOTE_CONNECTED) && self.is_sent_to_server() {
@@ -1009,6 +1012,15 @@ mod tests {
             assert!(!command.is_enabled(&remote_context(true, true)), "{command:?}");
             assert!(command.is_enabled(&remote_context(false, false)), "{command:?}");
         }
+    }
+
+    #[test]
+    fn reopen_last_closed_is_on_in_a_remote_window_only_when_its_server_keeps_a_list() {
+        let reopen = PaletteCommand::ReopenRecent;
+        let remote = F::HAS_RECENT_CLOSED | F::REMOTE_WINDOW | F::REMOTE_CONNECTED;
+        assert!(!reopen.is_enabled(&ctx(remote)));
+        assert!(reopen.is_enabled(&ctx(remote | F::REMOTE_RECENT)));
+        assert!(!reopen.is_enabled(&ctx(F::REMOTE_WINDOW | F::REMOTE_CONNECTED | F::REMOTE_RECENT)));
     }
 
     /// Upstream's `closingStaysEnabledInADisconnectedRemoteWindow`.

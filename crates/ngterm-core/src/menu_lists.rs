@@ -57,9 +57,13 @@ pub enum MenuListAction {
 
 /// An entry's menu title.
 fn recent_title(item: &RecentClosedItem) -> String {
-    match item.subtitle.as_deref().filter(|subtitle| !subtitle.is_empty()) {
-        Some(subtitle) => format!("{} - {subtitle}", item.title),
-        None => item.title.clone(),
+    titled(&item.title, item.subtitle.as_deref())
+}
+
+fn titled(title: &str, subtitle: Option<&str>) -> String {
+    match subtitle.filter(|subtitle| !subtitle.is_empty()) {
+        Some(subtitle) => format!("{title} - {subtitle}"),
+        None => title.to_owned(),
     }
 }
 
@@ -79,10 +83,28 @@ impl Core {
             .collect()
     }
 
-    /// Open Recent's entries.
+    /// Open Recent's entries in window `window`: a remote window whose server keeps a list shows that list (upstream's
+    /// `serverRecentMenu`), any other window this machine's.
     #[must_use]
-    pub fn recent_entries(&self) -> RecentEntries {
+    pub fn recent_entries(&self, window: Uuid) -> RecentEntries {
         let mut entries = RecentEntries::default();
+        if let Some(items) = self.server_recent_items(window) {
+            for item in items {
+                let Some(id) = crate::remote::frames::parse_uuid(&item.id) else {
+                    continue;
+                };
+                let entry = RecentEntry {
+                    id,
+                    title: titled(&item.title, item.subtitle.as_deref()),
+                };
+                match item.kind.as_str() {
+                    "session" => entries.sessions.push(entry),
+                    "workspace" => entries.workspaces.push(entry),
+                    _ => {}
+                }
+            }
+            return entries;
+        }
         for item in self.library().recent_closed_items() {
             let entry = RecentEntry {
                 id: item.id,
@@ -114,6 +136,12 @@ impl Core {
                 if !self.palette_context(window).modal_active() {
                     self.open_or_raise_window(id);
                 }
+            }
+            MenuListAction::OpenRecent(item) if self.server_recent_items(window).is_some() => {
+                self.open_server_recent(window, Some(uuid_string(item)));
+            }
+            MenuListAction::ClearRecent if self.server_recent_items(window).is_some() => {
+                self.clear_server_recent(window);
             }
             MenuListAction::OpenRecent(item) => {
                 if !self.ui_actions_enabled(window) {
@@ -242,13 +270,14 @@ mod tests {
             item(RecentClosedKind::Session, "logs", Some("")),
         ]);
         let mut core = core(library);
-        let entries = core.recent_entries();
+        let window = core.library().active_window_id().unwrap();
+        let entries = core.recent_entries(window);
         let titles = |list: &[RecentEntry]| list.iter().map(|entry| entry.title.clone()).collect::<Vec<_>>();
         assert_eq!(titles(&entries.sessions), ["build - api", "logs"]);
         assert_eq!(titles(&entries.workspaces), ["infra - 2 sessions"]);
         let window = core.library().active_window_id().unwrap();
         core.perform_menu_list(window, MenuListAction::ClearRecent);
-        assert!(core.recent_entries().is_empty());
+        assert!(core.recent_entries(window).is_empty());
     }
 
     #[test]
@@ -294,7 +323,7 @@ mod tests {
         assert!(core.library().store(window).unwrap().session(session).is_some());
         assert_eq!(core.library().active_window_id(), Some(window));
         assert!(core.take_window_requests().contains(&WindowRequest::Raise(window)));
-        assert!(core.recent_entries().is_empty());
+        assert!(core.recent_entries(window).is_empty());
         core.perform_menu_list(window, MenuListAction::OpenRecent(recent));
         assert!(core.take_window_requests().is_empty(), "a stale recent id is inert");
     }
@@ -332,7 +361,7 @@ mod tests {
         core.perform_menu_list(window, MenuListAction::OpenWindow(other));
         assert!(!core.library().is_open(other));
         assert!(core.library().store(window).unwrap().session(session).is_none());
-        assert_eq!(core.recent_entries().sessions.len(), 1);
+        assert_eq!(core.recent_entries(window).sessions.len(), 1);
     }
 
     #[test]

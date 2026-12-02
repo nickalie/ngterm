@@ -102,6 +102,7 @@ pub(crate) fn snapshot(workspaces: Vec<CatalogWorkspace>) -> CatalogSnapshot {
         catalog_id: CATALOG,
         versions: versions(),
         workspaces,
+        recent: None,
     }
 }
 

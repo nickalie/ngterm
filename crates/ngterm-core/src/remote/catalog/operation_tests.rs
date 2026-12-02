@@ -487,3 +487,33 @@ fn a_batch_names_its_first_row_and_a_clear_none() {
         "Flag All Sessions"
     );
 }
+
+/// Upstream's `undoClose`, `reopenRecent`: the server's history, which names no row of the window.
+#[test]
+fn an_undo_and_a_reopen_name_the_servers_history_and_no_row() {
+    check(vec![
+        (
+            RemoteOperation::UndoClose("U1".to_owned()),
+            owned(&["session", "undo", "--target", "U1"]),
+            Vec::new(),
+        ),
+        (
+            RemoteOperation::ReopenRecent(None),
+            owned(&["recent", "open"]),
+            Vec::new(),
+        ),
+        (
+            RemoteOperation::ReopenRecent(Some("-r1".to_owned())),
+            owned(&["recent", "open"]),
+            vec!["-r1".to_owned()],
+        ),
+    ]);
+    for (operation, label) in [
+        (RemoteOperation::UndoClose("U1".to_owned()), "Reopen Closed Item"),
+        (RemoteOperation::ReopenRecent(None), "Reopen Last Closed Item"),
+    ] {
+        assert_eq!(operation.label(), label);
+        assert_eq!(operation.target(), None);
+        assert!(!operation.pins_panes());
+    }
+}

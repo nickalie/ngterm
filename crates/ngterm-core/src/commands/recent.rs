@@ -1,7 +1,9 @@
 //! `recent.list` / `recent.open` / `recent.clear`: File ▸ Open Recent over the socket (upstream's
 //! `ControlDispatcher+Recent.swift`, `ControlRecent.swift` and the app's `ControlServer+Recent.swift`).
 //!
-//! The list is app-global, so `recent.list` and `recent.clear` refuse a target or `--window` before anything runs.
+//! The list is app-global, so `recent.list` and `recent.clear` refuse a target before anything runs; a `--window` of
+//! this machine names the same list, and one naming a remote window reaches its server's
+//! ([`crate::commands::remote_window`]).
 //! `recent.open` restores through the menu's path ([`WindowLibrary::reopen_recent_closed_outcome`]): a session still
 //! pending its close is undone in place, and the window holding the entry's session or workspace wins over the
 //! requested one; the reply names the window it went to. It neither raises nor focuses that window.
@@ -19,7 +21,7 @@ use uuid::Uuid;
 
 use crate::Core;
 use crate::error::{ControlError, Noun};
-use crate::model::RecentClosedReopen;
+use crate::model::{AppStore, RecentClosedReopen};
 use crate::pane_env::uuid_string;
 use crate::persist::pending_closes::{PENDING_CLOSES_FILE_NAME, PendingCloseEntry, PendingCloseJournal};
 use crate::persist::recent_closed::reference_date;
@@ -54,11 +56,15 @@ pub(crate) fn dispatch(
     match cmd {
         RecentCmd::Open => core.open_recent_closed(request.target.as_deref(), window).map(Some),
         RecentCmd::List | RecentCmd::Clear => {
-            if request.target.is_some() || window.is_some() {
+            if request.target.is_some() {
                 return Err(ControlError::rejected(format!(
-                    "{} takes no target or --window",
+                    "{} takes no target",
                     Command::Recent(cmd).wire_name()
                 )));
+            }
+            // a window of this machine shares the app-global list; a remote window's was routed to its server
+            if window.is_some() {
+                Resolver::new(&core.library).open_placement_window(window)?;
             }
             if cmd == RecentCmd::List {
                 Ok(Some(ControlResult {
@@ -125,6 +131,7 @@ pub fn project(item: &RecentClosedItem) -> ControlRecentItem {
         closed_at: reference_date::seconds(item.closed_at) + UNIX_TO_REFERENCE,
         workspace_id: workspace.map(uuid_string).unwrap_or_default(),
         session_ids: sessions.into_iter().map(uuid_string).collect(),
+        host: None,
     }
 }
 
@@ -192,7 +199,7 @@ impl Core {
             .open_ids()
             .into_iter()
             .filter_map(|window| self.library.store(window))
-            .flat_map(|store| store.pending_close_members())
+            .flat_map(AppStore::pending_close_members)
             .map(|member| PendingCloseEntry {
                 session: member.session.id(),
                 panes: member.session.locally_managed_pane_identities(),

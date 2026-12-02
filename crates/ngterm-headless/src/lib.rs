@@ -324,6 +324,16 @@ fn launch_core(
     Ok(core)
 }
 
+impl Refused {
+    /// Logs and prints why the start was refused; the exit status.
+    fn exit(self) -> i32 {
+        let Self(reason) = self;
+        tracing::error!("{reason}");
+        eprintln!("ngterm-headless: {reason}");
+        1
+    }
+}
+
 /// Runs until the system asks it to end; the exit status.
 #[must_use]
 pub fn run(options: &Options) -> i32 {
@@ -338,11 +348,7 @@ pub fn run(options: &Options) -> i32 {
         ngterm_core::catalog::root::load(&paths::state_dir(env)).map_err(|error| Refused(error.to_string()));
     let (decision, catalog_id) = match decision.and_then(|decision| Ok((decision, catalog_id?))) {
         Ok(started) => started,
-        Err(Refused(reason)) => {
-            tracing::error!("{reason}");
-            eprintln!("ngterm-headless: {reason}");
-            return 1;
-        }
+        Err(refused) => return refused.exit(),
     };
     let main_loop = Arc::new(ThreadMainLoop::<HeadlessState>::default());
     let posting: Arc<dyn MainLoop<HeadlessState>> = Arc::clone(&main_loop) as _;
@@ -359,11 +365,7 @@ pub fn run(options: &Options) -> i32 {
     };
     let core = match launch_core(decision, &runtime, resources.as_deref(), &poster, launch) {
         Ok(core) => core,
-        Err(Refused(reason)) => {
-            tracing::error!("{reason}");
-            eprintln!("ngterm-headless: {reason}");
-            return 1;
-        }
+        Err(refused) => return refused.exit(),
     };
     let config = terminal_config(env, resources.as_deref());
     let host = Host::new(&config, runtime.login_shell.clone(), resources, bin_dir());

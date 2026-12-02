@@ -278,9 +278,8 @@ def test_a_soft_closed_group_is_one_undo(ctl, workspaces_made):
 @pytest.mark.covers("recent.list", "recent.clear", "recent.open")
 def test_recent_refusals(ctl, workspaces_made):
     for cmd in ("recent.list", "recent.clear"):
-        refusal = f"{cmd} takes no target or --window"
-        assert_error(ctl.request(cmd, "active"), refusal)
-        assert_error(ctl.request(cmd, window="active"), refusal)
+        assert_error(ctl.request(cmd, "active"), f"{cmd} takes no target")
+        assert_error(ctl.request(cmd, window=UNKNOWN), f"no such window: {UNKNOWN}")
     assert_error(ctl.request("recent.open"), "no recently closed items")
     assert_error(ctl.request("recent.open", UNKNOWN), "no recently closed items")
 
@@ -290,6 +289,6 @@ def test_recent_refusals(ctl, workspaces_made):
     assert_error(ctl.request("recent.open", UNKNOWN), f"no such recent item: {UNKNOWN}")
     assert_error(ctl.request("recent.open", "active"), "no such recent item: active")
     assert_error(ctl.request("recent.open", window=UNKNOWN), f"no such window: {UNKNOWN}")
-    assert_error(ctl.request("recent.clear", window=UNKNOWN), "recent.clear takes no target or --window")
+    assert_error(ctl.request("recent.clear", window=UNKNOWN), f"no such window: {UNKNOWN}")
     assert _listed(ctl) == before
     assert not _in_tree(ctl, sid)

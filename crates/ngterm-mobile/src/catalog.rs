@@ -112,7 +112,7 @@ pub fn hello_line() -> Vec<u8> {
 }
 
 /// What one frame did to the mirror.
-#[derive(Debug, Default, PartialEq, Eq)]
+#[derive(Debug, Default, PartialEq)]
 pub struct Received {
     /// The frame to send back (an ack for a ping).
     pub reply: Option<CatalogFrame>,

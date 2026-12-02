@@ -1529,8 +1529,9 @@ def test_recent_list_open_clear(cli, ctl):
         assert_ok(ctl.request("session.close", closed["older"][0]))
         _ok(cli("recent", "clear"), "ok\n")
         assert assert_ok(ctl.request("recent.list"))["recent"] == []
-        _usage(cli("recent", "list", "--window", "active"))
-        _usage(cli("recent", "clear", "--window", "active"))
+        # a window of this machine names the same list
+        _ok(cli("recent", "list", "--window", "active"), "no recently closed items\n")
+        _ok(cli("recent", "clear", "--window", "active"), "ok\n")
     finally:
         assert_ok(ctl.request("workspace.delete", wid))
         assert_ok(ctl.request("recent.clear"))

@@ -3,7 +3,7 @@
 //! base64 chunks that apply only at their commit.
 
 use base64::Engine as _;
-use ngterm_proto::{CatalogVersions, ControlLiveEndpoint};
+use ngterm_proto::{CatalogVersions, ControlLiveEndpoint, ControlRecentItem};
 use serde::{Deserialize, Serialize};
 use serde_json::{Map, Value};
 use serde_with::skip_serializing_none;
@@ -179,7 +179,7 @@ pub fn catalog_tint(tint: Option<SidebarTint>) -> (Option<String>, Option<Vec<St
 
 /// The whole catalog at `(epoch, rev)`. A new epoch is a restarted server, whose revisions start over and never
 /// compare with an earlier epoch's.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct CatalogSnapshot {
     pub epoch: String,
     pub rev: i64,
@@ -187,10 +187,13 @@ pub struct CatalogSnapshot {
     pub catalog_id: Uuid,
     pub versions: CatalogVersions,
     pub workspaces: Vec<CatalogWorkspace>,
+    /// The server's Recent Closed list, newest first; a server predating it sends none.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub recent: Option<Vec<ControlRecentItem>>,
 }
 
 /// One structural change, applied in order by [`CatalogSnapshot::apply`].
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq)]
 pub enum CatalogChange {
     WorkspaceAdded {
         workspace: CatalogWorkspace,
@@ -234,6 +237,8 @@ pub enum CatalogChange {
         identity: Uuid,
         session: Uuid,
     },
+    /// Replaces the Recent Closed list; an older viewer reads it as an unknown kind and steps past it.
+    RecentChanged(Vec<ControlRecentItem>),
 }
 
 impl CatalogChange {
@@ -253,6 +258,7 @@ impl CatalogChange {
             Self::PaneAdded { .. } => "pane.added",
             Self::PaneChanged { .. } => "pane.changed",
             Self::PaneRemoved { .. } => "pane.removed",
+            Self::RecentChanged(_) => "recent.changed",
         }
     }
 }
@@ -274,7 +280,7 @@ pub struct CatalogHello {
 
 /// One line of the catalog stream. A delta's kind is its change's kind; an unknown kind decodes as
 /// [`CatalogFrame::Unknown`], keeping the envelope's epoch and revision so a viewer can step past it.
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq)]
 #[expect(
     clippy::large_enum_variant,
     reason = "a frame lives only between its line and the change it applies"
@@ -454,6 +460,7 @@ fn change_fields(change: &CatalogChange, put: &mut impl FnMut(&str, Value)) -> R
             put("identity", uuid_value(*identity));
             put("session", uuid_value(*session));
         }
+        CatalogChange::RecentChanged(items) => put("recent", value_of(items)?),
     }
     Ok(())
 }
@@ -500,6 +507,7 @@ fn change_of(kind: &str, map: &Map<String, Value>) -> Result<Option<CatalogChang
             identity: field(map, "identity")?,
             session: field(map, "session")?,
         },
+        "recent.changed" => CatalogChange::RecentChanged(field(map, "recent")?),
         _ => return Ok(None),
     }))
 }

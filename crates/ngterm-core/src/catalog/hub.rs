@@ -116,7 +116,7 @@ impl CatalogHub {
             self.current = Some(next.clone());
             return next;
         };
-        if previous.workspaces == next.workspaces {
+        if previous.workspaces == next.workspaces && previous.recent == next.recent {
             self.current = Some(next.clone());
             return next;
         }

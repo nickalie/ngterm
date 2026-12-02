@@ -81,7 +81,6 @@ fn a_command_that_makes_a_local_shell_or_row_is_refused_and_sends_nothing() {
         ),
         (Command::Live(LiveCmd::Attach), None, "live.attach"),
         (Command::Live(LiveCmd::AttachGroup), None, "live.attach.group"),
-        (Command::Recent(RecentCmd::Open), None, "recent.open"),
     ];
     for (cmd, target, name) in cases {
         for scope in [None, Some(window.clone())] {

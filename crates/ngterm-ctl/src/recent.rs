@@ -58,25 +58,26 @@ fn recent_request(cmd: RecentCmd, target: Option<String>, args: Option<Args>) ->
     }
 }
 
-/// `ngtermctl recent list`.
+/// `ngtermctl recent list [--window W]`.
 #[derive(Debug, clap::Args)]
 #[command(
     about = "List recently closed sessions and workspaces, newest first.",
     long_about = "One row per entry: its id, kind, title and subtitle. The list keeps the last 20 entries and drops \
-                  the oldest silently; --json adds the close time and the session ids each entry restores."
+                  the oldest silently; --json adds the close time and the session ids each entry restores. --window \
+                  naming an ngterm-headless window lists that server's entries."
 )]
 pub struct List {
     #[command(flatten)]
-    options: BasicOptions,
+    options: ClientOptions,
 }
 
 impl RequestCommand for List {
     fn options(&self) -> &BasicOptions {
-        &self.options
+        &self.options.basic
     }
 
     fn make_request(&self) -> Request {
-        recent_request(RecentCmd::List, None, None)
+        recent_request(RecentCmd::List, None, self.options.with_window(None))
     }
 }
 
@@ -95,6 +96,9 @@ pub struct Open {
 
     #[command(flatten)]
     options: ClientOptions,
+
+    #[command(flatten)]
+    operation: crate::catalog::OperationOptions,
 }
 
 impl RequestCommand for Open {
@@ -102,26 +106,45 @@ impl RequestCommand for Open {
         &self.options.basic
     }
 
+    fn validate(&self) -> Result<(), String> {
+        self.operation.validate()
+    }
+
     fn make_request(&self) -> Request {
-        recent_request(RecentCmd::Open, self.id.clone(), self.options.with_window(None))
+        self.operation.stamp(recent_request(
+            RecentCmd::Open,
+            self.id.clone(),
+            self.options.with_window(None),
+        ))
     }
 }
 
-/// `ngtermctl recent clear`.
+/// `ngtermctl recent clear [--window W]`.
 #[derive(Debug, clap::Args)]
-#[command(about = "Empty the recently closed list.")]
+#[command(
+    about = "Empty the recently closed list.",
+    long_about = "--window naming an ngterm-headless window empties that server's list."
+)]
 pub struct Clear {
     #[command(flatten)]
-    options: BasicOptions,
+    options: ClientOptions,
+
+    #[command(flatten)]
+    operation: crate::catalog::OperationOptions,
 }
 
 impl RequestCommand for Clear {
     fn options(&self) -> &BasicOptions {
-        &self.options
+        &self.options.basic
+    }
+
+    fn validate(&self) -> Result<(), String> {
+        self.operation.validate()
     }
 
     fn make_request(&self) -> Request {
-        recent_request(RecentCmd::Clear, None, None)
+        self.operation
+            .stamp(recent_request(RecentCmd::Clear, None, self.options.with_window(None)))
     }
 }
 
@@ -188,14 +211,50 @@ mod tests {
         );
     }
 
+    /// Upstream's `RecentCommandsTests`: list and clear take --window, which names an ngterm-headless window.
     #[test]
-    fn list_and_clear_reject_a_window_selector() {
-        for sub in ["list", "clear"] {
-            assert!(
-                Ngtermctl::try_parse_from(["ngtermctl", "recent", sub, "--window", "w1"]).is_err(),
+    fn list_and_clear_carry_a_window_selector() {
+        for (sub, cmd) in [("list", RecentCmd::List), ("clear", RecentCmd::Clear)] {
+            assert_eq!(
+                request(&["recent", sub, "--window", "w1"]),
+                Request {
+                    args: Some(Args {
+                        window: Some("w1".to_owned()),
+                        ..Args::default()
+                    }),
+                    ..Request::new(Command::Recent(cmd))
+                },
                 "{sub}"
             );
         }
+    }
+
+    #[test]
+    fn open_and_clear_carry_an_operation_id_and_list_takes_none() {
+        for (sub, cmd) in [("open", RecentCmd::Open), ("clear", RecentCmd::Clear)] {
+            assert_eq!(
+                request(&["recent", sub, "--op-id", "op-1", "--epoch", "e1"]),
+                Request {
+                    args: Some(Args {
+                        op_id: Some("op-1".to_owned()),
+                        epoch: Some("e1".to_owned()),
+                        ..Args::default()
+                    }),
+                    ..Request::new(Command::Recent(cmd))
+                },
+                "{sub}"
+            );
+            let parsed = Ngtermctl::try_parse_from(["ngtermctl", "recent", sub, "--op-id", "op-1"]).unwrap();
+            let crate::Command::Recent(group) = parsed.command else {
+                panic!("not a recent command");
+            };
+            assert_eq!(
+                group.check(),
+                Err("--op-id and --epoch go together".to_owned()),
+                "{sub}"
+            );
+        }
+        assert!(Ngtermctl::try_parse_from(["ngtermctl", "recent", "list", "--op-id", "op-1"]).is_err());
     }
 
     #[test]
@@ -230,6 +289,7 @@ mod tests {
             closed_at: 1.0,
             workspace_id: "W1".to_owned(),
             session_ids: vec!["S1".to_owned()],
+            host: None,
         }
     }
 

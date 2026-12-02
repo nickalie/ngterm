@@ -12,6 +12,8 @@
 //! - [`operation`] and [`request`] are the structural actions the window sends its server, and the control requests
 //!   read as them; `actions` keeps each one marked until its receipt settles it, and `route` sends them for a control
 //!   request or the window's own controls.
+//! - `history` is the window's Recent Closed and undo, which its server keeps: the menus read the catalog's list and
+//!   send reopen, undo and clear there.
 //! - [`strip`] is what the window's connection strip says.
 //!
 //! The stream rides the presentation transport ([`super::PresentationTransport`]): its link key names the window
@@ -21,6 +23,7 @@ pub(crate) mod actions;
 pub mod close;
 pub mod detach;
 mod gestures;
+mod history;
 pub(crate) mod menu;
 pub mod operation;
 pub(crate) mod page;

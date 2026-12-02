@@ -86,11 +86,12 @@ impl CatalogSnapshot {
                     session.panes.retain(|pane| pane.identity != *identity);
                 });
             }
+            CatalogChange::RecentChanged(items) => self.recent = Some(items.clone()),
         }
     }
 
     /// What turns `self` into `next`, each change applied to a working copy as it is listed, so applying the list in
-    /// order lands exactly on `next`'s workspaces.
+    /// order lands exactly on `next`'s workspaces and Recent Closed list.
     #[must_use]
     pub fn changes(&self, next: &Self) -> Vec<CatalogChange> {
         let mut diff = Diff {
@@ -128,6 +129,13 @@ impl CatalogSnapshot {
             .ne(order.iter().copied())
         {
             diff.emit(CatalogChange::WorkspaceOrder(order));
+        }
+        if let Some(recent) = next
+            .recent
+            .as_ref()
+            .filter(|recent| diff.state.recent.as_ref() != Some(recent))
+        {
+            diff.emit(CatalogChange::RecentChanged(recent.clone()));
         }
         diff.list
     }

@@ -194,10 +194,10 @@ def test_a_contradictory_new_session_is_refused_as_locally(viewer, opened):
         assert_error(viewer.request("session.new", window=window, **args), error)
 
 
-@pytest.mark.covers("live.attach", "recent.open")
+@pytest.mark.covers("live.attach")
 def test_a_command_that_makes_a_local_row_is_refused(viewer, opened):
     window = opened("local-only")
-    for cmd, args in [("live.attach", {"name": "x"}), ("recent.open", {})]:
+    for cmd, args in [("live.attach", {"name": "x"})]:
         assert_error(viewer.request(cmd, window=window, **args), NOT_AVAILABLE.format(cmd=cmd))
     assert session_ids(assert_ok(viewer.request("tree", window=window))) == []
 

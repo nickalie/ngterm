@@ -105,6 +105,7 @@ pub(crate) fn snapshot(rev: i64, workspaces: Vec<CatalogWorkspace>) -> CatalogSn
         catalog_id: id(0xCA7),
         versions: versions(),
         workspaces,
+        recent: None,
     }
 }
 

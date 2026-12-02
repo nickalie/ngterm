@@ -240,7 +240,8 @@ impl Core {
     }
 
     /// The open windows' workspaces and sessions in order, each live session with its left pane and, while it has a
-    /// split, its right one; a page row lists no pane. Epoch and revision are the hub's to stamp.
+    /// split, its right one; a page row lists no pane; and the Recent Closed list. Epoch and revision are the hub's to
+    /// stamp.
     pub(crate) fn catalog_source(&self, catalog_id: Uuid) -> CatalogSnapshot {
         let endpoint = self.live.endpoint().cloned().unwrap_or_else(|| ControlLiveEndpoint {
             attach_bridge: None,
@@ -273,6 +274,13 @@ impl Core {
             catalog_id,
             versions: self.catalog_versions(),
             workspaces,
+            recent: Some(
+                self.library
+                    .recent_closed_items()
+                    .iter()
+                    .map(crate::commands::recent::project)
+                    .collect(),
+            ),
         }
     }
 

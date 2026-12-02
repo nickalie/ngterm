@@ -26,6 +26,14 @@ const LOCAL_ONLY_COMMANDS: [Command; 5] = [
     Command::Recent(RecentCmd::Open),
 ];
 
+/// The commands that read or change a Recent Closed list, which a server window's server keeps for itself.
+const HISTORY_COMMANDS: [Command; 4] = [
+    Command::Recent(RecentCmd::List),
+    Command::Recent(RecentCmd::Clear),
+    Command::Recent(RecentCmd::Open),
+    Command::Session(SessionCmd::Undo),
+];
+
 /// Where a request on a remote window's rows goes.
 pub(crate) enum Route {
     /// To the window's server.
@@ -33,6 +41,11 @@ pub(crate) enum Route {
         window: Uuid,
         operation: crate::remote::catalog::RemoteOperation,
         select: bool,
+    },
+    /// `recent.list` or `recent.clear` naming the window with `--window`: its server's list.
+    Recent {
+        window: Uuid,
+        clear: bool,
     },
     /// `session.overlay.result --page` of a page a remote window made on its server, which holds its outcome.
     PageResult {
@@ -46,6 +59,9 @@ pub(crate) enum Route {
 /// a target that does not resolve, whose own dispatch names the error.
 pub(crate) fn route(core: &Core, request: &Request) -> Option<Route> {
     let cmd = request.cmd;
+    if let Some(route) = history_route(core, request) {
+        return Some(route);
+    }
     if matches!(cmd, Command::Session(SessionCmd::Close | SessionCmd::Terminate))
         && let Some(target) = close_target(request)
     {
@@ -75,6 +91,36 @@ pub(crate) fn route(core: &Core, request: &Request) -> Option<Route> {
         ))));
     }
     send_route(core, request, window)
+}
+
+/// `recent.*` and `session.undo` naming a remote window with `--window` (upstream's `historyRoute`): its server keeps
+/// its own history. Without `--window` they stay this machine's.
+fn history_route(core: &Core, request: &Request) -> Option<Route> {
+    if !HISTORY_COMMANDS.contains(&request.cmd) {
+        return None;
+    }
+    let named = trimmed(request.args.as_ref().and_then(|args| args.window.as_deref()))?;
+    let window = Resolver::new(core.library())
+        .placement_window(Some(named))
+        .ok()
+        .flatten()
+        .filter(|window| core.library().is_remote_window(*window))?;
+    let operation = match request.cmd {
+        Command::Recent(RecentCmd::List) => return Some(Route::Recent { window, clear: false }),
+        Command::Recent(RecentCmd::Clear) => return Some(Route::Recent { window, clear: true }),
+        Command::Session(SessionCmd::Undo) => match trimmed(request.target.as_deref()) {
+            Some(id) => RemoteOperation::UndoClose(id.to_owned()),
+            None => {
+                return Some(Route::Refused(ControlError::rejected(super::recent::UNDO_NEEDS_TARGET)));
+            }
+        },
+        _ => RemoteOperation::ReopenRecent(request.target.clone()),
+    };
+    Some(Route::Send {
+        window,
+        operation,
+        select: false,
+    })
 }
 
 /// A server page row's session-wide close (upstream's `pageRowCloseRoute`): the row closes on its server, as its page's
@@ -205,6 +251,7 @@ pub(crate) fn begin(core: &mut Core, request: &Request) -> Option<Dispatched> {
             operation,
             select,
         } => core.begin_remote_operation(window, operation, select),
+        Route::Recent { window, clear } => core.begin_server_recent(window, clear),
         Route::PageResult { host, page } => core.begin_server_page_result(&host, page),
         Route::Refused(error) => Dispatched::done(Err(error)),
     })

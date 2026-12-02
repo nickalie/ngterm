@@ -453,20 +453,23 @@ const DETACH: &str =
 #[test]
 fn an_inert_ended_close_goes_at_once_and_a_live_one_asks() {
     let (live, ended) = (Uuid::new_v4(), Uuid::new_v4());
-    assert_eq!(facts(true).session_close(&[ended], false, Some("e")), RemoteClose::Now);
     assert_eq!(
-        facts(true).session_close(&[live], true, Some("work")),
+        facts(true).session_close(&[ended], false, Some("e"), false),
+        RemoteClose::Now
+    );
+    assert_eq!(
+        facts(true).session_close(&[live], true, Some("work"), false),
         RemoteClose::Ask(RemoteCloseQuestion {
             heading: "Close “work” on box?".to_owned(),
             body: format!("{DETACH}Terminate ends it on box for every Mac showing it, with no undo."),
             terminate_blocked: false,
         })
     );
-    let RemoteClose::Ask(both) = facts(true).session_close(&[live, ended], true, None) else {
+    let RemoteClose::Ask(both) = facts(true).session_close(&[live, ended], true, None, false) else {
         panic!("a live row asks");
     };
     assert_eq!(both.heading, "Close 2 sessions on box?");
-    let RemoteClose::Ask(unnamed) = facts(true).session_close(&[live], true, None) else {
+    let RemoteClose::Ask(unnamed) = facts(true).session_close(&[live], true, None, false) else {
         panic!("a live row asks");
     };
     assert_eq!(unnamed.heading, "Close “the session” on box?");
@@ -476,7 +479,7 @@ fn an_inert_ended_close_goes_at_once_and_a_live_one_asks() {
 fn a_disconnected_close_always_asks_and_blocks_terminate() {
     let ended = Uuid::new_v4();
     assert_eq!(
-        facts(false).session_close(&[ended], false, Some("e")),
+        facts(false).session_close(&[ended], false, Some("e"), false),
         RemoteClose::Ask(RemoteCloseQuestion {
             heading: "Close “e” on box?".to_owned(),
             body: format!("{DETACH}Terminate needs a connection to box."),

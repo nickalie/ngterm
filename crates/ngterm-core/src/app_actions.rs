@@ -127,10 +127,10 @@ impl Core {
         let mut facts = PaletteFacts::empty();
         let library = self.library();
         facts.set(PaletteFacts::CAN_STEP_WINDOWS, library.can_step_windows());
-        facts.set(
-            PaletteFacts::HAS_RECENT_CLOSED,
-            !library.recent_closed_items().is_empty(),
-        );
+        let has_recent = self
+            .server_recent_items(window)
+            .map_or_else(|| !library.recent_closed_items().is_empty(), |items| !items.is_empty());
+        facts.set(PaletteFacts::HAS_RECENT_CLOSED, has_recent);
         facts.set(PaletteFacts::TERMINAL_ZOOM_ACTIVE, self.zoom_target(window).is_some());
         facts.set(PaletteFacts::DASHBOARD_OPEN, self.dashboard(window).is_some());
         facts.set(PaletteFacts::PICKER_ACTIVE, self.modal_pending(window));
@@ -141,6 +141,10 @@ impl Core {
         facts |= store_facts(store, self.settings().effective_flagged_view_layout());
         if library.is_remote_window(window) {
             facts |= PaletteFacts::REMOTE_WINDOW;
+            if self.has_remote_undo(window) {
+                facts |= PaletteFacts::HAS_PENDING_CLOSE;
+            }
+            facts.set(PaletteFacts::REMOTE_RECENT, self.server_recent_items(window).is_some());
             facts.set(PaletteFacts::REMOTE_CONNECTED, self.structural_actions_enabled(window));
             let marks = self.owns_flags(window);
             facts.set(PaletteFacts::REMOTE_MARKS, marks);
@@ -469,6 +473,10 @@ impl Core {
                 self.toggle_dashboard(window);
                 None
             }
+            BuiltinAction::ReopenRecent if self.server_recent_items(window).is_some() => {
+                self.open_server_recent(window, None);
+                None
+            }
             BuiltinAction::ReopenRecent => {
                 if let Some(owner) = self
                     .library_mut()
@@ -517,6 +525,10 @@ impl Core {
     }
 
     fn perform_session_action(&mut self, window: Uuid, action: BuiltinAction) -> ActionEffect {
+        if action == BuiltinAction::UndoClose && self.library().is_remote_window(window) {
+            self.undo_remote_close(window);
+            return ActionEffect::Done;
+        }
         if action == BuiltinAction::UndoClose {
             if let Some(store) = self.library_mut().store_mut(window) {
                 store.undo_pending_close(None);
@@ -925,8 +937,8 @@ impl Core {
                     operation,
                     select,
                 } => self.perform_remote(window, operation, select),
-                // no action reads a page's outcome
-                Route::PageResult { .. } => false,
+                // no action reads a page's outcome or a server's list through a request
+                Route::PageResult { .. } | Route::Recent { .. } => false,
                 Route::Refused(error) => {
                     tracing::debug!(cmd = %cmd, %error, "keymap action refused");
                     false

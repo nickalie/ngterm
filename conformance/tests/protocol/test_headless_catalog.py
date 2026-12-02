@@ -9,7 +9,7 @@ import signal
 import pytest
 from agterm_conformance import clock
 from agterm_conformance.client import NoResponse
-from agterm_conformance.match import assert_error, assert_ok, find_session
+from agterm_conformance.match import assert_error, assert_ok, find_session, session_ids
 from agterm_conformance.impls import base
 from agterm_conformance.plugin import Ctl
 from agterm_conformance.wait import wait_until
@@ -390,3 +390,33 @@ def test_flag_and_tint_are_catalog_fields_kept_by_the_server(remote_origin):
         assert cleared["tint"] == "" and "tintOn" not in cleared, cleared
         assert_ok(origin.request("workspace.tint", holder["id"], mode="clear"))
     assert_ok(origin.request("session.close", sid))
+
+
+@pytest.mark.since("0.43.0")
+@pytest.mark.covers(
+    "catalog.subscribe", "session.close", "session.undo", "recent.list", "recent.clear", "field:result.undoID",
+    "field:result.recentID", streams=("catalog.subscribe",),
+)
+def test_the_server_keeps_its_recent_closed_list_in_the_catalog_and_undoes_its_closes(remote_origin):
+    """Upstream's server Recent Closed (#999): an undoable close on the server keeps its grace and is undone by its
+    id, a plain close writes an entry the catalog publishes as `recent.changed`, and `recent clear` publishes the
+    empty list."""
+    origin = Ctl(remote_origin.instance)
+    sid = assert_ok(origin.request("session.new"))["id"]
+    with origin.stream("catalog.subscribe") as stream:
+        assert stream.reply.ok, stream.reply.raw
+        stream.send({"kind": "hello", "hello": {"version": 1}})
+        assert isinstance(_frame(stream, "snapshot")["snapshot"].get("recent"), list)
+
+        receipt = assert_ok(origin.request("session.close", sid, undoable=True))
+        assert receipt["undoable"] is True and receipt["undoID"], receipt
+        assert_ok(origin.request("session.undo", receipt["undoID"]))
+        wait_until(lambda: sid in session_ids(origin.tree()), timeout=10)
+
+        receipt = assert_ok(origin.request("session.close", sid))
+        recent = _frame(stream, "recent.changed")["recent"]
+        (entry,) = [item for item in recent if item["id"] == receipt["recentID"]]
+        assert entry["sessionIDs"] == [sid], entry
+        assert_ok(origin.request("recent.clear"))
+        assert _frame(stream, "recent.changed")["recent"] == []
+    assert assert_ok(origin.request("recent.list"))["recent"] == []

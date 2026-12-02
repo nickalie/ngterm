@@ -70,9 +70,10 @@ pub enum RemoteClose {
 
 impl RemoteWindowFacts {
     /// Closing `roots`, the rows that do not close with a chosen parent; `live`: a root's close reaches work still
-    /// running on the server (upstream's `closeScope(session:).live`); `name` is the one root's name.
+    /// running on the server (upstream's `closeScope(session:).live`); `name` is the one root's name; `undoable`:
+    /// Terminate keeps the close in the server's undo grace.
     #[must_use]
-    pub fn session_close(&self, roots: &[Uuid], live: bool, name: Option<&str>) -> RemoteClose {
+    pub fn session_close(&self, roots: &[Uuid], live: bool, name: Option<&str>, undoable: bool) -> RemoteClose {
         if self.connected && !live {
             return RemoteClose::Now;
         }
@@ -81,7 +82,7 @@ impl RemoteWindowFacts {
             _ => format!("{} sessions", roots.len()),
         };
         let blocked = (!self.connected).then(|| self.needs_connection());
-        RemoteClose::Ask(self.question(&name, blocked.as_deref()))
+        RemoteClose::Ask(self.question(&name, blocked.as_deref(), undoable))
     }
 
     /// Delete Workspace on workspace `name` (`None`: gone meanwhile).
@@ -98,16 +99,22 @@ impl RemoteWindowFacts {
         } else {
             None
         };
-        self.question(&name, blocked.as_deref())
+        self.question(&name, blocked.as_deref(), false)
     }
 
     fn needs_connection(&self) -> String {
         format!("Terminate needs a connection to {}.", self.host)
     }
 
-    fn question(&self, name: &str, blocked: Option<&str>) -> RemoteCloseQuestion {
+    fn question(&self, name: &str, blocked: Option<&str>, undoable: bool) -> RemoteCloseQuestion {
         let host = &self.host;
-        let terminate = format!("Terminate ends it on {host} for every Mac showing it, with no undo.");
+        let terminate = if undoable {
+            format!(
+                "Terminate ends it on {host} for every Mac showing it; Reopen Closed Item brings it back for a few seconds."
+            )
+        } else {
+            format!("Terminate ends it on {host} for every Mac showing it, with no undo.")
+        };
         RemoteCloseQuestion {
             heading: format!("Close {name} on {host}?"),
             body: format!(
@@ -153,6 +160,16 @@ impl Core {
 }
 
 impl Core {
+    /// Terminate in remote window `window` keeps its close in the server's undo grace (upstream's `terminateRemote`
+    /// guard): the server's catalog carries a Recent Closed list and Settings asks for the grace.
+    #[must_use]
+    pub(crate) fn remote_close_is_undoable(&self, window: Uuid) -> bool {
+        let keeps_list = self
+            .window_catalog(window)
+            .is_some_and(|catalog| catalog.recent.is_some());
+        keeps_list && self.settings().close_grace_undo_enabled.unwrap_or(true)
+    }
+
     /// A close of rows `ids` in remote window `window` (upstream's `closeRemote`): the rows that do not close with a
     /// chosen parent, and how their close goes. A detached row counts too. `None` for a local window or no rows.
     #[must_use]
@@ -173,7 +190,7 @@ impl Core {
                     .find(|item| item.id == first)
                     .map(|item| item.name)
             });
-        let close = facts.session_close(&roots, live, name.as_deref());
+        let close = facts.session_close(&roots, live, name.as_deref(), self.remote_close_is_undoable(window));
         Some((roots, close))
     }
 

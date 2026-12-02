@@ -22,6 +22,9 @@ pub struct ControlRecentItem {
     pub workspace_id: String,
     #[serde(rename = "sessionIDs")]
     pub session_ids: Vec<String>,
+    /// The origin of a `remote` entry, a row attached here from another machine; absent for this host's own.
+    #[serde(default)]
+    pub host: Option<String>,
 }
 
 /// What `recent.open` did (upstream's `ControlRecentOpen`). `window` is where the entry was restored, which can differ
@@ -50,6 +53,7 @@ mod tests {
             closed_at: 1_700_000_000.5,
             workspace_id: "W1".to_owned(),
             session_ids: vec!["S1".to_owned()],
+            host: None,
         }
     }
 

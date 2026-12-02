@@ -45,6 +45,8 @@ struct Runner {
     masters_down: AtomicBool,
     /// The page rows' `page-attach` calls and their answers ([`pages`]).
     page_attaches: pages::Attaches,
+    /// The reply to a plain `recent` request, which carries no operation id ([`history`]).
+    recent_reply: Mutex<Value>,
 }
 
 /// Whether `argv` checks, starts or ends a shared connection's master rather than run a command on the server.
@@ -104,6 +106,9 @@ impl RemoteCommandRunner for Runner {
             return answered;
         }
         let operation = line.contains("--op-id ") || line.contains(" catalog op ");
+        if !operation && line.contains(" recent ") {
+            return answer(&self.recent_reply.lock().unwrap());
+        }
         if !operation {
             return self.version.lock().unwrap().clone();
         }
@@ -125,9 +130,12 @@ impl RemoteCommandRunner for Runner {
             .then(|| *self.created.lock().unwrap())
             .flatten();
         let page = line.contains("session overlay open").then(pages::created_page);
+        let undoable = line.contains("--undoable");
         answer(&json!({"ok": true, "result": {
             "id": created.map(wire),
             "pageID": page.map(wire),
+            "undoable": undoable.then_some(true),
+            "undoID": undoable.then(|| format!("U{rev}")),
             "receipt": {"opID": op_id, "epoch": "e1", "outcome": "applied", "rev": *rev}
         }}))
     }
@@ -177,6 +185,7 @@ impl Remote {
             refuse: Mutex::new(None),
             masters_down: AtomicBool::new(false),
             page_attaches: pages::Attaches::default(),
+            recent_reply: Mutex::new(json!({"ok": true, "result": {"recent": []}})),
         });
         fixture.core.set_remote_runner(runner.clone());
         let transport = Rc::new(Transport::default());
@@ -1288,6 +1297,9 @@ mod actions;
 
 #[path = "remote_window_detach.rs"]
 mod detach;
+
+#[path = "remote_window_history.rs"]
+mod history;
 
 #[path = "remote_window_menu.rs"]
 mod menu;

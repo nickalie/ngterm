@@ -322,7 +322,7 @@ impl AppMenu {
         };
         let live = Live {
             windows: core.window_entries(),
-            recent: core.recent_entries(),
+            recent: core.recent_entries(window),
             available: store.is_some() && !context.modal_active(),
             reveal: core.can_reveal_active_session(window),
         };

@@ -224,6 +224,10 @@ pub enum RemoteOperation {
         workspace: Uuid,
         to: String,
     },
+    /// Undoes the server's pending close `undoID` while its grace lasts.
+    UndoClose(String),
+    /// Reopens the server's Recent Closed entry, the newest when `None`.
+    ReopenRecent(Option<String>),
 }
 
 impl RemoteOperation {
@@ -286,6 +290,8 @@ impl RemoteOperation {
             Self::RenameWorkspace { .. } => "Rename Workspace",
             Self::DeleteWorkspace(_) => "Delete Workspace",
             Self::MoveWorkspace { .. } => "Move Workspace",
+            Self::UndoClose(_) => "Reopen Closed Item",
+            Self::ReopenRecent(_) => "Reopen Last Closed Item",
         }
     }
 
@@ -313,7 +319,11 @@ impl RemoteOperation {
             Self::CloseSessions { sessions, .. } | Self::MoveSessions { sessions, .. } => {
                 sessions.first().copied().map(RemoteOperationTarget::Session)
             }
-            Self::NewWorkspace { .. } | Self::NewSessionInNamedWorkspace { .. } | Self::ClearFlags => None,
+            Self::NewWorkspace { .. }
+            | Self::NewSessionInNamedWorkspace { .. }
+            | Self::ClearFlags
+            | Self::UndoClose(_)
+            | Self::ReopenRecent(_) => None,
         }
     }
 
@@ -412,8 +422,21 @@ impl RemoteOperation {
                 words.extend(["--to".to_owned(), to.clone()]);
                 words
             }
+            Self::UndoClose(_) | Self::ReopenRecent(_) => self.history_words(),
         };
         words
+    }
+
+    /// The words of an undo or a reopen from the server's Recent Closed list.
+    fn history_words(&self) -> Vec<String> {
+        match self {
+            Self::UndoClose(undo) => {
+                let mut words = owned(&["session", "undo", "--target"]);
+                words.push(undo.clone());
+                words
+            }
+            _ => owned(&["recent", "open"]),
+        }
     }
 
     /// The words of a move, a close, a mark, a new workspace or a session in a named workspace: one row or a batch of
@@ -481,7 +504,7 @@ impl RemoteOperation {
     pub(crate) fn operands(&self) -> Vec<String> {
         match self {
             Self::RenameSession { name, .. } | Self::RenameWorkspace { name, .. } => vec![name.clone()],
-            Self::NewWorkspace { name, .. } => name.iter().cloned().collect(),
+            Self::NewWorkspace { name, .. } | Self::ReopenRecent(name) => name.iter().cloned().collect(),
             Self::MoveSession {
                 to: RemoteSessionPlacement::Workspace(workspace),
                 ..

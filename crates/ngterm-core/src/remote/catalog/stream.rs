@@ -94,7 +94,7 @@ pub fn duplicate_refusal(host: &str) -> String {
 }
 
 /// What one frame did.
-#[derive(Debug, Default, PartialEq, Eq)]
+#[derive(Debug, Default, PartialEq)]
 pub struct Received {
     /// The frame to send back: an ack for a ping.
     pub reply: Option<CatalogFrame>,

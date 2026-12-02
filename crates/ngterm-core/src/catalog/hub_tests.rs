@@ -152,6 +152,31 @@ fn a_refresh_that_changes_nothing_publishes_nothing() {
     assert_eq!(hub.rev(), 0);
 }
 
+/// Upstream's `aMarkPublishesWhatObservationCannotSee`: a Recent Closed change alone is a revision.
+#[test]
+fn a_changed_recent_list_alone_publishes_its_delta() {
+    let (mut hub, _) = hub();
+    let workspaces = vec![workspace(Uuid::new_v4(), "w", vec![session("s")])];
+    let (_, sink) = subscribe(&mut hub, &workspaces, None);
+    let item = ngterm_proto::ControlRecentItem {
+        id: "r1".to_owned(),
+        kind: "session".to_owned(),
+        title: "gone".to_owned(),
+        subtitle: None,
+        closed_at: 1.0,
+        workspace_id: "w".to_owned(),
+        session_ids: Vec::new(),
+        host: None,
+    };
+    let next = CatalogSnapshot {
+        recent: Some(vec![item.clone()]),
+        ..snapshot(workspaces)
+    };
+    hub.refresh(next.clone());
+    hub.refresh(next);
+    assert_eq!(sink.deltas(), [(1, CatalogChange::RecentChanged(vec![item]))]);
+}
+
 /// Upstream's `aViewerSpeakingNoVersionIsRefused`.
 #[test]
 fn a_viewer_speaking_no_version_is_refused() {

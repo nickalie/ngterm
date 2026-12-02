@@ -87,7 +87,7 @@ impl Core {
         sent
     }
 
-    fn remote_host(&self, window: Uuid) -> String {
+    pub(super) fn remote_host(&self, window: Uuid) -> String {
         self.library
             .remote_source(window)
             .map(|source| source.host.clone())
@@ -122,6 +122,7 @@ impl Core {
         for done in finished {
             self.remote_action_finished(window, &done);
         }
+        self.poll_server_requests(window);
         self.remote_actions_changed(window);
     }
 

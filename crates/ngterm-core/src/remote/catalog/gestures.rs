@@ -55,10 +55,10 @@ impl Core {
                     to: RemoteSessionPlacement::Workspace(workspace),
                 })
                 .collect(),
-            SidebarAction::CloseSessions(ids) => crate::commands::session::close_roots(store, &ids)
-                .into_iter()
-                .map(RemoteOperation::close)
-                .collect(),
+            SidebarAction::CloseSessions(ids) => {
+                let roots = crate::commands::session::close_roots(store, &ids);
+                terminate_operations(roots, self.remote_close_is_undoable(window))
+            }
             SidebarAction::DropSessions {
                 sessions,
                 workspace,
@@ -235,4 +235,21 @@ fn drop_workspace(store: &AppStore, workspace: Uuid, destination: usize) -> Opti
         workspace,
         to: step.to_owned(),
     })
+}
+
+/// Terminate of `roots` (upstream's `terminateRemote`): an undoable close goes as one record, so one undo on the
+/// server brings them all back; otherwise each root closes on its own.
+fn terminate_operations(roots: Vec<Uuid>, undoable: bool) -> Vec<RemoteOperation> {
+    match roots.as_slice() {
+        _ if !undoable => roots.into_iter().map(RemoteOperation::close).collect(),
+        [] => Vec::new(),
+        [session] => vec![RemoteOperation::CloseSession {
+            session: *session,
+            undoable: true,
+        }],
+        _ => vec![RemoteOperation::CloseSessions {
+            sessions: roots,
+            undoable: true,
+        }],
+    }
 }

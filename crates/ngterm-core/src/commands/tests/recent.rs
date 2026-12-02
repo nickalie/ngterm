@@ -69,17 +69,38 @@ fn session_ids(entry: &Value) -> Vec<String> {
 
 // MARK: - Dispatcher (`ControlDispatcherRecentTests.swift`)
 
+/// Upstream's `listAndClearRefuseATargetBeforeAnyAction`.
 #[test]
-fn list_and_clear_refuse_a_target_or_window_before_any_action() {
+fn list_and_clear_refuse_a_target_before_any_action() {
     let mut fixture = Fixture::new(0);
     close_new_session(store_mut(&mut fixture.core, fixture.window), "api");
     for (cmd, name) in [(RecentCmd::List, "recent.list"), (RecentCmd::Clear, "recent.clear")] {
-        let refusal = failure(&format!("{name} takes no target or --window"));
+        let refusal = failure(&format!("{name} takes no target"));
         assert_eq!(recent(&mut fixture.core, cmd, Some("active"), Args::default()), refusal);
-        assert_eq!(recent(&mut fixture.core, cmd, None, window_args("w1")), refusal);
-        assert_eq!(recent(&mut fixture.core, cmd, None, window_args(UNKNOWN)), refusal);
+        assert_eq!(
+            recent(&mut fixture.core, cmd, None, window_args(UNKNOWN)),
+            failure("no such window: zzz")
+        );
     }
     assert_eq!(listed(&mut fixture.core).len(), 1, "a refused clear cleared nothing");
+}
+
+/// Upstream's `listRecentClosed(window:)` on a window of this machine: the app-global list.
+#[test]
+fn a_window_of_this_machine_names_the_app_global_list() {
+    let mut fixture = Fixture::new(0);
+    close_new_session(store_mut(&mut fixture.core, fixture.window), "api");
+    let window = wire(fixture.window);
+    for named in [window.as_str(), "active"] {
+        let response = recent(&mut fixture.core, RecentCmd::List, None, window_args(named));
+        assert!(response.ok, "{response:?}");
+        assert_eq!(response.result.unwrap()["recent"].as_array().map(Vec::len), Some(1));
+    }
+    assert_eq!(
+        recent(&mut fixture.core, RecentCmd::Clear, None, window_args(&window)),
+        Response::success()
+    );
+    assert!(listed(&mut fixture.core).is_empty());
 }
 
 #[test]
@@ -168,6 +189,7 @@ fn a_session_entry_projects_its_parent_workspace_and_one_session() {
             closed_at: 1_700_000_000.0,
             workspace_id: wire(entries.workspace),
             session_ids: vec![wire(entries.first.id)],
+            host: None,
         }
     );
 }
@@ -197,6 +219,7 @@ fn a_workspace_entry_projects_itself_and_every_snapshot_session() {
             closed_at: 1_700_000_500.0,
             workspace_id: wire(entries.workspace),
             session_ids: vec![wire(entries.first.id), wire(entries.second.id)],
+            host: None,
         }
     );
 }

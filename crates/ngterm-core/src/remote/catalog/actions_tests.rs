@@ -778,3 +778,44 @@ fn an_unknown_workspace_operation_goes_with_its_workspace() {
     h.advance(2);
     assert!(h.actions.marks().is_empty());
 }
+
+/// Upstream's `undoIDs`: the newest undo first, none past its grace, and only the last `undoDepth`.
+#[test]
+fn an_undo_is_taken_newest_first_within_its_grace_and_the_oldest_drop_past_the_depth() {
+    let mut actions = RemoteActions::default();
+    let start = std::time::Instant::now();
+    for index in 0..=UNDO_DEPTH {
+        actions.note_undo(format!("U{index}"), start);
+    }
+    assert!(actions.has_undo(start));
+    assert_eq!(actions.take_undo(start).as_deref(), Some("U20"));
+    let mut rest = Vec::new();
+    while let Some(id) = actions.take_undo(start) {
+        rest.push(id);
+    }
+    assert_eq!(rest.len(), UNDO_DEPTH - 1, "U0 dropped past the depth");
+    assert_eq!(rest.last().map(String::as_str), Some("U1"));
+
+    actions.note_undo("late".to_owned(), start);
+    let past = start + PENDING_CLOSE_GRACE;
+    assert!(!actions.has_undo(past));
+    assert_eq!(actions.take_undo(past), None);
+}
+
+#[test]
+fn a_plain_reply_names_a_lost_or_unsent_request() {
+    let result = |status: i32, stdout: &str| RemoteCommandResult {
+        status,
+        stdout: stdout.to_owned(),
+        stderr: String::new(),
+    };
+    assert_eq!(
+        server_reply("box", &result(NOT_SENT, "")).error.as_deref(),
+        Some("no connection to box")
+    );
+    assert_eq!(
+        server_reply("box", &result(0, "garbage")).error.as_deref(),
+        Some("box did not answer")
+    );
+    assert!(server_reply("box", &result(0, r#"{"ok":true}"#)).ok);
+}
