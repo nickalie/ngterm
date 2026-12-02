@@ -181,14 +181,17 @@ def test_undo_close_undoes_an_undoable_terminate_of_an_attached_row_on_its_origi
         _close_if_open(origin, sid)
 
 
-@pytest.mark.parametrize("remote_origin", ["instance"], indirect=True)
+@BOTH_ORIGINS
 @pytest.mark.covers("session.terminate", "recent.clear", "ui:session-row")
-def test_a_refused_menu_reopen_posts_command_failed(remote_origin, remote_viewer, ui_for):
+def test_a_refused_menu_reopen_posts_command_failed(adapter, remote_origin, remote_viewer, ui_for):
     """The origin forgot the terminated session (its Recent Closed cleared), so the reopen has nothing to reopen
-    there: the menu's reopen posts "Command failed" and shows nothing here."""
+    there: the menu's reopen posts "Command failed", shows nothing here and keeps the entry. The reference skips:
+    it posts the banner through `UNUserNotificationCenter` only, so no log line tells when the reopen is done."""
+    if adapter.name != "rust":
+        pytest.skip("upstream posts the banner without a log line; ngterm's app log is the only sign of the refusal")
     origin, viewer = Ctl(remote_origin.instance), remote_viewer
     ui = ui_for(viewer)
-    name = "refused"
+    name = f"refused-{remote_origin.kind}"
     sid = _origin_session(origin, name)
     local, _ = _attached_between(viewer, remote_origin, sid, name)
     try:
@@ -208,6 +211,7 @@ def test_a_refused_menu_reopen_posts_command_failed(remote_origin, remote_viewer
 
         wait_until(posted, timeout=OVER_SSH)
         assert not _shown(viewer, sid)
+        assert _remote_entry(viewer, sid, remote_origin.host)["id"] == entry["id"]
     finally:
         _close_if_open(viewer, local)
         _close_if_open(origin, sid)
