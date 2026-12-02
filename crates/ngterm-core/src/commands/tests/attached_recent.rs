@@ -702,6 +702,34 @@ fn a_terminate_whose_ended_frame_comes_before_its_reply_closes_the_row_and_recor
 }
 
 #[test]
+fn a_row_whose_ended_a_terminate_holds_shows_no_ended_notice_when_its_pane_stops() {
+    let mut viewer = viewer_with(false);
+    viewer.connect_listing(&["layout", "ended"], &json!({}));
+    let (reply, replies) = std::sync::mpsc::channel();
+    viewer
+        .fixture
+        .core
+        .set_remote_runner(Arc::new(Gated(Mutex::new(replies))));
+    let row = wire(viewer.session);
+    let pending = viewer.fixture.core.begin(&ngterm_proto::Request {
+        target: Some(row.clone()),
+        args: Some(args(|_| {})),
+        ..ngterm_proto::Request::new(Command::Session(SessionCmd::Terminate))
+    });
+    viewer.frame(json!({"kind": "ended"}));
+    let pane = wire(viewer.session().pane_identity);
+
+    viewer.fixture.core.pane_held(viewer.session, &pane);
+
+    assert!(viewer.fixture.core.pane_notice(&pane, Instant::now()).is_none());
+    reply
+        .send(ok(&json!({"closed": [ORIGIN_SESSION], "recentID": "r1"})))
+        .unwrap();
+    let response = pending.finish_now(&mut viewer.fixture.core);
+    assert_eq!(response.result.unwrap()["closed"], json!([row]));
+}
+
+#[test]
 fn a_failed_terminate_ends_the_row_whose_ended_frame_it_held() {
     let mut viewer = viewer_with(false);
     viewer.connect_listing(&["layout", "ended"], &json!({}));

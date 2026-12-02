@@ -95,6 +95,8 @@ pub(crate) struct EndRun {
     origin: Option<super::attached::AttachedOrigin>,
     owned_hud: Option<u64>,
     answer: Answer,
+    /// The rows whose `ended` waits for the answer, so the answer closes them and records their entries.
+    held: Vec<Uuid>,
 }
 
 impl Core {
@@ -380,6 +382,10 @@ impl Core {
         };
         let text = format!("ending the session on {host}…");
         let owned_hud = self.open_action_hud(&panel, &text, PROGRESS_SECONDS, true);
+        let held = attached
+            .as_ref()
+            .map(|origin| self.hold_terminating(origin))
+            .unwrap_or_default();
         self.remote.viewer.end_flows.push(EndRun {
             window,
             session,
@@ -387,6 +393,7 @@ impl Core {
             origin: attached,
             owned_hud,
             answer,
+            held,
         });
         true
     }
@@ -396,7 +403,10 @@ impl Core {
         let runs = std::mem::take(&mut self.remote.viewer.end_flows);
         for run in runs {
             match take_answer(&run.answer) {
-                Some(result) => self.finish_end(&run, &result),
+                Some(result) => {
+                    self.finish_end(&run, &result);
+                    self.release_terminating(run.held);
+                }
                 None => self.remote.viewer.end_flows.push(run),
             }
         }
@@ -413,12 +423,15 @@ impl Core {
         }
         // the rows of every window showing a session the origin reports it ended close, and a companion it kept stays
         if let Some(origin) = &run.origin
-            && let Some(closed) = super::origin_replies::reply_of(result)
-                .and_then(|reply| reply.result)
-                .and_then(|result| result.closed)
+            && let Some(reply) = super::origin_replies::reply_of(result).and_then(|reply| reply.result)
+            && let Some(closed) = reply.closed
         {
             let ended = closed.into_iter().collect();
             self.close_attached_rows(&ended, origin);
+            if let Some(recent_id) = reply.recent_id.as_deref() {
+                self.library_mut()
+                    .note_origin_recent_id(recent_id, &origin.host, &origin.session);
+            }
             if self.library().store_for_session(run.session).is_some() {
                 return;
             }

@@ -121,6 +121,10 @@ impl Core {
 
     fn step_ended_check(&mut self, mut check: EndedCheck, now: Instant) -> Option<EndedCheck> {
         let (_, _, ending) = self.ended_row_of(check.row)?;
+        // the terminate's reply closes the row and counts it
+        if self.remote.viewer.terminating.contains_key(&check.row) {
+            return Some(check);
+        }
         let Some(answer) = check.read.take() else {
             if check.due <= now {
                 let peer = self.remote_row_peer(check.row, &check.host);

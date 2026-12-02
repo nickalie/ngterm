@@ -360,6 +360,51 @@ fn a_terminate_counts_a_row_whose_ended_came_before_its_reply() {
 }
 
 #[test]
+fn a_terminate_counts_and_records_another_row_the_origin_closed_with_it_whose_ended_came_first() {
+    const OTHER_SESSION: &str = "0A0B0C0D-0000-0000-0000-00000000000C";
+    let reply = json!({"ok": true, "result": {"closed": [OTHER_SESSION, ORIGIN_SESSION]}});
+    let (mut viewer, script) = attached(viewer_with(false), &["layout", "ended"], vec![printed(&reply)]);
+    let companion = viewer.session;
+    let target = attached_beside(&mut viewer, "origin", OTHER_SESSION, None);
+    let held = script.replies.lock().unwrap();
+    let mut step = viewer.fixture.core.begin(&ngterm_proto::Request {
+        cmd: Command::Session(SessionCmd::Terminate),
+        target: Some(wire(target)),
+        args: None,
+    });
+    assert!(matches!(step, crate::dispatch::Dispatched::Pending { .. }));
+    viewer.frame(json!({"kind": "ended"}));
+    assert!(viewer.fixture.store().session(companion).is_some());
+    drop(held);
+    let response = loop {
+        match step {
+            crate::dispatch::Dispatched::Done(response) => break response,
+            crate::dispatch::Dispatched::Pending { resume, .. } => step = resume(&mut viewer.fixture.core),
+        }
+    };
+    assert!(response.ok, "{response:?}");
+    let result = response.result.unwrap();
+    assert_eq!(result["affected"], json!(2), "{result}");
+    let mut closed: Vec<String> = serde_json::from_value(result["closed"].clone()).unwrap();
+    closed.sort();
+    let mut both = vec![wire(target), wire(companion)];
+    both.sort();
+    assert_eq!(closed, both);
+    let mut recorded: Vec<String> = viewer
+        .fixture
+        .core
+        .library()
+        .remote_recent_closed_items()
+        .iter()
+        .map(|item| item.origin_session_id.clone())
+        .collect();
+    recorded.sort();
+    let mut sessions = vec![OTHER_SESSION.to_owned(), ORIGIN_SESSION.to_owned()];
+    sessions.sort();
+    assert_eq!(recorded, sessions);
+}
+
+#[test]
 fn a_terminate_the_origin_did_not_confirm_keeps_the_row_and_says_why() {
     let (mut viewer, _script) = attached(
         viewer_with(true),
@@ -472,6 +517,33 @@ fn end_session_closes_the_rows_the_origin_reports_closed() {
         "the other row of that session"
     );
     assert!(viewer.fixture.store().session(local).is_some());
+}
+
+/// End Session records the row's Recent Closed entry, with the origin's own, also when the `ended` frame comes first.
+#[test]
+fn end_session_records_the_entry_of_a_row_whose_ended_came_before_its_reply() {
+    let reply = json!({"ok": true, "result": {"id": ORIGIN_SESSION, "closed": [ORIGIN_SESSION], "recentID": "r1"}});
+    let kinds = &["layout", "ended", RESTART_RESPAWN_KIND][..];
+    let (mut viewer, script) = attached(viewer_with(false), kinds, vec![printed(&reply)]);
+    let (row, window) = (viewer.session, viewer.fixture.window);
+    let held = script.replies.lock().unwrap();
+    assert!(viewer.fixture.core.begin_end_remote_session(window, row));
+    viewer.frame(json!({"kind": "ended"}));
+    assert!(
+        viewer.fixture.store().session(row).is_some(),
+        "the row waits for the reply"
+    );
+    drop(held);
+    let deadline = std::time::Instant::now() + Duration::from_secs(10);
+    while viewer.fixture.store().session(row).is_some() {
+        assert!(std::time::Instant::now() < deadline, "the row stayed open");
+        std::thread::sleep(Duration::from_millis(5));
+        viewer.fixture.core.advance_end_flows();
+    }
+    let items = viewer.fixture.core.library().remote_recent_closed_items();
+    assert_eq!(items.len(), 1);
+    assert_eq!(items[0].origin_session_id, ORIGIN_SESSION);
+    assert_eq!(items[0].origin_recent_id.as_deref(), Some("r1"));
 }
 
 #[test]

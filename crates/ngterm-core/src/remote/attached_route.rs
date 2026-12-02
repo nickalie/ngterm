@@ -578,7 +578,7 @@ fn step_terminate(core: &mut Core, mut run: TerminateRun) -> Dispatched {
         let forward = terminate_forward(&run, group.sessions.clone());
         match ask(core, &group.origin, &forward) {
             Some(answer) => {
-                run.held = core.hold_terminating(&group.origin, &group.sessions);
+                run.held = core.hold_terminating(&group.origin);
                 run.current = Some(OriginClose {
                     origin: group.origin,
                     sessions: group.sessions,
@@ -654,18 +654,18 @@ impl Core {
         }
     }
 
-    /// Holds the `ended` of each row here showing one of `sessions` of `origin`, and of the rows' companions, so the
-    /// terminate's reply closes them and records their Recent Closed entries.
-    fn hold_terminating(&mut self, origin: &AttachedOrigin, sessions: &[String]) -> Vec<Uuid> {
-        let windows: Vec<Uuid> = self.library().windows().iter().map(|window| window.id).collect();
+    /// Holds the `ended` of each row here showing a session of `origin`, and of the rows' companions, so the
+    /// terminate's reply closes the rows it names, also ones the origin closes with them, and records their entries.
+    pub(super) fn hold_terminating(&mut self, origin: &AttachedOrigin) -> Vec<Uuid> {
+        let shown: Vec<(Uuid, Uuid)> = self
+            .attached_rows(origin)
+            .map(|(window, row, _)| (window, row))
+            .collect();
         let mut held = Vec::new();
-        for store in windows.into_iter().filter_map(|window| self.library().store(window)) {
-            let shown = store.sessions().filter(|row| {
-                AttachedOrigin::of(row).is_some_and(|shown| shown.shares(origin) && sessions.contains(&shown.session))
-            });
-            for row in shown {
-                held.push(row.id());
-                held.extend(store.companions(row.id()).into_iter().map(Session::id));
+        for (window, row) in shown {
+            held.push(row);
+            if let Some(store) = self.library().store(window) {
+                held.extend(store.companions(row).into_iter().map(Session::id));
             }
         }
         held.sort_unstable();
@@ -677,7 +677,7 @@ impl Core {
     }
 
     /// Ends the held rows the terminate left open whose `ended` came while it ran, once no other terminate holds them.
-    fn release_terminating(&mut self, held: Vec<Uuid>) {
+    pub(super) fn release_terminating(&mut self, held: Vec<Uuid>) {
         for row in held {
             let Some(holds) = self.remote.viewer.terminating.get_mut(&row) else {
                 continue;

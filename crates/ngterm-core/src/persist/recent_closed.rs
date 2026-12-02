@@ -265,6 +265,7 @@ impl RecentClosedStore {
     }
 
     /// The attached rows' entries, newest first, at most the limit; empty as [`RecentClosedStore::load`] is.
+    #[cfg(test)]
     #[must_use]
     pub fn load_remote(&self) -> Vec<RemoteRecentClosedItem> {
         self.load_state().remote_items.unwrap_or_default()

@@ -141,7 +141,8 @@ impl Core {
         let (Some(host), Some(state)) = (found.remote_host(), found.remote_presentation()) else {
             return;
         };
-        if state.origin_ended || state.binding.daemon(pane).is_none() {
+        let held_end = self.remote.viewer.held_ends.contains(&session);
+        if state.origin_ended || held_end || state.binding.daemon(pane).is_none() {
             return;
         }
         let catalog = state.binding.catalog_owned;

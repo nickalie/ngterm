@@ -1056,6 +1056,59 @@ fn a_held_companion_the_origin_no_longer_has_closes_here() {
 }
 
 #[test]
+fn a_held_companion_a_terminate_closes_waits_for_its_reply_and_is_counted() {
+    let (mut remote, companion) = Remote::attached_companion();
+    let store = remote.fixture.store_mut().unwrap();
+    let mut binding = store
+        .session(companion)
+        .unwrap()
+        .remote_presentation()
+        .unwrap()
+        .binding
+        .clone();
+    binding.origin = Some(RemoteOrigin {
+        host: "buildbox".to_owned(),
+        endpoint: serde_json::from_value(endpoint()).unwrap(),
+        session_name: "c".to_owned(),
+    });
+    store.bind_remote(binding, companion);
+    let closed = json!({"ok": true, "result": {"closed": [CREATED]}}).to_string();
+    let runner = remote.runner.clone();
+    let mut gate = runner.results.lock().unwrap();
+    gate.extend([result(0, &closed, ""), inventory(&[ORIGIN])]);
+    let before = runner.calls().len();
+    let mut step = remote.core().begin(&Request {
+        target: Some(wire(companion)),
+        args: Some(args(|_| {})),
+        ..Request::new(Command::Session(SessionCmd::Terminate))
+    });
+    let deadline = Instant::now() + Duration::from_secs(5);
+    while runner.calls().len() == before && Instant::now() < deadline {
+        std::thread::sleep(Duration::from_millis(5));
+    }
+    drop(gate);
+    while runner.results.lock().unwrap().len() > 1 && Instant::now() < deadline {
+        std::thread::sleep(Duration::from_millis(5));
+    }
+
+    remote.hold_primary(companion);
+    remote.ticks(5);
+
+    assert_eq!(remote.companions(), [companion], "the terminate's reply closes it");
+    let response = loop {
+        match step {
+            Dispatched::Done(response) => break response,
+            Dispatched::Pending { resume, .. } => {
+                std::thread::sleep(Duration::from_millis(5));
+                step = resume(remote.core());
+            }
+        }
+    };
+    assert_eq!(response.result.unwrap()["closed"], json!([wire(companion)]));
+    assert!(remote.companions().is_empty());
+}
+
+#[test]
 fn a_held_companion_still_there_keeps_its_row_after_a_few_reads() {
     let (mut remote, companion) = Remote::attached_companion();
     let listed = || inventory(&[ORIGIN, CREATED]);
