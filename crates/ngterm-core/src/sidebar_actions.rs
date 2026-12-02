@@ -7,6 +7,8 @@
 //! the clipboard or the inline rename field stays in the frontend. Every action but a committed rename stands down
 //! while the window's modal slot is held, as the rest of the window's chrome does.
 
+use ngterm_proto::command::SessionCmd;
+use ngterm_proto::{Args, Command, Request};
 use uuid::Uuid;
 
 use crate::Core;
@@ -15,6 +17,7 @@ use crate::model::{
     AppStore, CompanionOptions, FlaggedOrderPlacement, NewSession, NewSessionPlacement, SidebarMode, TintChoice,
     TintParts,
 };
+use crate::pane_env::uuid_string;
 use crate::persist::settings::NewSessionPlacementSetting;
 use crate::remote::companions::RemoteCompanionRequest;
 
@@ -438,8 +441,20 @@ impl Core {
     }
 
     /// Convert to Companion of `session`: the converted session stays selected and takes the keyboard; a refusal shows
-    /// in a timed HUD over the session, as Duplicate as Companion's does.
+    /// in a timed HUD over the session, as Duplicate as Companion's does. A row attached from another machine is
+    /// converted by its origin.
     fn convert_to_companion(&mut self, window: Uuid, session: Uuid) -> bool {
+        let convert = Request {
+            target: Some(uuid_string(session)),
+            args: Some(Args {
+                window: Some(uuid_string(window)),
+                ..Args::default()
+            }),
+            ..Request::new(Command::Session(SessionCmd::CompanionConvert))
+        };
+        if self.forward_attached_request(&convert) {
+            return true;
+        }
         let Some(store) = self.library_mut().store_mut(window) else {
             return false;
         };

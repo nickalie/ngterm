@@ -180,10 +180,10 @@ fn the_row_menus_convert_nests_the_row_under_a_fresh_parent() {
     assert!(fixture.core.pane_focus_requested(row));
 }
 
-/// The palette row and the File menu item read the window's live facts: a local top-level session converts, a page
-/// included; a companion and a remote row do not.
+/// The palette row and the File menu item read the window's live facts: a top-level session converts, a page and a row
+/// attached from another machine included, whose origin converts it; a companion does not.
 #[test]
-fn the_window_facts_enable_convert_only_on_a_local_top_level_session() {
+fn the_window_facts_enable_convert_only_on_a_top_level_session() {
     let mut fixture = Fixture::new(0);
     let parent = fixture.sessions[0];
     let child = fixture
@@ -207,7 +207,7 @@ fn the_window_facts_enable_convert_only_on_a_local_top_level_session() {
         .unwrap();
     let window = fixture.window;
 
-    for (session, enabled) in [(parent, true), (page, true), (child, false), (remote, false)] {
+    for (session, enabled) in [(parent, true), (page, true), (child, false), (remote, true)] {
         fixture.store_mut().unwrap().select_session(Some(session));
         let context = fixture.core.palette_context(window);
         assert_eq!(

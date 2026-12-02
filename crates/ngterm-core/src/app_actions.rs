@@ -268,7 +268,16 @@ impl Core {
                     self.request_pane_focus(session);
                 }
             }
-            (PaletteCommand::CloseSplit, Some(session)) => self.close_split_mirrored(session),
+            (PaletteCommand::CloseSplit, Some(session)) => {
+                let close = Request {
+                    target: Some(uuid_string(session)),
+                    args: Some(window_args(window, Args::default())),
+                    ..Request::new(Command::Session(SessionCmd::SplitClose))
+                };
+                if !self.forward_attached_request(&close) {
+                    self.close_split_mirrored(session);
+                }
+            }
             _ => {}
         }
     }
@@ -664,8 +673,9 @@ impl Core {
     }
 
     /// Toggle Split (upstream's `toggleSplit(axis:)`): inert under a shown full overlay; a shown scratch is dismissed
-    /// instead, so the panes come into view first. A remote window sends the change to its server: the same shown
-    /// axis hides, another axis or a hidden split shows in this axis.
+    /// instead, so the panes come into view first. A remote window sends the change to its server, and a row attached
+    /// from another machine to its origin: the same shown axis hides, another axis or a hidden split shows in this
+    /// axis.
     fn toggle_split_action(&mut self, window: Uuid, session: Uuid, horizontal: bool) {
         let Some(state) = self.library().store(window).and_then(|store| store.session(session)) else {
             return;
@@ -682,13 +692,29 @@ impl Core {
         } else {
             SplitAxis::LeftRight
         };
+        let shown = !(state.split.shown && state.split.axis == axis);
         if self.library().is_remote_window(window) {
             let operation = RemoteOperation::SetSplit {
                 session,
-                shown: !(state.split.shown && state.split.axis == axis),
+                shown,
                 axis: Some(axis.wire_name().to_owned()),
             };
             self.perform_remote(window, operation, false);
+            return;
+        }
+        let forward = Request {
+            target: Some(uuid_string(session)),
+            args: Some(window_args(
+                window,
+                Args {
+                    mode: Some((if shown { "on" } else { "off" }).to_owned()),
+                    axis: Some(axis.wire_name().to_owned()),
+                    ..Args::default()
+                },
+            )),
+            ..Request::new(Command::Session(SessionCmd::Split))
+        };
+        if self.forward_attached_request(&forward) {
             return;
         }
         let args = Args {
@@ -944,6 +970,10 @@ impl Core {
                     false
                 }
             };
+        }
+        // a row attached from another machine runs it on its origin, which the main loop never waits on
+        if self.forward_attached_request(&request) {
+            return true;
         }
         let response = self.dispatch(&request);
         if !response.ok {

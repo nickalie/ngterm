@@ -18,12 +18,12 @@ use crate::pane_env::uuid_string;
 use crate::remote::attached_route::RESTART_RESPAWN_KIND;
 use crate::remote::tree::{RemoteCommandResult, RemoteCommandRunner};
 
-const ORIGIN_SESSION: &str = "0A0B0C0D-0000-0000-0000-00000000000A";
+pub(super) const ORIGIN_SESSION: &str = "0A0B0C0D-0000-0000-0000-00000000000A";
 
 /// Answers each ssh call with the next scripted reply, recording the remote command line.
 #[derive(Default)]
-struct Script {
-    replies: Mutex<VecDeque<RemoteCommandResult>>,
+pub(super) struct Script {
+    pub(super) replies: Mutex<VecDeque<RemoteCommandResult>>,
     lines: Mutex<Vec<String>>,
 }
 
@@ -42,12 +42,12 @@ impl RemoteCommandRunner for Script {
 }
 
 impl Script {
-    fn lines(&self) -> Vec<String> {
+    pub(super) fn lines(&self) -> Vec<String> {
         self.lines.lock().unwrap().clone()
     }
 }
 
-fn printed(body: &Value) -> RemoteCommandResult {
+pub(super) fn printed(body: &Value) -> RemoteCommandResult {
     RemoteCommandResult {
         status: 0,
         stdout: body.to_string(),
@@ -57,7 +57,7 @@ fn printed(body: &Value) -> RemoteCommandResult {
 
 /// A split row attached from `origin`, its stream up with the origin's hello listing `kinds`, every later ssh call
 /// answered from `replies`.
-fn attached(viewer: Viewer, kinds: &[&str], replies: Vec<RemoteCommandResult>) -> (Viewer, Arc<Script>) {
+pub(super) fn attached(viewer: Viewer, kinds: &[&str], replies: Vec<RemoteCommandResult>) -> (Viewer, Arc<Script>) {
     let mut viewer = viewer;
     viewer.connect_listing(kinds, &json!({}));
     let script = Arc::new(Script {
@@ -77,13 +77,13 @@ fn local_panes(viewer: &Viewer) -> (Uuid, Uuid) {
     (row.pane_identity, row.split_pane_identity.unwrap())
 }
 
-fn send(viewer: &mut Viewer, cmd: Command, edit: impl FnOnce(&mut Args)) -> Response {
+pub(super) fn send(viewer: &mut Viewer, cmd: Command, edit: impl FnOnce(&mut Args)) -> Response {
     let row = wire(viewer.session);
     viewer.fixture.send(cmd, Some(&row), args(edit))
 }
 
 /// Whether `line` carries `words` in order as the origin's CLI reads them, each quoted for its `/bin/sh -c` line.
-fn carries(line: &str, words: &[&str]) -> bool {
+pub(super) fn carries(line: &str, words: &[&str]) -> bool {
     let quoted: Vec<String> = words.iter().map(|word| format!("'\\''{word}'\\''")).collect();
     line.contains(&quoted.join(" "))
 }

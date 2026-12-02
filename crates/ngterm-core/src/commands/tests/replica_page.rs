@@ -684,7 +684,8 @@ fn assert_remote_split_spawn(replica: &mut Replica, pane: Uuid) {
     let seed = replica.viewer.fixture.core.request_pane_spawn(id, &wire(pane)).unwrap();
     let command = crate::remote::viewer_run::readable(&seed.command.unwrap());
     assert!(command.contains("ssh") && command.contains(&crate::live::daemon_name(replica.viewer.origin.1)));
-    assert!(command.contains("NGTERM_LIVE_MANAGED_CLAIM=1") && command.contains(":lost"));
+    // the origin added the pane, so its own surface keeps the lead until a key here
+    assert!(!command.contains("NGTERM_LIVE_MANAGED_CLAIM=1") && command.contains(":lost"));
     assert!(seed.wait_after_command && !seed.live);
 }
 
@@ -693,7 +694,10 @@ fn a_page_request_attaches_the_origins_new_split_and_forwards_its_loopback() {
     let mut replica = Replica::built(false);
     let primary = replica.session().pane_identity;
     announce_split(&mut replica, true);
-    assert!(!replica.session().split.exists, "a layout alone never creates a pane");
+    assert!(
+        replica.session().split.exists,
+        "a layout attaches the pane the origin added"
+    );
     let mut request = Replica::page(Replica::url("http://127.0.0.1:41163/"));
     request["pane"] = json!(wire(replica.viewer.origin.1));
     request["chromeless"] = json!(true);
@@ -761,7 +765,6 @@ fn a_page_request_reveals_its_existing_hidden_split() {
 fn a_page_request_never_replaces_a_viewer_split_or_attaches_an_unknown_pane() {
     for own_split in [false, true] {
         let mut replica = Replica::built(false);
-        announce_split(&mut replica, true);
         let id = replica.id();
         if own_split {
             replica
@@ -771,6 +774,7 @@ fn a_page_request_never_replaces_a_viewer_split_or_attaches_an_unknown_pane() {
                 .unwrap()
                 .set_split_visibility(id, true, None);
         }
+        announce_split(&mut replica, true);
         let pane = replica.session().split_pane_identity;
         let mut request = Replica::page(Replica::url("https://example.com/"));
         request["pane"] = json!(wire(if own_split {

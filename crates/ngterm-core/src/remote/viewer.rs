@@ -160,6 +160,8 @@ pub(crate) struct ViewerRuntime {
     pub(crate) companion_flows: Vec<super::companions::GuiCompanion>,
     /// The End Sessions waiting for their origin ([`super::origin_sessions`]).
     pub(crate) end_flows: Vec<super::origin_sessions::EndRun>,
+    /// The GUI's actions on attached rows waiting for their origin ([`super::attached_gui`]).
+    pub(crate) attached_forwards: Vec<super::attached_gui::GuiForward>,
     /// Page companions their origin handed over, being attached ([`super::companions`]).
     pub(crate) handed_companions: Vec<super::companions::PageAttach>,
     /// Page companions whose page ended on their origin, waiting for its outcome before their rows close.
@@ -339,6 +341,7 @@ impl Core {
         self.advance_companion_flows(now);
         self.advance_handed_companions();
         self.advance_end_flows();
+        self.advance_attached_forwards(now);
         self.advance_remote_splits();
         self.advance_split_mirrors();
         self.settle_page_endings();
@@ -357,6 +360,7 @@ impl Core {
             || !viewer.companion_flows.is_empty()
             || !viewer.handed_companions.is_empty()
             || !viewer.end_flows.is_empty()
+            || !viewer.attached_forwards.is_empty()
             || !viewer.split_flows.is_empty()
             || !viewer.split_mirrors.is_empty()
             || !viewer.queued_split_panes.is_empty()

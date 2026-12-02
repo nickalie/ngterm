@@ -259,6 +259,21 @@ impl AppStore {
             .or_else(|| self.parent_of(session).and_then(Session::remote_peer))
     }
 
+    /// Moves session `id` and its companions under `parent` (upstream's `nest`), as a convert on another machine does
+    /// to the row attached from there.
+    pub fn nest(&mut self, id: Uuid, parent: Uuid) {
+        let group: Vec<Uuid> = std::iter::once(id)
+            .chain(self.companions(id).into_iter().map(Session::id))
+            .collect();
+        for member in group {
+            if let Some(session) = self.session_mut(member) {
+                session.companion.parent = Some(parent);
+            }
+        }
+        self.schedule_tree_changed();
+        self.save();
+    }
+
     /// The parent a session reopened under `recorded` joins: `recorded`, or its own parent once Convert to Companion
     /// made it a companion. Nesting is one level, so one hop is enough.
     pub(crate) fn group_root(&self, recorded: Uuid) -> Uuid {

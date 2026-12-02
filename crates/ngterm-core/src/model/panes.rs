@@ -78,6 +78,24 @@ impl AppStore {
         self.save();
     }
 
+    /// Opens session `id`'s split slot for a pane its origin added, shown or hidden as the origin has it, without
+    /// moving focus: the change came from that machine. The slot's new pane identity; `None` with a split already.
+    pub(crate) fn add_origin_split_slot(&mut self, id: Uuid, axis: SplitAxis, shown: bool) -> Option<Uuid> {
+        let session = self.session_mut(id).filter(|session| !session.split.exists)?;
+        let pane = Uuid::new_v4();
+        session.split.exists = true;
+        session.split.shown = shown;
+        session.split.axis = axis;
+        session.split_shell_profile.clone_from(&session.shell_profile);
+        session.split_pane_identity = Some(pane);
+        if shown {
+            self.emit_pane_visibility(EventKind::PaneSplit, id, true);
+        }
+        self.schedule_tree_changed();
+        self.save();
+        Some(pane)
+    }
+
     /// Sets the split divider's primary-pane fraction, clamped, and saves; the applied fraction, `None` for an
     /// unknown session (upstream's `applySplitRatio`).
     pub fn apply_split_ratio(&mut self, ratio: f64, id: Uuid) -> Option<f64> {

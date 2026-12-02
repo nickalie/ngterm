@@ -238,22 +238,10 @@ fn no_split() -> ControlError {
 /// `session.split [on|off|toggle] [--axis]`: shows, hides or toggles the split against its shown state; a hidden pane
 /// keeps its shell. An explicit axis creates or transposes, none keeps the current one.
 fn split(core: &mut Core, target: Option<&str>, args: &Args) -> Outcome {
-    let axis = args
-        .axis
-        .as_deref()
-        .map(|raw| {
-            SplitAxis::from_wire(raw)
-                .ok_or_else(|| ControlError::rejected(format!("invalid split axis: {raw} (vertical|horizontal)")))
-        })
-        .transpose()?;
+    let axis = split_axis(args)?;
     let (store, id) = session_store(core, target, args.window.as_deref())?;
     super::headless::refuse_ended(store.session(id))?;
-    let mode = ToggleMode::parse(args.mode.as_deref()).ok_or_else(|| {
-        ControlError::rejected(format!(
-            "invalid split mode: {}",
-            args.mode.as_deref().unwrap_or("toggle")
-        ))
-    })?;
+    let mode = split_mode(args)?;
     let before = store
         .session(id)
         .filter(|session| session.split.exists)
@@ -265,6 +253,30 @@ fn split(core: &mut Core, target: Option<&str>, args: &Args) -> Outcome {
     }
     core.mirror_split_visibility(id, before);
     Ok(with_id(id))
+}
+
+fn split_axis(args: &Args) -> Result<Option<SplitAxis>, ControlError> {
+    args.axis
+        .as_deref()
+        .map(|raw| {
+            SplitAxis::from_wire(raw)
+                .ok_or_else(|| ControlError::rejected(format!("invalid split axis: {raw} (vertical|horizontal)")))
+        })
+        .transpose()
+}
+
+fn split_mode(args: &Args) -> Result<ToggleMode, ControlError> {
+    ToggleMode::parse(args.mode.as_deref()).ok_or_else(|| {
+        ControlError::rejected(format!(
+            "invalid split mode: {}",
+            args.mode.as_deref().unwrap_or("toggle")
+        ))
+    })
+}
+
+/// Whether `session.split` refuses `args` before it reads its target, so a forward to an origin never sends them.
+pub(crate) fn refuses_split_arguments(args: &Args) -> bool {
+    split_axis(args).is_err() || split_mode(args).is_err()
 }
 
 /// `session.split.close`: tears the split pane down, killing what it runs; ok without one.

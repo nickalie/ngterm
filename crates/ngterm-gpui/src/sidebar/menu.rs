@@ -284,7 +284,8 @@ pub fn session_menu(context: &MenuContext, clicked: Uuid, reveal_enabled: impl F
 }
 
 /// What only one target offers: Copy Name and the session creators, the remote row's among them, then the companion
-/// items in their own section. Convert to Companion is omitted on a companion row and disabled on a remote one.
+/// items in their own section. Convert to Companion is omitted on a companion row and disabled in a remote window; a row
+/// attached from another machine is converted by its origin.
 fn single_target_items(context: &MenuContext, facts: &[&SessionFacts], clicked: Uuid) -> Vec<MenuEntry> {
     let name = context.sessions.get(&clicked).map(|facts| facts.name.clone());
     let blocked = context.server_blocked();
@@ -313,9 +314,9 @@ fn single_target_items(context: &MenuContext, facts: &[&SessionFacts], clicked: 
             MenuAction::DuplicateAsCompanion(clicked),
         ));
     }
-    if let Some(row) = row.filter(|facts| facts.parent.is_none()) {
+    if row.is_some_and(|facts| facts.parent.is_none()) {
         section.push(MenuItem {
-            enabled: row.remote_host.is_none(),
+            enabled: !context.remote_window(),
             ..MenuItem::new("Convert to Companion", MenuAction::ConvertToCompanion(clicked))
         });
     }
@@ -900,10 +901,10 @@ mod tests {
         assert_eq!(labels(&session_menu(&context, a, |_| false))[13], "(Reveal in Files)");
     }
 
-    /// Upstream's `testConvertIsOmittedOnACompanionRowAndDisabledOnARemoteRow` and
-    /// `testCompanionItemsSitInTheirOwnSectionOnParentAndCompanionRows`.
+    /// Upstream's `testConvertIsOmittedOnACompanionRow` and `testCompanionItemsSitInTheirOwnSectionOnParentAndCompanionRows`:
+    /// a row attached from another machine is converted by its origin.
     #[test]
-    fn convert_is_omitted_on_a_companion_row_and_disabled_on_a_remote_row() {
+    fn convert_is_omitted_on_a_companion_row_and_offered_on_a_remote_row() {
         let (mut context, _, [a, b, ..]) = context();
         context.sessions.get_mut(&a).unwrap().parent = Some(b);
         context.sessions.get_mut(&b).unwrap().remote_host = Some("far".to_owned());
@@ -917,7 +918,7 @@ mod tests {
         assert_eq!(companion[first + 1], "Duplicate as Companion", "{companion:?}");
         assert_eq!(companion[first + 2], "-", "{companion:?}");
         let remote = labels(&session_menu(&context, b, |_| true));
-        assert!(remote.contains(&"(Convert to Companion)".to_owned()), "{remote:?}");
+        assert!(remote.contains(&"Convert to Companion".to_owned()), "{remote:?}");
     }
 
     /// Upstream's `testMoveToIsOfferedForAParentAndNotForACompanion`: b becomes a's companion.

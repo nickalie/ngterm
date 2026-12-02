@@ -1,8 +1,13 @@
 //! Requests on a row attached from another machine that run on its origin (upstream's
-//! `ControlServer+AttachedForward.swift`): `session.terminate`, `session.restart`, `live.kill`, `live.kill.pane` and
-//! `session.restore`. Each runs once through the origin's own `ngtermctl` over ssh, never retried or done here. A
-//! request the dispatcher refuses on its own arguments never leaves this machine; it goes on to the dispatcher, which
-//! answers it in its own words. A pane token must name a pane of the origin's layout.
+//! `ControlServer+AttachedForward.swift`): `session.terminate`, `session.restart`, `live.kill`, `live.kill.pane`,
+//! `session.restore`, `session.companion.convert`, `session.duplicate`, `session.split` and `session.split.close`.
+//! Each runs once through the origin's own `ngtermctl` over ssh, never retried or done here. A request the dispatcher
+//! refuses on its own arguments never leaves this machine; it goes on to the dispatcher, which answers it in its own
+//! words. A pane token must name a pane of the origin's layout.
+//!
+//! A split and its close change nothing here: the origin's next layout frame brings the change
+//! ([`super::layout`]). A duplicate and a convert attach the session the origin created
+//! ([`super::attached_created`]).
 
 use std::collections::HashSet;
 use std::time::Duration;
@@ -21,7 +26,7 @@ use crate::commands::args_of;
 use crate::dispatch::Dispatched;
 use crate::error::ControlError;
 use crate::live::inventory::PaneRole;
-use crate::model::{OverlayPane, Session};
+use crate::model::{OverlayPane, Session, StatusPane};
 use crate::pane_env::uuid_string;
 use crate::resolve::{ACTIVE, Resolver};
 
@@ -42,6 +47,17 @@ enum PaneToken {
     Pinned,
     /// The role alone addresses the pane (`live.kill`).
     Ignored,
+}
+
+/// What this machine does once the origin answered ok (upstream's `AttachedFollowUp`).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(super) enum FollowUp {
+    /// The origin's reply, as this row's.
+    Reply,
+    /// The session the origin created attaches right after the row.
+    AttachAfter,
+    /// The parent the origin created attaches at the row's slot, and the row's group moves under it.
+    NestUnderCreated,
 }
 
 /// A `session.terminate` split by where each root runs: one origin close per origin, and the rows closed here as
@@ -65,7 +81,9 @@ pub(crate) fn begin(core: &mut Core, request: &Request) -> Option<Dispatched> {
     }
     let forwarded = matches!(
         request.cmd,
-        Command::Session(SessionCmd::Restart | SessionCmd::Restore) | Command::Live(LiveCmd::Kill | LiveCmd::KillPane)
+        Command::Session(
+            SessionCmd::Restart | SessionCmd::Restore | SessionCmd::CompanionConvert | SessionCmd::Duplicate
+        ) | Command::Live(LiveCmd::Kill | LiveCmd::KillPane)
     );
     if !forwarded || refuses_arguments(request) {
         return None;
@@ -81,12 +99,12 @@ pub(crate) fn begin(core: &mut Core, request: &Request) -> Option<Dispatched> {
         .ok()?;
     let row = core.library().store(resolved.window)?.session(resolved.session)?;
     let origin = AttachedOrigin::of(row)?;
-    let plan = match forward_of(core, request, row, &origin) {
+    let (plan, then) = match forward_of(core, request, row, &origin) {
         Ok(forward) => forward,
         Err(refusal) => return Some(Dispatched::done(Err(ControlError::rejected(refusal)))),
     };
     let attaches = plan.attaches_pane() && restarted_pane_is_mounted(&plan, row);
-    Some(run_forward(core, plan, origin, resolved.session, attaches))
+    Some(run_forward(core, plan, origin, (resolved.session, then), attaches))
 }
 
 /// The dispatcher's own argument checks, which answer before any host is asked.
@@ -98,11 +116,54 @@ fn refuses_arguments(request: &Request) -> bool {
         }
         Command::Session(SessionCmd::Restart) => crate::commands::restart::refuses_arguments(args),
         Command::Session(SessionCmd::Restore) => crate::commands::restore::refuses_arguments(args),
+        Command::Session(SessionCmd::Split) => crate::commands::panes::refuses_split_arguments(args),
         _ => false,
     }
 }
 
 fn forward_of(
+    core: &Core,
+    request: &Request,
+    row: &Session,
+    origin: &AttachedOrigin,
+) -> Result<(AttachedForward, FollowUp), String> {
+    let args = args_of(request);
+    let session = origin.session.clone();
+    let forward = match request.cmd {
+        Command::Session(SessionCmd::CompanionConvert) => {
+            return Ok((AttachedForward::Convert { session }, FollowUp::NestUnderCreated));
+        }
+        Command::Session(SessionCmd::Duplicate) => {
+            let forward = AttachedForward::Duplicate {
+                after: session,
+                cwd: reported_focused_cwd(row),
+            };
+            return Ok((forward, FollowUp::AttachAfter));
+        }
+        Command::Session(SessionCmd::Split) => AttachedForward::Split {
+            session,
+            mode: args.mode.clone().unwrap_or_else(|| "toggle".to_owned()),
+            axis: args.axis.clone(),
+        },
+        Command::Session(SessionCmd::SplitClose) => AttachedForward::CloseSplit { session },
+        _ => pane_forward(core, request, row, origin)?,
+    };
+    Ok((forward, FollowUp::Reply))
+}
+
+/// The focused pane's directory as its shell reported it: the row's own cwd is this machine's, which the origin may
+/// not have.
+fn reported_focused_cwd(row: &Session) -> Option<String> {
+    let pane = if row.split.focused && row.split.exists {
+        StatusPane::Right
+    } else {
+        StatusPane::Left
+    };
+    row.reported_cwd_for(pane).map(str::to_owned)
+}
+
+/// A forward that names one of the row's panes: a restart, a kill or a restore.
+fn pane_forward(
     core: &Core,
     request: &Request,
     row: &Session,
@@ -299,6 +360,7 @@ struct ForwardRun {
     forward: AttachedForward,
     origin: AttachedOrigin,
     row: Uuid,
+    then: FollowUp,
     answer: Answer,
 }
 
@@ -306,7 +368,7 @@ fn run_forward(
     core: &mut Core,
     forward: AttachedForward,
     origin: AttachedOrigin,
-    row: Uuid,
+    (row, then): (Uuid, FollowUp),
     attaches: bool,
 ) -> Dispatched {
     // the hold on a pane this machine attaches comes with the session server's hold (a later port)
@@ -318,6 +380,7 @@ fn run_forward(
         forward,
         origin,
         row,
+        then,
         answer,
     })
 }
@@ -330,7 +393,16 @@ fn drive_forward(run: ForwardRun) -> Dispatched {
                 return drive_forward(run);
             };
             let outcome = run.forward.outcome(&result, &run.origin.host);
-            Dispatched::done(core.follow(outcome, run.row))
+            let reply = match failure(outcome) {
+                Ok(reply) => reply,
+                Err(reason) => return Dispatched::done(Err(ControlError::rejected(reason))),
+            };
+            match run.then {
+                FollowUp::Reply => Dispatched::done(Ok(core.local_result(reply.result, run.row))),
+                FollowUp::AttachAfter | FollowUp::NestUnderCreated => {
+                    super::attached_created::begin(core, &reply, run.origin, run.row, run.then)
+                }
+            }
         }),
     }
 }
@@ -344,11 +416,6 @@ fn failure(outcome: AttachedOutcome) -> Result<Box<Response<ControlResult>>, Str
 }
 
 impl Core {
-    fn follow(&self, outcome: AttachedOutcome, row: Uuid) -> Result<ControlResult, ControlError> {
-        let reply = failure(outcome).map_err(ControlError::rejected)?;
-        Ok(self.local_result(reply.result, row))
-    }
-
     /// The origin's reply as this row's: its id, and a restart receipt naming this machine's pane.
     fn local_result(&self, origin: Option<ControlResult>, row: Uuid) -> ControlResult {
         let mut result = origin.unwrap_or_default();

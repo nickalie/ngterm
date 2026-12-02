@@ -36,6 +36,8 @@
 mod agents;
 pub(crate) mod attach;
 pub mod attached;
+mod attached_created;
+pub(crate) mod attached_gui;
 pub(crate) mod attached_route;
 pub mod catalog;
 pub mod client;

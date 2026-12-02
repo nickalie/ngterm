@@ -285,11 +285,9 @@ impl PaletteCommand {
             Self::PreviousAttentionSession | Self::NextAttentionSession => context
                 .facts
                 .intersects(PaletteFacts::HAS_ACTIVE_SESSION.union(PaletteFacts::ATTENTION_ACROSS_WINDOWS)),
+            // a remote row is converted where it runs: by its server or by the machine it was attached from
             Self::ConvertCompanion => {
-                context.has(PaletteFacts::HAS_ACTIVE_SESSION)
-                    && !context
-                        .facts
-                        .intersects(PaletteFacts::ACTIVE_SESSION_IS_COMPANION | PaletteFacts::ACTIVE_SESSION_IS_REMOTE)
+                context.has(PaletteFacts::HAS_ACTIVE_SESSION) && !context.has(PaletteFacts::ACTIVE_SESSION_IS_COMPANION)
             }
             Self::SwapPanes => context.has(PaletteFacts::HAS_ACTIVE_SESSION | PaletteFacts::ACTIVE_SESSION_HAS_SPLIT),
             Self::ToggleOverlay => {
@@ -1076,19 +1074,15 @@ mod tests {
         assert_eq!(command.title_default(), "Duplicate as Companion");
     }
 
-    /// Upstream's `convertToCompanionNeedsALocalTopLevelSession`.
+    /// Upstream's `convertToCompanionNeedsATopLevelSession`.
     #[test]
-    fn convert_to_companion_needs_a_local_top_level_session() {
+    fn convert_to_companion_needs_a_top_level_session() {
         let command = PaletteCommand::ConvertCompanion;
         assert!(command.is_enabled(&ctx(F::HAS_ACTIVE_SESSION)));
         assert!(!command.is_enabled(&ctx(F::empty())));
+        assert!(!command.is_enabled(&ctx(F::HAS_ACTIVE_SESSION | F::ACTIVE_SESSION_IS_COMPANION)));
+        assert!(command.is_enabled(&ctx(F::HAS_ACTIVE_SESSION | F::ACTIVE_SESSION_IS_REMOTE)));
         assert!(command.is_enabled(&ctx(F::HAS_ACTIVE_SESSION | F::ACTIVE_SESSION_IS_PAGE)));
-        for refusing in [F::ACTIVE_SESSION_IS_COMPANION, F::ACTIVE_SESSION_IS_REMOTE] {
-            assert!(
-                !command.is_enabled(&ctx(F::HAS_ACTIVE_SESSION | refusing)),
-                "{refusing:?}"
-            );
-        }
         assert!(command.is_visible(&ctx(F::empty())), "stays listed, inert");
         assert_eq!(command.builtin_action(), Some(BuiltinAction::ConvertCompanion));
         assert_eq!(

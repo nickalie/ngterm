@@ -1,35 +1,35 @@
 //! The origin's pane layout applied to a viewer's replicas (upstream's `AppStore+RemoteLayout.swift` and
 //! `agtermApp+RemoteLayout.swift`): the replicas that already exist follow the origin's order, axis and visibility, a
-//! replica the origin removed is closed once that is safe, and a pane closed or split here is never recreated or
-//! reordered by a layout.
+//! replica the origin removed is closed once that is safe, and a pane the origin added after the attach attaches into
+//! the row's empty split slot, also one a removal frees later. A pane closed here is never recreated, and a split made
+//! here is never reordered by a layout.
 
 use ngterm_host::Surface;
 use uuid::Uuid;
 
 use super::frames::PresentationLayout;
+use super::ssh::{PaneLabel, attach_pane_command};
 use crate::Core;
-use crate::model::{AppStore, Session, SplitAxis, StatusPane, SwapRefusal};
+use crate::live::lead::LeadAttachment;
+use crate::model::{AppStore, PaneLaunch, Session, SplitAxis, StatusPane, SwapRefusal};
 
 fn realized(slot: &crate::model::SurfaceSlot) -> bool {
     slot.get().is_some_and(Surface::is_realized)
 }
 
 impl AppStore {
-    /// Applies `layout` to session `id`'s existing replicas (upstream's `applyRemoteLayout`): only when both panes here
-    /// are realized replicas of exactly the origin's two panes does it swap, set the axis and show or hide the split.
-    /// With `order` false, the panes keep their order here and only the axis, the visibility and the removals follow
-    /// `layout`. The local identities a removal frame now lets close. A remote window's row ignores the layout: its
-    /// server's catalog alone moves, hides and closes its panes.
-    fn follow_remote_layout(&mut self, layout: &PresentationLayout, id: Uuid, order: bool) -> Vec<Uuid> {
+    /// Keeps `layout` as session `id`'s latest; false for an invalid layout or a remote window's row, which ignores the
+    /// layout: its server's catalog alone moves, hides and closes its panes.
+    fn cache_remote_layout(&mut self, layout: &PresentationLayout, id: Uuid) -> bool {
         if !layout.is_valid() {
-            return Vec::new();
+            return false;
         }
         let Some(state) = self
             .session_mut(id)
             .and_then(|session| session.remote_presentation.as_mut())
             .filter(|state| !state.binding.catalog_owned)
         else {
-            return Vec::new();
+            return false;
         };
         let scratch_moved = state
             .layout
@@ -41,6 +41,24 @@ impl AppStore {
         if scratch_moved {
             self.schedule_tree_changed();
         }
+        true
+    }
+
+    /// [`AppStore::cache_remote_layout`], then [`AppStore::follow_cached_layout`].
+    #[cfg(test)]
+    fn follow_remote_layout(&mut self, layout: &PresentationLayout, id: Uuid, order: bool) -> Vec<Uuid> {
+        if !self.cache_remote_layout(layout, id) {
+            return Vec::new();
+        }
+        self.follow_cached_layout(layout, id, order)
+    }
+
+    /// Applies the cached `layout` to session `id`'s existing replicas (upstream's `applyRemoteLayout`): only when both
+    /// panes here are realized replicas of exactly the origin's two panes does it swap, set the axis and show or hide
+    /// the split; a pair not realized yet follows at its reconcile ([`Core::apply_cached_layout`]), so a pane the origin
+    /// made primary takes the primary slot then. With `order` false, the panes keep their order here and only the
+    /// axis, the visibility and the removals follow `layout`. The local identities a removal frame now lets close.
+    fn follow_cached_layout(&mut self, layout: &PresentationLayout, id: Uuid, order: bool) -> Vec<Uuid> {
         if let Some(swap) = self.session(id).and_then(|session| replicas_follow(session, layout)) {
             if swap && order && self.swap_panes(id).is_err() {
                 return Vec::new();
@@ -238,14 +256,85 @@ impl Core {
     }
 
     fn follow_remote_layout(&mut self, layout: &PresentationLayout, id: Uuid, order: bool) {
+        let Some(store) = self.library_mut().store_for_session_mut(id) else {
+            return;
+        };
+        if !store.cache_remote_layout(layout, id) {
+            return;
+        }
+        self.add_origin_split(id);
         let removed = self
             .library_mut()
             .store_for_session_mut(id)
-            .map(|store| store.follow_remote_layout(layout, id, order))
+            .map(|store| store.follow_cached_layout(layout, id, order))
             .unwrap_or_default();
         for local in removed {
-            self.close_removed_remote_pane(local, id);
+            self.close_removed_and_add(local, id);
         }
+    }
+
+    /// Attaches a pane row `id`'s latest layout lists and its binding does not into the row's empty split slot
+    /// (upstream's `addOriginSplit`): a split the origin added after the attach, or one a removal here freed the slot
+    /// for. A pane the binding already maps is never added again, so a replica closed here stays closed. The attach
+    /// never claims the lead: the pane was added on the origin, whose surface keeps it until a key here.
+    fn add_origin_split(&mut self, id: Uuid) {
+        let Some(session) = self.library().held_session(id).filter(|session| !session.split.exists) else {
+            return;
+        };
+        let Some(state) = session
+            .remote_presentation()
+            .filter(|state| !state.binding.catalog_owned)
+        else {
+            return;
+        };
+        let (Some(origin), Some(layout)) = (state.binding.origin.clone(), state.layout.as_ref()) else {
+            return;
+        };
+        let Some(added) = layout
+            .panes
+            .iter()
+            .copied()
+            .find(|pane| state.binding.local_pane(*pane).is_none())
+        else {
+            return;
+        };
+        let axis = layout
+            .axis
+            .as_deref()
+            .and_then(SplitAxis::from_wire)
+            .unwrap_or(SplitAxis::LeftRight);
+        let shown = layout.shown;
+        let lead = LeadAttachment::new(false);
+        let daemon = super::peer::daemon_name(origin.endpoint.peer(), added);
+        let label = PaneLabel {
+            session: &origin.session_name,
+            pane: "right",
+        };
+        let Ok(command) = attach_pane_command(&origin.host, &origin.endpoint, &daemon, label, Some(&lead)) else {
+            tracing::info!(host = origin.host, "the origin added a pane ngterm cannot address");
+            return;
+        };
+        let bridge = crate::attach_bridge::launch_nonce(&origin.endpoint, &lead).map(str::to_owned);
+        let Some(store) = self.library_mut().store_for_session_mut(id) else {
+            return;
+        };
+        let Some(pane) = store.add_origin_split_slot(id, axis, shown) else {
+            return;
+        };
+        let Some(session) = store.session_mut(id) else {
+            return;
+        };
+        session.split_launch = PaneLaunch {
+            attach_bridge: bridge,
+            command: Some(command),
+            wait: true,
+            ..PaneLaunch::default()
+        };
+        if let Some(state) = session.remote_presentation.as_mut() {
+            state.binding.insert_pane(pane, daemon);
+        }
+        self.live.leads.begin(pane, lead, false);
+        self.remote.viewer.split_layouts.insert(pane, id);
     }
 
     /// The ssh of a replica's pane ended and its terminal holds (upstream's `handleRemotePaneHeld`): recorded, and the
@@ -258,7 +347,17 @@ impl Core {
             return false;
         };
         store.remote_pane_held(local, session);
-        self.close_removed_remote_pane(local, session)
+        self.close_removed_and_add(local, session)
+    }
+
+    /// [`Core::close_removed_remote_pane`], then attaching what the origin added in the freed slot (upstream's
+    /// `attachOriginAdditions`).
+    fn close_removed_and_add(&mut self, local: Uuid, id: Uuid) -> bool {
+        let closed = self.close_removed_remote_pane(local, id);
+        if closed {
+            self.add_origin_split(id);
+        }
+        closed
     }
 
     /// Closes the replica `local` the origin removed, when that is safe (upstream's `closeRemovedRemotePane`): a split
