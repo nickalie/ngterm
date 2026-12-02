@@ -1727,6 +1727,27 @@ fn a_scratch_mounted_again_under_its_own_key_keeps_the_keyboard(cx: &mut TestApp
     assert!(h.focused(ids[0], &token), "the fresh scratch keeps the keyboard");
 }
 
+/// A terminal ask holds the keyboard's record, which names no pane: a field the user then focuses (an inline rename,
+/// the find bar) keeps the keyboard over every later sync.
+#[gpui_kit::test]
+fn a_field_focused_over_a_terminal_ask_keeps_the_keyboard_over_syncs(cx: &mut TestAppContext) {
+    let (library, window, ids) = three_sessions();
+    let mut h = harness(cx, core_of(library), window);
+    let session = ids[0];
+    h.until("the pane to start", |h| h.realized(session, StatusPane::Left));
+    let _id = open_terminal_ask(&mut h, session);
+    h.turn();
+    assert!(ask_focused(&mut h, session), "the dialog holds the keyboard");
+
+    let field = focus_elsewhere(&mut h);
+    for _ in 0..3 {
+        assert!(!reconcile_only(&mut h), "the deck gave no focus of its own");
+        h.turn();
+    }
+    assert!(h.cx.update(|window, _| field.is_focused(window)), "the field keeps it");
+    assert!(!ask_focused(&mut h, session));
+}
+
 /// Upstream's `testScratchCommandReplacesAShownScratch` (#730): `--command` against a shown scratch tears the old one
 /// down and mounts a fresh terminal that runs the new program, all in one store call.
 #[gpui_kit::test]

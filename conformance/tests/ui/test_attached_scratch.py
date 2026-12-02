@@ -6,7 +6,7 @@ import pytest
 from agterm_conformance.match import assert_ok, find_session
 from agterm_conformance.plugin import Ctl
 from agterm_conformance.remote_origin import ssh_bound_request
-from agterm_conformance.wait import wait_until
+from agterm_conformance.wait import WaitTimeout, wait_until
 
 pytestmark = [
     pytest.mark.since("0.43.0"),
@@ -65,9 +65,23 @@ def _take_over(ui, remote_viewer, local):
 
 
 def _type_reaches(ui, origin, sid, text):
+    _type_reaches_within(ui, origin, sid, text, timeout=OVER_SSH)
+
+
+def _type_reaches_within(ui, origin, sid, text, timeout):
     ui.type_text(f"echo {text}")
     ui.press("return")
-    origin.wait_text(sid, text, pane="scratch", timeout=OVER_SSH)
+    origin.wait_text(sid, text, pane="scratch", timeout=timeout)
+
+
+def _typed_reaches(ui, origin, sid, text):
+    """Types `text` once on a clean line, and whether it reaches the origin's scratch within a short wait."""
+    ui.press("ctrl+u")
+    try:
+        _type_reaches_within(ui, origin, sid, text, timeout=3.0)
+    except WaitTimeout:
+        return False
+    return True
 
 
 @pytest.mark.parametrize("remote_origin", ["instance", HEADLESS], indirect=True)
@@ -102,7 +116,9 @@ def test_typed_keys_reach_the_origin_scratch_after_its_link_drops_and_comes_back
         remote_origin.sever()
         wait_until(lambda: proxy.opened() >= opened + links and proxy.connections() >= links, timeout=OVER_SSH)
         remote_viewer.wait_tree(lambda tree: _lead(tree, local) == "leader", timeout=OVER_SSH)
-        _type_reaches(ui, origin, sid, "after-the-drop")
+        # the pooled attach opens no link of its own, so nothing above marks the fresh scratch: until it mounts, the
+        # dropped one swallows the keys, and only keys the fresh one takes reach the origin
+        wait_until(lambda: _typed_reaches(ui, origin, sid, "after-the-drop"), timeout=OVER_SSH)
     finally:
         remote_viewer.request("session.close", local)
         origin.request("session.close", sid)

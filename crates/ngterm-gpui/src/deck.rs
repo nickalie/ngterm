@@ -892,12 +892,15 @@ impl Deck {
         let Some(page) = self.pages.get_mut(&id) else {
             return;
         };
-        page.retain(|token| session.pane_role_for_token(token).is_some());
-        // a fresh terminal can carry the dropped one's token (a respawn, a scratch reattach): the next show focuses it
-        let dropped = self
+        // the focus can name an ask or an overlay, which are not panes: only a pane terminal that went counts
+        let held = self
             .focused
             .as_ref()
-            .is_some_and(|(focused, token)| *focused == id && page.panes.iter().all(|pane| pane.token() != token));
+            .filter(|(focused, token)| *focused == id && page.panes.iter().any(|pane| pane.token() == token))
+            .map(|(_, token)| token.clone());
+        page.retain(|token| session.pane_role_for_token(token).is_some());
+        // a fresh terminal can carry the dropped one's token (a respawn, a scratch reattach): the next show focuses it
+        let dropped = held.is_some_and(|token| page.panes.iter().all(|pane| pane.token() != token));
         remount_respawned_primary(&self.env, page, session, (sync.window, workspace), window, cx);
         let needs = split::needs(session, sync.zoom);
         if needs.split
