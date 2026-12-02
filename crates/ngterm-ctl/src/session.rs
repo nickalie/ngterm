@@ -388,6 +388,9 @@ pub struct Duplicate {
 
     #[command(flatten)]
     options: ClientOptions,
+
+    #[command(flatten)]
+    operation: crate::catalog::OperationOptions,
 }
 
 impl RequestCommand for Duplicate {
@@ -403,7 +406,10 @@ impl RequestCommand for Duplicate {
         if self.no_select && !self.companion {
             return Err("--no-select needs --companion".to_owned());
         }
-        Ok(())
+        if self.operation.is_set() && !self.companion {
+            return Err("--op-id needs --companion".to_owned());
+        }
+        self.operation.validate()
     }
 
     fn invoke(&self, env: &dyn Env) -> Result<(), Failure> {
@@ -423,7 +429,12 @@ impl RequestCommand for Duplicate {
             no_select: Some(true),
             ..Args::default()
         });
-        session_request(cmd, Some(self.target.target.clone()), args, &self.options)
+        self.operation.stamp(session_request(
+            cmd,
+            Some(self.target.target.clone()),
+            args,
+            &self.options,
+        ))
     }
 }
 
@@ -927,6 +938,9 @@ pub struct Convert {
 
     #[command(flatten)]
     options: ClientOptions,
+
+    #[command(flatten)]
+    operation: crate::catalog::OperationOptions,
 }
 
 impl RequestCommand for Convert {
@@ -935,20 +949,19 @@ impl RequestCommand for Convert {
     }
 
     fn validate(&self) -> Result<(), String> {
-        if self.companion {
-            Ok(())
-        } else {
-            Err("session convert needs --companion".to_owned())
+        if !self.companion {
+            return Err("session convert needs --companion".to_owned());
         }
+        self.operation.validate()
     }
 
     fn make_request(&self) -> Request {
-        session_request(
+        self.operation.stamp(session_request(
             SessionCmd::CompanionConvert,
             Some(self.target.target.clone()),
             None,
             &self.options,
-        )
+        ))
     }
 
     /// Prints the fresh parent's id, where a plain run would print the converted session's (upstream's
@@ -997,6 +1010,31 @@ mod tests {
         assert_eq!(
             request(&["convert", "--companion", "--target", "ab12", "--window", "w"]),
             json!({"cmd": "session.companion.convert", "target": "ab12", "args": {"window": "w"}})
+        );
+    }
+
+    /// Upstream's `everyStructuralCommandTakesAnOperationId` lifecycle rows and `aPlainDuplicateRefusesAnOperationId`.
+    #[test]
+    fn the_lifecycle_commands_carry_an_operation_id() {
+        for (argv, cmd) in [
+            (&["restart", "--pane", "left"][..], "session.restart"),
+            (&["duplicate", "--companion"], "session.companion.duplicate"),
+            (&["convert", "--companion"], "session.companion.convert"),
+        ] {
+            let sent = request(&[argv, &["--op-id", "op-1", "--epoch", "e1"]].concat());
+            assert_eq!(
+                (&sent["cmd"], &sent["args"]["opID"], &sent["args"]["epoch"]),
+                (&json!(cmd), &json!("op-1"), &json!("e1")),
+                "{argv:?}"
+            );
+            assert_eq!(
+                refusal(&[argv, &["--op-id", "op-1"]].concat()),
+                "--op-id and --epoch go together"
+            );
+        }
+        assert_eq!(
+            refusal(&["duplicate", "--op-id", "op-1", "--epoch", "e1"]),
+            "--op-id needs --companion"
         );
     }
 

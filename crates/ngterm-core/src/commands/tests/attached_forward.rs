@@ -396,6 +396,31 @@ fn a_terminate_of_a_local_row_closes_it_as_a_close_does() {
     assert_eq!(empty, failure("session.terminate requires at least one --target"));
 }
 
+/// End Session sends `session close --terminate` to an origin that serves it, and the plain close to an older one.
+#[test]
+fn end_session_terminates_on_an_origin_that_serves_it() {
+    for (kinds, terminates) in [(&["layout", RESTART_RESPAWN_KIND][..], true), (&["layout"], false)] {
+        let reply = json!({"ok": true, "result": {"id": ORIGIN_SESSION, "closed": [ORIGIN_SESSION]}});
+        let (mut viewer, script) = attached(viewer_with(false), kinds, vec![printed(&reply)]);
+        let (row, window) = (viewer.session, viewer.fixture.window);
+        assert!(viewer.fixture.core.begin_end_remote_session(window, row));
+        let deadline = std::time::Instant::now() + Duration::from_secs(10);
+        while viewer.fixture.store().session(row).is_some() {
+            assert!(std::time::Instant::now() < deadline, "the row stayed open");
+            std::thread::sleep(Duration::from_millis(5));
+            viewer.fixture.core.advance_end_flows();
+        }
+        let lines = script.lines();
+        assert_eq!(lines.len(), 1, "{lines:?}");
+        let words: &[&str] = if terminates {
+            &["session", "close", "--terminate", "--target", ORIGIN_SESSION]
+        } else {
+            &["session", "close", "--target", ORIGIN_SESSION]
+        };
+        assert!(carries(&lines[0], words), "{kinds:?}: {}", lines[0]);
+    }
+}
+
 /// End Session from a row's menu closes the rows, in any window, of the sessions its origin reports ended.
 #[test]
 fn end_session_closes_the_rows_the_origin_reports_closed() {

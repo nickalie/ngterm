@@ -2,7 +2,7 @@
 //! `CatalogOperationsTests`): a structural command sent with an `opID` runs once and answers its receipt, a repeat
 //! answers the same, a lookup fences an unseen id, and nothing only memory holds is handed out.
 
-use ngterm_proto::command::{CatalogCmd, SessionCmd, WorkspaceCmd};
+use ngterm_proto::command::{CatalogCmd, LiveCmd, SessionCmd, WorkspaceCmd};
 use std::path::{Path, PathBuf};
 
 use ngterm_proto::{AppIdentity, Args, CatalogReceipt, Command, Request, Response};
@@ -324,6 +324,57 @@ fn a_terminal_command_on_a_page_row_is_a_refused_receipt_that_stays_refused() {
     );
     assert_eq!(repeated, reply);
     assert!(!f.store().session(row).unwrap().split.exists);
+}
+
+/// Upstream's v0.45.0 `receiptCommands`: restart, Duplicate and Convert as Companion and both kills take an operation id
+/// and answer a receipt, applied for a change and refused with the command's own error.
+#[test]
+fn the_lifecycle_commands_answer_a_receipt() {
+    let mut f = served(1);
+    let target = wire(f.sessions[0]);
+    let converted = serve(
+        &mut f,
+        Command::Session(SessionCmd::CompanionConvert),
+        Some(&target),
+        Args::default(),
+        "convert",
+    );
+    assert!(converted.ok, "{converted:?}");
+    assert_eq!(
+        receipt_of(&converted).map(|r| r.outcome),
+        Some(outcome::APPLIED.to_owned())
+    );
+    let other = wire(f.sessions[1]);
+    let pane = args(|a| a.pane = Some("left".into()));
+    let kill = args(|a| {
+        a.pane = Some("left".into());
+        a.force = Some(true);
+    });
+    let pinned = args(|a| {
+        a.pane = Some("left".into());
+        a.force = Some(true);
+        a.pane_id = Some(wire(Uuid::new_v4()));
+    });
+    for (cmd, base, op) in [
+        (
+            Command::Session(SessionCmd::CompanionDuplicate),
+            Args::default(),
+            "duplicate",
+        ),
+        (Command::Session(SessionCmd::Restart), pane, "restart"),
+        (Command::Live(LiveCmd::Kill), kill, "kill"),
+        (Command::Live(LiveCmd::KillPane), pinned, "kill-pane"),
+    ] {
+        let reply = serve(&mut f, cmd, Some(&other), base, op);
+        let receipt = receipt_of(&reply).unwrap_or_else(|| panic!("{cmd} answered no receipt: {reply:?}"));
+        let expected = if reply.ok { outcome::APPLIED } else { outcome::REFUSED };
+        assert_eq!(
+            (receipt.op_id.as_str(), receipt.outcome.as_str()),
+            (op, expected),
+            "{reply:?}"
+        );
+        assert_eq!(receipt.error, reply.error);
+    }
 }
 
 /// Upstream's `aNonStructuralCommandRefusesAnOperationId`.

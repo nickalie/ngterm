@@ -5,7 +5,7 @@
 use std::collections::BTreeMap;
 use std::sync::{Arc, Mutex, PoisonError};
 
-use ngterm_proto::command::{RecentCmd, SessionCmd, WorkspaceCmd};
+use ngterm_proto::command::{LiveCmd, RecentCmd, SessionCmd, WorkspaceCmd};
 use ngterm_proto::{CatalogReceipt, Command, Request, Response};
 use serde_json::Value;
 
@@ -15,7 +15,7 @@ use crate::dispatch::Dispatched;
 use crate::resolve::Resolver;
 
 /// The served structural commands; any other command refuses an `opID`.
-const RECEIPT_COMMANDS: [Command; 23] = [
+const RECEIPT_COMMANDS: [Command; 28] = [
     Command::Session(SessionCmd::New),
     Command::Session(SessionCmd::Split),
     Command::Session(SessionCmd::SplitClose),
@@ -36,6 +36,11 @@ const RECEIPT_COMMANDS: [Command; 23] = [
     Command::Session(SessionCmd::Tint),
     Command::Workspace(WorkspaceCmd::Flag),
     Command::Workspace(WorkspaceCmd::Tint),
+    Command::Session(SessionCmd::Restart),
+    Command::Session(SessionCmd::CompanionDuplicate),
+    Command::Session(SessionCmd::CompanionConvert),
+    Command::Live(LiveCmd::Kill),
+    Command::Live(LiveCmd::KillPane),
     Command::Recent(RecentCmd::Open),
     Command::Recent(RecentCmd::Clear),
     Command::Session(SessionCmd::Undo),

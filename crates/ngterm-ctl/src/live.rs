@@ -236,6 +236,9 @@ pub struct Kill {
 
     #[command(flatten)]
     options: BasicOptions,
+
+    #[command(flatten)]
+    operation: crate::catalog::OperationOptions,
 }
 
 impl RequestCommand for Kill {
@@ -263,7 +266,7 @@ impl RequestCommand for Kill {
         if self.window.as_deref() == Some("active") {
             return Err("--window must name a window; 'active' is not accepted here".to_owned());
         }
-        Ok(())
+        self.operation.validate()
     }
 
     fn make_request(&self) -> Request {
@@ -279,7 +282,8 @@ impl RequestCommand for Kill {
         } else {
             LiveCmd::Kill
         };
-        live_request(cmd, Some(self.target.clone()), Some(args))
+        self.operation
+            .stamp(live_request(cmd, Some(self.target.clone()), Some(args)))
     }
 }
 
@@ -936,6 +940,7 @@ agterm on studio is not in Live sessions mode: set \
                 socket: None,
                 json: false,
             },
+            operation: crate::catalog::OperationOptions::default(),
         };
         assert_eq!(
             kill("middle", true, "S", None).validate(),
@@ -970,6 +975,7 @@ agterm on studio is not in Live sessions mode: set \
                     socket: None,
                     json: false,
                 },
+                operation: crate::catalog::OperationOptions::default(),
             };
             serde_json::to_value(kill.make_request()).unwrap()
         };
@@ -981,5 +987,38 @@ agterm on studio is not in Live sessions mode: set \
             parsed(None),
             serde_json::json!({"cmd": "live.kill", "target": "S", "args": {"force": true, "pane": "left"}})
         );
+    }
+
+    /// Upstream's `everyStructuralCommandTakesAnOperationId` kill rows: both kills carry an operation id.
+    #[test]
+    fn a_kill_carries_an_operation_id() {
+        use clap::Parser;
+        for pin in [&[][..], &["--pane-id", "P1"]] {
+            let words = [
+                &[
+                    "ngtermctl",
+                    "live",
+                    "kill",
+                    "--target",
+                    "S",
+                    "--pane",
+                    "left",
+                    "--force",
+                ][..],
+                pin,
+                &["--op-id", "op-1", "--epoch", "e1"],
+            ]
+            .concat();
+            let crate::Command::Live(group) = crate::Ngtermctl::try_parse_from(words).unwrap().command else {
+                panic!("not a live command")
+            };
+            let command = group.command();
+            assert_eq!(command.validate(), Ok(()));
+            let sent = serde_json::to_value(command.make_request()).unwrap();
+            assert_eq!(
+                (&sent["args"]["opID"], &sent["args"]["epoch"]),
+                (&serde_json::json!("op-1"), &serde_json::json!("e1"))
+            );
+        }
     }
 }

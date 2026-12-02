@@ -158,6 +158,9 @@ pub struct Restart {
 
     #[command(flatten)]
     options: ClientOptions,
+
+    #[command(flatten)]
+    operation: crate::catalog::OperationOptions,
 }
 
 impl RequestCommand for Restart {
@@ -169,7 +172,8 @@ impl RequestCommand for Restart {
         if self.pane.is_none() && self.pane_id.as_deref().is_none_or(str::is_empty) {
             return Err("provide --pane-id or --pane".to_owned());
         }
-        validate_pane(self.pane.as_deref())
+        validate_pane(self.pane.as_deref())?;
+        self.operation.validate()
     }
 
     fn make_request(&self) -> Request {
@@ -179,12 +183,12 @@ impl RequestCommand for Restart {
             pane_id: self.pane_id.clone(),
             ..Args::default()
         };
-        session_request(
+        self.operation.stamp(session_request(
             SessionCmd::Restart,
             Some(self.target.target.clone()),
             Some(args),
             &self.options,
-        )
+        ))
     }
 }
 

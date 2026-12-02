@@ -654,6 +654,38 @@ fn an_ended_session_leaves_the_tree_with_its_companions() {
     assert_eq!(ids(&sessions), [OTHER]);
 }
 
+/// An origin whose session was attached from a third machine answers End Session as a terminate (#999): the
+/// sessions it closed there, the attached session's own included. The phone closes the session as for a plain close.
+#[test]
+fn a_terminate_answer_closes_the_session_on_the_phone() {
+    let transport = FakeTransport::new();
+    let tree = ngterm_core::remote::ssh::tree_tail(ngterm_core::remote::origin::OriginShell::Posix);
+    transport.script(
+        &tree,
+        listing(&[(PARENT, None), (COMPANION, Some(PARENT)), (OTHER, None)]),
+    );
+    let close = ngterm_core::remote::ssh::control_tail(
+        ngterm_core::remote::origin::OriginShell::Posix,
+        &ngterm_core::remote::origin_replies::end_session_arguments(PARENT),
+    );
+    transport.script(
+        &close,
+        crate::transport::fake::Script::ok(&format!(
+            r#"{{"ok": true, "result": {{"id": "{PARENT}", "closed": ["{PARENT}", "{COMPANION}"]}}}}"#
+        )),
+    );
+    let (sink, events) = recorder();
+    let core = core(&transport, &sink);
+    block_on(core.connect(machine("m1", "box"))).expect("connected");
+    block_on(core.list_sessions("m1".to_owned())).expect("listed");
+    next_tree(&events);
+
+    assert_eq!(block_on(core.end_session("m1".to_owned(), PARENT.to_owned())), Ok(()));
+
+    let (_, sessions) = next_tree(&events);
+    assert_eq!(ids(&sessions), [OTHER]);
+}
+
 #[test]
 fn a_disconnect_ends_a_session_command_running_on_the_connection() {
     let transport = FakeTransport::new();

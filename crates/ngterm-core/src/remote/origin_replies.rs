@@ -43,6 +43,13 @@ pub fn end_session_arguments(origin: &str) -> [&str; 4] {
     ["session", "close", "--target", origin]
 }
 
+/// End Session's line toward an origin that serves `session.terminate`, which also ends the session where that origin
+/// attached it from.
+#[must_use]
+pub fn terminate_session_arguments(origin: &str) -> [&str; 5] {
+    ["session", "close", "--terminate", "--target", origin]
+}
+
 /// Rename Session's words for the origin's session `origin`, whose new name follows as an operand.
 #[must_use]
 pub fn rename_session_arguments(origin: &str) -> [&str; 4] {

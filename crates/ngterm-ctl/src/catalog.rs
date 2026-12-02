@@ -11,7 +11,7 @@ use crate::{BasicOptions, Failure, RequestCommand};
 
 /// A structural command's operation id and the catalog epoch it was decided at (upstream's `OperationOptions`), so
 /// the server runs it at most once and answers with a receipt.
-#[derive(Debug, clap::Args)]
+#[derive(Debug, Default, clap::Args)]
 pub struct OperationOptions {
     #[arg(
         long = "op-id",

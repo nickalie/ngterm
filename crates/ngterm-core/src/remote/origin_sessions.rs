@@ -10,7 +10,8 @@
 //! - Duplicate Session asks the origin to duplicate its source in its current focused directory, then attaches the
 //!   fresh shell beside the source here. The origin selects its copy too, as its plain duplicate command does.
 //! - End Session, an item of a remote row's menu the frontend confirms first: the origin closes the session with no undo
-//!   window, its programs and companions with it, then the row closes here. Closing a remote row any other way only
+//!   window, its programs and companions with it, then the row closes here. An origin that serves `session.terminate`
+//!   gets that form, so a session it attached from a third machine ends there too. Closing a remote row any other way only
 //!   detaches.
 
 use ngterm_proto::{ControlRemoteSession, ControlRemoteTree};
@@ -21,7 +22,7 @@ use super::connect_timeout::after_connect;
 use super::origin_replies::COMPANION_DEADLINE;
 use super::origin_replies::{
     ListingWait, NEW_SESSION_ARGUMENTS, RESTORE_MODE_ARGUMENTS, WaitStep, check_restore_mode,
-    duplicate_session_arguments, end_failure, end_session_arguments, session_created,
+    duplicate_session_arguments, end_failure, end_session_arguments, session_created, terminate_session_arguments,
 };
 use super::peer::RemotePeer;
 use super::ssh::control_command;
@@ -364,7 +365,17 @@ impl Core {
             session,
         };
         let peer = self.remote_row_peer(session, &host);
-        let answer = self.ask_origin(&host, peer, &end_session_arguments(&origin));
+        // `session.terminate` came with the respawn kind (#999); an older origin keeps the plain close
+        let terminates = self
+            .remote
+            .viewer
+            .client(session)
+            .is_some_and(|client| client.link_speaks(super::attached_route::RESTART_RESPAWN_KIND));
+        let answer = if terminates {
+            self.ask_origin(&host, peer, &terminate_session_arguments(&origin))
+        } else {
+            self.ask_origin(&host, peer, &end_session_arguments(&origin))
+        };
         let Some(answer) = answer else {
             let reason = format!("the remote command failed on {host}");
             self.action_failed(END_SESSION, window, Some(session), &reason);
