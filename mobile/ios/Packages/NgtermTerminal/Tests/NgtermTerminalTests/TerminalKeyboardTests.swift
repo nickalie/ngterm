@@ -214,7 +214,7 @@ internal struct TerminalKeyboardTests {
         await Eventually.until { count() >= 3 }
         bar.lift(.leftArrow)
         let lefts = count()
-        #expect(lefts >= 3, "one press after 100 ms, then a repeat every 50 ms after 400 ms: \(lefts)")
+        #expect(lefts >= 3, "one press once held, then repeats (KeyRepeatTests has the times): \(lefts)")
         let before = rig.inputs.count
         try await Task.sleep(for: .milliseconds(200))
         #expect(rig.inputs.count == before, "it stops when let go")

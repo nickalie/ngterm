@@ -187,7 +187,7 @@ internal struct ExtraKeysBarTests {
         #expect(!rig.view.softKeyboardWanted)
     }
 
-    @Test("an arrow acts on a quick tap's lift, or once held 100 ms, and then repeats")
+    @Test("an arrow acts on a quick tap's lift, or once held, and then repeats (KeyRepeatTests has the times)")
     internal func arrowTapAndHold() async throws {
         let rig = Self.rig()
         let left = try Self.control(.leftArrow, of: rig)

@@ -3,7 +3,7 @@ import Testing
 /// A wait for a state the main run loop reaches on its own time, bounded so a test that never gets it fails.
 @MainActor
 internal enum Eventually {
-    // 10 s ran out on a phone under the load of its boot (ios run 46879582955)
+    // the boot load that ran out the features tests' 10 s Wait (ios run 46879582955) also runs these suites
     private static let limitSeconds = 40
     private static let pollMilliseconds = 2
 
