@@ -414,9 +414,23 @@ def test_the_server_keeps_its_recent_closed_list_in_the_catalog_and_undoes_its_c
         wait_until(lambda: sid in session_ids(origin.tree()), timeout=10)
 
         receipt = assert_ok(origin.request("session.close", sid))
-        recent = _frame(stream, "recent.changed")["recent"]
-        (entry,) = [item for item in recent if item["id"] == receipt["recentID"]]
+        entry = _recent_entry(stream, receipt["recentID"])
         assert entry["sessionIDs"] == [sid], entry
         assert_ok(origin.request("recent.clear"))
-        assert _frame(stream, "recent.changed")["recent"] == []
+        _recent_list(stream, lambda recent: recent == [])
     assert assert_ok(origin.request("recent.list"))["recent"] == []
+
+
+def _recent_list(stream, settled, timeout=30):
+    """The first `recent.changed` list `settled` accepts: an undo inside the grace publishes its own change first."""
+    deadline = clock.monotonic() + timeout
+    while (remaining := deadline - clock.monotonic()) > 0:
+        recent = _frame(stream, "recent.changed", timeout=remaining)["recent"]
+        if settled(recent):
+            return recent
+    pytest.fail(f"no recent.changed list settled within {timeout}s")
+
+
+def _recent_entry(stream, entry_id):
+    recent = _recent_list(stream, lambda recent: any(item["id"] == entry_id for item in recent))
+    return next(item for item in recent if item["id"] == entry_id)
