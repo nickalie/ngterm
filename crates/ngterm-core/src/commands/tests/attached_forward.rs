@@ -546,6 +546,39 @@ fn end_session_records_the_entry_of_a_row_whose_ended_came_before_its_reply() {
     assert_eq!(items[0].origin_recent_id.as_deref(), Some("r1"));
 }
 
+/// A failed End Session lets the `ended` frame it held end the row, and records nothing.
+#[test]
+fn a_failed_end_session_ends_the_row_whose_ended_frame_it_held() {
+    let reply = json!({"ok": false, "error": "no such session"});
+    let kinds = &["layout", "ended", RESTART_RESPAWN_KIND][..];
+    let (mut viewer, script) = attached(viewer_with(false), kinds, vec![printed(&reply)]);
+    let (row, window) = (viewer.session, viewer.fixture.window);
+    let held = script.replies.lock().unwrap();
+    assert!(viewer.fixture.core.begin_end_remote_session(window, row));
+    viewer.frame(json!({"kind": "ended"}));
+    let origin_ended = |viewer: &Viewer| {
+        viewer
+            .fixture
+            .core
+            .library()
+            .held_session(row)
+            .and_then(crate::model::Session::remote_presentation)
+            .is_none_or(|state| state.origin_ended)
+    };
+    assert!(!origin_ended(&viewer), "the row waits for the answer");
+    drop(held);
+    let deadline = std::time::Instant::now() + Duration::from_secs(10);
+    while !origin_ended(&viewer) {
+        assert!(
+            std::time::Instant::now() < deadline,
+            "the held ended never ended the row"
+        );
+        std::thread::sleep(Duration::from_millis(5));
+        viewer.fixture.core.advance_end_flows();
+    }
+    assert!(viewer.fixture.core.library().remote_recent_closed_items().is_empty());
+}
+
 #[test]
 fn a_restart_on_a_row_whose_stream_is_down_says_so_and_sends_nothing() {
     let mut viewer = viewer_with(true);

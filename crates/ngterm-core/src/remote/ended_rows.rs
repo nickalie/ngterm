@@ -121,7 +121,7 @@ impl Core {
 
     fn step_ended_check(&mut self, mut check: EndedCheck, now: Instant) -> Option<EndedCheck> {
         let (_, _, ending) = self.ended_row_of(check.row)?;
-        // the terminate's reply closes the row and counts it
+        // a terminate or End Session holds the row: its reply closes the row if it names it, else the release ends it
         if self.remote.viewer.terminating.contains_key(&check.row) {
             return Some(check);
         }

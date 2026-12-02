@@ -184,8 +184,8 @@ pub(crate) struct ViewerRuntime {
     pub(crate) catalogs: HashMap<Uuid, super::catalog::run::CatalogRun>,
     /// The server of each page a remote window made there, for the app's lifetime: its outcome is that server's.
     pub(crate) forwarded_pages: HashMap<Uuid, String>,
-    /// Rows whose origin session a terminate is ending, with how many terminates hold each: their `ended` waits for
-    /// the last reply ([`super::attached_route`]).
+    /// Rows showing a session of an origin that a terminate or End Session is waiting on, with how many hold each:
+    /// their `ended` waits for the last answer ([`super::attached_route`]).
     pub(super) terminating: HashMap<Uuid, usize>,
     /// Terminating rows whose `ended` came before the terminate's reply.
     pub(super) held_ends: HashSet<Uuid>,
