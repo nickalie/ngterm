@@ -236,6 +236,26 @@ def launch_headless(
     return instance
 
 
+def relaunch_headless(adapter: Adapter, instance: Instance, program: Path) -> Instance:
+    """`program` started again on the root, env and state directory of `instance`, whose process has already exited
+    (a crash the test caused), and serving. The returned instance replaces `instance`: stop that one, never the old.
+    POSIX only: a Windows relaunch would also need the console and the job `launch_headless` gives it."""
+    import dataclasses
+
+    from agterm_conformance.impls import base
+
+    if instance.process.poll() is None:
+        raise ValueError("relaunch_headless needs the old process to have exited")
+    process = base._spawn([os.fspath(program), "--skip-agent-setup"], instance.env, instance.log, "ab", console=True)
+    relaunched = dataclasses.replace(instance, process=process, launched=[*instance.launched, (process, None)])
+    try:
+        relaunched.version = base.wait_for_socket(relaunched, base.LAUNCH_TIMEOUT)
+    except BaseException:
+        adapter.stop(relaunched, cleanup=False)
+        raise
+    return relaunched
+
+
 class RemoteOrigin:
     """The origin (`kind`: one of `KINDS`), its sshd, the proxy in front of it and the viewer's ssh client, under
     `root`. `start` brings them up; `stop` ends whatever started, also after a failed `start`."""
