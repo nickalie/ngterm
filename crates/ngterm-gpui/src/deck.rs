@@ -893,7 +893,12 @@ impl Deck {
             return;
         };
         page.retain(|token| session.pane_role_for_token(token).is_some());
-        let respawned = remount_respawned_primary(&self.env, page, session, (sync.window, workspace), window, cx);
+        // a fresh terminal can carry the dropped one's token (a respawn, a scratch reattach): the next show focuses it
+        let dropped = self
+            .focused
+            .as_ref()
+            .is_some_and(|(focused, token)| *focused == id && page.panes.iter().all(|pane| pane.token() != token));
+        remount_respawned_primary(&self.env, page, session, (sync.window, workspace), window, cx);
         let needs = split::needs(session, sync.zoom);
         if needs.split
             && let Some(spec) = PaneSpec::split(sync.window, workspace, session)
@@ -932,8 +937,7 @@ impl Deck {
         let opacity = crate::chrome::translucency(cx).opacity;
         sync_watermarks(&self.env, page, session, opacity, cx);
         sync_ask(page, session, sync, ask_shown, &mut mount, cx);
-        // the fresh terminal carries the exited one's token: the keyboard goes to it on the next show
-        if respawned && self.focused.as_ref().is_some_and(|(focused, _)| *focused == id) {
+        if dropped {
             self.set_focused(None);
         }
     }
@@ -1543,7 +1547,7 @@ fn sync_ask(
 /// Mounts a fresh primary terminal on `page` when `session`'s primary respawned since the page last mounted one (a
 /// parent's exited shell restarting while it has companions): the respawn emptied the primary slot, and nothing else
 /// fills it. The pane keeps its token, so the gated terminal asks the core for its seed as a first mount does. `place`
-/// is the window and workspace. Whether it mounted one.
+/// is the window and workspace.
 fn remount_respawned_primary(
     env: &Rc<DeckEnv>,
     page: &mut Page,
@@ -1551,17 +1555,16 @@ fn remount_respawned_primary(
     place: (Uuid, Uuid),
     window: &mut Window,
     cx: &mut Context<Deck>,
-) -> bool {
+) {
     if page.primary_respawns == session.primary_respawns() {
-        return false;
+        return;
     }
     page.primary_respawns = session.primary_respawns();
     if session.surface.is_present() {
-        return false;
+        return;
     }
     let spec = PaneSpec::left(place.0, place.1, session);
     mount_into(env, page, session, &spec, window, cx);
-    true
 }
 
 /// Mounts `spec`'s terminal in `page` and installs it in `session`'s slot.

@@ -1697,6 +1697,36 @@ fn a_live_scratch_attaches_its_own_live_session_and_is_taken_over_in_its_slot(cx
     assert!(h.shared(ids[0], &token).is_live());
 }
 
+/// An attached row's origin scratch whose attach ended is mounted again under the same key (upstream's
+/// `replaceScratchSurface`): the fresh terminal keeps the keyboard the old one had, as the deck builds it.
+#[gpui_kit::test]
+fn a_scratch_mounted_again_under_its_own_key_keeps_the_keyboard(cx: &mut TestAppContext) {
+    let (library, window, ids) = three_sessions();
+    let mut h = harness(cx, core_of(library), window);
+    h.until("the pane to start", |h| h.realized(ids[0], StatusPane::Left));
+    let key = Uuid::new_v4();
+    h.store().session_mut(ids[0]).unwrap().origin_scratch_client = Some(key);
+    h.dispatch(Command::Session(SessionCmd::Scratch), ids[0], |a| {
+        a.mode = Some("on".into());
+    });
+    h.until("the scratch to start", |h| h.realized(ids[0], StatusPane::Scratch));
+    let token = h.token(ids[0], StatusPane::Scratch);
+    assert_eq!(token, ngterm_core::pane_env::uuid_string(key));
+    assert!(h.focused(ids[0], &token), "the shown scratch holds the keyboard");
+    let old = h.shared(ids[0], &token);
+
+    h.store().replace_scratch_surface(ids[0], "ssh origin attach".into());
+    h.state.settle();
+    h.turn();
+    h.until("the scratch to start again", |h| {
+        h.realized(ids[0], StatusPane::Scratch)
+    });
+    assert!(old.is_torn_down());
+    assert_eq!(h.token(ids[0], StatusPane::Scratch), token, "the same key");
+    assert!(h.shown(ids[0], &token));
+    assert!(h.focused(ids[0], &token), "the fresh scratch keeps the keyboard");
+}
+
 /// Upstream's `testScratchCommandReplacesAShownScratch` (#730): `--command` against a shown scratch tears the old one
 /// down and mounts a fresh terminal that runs the new program, all in one store call.
 #[gpui_kit::test]
