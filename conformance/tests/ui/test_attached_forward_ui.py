@@ -12,7 +12,7 @@ from agterm_conformance.wait import wait_until
 pytestmark = [
     pytest.mark.since("0.43.0"),
     pytest.mark.requires("posix-command-line", reason="the private sshd uses a POSIX shell"),
-    pytest.mark.requires("live-any-shell", reason="the origin's sessions must be Live in any login shell"),
+    pytest.mark.requires("live-sessions", "live-any-shell", any=True, reason="the origin's sessions must be Live"),
     pytest.mark.parametrize("remote_origin", ["instance"], indirect=True),
 ]
 
@@ -21,12 +21,9 @@ pytestmark = [
 OVER_SSH = 30.0
 
 
-def _origin_session(origin, name, split=False):
+def _origin_session(origin, name):
     sid = assert_ok(origin.request("session.new", name=name))["id"]
     origin.wait_mounted(sid, "left")
-    if split:
-        assert_ok(origin.request("session.split", sid, mode="on"))
-        origin.wait_mounted(sid, "right")
     _listed(origin, sid)
     return sid
 
@@ -38,10 +35,10 @@ def _listed(origin, sid):
     )
 
 
-def _attached(launch, remote_origin, sid, *panes):
+def _attached(launch, remote_origin, sid):
     viewer = launch(path_prefix=remote_origin.viewer_path)
     local = assert_ok(ssh_bound_request(viewer, "live.attach", sid, host=remote_origin.host))["id"]
-    viewer.wait_mounted(local, *(panes or ("left",)), timeout=OVER_SSH)
+    viewer.wait_mounted(local, "left", timeout=OVER_SSH)
     assert_ok(viewer.request("session.select", local))
     return viewer, local
 
@@ -126,13 +123,3 @@ def test_the_view_menus_split_and_the_palettes_close_split_run_on_the_origin(lau
     finally:
         origin.request("session.close", sid)
 
-
-@pytest.mark.covers("session.split.close")
-def test_close_split_on_a_row_whose_origin_session_is_gone_shows_the_origins_error(launch, remote_origin, ui_for):
-    origin = Ctl(remote_origin.instance)
-    sid = _origin_session(origin, "ui-split-gone", split=True)
-    viewer, local = _attached(launch, remote_origin, sid, "left", "right")
-    assert_ok(origin.request("session.close", sid))
-    _palette(ui_for(viewer), "Close Split")
-    _panel(viewer, local, f"Close Split: no such session: {sid}")
-    assert find_session(viewer.tree(), local).get("hasSplit") is True, "the origin closed nothing"

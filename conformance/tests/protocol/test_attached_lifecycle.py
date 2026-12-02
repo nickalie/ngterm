@@ -309,7 +309,9 @@ def test_a_split_the_origin_adds_after_the_attach_shows_here_and_leaves_the_focu
         remote_viewer.wait_mounted(local, "right", timeout=OVER_SSH)
         node = find_session(remote_viewer.tree(), local)
         active = {surface["kind"]: surface.get("active") for surface in node["surfaces"]}
-        assert (node.get("splitFocused"), active["left"], active["right"]) == (False, True, False), node
+        assert (node.get("hasSplit"), node.get("splitFocused"), active["left"], active["right"]) == (
+            True, False, True, False
+        ), node
         assert len(_forwards(remote_origin, "session split", sid, pinned=False)) == before
     finally:
         _close_if_open(remote_viewer, local)
