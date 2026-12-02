@@ -15,17 +15,26 @@
 #   patches, the scripts that build them), so a run over the same sources builds nothing;
 # - `core-tests`: the core's Rust tests on the phone simulator (ngterm-mobile's unit tests and ngterm-ghostty-vt's
 #   tests, through scripts/ios-sim-runner.sh). It needs no XCFramework, so it starts with `core`;
-# - `lint`: scripts/build-ios.sh lint: SwiftLint with its analyzer rules, swift-format, the suppression reasons, Swift
-#   6 with warnings as errors. Its build log is kept as `ios-lint-log` when it fails;
 # - `unit-phone` and `unit-tablet`: scripts/build-ios.sh --device <simulator> unit, the Unit test plan on one
-#   simulator, each on its own Mac. Its profiles, and the phone job's objects that they measure, go to `coverage` as
+#   simulator, each on its own Mac. Its profiles, and the phone job's objects that they measure, go to `lint` as
 #   `ios-unit-coverage-<simulator>`. In one job, the tablet booted after the phone's run on the same Mac in 457 to
 #   590 s (against about 290 s on a fresh Mac, in the `ui` tablet legs). Its simulator's render server took 5.5 GB of
 #   the 7 GB, the Mac stalled for 410 s at a load of 937, and the runner's lease renewal timed out: GitHub cancelled
 #   the job (main runs 46601328292, attempts 1 and 2, and 46654521679);
-# - `coverage`: the Unit plan's line coverage over both simulators' profiles (scripts/ios-coverage.py summarize
-#   --simulators 2, which fails unless both are there), checked against the floors of mobile/ios/coverage-floors.txt;
-#   the coverage summary (Unit.coverage.txt and .json) is kept as `ios-coverage` on every run that wrote it;
+# - `lint`, after the `unit-*` jobs, on one Mac:
+#   - the Unit plan's line coverage over both simulators' profiles (scripts/ios-coverage.py summarize --simulators 2,
+#     which fails unless both are there), checked against the floors of mobile/ios/coverage-floors.txt, when both
+#     `unit-*` jobs passed. The coverage summary (Unit.coverage.txt and .json) is kept as `ios-coverage` on every run
+#     that wrote it;
+#   - scripts/build-ios.sh lint: SwiftLint with its analyzer rules, swift-format, the suppression reasons, Swift 6
+#     with warnings as errors. On a push or a pull request, the analyzer reads only the Swift sources that changed
+#     (build-ios.sh --analyze-since): its build took about 4 min and its analysis of all 800 sources about 25 min
+#     (main, 2026-11-27). The nightly run, a run by hand and the release analyze every source. Its build log is kept
+#     as `ios-lint-log` when it fails;
+#   - scripts/build-ios.sh archive, an unsigned Release archive for devices, checked to hold no NgtermCoreFakes symbol
+#     (the fake core is for Debug builds only), to answer the export compliance question, and to carry a privacy
+#     manifest that covers the required-reason APIs its binary uses (scripts/ios-privacy-check.sh). The signed
+#     archive, its export and its upload are ios-release.yml's;
 # - `ui`: the UI test plan, in the suite that the trigger selects (see "Suites" below). The full suite is
 #   scripts/build-ios.sh ui, a job per simulator, and the tablet's, the slower, in two shares of the test classes
 #   (--ui-shard, which makes the shares the whole plan). The smoke suite is scripts/build-ios.sh smoke, the smoke set
@@ -43,14 +52,16 @@
 #   the runner's own log (mobile/ios/build/host-diagnostics/: scripts/ci-host-monitor.sh). This job gathers what those
 #   jobs kept into `ios-results` and `ios-failure-diffs`, a directory per job (the jobs' own `ios-results-*` and
 #   `ios-failure-diffs-*` last a day);
-# - `archive`: scripts/build-ios.sh archive, an unsigned Release archive for devices, checked to hold no
-#   NgtermCoreFakes symbol (the fake core is for Debug builds only), to answer the export compliance question, and to
-#   carry a privacy manifest that covers the required-reason APIs its binary uses (scripts/ios-privacy-check.sh). The
-#   signed archive, its export and its upload are ios-release.yml's;
 # - `passed`: the run's one verdict. It needs every job above but `results`, and scripts/ios-legs.py checks that each
 #   passed and that each `ui` leg of the suite wrote its `passed_<leg>` output, since a matrix job's result can read
 #   success with a leg cancelled. Only then does it write the `passed` output that a caller gets (release.yml's
 #   publish checks it).
+#
+# Mac jobs. Each job of a run waits for a Mac of its own, and GitHub's macOS runners are few: a job that waits too
+# long ends as "not acquired by Runner" (6 jobs in 5 runs on 2026-12-02), and a job's median wait was 5 to 26 min. So
+# a run asks for few Macs: the coverage floors (1 min) and the archive (3 min) are steps of `lint`, not jobs, and
+# `lint` waits for the `unit-*` jobs. A push run asks for 7 Macs, at most 5 at the same time (it was 9, and 7). A run
+# whose only failures are jobs that no runner acquired runs them once more (ios-rerun.yml).
 #
 # Every job that builds sets up the same way: the pinned Zig and the libghostty-vt prefix (scripts/build-ghostty-vt.sh,
 # which setup-ios.sh then finds), then the iOS toolchain (scripts/setup-ios.sh: the Rust iOS targets, the phone and
@@ -74,7 +85,7 @@
 #   input is `full` unless it is set to `smoke`), and the release (release.yml calls this workflow with `suite:
 #   full` and publishes only when it passes).
 #
-# The coverage floors come from the Unit plan alone (the `coverage` job), so the two suites check the same floors. A run of
+# The coverage floors come from the Unit plan alone (a step of `lint`), so the two suites check the same floors. A run of
 # one suite does not cancel a run of the other suite on the same ref: a push to main does not stop the nightly run. A
 # full run by hand and the nightly run do not cancel each other either.
 # Because the release runs this workflow, its actions are pinned by commit SHA (the tag in a comment) and no checkout
@@ -266,11 +277,14 @@ jobs:
           cargo test -p ngterm-mobile --lib --target aarch64-apple-ios-sim
           cargo test -p ngterm-ghostty-vt --target aarch64-apple-ios-sim
 
-  lint:
+  unit-phone:
     needs: core
     runs-on: xcode-27
     timeout-minutes: 90
-    steps:
+    env:
+      LEG: unit-phone
+      DEVICE: phone
+    steps: &unit-steps
       - *checkout
       - &rust-toolchain
         name: rust toolchain (rust-toolchain.toml)
@@ -284,30 +298,6 @@ jobs:
         with:
           name: ios-core
           path: mobile/ios/Packages/NgtermCore/Generated
-      - name: lint (SwiftLint and its analyzer rules, swift-format, the suppression reasons)
-        run: scripts/build-ios.sh --prebuilt-core lint
-      - name: upload the lint's build log
-        if: failure() || cancelled()
-        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
-        with:
-          name: ios-lint-log
-          path: mobile/ios/build/lint-analyze.log
-          if-no-files-found: ignore
-
-  unit-phone:
-    needs: core
-    runs-on: xcode-27
-    timeout-minutes: 90
-    env:
-      LEG: unit-phone
-      DEVICE: phone
-    steps: &unit-steps
-      - *checkout
-      - *rust-toolchain
-      - *vendor-restore
-      - *ghostty-vt
-      - *ios-toolchain
-      - *prebuilt-core
       # the Mac's load every 10 s while the tests run (scripts/ci-host-monitor.sh), kept with the runner's own log when
       # the job fails or is cancelled (keep the runner's log, below). The runner kills it with the job's leftovers
       - &host-monitor
@@ -315,10 +305,10 @@ jobs:
         run: nohup scripts/ci-host-monitor.sh mobile/ios/build/host-diagnostics/load.log </dev/null >/dev/null 2>&1 &
       - name: the Unit test plan on the ${{ env.DEVICE }} simulator
         run: scripts/build-ios.sh --prebuilt-core --device "$DEVICE" unit
-      # the paths are those of the derived data's Build/, where the coverage job unpacks them. One job's objects are
-      # enough: both jobs build them from the same sources with the same Xcode, and the coverage job fails when a
+      # the paths are those of the derived data's Build/, where the lint job unpacks them. One job's objects are
+      # enough: both jobs build them from the same sources with the same Xcode, and the coverage step fails when a
       # profile is of another build
-      - name: pack the Unit plan's profiles for the coverage job
+      - name: pack the Unit plan's profiles for the lint job
         run: |
           archive="$PWD/mobile/ios/build/unit-coverage-$DEVICE.tar"
           cd mobile/ios/build/DerivedData/Build
@@ -413,38 +403,6 @@ jobs:
       DEVICE: tablet
     steps: *unit-steps
 
-  # it reads only Xcode's llvm-cov and llvm-profdata, so it needs no toolchain setup and no simulator
-  coverage:
-    needs: [unit-phone, unit-tablet]
-    runs-on: xcode-27
-    timeout-minutes: 30
-    steps:
-      - *checkout
-      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
-        with:
-          pattern: ios-unit-coverage-*
-          path: mobile/ios/build/unit-coverage
-          merge-multiple: true
-      - name: the Unit plan's line coverage over both simulators' profiles, its floors
-        run: |
-          source build/pins.env
-          export DEVELOPER_DIR="/Applications/Xcode_$IOS_XCODE_VERSION.app/Contents/Developer"
-          found="$(xcodebuild -version | head -n1)"
-          [[ "$found" == "Xcode $IOS_XCODE_VERSION" ]] || { echo "$found at $DEVELOPER_DIR, not the pinned Xcode"; exit 1; }
-          mkdir -p mobile/ios/build/DerivedData/Build
-          for archive in mobile/ios/build/unit-coverage/*.tar; do
-            tar -xf "$archive" -C mobile/ios/build/DerivedData/Build
-          done
-          scripts/ios-coverage.py summarize --simulators 2
-          scripts/ios-coverage.py check
-      - name: upload the coverage summary
-        if: always()
-        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
-        with:
-          name: ios-coverage
-          path: mobile/ios/build/Unit.coverage.*
-          if-no-files-found: ignore
-
   ui:
     needs: core
     runs-on: xcode-27
@@ -503,6 +461,82 @@ jobs:
         id: passed
         run: echo "passed_${LEG//-/_}=true" >> "$GITHUB_OUTPUT"
 
+  # after the unit jobs: one Mac does the coverage floors, the lint and the archive (see "Mac jobs" above). Each step
+  # runs when an earlier one failed
+  lint:
+    needs: [core, unit-phone, unit-tablet]
+    if: ${{ !cancelled() && needs.core.result == 'success' }}
+    name: lint, archive, coverage
+    runs-on: xcode-27
+    timeout-minutes: 90
+    steps:
+      - *checkout
+      # the commit a push or a pull request starts from, for the analyzer to read only the Swift sources changed since
+      # it (build-ios.sh --analyze-since). None for a new branch, the nightly run, a run by hand and the release: the
+      # analyzer then reads every source
+      - name: the commit the changes start from
+        id: since
+        if: github.event_name == 'push' || github.event_name == 'pull_request'
+        env:
+          BASE: ${{ github.event_name == 'pull_request' && github.event.pull_request.base.sha || github.event.before }}
+        run: |
+          if [[ "$BASE" =~ ^[0-9a-f]{40}$ && "$BASE" != 0000000000000000000000000000000000000000 ]] &&
+            git fetch --quiet --no-tags --depth=1 origin "$BASE"; then
+            echo "sha=$BASE" >> "$GITHUB_OUTPUT"
+          fi
+      - *rust-toolchain
+      - *vendor-restore
+      - *ghostty-vt
+      - *ios-toolchain
+      - *prebuilt-core
+      # first, as the lint and the archive build into the derived data it reads. It reads only Xcode's llvm-cov and
+      # llvm-profdata
+      - name: the unit jobs' profiles
+        if: ${{ !cancelled() && needs.unit-phone.result == 'success' && needs.unit-tablet.result == 'success' }}
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          pattern: ios-unit-coverage-*
+          path: mobile/ios/build/unit-coverage
+          merge-multiple: true
+      - name: the Unit plan's line coverage over both simulators' profiles, its floors
+        if: ${{ !cancelled() && needs.unit-phone.result == 'success' && needs.unit-tablet.result == 'success' }}
+        run: |
+          source build/pins.env
+          export DEVELOPER_DIR="/Applications/Xcode_$IOS_XCODE_VERSION.app/Contents/Developer"
+          found="$(xcodebuild -version | head -n1)"
+          [[ "$found" == "Xcode $IOS_XCODE_VERSION" ]] || { echo "$found at $DEVELOPER_DIR, not the pinned Xcode"; exit 1; }
+          mkdir -p mobile/ios/build/DerivedData/Build
+          for archive in mobile/ios/build/unit-coverage/*.tar; do
+            tar -xf "$archive" -C mobile/ios/build/DerivedData/Build
+          done
+          status=0
+          scripts/ios-coverage.py summarize --simulators 2 && scripts/ios-coverage.py check || status=$?
+          # the lint and the archive build into the same derived data
+          rm -rf mobile/ios/build/DerivedData
+          exit "$status"
+      - name: lint (SwiftLint and its analyzer rules, swift-format, the suppression reasons)
+        if: ${{ !cancelled() }}
+        env:
+          SINCE: ${{ steps.since.outputs.sha }}
+        run: scripts/build-ios.sh --prebuilt-core ${SINCE:+--analyze-since "$SINCE"} lint
+      - name: upload the lint's build log
+        if: failure() || cancelled()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: ios-lint-log
+          path: mobile/ios/build/lint-analyze.log
+          if-no-files-found: ignore
+      - name: unsigned Release archive, with no fake core
+        if: ${{ !cancelled() }}
+        run: scripts/build-ios.sh --prebuilt-core archive
+      - name: upload the coverage summary
+        if: always()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: ios-coverage
+          path: mobile/ios/build/Unit.coverage.*
+          if-no-files-found: ignore
+
   # what the unit-* and ui jobs kept, under the names a run of one job gave them
   results:
     needs: [unit-phone, unit-tablet, ui]
@@ -529,23 +563,9 @@ jobs:
           path: ios-failure-diffs/
           if-no-files-found: ignore
 
-  archive:
-    needs: core
-    runs-on: xcode-27
-    timeout-minutes: 90
-    steps:
-      - *checkout
-      - *rust-toolchain
-      - *vendor-restore
-      - *ghostty-vt
-      - *ios-toolchain
-      - *prebuilt-core
-      - name: unsigned Release archive, with no fake core
-        run: scripts/build-ios.sh --prebuilt-core archive
-
   # the run's one verdict: each job passed, and each leg of the suite wrote its output (scripts/ios-legs.py)
   passed:
-    needs: [core, core-tests, lint, unit-phone, unit-tablet, coverage, ui, archive]
+    needs: [core, core-tests, lint, unit-phone, unit-tablet, ui]
     if: ${{ !cancelled() }}
     runs-on: ubuntu-26.04
     timeout-minutes: 10

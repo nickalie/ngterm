@@ -1907,11 +1907,15 @@ already holds changes no file, so the path-filtered workflows don't start on it.
 - `ios.yml` (path-filtered to the mobile core, the crates under it, `mobile/ios/`, the shared fonts and the iOS
   scripts and pins), on the `xcode-27` image: `core` builds the core's XCFramework and
   bindings once (main caches them by their inputs) and `core-tests` runs the core's Rust tests in the phone simulator; then,
-  side by side over that core, `lint` (`scripts/build-ios.sh lint`), `unit-phone` and `unit-tablet` (`build-ios.sh
-  --device <simulator> unit`: the Unit plan on one simulator, each on its own Mac, because a second simulator boot on
-  one Mac stalled it until GitHub cancelled the job), then `coverage` (`ios-coverage.py summarize --simulators 2` and
-  `check`: the coverage floors over both jobs' profiles), the UI legs of the suite and `archive` (`build-ios.sh archive`,
-  unsigned); `results` gathers the result bundles and the failed snapshots' images of the test jobs that failed;
+  side by side over that core, `unit-phone` and `unit-tablet` (`build-ios.sh --device <simulator> unit`: the Unit plan
+  on one simulator, each on its own Mac, because a second simulator boot on one Mac stalled it until GitHub cancelled
+  the job) and the UI legs of the suite; after the unit jobs, `lint` does on one Mac the coverage floors
+  (`ios-coverage.py summarize --simulators 2` and `check` over both jobs' profiles), `build-ios.sh lint` and
+  `build-ios.sh archive` (unsigned). Each job waits for a Mac of its own and GitHub's are few, so a run asks for few:
+  a push run asks for 7 Macs, at most 5 at the same time. On a push or a pull request the lint's analyzer reads only
+  the Swift sources that changed (`build-ios.sh --analyze-since`), and every source in the full suite. When the only
+  failed jobs of a run's first attempt are jobs that no runner acquired, `ios-rerun.yml` runs them once more
+  (`scripts/ios-rerun.py`); `results` gathers the result bundles and the failed snapshots' images of the test jobs that failed;
   `passed` (`scripts/ios-legs.py`) is the run's one verdict: it checks that every job and every UI leg of the suite
   passed and writes the `passed` output that `release.yml`'s publish checks.
   The trigger selects the suite of the UI legs:
@@ -1923,9 +1927,9 @@ already holds changes no file, so the path-filtered workflows don't start on it.
 
   The two suites have the same other jobs and the same gate: a UI test that passes only on its retry fails its
   leg. The coverage floors come from the Unit plan alone, so each push checks them. A run of one suite does not
-  cancel a run of the other suite. A push takes about 35 min when main has the core of its inputs in the cache, and
-  about 50 min when `core` builds it: then `lint`, about 30 min, is the longest job. A full run
-  takes about 60 to 80 min.
+  cancel a run of the other suite, and a full run by hand and the nightly run do not cancel each other. A push takes
+  about 35 min when main has the core of its inputs in the cache, and about 50 min when `core` builds it. A full run
+  takes about 60 to 90 min: there `lint` analyzes every source, about 30 min after the unit jobs.
 
   ```sh
   gh workflow run ios --ref main                      # the full suite by hand, on main's head (-f suite=smoke: the smoke set)

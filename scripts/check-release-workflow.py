@@ -655,8 +655,8 @@ def self_test():
                       value="${{ jobs.results.outputs.passed }}"))
     called_caught("ios-tests: the called workflow's passed: output passed isn't the step output passed",
                   lambda w: w["jobs"]["passed"]["outputs"].update(passed="true"))
-    called_caught("ios-tests: the called workflow's passed doesn't need ['archive']",
-                  lambda w: w["jobs"]["passed"]["needs"].remove("archive"))
+    called_caught("ios-tests: the called workflow's passed doesn't need ['lint']",
+                  lambda w: w["jobs"]["passed"]["needs"].remove("lint"))
     called_caught("ios-tests: the called workflow's passed doesn't need ui",
                   lambda w: w["jobs"]["passed"]["needs"].remove("ui"))
     called_caught("ios-tests: the called workflow's ui: output passed_ui_smoke_tablet isn't the step output",
@@ -671,7 +671,7 @@ def self_test():
     called_caught("ios-tests: ios-legs.py checks smoke legs",
                   lambda w: w["jobs"]["ui"]["strategy"]["matrix"].update(include=w["jobs"]["ui"]["strategy"]["matrix"][
                       "include"].replace('"ui-smoke-tablet"', '"ui-smoke-tablet-2"')))
-    called_caught("ios-tests: the called workflow's matrix jobs are ['lint', 'ui']",
+    called_caught("ios-tests: the called workflow's matrix jobs are ['ui', 'lint']",
                   lambda w: w["jobs"]["lint"].update(strategy={"matrix": {"include": [{"leg": "x"}]}}))
     called_caught("ios-tests: the called workflow's matrix jobs are []", lambda w: w["jobs"]["ui"].pop("strategy"))
     called_caught("ios-tests: the called workflow's passed runs no scripts/ios-legs.py",

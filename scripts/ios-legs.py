@@ -50,9 +50,7 @@ def self_test():
             "lint": {"result": "success", "outputs": {}},
             "unit-phone": {"result": "success", "outputs": {}},
             "unit-tablet": {"result": "success", "outputs": {}},
-            "coverage": {"result": "success", "outputs": {}},
             MATRIX_JOB: {"result": "success", "outputs": {output: "true" for output in LEGS[suite].values()}},
-            "archive": {"result": "success", "outputs": {}},
         }
 
     for suite in LEGS:

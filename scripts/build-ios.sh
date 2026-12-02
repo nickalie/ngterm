@@ -25,7 +25,8 @@
 # 8. run the actions, in the order given (default: build):
 #    - lint: the suppression-reason check, SwiftLint (--strict), swift-format (`swift format lint --strict`, with
 #      mobile/ios/.swift-format), and SwiftLint's analyzer rules over a build log; the generated bindings are linted by
-#      none of them. Each runs even when an earlier one failed, and the action fails when any did;
+#      none of them. Each runs even when an earlier one failed, and the action fails when any did. With
+#      --analyze-since REV the analyzer reads only the sources changed since REV (see --analyze-since below);
 #    - build: the app, its tests and its packages for the simulator (Debug);
 #    - test: the Unit and then the UI test plan on the pinned phone and tablet simulators (IOS_SIM_PHONE_NAME and
 #      IOS_SIM_TABLET_NAME, made by setup-ios.sh), one at a time (each plan is built once before any boots; each
@@ -72,6 +73,13 @@
 #                    order, dealt out one by one). The last share is told what the others run and skips it, so a
 #                    class this script doesn't find still runs there, and the N shares are the whole plan.
 #
+#   --analyze-since REV  lint's analyzer reads only the Swift sources that changed since the commit REV, with the
+#                    analyzer rules that check one file at a time: unused_declaration needs every source, else a
+#                    declaration used only from a source left out reads as unused. With no changed source it builds
+#                    nothing. It reads every source with every rule when .swiftlint.yml or build/pins.env (SwiftLint's
+#                    version) changed, or when Git cannot compare REV with HEAD. A push and a pull request run it, the
+#                    nightly run and the release the full analysis.
+#
 # For the shared Mac (scripts/ios-mac-run.sh sets them):
 #   --only CLASS[/METHOD]  the ui action runs only these UI tests (repeat the option for more), as a fix round does;
 #                    smoke takes no --only: its tests are UI_SMOKE_TESTS;
@@ -86,7 +94,8 @@
 #                    (default 8192) of the disk stay free.
 #
 # Usage: scripts/build-ios.sh [--profile release|debug] [--no-xcode] [--prebuilt-core] [--device phone|tablet]
-#                             [--ui-shard K/N] [--only CLASS[/METHOD]]... [lint|build|test|coverage|unit|ui|smoke|archive...]
+#                             [--ui-shard K/N] [--only CLASS[/METHOD]]... [--analyze-since REV]
+#                             [lint|build|test|coverage|unit|ui|smoke|archive...]
 #   --profile   the cargo profile of the archives (default: release)
 #   --no-xcode  stop after step 7, the outputs
 set -euo pipefail
@@ -100,7 +109,8 @@ source "$(dirname "$0")/lib/ios-sim-cache.sh"
 
 usage() {
   die "usage: scripts/build-ios.sh [--profile release|debug] [--no-xcode] [--prebuilt-core] [--device phone|tablet]
-                            [--ui-shard K/N] [--only CLASS[/METHOD]]... [lint|build|test|coverage|unit|ui|smoke|archive...]"
+                            [--ui-shard K/N] [--only CLASS[/METHOD]]... [--analyze-since REV]
+                            [lint|build|test|coverage|unit|ui|smoke|archive...]"
 }
 
 ARGS=("$@") # for the re-run under the build lock
@@ -110,6 +120,7 @@ PREBUILT_CORE=0
 DEVICE=""
 UI_SHARD=""
 ONLY=()
+ANALYZE_SINCE=""
 ACTIONS=()
 while (($#)); do
   case "$1" in
@@ -140,6 +151,11 @@ while (($#)); do
     --only)
       (($# >= 2)) && [[ "$2" =~ ^[A-Za-z_][A-Za-z0-9_]*(/[A-Za-z_][A-Za-z0-9_]*)?$ ]] || usage
       ONLY+=("-only-testing:NgTermUITests/$2")
+      shift 2
+      ;;
+    --analyze-since)
+      (($# >= 2)) && [[ "$2" =~ ^[0-9a-f]{7,64}$ ]] || usage
+      ANALYZE_SINCE="$2"
       shift 2
       ;;
     lint | build | test | coverage | unit | ui | smoke | archive)
@@ -357,8 +373,30 @@ check_suppression_reasons() {
     grep -vE 'swiftlint:disable(:next|:this|:previous)?[[:space:]]+[^-[:space:]].*[[:space:]]-[[:space:]]+[^[:space:]]'
 }
 
+# The analyzer rules of .swiftlint.yml that check one file at a time: all but unused_declaration, which reads every
+# source to find what nothing uses
+file_analyzer_rules() {
+  awk '/^analyzer_rules:/ { list = 1; next }
+    list && /^[[:space:]]*#/ { next }
+    list && /^[[:space:]]+- / { print $2; next }
+    list && /^[^[:space:]]/ { list = 0 }' "$IOS_DIR/.swiftlint.yml" | grep -vx unused_declaration
+}
+
+# Prints each source of $2... that changed since the commit $1, and fails when the analyzer must read them all: the
+# SwiftLint config or version changed, or Git cannot compare $1 with HEAD
+changed_lint_sources() {
+  local since="$1" changed source
+  shift
+  changed="$(git -C "$NATIVE_ROOT" diff --name-only "$since" HEAD --)" || return 1
+  ! grep -qxE 'mobile/ios/\.swiftlint\.yml|build/pins\.env' <<<"$changed" || return 1
+  for source; do
+    ! grep -qxF "${source#"$NATIVE_ROOT/"}" <<<"$changed" || printf '%s\n' "$source"
+  done
+}
+
 action_lint() {
-  local sources=() source failed=() compiled=() log="$BUILD_DIR/lint-analyze.log"
+  local sources=() source failed=() compiled=() log="$BUILD_DIR/lint-analyze.log" changed rule
+  local analyzed=() rules=()
   while IFS= read -r source; do
     sources+=("$source")
     [[ "$(basename "$source")" == Package.swift ]] || compiled+=("$source")
@@ -375,6 +413,31 @@ action_lint() {
   (cd "$IOS_DIR" && xcrun swift-format lint --strict --configuration .swift-format "${sources[@]}") ||
     failed+=(swift-format)
 
+  if [[ -z "$ANALYZE_SINCE" ]]; then
+    lint_analyze || failed+=("${LINT_ANALYZE_FAILED[@]}")
+  elif ! changed="$(changed_lint_sources "$ANALYZE_SINCE" "${compiled[@]}")"; then
+    echo "lint: the analyzer reads every Swift source: the SwiftLint config changed, or no diff to $ANALYZE_SINCE" >&2
+    lint_analyze || failed+=("${LINT_ANALYZE_FAILED[@]}")
+  elif [[ -z "$changed" ]]; then
+    echo "lint: SwiftLint analyzer: no Swift source changed since $ANALYZE_SINCE" >&2
+  else
+    while IFS= read -r source; do analyzed+=("$source"); done <<<"$changed"
+    while IFS= read -r rule; do rules+=(--only-rule "$rule"); done < <(file_analyzer_rules)
+    echo "lint: the analyzer reads the ${#analyzed[@]} Swift sources changed since $ANALYZE_SINCE" >&2
+    lint_analyze || failed+=("${LINT_ANALYZE_FAILED[@]}")
+  fi
+
+  if ((${#failed[@]})); then
+    printf 'lint: FAILED: %s\n' "${failed[@]}" >&2
+    return 1
+  fi
+  echo "lint: passed" >&2
+}
+
+# SwiftLint's analyzer over $compiled built into $log: every source, or only $analyzed with only $rules. Names what
+# failed in LINT_ANALYZE_FAILED
+lint_analyze() {
+  LINT_ANALYZE_FAILED=()
   # the analyzer reads each file's compiler arguments from a build log, so every linted file is compiled into it:
   # touching them makes an incremental build recompile their modules
   echo "lint: SwiftLint analyzer (building)" >&2
@@ -385,22 +448,18 @@ action_lint() {
     # and loading the macro plugins (Swift Testing's) into that process crashed it most runs on Xcode 27.2 ("unowned
     # reference ... already destroyed" expanding one @Suite while another expands): it reads a copy of the log that
     # runs them in the toolchain's plugin server instead (-external-plugin-path), as a build may
-    local server analyzed="$BUILD_DIR/lint-analyze-plugins.log"
+    local server plugins_log="$BUILD_DIR/lint-analyze-plugins.log"
     server="$(xcrun --find swift-plugin-server)"
-    sed -E "s# -plugin-path ([^ ]+)# -external-plugin-path \\1\\#$server#g" "$log" >"$analyzed"
-    (cd "$IOS_DIR" && swiftlint analyze --strict --quiet --compiler-log-path "$analyzed") ||
-      failed+=("SwiftLint analyzer")
+    sed -E "s# -plugin-path ([^ ]+)# -external-plugin-path \\1\\#$server#g" "$log" >"$plugins_log"
+    (cd "$IOS_DIR" && swiftlint analyze --strict --quiet --compiler-log-path "$plugins_log" \
+      ${rules[@]+"${rules[@]}"} ${analyzed[@]+--force-exclude "${analyzed[@]}"}) ||
+      LINT_ANALYZE_FAILED+=("SwiftLint analyzer")
   else
     grep -E ': (error|warning): ' "$log" | sort -u >&2 || tail -n 40 "$log" >&2
     echo "lint: the build failed (log: $log)" >&2
-    failed+=("build for the analyzer")
+    LINT_ANALYZE_FAILED+=("build for the analyzer")
   fi
-
-  if ((${#failed[@]})); then
-    printf 'lint: FAILED: %s\n' "${failed[@]}" >&2
-    return 1
-  fi
-  echo "lint: passed" >&2
+  ((${#LINT_ANALYZE_FAILED[@]} == 0))
 }
 
 action_build() {

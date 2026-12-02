@@ -9,7 +9,8 @@
 #   *.test.js;
 # - the self-test of every scripts/*.py that has one (`--self-test`), the pre-commit hook's test (it needs cargo and
 #   rustfmt), the load monitor's test (scripts/test-ci-host-monitor.sh), the Mac runner's test
-#   (scripts/test-ios-mac-run.sh: rsync, flock, perl and cargo), the smoke set test and the emulator stop's test
+#   (scripts/test-ios-mac-run.sh: rsync, flock, perl and cargo), the smoke set test, the iOS analyzer scope's test
+#   (scripts/test-ios-lint-scope.sh) and the emulator stop's test
 #   (scripts/test-android-emulator-tests.sh).
 #
 # Both are the versions packaging/release/pins.env pins: each release archive is downloaded once into the vendor root
@@ -73,6 +74,8 @@ echo "test: scripts/ios-mac-run.sh"
 scripts/test-ios-mac-run.sh || status=1
 echo "test: the iOS smoke set"
 scripts/test-ios-smoke.sh || status=1
+echo "test: the iOS analyzer's scope"
+scripts/test-ios-lint-scope.sh || status=1
 echo "test: scripts/android-emulator-tests.sh"
 scripts/test-android-emulator-tests.sh || status=1
 exit "$status"
