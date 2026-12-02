@@ -464,10 +464,18 @@ impl Core {
 
 // MARK: - terminate
 
+/// One origin's close in flight, and the rows here that showed its sessions when it was sent.
+struct OriginClose {
+    origin: AttachedOrigin,
+    sessions: Vec<String>,
+    answer: Answer,
+    shown: Vec<(Uuid, String)>,
+}
+
 /// A terminate's origin closes, sent one after another, and what they closed so far.
 struct TerminateRun {
     pending: std::vec::IntoIter<TerminateGroup>,
-    current: Option<(AttachedOrigin, Vec<String>, Answer)>,
+    current: Option<OriginClose>,
     undoable: bool,
     closed: Vec<String>,
     failures: Vec<String>,
@@ -522,16 +530,16 @@ fn run_terminate(core: &mut Core, plan: TerminatePlan) -> Dispatched {
 
 fn step_terminate(core: &mut Core, mut run: TerminateRun) -> Dispatched {
     loop {
-        if let Some((origin, sessions, answer)) = run.current.take() {
-            let Some(result) = take_answer(&answer) else {
-                run.current = Some((origin, sessions, answer));
+        if let Some(close) = run.current.take() {
+            let Some(result) = take_answer(&close.answer) else {
+                run.current = Some(close);
                 return Dispatched::Pending {
                     after: POLL,
                     resume: Box::new(move |core: &mut Core| step_terminate(core, run)),
                 };
             };
-            let outcome = terminate_forward(&run, sessions.clone()).outcome(&result, &origin.host);
-            core.finish_origin_close(&mut run, &origin, &sessions, outcome);
+            let outcome = terminate_forward(&run, close.sessions.clone()).outcome(&result, &close.origin.host);
+            core.finish_origin_close(&mut run, &close, outcome);
             continue;
         }
         let Some(group) = run.pending.next() else {
@@ -539,7 +547,18 @@ fn step_terminate(core: &mut Core, mut run: TerminateRun) -> Dispatched {
         };
         let forward = terminate_forward(&run, group.sessions.clone());
         match ask(core, &group.origin, &forward) {
-            Some(answer) => run.current = Some((group.origin, group.sessions, answer)),
+            Some(answer) => {
+                let shown = core
+                    .attached_rows(&group.origin)
+                    .map(|(_, row, session)| (row, session))
+                    .collect();
+                run.current = Some(OriginClose {
+                    origin: group.origin,
+                    sessions: group.sessions,
+                    answer,
+                    shown,
+                });
+            }
             None => run.failures.push("invalid host".to_owned()),
         }
     }
@@ -572,13 +591,7 @@ fn terminate_reply(run: &TerminateRun) -> Response {
 }
 
 impl Core {
-    fn finish_origin_close(
-        &mut self,
-        run: &mut TerminateRun,
-        origin: &AttachedOrigin,
-        sessions: &[String],
-        outcome: AttachedOutcome,
-    ) {
+    fn finish_origin_close(&mut self, run: &mut TerminateRun, close: &OriginClose, outcome: AttachedOutcome) {
         let reply = match failure(outcome) {
             Ok(reply) => reply,
             Err(reason) => return run.failures.push(reason),
@@ -586,10 +599,19 @@ impl Core {
         let result = reply.result.as_ref();
         let ended: HashSet<String> = result
             .and_then(|result| result.closed.clone())
-            .unwrap_or_else(|| sessions.to_vec())
+            .unwrap_or_else(|| close.sessions.clone())
             .into_iter()
             .collect();
-        run.closed.extend(self.close_attached_rows(&ended, origin));
+        let closed_here = self.close_attached_rows(&ended, &close.origin);
+        // the origin's `ended` frame may have closed a row before this reply came
+        let closed_by_ended = close
+            .shown
+            .iter()
+            .filter(|(row, session)| ended.contains(session) && self.library().held_session(*row).is_none())
+            .map(|(row, _)| uuid_string(*row))
+            .filter(|row| !closed_here.contains(row));
+        run.closed.extend(closed_by_ended.collect::<Vec<_>>());
+        run.closed.extend(closed_here);
         if run.undoable {
             let undoable = result.and_then(|result| result.undoable) == Some(true);
             run.all_undoable = Some(run.all_undoable.unwrap_or(true) && undoable);
@@ -599,20 +621,16 @@ impl Core {
     /// Closes every row here showing a session `origin` reports it ended, in any window, and no other.
     pub(super) fn close_attached_rows(&mut self, ended: &HashSet<String>, origin: &AttachedOrigin) -> Vec<String> {
         let mut by_window: Vec<(Uuid, HashSet<Uuid>)> = Vec::new();
-        let windows: Vec<Uuid> = self.library().windows().iter().map(|window| window.id).collect();
-        for (window, store) in windows
-            .into_iter()
-            .filter_map(|window| Some((window, self.library().store(window)?)))
+        for (window, row, _) in self
+            .attached_rows(origin)
+            .filter(|(_, _, session)| ended.contains(session))
+            .collect::<Vec<_>>()
         {
-            let ids: HashSet<Uuid> = store
-                .sessions()
-                .filter(|row| {
-                    AttachedOrigin::of(row).is_some_and(|shown| shown.shares(origin) && ended.contains(&shown.session))
-                })
-                .map(Session::id)
-                .collect();
-            if !ids.is_empty() {
-                by_window.push((window, ids));
+            match by_window.iter_mut().find(|(shown, _)| *shown == window) {
+                Some((_, ids)) => {
+                    ids.insert(row);
+                }
+                None => by_window.push((window, HashSet::from([row]))),
             }
         }
         let mut closed = Vec::new();
@@ -622,5 +640,19 @@ impl Core {
             }
         }
         closed
+    }
+
+    /// The window, id and origin session of every row here showing a session of `origin`.
+    fn attached_rows<'a>(&'a self, origin: &'a AttachedOrigin) -> impl Iterator<Item = (Uuid, Uuid, String)> + 'a {
+        self.library().windows().iter().flat_map(move |window| {
+            self.library()
+                .store(window.id)
+                .into_iter()
+                .flat_map(crate::model::AppStore::sessions)
+                .filter_map(move |row| {
+                    let shown = AttachedOrigin::of(row)?;
+                    shown.shares(origin).then(|| (window.id, row.id(), shown.session))
+                })
+        })
     }
 }

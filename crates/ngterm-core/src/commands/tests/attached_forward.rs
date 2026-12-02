@@ -324,6 +324,33 @@ fn a_terminate_closes_here_only_the_rows_the_origin_reports_closed() {
 }
 
 #[test]
+fn a_terminate_counts_a_row_the_origins_ended_closed_before_its_reply() {
+    const OTHER_SESSION: &str = "0A0B0C0D-0000-0000-0000-00000000000C";
+    let reply = json!({"ok": true, "result": {"closed": [ORIGIN_SESSION]}});
+    let (mut viewer, script) = attached(viewer_with(false), &["layout"], vec![printed(&reply)]);
+    let row = viewer.session;
+    let kept = attached_beside(&mut viewer, "origin", OTHER_SESSION, None);
+    let held = script.replies.lock().unwrap();
+    let mut step = viewer.fixture.core.begin(&ngterm_proto::Request {
+        cmd: Command::Session(SessionCmd::Terminate),
+        target: Some(wire(row)),
+        args: None,
+    });
+    assert!(matches!(step, crate::dispatch::Dispatched::Pending { .. }));
+    let store = viewer.fixture.store_mut().unwrap();
+    assert!(store.close_session(row).is_some() && store.close_session(kept).is_some());
+    drop(held);
+    let response = loop {
+        match step {
+            crate::dispatch::Dispatched::Done(response) => break response,
+            crate::dispatch::Dispatched::Pending { resume, .. } => step = resume(&mut viewer.fixture.core),
+        }
+    };
+    assert!(response.ok, "{response:?}");
+    assert_eq!(response.result.unwrap(), json!({"affected": 1, "closed": [wire(row)]}));
+}
+
+#[test]
 fn a_terminate_the_origin_did_not_confirm_keeps_the_row_and_says_why() {
     let (mut viewer, _script) = attached(
         viewer_with(true),
