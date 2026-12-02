@@ -19,11 +19,7 @@ use crate::model::{CatalogScratchMark, RemoteOrigin, Session};
 
 /// Why `row` cannot show its origin's scratch; `None` when the request may go to the origin.
 pub(super) fn refusal(core: &Core, row: &Session, origin: &AttachedOrigin) -> Option<String> {
-    let connected = core
-        .remote
-        .viewer
-        .client(row.id())
-        .is_some_and(|client| client.link_speaks("layout"));
+    let connected = core.origin_link_speaks(row.id(), "layout");
     // a dropped stream keeps the last layout, which no longer says the origin can show a scratch here
     let layout = row.remote_presentation()?.layout.as_ref().filter(|_| connected);
     match layout {
@@ -48,11 +44,34 @@ pub(super) fn forward(args: &Args, origin: &AttachedOrigin) -> AttachedForward {
     }
 }
 
-/// The origin and the layout's scratch of an attached row, `None` for any other row and while the layout names no
-/// scratch it can show here.
-fn followed(row: &Session) -> Option<(&RemoteOrigin, Option<Uuid>, bool)> {
+/// Where an attached row's origin runs its scratch: the origin, and whether it is headless.
+#[derive(Clone)]
+struct ScratchOrigin {
+    origin: RemoteOrigin,
+    headless: bool,
+}
+
+impl ScratchOrigin {
+    /// The daemon the origin's scratch `identity` runs under there (upstream's `RemoteBinding.scratchDaemon(for:)`).
+    fn daemon(&self, identity: Uuid) -> String {
+        let peer = self.origin.endpoint.peer();
+        if self.headless {
+            super::peer::scratch_daemon_name(peer, identity)
+        } else {
+            super::peer::daemon_name(peer, identity)
+        }
+    }
+}
+
+/// The origin and the layout's scratch of an attached row, and whether the origin shows that scratch. `None` for any
+/// other row and while the layout carries no `scratchShown` (an older origin); the identity is `None` while the origin
+/// runs no scratch.
+fn followed(row: &Session) -> Option<(ScratchOrigin, Option<Uuid>, bool)> {
     let state = row.remote_presentation().filter(|state| !state.binding.catalog_owned)?;
-    let origin = state.binding.origin.as_ref()?;
+    let origin = ScratchOrigin {
+        origin: state.binding.origin.clone()?,
+        headless: state.binding.origin_headless,
+    };
     let layout = state.layout.as_ref()?;
     Some((origin, layout.scratch, layout.scratch_shown?))
 }
@@ -71,7 +90,6 @@ impl Core {
         let Some((origin, identity, shown)) = followed(row) else {
             return;
         };
-        let origin = origin.clone();
         let replaced = row.catalog_scratch.map(|mark| mark.identity) != identity
             || (identity.is_none() && row.scratch_surface.is_present());
         if replaced {
@@ -126,9 +144,10 @@ impl Core {
 
     /// The attach of the origin's scratch `identity` under this row's key `client`, which never claims the lead, as the
     /// origin's own scratch client does not (upstream's `scratchAttach`).
-    fn origin_scratch_attach(&mut self, origin: &RemoteOrigin, identity: Uuid, client: Uuid) -> String {
+    fn origin_scratch_attach(&mut self, scratch: &ScratchOrigin, identity: Uuid, client: Uuid) -> String {
         let lead = LeadAttachment::new(false);
-        let daemon = super::peer::daemon_name(origin.endpoint.peer(), identity);
+        let daemon = scratch.daemon(identity);
+        let origin = &scratch.origin;
         let label = PaneLabel {
             session: "scratch",
             pane: "left",
@@ -146,17 +165,28 @@ impl Core {
     }
 
     /// Row `session`'s origin scratch attach ended while the layout still lists that scratch (upstream's
-    /// `originScratchStopped`): its screen and shown state stay, and it waits to attach again. `None` for a row whose
+    /// `originScratchStopped`): its screen and shown state stay, and it waits to attach again. False for a row whose
     /// scratch is not its origin's or whose layout no longer has that scratch, which then closes as any scratch does.
-    pub(crate) fn origin_scratch_stopped(&mut self, session: Uuid) -> Option<()> {
-        let row = self.library().held_session(session)?;
-        let (_, listed, _) = followed(row)?;
-        row.catalog_scratch.filter(|mark| Some(mark.identity) == listed)?;
-        let client = row.origin_scratch_client.filter(|_| row.scratch_surface.is_present())?;
-        let host = row.remote_host()?.to_owned();
+    pub(crate) fn origin_scratch_stopped(&mut self, session: Uuid) -> bool {
+        let Some(row) = self.library().held_session(session) else {
+            return false;
+        };
+        let Some((_, listed, _)) = followed(row) else {
+            return false;
+        };
+        if row.catalog_scratch.map(|mark| mark.identity) != listed || listed.is_none() {
+            return false;
+        }
+        let (Some(client), Some(host)) = (row.origin_scratch_client, row.remote_host()) else {
+            return false;
+        };
+        if !row.scratch_surface.is_present() {
+            return false;
+        }
+        let host = host.to_owned();
         let now = (self.remote.clock)();
         self.remote.viewer.reconnects.wait(client, session, &host, false, now);
-        Some(())
+        true
     }
 
     /// Whether `pane` is row `session`'s key for its origin's scratch.
@@ -181,7 +211,6 @@ impl Core {
         if listed != Some(mark.identity) || !row.scratch_surface.is_present() {
             return false;
         }
-        let origin = origin.clone();
         let command = self.origin_scratch_attach(&origin, mark.identity, client);
         let Some(store) = self.library_mut().store_for_session_mut(session) else {
             return false;

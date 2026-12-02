@@ -655,8 +655,9 @@ impl Core {
     }
 
     /// Parks row `session`'s remote window scratch whose current attach ended while the catalog still lists it (upstream's
-    /// `catalogScratchStopped`): its screen and shown state stay, and the next answered probe attaches it again. False
-    /// for any other scratch, which keeps its own close.
+    /// `catalogScratchStopped`), or an attached row's origin scratch while the origin's layout lists it
+    /// ([`Core::origin_scratch_stopped`]): its screen and shown state stay, and it attaches again. False for any other
+    /// scratch, which keeps its own close.
     pub(crate) fn catalog_scratch_stopped(&mut self, session: Uuid) -> bool {
         let Some(found) = self.library.held_session(session) else {
             return false;
@@ -668,7 +669,7 @@ impl Core {
             .remote_presentation()
             .is_some_and(|state| state.binding.catalog_owned)
         {
-            return self.origin_scratch_stopped(session).is_some();
+            return self.origin_scratch_stopped(session);
         }
         let host = found.remote_host().map(str::to_owned);
         let listed = self.listed_scratch(session).map(|(pane, _)| pane.identity);

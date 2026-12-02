@@ -283,6 +283,15 @@ pub fn daemon_name(peer: RemotePeer, identity: Uuid) -> String {
     }
 }
 
+/// The daemon `peer`'s headless server names its scratch `identity` after.
+#[must_use]
+pub fn scratch_daemon_name(peer: RemotePeer, identity: Uuid) -> String {
+    match peer {
+        RemotePeer::Ngterm => crate::live::scratch_daemon_name(identity),
+        RemotePeer::Agterm => format!("{}{}", agterm::SCRATCH_PREFIX, identity.simple()),
+    }
+}
+
 /// The origin pane identity an origin daemon's name encodes, whichever app named it; `None` for any other name.
 #[must_use]
 pub fn origin_pane_identity(name: &str) -> Option<Uuid> {
@@ -556,6 +565,8 @@ mod tests {
         assert!(!is_scratch_daemon_name(RemotePeer::Agterm, "agterm-scratch-notes"));
         assert!(!is_daemon_name(RemotePeer::Agterm, &agterm));
         assert_eq!(origin_pane_identity(&agterm), None);
+        assert_eq!(scratch_daemon_name(RemotePeer::Ngterm, identity), ngterm);
+        assert_eq!(scratch_daemon_name(RemotePeer::Agterm, identity), agterm);
     }
 
     #[test]

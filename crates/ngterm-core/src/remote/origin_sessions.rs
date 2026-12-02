@@ -365,12 +365,9 @@ impl Core {
             session,
         };
         let peer = self.remote_row_peer(session, &host);
-        // `session.terminate` came with the respawn kind (#999); an older origin keeps the plain close
-        let terminates = self
-            .remote
-            .viewer
-            .client(session)
-            .is_some_and(|client| client.link_speaks(super::attached_route::RESTART_RESPAWN_KIND));
+        // `session.terminate` came with the respawn kind (#999); an older origin keeps the plain close. ssh reaches the
+        // origin while the stream is down, so the last hello's kinds decide
+        let terminates = self.origin_speaks(session, super::attached_route::RESTART_RESPAWN_KIND);
         let answer = if terminates {
             self.ask_origin(&host, peer, &terminate_session_arguments(&origin))
         } else {

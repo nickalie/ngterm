@@ -654,10 +654,10 @@ fn an_ended_session_leaves_the_tree_with_its_companions() {
     assert_eq!(ids(&sessions), [OTHER]);
 }
 
-/// An origin whose session was attached from a third machine answers End Session as a terminate (#999): the
-/// sessions it closed there, the attached session's own included. The phone closes the session as for a plain close.
+/// The phone's End Session sends the plain close. An origin that answers with the sessions it closed (the session and
+/// its companion) makes the phone close each of them.
 #[test]
-fn a_terminate_answer_closes_the_session_on_the_phone() {
+fn an_end_answer_that_lists_the_closed_sessions_closes_them_on_the_phone() {
     let transport = FakeTransport::new();
     let tree = ngterm_core::remote::ssh::tree_tail(ngterm_core::remote::origin::OriginShell::Posix);
     transport.script(

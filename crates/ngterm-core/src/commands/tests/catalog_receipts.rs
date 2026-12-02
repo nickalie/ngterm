@@ -327,7 +327,7 @@ fn a_terminal_command_on_a_page_row_is_a_refused_receipt_that_stays_refused() {
 }
 
 /// Upstream's v0.45.0 `receiptCommands`: restart, Duplicate and Convert as Companion and both kills take an operation id
-/// and answer a receipt, applied for a change and refused with the command's own error.
+/// and answer a receipt: applied for a change, and refused with the command's own error.
 #[test]
 fn the_lifecycle_commands_answer_a_receipt() {
     let mut f = served(1);
@@ -355,25 +355,37 @@ fn the_lifecycle_commands_answer_a_receipt() {
         a.force = Some(true);
         a.pane_id = Some(wire(Uuid::new_v4()));
     });
-    for (cmd, base, op) in [
+    // this fixture realizes no pane and runs no live sessions, so each refuses in its own words
+    let unrealized = "left pane is not realized; nothing was created";
+    let no_live = "live sessions are unavailable in this instance";
+    for (cmd, base, op, error) in [
         (
             Command::Session(SessionCmd::CompanionDuplicate),
             Args::default(),
             "duplicate",
+            unrealized,
         ),
-        (Command::Session(SessionCmd::Restart), pane, "restart"),
-        (Command::Live(LiveCmd::Kill), kill, "kill"),
-        (Command::Live(LiveCmd::KillPane), pinned, "kill-pane"),
+        (
+            Command::Session(SessionCmd::Restart),
+            pane,
+            "restart",
+            "session not realized",
+        ),
+        (Command::Live(LiveCmd::Kill), kill, "kill", no_live),
+        (Command::Live(LiveCmd::KillPane), pinned, "kill-pane", no_live),
     ] {
         let reply = serve(&mut f, cmd, Some(&other), base, op);
         let receipt = receipt_of(&reply).unwrap_or_else(|| panic!("{cmd} answered no receipt: {reply:?}"));
-        let expected = if reply.ok { outcome::APPLIED } else { outcome::REFUSED };
         assert_eq!(
-            (receipt.op_id.as_str(), receipt.outcome.as_str()),
-            (op, expected),
+            (
+                receipt.op_id.as_str(),
+                receipt.outcome.as_str(),
+                receipt.error.as_deref()
+            ),
+            (op, outcome::REFUSED, Some(error)),
             "{reply:?}"
         );
-        assert_eq!(receipt.error, reply.error);
+        assert_eq!(reply.error.as_deref(), Some(error));
     }
 }
 

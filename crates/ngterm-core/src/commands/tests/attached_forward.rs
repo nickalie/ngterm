@@ -396,13 +396,24 @@ fn a_terminate_of_a_local_row_closes_it_as_a_close_does() {
     assert_eq!(empty, failure("session.terminate requires at least one --target"));
 }
 
-/// End Session sends `session close --terminate` to an origin that serves it, and the plain close to an older one.
+/// End Session sends `session close --terminate` to an origin that serves it, also while its stream is down, and the
+/// plain close to an older one.
 #[test]
 fn end_session_terminates_on_an_origin_that_serves_it() {
-    for (kinds, terminates) in [(&["layout", RESTART_RESPAWN_KIND][..], true), (&["layout"], false)] {
+    let respawn = &["layout", RESTART_RESPAWN_KIND][..];
+    for (kinds, dropped, terminates) in [
+        (respawn, false, true),
+        (respawn, true, true),
+        (&["layout"], false, false),
+    ] {
         let reply = json!({"ok": true, "result": {"id": ORIGIN_SESSION, "closed": [ORIGIN_SESSION]}});
         let (mut viewer, script) = attached(viewer_with(false), kinds, vec![printed(&reply)]);
         let (row, window) = (viewer.session, viewer.fixture.window);
+        if dropped {
+            let key = viewer.link().0.borrow().key.unwrap();
+            viewer.fixture.core.viewer_closed(key, "exit 255");
+            viewer.fixture.core.commit();
+        }
         assert!(viewer.fixture.core.begin_end_remote_session(window, row));
         let deadline = std::time::Instant::now() + Duration::from_secs(10);
         while viewer.fixture.store().session(row).is_some() {
@@ -417,7 +428,7 @@ fn end_session_terminates_on_an_origin_that_serves_it() {
         } else {
             &["session", "close", "--target", ORIGIN_SESSION]
         };
-        assert!(carries(&lines[0], words), "{kinds:?}: {}", lines[0]);
+        assert!(carries(&lines[0], words), "{kinds:?} dropped {dropped}: {}", lines[0]);
     }
 }
 
@@ -768,7 +779,10 @@ fn scratch_layout(viewer: &Viewer, scratch: Option<Uuid>, shown: Option<bool>) -
 }
 
 fn with_scratch(scratch: Option<Uuid>, shown: Option<bool>) -> (Viewer, Arc<Script>) {
-    let viewer = viewer_with(false);
+    scratch_of(viewer_with(false), scratch, shown)
+}
+
+fn scratch_of(viewer: Viewer, scratch: Option<Uuid>, shown: Option<bool>) -> (Viewer, Arc<Script>) {
     let layout = scratch_layout(&viewer, scratch, shown);
     let script = Arc::new(Script::default());
     let mut viewer = viewer;
@@ -794,11 +808,39 @@ fn a_shown_origin_scratch_attaches_its_live_session_under_the_rows_own_key() {
     assert!(viewer.fixture.core.live.leads.nonce(client).is_some());
 }
 
+/// Upstream's `RemoteBinding.scratchDaemon(for:)`: a headless origin runs its scratch under its scratch daemon name.
+#[test]
+fn a_headless_origins_scratch_attaches_its_scratch_daemon() {
+    let scratch = Uuid::new_v4();
+    let (viewer, _script) = scratch_of(headless_viewer_built(false), Some(scratch), Some(true));
+    let command = viewer.session().scratch_command.clone().expect("the attach");
+    assert!(
+        command.contains(&crate::live::scratch_daemon_name(scratch)),
+        "{command}"
+    );
+    assert!(!command.contains(&crate::live::daemon_name(scratch)), "{command}");
+}
+
+/// Ends row's origin scratch attach as its terminal's exit does, so it waits to attach again.
+fn stop_origin_scratch(viewer: &mut Viewer) -> Uuid {
+    let client = viewer.session().origin_scratch_client.unwrap();
+    let token = uuid_string(client);
+    let row = viewer.session;
+    let session = viewer.fixture.store_mut().unwrap().session_mut(row).unwrap();
+    session.scratch_command = None;
+    session
+        .scratch_surface
+        .replace(Box::new(ngterm_host::fakes::FakeSurface::new(token.clone())));
+    assert!(viewer.fixture.core.pane_exited(row, &token));
+    client
+}
+
 /// A hidden origin scratch hides here, and a layout without it closes it and forgets the row's key.
 #[test]
 fn the_row_follows_its_origins_scratch_shown_hidden_and_gone() {
     let scratch = Uuid::new_v4();
     let (mut viewer, _script) = with_scratch(Some(scratch), Some(true));
+    let client = viewer.session().origin_scratch_client.expect("the row's key");
     let hidden = scratch_layout(&viewer, Some(scratch), Some(false));
     viewer.frame(json!({"kind": "layout", "layout": hidden}));
     assert!(!viewer.session().scratch_active);
@@ -808,6 +850,73 @@ fn the_row_follows_its_origins_scratch_shown_hidden_and_gone() {
     let row = viewer.session();
     assert_eq!((row.catalog_scratch, row.origin_scratch_client), (None, None));
     assert!(!row.scratch_active && row.scratch_command.is_none());
+    assert!(
+        viewer.fixture.core.live.leads.nonce(client).is_none(),
+        "the lead is forgotten"
+    );
+}
+
+/// A scratch that goes from the layout while its attach waits to reconnect stops waiting.
+#[test]
+fn a_gone_origin_scratch_ends_its_wait_to_attach_again() {
+    let scratch = Uuid::new_v4();
+    let (mut viewer, _script) = with_scratch(Some(scratch), Some(true));
+    let client = stop_origin_scratch(&mut viewer);
+    assert!(viewer.fixture.core.remote.viewer.reconnects.entry(client).is_some());
+    let gone = scratch_layout(&viewer, None, Some(true));
+    viewer.frame(json!({"kind": "layout", "layout": gone}));
+    assert!(viewer.fixture.core.remote.viewer.reconnects.entry(client).is_none());
+    assert!(viewer.fixture.core.live.leads.nonce(client).is_none());
+    assert!(!viewer.session().scratch_surface.is_present());
+}
+
+/// Upstream's `.select` follow-up: `session.scratch --follow` selects the row once its origin answers.
+#[test]
+fn a_followed_scratch_selects_the_row_once_the_origin_answers() {
+    let (mut viewer, script) = with_scratch(None, Some(false));
+    let row = viewer.session;
+    let created = viewer
+        .fixture
+        .send(Command::Session(SessionCmd::New), None, Args::default());
+    let other = super::answered_id(&created).unwrap_or_else(|| panic!("{created:?}"));
+    let ok = printed(&json!({"ok": true, "result": {"id": ORIGIN_SESSION}}));
+    script.replies.lock().unwrap().extend([ok.clone(), ok]);
+    viewer.fixture.store_mut().unwrap().select_session(Some(other));
+    let plain = send(&mut viewer, Command::Session(SessionCmd::Scratch), |a| {
+        a.mode = Some("on".to_owned());
+    });
+    assert!(plain.ok, "{plain:?}");
+    assert_eq!(viewer.fixture.store().selected_session_id(), Some(other));
+    let followed = send(&mut viewer, Command::Session(SessionCmd::Scratch), |a| {
+        a.mode = Some("on".to_owned());
+        a.follow = Some(true);
+    });
+    assert!(followed.ok, "{followed:?}");
+    assert_eq!(viewer.fixture.store().selected_session_id(), Some(row));
+    assert_eq!(script.lines().len(), 2);
+}
+
+/// Upstream's `dropped` case: a dropped stream keeps the last layout, but the scratch is refused as not connected and
+/// nothing reaches the origin.
+#[test]
+fn a_dropped_stream_refuses_the_scratch_as_not_connected() {
+    let (mut viewer, script) = with_scratch(None, Some(false));
+    let key = viewer.link().0.borrow().key.unwrap();
+    viewer.fixture.core.viewer_closed(key, "exit 255");
+    viewer.fixture.core.commit();
+    assert!(viewer.session().remote_presentation().unwrap().layout.is_some());
+    let refused = send(&mut viewer, Command::Session(SessionCmd::Scratch), |a| {
+        a.mode = Some("on".to_owned());
+    });
+    assert_eq!(
+        refused,
+        failure("the session on origin is not connected; the scratch did not change")
+    );
+    assert!(
+        !script.lines().iter().any(|line| line.contains("scratch")),
+        "{:?}",
+        script.lines()
+    );
 }
 
 /// Upstream's `originScratchRefusal` and the scratch forward: `session.scratch` on the row runs once on the origin,
@@ -863,15 +972,8 @@ fn the_scratch_runs_on_the_origin_or_says_why_not() {
 fn a_stopped_origin_scratch_waits_to_attach_again_while_the_origin_lists_it() {
     let scratch = Uuid::new_v4();
     let (mut viewer, _script) = with_scratch(Some(scratch), Some(true));
-    let client = viewer.session().origin_scratch_client.unwrap();
-    let token = uuid_string(client);
+    let client = stop_origin_scratch(&mut viewer);
     let row = viewer.session;
-    let session = viewer.fixture.store_mut().unwrap().session_mut(row).unwrap();
-    session.scratch_command = None;
-    session
-        .scratch_surface
-        .replace(Box::new(ngterm_host::fakes::FakeSurface::new(token.clone())));
-    assert!(viewer.fixture.core.pane_exited(row, &token));
     assert!(viewer.session().scratch_active && viewer.session().scratch_surface.is_present());
     assert!(viewer.fixture.core.remote.viewer.reconnects.entry(client).is_some());
     assert!(viewer.fixture.core.replace_origin_scratch_attachment(row));

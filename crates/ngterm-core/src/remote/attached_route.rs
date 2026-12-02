@@ -60,6 +60,8 @@ pub(super) enum FollowUp {
     NestUnderCreated,
     /// The origin closes its split once its panes are in this row's order.
     CloseSplit,
+    /// The origin's reply, and the row is selected here (`session.scratch --follow`).
+    Select,
 }
 
 /// A `session.terminate` split by where each root runs: one origin close per origin, and the rows closed here as
@@ -164,6 +166,11 @@ fn forward_of(
             return Ok((AttachedForward::Swap { session }, FollowUp::CloseSplit));
         }
         Command::Session(SessionCmd::SplitClose) => AttachedForward::CloseSplit { session },
+        // upstream's `.select` follow-up: `session.scratch --follow` selects the row once the origin did it
+        Command::Session(SessionCmd::Scratch) if args.follow == Some(true) => {
+            return Ok((super::origin_scratch::forward(args, origin), FollowUp::Select));
+        }
+        Command::Session(SessionCmd::Scratch) => super::origin_scratch::forward(args, origin),
         _ => pane_forward(core, request, row, origin)?,
     };
     Ok((forward, FollowUp::Reply))
@@ -231,7 +238,6 @@ fn pane_forward(
                 pane_id,
             })
         }
-        Command::Session(SessionCmd::Scratch) => Ok(super::origin_scratch::forward(args, origin)),
         _ => restore_forward(args, row, origin),
     }
 }
@@ -430,6 +436,12 @@ fn drive_forward(run: ForwardRun) -> Dispatched {
             };
             match run.then {
                 FollowUp::Reply => Dispatched::done(Ok(core.local_result(reply.result, run.row))),
+                FollowUp::Select => {
+                    if let Some(store) = core.library_mut().store_for_session_mut(run.row) {
+                        store.select_session(Some(run.row));
+                    }
+                    Dispatched::done(Ok(core.local_result(reply.result, run.row)))
+                }
                 FollowUp::CloseSplit => {
                     let session = run.origin.session.clone();
                     let close = AttachedForward::CloseSplit { session };
