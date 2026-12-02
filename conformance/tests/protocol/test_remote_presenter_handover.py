@@ -2,7 +2,11 @@
 presents it and the second mirrors it. When the presenter's row, its window or its whole app goes away, the mirror takes
 the presenter role on the stream it already has, with no new ssh to the origin, and the origin lists a presenter again.
 A pick that a headless origin holds for the next presenter then shows on the new presenter; on a desktop origin, which
-takes a pick back into its own window, the next pick shows there."""
+takes a pick back into its own window, the next pick shows there. An app that quits first cancels every pick its
+windows show (upstream's `cancelAllPendingModals` on `willTerminate`), so a held pick it drew ends cancelled on the
+origin instead; the suite's stop is SIGTERM, a quit for some builds and the end of the process for others."""
+
+import signal
 
 import pytest
 from agterm_conformance.match import assert_ok, find_session, presenters_read, session_ids
@@ -75,9 +79,16 @@ def _go_away(how, first, local, window, launch):
         launch.adapter.stop(first.instance)
 
 
+def _quit(how, first):
+    """Whether the presenter's app ran its quit: a process that died of SIGTERM itself never answered its picks."""
+    return how == "app" and first.instance.process.returncode != -signal.SIGTERM
+
+
 @pytest.mark.parametrize("remote_origin", ["instance", "headless"], indirect=True)
 @pytest.mark.parametrize("how", ["row", "window", "app"])
-@pytest.mark.covers("live.attach", "pick.open", "pick.cancel", "field:tree.session.presenters", "field:tree.session.pick")
+@pytest.mark.covers(
+    "live.attach", "pick.open", "pick.result", "pick.cancel", "field:tree.session.presenters", "field:tree.session.pick"
+)
 def test_the_mirror_takes_the_presenter_role_when_the_presenter_goes(remote_origin, launch, how):
     origin = Ctl(remote_origin.instance)
     sid = _origin_session(origin)
@@ -104,6 +115,10 @@ def test_the_mirror_takes_the_presenter_role_when_the_presenter_goes(remote_orig
         assert find_session(second.tree(), mirrored)["presentation"]["state"] == "connected"
         assert len(_presents(remote_origin, sid)) == launches, "the mirror took the role on a new stream"
 
+        if held is not None and _quit(how, first):
+            assert assert_ok(origin.request("pick.result", held)) == {"pick": {"result": "cancelled"}}
+            assert "pick" not in find_session(second.tree(), mirrored)
+            held = None
         if held is None:
             held = assert_ok(origin.request("pick.open", sid, items=ITEMS, prompt="Branch"))["id"]
         _replica(second, mirrored, held)
