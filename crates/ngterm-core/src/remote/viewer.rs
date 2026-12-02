@@ -390,6 +390,10 @@ impl Core {
     pub fn shutdown_remote_presentations(&mut self) {
         self.shutdown_replica_channels();
         self.shutdown_catalogs();
+        // every bridge drains in the same window, so one slow origin does not take the others' time
+        for client in self.remote.viewer.clients.values() {
+            client.close_input();
+        }
         let until = Instant::now() + QUIT_DRAIN;
         for client in self.remote.viewer.clients.values_mut() {
             client.finish(until);

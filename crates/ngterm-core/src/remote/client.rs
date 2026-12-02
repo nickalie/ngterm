@@ -90,6 +90,8 @@ pub trait PresentationLink {
     fn send(&self, line: &[u8]);
     /// Ends the bridge; nothing it reports afterwards is read.
     fn stop(&self);
+    /// Closes the bridge's input on the quit path, so it can end on its own before [`PresentationLink::finish`].
+    fn close_input(&self) {}
     /// Ends the bridge on the quit path: its input closes first, so the lines already sent can reach the origin before
     /// the end, which comes by `until` at the latest.
     fn finish(&self, _until: Instant) {
@@ -345,6 +347,13 @@ impl PresentationClient {
         self.running = false;
         self.retry_at = None;
         self.drop_link();
+    }
+
+    /// Closes the link's input on the quit path ([`PresentationLink::close_input`]).
+    pub fn close_input(&self) {
+        if let Some(link) = self.link.as_deref() {
+            link.close_input();
+        }
     }
 
     /// Stops for good on the quit path, the link given until `until` to take what was sent ([`PresentationLink::finish`]).

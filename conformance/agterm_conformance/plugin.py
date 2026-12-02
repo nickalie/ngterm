@@ -1171,8 +1171,8 @@ def shared_app(adapter: Adapter, request: pytest.FixtureRequest) -> Iterator[Ins
 
 class Launcher:
     """`launch(settings={...})` starts a further instance; `launch.relaunch(ctl)` quits one and starts it again on
-    the same state directory; `launch.serving(ctl)` waits for a `first_run` launch's socket. Every instance still
-    running is stopped at teardown."""
+    the same state directory; `launch.serving(ctl)` waits for a `first_run` launch's socket; `launch.stop(ctl)` stops
+    one instance early, and the teardown then skips it. Every instance still running is stopped at teardown."""
 
     def __init__(self, adapter: Adapter, **options: Any) -> None:
         self.adapter = adapter

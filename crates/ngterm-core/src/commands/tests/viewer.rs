@@ -58,6 +58,9 @@ pub(super) struct LinkState {
     pub(super) sent: Vec<Value>,
     pub(super) stopped: bool,
     pub(super) finished: Option<Instant>,
+    /// The quit calls of every link of the transport, in order: (index of the link, call).
+    quit_calls: Rc<RefCell<Vec<(usize, &'static str)>>>,
+    index: usize,
 }
 
 #[derive(Clone, Default)]
@@ -72,19 +75,32 @@ impl PresentationLink for Link {
         self.0.borrow_mut().stopped = true;
     }
 
+    fn close_input(&self) {
+        let state = self.0.borrow();
+        state.quit_calls.borrow_mut().push((state.index, "close"));
+    }
+
     fn finish(&self, until: Instant) {
-        self.0.borrow_mut().finished = Some(until);
+        let mut state = self.0.borrow_mut();
+        state.quit_calls.borrow_mut().push((state.index, "finish"));
+        state.finished = Some(until);
     }
 }
 
 #[derive(Default)]
-pub(super) struct Transport(pub(super) RefCell<Vec<Link>>, Cell<bool>);
+pub(super) struct Transport(
+    pub(super) RefCell<Vec<Link>>,
+    Cell<bool>,
+    Rc<RefCell<Vec<(usize, &'static str)>>>,
+);
 
 impl PresentationTransport for Transport {
     fn open(&self, argv: &[String], key: LinkKey) -> Box<dyn PresentationLink> {
         let link = Link::default();
         link.0.borrow_mut().argv = argv.to_vec();
         link.0.borrow_mut().key = Some(key);
+        link.0.borrow_mut().quit_calls = self.2.clone();
+        link.0.borrow_mut().index = self.0.borrow().len();
         self.0.borrow_mut().push(link.clone());
         Box::new(link)
     }
@@ -784,6 +800,38 @@ fn the_quit_finishes_each_stream_within_a_bound_and_then_shuts_the_transport_dow
         "{until:?}"
     );
     assert!(viewer.transport.1.get());
+}
+
+/// With several rows, the quit closes the input of every stream before it waits on any, and all of them share one
+/// deadline: one slow origin does not take the drain time of the others, and the quit is bounded once, not per row.
+#[test]
+fn the_quit_closes_every_stream_first_and_gives_all_of_them_one_deadline() {
+    let mut viewer = viewer_with(false);
+    let other = attach(&mut viewer.fixture.core, Some("studio"), Some(ORIGIN_SESSION));
+    assert!(super::answered_id(&other).is_some(), "{other:?}");
+    assert_eq!(viewer.transport.0.borrow().len(), 2);
+    let before = Instant::now();
+    viewer.fixture.core.shutdown_remote_presentations();
+    let calls: Vec<&str> = viewer.transport.2.borrow().iter().map(|(_, call)| *call).collect();
+    assert_eq!(calls, ["close", "close", "finish", "finish"]);
+    let mut links: Vec<usize> = viewer.transport.2.borrow().iter().map(|(link, _)| *link).collect();
+    links[..2].sort_unstable();
+    links[2..].sort_unstable();
+    assert_eq!(links, [0, 1, 0, 1], "each stream is closed and finished once");
+    let finished: Vec<Instant> = viewer
+        .transport
+        .0
+        .borrow()
+        .iter()
+        .map(|link| link.0.borrow().finished.expect("the quit finishes every stream"))
+        .collect();
+    assert_eq!(finished[0], finished[1], "one deadline for all streams");
+    // the quit's drain is 500 ms
+    assert!(
+        finished[0] > before && finished[0] <= before + Duration::from_millis(600),
+        "{:?}",
+        finished[0] - before
+    );
 }
 
 #[test]
