@@ -57,6 +57,7 @@ pub mod link_click;
 pub mod not_live;
 pub mod origin;
 pub mod origin_replies;
+pub(crate) mod origin_scratch;
 pub(crate) mod origin_sessions;
 mod page;
 pub mod page_channel;

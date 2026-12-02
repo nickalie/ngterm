@@ -1159,6 +1159,10 @@ impl Core {
             self.replace_scratch_attachment(entry.session, pane);
             return;
         }
+        if self.is_origin_scratch(entry.session, pane) {
+            self.replace_origin_scratch_attachment(entry.session);
+            return;
+        }
         // a row hidden for undo keeps waiting; finalizing its close lets the next due probe drop it
         let shown = self.library().store_for_session(entry.session).is_some();
         if shown && self.reattach_remote_pane(entry.session, pane, LeadAttachment::new(false), entry.cover) {
@@ -1173,7 +1177,7 @@ impl Core {
     /// Whether the pane `pane` of session `session` still has its terminal, its row in a window or a pending close.
     fn waiting_surface(&self, pane: Uuid, session: Uuid) -> bool {
         let library = self.library();
-        if self.is_catalog_scratch(session, pane) {
+        if self.is_catalog_scratch(session, pane) || self.is_origin_scratch(session, pane) {
             return library
                 .held_session(session)
                 .is_some_and(|found| found.scratch_surface.is_present());

@@ -316,3 +316,45 @@ def test_a_split_the_origin_adds_after_the_attach_shows_here_and_leaves_the_focu
     finally:
         _close_if_open(remote_viewer, local)
         _close_if_open(origin, sid)
+
+
+def _scratch(tree, sid):
+    return next((s for s in find_session(tree, sid)["surfaces"] if s["kind"] == "scratch"), None)
+
+
+def _scratch_shown(tree, sid):
+    scratch = _scratch(tree, sid)
+    return scratch is not None and scratch["visible"]
+
+
+@BOTH_ORIGINS
+@pytest.mark.covers("session.scratch", "field:tree.session.scratchPaneID")
+def test_the_scratch_of_an_attached_row_runs_on_its_origin(remote_origin, remote_viewer):
+    """Upstream's scratch forward and `applyOriginScratch`: `session.scratch` on the row runs once on the origin, the
+    row shows the origin's scratch under a key of its own, and hides it once the origin hides it."""
+    origin = Ctl(remote_origin.instance)
+    sid = _origin_session(origin)
+    local = _attach(remote_viewer, remote_origin, sid)
+
+    def forwards():
+        return [
+            argv
+            for argv in remote_origin.client.invocations()
+            if any("scratch" in word and sid in word for word in argv)
+        ]
+
+    try:
+        before = len(forwards())
+        assert_ok(ssh_bound_request(remote_viewer, "session.scratch", local, mode="on"))
+        assert len(forwards()) == before + 1
+        origin.wait_tree(lambda tree: _scratch_shown(tree, sid), timeout=OVER_SSH)
+        remote_viewer.wait_tree(lambda tree: _scratch_shown(tree, local), timeout=OVER_SSH)
+        remote_viewer.wait_mounted(local, "scratch", timeout=OVER_SSH)
+        origin_scratch = find_session(origin.tree(), sid)["scratchPaneID"]
+        assert _scratch(remote_viewer.tree(), local)["paneID"] != origin_scratch
+        assert_ok(ssh_bound_request(remote_viewer, "session.scratch", local, mode="off"))
+        origin.wait_tree(lambda tree: not _scratch_shown(tree, sid), timeout=OVER_SSH)
+        remote_viewer.wait_tree(lambda tree: not _scratch_shown(tree, local), timeout=OVER_SSH)
+    finally:
+        _close_if_open(remote_viewer, local)
+        _close_if_open(origin, sid)

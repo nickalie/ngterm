@@ -253,6 +253,7 @@ impl Core {
             .store_for_session_mut(id)
             .map(|store| store.follow_cached_layout(layout, id, order))
             .unwrap_or_default();
+        self.apply_origin_scratch(id);
         for local in removed {
             self.close_removed_and_add(local, id);
         }

@@ -920,9 +920,15 @@ impl Core {
     }
 
     /// Hides session `session`'s shown scratch (upstream's `setScratchShown(false)`): a remote window sends
-    /// `session.scratch off` to its server, and the scratch hides here only when the catalog says so.
+    /// `session.scratch off` to its server and an attached row to its origin, and the scratch hides here only when the
+    /// catalog or the origin's layout says so.
     fn hide_scratch(&mut self, window: Uuid, session: Uuid) {
-        if self.library().is_remote_window(window) {
+        let origin_scratch = self
+            .library()
+            .store(window)
+            .and_then(|store| store.session(session))
+            .is_some_and(|row| row.origin_scratch_client.is_some());
+        if self.library().is_remote_window(window) || origin_scratch {
             let args = Args {
                 mode: Some("off".to_owned()),
                 ..Args::default()

@@ -752,3 +752,157 @@ fn a_batch_terminate_sends_every_selected_id_and_closes_only_the_rows_the_origin
     let kept = viewer.fixture.store().session(companion).expect("the companion stays");
     assert_eq!(kept.parent_id(), None);
 }
+
+// MARK: - the origin's scratch
+
+/// The origin's layout naming its scratch `scratch`, shown or hidden there; `None` for an older origin's layout.
+fn scratch_layout(viewer: &Viewer, scratch: Option<Uuid>, shown: Option<bool>) -> Value {
+    let mut layout = json!({"panes": [wire(viewer.origin.0)], "primary": wire(viewer.origin.0), "shown": false});
+    if let Some(scratch) = scratch {
+        layout["scratch"] = json!(wire(scratch));
+    }
+    if let Some(shown) = shown {
+        layout["scratchShown"] = json!(shown);
+    }
+    layout
+}
+
+fn with_scratch(scratch: Option<Uuid>, shown: Option<bool>) -> (Viewer, Arc<Script>) {
+    let viewer = viewer_with(false);
+    let layout = scratch_layout(&viewer, scratch, shown);
+    let script = Arc::new(Script::default());
+    let mut viewer = viewer;
+    viewer.connect_listing(&["layout"], &json!({"layout": layout}));
+    viewer.fixture.core.set_remote_runner(script.clone());
+    (viewer, script)
+}
+
+/// Upstream's `aShownOriginScratchAttachesItsDaemon` and the fix "give each attached row its own key for the origin
+/// scratch": the row shows the origin's scratch through an attach of its live session under a key of the row's own.
+#[test]
+fn a_shown_origin_scratch_attaches_its_live_session_under_the_rows_own_key() {
+    let scratch = Uuid::new_v4();
+    let (viewer, _script) = with_scratch(Some(scratch), Some(true));
+    let row = viewer.session();
+    assert!(row.scratch_active);
+    assert_eq!(row.catalog_scratch.map(|mark| mark.identity), Some(scratch));
+    let client = row.origin_scratch_client.expect("the row's key");
+    assert_ne!(client, scratch);
+    let command = row.scratch_command.as_deref().expect("the attach");
+    assert!(command.contains(&crate::live::daemon_name(scratch)), "{command}");
+    assert_eq!(row.remote_host_for(crate::model::StatusPane::Scratch), Some("origin"));
+    assert!(viewer.fixture.core.live.leads.nonce(client).is_some());
+}
+
+/// A hidden origin scratch hides here, and a layout without it closes it and forgets the row's key.
+#[test]
+fn the_row_follows_its_origins_scratch_shown_hidden_and_gone() {
+    let scratch = Uuid::new_v4();
+    let (mut viewer, _script) = with_scratch(Some(scratch), Some(true));
+    let hidden = scratch_layout(&viewer, Some(scratch), Some(false));
+    viewer.frame(json!({"kind": "layout", "layout": hidden}));
+    assert!(!viewer.session().scratch_active);
+    assert_eq!(viewer.session().catalog_scratch.map(|mark| mark.shown), Some(false));
+    let gone = scratch_layout(&viewer, None, Some(false));
+    viewer.frame(json!({"kind": "layout", "layout": gone}));
+    let row = viewer.session();
+    assert_eq!((row.catalog_scratch, row.origin_scratch_client), (None, None));
+    assert!(!row.scratch_active && row.scratch_command.is_none());
+}
+
+/// Upstream's `originScratchRefusal` and the scratch forward: `session.scratch` on the row runs once on the origin,
+/// and is refused while the stream is down or the origin is too old to show its scratch here; a bad mode is the
+/// dispatcher's own refusal.
+#[test]
+fn the_scratch_runs_on_the_origin_or_says_why_not() {
+    let (mut viewer, script) = with_scratch(None, Some(false));
+    script
+        .replies
+        .lock()
+        .unwrap()
+        .push_back(printed(&json!({"ok": true, "result": {"id": ORIGIN_SESSION}})));
+    let reply = send(&mut viewer, Command::Session(SessionCmd::Scratch), |a| {
+        a.mode = Some("on".to_owned());
+        a.command = Some("htop".to_owned());
+    });
+    assert_eq!(reply.result.unwrap()["id"], json!(wire(viewer.session)));
+    let lines = script.lines();
+    assert_eq!(lines.len(), 1, "{lines:?}");
+    assert!(
+        carries(
+            &lines[0],
+            &["session", "scratch", "on", "--target", ORIGIN_SESSION, "--command=htop"]
+        ),
+        "{lines:?}"
+    );
+    let bad = send(&mut viewer, Command::Session(SessionCmd::Scratch), |a| {
+        a.mode = Some("sideways".to_owned());
+    });
+    assert_eq!(bad, failure("invalid scratch mode: sideways"));
+    assert_eq!(script.lines().len(), 1);
+
+    let (mut old, script) = with_scratch(None, None);
+    let refused = send(&mut old, Command::Session(SessionCmd::Scratch), |_| {});
+    assert_eq!(
+        refused,
+        failure("the ngterm on origin is too old to show its scratch here")
+    );
+    let mut down = viewer_with(false);
+    let refused = send(&mut down, Command::Session(SessionCmd::Scratch), |_| {});
+    assert_eq!(
+        refused,
+        failure("the session on origin is not connected; the scratch did not change")
+    );
+    assert!(script.lines().is_empty());
+    assert!(!old.session().scratch_active && !down.session().scratch_active);
+}
+
+/// Upstream's `originScratchStopped`: an attach that ends while the layout still lists the scratch keeps its screen and
+/// waits to attach again.
+#[test]
+fn a_stopped_origin_scratch_waits_to_attach_again_while_the_origin_lists_it() {
+    let scratch = Uuid::new_v4();
+    let (mut viewer, _script) = with_scratch(Some(scratch), Some(true));
+    let client = viewer.session().origin_scratch_client.unwrap();
+    let token = uuid_string(client);
+    let row = viewer.session;
+    let session = viewer.fixture.store_mut().unwrap().session_mut(row).unwrap();
+    session.scratch_command = None;
+    session
+        .scratch_surface
+        .replace(Box::new(ngterm_host::fakes::FakeSurface::new(token.clone())));
+    assert!(viewer.fixture.core.pane_exited(row, &token));
+    assert!(viewer.session().scratch_active && viewer.session().scratch_surface.is_present());
+    assert!(viewer.fixture.core.remote.viewer.reconnects.entry(client).is_some());
+    assert!(viewer.fixture.core.replace_origin_scratch_attachment(row));
+    let reattached = viewer.session();
+    assert!(!reattached.scratch_surface.is_present() && reattached.scratch_active);
+    let command = reattached.scratch_command.as_deref().expect("a fresh attach");
+    assert!(command.contains(&crate::live::daemon_name(scratch)), "{command}");
+    assert_eq!(reattached.origin_scratch_client, Some(client));
+}
+
+/// Toggle Split over a shown origin scratch hides it on the origin, as upstream's `setScratchShown(false)` does: the
+/// scratch stays shown here until the origin's layout hides it.
+#[test]
+fn the_gui_hides_an_origin_scratch_on_the_origin() {
+    let (mut viewer, script) = with_scratch(Some(Uuid::new_v4()), Some(true));
+    let (window, row) = (viewer.fixture.window, viewer.session);
+    viewer.fixture.store_mut().unwrap().select_session(Some(row));
+    let origin = crate::app_actions::ActionOrigin { window, quick: false };
+    viewer
+        .fixture
+        .core
+        .perform_builtin(origin, crate::keymap::BuiltinAction::ToggleSplit);
+    let deadline = std::time::Instant::now() + Duration::from_secs(10);
+    while script.lines().is_empty() {
+        assert!(std::time::Instant::now() < deadline, "nothing reached the origin");
+        std::thread::sleep(Duration::from_millis(5));
+    }
+    let lines = script.lines();
+    assert!(
+        carries(&lines[0], &["session", "scratch", "off", "--target", ORIGIN_SESSION]),
+        "{lines:?}"
+    );
+    assert!(viewer.session().scratch_active, "shown until the origin hides it");
+}

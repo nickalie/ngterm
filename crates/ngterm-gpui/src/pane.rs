@@ -91,8 +91,8 @@ impl PaneSpec {
 
     /// A local scratch shell running `command` once, in the primary directory, or `home` if that directory exists only
     /// on the remote host. Its start directory is the scratch's first, except for a remote window's server scratch,
-    /// whose directory is the server's. A Live scratch carries its live session's identity `live` as its token, any
-    /// other a fresh one.
+    /// whose directory is the server's. `live` is the token: a Live scratch's live session identity, or an attached
+    /// row's key for its origin's scratch; any other scratch gets a fresh one.
     #[must_use]
     pub fn scratch(
         window: Uuid,

@@ -1,9 +1,9 @@
 //! Requests on a row attached from another machine that run on its origin (upstream's
 //! `ControlServer+AttachedForward.swift`): `session.terminate`, `session.restart`, `live.kill`, `live.kill.pane`,
-//! `session.restore`, `session.companion.convert`, `session.duplicate`, `session.split` and `session.split.close`.
-//! Each runs once through the origin's own `ngtermctl` over ssh, never retried or done here. A request the dispatcher
-//! refuses on its own arguments never leaves this machine; it goes on to the dispatcher, which answers it in its own
-//! words. A pane token must name a pane of the origin's layout.
+//! `session.restore`, `session.scratch` ([`super::origin_scratch`]), `session.companion.convert`, `session.duplicate`,
+//! `session.split` and `session.split.close`. Each runs once through the origin's own `ngtermctl` over ssh, never
+//! retried or done here. A request the dispatcher refuses on its own arguments never leaves this machine; it goes on to
+//! the dispatcher, which answers it in its own words. A pane token must name a pane of the origin's layout.
 //!
 //! A split and its close change nothing here: the origin's next layout frame brings the change
 //! ([`super::layout`]). A duplicate and a convert attach the session the origin created
@@ -90,6 +90,7 @@ pub(crate) fn begin(core: &mut Core, request: &Request) -> Option<Dispatched> {
                 | SessionCmd::Duplicate
                 | SessionCmd::Split
                 | SessionCmd::SplitClose
+                | SessionCmd::Scratch
         ) | Command::Live(LiveCmd::Kill | LiveCmd::KillPane)
     );
     if !forwarded || refuses_arguments(request) {
@@ -106,6 +107,11 @@ pub(crate) fn begin(core: &mut Core, request: &Request) -> Option<Dispatched> {
         .ok()?;
     let row = core.library().store(resolved.window)?.session(resolved.session)?;
     let origin = AttachedOrigin::of(row)?;
+    if request.cmd == Command::Session(SessionCmd::Scratch)
+        && let Some(refusal) = super::origin_scratch::refusal(core, row, &origin)
+    {
+        return Some(Dispatched::done(Err(ControlError::rejected(refusal))));
+    }
     let (plan, then) = match forward_of(core, request, row, &origin) {
         Ok(forward) => forward,
         Err(refusal) => return Some(Dispatched::done(Err(ControlError::rejected(refusal)))),
@@ -124,6 +130,7 @@ fn refuses_arguments(request: &Request) -> bool {
         Command::Session(SessionCmd::Restart) => crate::commands::restart::refuses_arguments(args),
         Command::Session(SessionCmd::Restore) => crate::commands::restore::refuses_arguments(args),
         Command::Session(SessionCmd::Split) => crate::commands::panes::refuses_split_arguments(args),
+        Command::Session(SessionCmd::Scratch) => crate::commands::ToggleMode::parse(args.mode.as_deref()).is_none(),
         _ => false,
     }
 }
@@ -224,6 +231,7 @@ fn pane_forward(
                 pane_id,
             })
         }
+        Command::Session(SessionCmd::Scratch) => Ok(super::origin_scratch::forward(args, origin)),
         _ => restore_forward(args, row, origin),
     }
 }

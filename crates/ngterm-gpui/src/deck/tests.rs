@@ -1981,3 +1981,28 @@ mod overlay_visibility;
 #[cfg(all(feature = "html", target_os = "linux"))]
 mod page_sessions;
 mod restart;
+
+/// An attached row's scratch of its origin carries the row's own key for that attach as its token, so two rows of one
+/// origin session keep apart (upstream's "give each attached row its own key for the origin scratch").
+#[test]
+fn an_origin_scratch_carries_the_rows_own_key() {
+    let mut session = ngterm_core::model::Session::new(ngterm_core::model::SessionSeed {
+        initial_cwd: "/srv".to_owned(),
+        remote_host: Some("box".to_owned()),
+        ..ngterm_core::model::SessionSeed::default()
+    });
+    let client = Uuid::new_v4();
+    session.catalog_scratch = Some(ngterm_core::model::CatalogScratchMark {
+        identity: Uuid::new_v4(),
+        shown: true,
+    });
+    session.origin_scratch_client = Some(client);
+    let launch = ScratchLaunch {
+        command: Some("attach".to_owned()),
+        live: None,
+    };
+    let (spec, seed) = launch.spec(Uuid::new_v4(), Uuid::new_v4(), &mut session, "/local/home");
+    assert_eq!(spec.token, uuid_string(client));
+    assert!(seed.is_none());
+    assert_eq!(session.scratch_cwd, None);
+}

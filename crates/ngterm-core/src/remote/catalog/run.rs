@@ -366,7 +366,7 @@ impl CatalogRowCommands for RowCommands<'_> {
 }
 
 /// A pane's command that says `line` and runs nothing else.
-fn unaddressable(line: &str) -> String {
+pub(crate) fn unaddressable(line: &str) -> String {
     if cfg!(windows) {
         return ViewerRun::Held {
             text: format!("{line}\r\n"),
@@ -664,6 +664,12 @@ impl Core {
         let Some(mark) = found.catalog_scratch else {
             return false;
         };
+        if !found
+            .remote_presentation()
+            .is_some_and(|state| state.binding.catalog_owned)
+        {
+            return self.origin_scratch_stopped(session).is_some();
+        }
         let host = found.remote_host().map(str::to_owned);
         let listed = self.listed_scratch(session).map(|(pane, _)| pane.identity);
         if let Some(host) = host.filter(|_| found.scratch_surface.is_present() && listed == Some(mark.identity)) {

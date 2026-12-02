@@ -309,9 +309,13 @@ pub struct Session {
     /// What this machine keeps about the origin of a session attached from another machine
     /// ([`Session::remote_presentation`]); `None` for a local session. Ephemeral.
     pub(crate) remote_presentation: Option<super::remote_presentation::RemotePresentationState>,
-    /// A remote window's row: the scratch its server runs for the session ([`super::catalog_rows`]), `None` for any
-    /// other row or while the server runs none. Ephemeral.
+    /// A remote window's row: the scratch its server runs for the session ([`super::catalog_rows`]); a row attached from
+    /// another machine: its origin's scratch once the origin's layout offers it. `None` for any other row or while the
+    /// server or origin runs none. Ephemeral.
     pub catalog_scratch: Option<CatalogScratchMark>,
+    /// A row attached from another machine: this row's own key for its attach of the origin's scratch, which
+    /// `catalog_scratch` names then (`crate::remote::origin_scratch`). Ephemeral.
+    pub origin_scratch_client: Option<Uuid>,
     /// A remote window's row: its unacked mail per pane identity, as its server's catalog last listed it. Ephemeral.
     pub(crate) catalog_mail: std::collections::HashMap<Uuid, usize>,
 }
@@ -416,6 +420,7 @@ impl Session {
             remote_overlays: super::remote_overlay::RemoteOverlays::default(),
             remote_presentation: None,
             catalog_scratch: None,
+            origin_scratch_client: None,
             catalog_mail: std::collections::HashMap::new(),
         }
     }

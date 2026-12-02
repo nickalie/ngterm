@@ -67,6 +67,8 @@ Linux build unless it names another OS.
 - Another extension beyond upstream: a viewer makes and ends another machine's sessions, where upstream's only attaches
   and detaches. Attach Remote's picker offers New Session, also when the machine has nothing to attach, and
   an attached row's menu has New Session on HOST and End Session on HOST… (`crates/ngterm-core/src/remote/origin_sessions.rs`).
+  End Session sends `session close --terminate` to an origin that serves it, so a session that origin attached from
+  a third machine ends there too.
 - Another extension beyond upstream, in an order that is the user's choice (2026-11-19): Attach Remote's picker
   starts with Attach All, then New Session, then the sessions, so Enter on an untouched picker attaches all. Attach All
   shows whenever the machine lists a session; with all of them attached here it attaches nothing and shows no error.

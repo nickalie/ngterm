@@ -1586,11 +1586,13 @@ struct ScratchLaunch {
 }
 
 impl ScratchLaunch {
-    /// The scratch's spec in `session`, and the seed a Live scratch starts from.
+    /// The scratch's spec in `session`, and the seed a Live scratch starts from. An attached row's scratch of its
+    /// origin carries the row's own key for that attach.
     fn spec(self, window: Uuid, workspace: Uuid, session: &mut Session, home: &str) -> (PaneSpec, Option<LaunchSeed>) {
         let (identity, seed) = self.live.unzip();
+        let token = identity.or(session.origin_scratch_client);
         (
-            PaneSpec::scratch(window, workspace, session, home, self.command, identity),
+            PaneSpec::scratch(window, workspace, session, home, self.command, token),
             seed,
         )
     }
