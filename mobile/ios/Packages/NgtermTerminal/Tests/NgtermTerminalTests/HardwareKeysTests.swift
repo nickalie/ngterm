@@ -92,7 +92,7 @@ internal struct HardwareKeysTests {
         let rig = TerminalRig(clipboard: nil)
         let down = Self.stroke(.keyboardDownArrow, [], "UIKeyInputDownArrow")
         #expect(rig.view.keyDown(down))
-        try await Task.sleep(for: .milliseconds(700))
+        await Eventually.until { Self.keys(rig.inputs).filter { $0.action == .repeat }.count >= 2 }
         #expect(rig.view.keyUp(down))
         let actions = Self.keys(rig.inputs).map(\.action)
         #expect(actions.first == .press)

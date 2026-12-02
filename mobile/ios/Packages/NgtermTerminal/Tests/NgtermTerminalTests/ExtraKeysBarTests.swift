@@ -199,10 +199,10 @@ internal struct ExtraKeysBarTests {
         #expect(Self.sent(rig) == ["arrow_left"], "a tap's hold and repeat stop as it lifts")
 
         Self.send(.touchDown, from: left)
-        try await Task.sleep(for: .milliseconds(250))
+        await Eventually.until { Self.sent(rig).count >= 2 }
         let held = Self.sent(rig).count
         #expect(held >= 2, "the hold acted before the lift: \(Self.sent(rig))")
-        try await Task.sleep(for: .milliseconds(450))
+        await Eventually.until { Self.sent(rig).count >= held + 2 }
         #expect(Self.sent(rig).count >= held + 2, "it repeats while held: \(Self.sent(rig))")
         Self.send(.touchUpInside, from: left)
         let lifted = Self.sent(rig).count
@@ -238,9 +238,9 @@ internal struct ExtraKeysBarTests {
 
         // once its hold acted, the arrow repeats as the finger drifts on it, and stops as it leaves the key
         bar.touch(.downArrow)
-        try await Task.sleep(for: .milliseconds(250))
+        await Eventually.until { Self.sent(rig).count >= 2 }
         bar.drag(.downArrow, travel: ExtraKeysBar.slop * 3, onKey: true)
-        try await Task.sleep(for: .milliseconds(400))
+        await Eventually.until { Self.sent(rig).count >= 4 }
         let downs = Self.sent(rig).count
         #expect(downs >= 4, "the held arrow acted and repeats: \(Self.sent(rig))")
         bar.drag(.downArrow, travel: ExtraKeysBar.slop * 6, onKey: false)

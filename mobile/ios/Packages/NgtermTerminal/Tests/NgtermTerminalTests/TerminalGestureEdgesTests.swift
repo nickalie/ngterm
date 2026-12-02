@@ -9,20 +9,7 @@ import UIKit
 @MainActor
 @Suite("gestures at their edges")
 internal struct TerminalGestureEdgesTests {
-    // how often a wait looks at its condition, and how many times (about 10 s on an idle simulator)
-    private static let stepMilliseconds = 20
-    private static let looks = 500
     private static let middleButton = 3
-
-    // waits for `condition`, failing the test when it doesn't come
-    private static func until(_ condition: () -> Bool) async throws {
-        var looked = 0
-        while !condition(), looked < looks {
-            looked += 1
-            try await Task.sleep(for: .milliseconds(stepMilliseconds))
-        }
-        try #require(condition(), "timed out waiting")
-    }
 
     // the rows of the wheel turns a fake pane took
     private static func turns(_ inputs: [FakeInput]) -> [Int32] {
@@ -61,7 +48,7 @@ internal struct TerminalGestureEdgesTests {
         rig.view.gestures.pan(.began, at: point, translation: .zero, velocity: .zero)
         rig.view.gestures.pan(.ended, at: point, translation: .zero, velocity: CGPoint(x: 0, y: velocity))
         #expect(rig.view.pointer.isFlinging)
-        try await Self.until { !rig.view.pointer.isFlinging }
+        await Eventually.until { !rig.view.pointer.isFlinging }
         let turns = Self.turns(rig.inputs)
         #expect(turns.count > 1, "a turn per row as the fling goes")
         #expect(turns.allSatisfy { $0 > 0 })

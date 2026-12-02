@@ -7,9 +7,8 @@ import Testing
 /// and some calls run in tasks of their own.
 @MainActor
 internal enum Wait {
-    // how often a condition is looked at, and for how long: 10 s ran out on a phone under the load of its boot (ios
-    // run 46879582955)
     private static let stepMilliseconds = 2
+    // 10 s ran out on a phone under the load of its boot (ios run 46879582955)
     private static let limitSeconds = 40
     // how many turns the main actor gets once the events are in, for what they started
     private static let turns = 10
