@@ -19,6 +19,7 @@ from agterm_conformance.wait import wait_until
 REPORT_PWD = "printf '\\033]7;file://localhost%s\\007' \"$PWD\""
 # `#` for root, as in CI's container
 PROMPT = r"[$#] "
+OVER_SSH = 30.0
 
 
 def _stderr_into(lines, command, path):
@@ -147,50 +148,77 @@ def test_a_chord_in_the_scratch_gets_its_directory_and_the_palette_keeps_the_pri
     assert find_session(ctl.tree(), sid)["cwd"] == os.fspath(primary)
 
 
+def _scratch_lead(tree, sid):
+    scratch = next((s for s in find_session(tree, sid)["surfaces"] if s["kind"] == "scratch"), None)
+    return (scratch or {}).get("lead")
+
+
 @pytest.mark.since("0.42.1")
 @pytest.mark.requires(
     "posix-command-line",
     reason="the remote origin's sshd is POSIX only, and a Windows viewer runs a remote pane through viewer-run",
 )
 @pytest.mark.requires("live-any-shell", reason="the origin's session must be Live in any login shell")
-@pytest.mark.covers("session.scratch", "field:tree.session.scratchCwd", "ui:scratch-toggle")
-def test_an_attached_sessions_scratch_is_a_local_shell(adapter, remote_origin, remote_viewer, ui_for, tmp_path):
-    # upstream #981: the scratch of an attached session starts in its directory when that exists here, else in home,
-    # and a chord typed in it names no host; one run for the primary pane keeps the origin's host
+@pytest.mark.covers("session.scratch", "field:tree.session.scratchCwd", "ui:scratch-toggle", "ui:pane-lead-cover-{pane}")
+def test_an_attached_sessions_scratch_is_the_origins_scratch(adapter, remote_origin, remote_viewer, ui_for, tmp_path):
+    # upstream #999 over #981: an attached session shows its origin's scratch (`scratchFollowsOrigin`), attached without
+    # the lead under its cover; a chord typed in it names the origin's host and the scratch's own directory
+    # (`remoteHost(for:)`, `cwd(for:)`), and one run for the primary pane keeps the origin's host
     lines = CommandLines.of(adapter)
     origin = Ctl(remote_origin.instance)
     ui = ui_for(remote_viewer)
     marker = remote_viewer.instance.root / "where"
     _where_keymap(remote_viewer, lines, "ctrl+alt+k", marker)
-    kept, gone = tmp_path / "kept", tmp_path / "gone"
-    kept.mkdir()
-    gone.mkdir()
-    made, attached = [], []
+    start = tmp_path / "start"
+    moved = start / "moved"
+    moved.mkdir(parents=True)
+    sid, local = None, None
     try:
-        for directory in (kept, gone):
-            made.append(assert_ok(origin.request("session.new", cwd=os.fspath(directory)))["id"])
-            origin.wait_mounted(made[-1], "left")
-        gone.rmdir()
-        for sid in made:
-            attached.append(
-                assert_ok(ssh_bound_request(remote_viewer, "live.attach", sid, host=remote_origin.host))["id"]
-            )
-            remote_viewer.wait_tree(lambda tree: find_session(tree, attached[-1]).get("realized"))
-        home = os.fspath(remote_viewer.instance.home)
-        for local, start in zip(attached, (os.fspath(kept), home), strict=True):
-            assert_ok(remote_viewer.request("session.select", local))
-            host = find_session(remote_viewer.tree(), local)["remoteHost"]
-            assert host is not None
-            _show_scratch(remote_viewer, ui, local)
-            remote_viewer.wait_tree(lambda tree, local=local, start=start: find_session(tree, local).get("scratchCwd")
-                                    == start)
-            ui.press("ctrl+alt+k")
-            assert _ran_for(marker) == (start, "", "scratch")
-            assert assert_ok(remote_viewer.request("keymap.run", local, name="where")) == {"id": local}
-            assert _ran_for(marker)[1:] == (host, "left")
-            assert_ok(remote_viewer.request("session.scratch", local, mode="off"))
+        sid = assert_ok(origin.request("session.new", cwd=os.fspath(start)))["id"]
+        origin.wait_mounted(sid, "left")
+        origin.wait_response(
+            origin.vocabulary.command("live.tree"), None,
+            lambda response: sid in {row["id"] for row in assert_ok(response)["remote"]["sessions"]},
+        )
+        local = assert_ok(ssh_bound_request(remote_viewer, "live.attach", sid, host=remote_origin.host))["id"]
+        remote_viewer.wait_mounted(local, "left", timeout=OVER_SSH)
+        remote_viewer.wait_tree(
+            lambda tree: (find_session(tree, local).get("presentation") or {}).get("state") == "connected",
+            timeout=OVER_SSH,
+        )
+        assert_ok(remote_viewer.request("session.select", local))
+        host = find_session(remote_viewer.tree(), local)["remoteHost"]
+        assert host is not None
+
+        ui.click(ui.find("scratch-toggle", role="button", enabled=True))
+        origin.wait_tree(lambda tree: find_session(tree, sid).get("scratch") is True, timeout=OVER_SSH)
+        remote_viewer.wait_mounted(local, "scratch", timeout=OVER_SSH)
+        remote_viewer.wait_tree(lambda tree: _scratch_lead(tree, local) == "follower", timeout=OVER_SSH)
+        refused = remote_viewer.request("session.text", local, pane="scratch")
+        assert refused.error == "pane is in use on the Mac it runs on; take the lead to drive it from here"
+
+        cover = ui.ui_ids.expand("pane-lead-cover-{pane}", pane="scratch")
+        ui.mouse_click(ui.find(cover))
+        ui.press("x")
+        remote_viewer.wait_tree(lambda tree: _scratch_lead(tree, local) == "leader", timeout=OVER_SSH)
+        ui.absent(cover)
+        remote_viewer.wait_tree(lambda tree: find_session(tree, local).get("scratchCwd") == os.fspath(start))
+
+        ui.press("ctrl+u")
+        ui.type_text(f"cd {shlex.quote(os.fspath(moved))}; {REPORT_PWD}; echo scratch-has-keys")
+        ui.press("enter")
+        origin.wait_text(sid, re.compile(r"^scratch-has-keys$", re.MULTILINE), pane="scratch", timeout=OVER_SSH)
+        remote_viewer.wait_text(local, re.compile(r"^scratch-has-keys$", re.MULTILINE), pane="scratch")
+        remote_viewer.wait_tree(lambda tree: find_session(tree, local).get("scratchCwd") == os.fspath(moved))
+        ui.press("ctrl+alt+k")
+        assert _ran_for(marker) == (os.fspath(moved), host, "scratch")
+        assert assert_ok(remote_viewer.request("keymap.run", local, name="where")) == {"id": local}
+        assert _ran_for(marker)[1:] == (host, "left")
+
+        assert_ok(ssh_bound_request(remote_viewer, "session.scratch", local, mode="off"))
+        origin.wait_tree(lambda tree: find_session(tree, sid).get("scratch") is False, timeout=OVER_SSH)
     finally:
-        for local in attached:
+        if local is not None:
             remote_viewer.request("session.close", local)
-        for sid in made:
+        if sid is not None:
             origin.request("session.close", sid)
