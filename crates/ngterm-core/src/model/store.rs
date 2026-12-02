@@ -1077,7 +1077,7 @@ impl AppStore {
     }
 
     /// Closes session `id` alone (upstream's `closeExactly`): its companions stay where they stood, at the top level,
-    /// and nothing goes to Open Recent.
+    /// and nothing goes to Open Recent except the entry of a row attached from another machine.
     pub fn close_session_alone(&mut self, id: Uuid) -> Option<Session> {
         let at = self.location(id)?;
         for companion in &mut self.workspaces[at.workspace].sessions {

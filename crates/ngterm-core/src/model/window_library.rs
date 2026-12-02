@@ -747,7 +747,8 @@ impl WindowLibrary {
         self.recent_closed.items()
     }
 
-    /// Replaces the Open Recent entries with what was read from disk; records no change.
+    /// Replaces this machine's Open Recent entries and leaves the attached rows' entries; records no change.
+    #[cfg(test)]
     pub fn set_recent_closed_items(&mut self, items: Vec<RecentClosedItem>) {
         self.recent_closed.replace(items);
     }

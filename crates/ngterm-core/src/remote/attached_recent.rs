@@ -171,7 +171,8 @@ fn reattach_next(
         return Dispatched::Done(last);
     };
     let session = item.origin_session_id.clone();
-    let reattached = await_listed(core, vec![session], item, window, attempts());
+    let deadline = reopen_deadline(core);
+    let reattached = await_listed(core, vec![session], item, window, deadline);
     then(core, reattached, move |core, reply| {
         if !reply.ok {
             return Dispatched::Done(reply);
@@ -224,7 +225,10 @@ fn open_origin_entry(core: &mut Core, item: RemoteRecentClosedItem, entry: Strin
             .then(|| reply.result.as_ref().and_then(|result| result.recent_open.clone()))
             .flatten();
         match opened {
-            Some(opened) => await_listed(core, opened.item.session_ids, item, window, attempts()),
+            Some(opened) => {
+                let deadline = reopen_deadline(core);
+                await_listed(core, opened.item.session_ids, item, window, deadline)
+            }
             None => refused(
                 reply
                     .error
@@ -234,10 +238,9 @@ fn open_origin_entry(core: &mut Core, item: RemoteRecentClosedItem, entry: Strin
     })
 }
 
-/// How many listings a reopen reads before it gives up.
-fn attempts() -> u32 {
-    let tries = ORIGIN_REOPEN_BUDGET.as_millis() / RELIST.as_millis();
-    u32::try_from(tries).unwrap_or(u32::MAX)
+/// When a reopen stops waiting for its origin to list the session; a slow listing counts against it too.
+fn reopen_deadline(core: &Core) -> Instant {
+    core.remote_now() + ORIGIN_REOPEN_BUDGET
 }
 
 /// Lists the origin until it lists every one of `sessions`, then attaches them.
@@ -246,7 +249,7 @@ fn await_listed(
     sessions: Vec<String>,
     item: RemoteRecentClosedItem,
     window: Uuid,
-    attempts: u32,
+    deadline: Instant,
 ) -> Dispatched {
     let (address, peer) = (item.host.clone(), peer_of(&item));
     read_tree(core, &address, peer, move |core, tree| {
@@ -257,7 +260,7 @@ fn await_listed(
         if sessions.iter().all(|session| lists(&tree, session)) {
             return attach_sessions(core, tree, sessions, item, window);
         }
-        if attempts <= 1 {
+        if core.remote_now() + RELIST > deadline {
             return refused(format!(
                 "{} reopened {} but does not list it as attachable yet; Reopen tries again",
                 item.host, item.name
@@ -265,7 +268,7 @@ fn await_listed(
         }
         Dispatched::Pending {
             after: RELIST,
-            resume: Box::new(move |core: &mut Core| await_listed(core, sessions, item, window, attempts - 1)),
+            resume: Box::new(move |core: &mut Core| await_listed(core, sessions, item, window, deadline)),
         }
     })
 }

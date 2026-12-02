@@ -15,6 +15,7 @@ use super::viewer::{Viewer, viewer_with};
 use super::{args, wire};
 use crate::app_actions::ActionOrigin;
 use crate::commands::notify::NotificationEffect;
+use crate::dispatch::Dispatched;
 use crate::keymap::BuiltinAction;
 use crate::live::daemon_name;
 use crate::menu_lists::MenuListAction;
@@ -257,12 +258,19 @@ fn a_gone_session_the_origin_keeps_no_record_of_is_refused_and_keeps_the_entry()
 }
 
 #[test]
-fn an_origin_that_reopens_but_never_lists_the_session_keeps_the_entry() {
+fn an_origin_that_reopens_but_never_lists_the_session_keeps_the_entry_and_stops_at_the_budget() {
     let result = json!({"closed": [ORIGIN_SESSION], "recentID": "r1"});
     let mut replies = vec![tree(&[]), reopened("r1")];
     replies.extend((0..40).map(|_| tree(&[])));
-    let (mut viewer, _) = terminated(&result, false, replies);
+    let (mut viewer, script) = terminated(&result, false, replies);
     let id = entry(&viewer);
+    let start = Instant::now();
+    let reads = Arc::clone(&script);
+    // each listing and the wait after it take 1.5 s
+    viewer.fixture.core.remote.clock = Box::new(move || {
+        let listed = u32::try_from(reads.lines().len()).unwrap();
+        start + Duration::from_millis(1500) * listed
+    });
 
     let response = reopen(&mut viewer, Some(&wire(id)), None);
 
@@ -271,6 +279,12 @@ fn an_origin_that_reopens_but_never_lists_the_session_keeps_the_entry() {
         Some("origin reopened build but does not list it as attachable yet; Reopen tries again")
     );
     assert_eq!(entries(&viewer), vec![id]);
+    let listings = script.lines().len() - 3;
+    let budget = crate::remote::attached_recent::ORIGIN_REOPEN_BUDGET;
+    assert!(
+        Duration::from_millis(1500) * u32::try_from(listings).unwrap() <= budget + Duration::from_secs(2),
+        "{listings} listings"
+    );
 }
 
 #[test]
@@ -698,4 +712,99 @@ fn a_failed_terminate_ends_the_row_whose_ended_frame_it_held() {
         .is_none_or(|state| state.origin_ended);
     assert!(ended, "the held ended ends the row once the terminate settles");
     assert!(viewer.fixture.core.library().remote_recent_closed_items().is_empty());
+}
+
+/// Resumes each of `pending` once its answer can have come, until one is done; returns it and the rest.
+fn first_done(core: &mut crate::Core, pending: Vec<Dispatched>) -> (Response, Vec<Dispatched>) {
+    let mut pending = pending;
+    for _ in 0..400 {
+        let mut waiting = Vec::new();
+        let mut done = None;
+        for flow in pending {
+            match flow {
+                Dispatched::Done(response) if done.is_none() => done = Some(response),
+                Dispatched::Pending { resume, .. } if done.is_none() => waiting.push(resume(core)),
+                other => waiting.push(other),
+            }
+        }
+        if let Some(response) = done {
+            return (response, waiting);
+        }
+        pending = waiting;
+        std::thread::sleep(Duration::from_millis(5));
+    }
+    panic!("no terminate settled");
+}
+
+#[test]
+fn a_terminate_that_fails_while_another_holds_the_row_leaves_its_ended_held() {
+    let mut viewer = viewer_with(false);
+    viewer.connect_listing(&["layout", "ended"], &json!({}));
+    let (reply, replies) = std::sync::mpsc::channel();
+    viewer
+        .fixture
+        .core
+        .set_remote_runner(Arc::new(Gated(Mutex::new(replies))));
+    let row = wire(viewer.session);
+    let terminate = |core: &mut crate::Core| {
+        core.begin(&ngterm_proto::Request {
+            target: Some(row.clone()),
+            args: Some(args(|_| {})),
+            ..ngterm_proto::Request::new(Command::Session(SessionCmd::Terminate))
+        })
+    };
+    let pending = vec![terminate(&mut viewer.fixture.core), terminate(&mut viewer.fixture.core)];
+    viewer.frame(json!({"kind": "ended"}));
+    reply
+        .send(RemoteCommandResult {
+            status: 255,
+            stdout: String::new(),
+            stderr: "ssh: connect to host o: Connection refused".to_owned(),
+        })
+        .unwrap();
+
+    let (failed, pending) = first_done(&mut viewer.fixture.core, pending);
+
+    assert!(!failed.ok, "{failed:?}");
+    let waiting = viewer
+        .fixture
+        .core
+        .library()
+        .held_session(viewer.session)
+        .and_then(Session::remote_presentation)
+        .is_some_and(|state| !state.origin_ended);
+    assert!(waiting, "the other terminate still holds the row");
+    reply
+        .send(ok(&json!({"closed": [ORIGIN_SESSION], "recentID": "r1"})))
+        .unwrap();
+    let (closed, _) = first_done(&mut viewer.fixture.core, pending);
+    assert!(closed.ok, "{closed:?}");
+    assert_eq!(closed.result.unwrap()["closed"], json!([row]));
+    assert_eq!(viewer.fixture.core.library().remote_recent_closed_items().len(), 1);
+}
+
+#[test]
+fn undo_close_undoes_the_terminate_on_its_origin_when_no_local_close_is_newer() {
+    let (mut viewer, script) = terminated(
+        &undo_result(),
+        true,
+        vec![ok(&json!({"id": "u1"})), tree(&[ORIGIN_SESSION])],
+    );
+    let window = viewer.fixture.window;
+
+    viewer
+        .fixture
+        .core
+        .perform_builtin(ActionOrigin { window, quick: false }, BuiltinAction::UndoClose);
+
+    let mut ticks = 0;
+    while shown(&viewer).is_none() && ticks < 400 {
+        viewer.fixture.core.remote_tick(Instant::now());
+        std::thread::sleep(Duration::from_millis(5));
+        ticks += 1;
+    }
+    assert!(shown(&viewer).is_some());
+    let lines = script.lines();
+    assert!(carries(&lines[1], &["session", "undo", "--target", "u1"]), "{lines:?}");
+    assert!(viewer.fixture.core.attached_undos(window).is_empty());
 }

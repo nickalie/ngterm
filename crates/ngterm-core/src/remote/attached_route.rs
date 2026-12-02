@@ -670,13 +670,22 @@ impl Core {
         }
         held.sort_unstable();
         held.dedup();
-        self.remote.viewer.terminating.extend(held.iter().copied());
+        for row in &held {
+            *self.remote.viewer.terminating.entry(*row).or_default() += 1;
+        }
         held
     }
 
-    /// Ends the held rows the terminate left open whose `ended` came while it ran.
+    /// Ends the held rows the terminate left open whose `ended` came while it ran, once no other terminate holds them.
     fn release_terminating(&mut self, held: Vec<Uuid>) {
         for row in held {
+            let Some(holds) = self.remote.viewer.terminating.get_mut(&row) else {
+                continue;
+            };
+            *holds -= 1;
+            if *holds > 0 {
+                continue;
+            }
             self.remote.viewer.terminating.remove(&row);
             if self.remote.viewer.held_ends.remove(&row) && self.library().store_for_session(row).is_some() {
                 self.remote_origin_ended(row);

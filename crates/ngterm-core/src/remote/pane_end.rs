@@ -109,7 +109,7 @@ impl Core {
     /// what it put on the row comes down, and each replica that may close does.
     pub(super) fn remote_origin_ended(&mut self, session: Uuid) {
         // the terminate's reply closes the row and records its Recent Closed entry
-        if self.remote.viewer.terminating.contains(&session) {
+        if self.remote.viewer.terminating.contains_key(&session) {
             self.remote.viewer.held_ends.insert(session);
             return;
         }

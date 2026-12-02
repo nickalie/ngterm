@@ -11,8 +11,9 @@
 //! `recent.list` merges in the entries of closed rows that were attached from another machine (kind `remote`, with
 //! their `host`), and `recent.open` on one of them attaches its session again ([`crate::remote::attached_recent`]).
 //!
-//! `recent.open`'s `complete` and `recent.clear`'s ok are read from the list reloaded from `recent-closed.json`, never
-//! from the call: a write that fails is logged and the entry stays on disk.
+//! A local entry's `recent.open` `complete` and `recent.clear`'s ok are read from the list reloaded from
+//! `recent-closed.json`, never from the call: a write that fails is logged and the entry stays on disk. A remote
+//! entry's reopen answers `complete` once its row shows.
 //!
 //! [`WindowLibrary::reopen_recent_closed_outcome`]: crate::model::WindowLibrary::reopen_recent_closed_outcome
 
