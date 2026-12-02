@@ -10,6 +10,7 @@ use uuid::Uuid;
 use super::live::live;
 use super::recent::{ReadOnly, persistent_core};
 use super::{args, wire};
+use crate::commands::recent::CHANGE_NOT_SAVED;
 use crate::live::daemon_name;
 use crate::model::NewSession;
 use crate::persist::pending_closes::PENDING_CLOSES_FILE_NAME;
@@ -54,11 +55,16 @@ fn an_undoable_close_is_journaled_until_it_is_undone_or_final() {
 }
 
 #[test]
-fn a_close_the_journal_cannot_record_is_final_and_says_so() {
+fn a_close_the_journal_cannot_record_is_final_and_leaves_other_pending_closes_alone() {
     let dir = tempfile::tempdir().unwrap();
     let mut live = live();
     live.fixture.core.keep_pending_close_journal(dir.path()).unwrap();
     let session = live.session;
+    let earlier = live.fixture.add_session(live.fixture.workspace);
+    let earlier_closed = live
+        .fixture
+        .session(SessionCmd::Close, Some(&wire(earlier)), undoable());
+    let earlier_undo = result(&earlier_closed)["undoID"].as_str().unwrap().to_owned();
     let _guard = ReadOnly::new(dir.path());
 
     let closed = live
@@ -68,7 +74,13 @@ fn a_close_the_journal_cannot_record_is_final_and_says_so() {
     let receipt = result(&closed);
     assert_eq!(receipt["undoable"], json!(false));
     assert!(receipt.get("undoID").is_none(), "{receipt}");
+    assert!(receipt["recentID"].is_string(), "{receipt}");
     assert!(live.fixture.store().pending_close_session(session).is_none());
+    assert_eq!(
+        live.fixture.store().pending_close_id(earlier).map(wire),
+        Some(earlier_undo),
+        "the earlier close stays undoable"
+    );
     let _ = live.fixture.core.commit();
     assert!(
         live.host.kills().contains(&(daemon_name(live.left), true)),
@@ -129,6 +141,95 @@ fn an_unreadable_journal_refuses_the_start_and_stays() {
         "{error}"
     );
     assert_eq!(std::fs::read_to_string(&path).unwrap(), "{not json");
+}
+
+/// A persistent core over `state` with a second session in its seeded window, keeping its journal in `journal`.
+fn journaled_core(state: &Path, journal: &Path) -> (crate::Core, Uuid, Uuid) {
+    let (mut core, window) = persistent_core(state);
+    let store = core.library_mut().store_mut(window).unwrap();
+    let workspace = store.workspaces()[0].id();
+    let first = store.sessions().next().unwrap().id();
+    let second = store.add_session(workspace, NewSession::at_cwd("/tmp")).unwrap();
+    let _ = core.commit();
+    core.keep_pending_close_journal(journal).unwrap();
+    (core, first, second)
+}
+
+fn send_session(core: &mut crate::Core, cmd: SessionCmd, target: &str, args: Args) -> Response {
+    super::send(core, ngterm_proto::Command::Session(cmd), Some(target), args)
+}
+
+#[test]
+fn a_close_while_the_windows_are_unsaved_is_final_and_the_journal_keeps_its_last_entries() {
+    let state = tempfile::tempdir().unwrap();
+    let journal_dir = tempfile::tempdir().unwrap();
+    let (mut core, first, second) = journaled_core(state.path(), journal_dir.path());
+    let earlier = send_session(&mut core, SessionCmd::Close, &wire(first), undoable());
+    assert_eq!(result(&earlier)["undoable"], json!(true));
+    let before = journal(journal_dir.path());
+    let windows = state.path().join(crate::persist::library::WINDOWS_SUBDIRECTORY);
+    let _guard = ReadOnly::new(&windows);
+    assert!(!core.save_windows());
+
+    let closed = send_session(&mut core, SessionCmd::Close, &wire(second), undoable());
+
+    let receipt = result(&closed);
+    assert_eq!(receipt["undoable"], json!(false));
+    assert!(receipt.get("undoID").is_none(), "{receipt}");
+    let _ = core.commit();
+    assert_eq!(journal(journal_dir.path()), before);
+}
+
+#[test]
+fn an_undo_whose_windows_cannot_be_written_is_refused_and_recent_closed_keeps_the_session() {
+    let state = tempfile::tempdir().unwrap();
+    let journal_dir = tempfile::tempdir().unwrap();
+    let (mut core, first, _) = journaled_core(state.path(), journal_dir.path());
+    let closed = send_session(&mut core, SessionCmd::Close, &wire(first), undoable());
+    let undo_id = result(&closed)["undoID"].as_str().unwrap().to_owned();
+    let recent_id = result(&closed)["recentID"].as_str().unwrap().to_owned();
+    let windows = state.path().join(crate::persist::library::WINDOWS_SUBDIRECTORY);
+    let _guard = ReadOnly::new(&windows);
+
+    let undone = send_session(&mut core, SessionCmd::Undo, &undo_id, Args::default());
+
+    assert!(!undone.ok);
+    assert_eq!(undone.error.as_deref(), Some(CHANGE_NOT_SAVED));
+    let _ = core.commit();
+    let on_disk = crate::persist::recent_closed::RecentClosedStore::new(state.path()).load();
+    assert!(on_disk.iter().any(|item| wire(item.id) == recent_id), "{on_disk:?}");
+}
+
+#[test]
+fn an_undo_whose_journal_cannot_be_written_is_refused_and_recent_closed_keeps_the_session() {
+    let state = tempfile::tempdir().unwrap();
+    let journal_dir = tempfile::tempdir().unwrap();
+    let (mut core, first, _) = journaled_core(state.path(), journal_dir.path());
+    let closed = send_session(&mut core, SessionCmd::Close, &wire(first), undoable());
+    let undo_id = result(&closed)["undoID"].as_str().unwrap().to_owned();
+    let recent_id = result(&closed)["recentID"].as_str().unwrap().to_owned();
+    let _guard = ReadOnly::new(journal_dir.path());
+
+    let undone = send_session(&mut core, SessionCmd::Undo, &undo_id, Args::default());
+
+    assert_eq!(undone.error.as_deref(), Some(CHANGE_NOT_SAVED));
+    let _ = core.commit();
+    let on_disk = crate::persist::recent_closed::RecentClosedStore::new(state.path()).load();
+    assert!(on_disk.iter().any(|item| wire(item.id) == recent_id), "{on_disk:?}");
+}
+
+#[test]
+fn an_undo_that_is_written_answers_its_undo_id() {
+    let state = tempfile::tempdir().unwrap();
+    let journal_dir = tempfile::tempdir().unwrap();
+    let (mut core, first, _) = journaled_core(state.path(), journal_dir.path());
+    let closed = send_session(&mut core, SessionCmd::Close, &wire(first), undoable());
+    let undo_id = result(&closed)["undoID"].as_str().unwrap().to_owned();
+
+    let undone = send_session(&mut core, SessionCmd::Undo, &undo_id, Args::default());
+
+    assert_eq!(result(&undone)["id"], json!(undo_id));
+    assert_eq!(journal(journal_dir.path()), json!([]));
 }
 
 /// A state directory with its seeded window, and a journal naming that window's session.

@@ -280,6 +280,10 @@ impl AppStore {
                 .iter()
                 .find(|member| member.session.id() == id)
                 .filter(|member| member.session.is_persistable())
+                .filter(|member| {
+                    let parent = member.session.parent_id();
+                    !close.sessions.iter().any(|other| Some(other.session.id()) == parent)
+                })
                 .map(|member| member.recent_id),
             PendingCloseRecord::Workspace(_) => None,
         })
@@ -288,11 +292,6 @@ impl AppStore {
     /// The pending close holding session `id`, the undo id `session.undo` takes (upstream's `pendingCloseID(ofSession:)`).
     #[must_use]
     pub fn pending_close_id(&self, id: Uuid) -> Option<Uuid> {
-        self.pending_close_id_containing_session(id)
-    }
-
-    /// The newest pending close holding session `id`.
-    pub(crate) fn pending_close_id_containing_session(&self, id: Uuid) -> Option<Uuid> {
         self.pending.newest_where(|record| record.holds_session(id))
     }
 

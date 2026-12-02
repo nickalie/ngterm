@@ -301,7 +301,7 @@ impl AppStore {
     /// Undoes the pending close holding the session (selecting it), or selects it when it is in the tree.
     fn restore_or_select_existing_recent_session(&mut self, recent: &RecentClosedSession) -> bool {
         let id = recent.snapshot.id;
-        if let Some(pending) = self.pending_close_id_containing_session(id) {
+        if let Some(pending) = self.pending_close_id(id) {
             return self.undo_pending_close_selecting(Some(pending), Some(id));
         }
         if self.session(id).is_none() {

@@ -764,3 +764,23 @@ fn a_start_refuses_a_malformed_catalog_id_and_leaves_it_alone() {
     assert_eq!(std::fs::read_to_string(&file).unwrap(), "not-a-uuid\n");
     assert!(endpoint::connect(&fixture.socket()).is_err());
 }
+
+#[test]
+fn a_start_refuses_an_unreadable_pending_close_journal_and_leaves_it_alone() {
+    let fixture = Fixture::new(false).unwrap();
+    let state = fixture.root.path().join("state");
+    std::fs::create_dir_all(&state).unwrap();
+    let file = state.join("pending-closes.json");
+    std::fs::write(&file, "{not json").unwrap();
+    let output = fixture.command().arg("--skip-agent-setup").output().unwrap();
+    assert_eq!(output.status.code(), Some(1), "{output:?}");
+    assert!(
+        String::from_utf8_lossy(&output.stderr).contains(
+            "ngterm-headless: the closes a previous run left pending were not finished: \
+             pending-closes.json cannot be read, left untouched: "
+        ),
+        "{output:?}"
+    );
+    assert_eq!(std::fs::read_to_string(&file).unwrap(), "{not json");
+    assert!(endpoint::connect(&fixture.socket()).is_err());
+}

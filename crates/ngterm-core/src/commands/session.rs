@@ -204,23 +204,18 @@ fn duplicate_in(store: &mut AppStore, id: Uuid, home: &str) -> Outcome {
 /// On `ngterm-headless` an undoable close stays undoable only once its journal names it
 /// ([`Core::keeps_grace`]); otherwise it is final at once and answers `undoable: false` with no `undoID`.
 fn close(core: &mut Core, target: Option<&str>, args: &Args) -> Outcome {
-    let mut result = close_in_store(core, target, args)?;
-    if result.undoable == Some(true) {
-        let closed: Vec<Uuid> = result
-            .closed
-            .iter()
-            .flatten()
-            .filter_map(|id| Uuid::parse_str(id).ok())
-            .collect();
-        if !core.keeps_grace(&closed) {
-            result.undoable = Some(false);
-            result.undo_id = None;
-        }
+    let (mut result, closed) = close_in_store(core, target, args)?;
+    if result.undoable == Some(true) && !core.keeps_grace(&closed) {
+        result.undoable = Some(false);
+        result.undo_id = None;
     }
     Ok(result)
 }
 
-fn close_in_store(core: &mut Core, target: Option<&str>, args: &Args) -> Outcome {
+/// A close's reply with the ids it closed.
+type Closed = Result<(ngterm_proto::ControlResult, Vec<Uuid>), ControlError>;
+
+fn close_in_store(core: &mut Core, target: Option<&str>, args: &Args) -> Closed {
     let window = args.window.as_deref();
     let undoable = args.undoable == Some(true);
     let grace_undo = core.settings().close_grace_undo_enabled.unwrap_or(true);
@@ -256,8 +251,8 @@ fn close_in_store(core: &mut Core, target: Option<&str>, args: &Args) -> Outcome
         .filter(|_| undoable && grace_undo)
         .and_then(|first| store.pending_close_id(*first))
         .map(uuid_string);
-    result.closed = Some(closed.into_iter().map(uuid_string).collect());
-    Ok(result)
+    result.closed = Some(closed.iter().copied().map(uuid_string).collect());
+    Ok((result, closed))
 }
 
 /// `session.terminate` on rows that run here: closes them as `session.close` does. The attached route sends a row
@@ -298,7 +293,7 @@ fn terminate(core: &mut Core, target: Option<&str>, args: &Args) -> Outcome {
 /// One resolved session's close: soft as the close chord's when `undoable` asks and grace undo is on, else for good. A
 /// parent's group count rides `affected`; a lone session keeps the bare receipt. The reply names the Open Recent entry
 /// the close wrote (`recentID`), and a soft close the pending record `session.undo` takes (`undoID`).
-fn close_one(store: &mut AppStore, id: Uuid, undoable: bool, grace_undo: bool) -> Outcome {
+fn close_one(store: &mut AppStore, id: Uuid, undoable: bool, grace_undo: bool) -> Closed {
     let closing = closing_group(store, &[id]);
     let mut result = with_id(id);
     result.affected = (closing.len() > 1).then(|| i64::try_from(closing.len()).unwrap_or(i64::MAX));
@@ -307,15 +302,16 @@ fn close_one(store: &mut AppStore, id: Uuid, undoable: bool, grace_undo: bool) -
             return Err(ControlError::rejected("could not close session"));
         }
         result.undoable = Some(true);
-        result.closed = Some(closing.into_iter().map(uuid_string).collect());
+        result.closed = Some(closing.iter().copied().map(uuid_string).collect());
         result.recent_id = store.pending_recent_id(id).map(uuid_string);
         result.undo_id = store.pending_close_id(id).map(uuid_string);
-        return Ok(result);
+        return Ok((result, closing));
     }
     result.recent_id = store.close_session_recording(id).map(uuid_string);
     result.undoable = undoable.then_some(false);
-    result.closed = Some(gone(store, closing).into_iter().map(uuid_string).collect());
-    Ok(result)
+    let closed = gone(store, closing);
+    result.closed = Some(closed.iter().copied().map(uuid_string).collect());
+    Ok((result, closed))
 }
 
 /// The ids a close acts on (upstream's `closeRoots`): a companion named beside its parent leaves the list, since the

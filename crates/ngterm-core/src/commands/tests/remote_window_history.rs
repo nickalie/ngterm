@@ -234,21 +234,18 @@ fn open_recent_and_reopen_read_and_send_to_the_servers_list() {
 fn a_server_window_shows_an_empty_list_while_it_cannot_ask_and_this_machines_with_none() {
     let mut remote = Remote::keeping(vec![session("a")], Some(vec![item("session", "build")]));
     let (window, local) = (remote.window, remote.fixture.window);
-    assert_eq!(
-        remote.fixture.core.server_recent_items(window).map(|items| items.len()),
-        Some(1)
-    );
+    assert_eq!(remote.fixture.core.server_recent_items(window).map(<[_]>::len), Some(1));
     assert_eq!(remote.fixture.core.server_recent_items(local), None);
 
     let link = remote.link();
     remote.close(&link, "gone");
-    assert_eq!(remote.fixture.core.server_recent_items(window), Some(Vec::new()));
+    assert_eq!(remote.fixture.core.server_recent_items(window), Some(&[][..]));
     assert!(!remote.palette_facts().contains(PaletteFacts::HAS_RECENT_CLOSED));
 
     let none = Remote::keeping(vec![session("a")], None);
     assert_eq!(none.fixture.core.server_recent_items(none.window), None);
     let fresh = Remote::opened(&server_version());
-    assert_eq!(fresh.fixture.core.server_recent_items(fresh.window), Some(Vec::new()));
+    assert_eq!(fresh.fixture.core.server_recent_items(fresh.window), Some(&[][..]));
 }
 
 #[test]

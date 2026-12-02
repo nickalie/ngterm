@@ -738,6 +738,15 @@ impl WindowLibrary {
         self.push_recent_closed_change(RecentClosedChange::Clear);
     }
 
+    /// Records again each entry of `history` the list no longer has, oldest first, so the list keeps their order.
+    pub(crate) fn keep_recent_closed_items(&mut self, history: &[RecentClosedItem]) {
+        let kept: std::collections::HashSet<Uuid> = self.recent_closed.items().iter().map(|item| item.id).collect();
+        for item in history.iter().rev().filter(|item| !kept.contains(&item.id)) {
+            self.recent_closed.record(item.clone());
+            self.push_recent_closed_change(RecentClosedChange::Record(Box::new(item.clone())));
+        }
+    }
+
     fn push_recent_closed_change(&mut self, change: RecentClosedChange) {
         self.pending_recent_closed.push((next_emission(), change));
     }

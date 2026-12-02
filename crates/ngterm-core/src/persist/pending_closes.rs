@@ -1,6 +1,6 @@
 //! `pending-closes.json`: the sessions an undoable close holds on `ngterm-headless`, with their panes (upstream's
 //! `PendingCloseJournal.swift`). A pending close lives only in memory, and the saved window may or may not still hold
-//! its rows, so after a crash inside the grace this list lets the next start finish the close before the launch reap:
+//! its rows, so after a crash inside the grace this list lets the next start finish the close before any pane attaches:
 //! a row the window still holds closes with no second Open Recent entry, and the panes of one it lacks end.
 
 use std::fs;

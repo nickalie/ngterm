@@ -336,6 +336,12 @@ fn an_undoable_close_of_a_parent_counts_its_group_and_one_undo_brings_it_back() 
         Some(undo),
         "one record holds the group"
     );
+    assert_eq!(fixture.store().pending_recent_id(parent), Some(recent));
+    assert_eq!(
+        fixture.store().pending_recent_id(first),
+        None,
+        "a companion rides its parent's entry"
+    );
     let receipt = json!({
         "id": wire(parent), "affected": 3, "undoable": true, "closed": wires(&[parent, first, second]),
         "recentID": wire(recent), "undoID": wire(undo),

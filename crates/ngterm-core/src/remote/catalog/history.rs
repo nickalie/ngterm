@@ -22,18 +22,18 @@ impl Core {
     /// it is disconnected and before its first catalog says whether it keeps one; `None` for a local window or a
     /// server that keeps none, which show this machine's list.
     #[must_use]
-    pub fn server_recent_items(&self, window: Uuid) -> Option<Vec<ControlRecentItem>> {
+    pub fn server_recent_items(&self, window: Uuid) -> Option<&[ControlRecentItem]> {
         if !self.library.is_remote_window(window) {
             return None;
         }
         let Some(catalog) = self.window_catalog(window) else {
-            return Some(Vec::new());
+            return Some(&[]);
         };
-        let items = catalog.recent.as_ref()?;
+        let items = catalog.recent.as_deref()?;
         Some(if self.structural_actions_enabled(window) {
-            items.clone()
+            items
         } else {
-            Vec::new()
+            &[]
         })
     }
 

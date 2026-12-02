@@ -1037,7 +1037,7 @@ impl AppStore {
     /// with its companions, last first, and its one Open Recent entry carries them; a companion of its own that a
     /// soft close parked can no longer be undone, having no parent to come back under.
     pub fn close_session(&mut self, id: Uuid) -> Option<Session> {
-        self.close_session_as(id, Uuid::new_v4())
+        self.close_session_as(id, Some(Uuid::new_v4()))
     }
 
     /// [`AppStore::close_session`] answering the id of the Open Recent entry it wrote; `None` when it wrote none (no such
@@ -1045,7 +1045,7 @@ impl AppStore {
     pub fn close_session_recording(&mut self, id: Uuid) -> Option<Uuid> {
         let recorded = self.session(id).is_some_and(Session::is_persistable);
         let entry = Uuid::new_v4();
-        self.close_session_as(id, entry)?;
+        self.close_session_as(id, Some(entry))?;
         recorded.then_some(entry)
     }
 
@@ -1053,14 +1053,10 @@ impl AppStore {
     /// `discardSession`): a close a crash interrupted, whose entry written at close time keeps its id. False when no
     /// session matches.
     pub fn discard_session(&mut self, id: Uuid) -> bool {
-        let companions: Vec<Uuid> = self.companions(id).into_iter().map(Session::id).collect();
-        for companion in companions.iter().rev() {
-            self.close_one_session(*companion, None);
-        }
-        self.close_one_session(id, None).is_some()
+        self.close_session_as(id, None).is_some()
     }
 
-    fn close_session_as(&mut self, id: Uuid, entry: Uuid) -> Option<Session> {
+    fn close_session_as(&mut self, id: Uuid, entry: Option<Uuid>) -> Option<Session> {
         let companions: Vec<Uuid> = self.companions(id).into_iter().map(Session::id).collect();
         // released first, so no companion writes a page its viewer holds, as the parent writes none
         for companion in &companions {
@@ -1071,7 +1067,7 @@ impl AppStore {
         for companion in companions.iter().rev() {
             self.close_one_session(*companion, None);
         }
-        let removed = self.close_one_session(id, Some((recorded, entry)));
+        let removed = self.close_one_session(id, entry.map(|entry| (recorded, entry)));
         // a converted companion can still own a companion parked under it before the conversion
         let parents: Vec<Uuid> = std::iter::once(id).chain(companions).collect();
         self.finalize_parked_companions(&parents);

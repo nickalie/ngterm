@@ -42,6 +42,9 @@ pub const UNDO_NEEDS_TARGET: &str = "session.undo requires --target with the und
 /// `session.undo`'s refusal once the grace ended or the close was undone (upstream's `AppStore.closeNoLongerUndoable`).
 pub const CLOSE_NO_LONGER_UNDOABLE: &str = "the close is no longer undoable";
 
+/// `ngterm-headless`'s refusal of a change it made in memory but could not write (upstream's `ServerActions.notSaved`).
+pub const CHANGE_NOT_SAVED: &str = "the change is open here but was not saved; Recent Closed keeps the sessions";
+
 /// The Unix epoch's distance from Foundation's reference date, in seconds (`timeIntervalSince1970` minus
 /// `timeIntervalSinceReferenceDate`).
 const UNIX_TO_REFERENCE: f64 = 978_307_200.0;
@@ -86,8 +89,12 @@ pub(crate) fn undo_close(core: &mut Core, target: Option<&str>) -> Result<Contro
         .filter(|target| !target.is_empty() && !target.eq_ignore_ascii_case(crate::resolve::ACTIVE))
         .ok_or_else(|| ControlError::rejected(UNDO_NEEDS_TARGET))?;
     let record = Uuid::parse_str(undo_id).map_err(|_| ControlError::rejected(format!("invalid undo id: {undo_id}")))?;
+    let history = core.library.recent_closed_items();
     if !core.library.undo_pending_close(record) {
         return Err(ControlError::rejected(CLOSE_NO_LONGER_UNDOABLE));
+    }
+    if !core.is_durable(&history) {
+        return Err(ControlError::rejected(CHANGE_NOT_SAVED));
     }
     Ok(ControlResult {
         id: Some(uuid_string(record)),
@@ -191,9 +198,19 @@ impl Core {
     /// Writes every open window's undoable closes to the journal when they changed; false when the write failed.
     /// Without a journal (the app) there is nothing to write.
     pub(crate) fn record_pending_closes(&mut self) -> bool {
-        let Some(journal) = self.pending_close_journal.as_mut() else {
+        if self.pending_close_journal.is_none() {
             return true;
-        };
+        }
+        // the journal is then the only record of closes the saved windows may not reflect
+        if let Some(persistence) = self.persistence.as_ref()
+            && self
+                .library
+                .open_ids()
+                .into_iter()
+                .any(|window| persistence.snapshot_unsaved(window))
+        {
+            return false;
+        }
         let entries = self
             .library
             .open_ids()
@@ -205,7 +222,20 @@ impl Core {
                 panes: member.session.locally_managed_pane_identities(),
             })
             .collect();
-        journal.record(entries)
+        self.pending_close_journal
+            .as_mut()
+            .is_none_or(|journal| journal.record(entries))
+    }
+
+    /// Confirms a change made in memory once the windows and the journal are both written (upstream's `isDurable`);
+    /// when either write fails, the entries of `history` the change removed go back into Recent Closed, so a restart
+    /// that ends those sessions still lists them. Without a journal (the app) the change stands as made.
+    fn is_durable(&mut self, history: &[RecentClosedItem]) -> bool {
+        if self.pending_close_journal.is_none() || (self.save_windows() && self.record_pending_closes()) {
+            return true;
+        }
+        self.library.keep_recent_closed_items(history);
+        false
     }
 
     /// Keeps a fresh undoable close of `sessions` only once the journal names it (upstream's `keepsGrace`); when that
