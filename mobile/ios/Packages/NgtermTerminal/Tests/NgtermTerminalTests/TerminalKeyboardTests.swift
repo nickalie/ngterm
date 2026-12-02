@@ -16,6 +16,17 @@ internal struct TerminalKeyboardTests {
         return rig
     }
 
+    // a repeat is waited for by its count, not for a fixed time: its run-loop timer came late on a CI iPad just
+    // after its boot (ios run 46817604889)
+    private static let waitSeconds = 10
+
+    private static func until(_ condition: () -> Bool) async {
+        let deadline = ContinuousClock.now + .seconds(waitSeconds)
+        while !condition(), ContinuousClock.now < deadline {
+            try? await Task.sleep(for: .milliseconds(10))
+        }
+    }
+
     private static func press(_ name: String, _ mods: UInt8 = 0) -> PaneKey {
         KeyMapping.named(name, mods: mods)
     }
@@ -208,10 +219,11 @@ internal struct TerminalKeyboardTests {
     internal func repeats() async throws {
         let rig = Self.rig()
         let bar = rig.view.keyboard.bar
+        let count = { Self.presses(rig.inputs).filter { $0.key == "arrow_left" }.count }
         bar.touch(.leftArrow)
-        try await Task.sleep(for: .milliseconds(700))
+        await Self.until { count() >= 3 }
         bar.lift(.leftArrow)
-        let lefts = Self.presses(rig.inputs).filter { $0.key == "arrow_left" }.count
+        let lefts = count()
         #expect(lefts >= 3, "one press after 100 ms, then a repeat every 50 ms after 400 ms: \(lefts)")
         let before = rig.inputs.count
         try await Task.sleep(for: .milliseconds(200))
@@ -246,12 +258,12 @@ internal struct TerminalKeyboardTests {
         bar.touch(.leftArrow)
         bar.touch(.slash)
         bar.lift(.slash)
-        try await Task.sleep(for: .milliseconds(600))
+        await Self.until { lefts() >= 2 }
         #expect(lefts() >= 2, "a tap of / beside it left the arrow repeating: \(lefts())")
         // a second arrow takes the repeat over, and letting go of the first leaves it
         bar.touch(.rightArrow)
         bar.lift(.leftArrow)
-        try await Task.sleep(for: .milliseconds(600))
+        await Self.until { rights() >= 2 }
         bar.lift(.rightArrow)
         let held = lefts()
         #expect(rights() >= 2, "the right arrow repeats on: \(rights())")
