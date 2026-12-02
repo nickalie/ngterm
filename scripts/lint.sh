@@ -72,6 +72,8 @@ echo "test: scripts/ci-host-monitor.sh"
 scripts/test-ci-host-monitor.sh || status=1
 echo "test: scripts/ios-mac-run.sh"
 scripts/test-ios-mac-run.sh || status=1
+echo "test: scripts/setup-ios.sh's boot helpers"
+scripts/test-setup-ios.sh || status=1
 echo "test: the iOS smoke set"
 scripts/test-ios-smoke.sh || status=1
 echo "test: the iOS analyzer's scope"

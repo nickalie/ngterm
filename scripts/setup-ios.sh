@@ -298,13 +298,18 @@ boot_steps() {
     END { flush() }'
 }
 
+# Whether this run booted the simulator (a simulator that was up already needs no settling).
+BOOTED_HERE=0
+
 # Boot simulator $1 ($2, its UDID) and wait until it is up, for up to BOOT_SECONDS; say how long it took.
 boot_simulator() {
   local name="$1" udid="$2" start=$SECONDS status=0
   echo "simulator $name ($udid): booting" >&2
   # quieted while the boot migrates its data, before SpringBoard starts the widgets: after that the burst holds up each
   # spawn for minutes and stood a CI Mac still for 243 s, long enough for the runner to lose its job (run 45969582599)
+  skip_wallpaper_work "$name" "$udid"
   if simctl_bounded "$SIMCTL_SECONDS" boot "$udid" >/dev/null 2>&1; then
+    BOOTED_HERE=1
     quiet_simulator "$name" "$udid"
   fi
   simctl_bounded "$BOOT_SECONDS" bootstatus "$udid" -b | boot_steps >&2 || status=$?
@@ -377,6 +382,113 @@ service_runs() {
   [[ ! -e "$1" ]] || awk -v label="$2" '$NF == label { found = 1 } END { exit !found }' "$1"
 }
 
+# PosterBoard's switch that skips its wallpaper work ("Keynote mode is enabled; we aren't going to prewarm anything",
+# PosterBoard.framework: KEYNOTE_MODE in its unprotected user defaults). Without it, a new simulator's PosterBoard
+# renders a snapshot of each system wallpaper, about 400 MB on the iPad: SimRenderServer grew to 4-5.6 GB of a CI
+# Mac's 7 GB, and the swap that followed stood the Mac still for 339-478 s. The runner then lost its job (nightly run
+# 46744416017, unit-tablet), or XCTest aborted its runner in a wait that came back minutes late (run 46785861576,
+# ui-smoke-phone). No test uses the wallpapers. PosterBoard's data store migration, which its first start runs on a
+# new simulator, deletes the switch; with the build, the device type and the file protection state that it stashes
+# already in place it has nothing to migrate. So all of them are written into the shut-down simulator before its boot.
+# On a Mac, the boot then wrote 4 MB of wallpaper data, against 372-434 MB.
+#
+# Reads `simctl list -j` on stdin; for the simulator $IOS_SIM_UDID on the runtime $IOS_SIM_RUNTIME, when it is shut
+# down, sets those preferences in its data dir and prints what it set; prints nothing for a simulator that is up.
+POSTERBOARD_PY='
+import json
+import os
+import plistlib
+import sys
+
+listing = json.load(sys.stdin)
+udid = os.environ["IOS_SIM_UDID"]
+runtime = os.environ["IOS_SIM_RUNTIME"]
+device = next(d for d in listing["devices"][runtime] if d["udid"] == udid)
+if device["state"] != "Shutdown":
+    sys.exit(0)
+build = next(r["buildversion"] for r in listing["runtimes"] if r["identifier"] == runtime)
+model = next(t["modelIdentifier"] for t in listing["devicetypes"] if t["identifier"] == device["deviceTypeIdentifier"])
+prefs = os.path.join(device["dataPath"], "Library", "Preferences")
+
+
+def update(name, values):
+    path = os.path.join(prefs, name + ".plist")
+    current = {}
+    if os.path.exists(path):
+        with open(path, "rb") as file:
+            current = plistlib.load(file)
+    if all(current.get(key) == value for key, value in values.items()):
+        return
+    current.update(values)
+    os.makedirs(prefs, exist_ok=True)
+    with open(path + ".ngterm-new", "wb") as file:
+        plistlib.dump(current, file, fmt=plistlib.FMT_BINARY)
+    os.replace(path + ".ngterm-new", path)
+
+
+update("com.apple.PosterBoard.unprotectedUserDefaults", {
+    "KEYNOTE_MODE": True,
+    "PBF_RESET_FILE_PROTECTIONS": False,
+    "SnapshotsBuildVersion": build,
+    "StashedDeviceType": model,
+})
+update("com.apple.PosterBoard", {"stashedBuildVersionString": build})
+print(f"KEYNOTE_MODE, stashed build {build}, device type {model}")
+'
+
+# Turn off the wallpaper work of the shut-down simulator $1 ($2, its UDID) before its boot (see above). A simulator
+# that is up is left as it is. A failure only warns: the boot goes on.
+skip_wallpaper_work() {
+  local name="$1" udid="$2" listing written
+  if listing="$(simctl_bounded "$SIMCTL_SECONDS" list -j)" &&
+    written="$(IOS_SIM_UDID="$udid" IOS_SIM_RUNTIME="$RUNTIME_ID" python3 -I -c "$POSTERBOARD_PY" <<<"$listing")"; then
+    [[ -z "$written" ]] || echo "simulator $name ($udid): no wallpaper work ($written)" >&2
+  else
+    echo "simulator $name ($udid): couldn't turn off its wallpaper work; it boots with it" >&2
+  fi
+}
+
+# The share of the Mac's CPU time that was idle over a 5 s sample, in whole percent (top's "CPU usage" line of its
+# second sample: the first one counts from the boot of the Mac).
+host_cpu_idle() {
+  top -l 2 -s 5 -n 0 2>/dev/null | awk '
+    /^CPU usage:/ { idle = ""; for (i = 2; i < NF; i++) if ($(i + 1) ~ /^idle/) idle = $i }
+    END { sub(/%$/, "", idle); if (idle !~ /^[0-9.]+$/) exit 1; print int(idle) }'
+}
+
+# How a simulator that this run booted settles before its tests start: the Mac's CPUs IDLE_PERCENT idle or more for
+# IDLE_QUIET_SECONDS in a row, for up to IDLE_LIMIT_SECONDS (IOS_SIM_IDLE_PERCENT, IOS_SIM_IDLE_QUIET_SECONDS and
+# IOS_SIM_IDLE_SECONDS set others). On a CI Mac the CPUs stayed 0% idle for 90-140 s after simctl named the phone
+# booted, then 10-75% idle for as long as was sampled (core-tests of ios runs 46952874623 and 46952883282): a test
+# that starts in that first phase waits far longer than it would.
+IDLE_PERCENT="${IOS_SIM_IDLE_PERCENT:-10}"
+IDLE_QUIET_SECONDS="${IOS_SIM_IDLE_QUIET_SECONDS:-15}"
+IDLE_LIMIT_SECONDS="${IOS_SIM_IDLE_SECONDS:-300}"
+
+# Wait until the Mac is idle after the boot of simulator $1 ($2, its UDID) (see above), then say how long it took and
+# each sample's idle percentage. A wait that runs out only says so: the run goes on.
+settle_after_boot() {
+  local name="$1" udid="$2" start=$SECONDS quiet_since="" idle samples=""
+  while :; do
+    idle="$(host_cpu_idle)" || idle=0
+    samples+="${samples:+ }$idle"
+    if ((idle >= IDLE_PERCENT)); then
+      quiet_since="${quiet_since:-$SECONDS}"
+      if ((SECONDS - quiet_since >= IDLE_QUIET_SECONDS)); then
+        echo "simulator $name ($udid): the Mac settled in $((SECONDS - start)) s (idle %: $samples)" >&2
+        return 0
+      fi
+    else
+      quiet_since=""
+    fi
+    if ((SECONDS - start >= IDLE_LIMIT_SECONDS)); then
+      echo "simulator $name ($udid): the Mac did not settle in $IDLE_LIMIT_SECONDS s; the run goes on" \
+        "(idle %: $samples)" >&2
+      return 0
+    fi
+  done
+}
+
 # --simulator: make simulator $1 ready for a run and print its UDID (see the usage above).
 ready_simulator() {
   local name="$1" device xcode udid state
@@ -414,6 +526,7 @@ ready_simulator() {
     die "simulator $name ($udid) is not booted after its boot (simctl lists: ${state:-no such simulator})"
   fi
   quiet_simulator "$name" "$udid"
+  ((!BOOTED_HERE)) || settle_after_boot "$name" "$udid"
   echo "$udid"
 }
 

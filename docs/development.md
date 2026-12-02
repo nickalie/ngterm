@@ -950,7 +950,15 @@ does the same right before a test run: it creates the simulator again if it is g
 boot took, disables the simulator's own services that no test uses and that start processes of hundreds of MB at times
 of their own (widgets, Health, Shortcuts, Apple Intelligence, Siri's voices: `QUIET_SERVICES`) while it boots, before
 the widgets start, and again once it is up, and prints its UDID
-(`build-ios.sh`, `ios-sim-runner.sh` and `test-ios-e2e.sh` call it). The wait for a boot has 15 minutes, after the
+(`build-ios.sh`, `ios-sim-runner.sh` and `test-ios-e2e.sh` call it). Before a boot, it turns off PosterBoard's wallpaper
+work in the shut-down simulator: a new simulator renders about 400 MB of wallpaper snapshots in its first minutes, which
+took a CI Mac's render server to 5 GB of its 7 GB. PosterBoard skips that work while its `KEYNOTE_MODE` switch is on,
+and its first start would delete the switch unless the state it stashes (build, device type, file protections) is there
+already, so the script writes all of them into the simulator's preferences. After a boot that it made, it waits until
+the Mac's CPUs are idle (`IOS_SIM_IDLE_PERCENT`, default 10, for `IOS_SIM_IDLE_QUIET_SECONDS`, default 15, at most
+`IOS_SIM_IDLE_SECONDS`, default 300) before it prints the UDID, so the tests do not start in the boot's own work; it
+prints each sample's idle percentage. `scripts/test-setup-ios.sh` tests both on a fake simctl and top, and
+`scripts/lint.sh` runs it. The wait for a boot has 15 minutes, after the
 boot call and the quieting while it boots; the boot time that it prints includes both. A boot that fails or runs out
 of time prints the simulators' state and the Mac's load, and the simulator is made again and booted once more. The
 simctl calls that prepare or free a simulator (create, boot, delete, shutdown, uninstall, keychain reset, the

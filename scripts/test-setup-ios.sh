@@ -1,0 +1,124 @@
+#!/usr/bin/env bash
+# Tests of scripts/setup-ios.sh's boot helpers on a fake simctl and a fake top: PosterBoard's wallpaper work turned off
+# in a shut-down simulator before its boot, and the wait for an idle Mac after a boot. Runs on any host.
+set -euo pipefail
+
+source_root="$(cd "$(dirname "$0")/.." && pwd)"
+work="$(mktemp -d)"
+trap 'rm -rf "${work:?}"' EXIT
+
+sed -n '/^POSTERBOARD_PY=/,/^# --simulator: make simulator/p' "$source_root/scripts/setup-ios.sh" |
+  sed '$d' >"$work/functions.sh"
+
+failures=0
+fail() {
+  echo "FAIL: $*" >&2
+  failures=$((failures + 1))
+}
+
+# runs $1 in a shell with the helpers and the fakes: the fake simctl lists file $LISTING, or fails without one; the
+# fake top gives the idle percentages of file $IDLE
+run() {
+  bash -c '
+    set -euo pipefail
+    source "$1"
+    SIMCTL_SECONDS=1
+    RUNTIME_ID=com.apple.CoreSimulator.SimRuntime.iOS-27-0
+    simctl_bounded() { [[ "$2 $3" == "list -j" && -n "${LISTING:-}" ]] && cat "$LISTING"; }
+    # one idle percentage per call, from the file IDLE (its last line again when it runs out)
+    top() {
+      local idle
+      idle="$(sed -n 1p "$IDLE")"
+      [[ "$(wc -l <"$IDLE")" -le 1 ]] || sed -i 1d "$IDLE"
+      sleep "${TOP_SECONDS:-0}"
+      printf "Processes: 1 total\nCPU usage: 1.0%% user, 2.0%% sys, 0.00%% idle\n"
+      printf "Processes: 1 total\nCPU usage: 10.5%% user, 4.25%% sys, %s%% idle\n" "$idle"
+    }
+    eval "$2"
+  ' run "$work/functions.sh" "$1"
+}
+
+# simctl's listing with the simulator $2 in state $1, and another one
+listing() {
+  mkdir -p "$work/devices/$2/data" "$work/devices/OTHER/data"
+  cat <<EOF
+{"devicetypes": [
+  {"identifier": "com.apple.CoreSimulator.SimDeviceType.iPhone-17", "modelIdentifier": "iPhone18,3"},
+  {"identifier": "com.apple.CoreSimulator.SimDeviceType.iPad-A16", "modelIdentifier": "iPad15,7"}],
+ "runtimes": [{"identifier": "com.apple.CoreSimulator.SimRuntime.iOS-26-0", "buildversion": "23A1"},
+  {"identifier": "com.apple.CoreSimulator.SimRuntime.iOS-27-0", "buildversion": "24A434"}],
+ "devices": {"com.apple.CoreSimulator.SimRuntime.iOS-27-0": [
+  {"name": "ngterm-tablet", "udid": "OTHER", "state": "Shutdown", "dataPath": "$work/devices/OTHER/data",
+   "deviceTypeIdentifier": "com.apple.CoreSimulator.SimDeviceType.iPhone-17"},
+  {"name": "ngterm-tablet", "udid": "$2", "state": "$1", "dataPath": "$work/devices/$2/data",
+   "deviceTypeIdentifier": "com.apple.CoreSimulator.SimDeviceType.iPad-A16"}]}}
+EOF
+}
+
+prefs() { echo "$work/devices/$1/data/Library/Preferences/com.apple.PosterBoard$2.plist"; }
+plist() {
+  python3 -I -c 'import plistlib, sys
+with open(sys.argv[1], "rb") as f: print(sorted(plistlib.load(f).items()))' "$1"
+}
+
+# a shut-down simulator gets PosterBoard's switch and the state its migration would stash, and no other one does
+listing Shutdown A >"$work/a.json"
+out="$(LISTING="$work/a.json" run 'skip_wallpaper_work ngterm-tablet A' 2>&1)"
+expected="[('KEYNOTE_MODE', True), ('PBF_RESET_FILE_PROTECTIONS', False), ('SnapshotsBuildVersion', '24A434'),"
+expected+=" ('StashedDeviceType', 'iPad15,7')]"
+[[ "$(plist "$(prefs A .unprotectedUserDefaults)")" == "$expected" ]] ||
+  fail "the switch and the stash are in the unprotected defaults: $(plist "$(prefs A .unprotectedUserDefaults)")"
+[[ "$(plist "$(prefs A "")")" == "[('stashedBuildVersionString', '24A434')]" ]] || fail "the build is stashed"
+[[ "$out" == "simulator ngterm-tablet (A): no wallpaper work (KEYNOTE_MODE, stashed build 24A434, device type iPad15,7)" ]] ||
+  fail "what was set is said: $out"
+[[ ! -e "$work/devices/OTHER/data/Library" ]] || fail "another simulator is left as it is"
+
+# a file there keeps its other keys, and one that holds the values already is not written again
+python3 -I -c 'import plistlib, sys
+with open(sys.argv[1], "wb") as f: plistlib.dump({"Other": 7, "stashedBuildVersionString": "old"}, f)' "$(prefs A "")"
+touch -d 2020-01-01 "$(prefs A .unprotectedUserDefaults)"
+LISTING="$work/a.json" run 'skip_wallpaper_work ngterm-tablet A' 2>/dev/null
+[[ "$(plist "$(prefs A "")")" == "[('Other', 7), ('stashedBuildVersionString', '24A434')]" ]] ||
+  fail "a file keeps its other keys: $(plist "$(prefs A "")")"
+[[ "$(date -r "$(prefs A .unprotectedUserDefaults)" +%Y)" == 2020 ]] || fail "a file that holds the values is not written"
+
+# a simulator that is up is left as it is, and says nothing
+listing Booted B >"$work/b.json"
+out="$(LISTING="$work/b.json" run 'skip_wallpaper_work ngterm-tablet B' 2>&1)"
+[[ ! -e "$work/devices/B/data/Library" && -z "$out" ]] || fail "a booted simulator is left as it is: $out"
+
+# a listing that fails, or one without the simulator, only warns, and the boot goes on
+for case in "" "$work/b.json"; do
+  out="$(LISTING="$case" run 'skip_wallpaper_work ngterm-tablet C; echo went-on' 2>&1)"
+  [[ "$out" == *"ngterm-tablet (C): couldn't turn off its wallpaper work; it boots with it"*went-on ]] ||
+    fail "a failed listing warns (${case:-no listing}): $out"
+done
+
+# the idle percentage is that of top's second sample
+printf '84.21\n' >"$work/idle"
+[[ "$(IDLE="$work/idle" run 'host_cpu_idle')" == 84 ]] || fail "host_cpu_idle reads the second sample"
+
+# the wait ends once the Mac stays idle, and a busy sample starts the quiet time again
+printf '5\n70\n20\n60\n' >"$work/idle"
+out="$(IDLE="$work/idle" TOP_SECONDS=1 run \
+  'IDLE_PERCENT=50 IDLE_QUIET_SECONDS=2 IDLE_LIMIT_SECONDS=60 settle_after_boot ngterm-tablet A' 2>&1)"
+[[ "$out" =~ "the Mac settled in "[0-9]+" s (idle %: 5 70 20 60"( 60)+")"$ ]] || fail "the wait ends after the quiet time: $out"
+
+# a wait that runs out says so, and the run goes on
+printf '10\n' >"$work/idle"
+out="$(IDLE="$work/idle" TOP_SECONDS=1 run \
+  'IDLE_PERCENT=50 IDLE_QUIET_SECONDS=0 IDLE_LIMIT_SECONDS=2 settle_after_boot ngterm-tablet A; echo went-on' 2>&1)"
+newline=$'\n'
+[[ "$out" =~ "did not settle in 2 s; the run goes on (idle %: 10"( 10)*")$newline"went-on$ ]] ||
+  fail "a wait that runs out goes on: $out"
+
+# a top that gives no percentage counts as busy
+out="$(IDLE=/nonexistent run \
+  'top() { echo garbage; }; IDLE_PERCENT=50 IDLE_QUIET_SECONDS=0 IDLE_LIMIT_SECONDS=0 settle_after_boot x A' 2>&1)"
+[[ "$out" == *"did not settle in 0 s; the run goes on (idle %: 0)" ]] || fail "an unreadable top is busy: $out"
+
+if ((failures)); then
+  echo "test-setup-ios.sh: $failures failed" >&2
+  exit 1
+fi
+echo "test-setup-ios.sh: all passed"
