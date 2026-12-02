@@ -108,6 +108,10 @@ def _attach(vcli, host, session_id):
     return local
 
 
+def _left(tree, local):
+    return next(surface for surface in find_session(tree, local)["surfaces"] if surface["kind"] == "left")
+
+
 def _zmx_attaches(mac, daemon):
     return [call for call in mac.calls("zmx") if call["argv"][:2] == ["attach", daemon]]
 
@@ -450,15 +454,16 @@ def test_a_daemon_gone_before_the_attach_prints_the_gone_line_and_hands_back_no_
     build = fresh.add_session("vanishing")
     fresh.vanish_on_attach(build)
     local = _attach(vcli, "studio", build["id"])
-    # each on its own line on the screen: the attach ends within `abnormal-command-exit-runtime`, and a remote pane,
-    # which names its own end, never gets the terminal's "failed to launch" note, which would echo the internal ssh
-    # line and scroll these off the screen
-    disconnected = "ngterm: vanishing (left) on studio disconnected, exit 1"
-    wait_text(viewer, local, re.compile(rf"^{re.escape(disconnected)}$", re.M), timeout=30, all=True)
-    wait_text(viewer, local, re.compile(rf"^{re.escape(GONE)}\n{re.escape(disconnected)}$", re.M), timeout=30)
+    # the attach ends within `abnormal-command-exit-runtime`, and a remote pane, whose end the app's notice panel
+    # names, never gets the terminal's "failed to launch" note, which would echo the internal ssh line and scroll the
+    # gone line off the screen
+    viewer.wait_tree(lambda tree: _left(tree, local).get("attachEnded") is True, timeout=30)
+    wait_text(viewer, local, re.compile(rf"^{re.escape(GONE)}$", re.M), timeout=30)
     text = assert_ok(viewer.request("session.text", local, all=True))["text"]
     assert "agterm$" not in text and "attached " not in text, text
     assert "failed to launch" not in text and "ssh" not in text, text
+    # upstream's `attachPaneCommand` prints only its mode reset once the attach ends: no exit line under the gone line
+    assert "disconnected" not in text and "Process exited" not in text, text
 
 
 def test_attach_refuses_a_session_the_mac_no_longer_lists(vcli, fresh):
