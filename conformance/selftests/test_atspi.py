@@ -175,6 +175,29 @@ def test_menu_open_and_hover_are_not_retried_before_readback():
     assert driver._menu_command(path) is final
 
 
+def test_a_submenu_item_below_its_menus_room_is_scrolled_into_view_before_the_hover():
+    from agterm_conformance.drivers.atspi import AtspiDriver
+    from agterm_conformance.drivers.base import Element
+    driver = object.__new__(AtspiDriver)
+    driver._menu_path = None
+    driver._menu_depth = 0
+    button = Element('app-menu-button', 'button')
+    hidden = Element(None, 'menu-item', 'Open Recent')
+    shown = Element(None, 'menu-item', 'Open Recent', value='scrolled')
+    actions, menus = [], [object()]
+    driver.app = object()
+    driver._window = lambda: object()
+    driver._menu_button = lambda window: (button, driver.app)
+    driver._activate_menu_window = lambda: None
+    driver._menus = lambda scope: list(menus)
+    driver._scoped_menu_item = lambda scope, title: hidden if title == 'Open Recent' else None
+    driver.mouse_click = lambda el: menus.append(object())
+    driver._hover = lambda el: actions.append(('hover', el))
+    driver._reveal = lambda scope, item: actions.append(('reveal', item)) or shown
+    assert driver._menu_command(('Open Recent', 'Clear Menu')) is None
+    assert actions == [('reveal', hidden), ('hover', shown)]
+
+
 def test_disappearing_child_is_retryable_not_an_empty_tree():
     from types import SimpleNamespace as NS
     from agterm_conformance.drivers.atspi import AtspiDriver

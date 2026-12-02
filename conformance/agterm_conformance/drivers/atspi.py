@@ -278,6 +278,7 @@ class AtspiDriver(Driver):
             item = self._scoped_menu_item(self._menu_scope, title)
             if item is None:
                 return None
+            item = self._reveal(self._menu_scope, item)
             before = self._menus(self._menu_window)
             self._activate_menu_window()
             self._hover(item)
