@@ -398,7 +398,10 @@ fn a_layout_adding_a_split_attaches_its_origin_daemon_here_without_the_lead() {
         "{command}"
     );
     assert!(row.split_launch.wait);
-    assert!(!command.contains("NGTERM_LIVE_MANAGED_CLAIM=1"), "{command}");
+    assert!(
+        !command.contains("NGTERM_LIVE_MANAGED_CLAIM=1") && command.contains(":lost"),
+        "{command}"
+    );
 }
 
 #[test]
