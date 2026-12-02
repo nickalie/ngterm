@@ -3520,6 +3520,20 @@ fn a_loopback_link_from_a_program_on_another_host_opens_through_a_forward() {
 
     let url = format!("http://127.0.0.1:{port}/board?run=3#top");
     assert_eq!(state.take_frontend_work().open_urls, [url.clone(), url]);
+
+    // a plain click asks for an overlay, and one the row cannot show goes to the browser
+    state.follow_pane_link(
+        "http://localhost:5173/next",
+        row,
+        "remote",
+        ClickIntent::Normal,
+        crate::terminal::LinkKind::Url,
+    );
+    state.join_link_work();
+    assert_eq!(
+        state.take_frontend_work().open_urls,
+        [format!("http://127.0.0.1:{port}/next")]
+    );
 }
 
 /// What runs on this machine, or on a remote window's server, opens a loopback link as typed.

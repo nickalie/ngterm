@@ -293,6 +293,20 @@ fn a_forward_that_cannot_start_is_refused_on_the_row() {
     assert_eq!(forwards.launches(), 1, "the next click starts one");
 }
 
+/// A row that runs nothing on another host has no host to forward to: the click is refused on it.
+#[test]
+fn a_row_with_no_host_refuses_a_forward() {
+    let mut forwards = Forwards::new();
+    let store = forwards.viewer.fixture.store_mut().unwrap();
+    let workspace = store.current_workspace_id().unwrap();
+    let local = store
+        .add_session(workspace, crate::model::NewSession::at_cwd("/tmp"))
+        .unwrap();
+    assert!(forwards.click(local, "http://localhost:3000/a"));
+    assert_eq!(forwards.launches(), 0);
+    assert!(forwards.urls().is_empty());
+}
+
 /// Two forwards never listen on one port here, while neither has bound it yet.
 #[test]
 fn a_link_forward_takes_no_port_a_page_forward_holds() {

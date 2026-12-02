@@ -81,22 +81,6 @@ impl LinkForwards {
     pub(crate) fn forward_ports(&self) -> impl Iterator<Item = u16> + '_ {
         self.forwards.values().map(|forward| forward.local_port)
     }
-
-    fn by_helper(&self, helper: HelperKey) -> Option<ForwardKey> {
-        self.forwards
-            .iter()
-            .find(|(_, forward)| forward.helper == helper)
-            .map(|(key, _)| key.clone())
-    }
-}
-
-impl std::fmt::Debug for LinkForwards {
-    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        f.debug_struct("LinkForwards")
-            .field("forwards", &self.forwards.keys().collect::<Vec<_>>())
-            .field("urls", &self.urls)
-            .finish()
-    }
 }
 
 /// `address` at the local end of a forward on `local_port`.
@@ -189,26 +173,24 @@ impl Core {
 
     /// Opens `waiter`'s address at the local end of the forward on `local_port`.
     fn open_through_forward(&mut self, waiter: &Waiter, local_port: u16) {
-        let Some(local) = local_address(&waiter.address, local_port) else {
-            return;
-        };
-        let shown = match waiter.then {
-            LinkUse::Overlay { session, size_percent } => self.open_link_overlay(local.clone(), session, size_percent),
-            LinkUse::Browser => false,
-        };
-        if !shown {
-            self.remote.viewer.link_forwards.urls.push(local.into());
+        if let Some(local) = local_address(&waiter.address, local_port) {
+            let shown = match waiter.then {
+                LinkUse::Overlay { session, size_percent } => {
+                    self.open_link_overlay(local.clone(), session, size_percent)
+                }
+                LinkUse::Browser => false,
+            };
+            if !shown {
+                self.remote.viewer.link_forwards.urls.push(local.into());
+            }
         }
     }
 
     /// A line from a link forward's helper: the ready line opens every click waiting for it. Whether `helper` names a
     /// link forward.
     pub(super) fn link_forward_line(&mut self, helper: HelperKey, line: &[u8]) -> bool {
-        let Some(key) = self.remote.viewer.link_forwards.by_helper(helper) else {
-            return false;
-        };
         let forwards = &mut self.remote.viewer.link_forwards.forwards;
-        let Some(forward) = forwards.get_mut(&key) else {
+        let Some(forward) = forwards.values_mut().find(|forward| forward.helper == helper) else {
             return false;
         };
         forward.permits.give();
@@ -226,18 +208,18 @@ impl Core {
     /// A link forward's helper ended: the clicks still waiting for it are refused on their rows, and the next click
     /// starts another. Whether `helper` named a link forward.
     pub(super) fn link_forward_closed(&mut self, helper: HelperKey, reason: &str) -> bool {
-        let Some(key) = self.remote.viewer.link_forwards.by_helper(helper) else {
-            return false;
-        };
-        let Some(forward) = self.remote.viewer.link_forwards.forwards.remove(&key) else {
-            return false;
-        };
-        tracing::info!(%reason, port = key.port, "a loopback link's forward ended");
-        forward.stop();
-        for waiter in forward.waiters {
+        let forwards = &mut self.remote.viewer.link_forwards.forwards;
+        let ended: Vec<(ForwardKey, LinkForward)> =
+            forwards.extract_if(|_, forward| forward.helper == helper).collect();
+        for (key, forward) in &ended {
+            tracing::info!(%reason, port = key.port, "a loopback link's forward ended");
+            forward.stop();
+        }
+        let named = !ended.is_empty();
+        for waiter in ended.into_iter().flat_map(|(_, forward)| forward.waiters) {
             self.refuse_remote_link_click(waiter.row, RemoteLinkRefusal::ForwardFailed);
         }
-        true
+        named
     }
 
     /// Row `row` went away: its clicks still waiting open nothing, and an attached row's forward ends once no row uses
