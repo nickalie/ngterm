@@ -27,7 +27,8 @@ internal final class PresentedNotices: NSObject, UNUserNotificationCenterDelegat
     /// The system did not present the notice before the wait's deadline.
     internal struct TimedOut: Error {}
 
-    private static let limitSeconds = 10
+    // inside the suites' one-minute limit: 10 s ran out on an iPad that had just booted (nightly run 46430528205)
+    private static let limitSeconds = 40
     private static let presentationLimit = Duration.seconds(limitSeconds)
 
     private let previous: (any UNUserNotificationCenterDelegate)?
