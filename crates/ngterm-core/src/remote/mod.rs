@@ -741,7 +741,8 @@ impl Core {
     }
 
     /// Ends the streams of sessions no longer in any open window, so a viewer does not keep the last mirrored state
-    /// for good on a stream that still answers pings.
+    /// for good on a stream that still answers pings. A stream of a session removed for good that has not said hello
+    /// yet stays, as its hello is answered `ended`.
     fn drop_orphaned_presentation_streams(&mut self) {
         let orphaned: Vec<Rc<dyn LineChannel>> = self
             .remote
@@ -750,6 +751,7 @@ impl Core {
             .filter(|stream| {
                 !stream.finishing
                     && !self.remote.ending.contains(&stream.session)
+                    && !(stream.subscriber.is_none() && self.remote.ended.contains(&stream.session))
                     && self.presentation_source(stream.session).is_none()
             })
             .map(|stream| Rc::clone(&stream.channel))

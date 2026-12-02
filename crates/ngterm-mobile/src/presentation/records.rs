@@ -31,7 +31,7 @@ impl From<RemoteConnection> for StreamState {
             RemoteConnection::Connected => Self::Connected,
             RemoteConnection::Unsupported => Self::Unsupported,
             RemoteConnection::Failed(reason) => Self::Failed { reason },
-            // only a desktop viewer reads the origin's listing and stops a stream
+            // the stream stopped for good; the app keeps the row until it closes ended sessions itself
             RemoteConnection::Ended => Self::Failed {
                 reason: "the session ended".to_owned(),
             },

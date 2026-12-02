@@ -1503,7 +1503,15 @@ fn the_origins_ended_stops_the_stream_for_good_and_the_row_closes_with_no_notice
 #[test]
 fn a_local_split_keeps_the_row_its_origin_ended() {
     let mut viewer = viewer_with(false);
-    viewer.connect_listing(&ENDING_KINDS, &json!({}));
+    let pane = wire(viewer.session().pane_identity);
+    viewer.connect_listing(
+        &ENDING_KINDS,
+        &json!({
+            "status": {"status": "blocked", "blink": true, "pane": pane, "changedAt": 1000.0},
+            "context": "release prep",
+        }),
+    );
+    assert_eq!(viewer.node()["context"], "release prep");
     let session = viewer.session;
     let store = viewer.fixture.store_mut().unwrap();
     store.toggle_split(session, None);
@@ -1523,6 +1531,9 @@ fn a_local_split_keeps_the_row_its_origin_ended() {
     );
     assert_eq!(found.pane_identity, split, "the local split is the row's pane now");
     assert!(viewer.fixture.core.pane_notice(&wire(pane), Instant::now()).is_none());
+    let node = viewer.node();
+    assert!(node.get("context").is_none(), "the mirrored context came down: {node}");
+    assert!(node.get("status").is_none(), "the mirrored status came down: {node}");
 }
 
 #[test]

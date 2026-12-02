@@ -580,6 +580,7 @@ impl<C> Attached<C> {
         let (machine_id, session_id) = (self.machine_id.clone(), self.session_id.clone());
         let event = match effect {
             ClientEffect::Connection(connection) => return self.set_connection(connection, events),
+            ClientEffect::Ended => return self.set_connection(RemoteConnection::Ended, events),
             ClientEffect::Status(status) => MobileEvent::SessionStatus {
                 machine_id,
                 session_id,

@@ -523,9 +523,8 @@ impl AppStore {
     }
 
     /// Moves the stream's state (upstream's `setRemoteConnection`). Leaving `connected` withdraws what the bridge put on
-    /// the row: the mirrored context and info, the mail counts, a bridged status, a bridged HUD and a replica ask,
-    /// since the origin takes a handed-over ask back when the stream goes. Whether the stream left `connected`, so the
-    /// caller orphans the replica overlays.
+    /// the row ([`Self::withdraw_remote_replicas`]). Whether the stream left `connected`, so the caller orphans the
+    /// replica overlays.
     pub fn set_remote_connection(&mut self, connection: RemoteConnection, id: Uuid) -> bool {
         let Some(state) = self
             .session_mut(id)
@@ -544,6 +543,14 @@ impl AppStore {
         if !left {
             return false;
         }
+        self.withdraw_remote_replicas(id);
+        true
+    }
+
+    /// Takes down what the bridge put on row `id` (upstream's `withdrawRemoteReplicas`): the mirrored context and info,
+    /// the mail counts, a bridged status, a bridged HUD and a replica ask, since the origin takes a handed-over ask
+    /// back when the stream goes.
+    pub fn withdraw_remote_replicas(&mut self, id: Uuid) {
         self.apply_remote_context(None, id);
         self.apply_remote_info(None, id);
         self.apply_remote_mail(None, id);
@@ -562,7 +569,6 @@ impl AppStore {
         {
             self.release_session_ask(id);
         }
-        true
     }
 
     /// Records whether this machine is the session's presenter or a mirror beside the origin.

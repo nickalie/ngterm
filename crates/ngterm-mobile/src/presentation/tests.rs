@@ -1057,6 +1057,48 @@ fn leaving_connected_dismisses_open_asks_and_clears_what_the_stream_showed() {
 }
 
 #[test]
+fn the_origins_ended_stops_the_stream_for_good_and_clears_what_it_showed() {
+    local(async {
+        let mut harness = Harness::attached(Some(1)).await;
+        harness
+            .connect(PresentationMode::Mirror, PresentationSnapshot::default())
+            .await;
+        harness.deliver(Body::AskRequest(ask("a1", 42))).await;
+        harness.take_events();
+
+        harness.deliver(Body::Ended).await;
+
+        let (machine_id, session_id) = (MACHINE.to_owned(), SESSION.to_owned());
+        assert_eq!(
+            harness.take_events(),
+            [
+                failed("the session ended"),
+                MobileEvent::AskDismiss {
+                    machine_id: machine_id.clone(),
+                    session_id: session_id.clone(),
+                    ask_id: "a1".to_owned(),
+                },
+                MobileEvent::SessionContext {
+                    machine_id: machine_id.clone(),
+                    session_id: session_id.clone(),
+                    context: None,
+                },
+                status_event(None, false),
+                MobileEvent::Hud {
+                    machine_id,
+                    session_id,
+                    hud: None,
+                },
+            ]
+        );
+        harness.tick_after(Duration::from_secs(60)).await;
+        settle().await;
+        assert!(harness.fake.take_opened().is_empty(), "nothing reopens the stream");
+        assert!(harness.take_events().is_empty());
+    });
+}
+
+#[test]
 fn a_stream_that_cannot_open_fails_with_the_transports_text() {
     local(async {
         let harness = Harness::new().await;

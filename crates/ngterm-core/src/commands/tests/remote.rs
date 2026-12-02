@@ -441,6 +441,32 @@ fn a_session_closed_for_good_ends_each_viewer_that_takes_ended_and_closes_an_old
 }
 
 #[test]
+fn a_viewer_reconnecting_to_a_session_closed_for_good_gets_ended_across_a_commit_before_its_hello() {
+    let mut live = live();
+    let session = live.session;
+    live.fixture.store_mut().unwrap().close_session(session);
+    live.fixture.core.commit();
+    let response = live.fixture.core.dispatch(&ngterm_proto::Request {
+        cmd: Command::Live(LiveCmd::Present),
+        target: Some(wire(session)),
+        args: None,
+    });
+    assert_eq!(response.result, Some(json!({"id": wire(session)})), "{response:?}");
+    let viewer = Viewer::default();
+    let serial = live
+        .fixture
+        .core
+        .adopt_presentation_stream(&wire(session), Box::new(viewer.clone()));
+    live.fixture.core.commit();
+    assert!(!viewer.closed(), "the stream waits for its hello");
+    live.fixture
+        .core
+        .presentation_line(serial, &hello("mirror", &ENDING_KINDS));
+    assert_eq!(viewer.kinds(), ["hello", "ended"]);
+    assert!(viewer.closed());
+}
+
+#[test]
 fn a_soft_close_keeps_presenting_and_ends_the_stream_only_when_final() {
     let mut live = live();
     let session = live.session;
