@@ -778,7 +778,7 @@ fn scratch_layout(viewer: &Viewer, scratch: Option<Uuid>, shown: Option<bool>) -
     layout
 }
 
-fn with_scratch(scratch: Option<Uuid>, shown: Option<bool>) -> (Viewer, Arc<Script>) {
+pub(super) fn with_scratch(scratch: Option<Uuid>, shown: Option<bool>) -> (Viewer, Arc<Script>) {
     scratch_of(viewer_with(false), scratch, shown)
 }
 

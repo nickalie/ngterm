@@ -337,22 +337,15 @@ def test_the_scratch_of_an_attached_row_runs_on_its_origin(remote_origin, remote
     sid = _origin_session(origin)
     local = _attach(remote_viewer, remote_origin, sid)
 
-    def forwards():
-        return [
-            argv
-            for argv in remote_origin.client.invocations()
-            if any("scratch" in word and sid in word for word in argv)
-        ]
-
     try:
         # the origin's layout, which says it can show its scratch here, comes with the stream
         remote_viewer.wait_tree(
             lambda tree: (find_session(tree, local).get("presentation") or {}).get("state") == "connected",
             timeout=OVER_SSH,
         )
-        before = len(forwards())
+        before = len(_forwards(remote_origin, "scratch", sid, pinned=False))
         assert_ok(ssh_bound_request(remote_viewer, "session.scratch", local, mode="on"))
-        assert len(forwards()) == before + 1
+        assert len(_forwards(remote_origin, "scratch", sid, pinned=False)) == before + 1
         origin.wait_tree(lambda tree: _scratch_shown(tree, sid), timeout=OVER_SSH)
         remote_viewer.wait_tree(lambda tree: _scratch_shown(tree, local), timeout=OVER_SSH)
         remote_viewer.wait_mounted(local, "scratch", timeout=OVER_SSH)

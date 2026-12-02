@@ -11,7 +11,7 @@ use ngterm_proto::{Command, Request, Response};
 use serde_json::{Value, json};
 use uuid::Uuid;
 
-use super::attached_forward::{ORIGIN_SESSION, Script, attached, carries, printed, send};
+use super::attached_forward::{ORIGIN_SESSION, Script, attached, carries, printed, send, with_scratch};
 use super::viewer::{Viewer, viewer_with};
 use super::{failure, wire};
 use crate::Core;
@@ -661,6 +661,31 @@ fn a_gui_split_the_origin_refuses_shows_why_over_the_row() {
         hud_message(&viewer)
     );
     assert!(!viewer.session().split.exists);
+}
+
+#[test]
+fn a_gui_scratch_the_origin_refuses_names_the_action_as_upstream_does() {
+    let (mut viewer, script) = with_scratch(None, Some(false));
+    let bodies = tempfile::tempdir().unwrap();
+    viewer.fixture.core.set_hud_body_dir(bodies.path().to_path_buf());
+    script
+        .replies
+        .lock()
+        .unwrap()
+        .push_back(printed(&json!({"ok": false, "error": "session has ended"})));
+    select_row(&mut viewer);
+    let at = crate::app_actions::ActionOrigin {
+        window: viewer.fixture.window,
+        quick: false,
+    };
+    viewer
+        .fixture
+        .core
+        .perform_builtin(at, crate::keymap::BuiltinAction::ToggleScratch);
+    settle(&mut viewer);
+    let message = hud_message(&viewer).unwrap_or_default();
+    assert!(message.starts_with("Scratch: "), "{message:?}");
+    assert!(message.contains("session has ended"), "{message:?}");
 }
 
 #[test]
