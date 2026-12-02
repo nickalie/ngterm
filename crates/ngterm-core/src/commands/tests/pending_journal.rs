@@ -2,7 +2,7 @@
 
 use std::path::Path;
 
-use ngterm_proto::command::SessionCmd;
+use ngterm_proto::command::{RecentCmd, SessionCmd};
 use ngterm_proto::{Args, Response};
 use serde_json::{Value, json};
 use uuid::Uuid;
@@ -264,4 +264,140 @@ fn a_start_that_cannot_empty_the_journal_refuses() {
     let error = core.keep_pending_close_journal(journal_dir.path()).unwrap_err();
 
     assert_eq!(error, "pending-closes.json could not be cleared");
+}
+
+fn recent_ids_on_disk(state: &Path) -> Vec<Uuid> {
+    crate::persist::recent_closed::RecentClosedStore::new(state)
+        .load()
+        .iter()
+        .map(|item| item.id)
+        .collect()
+}
+
+#[test]
+fn a_reopen_whose_windows_cannot_be_written_is_refused_and_recent_closed_keeps_the_entry() {
+    let state = tempfile::tempdir().unwrap();
+    let journal_dir = tempfile::tempdir().unwrap();
+    let (mut core, first, _) = journaled_core(state.path(), journal_dir.path());
+    let closed = send_session(&mut core, SessionCmd::Close, &wire(first), undoable());
+    let recent_id = result(&closed)["recentID"].as_str().unwrap().to_owned();
+    let windows = state.path().join(crate::persist::library::WINDOWS_SUBDIRECTORY);
+    let _guard = ReadOnly::new(&windows);
+
+    let reopened = super::send(
+        &mut core,
+        ngterm_proto::Command::Recent(RecentCmd::Open),
+        Some(&recent_id),
+        Args::default(),
+    );
+
+    assert_eq!(reopened.error.as_deref(), Some(CHANGE_NOT_SAVED));
+    let _ = core.commit();
+    let in_memory: Vec<String> = core
+        .library()
+        .recent_closed_items()
+        .iter()
+        .map(|item| wire(item.id))
+        .collect();
+    assert!(in_memory.contains(&recent_id), "{in_memory:?}");
+    let on_disk: Vec<String> = recent_ids_on_disk(state.path()).into_iter().map(wire).collect();
+    assert!(on_disk.contains(&recent_id), "{on_disk:?}");
+}
+
+#[test]
+fn a_batch_close_without_undoable_the_journal_cannot_record_is_final() {
+    let state = tempfile::tempdir().unwrap();
+    let journal_dir = tempfile::tempdir().unwrap();
+    let (mut core, first, second) = journaled_core(state.path(), journal_dir.path());
+    let window = core.library().open_ids()[0];
+    let workspace = core.library().store(window).unwrap().workspaces()[0].id();
+    core.library_mut()
+        .store_mut(window)
+        .unwrap()
+        .add_session(workspace, NewSession::at_cwd("/tmp"))
+        .unwrap();
+    let windows = state.path().join(crate::persist::library::WINDOWS_SUBDIRECTORY);
+    let _guard = ReadOnly::new(&windows);
+    assert!(!core.save_windows());
+
+    let targets = args(|a| a.targets = Some(vec![wire(first), wire(second)]));
+    let closed = super::send(
+        &mut core,
+        ngterm_proto::Command::Session(SessionCmd::Close),
+        None,
+        targets,
+    );
+
+    assert_eq!(result(&closed)["affected"], json!(2));
+    let store = core.library().store(window).unwrap();
+    assert!(store.pending_close_session(first).is_none());
+    assert!(store.pending_close_session(second).is_none());
+}
+
+#[test]
+fn a_refused_undo_puts_back_every_entry_of_a_batch_in_order() {
+    let state = tempfile::tempdir().unwrap();
+    let journal_dir = tempfile::tempdir().unwrap();
+    let (mut core, first, second) = journaled_core(state.path(), journal_dir.path());
+    let window = core.library().open_ids()[0];
+    let workspace = core.library().store(window).unwrap().workspaces()[0].id();
+    core.library_mut()
+        .store_mut(window)
+        .unwrap()
+        .add_session(workspace, NewSession::at_cwd("/tmp"))
+        .unwrap();
+    let batch = args(|a| {
+        a.targets = Some(vec![wire(first), wire(second)]);
+        a.undoable = Some(true);
+    });
+    let closed = super::send(
+        &mut core,
+        ngterm_proto::Command::Session(SessionCmd::Close),
+        None,
+        batch,
+    );
+    let undo_id = result(&closed)["undoID"].as_str().unwrap().to_owned();
+    let _ = core.commit();
+    let before: Vec<Uuid> = core
+        .library()
+        .recent_closed_items()
+        .iter()
+        .map(|item| item.id)
+        .collect();
+    assert!(before.len() >= 2, "{before:?}");
+    let _guard = ReadOnly::new(journal_dir.path());
+
+    let undone = send_session(&mut core, SessionCmd::Undo, &undo_id, Args::default());
+
+    assert_eq!(undone.error.as_deref(), Some(CHANGE_NOT_SAVED));
+    let _ = core.commit();
+    let in_memory: Vec<Uuid> = core
+        .library()
+        .recent_closed_items()
+        .iter()
+        .map(|item| item.id)
+        .collect();
+    assert_eq!(in_memory, before);
+    assert_eq!(recent_ids_on_disk(state.path()), before);
+}
+
+#[test]
+fn without_a_journal_an_unsaved_window_keeps_closes_undoable_and_undo_answers() {
+    let state = tempfile::tempdir().unwrap();
+    let (mut core, window) = persistent_core(state.path());
+    let store = core.library_mut().store_mut(window).unwrap();
+    let workspace = store.workspaces()[0].id();
+    let session = store.add_session(workspace, NewSession::at_cwd("/tmp")).unwrap();
+    let _ = core.commit();
+    let windows = state.path().join(crate::persist::library::WINDOWS_SUBDIRECTORY);
+    let _guard = ReadOnly::new(&windows);
+    assert!(!core.save_windows());
+
+    let closed = send_session(&mut core, SessionCmd::Close, &wire(session), undoable());
+
+    let receipt = result(&closed);
+    assert_eq!(receipt["undoable"], json!(true));
+    let undo_id = receipt["undoID"].as_str().unwrap().to_owned();
+    let undone = send_session(&mut core, SessionCmd::Undo, &undo_id, Args::default());
+    assert_eq!(result(&undone)["id"], json!(undo_id));
 }

@@ -1101,11 +1101,12 @@ an id whose command still runs with the in-flight `applied` marker; here the id 
 answers, so both get "operation ID is still running" instead. A command that is dropped before it answers (a
 panicked handler, a step that was never resumed) leaves its id `unknown`, written before the next window write;
 the quit save does the same for a command that still waits.
-An undoable close (`session.close --undoable`) is journaled in `pending-closes.json` in the state dir for its grace;
-a start finishes the closes a crash left there, and refuses to start when that file does not read (it is left
-untouched) or when the windows or the emptied journal cannot be written. While a window's last write failed the
-journal is not rewritten, so a new close is final at once, and a `session.undo` whose windows or journal cannot be
-written answers "the change is open here but was not saved; Recent Closed keeps the sessions".
+A pending close (`session.close --undoable`, or a `--targets` batch) is journaled in `pending-closes.json` in the
+state dir for its grace; a start finishes the closes a crash left there, and refuses to start when that file does not
+read (it is left untouched) or when the windows or the emptied journal cannot be written. While a window's last write
+failed the journal is not rewritten, so a new close is final at once, and a `session.undo` or `recent.open` whose
+windows or journal cannot be written answers "the change is open here but was not saved; Recent Closed keeps the
+sessions".
 Its page sessions (`session.page`, `session.companion.page`, made with no web view there) are the catalog's page rows,
 sent only to a viewer whose hello asks for them: a remote window on a machine with web views shows each one through a
 view it claims with `page-attach`, over the window's shared ssh connections, and claims again when the view's channel

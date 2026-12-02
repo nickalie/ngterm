@@ -201,11 +201,12 @@ fn duplicate_in(store: &mut AppStore, id: Uuid, home: &str) -> Outcome {
 /// A parent closes with its companions: every reply lists the ids it `closed`, a parent's group counts in `affected`,
 /// and a batch drops a companion named beside its parent, whose close takes it into the parent's Open Recent entry.
 ///
-/// On `ngterm-headless` an undoable close stays undoable only once its journal names it
-/// ([`Core::keeps_grace`]); otherwise it is final at once and answers `undoable: false` with no `undoID`.
+/// On `ngterm-headless` a pending close, a batch's without `undoable` too, stays pending only once its journal names
+/// it ([`Core::keeps_grace`]); otherwise it is final at once, and an undoable one answers `undoable: false` with no
+/// `undoID`.
 fn close(core: &mut Core, target: Option<&str>, args: &Args) -> Outcome {
     let (mut result, closed) = close_in_store(core, target, args)?;
-    if result.undoable == Some(true) && !core.keeps_grace(&closed) {
+    if !closed.is_empty() && !core.keeps_grace(&closed) && result.undoable == Some(true) {
         result.undoable = Some(false);
         result.undo_id = None;
     }

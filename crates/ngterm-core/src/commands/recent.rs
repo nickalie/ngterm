@@ -195,12 +195,13 @@ impl Core {
         Ok(())
     }
 
-    /// Writes every open window's undoable closes to the journal when they changed; false when the write failed.
-    /// Without a journal (the app) there is nothing to write.
+    /// Writes every open window's undoable closes to the journal when they changed; false when the write failed. While
+    /// an open window's last snapshot save failed it writes nothing and answers false, the journal left at its last
+    /// entries (upstream's `PendingCloseJournal.record` guard). Without a journal (the app) there is nothing to write.
     pub(crate) fn record_pending_closes(&mut self) -> bool {
-        if self.pending_close_journal.is_none() {
+        let Some(journal) = self.pending_close_journal.as_mut() else {
             return true;
-        }
+        };
         // the journal is then the only record of closes the saved windows may not reflect
         if let Some(persistence) = self.persistence.as_ref()
             && self
@@ -222,9 +223,7 @@ impl Core {
                 panes: member.session.locally_managed_pane_identities(),
             })
             .collect();
-        self.pending_close_journal
-            .as_mut()
-            .is_none_or(|journal| journal.record(entries))
+        journal.record(entries)
     }
 
     /// Confirms a change made in memory once the windows and the journal are both written (upstream's `isDurable`);
@@ -238,9 +237,9 @@ impl Core {
         false
     }
 
-    /// Keeps a fresh undoable close of `sessions` only once the journal names it (upstream's `keepsGrace`); when that
-    /// write fails, their close is made final at once, every other pending close left as it was. Whether the close
-    /// stays undoable.
+    /// Keeps a fresh pending close of `sessions` only once the journal names it (upstream's `keepsGrace`); when that
+    /// write fails, or writes nothing because an open window's last snapshot save failed, their close is made final at
+    /// once, every other pending close left as it was. Whether the close stays undoable.
     pub(crate) fn keeps_grace(&mut self, sessions: &[Uuid]) -> bool {
         if self.record_pending_closes() {
             return true;
@@ -257,7 +256,8 @@ impl Core {
 
     /// `recent.open`: resolves the `--window` placement first, so an unknown or closed window restores nothing, then
     /// the entry, then reopens it there unless another window holds its session or workspace. A lone companion whose
-    /// parent is nowhere to come back under is refused by name.
+    /// parent is nowhere to come back under is refused by name. On `ngterm-headless` a reopen whose windows or journal
+    /// cannot be written is refused, its entries kept in Recent Closed (upstream's `openRecentClosed`).
     fn open_recent_closed(
         &mut self,
         target: Option<&str>,
@@ -276,6 +276,9 @@ impl Core {
         let Some((item, outcome)) = reopened else {
             return Err(ControlError::rejected(format!("could not reopen {}", uuid_string(id))));
         };
+        if !self.is_durable(&items) {
+            return Err(ControlError::rejected(CHANGE_NOT_SAVED));
+        }
         Ok(ControlResult {
             recent_open: Some(ControlRecentOpen {
                 item: project(item),
