@@ -12,7 +12,8 @@ ends in failure, and the script runs the failed jobs once more (`gh run rerun --
 - no newer ios run of the same branch is in the run's concurrency group: the rerun would join that group and cancel
   the newer run, which already tests a newer commit. ios.yml's group is the ref and the suite, so the nightly run
   shares it only with nightly runs, a pull request's run only with the pull request's runs, and a push with the other
-  pushes and the runs by hand (whose suite the API does not tell).
+  pushes and the runs by hand (whose suite the API does not tell). The API lists runs by the head branch's name, so a
+  pull request's runs are told apart by their head repository and pull request numbers (a fork's are not listed).
 
 The gh CLI reads GH_TOKEN and GH_REPO (the repository) from the environment.
 
@@ -58,8 +59,12 @@ def gh_api(path):
     return json.loads(result.stdout)
 
 
-def concurrency(event):
-    return event if event in {"schedule", "pull_request"} else "branch"
+def concurrency(run):
+    event = run["event"]
+    if event == "pull_request":
+        numbers = sorted(pull["number"] for pull in run.get("pull_requests") or [])
+        return event, (run.get("head_repository") or {}).get("full_name"), tuple(numbers)
+    return event if event == "schedule" else "branch"
 
 
 def newer_runs(run, runs):
@@ -69,7 +74,7 @@ def newer_runs(run, runs):
         for other in runs
         if other["created_at"] > run["created_at"]
         and other["id"] != run["id"]
-        and concurrency(other["event"]) == concurrency(run["event"])
+        and concurrency(other) == concurrency(run)
     ]
 
 
@@ -128,8 +133,9 @@ def self_test():
     called = [job(2, "ios-tests / unit-tablet", "cancelled"), job(4, "ios-tests / passed", "failure")]
     assert decide(run, called, {2: [message]}, []) == (True, "not acquired by a runner: ios-tests / unit-tablet")
 
-    def at(ident, event, minute):
-        return {"id": ident, "event": event, "created_at": f"2026-12-02T10:{minute:02}:00Z"}
+    def at(ident, event, minute, repo="o/r", pulls=()):
+        return {"id": ident, "event": event, "created_at": f"2026-12-02T10:{minute:02}:00Z",
+                "head_repository": {"full_name": repo}, "pull_requests": [{"number": n} for n in pulls]}
 
     # a run by hand after the push shares its concurrency group, so it stops the rerun too
     push = at(10, "push", 0)
@@ -143,6 +149,11 @@ def self_test():
     pull = at(30, "pull_request", 0)
     assert newer_runs(pull, [at(31, "push", 1)]) == []
     assert newer_runs(pull, [at(32, "pull_request", 2)]) == [32]
+    # another pull request with a head branch of the same name, from a fork or from this repository
+    assert newer_runs(pull, [at(33, "pull_request", 3, repo="fork/r")]) == []
+    numbered = at(40, "pull_request", 0, pulls=[5])
+    assert newer_runs(numbered, [at(41, "pull_request", 1, pulls=[6])]) == []
+    assert newer_runs(numbered, [at(42, "pull_request", 2, pulls=[5])]) == [42]
 
     # the runs of every event of the branch, not only the run's own event
     path = runs_path({"head_branch": "main", "event": "push"})

@@ -124,6 +124,8 @@ on:
       - scripts/ios-coverage.py
       - scripts/ios-ui-idle-watch.py
       - scripts/ios-legs.py
+      - scripts/ios-lint-since.sh
+      - scripts/ci-host-monitor.sh
       - scripts/build-ghostty-vt.sh
       - scripts/lib/native.sh
       - scripts/ci-rust-toolchain.sh

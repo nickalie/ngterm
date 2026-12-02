@@ -138,20 +138,23 @@ chmod +x "$work/bin/gh"
 since() {
   (cd "$checkout" && BRANCH=b BASE="$1" GITHUB_REPOSITORY=o/r PATH="$work/bin:$PATH" \
     "$source_root/scripts/ios-lint-since.sh" 2>/dev/null)
+  echo "status=$?"
 }
 runs() { printf '{"workflow_runs": [%s]}' "$(IFS=,; echo "$*")" >"$work/runs.json"; }
 run() { printf '{"event": "%s", "head_sha": "%s"}' "$1" "$2"; }
-expect "since: the pull request's base" "$base" "$(since "$base")"
+expect "since: the pull request's base" "$base
+status=0" "$(since "$base")"
 runs "$(run pull_request "$head")" "$(run push "$base")" "$(run schedule "$head")"
-expect "since: the newest green run's head, not a pull request's" "$base" "$(since "")"
+expect "since: the newest green run's head, not a pull request's" "$base
+status=0" "$(since "")"
 runs "$(run pull_request "$head")"
-expect "since: no green run of the branch" "" "$(since "")"
+expect "since: no green run of the branch" "status=0" "$(since "")"
 runs "$(run push 0123456789abcdef0123456789abcdef01234567)"
-expect "since: a head origin does not have" "" "$(since "")"
+expect "since: a head origin does not have" "status=0" "$(since "")"
 runs "$(run push HEAD)"
-expect "since: a head that is not a commit hash" "" "$(since "")"
+expect "since: a head that is not a commit hash" "status=0" "$(since "")"
 rm "$work/runs.json"
-expect "since: the runs query fails" "" "$(since "")"
+expect "since: the runs query fails" "status=0" "$(since "")"
 
 ((failures == 0)) || exit 1
 echo "test-ios-lint-scope: passed"
