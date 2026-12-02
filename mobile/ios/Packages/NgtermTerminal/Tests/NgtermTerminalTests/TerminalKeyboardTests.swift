@@ -16,17 +16,6 @@ internal struct TerminalKeyboardTests {
         return rig
     }
 
-    // a repeat is waited for by its count, not for a fixed time: its run-loop timer came late on a CI iPad just
-    // after its boot (ios run 46817604889)
-    private static let waitSeconds = 10
-
-    private static func until(_ condition: () -> Bool) async {
-        let deadline = ContinuousClock.now + .seconds(waitSeconds)
-        while !condition(), ContinuousClock.now < deadline {
-            try? await Task.sleep(for: .milliseconds(10))
-        }
-    }
-
     private static func press(_ name: String, _ mods: UInt8 = 0) -> PaneKey {
         KeyMapping.named(name, mods: mods)
     }
@@ -345,5 +334,19 @@ internal struct TerminalKeyboardTests {
         view.drawsFocused = true
         keyboard.type("c")
         #expect(Self.presses(rig.inputs) == [KeyMapping.forText("c", mods: KeyMapping.control)])
+    }
+}
+
+@MainActor
+extension TerminalKeyboardTests {
+    // a repeat is waited for by its count, not for a fixed time: its run-loop timer came late on a CI iPad just
+    // after its boot (ios run 46817604889)
+    private static let waitSeconds = 10
+
+    private static func until(_ condition: () -> Bool) async {
+        let deadline = ContinuousClock.now + .seconds(waitSeconds)
+        while !condition(), ContinuousClock.now < deadline {
+            try? await Task.sleep(for: .milliseconds(10))
+        }
     }
 }
