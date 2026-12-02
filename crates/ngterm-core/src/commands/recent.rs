@@ -8,6 +8,9 @@
 //! pending its close is undone in place, and the window holding the entry's session or workspace wins over the
 //! requested one; the reply names the window it went to. It neither raises nor focuses that window.
 //!
+//! `recent.list` merges in the entries of closed rows that were attached from another machine (kind `remote`, with
+//! their `host`), and `recent.open` on one of them attaches its session again ([`crate::remote::attached_recent`]).
+//!
 //! `recent.open`'s `complete` and `recent.clear`'s ok are read from the list reloaded from `recent-closed.json`, never
 //! from the call: a write that fails is logged and the entry stays on disk.
 //!
@@ -25,7 +28,7 @@ use crate::model::{AppStore, RecentClosedReopen};
 use crate::pane_env::uuid_string;
 use crate::persist::pending_closes::{PENDING_CLOSES_FILE_NAME, PendingCloseEntry, PendingCloseJournal};
 use crate::persist::recent_closed::reference_date;
-use crate::persist::{RecentClosedItem, RecentClosedKind};
+use crate::persist::{RecentClosedItem, RecentClosedKind, RemoteRecentClosedItem};
 use crate::resolve::{Resolver, TargetResolution, resolution_error, resolve};
 
 /// The refusal of `recent.open` over an empty list, and `ngtermctl recent list`'s line for one (upstream's
@@ -71,7 +74,10 @@ pub(crate) fn dispatch(
             }
             if cmd == RecentCmd::List {
                 Ok(Some(ControlResult {
-                    recent: Some(core.library.recent_closed_items().iter().map(project).collect()),
+                    recent: Some(merged(
+                        &core.library.recent_closed_items(),
+                        &core.library.remote_recent_closed_items(),
+                    )),
                     ..ControlResult::default()
                 }))
             } else {
@@ -139,6 +145,78 @@ pub fn project(item: &RecentClosedItem) -> ControlRecentItem {
         workspace_id: workspace.map(uuid_string).unwrap_or_default(),
         session_ids: sessions.into_iter().map(uuid_string).collect(),
         host: None,
+    }
+}
+
+/// The kind `recent.list` gives the entry of a row attached from another machine (upstream's
+/// `ControlRecentItem.remoteKind`).
+pub const REMOTE_KIND: &str = "remote";
+
+/// An attached row's entry as `recent.list` reports it (upstream's `ControlRecentItem.init(_: RemoteRecentClosedItem)`):
+/// its session id is the origin's, and `host` names the origin.
+#[must_use]
+pub fn project_remote(item: &RemoteRecentClosedItem) -> ControlRecentItem {
+    ControlRecentItem {
+        id: uuid_string(item.id),
+        kind: REMOTE_KIND.to_owned(),
+        title: item.name.clone(),
+        subtitle: Some(item.host.clone()),
+        closed_at: reference_date::seconds(item.closed_at) + UNIX_TO_REFERENCE,
+        workspace_id: uuid_string(item.placement.workspace_id),
+        session_ids: vec![item.origin_session_id.clone()],
+        host: Some(item.host.clone()),
+    }
+}
+
+/// This machine's entries and its attached rows' entries together, newest first (upstream's
+/// `ControlRecentItem.merged`).
+#[must_use]
+pub fn merged(items: &[RecentClosedItem], remote: &[RemoteRecentClosedItem]) -> Vec<ControlRecentItem> {
+    let mut all: Vec<ControlRecentItem> = items.iter().map(project).collect();
+    if remote.is_empty() {
+        return all;
+    }
+    all.extend(remote.iter().map(project_remote));
+    all.sort_by(|a, b| b.closed_at.total_cmp(&a.closed_at));
+    all
+}
+
+/// The entry a `recent.open` target names among both lists (upstream's `RecentClosedChoice`).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum RecentClosedChoice {
+    Local(Uuid),
+    Remote(Uuid),
+}
+
+/// [`resolve_recent_target`] over both lists: without a target the newer of the two newest, this machine's on a tie;
+/// else the one id that matches.
+///
+/// # Errors
+///
+/// As [`resolve_recent_target`].
+pub fn resolve_recent_choice(
+    target: Option<&str>,
+    items: &[RecentClosedItem],
+    remote: &[RemoteRecentClosedItem],
+) -> Result<RecentClosedChoice, ControlError> {
+    let Some(newest_remote) = remote.first() else {
+        return resolve_recent_target(target, items).map(RecentClosedChoice::Local);
+    };
+    let Some(target) = target else {
+        return Ok(match items.first() {
+            Some(local) if local.closed_at >= newest_remote.closed_at => RecentClosedChoice::Local(local.id),
+            _ => RecentClosedChoice::Remote(newest_remote.id),
+        });
+    };
+    let ids: Vec<Uuid> = items
+        .iter()
+        .map(|item| item.id)
+        .chain(remote.iter().map(|item| item.id))
+        .collect();
+    match resolve(target, &ids, None) {
+        TargetResolution::Resolved(id) if remote.iter().any(|item| item.id == id) => Ok(RecentClosedChoice::Remote(id)),
+        TargetResolution::Resolved(id) => Ok(RecentClosedChoice::Local(id)),
+        other => Err(resolution_error(Noun::RecentItem, target, other)),
     }
 }
 

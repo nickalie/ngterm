@@ -836,7 +836,9 @@ impl AppStore {
         let mut workspace = self.workspaces.remove(index);
         // before the membership is dropped below, so a reopen can mark it again
         let focus_member = self.focus.ids.contains(&id);
-        self.record_recent_closed_workspace(&workspace, selected, focus_member, Uuid::new_v4());
+        let close_id = Uuid::new_v4();
+        self.record_remote_closed_workspace(&workspace, index, close_id);
+        self.record_recent_closed_workspace(&workspace, selected, focus_member, close_id);
         for session in &workspace.sessions {
             self.emit_session_closed(session, id);
         }
@@ -1065,9 +1067,9 @@ impl AppStore {
         // written before they close, since closing a page companion drops its page
         let recorded = super::recent_closed::recorded_companions(&self.companions(id));
         for companion in companions.iter().rev() {
-            self.close_one_session(*companion, None);
+            self.close_one_session(*companion, None, entry.is_some());
         }
-        let removed = self.close_one_session(id, entry.map(|entry| (recorded, entry)));
+        let removed = self.close_one_session(id, entry.map(|entry| (recorded, entry)), entry.is_some());
         // a converted companion can still own a companion parked under it before the conversion
         let parents: Vec<Uuid> = std::iter::once(id).chain(companions).collect();
         self.finalize_parked_companions(&parents);
@@ -1083,17 +1085,19 @@ impl AppStore {
                 companion.companion.parent = None;
             }
         }
-        let removed = self.close_one_session(id, None);
+        let removed = self.close_one_session(id, None, true);
         self.finalize_parked_companions(&[id]);
         removed
     }
 
     /// One session's hard close: with `recorded`, its Open Recent entry under that id holding those written companions;
-    /// `None` records nothing (a companion riding its parent's entry).
+    /// `None` records nothing (a companion riding its parent's entry). `records_remote` writes the entry of a row
+    /// attached from another machine, which a discard does not.
     pub(super) fn close_one_session(
         &mut self,
         id: Uuid,
         recorded: Option<(Vec<crate::persist::SessionSnapshot>, Uuid)>,
+        records_remote: bool,
     ) -> Option<Session> {
         let at = self.location(id)?;
         self.release_leaving_session(id);
@@ -1108,6 +1112,9 @@ impl AppStore {
             workspace_index: at.workspace,
             session_index: at.session,
         };
+        if records_remote {
+            self.record_remote_closed(&removed, &place, Uuid::new_v4(), None);
+        }
         if let Some((companions, entry)) = recorded {
             self.record_recent_closed_group(&removed, companions, &place, entry);
         }

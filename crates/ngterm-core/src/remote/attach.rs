@@ -183,10 +183,14 @@ impl Core {
     /// `live.attach` once its host's list arrived: a page attaches through [`super::companions`], a top-level page as a
     /// top-level row and a page companion under the one row here showing its parent; a terminal companion joins its unique matching parent in this window.
     fn attach_answered(&mut self, result: &RemoteCommandResult, request: &AttachRequest) -> Dispatched {
-        let remote_tree = match read_remote_tree(result, &request.host) {
-            Ok(tree) => tree,
-            Err(error) => return Dispatched::done(Err(ControlError::rejected(error))),
-        };
+        match read_remote_tree(result, &request.host) {
+            Ok(tree) => self.attach_listed(&tree, request),
+            Err(error) => Dispatched::done(Err(ControlError::rejected(error))),
+        }
+    }
+
+    /// [`Core::attach_answered`] over a listing already read.
+    pub(crate) fn attach_listed(&mut self, remote_tree: &ControlRemoteTree, request: &AttachRequest) -> Dispatched {
         let remote_tree = remote_tree.listing(&request.session);
         let page = remote_tree
             .sessions

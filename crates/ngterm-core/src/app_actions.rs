@@ -127,9 +127,10 @@ impl Core {
         let mut facts = PaletteFacts::empty();
         let library = self.library();
         facts.set(PaletteFacts::CAN_STEP_WINDOWS, library.can_step_windows());
-        let has_recent = self
-            .server_recent_items(window)
-            .map_or_else(|| !library.recent_closed_items().is_empty(), |items| !items.is_empty());
+        let has_recent = self.server_recent_items(window).map_or_else(
+            || !library.recent_closed_items().is_empty() || !library.remote_recent_closed_items().is_empty(),
+            |items| !items.is_empty(),
+        );
         facts.set(PaletteFacts::HAS_RECENT_CLOSED, has_recent);
         facts.set(PaletteFacts::TERMINAL_ZOOM_ACTIVE, self.zoom_target(window).is_some());
         facts.set(PaletteFacts::DASHBOARD_OPEN, self.dashboard(window).is_some());
@@ -139,6 +140,9 @@ impl Core {
             return PaletteContext::new(facts);
         };
         facts |= store_facts(store, self.settings().effective_flagged_view_layout());
+        if !self.attached_undos(window).is_empty() {
+            facts |= PaletteFacts::HAS_PENDING_CLOSE;
+        }
         if library.is_remote_window(window) {
             facts |= PaletteFacts::REMOTE_WINDOW;
             if self.has_remote_undo(window) {
@@ -488,6 +492,12 @@ impl Core {
                 self.open_server_recent(window, None);
                 None
             }
+            BuiltinAction::ReopenRecent if self.newest_attached_recent().is_some() => {
+                if let Some(attached) = self.newest_attached_recent() {
+                    self.open_attached_recent(window, attached.id);
+                }
+                None
+            }
             BuiltinAction::ReopenRecent => {
                 if let Some(owner) = self
                     .library_mut()
@@ -541,6 +551,9 @@ impl Core {
             return ActionEffect::Done;
         }
         if action == BuiltinAction::UndoClose {
+            if self.undo_origin_close_if_newer(window) {
+                return ActionEffect::Done;
+            }
             if let Some(store) = self.library_mut().store_mut(window) {
                 store.undo_pending_close(None);
             }

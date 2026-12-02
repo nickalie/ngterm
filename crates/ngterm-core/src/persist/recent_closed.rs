@@ -1,5 +1,6 @@
 //! Open Recent on disk (upstream's `RecentClosed.swift`): `recent-closed.json` in the state directory, the closed
-//! sessions and workspaces newest first, at most [`RECENT_CLOSED_LIMIT`] of them.
+//! sessions and workspaces newest first, at most [`RECENT_CLOSED_LIMIT`] of them, and in `remoteItems` the closed rows
+//! that were attached from another machine, at most as many again.
 //!
 //! The item types decode as upstream's synthesized `Codable` does: optionals may be absent or `null`, unknown keys
 //! are ignored, anything else malformed fails the document. [`RecentClosedStore::load`] reads a failed decode, a
@@ -12,6 +13,8 @@ use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
 use serde::{Deserialize, Serialize};
 use uuid::Uuid;
+
+use ngterm_proto::RemotePeer;
 
 use super::snapshot::{SessionSnapshot, WorkspaceSnapshot};
 use super::{json, upper};
@@ -87,21 +90,111 @@ pub struct RecentClosedWorkspace {
     pub focus_member: Option<bool>,
 }
 
-/// The file: its version and the entries, newest first (upstream's `RecentClosedState`).
+/// Where a row attached from another machine sat when it closed (upstream's `RemoteRecentClosedItem.Placement`).
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct RemoteRecentPlacement {
+    #[serde(rename = "workspaceID", serialize_with = "upper::uuid")]
+    pub workspace_id: Uuid,
+    pub workspace_name: String,
+    pub workspace_index: usize,
+    pub session_index: usize,
+    #[serde(
+        default,
+        rename = "parentID",
+        serialize_with = "upper::option",
+        skip_serializing_if = "Option::is_none"
+    )]
+    pub parent_id: Option<Uuid>,
+    /// Upstream's mark of a row among the top-level sessions; kept as read, since this build has no top-level
+    /// sessions.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub root: Option<bool>,
+}
+
+/// A closed row that was attached from another machine (upstream's `RemoteRecentClosedItem`): the session stays the
+/// origin's, so the entry names it there instead of carrying a snapshot.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct RemoteRecentClosedItem {
+    #[serde(serialize_with = "upper::uuid")]
+    pub id: Uuid,
+    #[serde(with = "reference_date")]
+    pub closed_at: SystemTime,
+    pub host: String,
+    #[serde(rename = "originSessionID")]
+    pub origin_session_id: String,
+    /// The origin's own Recent Closed entry, set when the close ended the session there; `None` for a detach and for
+    /// a close that ended several sessions, which the origin's list names by session id.
+    #[serde(default, rename = "originRecentID", skip_serializing_if = "Option::is_none")]
+    pub origin_recent_id: Option<String>,
+    pub name: String,
+    pub placement: RemoteRecentPlacement,
+    /// The workspace close that wrote the entry, so undoing that close removes it too.
+    #[serde(
+        default,
+        rename = "closeID",
+        serialize_with = "upper::option",
+        skip_serializing_if = "Option::is_none"
+    )]
+    pub close_id: Option<Uuid>,
+    /// The app the row was attached from, when it was not ngterm (the agterm peer).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub peer: Option<RemotePeer>,
+}
+
+/// The file: its version, the entries and the attached rows' entries, each newest first (upstream's
+/// `RecentClosedState`).
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
 pub struct RecentClosedState {
     pub version: i64,
     pub items: Vec<RecentClosedItem>,
+    /// Absent while there are none, so a build that predates the field still reads the file.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub remote_items: Option<Vec<RemoteRecentClosedItem>>,
 }
 
 impl RecentClosedState {
-    /// The current version with `items`.
+    /// The current version with `items` and no attached rows' entries.
     #[must_use]
     pub fn new(items: Vec<RecentClosedItem>) -> Self {
+        Self::with_remote(items, Vec::new())
+    }
+
+    /// The current version with `items` and `remote`.
+    #[must_use]
+    pub fn with_remote(items: Vec<RecentClosedItem>, remote: Vec<RemoteRecentClosedItem>) -> Self {
         Self {
             version: RECENT_CLOSED_VERSION,
             items,
+            remote_items: (!remote.is_empty()).then_some(remote),
         }
+    }
+}
+
+/// Records `item` at the front of a newest-first list of attached rows' entries, keeping one entry per origin session
+/// (a later close of the same session replaces the earlier one) and at most `limit` (upstream's `recordRemote`).
+pub fn record_remote_recent_closed(
+    items: &mut Vec<RemoteRecentClosedItem>,
+    item: RemoteRecentClosedItem,
+    limit: usize,
+) {
+    items.retain(|existing| {
+        existing.id != item.id && !(existing.host == item.host && existing.origin_session_id == item.origin_session_id)
+    });
+    items.insert(0, item);
+    items.truncate(limit.max(1));
+}
+
+/// Notes that the origin's entry `recent_id` holds `host`'s session `session`, closed here (upstream's
+/// `setOriginRecentID`).
+pub fn set_origin_recent_id(items: &mut [RemoteRecentClosedItem], recent_id: &str, host: &str, session: &str) {
+    for item in items
+        .iter_mut()
+        .filter(|item| item.host == host && item.origin_session_id == session)
+    {
+        item.origin_recent_id = Some(recent_id.to_owned());
     }
 }
 
@@ -168,18 +261,32 @@ impl RecentClosedStore {
     /// another version.
     #[must_use]
     pub fn load(&self) -> Vec<RecentClosedItem> {
+        self.load_state().items
+    }
+
+    /// The attached rows' entries, newest first, at most the limit; empty as [`RecentClosedStore::load`] is.
+    #[must_use]
+    pub fn load_remote(&self) -> Vec<RemoteRecentClosedItem> {
+        self.load_state().remote_items.unwrap_or_default()
+    }
+
+    /// Both lists, each at most the limit.
+    #[must_use]
+    pub fn load_state(&self) -> RecentClosedState {
         let Ok(data) = std::fs::read(&self.path) else {
-            return Vec::new();
+            return RecentClosedState::new(Vec::new());
         };
         let Ok(state) = serde_json::from_slice::<RecentClosedState>(&data) else {
-            return Vec::new();
+            return RecentClosedState::new(Vec::new());
         };
         if state.version != RECENT_CLOSED_VERSION {
-            return Vec::new();
+            return RecentClosedState::new(Vec::new());
         }
         let mut items = state.items;
         items.truncate(self.limit);
-        items
+        let mut remote = state.remote_items.unwrap_or_default();
+        remote.truncate(self.limit);
+        RecentClosedState::with_remote(items, remote)
     }
 
     /// Records `item` as the newest entry, dropping the entries it supersedes.
@@ -188,33 +295,74 @@ impl RecentClosedStore {
     ///
     /// The directory could not be created or the file not written.
     pub fn record(&self, item: RecentClosedItem) -> io::Result<()> {
-        let mut items = self.load();
+        let (mut items, remote) = self.lists();
         record_recent_closed(&mut items, item, self.limit);
-        self.save(items)
+        self.save(items, remote)
     }
 
-    /// Removes the entry `id`.
+    /// Records an attached row's entry as the newest, replacing an earlier one of the same origin session.
+    ///
+    /// # Errors
+    ///
+    /// The directory could not be created or the file not written.
+    pub fn record_remote(&self, item: RemoteRecentClosedItem) -> io::Result<()> {
+        let (items, mut remote) = self.lists();
+        record_remote_recent_closed(&mut remote, item, self.limit);
+        self.save(items, remote)
+    }
+
+    /// Notes the origin's entry `recent_id` on the entry of `host`'s session `session`.
+    ///
+    /// # Errors
+    ///
+    /// The directory could not be created or the file not written.
+    pub fn set_origin_recent_id(&self, recent_id: &str, host: &str, session: &str) -> io::Result<()> {
+        let (items, mut remote) = self.lists();
+        set_origin_recent_id(&mut remote, recent_id, host, session);
+        self.save(items, remote)
+    }
+
+    /// Removes the entry `id` from both lists.
     ///
     /// # Errors
     ///
     /// The directory could not be created or the file not written.
     pub fn remove(&self, id: Uuid) -> io::Result<()> {
-        let mut items = self.load();
+        let (mut items, mut remote) = self.lists();
         items.retain(|item| item.id != id);
-        self.save(items)
+        remote.retain(|item| item.id != id);
+        self.save(items, remote)
     }
 
-    /// Empties the list.
+    /// Removes the entry `id` and every attached row's entry the workspace close `id` wrote, for an undo that brings
+    /// those rows back (upstream's `removeClose`).
+    ///
+    /// # Errors
+    ///
+    /// The directory could not be created or the file not written.
+    pub fn remove_close(&self, id: Uuid) -> io::Result<()> {
+        let (mut items, mut remote) = self.lists();
+        items.retain(|item| item.id != id);
+        remote.retain(|item| item.id != id && item.close_id != Some(id));
+        self.save(items, remote)
+    }
+
+    /// Empties both lists.
     ///
     /// # Errors
     ///
     /// The directory could not be created or the file not written.
     pub fn clear(&self) -> io::Result<()> {
-        self.save(Vec::new())
+        self.save(Vec::new(), Vec::new())
     }
 
-    fn save(&self, items: Vec<RecentClosedItem>) -> io::Result<()> {
-        json::save_json(&self.path, &RecentClosedState::new(items))
+    fn lists(&self) -> (Vec<RecentClosedItem>, Vec<RemoteRecentClosedItem>) {
+        let state = self.load_state();
+        (state.items, state.remote_items.unwrap_or_default())
+    }
+
+    fn save(&self, items: Vec<RecentClosedItem>, remote: Vec<RemoteRecentClosedItem>) -> io::Result<()> {
+        json::save_json(&self.path, &RecentClosedState::with_remote(items, remote))
     }
 }
 
@@ -524,6 +672,121 @@ mod tests {
         };
         let text = json::to_foundation_pretty(&item).unwrap();
         let again: RecentClosedItem = serde_json::from_slice(&text).unwrap();
+        assert_eq!(again, item);
+    }
+
+    fn remote_item(origin: &str, close_id: Option<Uuid>) -> RemoteRecentClosedItem {
+        RemoteRecentClosedItem {
+            id: Uuid::new_v4(),
+            closed_at: reference_date::now(),
+            host: "box".to_owned(),
+            origin_session_id: origin.to_owned(),
+            origin_recent_id: None,
+            name: origin.to_owned(),
+            placement: RemoteRecentPlacement {
+                workspace_id: Uuid::new_v4(),
+                workspace_name: "work".to_owned(),
+                workspace_index: 0,
+                session_index: 1,
+                parent_id: None,
+                root: None,
+            },
+            close_id,
+            peer: None,
+        }
+    }
+
+    #[test]
+    fn remote_items_round_trip_beside_the_local_ones_and_are_absent_while_empty() {
+        let dir = tempfile::tempdir().unwrap();
+        let store = RecentClosedStore::new(dir.path());
+        store.record(session_item(Uuid::new_v4(), "local")).unwrap();
+        let text = fs::read_to_string(store.path()).unwrap();
+        assert!(!text.contains("remoteItems"), "{text}");
+
+        let remote = remote_item("o1", None);
+        store.record_remote(remote.clone()).unwrap();
+
+        let value: serde_json::Value = serde_json::from_slice(&fs::read(store.path()).unwrap()).unwrap();
+        let written = &value["remoteItems"][0];
+        assert_eq!(written["originSessionID"], "o1");
+        assert_eq!(written["host"], "box");
+        assert_eq!(written["placement"]["sessionIndex"], 1);
+        assert!(written.get("originRecentID").is_none());
+        assert!(written.get("peer").is_none());
+        assert_eq!(store.load_remote(), [remote]);
+        assert_eq!(titles(&store.load()), ["local"]);
+    }
+
+    #[test]
+    fn a_file_without_remote_items_reads_none_and_keeps_its_items() {
+        let dir = tempfile::tempdir().unwrap();
+        let store = RecentClosedStore::new(dir.path());
+        store.record(session_item(Uuid::new_v4(), "local")).unwrap();
+        assert!(store.load_remote().is_empty());
+        store.record_remote(remote_item("o1", None)).unwrap();
+        assert_eq!(titles(&store.load()), ["local"]);
+    }
+
+    #[test]
+    fn record_remote_keeps_one_entry_per_origin_session() {
+        let dir = tempfile::tempdir().unwrap();
+        let store = RecentClosedStore::new(dir.path());
+        store.record_remote(remote_item("o1", None)).unwrap();
+        let other = remote_item("o2", None);
+        store.record_remote(other.clone()).unwrap();
+        let later = remote_item("o1", None);
+        store.record_remote(later.clone()).unwrap();
+        let ids: Vec<Uuid> = store.load_remote().iter().map(|item| item.id).collect();
+        assert_eq!(ids, [later.id, other.id]);
+    }
+
+    #[test]
+    fn remove_close_drops_the_entries_a_workspace_close_wrote_and_remove_drops_either_kind() {
+        let dir = tempfile::tempdir().unwrap();
+        let store = RecentClosedStore::new(dir.path());
+        let close = Uuid::new_v4();
+        let single = remote_item("o1", None);
+        store.record_remote(single.clone()).unwrap();
+        store.record_remote(remote_item("o2", Some(close))).unwrap();
+        let kept = remote_item("o3", None);
+        store.record_remote(kept.clone()).unwrap();
+
+        store.remove_close(close).unwrap();
+        store.remove(single.id).unwrap();
+
+        assert_eq!(store.load_remote(), [kept]);
+        store.clear().unwrap();
+        assert!(store.load_remote().is_empty());
+    }
+
+    #[test]
+    fn set_origin_recent_id_names_the_origins_entry_on_its_sessions_entry() {
+        let dir = tempfile::tempdir().unwrap();
+        let store = RecentClosedStore::new(dir.path());
+        store.record_remote(remote_item("o1", None)).unwrap();
+        store.record_remote(remote_item("o2", None)).unwrap();
+        store.set_origin_recent_id("r1", "box", "o1").unwrap();
+        let by_session: Vec<(String, Option<String>)> = store
+            .load_remote()
+            .into_iter()
+            .map(|item| (item.origin_session_id, item.origin_recent_id))
+            .collect();
+        assert_eq!(
+            by_session,
+            [("o2".to_owned(), None), ("o1".to_owned(), Some("r1".to_owned()))]
+        );
+    }
+
+    #[test]
+    fn an_agterm_rows_entry_names_its_peer() {
+        let item = RemoteRecentClosedItem {
+            peer: Some(RemotePeer::Agterm),
+            ..remote_item("o1", None)
+        };
+        let value = serde_json::to_value(&item).unwrap();
+        assert_eq!(value["peer"], "agterm");
+        let again: RemoteRecentClosedItem = serde_json::from_value(value).unwrap();
         assert_eq!(again, item);
     }
 }

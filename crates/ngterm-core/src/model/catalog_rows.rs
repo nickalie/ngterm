@@ -483,7 +483,7 @@ impl AppStore {
     /// Removes row `id` because its server no longer has the session: no Open Recent entry, and nothing ends on the
     /// server.
     pub fn remove_catalog_row(&mut self, id: Uuid) {
-        self.close_one_session(id, None);
+        self.close_one_session(id, None, false);
     }
 }
 

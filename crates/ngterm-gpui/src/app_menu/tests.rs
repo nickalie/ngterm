@@ -428,3 +428,35 @@ fn the_companion_items_sit_in_their_own_file_menu_section() {
     // Reveal in Files opens the next section, before Close Session
     assert_eq!(position("Close Session"), position("Reveal in Files") + 1);
 }
+
+#[test]
+fn open_recent_lists_the_attached_rows_under_remote_sessions_after_the_local_entries() {
+    let entry = |title: &str| ngterm_core::menu_lists::RecentEntry {
+        id: Uuid::new_v4(),
+        title: title.to_owned(),
+    };
+    let remote = entry("build - box");
+    let recent = RecentEntries {
+        sessions: vec![entry("shell - work")],
+        workspaces: Vec::new(),
+        remote: vec![remote.clone()],
+    };
+    let entries = recent_menu(&recent, true);
+    let mut all = Vec::new();
+    titles(&entries, &mut all);
+    assert_eq!(
+        all,
+        [
+            "Sessions",
+            "shell - work",
+            "Remote Sessions",
+            "build - box",
+            "Clear Menu"
+        ]
+    );
+    let chosen = entries.iter().find_map(|entry| match entry {
+        Entry::Item(item) if item.title == "build - box" => Some(item.action),
+        _ => None,
+    });
+    assert_eq!(chosen, Some(MenuAction::List(MenuListAction::OpenRecent(remote.id))));
+}

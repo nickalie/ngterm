@@ -17,6 +17,7 @@ use ngterm_proto::{Args, Command, ControlResult, Request, Response};
 use uuid::Uuid;
 
 use super::attached::{AttachedForward, AttachedOrigin, AttachedOutcome, RestorePin};
+use super::attached_recent::AttachedUndo;
 use super::connect_timeout::after_connect;
 use super::origin_replies::COMPANION_DEADLINE;
 use super::ssh::control_command_with_operands;
@@ -70,6 +71,10 @@ struct TerminatePlan {
     groups: Vec<TerminateGroup>,
     local: Vec<Uuid>,
     undoable: bool,
+    /// The window the terminate was asked in, where an undo of it runs.
+    window: Uuid,
+    /// The terminate's place in the emission order, which orders its undo against the window's own closes.
+    initiated: u64,
 }
 
 /// One origin's share of a terminate.
@@ -372,6 +377,8 @@ fn terminate_plan(core: &Core, request: &Request) -> Option<TerminatePlan> {
         groups,
         local,
         undoable: args.undoable == Some(true),
+        window,
+        initiated: crate::model::next_emission(),
     })
 }
 
@@ -480,19 +487,22 @@ impl Core {
 
 // MARK: - terminate
 
-/// One origin's close in flight, and the rows here that showed its sessions when it was sent.
+/// One origin's close in flight.
 struct OriginClose {
     origin: AttachedOrigin,
     sessions: Vec<String>,
     answer: Answer,
-    shown: Vec<(Uuid, String)>,
 }
 
 /// A terminate's origin closes, sent one after another, and what they closed so far.
 struct TerminateRun {
     pending: std::vec::IntoIter<TerminateGroup>,
     current: Option<OriginClose>,
+    /// The rows here the current origin close may end, whose `ended` waits for its reply.
+    held: Vec<Uuid>,
     undoable: bool,
+    window: Uuid,
+    initiated: u64,
     closed: Vec<String>,
     failures: Vec<String>,
     all_undoable: Option<bool>,
@@ -502,7 +512,10 @@ fn run_terminate(core: &mut Core, plan: TerminatePlan) -> Dispatched {
     let mut run = TerminateRun {
         pending: plan.groups.into_iter(),
         current: None,
+        held: Vec::new(),
         undoable: plan.undoable,
+        window: plan.window,
+        initiated: plan.initiated,
         closed: Vec::new(),
         failures: Vec::new(),
         all_undoable: None,
@@ -556,6 +569,7 @@ fn step_terminate(core: &mut Core, mut run: TerminateRun) -> Dispatched {
             };
             let outcome = terminate_forward(&run, close.sessions.clone()).outcome(&result, &close.origin.host);
             core.finish_origin_close(&mut run, &close, outcome);
+            core.release_terminating(std::mem::take(&mut run.held));
             continue;
         }
         let Some(group) = run.pending.next() else {
@@ -564,15 +578,11 @@ fn step_terminate(core: &mut Core, mut run: TerminateRun) -> Dispatched {
         let forward = terminate_forward(&run, group.sessions.clone());
         match ask(core, &group.origin, &forward) {
             Some(answer) => {
-                let shown = core
-                    .attached_rows(&group.origin)
-                    .map(|(_, row, session)| (row, session))
-                    .collect();
+                run.held = core.hold_terminating(&group.origin, &group.sessions);
                 run.current = Some(OriginClose {
                     origin: group.origin,
                     sessions: group.sessions,
                     answer,
-                    shown,
                 });
             }
             None => run.failures.push("invalid host".to_owned()),
@@ -618,19 +628,59 @@ impl Core {
             .unwrap_or_else(|| close.sessions.clone())
             .into_iter()
             .collect();
-        let closed_here = self.close_attached_rows(&ended, &close.origin);
-        // the origin's `ended` frame may have closed a row before this reply came
-        let closed_by_ended = close
-            .shown
-            .iter()
-            .filter(|(row, session)| ended.contains(session) && self.library().held_session(*row).is_none())
-            .map(|(row, _)| uuid_string(*row))
-            .filter(|row| !closed_here.contains(row));
-        run.closed.extend(closed_by_ended.collect::<Vec<_>>());
-        run.closed.extend(closed_here);
+        run.closed.extend(self.close_attached_rows(&ended, &close.origin));
+        let (origin, sessions) = (&close.origin, close.sessions.as_slice());
+        if let ([session], Some(recent_id)) = (sessions, result.and_then(|result| result.recent_id.as_deref())) {
+            self.library_mut()
+                .note_origin_recent_id(recent_id, &origin.host, session);
+        }
+        if result.and_then(|result| result.undoable) == Some(true)
+            && let Some(undo_id) = result.and_then(|result| result.undo_id.clone())
+        {
+            let undo = AttachedUndo {
+                host: origin.host.clone(),
+                peer: origin.endpoint.peer(),
+                undo_id,
+                sessions: result
+                    .and_then(|result| result.closed.clone())
+                    .unwrap_or_else(|| sessions.to_vec()),
+                initiated: run.initiated,
+            };
+            self.note_attached_undo(undo, run.window);
+        }
         if run.undoable {
             let undoable = result.and_then(|result| result.undoable) == Some(true);
             run.all_undoable = Some(run.all_undoable.unwrap_or(true) && undoable);
+        }
+    }
+
+    /// Holds the `ended` of each row here showing one of `sessions` of `origin`, and of the rows' companions, so the
+    /// terminate's reply closes them and records their Recent Closed entries.
+    fn hold_terminating(&mut self, origin: &AttachedOrigin, sessions: &[String]) -> Vec<Uuid> {
+        let windows: Vec<Uuid> = self.library().windows().iter().map(|window| window.id).collect();
+        let mut held = Vec::new();
+        for store in windows.into_iter().filter_map(|window| self.library().store(window)) {
+            let shown = store.sessions().filter(|row| {
+                AttachedOrigin::of(row).is_some_and(|shown| shown.shares(origin) && sessions.contains(&shown.session))
+            });
+            for row in shown {
+                held.push(row.id());
+                held.extend(store.companions(row.id()).into_iter().map(Session::id));
+            }
+        }
+        held.sort_unstable();
+        held.dedup();
+        self.remote.viewer.terminating.extend(held.iter().copied());
+        held
+    }
+
+    /// Ends the held rows the terminate left open whose `ended` came while it ran.
+    fn release_terminating(&mut self, held: Vec<Uuid>) {
+        for row in held {
+            self.remote.viewer.terminating.remove(&row);
+            if self.remote.viewer.held_ends.remove(&row) && self.library().store_for_session(row).is_some() {
+                self.remote_origin_ended(row);
+            }
         }
     }
 

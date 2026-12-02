@@ -8,6 +8,7 @@ mod ask_form;
 mod attach_remote;
 mod attached_forward;
 mod attached_forward_rows;
+mod attached_recent;
 mod attention_nav;
 mod auto_follow;
 mod background;

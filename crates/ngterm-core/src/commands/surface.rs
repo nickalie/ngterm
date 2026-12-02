@@ -129,6 +129,9 @@ pub(crate) fn deferred(core: &mut Core, request: &Request) -> Option<Dispatched>
     if let Some(attached) = crate::remote::attached_route::begin(core, request) {
         return Some(attached);
     }
+    if let Some(reopen) = crate::remote::attached_recent::begin(core, request) {
+        return Some(reopen);
+    }
     if let Some(remote) = super::companions::begin_remote(core, request) {
         return Some(remote);
     }

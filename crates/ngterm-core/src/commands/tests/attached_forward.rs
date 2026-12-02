@@ -325,10 +325,10 @@ fn a_terminate_closes_here_only_the_rows_the_origin_reports_closed() {
 }
 
 #[test]
-fn a_terminate_counts_a_row_the_origins_ended_closed_before_its_reply() {
+fn a_terminate_counts_a_row_whose_ended_came_before_its_reply() {
     const OTHER_SESSION: &str = "0A0B0C0D-0000-0000-0000-00000000000C";
     let reply = json!({"ok": true, "result": {"closed": [ORIGIN_SESSION]}});
-    let (mut viewer, script) = attached(viewer_with(false), &["layout"], vec![printed(&reply)]);
+    let (mut viewer, script) = attached(viewer_with(false), &["layout", "ended"], vec![printed(&reply)]);
     let row = viewer.session;
     let kept = attached_beside(&mut viewer, "origin", OTHER_SESSION, None);
     let held = script.replies.lock().unwrap();
@@ -338,8 +338,8 @@ fn a_terminate_counts_a_row_the_origins_ended_closed_before_its_reply() {
         args: None,
     });
     assert!(matches!(step, crate::dispatch::Dispatched::Pending { .. }));
-    let store = viewer.fixture.store_mut().unwrap();
-    assert!(store.close_session(row).is_some() && store.close_session(kept).is_some());
+    viewer.frame(json!({"kind": "ended"}));
+    assert!(viewer.fixture.store_mut().unwrap().close_session(kept).is_some());
     drop(held);
     let response = loop {
         match step {

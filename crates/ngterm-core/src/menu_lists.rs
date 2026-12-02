@@ -33,12 +33,14 @@ pub struct RecentEntry {
 pub struct RecentEntries {
     pub sessions: Vec<RecentEntry>,
     pub workspaces: Vec<RecentEntry>,
+    /// The closed rows that were attached from another machine, "name - host" (upstream's Remote Sessions section).
+    pub remote: Vec<RecentEntry>,
 }
 
 impl RecentEntries {
     #[must_use]
     pub fn is_empty(&self) -> bool {
-        self.sessions.is_empty() && self.workspaces.is_empty()
+        self.sessions.is_empty() && self.workspaces.is_empty() && self.remote.is_empty()
     }
 }
 
@@ -115,6 +117,12 @@ impl Core {
                 RecentClosedKind::Workspace => entries.workspaces.push(entry),
             }
         }
+        for item in self.library().remote_recent_closed_items() {
+            entries.remote.push(RecentEntry {
+                id: item.id,
+                title: format!("{} - {}", item.name, item.host),
+            });
+        }
         entries
     }
 
@@ -142,6 +150,15 @@ impl Core {
             }
             MenuListAction::ClearRecent if self.server_recent_items(window).is_some() => {
                 self.clear_server_recent(window);
+            }
+            MenuListAction::OpenRecent(item)
+                if self
+                    .library()
+                    .remote_recent_closed_items()
+                    .iter()
+                    .any(|entry| entry.id == item) =>
+            {
+                self.open_attached_recent(window, item);
             }
             MenuListAction::OpenRecent(item) => {
                 if !self.ui_actions_enabled(window) {

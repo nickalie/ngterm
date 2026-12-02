@@ -20,15 +20,24 @@ use super::snapshot::{session_from_snapshot, session_snapshot, workspace_from_sn
 use super::store::AppStore;
 use super::tint::SidebarTint;
 use super::workspace::Workspace;
-use crate::persist::recent_closed::{record_recent_closed, reference_date};
+use crate::persist::recent_closed::{
+    record_recent_closed, record_remote_recent_closed, reference_date, set_origin_recent_id,
+};
 use crate::persist::{
     RECENT_CLOSED_LIMIT, RecentClosedItem, RecentClosedKind, RecentClosedSession, RecentClosedWorkspace,
-    SessionSnapshot,
+    RemoteRecentClosedItem, RemoteRecentPlacement, SessionSnapshot,
 };
+
+/// The Open Recent entries and the attached rows' entries, each newest first.
+#[derive(Debug, Default)]
+struct Lists {
+    items: Vec<RecentClosedItem>,
+    remote: Vec<RemoteRecentClosedItem>,
+}
 
 /// The Open Recent entries, newest first, shared between a library and its open stores.
 #[derive(Debug, Default)]
-pub(crate) struct RecentClosedList(Rc<RefCell<Vec<RecentClosedItem>>>);
+pub(crate) struct RecentClosedList(Rc<RefCell<Lists>>);
 
 impl RecentClosedList {
     /// Another handle onto the same list.
@@ -37,39 +46,70 @@ impl RecentClosedList {
     }
 
     pub(crate) fn items(&self) -> Vec<RecentClosedItem> {
-        self.0.borrow().clone()
+        self.0.borrow().items.clone()
+    }
+
+    pub(crate) fn remote_items(&self) -> Vec<RemoteRecentClosedItem> {
+        self.0.borrow().remote.clone()
     }
 
     pub(crate) fn item(&self, id: Uuid) -> Option<RecentClosedItem> {
-        self.0.borrow().iter().find(|item| item.id == id).cloned()
+        self.0.borrow().items.iter().find(|item| item.id == id).cloned()
     }
 
     pub(crate) fn first(&self) -> Option<RecentClosedItem> {
-        self.0.borrow().first().cloned()
+        self.0.borrow().items.first().cloned()
     }
 
     /// Replaces the entries (the launch load), keeping at most the limit.
     pub(crate) fn replace(&self, mut items: Vec<RecentClosedItem>) {
         items.truncate(RECENT_CLOSED_LIMIT);
-        *self.0.borrow_mut() = items;
+        self.0.borrow_mut().items = items;
+    }
+
+    /// Replaces the attached rows' entries, keeping at most the limit.
+    pub(crate) fn replace_remote(&self, mut remote: Vec<RemoteRecentClosedItem>) {
+        remote.truncate(RECENT_CLOSED_LIMIT);
+        self.0.borrow_mut().remote = remote;
     }
 
     pub(crate) fn record(&self, item: RecentClosedItem) {
-        record_recent_closed(&mut self.0.borrow_mut(), item, RECENT_CLOSED_LIMIT);
+        record_recent_closed(&mut self.0.borrow_mut().items, item, RECENT_CLOSED_LIMIT);
     }
 
+    pub(crate) fn record_remote(&self, item: RemoteRecentClosedItem) {
+        record_remote_recent_closed(&mut self.0.borrow_mut().remote, item, RECENT_CLOSED_LIMIT);
+    }
+
+    pub(crate) fn set_origin_recent_id(&self, recent_id: &str, host: &str, session: &str) {
+        set_origin_recent_id(&mut self.0.borrow_mut().remote, recent_id, host, session);
+    }
+
+    /// Drops entry `id` from both lists.
     pub(crate) fn remove(&self, id: Uuid) {
-        self.0.borrow_mut().retain(|item| item.id != id);
+        let mut lists = self.0.borrow_mut();
+        lists.items.retain(|item| item.id != id);
+        lists.remote.retain(|item| item.id != id);
+    }
+
+    /// Drops entry `id` and the attached rows' entries the workspace close `id` wrote.
+    pub(crate) fn remove_close(&self, id: Uuid) {
+        let mut lists = self.0.borrow_mut();
+        lists.items.retain(|item| item.id != id);
+        lists.remote.retain(|item| item.id != id && item.close_id != Some(id));
     }
 
     pub(crate) fn clear(&self) {
-        self.0.borrow_mut().clear();
+        let mut lists = self.0.borrow_mut();
+        lists.items.clear();
+        lists.remote.clear();
     }
 
     /// The name, expansion and tint the newest workspace entry with snapshot `id` records.
     pub(crate) fn workspace_shell(&self, id: Uuid) -> Option<(String, bool, Option<SidebarTint>)> {
         self.0
             .borrow()
+            .items
             .iter()
             .filter_map(|item| item.workspace.as_ref())
             .find(|workspace| workspace.snapshot.id == id)
@@ -204,10 +244,80 @@ impl AppStore {
             .record_recent_closed(RecentClosedChange::Record(Box::new(item)));
     }
 
-    /// Drops the Open Recent entry `id` (an undo brought its session back).
+    /// Drops the Open Recent entry `id`, of either list (an undo brought its session back).
     pub(crate) fn remove_recent_closed_item(&mut self, id: Uuid) {
         self.recent_closed.remove(id);
         self.outbox.record_recent_closed(RecentClosedChange::Remove(id));
+    }
+
+    /// Drops the workspace close `id`'s entry and the attached rows' entries it wrote (an undo brought them back).
+    pub(crate) fn remove_recent_closed_close(&mut self, id: Uuid) {
+        self.recent_closed.remove_close(id);
+        self.outbox.record_recent_closed(RecentClosedChange::RemoveClose(id));
+    }
+
+    /// The entries of closed rows that were attached from another machine, newest first.
+    #[must_use]
+    pub fn remote_recent_closed_items(&self) -> Vec<RemoteRecentClosedItem> {
+        self.recent_closed.remote_items()
+    }
+
+    /// Records the entry of `session` when it was attached from another machine (upstream's `recordRemoteClosed`), as
+    /// entry `id`; `close_id` is the workspace close it left with, whose undo removes the entry. A session its origin
+    /// removed for good has nothing left to reattach to, and records nothing.
+    pub(crate) fn record_remote_closed(
+        &mut self,
+        session: &Session,
+        place: &ClosedSessionPlace<'_>,
+        id: Uuid,
+        close_id: Option<Uuid>,
+    ) {
+        let Some(origin) = crate::remote::attached::AttachedOrigin::of(session) else {
+            return;
+        };
+        if session.remote_presentation().is_some_and(|state| state.origin_ended) {
+            return;
+        }
+        let peer = origin.endpoint.peer();
+        let item = RemoteRecentClosedItem {
+            id,
+            closed_at: reference_date::now(),
+            host: origin.host,
+            origin_session_id: origin.session,
+            origin_recent_id: None,
+            name: session.display_name(),
+            placement: RemoteRecentPlacement {
+                workspace_id: place.workspace_id,
+                workspace_name: place.workspace_name.to_owned(),
+                workspace_index: place.workspace_index,
+                session_index: place.session_index,
+                parent_id: session.parent_id(),
+                root: None,
+            },
+            close_id,
+            peer: (peer != ngterm_proto::RemotePeer::default()).then_some(peer),
+        };
+        self.recent_closed.record_remote(item.clone());
+        self.outbox
+            .record_recent_closed(RecentClosedChange::RecordRemote(Box::new(item)));
+    }
+
+    /// Records the attached rows of a closing workspace, each under its own entry tied to the close `close_id`.
+    pub(crate) fn record_remote_closed_workspace(
+        &mut self,
+        workspace: &Workspace,
+        workspace_index: usize,
+        close_id: Uuid,
+    ) {
+        for (session_index, row) in workspace.sessions.iter().enumerate() {
+            let place = ClosedSessionPlace {
+                workspace_id: workspace.id(),
+                workspace_name: &workspace.name,
+                workspace_index,
+                session_index,
+            };
+            self.record_remote_closed(row, &place, Uuid::new_v4(), Some(close_id));
+        }
     }
 
     // MARK: - Reopening

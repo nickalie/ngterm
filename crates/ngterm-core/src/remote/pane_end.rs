@@ -108,6 +108,11 @@ impl Core {
     /// The origin of row `session` removed the session for good (the stream's `ended`): the stream is gone for good,
     /// what it put on the row comes down, and each replica that may close does.
     pub(super) fn remote_origin_ended(&mut self, session: Uuid) {
+        // the terminate's reply closes the row and records its Recent Closed entry
+        if self.remote.viewer.terminating.contains(&session) {
+            self.remote.viewer.held_ends.insert(session);
+            return;
+        }
         self.stop_remote_presentation(session);
         self.remote.viewer.pane_ends.clear_session(session);
         self.release_leaving_row(session);

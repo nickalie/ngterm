@@ -163,15 +163,19 @@ impl PendingCloseRecord {
 #[derive(Debug, Default)]
 pub(crate) struct PendingCloses {
     records: Vec<(Uuid, PendingCloseRecord)>,
+    /// Each record's place in the app-wide emission order, which orders it against an attached row's undo.
+    stamps: Vec<(Uuid, u64)>,
 }
 
 impl PendingCloses {
     fn push(&mut self, id: Uuid, record: PendingCloseRecord) {
         self.records.push((id, record));
+        self.stamps.push((id, super::outbox::next_emission()));
     }
 
     fn take(&mut self, id: Uuid) -> Option<PendingCloseRecord> {
         let index = self.records.iter().position(|(candidate, _)| *candidate == id)?;
+        self.stamps.retain(|(candidate, _)| *candidate != id);
         Some(self.records.remove(index).1)
     }
 
@@ -247,6 +251,12 @@ impl AppStore {
     #[must_use]
     pub fn pending_close_summary(&self) -> Option<PendingCloseSummary> {
         self.pending.records.last().map(|(id, record)| record.summary(*id))
+    }
+
+    /// The emission place of the latest undoable close, which an undo now would bring back.
+    #[must_use]
+    pub(crate) fn latest_pending_close_stamp(&self) -> Option<u64> {
+        self.pending.stamps.last().map(|(_, stamp)| *stamp)
     }
 
     /// Whether a pending close holds workspace `id`: the workspace itself, or a session closed from it, whose undo
@@ -375,6 +385,7 @@ impl AppStore {
             session_index: at.session,
         };
         self.record_recent_closed_session(&session, &[], &place, close_id);
+        self.record_remote_closed(&session, &place, close_id, None);
         let close = PendingSessionClose {
             session,
             workspace_id,
@@ -459,6 +470,13 @@ impl AppStore {
     fn record_soft_closed_sessions(&mut self, closes: &[PendingSessionClose]) {
         let closing: HashSet<Uuid> = closes.iter().map(|close| close.session.id()).collect();
         for close in closes {
+            let place = ClosedSessionPlace {
+                workspace_id: close.workspace_id,
+                workspace_name: &close.workspace_name,
+                workspace_index: close.workspace_index,
+                session_index: close.session_index,
+            };
+            self.record_remote_closed(&close.session, &place, close.recent_id, None);
             if close
                 .session
                 .parent_id()
@@ -472,12 +490,6 @@ impl AppStore {
                 .map(|other| &other.session)
                 .filter(|other| other.parent_id() == Some(close.session.id()))
                 .collect();
-            let place = ClosedSessionPlace {
-                workspace_id: close.workspace_id,
-                workspace_name: &close.workspace_name,
-                workspace_index: close.workspace_index,
-                session_index: close.session_index,
-            };
             self.record_recent_closed_session(&close.session, &companions, &place, close.recent_id);
             self.emit_session_closed(&close.session, close.workspace_id);
         }
@@ -587,6 +599,7 @@ impl AppStore {
             self.prune_sidebar_selection();
         }
         let close_id = Uuid::new_v4();
+        self.record_remote_closed_workspace(&workspace, index, close_id);
         self.record_recent_closed_workspace(&workspace, selected, focus_member, close_id);
         self.pending.push(
             close_id,
@@ -665,7 +678,7 @@ impl AppStore {
             }
             PendingCloseRecord::Workspace(close) => {
                 self.restore_pending_workspace(close);
-                self.remove_recent_closed_item(close_id);
+                self.remove_recent_closed_close(close_id);
             }
         }
         // a parked id still in the saved order returns in place; a cleared one appends

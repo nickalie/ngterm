@@ -158,6 +158,8 @@ pub(crate) struct ViewerRuntime {
     pub(crate) respawns: super::respawn::RemoteRespawnBook,
     /// The GUI's remote companions being created ([`super::companions`]).
     pub(crate) companion_flows: Vec<super::companions::GuiCompanion>,
+    /// Attached rows' undos and the menus' reopens of their entries ([`super::attached_recent`]).
+    pub(crate) attached_recent: super::attached_recent::AttachedRecentRuntime,
     /// The End Sessions waiting for their origin ([`super::origin_sessions`]).
     pub(crate) end_flows: Vec<super::origin_sessions::EndRun>,
     /// The GUI's actions on attached rows waiting for their origin ([`super::attached_gui`]).
@@ -182,6 +184,10 @@ pub(crate) struct ViewerRuntime {
     pub(crate) catalogs: HashMap<Uuid, super::catalog::run::CatalogRun>,
     /// The server of each page a remote window made there, for the app's lifetime: its outcome is that server's.
     pub(crate) forwarded_pages: HashMap<Uuid, String>,
+    /// Rows whose origin session a terminate is ending: their `ended` waits for its reply ([`super::attached_route`]).
+    pub(super) terminating: HashSet<Uuid>,
+    /// Terminating rows whose `ended` came before the terminate's reply.
+    pub(super) held_ends: HashSet<Uuid>,
     /// The id of the last client made, so a row's recreated client never reuses an earlier one's link keys.
     pub(super) last_client: u64,
 }
@@ -337,6 +343,7 @@ impl Core {
         self.reconcile_split_layouts();
         self.settle_page_endings();
         self.advance_ended_rows(now);
+        self.advance_attached_recent();
     }
 
     /// When the frontend should run [`Core::remote_tick`] next, `None` while nothing remote is up.
@@ -355,6 +362,7 @@ impl Core {
             || !viewer.split_layouts.is_empty()
             || !viewer.page_endings.is_empty()
             || !viewer.ended_rows.is_empty()
+            || !viewer.attached_recent.is_idle()
             || self.remote.respawns.waiting()
             || self.relaunch_pending() == Some(true)
         {

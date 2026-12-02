@@ -13,7 +13,7 @@ use ngterm_proto::events::EventKind;
 pub use ngterm_proto::events::EventPayload;
 use uuid::Uuid;
 
-use crate::persist::RecentClosedItem;
+use crate::persist::{RecentClosedItem, RemoteRecentClosedItem};
 
 /// The app-wide emission counter. Each store keeps its own outbox, so the library needs a shared stamp to merge the
 /// outboxes back into the order the events were emitted in.
@@ -65,9 +65,19 @@ pub enum SaveRequest {
 pub enum RecentClosedChange {
     /// Record a closed session or workspace as the newest entry.
     Record(Box<RecentClosedItem>),
-    /// Drop the entry with this id.
+    /// Record a closed row attached from another machine as the newest of its list.
+    RecordRemote(Box<RemoteRecentClosedItem>),
+    /// Note the origin's own entry for a closed attached row: the entry id, the host and the origin's session.
+    OriginRecentId {
+        recent_id: String,
+        host: String,
+        session: String,
+    },
+    /// Drop the entry with this id, from either list.
     Remove(Uuid),
-    /// Empty the list.
+    /// Drop the entry with this id and the attached rows' entries the workspace close with this id wrote.
+    RemoveClose(Uuid),
+    /// Empty both lists.
     Clear,
 }
 

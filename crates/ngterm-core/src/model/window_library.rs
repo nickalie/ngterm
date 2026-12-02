@@ -20,7 +20,7 @@ use super::recent_closed::{RecentClosedList, RecentClosedReopen};
 use super::session::Session;
 use super::store::{AppStore, NewSession};
 use crate::persist::settings::FlaggedViewLayout;
-use crate::persist::{RecentClosedItem, RecentClosedKind};
+use crate::persist::{RecentClosedItem, RecentClosedKind, RemoteRecentClosedItem};
 
 /// One window's metadata (upstream's `WindowInfo`).
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -752,7 +752,38 @@ impl WindowLibrary {
         self.recent_closed.replace(items);
     }
 
-    /// Empties Open Recent.
+    /// Replaces both lists with what was read from disk; records no change.
+    pub fn set_recent_closed_state(&mut self, state: crate::persist::RecentClosedState) {
+        self.recent_closed.replace(state.items);
+        self.recent_closed
+            .replace_remote(state.remote_items.unwrap_or_default());
+    }
+
+    /// The entries of closed rows that were attached from another machine, newest first (upstream's
+    /// `remoteRecentClosedItems`).
+    #[must_use]
+    pub fn remote_recent_closed_items(&self) -> Vec<RemoteRecentClosedItem> {
+        self.recent_closed.remote_items()
+    }
+
+    /// Notes that `host` keeps its session `session`, closed here, as its own entry `recent_id` (upstream's
+    /// `noteOriginRecentID`).
+    pub fn note_origin_recent_id(&mut self, recent_id: &str, host: &str, session: &str) {
+        self.recent_closed.set_origin_recent_id(recent_id, host, session);
+        self.push_recent_closed_change(RecentClosedChange::OriginRecentId {
+            recent_id: recent_id.to_owned(),
+            host: host.to_owned(),
+            session: session.to_owned(),
+        });
+    }
+
+    /// Drops an attached row's entry once its session is shown here again (upstream's `removeRemoteRecentClosed`).
+    pub fn remove_remote_recent_closed(&mut self, id: Uuid) {
+        self.recent_closed.remove(id);
+        self.push_recent_closed_change(RecentClosedChange::Remove(id));
+    }
+
+    /// Empties Open Recent, the attached rows' entries included.
     pub fn clear_recent_closed_items(&mut self) {
         self.recent_closed.clear();
         self.push_recent_closed_change(RecentClosedChange::Clear);

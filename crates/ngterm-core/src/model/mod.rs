@@ -68,6 +68,7 @@ pub use html_overlay::{
     TextSearchFailure, TextWrapFailure,
 };
 pub use navigation::{NewSessionPlacement, SessionNavigation, WorkspaceNavigation, stops_attention_navigation};
+pub(crate) use outbox::next_emission;
 pub use outbox::{EventPayload, ModelEvent, Outbox, RecentClosedChange, SaveRequest, WatermarkRemoval};
 pub use overlay::{HudOpening, HudState, OverlayPane, OverlayProgram, OverlaySlot};
 pub use overlay_points::{

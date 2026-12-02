@@ -24,7 +24,7 @@ use serde_json::value::RawValue;
 pub use library::{Commit, DebouncedSave, LibraryPersistence, SAVE_DEBOUNCE, arm_debounced_saves};
 pub use recent_closed::{
     RECENT_CLOSED_FILE_NAME, RECENT_CLOSED_LIMIT, RecentClosedItem, RecentClosedKind, RecentClosedSession,
-    RecentClosedState, RecentClosedStore, RecentClosedWorkspace,
+    RecentClosedState, RecentClosedStore, RecentClosedWorkspace, RemoteRecentClosedItem, RemoteRecentPlacement,
 };
 pub use settings::{AppSettings, RestoreMode, SettingsStore};
 pub use snapshot::{

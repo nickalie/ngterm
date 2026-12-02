@@ -196,7 +196,7 @@ impl LibraryPersistence {
     pub fn bootstrap_with_flagged_layout(&mut self, home: &str, flagged_layout: FlaggedViewLayout) -> WindowLibrary {
         let mut library = WindowLibrary::new(home);
         library.set_flagged_layout(flagged_layout);
-        library.set_recent_closed_items(self.recent_closed_store().load());
+        library.set_recent_closed_state(self.recent_closed_store().load_state());
         if let Some(index) = WindowsIndex::load(&self.index_path()) {
             for entry in &index.windows {
                 library.insert_window(WindowInfo {
@@ -380,7 +380,7 @@ impl LibraryPersistence {
             // reload as upstream's `refreshRecentClosedItems` after each `RecentClosedStore` call does, so a write that
             // failed shows as what the file still holds rather than as the change the model made
             self.apply_recent_closed(&effects.recent_closed);
-            library.set_recent_closed_items(self.recent_closed_store().load());
+            library.set_recent_closed_state(self.recent_closed_store().load_state());
         }
         self.remove_watermarks(&effects.removed_watermarks);
         let mut debounced = Vec::new();
@@ -417,7 +417,7 @@ impl LibraryPersistence {
     pub fn sync_recent_closed(&self, library: &mut WindowLibrary) {
         let changes = library.take_recent_closed_changes();
         self.apply_recent_closed(&changes);
-        library.set_recent_closed_items(self.recent_closed_store().load());
+        library.set_recent_closed_state(self.recent_closed_store().load_state());
     }
 
     /// Applies the model's Open Recent changes to `recent-closed.json`, in order; a failed write is logged and the
@@ -430,7 +430,14 @@ impl LibraryPersistence {
         for change in changes {
             let written = match change {
                 RecentClosedChange::Record(item) => store.record(item.as_ref().clone()),
+                RecentClosedChange::RecordRemote(item) => store.record_remote(item.as_ref().clone()),
+                RecentClosedChange::OriginRecentId {
+                    recent_id,
+                    host,
+                    session,
+                } => store.set_origin_recent_id(recent_id, host, session),
                 RecentClosedChange::Remove(id) => store.remove(*id),
+                RecentClosedChange::RemoveClose(id) => store.remove_close(*id),
                 RecentClosedChange::Clear => store.clear(),
             };
             if let Err(error) = written {

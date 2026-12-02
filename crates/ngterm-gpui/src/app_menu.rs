@@ -467,8 +467,8 @@ fn window_menu(windows: &[WindowEntry], available: bool) -> Vec<Entry> {
         .collect()
 }
 
-/// Open Recent: the closed sessions, then the closed workspaces, each under its heading, then Clear Menu; an inert "No
-/// Recent Items" when empty.
+/// Open Recent: the closed sessions, the closed workspaces and the closed rows attached from another machine, each
+/// under its heading, then Clear Menu; an inert "No Recent Items" when empty.
 fn recent_menu(recent: &RecentEntries, available: bool) -> Vec<Entry> {
     if recent.is_empty() {
         let none = MenuItem::new(
@@ -479,7 +479,12 @@ fn recent_menu(recent: &RecentEntries, available: bool) -> Vec<Entry> {
         return vec![Entry::Item(none.disabled(true))];
     }
     let mut entries = Vec::new();
-    for (label, items) in [("Sessions", &recent.sessions), ("Workspaces", &recent.workspaces)] {
+    let sections = [
+        ("Sessions", &recent.sessions),
+        ("Workspaces", &recent.workspaces),
+        ("Remote Sessions", &recent.remote),
+    ];
+    for (label, items) in sections {
         if items.is_empty() {
             continue;
         }
