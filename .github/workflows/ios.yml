@@ -477,9 +477,10 @@ jobs:
     steps:
       - *checkout
       # the commit a push or a pull request starts from, for the analyzer to read only the Swift sources changed since
-      # it (build-ios.sh --analyze-since): a pull request's base, or the head of the newest green ios run of the branch
-      # (not the push's `before`: a push cancels the run before it, often before its lint). None for the release, the
-      # nightly run, a run by hand, or when no green run is found: the analyzer then reads every source
+      # it (build-ios.sh --analyze-since; scripts/ios-lint-since.sh): a pull request's base, or the head of the newest
+      # green ios run of the branch (not the push's `before`: a push cancels the run before it, often before its lint).
+      # None for the release, the nightly run, a run by hand, or when no green run is found: the analyzer then reads
+      # every source
       - name: the commit the changes start from
         id: since
         if: (github.event_name == 'push' || github.event_name == 'pull_request') && inputs.suite != 'full'
@@ -488,17 +489,8 @@ jobs:
           BRANCH: ${{ github.ref_name }}
           BASE: ${{ github.event.pull_request.base.sha }}
         run: |
-          if [[ -z "$BASE" ]]; then
-            # a pull request's run is left out: its head can come from a fork with a branch of the same name
-            runs="repos/$GITHUB_REPOSITORY/actions/workflows/ios.yml/runs?branch=$BRANCH&status=success&per_page=30"
-            BASE="$(gh api "$runs" --jq '[.workflow_runs[] | select(.event != "pull_request")][0].head_sha // empty')" ||
-              BASE=""
-          fi
-          if [[ "$BASE" =~ ^[0-9a-f]{40}$ ]] && git fetch --quiet --no-tags --depth=1 origin "$BASE"; then
-            echo "sha=$BASE" >> "$GITHUB_OUTPUT"
-          else
-            echo "no commit to start from: the analyzer reads every source"
-          fi
+          sha="$(scripts/ios-lint-since.sh)"
+          [[ -z "$sha" ]] || echo "sha=$sha" >> "$GITHUB_OUTPUT"
       - *rust-toolchain
       - *vendor-restore
       - *ghostty-vt

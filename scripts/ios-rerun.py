@@ -9,8 +9,10 @@ ends in failure, and the script runs the failed jobs once more (`gh run rerun --
 - the run is its first attempt, so a run gets at most one rerun;
 - each job that failed, was cancelled or timed out is one that no runner acquired, or the `passed` gate, which fails
   when a job it needs did not pass. A job that a test or a step failed is never run again;
-- no newer ios run of the same branch exists, of any event: the rerun would join the run's concurrency group, which a
-  push shares with a smoke run by hand, and cancel that newer run, which already tests a newer commit.
+- no newer ios run of the same branch is in the run's concurrency group: the rerun would join that group and cancel
+  the newer run, which already tests a newer commit. ios.yml's group is the ref and the suite, so the nightly run
+  shares it only with nightly runs, a pull request's run only with the pull request's runs, and a push with the other
+  pushes and the runs by hand (whose suite the API does not tell).
 
 The gh CLI reads GH_TOKEN and GH_REPO (the repository) from the environment.
 
@@ -56,9 +58,26 @@ def gh_api(path):
     return json.loads(result.stdout)
 
 
+def concurrency(event):
+    return event if event in {"schedule", "pull_request"} else "branch"
+
+
 def newer_runs(run, runs):
-    """The ids of the runs of `runs` that started after `run`."""
-    return [other["id"] for other in runs if other["created_at"] > run["created_at"] and other["id"] != run["id"]]
+    """The ids of the runs of `runs` that started after `run` in its concurrency group."""
+    return [
+        other["id"]
+        for other in runs
+        if other["created_at"] > run["created_at"]
+        and other["id"] != run["id"]
+        and concurrency(other["event"]) == concurrency(run["event"])
+    ]
+
+
+def runs_path(run):
+    """The API path of the ios runs that can share `run`'s concurrency group: of every event, as a push shares it with
+    a run by hand."""
+    query = urllib.parse.urlencode({"branch": run["head_branch"], "per_page": 20})
+    return f"repos/{{owner}}/{{repo}}/actions/workflows/{WORKFLOW}/runs?{query}"
 
 
 def fetch(run_id, first_attempt):
@@ -72,8 +91,7 @@ def fetch(run_id, first_attempt):
         for job in jobs
         if job["conclusion"] in FAILED
     }
-    query = urllib.parse.urlencode({"branch": run["head_branch"], "per_page": 20})
-    runs = gh_api(f"{repo}/actions/workflows/{WORKFLOW}/runs?{query}")["workflow_runs"]
+    runs = gh_api(runs_path(run))["workflow_runs"]
     return run, jobs, annotations, newer_runs(run, runs)
 
 
@@ -110,12 +128,25 @@ def self_test():
     called = [job(2, "ios-tests / unit-tablet", "cancelled"), job(4, "ios-tests / passed", "failure")]
     assert decide(run, called, {2: [message]}, []) == (True, "not acquired by a runner: ios-tests / unit-tablet")
 
-    # a smoke run by hand after the push shares its concurrency group, so it stops the rerun too
-    push = {"id": 10, "event": "push", "created_at": "2026-12-02T10:00:00Z"}
-    runs = [{"id": 12, "event": "workflow_dispatch", "created_at": "2026-12-02T10:05:00Z"}, push,
-            {"id": 9, "event": "push", "created_at": "2026-12-02T09:00:00Z"}]
-    assert newer_runs(push, runs) == [12]
-    assert newer_runs(push, runs[1:]) == []
+    def at(ident, event, minute):
+        return {"id": ident, "event": event, "created_at": f"2026-12-02T10:{minute:02}:00Z"}
+
+    # a run by hand after the push shares its concurrency group, so it stops the rerun too
+    push = at(10, "push", 0)
+    assert newer_runs(push, [at(12, "workflow_dispatch", 5), push, at(9, "push", 0) | {"created_at": "2026-12-02T09:00:00Z"}]) == [12]
+    assert newer_runs(push, [at(13, "push", 7)]) == [13]
+    # a pull request's run and the nightly run are in groups of their own: they do not stop the push's rerun
+    assert newer_runs(push, [at(14, "pull_request", 1), at(15, "schedule", 2)]) == []
+    nightly = at(20, "schedule", 0)
+    assert newer_runs(nightly, [at(21, "push", 5), at(22, "workflow_dispatch", 6)]) == []
+    assert newer_runs(nightly, [at(23, "schedule", 7)]) == [23]
+    pull = at(30, "pull_request", 0)
+    assert newer_runs(pull, [at(31, "push", 1)]) == []
+    assert newer_runs(pull, [at(32, "pull_request", 2)]) == [32]
+
+    # the runs of every event of the branch, not only the run's own event
+    path = runs_path({"head_branch": "main", "event": "push"})
+    assert path == "repos/{owner}/{repo}/actions/workflows/ios.yml/runs?branch=main&per_page=20", path
     print("ios-rerun self-test: ok")
 
 
