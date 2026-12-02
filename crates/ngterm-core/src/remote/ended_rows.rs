@@ -3,9 +3,9 @@
 //!
 //! - A terminal companion closes here too. A companion is a worker under its parent, so a finished one has nothing left
 //!   to show.
-//! - Any other row keeps its exit line, but its presentation stream stops, in the final `ended` state: each try would
-//!   only fail with "no such session" until the row closes, and the row stops holding the presenter role. A key on the
-//!   exit line closes the pane, as on any held exit.
+//! - Any other row ends as on the origin's `ended` frame ([`Core::remote_origin_ended`]): its stream stops for good and
+//!   its held panes close without a notice, while a local split keeps the row. This also covers an origin that does
+//!   not send `ended`, and a stream that the check stops before the frame arrives.
 //!
 //! The ssh of a replica ending says only that the attach stopped, so once every pane of a remote row is held, and again
 //! each time the stream of such a row ends, the origin's `live list` is read. The row ends when a complete inventory no
@@ -22,13 +22,12 @@ use std::time::Instant;
 
 use uuid::Uuid;
 
-use super::frames::PresentationMode;
 use super::origin_replies::{PAUSE, reply_of};
 use super::ssh::control_command;
 use super::tree::{RemoteCommandResult, tree_deadline};
 use super::viewer::{Answer, run_off_thread, take_answer};
 use crate::Core;
-use crate::model::{RemoteConnection, Session};
+use crate::model::Session;
 
 /// How many inventories may still show the session before a row whose panes all just held is left as it is. A stream
 /// end reads once: the stream retries on its own backoff, and each of its ends reads again.
@@ -39,8 +38,8 @@ pub(crate) const READS: u32 = 3;
 enum Ending {
     /// A terminal companion with nothing local on it closes.
     Close,
-    /// Any other row keeps its exit line, and its presentation stream stops.
-    StopStream,
+    /// Any other row ends as on the origin's `ended`.
+    OriginEnded,
 }
 
 /// A remote row with every pane held, and the read that decides it.
@@ -62,7 +61,7 @@ fn ended_row(row: &Session, streams: bool) -> Option<(String, String, Ending)> {
     let ending = if row.parent_id().is_some() && !row.holds_local_work() {
         Ending::Close
     } else if streams {
-        Ending::StopStream
+        Ending::OriginEnded
     } else {
         return None;
     };
@@ -140,13 +139,7 @@ impl Core {
                         store.close_session(check.row);
                     }
                 }
-                Ending::StopStream => {
-                    self.stop_remote_presentation(check.row);
-                    self.set_remote_connection(check.row, RemoteConnection::Ended);
-                    if let Some(store) = self.library_mut().store_for_session_mut(check.row) {
-                        store.set_remote_mode(PresentationMode::Mirror, check.row);
-                    }
-                }
+                Ending::OriginEnded => self.remote_origin_ended(check.row),
             }
             return None;
         }

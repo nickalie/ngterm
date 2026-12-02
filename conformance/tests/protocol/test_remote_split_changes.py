@@ -6,10 +6,9 @@ An attached row (`live attach`) keeps the change on the viewer, so these tests a
 import re
 
 import pytest
-from agterm_conformance.match import assert_ok, find_session, sessions
+from agterm_conformance.match import assert_ok, find_session, session_ids, sessions
 from agterm_conformance.plugin import Ctl
 from agterm_conformance.remote_origin import ssh_bound_request
-from agterm_conformance.wait import wait_until
 
 pytestmark = [
     pytest.mark.requires("posix-command-line", reason="the private sshd uses a POSIX shell"),
@@ -130,8 +129,9 @@ def test_closing_a_split_swapped_on_the_viewer_keeps_the_pane_shown_on_the_left(
 
 
 @pytest.mark.parametrize("remote_origin", ["instance", "headless"], indirect=True)
-@pytest.mark.covers("session.split.close", "field:tree.session.hud")
-def test_close_split_on_a_row_whose_origin_session_is_gone_says_why_over_the_row(remote_origin, remote_viewer):
+@pytest.mark.covers("session.split.close")
+def test_a_split_row_whose_origin_session_is_gone_closes_with_both_panes(remote_origin, remote_viewer):
+    """The origin's `ended` closes both replicas, so the row leaves the viewer and a split close finds no session."""
     origin = Ctl(remote_origin.instance)
     sid = assert_ok(origin.request("session.new", name="split-gone"))["id"]
     closed = False
@@ -142,14 +142,10 @@ def test_close_split_on_a_row_whose_origin_session_is_gone_says_why_over_the_row
         _split_on_the_viewer(remote_viewer, local, origin, sid)
         assert_ok(origin.request("session.close", sid))
         closed = True
-        assert_ok(remote_viewer.request("session.split.close", local))
-
-        def message():
-            node = find_session(remote_viewer.tree(), local)
-            return ((node or {}).get("hud") or {}).get("message")
-
-        shown = wait_until(message, timeout=OVER_SSH)
-        assert shown.startswith("Close Split: ") and sid.lower() in shown.lower(), shown
+        remote_viewer.wait_tree(lambda tree: local not in session_ids(tree), timeout=OVER_SSH)
+        response = remote_viewer.request("session.split.close", local)
+        assert not response.ok and "no such session" in response.error, response
+        local = None
     finally:
         if local is not None:
             remote_viewer.request("session.close", local)

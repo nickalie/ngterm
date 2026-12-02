@@ -2126,17 +2126,12 @@ impl Viewer {
         self.fixture.core.commit();
     }
 
-    /// The row's stream stopped: `tree` says so, and its notice promises no retry.
+    /// The row closed as on the origin's `ended`, with no notice over any pane.
     fn assert_ended(&mut self) {
-        assert_eq!(self.node()["presentation"]["state"], "ended");
-        let notice = self
-            .session()
-            .remote_connection()
-            .and_then(|connection| connection.row_notice("origin"))
-            .unwrap();
-        assert_eq!(
-            notice,
-            "The session ended on origin. Press any key in a pane to close it."
+        assert!(self.fixture.store().session(self.session).is_none(), "the row closed");
+        assert!(
+            self.fixture.core.remote.viewer.pane_ends.is_empty(),
+            "no ended notice is left"
         );
     }
 
@@ -2160,9 +2155,9 @@ impl Viewer {
 }
 
 /// The session ended on its origin: the stream ended clean, its next launch found no such session, and the row's
-/// pane held on the gone guard's line. The origin no longer lists the session, so the row stops calling it.
+/// pane held on the gone guard's line. The origin no longer lists the session, so the row closes and stops calling it.
 #[test]
-fn a_row_whose_session_is_gone_from_its_origin_stops_calling_it() {
+fn a_row_whose_session_is_gone_from_its_origin_closes_and_stops_calling_it() {
     let mut viewer = viewer_with(false);
     viewer.connect(&json!({}));
     viewer.bridge_ends("exit 0");
@@ -2185,10 +2180,6 @@ fn a_row_whose_session_is_gone_from_its_origin_stops_calling_it() {
         viewer.launches(),
         launched,
         "no bridge launches for a session the origin no longer has"
-    );
-    assert!(
-        viewer.fixture.store().session(viewer.session).is_some(),
-        "the row keeps its exit line"
     );
     viewer.assert_ended();
 }
@@ -2214,9 +2205,9 @@ fn a_stream_that_ends_after_every_pane_held_reads_the_origin_again() {
     viewer.assert_ended();
 }
 
-/// A row still connected when its origin's listing drops the session withdraws what the stream put on it.
+/// A row still connected when its origin's listing drops the session closes, as on the origin's `ended`.
 #[test]
-fn a_connected_row_whose_session_is_gone_withdraws_what_its_stream_put_on_it() {
+fn a_connected_row_whose_session_is_gone_closes() {
     let mut viewer = viewer_with(false);
     viewer.connect(&json!({"context": "release prep"}));
     viewer.frame(json!({"kind": "presenter.granted"}));
@@ -2228,8 +2219,6 @@ fn a_connected_row_whose_session_is_gone_withdraws_what_its_stream_put_on_it() {
     viewer.settle_checks(Instant::now());
 
     viewer.assert_ended();
-    assert_eq!(viewer.node()["presentation"]["mode"], "mirror");
-    assert!(viewer.node().get("context").is_none());
 }
 
 /// A stream end reads the origin once, as each later end reads it again.
@@ -2308,27 +2297,4 @@ fn a_row_with_a_pane_still_running_is_not_read() {
     assert_eq!(viewer.lists(), 0);
     viewer.fixture.core.remote_tick(now + Duration::from_secs(600));
     assert_eq!(viewer.launches(), 2, "the stream still retries");
-}
-
-/// A stopped stream starts again if a pane of the row attaches again through the core.
-#[test]
-fn a_reattach_starts_a_stopped_stream_again() {
-    let mut viewer = viewer_with(false);
-    *viewer.runner.list.lock().unwrap() = inventory(&[]);
-    viewer.bridge_ends("exit 1");
-    viewer.primary_ends_gone();
-    viewer.settle_checks(Instant::now());
-    let launched = viewer.launches();
-
-    let pane = viewer.session().pane_identity;
-    assert!(viewer.fixture.core.reattach_remote_pane(
-        viewer.session,
-        pane,
-        crate::live::lead::LeadAttachment::new(false),
-        true
-    ));
-
-    assert_eq!(viewer.launches(), launched + 1, "the stream opened again");
-    assert_eq!(viewer.sent("hello").len(), 1);
-    assert_eq!(viewer.node()["presentation"]["state"], "connecting");
 }

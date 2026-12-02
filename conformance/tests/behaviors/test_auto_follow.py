@@ -1,7 +1,8 @@
 """Auto-follow attention on a viewer: after its idle timeout the window selects a blocked session that runs something,
 and a blocked session or attached row that ends while it is not selected never takes the selection, not even for a
 moment. The jump is upstream's (`AppStore+AutoFollow.swift`). The skip of an ended row is the Rust build's: it closes
-a terminal companion whose session ended on its origin, so a jump there would come back at once."""
+a terminal companion whose session ended on its origin, so a jump there would come back at once. An origin that sends
+`ended` closes the row itself, and the selection must not visit it on its way out either."""
 
 from collections.abc import Iterator
 from typing import Any
@@ -112,8 +113,7 @@ def test_a_blocked_session_whose_shell_exits_never_takes_the_selection(launch):
 @pytest.mark.parametrize("companion", [False, True], ids=["top-level-row", "companion-row"])
 @pytest.mark.covers("live.attach", "session.status", "events.read", "event:session.selected")
 def test_a_blocked_remote_row_that_ends_never_takes_the_selection(remote_origin, follow_viewer, companion):
-    """The row holds its exit past the fire. A companion row with nothing local closes before the fire, so the companion
-    case keeps a local scratch on the row: the row stays, and the scratch did not set the status."""
+    """The origin's `ended` closes the row, its local scratch too, and the selection stays where it was past the fire."""
     origin, viewer = Ctl(remote_origin.instance), follow_viewer
     kept = _first_session(viewer)
     parent = assert_ok(origin.request("session.new", name="follow-parent"))["id"]
@@ -145,10 +145,9 @@ def test_a_blocked_remote_row_that_ends_never_takes_the_selection(remote_origin,
         assert_ok(origin.request("session.type", target, text="exit\n"))
         ended = not companion
         origin.wait_tree(lambda tree: target not in session_ids(tree))
-        viewer.wait_text(row, r"Process exited", pane="left")
+        viewer.wait_tree(lambda tree: row not in session_ids(tree))
 
         _no_selection_past_the_fire(viewer, cursor, kept)
-        assert row in session_ids(viewer.tree())
     finally:
         for local in reversed(rows):
             viewer.request("session.close", local)

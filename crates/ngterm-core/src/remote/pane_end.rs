@@ -73,6 +73,11 @@ pub(crate) struct PaneEndBook {
 }
 
 impl PaneEndBook {
+    #[cfg(test)]
+    pub(crate) fn is_empty(&self) -> bool {
+        self.entries.is_empty()
+    }
+
     fn put(&mut self, pane: Uuid, end: PaneEnd) {
         self.entries.insert(pane, end);
     }
