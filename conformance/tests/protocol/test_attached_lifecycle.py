@@ -288,3 +288,29 @@ def test_a_split_on_an_attached_row_is_made_and_closed_on_the_origin_and_its_pan
     finally:
         _close_if_open(remote_viewer, local)
         _close_if_open(origin, sid)
+
+
+@BOTH_ORIGINS
+@pytest.mark.covers("live.attach", "field:tree.session.hasSplit", "field:tree.session.splitFocused")
+def test_a_split_the_origin_adds_after_the_attach_shows_here_and_leaves_the_focus_on_the_left(
+    remote_origin, remote_viewer
+):
+    """The origin's own split focuses its new pane; here the pane attaches with no request sent back to the origin and
+    the focus stays on the left pane."""
+    origin = Ctl(remote_origin.instance)
+    sid = _origin_session(origin)
+    local = _attach(remote_viewer, remote_origin, sid)
+    try:
+        _wait_linked(origin, remote_viewer, sid, local)
+        before = len(_forwards(remote_origin, "session split", sid, pinned=False))
+        assert_ok(origin.request("session.split", sid, mode="on"))
+        origin.wait_mounted(sid, "right")
+        assert find_session(origin.tree(), sid)["splitFocused"] is True, "a new split focuses its right pane"
+        remote_viewer.wait_mounted(local, "right", timeout=OVER_SSH)
+        node = find_session(remote_viewer.tree(), local)
+        active = {surface["kind"]: surface.get("active") for surface in node["surfaces"]}
+        assert (node.get("splitFocused"), active["left"], active["right"]) == (False, True, False), node
+        assert len(_forwards(remote_origin, "session split", sid, pinned=False)) == before
+    finally:
+        _close_if_open(remote_viewer, local)
+        _close_if_open(origin, sid)
