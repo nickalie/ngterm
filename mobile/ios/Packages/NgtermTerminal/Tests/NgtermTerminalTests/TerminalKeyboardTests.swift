@@ -337,4 +337,3 @@ internal struct TerminalKeyboardTests {
         #expect(Self.presses(rig.inputs) == [KeyMapping.forText("c", mods: KeyMapping.control)])
     }
 }
-
