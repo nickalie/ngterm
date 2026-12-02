@@ -92,6 +92,8 @@ pub struct WindowLibrary {
     pending_removed_watermarks: Vec<WatermarkRemoval>,
     /// Pane identities of removed windows' sessions and of retired stores, removed for good, for the next drain.
     pending_finalized_panes: Vec<Uuid>,
+    /// Sessions of removed windows and of retired stores, removed for good, for [`WindowLibrary::take_ended_sessions`].
+    pending_ended_sessions: Vec<Uuid>,
     /// Session asks that ended in stores no longer open, for [`WindowLibrary::take_ended_asks`].
     pending_ended_asks: Vec<EndedAsk>,
     /// Remote overlay changes of stores no longer open, for [`WindowLibrary::take_remote_overlay_changes`].
@@ -518,6 +520,7 @@ impl WindowLibrary {
                 .extend(store.sessions().map(|session| WatermarkRemoval::Session(session.id())));
             self.pending_finalized_panes
                 .extend(store.sessions().flat_map(Session::locally_managed_pane_identities));
+            self.pending_ended_sessions.extend(store.sessions().map(Session::id));
             self.retire_store(id, store);
         }
         self.push_library_event(id, ModelEvent::bare(ngterm_proto::EventKind::TreeChanged));
@@ -539,6 +542,7 @@ impl WindowLibrary {
         self.pending_recent_closed.extend(outbox.take_stamped_recent_closed());
         self.pending_removed_watermarks.append(&mut outbox.removed_watermarks);
         self.pending_finalized_panes.append(&mut outbox.finalized_panes);
+        self.pending_ended_sessions.append(&mut outbox.ended_sessions);
         self.pending_events.extend(
             outbox
                 .into_stamped_events()
@@ -572,6 +576,15 @@ impl WindowLibrary {
         let mut ended = std::mem::take(&mut self.pending_ended_asks);
         for store in self.stores.values_mut() {
             ended.append(&mut store.take_ended_asks());
+        }
+        ended
+    }
+
+    /// Takes the sessions removed for good since the last take, from every open store and every store that closed.
+    pub fn take_ended_sessions(&mut self) -> Vec<Uuid> {
+        let mut ended = std::mem::take(&mut self.pending_ended_sessions);
+        for store in self.stores.values_mut() {
+            ended.append(&mut store.outbox.ended_sessions);
         }
         ended
     }
@@ -623,6 +636,7 @@ impl WindowLibrary {
             let mut outbox = store.take_outbox();
             removed_watermarks.append(&mut outbox.removed_watermarks);
             finalized_panes.append(&mut outbox.finalized_panes);
+            self.pending_ended_sessions.append(&mut outbox.ended_sessions);
             pending_closes.extend(
                 std::mem::take(&mut outbox.pending_closes)
                     .into_iter()
@@ -663,6 +677,12 @@ impl WindowLibrary {
     /// the next drain.
     pub fn note_finalized_panes(&mut self, panes: impl IntoIterator<Item = Uuid>) {
         self.pending_finalized_panes.extend(panes);
+    }
+
+    /// Records sessions removed for good outside any open store (a closed window deleted from its file), for
+    /// [`WindowLibrary::take_ended_sessions`].
+    pub fn note_ended_sessions(&mut self, sessions: impl IntoIterator<Item = Uuid>) {
+        self.pending_ended_sessions.extend(sessions);
     }
 
     // MARK: - Pending closes and Open Recent (upstream's `WindowLibrary+RecentClosed.swift`)

@@ -258,7 +258,7 @@ fn each_apps_saved_rows_are_listed_from_that_app_alone() {
     assert_eq!(core.library().store(window).unwrap().saved_remote_rows(), &[ngterm]);
 }
 
-/// Both apps of one Mac drop rows after a reboot: each app's banner stands, neither replaces the other.
+/// Both apps of one Mac fail to attach a row: each app's banner stands, neither replaces the other.
 #[test]
 fn each_apps_dropped_rows_get_a_banner_of_their_own() {
     let (mut core, window, workspace) = core();
@@ -270,21 +270,44 @@ fn each_apps_dropped_rows_get_a_banner_of_their_own() {
     core.library_mut()
         .store_mut(window)
         .unwrap()
-        .restore_saved_remote_rows(Some(&[ngterm, agterm]));
-    let empty = |peer: &str| {
+        .restore_saved_remote_rows(Some(&[ngterm.clone(), agterm.clone()]));
+    let unattachable = |peer: &str, row: &RemoteSessionSnapshot| {
         serde_json::from_value::<ControlRemoteTree>(json!({
             "endpoint": {"executable": "/x", "socketDirectory": "/tmp/x", "peer": peer},
-            "sessions": []
+            "sessions": [{"id": row.session_id, "name": row.name, "windowID": "w", "windowName": "main",
+                "workspaceID": "ws", "workspaceName": "work", "cwd": "/repo", "panes": []}]
         }))
         .unwrap()
     };
 
-    core.reattach_from(&empty("ngterm"), &read("studio", RemotePeer::Ngterm));
-    core.reattach_from(&empty("agterm"), &read("studio", RemotePeer::Agterm));
+    core.reattach_from(&unattachable("ngterm", &ngterm), &read("studio", RemotePeer::Ngterm));
+    core.reattach_from(&unattachable("agterm", &agterm), &read("studio", RemotePeer::Agterm));
 
     let identities: Vec<String> = banners(&mut core).into_iter().map(|(identity, ..)| identity).collect();
     assert_eq!(
         identities,
-        ["remote-relaunch-gone-studio", "remote-relaunch-gone-studio-agterm"]
+        ["remote-relaunch-failed-studio", "remote-relaunch-failed-studio-agterm"]
     );
+}
+
+/// A session its machine no longer has was closed there for good: its saved row goes without a banner (upstream's
+/// `closeEndedAttachedRow`), while the rows it still offers stay.
+#[test]
+fn a_saved_row_whose_session_is_gone_is_dropped_without_a_banner() {
+    let (mut core, window, workspace) = core();
+    let row = saved("studio", "gone", workspace);
+    core.library_mut()
+        .store_mut(window)
+        .unwrap()
+        .restore_saved_remote_rows(Some(std::slice::from_ref(&row)));
+    let empty = serde_json::from_value::<ControlRemoteTree>(json!({
+        "endpoint": {"executable": "/x", "socketDirectory": "/tmp/x"},
+        "sessions": []
+    }))
+    .unwrap();
+
+    core.reattach_from(&empty, &read("studio", RemotePeer::Ngterm));
+
+    assert!(core.library().store(window).unwrap().saved_remote_rows().is_empty());
+    assert!(banners(&mut core).is_empty());
 }

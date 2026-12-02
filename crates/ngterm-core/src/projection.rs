@@ -484,6 +484,7 @@ fn surface_nodes(session: &Session) -> Vec<ControlSurfaceNode> {
                 backed_by_live: backed.map(|pane| slot_backed(session, pane)),
                 lead: None,
                 reconnect: None,
+                attach_ended: None,
                 pane_id: pane_token(slot),
                 pending_messages: None,
             }

@@ -225,7 +225,7 @@ impl AppStore {
                 self.respawn_primary_pane(id, now);
                 return PrimaryPaneExit::Respawned;
             }
-            self.close_session(id);
+            self.close_last_pane_row(id);
             return PrimaryPaneExit::Closed;
         }
         self.promote_split(id)
@@ -291,6 +291,20 @@ impl AppStore {
             self.close_split(id);
         } else if self.respawns_on_last_pane_exit(id, now) {
             self.respawn_primary_pane(id, now);
+        } else {
+            self.close_last_pane_row(id);
+        }
+    }
+
+    /// Closes a row whose last pane went (upstream's `closeLastPaneRow`): a row its origin ended closes alone, its
+    /// companions moving to the top level, as each has its own origin session and ends on its own.
+    fn close_last_pane_row(&mut self, id: Uuid) {
+        let origin_ended = self
+            .session(id)
+            .and_then(Session::remote_presentation)
+            .is_some_and(|state| state.origin_ended);
+        if origin_ended {
+            self.close_session_alone(id);
         } else {
             self.close_session(id);
         }

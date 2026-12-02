@@ -589,6 +589,7 @@ impl LibraryPersistence {
             for workspace in self.window_store(id).load().workspaces {
                 for session in workspace.sessions {
                     watermark::remove_all_rendered_text(&self.directory, session.id);
+                    library.note_ended_sessions([session.id]);
                     // and its live-session daemons
                     library.note_finalized_panes(
                         session

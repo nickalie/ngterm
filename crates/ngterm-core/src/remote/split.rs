@@ -12,7 +12,7 @@ use super::connect_timeout::after_connect;
 use super::frames::PresentationPane;
 use super::origin_replies::{COMPANION_DEADLINE, PAUSE, READY_BUDGET, read_peer_tree, reply_of};
 use super::split_mirror::MirrorRun;
-use super::ssh::{PaneLabel, attach_pane_command, control_command};
+use super::ssh::{attach_pane_command, control_command};
 use super::tree::tree_deadline;
 use super::viewer::{Answer, run_off_thread, take_answer};
 use crate::Core;
@@ -89,17 +89,7 @@ impl Core {
         let focused = session.split.focused;
         let lead = LeadAttachment::new(true);
         let daemon = super::peer::daemon_name(origin.endpoint.peer(), *identity);
-        let command = attach_pane_command(
-            &origin.host,
-            &origin.endpoint,
-            &daemon,
-            PaneLabel {
-                session: &origin.session_name,
-                pane: "right",
-            },
-            Some(&lead),
-        )
-        .map_err(|_| missing)?;
+        let command = attach_pane_command(&origin.host, &origin.endpoint, &daemon, Some(&lead)).map_err(|_| missing)?;
         let bridge = crate::attach_bridge::launch_nonce(&origin.endpoint, &lead).map(str::to_owned);
         let store = self.library_mut().store_for_session_mut(id).ok_or(missing)?;
         store.set_split_visibility(id, true, axis);
@@ -323,17 +313,8 @@ impl Core {
             return Ok(false);
         };
         let lead = LeadAttachment::new(true);
-        let command = attach_pane_command(
-            &target.host,
-            &tree.endpoint,
-            &remote_pane.daemon,
-            PaneLabel {
-                session: &remote.name,
-                pane: role.as_str(),
-            },
-            Some(&lead),
-        )
-        .map_err(|_| "the origin reported an invalid pane endpoint")?;
+        let command = attach_pane_command(&target.host, &tree.endpoint, &remote_pane.daemon, Some(&lead))
+            .map_err(|_| "the origin reported an invalid pane endpoint")?;
         let session = self
             .library_mut()
             .held_session_mut(id)

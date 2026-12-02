@@ -405,6 +405,9 @@ pub struct ControlSurfaceNode {
     pub lead: Option<String>,
     #[serde(default)]
     pub reconnect: Option<ControlReconnect>,
+    /// True while this remote pane's attach ended and it shows the ended notice, omitted otherwise.
+    #[serde(default)]
+    pub attach_ended: Option<bool>,
     /// The token `--pane-id` resolves.
     #[serde(default, rename = "paneID")]
     pub pane_id: Option<String>,

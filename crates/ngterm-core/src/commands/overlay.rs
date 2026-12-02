@@ -873,6 +873,10 @@ impl Core {
 pub trait LineChannel {
     /// Queues one line; false when the connection cannot take it (gone or stalled).
     fn send(&self, line: Vec<u8>) -> bool;
+    /// Queues `line` as the connection's last, which closes once it is written; false as [`LineChannel::send`].
+    fn send_final(&self, line: Vec<u8>) -> bool {
+        self.send(line)
+    }
     /// Closes the connection.
     fn shutdown(&self);
 }

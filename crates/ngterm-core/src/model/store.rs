@@ -1074,6 +1074,20 @@ impl AppStore {
         removed
     }
 
+    /// Closes session `id` alone (upstream's `closeExactly`): its companions stay where they stood, at the top level,
+    /// and nothing goes to Open Recent.
+    pub fn close_session_alone(&mut self, id: Uuid) -> Option<Session> {
+        let at = self.location(id)?;
+        for companion in &mut self.workspaces[at.workspace].sessions {
+            if companion.companion.parent == Some(id) {
+                companion.companion.parent = None;
+            }
+        }
+        let removed = self.close_one_session(id, None);
+        self.finalize_parked_companions(&[id]);
+        removed
+    }
+
     /// One session's hard close: with `recorded`, its Open Recent entry under that id holding those written companions;
     /// `None` records nothing (a companion riding its parent's entry).
     pub(super) fn close_one_session(

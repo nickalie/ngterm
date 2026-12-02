@@ -268,11 +268,12 @@ impl Core {
                     .as_deref()
                     .and_then(|token| self.pane_lead(token))
                     .map(str::to_owned);
-                surface.reconnect = surface
+                let pane = surface
                     .pane_id
                     .as_deref()
-                    .and_then(|token| uuid::Uuid::parse_str(token).ok())
-                    .and_then(|pane| self.reconnect_readback(pane));
+                    .and_then(|token| uuid::Uuid::parse_str(token).ok());
+                surface.reconnect = pane.and_then(|pane| self.reconnect_readback(pane));
+                surface.attach_ended = pane.and_then(|pane| self.attach_ended_readback(pane));
             }
         }
     }

@@ -1339,6 +1339,9 @@ pub enum Body {
     PresenterRefused,
     /// The presenter's stream ended, so a mirror may send `presenter.acquire` again; the first to arrive wins.
     PresenterVacant,
+    /// The origin removed the session for good; the stream closes after it and is not retried
+    /// ([`super::hub::ENDED_KIND`]).
+    Ended,
     AskRequest(PresentationAsk),
     AskResolve(PresentationAskAnswer),
     /// The presenter cannot show the ask, so the origin takes it back.
@@ -1421,6 +1424,7 @@ impl Body {
             Self::PresenterGranted => "presenter.granted",
             Self::PresenterRefused => "presenter.refused",
             Self::PresenterVacant => "presenter.vacant",
+            Self::Ended => super::hub::ENDED_KIND,
             Self::AskRequest(_) => "ask.request",
             Self::AskResolve(_) => "ask.resolve",
             Self::AskRejected(_) => "ask.rejected",
@@ -1512,6 +1516,7 @@ impl Body {
             | Self::PresenterGranted
             | Self::PresenterRefused
             | Self::PresenterVacant
+            | Self::Ended
             | Self::PendingCommit
             | Self::Unknown(_) => Ok(None),
         }
@@ -1756,6 +1761,7 @@ fn body(kind: &str, object: &mut Map<String, Value>) -> Result<Body, FrameError>
         "presenter.granted" => Body::PresenterGranted,
         "presenter.refused" => Body::PresenterRefused,
         "presenter.vacant" => Body::PresenterVacant,
+        super::hub::ENDED_KIND => Body::Ended,
         "ask.request" => Body::AskRequest(required(object, "ask")?),
         "ask.resolve" => Body::AskResolve(required(object, "ask")?),
         "ask.rejected" => Body::AskRejected(required(object, "ask")?),
@@ -1952,6 +1958,7 @@ mod tests {
             Body::PresenterGranted,
             Body::PresenterRefused,
             Body::PresenterVacant,
+            Body::Ended,
             Body::AskRequest(PresentationAsk::new(&ask(), Some(pane()), 3)),
             Body::AskResolve(answer("a1", Some("y"), None, None)),
             Body::AskResolve(answer("a1", None, None, None)),

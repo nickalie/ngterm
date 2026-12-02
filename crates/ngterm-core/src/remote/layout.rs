@@ -63,7 +63,8 @@ impl AppStore {
     }
 
     /// Whether a confirmed removal on the origin lets this replica close without discarding a pending local split
-    /// (upstream's `canCloseRemovedRemotePane`); never for a remote window's row, whose panes only its catalog closes.
+    /// (upstream's `canCloseRemovedRemotePane`): its pane left the origin's layout, or the origin ended the whole
+    /// session. Never for a remote window's row, whose panes only its catalog closes.
     #[must_use]
     pub fn can_close_removed_remote_pane(&self, local: Uuid, id: Uuid) -> bool {
         let Some(session) = self.session(id) else {
@@ -75,10 +76,15 @@ impl AppStore {
         else {
             return false;
         };
-        let (Some(layout), Some(remote)) = (state.layout.as_ref(), state.binding.remote_pane(local)) else {
+        let Some(remote) = state.binding.remote_pane(local) else {
             return false;
         };
-        if session.pane_role_for_identity(local).is_none() || layout.panes.contains(&remote) {
+        let removed = state.origin_ended
+            || state
+                .layout
+                .as_ref()
+                .is_some_and(|layout| !layout.panes.contains(&remote));
+        if session.pane_role_for_identity(local).is_none() || !removed {
             return false;
         }
         // the ordinary primary close would discard a local split that has not produced its terminal yet
@@ -90,6 +96,28 @@ impl AppStore {
             return false;
         }
         true
+    }
+
+    /// Marks row `id`'s origin session as removed for good (upstream's `remoteSessionEnded`); the replicas that may
+    /// close now. Nothing for a remote window's row, whose catalog alone ends it, or a row already marked.
+    pub fn remote_session_ended(&mut self, id: Uuid) -> Vec<Uuid> {
+        let Some(state) = self
+            .session_mut(id)
+            .and_then(|session| session.remote_presentation.as_mut())
+            .filter(|state| !state.binding.catalog_owned && !state.origin_ended)
+        else {
+            return Vec::new();
+        };
+        state.origin_ended = true;
+        self.schedule_tree_changed();
+        let Some(session) = self.session(id) else {
+            return Vec::new();
+        };
+        [session.split_pane_identity, Some(session.pane_identity)]
+            .into_iter()
+            .flatten()
+            .filter(|local| self.can_close_removed_remote_pane(*local, id))
+            .collect()
     }
 
     /// Records that the ssh of the mapped replica `local` ended and its terminal holds, for a later removal frame
@@ -234,8 +262,9 @@ impl Core {
 
     /// Closes the replica `local` the origin removed, when that is safe (upstream's `closeRemovedRemotePane`): a split
     /// with no terminal yet closes outright; otherwise the last replica keeps its terminal until its ssh ends, so no
-    /// empty row needs replacing. Whether it closed.
-    fn close_removed_remote_pane(&mut self, local: Uuid, id: Uuid) -> bool {
+    /// empty row needs replacing. A pane of a row its origin ended that never started has no exit coming and nothing
+    /// on screen to keep, so it closes now, the row with it when it is the last. Whether it closed.
+    pub(super) fn close_removed_remote_pane(&mut self, local: Uuid, id: Uuid) -> bool {
         let Some(store) = self.library_mut().store_for_session_mut(id) else {
             return false;
         };
@@ -246,6 +275,7 @@ impl Core {
         let Some(session) = store.session(id) else {
             return false;
         };
+        let ended = session.remote_presentation().is_some_and(|state| state.origin_ended);
         let split = session.split_pane_identity == Some(local);
         let (slot, survivor) = if split {
             (&session.split_surface, &session.surface)
@@ -257,9 +287,14 @@ impl Core {
                 store.close_split(id);
                 return true;
             }
+            if ended {
+                let _ = store.close_primary_pane(id);
+                return true;
+            }
             return false;
         };
-        if !realized(survivor) && !held {
+        let unspawned = ended && !realized(slot);
+        if !realized(survivor) && !held && !unspawned {
             return false;
         }
         let role = session.pane_role_for_token(&token);

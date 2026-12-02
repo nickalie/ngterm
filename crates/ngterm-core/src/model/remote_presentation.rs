@@ -145,6 +145,10 @@ impl RemoteConnection {
 
 /// Everything a viewer keeps about one attached session's presentation (upstream's `RemotePresentationState`).
 #[derive(Debug, Clone, PartialEq, Eq)]
+#[expect(
+    clippy::struct_excessive_bools,
+    reason = "independent facts upstream's state keeps as flags"
+)]
 pub struct RemotePresentationState {
     pub binding: RemoteBinding,
     /// A local rename or clear owns the row's name, even when it equals the origin's current name.
@@ -156,6 +160,9 @@ pub struct RemotePresentationState {
     pub(crate) layout: Option<PresentationLayout>,
     /// Local panes whose ssh ended and whose terminal holds, waiting for a removal frame.
     pub(crate) held_panes: HashSet<Uuid>,
+    /// The origin said it removed the session for good (upstream's `originEnded`): the row is on its way out, so it
+    /// tells nothing about its stream, and its last pane closes it alone.
+    pub(crate) origin_ended: bool,
     /// Whether the glyph on the row is the bridge's. A flag rather than a comparison of values: a pane swap rewrites
     /// the indicator without changing who set it, and a local write of the very same value does. Every local write
     /// clears it.
@@ -200,6 +207,7 @@ impl RemotePresentationState {
             mode: PresentationMode::Mirror,
             layout: None,
             held_panes: HashSet::new(),
+            origin_ended: false,
             status_bridged: false,
             status_owner_resolved: true,
             hud_generation: None,
@@ -299,6 +307,9 @@ impl Session {
     #[must_use]
     pub fn presentation_notice(&self) -> Option<String> {
         let host = self.remote_host()?;
+        if self.remote_presentation().is_some_and(|state| state.origin_ended) {
+            return None;
+        }
         if self.ended {
             return Some(format!("Ended on {host}"));
         }

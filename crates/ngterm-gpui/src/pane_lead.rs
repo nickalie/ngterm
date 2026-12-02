@@ -3,19 +3,22 @@
 //! laid out for another client's grid, so the pane shows an opaque cover saying so, and a key press on it takes the
 //! pane over in a fresh terminal. A click on the cover gives the pane the keyboard, so the next press can take it over.
 //!
-//! The core decides what a cover says ([`Core::pane_lead_cover`]). A remote pane waiting to be attached again holds
-//! the keyboard too (a key press retries now) and shows what ssh said on its last failed probe, how many failed and
-//! when the next runs, uncovered (upstream's `RemoteReconnectNote`). The cover takes the terminal's colors, as upstream's (`resolvedTerminalColor`,
-//! `resolvedChromeText`).
+//! The core decides what a cover says ([`Core::pane_lead_cover`]). A remote pane whose attach ended shows one panel
+//! along its bottom, uncovered (upstream's `RemotePaneNotice`): waiting to be attached again, with what ssh said on its
+//! last failed probe, how many failed and when the next runs (a key press or a click on the card retries now); or its
+//! session ended on its origin. The cover and the panel take the terminal's colors, as upstream's
+//! (`resolvedTerminalColor`, `resolvedChromeText`).
 
 use gpui_kit::prelude::FluentBuilder as _;
+use std::rc::Rc;
+
 use gpui_kit::{
-    AnyElement, App, Bounds, FocusHandle, FontWeight, InteractiveElement as _, IntoElement, MouseButton,
+    AnyElement, App, Bounds, BoxShadow, FocusHandle, FontWeight, InteractiveElement as _, IntoElement, MouseButton,
     ParentElement as _, PathBuilder, Pixels, SharedString, StatefulInteractiveElement as _, Styled as _, Window,
     canvas, div, point, px,
 };
 use ngterm_core::chrome::Rgb;
-use ngterm_core::{Core, LeadCover};
+use ngterm_core::{Core, LeadCover, PaneNotice};
 
 use crate::mute::color;
 use crate::split::Slot;
@@ -29,28 +32,31 @@ pub struct PaneCover {
     pub cover: Option<LeadCover>,
     /// Key presses go to the core rather than the terminal: covered, or waiting to be attached again.
     pub holds_keys: bool,
-    /// What ssh said on the last failed reconnect probe, the failed probes so far and when the next one runs.
-    pub note: Option<String>,
+    /// The panel of a remote pane whose attach ended: reconnecting or ended.
+    pub notice: Option<PaneNotice>,
 }
+
+/// What a click on a reconnecting card does: retries now.
+pub type Retry = Rc<dyn Fn(&mut Window, &mut App)>;
 
 impl PaneCover {
     /// Whether anything shows over the pane while it is laid out and the page is on screen.
     #[must_use]
     pub fn shows(&self) -> bool {
-        self.cover.is_some() || self.note.is_some()
+        self.cover.is_some() || self.notice.is_some()
     }
 }
 
-/// What the pane carrying `token` needs now, from the core's lead book and reconnect book.
+/// What the pane carrying `token` needs now, from the core's lead, reconnect and end books.
 #[must_use]
 pub fn cover(core: &Core, token: &str) -> PaneCover {
     let cover = core.pane_lead_cover(token);
     let holds_keys = cover.is_some() || core.reconnect_waiting(token);
-    let note = core.pane_reconnect_note(token, std::time::Instant::now());
+    let notice = core.pane_notice(token, std::time::Instant::now());
     PaneCover {
         cover,
         holds_keys,
-        note,
+        notice,
     }
 }
 
@@ -64,15 +70,17 @@ fn role(slot: Slot) -> &'static str {
 }
 
 /// The cover drawn over the pane at `slot` for `cover` (`None` when nothing shows), in the terminal's `background` and
-/// `foreground`: the cover takes the pointer and a click focuses `terminal`; a lone note takes nothing.
+/// `foreground`: the cover takes the pointer and a click focuses `terminal`; of the panel, only a reconnecting card
+/// with `retry` takes a click. `retry` is `None` in a dashboard cell, which owns its keys and clicks.
 #[must_use]
 pub fn element(
     cover: &PaneCover,
     slot: Slot,
-    background: Rgb,
-    foreground: Rgb,
+    colors: (Rgb, Rgb),
     terminal: &FocusHandle,
+    retry: Option<Retry>,
 ) -> Option<AnyElement> {
+    let (background, foreground) = colors;
     if !cover.shows() {
         return None;
     }
@@ -94,8 +102,8 @@ pub fn element(
             })
             .child(card(lead, foreground));
     }
-    if let Some(note) = &cover.note {
-        root = root.child(reconnect_note(note, slot));
+    if let Some(notice) = &cover.notice {
+        root = root.child(notice_panel(notice, slot, colors, retry));
     }
     Some(root.into_any_element())
 }
@@ -157,34 +165,167 @@ fn icon(foreground: Rgb) -> impl IntoElement {
     .h(px(24.))
 }
 
-/// The core's reconnect note, in a strip along the pane's bottom (upstream's `RemoteReconnectNote`): never takes the
-/// pointer.
-fn reconnect_note(note: &str, slot: Slot) -> impl IntoElement {
-    div().absolute().left_0().right_0().bottom_0().child(
-        div()
-            .id(SharedString::from(format!("remote-reconnect-note-{}", role(slot))))
-            .accessibility_id(SharedString::from(format!("remote-reconnect-note-{}", role(slot))))
-            .role(gpui_kit::Role::Status)
-            .w_full()
-            .px(px(8.))
-            .py(px(2.))
-            .bg(color(Rgb::new(0xff, 0xff, 0x00), 1.0))
-            .text_color(color(Rgb::BLACK, 1.0))
-            .text_size(px(12.))
-            .font_family(crate::terminal::DEFAULT_FAMILY)
-            .whitespace_nowrap()
-            .overflow_hidden()
-            .text_ellipsis()
-            .child(note.to_owned()),
+/// The panel along the pane's bottom (upstream's `RemotePaneNotice`): an icon, the title, the hint and, while
+/// reconnecting, the core's note of the failed probes and what ssh said last.
+fn notice_panel(
+    notice: &PaneNotice,
+    slot: Slot,
+    (background, foreground): (Rgb, Rgb),
+    retry: Option<Retry>,
+) -> AnyElement {
+    let id = SharedString::from(format!("remote-pane-notice-{}", role(slot)));
+    let retries = retry.is_some();
+    let note = match notice {
+        PaneNotice::Reconnecting { note: Some(note), .. } => Some(note.clone()),
+        _ => None,
+    };
+    let text = div()
+        .flex()
+        .flex_col()
+        .gap(px(3.))
+        .min_w_0()
+        .child(
+            div()
+                .text_size(px(13.))
+                .font_weight(FontWeight::MEDIUM)
+                .child(notice.title()),
+        )
+        .when_some(notice.hint(retries), |column, hint| {
+            column.child(div().text_size(px(12.)).opacity(0.7).child(hint))
+        })
+        .when_some(note, |column, note| {
+            let note_id = SharedString::from(format!("remote-reconnect-note-{}", role(slot)));
+            column.child(
+                div()
+                    .id(note_id.clone())
+                    .accessibility_id(note_id)
+                    .role(gpui_kit::Role::Status)
+                    .text_size(px(11.))
+                    .font_family(crate::terminal::DEFAULT_FAMILY)
+                    .opacity(0.7)
+                    .whitespace_nowrap()
+                    .overflow_hidden()
+                    .text_ellipsis()
+                    .child(note),
+            )
+        });
+    let shadow = BoxShadow {
+        color: gpui_kit::hsla(0., 0., 0., 0.25),
+        offset: point(px(0.), px(2.)),
+        blur_radius: px(8.),
+        spread_radius: px(0.),
+        inset: false,
+    };
+    let ended = matches!(notice, PaneNotice::Ended { .. });
+    let card = div()
+        .id(id.clone())
+        .accessibility_id(id)
+        .role(gpui_kit::Role::Status)
+        .flex()
+        .flex_row()
+        .items_start()
+        .gap(px(10.))
+        .px(px(14.))
+        .py(px(10.))
+        .rounded(px(10.))
+        .border_1()
+        .border_color(color(foreground, 0.2))
+        .bg(color(background, 0.94))
+        .shadow(vec![shadow])
+        .text_color(color(foreground, 1.0))
+        .child(notice_icon(ended, foreground))
+        .child(text)
+        .when_some(retry.filter(|_| !ended), |card, retry| {
+            card.occlude().on_mouse_down(MouseButton::Left, move |_, window, cx| {
+                retry(window, cx);
+                cx.stop_propagation();
+            })
+        });
+    div()
+        .absolute()
+        .left_0()
+        .right_0()
+        .bottom_0()
+        .p(px(16.))
+        .child(card)
+        .into_any_element()
+}
+
+/// Upstream's `xmark.circle` for an ended session and `wifi.exclamationmark` for a lost link, drawn.
+fn notice_icon(ended: bool, foreground: Rgb) -> impl IntoElement {
+    canvas(
+        |_, _, _| {},
+        move |bounds: Bounds<Pixels>, (), window: &mut Window, _: &mut App| {
+            let stroke = color(foreground, 1.0);
+            let at = |x: f32, y: f32| bounds.origin + point(px(x), px(y));
+            let paths = if ended {
+                let circle = (0..=24u8).map(|step| {
+                    let angle = f32::from(step) * std::f32::consts::TAU / 24.;
+                    (10. + 8. * angle.cos(), 10. + 8. * angle.sin())
+                });
+                vec![
+                    polyline(circle, 1.2, &at),
+                    polyline([(7., 7.), (13., 13.)], 1.2, &at),
+                    polyline([(13., 7.), (7., 13.)], 1.2, &at),
+                ]
+            } else {
+                let arc = |radius: f32, top: f32| {
+                    (0..=8u8).map(move |step| {
+                        let angle = std::f32::consts::PI * (1.25 + f32::from(step) * 0.0625);
+                        (9. + radius * angle.cos(), top + radius + radius * angle.sin())
+                    })
+                };
+                vec![
+                    polyline(arc(8., 4.), 1.2, &at),
+                    polyline(arc(5., 7.5), 1.2, &at),
+                    polyline([(17., 5.), (17., 13.)], 1.4, &at),
+                    polyline([(17., 15.5), (17., 16.5)], 1.4, &at),
+                ]
+            };
+            for path in paths {
+                if let Ok(path) = path.build() {
+                    window.paint_path(path, stroke);
+                }
+            }
+        },
     )
+    .flex_none()
+    .w(px(20.))
+    .h(px(20.))
+}
+
+/// A stroked line through `points`, placed by `at`.
+fn polyline(
+    points: impl IntoIterator<Item = (f32, f32)>,
+    width: f32,
+    at: &impl Fn(f32, f32) -> gpui_kit::Point<Pixels>,
+) -> PathBuilder {
+    let mut path = PathBuilder::stroke(px(width));
+    for (index, (x, y)) in points.into_iter().enumerate() {
+        if index == 0 {
+            path.move_to(at(x, y));
+        } else {
+            path.line_to(at(x, y));
+        }
+    }
+    path
 }
 
 #[cfg(test)]
 mod tests {
+    use std::cell::Cell;
+
     use super::*;
 
+    fn reconnecting(note: Option<&str>) -> PaneNotice {
+        PaneNotice::Reconnecting {
+            host: "mini".to_owned(),
+            note: note.map(str::to_owned),
+        }
+    }
+
     #[test]
-    fn a_cover_shows_while_covered_or_noted() {
+    fn a_cover_shows_while_covered_or_noticed() {
         assert!(!PaneCover::default().shows());
         let covered = PaneCover {
             cover: Some(LeadCover {
@@ -192,14 +333,14 @@ mod tests {
                 offers_takeover: true,
             }),
             holds_keys: true,
-            note: None,
+            notice: None,
         };
         assert!(covered.shows());
-        let noted = PaneCover {
-            note: Some("Connection refused".to_owned()),
+        let noticed = PaneCover {
+            notice: Some(reconnecting(Some("Connection refused"))),
             ..PaneCover::default()
         };
-        assert!(noted.shows() && !noted.holds_keys);
+        assert!(noticed.shows() && !noticed.holds_keys);
     }
 
     #[test]
@@ -208,21 +349,54 @@ mod tests {
         assert_eq!(role(Slot::Split), "right");
         assert_eq!(role(Slot::Scratch), "scratch");
     }
+
     struct CoverView {
         cover: PaneCover,
         focus: FocusHandle,
+        retried: Rc<Cell<u32>>,
     }
 
     impl gpui_kit::Render for CoverView {
         fn render(&mut self, _: &mut Window, _: &mut gpui_kit::Context<Self>) -> impl IntoElement {
-            div()
-                .size_full()
-                .children(element(&self.cover, Slot::Scratch, Rgb::BLACK, Rgb::WHITE, &self.focus))
+            let retried = Rc::clone(&self.retried);
+            let retry: Retry = Rc::new(move |_, _| retried.set(retried.get() + 1));
+            div().size_full().children(element(
+                &self.cover,
+                Slot::Scratch,
+                (Rgb::BLACK, Rgb::WHITE),
+                &self.focus,
+                Some(retry),
+            ))
         }
     }
 
+    type Tree = gpui_kit::accesskit::TreeUpdate;
+
+    fn bounds(tree: &Tree, id: &str) -> Option<gpui_kit::accesskit::Rect> {
+        tree.nodes
+            .iter()
+            .find(|(_, node)| node.author_id() == Some(id))
+            .and_then(|(_, node)| node.bounds())
+    }
+
+    /// Clicks the middle of `rect`, read from the accessibility tree in device pixels.
+    #[expect(clippy::cast_possible_truncation, reason = "pixel coordinates")]
+    fn click_center(cx: &mut gpui_kit::VisualTestContext, rect: gpui_kit::accesskit::Rect) {
+        let scale = f64::from(cx.update(|window, _| window.scale_factor()));
+        let (x, y) = (f64::midpoint(rect.x0, rect.x1), f64::midpoint(rect.y0, rect.y1));
+        click(cx, (x / scale) as f32, (y / scale) as f32);
+    }
+
+    fn click(cx: &mut gpui_kit::VisualTestContext, x: f32, y: f32) {
+        cx.simulate_mouse_down(
+            gpui_kit::point(px(x), px(y)),
+            MouseButton::Left,
+            gpui_kit::Modifiers::default(),
+        );
+    }
+
     #[gpui_kit::test]
-    fn clicking_the_cover_focuses_its_terminal_and_a_note_renders_without_a_cover(cx: &mut gpui_kit::TestAppContext) {
+    fn clicking_the_cover_focuses_its_terminal_and_the_panel_sits_at_the_bottom(cx: &mut gpui_kit::TestAppContext) {
         let (view, cx) = cx.add_window_view(|_, cx| CoverView {
             cover: PaneCover {
                 cover: Some(LeadCover {
@@ -230,51 +404,89 @@ mod tests {
                     offers_takeover: true,
                 }),
                 holds_keys: true,
-                note: Some("Connection refused".to_owned()),
+                notice: Some(reconnecting(Some("1 failed attempt · ssh: Connection refused"))),
             },
             focus: cx.focus_handle(),
+            retried: Rc::default(),
         });
         cx.simulate_resize(gpui_kit::size(px(400.), px(240.)));
         cx.run_until_parked();
-        cx.simulate_mouse_down(
-            gpui_kit::point(px(100.), px(100.)),
-            MouseButton::Left,
-            gpui_kit::Modifiers::default(),
-        );
+        click(cx, 100., 40.);
         assert!(cx.update(|window, cx| view.read(cx).focus.is_focused(window)));
         view.update(cx, |view, cx| {
             view.cover.cover = None;
             cx.notify();
         });
         cx.run_until_parked();
-        // the lone note's strip is drawn along the pane's bottom, and takes no click
         cx.activate_a11y();
-        let tree = cx.a11y_tree_update().expect("the note's accessibility tree");
-        let bounds = |id: &str| {
-            tree.nodes
-                .iter()
-                .find(|(_, node)| node.author_id() == Some(id))
-                .and_then(|(_, node)| node.bounds())
-        };
-        let pane = bounds("pane-lead-cover-scratch").expect("the pane's cover root");
-        let note = bounds("remote-reconnect-note-scratch").expect("the note strip is drawn");
+        let tree = cx.a11y_tree_update().expect("the panel's accessibility tree");
+        let pane = bounds(&tree, "pane-lead-cover-scratch").expect("the pane's cover root");
+        let panel = bounds(&tree, "remote-pane-notice-scratch").expect("the panel is drawn");
+        let note = bounds(&tree, "remote-reconnect-note-scratch").expect("the reason line is drawn");
         assert!(
-            (note.y1 - pane.y1).abs() < f64::EPSILON && note.y0 > pane.y0,
-            "a strip at the bottom: {note:?} in {pane:?}"
+            panel.y1 < pane.y1 && pane.y1 - panel.y1 < pane.y1 / 10. && panel.y0 > pane.y1 / 3.,
+            "a panel along the bottom: {panel:?} in {pane:?}"
+        );
+        assert!(
+            note.y0 >= panel.y0 && note.y1 <= panel.y1,
+            "the reason line is in the panel"
         );
         cx.update(Window::blur);
-        cx.simulate_mouse_down(
-            gpui_kit::point(px(100.), px(100.)),
-            MouseButton::Left,
-            gpui_kit::Modifiers::default(),
-        );
+        click(cx, 100., 40.);
         assert!(
             !cx.update(|window, cx| view.read(cx).focus.is_focused(window)),
-            "a lone note takes no click"
+            "above the panel, a click takes nothing"
+        );
+        assert_eq!(view.read_with(cx, |view, _| view.retried.get()), 0);
+        click_center(cx, panel);
+        assert_eq!(
+            view.read_with(cx, |view, _| view.retried.get()),
+            1,
+            "a click on the card retries now"
         );
         cx.update(|_, cx| {
             let focus = cx.focus_handle();
-            assert!(element(&PaneCover::default(), Slot::Primary, Rgb::BLACK, Rgb::WHITE, &focus).is_none());
+            assert!(
+                element(
+                    &PaneCover::default(),
+                    Slot::Primary,
+                    (Rgb::BLACK, Rgb::WHITE),
+                    &focus,
+                    None
+                )
+                .is_none()
+            );
         });
+    }
+
+    #[gpui_kit::test]
+    fn an_ended_panel_names_the_session_and_takes_no_click(cx: &mut gpui_kit::TestAppContext) {
+        let (view, cx) = cx.add_window_view(|_, cx| CoverView {
+            cover: PaneCover {
+                notice: Some(PaneNotice::Ended {
+                    name: "build".to_owned(),
+                    host: "mini".to_owned(),
+                    key_closes: true,
+                }),
+                ..PaneCover::default()
+            },
+            focus: cx.focus_handle(),
+            retried: Rc::default(),
+        });
+        cx.simulate_resize(gpui_kit::size(px(400.), px(240.)));
+        cx.run_until_parked();
+        cx.activate_a11y();
+        let tree = cx.a11y_tree_update().expect("the panel's accessibility tree");
+        let panel = bounds(&tree, "remote-pane-notice-scratch").expect("the panel is drawn");
+        assert!(
+            bounds(&tree, "remote-reconnect-note-scratch").is_none(),
+            "no reason line"
+        );
+        click_center(cx, panel);
+        assert_eq!(
+            view.read_with(cx, |view, _| view.retried.get()),
+            0,
+            "an ended card retries nothing"
+        );
     }
 }

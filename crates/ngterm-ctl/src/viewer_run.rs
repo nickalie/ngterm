@@ -6,7 +6,9 @@ use std::ffi::{OsStr, OsString};
 use std::io::{self, Read, Write};
 use std::process::{Command, ExitCode, Stdio};
 
-use ngterm_core::remote::viewer_run::{LostLink, SSH_LOST, VIEWER_RUN, ViewerRun, config_probe, with_keep_alive};
+use ngterm_core::remote::viewer_run::{
+    LostLink, PANE_MODE_RESET, SSH_LOST, VIEWER_RUN, ViewerRun, config_probe, with_keep_alive,
+};
 
 /// What `main` does with its arguments.
 pub enum Intercepted {
@@ -54,9 +56,9 @@ trait Machine {
     fn output(&mut self, argv: &[String]) -> Option<String>;
     /// Runs `argv` on this process's stdio and answers with its status.
     fn run(&mut self, argv: &[String]) -> io::Result<i32>;
-    /// Prints `text` to this process's stdout.
-    fn print(&mut self, text: &str);
-    /// Shows `lost`'s bar, then waits until the input ends, unseen.
+    /// Switches off what a remote program left on ([`PANE_MODE_RESET`]), on this process's stdout.
+    fn reset(&mut self);
+    /// Reports `lost`, then waits until the input ends, unseen.
     fn wait_lost(&mut self, lost: &LostLink);
     /// Shows `text`, then waits until the input ends, unseen.
     fn hold(&mut self, text: &str);
@@ -66,13 +68,13 @@ trait Machine {
 fn carry_out(run: &ViewerRun, machine: &mut dyn Machine) -> i32 {
     match run {
         ViewerRun::Program { argv } => status_of(machine.run(argv), argv),
-        ViewerRun::Pane { attach, report, lost } => {
+        ViewerRun::Pane { attach, lost } => {
             let config = machine.output(&config_probe(attach));
             let argv = with_keep_alive(attach, config.as_deref());
             let status = status_of(machine.run(&argv), &argv);
-            match lost {
-                Some(lost) if status == SSH_LOST => machine.wait_lost(lost),
-                _ => machine.print(&format!("{report} {status}\n")),
+            machine.reset();
+            if let Some(lost) = lost.as_ref().filter(|_| status == SSH_LOST) {
+                machine.wait_lost(lost);
             }
             status
         }
@@ -126,9 +128,11 @@ impl Machine for Process {
         Ok(status.code().unwrap_or(1))
     }
 
-    fn print(&mut self, text: &str) {
+    fn reset(&mut self) {
+        #[cfg(windows)]
+        console::vt_output();
         let mut stdout = io::stdout().lock();
-        let _ = stdout.write_all(text.as_bytes());
+        let _ = stdout.write_all(PANE_MODE_RESET.as_bytes());
         let _ = stdout.flush();
     }
 
@@ -145,7 +149,7 @@ impl Machine for Process {
     }
 }
 
-/// Writes `lost`'s bar to `output`, then reads `input` to its end: the app ends the pane to attach it again, so the
+/// Writes `lost`'s report to `output`, then reads `input` to its end: the app ends the pane to attach it again, so the
 /// end of input is the pane's own end.
 fn show_lost(lost: &LostLink, output: &mut impl Write, input: &mut impl Read) {
     let _ = output.write_all(lost.output().as_bytes());
@@ -170,15 +174,18 @@ mod console {
         ENABLE_VIRTUAL_TERMINAL_PROCESSING, GetConsoleMode, SetConsoleMode,
     };
 
-    /// VT output, so the bar's escapes reach the terminal, and input neither echoed nor gathered into lines, nor a
-    /// Ctrl+C that would end the wait: every key is the app's to read as a retry, as under the Unix form's `stty -echo`.
-    pub(super) fn lost_link_modes() {
-        let output = std::io::stdout();
-        let input = std::io::stdin();
-        change(output.as_raw_handle(), |mode| {
+    /// VT output, so the escapes written reach the terminal.
+    pub(super) fn vt_output() {
+        change(std::io::stdout().as_raw_handle(), |mode| {
             mode | ENABLE_PROCESSED_OUTPUT | ENABLE_VIRTUAL_TERMINAL_PROCESSING
         });
-        change(input.as_raw_handle(), |mode| {
+    }
+
+    /// [`vt_output`], and input neither echoed nor gathered into lines, nor a Ctrl+C that would end the wait: every
+    /// key is the app's to read as a retry, as under the Unix form's `stty -echo`.
+    pub(super) fn lost_link_modes() {
+        vt_output();
+        change(std::io::stdin().as_raw_handle(), |mode| {
             mode & !(ENABLE_ECHO_INPUT | ENABLE_LINE_INPUT | ENABLE_PROCESSED_INPUT)
         });
     }
@@ -213,6 +220,8 @@ mod tests {
         probed: Vec<Vec<String>>,
         ran: Vec<Vec<String>>,
         printed: String,
+        /// The order of the mode reset and the lost-link wait.
+        steps: Vec<&'static str>,
         waited: Option<LostLink>,
         held: Option<String>,
     }
@@ -229,12 +238,14 @@ mod tests {
                 .ok_or_else(|| io::Error::new(io::ErrorKind::NotFound, "program not found"))
         }
 
-        fn print(&mut self, text: &str) {
-            self.printed.push_str(text);
+        fn reset(&mut self) {
+            self.printed.push_str(PANE_MODE_RESET);
+            self.steps.push("reset");
         }
 
         fn wait_lost(&mut self, lost: &LostLink) {
             self.waited = Some(lost.clone());
+            self.steps.push("wait");
         }
 
         fn hold(&mut self, text: &str) {
@@ -245,14 +256,12 @@ mod tests {
     fn pane(lost: Option<LostLink>) -> ViewerRun {
         ViewerRun::Pane {
             attach: words(&["ssh", "-tt", "box", "tail"]),
-            report: "ngterm: build (right) on box disconnected, exit".to_owned(),
             lost,
         }
     }
 
     fn lost() -> LostLink {
         LostLink {
-            bar: "Connection to box lost".to_owned(),
             title: "ngterm-remote;n1:lost".to_owned(),
         }
     }
@@ -275,14 +284,17 @@ mod tests {
     }
 
     #[test]
-    fn the_pane_keeps_the_ssh_exit_status_and_says_what_died() {
+    fn the_pane_keeps_the_ssh_exit_status_and_prints_only_the_mode_reset() {
         let mut fake = Fake {
             config: Some("user me\nserveraliveinterval 0\n".to_owned()),
             status: Some(23),
             ..Fake::default()
         };
         assert_eq!(carry_out(&pane(None), &mut fake), 23);
-        assert_eq!(fake.printed, "ngterm: build (right) on box disconnected, exit 23\n");
+        assert_eq!(
+            fake.printed, PANE_MODE_RESET,
+            "the app draws the notice, the pane prints none"
+        );
         assert_eq!(fake.probed, [words(&["ssh", "-G", "-tt", "box", "tail"])]);
         let mut with_keep_alive = words(&["ssh", "-tt"]);
         with_keep_alive.extend(KEEP_ALIVE.map(str::to_owned));
@@ -302,22 +314,22 @@ mod tests {
     }
 
     #[test]
-    fn a_lost_link_with_a_lead_shows_the_bar_and_waits() {
+    fn a_lost_link_with_a_lead_resets_the_modes_then_reports_it_and_waits() {
         let mut fake = Fake {
             status: Some(255),
             ..Fake::default()
         };
         assert_eq!(carry_out(&pane(Some(lost())), &mut fake), 255);
         assert_eq!(fake.waited, Some(lost()));
-        assert_eq!(fake.printed, "", "the bar replaces the report");
-        // any other exit keeps the plain line and status
+        assert_eq!(fake.steps, ["reset", "wait"]);
+        // any other exit resets the modes alone and keeps its status
         let mut fake = Fake {
             status: Some(1),
             ..Fake::default()
         };
         assert_eq!(carry_out(&pane(Some(lost())), &mut fake), 1);
         assert_eq!(fake.waited, None);
-        assert_eq!(fake.printed, "ngterm: build (right) on box disconnected, exit 1\n");
+        assert_eq!(fake.printed, PANE_MODE_RESET);
     }
 
     #[test]
@@ -328,14 +340,14 @@ mod tests {
         };
         assert_eq!(carry_out(&pane(None), &mut fake), 255);
         assert_eq!(fake.waited, None);
-        assert_eq!(fake.printed, "ngterm: build (right) on box disconnected, exit 255\n");
+        assert_eq!(fake.printed, PANE_MODE_RESET);
     }
 
     #[test]
     fn an_ssh_that_is_not_there_reads_as_a_shells_not_found() {
         let mut fake = Fake::default();
         assert_eq!(carry_out(&pane(Some(lost())), &mut fake), 127);
-        assert_eq!(fake.printed, "ngterm: build (right) on box disconnected, exit 127\n");
+        assert_eq!(fake.printed, PANE_MODE_RESET);
     }
 
     #[test]
@@ -364,7 +376,7 @@ mod tests {
     }
 
     #[test]
-    fn a_lost_link_shows_its_bar_then_drains_the_input() {
+    fn a_lost_link_shows_its_report_then_drains_the_input() {
         let mut output = Vec::new();
         let mut input: &[u8] = b"any keys";
         show_lost(&lost(), &mut output, &mut input);
@@ -420,7 +432,7 @@ mod tests {
             127
         );
         assert_eq!(status_of(Err(io::Error::other("denied")), &[]), 126);
-        Process.print("");
+        Process.reset();
     }
 
     /// A word this build wrote is carried out and ends `main` with the run's status.

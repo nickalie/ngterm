@@ -164,6 +164,8 @@ pub(crate) struct ViewerRuntime {
     pub(crate) handed_companions: Vec<super::companions::PageAttach>,
     /// Page companions whose page ended on their origin, waiting for its outcome before their rows close.
     pub(crate) page_endings: Vec<super::companions::PageEnding>,
+    /// The remote panes whose attach ended, and the notice each shows ([`super::pane_end`]).
+    pub(crate) pane_ends: super::pane_end::PaneEndBook,
     /// Remote rows with every pane held, waiting for their origin's listing ([`super::ended_rows`]).
     pub(crate) ended_rows: Vec<super::ended_rows::EndedCheck>,
     /// The machines whose saved rows wait to attach again after a launch ([`super::relaunch`]).
@@ -328,6 +330,7 @@ impl Core {
         }
         self.tick_catalogs(now);
         self.prune_respawn_book();
+        self.prune_pane_ends();
         self.tick_respawn_watches();
         self.tick_reconnects(now);
         self.advance_attach_flows();
@@ -483,7 +486,7 @@ impl Core {
     /// replica half of upstream's `releaseLeavingSession`; its replica ask is cancelled with the session's ask). Its
     /// pages are no close of theirs: an origin that speaks `page.detached` hears nothing and parks them when the
     /// stream ends, handing them to the next presenter; an older one hears `page.closed` while the stream is still up.
-    fn release_leaving_row(&mut self, session: Uuid) {
+    pub(super) fn release_leaving_row(&mut self, session: Uuid) {
         self.close_replica_pages(session);
         self.sync_pages();
         let jobs: Vec<String> = self
@@ -551,6 +554,8 @@ impl Core {
     }
 
     pub(crate) fn stop_remote_presentation(&mut self, session: Uuid) {
+        // nothing will answer a pending ping now, so its notice shows
+        self.resolve_remote_end(session);
         if let Some(mut client) = self.remote.viewer.clients.remove(&session) {
             client.stop();
         }
@@ -582,7 +587,14 @@ impl Core {
                     apply_to_row(store, effect, session);
                 }
             }
-            ClientEffect::Connection(connection) => self.set_remote_connection(session, connection),
+            ClientEffect::Connection(connection) => {
+                if matches!(connection, RemoteConnection::Failed(_)) {
+                    self.resolve_remote_end(session);
+                }
+                self.set_remote_connection(session, connection);
+            }
+            ClientEffect::Ended => self.remote_origin_ended(session),
+            ClientEffect::Acked => self.resolve_remote_end(session),
             ClientEffect::Hud(hud) => self.show_remote_hud(hud.as_ref(), session),
             ClientEffect::Notify(notify) => self.mirror_notification(session, &notify),
             ClientEffect::Sound(sound) => self.play_remote_sound(session, sound),
@@ -1223,17 +1235,12 @@ impl Core {
         let (Some(origin), Some(daemon)) = (state.binding.origin.as_ref(), state.binding.daemon(pane)) else {
             return false;
         };
-        let label = super::ssh::PaneLabel {
-            session: &origin.session_name,
-            pane: role.wire_name(),
-        };
         // a catalog pane's attach rides its window's pool (upstream's `PaneLead.catalogChannel`)
         let channel = self.catalog_pool(session).map(|pool| pool.lease(&pane_user(pane)));
         let attach = super::ssh::pooled_attach_pane_command(
             &origin.host,
             &origin.endpoint,
             daemon,
-            label,
             Some(&lead),
             channel.as_deref(),
         );

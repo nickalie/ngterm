@@ -152,6 +152,10 @@ pub enum ClientEffect {
     /// What one pane runs ([`AGENT_KIND`]), only for a client that asked for it
     /// ([`PresentationClient::set_shows_agents`]).
     Agent(PresentationAgent),
+    /// The origin removed the session for good; the client has stopped and never reconnects.
+    Ended,
+    /// The origin answered [`PresentationClient::ping`], behind every frame it queued before.
+    Acked,
     Warn(String),
 }
 
@@ -381,6 +385,17 @@ impl PresentationClient {
         }
     }
 
+    /// Asks the origin for an `ack` (upstream's `ping`), which comes back as [`ClientEffect::Acked`] behind every frame
+    /// the origin queued before it. False with no link.
+    #[must_use]
+    pub fn ping(&self) -> bool {
+        let Some(link) = self.link.as_deref() else {
+            return false;
+        };
+        self.send(Body::Ping, link);
+        true
+    }
+
     /// Tells the origin of a key the user typed into `pane` ([`PANE_INPUT_KIND`]), for its Badge reset rule; whether it
     /// went: only on a link up now to an origin that speaks it.
     #[must_use]
@@ -512,6 +527,11 @@ impl PresentationClient {
                     self.answer(Body::PresenterAcquire);
                 }
             }
+            Body::Ended => {
+                self.stop();
+                effects.push(ClientEffect::Ended);
+            }
+            Body::Ack => effects.push(ClientEffect::Acked),
             Body::AskRequest(ask) => effects.push(ClientEffect::AskRequest(ask)),
             Body::AskDismiss(reference) => effects.push(ClientEffect::AskDismiss(reference)),
             Body::PickRequest(pick) => effects.push(ClientEffect::PickRequest(pick)),
@@ -537,8 +557,7 @@ impl PresentationClient {
                 }
                 Err(_) => effects.push(ClientEffect::Warn("malformed pending batch".to_owned())),
             },
-            Body::Ack
-            | Body::PresenterAcquire
+            Body::PresenterAcquire
             | Body::LinkClick(_)
             | Body::StatusClear(_)
             | Body::StatusSeen(_)
@@ -1623,5 +1642,32 @@ mod tests {
         assert!(effects.is_empty());
         assert_eq!(harness.connections().last(), Some(&RemoteConnection::Connected));
         assert_eq!(harness.statuses().last(), Some(&Some(blocked())));
+    }
+
+    #[test]
+    fn ended_stops_the_client_for_good_and_an_ack_answers_a_ping() {
+        let mut harness = Harness::started();
+        harness.connect(PresentationSnapshot::default(), 7, PresentationMode::Mirror);
+        assert!(harness.client.ping());
+        let pings = harness
+            .transport
+            .link(0)
+            .0
+            .borrow()
+            .sent
+            .iter()
+            .filter(|frame| frame.body == Body::Ping)
+            .count();
+        assert_eq!(pings, 1);
+        harness.deliver(&line(Body::Ack, 7, 2));
+        assert!(harness.effects.contains(&ClientEffect::Acked));
+        harness.deliver(&line(Body::Ended, 7, 3));
+        assert!(harness.effects.contains(&ClientEffect::Ended));
+        assert!(harness.transport.link(0).0.borrow().stopped, "the link stops");
+        let launched = harness.transport.launched();
+        harness.advance(600);
+        harness.tick();
+        assert_eq!(harness.transport.launched(), launched, "an ended row never reconnects");
+        assert!(!harness.client.ping(), "a stopped client pings nothing");
     }
 }

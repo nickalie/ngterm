@@ -1959,7 +1959,7 @@ fn a_remote_row_with_a_cleared_name_keeps_automatic_naming_after_relaunch() {
 }
 
 #[test]
-fn a_session_gone_from_its_machine_is_dropped_and_named_in_a_banner() {
+fn a_session_gone_from_its_machine_is_dropped_without_a_banner() {
     let mut attach = attached_between_local_rows().relaunch();
     attach.core().reattach_saved_remotes();
     attach.wait_for_runs(1);
@@ -1968,10 +1968,7 @@ fn a_session_gone_from_its_machine_is_dropped_and_named_in_a_banner() {
         attach.fixture.store().saved_remote_rows().is_empty()
     });
     assert_eq!(attach.remote_rows(), ["one"]);
-    assert_eq!(
-        attach.banners(),
-        ["remote-relaunch-gone-studio|Attach Remote|2 sessions from studio not attached again (gone there): two, logs"]
-    );
+    assert!(attach.banners().is_empty(), "{:?}", attach.banners());
     assert_eq!(
         attach.fixture.store().snapshot().remote_sessions.map(|rows| rows.len()),
         Some(1)

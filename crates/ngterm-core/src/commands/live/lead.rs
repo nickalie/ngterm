@@ -159,7 +159,9 @@ impl Core {
             self.live.leaders.borrow_mut().note_lifecycle_change();
         }
         let changed = self.remote_pane_held(session, token) || stopped;
-        self.respawn_pane_held(session, token);
+        if !self.respawn_pane_held(session, token) {
+            self.note_remote_pane_ended(session, token);
+        }
         self.check_ended_row(session, crate::remote::ended_rows::READS);
         changed
     }

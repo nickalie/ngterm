@@ -233,11 +233,7 @@ fn the_agterm_attach_hands_its_zmx_exactly_zmxs_contract() {
 #[test]
 fn every_viewer_os_sends_the_agterm_attach_as_one_ssh_argv() {
     let daemon = agterm_daemon();
-    let label = PaneLabel {
-        session: "build",
-        pane: "left",
-    };
-    let line = attach_pane_command("agterm:studio", &agterm_endpoint(), &daemon, label, Some(&lead())).unwrap();
+    let line = attach_pane_command("agterm:studio", &agterm_endpoint(), &daemon, Some(&lead())).unwrap();
     let argv = attach_command("agterm:studio", &agterm_endpoint(), &daemon, Some(&lead())).unwrap();
     if cfg!(windows) {
         let word = line.rsplit(' ').next().unwrap();
@@ -245,11 +241,10 @@ fn every_viewer_os_sends_the_agterm_attach_as_one_ssh_argv() {
             line.contains(&format!(" {} ", super::super::viewer_run::VIEWER_RUN)),
             "{line}"
         );
-        let ViewerRun::Pane { attach, report, lost } = ViewerRun::decode(word).unwrap() else {
+        let ViewerRun::Pane { attach, lost } = ViewerRun::decode(word).unwrap() else {
             panic!("a pane record: {line}");
         };
         assert_eq!(attach, argv);
-        assert_eq!(report, "ngterm: build (left) on agterm:studio disconnected, exit");
         assert!(lost.is_some());
     } else {
         assert!(line.starts_with("'/usr/bin/env' '/bin/sh' '-c' "), "{line}");

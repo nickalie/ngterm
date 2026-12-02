@@ -97,6 +97,8 @@ pub struct Outbox {
     pub removed_watermarks: Vec<WatermarkRemoval>,
     /// The pane identities removed for good (upstream's `paneFinalizer`): their live-session daemons are ended.
     pub finalized_panes: Vec<Uuid>,
+    /// The sessions removed for good, whose viewers hear `ended` before their panes' daemons go.
+    pub ended_sessions: Vec<Uuid>,
     /// Each event's place in the app-wide emission order ([`next_emission`]), parallel to `events`.
     emissions: Vec<u64>,
     /// The same for `recent_closed`, so the library can order them against its own changes.
@@ -114,11 +116,16 @@ impl Outbox {
             && self.recent_closed.is_empty()
             && self.removed_watermarks.is_empty()
             && self.finalized_panes.is_empty()
+            && self.ended_sessions.is_empty()
     }
 
-    /// Records every pane identity of `session` as removed for good.
+    /// Records every pane identity of `session` as removed for good, and the session too unless it is another
+    /// machine's, which nothing here presents.
     pub(crate) fn finalize_panes(&mut self, session: &super::Session) {
         self.finalized_panes.extend(session.locally_managed_pane_identities());
+        if session.remote_host().is_none() {
+            self.ended_sessions.push(session.id());
+        }
     }
 
     pub(crate) fn emit(&mut self, event: ModelEvent) {

@@ -22,7 +22,7 @@ use super::origin_replies::{is_pickable, pickable_sessions, read_remote_tree};
 use super::origin_sessions::{CreateRun, NEW_SESSION, NEW_SESSION_ID};
 use super::peer::RemotePeer;
 use super::remotes::{RemoteEntry, diagnostics_banner_body};
-use super::ssh::{PaneLabel, attach_pane_command};
+use super::ssh::attach_pane_command;
 use super::tree::{self, RemoteCommandResult};
 use super::viewer::{Answer, run_listing_off_thread, run_tree_off_thread, take_answer};
 use crate::Core;
@@ -297,18 +297,13 @@ impl Core {
             .ok_or_else(|| ControlError::rejected(format!("{host} reported panes ngterm cannot address")))?;
         // attaching is the user asking for the session HERE, so every pane claims the lead at once
         let leads = (LeadAttachment::new(true), LeadAttachment::new(true));
-        let command = |daemon: &str, pane: &'static str, lead: &LeadAttachment| {
-            let label = PaneLabel {
-                session: &remote.name,
-                pane,
-            };
-            attach_pane_command(host, &remote_tree.endpoint, daemon, label, Some(lead))
-        };
+        let command =
+            |daemon: &str, lead: &LeadAttachment| attach_pane_command(host, &remote_tree.endpoint, daemon, Some(lead));
         let unaddressable = || ControlError::rejected(format!("{host} reported a session ngterm cannot address"));
-        let primary = command(&left, "left", &leads.0).map_err(|_| unaddressable())?;
+        let primary = command(&left, &leads.0).map_err(|_| unaddressable())?;
         let split = right
             .as_deref()
-            .map(|daemon| command(daemon, "right", &leads.1))
+            .map(|daemon| command(daemon, &leads.1))
             .transpose()
             .map_err(|_| unaddressable())?;
         // the LOCAL working directory, not the remote one: a path on the far side may not exist here

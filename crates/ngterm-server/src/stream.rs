@@ -210,6 +210,8 @@ struct Shared {
 struct State {
     queue: VecDeque<Vec<u8>>,
     closing: bool,
+    /// The queue ends with the stream's last line ([`LineStream::send_final`]): once it is written, the stream closes.
+    finishing: bool,
     started: bool,
     /// A duplicate of the socket for `shutdown(2)`, held from the start of [`LineStream::run`] until its reader is
     /// done.
@@ -236,16 +238,32 @@ impl LineStream {
         }
     }
 
-    /// Queues one line, without its newline: the stream adds it. False when the stream is closing or the queue is
-    /// full, which the caller treats as a stalled peer. Never blocks.
+    /// Queues one line, without its newline: the stream adds it. False when the stream is closing or finishing, or the
+    /// queue is full, which the caller treats as a stalled peer. Never blocks.
     #[must_use = "a refused line means the peer is gone or stalled"]
     pub fn send(&self, mut line: Vec<u8>) -> bool {
         let mut state = self.shared.lock();
-        if state.closing || state.queue.len() >= self.shared.limits.max_pending_lines {
+        if state.closing || state.finishing || state.queue.len() >= self.shared.limits.max_pending_lines {
             return false;
         }
         line.push(b'\n');
         state.queue.push_back(line);
+        self.shared.wake.notify_all();
+        true
+    }
+
+    /// Queues `line`, without its newline, as the stream's last (upstream's `sendFinal`): nothing is taken after it,
+    /// and the stream closes once it is written. False when the stream is closing or the queue is full, and then the
+    /// stream is left as it was. Never blocks.
+    #[must_use = "a refused line means the peer is gone or stalled"]
+    pub fn send_final(&self, mut line: Vec<u8>) -> bool {
+        let mut state = self.shared.lock();
+        if state.closing || state.finishing || state.queue.len() >= self.shared.limits.max_pending_lines {
+            return false;
+        }
+        line.push(b'\n');
+        state.queue.push_back(line);
+        state.finishing = true;
         self.shared.wake.notify_all();
         true
     }
@@ -260,7 +278,7 @@ impl LineStream {
         while !state.closing && state.queue.len() >= shared.limits.max_pending_lines {
             state = shared.wake.wait(state).unwrap_or_else(PoisonError::into_inner);
         }
-        if state.closing {
+        if state.closing || state.finishing {
             return false;
         }
         line.push(b'\n');
@@ -416,7 +434,17 @@ impl Shared {
                 self.shutdown();
                 return;
             }
+            if self.finished() {
+                self.shutdown();
+                return;
+            }
         }
+    }
+
+    /// Whether the last line of a finishing stream was written.
+    fn finished(&self) -> bool {
+        let state = self.lock();
+        state.finishing && state.queue.is_empty()
     }
 
     /// The next line to write, waiting for one; `None` once the stream is closing. Taking it makes room, which wakes a

@@ -60,6 +60,7 @@ mod page;
 pub mod page_channel;
 pub mod page_serve;
 pub mod page_tunnel;
+pub mod pane_end;
 pub mod peer;
 pub mod pick;
 pub mod reconnect;
@@ -77,7 +78,7 @@ pub mod tree;
 mod viewer;
 pub mod viewer_run;
 
-use std::collections::{BTreeMap, HashMap};
+use std::collections::{BTreeMap, HashMap, HashSet};
 use std::fmt;
 use std::rc::Rc;
 use std::sync::Arc;
@@ -153,6 +154,16 @@ impl PresentationSink for ChannelSink {
         tracing::info!(?reason, "closing a presentation stream");
         self.0.shutdown();
     }
+
+    fn finish(&mut self, frame: &PresentationFrame) {
+        let sent = frames::encode(frame).is_ok_and(|mut line| {
+            line.pop();
+            self.0.send_final(line)
+        });
+        if !sent {
+            self.0.shutdown();
+        }
+    }
 }
 
 /// One viewer's stream: subscribed once its hello arrived.
@@ -160,6 +171,8 @@ struct Stream {
     session: Uuid,
     channel: Rc<dyn LineChannel>,
     subscriber: Option<SubscriberId>,
+    /// It writes its last frame, `ended`, and closes on its own; a shutdown would cut that frame off.
+    finishing: bool,
 }
 
 /// What a watched session's viewers last got of its replaceable state.
@@ -192,6 +205,12 @@ pub(crate) struct PresentationRuntime {
     pub(crate) hub: PresentationHub,
     streams: BTreeMap<u64, Stream>,
     next_serial: u64,
+    /// The sessions this process removed for good (upstream's `PresentationEnds`): a viewer reconnecting to one is told
+    /// it ended rather than refused and left retrying. A session live again under its id wins over its entry.
+    ended: HashSet<Uuid>,
+    /// The sessions removed for good in this commit, whose streams end once the commit sent what their release
+    /// closed (a page's close among them).
+    ending: Vec<Uuid>,
     published: HashMap<Uuid, Published>,
     huds: HashMap<Uuid, HudPublication>,
     runner: Arc<dyn RemoteCommandRunner>,
@@ -215,6 +234,8 @@ impl Default for PresentationRuntime {
             hub: PresentationHub::new(STALE_TIMEOUT, Box::new(Instant::now)),
             streams: BTreeMap::new(),
             next_serial: 0,
+            ended: HashSet::new(),
+            ending: Vec::new(),
             published: HashMap::new(),
             huds: HashMap::new(),
             runner: Arc::new(ProcessRemoteRunner),
@@ -249,6 +270,13 @@ pub(crate) fn open_presentation(core: &mut Core, target: Option<&str>) -> Outcom
     let target = trimmed(target).ok_or_else(|| ControlError::rejected(PRESENT_REQUIRES_SESSION))?;
     if !tree::is_plain(target) {
         return Err(ControlError::rejected(INVALID_SESSION));
+    }
+    // a session in its undo grace keeps its stream, and one removed for good is answered `ended` on it
+    if let Some(id) = frames::parse_uuid(target)
+        && core.presented_session(id).is_none()
+        && (core.library().held_session(id).is_some() || core.remote.ended.contains(&id))
+    {
+        return Ok(ControlResult::id(uuid_string(id)));
     }
     let resolved = Resolver::new(core.library()).session(Some(target), None)?;
     let session = core
@@ -456,11 +484,46 @@ impl Core {
         self.library().store_for_session(id).and_then(|store| store.session(id))
     }
 
+    /// The session a stream of `id` presents: in an open window's tree, or in its undo grace, whose viewers stay.
+    fn presentation_source(&self, id: Uuid) -> Option<&Session> {
+        self.library().held_session(id)
+    }
+
+    /// Records the sessions removed for good since the last commit (upstream's `PresentationEnds.record`); their
+    /// streams stay up until [`Core::end_presentations`].
+    fn record_ended_sessions(&mut self) {
+        let ended = self.library_mut().take_ended_sessions();
+        self.remote.ended.extend(ended.iter().copied());
+        self.remote.ending.extend(ended);
+    }
+
+    /// Ends the streams of the sessions this commit removed for good with `ended` (upstream's `endPresentations`),
+    /// once what their release closed went out and before the commit ends their panes' daemons, so the frame is
+    /// queued ahead of the attach exit that kill causes.
+    pub(crate) fn end_presentations(&mut self) {
+        let ended = std::mem::take(&mut self.remote.ending);
+        if ended.is_empty() {
+            return;
+        }
+        self.remote.hub.end(&ended);
+        for stream in self.remote.streams.values_mut() {
+            if ended.contains(&stream.session) && stream.subscriber.take().is_some() {
+                stream.finishing = true;
+            }
+        }
+        for session in &ended {
+            if self.remote.hub.subscriber_count(*session) == 0 {
+                self.remote.published.remove(session);
+            }
+        }
+        self.run_hub_events();
+    }
+
     /// The replaceable state a viewer of `session` starts from; empty but for the respawn counts for a session gone
     /// (upstream's `presentationSnapshot` and `subscribePresentation`).
     fn presentation_snapshot(&self, session: Uuid) -> PresentationSnapshot {
         let respawns = Some(self.remote.respawns.snapshot(session));
-        let Some(found) = self.presented_session(session) else {
+        let Some(found) = self.presentation_source(session) else {
             return PresentationSnapshot {
                 respawns,
                 ..PresentationSnapshot::default()
@@ -534,6 +597,7 @@ impl Core {
                 session,
                 channel,
                 subscriber: None,
+                finishing: false,
             },
         );
         serial
@@ -543,7 +607,7 @@ impl Core {
     /// subscribes it, and everything after goes to the hub. A bad frame, a first frame that is not a hello, a session
     /// gone, or a hello with no usable version closes the stream.
     pub fn presentation_line(&mut self, serial: u64, line: &[u8]) {
-        let Some(stream) = self.remote.streams.get(&serial) else {
+        let Some(stream) = self.remote.streams.get(&serial).filter(|stream| !stream.finishing) else {
             return;
         };
         let (session, subscriber, channel) = (stream.session, stream.subscriber, Rc::clone(&stream.channel));
@@ -565,11 +629,11 @@ impl Core {
             channel.shutdown();
             return;
         };
-        let Some(rendered_panes) = self.presented_session(session).map(rendered_panes) else {
-            tracing::info!("closing a presentation stream whose session is gone");
-            channel.shutdown();
+        let Some(rendered_panes) = self.presentation_source(session).map(rendered_panes) else {
+            self.answer_gone(serial, session, &hello, &channel);
             return;
         };
+        self.remote.ended.remove(&session);
         let snapshot = self.presentation_snapshot(session);
         self.remote.published.entry(session).or_insert_with(|| Published {
             status: snapshot.status.clone(),
@@ -598,6 +662,31 @@ impl Core {
         self.run_hub_events();
     }
 
+    /// Answers the hello on stream `serial` of a session no open window holds: hello then `ended` for one removed for
+    /// good, a close for any other (never existed, a closed window, not loaded yet), as absence is not removal.
+    fn answer_gone(
+        &mut self,
+        serial: u64,
+        session: Uuid,
+        hello: &frames::PresentationHello,
+        channel: &Rc<dyn LineChannel>,
+    ) {
+        if !self.remote.ended.contains(&session) {
+            tracing::info!("closing a presentation stream whose session is gone");
+            channel.shutdown();
+            return;
+        }
+        tracing::info!("answering a presentation stream whose session ended");
+        if let Some(stream) = self.remote.streams.get_mut(&serial) {
+            stream.finishing = true;
+        }
+        let sink = Box::new(ChannelSink(Rc::clone(channel)));
+        if let Err(error) = self.remote.hub.answer_ended(hello, sink) {
+            tracing::warn!(?error, "refusing a presentation stream");
+            channel.shutdown();
+        }
+    }
+
     /// Stream `serial` closed (upstream's `PresentationStream.closed`).
     pub fn presentation_closed(&mut self, serial: u64) {
         let Some(stream) = self.remote.streams.remove(&serial) else {
@@ -617,6 +706,7 @@ impl Core {
     pub fn presentation_hello_deadline(&mut self, serial: u64) {
         if let Some(stream) = self.remote.streams.get(&serial)
             && stream.subscriber.is_none()
+            && !stream.finishing
         {
             tracing::info!("closing a presentation stream that sent no hello");
             stream.channel.shutdown();
@@ -657,7 +747,11 @@ impl Core {
             .remote
             .streams
             .values()
-            .filter(|stream| self.presented_session(stream.session).is_none())
+            .filter(|stream| {
+                !stream.finishing
+                    && !self.remote.ending.contains(&stream.session)
+                    && self.presentation_source(stream.session).is_none()
+            })
             .map(|stream| Rc::clone(&stream.channel))
             .collect();
         for channel in orphaned {
@@ -784,6 +878,7 @@ impl Core {
     /// mail counts and (for the viewers that list it) each pane's agent where they changed since its viewers last got
     /// them.
     pub(crate) fn sync_presentation(&mut self) {
+        self.record_ended_sessions();
         self.send_queued_origin_frames();
         self.settle_remote_overlays();
         self.drop_orphaned_presentation_streams();

@@ -336,10 +336,10 @@ impl Core {
     }
 
     /// A remote pane's clean exit (upstream's `remotePaneHeld`): it attaches again when the origin respawned the pane.
-    /// A local pane never enters the book.
-    pub(crate) fn respawn_pane_held(&mut self, session: Uuid, token: &str) {
+    /// A local pane never enters the book. Whether it attaches again.
+    pub(crate) fn respawn_pane_held(&mut self, session: Uuid, token: &str) -> bool {
         let Ok(pane) = Uuid::parse_str(token) else {
-            return;
+            return false;
         };
         let remote = self.library().held_session(session).is_some_and(|found| {
             found.remote_presentation().is_some()
@@ -348,9 +348,11 @@ impl Core {
                     Some(StatusPane::Left | StatusPane::Right)
                 )
         });
-        if remote && self.remote.viewer.respawns.held(pane, session) {
+        let respawned = remote && self.remote.viewer.respawns.held(pane, session);
+        if respawned {
             self.reattach_respawned(session, pane);
         }
+        respawned
     }
 
     /// Drops the entries of panes no open or soft-closed row holds any more (upstream's `pruneRespawnBook`); run from

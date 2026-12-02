@@ -17,7 +17,7 @@ use super::origin::{self, OriginForm, OriginRun, OriginShell, windows_cli_tail};
 use super::peer::{self, AGTERM_ANSWER, RemotePeer, agterm};
 use super::reconnect::RemoteLinkNotice;
 use super::tree::{InvocationError, REMOTE_CLI, is_plain, peer_cli_chain, remote_cli_chain, ssh_arguments, validate};
-use super::viewer_run::{KEEP_ALIVE, LOST_RESET, LostLink, NO_KEEP_ALIVE, SSH_LOST, ViewerRun, config_probe};
+use super::viewer_run::{KEEP_ALIVE, LostLink, NO_KEEP_ALIVE, PANE_MODE_RESET, SSH_LOST, ViewerRun, config_probe};
 use crate::command_restore::shell_quoted_line;
 use crate::live::lead::LeadAttachment;
 use crate::live::{DIRECTORY_VARIABLE, NO_DETACH_KEY_VARIABLE, SESSION_PREFIX_VARIABLE, SESSION_VARIABLE};
@@ -418,20 +418,11 @@ fn windows_attach_tail(endpoint: &ControlLiveEndpoint, daemon: &str, lead: Optio
     .tail()
 }
 
-/// What a remote pane's command needs to name it in its last line.
-#[derive(Debug, Clone, Copy)]
-pub struct PaneLabel<'a> {
-    /// The origin's session name.
-    pub session: &'a str,
-    /// `left` or `right`.
-    pub pane: &'a str,
-}
-
-/// The pane's command (upstream's `attachPaneCommand`): the attach, then one line naming the host, the session and
-/// the exit status, the pane exiting with ssh's status. A keep-alive is added when the user's ssh config sets none.
-/// With a lead nonce, ssh's own failure (255) shows a reconnecting bar, reports the loss as a [`RemoteLinkNotice`] title
-/// and waits on `cat` for the app to attach the pane again; the mouse and focus reporting a remote program left on is
-/// switched off first, and echo with the cursor, so nothing a paste or a wheel sends prints under the bar.
+/// The pane's command (upstream's `attachPaneCommand`): the attach, then [`PANE_MODE_RESET`], the pane exiting with
+/// ssh's status. It prints no notice: the app draws one over the kept remote screen. A keep-alive is added when the
+/// user's ssh config sets none. With a lead nonce, ssh's own failure (255) reports the loss as a [`RemoteLinkNotice`]
+/// title and waits on `cat` for the app to attach the pane again, echo off with the cursor, as Ghostty draws its
+/// password lock in place of the cursor while echo is off.
 ///
 /// That is a `/bin/sh` script on Unix; a Windows viewer's pane runs the same steps as a [`ViewerRun::Pane`].
 ///
@@ -442,10 +433,9 @@ pub fn attach_pane_command(
     host: &str,
     endpoint: &ControlLiveEndpoint,
     daemon: &str,
-    label: PaneLabel<'_>,
     lead: Option<&LeadAttachment>,
 ) -> Result<String, InvocationError> {
-    pooled_attach_pane_command(host, endpoint, daemon, label, lead, None)
+    pooled_attach_pane_command(host, endpoint, daemon, lead, None)
 }
 
 /// [`attach_pane_command`] riding the shared connection at `control_path` (upstream's `attachPaneCommand(controlPath:)`):
@@ -460,7 +450,6 @@ pub fn pooled_attach_pane_command(
     host: &str,
     endpoint: &ControlLiveEndpoint,
     daemon: &str,
-    label: PaneLabel<'_>,
     lead: Option<&LeadAttachment>,
     control_path: Option<&str>,
 ) -> Result<String, InvocationError> {
@@ -469,29 +458,19 @@ pub fn pooled_attach_pane_command(
     if let Some(path) = control_path {
         argv = pooled(argv, path);
     }
-    let report = format!(
-        "ngterm: {} ({}) on {host} disconnected, exit",
-        label.session, label.pane
-    );
     let lost = lead.map(|lead| LostLink {
-        bar: format!("Connection to {host} lost · reconnecting… · any key retries now"),
         title: RemoteLinkNotice::title(&lead.nonce),
     });
     if cfg!(windows) {
-        return Ok(ViewerRun::Pane {
-            attach: argv,
-            report,
-            lost,
-        }
-        .line());
+        return Ok(ViewerRun::Pane { attach: argv, lost }.line());
     }
     let wait = control_path.map(|path| (host, path));
-    Ok(posix_pane_command(&argv, &report, lost.as_ref(), wait))
+    Ok(posix_pane_command(&argv, lost.as_ref(), wait))
 }
 
 /// [`attach_pane_command`]'s `/bin/sh` script. Its escapes are `printf`'s, so the command line holds no control
 /// character. With `wait`, the host and control path of a shared connection, the attach runs once that master answers.
-fn posix_pane_command(argv: &[String], report: &str, lost: Option<&LostLink>, wait: Option<(&str, &str)>) -> String {
+fn posix_pane_command(argv: &[String], lost: Option<&LostLink>, wait: Option<(&str, &str)>) -> String {
     // $ka is unquoted on purpose: four words or none
     let keep_alive = format!(
         "ka=; {} 2>/dev/null | grep -qx {} && ka={}",
@@ -505,8 +484,6 @@ fn posix_pane_command(argv: &[String], report: &str, lost: Option<&LostLink>, wa
         shell_quoted_line(&argv[..split]),
         shell_quoted_line(&argv[split..])
     );
-    // the pane exits with ssh's status, not printf's zero, or a failed connection reads as a clean one
-    let report = format!("printf '%s %s\\n' {} \"$status\"", shell_quoted_line(&[report]));
     let prelude = wait.map_or_else(String::new, |(host, path)| format!("{}; ", connection_wait(host, path)));
     // a pooled pane waits for its master; one that never came up is a lost connection, so 255
     let attach = if wait.is_some() {
@@ -515,19 +492,16 @@ fn posix_pane_command(argv: &[String], report: &str, lost: Option<&LostLink>, wa
         format!("{attach}; status=$?")
     };
     let keep_alive = format!("{prelude}{keep_alive}");
-    let script = match lost {
-        None => format!("{keep_alive}; {attach}; {report}; exit \"$status\""),
-        Some(lost) => {
-            let bar = shell_quoted_line(&[lost.bar.as_str()]);
-            let title = shell_quoted_line(&[lost.title.as_str()]);
-            let reset = LOST_RESET.replace('\x1b', "\\033");
-            format!(
-                "{keep_alive}; {attach}; if [ \"$status\" -eq {SSH_LOST} ]; then \
-                 printf '{reset}\\r\\n\\033[30;43m %s \\033[K\\033[0m\\n' {bar}; printf '\\033]2;%s\\007' {title}; \
-                 printf '\\033[?25l'; stty -echo 2>/dev/null; cat >/dev/null; else {report}; fi; exit \"$status\""
-            )
-        }
-    };
+    let reset = PANE_MODE_RESET.replace('\x1b', "\\033");
+    let wait = lost.map_or_else(String::new, |lost| {
+        let title = shell_quoted_line(&[lost.title.as_str()]);
+        format!(
+            "if [ \"$status\" -eq {SSH_LOST} ]; then printf '\\033]2;%s\\007' {title}; printf '\\033[?25l'; \
+             stty -echo 2>/dev/null; cat >/dev/null; fi; "
+        )
+    });
+    // the pane exits with ssh's status, not printf's zero, or a failed connection reads as a clean one
+    let script = format!("{keep_alive}; {attach}; printf '{reset}'; {wait}exit \"$status\"");
     // `env` takes the exec a terminal runs its command under, and a plain `sh` beneath it reads no login profile
     shell_quoted_line(&["/usr/bin/env", "/bin/sh", "-c", script.as_str()])
 }
@@ -836,10 +810,9 @@ mod tests {
         }
     }
 
-    const LABEL: PaneLabel<'static> = PaneLabel {
-        session: "build",
-        pane: "left",
-    };
+    /// What every pane command prints once ssh ends, `\033` as the terminal reads it.
+    const RESET: &str = "\u{1b}[0m\u{1b}[?1000l\u{1b}[?1002l\u{1b}[?1003l\u{1b}[?1006l\u{1b}[?1004l\u{1b}[?2004l\
+                         \u{1b}[?2031l\u{1b}[?2048l\u{1b}[=0u";
 
     /// The record a Windows tail carries.
     fn windows_run(tail: &str) -> OriginRun {
@@ -1658,10 +1631,6 @@ mod tests {
                 .map(str::to_owned)
                 .collect()
         }
-
-        fn marker(&self) -> PathBuf {
-            self.root.join("pwned")
-        }
     }
 
     impl Drop for FakeRemote {
@@ -1675,22 +1644,12 @@ mod tests {
         windows,
         ignore = "runs its fake ssh and the pane command with the POSIX shell /bin/sh, which Windows has not"
     )]
-    fn the_pane_command_keeps_the_ssh_exit_status_and_says_what_died() {
+    fn the_pane_command_keeps_the_ssh_exit_status_and_prints_only_the_mode_reset() {
         let fake = FakeRemote::new(23);
         let daemon = daemon_name(Uuid::new_v4());
-        let command = attach_pane_command(
-            "buildbox",
-            &endpoint(),
-            &daemon,
-            PaneLabel {
-                session: "build",
-                pane: "right",
-            },
-            None,
-        )
-        .unwrap();
+        let command = attach_pane_command("buildbox", &endpoint(), &daemon, None).unwrap();
         let (status, stdout) = fake.run(&command);
-        assert_eq!(stdout, "ngterm: build (right) on buildbox disconnected, exit 23\n");
+        assert_eq!(stdout, RESET, "the app draws the notice, the pane prints none");
         assert_eq!(status, Some(23), "a failed connection must not read as a clean exit");
         let calls = fake.calls();
         let keep_alive = ["-o", "ServerAliveInterval=5", "-o", "ServerAliveCountMax=2"];
@@ -1714,14 +1673,8 @@ mod tests {
     )]
     fn without_a_lead_nonce_a_lost_connection_exits_as_before() {
         let fake = FakeRemote::new(255);
-        let command = attach_pane_command("buildbox", &endpoint(), &daemon_name(Uuid::new_v4()), LABEL, None).unwrap();
-        assert_eq!(
-            fake.run(&command),
-            (
-                Some(255),
-                "ngterm: build (left) on buildbox disconnected, exit 255\n".to_owned()
-            )
-        );
+        let command = attach_pane_command("buildbox", &endpoint(), &daemon_name(Uuid::new_v4()), None).unwrap();
+        assert_eq!(fake.run(&command), (Some(255), RESET.to_owned()));
     }
 
     #[test]
@@ -1729,59 +1682,19 @@ mod tests {
         windows,
         ignore = "runs its fake ssh and the pane command with the POSIX shell /bin/sh, which Windows has not"
     )]
-    fn a_lost_connection_with_a_lead_says_it_is_reconnecting_reports_it_and_waits() {
+    fn a_lost_connection_with_a_lead_reports_it_and_waits_with_no_text() {
         let fake = FakeRemote::new(255);
         let attachment = lead("n1", true);
-        let command = attach_pane_command(
-            "buildbox",
-            &endpoint(),
-            &daemon_name(Uuid::new_v4()),
-            LABEL,
-            Some(&attachment),
-        )
-        .unwrap();
+        let command =
+            attach_pane_command("buildbox", &endpoint(), &daemon_name(Uuid::new_v4()), Some(&attachment)).unwrap();
         assert!(command.contains("stty -echo 2>/dev/null; cat >/dev/null"));
-        // stdin is closed, so the wait on `cat` ends at once and the bar is all that printed
+        // stdin is closed, so the wait on `cat` ends at once
         let (status, stdout) = fake.run(&command);
         assert_eq!(status, Some(255));
-        assert_eq!(
-            stdout,
-            "\u{1b}[0m\u{1b}[?1000l\u{1b}[?1002l\u{1b}[?1003l\u{1b}[?1006l\u{1b}[?1004l\u{1b}[?2004l\u{1b}[?2031l\
-             \u{1b}[?2048l\r\n\u{1b}[30;43m Connection to buildbox lost · reconnecting… · any key retries now \
-             \u{1b}[K\u{1b}[0m\n\u{1b}]2;ngterm-remote;n1:lost\u{7}\u{1b}[?25l"
-        );
-        // any other exit keeps the plain line and status
+        assert_eq!(stdout, format!("{RESET}\u{1b}]2;ngterm-remote;n1:lost\u{7}\u{1b}[?25l"));
+        // any other exit prints the reset alone and keeps its status
         let fake = FakeRemote::new(1);
-        assert_eq!(
-            fake.run(&command),
-            (
-                Some(1),
-                "ngterm: build (left) on buildbox disconnected, exit 1\n".to_owned()
-            )
-        );
-    }
-
-    #[test]
-    #[cfg_attr(
-        windows,
-        ignore = "runs its fake ssh and the pane command with the POSIX shell /bin/sh, which Windows has not"
-    )]
-    fn a_hostile_session_name_cannot_escape_the_diagnostic_line() {
-        let fake = FakeRemote::new(0);
-        let name = format!("build'; touch {}; echo '", fake.marker().display());
-        let command = attach_pane_command(
-            "buildbox",
-            &endpoint(),
-            &daemon_name(Uuid::new_v4()),
-            PaneLabel {
-                session: &name,
-                pane: "left",
-            },
-            None,
-        )
-        .unwrap();
-        fake.run(&command);
-        assert!(!fake.marker().exists(), "the name is data, never shell syntax");
+        assert_eq!(fake.run(&command), (Some(1), RESET.to_owned()));
     }
 }
 

@@ -204,7 +204,7 @@ fn a_remote_split_is_created_once_and_attached_with_lead_and_reconnect() {
     let seed = remote.spawn();
     let command = crate::remote::viewer_run::readable(&seed.command.unwrap());
     assert!(command.contains("ssh") && command.contains("buildbox") && command.contains(&daemon_name(target)));
-    assert!(command.contains("NGTERM_LIVE_MANAGED_CLAIM=1") && command.contains("reconnecting"));
+    assert!(command.contains("NGTERM_LIVE_MANAGED_CLAIM=1") && command.contains(":lost"));
     assert!(seed.wait_after_command);
     assert!(seed.remote, "the attach names its own end: never a failure to launch");
     assert!(!seed.live, "the viewer must not wrap ssh in a local live daemon");

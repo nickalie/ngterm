@@ -31,30 +31,27 @@ pub const NO_KEEP_ALIVE: &str = "serveraliveinterval 0";
 /// ssh's exit status when it lost the connection or never made one.
 pub const SSH_LOST: i32 = 255;
 
-/// What a lost link's pane prints before its bar: the attributes and the mouse, focus, paste and resize reporting a
-/// remote program may have left on, switched off, so nothing a wheel or a paste sends prints under the bar.
-pub const LOST_RESET: &str =
-    "\x1b[0m\x1b[?1000l\x1b[?1002l\x1b[?1003l\x1b[?1006l\x1b[?1004l\x1b[?2004l\x1b[?2031l\x1b[?2048l";
+/// All a remote pane prints once its attach ends (upstream's `paneModeReset`): the attributes and the mouse, focus,
+/// paste and resize reporting a remote program may have left on, switched off, so nothing a wheel or a paste sends
+/// echoes onto the kept screen, and its kitty keyboard flags cleared, so a bare modifier cannot close a held pane. The
+/// app draws the notice over the pane ([`super::pane_end`], [`super::reconnect`]).
+pub const PANE_MODE_RESET: &str =
+    "\x1b[0m\x1b[?1000l\x1b[?1002l\x1b[?1003l\x1b[?1006l\x1b[?1004l\x1b[?2004l\x1b[?2031l\x1b[?2048l\x1b[=0u";
 
 /// What a remote pane's command does when the connection ends.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct LostLink {
-    /// The reconnecting bar's text.
-    pub bar: String,
     /// The title that tells the app the link was lost ([`super::reconnect::RemoteLinkNotice`]).
     pub title: String,
 }
 
 impl LostLink {
-    /// What the pane prints once ssh lost the link, the cursor hidden last, before it waits for the app to attach it
-    /// again.
+    /// What the pane prints once ssh lost the link, after [`PANE_MODE_RESET`]: the title, then the cursor hidden,
+    /// before it waits for the app to attach it again.
     #[must_use]
     pub fn output(&self) -> String {
-        format!(
-            "{LOST_RESET}\r\n\x1b[30;43m {} \x1b[K\x1b[0m\n\x1b]2;{}\x07\x1b[?25l",
-            self.bar, self.title
-        )
+        format!("\x1b]2;{}\x07\x1b[?25l", self.title)
     }
 }
 
@@ -65,12 +62,10 @@ pub enum ViewerRun {
     /// `argv` on this stdio, ending with its status: a remote overlay's job.
     Program { argv: Vec<String> },
     /// A remote pane's attach, as [`super::ssh::attach_pane_command`]'s script does it: ssh with [`KEEP_ALIVE`] added
-    /// before its destination when `ssh -G` says the config sets none, then, when ssh lost the link and `lost` is
-    /// set, [`LostLink::output`] and a wait on stdin; otherwise `report`, a space and ssh's status as a line. The pane
-    /// ends with ssh's status.
+    /// before its destination when `ssh -G` says the config sets none, then [`PANE_MODE_RESET`], and, when ssh lost the
+    /// link and `lost` is set, [`LostLink::output`] and a wait on stdin. The pane ends with ssh's status.
     Pane {
         attach: Vec<String>,
-        report: String,
         lost: Option<LostLink>,
     },
     /// `text` on this stdout, then a wait until the input ends, unseen: a line held on screen in place of an attach (a
@@ -176,7 +171,7 @@ pub fn program_line(argv: &[String]) -> String {
 }
 
 /// `line`, a pane's or overlay's command line, with a Windows [`ViewerRun::line`] spelled out as the Unix form's
-/// words: what it runs, quoted as `/bin/sh` would see it, then a pane's exit line, bar and title. Any other line is
+/// words: what it runs, quoted as `/bin/sh` would see it, then a pane's lost-link title. Any other line is
 /// returned as it is, so a test reads the same content whichever form this OS builds.
 #[cfg(test)]
 pub(crate) fn readable(line: &str) -> String {
@@ -186,11 +181,9 @@ pub(crate) fn readable(line: &str) -> String {
     };
     match ViewerRun::decode(word) {
         Ok(ViewerRun::Program { argv }) => shell_quoted_line(&argv),
-        Ok(ViewerRun::Pane { attach, report, lost }) => {
-            let lost = lost
-                .map(|lost| format!(" {} {}", lost.bar, lost.title))
-                .unwrap_or_default();
-            format!("{} {report}{lost}", shell_quoted_line(&attach))
+        Ok(ViewerRun::Pane { attach, lost }) => {
+            let lost = lost.map(|lost| format!(" {}", lost.title)).unwrap_or_default();
+            format!("{}{lost}", shell_quoted_line(&attach))
         }
         Ok(ViewerRun::Held { text }) => text,
         Err(_) => line.to_owned(),
@@ -209,9 +202,7 @@ mod tests {
     fn a_line_is_plain_words_and_decodes_to_its_record() {
         let run = ViewerRun::Pane {
             attach: words(&["ssh", "-tt", "box", "it's $(a) \"b\" %c% ^d & é"]),
-            report: "ngterm: x'y (left) on box disconnected, exit".to_owned(),
             lost: Some(LostLink {
-                bar: "Connection to box lost".to_owned(),
                 title: "ngterm-remote;n1:lost".to_owned(),
             }),
         };
@@ -295,33 +286,25 @@ mod tests {
     }
 
     #[test]
-    fn a_lost_link_prints_the_reset_the_bar_and_the_title() {
+    fn a_lost_link_prints_the_title_and_hides_the_cursor_and_no_text() {
         let lost = LostLink {
-            bar: "Connection to box lost".to_owned(),
             title: "ngterm-remote;n1:lost".to_owned(),
         };
-        assert_eq!(
-            lost.output(),
-            "\u{1b}[0m\u{1b}[?1000l\u{1b}[?1002l\u{1b}[?1003l\u{1b}[?1006l\u{1b}[?1004l\u{1b}[?2004l\u{1b}[?2031l\
-             \u{1b}[?2048l\r\n\u{1b}[30;43m Connection to box lost \u{1b}[K\u{1b}[0m\n\u{1b}]2;ngterm-remote;n1:lost\
-             \u{7}\u{1b}[?25l"
-        );
+        assert_eq!(lost.output(), "\u{1b}]2;ngterm-remote;n1:lost\u{7}\u{1b}[?25l");
+        assert!(PANE_MODE_RESET.ends_with("\u{1b}[=0u"), "the kitty flags go too");
     }
 
     #[test]
     fn a_readable_line_spells_out_what_a_windows_line_runs() {
         let pane = ViewerRun::Pane {
             attach: words(&["ssh", "-tt", "box", "tail"]),
-            report: "ngterm: b (left) on box disconnected, exit".to_owned(),
             lost: Some(LostLink {
-                bar: "Connection to box lost".to_owned(),
                 title: "ngterm-remote;n1:lost".to_owned(),
             }),
         };
         assert_eq!(
             readable(&pane.line_with(REMOTE_CLI)),
-            "'ssh' '-tt' 'box' 'tail' ngterm: b (left) on box disconnected, exit Connection to box lost \
-             ngterm-remote;n1:lost"
+            "'ssh' '-tt' 'box' 'tail' ngterm-remote;n1:lost"
         );
         let program = ViewerRun::Program {
             argv: words(&["ssh", "-tt", "box"]),

@@ -2,8 +2,8 @@
 //! them. Each window's snapshot lists them and its store holds them as saved rows until they attach again
 //! (`model::saved_remote_rows`); here every machine is listed once for each app its saved rows came from, and each
 //! saved row it still offers attaches where it stood, a companion under its parent's row, nothing selected. A session
-//! the machine no longer offers, or one that cannot be attached, is dropped and named in a banner, as is a saved row
-//! whose workspace was closed meanwhile, silently. A machine that cannot be listed (asleep, offline, ssh refused) is
+//! the machine no longer offers is dropped silently, as upstream closes such a row (`closeEndedAttachedRow`), and so is
+//! a saved row whose workspace was closed meanwhile; one that cannot be attached is dropped and named in a banner. A machine that cannot be listed (asleep, offline, ssh refused) is
 //! listed again on the reconnect schedule ([`super::reconnect::retry_delay`]) and its rows stay saved, so a quit before
 //! it answers keeps them for the next launch, until they have waited [`GIVE_UP_AFTER`] through failures in a row (and
 //! [`GIVE_UP_IN_RUN`] of them in one run). Attaching the session by hand meanwhile takes its saved row over, and closing
@@ -39,8 +39,8 @@ pub(crate) const GIVE_UP_IN_RUN: std::time::Duration = std::time::Duration::from
 enum Reattached {
     /// Attached, or a row here already shows its session.
     Attached,
-    /// The machine no longer offers it; its name.
-    Gone(String),
+    /// The machine no longer offers it.
+    Gone,
     /// The attach failed; its name and why.
     Failed(String),
     /// Its workspace was closed while it waited.
@@ -211,7 +211,6 @@ impl Core {
     fn reattach_from(&mut self, tree: &ControlRemoteTree, read: &RelaunchRead) {
         let host = read.host.as_str();
         let mut rows = self.rows_attached_from(host, &tree.endpoint);
-        let mut gone: Vec<String> = Vec::new();
         let mut failed: Vec<String> = Vec::new();
         for window in self.library().open_ids() {
             let Some(store) = self.library().store(window) else {
@@ -229,14 +228,12 @@ impl Core {
             saved.sort_by_key(|row| (row.parent_session_id.is_some(), row.order));
             for row in saved {
                 match self.reattach_saved_row(window, row, tree, &mut rows) {
-                    Reattached::Attached | Reattached::Left => {}
-                    Reattached::Gone(name) => gone.push(name),
+                    Reattached::Attached | Reattached::Left | Reattached::Gone => {}
                     Reattached::Failed(reason) => failed.push(reason),
                 }
             }
             self.request_window_save(window);
         }
-        self.report_dropped_rows(read, "gone", &gone, "gone there");
         if !failed.is_empty() {
             tracing::warn!(host, failures = failed.join("; "), "saved remote rows did not attach");
             self.report_dropped_rows(read, "failed", &failed, "could not be attached");
@@ -273,7 +270,7 @@ impl Core {
             .iter()
             .find(|candidate| candidate.id == row.session_id && candidate.content.is_none());
         let Some(remote) = remote else {
-            return Reattached::Gone(row.name);
+            return Reattached::Gone;
         };
         let result = match self.attach_remote_session(remote, tree, &row.host, placement) {
             Ok(result) => result,

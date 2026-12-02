@@ -84,6 +84,10 @@ impl ngterm_core::LineChannel for StreamLines {
         self.0.send(line)
     }
 
+    fn send_final(&self, line: Vec<u8>) -> bool {
+        self.0.send_final(line)
+    }
+
     fn shutdown(&self) {
         self.0.shutdown();
     }

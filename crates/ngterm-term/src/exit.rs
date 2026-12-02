@@ -6,11 +6,11 @@
 //! - An abnormal exit — nonzero within `ExitPolicy::Launched`'s `abnormal_runtime` (`abnormal-command-exit-runtime`, 250 ms) —
 //!   holds the pane on libghostty's failure report, a plain shell's included.
 //! - A command run with `wait_after_command` holds the pane on "Process exited. Press any key to close the terminal."
-//! - A remote pane's attach is never a failure to launch, however soon it failed: its wrapper ends on its own line
-//!   naming the host and the status (`ngterm_core::remote::ssh::attach_pane_command`), and a fast link makes a gone
-//!   session's attach end within the abnormal runtime, where the report would echo the internal ssh line and scroll
-//!   that line away. Upstream's libghostty would report it too (on macOS any exit that soon, `Surface.childExited`),
-//!   which only a fast link reaches; ngterm departs here on purpose.
+//! - A remote pane's attach is never a failure to launch, however soon it failed: a fast link makes a gone session's
+//!   attach end within the abnormal runtime, where the report would echo the internal ssh line over the kept remote
+//!   screen. Upstream's libghostty would report it too (on macOS any exit that soon, `Surface.childExited`), which only
+//!   a fast link reaches; ngterm departs here on purpose. Its held exit writes no "Process exited" line either: the app
+//!   draws the notice over the pane (upstream's `consumesHeldExit`), and only the key encoding is set back.
 //! - Anything else closes.
 //!
 //! A program whose exit status nobody could read (a live session's shell after the session server's update handoff on
@@ -95,8 +95,10 @@ impl ExitPolicy {
     /// the message's first letter as its final byte, a string would swallow the message).
     pub(crate) fn message(&self, outcome: Outcome, code: Option<u32>, runtime: Duration, layout: Layout) -> Vec<u8> {
         let mut out = String::from("\x18");
+        let remote = matches!(self, Self::Launched { remote: true, .. });
         match outcome {
             Outcome::Close => return Vec::new(),
+            Outcome::Prompt if remote => {}
             Outcome::Prompt => out.push_str("\r\nProcess exited. Press any key to close the terminal."),
             Outcome::Failed => {
                 let argv = match self {
@@ -178,10 +180,23 @@ mod tests {
     }
 
     #[test]
+    fn a_remote_pane_holds_with_no_text_its_notice_drawn_over_it() {
+        let layout = Layout {
+            viewport_used: true,
+            cols: 4,
+        };
+        let held = String::from_utf8(remote().message(Outcome::Prompt, Some(0), Duration::ZERO, layout)).unwrap();
+        assert_eq!(
+            held, "\x18\x1b[?25l\x1b[2l\x1b[=0;1u",
+            "the key encoding set back, nothing printed"
+        );
+    }
+
+    #[test]
     fn a_remote_pane_that_fails_at_once_holds_on_its_own_line() {
         let soon = Duration::from_millis(190);
         let later = Duration::from_secs(3);
-        // its wrapper printed the host and the status: the prompt follows them, never the failure report
+        // its notice is the app's: the pane holds, never on the failure report
         assert_eq!(remote().outcome(Some(1), soon), Outcome::Prompt);
         assert_eq!(remote().outcome(Some(255), Duration::ZERO), Outcome::Prompt);
         assert_eq!(remote().outcome(Some(1), later), Outcome::Prompt);

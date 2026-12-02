@@ -804,7 +804,7 @@ impl Deck {
                     let cover = page.cover(pane.token())?;
                     let slot = page.plan.as_ref()?.slot_of(pane.token()).unwrap_or(Slot::Primary);
                     let handle = pane.focus_handle(cx);
-                    pane_lead::element(cover, slot, self.look.background, self.look.foreground, &handle)
+                    pane_lead::element(cover, slot, (self.look.background, self.look.foreground), &handle, None)
                 });
                 crate::dashboard::CellParts {
                     index,
@@ -1313,7 +1313,9 @@ impl Deck {
             };
             let Some(terminal) = page.terminal(token) else { continue };
             let handle = terminal.focus_handle(cx);
-            if let Some(cover) = pane_lead::element(cover, slot, self.look.background, self.look.foreground, &handle) {
+            let retry = retry_now(&self.env.poster, page.session, token);
+            let colors = (self.look.background, self.look.foreground);
+            if let Some(cover) = pane_lead::element(cover, slot, colors, &handle, Some(retry)) {
                 element = element.child(cover, Place::Over(slot));
             }
         }
@@ -1793,6 +1795,21 @@ fn osc_background_changed(
     }
     let config = env.config_for(pane.effective_overlay().as_deref());
     pane.terminal.update(cx, |terminal, cx| terminal.set_config(config, cx));
+}
+
+/// What a click on the reconnecting card of the pane carrying `token` does: what a key press on it does.
+fn retry_now(poster: &Poster, session: Uuid, token: &str) -> pane_lead::Retry {
+    let (poster, token) = (poster.clone(), token.to_owned());
+    Rc::new(move |_, _| {
+        let token = token.clone();
+        post(&poster, move |state: &mut AppState| take_lead(state, session, &token));
+    })
+}
+
+fn take_lead(state: &mut AppState, session: Uuid, token: &str) {
+    if state.core.take_pane_lead(session, token) {
+        state.settle();
+    }
 }
 
 /// Marks every terminal of `page` holding its keys or not: covered or waiting to be attached again (a key press asks

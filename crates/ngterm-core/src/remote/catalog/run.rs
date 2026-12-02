@@ -28,7 +28,7 @@ use crate::live::lead::LeadAttachment;
 use crate::model::{AppStore, CatalogBinding, CatalogRowCommands, CatalogRowContext, Session};
 use crate::pane_env::uuid_string;
 use crate::remote::client::{LinkKey, PresentationLink, PresentationTransport};
-use crate::remote::ssh::{self, PaneLabel};
+use crate::remote::ssh;
 use crate::remote::tree::{self, RemoteCommandResult, RemoteCommandRunner};
 use crate::remote::viewer::{Answer, run_off_thread, take_answer};
 use crate::remote::viewer_run::ViewerRun;
@@ -343,19 +343,9 @@ impl CatalogRowCommands for RowCommands<'_> {
     /// pane from another machine at every network blip.
     fn attach(&mut self, pane: &CatalogPane) -> String {
         let lead = LeadAttachment::new(false);
-        let label = PaneLabel {
-            session: &pane.daemon,
-            pane: "left",
-        };
         let path = self.channel(pane);
-        let attach = ssh::pooled_attach_pane_command(
-            self.host,
-            &pane.endpoint,
-            &pane.daemon,
-            label,
-            Some(&lead),
-            path.as_deref(),
-        );
+        let attach =
+            ssh::pooled_attach_pane_command(self.host, &pane.endpoint, &pane.daemon, Some(&lead), path.as_deref());
         let Ok(command) = attach else {
             tracing::error!(host = %self.host, pane = %pane.identity, "a remote window's server listed a pane ngterm cannot address");
             return unaddressable(&format!("ngterm: {} listed a pane ngterm cannot address", self.host));
@@ -365,12 +355,8 @@ impl CatalogRowCommands for RowCommands<'_> {
     }
 
     fn scratch(&mut self, pane: &CatalogPane) -> String {
-        let label = PaneLabel {
-            session: "scratch",
-            pane: "left",
-        };
         let path = self.channel(pane);
-        ssh::pooled_attach_pane_command(self.host, &pane.endpoint, &pane.daemon, label, None, path.as_deref())
+        ssh::pooled_attach_pane_command(self.host, &pane.endpoint, &pane.daemon, None, path.as_deref())
             .unwrap_or_else(|_| unaddressable(&format!("ngterm: {} listed a scratch ngterm cannot address", self.host)))
     }
 

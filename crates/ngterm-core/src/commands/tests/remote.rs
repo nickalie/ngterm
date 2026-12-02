@@ -48,6 +48,12 @@ impl LineChannel for Viewer {
     fn shutdown(&self) {
         self.0.borrow_mut().closed = true;
     }
+
+    fn send_final(&self, line: Vec<u8>) -> bool {
+        let sent = self.send(line);
+        self.shutdown();
+        sent
+    }
 }
 
 impl Viewer {
@@ -403,6 +409,67 @@ fn the_heartbeat_pings_and_a_gone_session_drops_its_streams() {
     live.fixture.store_mut().unwrap().close_session(session);
     live.fixture.core.commit();
     assert!(viewer.closed(), "its session left every open window");
+}
+
+/// The kinds a viewer that takes `ended` lists.
+const ENDING_KINDS: [&str; 6] = ["status", "hud", "notify", "context", "layout", "ended"];
+
+#[test]
+fn a_session_closed_for_good_ends_each_viewer_that_takes_ended_and_closes_an_older_one() {
+    let mut live = live();
+    let session = live.session;
+    let (_, ending) = subscribe_listing(&mut live.fixture.core, session, "mirror", &ENDING_KINDS);
+    let (_, older) = subscribe(&mut live.fixture.core, session, "mirror");
+    live.fixture.store_mut().unwrap().close_session(session);
+    live.fixture.core.commit();
+    assert_eq!(ending.kinds().last().map(String::as_str), Some("ended"));
+    assert!(ending.closed(), "the stream closes after its final frame");
+    assert!(
+        older.closed() && older.frames("ended").is_empty(),
+        "an older viewer is closed bare"
+    );
+
+    // a viewer reconnecting later learns the same
+    let (_, again) = subscribe_listing(&mut live.fixture.core, session, "mirror", &ENDING_KINDS);
+    assert_eq!(again.kinds(), ["hello", "ended"]);
+    assert!(again.closed());
+    let (_, bare) = subscribe(&mut live.fixture.core, session, "mirror");
+    assert!(
+        bare.closed() && bare.sent() == 0,
+        "an older viewer's hello is closed bare"
+    );
+}
+
+#[test]
+fn a_soft_close_keeps_presenting_and_ends_the_stream_only_when_final() {
+    let mut live = live();
+    let session = live.session;
+    let (_, viewer) = subscribe_listing(&mut live.fixture.core, session, "mirror", &ENDING_KINDS);
+    let soft = args(|a| a.undoable = Some(true));
+    assert!(
+        live.fixture
+            .session(SessionCmd::Close, Some(&wire(session)), soft.clone())
+            .ok
+    );
+    live.fixture.core.commit();
+    assert!(
+        !viewer.closed() && viewer.frames("ended").is_empty(),
+        "the grace keeps presenting"
+    );
+    assert!(live.fixture.store_mut().unwrap().undo_pending_close(None));
+    live.fixture.core.commit();
+    assert!(!viewer.closed(), "an undo keeps the stream");
+    assert!(live.fixture.session(SessionCmd::Close, Some(&wire(session)), soft).ok);
+    live.fixture.core.commit();
+    assert!(
+        live.fixture
+            .store_mut()
+            .unwrap()
+            .finalize_pending_close_of_session(session)
+    );
+    live.fixture.core.commit();
+    assert_eq!(viewer.kinds().last().map(String::as_str), Some("ended"));
+    assert!(viewer.closed());
 }
 
 #[test]

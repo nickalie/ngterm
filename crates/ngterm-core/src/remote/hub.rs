@@ -25,6 +25,10 @@ pub trait PresentationSink {
     fn offer(&mut self, frame: &PresentationFrame) -> bool;
     /// The hub dropped the subscriber.
     fn close(&mut self, reason: CloseReason);
+    /// Hands `frame` as the stream's last line, and closes the stream once it is written.
+    fn finish(&mut self, frame: &PresentationFrame) {
+        self.offer(frame);
+    }
 }
 
 /// Why the hub dropped a subscriber.
@@ -34,6 +38,8 @@ pub enum CloseReason {
     Stalled,
     /// It acknowledged no ping within the stale timeout.
     Stale,
+    /// Its session was removed for good, and its hello did not list [`ENDED_KIND`].
+    Ended,
 }
 
 /// Why a viewer could not subscribe.
@@ -301,7 +307,7 @@ pub const PRESENTER_VACANT_KIND: &str = "presenter.vacant";
 /// presenter ([`PresentationHub::send_to_presenter`]) is refused when its kind is listed here but missing from that
 /// presenter's hello, so an older presenter leaves that work on the origin. Published state ([`PresentationHub::publish`])
 /// goes to every viewer whatever its hello listed, as upstream's; this build's [`OPT_IN_KINDS`] are the exception.
-pub const SUPPORTED_KINDS: [&str; 38] = [
+pub const SUPPORTED_KINDS: [&str; 39] = [
     "status",
     "hud",
     "notify",
@@ -330,6 +336,7 @@ pub const SUPPORTED_KINDS: [&str; 38] = [
     super::attached_route::RESTART_RESPAWN_KIND,
     PANE_INPUT_KIND,
     PRESENTER_VACANT_KIND,
+    ENDED_KIND,
     PAGE_KINDS[0],
     PAGE_KINDS[1],
     PAGE_KINDS[2],
@@ -341,6 +348,10 @@ pub const SUPPORTED_KINDS: [&str; 38] = [
     PICK_KINDS[2],
     PICK_KINDS[3],
 ];
+
+/// A viewer's capability of taking [`Body::Ended`], the origin's word that the session is gone for good (upstream's
+/// `endedKind`).
+pub const ENDED_KIND: &str = "ended";
 
 /// A presenter's capability of taking a headless origin's pending interactions as one batch (upstream's
 /// `pendingSnapshotKind`): the chunks and the commit of [`PresentationHub::commit_batch`].
@@ -495,6 +506,83 @@ impl PresentationHub {
         }
         self.reroute_surfaces(session);
         Ok(id)
+    }
+
+    /// Tells every viewer of `sessions` that its session is gone for good and drops it (upstream's `end(sessions:)`):
+    /// [`Body::Ended`] as the stream's last frame, or a plain close for a viewer whose hello did not list
+    /// [`ENDED_KIND`].
+    pub fn end(&mut self, sessions: &[Uuid]) {
+        let ending: Vec<SubscriberId> = self
+            .subscribers
+            .iter()
+            .filter(|(_, subscriber)| sessions.contains(&subscriber.session))
+            .map(|(id, _)| *id)
+            .collect();
+        for id in ending {
+            let Some(mut subscriber) = self.subscribers.remove(&id) else {
+                continue;
+            };
+            if subscriber.kinds.iter().any(|kind| kind == ENDED_KIND) {
+                subscriber.sink.finish(&PresentationFrame {
+                    generation: id.0,
+                    rev: subscriber.revision,
+                    body: Body::Ended,
+                });
+            } else {
+                subscriber.sink.close(CloseReason::Ended);
+            }
+            self.release(id, subscriber.session);
+        }
+        for session in sessions {
+            self.forget_layout_if_unwatched(*session);
+        }
+    }
+
+    /// Answers a viewer's hello for a session already gone for good (upstream's `answerEnded`): a hello, so the viewer
+    /// has a generation, then [`Body::Ended`] as the last frame. A viewer whose hello does not list [`ENDED_KIND`] is
+    /// closed with nothing sent.
+    ///
+    /// # Errors
+    ///
+    /// The viewer's hello carries no usable version; nothing is sent.
+    pub fn answer_ended(
+        &mut self,
+        hello: &PresentationHello,
+        mut sink: Box<dyn PresentationSink>,
+    ) -> Result<(), SubscribeError> {
+        let version = negotiated_version(frames::VERSION, hello.version)
+            .ok_or(SubscribeError::UnsupportedVersion(hello.version))?;
+        if !hello.kinds.iter().any(|kind| kind == ENDED_KIND) {
+            sink.close(CloseReason::Ended);
+            return Ok(());
+        }
+        self.last_generation += 1;
+        let generation = self.last_generation;
+        let answer = PresentationHello {
+            version,
+            kinds: SUPPORTED_KINDS
+                .iter()
+                .chain(OPT_IN_KINDS.iter())
+                .filter(|kind| hello.kinds.iter().any(|theirs| theirs == *kind))
+                .map(|kind| (*kind).to_owned())
+                .collect(),
+            mode: hello.mode,
+        };
+        let hello = PresentationFrame {
+            generation,
+            rev: 0,
+            body: Body::Hello(answer),
+        };
+        if !sink.offer(&hello) {
+            sink.close(CloseReason::Stalled);
+            return Ok(());
+        }
+        sink.finish(&PresentationFrame {
+            generation,
+            rev: 1,
+            body: Body::Ended,
+        });
+        Ok(())
     }
 
     /// Ends a subscription whose stream went away.
@@ -924,6 +1012,7 @@ mod tests {
         frames: Vec<PresentationFrame>,
         closed: Option<CloseReason>,
         capacity: Option<usize>,
+        finished: bool,
     }
 
     struct Sink(Rc<RefCell<Seen>>);
@@ -940,6 +1029,12 @@ mod tests {
 
         fn close(&mut self, reason: CloseReason) {
             self.0.borrow_mut().closed = Some(reason);
+        }
+
+        fn finish(&mut self, frame: &PresentationFrame) {
+            let mut seen = self.0.borrow_mut();
+            seen.frames.push(frame.clone());
+            seen.finished = true;
         }
     }
 
@@ -1021,6 +1116,77 @@ mod tests {
     }
 
     const BOTH: [Surface; 2] = [Surface::Overlays, Surface::Pages];
+
+    fn ended_hello(mode: PresentationMode) -> PresentationHello {
+        let mut hello = hello(mode);
+        hello.kinds.push(ENDED_KIND.to_owned());
+        hello
+    }
+
+    #[test]
+    fn ending_a_session_finishes_its_viewers_with_ended_and_closes_an_older_one() {
+        let (mut hub, _) = hub();
+        let (session, other) = (Uuid::new_v4(), Uuid::new_v4());
+        let (taker, taker_seen) = sink();
+        let taker = hub
+            .subscribe(session, &ended_hello(PresentationMode::Presenter), taker, |_| {
+                PresentationSnapshot::default()
+            })
+            .unwrap();
+        let (_, older_seen) = subscribe(&mut hub, session, PresentationMode::Mirror);
+        let (_, bystander_seen) = subscribe(&mut hub, other, PresentationMode::Mirror);
+        hub.receive(frame(taker, Body::PresenterAcquire), taker);
+        hub.take_events();
+
+        hub.end(&[session]);
+
+        let last = taker_seen.borrow().frames.last().cloned().unwrap();
+        assert_eq!(last.body, Body::Ended);
+        assert_eq!(
+            (last.generation, last.rev),
+            (taker.generation(), 3),
+            "after hello, snapshot and the grant"
+        );
+        assert!(taker_seen.borrow().finished && taker_seen.borrow().closed.is_none());
+        assert_eq!(older_seen.borrow().closed, Some(CloseReason::Ended));
+        assert!(!bodies(&older_seen).contains(&Body::Ended));
+        assert_eq!(hub.subscriber_count(session), 0);
+        assert!(!hub.has_presenter(session));
+        assert!(hub.take_events().contains(&HubEvent::PresenterLost(session)));
+        assert_eq!(hub.subscriber_count(other), 1);
+        assert!(bystander_seen.borrow().closed.is_none());
+    }
+
+    #[test]
+    fn a_hello_for_a_session_gone_is_answered_hello_then_ended_or_closed_bare() {
+        let (mut hub, _) = hub();
+        let (taker, seen) = sink();
+        hub.answer_ended(&ended_hello(PresentationMode::Presenter), taker)
+            .unwrap();
+        let frames = seen.borrow().frames.clone();
+        let [answer, ended] = frames.as_slice() else {
+            panic!("hello then ended: {frames:?}");
+        };
+        let Body::Hello(answered) = &answer.body else {
+            panic!("a hello first: {answer:?}");
+        };
+        assert!(answered.kinds.iter().any(|kind| kind == ENDED_KIND));
+        assert_eq!((answer.rev, ended.rev, ended.generation), (0, 1, answer.generation));
+        assert_eq!(ended.body, Body::Ended);
+        assert!(seen.borrow().finished);
+
+        let (older, seen) = sink();
+        hub.answer_ended(&hello(PresentationMode::Presenter), older).unwrap();
+        assert!(seen.borrow().frames.is_empty());
+        assert_eq!(seen.borrow().closed, Some(CloseReason::Ended));
+
+        let (unsupported, seen) = sink();
+        let mut future = ended_hello(PresentationMode::Mirror);
+        future.version = 0;
+        assert!(hub.answer_ended(&future, unsupported).is_err());
+        assert!(seen.borrow().frames.is_empty());
+        assert!(hub.is_empty());
+    }
 
     fn frame(id: SubscriberId, body: Body) -> PresentationFrame {
         PresentationFrame {
@@ -1565,8 +1731,8 @@ mod tests {
 
     #[test]
     fn the_kinds_follow_upstreams_order() {
-        // upstream's, with this build's loopback forward, companion pages, page detach, typed keys and the vacancy before the page
-        // kinds, and the pick kinds closing the list
+        // upstream's, with this build's loopback forward, companion pages, page detach, typed keys, the vacancy and the
+        // end before the page kinds, and the pick kinds closing the list
         assert_eq!(
             SUPPORTED_KINDS,
             [
@@ -1598,6 +1764,7 @@ mod tests {
                 "restart.respawn",
                 "pane.input",
                 "presenter.vacant",
+                "ended",
                 "page.request",
                 "page.rejected",
                 "page.close",

@@ -1444,6 +1444,150 @@ fn the_origins_removal_of_a_pane_closes_its_replica_here() {
     );
 }
 
+// MARK: - ended
+
+/// The kinds an origin that sends `ended` lists in its hello.
+const ENDING_KINDS: [&str; 6] = ["status", "hud", "notify", "context", "layout", "ended"];
+
+impl Viewer {
+    /// The pane carrying `pane` ended its attach with a plain exit, its terminal holding.
+    fn pane_ends(&mut self, pane: Uuid) {
+        let role = self.session().pane_role_for_identity(pane).unwrap();
+        let surface = FakeSurface::new(wire(pane));
+        surface.probe().set_lines([String::new(), String::new()]);
+        let session = self.session;
+        let store = self.fixture.store_mut().unwrap();
+        let found = store.session_mut(session).unwrap();
+        let slot = match role {
+            crate::model::OverlayPane::Left => found.pane_slot_mut(StatusPane::Left),
+            crate::model::OverlayPane::Right => found.pane_slot_mut(StatusPane::Right),
+        };
+        slot.replace(Box::new(surface));
+        self.fixture.core.pane_held(session, &wire(pane));
+        self.fixture.core.commit();
+    }
+
+    fn has_row(&self) -> bool {
+        self.fixture.store().session(self.session).is_some()
+    }
+}
+
+#[test]
+fn the_origins_ended_stops_the_stream_for_good_and_the_row_closes_with_no_notice() {
+    let mut viewer = viewer_with(false);
+    viewer.connect_listing(&ENDING_KINDS, &json!({}));
+    let pane = viewer.session().pane_identity;
+    viewer.frame(json!({"kind": "ended"}));
+    assert!(viewer.link().0.borrow().stopped, "the stream stops for good");
+    let links = viewer.transport.0.borrow().len();
+    viewer
+        .fixture
+        .core
+        .remote_tick(Instant::now() + Duration::from_secs(120));
+    assert_eq!(
+        viewer.transport.0.borrow().len(),
+        links,
+        "nothing opens the stream again"
+    );
+    assert!(viewer.has_row(), "the row waits for its pane's ssh to exit");
+    viewer.pane_ends(pane);
+    assert!(!viewer.has_row(), "the last pane's exit closes the row");
+    assert!(viewer.fixture.core.pane_notice(&wire(pane), Instant::now()).is_none());
+    let response = viewer.fixture.send(Command::Tree, None, Args::default());
+    assert!(
+        !response.result.unwrap().to_string().contains("ended on origin"),
+        "no ended notice anywhere"
+    );
+}
+
+#[test]
+fn a_local_split_keeps_the_row_its_origin_ended() {
+    let mut viewer = viewer_with(false);
+    viewer.connect_listing(&ENDING_KINDS, &json!({}));
+    let session = viewer.session;
+    let store = viewer.fixture.store_mut().unwrap();
+    store.toggle_split(session, None);
+    let split = store.session(session).unwrap().split_pane_identity.unwrap();
+    let found = store.session_mut(session).unwrap();
+    found
+        .pane_slot_mut(StatusPane::Right)
+        .replace(Box::new(FakeSurface::new(wire(split))));
+    viewer.fixture.core.commit();
+    let pane = viewer.session().pane_identity;
+    viewer.frame(json!({"kind": "ended"}));
+    assert!(viewer.has_row(), "the local split keeps the row");
+    let found = viewer.session();
+    assert!(
+        found.pane_role_for_identity(pane).is_none(),
+        "the remote pane, never spawned, closed"
+    );
+    assert_eq!(found.pane_identity, split, "the local split is the row's pane now");
+    assert!(viewer.fixture.core.pane_notice(&wire(pane), Instant::now()).is_none());
+}
+
+#[test]
+fn a_held_exit_pings_an_origin_that_sends_ended_and_its_ack_shows_the_notice() {
+    let mut viewer = viewer_with(false);
+    viewer.connect_listing(&ENDING_KINDS, &json!({}));
+    let pane = viewer.session().pane_identity;
+    let token = wire(pane);
+    viewer.pane_ends(pane);
+    assert_eq!(viewer.sent("ping").len(), 1, "the viewer asks the origin first");
+    assert!(
+        viewer.fixture.core.pane_notice(&token, Instant::now()).is_none(),
+        "nothing paints while it settles"
+    );
+    viewer.frame(json!({"kind": "ack"}));
+    let notice = viewer
+        .fixture
+        .core
+        .pane_notice(&token, Instant::now())
+        .expect("the ack shows the notice");
+    assert_eq!(
+        notice.title(),
+        format!("{} on origin ended", viewer.session().display_name())
+    );
+    assert_eq!(notice.hint(true), Some("Any key closes"));
+    assert_eq!(viewer.node()["surfaces"][0]["attachEnded"], json!(true));
+    // a later `ended` still closes the row
+    viewer.frame(json!({"kind": "ended"}));
+    assert!(!viewer.has_row());
+}
+
+#[test]
+fn an_ended_queued_ahead_of_the_ack_closes_the_row_unseen() {
+    let mut viewer = viewer_with(false);
+    viewer.connect_listing(&ENDING_KINDS, &json!({}));
+    let pane = viewer.session().pane_identity;
+    viewer.pane_ends(pane);
+    viewer.frame(json!({"kind": "ended"}));
+    assert!(!viewer.has_row(), "the held pane closes with its row");
+    assert!(viewer.fixture.core.pane_notice(&wire(pane), Instant::now()).is_none());
+}
+
+#[test]
+fn a_held_exit_over_an_origin_without_ended_shows_the_notice_at_once() {
+    let mut viewer = viewer_with(false);
+    viewer.connect(&json!({}));
+    let pane = viewer.session().pane_identity;
+    viewer.pane_ends(pane);
+    assert!(viewer.sent("ping").is_empty(), "an older origin is not asked");
+    assert!(viewer.fixture.core.pane_notice(&wire(pane), Instant::now()).is_some());
+    assert_eq!(viewer.node()["surfaces"][0]["attachEnded"], json!(true));
+}
+
+#[test]
+fn a_held_exit_whose_link_fails_before_the_ack_shows_the_notice() {
+    let mut viewer = viewer_with(false);
+    viewer.connect_listing(&ENDING_KINDS, &json!({}));
+    let pane = viewer.session().pane_identity;
+    viewer.pane_ends(pane);
+    let key = viewer.link().0.borrow().key.unwrap();
+    viewer.fixture.core.viewer_closed(key, "exit 255");
+    viewer.fixture.core.commit();
+    assert!(viewer.fixture.core.pane_notice(&wire(pane), Instant::now()).is_some());
+}
+
 // MARK: - reconnecting
 
 #[test]
@@ -1970,12 +2114,9 @@ impl Viewer {
         let pane = self.session().pane_identity;
         let store = self.fixture.store_mut().unwrap();
         let surface = FakeSurface::new(wire(pane));
-        surface.probe().set_lines([
-            crate::remote::ssh::SESSION_GONE.to_owned(),
-            "ngterm: build (left) on origin disconnected, exit 1".to_owned(),
-            String::new(),
-            "Process exited. Press any key to close the terminal.".to_owned(),
-        ]);
+        surface
+            .probe()
+            .set_lines([crate::remote::ssh::SESSION_GONE.to_owned(), String::new()]);
         store
             .session_mut(self.session)
             .unwrap()

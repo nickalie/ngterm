@@ -2,7 +2,7 @@
 
 use ngterm_proto::ControlLiveEndpoint;
 
-use super::{PaneLabel, attach_pane_command, pooled, present_command, waiting_for_connection};
+use super::{attach_pane_command, pooled, present_command, waiting_for_connection};
 use crate::live::daemon_name;
 use crate::live::lead::LeadAttachment;
 use crate::remote::peer::RemotePeer;
@@ -15,11 +15,6 @@ fn endpoint() -> ControlLiveEndpoint {
         socket_directory: "/tmp/ngterm-live-abc".to_owned(),
     }
 }
-
-const LABEL: PaneLabel<'static> = PaneLabel {
-    session: "s",
-    pane: "left",
-};
 
 fn lead() -> LeadAttachment {
     LeadAttachment {
@@ -57,14 +52,7 @@ fn a_pooled_command_rides_its_connection_and_an_unpooled_one_is_unchanged() {
 
 #[test]
 fn an_unpooled_pane_script_has_no_connection_wait() {
-    let line = attach_pane_command(
-        "buildbox",
-        &endpoint(),
-        &daemon_name(uuid::Uuid::nil()),
-        LABEL,
-        Some(&lead()),
-    )
-    .unwrap();
+    let line = attach_pane_command("buildbox", &endpoint(), &daemon_name(uuid::Uuid::nil()), Some(&lead())).unwrap();
 
     assert!(!line.contains("ngterm_connection_wait"));
     assert!(!line.contains("ControlPath"));
@@ -121,7 +109,6 @@ mod run {
             "buildbox",
             &endpoint(),
             &daemon_name(uuid::Uuid::nil()),
-            LABEL,
             None,
             Some("/tmp/p-0"),
         )
