@@ -12,10 +12,11 @@ use ngterm_proto::Args;
 use uuid::Uuid;
 
 use super::attached::{AttachedForward, AttachedOrigin};
+use super::attached_route::FollowUp;
 use super::ssh::{PaneLabel, attach_pane_command};
 use crate::Core;
 use crate::live::lead::LeadAttachment;
-use crate::model::{CatalogScratchMark, RemoteOrigin, Session};
+use crate::model::{CatalogScratchMark, Session};
 
 /// Why `row` cannot show its origin's scratch; `None` when the request may go to the origin.
 pub(super) fn refusal(core: &Core, row: &Session, origin: &AttachedOrigin) -> Option<String> {
@@ -35,44 +36,27 @@ pub(super) fn refusal(core: &Core, row: &Session, origin: &AttachedOrigin) -> Op
     }
 }
 
-/// `session.scratch`'s words for the origin's session.
-pub(super) fn forward(args: &Args, origin: &AttachedOrigin) -> AttachedForward {
-    AttachedForward::Scratch {
+/// `session.scratch`'s words for the origin's session, and `--follow`'s select of the row once the origin did it.
+pub(super) fn forward(args: &Args, origin: &AttachedOrigin) -> (AttachedForward, FollowUp) {
+    let forward = AttachedForward::Scratch {
         session: origin.session.clone(),
         mode: args.mode.clone().unwrap_or_else(|| "toggle".to_owned()),
         command: args.command.clone(),
-    }
-}
-
-/// Where an attached row's origin runs its scratch: the origin, and whether it is headless.
-#[derive(Clone)]
-struct ScratchOrigin {
-    origin: RemoteOrigin,
-    headless: bool,
-}
-
-impl ScratchOrigin {
-    /// The daemon the origin's scratch `identity` runs under there (upstream's `RemoteBinding.scratchDaemon(for:)`).
-    fn daemon(&self, identity: Uuid) -> String {
-        let peer = self.origin.endpoint.peer();
-        if self.headless {
-            super::peer::scratch_daemon_name(peer, identity)
-        } else {
-            super::peer::daemon_name(peer, identity)
-        }
-    }
+    };
+    let then = if args.follow == Some(true) {
+        FollowUp::Select
+    } else {
+        FollowUp::Reply
+    };
+    (forward, then)
 }
 
 /// The origin and the layout's scratch of an attached row, and whether the origin shows that scratch. `None` for any
 /// other row and while the layout carries no `scratchShown` (an older origin); the identity is `None` while the origin
 /// runs no scratch.
-fn followed(row: &Session) -> Option<(ScratchOrigin, Option<Uuid>, bool)> {
-    let state = row.remote_presentation().filter(|state| !state.binding.catalog_owned)?;
-    let origin = ScratchOrigin {
-        origin: state.binding.origin.clone()?,
-        headless: state.binding.origin_headless,
-    };
-    let layout = state.layout.as_ref()?;
+fn followed(row: &Session) -> Option<(AttachedOrigin, Option<Uuid>, bool)> {
+    let origin = AttachedOrigin::of(row)?;
+    let layout = row.remote_presentation()?.layout.as_ref()?;
     Some((origin, layout.scratch, layout.scratch_shown?))
 }
 
@@ -144,10 +128,9 @@ impl Core {
 
     /// The attach of the origin's scratch `identity` under this row's key `client`, which never claims the lead, as the
     /// origin's own scratch client does not (upstream's `scratchAttach`).
-    fn origin_scratch_attach(&mut self, scratch: &ScratchOrigin, identity: Uuid, client: Uuid) -> String {
+    fn origin_scratch_attach(&mut self, origin: &AttachedOrigin, identity: Uuid, client: Uuid) -> String {
         let lead = LeadAttachment::new(false);
-        let daemon = scratch.daemon(identity);
-        let origin = &scratch.origin;
+        let daemon = origin.scratch_daemon(identity);
         let label = PaneLabel {
             session: "scratch",
             pane: "left",

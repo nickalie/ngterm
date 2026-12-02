@@ -166,11 +166,7 @@ fn forward_of(
             return Ok((AttachedForward::Swap { session }, FollowUp::CloseSplit));
         }
         Command::Session(SessionCmd::SplitClose) => AttachedForward::CloseSplit { session },
-        // upstream's `.select` follow-up: `session.scratch --follow` selects the row once the origin did it
-        Command::Session(SessionCmd::Scratch) if args.follow == Some(true) => {
-            return Ok((super::origin_scratch::forward(args, origin), FollowUp::Select));
-        }
-        Command::Session(SessionCmd::Scratch) => super::origin_scratch::forward(args, origin),
+        Command::Session(SessionCmd::Scratch) => return Ok(super::origin_scratch::forward(args, origin)),
         _ => pane_forward(core, request, row, origin)?,
     };
     Ok((forward, FollowUp::Reply))

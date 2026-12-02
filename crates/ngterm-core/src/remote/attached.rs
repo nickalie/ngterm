@@ -41,6 +41,17 @@ impl AttachedOrigin {
         })
     }
 
+    /// The daemon the origin's scratch `identity` runs under there (upstream's `RemoteBinding.scratchDaemon(for:)`).
+    #[must_use]
+    pub fn scratch_daemon(&self, identity: Uuid) -> String {
+        let peer = self.endpoint.peer();
+        if self.headless {
+            super::peer::scratch_daemon_name(peer, identity)
+        } else {
+            super::peer::daemon_name(peer, identity)
+        }
+    }
+
     #[must_use]
     pub fn shares(&self, other: &Self) -> bool {
         self.host == other.host && self.endpoint == other.endpoint
