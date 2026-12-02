@@ -39,9 +39,10 @@ def _daemon(origin, sid):
 
 
 def _live_daemons(origin):
+    """Each live session's leader pid, by its daemon."""
     vocabulary = origin.vocabulary
     rows = assert_ok(origin.request(vocabulary.command("live.list")))[vocabulary.result_key]["entries"]
-    return {row["daemon"] for row in rows}
+    return {row["daemon"]: row.get("leaderPID") for row in rows}
 
 
 @pytest.mark.covers("session.close", "session.undo", "live.list", "recent.list", "field:result.undoID",
@@ -58,7 +59,9 @@ def test_a_close_pending_when_the_server_is_killed_is_finished_by_the_next_start
         kept = assert_ok(origin.request("session.new", name="kept"))["id"]
         sid = assert_ok(origin.request("session.new", name="closed-in-grace"))["id"]
         daemons = {session: _daemon(origin, session) for session in (kept, sid)}
-        wait_until(lambda: set(daemons.values()) <= _live_daemons(origin), timeout=30)
+        wait_until(lambda: set(daemons.values()) <= _live_daemons(origin).keys(), timeout=30)
+        kept_leader = _live_daemons(origin)[daemons[kept]]
+        assert kept_leader, "the kept session's live session has no leader pid"
         receipt = assert_ok(origin.request("session.close", sid, undoable=True))
         assert receipt["undoable"] is True and receipt["undoID"], receipt
 
@@ -70,7 +73,7 @@ def test_a_close_pending_when_the_server_is_killed_is_finished_by_the_next_start
         tree = origin.tree()
         assert sid not in session_ids(tree) and kept in session_ids(tree), tree
         live = _live_daemons(origin)
-        assert daemons[sid] not in live and daemons[kept] in live, live
+        assert daemons[sid] not in live and live.get(daemons[kept]) == kept_leader, live
         recent = assert_ok(origin.request("recent.list"))["recent"]
         assert [item["id"] for item in recent if item["sessionIDs"] == [sid]] == [receipt["recentID"]], recent
         assert_error(origin.request("session.undo", receipt["undoID"]), "the close is no longer undoable")

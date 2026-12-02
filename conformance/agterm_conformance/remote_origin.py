@@ -239,7 +239,8 @@ def launch_headless(
 def relaunch_headless(adapter: Adapter, instance: Instance, program: Path) -> Instance:
     """`program` started again on the root, env and state directory of `instance`, whose process has already exited
     (a crash the test caused), and serving. The returned instance replaces `instance`: stop that one, never the old.
-    POSIX only: a Windows relaunch would also need the console and the job `launch_headless` gives it."""
+    POSIX only: a Windows relaunch would also need the process assigned to the instance's job and its creation time
+    recorded, as `Adapter.relaunch` does."""
     import dataclasses
 
     from agterm_conformance.impls import base
