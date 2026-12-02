@@ -238,7 +238,8 @@ fn open_origin_entry(core: &mut Core, item: RemoteRecentClosedItem, entry: Strin
     })
 }
 
-/// When a reopen stops waiting for its origin to list the session; a slow listing counts against it too.
+/// When a reopen stops waiting for its origin to list the session; a slow listing counts against it too. A listing
+/// that comes back before it still gets one more listing, as upstream's `reattach` does.
 fn reopen_deadline(core: &Core) -> Instant {
     core.remote_now() + ORIGIN_REOPEN_BUDGET
 }
@@ -260,7 +261,7 @@ fn await_listed(
         if sessions.iter().all(|session| lists(&tree, session)) {
             return attach_sessions(core, tree, sessions, item, window);
         }
-        if core.remote_now() + RELIST > deadline {
+        if core.remote_now() >= deadline {
             return refused(format!(
                 "{} reopened {} but does not list it as attachable yet; Reopen tries again",
                 item.host, item.name

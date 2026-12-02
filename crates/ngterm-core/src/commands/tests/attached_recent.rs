@@ -288,6 +288,29 @@ fn an_origin_that_reopens_but_never_lists_the_session_keeps_the_entry_and_stops_
 }
 
 #[test]
+fn a_listing_that_comes_back_just_before_the_budget_ends_still_lists_once_more() {
+    let result = json!({"closed": [ORIGIN_SESSION], "recentID": "r1"});
+    let replies = vec![tree(&[]), reopened("r1"), tree(&[]), tree(&[ORIGIN_SESSION])];
+    let (mut viewer, script) = terminated(&result, false, replies);
+    let id = entry(&viewer);
+    let start = Instant::now();
+    let reads = Arc::clone(&script);
+    let budget = crate::remote::attached_recent::ORIGIN_REOPEN_BUDGET;
+    // the first listing comes back 300 ms before the budget ends, the next one after it
+    viewer.fixture.core.remote.clock = Box::new(move || match reads.lines().len() {
+        0..=3 => start,
+        4 => start + budget.saturating_sub(Duration::from_millis(300)),
+        _ => start + budget + Duration::from_millis(200),
+    });
+
+    let response = reopen(&mut viewer, Some(&wire(id)), None);
+
+    assert!(response.ok, "{response:?}");
+    assert!(shown(&viewer).is_some());
+    assert!(entries(&viewer).is_empty());
+}
+
+#[test]
 fn an_unreachable_origin_keeps_the_entry_and_adds_no_row() {
     let (mut viewer, _) = terminated(&closed(), false, Vec::new());
     let id = entry(&viewer);
