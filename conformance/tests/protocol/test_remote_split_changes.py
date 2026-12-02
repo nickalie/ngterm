@@ -109,8 +109,9 @@ def test_a_split_hidden_on_the_viewer_stays_hidden_on_the_origin_and_on_the_next
 @pytest.mark.covers("session.swap", "session.split.close")
 @pytest.mark.upstream_bug(
     "close-split-after-viewer-swap",
-    reason="after a swap made only on the viewer, upstream's close closes the origin's right pane, which the "
-    "viewer shows on the left",
+    reason="upstream forwards a close as `.closeSplit(session:)` (ControlServer+AttachedForward.swift) with no "
+    "swap, so after a swap made only on the viewer it closes the origin's right pane, which the viewer shows on the "
+    "left",
 )
 def test_closing_a_split_swapped_on_the_viewer_keeps_the_pane_shown_on_the_left(remote_origin, remote_viewer):
     origin = Ctl(remote_origin.instance)

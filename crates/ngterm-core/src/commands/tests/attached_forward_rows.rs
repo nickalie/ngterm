@@ -245,6 +245,34 @@ fn a_duplicate_from_a_focused_split_with_no_reported_directory_starts_in_the_pri
     assert!(carries(&lines[0], &["--no-select", "--cwd=/srv/app"]), "{lines:?}");
 }
 
+fn duplicate_cwd_with_split(split_focused: bool) -> Vec<String> {
+    let (mut viewer, script) = row(vec![ok(&json!({"id": CREATED})), listing(CREATED)]);
+    let id = viewer.session;
+    let store = viewer.fixture.store_mut().unwrap();
+    let session = store.session_mut(id).unwrap();
+    session.report_pwd(false, "/srv/app");
+    session.report_pwd(true, "/srv/split");
+    session.split.exists = true;
+    session.split.focused = split_focused;
+
+    let reply = send(&mut viewer, Command::Session(SessionCmd::Duplicate), |_| {});
+
+    assert!(reply.ok, "{reply:?}");
+    script.lines()
+}
+
+#[test]
+fn a_duplicate_from_a_focused_split_starts_in_the_directory_the_split_reported() {
+    let lines = duplicate_cwd_with_split(true);
+    assert!(carries(&lines[0], &["--no-select", "--cwd=/srv/split"]), "{lines:?}");
+}
+
+#[test]
+fn a_duplicate_with_the_primary_focused_starts_in_the_primary_panes_directory() {
+    let lines = duplicate_cwd_with_split(false);
+    assert!(carries(&lines[0], &["--no-select", "--cwd=/srv/app"]), "{lines:?}");
+}
+
 #[test]
 fn a_duplicate_with_no_answer_is_unknown_and_attaches_nothing() {
     let silent = RemoteCommandResult {
