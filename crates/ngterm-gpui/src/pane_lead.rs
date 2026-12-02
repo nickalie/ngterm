@@ -179,7 +179,59 @@ fn notice_panel(
         PaneNotice::Reconnecting { note: Some(note), .. } => Some(note.clone()),
         _ => None,
     };
-    let text = div()
+    let label = notice_label(notice, retries, note.as_deref());
+    let text = notice_text(notice, slot, retries, note);
+    let shadow = BoxShadow {
+        color: gpui_kit::hsla(0., 0., 0., 0.25),
+        offset: point(px(0.), px(2.)),
+        blur_radius: px(8.),
+        spread_radius: px(0.),
+        inset: false,
+    };
+    let ended = matches!(notice, PaneNotice::Ended { .. });
+    let card = div()
+        .id(id.clone())
+        .accessibility_id(id)
+        .role(gpui_kit::Role::Group)
+        .aria_label(label)
+        .flex()
+        .flex_row()
+        .items_start()
+        .gap(px(10.))
+        .px(px(14.))
+        .py(px(10.))
+        .rounded(px(10.))
+        .border_1()
+        .border_color(color(foreground, 0.2))
+        .bg(color(background, 0.94))
+        .shadow(vec![shadow])
+        .text_color(color(foreground, 1.0))
+        .child(notice_icon(ended, foreground))
+        .child(text)
+        .when_some(retry.filter(|_| !ended), |card, retry| {
+            let press = Rc::clone(&retry);
+            card.occlude()
+                .on_mouse_down(MouseButton::Left, move |_, window, cx| {
+                    retry(window, cx);
+                    cx.stop_propagation();
+                })
+                .on_a11y_action(gpui_kit::accesskit::Action::Click, move |_, window, cx| {
+                    press(window, cx);
+                })
+        });
+    div()
+        .absolute()
+        .left_0()
+        .right_0()
+        .bottom_0()
+        .p(px(16.))
+        .child(card)
+        .into_any_element()
+}
+
+/// The panel's column: the title, the hint and the reason line.
+fn notice_text(notice: &PaneNotice, slot: Slot, retries: bool, note: Option<String>) -> gpui_kit::Div {
+    div()
         .flex()
         .flex_col()
         .gap(px(3.))
@@ -199,7 +251,8 @@ fn notice_panel(
                 div()
                     .id(note_id.clone())
                     .accessibility_id(note_id)
-                    .role(gpui_kit::Role::Status)
+                    .role(gpui_kit::Role::Label)
+                    .aria_value(SharedString::from(note.clone()))
                     .text_size(px(11.))
                     .font_family(crate::terminal::DEFAULT_FAMILY)
                     .opacity(0.7)
@@ -208,47 +261,16 @@ fn notice_panel(
                     .text_ellipsis()
                     .child(note),
             )
-        });
-    let shadow = BoxShadow {
-        color: gpui_kit::hsla(0., 0., 0., 0.25),
-        offset: point(px(0.), px(2.)),
-        blur_radius: px(8.),
-        spread_radius: px(0.),
-        inset: false,
-    };
-    let ended = matches!(notice, PaneNotice::Ended { .. });
-    let card = div()
-        .id(id.clone())
-        .accessibility_id(id)
-        .role(gpui_kit::Role::Status)
-        .flex()
-        .flex_row()
-        .items_start()
-        .gap(px(10.))
-        .px(px(14.))
-        .py(px(10.))
-        .rounded(px(10.))
-        .border_1()
-        .border_color(color(foreground, 0.2))
-        .bg(color(background, 0.94))
-        .shadow(vec![shadow])
-        .text_color(color(foreground, 1.0))
-        .child(notice_icon(ended, foreground))
-        .child(text)
-        .when_some(retry.filter(|_| !ended), |card, retry| {
-            card.occlude().on_mouse_down(MouseButton::Left, move |_, window, cx| {
-                retry(window, cx);
-                cx.stop_propagation();
-            })
-        });
-    div()
-        .absolute()
-        .left_0()
-        .right_0()
-        .bottom_0()
-        .p(px(16.))
-        .child(card)
-        .into_any_element()
+        })
+}
+
+/// The panel's words as one accessible name, as upstream's `.accessibilityElement(children: .combine)` reads them.
+fn notice_label(notice: &PaneNotice, retries: bool, note: Option<&str>) -> SharedString {
+    let words: Vec<String> = std::iter::once(notice.title())
+        .chain(notice.hint(retries).map(Into::into))
+        .chain(note.map(str::to_owned))
+        .collect();
+    SharedString::from(words.join(", "))
 }
 
 /// Upstream's `xmark.circle` for an ended session and `wifi.exclamationmark` for a lost link, drawn.
@@ -379,6 +401,13 @@ mod tests {
             .and_then(|(_, node)| node.bounds())
     }
 
+    fn node<'a>(tree: &'a Tree, id: &str) -> &'a gpui_kit::accesskit::Node {
+        tree.nodes
+            .iter()
+            .find(|(_, node)| node.author_id() == Some(id))
+            .map_or_else(|| panic!("no node {id}"), |(_, node)| node)
+    }
+
     /// Clicks the middle of `rect`, read from the accessibility tree in device pixels.
     #[expect(clippy::cast_possible_truncation, reason = "pixel coordinates")]
     fn click_center(cx: &mut gpui_kit::VisualTestContext, rect: gpui_kit::accesskit::Rect) {
@@ -431,6 +460,21 @@ mod tests {
             note.y0 >= panel.y0 && note.y1 <= panel.y1,
             "the reason line is in the panel"
         );
+        let card = node(&tree, "remote-pane-notice-scratch");
+        assert_eq!(card.role(), gpui_kit::accesskit::Role::Group);
+        assert_eq!(
+            card.label(),
+            Some(
+                "Connection to mini lost, Reconnecting… · any key or click retries now, 1 failed attempt · ssh: Connection refused"
+            )
+        );
+        assert!(
+            card.supports_action(gpui_kit::accesskit::Action::Click),
+            "a screen reader can press the card"
+        );
+        let reason = node(&tree, "remote-reconnect-note-scratch");
+        assert_eq!(reason.role(), gpui_kit::accesskit::Role::Label);
+        assert_eq!(reason.value(), Some("1 failed attempt · ssh: Connection refused"));
         cx.update(Window::blur);
         click(cx, 100., 40.);
         assert!(
@@ -481,6 +525,13 @@ mod tests {
         assert!(
             bounds(&tree, "remote-reconnect-note-scratch").is_none(),
             "no reason line"
+        );
+        let card = node(&tree, "remote-pane-notice-scratch");
+        assert_eq!(card.role(), gpui_kit::accesskit::Role::Group);
+        assert_eq!(card.label(), Some("build on mini ended, Any key closes"));
+        assert!(
+            !card.supports_action(gpui_kit::accesskit::Action::Click),
+            "nothing to press"
         );
         click_center(cx, panel);
         assert_eq!(

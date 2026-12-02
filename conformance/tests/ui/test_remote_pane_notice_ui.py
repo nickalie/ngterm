@@ -9,9 +9,12 @@
   (`reconnect.failures` 0), which only a click or a key does. When the origin answers again, a click attaches the
   pane again and the panel goes.
 
-The panel's words carry no accessible name on Linux, so the test reads the panel by its id alone."""
+The panel is one accessible group named by its words (upstream combines its texts into one element), and the reason
+line is a text named by its words. A screen reader can press the reconnecting card: the test retries with the
+accessible press, as a screen reader does, and with the pointer."""
 
 import os
+import re
 import signal
 from pathlib import Path
 
@@ -29,6 +32,7 @@ pytestmark = [
 ]
 
 ATTACH_WORDS = (b"attach", b"attach-bridge")
+LOST_WORDS = "Reconnecting… · any key or click retries now"
 EXIT_LINES = ("Process exited", "remote session is gone")
 # A probe of an origin whose sshd does not answer fails at the viewer's ConnectTimeout (10 s); with room for a loaded
 # host.
@@ -91,7 +95,7 @@ def test_an_attach_that_ends_while_the_origin_keeps_the_session_shows_ended_and_
             os.kill(pid, signal.SIGTERM)
 
         remote_viewer.wait_tree(lambda tree: _left(tree, local).get("attachEnded") is True)
-        ui.find(notice)
+        ui.find(notice, role="group", name=re.compile(r"^notice-ended on .+ ended, Any key closes$"))
         assert "reconnect" not in _left(remote_viewer.tree(), local)
         text = assert_ok(remote_viewer.request("session.text", local, all=True))["text"]
         assert not any(line in text for line in EXIT_LINES), text
@@ -122,14 +126,15 @@ def test_a_lost_connection_shows_the_panel_with_the_ssh_reason_and_a_click_retri
         with remote_origin.machine.unanswered():
             remote_origin.sever()
             remote_viewer.wait_tree(lambda tree: "reconnect" in _left(tree, local))
-            ui.find(notice)
+            ui.find(notice, role="group", name=re.compile(rf"^Connection to .+ lost, {LOST_WORDS}"))
             assert "attachEnded" not in _left(remote_viewer.tree(), local)
 
             wait_until(lambda: _reconnect(remote_viewer, local).get("failures", 0) >= 1, timeout=PROBE_TIMEOUT)
-            ui.find(note)
+            ui.find(note, role="text", name=re.compile(r"ssh: \S"))
+            ui.find(notice, role="group", name=re.compile(rf"lost, {LOST_WORDS}, .*ssh: \S"))
             assert _reconnect(remote_viewer, local).get("reason"), _reconnect(remote_viewer, local)
 
-            ui.mouse_click(notice)
+            ui.click(notice)
             wait_until(lambda: _reconnect(remote_viewer, local).get("failures") == 0)
 
         ui.mouse_click(notice)
