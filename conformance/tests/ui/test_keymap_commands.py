@@ -153,6 +153,7 @@ def _scratch_lead(tree, sid):
     return (scratch or {}).get("lead")
 
 
+# asserts 0.43.0 (#999) behavior that the build ships; stays at 0.42.1 to keep its ratchet id until PARITY_LEVEL is 0.43
 @pytest.mark.since("0.42.1")
 @pytest.mark.requires(
     "posix-command-line",
