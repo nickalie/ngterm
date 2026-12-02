@@ -422,7 +422,9 @@ local end of an ssh forward, runs each forward as its own ssh (`remote/link_forw
 where upstream runs a server window's forward on that window's shared connection: Windows' OpenSSH shares no
 connections. The sharing is upstream's: one forward per loopback port on a server window until the window closes, and
 one per port on a host for its attached rows, ended with the last row. The forward listens on 127.0.0.1, on the
-origin's own port when it is free here, as the page tunnel does.
+origin's own port when it is free here, as the page tunnel does. The opened link names 127.0.0.1 even when it named
+`localhost`, where upstream keeps the link's host and binds it: the forward listens on IPv4 alone, and `localhost` here
+may reach a server of this machine's own on `[::1]`.
 
 ## Release behavior at v0.40.0
 

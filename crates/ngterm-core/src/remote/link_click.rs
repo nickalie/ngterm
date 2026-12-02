@@ -5,12 +5,13 @@
 //! **Viewer**: the link policy turns a bare, relative or `file://` path clicked in a remote pane into
 //! [`Route::ForwardRemote`]. While this machine presents the session, the origin agreed [`LINK_CLICK_KIND`], nothing
 //! here would hide the page it opens and the clicked pane has an origin twin, the path goes to the origin as typed in a
-//! `link.click` frame with the origin's pane identity ([`Core::forward_remote_link_click`]); this machine never reads or
-//! reveals it. A scratch running on its row's origin (#999) is named by the origin's own scratch identity on both
-//! sides, and the origin resolves its click with the scratch's directory. A loopback web link clicked in a program on
-//! the other host opens through a forward instead ([`super::link_forward`]). Any other outcome, and the origin's `link.refused` answer, shows a short self-hiding HUD worded here
-//! from the refusal's reason and the session's host, or plays the alert sound when a HUD, a cover, a zoomed terminal or
-//! this machine's own hidden page is in the way.
+//! `link.click` frame with the origin's pane identity ([`Core::forward_remote_link_click`]); this machine never reads
+//! or reveals it. A scratch running on its row's server or origin (#999) is named by that host's own scratch identity
+//! on both sides, and the host resolves its click with the scratch's directory. A loopback web link clicked in a
+//! program on the other host opens through a forward instead ([`super::link_forward`]). Any other outcome, and the
+//! origin's `link.refused` answer, shows a short self-hiding HUD worded here from the refusal's reason and the
+//! session's host, or plays the alert sound when a HUD, a cover, a zoomed terminal or this machine's own hidden page is
+//! in the way.
 //!
 //! **Origin**: a `link.click` from the session's presenter ([`super::hub::PresentationHub::receive`]) is resolved with
 //! that pane's directory as a click in that pane here would be, on the main thread as the control path reads a page it
@@ -154,10 +155,11 @@ impl Core {
         origin_supports_click: bool,
         hidden: bool,
     ) -> Result<PresentationLinkClick, RemoteLinkRefusal> {
-        let presentation = self
+        let row = self
             .library()
             .store_for_session(click.session)
-            .and_then(|store| store.session(click.session))
+            .and_then(|store| store.session(click.session));
+        let presentation = row
             .and_then(crate::model::Session::remote_presentation)
             .filter(|presentation| presentation.mode == PresentationMode::Presenter)
             .ok_or(RemoteLinkRefusal::NotPresenter)?;
@@ -167,12 +169,12 @@ impl Core {
         if hidden {
             return Err(RemoteLinkRefusal::Hidden);
         }
-        // a scratch running on the origin is named by the origin's own identity on both sides
-        let origin_scratch = self
-            .library()
-            .store_for_session(click.session)
-            .and_then(|store| store.session(click.session))
-            .and_then(crate::model::Session::origin_scratch);
+        // a scratch running on the server or the origin is named by that host's own identity on both sides
+        let origin_scratch = row.and_then(|row| {
+            row.catalog_scratch
+                .map(|mark| mark.identity)
+                .or_else(|| row.origin_scratch())
+        });
         let pane = click
             .pane
             .and_then(|local| {

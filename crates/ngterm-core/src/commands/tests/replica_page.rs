@@ -476,6 +476,33 @@ fn a_forward_listens_on_the_origins_port_unless_another_forward_holds_it() {
     );
 }
 
+/// A page's forward and a link's forward to one origin port never listen on one port here, in either order.
+#[test]
+fn a_page_forward_and_a_link_forward_hold_their_ports_together() {
+    for page_first in [true, false] {
+        let port = crate::remote::page_tunnel::reserved_test_port();
+        let mut replica = Replica::new();
+        let link = |replica: &mut Replica| {
+            let session = replica.id();
+            assert!(replica.viewer.fixture.core.forward_loopback_link(
+                session,
+                &format!("http://127.0.0.1:{port}/a"),
+                crate::remote::link_forward::LinkUse::Browser,
+            ));
+        };
+        if page_first {
+            replica.request_loopback(&format!("http://127.0.0.1:{port}/"));
+            link(&mut replica);
+        } else {
+            link(&mut replica);
+            replica.request_loopback(&format!("http://127.0.0.1:{port}/"));
+        }
+        assert_eq!(replica.launcher.launches.borrow().len(), 2);
+        assert_eq!(forwarded_port(&replica, 0), port, "page first: {page_first}");
+        assert_ne!(forwarded_port(&replica, 1), port, "page first: {page_first}");
+    }
+}
+
 #[test]
 fn the_origin_reads_its_own_address_back_from_a_forwarded_page() {
     let mut replica = Replica::new();

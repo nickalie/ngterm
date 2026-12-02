@@ -10,6 +10,10 @@
 //!   with `-L`, which prints the ready line once the port answers. Upstream runs a server window's forward on that
 //!   window's shared connection; this build keeps one ssh per forward everywhere, as Windows' OpenSSH shares no
 //!   connections, and shares it the same way.
+//! - The link opens at 127.0.0.1, also when it named `localhost`, where upstream keeps the link's host: the
+//!   forward listens on IPv4 alone, as a page tunnel's does ([`super::page_tunnel`]), and `localhost` here may reach
+//!   a server of this machine's own on `[::1]`. A page that keys cookies, OAuth redirects or a certificate to
+//!   `localhost` sees another origin.
 //! - A forward that fails, or that cannot start, refuses each click waiting for it on its row
 //!   ([`RemoteLinkRefusal::ForwardFailed`]); the next click starts another. A row that goes away first gets no page.
 
@@ -252,6 +256,14 @@ impl Core {
             }
             keep
         });
+    }
+
+    /// Ends every link forward of this machine (upstream's `stopAll`, the quit path): the clicks still waiting open
+    /// nothing.
+    pub(crate) fn stop_all_link_forwards(&mut self) {
+        for (_, forward) in self.remote.viewer.link_forwards.forwards.drain() {
+            forward.stop();
+        }
     }
 
     /// The local addresses of forwarded links for the desktop's browser, taken once.

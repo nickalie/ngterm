@@ -305,15 +305,35 @@ fn a_row_with_no_host_refuses_a_forward() {
     assert!(forwards.click(local, "http://localhost:3000/a"));
     assert_eq!(forwards.launches(), 0);
     assert!(forwards.urls().is_empty());
+    assert_eq!(
+        forwards.viewer.fixture.core.take_status_sounds(),
+        ["default"],
+        "a row with no host for the HUD is refused with the alert sound"
+    );
 }
 
-/// Two forwards never listen on one port here, while neither has bound it yet.
+/// Two link forwards never listen on one port here, while neither has bound it yet.
 #[test]
-fn a_link_forward_takes_no_port_a_page_forward_holds() {
+fn two_link_forwards_never_take_one_port() {
     let mut forwards = Forwards::new();
     let row = forwards.row();
     forwards.click(row, "http://localhost:3000/a");
     forwards.click(row, "http://127.0.0.1:3000/a");
     assert_eq!(forwards.launches(), 2, "each loopback host name is a port of its own");
     assert_ne!(forwards.local_port(0), forwards.local_port(1));
+}
+
+/// Upstream's `stopRemotePresentations` calling `linkForwards.stopAll()`: quitting ends every link forward, a remote
+/// window's and an attached row's, ready or not.
+#[test]
+fn quitting_ends_every_link_forward() {
+    let mut forwards = Forwards::new();
+    let row = forwards.row();
+    forwards.click(row, "http://localhost:3000/a");
+    forwards.click(row, "http://localhost:4000/a");
+    forwards.line(0, READY_LINE);
+    forwards.viewer.fixture.core.shutdown_remote_presentations();
+    assert!(forwards.stopped(0) && forwards.stopped(1));
+    forwards.click(row, "http://localhost:3000/a");
+    assert_eq!(forwards.launches(), 3, "no forward is left to reuse");
 }

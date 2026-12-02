@@ -391,10 +391,11 @@ impl Core {
         self.remote_tick(now);
     }
 
-    /// Ends every presentation stream of an attached row and the channels of the pages its origin handed over (the quit
-    /// path).
+    /// Ends every presentation stream of an attached row, the channels of the pages its origin handed over and every
+    /// loopback link's forward (the quit path).
     pub fn shutdown_remote_presentations(&mut self) {
         self.shutdown_replica_channels();
+        self.stop_all_link_forwards();
         self.shutdown_catalogs();
         // every bridge drains in the same window, so one slow origin does not take the others' time
         for client in self.remote.viewer.clients.values() {

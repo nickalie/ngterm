@@ -443,6 +443,24 @@ fn a_click_in_a_scratch_running_on_the_origin_travels_with_the_scratch_identity(
     }
 }
 
+/// Upstream's `originScratch` over `catalogScratch` (#999): a remote window's scratch runs on its server, so a click in
+/// it travels with the server's scratch identity.
+#[test]
+fn a_click_in_a_server_windows_scratch_travels_with_the_servers_scratch_identity() {
+    let scratch = Uuid::new_v4();
+    let mut viewer = presenting(&["status", "hud", "layout", LINK_CLICK_KIND]);
+    let session = viewer.session;
+    let row = viewer.fixture.store_mut().unwrap().session_mut(session).unwrap();
+    row.remote_presentation.as_mut().unwrap().binding.catalog_owned = true;
+    row.catalog_scratch = Some(crate::model::CatalogScratchMark {
+        identity: scratch,
+        shown: true,
+    });
+    forward(&mut viewer, "src/a.py:3", Some(scratch), false);
+    assert_eq!(viewer.sent("link.click")[0]["link"]["pane"], json!(wire(scratch)));
+    assert!(viewer.fixture.core.take_status_sounds().is_empty());
+}
+
 /// Upstream's `testAClickThatCannotTravelSendsNothing` and `eachReasonAClickCannotTravelIsNamed`: a mirror, an origin without the kind, the reveal chord
 /// and a pane with no origin twin each show their reason in a panel that hides itself, and nothing is sent.
 #[test]

@@ -129,7 +129,11 @@ impl WindowLibrary {
                 .is_some_and(|remote| remote.binding.catalog_owned)
         } else {
             let pane = pane?;
-            clicked.remote_presentation()?.binding.remote_pane(pane).is_some() || clicked.origin_scratch() == Some(pane)
+            let scratch = clicked
+                .catalog_scratch
+                .map(|mark| mark.identity)
+                .or_else(|| clicked.origin_scratch());
+            clicked.remote_presentation()?.binding.remote_pane(pane).is_some() || scratch == Some(pane)
         };
         if !on_origin {
             let mut matches = self

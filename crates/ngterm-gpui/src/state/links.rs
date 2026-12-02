@@ -70,8 +70,8 @@ fn web_use(route: &Route) -> Option<(&str, LinkUse)> {
 }
 
 impl AppState {
-    /// A link clicked in a terminal with no directory of its own to resolve a relative link against (a HUD, a program
-    /// overlay, the quick terminal): [`Self::follow_link_at`].
+    /// A link clicked in a terminal with no directory of its own to resolve a relative link against (a HUD, the quick
+    /// terminal): [`Self::follow_link_at`]. A program overlay goes through [`Self::follow_overlay_link`].
     pub fn follow_link(&mut self, raw: &str, origin: ClickOrigin, intent: ClickIntent) {
         self.follow_link_at(raw, origin, None, intent, Clicked::default());
     }
@@ -89,9 +89,9 @@ impl AppState {
     /// A link clicked in a session's pane or scratch terminal: a detected link (`LinkKind::Url`) resolves a relative
     /// path against the local pane's reported directory, or the scratch's start or reported directory.
     /// An OSC 8 URI stays as written. A remote pane's paths name files on the origin, which opens them for this machine
-    /// ([`ngterm_core::remote::link_click`]), and so do those of a scratch running on its row's origin, which its
-    /// clicks name by the origin's identity. A loopback web link clicked in a program on another host opens through a
-    /// forward to that host ([`ngterm_core::remote::link_forward`]).
+    /// ([`ngterm_core::remote::link_click`]), and so do those of a scratch running on its row's server or origin, which
+    /// its clicks name by that host's identity. A loopback web link clicked in a program on another host opens through
+    /// a forward to that host ([`ngterm_core::remote::link_forward`]).
     pub fn follow_pane_link(
         &mut self,
         raw: &str,
@@ -112,11 +112,8 @@ impl AppState {
             return;
         };
         let scratch = role == ngterm_core::model::StatusPane::Scratch;
-        // an attached row's scratch running on its origin carries the row's own key, and the origin's identity
-        let origin_scratch = found
-            .catalog_scratch
-            .filter(|_| scratch && found.origin_scratch_client.is_some())
-            .map(|mark| mark.identity);
+        // a scratch running on its server or its origin is named by that host's identity
+        let origin_scratch = found.catalog_scratch.filter(|_| scratch).map(|mark| mark.identity);
         let remote = found.remote_host_for(role).is_some();
         let origin = if scratch && origin_scratch.is_none() {
             ClickOrigin::Scratch(session)
@@ -130,7 +127,6 @@ impl AppState {
             ngterm_core::model::StatusPane::Right => found.split_pane_identity,
             ngterm_core::model::StatusPane::Scratch => origin_scratch,
         };
-        // a remote window's scratch runs on its server, which forwards none of its links
         let runs_remotely = if scratch { origin_scratch.is_some() } else { remote };
         let peer = found
             .remote_presentation()

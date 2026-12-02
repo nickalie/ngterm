@@ -3478,6 +3478,15 @@ fn state_with_remote_programs() -> (AppState, Rc<LinkForwards>, Uuid, Uuid) {
         Uuid::new_v4(),
         ngterm_core::remote::peer::RemotePeer::Ngterm,
     );
+    let mut binding = store
+        .session(server)
+        .unwrap()
+        .remote_presentation()
+        .unwrap()
+        .binding
+        .clone();
+    binding.catalog_owned = true;
+    store.bind_remote(binding, server);
     let found = store.session_mut(server).unwrap();
     found
         .scratch_surface
@@ -3536,10 +3545,10 @@ fn a_loopback_link_from_a_program_on_another_host_opens_through_a_forward() {
     );
 }
 
-/// What runs on this machine, or on a remote window's server, opens a loopback link as typed.
+/// What runs on this machine opens a loopback link as typed.
 #[test]
-fn a_loopback_link_from_a_program_here_or_on_a_server_scratch_opens_as_typed() {
-    let (mut state, forwards, _, server) = state_with_remote_programs();
+fn a_loopback_link_from_a_program_here_opens_as_typed() {
+    let (mut state, forwards, _, _) = state_with_remote_programs();
     let window = state.core.library().active_window_id().unwrap();
     let local = state
         .core
@@ -3550,22 +3559,64 @@ fn a_loopback_link_from_a_program_here_or_on_a_server_scratch_opens_as_typed() {
         .next()
         .unwrap()
         .id();
-    for (session, token) in [(local, "T"), (server, "server-scratch")] {
+    state.follow_pane_link(
+        "http://localhost:5173/",
+        local,
+        "T",
+        ClickIntent::Browser,
+        crate::terminal::LinkKind::Url,
+    );
+    state.join_link_work();
+    assert_eq!(state.take_frontend_work().open_urls, ["http://localhost:5173/"]);
+    assert!(forwards.0.borrow().is_empty());
+}
+
+/// Upstream's `testAScratchRunningOnItsOriginForwardsItsClicksThereAndALocalOneStaysHere`: a remote window's scratch
+/// runs on its server, so a loopback link printed there opens through a forward to that server.
+#[test]
+fn a_loopback_link_from_a_server_scratch_opens_through_a_forward() {
+    let (mut state, forwards, _, server) = state_with_remote_programs();
+    state.follow_pane_link(
+        "http://localhost:5173/",
+        server,
+        "server-scratch",
+        ClickIntent::Browser,
+        crate::terminal::LinkKind::Url,
+    );
+    state.join_link_work();
+    assert!(state.take_frontend_work().open_urls.is_empty());
+    let forwarded = forwards.0.borrow();
+    assert_eq!(forwarded.len(), 1);
+    let argv = &forwarded[0].0;
+    assert!(argv.iter().any(|word| word == "box"), "{argv:?}");
+}
+
+/// A session link clicked in a scratch running on the row's server or origin names a session of that host: the click
+/// carries the host's scratch identity.
+#[test]
+fn a_session_link_in_a_server_or_origin_scratch_selects_that_hosts_row() {
+    let (mut state, _, row, server) = state_with_remote_programs();
+    let window = state.core.library().active_window_id().unwrap();
+    let store = state.core.library_mut().store_mut(window).unwrap();
+    let id = Uuid::new_v4();
+    let target = remote_link_row(store, "target", id, ngterm_core::remote::peer::RemotePeer::Ngterm);
+    let raw = format!("ngterm://session/{id}");
+    for (clicked, token) in [(row, "scratch"), (server, "server-scratch")] {
+        let store = state.core.library_mut().store_mut(window).unwrap();
+        store.select_session(Some(clicked));
         state.follow_pane_link(
-            "http://localhost:5173/",
-            session,
+            &raw,
+            clicked,
             token,
-            ClickIntent::Browser,
-            crate::terminal::LinkKind::Url,
+            ClickIntent::Normal,
+            crate::terminal::LinkKind::Osc8,
         );
-        state.join_link_work();
         assert_eq!(
-            state.take_frontend_work().open_urls,
-            ["http://localhost:5173/"],
+            state.core.library().store(window).unwrap().selected_session_id(),
+            Some(target),
             "{token}"
         );
     }
-    assert!(forwards.0.borrow().is_empty());
 }
 
 /// Upstream's `linkClickRemoteSession` for an overlay: one running the origin's job forwards a loopback link, this
