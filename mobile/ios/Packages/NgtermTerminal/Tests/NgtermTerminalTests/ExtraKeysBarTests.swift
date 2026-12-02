@@ -1,8 +1,9 @@
 import NgtermCoreFakes
-@testable import NgtermTerminal
 import SnapshotTesting
 import Testing
 import UIKit
+
+@testable import NgtermTerminal
 
 /// The extra keys' lines by the width they get, how they look, when a touch on them acts, and a composition at the
 /// cursor.
