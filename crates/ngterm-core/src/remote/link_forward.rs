@@ -1,6 +1,6 @@
 //! Loopback web links clicked in a program on another host (upstream's `ControlServer+LinkForward.swift` and
 //! `LinkOpener.forwarding`, #999): a `http://localhost:PORT/…` printed by a remote pane, a scratch running on its
-//! row's origin or an overlay running an origin job names a server on that host, so this machine opens it at the
+//! row's server or origin or an overlay running an origin job names a server on that host, so this machine opens it at the
 //! local end of an ssh forward to that host, once the forward answers, keeping path, query and fragment.
 //!
 //! - One forward per loopback port on a host serves every click on it ([`ForwardKey`]). A remote window's forward

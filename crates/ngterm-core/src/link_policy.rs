@@ -87,7 +87,8 @@ pub enum LinkDisposition {
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum ClickOrigin {
     Pane(Uuid),
-    /// An attached primary or split pane; its printed paths belong to the origin.
+    /// An attached primary or split pane, or a scratch running on the row's server or origin; its printed paths
+    /// belong to that host.
     RemotePane(Uuid),
     Scratch(Uuid),
     Hud,

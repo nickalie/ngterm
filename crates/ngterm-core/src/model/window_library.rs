@@ -129,10 +129,7 @@ impl WindowLibrary {
                 .is_some_and(|remote| remote.binding.catalog_owned)
         } else {
             let pane = pane?;
-            let scratch = clicked
-                .catalog_scratch
-                .map(|mark| mark.identity)
-                .or_else(|| clicked.origin_scratch());
+            let scratch = clicked.host_scratch_identity();
             clicked.remote_presentation()?.binding.remote_pane(pane).is_some() || scratch == Some(pane)
         };
         if !on_origin {

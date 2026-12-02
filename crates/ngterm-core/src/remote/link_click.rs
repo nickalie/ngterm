@@ -170,15 +170,11 @@ impl Core {
             return Err(RemoteLinkRefusal::Hidden);
         }
         // a scratch running on the server or the origin is named by that host's own identity on both sides
-        let origin_scratch = row.and_then(|row| {
-            row.catalog_scratch
-                .map(|mark| mark.identity)
-                .or_else(|| row.origin_scratch())
-        });
+        let host_scratch = row.and_then(crate::model::Session::host_scratch_identity);
         let pane = click
             .pane
             .and_then(|local| {
-                (Some(local) == origin_scratch)
+                (Some(local) == host_scratch)
                     .then_some(local)
                     .or_else(|| presentation.binding.remote_pane(local))
             })

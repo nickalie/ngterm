@@ -54,7 +54,15 @@ impl Session {
     pub(crate) fn mail_scratch_identity(&self) -> Option<Uuid> {
         self.scratch_identity
             .or(self.live_scratch_identity)
-            .or_else(|| self.catalog_scratch.map(|scratch| scratch.identity))
+            .or_else(|| self.host_scratch_identity())
+    }
+
+    /// The scratch that runs on this row's host (upstream's `originScratch`): on a remote window's row the scratch
+    /// its server runs, on another attached row its origin's.
+    #[must_use]
+    pub(crate) fn host_scratch_identity(&self) -> Option<Uuid> {
+        self.catalog_scratch
+            .map(|scratch| scratch.identity)
             .or_else(|| self.origin_scratch())
     }
 }
