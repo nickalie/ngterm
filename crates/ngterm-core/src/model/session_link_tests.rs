@@ -175,6 +175,46 @@ fn session_links_use_remote_ids_for_mapped_panes_and_local_ids_for_scratch_and_l
     );
 }
 
+/// Upstream's `sessionLinkTarget` for a scratch running on its row's origin (#999): its session links name the
+/// origin's sessions, as a mapped pane's do.
+#[test]
+fn a_scratch_running_on_the_origin_uses_the_origins_session_ids() {
+    let mut library = WindowLibrary::seeded("/tmp");
+    let first = library.active_window_id().unwrap();
+    let clicked = row(&mut library, first, Some("box"));
+    bind(&mut library, clicked, Uuid::new_v4(), Some(endpoint("/srv/live")));
+    let scratch = Uuid::new_v4();
+    let state = library
+        .store_for_session_mut(clicked)
+        .unwrap()
+        .session_mut(clicked)
+        .unwrap()
+        .remote_presentation
+        .as_mut()
+        .unwrap();
+    state.layout = Some(crate::remote::frames::PresentationLayout {
+        scratch: Some(scratch),
+        scratch_shown: Some(true),
+        ..crate::remote::frames::PresentationLayout::invalid()
+    });
+    let second = library.new_window(None);
+    let target = row(&mut library, second, Some("box"));
+    let remote_id = Uuid::new_v4();
+    bind(&mut library, target, remote_id, Some(endpoint("/srv/live")));
+    let local = row(&mut library, second, None);
+    let origin = ClickOrigin::RemotePane(clicked);
+    assert_eq!(
+        library.session_link_target(remote_id, origin, Some(scratch)),
+        Some((second, target))
+    );
+    assert_eq!(library.session_link_target(local, origin, Some(scratch)), None);
+    assert_eq!(
+        library.session_link_target(local, origin, Some(Uuid::new_v4())),
+        Some((second, local)),
+        "another identity is no pane of the origin"
+    );
+}
+
 #[test]
 fn session_links_match_one_open_remote_row_with_the_same_host_and_endpoint() {
     let mut library = WindowLibrary::seeded("/tmp");

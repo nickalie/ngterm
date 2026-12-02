@@ -1,4 +1,4 @@
-//! Paths clicked in a pane attached from another machine, opened by that machine (upstream's #923:
+//! Paths clicked in a pane attached from another machine, opened by that machine (upstream's #923 and #999:
 //! `RemoteLinkRefusal.swift`, `AppStore+LinkClickRequest.swift`, `AppStore+ForwardedClick.swift`,
 //! `ControlServer+RemoteLinkClick.swift` and `ControlServer+ForwardedClick.swift`).
 //!
@@ -6,7 +6,9 @@
 //! [`Route::ForwardRemote`]. While this machine presents the session, the origin agreed [`LINK_CLICK_KIND`], nothing
 //! here would hide the page it opens and the clicked pane has an origin twin, the path goes to the origin as typed in a
 //! `link.click` frame with the origin's pane identity ([`Core::forward_remote_link_click`]); this machine never reads or
-//! reveals it. Any other outcome, and the origin's `link.refused` answer, shows a short self-hiding HUD worded here
+//! reveals it. A scratch running on its row's origin (#999) is named by the origin's own scratch identity on both
+//! sides, and the origin resolves its click with the scratch's directory. A loopback web link clicked in a program on
+//! the other host opens through a forward instead ([`super::link_forward`]). Any other outcome, and the origin's `link.refused` answer, shows a short self-hiding HUD worded here
 //! from the refusal's reason and the session's host, or plays the alert sound when a HUD, a cover, a zoomed terminal or
 //! this machine's own hidden page is in the way.
 //!
@@ -58,10 +60,12 @@ pub enum RemoteLinkRefusal {
     NotAPage,
     /// The other machine could not open the page, for a busy slot or a pane led from there.
     NotOpened,
+    /// The port forward that a loopback link clicked here needs to its host did not come up. Never sent.
+    ForwardFailed,
 }
 
 impl RemoteLinkRefusal {
-    pub const ALL: [Self; 8] = [
+    pub const ALL: [Self; 9] = [
         Self::RevealIntent,
         Self::NotPresenter,
         Self::OriginTooOld,
@@ -70,6 +74,7 @@ impl RemoteLinkRefusal {
         Self::NotFound,
         Self::NotAPage,
         Self::NotOpened,
+        Self::ForwardFailed,
     ];
 
     /// The wire value.
@@ -84,6 +89,7 @@ impl RemoteLinkRefusal {
             Self::NotFound => "notFound",
             Self::NotAPage => "notAPage",
             Self::NotOpened => "notOpened",
+            Self::ForwardFailed => "forwardFailed",
         }
     }
 
@@ -104,6 +110,7 @@ impl RemoteLinkRefusal {
             Self::NotFound => format!("no such file on {host}"),
             Self::NotAPage => format!("{host} cannot show this file as a page"),
             Self::NotOpened => format!("{host} could not open the file here"),
+            Self::ForwardFailed => format!("the port forward to {host} failed"),
         }
     }
 }
@@ -160,9 +167,19 @@ impl Core {
         if hidden {
             return Err(RemoteLinkRefusal::Hidden);
         }
+        // a scratch running on the origin is named by the origin's own identity on both sides
+        let origin_scratch = self
+            .library()
+            .store_for_session(click.session)
+            .and_then(|store| store.session(click.session))
+            .and_then(crate::model::Session::origin_scratch);
         let pane = click
             .pane
-            .and_then(|local| presentation.binding.remote_pane(local))
+            .and_then(|local| {
+                (Some(local) == origin_scratch)
+                    .then_some(local)
+                    .or_else(|| presentation.binding.remote_pane(local))
+            })
             .ok_or(RemoteLinkRefusal::PaneNotAttached)?;
         Ok(PresentationLinkClick {
             raw: click.raw.clone(),
@@ -314,14 +331,18 @@ impl Core {
         }
     }
 
-    /// The directory of the pane a forwarded click names, by its identity (upstream's `forwardedClickPane`); `None`
-    /// for one that is neither the session's primary nor its split.
+    /// The directory of the pane or scratch a forwarded click names, by its identity (upstream's
+    /// `forwardedClickPane`); `None` for one that is neither the session's primary, its split nor the scratch its
+    /// layout names.
     fn forwarded_click_cwd(&self, session: Uuid, pane: Uuid) -> Option<String> {
         let found = self.presented_session(session)?;
+        let scratch = super::presentation_layout(found).and_then(|layout| layout.scratch);
         let role = if pane == found.pane_identity {
             StatusPane::Left
         } else if Some(pane) == found.split_pane_identity {
             StatusPane::Right
+        } else if Some(pane) == scratch {
+            StatusPane::Scratch
         } else {
             return None;
         };

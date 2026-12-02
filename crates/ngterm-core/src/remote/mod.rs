@@ -55,6 +55,7 @@ mod held;
 pub mod hub;
 mod layout;
 pub mod link_click;
+pub mod link_forward;
 pub mod not_live;
 pub mod origin;
 pub mod origin_replies;

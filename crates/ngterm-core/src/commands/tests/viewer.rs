@@ -1410,6 +1410,33 @@ fn a_replica_update_keeps_its_slot_hidden() {
     assert!(found.overlay.program_active() && found.pane_overlay(left).is_some());
 }
 
+/// Upstream's `overlayRunsOnOrigin` (#999): an overlay running the origin's job, session-wide or over a pane, names
+/// the origin's host for a loopback link printed in it; this machine's own overlay names none.
+#[test]
+fn only_an_overlay_running_an_origin_job_runs_on_the_origin() {
+    let mut viewer = viewer_with(false);
+    viewer.connect(&json!({}));
+    let session = viewer.session;
+    let left = crate::model::OverlayPane::Left;
+    viewer.frame(overlay_request("WIDE", None, false));
+    viewer.frame(overlay_request("PANE", Some(viewer.origin.0), false));
+    let wide = viewer.session().overlay.generation;
+    let pane = viewer.session().pane_overlay(left).unwrap().generation;
+    let core = &viewer.fixture.core;
+    assert!(core.overlay_runs_on_origin(session, None, wide));
+    assert!(core.overlay_runs_on_origin(session, Some(left), pane));
+    let close = json!({"kind": "overlay.close", "overlay": {"job": "WIDE"}});
+    viewer.frame(close);
+    let response = viewer.fixture.send(
+        Command::Session(ngterm_proto::command::SessionCmd::OverlayOpen),
+        Some(&wire(session)),
+        args(|a| a.command = Some("htop".to_owned())),
+    );
+    assert!(response.ok, "{response:?}");
+    let own = viewer.session().overlay.generation;
+    assert!(!viewer.fixture.core.overlay_runs_on_origin(session, None, own));
+}
+
 // MARK: - layout
 
 #[test]

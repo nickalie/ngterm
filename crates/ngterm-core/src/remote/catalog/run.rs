@@ -407,6 +407,7 @@ impl Core {
             if let Some(mut run) = self.remote.viewer.catalogs.remove(&window) {
                 run.close(&self.remote.runner);
             }
+            self.stop_link_forwards(window);
         }
         for window in open {
             if !self.remote.viewer.catalogs.contains_key(&window) {
@@ -566,6 +567,7 @@ impl Core {
         if let Some(mut run) = self.remote.viewer.catalogs.remove(&window) {
             run.close(&self.remote.runner);
         }
+        self.stop_link_forwards(window);
         self.open_window(other);
         self.request_window(WindowRequest::Raise(other));
         self.take_frontmost(other);

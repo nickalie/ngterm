@@ -148,6 +148,24 @@ fn a_relative_path_resolves_against_the_clicked_panes_own_directory() {
     );
 }
 
+/// Upstream's `aForwardedClickNamesTheScratchDaemonByItsOwnDirectory` (#999): a click in the scratch the layout names
+/// resolves against the scratch's own directory.
+#[test]
+fn a_click_in_the_scratch_resolves_against_the_scratchs_own_directory() {
+    let (mut origin, files) = origin();
+    let scratch = Uuid::new_v4();
+    let session = origin.session();
+    let found = origin.fixture().store_mut().unwrap().session_mut(session).unwrap();
+    found.live_scratch_identity = Some(scratch);
+    found.scratch_cwd = Some(files.path("split"));
+    click(&mut origin, "src/main.py:7", scratch, "overlay");
+    assert_eq!(
+        requests(&origin)[0]["page"]["source"]["text"],
+        json!({"path": files.path("split/src/main.py"), "line": 7})
+    );
+    assert!(refusals(&origin).is_empty());
+}
+
 /// Upstream's `testThePageTakesTheSizeTheClickersModeNames` and `testABrowserModeClickOpensAtNinetyFivePercent`: browser mode shows the page at 95%, an overlay mode at its size.
 #[test]
 fn the_page_size_follows_the_mode_the_click_carried() {
@@ -385,6 +403,44 @@ fn a_presenters_click_travels_with_the_origins_pane_identity() {
     );
     assert_eq!(hud_message(&mut viewer), None);
     assert!(viewer.fixture.core.take_status_sounds().is_empty());
+}
+
+/// Upstream's `aClickInAScratchRunningOnTheOriginTravelsWithTheScratchIdentity` (#999): the origin's scratch identity
+/// names it on both sides, and an origin without the kind still refuses it.
+#[test]
+fn a_click_in_a_scratch_running_on_the_origin_travels_with_the_scratch_identity() {
+    let scratch = Uuid::new_v4();
+    for (kinds, reason) in [
+        (vec!["status", "hud", "layout", LINK_CLICK_KIND], None),
+        (vec!["status", "hud", "layout"], Some(RemoteLinkRefusal::OriginTooOld)),
+    ] {
+        let mut viewer = presenting(&kinds);
+        let (left, _) = local_panes(&viewer);
+        viewer.frame(
+            json!({"kind": "layout", "layout": {"panes": [wire(viewer.origin.0), wire(viewer.origin.1)],
+            "primary": wire(viewer.origin.0), "axis": "vertical", "shown": true,
+            "scratch": wire(scratch), "scratchShown": true}}),
+        );
+        assert_eq!(viewer.session().origin_scratch(), Some(scratch));
+        forward(&mut viewer, "src/a.py:3", Some(scratch), false);
+        match reason {
+            None => {
+                assert_eq!(
+                    viewer.sent("link.click")[0]["link"],
+                    json!({"raw": "src/a.py:3", "pane": wire(scratch), "mode": "overlay75"})
+                );
+                forward(&mut viewer, "src/a.py:3", Some(left), false);
+                assert_eq!(
+                    viewer.sent("link.click")[1]["link"]["pane"],
+                    json!(wire(viewer.origin.0))
+                );
+            }
+            Some(reason) => {
+                assert!(viewer.sent("link.click").is_empty());
+                assert_eq!(hud_message(&mut viewer), Some(reason.message("origin")));
+            }
+        }
+    }
 }
 
 /// Upstream's `testAClickThatCannotTravelSendsNothing` and `eachReasonAClickCannotTravelIsNamed`: a mirror, an origin without the kind, the reveal chord

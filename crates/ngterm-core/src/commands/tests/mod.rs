@@ -33,6 +33,7 @@ mod held_interactions;
 mod hooks;
 mod hud;
 mod keymap;
+mod link_forwards;
 mod live;
 mod live_capture;
 mod live_scratch;

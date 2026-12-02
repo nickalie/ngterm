@@ -11,6 +11,7 @@ use std::path::{Path, PathBuf};
 use ngterm_core::html::HtmlSource;
 use ngterm_core::link_policy::{self, ClickIntent, ClickOrigin, Route};
 use ngterm_core::persist::settings::LinkOpenMode;
+use ngterm_core::remote::link_forward::LinkUse;
 use uuid::Uuid;
 
 use super::{AppState, post};
@@ -41,17 +42,56 @@ impl Document {
     }
 }
 
+/// Who ran the clicked program: the clicked pane's identity, which a remote pane's forwarded click names, and the
+/// row whose host runs the program, whose loopback a web link then names.
+#[derive(Debug, Clone, Copy, Default)]
+struct Clicked {
+    pane: Option<Uuid>,
+    remote: Option<Uuid>,
+}
+
+/// The address a web route opens and how.
+fn web_use(route: &Route) -> Option<(&str, LinkUse)> {
+    match route {
+        Route::Browser(url) => Some((url, LinkUse::Browser)),
+        Route::Overlay {
+            url,
+            session,
+            size_percent,
+        } => Some((
+            url,
+            LinkUse::Overlay {
+                session: *session,
+                size_percent: *size_percent,
+            },
+        )),
+        _ => None,
+    }
+}
+
 impl AppState {
     /// A link clicked in a terminal with no directory of its own to resolve a relative link against (a HUD, a program
     /// overlay, the quick terminal): [`Self::follow_link_at`].
     pub fn follow_link(&mut self, raw: &str, origin: ClickOrigin, intent: ClickIntent) {
-        self.follow_link_at(raw, origin, None, intent, None);
+        self.follow_link_at(raw, origin, None, intent, Clicked::default());
+    }
+
+    /// A link clicked in a program overlay of `session`: one running a job of the session's origin
+    /// ([`ngterm_core::Core::overlay_runs_on_origin`]) opens a loopback address on that host.
+    pub fn follow_overlay_link(&mut self, raw: &str, session: Uuid, runs_on_origin: bool, intent: ClickIntent) {
+        let clicked = Clicked {
+            pane: None,
+            remote: runs_on_origin.then_some(session),
+        };
+        self.follow_link_at(raw, ClickOrigin::ProgramOverlay, None, intent, clicked);
     }
 
     /// A link clicked in a session's pane or scratch terminal: a detected link (`LinkKind::Url`) resolves a relative
     /// path against the local pane's reported directory, or the scratch's start or reported directory.
     /// An OSC 8 URI stays as written. A remote pane's paths name files on the origin, which opens them for this machine
-    /// ([`ngterm_core::remote::link_click`]).
+    /// ([`ngterm_core::remote::link_click`]), and so do those of a scratch running on its row's origin, which its
+    /// clicks name by the origin's identity. A loopback web link clicked in a program on another host opens through a
+    /// forward to that host ([`ngterm_core::remote::link_forward`]).
     pub fn follow_pane_link(
         &mut self,
         raw: &str,
@@ -72,8 +112,13 @@ impl AppState {
             return;
         };
         let scratch = role == ngterm_core::model::StatusPane::Scratch;
+        // an attached row's scratch running on its origin carries the row's own key, and the origin's identity
+        let origin_scratch = found
+            .catalog_scratch
+            .filter(|_| scratch && found.origin_scratch_client.is_some())
+            .map(|mark| mark.identity);
         let remote = found.remote_host_for(role).is_some();
-        let origin = if scratch {
+        let origin = if scratch && origin_scratch.is_none() {
             ClickOrigin::Scratch(session)
         } else if remote {
             ClickOrigin::RemotePane(session)
@@ -83,13 +128,16 @@ impl AppState {
         let pane = match role {
             ngterm_core::model::StatusPane::Left => Some(found.pane_identity),
             ngterm_core::model::StatusPane::Right => found.split_pane_identity,
-            ngterm_core::model::StatusPane::Scratch => None,
+            ngterm_core::model::StatusPane::Scratch => origin_scratch,
         };
+        // a remote window's scratch runs on its server, which forwards none of its links
+        let runs_remotely = if scratch { origin_scratch.is_some() } else { remote };
         let peer = found
             .remote_presentation()
             .filter(|remote| {
                 (scratch && remote.binding.catalog_owned)
-                    || pane.is_some_and(|pane| remote.binding.remote_pane(pane).is_some())
+                    || pane
+                        .is_some_and(|pane| remote.binding.remote_pane(pane).is_some() || Some(pane) == origin_scratch)
             })
             .and_then(|_| found.remote_peer());
         let id = link_policy::session_link(raw, ngterm_core::remote::peer::RemotePeer::Ngterm)
@@ -115,19 +163,22 @@ impl AppState {
                 }
             })
             .flatten();
-        self.follow_link_at(raw, origin, cwd.as_deref(), intent, pane);
+        let clicked = Clicked {
+            pane,
+            remote: runs_remotely.then_some(session),
+        };
+        self.follow_link_at(raw, origin, cwd.as_deref(), intent, clicked);
     }
 
     /// Carries out a clicked link (upstream's `LinkOpener.follow`): the route under the link-open setting, or under
     /// browser mode for the browser chord; the candidates [`link_policy::locations`] offers are stat'ed on a worker.
-    /// `pane` is the clicked pane's identity, which a remote pane's forwarded click names.
     fn follow_link_at(
         &mut self,
         raw: &str,
         origin: ClickOrigin,
         cwd: Option<&str>,
         intent: ClickIntent,
-        pane: Option<Uuid>,
+        clicked: Clicked,
     ) {
         let mode = if intent == ClickIntent::Browser {
             LinkOpenMode::Browser
@@ -142,14 +193,14 @@ impl AppState {
                 let click = ngterm_core::remote::link_click::RemoteLinkClick {
                     raw,
                     session,
-                    pane,
+                    pane: clicked.pane,
                     mode,
                 };
                 self.core.forward_remote_link_click(&click, reveal);
                 self.settle();
                 return;
             }
-            self.carry_out(raw, route, reveal);
+            self.carry_out(raw, route, reveal, clicked.remote);
             return;
         }
         let poster = self.poster.clone();
@@ -162,15 +213,23 @@ impl AppState {
                 if state.quitting {
                     return;
                 }
-                state.carry_out(&raw, route, reveal);
+                state.carry_out(&raw, route, reveal, clicked.remote);
             });
         });
     }
 
-    /// Does what `route` says; with `reveal`, a local route's file is revealed instead (upstream's `carryOut`).
-    fn carry_out(&mut self, raw: &str, route: Route, reveal: bool) {
+    /// Does what `route` says; with `reveal`, a local route's file is revealed instead (upstream's `carryOut`). A web
+    /// route clicked in a program on row `remote`'s host reaches a loopback address there through a forward.
+    fn carry_out(&mut self, raw: &str, route: Route, reveal: bool, remote: Option<Uuid>) {
         if reveal && let Some(file) = route.local_file() {
             self.frontend.reveals.push(file.to_path_buf());
+            return;
+        }
+        if let Some(row) = remote
+            && let Some((url, then)) = web_use(&route)
+            && self.core.forward_loopback_link(row, url, then)
+        {
+            self.settle();
             return;
         }
         let log = route.opens_as_log();

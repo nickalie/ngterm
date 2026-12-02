@@ -27,6 +27,7 @@ use crate::persist::LibraryPersistence;
 use crate::remote::catalog::{CatalogState, ConnectionNotice, RemoteWindowStrip};
 use crate::remote::catalog::{RemoteWindowViewState, SessionView};
 use crate::remote::frames::PresentationLayout;
+use crate::remote::link_forward::LinkUse;
 use crate::remote::tree::{RemoteCommandResult, RemoteCommandRunner};
 use crate::remote::viewer_run::readable;
 use crate::sidebar_actions::SidebarAction;
@@ -520,6 +521,37 @@ fn a_removed_session_loses_its_row_and_an_added_one_gains_one() {
         remote.fixture.core.library().recent_closed_items().is_empty(),
         "a row the server removed is no close of this machine's"
     );
+}
+
+/// Upstream's `testAServerWindowRowForwardsOnItsPoolUntilTheWindowCloses` (#999): a loopback link clicked in a remote
+/// window's row opens through the window's forward to that port, which a row leaving keeps and the window's close ends.
+#[test]
+fn a_remote_window_shares_one_link_forward_per_port_until_it_closes() {
+    let mut remote = Remote::opened(&server_version());
+    let launcher = Rc::new(super::link_forwards::Launcher::default());
+    remote.fixture.core.set_page_helper_launcher(launcher.clone());
+    let (a, b) = (session("a"), session("b"));
+    let w = Uuid::new_v4();
+    remote.snapshot(snapshot(vec![workspace(w, "w", vec![a.clone(), b.clone()])]));
+    let core = &mut remote.fixture.core;
+    assert!(core.forward_loopback_link(a.id(), "http://localhost:3000/a", LinkUse::Browser));
+    let key = launcher.launches.borrow()[0].key;
+    let permits = Arc::clone(&launcher.launches.borrow()[0].permits);
+    assert!(permits.try_take());
+    core.page_helper_line(key, crate::remote::page_tunnel::READY_LINE.as_bytes());
+    assert_eq!(core.take_link_urls().len(), 1);
+    assert!(launcher.launches.borrow()[0].argv.iter().any(|word| word == "box"));
+
+    remote.delta(1, CatalogChange::SessionRemoved(a.id()));
+    let core = &mut remote.fixture.core;
+    assert!(core.forward_loopback_link(b.id(), "http://localhost:3000/b", LinkUse::Browser));
+    assert_eq!(core.take_link_urls().len(), 1, "the window's forward answers at once");
+    assert_eq!(launcher.launches.borrow().len(), 1);
+    assert!(!launcher.launches.borrow()[0].stopped.stopped());
+
+    core.close_window(remote.window);
+    core.commit();
+    assert!(launcher.launches.borrow()[0].stopped.stopped());
 }
 
 #[test]

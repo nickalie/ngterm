@@ -535,6 +535,7 @@ impl AppState {
         for action in self.core.take_frontend_actions() {
             self.frontend_action(action);
         }
+        self.frontend.open_urls.extend(self.core.take_link_urls());
         crate::keymap_dispatch::sync(&self.core, &self.poster);
         self.take_alerts();
         if let Some(watcher) = &mut self.remotes_watcher {

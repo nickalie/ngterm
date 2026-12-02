@@ -359,11 +359,33 @@ pub(crate) struct ReplicaPages {
 }
 
 impl ReplicaPages {
-    /// The ports this machine's forwards listen on, pending ones included: their ssh may not have bound yet.
-    fn forward_ports(&self) -> Vec<u16> {
+    /// The ports this machine's page forwards listen on, pending ones included: their ssh may not have bound yet.
+    pub(super) fn forward_ports(&self) -> Vec<u16> {
         let pending = self.pending.values().map(|pending| &pending.tunnel);
         let live = self.records.values().filter_map(|record| record.tunnel.as_ref());
         pending.chain(live).map(|tunnel| tunnel.plan.local_port).collect()
+    }
+}
+
+/// A helper started for no page's channel (a forward): its key, its link and the permits its lines take.
+pub(super) struct StartedHelper {
+    pub(super) key: HelperKey,
+    pub(super) link: Box<dyn ChannelLink>,
+    pub(super) permits: Arc<Permits>,
+}
+
+impl ReplicaPages {
+    /// Starts a helper that is no page's channel (a forward), under a key of its own.
+    pub(super) fn launch_helper(&mut self, argv: &[String]) -> Result<StartedHelper, String> {
+        let launcher = self.launcher.clone().ok_or(NO_HELPER)?;
+        self.launches += 1;
+        let key = HelperKey {
+            page: Uuid::new_v4(),
+            launch: self.launches,
+        };
+        let permits = ReplicaChannel::permits();
+        let link = launcher.launch(argv, key, Arc::clone(&permits))?;
+        Ok(StartedHelper { key, link, permits })
     }
 }
 
@@ -713,19 +735,11 @@ impl Core {
             .ok()
             .and_then(|url| url.port_or_known_default())
             .ok_or(INVALID_URL)?;
-        let held = self.remote.viewer.pages.forward_ports();
+        let held = self.held_forward_ports();
         let port = forward_port(target, held).map_err(|error| format!("no port for the page's forward: {error}"))?;
         let plan = TunnelPlan::new(address, port).ok_or(INVALID_URL)?;
         let argv = super::ssh::tunnel_command(&host, &plan).map_err(|_| ORIGIN_UNREACHABLE.to_owned())?;
-        let pages = &mut self.remote.viewer.pages;
-        let launcher = pages.launcher.clone().ok_or(NO_HELPER)?;
-        pages.launches += 1;
-        let key = HelperKey {
-            page: Uuid::new_v4(),
-            launch: pages.launches,
-        };
-        let permits = ReplicaChannel::permits();
-        let link = launcher.launch(&argv, key, Arc::clone(&permits))?;
+        let StartedHelper { key, link, permits } = self.remote.viewer.pages.launch_helper(&argv)?;
         let tunnel = Tunnel {
             key,
             link,
@@ -1437,7 +1451,7 @@ impl Core {
 
     /// One line the helper `key` read, holding the permit its reader took; commit afterwards.
     pub fn page_helper_line(&mut self, key: HelperKey, line: &[u8]) {
-        if self.tunnel_line(key, line) {
+        if self.tunnel_line(key, line) || self.link_forward_line(key, line) {
             return;
         }
         let Some(helper) = self.page_link(key.page).filter(|helper| helper.key == key) else {
@@ -1449,7 +1463,7 @@ impl Core {
 
     /// The helper `key` ended with `reason`: the channel closes, and the page with it; commit afterwards.
     pub fn page_helper_closed(&mut self, key: HelperKey, reason: &str) {
-        if self.tunnel_closed(key, reason) {
+        if self.tunnel_closed(key, reason) || self.link_forward_closed(key, reason) {
             return;
         }
         let Some(link) = self.page_link(key.page).filter(|link| link.key == key) else {

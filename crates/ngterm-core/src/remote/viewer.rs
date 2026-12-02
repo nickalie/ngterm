@@ -154,6 +154,8 @@ pub(crate) struct ViewerRuntime {
     pub(crate) catalog_picks: Vec<super::catalog::menu::CatalogPick>,
     /// The pages origins handed to this machine ([`super::replica_page`]).
     pub(crate) pages: super::replica_page::ReplicaPages,
+    /// The forwards loopback links clicked in programs on other hosts open through ([`super::link_forward`]).
+    pub(crate) link_forwards: super::link_forward::LinkForwards,
     /// Each remote pane's held exit joined with its origin's respawns ([`super::respawn`]).
     pub(crate) respawns: super::respawn::RemoteRespawnBook,
     /// The GUI's remote companions being created ([`super::companions`]).
@@ -436,24 +438,15 @@ impl Core {
     /// pane after a swap or none after a promotion (as `pane_overlay_exited`). Whether anything changed; commit
     /// afterwards.
     pub fn replica_overlay_held(&mut self, session: Uuid, pane: Option<OverlayPane>, generation: u64) -> bool {
-        let identity = match pane {
-            Some(_) => match self.library().held_session(session).and_then(|found| {
-                found
-                    .pane_overlays
-                    .pane_of(generation)
-                    .and_then(|role| found.overlay_pane_identity(role))
-            }) {
-                Some(identity) => Some(identity),
-                None => return false,
-            },
-            None => None,
-        };
-        let Some(replicas) = self.remote.viewer.replicas.get_mut(&session) else {
+        let Some(index) = self.replica_overlay_at(session, pane, generation) else {
             return false;
         };
-        let Some(replica) = replicas
-            .iter_mut()
-            .find(|replica| replica.generation == generation && replica.pane == identity)
+        let Some(replica) = self
+            .remote
+            .viewer
+            .replicas
+            .get_mut(&session)
+            .and_then(|replicas| replicas.get_mut(index))
         else {
             return false;
         };
@@ -482,6 +475,34 @@ impl Core {
         }
     }
 
+    /// Where among `session`'s replicas the overlay at `generation` is: the session-wide slot's, or a pane overlay's
+    /// when `pane` is set, its pane found from its generation, since the role the frontend captured at mount names the
+    /// other pane after a swap or none after a promotion.
+    fn replica_overlay_at(&self, session: Uuid, pane: Option<OverlayPane>, generation: u64) -> Option<usize> {
+        let identity = match pane {
+            Some(_) => Some(self.library().held_session(session).and_then(|found| {
+                found
+                    .pane_overlays
+                    .pane_of(generation)
+                    .and_then(|role| found.overlay_pane_identity(role))
+            })?),
+            None => None,
+        };
+        self.remote
+            .viewer
+            .replicas
+            .get(&session)?
+            .iter()
+            .position(|replica| replica.generation == generation && replica.pane == identity)
+    }
+
+    /// Whether the overlay terminal at `generation` of `session` (a pane overlay's when `pane` is set) runs a job of
+    /// the session's origin (upstream's `overlayRunsOnOrigin`), so a loopback address it prints names that host.
+    #[must_use]
+    pub fn overlay_runs_on_origin(&self, session: Uuid, pane: Option<OverlayPane>, generation: u64) -> bool {
+        self.replica_overlay_at(session, pane, generation).is_some()
+    }
+
     /// A row leaving (soft close, close, window removal) closes every replica overlay and page its origin handed over,
     /// and the origin hears `overlay.closed` while the stream is still up, so an undo brings none of them back (the
     /// replica half of upstream's `releaseLeavingSession`; its replica ask is cancelled with the session's ask). Its
@@ -489,6 +510,7 @@ impl Core {
     /// stream ends, handing them to the next presenter; an older one hears `page.closed` while the stream is still up.
     pub(super) fn release_leaving_row(&mut self, session: Uuid) {
         self.close_replica_pages(session);
+        self.release_link_forwards(session);
         self.sync_pages();
         let jobs: Vec<String> = self
             .remote

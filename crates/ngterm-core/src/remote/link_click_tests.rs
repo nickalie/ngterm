@@ -41,6 +41,11 @@ fn each_refusal_reads_back_and_names_the_host() {
             "notOpened",
             "box could not open the file here",
         ),
+        (
+            RemoteLinkRefusal::ForwardFailed,
+            "forwardFailed",
+            "the port forward to box failed",
+        ),
     ];
     assert_eq!(expected.len(), RemoteLinkRefusal::ALL.len());
     for (reason, raw, message) in expected {

@@ -34,7 +34,6 @@ use gpui_kit::{
     Subscription, Window, div, point, px,
 };
 use ngterm_core::keymap::SurfaceOwner;
-use ngterm_core::link_policy::ClickOrigin;
 use ngterm_core::model::{BackgroundWatermark, OverlayPane, Session, WatermarkKind};
 use ngterm_core::overlay_capture::{self, OverlayLaunchContext, SurfaceProgram};
 use ngterm_core::pane_env::{self, SessionPane};
@@ -692,7 +691,8 @@ impl Route {
             TerminalEvent::OpenUrl { url, intent, .. } => {
                 let (url, intent) = (url.clone(), *intent);
                 post(&self.poster, move |state: &mut AppState| {
-                    state.follow_link(&url, ClickOrigin::ProgramOverlay, intent);
+                    let runs_on_origin = state.core.overlay_runs_on_origin(session, pane, generation);
+                    state.follow_overlay_link(&url, session, runs_on_origin, intent);
                 });
             }
             _ => {}

@@ -417,6 +417,13 @@ Upstream's `status.clear` and `status.seen` (#999), a clear or a seen made on th
 under its own reset rules, are what a desktop presenter sends (`remote/status_clear.rs`). The phones keep this build's
 `pane.input` for their keys, from a mirror too, and an origin that lists both kinds takes both.
 
+Upstream's loopback link forward (#999), a `localhost` web link clicked in a program on another host opened at the
+local end of an ssh forward, runs each forward as its own ssh (`remote/link_forward.rs`, on the page tunnel's helper),
+where upstream runs a server window's forward on that window's shared connection: Windows' OpenSSH shares no
+connections. The sharing is upstream's: one forward per loopback port on a server window until the window closes, and
+one per port on a host for its attached rows, ended with the last row. The forward listens on 127.0.0.1, on the
+origin's own port when it is free here, as the page tunnel does.
+
 ## Release behavior at v0.40.0
 
 The [parity notes](../../docs/development.md#parity) describe the user-facing additions. Their observable contracts are:

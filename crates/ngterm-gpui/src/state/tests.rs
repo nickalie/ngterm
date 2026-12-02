@@ -3427,6 +3427,170 @@ fn a_path_clicked_in_an_attached_pane_is_forwarded_and_never_opened_here() {
     }
 }
 
+/// The forwards the core starts for loopback links, as the helper launcher sees them; none runs a process.
+#[derive(Default)]
+struct LinkForwards(RefCell<Vec<(Vec<String>, ngterm_core::remote::replica_page::HelperKey)>>);
+
+struct NoHelper;
+
+impl ngterm_core::remote::page_channel::ChannelLink for NoHelper {
+    fn send(&self, _line: Vec<u8>) -> bool {
+        true
+    }
+
+    fn stop(&self) {}
+}
+
+impl ngterm_core::remote::replica_page::PageHelperLauncher for LinkForwards {
+    fn launch(
+        &self,
+        argv: &[String],
+        key: ngterm_core::remote::replica_page::HelperKey,
+        _permits: Arc<ngterm_core::remote::page_channel::Permits>,
+    ) -> Result<Box<dyn ngterm_core::remote::page_channel::ChannelLink>, String> {
+        self.0.borrow_mut().push((argv.to_vec(), key));
+        Ok(Box::new(NoHelper))
+    }
+}
+
+/// A state with an attached row of `box`, its scratch running on the origin, and a remote window's scratch beside it.
+fn state_with_remote_programs() -> (AppState, Rc<LinkForwards>, Uuid, Uuid) {
+    let (mut state, window, _) = state_with_terminal();
+    let forwards = Rc::new(LinkForwards::default());
+    state.core.set_page_helper_launcher(forwards.clone());
+    let store = state.core.library_mut().store_mut(window).unwrap();
+    let row = remote_link_row(
+        store,
+        "remote",
+        Uuid::new_v4(),
+        ngterm_core::remote::peer::RemotePeer::Ngterm,
+    );
+    let found = store.session_mut(row).unwrap();
+    found.scratch_surface.replace(Box::new(FakeSurface::new("scratch")));
+    found.catalog_scratch = Some(ngterm_core::model::CatalogScratchMark {
+        identity: Uuid::new_v4(),
+        shown: true,
+    });
+    found.origin_scratch_client = Some(Uuid::new_v4());
+    let server = remote_link_row(
+        store,
+        "server",
+        Uuid::new_v4(),
+        ngterm_core::remote::peer::RemotePeer::Ngterm,
+    );
+    let found = store.session_mut(server).unwrap();
+    found
+        .scratch_surface
+        .replace(Box::new(FakeSurface::new("server-scratch")));
+    found.catalog_scratch = Some(ngterm_core::model::CatalogScratchMark {
+        identity: Uuid::new_v4(),
+        shown: true,
+    });
+    let _ = state.take_frontend_work();
+    (state, forwards, row, server)
+}
+
+/// Upstream's `LinkOpener.forwarding` (#999): a loopback link printed by a program on the row's host (a remote pane, a
+/// scratch on its origin) opens at the local end of a forward to that host once it answers, keeping its path.
+#[test]
+fn a_loopback_link_from_a_program_on_another_host_opens_through_a_forward() {
+    use ngterm_app::page_channel::PageHelperOwner as _;
+    let (mut state, forwards, row, _) = state_with_remote_programs();
+    for token in ["remote", "scratch"] {
+        state.follow_pane_link(
+            "http://localhost:5173/board?run=3#top",
+            row,
+            token,
+            ClickIntent::Browser,
+            crate::terminal::LinkKind::Url,
+        );
+    }
+    state.join_link_work();
+    assert!(
+        state.take_frontend_work().open_urls.is_empty(),
+        "nothing opens before the forward answers"
+    );
+    let (argv, key) = forwards.0.borrow()[0].clone();
+    assert_eq!(forwards.0.borrow().len(), 1, "one forward per port");
+    assert!(argv.iter().any(|word| word == "box"), "{argv:?}");
+    let forward = &argv[argv.iter().position(|word| word == "-L").unwrap() + 1];
+    let port = forward.split(':').nth(1).unwrap();
+
+    state.page_helper_line(key, ngterm_core::remote::page_tunnel::READY_LINE.as_bytes());
+
+    let url = format!("http://127.0.0.1:{port}/board?run=3#top");
+    assert_eq!(state.take_frontend_work().open_urls, [url.clone(), url]);
+}
+
+/// What runs on this machine, or on a remote window's server, opens a loopback link as typed.
+#[test]
+fn a_loopback_link_from_a_program_here_or_on_a_server_scratch_opens_as_typed() {
+    let (mut state, forwards, _, server) = state_with_remote_programs();
+    let window = state.core.library().active_window_id().unwrap();
+    let local = state
+        .core
+        .library()
+        .store(window)
+        .unwrap()
+        .sessions()
+        .next()
+        .unwrap()
+        .id();
+    for (session, token) in [(local, "T"), (server, "server-scratch")] {
+        state.follow_pane_link(
+            "http://localhost:5173/",
+            session,
+            token,
+            ClickIntent::Browser,
+            crate::terminal::LinkKind::Url,
+        );
+        state.join_link_work();
+        assert_eq!(
+            state.take_frontend_work().open_urls,
+            ["http://localhost:5173/"],
+            "{token}"
+        );
+    }
+    assert!(forwards.0.borrow().is_empty());
+}
+
+/// Upstream's `linkClickRemoteSession` for an overlay: one running the origin's job forwards a loopback link, this
+/// machine's own opens it as typed.
+#[test]
+fn an_overlay_running_an_origin_job_forwards_a_loopback_link() {
+    let (mut state, forwards, row, _) = state_with_remote_programs();
+    state.follow_overlay_link("http://localhost:8080/", row, false, ClickIntent::Browser);
+    assert_eq!(state.take_frontend_work().open_urls, ["http://localhost:8080/"]);
+    state.follow_overlay_link("http://localhost:8080/", row, true, ClickIntent::Browser);
+    assert!(state.take_frontend_work().open_urls.is_empty());
+    assert_eq!(forwards.0.borrow().len(), 1);
+}
+
+/// A path clicked in a scratch running on the origin goes to the origin as an attached pane's does, never opened or
+/// revealed here.
+#[test]
+fn a_path_clicked_in_an_origin_scratch_is_forwarded_and_never_opened_here() {
+    let (mut state, _, row, _) = state_with_remote_programs();
+    let directory = tempfile::tempdir().unwrap();
+    std::fs::write(directory.path().join("notes.md"), "# notes").unwrap();
+    let path = directory.path().join("notes.md").to_string_lossy().into_owned();
+    state.follow_pane_link(
+        &path,
+        row,
+        "scratch",
+        ClickIntent::Normal,
+        crate::terminal::LinkKind::Url,
+    );
+    state.join_link_work();
+    let work = state.take_frontend_work();
+    assert_eq!(
+        work.sounds,
+        ["default"],
+        "the row is not presented, so the click is refused"
+    );
+    assert!(work.reveals.is_empty() && work.open_urls.is_empty());
+}
+
 #[test]
 fn a_followers_poll_leaves_the_windows_alone_and_a_command_does_not() {
     let mut state = AppState::new(core(WindowLibrary::seeded("/home/u"), None));
