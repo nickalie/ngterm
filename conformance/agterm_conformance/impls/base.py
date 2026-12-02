@@ -1228,7 +1228,7 @@ def find_headless_leftovers(runtime_dir: str) -> list[tuple[int, str, str]]:
     marker = f"XDG_RUNTIME_DIR={runtime_dir}"
     return [
         (pid, name, command)
-        for pid, name, command, words in _processes()
+        for pid, name, command, words in processes()
         if name.startswith(HEADLESS_HELPERS) and marker in words
     ]
 
@@ -1708,12 +1708,12 @@ def find_leftovers(live_dir: str, vocabulary: Vocabulary = LIVE) -> list[tuple[i
     if vocabulary.server is not None:
         return [
             (pid, name, command)
-            for pid, name, command, words in _processes()
+            for pid, name, command, words in processes()
             if marker in words or serves_namespace(words, live_dir, vocabulary.server)
         ]
     return [
         (pid, name, command)
-        for pid, name, command, words in _processes()
+        for pid, name, command, words in processes()
         if name in vocabulary.daemon_names
         and (marker in words or (vocabulary.hosts is not None and vocabulary.hosts(words, live_dir)))
     ]
@@ -1745,7 +1745,7 @@ def session_servers(live_dir: str, vocabulary: Vocabulary = LIVE) -> list[int]:
     if server is None:
         return []
     return [
-        pid for pid, name, _, words in _processes()
+        pid for pid, name, _, words in processes()
         if program_name(name) == server and serves_namespace(words, live_dir, server)
     ]
 
@@ -1805,11 +1805,6 @@ def _darwin_pidpath(pid: int) -> str | None:
 def processes() -> Iterable[tuple[int, str, str, list[str]]]:
     """(pid, program name, command, words) for every readable process: the words are its argv, then its environment
     where the OS lets another process read it (not on Windows)."""
-    return _processes()
-
-
-def _processes() -> Iterable[tuple[int, str, str, list[str]]]:
-    """(pid, program name, command, argv and environ words) for every readable process."""
     if WINDOWS:
         yield from _windows_processes()
     elif os.path.isdir("/proc/self"):

@@ -1340,7 +1340,7 @@ def test_leftover_check_under_a_session_server_finds_its_server_and_every_proces
         (6, "zmx", "f", ["zmx", f"ZMX_DIR={mine}"]),
         (7, "ngterm-session", "g", ["/x/ngterm-session", "server", mine, "--handoff-import", "c", "t"]),
     ]
-    monkeypatch.setattr(base, "_processes", lambda: iter(rows))
+    monkeypatch.setattr(base, "processes", lambda: iter(rows))
     # an update's replacement server counts too: its argv starts the same
     assert [pid for pid, *_ in find_leftovers(mine, LIVE)] == [1, 3, 4, 7]
     assert base.serves_namespace(["/a b/ngterm-session", "server", mine], mine, "ngterm-session")
@@ -1369,7 +1369,7 @@ def test_leftover_check_finds_a_session_host_by_its_host_argv(monkeypatch: pytes
         (2, "agterm-session-host", "b", ["/x/agterm-session-host", "host", other]),
         (3, "agterm-session-host", "c", ["/x/agterm-session-host", "client", mine]),
     ]
-    monkeypatch.setattr(base, "_processes", lambda: iter(rows))
+    monkeypatch.setattr(base, "processes", lambda: iter(rows))
     assert [pid for pid, *_ in find_leftovers(mine, UPSTREAM)] == [1]
     assert hosts_session_directory(["/a b/agterm-session-host", "host", mine], mine)
     assert not hosts_session_directory(["/x/agterm-session-host", "host"], mine)
