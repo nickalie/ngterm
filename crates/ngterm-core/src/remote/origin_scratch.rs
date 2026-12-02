@@ -13,7 +13,7 @@ use uuid::Uuid;
 
 use super::attached::{AttachedForward, AttachedOrigin};
 use super::attached_route::FollowUp;
-use super::ssh::{PaneLabel, attach_pane_command};
+use super::ssh::attach_pane_command;
 use crate::Core;
 use crate::live::lead::LeadAttachment;
 use crate::model::{CatalogScratchMark, Session};
@@ -131,11 +131,7 @@ impl Core {
     fn origin_scratch_attach(&mut self, origin: &AttachedOrigin, identity: Uuid, client: Uuid) -> String {
         let lead = LeadAttachment::new(false);
         let daemon = origin.scratch_daemon(identity);
-        let label = PaneLabel {
-            session: "scratch",
-            pane: "left",
-        };
-        match attach_pane_command(&origin.host, &origin.endpoint, &daemon, label, Some(&lead)) {
+        match attach_pane_command(&origin.host, &origin.endpoint, &daemon, Some(&lead)) {
             Ok(command) => {
                 self.live.leads.begin(client, lead, false);
                 command
@@ -193,12 +189,8 @@ impl Core {
         if listed != Some(mark.identity) || !row.scratch_surface.is_present() {
             return false;
         }
-        let label = PaneLabel {
-            session: "scratch",
-            pane: "left",
-        };
         let daemon = origin.scratch_daemon(mark.identity);
-        let Ok(command) = attach_pane_command(&origin.host, &origin.endpoint, &daemon, label, Some(&lead)) else {
+        let Ok(command) = attach_pane_command(&origin.host, &origin.endpoint, &daemon, Some(&lead)) else {
             return false;
         };
         let env = crate::attach_bridge::launch_nonce(&origin.endpoint, &lead)
