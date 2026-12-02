@@ -224,7 +224,21 @@ impl PresentationLink for ProcessLink {
             process.stop();
         }
     }
+
+    /// Closes stdin and waits for the bridge to end on it, so ssh delivers the last lines; the stop ends it at `until`.
+    fn finish(&self, until: Instant) {
+        if self.stopped.get() {
+            return;
+        }
+        self.stdin.close();
+        while !self.reaped.load(Ordering::SeqCst) && Instant::now() < until {
+            std::thread::sleep(FINISH_POLL);
+        }
+        self.stop();
+    }
 }
+
+const FINISH_POLL: Duration = Duration::from_millis(5);
 
 impl Drop for ProcessLink {
     fn drop(&mut self) {
@@ -905,6 +919,51 @@ mod tests {
         assert_eq!(closed, Report::Closed(expected.to_owned()));
         drop(link);
         main_loop.close();
+    }
+
+    /// The quit's finish closes the bridge's stdin and waits for it to end there, so a line sent just before reaches a
+    /// bridge that reads it late; a plain stop would end that bridge first.
+    #[test]
+    fn a_finish_lets_the_bridge_read_the_last_line_and_end_on_its_own() {
+        let (sender, receiver) = mpsc::channel();
+        let main_loop = Arc::new(FakeMainLoop::spawn(Viewer(sender)).unwrap());
+        let poster: Poster<Viewer> = Arc::downgrade(&main_loop) as Poster<Viewer>;
+        let argv = crate::test_shell::script_argv(
+            "sleep 0.3; read line; printf '%s\\n' \"got $line\"",
+            "Start-Sleep -Milliseconds 300; $line = [Console]::In.ReadLine(); [Console]::Out.Write(\"got $line`n\")",
+        );
+        let link = ProcessTransport::new(poster).open(&argv, KEY);
+        link.send(b"cancel\n");
+        link.finish(Instant::now() + crate::test_shell::CHILD_DEADLINE);
+        let echoed = receiver.recv_timeout(crate::test_shell::CHILD_DEADLINE).unwrap();
+        assert_eq!(echoed, Report::Line("got cancel".to_owned()));
+        let closed = receiver.recv_timeout(crate::test_shell::CHILD_DEADLINE).unwrap();
+        assert_eq!(closed, Report::Closed("exit 0".to_owned()));
+        drop(link);
+        main_loop.close();
+    }
+
+    /// A bridge that does not end on its closed stdin is stopped when the finish's time is up.
+    #[test]
+    fn a_finish_stops_a_bridge_that_outlives_its_time() {
+        let (sender, receiver) = mpsc::channel();
+        let main_loop = Arc::new(FakeMainLoop::spawn(Viewer(sender)).unwrap());
+        let poster: Poster<Viewer> = Arc::downgrade(&main_loop) as Poster<Viewer>;
+        let argv = crate::test_shell::script_argv(
+            "echo ready; exec sleep 30",
+            "[Console]::Out.Write(\"ready`n\"); Start-Sleep 30",
+        );
+        let link = ProcessTransport::new(poster).open(&argv, KEY);
+        let ready = receiver.recv_timeout(crate::test_shell::CHILD_DEADLINE).unwrap();
+        assert_eq!(ready, Report::Line("ready".to_owned()));
+        link.finish(Instant::now() + Duration::from_millis(50));
+        let closed = receiver.recv_timeout(crate::test_shell::CHILD_DEADLINE).unwrap();
+        let expected = if cfg!(windows) { "exit 1" } else { "signal 15" };
+        assert_eq!(closed, Report::Closed(expected.to_owned()));
+        link.stop();
+        drop(link);
+        main_loop.close();
+        assert!(receiver.recv().is_err(), "nothing more is reported");
     }
 
     /// An argv the OS refuses outright starts no bridge: the close says why, and the link takes no lines.

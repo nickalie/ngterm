@@ -75,8 +75,7 @@ def _go_away(how, first, local, window, launch):
     elif how == "window":
         assert_ok(first.request("window.close", window))
     else:
-        launch.launched.remove(first.instance)
-        launch.adapter.stop(first.instance)
+        launch.stop(first)
 
 
 def _quit(how, first):

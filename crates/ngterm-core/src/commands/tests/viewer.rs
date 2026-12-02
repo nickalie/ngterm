@@ -57,6 +57,7 @@ pub(super) struct LinkState {
     pub(super) key: Option<LinkKey>,
     pub(super) sent: Vec<Value>,
     pub(super) stopped: bool,
+    pub(super) finished: Option<Instant>,
 }
 
 #[derive(Clone, Default)]
@@ -69,6 +70,10 @@ impl PresentationLink for Link {
 
     fn stop(&self) {
         self.0.borrow_mut().stopped = true;
+    }
+
+    fn finish(&self, until: Instant) {
+        self.0.borrow_mut().finished = Some(until);
     }
 }
 
@@ -767,12 +772,17 @@ fn the_snapshot_and_deltas_land_on_the_row_and_losing_the_stream_withdraws_them(
 }
 
 #[test]
-fn the_quit_stops_each_stream_and_then_shuts_the_transport_down() {
+fn the_quit_finishes_each_stream_within_a_bound_and_then_shuts_the_transport_down() {
     let mut viewer = viewer_with(false);
     viewer.connect(&json!({}));
     assert!(!viewer.transport.1.get());
+    let before = Instant::now();
     viewer.fixture.core.shutdown_remote_presentations();
-    assert!(viewer.link().0.borrow().stopped);
+    let until = viewer.link().0.borrow().finished.expect("the quit finishes the stream");
+    assert!(
+        until > before && until <= Instant::now() + Duration::from_secs(1),
+        "{until:?}"
+    );
     assert!(viewer.transport.1.get());
 }
 

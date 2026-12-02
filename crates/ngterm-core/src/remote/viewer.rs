@@ -37,6 +37,8 @@ const PROBE_DEADLINE: Duration = Duration::from_secs(10);
 const TICK: Duration = Duration::from_secs(1);
 /// How often a running probe or attach is polled for its answer.
 const POLL: Duration = Duration::from_millis(100);
+/// How long the quit lets the bridges deliver what was sent last, such as the cancel of each pick they show.
+const QUIT_DRAIN: Duration = Duration::from_millis(500);
 
 /// The answer slot of a command run off the main thread.
 pub(crate) type Answer = Arc<Mutex<Option<RemoteCommandResult>>>;
@@ -388,8 +390,9 @@ impl Core {
     pub fn shutdown_remote_presentations(&mut self) {
         self.shutdown_replica_channels();
         self.shutdown_catalogs();
+        let until = Instant::now() + QUIT_DRAIN;
         for client in self.remote.viewer.clients.values_mut() {
-            client.stop();
+            client.finish(until);
         }
         self.remote.viewer.clients.clear();
         if let Some(transport) = &self.remote.viewer.transport {

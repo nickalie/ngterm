@@ -90,6 +90,11 @@ pub trait PresentationLink {
     fn send(&self, line: &[u8]);
     /// Ends the bridge; nothing it reports afterwards is read.
     fn stop(&self);
+    /// Ends the bridge on the quit path: its input closes first, so the lines already sent can reach the origin before
+    /// the end, which comes by `until` at the latest.
+    fn finish(&self, _until: Instant) {
+        self.stop();
+    }
 }
 
 /// Launches the bridge process (upstream's `RemotePresentationTransport`). The owner reports each line it reads and its
@@ -340,6 +345,15 @@ impl PresentationClient {
         self.running = false;
         self.retry_at = None;
         self.drop_link();
+    }
+
+    /// Stops for good on the quit path, the link given until `until` to take what was sent ([`PresentationLink::finish`]).
+    pub fn finish(&mut self, until: Instant) {
+        self.running = false;
+        self.retry_at = None;
+        if let Some(link) = self.link.take() {
+            link.finish(until);
+        }
     }
 
     /// A pending retry is due now with the backoff over; a launch still connecting is not started twice.

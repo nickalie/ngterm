@@ -1198,6 +1198,11 @@ class Launcher:
         self.launched.insert(index, self.adapter.serving(waiting))
         return Ctl(self.launched[index])
 
+    def stop(self, ctl: Ctl) -> None:
+        """Stops one launched instance before the teardown, which then skips it."""
+        self.launched.remove(ctl.instance)
+        self.adapter.stop(ctl.instance)
+
     def stop_all(self) -> None:
         failure: Exception | None = None
         for instance in reversed(self.launched):
