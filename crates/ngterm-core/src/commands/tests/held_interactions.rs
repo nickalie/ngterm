@@ -225,6 +225,35 @@ fn an_ask_past_its_deadline_is_never_shown() {
     assert_eq!(interactions(&mut live), Value::Null);
 }
 
+/// Upstream's `aPickWhosePresenterLeavesReachesTheMirrorThatTakesOver`: the vacancy makes the refused mirror ask again,
+/// and a repeated acquire from the new holder hands the pick over once.
+#[test]
+fn a_pick_whose_presenter_leaves_reaches_the_mirror_that_takes_over() {
+    let mut live = headless();
+    let (serial, presenter) = present(&mut live, &SUPPORTED_KINDS);
+    let (mirror_serial, mirror) = present(&mut live, &SUPPORTED_KINDS);
+    assert!(mirror.last("presenter.refused").is_some());
+    let id = pick(&mut live);
+    assert_eq!(presenter.last("pick.request").unwrap()["pick"]["id"], json!(id));
+
+    live.fixture.core.presentation_closed(serial);
+    live.fixture.core.commit();
+    assert_eq!(mirror.kinds().last().map(String::as_str), Some("presenter.vacant"));
+    let acquire = frame(&mirror, &json!({"kind": "presenter.acquire"}));
+    live.fixture.core.presentation_line(mirror_serial, &acquire);
+    live.fixture.core.commit();
+    let handed = batch(&mirror);
+    let [Body::PickRequest(request)] = handed.as_slice() else {
+        panic!("{handed:?}")
+    };
+    assert_eq!(request.id, id);
+
+    live.fixture.core.presentation_line(mirror_serial, &acquire);
+    live.fixture.core.commit();
+    assert_eq!(mirror.frames("presenter.granted").len(), 2);
+    assert_eq!(mirror.frames("pending.commit").len(), 1, "offered once");
+}
+
 #[test]
 fn a_pick_with_no_presenter_waits_and_returns_to_pending_when_refused_or_lost() {
     let mut live = headless();

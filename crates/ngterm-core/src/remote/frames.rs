@@ -1335,8 +1335,10 @@ pub enum Body {
     /// A viewer asking to be the session's sole presenter; sent only after the origin's hello offered it.
     PresenterAcquire,
     PresenterGranted,
-    /// The role is held by another viewer; this one stays a mirror until it reconnects.
+    /// The role is held by another viewer; this one stays a mirror until it reconnects or the role falls vacant.
     PresenterRefused,
+    /// The presenter's stream ended, so a mirror may send `presenter.acquire` again; the first to arrive wins.
+    PresenterVacant,
     AskRequest(PresentationAsk),
     AskResolve(PresentationAskAnswer),
     /// The presenter cannot show the ask, so the origin takes it back.
@@ -1418,6 +1420,7 @@ impl Body {
             Self::PresenterAcquire => "presenter.acquire",
             Self::PresenterGranted => "presenter.granted",
             Self::PresenterRefused => "presenter.refused",
+            Self::PresenterVacant => "presenter.vacant",
             Self::AskRequest(_) => "ask.request",
             Self::AskResolve(_) => "ask.resolve",
             Self::AskRejected(_) => "ask.rejected",
@@ -1508,6 +1511,7 @@ impl Body {
             | Self::PresenterAcquire
             | Self::PresenterGranted
             | Self::PresenterRefused
+            | Self::PresenterVacant
             | Self::PendingCommit
             | Self::Unknown(_) => Ok(None),
         }
@@ -1751,6 +1755,7 @@ fn body(kind: &str, object: &mut Map<String, Value>) -> Result<Body, FrameError>
         "presenter.acquire" => Body::PresenterAcquire,
         "presenter.granted" => Body::PresenterGranted,
         "presenter.refused" => Body::PresenterRefused,
+        "presenter.vacant" => Body::PresenterVacant,
         "ask.request" => Body::AskRequest(required(object, "ask")?),
         "ask.resolve" => Body::AskResolve(required(object, "ask")?),
         "ask.rejected" => Body::AskRejected(required(object, "ask")?),
@@ -1946,6 +1951,7 @@ mod tests {
             Body::PresenterAcquire,
             Body::PresenterGranted,
             Body::PresenterRefused,
+            Body::PresenterVacant,
             Body::AskRequest(PresentationAsk::new(&ask(), Some(pane()), 3)),
             Body::AskResolve(answer("a1", Some("y"), None, None)),
             Body::AskResolve(answer("a1", None, None, None)),

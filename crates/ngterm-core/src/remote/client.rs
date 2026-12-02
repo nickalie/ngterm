@@ -45,7 +45,8 @@ pub const PAGES_UNSUPPORTED: &str = "pages are not shown on this Mac";
 /// leaves them out for hands it no page and keeps its own refusal, rather than handing over a page that is refused at
 /// once. `status.shapes` ([`super::hub::STATUS_SHAPES_KIND`]) is always listed: desktop and both mobile apps draw
 /// every shape it names. `status.checkmark` ([`super::hub::STATUS_CHECKMARK_KIND`]) is always listed too: desktop
-/// and both mobile apps draw the checkmark. Live text pages ([`PAGE_TEXT_KIND`]) go with the page kinds: such a viewer
+/// and both mobile apps draw the checkmark. `presenter.vacant` is always listed: a refused viewer asks for the role
+/// again when the origin reports it vacant. Live text pages ([`PAGE_TEXT_KIND`]) go with the page kinds: such a viewer
 /// follows a log page and runs the origin's text actions. The pick kinds ([`PICK_KINDS`]) and the held kinds
 /// ([`HELD_KINDS`]) are left out: a viewer that shows handed-over picks or takes what a headless origin held adds them
 /// ([`PresentationClient::set_shows_picks`], [`PresentationClient::set_takes_held`]).
@@ -483,6 +484,11 @@ impl PresentationClient {
             }
             Body::PresenterGranted => self.report_mode(PresentationMode::Presenter, effects),
             Body::PresenterRefused => self.report_mode(PresentationMode::Mirror, effects),
+            Body::PresenterVacant => {
+                if self.mode != Some(PresentationMode::Presenter) {
+                    self.answer(Body::PresenterAcquire);
+                }
+            }
             Body::AskRequest(ask) => effects.push(ClientEffect::AskRequest(ask)),
             Body::AskDismiss(reference) => effects.push(ClientEffect::AskDismiss(reference)),
             Body::PickRequest(pick) => effects.push(ClientEffect::PickRequest(pick)),
@@ -1012,6 +1018,47 @@ mod tests {
         );
         harness.deliver(&line(Body::PresenterGranted, 7, 2));
         assert_eq!(harness.modes(), [PresentationMode::Mirror, PresentationMode::Presenter]);
+    }
+
+    fn acquires(harness: &Harness) -> usize {
+        harness
+            .transport
+            .link(0)
+            .0
+            .borrow()
+            .sent
+            .iter()
+            .filter(|frame| frame.body == Body::PresenterAcquire)
+            .count()
+    }
+
+    #[test]
+    fn a_vacancy_makes_a_refused_mirror_ask_again() {
+        assert!(
+            viewer_kinds(false)
+                .iter()
+                .any(|kind| kind == super::super::hub::PRESENTER_VACANT_KIND)
+        );
+        let mut harness = Harness::started();
+        harness.connect(PresentationSnapshot::default(), 7, PresentationMode::Presenter);
+        harness.deliver(&line(Body::PresenterRefused, 7, 2));
+
+        harness.deliver(&line(Body::PresenterVacant, 7, 3));
+        harness.deliver(&line(Body::PresenterGranted, 7, 4));
+
+        assert_eq!(acquires(&harness), 2);
+        assert_eq!(harness.modes(), [PresentationMode::Mirror, PresentationMode::Presenter]);
+    }
+
+    #[test]
+    fn a_vacancy_leaves_the_presenter_alone() {
+        let mut harness = Harness::started();
+        harness.connect(PresentationSnapshot::default(), 7, PresentationMode::Presenter);
+        harness.deliver(&line(Body::PresenterGranted, 7, 2));
+
+        harness.deliver(&line(Body::PresenterVacant, 7, 3));
+
+        assert_eq!(acquires(&harness), 1);
     }
 
     /// A viewer that shows pages lists their kinds (upstream's static hello), and hands each page frame to its owner,

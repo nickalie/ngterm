@@ -2528,6 +2528,34 @@ def test_the_origin_applies_its_presenters_status_clear_and_seen(live):
     assert_ok(live.request("session.close", sid))
 
 
+# A viewer that asks for the presenter role again when the origin reports it vacant (#1008).
+VACANCY_KINDS = [*OLDER_KINDS, "presenter.vacant"]
+
+
+@LIVE_IN_ANY_SHELL
+@pytest.mark.since("0.43.0")
+@pytest.mark.covers("live.present", "field:tree.session.presenters", streams=("live.present",))
+def test_the_presenter_leaving_tells_the_mirrors_that_list_it_the_role_is_vacant(live):
+    """Upstream's `aClosedStreamTellsTheMirrorsThatSpeakItTheRoleIsVacant`: when the presenter's stream ends, a refused
+    mirror that lists `presenter.vacant` is told so and its next acquire is granted; an older mirror is not told."""
+    sid = _live_session(live)
+    presenter = _acquired(live, sid, VACANCY_KINDS)
+    mirror, mirror_gen = _subscribed(live, sid, "presenter", VACANCY_KINDS)
+    older, older_gen = _subscribed(live, sid, "presenter")
+    with mirror, older:
+        with presenter:
+            for stream, gen in [(mirror, mirror_gen), (older, older_gen)]:
+                stream.send({"kind": "presenter.acquire", "gen": gen, "rev": 1})
+                wait_frame(stream.read, "presenter.refused", stream.send)
+        wait_frame(mirror.read, "presenter.vacant", mirror.send)
+        mirror.send({"kind": "presenter.acquire", "gen": mirror_gen, "rev": 2})
+        wait_frame(mirror.read, "presenter.granted", mirror.send)
+        _presenters(live, sid, {"mirrors": 1, "presenter": True})
+        assert_ok(live.request("session.context", sid, mode="set", text="fence"))
+        assert "presenter.vacant" not in _kinds_before(older, "fence")
+    assert_ok(live.request("session.close", sid))
+
+
 def _status_clear(gen, rev, reason, pane):
     return {"kind": "status.clear", "gen": gen, "rev": rev, "status": {"reason": reason, "pane": pane}}
 

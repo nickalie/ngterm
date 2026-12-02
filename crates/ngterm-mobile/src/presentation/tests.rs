@@ -575,6 +575,25 @@ fn an_origin_offering_the_role_is_asked_and_a_grant_or_refusal_sets_it() {
 }
 
 #[test]
+fn a_refused_phone_asks_for_the_role_again_when_it_falls_vacant() {
+    local(async {
+        let mut harness = Harness::attached(Some(1)).await;
+        harness.received().await;
+        harness
+            .connect(PresentationMode::Presenter, PresentationSnapshot::default())
+            .await;
+        assert_eq!(harness.received().await.bodies, [Body::PresenterAcquire]);
+        harness.deliver(Body::PresenterRefused).await;
+        harness.take_events();
+
+        harness.deliver(Body::PresenterVacant).await;
+        assert_eq!(harness.received().await.bodies, [Body::PresenterAcquire]);
+        harness.deliver(Body::PresenterGranted).await;
+        assert_eq!(harness.take_events(), [role(PresentationRole::Presenter)]);
+    });
+}
+
+#[test]
 fn an_ask_is_accepted_and_its_answer_echoes_the_owner() {
     local(async {
         let mut harness = Harness::attached(Some(1)).await;

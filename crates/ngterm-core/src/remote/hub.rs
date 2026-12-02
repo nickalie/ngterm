@@ -1,6 +1,7 @@
 //! The origin's presentation hub (upstream's `PresentationHub.swift` and `PresenterGrant.swift`): it fans a session's
 //! presentation state out to the viewers subscribed to it, decides which one viewer is the session's sole presenter,
-//! and keeps every subscriber alive with pings or drops it.
+//! tells the mirrors that list `presenter.vacant` when that presenter's stream ends, and keeps every subscriber alive
+//! with pings or drops it.
 //!
 //! Where upstream's hub calls back into the server (`onPresenterLost`, `onPresenterFrame`), this one queues
 //! [`HubEvent`]s its owner takes after each call, so the hub never needs to reach the model it serves.
@@ -292,11 +293,15 @@ pub const PAGE_DETACHED_KIND: &str = "page.detached";
 /// whose hello answer lists it.
 pub const PANE_INPUT_KIND: &str = "pane.input";
 
+/// A viewer asks for the presenter role again when the origin reports it vacant ([`Body::PresenterVacant`]), upstream's
+/// `presenterVacantKind`. A viewer that does not list it stays a mirror until its own reconnect.
+pub const PRESENTER_VACANT_KIND: &str = "presenter.vacant";
+
 /// The frame kinds this origin produces, in upstream's order; a hello's kinds are filtered through it. Work handed to a
 /// presenter ([`PresentationHub::send_to_presenter`]) is refused when its kind is listed here but missing from that
 /// presenter's hello, so an older presenter leaves that work on the origin. Published state ([`PresentationHub::publish`])
 /// goes to every viewer whatever its hello listed, as upstream's; this build's [`OPT_IN_KINDS`] are the exception.
-pub const SUPPORTED_KINDS: [&str; 37] = [
+pub const SUPPORTED_KINDS: [&str; 38] = [
     "status",
     "hud",
     "notify",
@@ -324,6 +329,7 @@ pub const SUPPORTED_KINDS: [&str; 37] = [
     super::status_clear::STATUS_CLEAR_KIND,
     super::attached_route::RESTART_RESPAWN_KIND,
     PANE_INPUT_KIND,
+    PRESENTER_VACANT_KIND,
     PAGE_KINDS[0],
     PAGE_KINDS[1],
     PAGE_KINDS[2],
@@ -836,8 +842,24 @@ impl PresentationHub {
         self.batches.remove(&id);
         for session in self.grant.release(id) {
             self.events.push(HubEvent::PresenterLost(session));
+            self.announce_vacancy(session);
         }
         self.reroute_surfaces(session);
+    }
+
+    // a refused mirror asks once per stream, so without this the role stays empty until a viewer reconnects
+    fn announce_vacancy(&mut self, session: Uuid) {
+        let mirrors: Vec<SubscriberId> = self
+            .subscribers
+            .iter()
+            // one still taking its snapshot asks for the role after its hello anyway
+            .filter(|(_, subscriber)| subscriber.session == session && subscriber.held.is_none())
+            .filter(|(_, subscriber)| subscriber.kinds.iter().any(|kind| kind == PRESENTER_VACANT_KIND))
+            .map(|(id, _)| *id)
+            .collect();
+        for id in mirrors {
+            self.send(Body::PresenterVacant, id);
+        }
     }
 
     fn shows(&self, id: SubscriberId, surface: Surface) -> bool {
@@ -1543,7 +1565,7 @@ mod tests {
 
     #[test]
     fn the_kinds_follow_upstreams_order() {
-        // upstream's, with this build's loopback forward, companion pages, page detach and typed keys before the page
+        // upstream's, with this build's loopback forward, companion pages, page detach, typed keys and the vacancy before the page
         // kinds, and the pick kinds closing the list
         assert_eq!(
             SUPPORTED_KINDS,
@@ -1575,6 +1597,7 @@ mod tests {
                 "status.clear",
                 "restart.respawn",
                 "pane.input",
+                "presenter.vacant",
                 "page.request",
                 "page.rejected",
                 "page.close",
@@ -1749,6 +1772,116 @@ mod tests {
             .concat()
         );
         assert_eq!(hub.presenter_generation(session), 3);
+    }
+
+    fn vacancy_hello() -> PresentationHello {
+        PresentationHello {
+            version: 1,
+            kinds: vec!["status".to_owned(), PRESENTER_VACANT_KIND.to_owned()],
+            mode: PresentationMode::Presenter,
+        }
+    }
+
+    fn subscribe_vacancy(hub: &mut PresentationHub, session: Uuid) -> (SubscriberId, Rc<RefCell<Seen>>) {
+        let (sink, seen) = sink();
+        let id = hub
+            .subscribe(session, &vacancy_hello(), sink, |_| PresentationSnapshot::default())
+            .unwrap();
+        (id, seen)
+    }
+
+    #[test]
+    fn a_closed_stream_tells_the_mirrors_that_speak_it_the_role_is_vacant() {
+        let (mut hub, _) = hub();
+        let session = Uuid::new_v4();
+        let (presenter, _) = subscribe_vacancy(&mut hub, session);
+        let (mirror, mirror_seen) = subscribe_vacancy(&mut hub, session);
+        let (_, older_seen) = subscribe(&mut hub, session, PresentationMode::Presenter);
+        let (_, elsewhere_seen) = subscribe_vacancy(&mut hub, Uuid::new_v4());
+        hub.receive(frame(presenter, Body::PresenterAcquire), presenter);
+        hub.receive(frame(mirror, Body::PresenterAcquire), mirror);
+
+        hub.unsubscribe(presenter);
+        hub.receive(frame(mirror, Body::PresenterAcquire), mirror);
+
+        assert_eq!(
+            bodies(&mirror_seen)[bodies(&mirror_seen).len() - 3..],
+            [Body::PresenterRefused, Body::PresenterVacant, Body::PresenterGranted]
+        );
+        assert!(
+            !bodies(&older_seen).contains(&Body::PresenterVacant),
+            "an older mirror waits for its reconnect"
+        );
+        assert!(!bodies(&elsewhere_seen).contains(&Body::PresenterVacant));
+        assert_eq!(hub.grant.holder(session), Some(mirror));
+    }
+
+    #[test]
+    fn the_first_mirror_to_ask_after_a_vacancy_wins() {
+        let (mut hub, _) = hub();
+        let session = Uuid::new_v4();
+        let (presenter, _) = subscribe_vacancy(&mut hub, session);
+        let (first, first_seen) = subscribe_vacancy(&mut hub, session);
+        let (second, second_seen) = subscribe_vacancy(&mut hub, session);
+        for id in [presenter, first, second] {
+            hub.receive(frame(id, Body::PresenterAcquire), id);
+        }
+        hub.unsubscribe(presenter);
+        hub.take_events();
+
+        hub.receive(frame(second, Body::PresenterAcquire), second);
+        hub.receive(frame(first, Body::PresenterAcquire), first);
+
+        assert_eq!(bodies(&second_seen).last(), Some(&Body::PresenterGranted));
+        assert_eq!(bodies(&first_seen).last(), Some(&Body::PresenterRefused));
+        assert_eq!(hub.take_events()[0], HubEvent::PresenterGranted(session));
+    }
+
+    #[test]
+    fn a_mirror_leaving_announces_no_vacancy() {
+        let (mut hub, _) = hub();
+        let session = Uuid::new_v4();
+        let (presenter, presenter_seen) = subscribe_vacancy(&mut hub, session);
+        let (mirror, _) = subscribe_vacancy(&mut hub, session);
+        hub.receive(frame(presenter, Body::PresenterAcquire), presenter);
+
+        hub.unsubscribe(mirror);
+
+        assert!(!bodies(&presenter_seen).contains(&Body::PresenterVacant));
+    }
+
+    #[test]
+    fn a_stalled_presenter_is_dropped_and_the_mirrors_are_told_the_role_is_vacant() {
+        let (mut hub, _) = hub();
+        let session = Uuid::new_v4();
+        let (presenter, presenter_seen) = subscribe_vacancy(&mut hub, session);
+        let (_, mirror_seen) = subscribe_vacancy(&mut hub, session);
+        hub.receive(frame(presenter, Body::PresenterAcquire), presenter);
+        let sent = presenter_seen.borrow().frames.len();
+        presenter_seen.borrow_mut().capacity = Some(sent);
+
+        hub.send_to_presenter(Body::Status(None), session);
+
+        assert_eq!(presenter_seen.borrow().closed, Some(CloseReason::Stalled));
+        assert!(!hub.has_presenter(session));
+        assert_eq!(bodies(&mirror_seen).last(), Some(&Body::PresenterVacant));
+    }
+
+    #[test]
+    fn a_viewer_still_taking_its_snapshot_gets_no_vacancy_before_its_hello() {
+        let (mut hub, _) = hub();
+        let session = Uuid::new_v4();
+        let (presenter, _) = subscribe_vacancy(&mut hub, session);
+        hub.receive(frame(presenter, Body::PresenterAcquire), presenter);
+        let (sink, seen) = sink();
+        hub.subscribe(session, &vacancy_hello(), sink, |hub| {
+            hub.unsubscribe(presenter);
+            PresentationSnapshot::default()
+        })
+        .unwrap();
+
+        assert!(matches!(bodies(&seen)[0], Body::Hello(_)));
+        assert!(!bodies(&seen).contains(&Body::PresenterVacant));
     }
 
     /// A grant whose answer stalls the viewer drops it at once: the role is lost, never announced as gained.
