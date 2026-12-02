@@ -1101,7 +1101,8 @@ an id whose command still runs with the in-flight `applied` marker; here the id 
 answers, so both get "operation ID is still running" instead. A command that is dropped before it answers (a
 panicked handler, a step that was never resumed) leaves its id `unknown`, written before the next window write;
 the quit save does the same for a command that still waits.
-A pending close (`session.close --undoable`, or a `--targets` batch) is journaled in `pending-closes.json` in the
+A pending close (`session.close --undoable`, or a `--targets` batch of two or more, while close-grace undo is on)
+is journaled in `pending-closes.json` in the
 state dir for its grace; a start finishes the closes a crash left there, and refuses to start when that file does not
 read (it is left untouched) or when the windows or the emptied journal cannot be written. While a window's last write
 failed the journal is not rewritten, so a new close is final at once, and a `session.undo` or `recent.open` whose
