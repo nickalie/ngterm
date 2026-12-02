@@ -901,7 +901,8 @@ mod tests {
         assert_eq!(labels(&session_menu(&context, a, |_| false))[13], "(Reveal in Files)");
     }
 
-    /// Upstream's `testConvertIsOmittedOnACompanionRow` and `testCompanionItemsSitInTheirOwnSectionOnParentAndCompanionRows`:
+    /// Upstream's `testConvertIsOmittedOnACompanionRowAndEnabledOnARowAttachedFromAnotherHost` and
+    /// `testCompanionItemsSitInTheirOwnSectionOnParentAndCompanionRows`:
     /// a row attached from another machine is converted by its origin.
     #[test]
     fn convert_is_omitted_on_a_companion_row_and_offered_on_a_remote_row() {

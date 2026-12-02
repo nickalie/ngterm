@@ -229,6 +229,23 @@ fn a_duplicate_starts_in_the_directory_the_focused_pane_reported() {
 }
 
 #[test]
+fn a_duplicate_from_a_focused_split_with_no_reported_directory_starts_in_the_primary_panes() {
+    let (mut viewer, script) = row(vec![ok(&json!({"id": CREATED})), listing(CREATED)]);
+    let id = viewer.session;
+    let store = viewer.fixture.store_mut().unwrap();
+    let session = store.session_mut(id).unwrap();
+    session.report_pwd(false, "/srv/app");
+    session.split.exists = true;
+    session.split.focused = true;
+
+    let reply = send(&mut viewer, Command::Session(SessionCmd::Duplicate), |_| {});
+
+    assert!(reply.ok, "{reply:?}");
+    let lines = script.lines();
+    assert!(carries(&lines[0], &["--no-select", "--cwd=/srv/app"]), "{lines:?}");
+}
+
+#[test]
 fn a_duplicate_with_no_answer_is_unknown_and_attaches_nothing() {
     let silent = RemoteCommandResult {
         status: 255,
@@ -431,7 +448,7 @@ fn the_dispatcher_answers_a_refused_convert_target_in_its_own_words() {
         Some("no-such-row"),
         super::args(|_| {}),
     );
-    assert!(!response.ok);
+    assert_eq!(response, failure("no such session: no-such-row"));
     assert!(script.lines().is_empty());
 }
 

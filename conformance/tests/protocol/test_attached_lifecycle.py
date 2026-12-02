@@ -224,6 +224,7 @@ def test_convert_on_an_attached_row_makes_the_parent_on_the_origin_and_nests_the
     sid = _origin_session(origin)
     local = _attach(remote_viewer, remote_origin, sid)
     parent = None
+    origin_parent = None
     try:
         before = len(_forwards(remote_origin, "session convert", sid, pinned=False))
         reply = assert_ok(ssh_bound_request(remote_viewer, "session.companion.convert", local))
@@ -236,7 +237,7 @@ def test_convert_on_an_attached_row_makes_the_parent_on_the_origin_and_nests_the
         assert _by_origin(tree)[origin_parent] == parent
     finally:
         _close_if_open(remote_viewer, local, *([parent] if parent else []))
-        _close_if_open(origin, sid)
+        _close_if_open(origin, sid, *([origin_parent] if origin_parent else []))
 
 
 @pytest.mark.parametrize("remote_origin", ["instance"], indirect=True)

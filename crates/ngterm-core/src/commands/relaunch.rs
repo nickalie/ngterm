@@ -331,8 +331,7 @@ impl Core {
     }
 
     /// The panes granted since the last call, with their seeds; a granted pane whose session or slot is gone is
-    /// dropped. An unconfigured remote pane instead starts waiting for its origin split; a remote tick grants it
-    /// again with the attachment or its error receipt.
+    /// dropped. An unconfigured remote pane gets its error receipt instead, granted again at once.
     pub fn take_spawn_grants(&mut self) -> Vec<PaneSpawn> {
         let policy = self.seed_policy();
         let keys = std::mem::take(&mut self.restore.grants);

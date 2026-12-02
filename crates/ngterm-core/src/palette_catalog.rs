@@ -285,7 +285,7 @@ impl PaletteCommand {
             Self::PreviousAttentionSession | Self::NextAttentionSession => context
                 .facts
                 .intersects(PaletteFacts::HAS_ACTIVE_SESSION.union(PaletteFacts::ATTENTION_ACROSS_WINDOWS)),
-            // a remote row is converted where it runs: by its server or by the machine it was attached from
+            // a row attached from another machine is converted by its origin; a remote window's rows stay local-only
             Self::ConvertCompanion => {
                 context.has(PaletteFacts::HAS_ACTIVE_SESSION) && !context.has(PaletteFacts::ACTIVE_SESSION_IS_COMPANION)
             }

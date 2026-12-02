@@ -111,7 +111,7 @@ pub(crate) fn begin(core: &mut Core, request: &Request) -> Option<Dispatched> {
         Err(refusal) => return Some(Dispatched::done(Err(ControlError::rejected(refusal)))),
     };
     let attaches = plan.attaches_pane() && restarted_pane_is_mounted(&plan, row);
-    Some(run_forward(core, plan, origin, (resolved.session, then), attaches))
+    Some(run_forward(core, plan, origin, resolved.session, then, attaches))
 }
 
 /// The dispatcher's own argument checks, which answer before any host is asked.
@@ -173,15 +173,15 @@ fn swapped_here(row: &Session) -> bool {
         && row.split_pane_identity.and_then(|pane| state.binding.remote_pane(pane)) == primary
 }
 
-/// The focused pane's directory as its shell reported it: the row's own cwd is this machine's, which the origin may
-/// not have.
+/// The focused pane's directory as its shell reported it, else the primary pane's (upstream's `focusedCwd`): the row's
+/// own cwd is this machine's, which the origin may not have.
 fn reported_focused_cwd(row: &Session) -> Option<String> {
-    let pane = if row.split.focused && row.split.exists {
-        StatusPane::Right
-    } else {
-        StatusPane::Left
-    };
-    row.reported_cwd_for(pane).map(str::to_owned)
+    let split = (row.split.focused && row.split.exists)
+        .then(|| row.reported_cwd_for(StatusPane::Right))
+        .flatten();
+    split
+        .or_else(|| row.reported_cwd_for(StatusPane::Left))
+        .map(str::to_owned)
 }
 
 /// A forward that names one of the row's panes: a restart, a kill or a restore.
@@ -390,7 +390,8 @@ fn run_forward(
     core: &mut Core,
     forward: AttachedForward,
     origin: AttachedOrigin,
-    (row, then): (Uuid, FollowUp),
+    row: Uuid,
+    then: FollowUp,
     attaches: bool,
 ) -> Dispatched {
     // the hold on a pane this machine attaches comes with the session server's hold (a later port)
@@ -424,7 +425,7 @@ fn drive_forward(run: ForwardRun) -> Dispatched {
                 FollowUp::CloseSplit => {
                     let session = run.origin.session.clone();
                     let close = AttachedForward::CloseSplit { session };
-                    run_forward(core, close, run.origin, (run.row, FollowUp::Reply), false)
+                    run_forward(core, close, run.origin, run.row, FollowUp::Reply, false)
                 }
                 FollowUp::AttachAfter | FollowUp::NestUnderCreated => {
                     super::attached_created::begin(core, &reply, run.origin, run.row, run.then)

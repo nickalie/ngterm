@@ -690,7 +690,7 @@ fn assert_remote_split_spawn(replica: &mut Replica, pane: Uuid) {
 }
 
 #[test]
-fn a_page_request_attaches_the_origins_new_split_and_forwards_its_loopback() {
+fn a_page_request_on_a_split_the_origin_added_forwards_its_loopback() {
     let mut replica = Replica::built(false);
     let primary = replica.session().pane_identity;
     announce_split(&mut replica, true);

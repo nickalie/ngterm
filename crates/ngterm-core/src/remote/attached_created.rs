@@ -9,12 +9,12 @@ use std::time::Duration;
 use ngterm_proto::{ControlResult, Response};
 use uuid::Uuid;
 
-use super::attach::{Placement, start_peer_tree_read_within};
+use super::attach::Placement;
 use super::attached::AttachedOrigin;
 use super::attached_route::FollowUp;
 use super::frames::parse_uuid;
-use super::origin_replies::{ListingWait, WaitStep};
-use super::viewer::{Answer, take_answer};
+use super::origin_replies::ListingWait;
+use super::origin_sessions::Waiting;
 use crate::Core;
 use crate::dispatch::Dispatched;
 use crate::error::ControlError;
@@ -30,8 +30,7 @@ struct CreatedAttach {
     row: Uuid,
     /// At the row's slot, so the row can move under it; right after the row otherwise.
     at_slot: bool,
-    wait: ListingWait,
-    read: Option<Answer>,
+    waiting: Waiting,
 }
 
 /// Starts attaching the session `reply` names, after the origin of row `row` did `then`.
@@ -60,8 +59,7 @@ pub(super) fn begin(
             origin,
             row,
             at_slot,
-            wait,
-            read: None,
+            waiting: Waiting { wait, read: None },
         },
     )
 }
@@ -75,27 +73,10 @@ fn pending(run: CreatedAttach) -> Dispatched {
 
 fn step(core: &mut Core, mut run: CreatedAttach) -> Dispatched {
     let host = run.origin.host.clone();
-    let now = core.remote_now();
-    let Some(answer) = run.read.take() else {
-        let within = match run.wait.next(now) {
-            WaitStep::Wait => return pending(run),
-            WaitStep::GiveUp(reason) => return failed(&run, &reason),
-            WaitStep::List(within) => within,
-        };
-        return match start_peer_tree_read_within(core, &host, run.origin.endpoint.peer(), within) {
-            Ok(answer) => {
-                run.read = Some(answer);
-                pending(run)
-            }
-            Err(error) => failed(&run, &error.to_string()),
-        };
-    };
-    let Some(result) = take_answer(&answer) else {
-        run.read = Some(answer);
-        return pending(run);
-    };
-    let Some((remote, tree)) = run.wait.listed(&result, &host, now) else {
-        return pending(run);
+    let (remote, tree) = match core.next_listing(&host, run.origin.endpoint.peer(), &mut run.waiting) {
+        Ok(Some(listed)) => listed,
+        Ok(None) => return pending(run),
+        Err(reason) => return failed(&run, &reason),
     };
     let Some(placement) = placement(core, &run) else {
         return failed(&run, ROW_CLOSED);
@@ -112,7 +93,7 @@ fn step(core: &mut Core, mut run: CreatedAttach) -> Dispatched {
 
 fn failed(run: &CreatedAttach, reason: &str) -> Dispatched {
     Dispatched::done(Err(ControlError::rejected(
-        run.wait.unattached(&run.origin.host, reason),
+        run.waiting.wait.unattached(&run.origin.host, reason),
     )))
 }
 
@@ -135,11 +116,12 @@ fn placement(core: &Core, run: &CreatedAttach) -> Option<Placement> {
 
 /// Moves the row's group under the parent `local` attached for it.
 fn nest(core: &mut Core, run: &CreatedAttach, local: Option<Uuid>) -> Result<ControlResult, ControlError> {
-    let local = local.ok_or_else(|| ControlError::rejected(run.wait.unattached(&run.origin.host, ROW_CLOSED)))?;
+    let local =
+        local.ok_or_else(|| ControlError::rejected(run.waiting.wait.unattached(&run.origin.host, ROW_CLOSED)))?;
     let store = core
         .library_mut()
         .store_for_session_mut(run.row)
-        .ok_or_else(|| ControlError::rejected(run.wait.unattached(&run.origin.host, ROW_CLOSED)))?;
+        .ok_or_else(|| ControlError::rejected(run.waiting.wait.unattached(&run.origin.host, ROW_CLOSED)))?;
     // nesting a row that moved under another session meanwhile would split that group
     if store
         .session(run.row)

@@ -1,7 +1,7 @@
 """A split that a viewer opens, closes or hides on a row attached from another machine is a pane of the origin, so
 the change runs there (upstream's `AttachedForward`, #999) and the next attach shows it. A swap made only on the
-viewer goes to the origin before a close, so the pane the viewer shows on the left stays: upstream closes the origin's
-right pane, which is a bug, so these tests are Rust-only."""
+viewer goes to the origin before a close, so the pane the viewer shows on the left stays (upstream closes the origin's
+right pane). The module needs `live-any-shell`, so it does not run on the reference."""
 
 import re
 
@@ -107,6 +107,11 @@ def test_a_split_hidden_on_the_viewer_stays_hidden_on_the_origin_and_on_the_next
 
 @pytest.mark.parametrize("remote_origin", ["instance", "headless"], indirect=True)
 @pytest.mark.covers("session.swap", "session.split.close")
+@pytest.mark.upstream_bug(
+    "close-split-after-viewer-swap",
+    reason="after a swap made only on the viewer, upstream's close closes the origin's right pane, which the "
+    "viewer shows on the left",
+)
 def test_closing_a_split_swapped_on_the_viewer_keeps_the_pane_shown_on_the_left(remote_origin, remote_viewer):
     origin = Ctl(remote_origin.instance)
     sid = assert_ok(origin.request("session.new", name="split-swap"))["id"]

@@ -80,9 +80,9 @@ enum CreateStage {
 
 /// The origin is listed until the created session is attachable, and the listing running, if one is.
 #[derive(Debug)]
-struct Waiting {
-    wait: ListingWait,
-    read: Option<Answer>,
+pub(super) struct Waiting {
+    pub(super) wait: ListingWait,
+    pub(super) read: Option<Answer>,
 }
 
 /// One End Session waiting for the origin's answer, and the panel it opened over the row.
@@ -283,7 +283,7 @@ impl Core {
 
     /// One step of listing the origin: the created session and the listing once it is there, `None` while waiting,
     /// the reason once the wait is over.
-    fn next_listing(
+    pub(super) fn next_listing(
         &mut self,
         host: &str,
         peer: RemotePeer,
