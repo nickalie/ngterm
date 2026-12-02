@@ -67,6 +67,8 @@ SECRETS = re.compile(r"\bsecrets\b", re.IGNORECASE)
 PERMISSIONS = {
     "publish": {"contents": "write", "id-token": "write", "attestations": "write"},
     "windows-sign": {"contents": "read", "actions": "read"},
+    # ios.yml's lint reads the newest green ios run on a push (it skips that for the release)
+    "ios-tests": {"contents": "read", "actions": "read"},
     "play-upload": {"contents": "read", "id-token": "write"},
     "linux": {"contents": "read", "packages": "read", "attestations": "read"},
 }

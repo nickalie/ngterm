@@ -963,6 +963,10 @@ jobs:
     needs: version
     if: needs.version.outputs.publishing == 'true'
     uses: ./.github/workflows/ios.yml
+    # a called workflow gets no more than this: ios.yml's lint asks for actions: read
+    permissions:
+      contents: read
+      actions: read
     with:
       suite: full
 

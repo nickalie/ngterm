@@ -1,7 +1,7 @@
 # One more run of an ios.yml run's failed jobs when no runner acquired them: GitHub's macOS runners are few, and a job
 # that waits too long for one ends as "not acquired by Runner" with no step run. scripts/ios-rerun.py decides: only on
 # the run's first attempt, only when every failed job is one no runner acquired (or the `passed` gate), and only when
-# no newer run of the branch would be cancelled by the rerun. A test that failed never runs again here.
+# no newer run of the branch, of any event, would be cancelled by the rerun. A test that failed never runs again here.
 #
 # GitHub starts a workflow_run workflow from the default branch's copy of this file, with the default branch's code.
 # The release's call of ios.yml is a part of the release run, and this workflow does not rerun it.

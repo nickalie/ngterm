@@ -1912,8 +1912,10 @@ already holds changes no file, so the path-filtered workflows don't start on it.
   the job) and the UI legs of the suite; after the unit jobs, `lint` does on one Mac the coverage floors
   (`ios-coverage.py summarize --simulators 2` and `check` over both jobs' profiles), `build-ios.sh lint` and
   `build-ios.sh archive` (unsigned). Each job waits for a Mac of its own and GitHub's are few, so a run asks for few:
-  a push run asks for 7 Macs, at most 5 at the same time. On a push or a pull request the lint's analyzer reads only
-  the Swift sources that changed (`build-ios.sh --analyze-since`), and every source in the full suite. When the only
+  a push run asks for 7 Macs, at most 5 at the same time. On a push the lint's analyzer reads only the Swift sources
+  that changed since the newest green ios run of the branch, and on a pull request those that changed since its base
+  (`build-ios.sh --analyze-since`), with the rules that check one file at a time. The nightly run, a run by hand and
+  the release analyze every source with every rule. When the only
   failed jobs of a run's first attempt are jobs that no runner acquired, `ios-rerun.yml` runs them once more
   (`scripts/ios-rerun.py`); `results` gathers the result bundles and the failed snapshots' images of the test jobs that failed;
   `passed` (`scripts/ios-legs.py`) is the run's one verdict: it checks that every job and every UI leg of the suite
@@ -1926,10 +1928,12 @@ already holds changes no file, so the path-filtered workflows don't start on it.
   | each night on main (03:17 UTC), a run by hand, the release | full | `ui-phone`, `ui-tablet-1` and `ui-tablet-2` (`build-ios.sh ui`: the UI plan per simulator, the tablet's in two shares of its test classes) |
 
   The two suites have the same other jobs and the same gate: a UI test that passes only on its retry fails its
-  leg. The coverage floors come from the Unit plan alone, so each push checks them. A run of one suite does not
-  cancel a run of the other suite, and a full run by hand and the nightly run do not cancel each other. A push takes
-  about 35 min when main has the core of its inputs in the cache, and about 50 min when `core` builds it. A full run
-  takes about 60 to 90 min: there `lint` analyzes every source, about 30 min after the unit jobs.
+  leg. Only the scope of the lint's analyzer follows the trigger, as above. The coverage floors come from the Unit
+  plan alone, so each push checks them. A run of one suite does not cancel a run of the other suite, and a full run
+  by hand and the nightly run do not cancel each other. With free Macs, a push with no changed Swift source takes
+  about 35 min, and the analysis of the changed sources adds to it. A full run takes about 100 to 130 min: `lint`
+  (about 40 min, the full analysis included) starts after the unit jobs and waits for a Mac while the UI legs run.
+  The wait for Macs, shared with all other runs, adds to each time.
 
   ```sh
   gh workflow run ios --ref main                      # the full suite by hand, on main's head (-f suite=smoke: the smoke set)

@@ -394,9 +394,19 @@ changed_lint_sources() {
   done
 }
 
+# Sets ANALYZER_ARGS, the arguments of SwiftLint's analyzer that read only the sources $@ with the rules that check one
+# file at a time; none, for every source with every rule, when no source is given
+analyzer_args() {
+  local rule
+  ANALYZER_ARGS=()
+  (($#)) || return 0
+  while IFS= read -r rule; do ANALYZER_ARGS+=(--only-rule "$rule"); done < <(file_analyzer_rules)
+  ANALYZER_ARGS+=(--force-exclude "$@")
+}
+
 action_lint() {
-  local sources=() source failed=() compiled=() log="$BUILD_DIR/lint-analyze.log" changed rule
-  local analyzed=() rules=()
+  local sources=() source failed=() compiled=() log="$BUILD_DIR/lint-analyze.log" changed
+  local analyzed=()
   while IFS= read -r source; do
     sources+=("$source")
     [[ "$(basename "$source")" == Package.swift ]] || compiled+=("$source")
@@ -413,6 +423,7 @@ action_lint() {
   (cd "$IOS_DIR" && xcrun swift-format lint --strict --configuration .swift-format "${sources[@]}") ||
     failed+=(swift-format)
 
+  analyzer_args
   if [[ -z "$ANALYZE_SINCE" ]]; then
     lint_analyze || failed+=("${LINT_ANALYZE_FAILED[@]}")
   elif ! changed="$(changed_lint_sources "$ANALYZE_SINCE" "${compiled[@]}")"; then
@@ -422,7 +433,7 @@ action_lint() {
     echo "lint: SwiftLint analyzer: no Swift source changed since $ANALYZE_SINCE" >&2
   else
     while IFS= read -r source; do analyzed+=("$source"); done <<<"$changed"
-    while IFS= read -r rule; do rules+=(--only-rule "$rule"); done < <(file_analyzer_rules)
+    analyzer_args "${analyzed[@]}"
     echo "lint: the analyzer reads the ${#analyzed[@]} Swift sources changed since $ANALYZE_SINCE" >&2
     lint_analyze || failed+=("${LINT_ANALYZE_FAILED[@]}")
   fi
@@ -434,7 +445,7 @@ action_lint() {
   echo "lint: passed" >&2
 }
 
-# SwiftLint's analyzer over $compiled built into $log: every source, or only $analyzed with only $rules. Names what
+# SwiftLint's analyzer over $compiled built into $log, with ANALYZER_ARGS. Names what
 # failed in LINT_ANALYZE_FAILED
 lint_analyze() {
   LINT_ANALYZE_FAILED=()
@@ -452,7 +463,7 @@ lint_analyze() {
     server="$(xcrun --find swift-plugin-server)"
     sed -E "s# -plugin-path ([^ ]+)# -external-plugin-path \\1\\#$server#g" "$log" >"$plugins_log"
     (cd "$IOS_DIR" && swiftlint analyze --strict --quiet --compiler-log-path "$plugins_log" \
-      ${rules[@]+"${rules[@]}"} ${analyzed[@]+--force-exclude "${analyzed[@]}"}) ||
+      ${ANALYZER_ARGS[@]+"${ANALYZER_ARGS[@]}"}) ||
       LINT_ANALYZE_FAILED+=("SwiftLint analyzer")
   else
     grep -E ': (error|warning): ' "$log" | sort -u >&2 || tail -n 40 "$log" >&2
