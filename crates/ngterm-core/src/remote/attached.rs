@@ -95,6 +95,10 @@ pub enum AttachedForward {
     CloseSplit {
         session: String,
     },
+    /// Exchanges the origin's two panes, so a swap made only here holds there too.
+    Swap {
+        session: String,
+    },
     Scratch {
         session: String,
         mode: String,
@@ -168,6 +172,7 @@ impl AttachedForward {
                     .collect()
             }
             Self::CloseSplit { session } => owned(&["session", "split", "close", "--target", session]),
+            Self::Swap { session } => owned(&["session", "swap", "--target", session]),
             Self::Scratch { session, mode, command } => owned(&["session", "scratch", mode, "--target", session])
                 .into_iter()
                 .chain(command.as_ref().map(|command| format!("--command={command}")))
@@ -219,6 +224,7 @@ impl AttachedForward {
             Self::Duplicate { .. } => SessionCmd::New,
             Self::Split { .. } => SessionCmd::Split,
             Self::CloseSplit { .. } => SessionCmd::SplitClose,
+            Self::Swap { .. } => SessionCmd::Swap,
             Self::Scratch { .. } => SessionCmd::Scratch,
             Self::Restore { .. } => SessionCmd::Restore,
         })
@@ -256,7 +262,7 @@ impl AttachedForward {
             Self::KillPane { .. } => "the pane was killed",
             Self::Convert { .. } => "the session was converted",
             Self::Duplicate { .. } => "a session was created",
-            Self::Split { .. } | Self::CloseSplit { .. } => "the split changed",
+            Self::Split { .. } | Self::CloseSplit { .. } | Self::Swap { .. } => "the split changed",
             Self::Scratch { .. } => "the scratch changed",
             Self::Restore { .. } => "the restore command was set",
         }

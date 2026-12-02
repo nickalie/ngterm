@@ -1,7 +1,7 @@
-"""A split that a viewer closes, hides or swaps is a pane of the origin, so the change reaches the origin and the next
-attach shows it. Upstream sends a split change to the server only for a row of a remote (catalog) window, from its GUI
-actions and from `session.split`/`session.split.close` alike (`performRemote`, `RemoteOperation.structuralCommands`).
-An attached row (`live attach`) keeps the change on the viewer, so these tests are Rust-only."""
+"""A split that a viewer opens, closes or hides on a row attached from another machine is a pane of the origin, so
+the change runs there (upstream's `AttachedForward`, #999) and the next attach shows it. A swap made only on the
+viewer goes to the origin before a close, so the pane the viewer shows on the left stays: upstream closes the origin's
+right pane, which is a bug, so these tests are Rust-only."""
 
 import re
 

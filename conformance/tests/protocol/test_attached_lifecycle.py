@@ -1,5 +1,5 @@
-"""A row attached from another machine (`live attach`) ends, restarts, kills and pins its panes on that machine, not here
-(upstream's `AttachedForward` and `ControlServer+AttachedForward`, #999): each request runs once through the origin's
+"""A row attached from another machine (`live attach`) ends, restarts, kills, pins, converts, duplicates and splits on
+that machine, not here (upstream's `AttachedForward` and `ControlServer+AttachedForward`, #999): each request runs once through the origin's
 own CLI over ssh, and the viewer shows what the origin did."""
 
 import pytest
@@ -61,13 +61,17 @@ def _by_origin(tree):
     return {node["remoteSessionID"]: node["id"] for node in sessions(tree) if node.get("remoteSessionID")}
 
 
-def _forwards(remote_origin, verb, sid):
-    """The viewer's ssh calls that ran `verb` (for example `session restart`) on origin session `sid`."""
-    first, second = verb.split()
+def _forwards(remote_origin, verb, sid, pinned=True):
+    """The viewer's ssh calls that ran `verb` (for example `session restart`) on origin session `sid`, each with a pane
+    token unless `pinned` is false."""
+    words = verb.split()
     return [
         argv
         for argv in remote_origin.client.invocations()
-        if any(first in word and second in word and sid in word and "--pane-id" in word for word in argv)
+        if any(
+            all(part in word for part in words) and sid in word and (not pinned or "--pane-id" in word)
+            for word in argv
+        )
     ]
 
 
@@ -206,6 +210,80 @@ def test_restore_on_a_row_from_ngterm_headless_is_refused(remote_origin, remote_
     try:
         reply = ssh_bound_request(remote_viewer, "session.restore", local, mode="set", command="true")
         assert_error(reply, "ngterm-headless keeps every pane running")
+    finally:
+        _close_if_open(remote_viewer, local)
+        _close_if_open(origin, sid)
+
+
+@pytest.mark.parametrize("remote_origin", ["instance"], indirect=True)
+@pytest.mark.covers("session.companion.convert")
+def test_convert_on_an_attached_row_makes_the_parent_on_the_origin_and_nests_the_row_under_it(
+    remote_origin, remote_viewer
+):
+    origin = Ctl(remote_origin.instance)
+    sid = _origin_session(origin)
+    local = _attach(remote_viewer, remote_origin, sid)
+    parent = None
+    try:
+        before = len(_forwards(remote_origin, "session convert", sid, pinned=False))
+        reply = assert_ok(ssh_bound_request(remote_viewer, "session.companion.convert", local))
+        parent = reply["parent"]
+        assert reply["id"] == local, reply
+        assert len(_forwards(remote_origin, "session convert", sid, pinned=False)) == before + 1
+        origin_parent = find_session(origin.tree(), sid)["parent"]
+        tree = remote_viewer.tree()
+        assert find_session(tree, local)["parent"] == parent
+        assert _by_origin(tree)[origin_parent] == parent
+    finally:
+        _close_if_open(remote_viewer, local, *([parent] if parent else []))
+        _close_if_open(origin, sid)
+
+
+@pytest.mark.parametrize("remote_origin", ["instance"], indirect=True)
+@pytest.mark.covers("session.duplicate")
+def test_duplicate_on_an_attached_row_creates_the_copy_on_the_origin_and_attaches_it_after_the_row(
+    remote_origin, remote_viewer
+):
+    origin = Ctl(remote_origin.instance)
+    sid = _origin_session(origin)
+    local = _attach(remote_viewer, remote_origin, sid)
+    copy = None
+    created = set()
+    try:
+        before = len(_forwards(remote_origin, "session new", sid, pinned=False))
+        mine = _ids(origin.tree())
+        copy = assert_ok(ssh_bound_request(remote_viewer, "session.duplicate", local))["id"]
+        assert len(_forwards(remote_origin, "session new", sid, pinned=False)) == before + 1
+        created = _ids(origin.tree()) - mine
+        assert len(created) == 1, created
+        tree = remote_viewer.tree()
+        assert _by_origin(tree)[next(iter(created))] == copy
+        order = [node["id"] for node in sessions(tree)]
+        assert order.index(copy) == order.index(local) + 1, order
+    finally:
+        _close_if_open(remote_viewer, *([copy] if copy else []), local)
+        _close_if_open(origin, *created, sid)
+
+
+@pytest.mark.parametrize("remote_origin", ["instance"], indirect=True)
+@pytest.mark.covers("session.split", "session.split.close")
+def test_a_split_on_an_attached_row_is_made_and_closed_on_the_origin_and_its_pane_attaches_here(
+    remote_origin, remote_viewer
+):
+    origin = Ctl(remote_origin.instance)
+    sid = _origin_session(origin)
+    local = _attach(remote_viewer, remote_origin, sid)
+    try:
+        _wait_linked(origin, remote_viewer, sid, local)
+        before = len(_forwards(remote_origin, "session split", sid, pinned=False))
+        assert assert_ok(ssh_bound_request(remote_viewer, "session.split", local, mode="on"))["id"] == local
+        assert len(_forwards(remote_origin, "session split", sid, pinned=False)) == before + 1
+        origin.wait_tree(lambda tree: find_session(tree, sid).get("hasSplit") is True, timeout=OVER_SSH)
+        remote_viewer.wait_mounted(local, "right", timeout=OVER_SSH)
+        assert_ok(ssh_bound_request(remote_viewer, "session.split.close", local))
+        assert len(_forwards(remote_origin, "session split", sid, pinned=False)) == before + 2
+        origin.wait_tree(lambda tree: "hasSplit" not in find_session(tree, sid), timeout=OVER_SSH)
+        remote_viewer.wait_tree(lambda tree: "hasSplit" not in find_session(tree, local), timeout=OVER_SSH)
     finally:
         _close_if_open(remote_viewer, local)
         _close_if_open(origin, sid)

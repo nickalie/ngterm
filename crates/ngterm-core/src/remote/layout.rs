@@ -8,7 +8,7 @@ use ngterm_host::Surface;
 use uuid::Uuid;
 
 use super::frames::PresentationLayout;
-use super::ssh::{PaneLabel, attach_pane_command};
+use super::ssh::attach_pane_command;
 use crate::Core;
 use crate::live::lead::LeadAttachment;
 use crate::model::{AppStore, PaneLaunch, Session, SplitAxis, StatusPane, SwapRefusal};
@@ -227,25 +227,10 @@ impl Core {
     }
 
     /// Applies the origin's layout to session `id`'s replicas and closes each one the origin removed (upstream's
-    /// `agtermApp.applyRemoteLayout`). A new layout from the origin is newer than a swap made here, except the origin's
-    /// answer to the split requested here, in the order from before that swap, while the layout of the session is
-    /// pending.
+    /// `agtermApp.applyRemoteLayout`). A new layout from the origin is newer than a swap made here.
     pub(crate) fn apply_remote_layout(&mut self, layout: &PresentationLayout, id: Uuid) {
-        let answer = layout.shown && layout.panes.len() == 2 && self.remote.viewer.awaited_split_answers.remove(&id);
-        if !(answer && self.layout_has_the_order_before_the_swap(layout, id)) {
-            self.remote.viewer.swapped_here.remove(&id);
-        }
+        self.remote.viewer.swapped_here.remove(&id);
         self.apply_cached_layout(layout, id);
-    }
-
-    fn layout_has_the_order_before_the_swap(&self, layout: &PresentationLayout, id: Uuid) -> bool {
-        self.cached_layout_pending(id)
-            && self.library().held_session(id).is_some_and(|session| {
-                session.remote_presentation().is_some_and(|state| {
-                    let primary = state.binding.local_pane(layout.primary);
-                    primary.is_some() && primary == session.split_pane_identity
-                })
-            })
     }
 
     /// Applies the layout cached for session `id`, in the order here when the user swapped the panes while a layout of
@@ -306,11 +291,7 @@ impl Core {
         let shown = layout.shown;
         let lead = LeadAttachment::new(false);
         let daemon = super::peer::daemon_name(origin.endpoint.peer(), added);
-        let label = PaneLabel {
-            session: &origin.session_name,
-            pane: "right",
-        };
-        let Ok(command) = attach_pane_command(&origin.host, &origin.endpoint, &daemon, label, Some(&lead)) else {
+        let Ok(command) = attach_pane_command(&origin.host, &origin.endpoint, &daemon, Some(&lead)) else {
             tracing::info!(host = origin.host, "the origin added a pane ngterm cannot address");
             return;
         };
@@ -696,7 +677,7 @@ mod tests {
     fn a_swap_here_holds_for_every_pending_entry_of_its_session() {
         let (mut core, id, primary, split) = swapped_here_with_a_cached_origin_swap(true);
         core.remote.viewer.split_layouts.extend([(primary, id), (split, id)]);
-        core.advance_remote_splits();
+        core.reconcile_split_layouts();
         assert_order_kept_with_origin_axis(&core, id, primary, split);
     }
 
@@ -707,11 +688,11 @@ mod tests {
             .viewer
             .split_layouts
             .extend([(Uuid::new_v4(), id), (primary, id)]);
-        core.advance_remote_splits();
+        core.reconcile_split_layouts();
         assert!(core.remote.viewer.swapped_here.contains(&id));
         let row = core.library_mut().held_session_mut(id).unwrap();
         row.split_surface.replace(fake(split, true));
-        core.advance_remote_splits();
+        core.reconcile_split_layouts();
         assert_order_kept_with_origin_axis(&core, id, primary, split);
     }
 
@@ -734,84 +715,13 @@ mod tests {
         let origin_b = a.origin_b;
         let (mut core, id) = core_with(a);
         core.swap_panes_here(id).unwrap();
-        core.advance_remote_splits();
+        core.reconcile_split_layouts();
         assert!(core.remote.viewer.swapped_here.contains(&id));
         let row = core.library_mut().held_session_mut(id).unwrap();
         let state = row.remote_presentation.as_mut().unwrap();
         state.binding.insert_pane(split, daemon_name(origin_b));
         core.remote.viewer.split_layouts.insert(split, id);
-        core.advance_remote_splits();
+        core.reconcile_split_layouts();
         assert_order_kept_with_origin_axis(&core, id, split, primary);
-    }
-
-    fn swapped_here_before_the_split_binds() -> (Core, Uuid, Uuid, Uuid, Uuid, Uuid) {
-        let mut a = attached();
-        let session = a.store.session(a.id).unwrap();
-        let (primary, split) = (session.pane_identity, session.split_pane_identity.unwrap());
-        let daemons = HashMap::from([(primary, daemon_name(a.origin_a))]);
-        a.store
-            .bind_remote(RemoteBinding::new("ORIGIN", daemons, Some(1), None), a.id);
-        let (origin_a, origin_b) = (a.origin_a, a.origin_b);
-        let (mut core, id) = core_with(a);
-        core.remote.viewer.awaited_split_answers.insert(id);
-        core.swap_panes_here(id).unwrap();
-        (core, id, primary, split, origin_a, origin_b)
-    }
-
-    fn bind_split_and_reconcile(core: &mut Core, id: Uuid, split: Uuid, origin: Uuid) {
-        let row = core.library_mut().held_session_mut(id).unwrap();
-        let state = row.remote_presentation.as_mut().unwrap();
-        state.binding.insert_pane(split, daemon_name(origin));
-        core.remote.viewer.split_layouts.insert(split, id);
-        core.advance_remote_splits();
-    }
-
-    #[test]
-    fn the_origin_layout_of_the_requested_split_keeps_a_swap_made_before_the_bind() {
-        let (mut core, id, primary, split, origin_a, origin_b) = swapped_here_before_the_split_binds();
-        let requested = layout(vec![origin_a, origin_b], origin_a, Some("horizontal"), true);
-        core.apply_remote_layout(&requested, id);
-        assert!(core.remote.viewer.swapped_here.contains(&id));
-        bind_split_and_reconcile(&mut core, id, split, origin_b);
-        assert_order_kept_with_origin_axis(&core, id, split, primary);
-    }
-
-    fn bind_split_unrealized(core: &mut Core, id: Uuid, split: Uuid, origin: Uuid) {
-        let row = core.library_mut().held_session_mut(id).unwrap();
-        row.split_surface.replace(fake(split, false));
-        bind_split_and_reconcile(core, id, split, origin);
-    }
-
-    #[test]
-    fn the_origin_layout_of_the_requested_split_after_the_bind_keeps_a_swap_made_before_it() {
-        let (mut core, id, primary, split, origin_a, origin_b) = swapped_here_before_the_split_binds();
-        bind_split_unrealized(&mut core, id, split, origin_b);
-        let requested = layout(vec![origin_a, origin_b], origin_a, Some("horizontal"), true);
-        core.apply_remote_layout(&requested, id);
-        assert!(core.remote.viewer.swapped_here.contains(&id));
-        let row = core.library_mut().held_session_mut(id).unwrap();
-        row.split_surface.replace(fake(split, true));
-        core.advance_remote_splits();
-        assert_order_kept_with_origin_axis(&core, id, split, primary);
-    }
-
-    #[test]
-    fn an_origin_layout_with_another_primary_after_the_bind_clears_the_swap_mark() {
-        let (mut core, id, _, split, origin_a, origin_b) = swapped_here_before_the_split_binds();
-        bind_split_unrealized(&mut core, id, split, origin_b);
-        let reordered = layout(vec![origin_b, origin_a], origin_b, Some("horizontal"), true);
-        core.apply_remote_layout(&reordered, id);
-        assert!(core.remote.viewer.swapped_here.is_empty());
-    }
-
-    #[test]
-    fn an_origin_layout_with_another_primary_before_the_bind_clears_the_swap_mark() {
-        let (mut core, id, _, split, origin_a, origin_b) = swapped_here_before_the_split_binds();
-        let reordered = layout(vec![origin_b, origin_a], origin_b, Some("horizontal"), true);
-        core.apply_remote_layout(&reordered, id);
-        assert!(core.remote.viewer.swapped_here.is_empty());
-        bind_split_and_reconcile(&mut core, id, split, origin_b);
-        let row = core.library().held_session(id).unwrap();
-        assert_eq!(row.pane_identity, split);
     }
 }

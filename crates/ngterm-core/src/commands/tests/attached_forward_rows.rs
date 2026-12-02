@@ -1,5 +1,5 @@
-//! A row attached from another machine converts and duplicates on its origin, and takes the panes the origin adds
-//! after the attach (upstream's `ControlServerAttachedForwardTests.swift`): the origin's own `ngtermctl` runs once, the
+//! A row attached from another machine converts, duplicates and splits on its origin, and takes the panes the origin
+//! adds after the attach (upstream's `ControlServerAttachedForwardTests.swift`): the origin's own `ngtermctl` runs once, the
 //! session it created is listed there until it is attachable, and it attaches here beside the row.
 
 use std::sync::Arc;
@@ -112,7 +112,8 @@ fn a_row_moved_under_another_while_its_converted_parent_attaches_stays_where_it_
     let (mut viewer, script) = row(replies);
     let destination = viewer.fixture.add_session(viewer.fixture.workspace);
     let pending = start_until(&mut viewer, Command::Session(SessionCmd::CompanionConvert), |_| {
-        script.lines().len() == 2
+        // the listing still has to answer after the origin's first line
+        !script.lines().is_empty()
     });
     let id = viewer.session;
     viewer.fixture.store_mut().unwrap().nest(id, destination);
@@ -135,7 +136,8 @@ fn a_row_closed_before_its_converted_parent_attaches_is_reported_closed_not_move
     let (mut viewer, script) = row(replies);
     let before = viewer.fixture.store().sessions().count();
     let pending = start_until(&mut viewer, Command::Session(SessionCmd::CompanionConvert), |_| {
-        script.lines().len() == 2
+        // the listing still has to answer after the origin's first line
+        !script.lines().is_empty()
     });
     let id = viewer.session;
     viewer.fixture.store_mut().unwrap().close_session(id);
@@ -431,4 +433,248 @@ fn the_dispatcher_answers_a_refused_convert_target_in_its_own_words() {
     );
     assert!(!response.ok);
     assert!(script.lines().is_empty());
+}
+
+// MARK: - split
+
+#[test]
+fn a_split_runs_on_the_origin_and_changes_nothing_here_until_its_layout_comes() {
+    let (mut viewer, script) = row(vec![ok(&json!({"id": ORIGIN_SESSION}))]);
+    let reply = send(&mut viewer, Command::Session(SessionCmd::Split), |args| {
+        args.mode = Some("on".to_owned());
+        args.axis = Some("horizontal".to_owned());
+    });
+    assert!(reply.ok, "{reply:?}");
+    let lines = script.lines();
+    assert_eq!(lines.len(), 1);
+    assert!(
+        carries(
+            &lines[0],
+            &[
+                "session",
+                "split",
+                "visibility",
+                "on",
+                "--target",
+                ORIGIN_SESSION,
+                "--axis",
+                "horizontal"
+            ]
+        ),
+        "{}",
+        lines[0]
+    );
+    assert!(!viewer.session().split.exists, "the origin's layout adds the pane");
+}
+
+#[test]
+fn a_split_close_runs_on_the_origin_and_leaves_the_pane_to_its_layout() {
+    let (mut viewer, script) = attached(viewer_with(true), &["layout"], vec![ok(&json!({"id": ORIGIN_SESSION}))]);
+    let reply = send(&mut viewer, Command::Session(SessionCmd::SplitClose), |_| {});
+    assert!(reply.ok, "{reply:?}");
+    let lines = script.lines();
+    assert_eq!(lines.len(), 1);
+    assert!(
+        carries(&lines[0], &["session", "split", "close", "--target", ORIGIN_SESSION]),
+        "{}",
+        lines[0]
+    );
+    assert!(viewer.session().split.exists, "the origin's layout removes the pane");
+}
+
+#[test]
+fn an_invalid_split_axis_is_refused_here_and_never_reaches_the_origin() {
+    let (mut viewer, script) = row(Vec::new());
+    let reply = send(&mut viewer, Command::Session(SessionCmd::Split), |args| {
+        args.axis = Some("diagonal".to_owned());
+    });
+    assert_eq!(reply, failure("invalid split axis: diagonal (vertical|horizontal)"));
+    assert!(script.lines().is_empty());
+}
+
+fn select_row(viewer: &mut Viewer) {
+    let id = viewer.session;
+    viewer.fixture.store_mut().unwrap().select_session(Some(id));
+}
+
+#[test]
+fn the_toggle_split_action_shows_a_hidden_split_on_the_origin_in_its_axis() {
+    let (mut viewer, script, _bodies) = gui_row(vec![ok(&json!({"id": ORIGIN_SESSION}))]);
+    select_row(&mut viewer);
+    let at = crate::app_actions::ActionOrigin {
+        window: viewer.fixture.window,
+        quick: false,
+    };
+    viewer
+        .fixture
+        .core
+        .perform_builtin(at, crate::keymap::BuiltinAction::ToggleHorizontalSplit);
+    settle(&mut viewer);
+    let lines = script.lines();
+    assert_eq!(lines.len(), 1);
+    assert!(
+        carries(
+            &lines[0],
+            &[
+                "session",
+                "split",
+                "visibility",
+                "on",
+                "--target",
+                ORIGIN_SESSION,
+                "--axis",
+                "horizontal"
+            ]
+        ),
+        "{}",
+        lines[0]
+    );
+    assert!(!viewer.session().split.exists);
+}
+
+#[test]
+fn the_toggle_split_action_hides_a_split_shown_in_its_axis_on_the_origin() {
+    let (mut viewer, script) = attached(viewer_with(true), &["layout"], vec![ok(&json!({"id": ORIGIN_SESSION}))]);
+    let bodies = tempfile::tempdir().unwrap();
+    viewer.fixture.core.set_hud_body_dir(bodies.path().to_path_buf());
+    select_row(&mut viewer);
+    let at = crate::app_actions::ActionOrigin {
+        window: viewer.fixture.window,
+        quick: false,
+    };
+    let axis = viewer.session().split.axis;
+    let action = if axis == crate::model::SplitAxis::TopBottom {
+        crate::keymap::BuiltinAction::ToggleHorizontalSplit
+    } else {
+        crate::keymap::BuiltinAction::ToggleSplit
+    };
+    viewer.fixture.core.perform_builtin(at, action);
+    settle(&mut viewer);
+    let lines = script.lines();
+    assert_eq!(lines.len(), 1);
+    assert!(
+        carries(
+            &lines[0],
+            &[
+                "session",
+                "split",
+                "visibility",
+                "off",
+                "--target",
+                ORIGIN_SESSION,
+                "--axis",
+                axis.wire_name()
+            ]
+        ),
+        "{}",
+        lines[0]
+    );
+    assert!(viewer.session().split.shown, "the origin's layout hides it");
+}
+
+#[test]
+fn the_close_split_menu_command_closes_the_split_on_the_origin() {
+    let (mut viewer, script) = attached(viewer_with(true), &["layout"], vec![ok(&json!({"id": ORIGIN_SESSION}))]);
+    let bodies = tempfile::tempdir().unwrap();
+    viewer.fixture.core.set_hud_body_dir(bodies.path().to_path_buf());
+    select_row(&mut viewer);
+    let window = viewer.fixture.window;
+    viewer
+        .fixture
+        .core
+        .perform_menu_command(window, crate::palette_catalog::PaletteCommand::CloseSplit);
+    settle(&mut viewer);
+    let lines = script.lines();
+    assert_eq!(lines.len(), 1);
+    assert!(
+        carries(&lines[0], &["session", "split", "close", "--target", ORIGIN_SESSION]),
+        "{}",
+        lines[0]
+    );
+}
+
+#[test]
+fn a_gui_split_the_origin_refuses_shows_why_over_the_row() {
+    let refused = printed(&json!({"ok": false, "error": "session has ended"}));
+    let (mut viewer, _, _bodies) = gui_row(vec![refused]);
+    select_row(&mut viewer);
+    let at = crate::app_actions::ActionOrigin {
+        window: viewer.fixture.window,
+        quick: false,
+    };
+    viewer
+        .fixture
+        .core
+        .perform_builtin(at, crate::keymap::BuiltinAction::ToggleSplit);
+    settle(&mut viewer);
+    assert!(
+        hud_message(&viewer).is_some_and(|message| message.contains("session has ended")),
+        "{:?}",
+        hud_message(&viewer)
+    );
+    assert!(!viewer.session().split.exists);
+}
+
+#[test]
+fn a_remote_pane_with_nothing_to_attach_gets_an_error_receipt_and_never_a_local_shell() {
+    let (mut viewer, script) = row(Vec::new());
+    let id = viewer.session;
+    viewer.fixture.store_mut().unwrap().set_split_visibility(id, true, None);
+    let pane = viewer.session().split_pane_identity.unwrap();
+    assert!(viewer.session().split_launch.command.is_none());
+    let row = viewer.fixture.store_mut().unwrap().session_mut(id).unwrap();
+    row.split_surface.replace(Box::new(FakeSurface::new(wire(pane))));
+
+    assert_eq!(viewer.fixture.core.request_pane_spawn(id, &wire(pane)), None);
+
+    let grants = viewer.fixture.core.take_spawn_grants();
+    let seed = &grants.iter().find(|grant| grant.token == wire(pane)).unwrap().seed;
+    let command = seed.command.as_deref().unwrap();
+    assert!(
+        command.contains("Could not open the remote pane") && command.contains("exit 1"),
+        "{command}"
+    );
+    assert!(seed.wait_after_command && seed.remote);
+    assert!(script.lines().is_empty(), "nothing is asked of the origin");
+}
+
+#[test]
+fn closing_a_split_swapped_here_swaps_the_origin_first_so_the_pane_shown_on_the_left_stays() {
+    let replies = vec![ok(&json!({"id": ORIGIN_SESSION})), ok(&json!({"id": ORIGIN_SESSION}))];
+    let (mut viewer, script) = attached(viewer_with(true), &["layout"], replies);
+    let (left, right) = viewer.origin;
+    layout(&mut viewer, &[left, right], left, true);
+    let id = viewer.session;
+    viewer.fixture.core.swap_panes_here(id).unwrap();
+
+    let reply = send(&mut viewer, Command::Session(SessionCmd::SplitClose), |_| {});
+
+    assert!(reply.ok, "{reply:?}");
+    let lines = script.lines();
+    assert_eq!(lines.len(), 2, "{lines:?}");
+    assert!(
+        carries(&lines[0], &["session", "swap", "--target", ORIGIN_SESSION]),
+        "{}",
+        lines[0]
+    );
+    assert!(
+        carries(&lines[1], &["session", "split", "close", "--target", ORIGIN_SESSION]),
+        "{}",
+        lines[1]
+    );
+}
+
+#[test]
+fn a_swap_the_origin_refuses_closes_nothing_there() {
+    let refused = printed(&json!({"ok": false, "error": "session has no split"}));
+    let (mut viewer, script) = attached(viewer_with(true), &["layout"], vec![refused]);
+    let (left, right) = viewer.origin;
+    layout(&mut viewer, &[left, right], left, true);
+    let id = viewer.session;
+    viewer.fixture.core.swap_panes_here(id).unwrap();
+
+    let reply = send(&mut viewer, Command::Session(SessionCmd::SplitClose), |_| {});
+
+    assert_eq!(reply, failure("session has no split"));
+    assert_eq!(script.lines().len(), 1, "no close after a refused swap");
 }

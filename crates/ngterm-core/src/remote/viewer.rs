@@ -172,18 +172,10 @@ pub(crate) struct ViewerRuntime {
     pub(crate) ended_rows: Vec<super::ended_rows::EndedCheck>,
     /// The machines whose saved rows wait to attach again after a launch ([`super::relaunch`]).
     pub(crate) relaunch_reads: Vec<super::relaunch::RelaunchRead>,
-    /// New viewer panes waiting for an origin split and its live daemon.
-    pub(super) split_flows: Vec<super::split::SplitRun>,
-    /// Split changes made here on their way to the origin ([`super::split_mirror`]).
-    pub(super) split_mirrors: Vec<super::split_mirror::MirrorRun>,
-    /// Pane spawn requests held behind an earlier origin split in the same row (pane → session).
-    pub(super) queued_split_panes: HashMap<Uuid, Uuid>,
     /// Newly bound panes whose cached layouts must be reconsidered after realization (pane → session).
     pub(super) split_layouts: HashMap<Uuid, Uuid>,
     /// Sessions swapped here while a layout of the session was still pending: its reconcile keeps their order.
     pub(super) swapped_here: HashSet<Uuid>,
-    /// Sessions whose split request here waits for the origin's two-pane layout that answers it.
-    pub(super) awaited_split_answers: HashSet<Uuid>,
     /// The HUD slot generation of the refusal panel a forwarded click opened, by session ([`super::link_click`]).
     pub(crate) link_refusal_huds: HashMap<Uuid, u64>,
     /// The remote windows' connections, by window ([`super::catalog`]).
@@ -342,8 +334,7 @@ impl Core {
         self.advance_handed_companions();
         self.advance_end_flows();
         self.advance_attached_forwards(now);
-        self.advance_remote_splits();
-        self.advance_split_mirrors();
+        self.reconcile_split_layouts();
         self.settle_page_endings();
         self.advance_ended_rows(now);
     }
@@ -361,9 +352,6 @@ impl Core {
             || !viewer.handed_companions.is_empty()
             || !viewer.end_flows.is_empty()
             || !viewer.attached_forwards.is_empty()
-            || !viewer.split_flows.is_empty()
-            || !viewer.split_mirrors.is_empty()
-            || !viewer.queued_split_panes.is_empty()
             || !viewer.split_layouts.is_empty()
             || !viewer.page_endings.is_empty()
             || !viewer.ended_rows.is_empty()

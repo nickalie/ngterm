@@ -58,6 +58,8 @@ pub(super) enum FollowUp {
     AttachAfter,
     /// The parent the origin created attaches at the row's slot, and the row's group moves under it.
     NestUnderCreated,
+    /// The origin closes its split once its panes are in this row's order.
+    CloseSplit,
 }
 
 /// A `session.terminate` split by where each root runs: one origin close per origin, and the rows closed here as
@@ -82,7 +84,12 @@ pub(crate) fn begin(core: &mut Core, request: &Request) -> Option<Dispatched> {
     let forwarded = matches!(
         request.cmd,
         Command::Session(
-            SessionCmd::Restart | SessionCmd::Restore | SessionCmd::CompanionConvert | SessionCmd::Duplicate
+            SessionCmd::Restart
+                | SessionCmd::Restore
+                | SessionCmd::CompanionConvert
+                | SessionCmd::Duplicate
+                | SessionCmd::Split
+                | SessionCmd::SplitClose
         ) | Command::Live(LiveCmd::Kill | LiveCmd::KillPane)
     );
     if !forwarded || refuses_arguments(request) {
@@ -145,10 +152,25 @@ fn forward_of(
             mode: args.mode.clone().unwrap_or_else(|| "toggle".to_owned()),
             axis: args.axis.clone(),
         },
+        // upstream closes the origin's right pane, which a swap made only here shows on the left
+        Command::Session(SessionCmd::SplitClose) if swapped_here(row) => {
+            return Ok((AttachedForward::Swap { session }, FollowUp::CloseSplit));
+        }
         Command::Session(SessionCmd::SplitClose) => AttachedForward::CloseSplit { session },
         _ => pane_forward(core, request, row, origin)?,
     };
     Ok((forward, FollowUp::Reply))
+}
+
+/// Whether the row's split slot holds the origin's primary pane: the panes were swapped here and not there.
+fn swapped_here(row: &Session) -> bool {
+    let Some(state) = row.remote_presentation() else {
+        return false;
+    };
+    let primary = state.layout.as_ref().map(|layout| layout.primary);
+    row.split.exists
+        && primary.is_some()
+        && row.split_pane_identity.and_then(|pane| state.binding.remote_pane(pane)) == primary
 }
 
 /// The focused pane's directory as its shell reported it: the row's own cwd is this machine's, which the origin may
@@ -399,6 +421,11 @@ fn drive_forward(run: ForwardRun) -> Dispatched {
             };
             match run.then {
                 FollowUp::Reply => Dispatched::done(Ok(core.local_result(reply.result, run.row))),
+                FollowUp::CloseSplit => {
+                    let session = run.origin.session.clone();
+                    let close = AttachedForward::CloseSplit { session };
+                    run_forward(core, close, run.origin, (run.row, FollowUp::Reply), false)
+                }
                 FollowUp::AttachAfter | FollowUp::NestUnderCreated => {
                     super::attached_created::begin(core, &reply, run.origin, run.row, run.then)
                 }

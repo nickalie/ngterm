@@ -274,8 +274,10 @@ impl Core {
                     args: Some(window_args(window, Args::default())),
                     ..Request::new(Command::Session(SessionCmd::SplitClose))
                 };
-                if !self.forward_attached_request(&close) {
-                    self.close_split_mirrored(session);
+                if !self.forward_attached_request(&close)
+                    && let Some(store) = self.library_mut().store_mut(window)
+                {
+                    store.close_split(session);
                 }
             }
             _ => {}

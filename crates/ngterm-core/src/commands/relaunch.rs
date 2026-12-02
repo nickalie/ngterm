@@ -184,9 +184,9 @@ impl Core {
     }
 
     /// The terminal of `session`'s pane carrying `token` is ready to spawn: its seed when it may spawn now, consuming
-    /// the slots the launch armed for it; `None` while its session is dormant, a pending close holds it, or a new
-    /// remote pane waits for its origin split. [`Core::take_spawn_grants`] later hands it back on a wake, an undo,
-    /// or a remote tick completing the attach or its error receipt. One no session holds any more spawns a plain shell.
+    /// the slots the launch armed for it; `None` while its session is dormant, a pending close holds it, or a remote
+    /// pane has nothing to attach. [`Core::take_spawn_grants`] later hands it back on a wake, an undo, or as that
+    /// pane's error receipt. One no session holds any more spawns a plain shell.
     pub fn request_pane_spawn(&mut self, session: Uuid, token: &str) -> Option<LaunchSeed> {
         let policy = self.seed_policy();
         let Some((role, key, disposed, dormant)) = self.find_session(session).and_then(|session| {
