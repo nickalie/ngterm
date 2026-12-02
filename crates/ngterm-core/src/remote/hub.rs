@@ -39,7 +39,8 @@ pub enum CloseReason {
     Stalled,
     /// It acknowledged no ping within the stale timeout.
     Stale,
-    /// Its session was removed for good, and its hello did not list [`ENDED_KIND`].
+    /// Its session was removed for good: after the `ended` frame, or with nothing sent when its hello did not list
+    /// [`ENDED_KIND`].
     Ended,
 }
 
