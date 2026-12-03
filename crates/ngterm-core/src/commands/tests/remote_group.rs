@@ -843,6 +843,14 @@ fn a_page_root_group_arrives_as_a_top_level_replica_row_with_its_companions_unde
     );
     assert_eq!(group.fixture.selected(), Some(row));
     assert_bound_to_the_origin(&group, row);
+    let state = group
+        .fixture
+        .store()
+        .session(row)
+        .unwrap()
+        .remote_presentation()
+        .unwrap();
+    assert!(state.companions_baselined, "the group listing is the root's baseline");
     let receipt = receipt(&reply).remote_group.unwrap();
     assert_eq!(
         receipt.companions.iter().filter(|member| member.id.is_some()).count(),

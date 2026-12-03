@@ -182,9 +182,20 @@ fn the_first_list_is_the_baseline_and_a_new_member_attaches_under_the_row_withou
     assert!(rows_showing(&viewer, OTHER).is_empty(), "the baseline stays handled");
 }
 
+/// Delivers list `ids` on the row's own stream `link`, as revision `rev`.
+fn deliver(viewer: &mut Viewer, link: crate::remote::LinkKey, rev: i64, ids: &[&str]) {
+    let list = json!({"kind": "companions", "gen": 5, "rev": rev, "companions": membership(ids)});
+    viewer
+        .fixture
+        .core
+        .viewer_line(link, &serde_json::to_vec(&list).unwrap());
+    viewer.fixture.core.commit();
+}
+
 #[test]
 fn a_member_closed_here_stays_closed_and_the_handled_set_is_saved_with_the_row() {
     let mut viewer = following(&[]);
+    let parent_link = viewer.link().0.borrow().key.unwrap();
     list_children(&viewer, &[CHILD]);
     viewer.frame(json!({"kind": "companions", "companions": membership(&[CHILD])}));
     settle(&mut viewer);
@@ -195,9 +206,11 @@ fn a_member_closed_here_stays_closed_and_the_handled_set_is_saved_with_the_row()
         .session(SessionCmd::Close, Some(&wire(child)), args(|_| {}));
     assert!(closed.ok, "{closed:?}");
     viewer.fixture.core.commit();
-    viewer.frame(json!({"kind": "companions", "companions": membership(&[CHILD, OTHER])}));
+    list_children(&viewer, &[CHILD, OTHER]);
+    deliver(&mut viewer, parent_link, 99, &[CHILD, OTHER]);
     settle(&mut viewer);
 
+    assert_eq!(rows_showing(&viewer, OTHER).len(), 1, "a pass ran after the close");
     assert!(
         rows_showing(&viewer, CHILD).is_empty(),
         "a closed member is not attached again"
@@ -237,6 +250,10 @@ fn an_origin_without_the_kind_or_a_lost_stream_follows_nothing() {
     assert!(viewer.node().get("followsCompanions").is_none());
 
     let mut viewer = following(&[]);
+    viewer.answer_page_attach(255, "");
+    viewer.frame(json!({"kind": "companions", "companions": {"members": [{"id": CHILD, "kind": "page"}]}}));
+    settle(&mut viewer);
+    assert_eq!(page_attaches(&viewer), 1);
     let key = viewer.link().0.borrow().key.unwrap();
     viewer.fixture.core.viewer_closed(key, "gone");
     viewer.fixture.core.commit();
@@ -244,6 +261,8 @@ fn an_origin_without_the_kind_or_a_lost_stream_follows_nothing() {
         viewer.node().get("followsCompanions").is_none(),
         "a stream that is down follows nothing"
     );
+    settle_after(&mut viewer, std::time::Duration::from_secs(10));
+    assert_eq!(page_attaches(&viewer), 1, "a due retry waits for the next snapshot");
 }
 
 #[test]
@@ -302,6 +321,26 @@ fn a_page_member_with_no_answer_is_retried_on_the_backoff_and_a_final_refusal_ma
         .clone();
     assert!(followed.contains(CHILD), "a final refusal is handled: {followed:?}");
     assert!(rows_showing(&viewer, CHILD).is_empty());
+}
+
+/// Upstream's `followPage`: only a loopback or content page is refused for good; an unreadable one waits for the
+/// next list.
+#[test]
+fn a_page_member_refused_as_unreadable_waits_for_the_next_list() {
+    let list = json!({"kind": "companions", "companions": {"members": [{"id": CHILD, "kind": "page"}]}});
+    let mut viewer = following(&[]);
+    let refusal = json!({"ok": false, "error": "an unreadable saved page cannot be shown on another Mac"});
+    viewer.answer_page_attach(0, &refusal.to_string());
+    viewer.frame(list.clone());
+    settle(&mut viewer);
+    assert_eq!(page_attaches(&viewer), 1);
+    assert!(!followed(&viewer).contains(CHILD), "an unreadable page is not handled");
+
+    settle_after(&mut viewer, std::time::Duration::from_secs(10));
+    assert_eq!(page_attaches(&viewer), 1, "it waits for a list, not a backoff");
+    viewer.frame(list);
+    settle(&mut viewer);
+    assert_eq!(page_attaches(&viewer), 2, "the next list asks again");
 }
 
 #[test]
@@ -535,4 +574,197 @@ impl crate::remote::replica_page::PageHelperLauncher for Launcher {
         }
         Ok(Box::new(Helper))
     }
+}
+
+/// Upstream's `testARowBaselinedDuringAHoldStillFollowsWhatArrivesBeforeTheRelease`.
+#[test]
+fn a_first_list_during_a_hold_is_the_baseline_and_a_member_after_it_attaches_at_the_release() {
+    let mut viewer = viewer_with(false);
+    let key = crate::remote::follow::OriginKey::new("origin", &origin_endpoint(), ORIGIN_SESSION);
+    viewer.fixture.core.hold_companion_follow(key.clone());
+    let left = viewer.origin.0;
+    viewer.connect_listing(
+        &FOLLOWING,
+        &json!({"layout": {"panes": [wire(left)], "primary": wire(left), "shown": false},
+                "companions": membership(&[OTHER])}),
+    );
+    list_children(&viewer, &[OTHER, CHILD]);
+    viewer.frame(json!({"kind": "companions", "companions": membership(&[OTHER, CHILD])}));
+    settle(&mut viewer);
+    assert!(rows_showing(&viewer, CHILD).is_empty(), "the hold keeps it waiting");
+
+    viewer.fixture.core.release_companion_follow(&key);
+    settle(&mut viewer);
+    assert_eq!(rows_showing(&viewer, CHILD).len(), 1);
+    assert!(rows_showing(&viewer, OTHER).is_empty(), "the baseline stays handled");
+}
+
+fn origin_endpoint() -> ngterm_proto::ControlLiveEndpoint {
+    serde_json::from_value(
+        json!({"executable": "/opt/ngterm/bin/ngterm-session", "socketDirectory": "/tmp/ngterm-live-o"}),
+    )
+    .unwrap()
+}
+
+/// Upstream's `ControlServerAttachedRestoreTests`: a saved row comes back with its handled set and baseline, so the
+/// first list after the relaunch follows what is new.
+#[test]
+fn a_reattached_row_keeps_its_handled_set_and_follows_a_member_new_since() {
+    let mut viewer = super::viewer::viewer_reattached(|workspace| crate::persist::RemoteSessionSnapshot {
+        host: "origin".to_owned(),
+        session_id: ORIGIN_SESSION.to_owned(),
+        name: "build".to_owned(),
+        local_name: None,
+        workspace_id: workspace,
+        after_session_id: None,
+        order: 0,
+        parent_session_id: None,
+        waiting_since: None,
+        peer: None,
+        followed_companions: Some(vec![OTHER.to_owned()]),
+        companions_baselined: Some(true),
+        endpoint: Some(origin_endpoint()),
+    });
+    list_children(&viewer, &[OTHER, CHILD]);
+    let left = viewer.origin.0;
+    viewer.connect_listing(
+        &FOLLOWING,
+        &json!({"layout": {"panes": [wire(left)], "primary": wire(left), "shown": false},
+                "companions": membership(&[OTHER, CHILD])}),
+    );
+    settle(&mut viewer);
+
+    assert_eq!(
+        rows_showing(&viewer, CHILD).len(),
+        1,
+        "a member new since the save attaches"
+    );
+    assert!(
+        rows_showing(&viewer, OTHER).is_empty(),
+        "a handled member stays handled"
+    );
+}
+
+/// Upstream's `markOriginCompanionsHandled`: a copy an undoable close holds and a saved row waiting in an open window
+/// take the mark as well.
+#[test]
+fn a_mark_reaches_a_copy_held_by_an_undoable_close_and_a_saved_row_of_an_open_window() {
+    let mut viewer = following(&[]);
+    let workspace = viewer.fixture.workspace;
+    let saved = |session: &str| crate::persist::RemoteSessionSnapshot {
+        host: "origin".to_owned(),
+        session_id: session.to_owned(),
+        name: "build".to_owned(),
+        local_name: None,
+        workspace_id: workspace,
+        after_session_id: None,
+        order: 0,
+        parent_session_id: None,
+        waiting_since: None,
+        peer: None,
+        followed_companions: None,
+        companions_baselined: Some(true),
+        endpoint: Some(origin_endpoint()),
+    };
+    let row = viewer.session;
+    let store = viewer.fixture.store_mut().unwrap();
+    store.restore_saved_remote_rows(Some(&[saved(ORIGIN_SESSION), saved(OTHER)]));
+    assert!(store.soft_close_session(row));
+    viewer.fixture.core.commit();
+
+    viewer.fixture.core.mark_origin_companions_handled(
+        &[CHILD.to_owned()],
+        ORIGIN_SESSION,
+        "origin",
+        &origin_endpoint(),
+    );
+
+    let store = viewer.fixture.store_mut().unwrap();
+    let rows = store.saved_remote_rows();
+    let marks = |session: &str| {
+        rows.iter()
+            .find(|row| row.session_id == session)
+            .and_then(|row| row.followed_companions.clone())
+    };
+    assert_eq!(marks(ORIGIN_SESSION), Some(vec![CHILD.to_owned()]));
+    assert_eq!(marks(OTHER), None, "a row of another origin session");
+    assert!(store.undo_pending_close(None));
+    assert!(followed(&viewer).contains(CHILD), "the restored copy keeps the mark");
+}
+
+/// Upstream's `createRemoteCompanion`: this machine's own create holds the followers of its origin session, and a
+/// created child it could not attach is marked under the parent the origin's reply names.
+fn failed_create(reply_parent: &str) -> (Viewer, crate::remote::LinkKey) {
+    let mut viewer = following(&[]);
+    let parent_link = viewer.link().0.borrow().key.unwrap();
+    let create = viewer.gate_create();
+    let mut dispatched = viewer.fixture.core.begin(&ngterm_proto::Request {
+        cmd: ngterm_proto::Command::Session(SessionCmd::CompanionNew),
+        target: Some(wire(viewer.session)),
+        args: None,
+    });
+    let creating = |viewer: &Viewer| {
+        viewer
+            .runs()
+            .iter()
+            .any(|argv| argv.last().is_some_and(|line| line.contains("--parent")))
+    };
+    let mut create = Some(create);
+    let response = loop {
+        match dispatched {
+            crate::dispatch::Dispatched::Done(response) => break response,
+            crate::dispatch::Dispatched::Pending { resume, .. } => {
+                if let Some(sender) = create.take_if(|_| creating(&viewer)) {
+                    list_children(&viewer, &[OTHER]);
+                    deliver(&mut viewer, parent_link, 50, &[OTHER]);
+                    settle(&mut viewer);
+                    assert!(
+                        rows_showing(&viewer, OTHER).is_empty(),
+                        "the followers wait while the create runs"
+                    );
+                    list_children(&viewer, &[OTHER, CHILD]);
+                    let receipt = json!({"ok": true, "result": {"id": CHILD, "parent": reply_parent}});
+                    sender
+                        .send(crate::remote::tree::RemoteCommandResult {
+                            status: 255,
+                            stdout: receipt.to_string(),
+                            stderr: String::new(),
+                        })
+                        .unwrap();
+                }
+                std::thread::sleep(std::time::Duration::from_millis(5));
+                dispatched = resume(&mut viewer.fixture.core);
+            }
+        }
+    };
+    assert!(!response.ok, "{response:?}");
+    assert!(
+        response.error.unwrap_or_default().contains(CHILD),
+        "the error names the child"
+    );
+    (viewer, parent_link)
+}
+
+#[test]
+fn a_failed_own_create_leaves_its_child_to_the_user_and_the_followers_go_on() {
+    let (mut viewer, parent_link) = failed_create(ORIGIN_SESSION);
+    assert!(followed(&viewer).contains(CHILD), "{:?}", followed(&viewer));
+
+    deliver(&mut viewer, parent_link, 51, &[OTHER, CHILD]);
+    settle(&mut viewer);
+    assert_eq!(
+        rows_showing(&viewer, OTHER).len(),
+        1,
+        "the followers go on after the create"
+    );
+    assert!(
+        rows_showing(&viewer, CHILD).is_empty(),
+        "the child is the user's to attach"
+    );
+}
+
+#[test]
+fn a_failed_own_create_marks_its_child_under_the_parent_the_origin_names() {
+    let (viewer, _) = failed_create(OTHER);
+    assert!(!followed(&viewer).contains(CHILD), "{:?}", followed(&viewer));
 }

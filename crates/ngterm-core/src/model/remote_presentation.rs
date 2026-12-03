@@ -4,7 +4,8 @@
 //! context, the origin's name, a bridged status, a bridged HUD).
 //!
 //! Both sides mint their own pane identities, so everything the origin says about a pane names the origin's identity
-//! and is routed through the [`RemoteBinding`]. Nothing here is ever persisted: a remote session never is.
+//! and is routed through the [`RemoteBinding`]. Nothing here is persisted but the origin companions a row handled
+//! and whether it took its baseline, which are saved with the row.
 
 use std::collections::{BTreeSet, HashMap, HashSet};
 

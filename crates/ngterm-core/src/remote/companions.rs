@@ -218,8 +218,8 @@ pub(crate) struct CompanionFlow {
     target: String,
     /// The origin group whose followers wait while the create runs ([`Core::hold_companion_follow`]).
     hold: Option<super::follow::OriginKey>,
-    /// The session the origin created, once it named one.
-    created: Option<String>,
+    /// The session the origin created, once it named one, and the parent its reply says it went under.
+    created: Option<(String, Option<String>)>,
 }
 
 /// Where an origin's page goes here (upstream's `RemotePageSpot`).
@@ -251,6 +251,17 @@ pub(crate) struct PageAttach {
 }
 
 impl PageAttach {
+    /// The attach of a page root, with the companions the attach-time listing of `remote` names as its baseline.
+    pub(crate) fn listing_companions(self, remote: &ControlRemoteSession) -> Self {
+        Self {
+            companions: remote
+                .companions
+                .as_ref()
+                .map(|members| members.iter().map(|member| member.id.clone()).collect()),
+            ..self
+        }
+    }
+
     /// The answer of a follower's page attach, once it arrived.
     pub(crate) fn handover(&self) -> Option<PageHandover> {
         take_answer(&self.answer).map(|result| page_handover(&result, &self.host))
@@ -318,13 +329,7 @@ pub(crate) fn begin_page_row_attach(
         session_name: remote.name.clone(),
     };
     match core.start_page_attach(&remote.id, host, spot, Some(origin), request.select) {
-        Ok(attach) => drive_page(PageAttach {
-            companions: remote
-                .companions
-                .as_ref()
-                .map(|members| members.iter().map(|member| member.id.clone()).collect()),
-            ..attach
-        }),
+        Ok(attach) => drive_page(attach.listing_companions(remote)),
         Err(error) => Dispatched::done(Err(ControlError::rejected(error))),
     }
 }
@@ -398,9 +403,9 @@ pub(crate) enum PageHandover {
 }
 
 /// What the origin handed over for one attachment of its page companion.
-fn handed_page(result: &RemoteCommandResult, host: &str) -> Result<PresentationPage, String> {
+fn handed_page(result: &RemoteCommandResult, host: &str) -> Result<(PresentationPage, Option<String>), String> {
     match page_handover(result, host) {
-        PageHandover::Page(page, _) => Ok(*page),
+        PageHandover::Page(page, parent) => Ok((*page, parent)),
         PageHandover::Refused(reason)
         | PageHandover::TooOld(reason)
         | PageHandover::Unanswered(reason)
@@ -506,8 +511,9 @@ impl Core {
         if let Step::Done(done) = &step
             && let Some(key) = hold
         {
-            if let (Err(_), Some(created)) = (done.as_ref(), created) {
-                self.mark_origin_companions_handled(&[created], &key.session, &host, &key.endpoint);
+            if let (Err(_), Some((created, under))) = (done.as_ref(), created) {
+                let under = under.unwrap_or_else(|| key.session.clone());
+                self.mark_origin_companions_handled(&[created], &under, &host, &key.endpoint);
             }
             self.release_companion_follow(&key);
         }
@@ -586,9 +592,10 @@ impl Core {
                     .map(|session| session.id.clone())
             })
             .unwrap_or_else(|| listed.to_owned());
-        flow.hold = Some(self.hold_companion_follow(super::follow::OriginKey::new(&host, &tree.endpoint, &group)));
         match run_off_thread(&self.remote.runner, create, after_connect(&host, COMPANION_DEADLINE)) {
             Some(answer) => {
+                let key = super::follow::OriginKey::new(&host, &tree.endpoint, &group);
+                flow.hold = Some(self.hold_companion_follow(key));
                 flow.stage = Stage::Creating(answer);
                 Step::Pending(flow, POLL)
             }
@@ -603,12 +610,13 @@ impl Core {
             Err(error) => {
                 // a full receipt with a failed transport names a child that is the user's to attach
                 if let (Some(key), Some(child)) = (flow.hold.clone(), super::origin_replies::receipt_id(result)) {
-                    self.mark_origin_companions_handled(&[child], &key.session, &host, &key.endpoint);
+                    let under = super::origin_replies::reply_parent(result).unwrap_or_else(|| key.session.clone());
+                    self.mark_origin_companions_handled(&[child], &under, &host, &key.endpoint);
                 }
                 return Step::done(Err(error));
             }
         };
-        flow.created = Some(created.clone());
+        flow.created = Some((created.clone(), super::origin_replies::reply_parent(result)));
         flow.progress = Some("attaching the companion…".to_owned());
         if matches!(flow.request, RemoteCompanionRequest::Page(_)) {
             // a page is attachable as soon as it exists, so there is nothing to wait for
@@ -763,15 +771,22 @@ impl Core {
     pub(crate) fn step_page_attach(&mut self, attach: PageAttach) -> Step<PageAttach> {
         match take_answer(&attach.answer) {
             None => Step::Pending(attach, POLL),
-            Some(result) => {
-                Step::done(handed_page(&result, &attach.host).and_then(|page| self.show_origin_page(&attach, &page)))
-            }
+            Some(result) => Step::done(
+                handed_page(&result, &attach.host)
+                    .and_then(|(page, parent)| self.show_origin_page(&attach, &page, parent.as_deref())),
+            ),
         }
     }
 
     /// Shows the page `host` handed over as a row at the attach's spot (the rest of upstream's `attachRemotePage`);
-    /// the row carries the origin's page session, so New Companion on it has that machine make one there.
-    fn show_origin_page(&mut self, attach: &PageAttach, page: &PresentationPage) -> Result<ControlResult, String> {
+    /// the row carries the origin's page session, so New Companion on it has that machine make one there. `handed_under`
+    /// is the origin session the handover says the page belongs under.
+    pub(super) fn show_origin_page(
+        &mut self,
+        attach: &PageAttach,
+        page: &PresentationPage,
+        handed_under: Option<&str>,
+    ) -> Result<ControlResult, String> {
         let host = attach.host.as_str();
         self.check_origin_page(host, page)?;
         if let Some(parent) = attach.parent() {
@@ -810,7 +825,7 @@ impl Core {
         // its outcome is the other machine's, copied in when that machine ends the page; a close here dismisses it
         self.register_page_outcome(local);
         self.follow_companion_replica(local, row, origin, host, &serve);
-        self.follow_page_row(attach, row, local);
+        self.follow_page_row(attach, row, local, handed_under);
         Ok(ControlResult {
             page_id: Some(uuid_string(local)),
             parent: attach.parent().map(uuid_string),
@@ -819,9 +834,9 @@ impl Core {
     }
 
     /// A page root takes its listed companions as handled and observes its origin's membership; a page companion is
-    /// handled on every copy of its parent.
-    fn follow_page_row(&mut self, attach: &PageAttach, row: Uuid, local: Uuid) {
-        let Some(parent) = attach.parent() else {
+    /// handled on every copy of the origin session the handover names as its parent.
+    fn follow_page_row(&mut self, attach: &PageAttach, row: Uuid, local: Uuid, handed_under: Option<&str>) {
+        if attach.parent().is_none() {
             if let Some(companions) = &attach.companions
                 && let Some(store) = self.library_mut().store_for_session_mut(row)
             {
@@ -829,22 +844,15 @@ impl Core {
             }
             self.start_remote_presentation(row);
             return;
-        };
-        if !self.page_channel_open(local) {
-            return;
         }
-        let origin = self
-            .library()
-            .held_session(parent)
-            .and_then(|found| found.remote_presentation())
-            .and_then(|state| {
-                let origin = state.binding.origin.as_ref()?;
-                Some((state.binding.remote_session_id.clone(), origin.endpoint.clone()))
-            });
-        if let Some((session, endpoint)) = origin {
+        let (Some(handed_under), Some(origin)) = (handed_under, attach.origin.as_ref()) else {
+            return;
+        };
+        if self.page_channel_open(local) {
+            let endpoint = origin.endpoint.clone();
             self.mark_origin_companions_handled(
                 std::slice::from_ref(&attach.origin_session),
-                &session,
+                handed_under,
                 &attach.host,
                 &endpoint,
             );
@@ -937,15 +945,6 @@ impl Core {
             parent: attach.parent().map(uuid_string),
             ..ControlResult::id(uuid_string(row))
         }
-    }
-
-    /// Shows the page a follower's attach was handed.
-    pub(crate) fn show_followed_page(
-        &mut self,
-        attach: &PageAttach,
-        page: &PresentationPage,
-    ) -> Result<ControlResult, String> {
-        self.show_origin_page(attach, page)
     }
 
     // MARK: - a headless origin's handover

@@ -34,6 +34,8 @@ struct Runner {
     runs: Mutex<Vec<Vec<String>>>,
     /// The answer to `session overlay page-attach`, the listing's when unset.
     page_attach: Mutex<Option<RemoteCommandResult>>,
+    /// Where a companion create waits for its answer, the listing's when unset.
+    create: Mutex<Option<std::sync::mpsc::Receiver<RemoteCommandResult>>>,
 }
 
 impl RemoteCommandRunner for Runner {
@@ -53,6 +55,13 @@ impl RemoteCommandRunner for Runner {
             && let Some(answer) = self.page_attach.lock().unwrap().clone()
         {
             return answer;
+        }
+        if argv.last().is_some_and(|last| last.contains("--parent"))
+            && let Some(answer) = self.create.lock().unwrap().take()
+        {
+            return answer
+                .recv_timeout(Duration::from_secs(10))
+                .expect("the create's answer");
         }
         self.tree.lock().unwrap().clone()
     }
@@ -189,6 +198,48 @@ fn headless_tree_answer(origin: (Uuid, Uuid), split: bool) -> String {
 
 /// [`viewer_built`] attached from `host`, whose listing is `answer`.
 fn viewer_answered(host: &str, split: bool, setup: impl FnOnce(&mut Fixture), answer: TreeAnswer) -> Viewer {
+    viewer_placed(split, setup, answer, |fixture| {
+        let response = attach(&mut fixture.core, Some(host), Some(ORIGIN_SESSION));
+        super::answered_id(&response).unwrap_or_else(|| panic!("{response:?}"))
+    })
+}
+
+/// A viewer whose row is saved row `saved` of the fixture's workspace, attached again by the relaunch.
+pub(super) fn viewer_reattached(saved: impl FnOnce(Uuid) -> crate::persist::RemoteSessionSnapshot) -> Viewer {
+    viewer_placed(
+        false,
+        |_| {},
+        tree_answer,
+        |fixture| {
+            let row = saved(fixture.workspace);
+            let store = fixture.store_mut().unwrap();
+            store.restore_saved_remote_rows(Some(std::slice::from_ref(&row)));
+            fixture.core.reattach_saved_remotes();
+            for _ in 0..400 {
+                fixture.core.remote_tick(Instant::now());
+                fixture.core.commit();
+                let shown = fixture
+                    .store()
+                    .sessions()
+                    .find(|row| row.remote_session_id() == Some(ORIGIN_SESSION))
+                    .map(crate::model::Session::id);
+                if let Some(shown) = shown {
+                    return shown;
+                }
+                std::thread::sleep(Duration::from_millis(5));
+            }
+            panic!("the saved row was never attached again");
+        },
+    )
+}
+
+/// A viewer whose row `place` attaches over a runner answering the listing with `answer`.
+fn viewer_placed(
+    split: bool,
+    setup: impl FnOnce(&mut Fixture),
+    answer: TreeAnswer,
+    place: impl FnOnce(&mut Fixture) -> Uuid,
+) -> Viewer {
     let mut fixture = Fixture::new(0);
     setup(&mut fixture);
     let origin = (Uuid::new_v4(), Uuid::new_v4());
@@ -202,12 +253,12 @@ fn viewer_answered(host: &str, split: bool, setup: impl FnOnce(&mut Fixture), an
         probe_status: Mutex::new(255),
         runs: Mutex::new(Vec::new()),
         page_attach: Mutex::new(None),
+        create: Mutex::new(None),
     });
     fixture.core.set_remote_runner(runner.clone());
     let transport = Rc::new(Transport::default());
     fixture.core.set_presentation_transport(transport.clone());
-    let response = attach(&mut fixture.core, Some(host), Some(ORIGIN_SESSION));
-    let session = super::answered_id(&response).unwrap_or_else(|| panic!("{response:?}"));
+    let session = place(&mut fixture);
     // the frontend mounts the replicas' terminals, each carrying its pane identity as its token
     let store = fixture.store_mut().unwrap();
     let found = store.session_mut(session).unwrap();
@@ -306,6 +357,13 @@ impl Viewer {
         });
     }
 
+    /// Holds the origin's next companion create until the answer the returned sender gives.
+    pub(super) fn gate_create(&self) -> std::sync::mpsc::Sender<RemoteCommandResult> {
+        let (send, receive) = std::sync::mpsc::channel();
+        *self.runner.create.lock().unwrap() = Some(receive);
+        send
+    }
+
     /// The command lines run on the origin so far.
     pub(super) fn runs(&self) -> Vec<Vec<String>> {
         self.runner.runs.lock().unwrap().clone()
@@ -342,6 +400,7 @@ fn attach_refuses_before_creating_anything() {
         probe_status: Mutex::new(0),
         runs: Mutex::new(Vec::new()),
         page_attach: Mutex::new(None),
+        create: Mutex::new(None),
     });
     fixture.core.set_remote_runner(runner.clone());
     let unknown = super::UNKNOWN;
@@ -444,6 +503,7 @@ fn attach_with_no_select_keeps_the_selection_and_a_plain_attach_takes_it() {
         probe_status: Mutex::new(255),
         runs: Mutex::new(Vec::new()),
         page_attach: Mutex::new(None),
+        create: Mutex::new(None),
     });
     fixture.core.set_remote_runner(runner);
     fixture.core.set_presentation_transport(Rc::new(Transport::default()));
@@ -1740,6 +1800,7 @@ fn attach_remote_lists_the_machines_sessions_in_the_picker_and_attaches_the_chos
         probe_status: Mutex::new(0),
         runs: Mutex::new(Vec::new()),
         page_attach: Mutex::new(None),
+        create: Mutex::new(None),
     }));
     fixture.core.set_presentation_transport(Rc::new(Transport::default()));
     let window = fixture.window;

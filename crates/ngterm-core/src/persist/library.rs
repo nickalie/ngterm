@@ -135,8 +135,9 @@ impl LibraryPersistence {
         PersistenceStore::new(self.window_path(id))
     }
 
-    /// Marks origin companions `marks` of origin session `parent` on `host` handled on the saved rows of closed window
-    /// `id`'s file, which its store reads again when it opens; a file that cannot be read is left alone.
+    /// Marks origin companions `marks` of `origin` (its host, live endpoint and session) handled on the saved rows of
+    /// closed window `id`'s file, which its store reads again when it opens. A row saved without an endpoint takes no
+    /// mark, and a file that cannot be read is left alone.
     pub(crate) fn mark_window_rows_followed(&self, id: Uuid, marks: &[String], origin: &crate::model::SavedOrigin<'_>) {
         let store = self.window_store(id);
         let Ok(mut snapshot) = store.load_checked() else {

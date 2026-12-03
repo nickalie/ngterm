@@ -888,7 +888,6 @@ impl Core {
         any
     }
 
-    /// Starts the helper of file page `local`; one that cannot start closes the page at once.
     /// Whether page `local` still has its channel: a helper that did not start closed it before the reply.
     pub(crate) fn page_channel_open(&self, local: Uuid) -> bool {
         self.remote
@@ -899,6 +898,7 @@ impl Core {
             .is_some_and(|record| record.link.is_some())
     }
 
+    /// Starts the helper of file page `local`; one that cannot start closes the page at once.
     fn start_page_helper(&mut self, local: Uuid, argv: &[String]) {
         let pages = &mut self.remote.viewer.pages;
         pages.launches += 1;

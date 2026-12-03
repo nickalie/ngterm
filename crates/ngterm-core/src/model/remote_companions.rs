@@ -156,8 +156,8 @@ impl AppStore {
         }
     }
 
-    /// Marks `marks` handled on every saved row still waiting to attach again that shows origin session `parent` of
-    /// `host` (`peer`); whether one changed.
+    /// Marks `marks` handled on every saved row still waiting to attach again that shows `origin` (its host, live
+    /// endpoint and session); whether one changed. A row saved without an endpoint takes no mark.
     pub(crate) fn mark_saved_rows_followed(&mut self, marks: &[String], origin: &SavedOrigin<'_>) -> bool {
         let changed = mark_saved_rows(&mut self.saved_remote_rows, marks, origin);
         if changed {
@@ -288,8 +288,8 @@ pub(crate) struct SavedOrigin<'a> {
     pub(crate) session: &'a str,
 }
 
-/// Marks `marks` handled on each of `rows` that shows origin session `parent` of `host`; whether one changed. Each
-/// row keeps its own baseline.
+/// Marks `marks` handled on each of `rows` that shows `origin` (its host, live endpoint and session); whether one
+/// changed. A row saved without an endpoint takes no mark, and each row keeps its own baseline.
 pub(crate) fn mark_saved_rows(
     rows: &mut [crate::persist::RemoteSessionSnapshot],
     marks: &[String],

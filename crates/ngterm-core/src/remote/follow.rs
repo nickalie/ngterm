@@ -297,7 +297,7 @@ impl Core {
         let Some(key) = self.follow_target(row) else {
             return;
         };
-        if self.remote.viewer.follows.held(&key) || !self.stream_follows(row) {
+        if !self.stream_follows(row) {
             return;
         }
         let baselined = self
@@ -314,6 +314,10 @@ impl Core {
             if let Some(store) = self.library_mut().store_for_session_mut(row) {
                 store.baseline_companions(ids.iter().map(String::as_str), row);
             }
+            return;
+        }
+        // a first list is taken as the baseline even during a hold, or the list after it would be
+        if self.remote.viewer.follows.held(&key) {
             return;
         }
         let Some(state) = self.remote.viewer.follows.rows.get_mut(&row) else {
@@ -587,7 +591,6 @@ impl Core {
                 let fin = [
                     super::companion_page::LOOPBACK_PAGE,
                     super::companion_page::CONTENT_PAGE,
-                    super::companion_page::UNREADABLE_PAGE,
                 ];
                 return if fin.contains(&reason.as_str()) {
                     FollowOutcome::Handled
@@ -599,13 +602,14 @@ impl Core {
                 if parent.as_deref().map(origin_id).as_deref() != Some(attempt.key.session.as_str()) {
                     return FollowOutcome::Parked;
                 }
-                offered
+                (offered, parent)
             }
         };
         if self.follow_placement(row, attempt).is_none() {
             return FollowOutcome::Dropped;
         }
-        let placed = match self.show_followed_page(page, &offered) {
+        let (offered, parent) = offered;
+        let placed = match self.show_origin_page(page, &offered, parent.as_deref()) {
             Ok(placed) => placed,
             Err(reason) => {
                 tracing::warn!(

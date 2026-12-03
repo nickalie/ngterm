@@ -30,7 +30,7 @@ const NOT_A_PAGE_SESSION: &str = "not a page session";
 /// Upstream's refusal of a page on this machine's loopback, which the other machine would never reach.
 pub(super) const LOOPBACK_PAGE: &str = "a page on this Mac's loopback cannot be shown on another Mac";
 /// Upstream's refusal of a saved page this build could not read (`PageAttachmentBook.offer`).
-pub(super) const UNREADABLE_PAGE: &str = "an unreadable saved page cannot be shown on another Mac";
+const UNREADABLE_PAGE: &str = "an unreadable saved page cannot be shown on another Mac";
 /// Upstream's refusal of a page companion the other machine would build from fetched bytes.
 pub(super) const CONTENT_PAGE: &str = "a markdown, text or document page cannot be shown on another Mac";
 

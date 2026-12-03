@@ -202,7 +202,8 @@ fn discovered(
         };
         let page = core
             .start_page_attach(&remote.id, &request.host, spot, Some(origin), request.select)
-            .map_err(ControlError::rejected)?;
+            .map_err(ControlError::rejected)?
+            .listing_companions(&remote);
         return Ok(State::Rooting(Box::new(Rooting { tree, remote, page })));
     }
     let result = core.attach_remote_session(&remote, &tree, &request.host, placement)?;

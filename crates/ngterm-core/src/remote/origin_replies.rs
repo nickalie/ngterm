@@ -145,6 +145,12 @@ pub fn receipt_id(result: &RemoteCommandResult) -> Option<String> {
     (result.status != 0 && reply.ok).then(|| created_id(&reply)).flatten()
 }
 
+/// The parent an origin's reply says its session went under.
+#[must_use]
+pub fn reply_parent(result: &RemoteCommandResult) -> Option<String> {
+    reply_of(result)?.result?.parent
+}
+
 /// What an origin's create of a `noun` said: the created session's id.
 ///
 /// # Errors
