@@ -77,6 +77,18 @@ def _hands_over(origin, sid):
     origin.wait_tree(remote)
 
 
+def _leads(viewer, local):
+    """Waits until the left pane of `local` leads at the origin's daemon: its attach claimed the lead."""
+
+    def leader(tree):
+        (left,) = [surface for surface in find_session(tree, local)["surfaces"] if surface["kind"] == "left"]
+        assert left.get("lead") == "leader", left
+        return True
+
+    leader.__qualname__ = f"the left pane of {local} leads"
+    viewer.wait_tree(leader)
+
+
 def _replica(viewer, local, pick_id):
     viewer.wait_tree(lambda tree: find_session(tree, local).get("pick") == {"id": pick_id, "replica": True})
 
@@ -119,6 +131,8 @@ def test_the_mirror_takes_the_presenter_role_when_the_presenter_goes(remote_orig
         mirrored = _attach(second, remote_origin, sid)
         assert _mode(second, mirrored) == "mirror"
         _presenters(origin, sid, {"mirrors": 1, "presenter": True})
+        # else the presenter can still lead as it goes, and the origin's pane leads until the mirror's claim lands
+        _leads(second, mirrored)
 
         launches = len(_presents(remote_origin, sid))
 
@@ -133,7 +147,6 @@ def test_the_mirror_takes_the_presenter_role_when_the_presenter_goes(remote_orig
             assert "pick" not in find_session(second.tree(), mirrored)
             held = None
         if held is None:
-            # the origin's pane leads there for a moment after the presenter left, until the new one takes the lead
             _hands_over(origin, sid)
             held = assert_ok(origin.request("pick.open", sid, items=ITEMS, prompt="Branch"))["id"]
         _replica(second, mirrored, held)

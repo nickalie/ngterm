@@ -4,10 +4,11 @@
 //!
 //! A headless origin has no screen, so what opens while no viewer takes it waits there, unpresented. On a grant, a lead
 //! report and after a viewer left, each piece goes to the viewer it routes to ([`Core::remote_recipient`]) when that
-//! viewer lists [`HELD_KINDS`]: each viewer's share goes as one batch of pending chunks and a commit of its own
-//! ([`super::hub::PresentationHub::commit_batch`]), which it applies together or not at all. An older viewer sees only
-//! what opens while it is connected. A page with no viewer is parked as before (`pages-survive`) and handed on by its
-//! own rules; inside the batch when its viewer shows pages.
+//! viewer lists [`super::hub::HELD_KINDS`]: each viewer's share goes as one batch of pending chunks and a commit of its
+//! own ([`super::hub::PresentationHub::commit_batch`]), which it applies together or not at all. An older viewer gets
+//! no held ask, pick or overlay job. A page with no viewer is parked as before (`pages-survive`) and handed on by its
+//! own rules to a viewer that shows pages: inside the batch when that viewer lists the held kinds, else as plain
+//! frames.
 
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
@@ -118,8 +119,8 @@ impl Core {
     }
 
     /// A grant, a lead report or a lost viewer may have changed who takes `session`'s held work (upstream's
-    /// `offerPending`): a headless origin hands each held piece to the viewer it routes to, each viewer's share in a
-    /// batch of its own; any origin hands on its parked pages.
+    /// `offerPending`): a headless origin hands each held piece to the viewer it routes to, each viewer that lists
+    /// [`super::hub::HELD_KINDS`] its share in a batch of its own; any origin hands on its parked pages.
     pub(crate) fn offer_held_work(&mut self, session: Uuid) {
         if !self.presenter_only() {
             self.hand_on_parked_pages(session);
