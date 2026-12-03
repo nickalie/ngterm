@@ -19,8 +19,9 @@ pub(crate) struct SelectionMark {
 }
 
 impl AppStore {
-    /// Runs `body` without moving the selected row, the sidebar selection, the focus filter, the fresh workspace or
-    /// the recency; a new workspace's reveal is dropped. When `body` removed the selected row, its reselection stands.
+    /// Runs `body` without moving the selected row, the sidebar selection, the fresh workspace or the recency; the
+    /// focus filter keeps the marks `body` added (an undo or a Recent Closed reopen) but not a new workspace's reveal.
+    /// When `body` removed the selected row, its reselection stands.
     pub fn preserving_selection<T>(&mut self, body: impl FnOnce(&mut Self) -> T) -> T {
         let mark = self.selection_mark();
         let result = body(self);

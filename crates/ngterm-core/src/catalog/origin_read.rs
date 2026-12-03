@@ -84,11 +84,13 @@ impl Core {
         origin.reading = false;
         origin.landed += 1;
         origin.read_ok = records.is_ok();
+        let confirmed = std::mem::take(&mut origin.confirmed);
         if let Ok(records) = records {
             origin.running = records
                 .iter()
                 .filter_map(|record| crate::live::pane_identity(&record.name))
                 .chain(restarting)
+                .chain(confirmed)
                 .collect();
         } else {
             tracing::warn!("could not list the live sessions for the windows' catalogs");

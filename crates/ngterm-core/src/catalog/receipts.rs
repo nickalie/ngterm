@@ -49,6 +49,8 @@ const RECEIPT_COMMANDS: [Command; 28] = [
 
 const PANES_CHANGED: &str = "the session's panes changed; take the catalog again";
 const SCRATCH_CHANGED: &str = "the session's scratch changed; take the catalog again";
+/// A desktop window's operation once the window is closed or deleted (upstream's `CatalogOperationBook.gone`).
+pub(crate) const WINDOW_GONE: &str = "the catalog's window is closed";
 
 fn unsaved(op_id: &str) -> Response {
     Response::failure(format!(
@@ -356,6 +358,9 @@ impl Core {
         if self.operation_running(key, op_id) {
             return Dispatched::Done(still_running(op_id));
         }
+        if key.is_some_and(|window| !self.library.is_open(window)) {
+            return Dispatched::Done(Response::failure(WINDOW_GONE));
+        }
         let Some(served) = self.catalog.get(key) else {
             return Dispatched::Done(Response::failure(crate::dispatch::OPERATION_RECEIPTS_ERROR));
         };
@@ -405,6 +410,9 @@ impl Core {
         self.settle_dropped_operations();
         if self.operation_running(key, op_id) {
             return still_running(op_id);
+        }
+        if key.is_some_and(|window| !self.library.is_open(window)) {
+            return Response::failure(WINDOW_GONE);
         }
         let Some(served) = self.catalog.get(key) else {
             return Response::failure(crate::dispatch::OPERATION_RECEIPTS_ERROR);

@@ -46,9 +46,12 @@ pub(crate) struct Origin {
     directory: Option<PathBuf>,
     /// The panes whose live sessions ran at the last read.
     running: BTreeSet<Uuid>,
+    /// The panes a restart confirmed while a read ran: that read may have started before their new shells.
+    confirmed: BTreeSet<Uuid>,
     /// Per window, the rows listed so far: a listed row keeps its panes, held, once none runs.
     listed: BTreeMap<Uuid, BTreeSet<Uuid>>,
-    /// Per window, its panes and whether each holds an attachment at the last read: a change asks for another.
+    /// Per window, its panes and whether each holds an attachment when a read was last asked for: a change asks for
+    /// another.
     signatures: BTreeMap<Uuid, BTreeSet<(Uuid, bool)>>,
     /// A read runs on a worker.
     reading: bool,
@@ -341,12 +344,7 @@ impl Core {
         if self.catalog.windows.contains_key(&window) {
             return;
         }
-        let path = self
-            .catalog
-            .origin
-            .as_ref()
-            .and_then(|origin| origin.directory.as_deref())
-            .map(|directory| directory.join(format!("catalog-operations-{}.json", uuid_string(window))));
+        let path = self.origin_table_path(window);
         let mut table = path.as_deref().map(super::load_table).unwrap_or_default();
         let epoch = self.remote.respawns.epoch().to_owned();
         table.adopt(&epoch, 0);
@@ -354,6 +352,12 @@ impl Core {
             .windows
             .insert(window, Served::new(epoch, window, table, path));
         self.refresh_origin_catalog(window);
+    }
+
+    /// Where window `window`'s receipts are written, whether or not a viewer named it in this run.
+    fn origin_table_path(&self, window: Uuid) -> Option<PathBuf> {
+        let directory = self.catalog.origin.as_ref()?.directory.as_deref()?;
+        Some(directory.join(format!("catalog-operations-{}.json", uuid_string(window))))
     }
 
     /// A pane attached, stopped or ended its restart, which changes what a served window's catalog lists (upstream's
@@ -372,6 +376,9 @@ impl Core {
         };
         if let Some(origin) = self.catalog.origin.as_mut() {
             origin.running.insert(pane);
+            if origin.reading {
+                origin.confirmed.insert(pane);
+            }
         }
     }
 
@@ -485,15 +492,15 @@ impl Core {
     /// Window `window`, named `name`, was deleted (upstream keeps its receipts in the window's snapshot): its streams
     /// end with the refusal the viewer retries, and its catalog and receipts file go with it.
     pub(crate) fn forget_origin_window(&mut self, window: Uuid, name: String) {
+        if let Some(path) = self.origin_table_path(window) {
+            // best effort: a table never written has no file
+            let _ = std::fs::remove_file(path);
+        }
         let Some(mut served) = self.catalog.windows.remove(&window) else {
             return;
         };
         let reason = self.origin_refusal(&OriginRefusal::Closed(name));
         served.hub.refuse_all(&reason, false);
-        if let Some(path) = &served.table_path {
-            // best effort: a table never written has no file
-            let _ = std::fs::remove_file(path);
-        }
         if let Some(origin) = self.catalog.origin.as_mut() {
             origin.listed.remove(&window);
             origin.signatures.remove(&window);
@@ -620,7 +627,7 @@ impl Core {
     /// The refusal of an operation in window `window` decided on what it reaches outside the window.
     pub(crate) fn origin_operation_refusal(&self, request: &Request, window: Uuid) -> Option<String> {
         let Some(store) = self.library.store(window) else {
-            return Some("the catalog's window is closed".to_owned());
+            return Some(super::receipts::WINDOW_GONE.to_owned());
         };
         scope_refusal(request, store)
     }
