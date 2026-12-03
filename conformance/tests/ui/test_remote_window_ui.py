@@ -38,8 +38,6 @@ SILENT_SSH = (
 )
 # the longest the open's answer may take while the window connects, with room for a loaded host
 OPENED = 120.0
-# the refusal of a host without a catalog
-REFUSED = 60.0
 # the window's first answer: a `version` probe over ssh, which fails at once here
 CONNECT = 60.0
 # the window's first snapshot after its probe and catalog stream

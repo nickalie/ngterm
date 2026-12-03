@@ -95,10 +95,7 @@ impl Core {
             if clear {
                 return self.begin_remote_operation(window, RemoteOperation::ClearRecent, false);
             }
-            let items = self
-                .window_catalog(window)
-                .filter(|_| self.structural_actions_enabled(window))
-                .map(|catalog| catalog.recent.clone().unwrap_or_default());
+            let items = self.window_catalog(window).and_then(|catalog| catalog.recent.clone());
             return Dispatched::done(
                 items
                     .map(|items| ControlResult {

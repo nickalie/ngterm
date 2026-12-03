@@ -1149,7 +1149,8 @@ ngtermctl live tree SERVER && ngtermctl live attach SERVER SESSION-ID
 A remote window (upstream's #949, `crates/ngterm-core/src/remote/catalog`, `crates/ngterm-gpui/src/remote`) shows
 such a server's catalog on a desktop: File ▸ Open Remote Window… (`open_remote_window`, no default chord) or `ngtermctl
 window remote open HOST`, which answers the window that already shows that host. The window asks the server's
-`version` first and refuses for good a server without a catalog (an app with windows); other failures retry after 1,
+`version` first and refuses for good an app that cannot serve a remote window; a desktop ngterm in Live sessions mode
+serves one of its windows, chosen with `--origin-window W` or the menu's picker. Other failures retry after 1,
 2, 5, 10 and 30 s, with the connection strip (`remote-connection`) over the terminal area. Its rows keep the server's
 ids and mirror the catalog; status, HUD, asks, pickers and pages draw on the desktop over the rows' presentation
 streams, and the window's ssh channels share pooled connections. A row action is sent to the server with an operation

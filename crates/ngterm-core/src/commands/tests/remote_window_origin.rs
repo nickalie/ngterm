@@ -411,6 +411,34 @@ fn a_desktop_windows_list_is_its_catalogs_and_clear_menu_is_its_operation() {
     );
 }
 
+#[test]
+fn a_disconnected_desktop_window_lists_its_last_catalogs_entries() {
+    let w = Uuid::new_v4();
+    let mut remote = Remote::desktop(&[(BUILD, "build")]);
+    remote.window = answered_id(&remote.open("box")).unwrap();
+    remote.settle();
+    let mut catalog = snapshot(vec![workspace(w, "w", vec![session("a")])]);
+    catalog.recent = Some(vec![ngterm_proto::ControlRecentItem {
+        id: "R1".to_owned(),
+        kind: "session".to_owned(),
+        title: "build".to_owned(),
+        subtitle: None,
+        closed_at: 1.0,
+        workspace_id: wire(w),
+        session_ids: Vec::new(),
+        host: None,
+    }]);
+    remote.snapshot(catalog);
+    let link = remote.link();
+    remote.close(&link, "gone");
+    let listed = remote.fixture.send(
+        Command::Recent(RecentCmd::List),
+        None,
+        args(|args| args.window = Some(wire(remote.window))),
+    );
+    assert_eq!(listed.result.unwrap()["recent"][0]["id"], json!("R1"));
+}
+
 // MARK: - File ▸ Open Remote Window…
 
 #[test]
