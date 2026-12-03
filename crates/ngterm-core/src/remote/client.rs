@@ -123,6 +123,8 @@ pub enum ClientEffect {
     Message(super::frames::PresentationMessage),
     /// Replaces the origin's unacked counts per origin pane; `None` from a snapshot of an origin that sends none.
     Mail(Option<super::frames::PresentationMail>),
+    /// The origin's companion membership of the session; `None` from a snapshot that carries none.
+    Companions(Option<super::frames::PresentationCompanions>),
     /// A status sound the origin handed over instead of playing it; nothing is sent back.
     Sound(PresentationSound),
     Connection(RemoteConnection),
@@ -204,7 +206,21 @@ pub struct PresentationClient {
     origin_kinds: Vec<String>,
     /// The lead set last reported on the current link, `None` until its first report.
     sent_leads: Option<BTreeSet<Uuid>>,
+    role: StreamRole,
 }
+
+/// What a client takes from its stream.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum StreamRole {
+    Full,
+    /// Only the origin's companion membership ([`OBSERVER_KINDS`]), for a row whose origin shows its asks and pages
+    /// itself: it never asks for the presenter role and answers nothing but pings.
+    MembershipObserver,
+}
+
+/// All an observer's hello lists: the origin's companion membership and the session's end (upstream's
+/// `observerKinds`).
+pub const OBSERVER_KINDS: [&str; 2] = [super::hub::COMPANIONS_KIND, super::hub::ENDED_KIND];
 
 impl std::fmt::Debug for PresentationClient {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
@@ -248,6 +264,7 @@ impl PresentationClient {
             opt_in: Vec::new(),
             origin_kinds: Vec::new(),
             sent_leads: None,
+            role: StreamRole::Full,
         }
     }
 
@@ -322,8 +339,26 @@ impl PresentationClient {
         self.link.is_some() && self.origin_speaks(kind)
     }
 
+    /// Makes the client a membership observer ([`OBSERVER_KINDS`]) from its next launch.
+    pub fn set_observer(&mut self, observer: bool) {
+        self.role = if observer {
+            StreamRole::MembershipObserver
+        } else {
+            StreamRole::Full
+        };
+    }
+
+    /// Whether the client is a membership observer.
+    #[must_use]
+    pub fn observes(&self) -> bool {
+        self.role == StreamRole::MembershipObserver
+    }
+
     /// The kinds the next hello lists.
     fn hello_kinds(&self) -> Vec<String> {
+        if self.observes() {
+            return OBSERVER_KINDS.map(str::to_owned).to_vec();
+        }
         let mut kinds = viewer_kinds(self.shows_pages);
         if self.shows_pages && self.peer == RemotePeer::Agterm {
             kinds.push(PAGE_FORWARD_KIND.to_owned());
@@ -399,6 +434,9 @@ impl PresentationClient {
     /// Sends what this machine answered about work the origin handed over. Dropped with no link: the origin takes that
     /// work back when the stream goes.
     pub fn answer(&self, body: Body) {
+        if self.observes() {
+            return;
+        }
         if let Some(link) = self.link.as_deref() {
             self.send(body, link);
         }
@@ -432,7 +470,7 @@ impl PresentationClient {
     /// Reports `leads`, the origin panes this machine leads, to an origin that takes lead reports when they differ from
     /// what the current link last reported (upstream's `refreshLeads`); nothing before the origin's hello answer.
     pub fn report_leads(&mut self, leads: BTreeSet<Uuid>) {
-        let Some(link) = self.link.as_deref() else {
+        let Some(link) = self.link.as_deref().filter(|_| !self.observes()) else {
             return;
         };
         if self.generation.is_none()
@@ -536,6 +574,7 @@ impl PresentationClient {
         effects.push(ClientEffect::Context(snapshot.context));
         effects.push(ClientEffect::Info(snapshot.info));
         effects.push(ClientEffect::Mail(snapshot.mail));
+        effects.push(ClientEffect::Companions(snapshot.companions));
         if let Some(name) = snapshot.name {
             effects.push(ClientEffect::Name(name));
         }
@@ -545,6 +584,13 @@ impl PresentationClient {
     }
 
     fn apply(&mut self, body: Body, effects: &mut Vec<ClientEffect>) {
+        match self.role {
+            StreamRole::MembershipObserver => self.observe(body, effects),
+            StreamRole::Full => self.apply_full(body, effects),
+        }
+    }
+
+    fn apply_full(&mut self, body: Body, effects: &mut Vec<ClientEffect>) {
         match body {
             Body::Snapshot(snapshot) => self.apply_snapshot(snapshot, effects),
             Body::Status(status) => effects.push(ClientEffect::Status(status)),
@@ -556,6 +602,7 @@ impl PresentationClient {
             Body::Notify(notify) => effects.push(ClientEffect::Notify(notify)),
             Body::Message(message) => effects.push(ClientEffect::Message(message)),
             Body::Mail(mail) => effects.push(ClientEffect::Mail(Some(mail))),
+            Body::Companions(companions) => effects.push(ClientEffect::Companions(Some(companions))),
             Body::Sound(sound) => effects.push(ClientEffect::Sound(sound)),
             Body::Ping => self.answer(Body::Ack),
             Body::Hello(answer) => {
@@ -625,6 +672,37 @@ impl PresentationClient {
         }
     }
 
+    /// An observer's frame (upstream's `observe`): the membership, the snapshot that connects it, pings and the end; an
+    /// origin whose hello leaves out the membership ends it for good.
+    fn observe(&mut self, body: Body, effects: &mut Vec<ClientEffect>) {
+        match body {
+            Body::Hello(answer) => {
+                self.origin_kinds = answer.kinds;
+                if !self.origin_speaks(super::hub::COMPANIONS_KIND) {
+                    self.stop();
+                    effects.push(ClientEffect::Ended);
+                }
+            }
+            Body::Snapshot(snapshot) => {
+                self.failures = 0;
+                self.warned_reason = None;
+                self.report(RemoteConnection::Connected, effects);
+                effects.push(ClientEffect::Companions(snapshot.companions));
+            }
+            Body::Companions(companions) => effects.push(ClientEffect::Companions(Some(companions))),
+            Body::Ping => {
+                if let Some(link) = self.link.as_deref() {
+                    self.send(Body::Ack, link);
+                }
+            }
+            Body::Ended => {
+                self.stop();
+                effects.push(ClientEffect::Ended);
+            }
+            _ => {}
+        }
+    }
+
     fn launch(&mut self, transport: &dyn PresentationTransport, now: Instant, effects: &mut Vec<ClientEffect>) {
         self.retry_at = None;
         self.generation = None;
@@ -648,7 +726,11 @@ impl PresentationClient {
         let hello = PresentationHello {
             version: frames::VERSION,
             kinds: self.hello_kinds(),
-            mode: PresentationMode::Presenter,
+            mode: if self.observes() {
+                PresentationMode::Mirror
+            } else {
+                PresentationMode::Presenter
+            },
         };
         self.send(Body::Hello(hello), link.as_ref());
         self.link = Some(link);
@@ -719,7 +801,7 @@ mod tests {
     use super::*;
     use crate::model::AgentStatus;
     use crate::remote::frames::{PresentationAskAnswer, PresentationSnapshot};
-    use crate::remote::hub::{STATUS_CHECKMARK_KIND, STATUS_SHAPES_KIND};
+    use crate::remote::hub::{ENDED_KIND, STATUS_CHECKMARK_KIND, STATUS_SHAPES_KIND};
 
     #[derive(Default)]
     struct LinkState {
@@ -1371,6 +1453,155 @@ mod tests {
             })
             .collect();
         assert_eq!(infos, vec![Some(info.clone()), None, Some(info)]);
+    }
+
+    fn sent_bodies(harness: &Harness) -> Vec<Body> {
+        harness
+            .transport
+            .link(0)
+            .0
+            .borrow()
+            .sent
+            .iter()
+            .map(|frame| frame.body.clone())
+            .collect()
+    }
+
+    fn companions_effects(harness: &Harness) -> Vec<Option<frames::PresentationCompanions>> {
+        harness
+            .effects
+            .iter()
+            .filter_map(|effect| match effect {
+                ClientEffect::Companions(companions) => Some(companions.clone()),
+                _ => None,
+            })
+            .collect()
+    }
+
+    fn members(kind: frames::CompanionMemberKind) -> frames::PresentationCompanions {
+        frames::PresentationCompanions {
+            members: vec![frames::PresentationCompanionMember {
+                id: Uuid::new_v4(),
+                kind,
+            }],
+        }
+    }
+
+    fn observer() -> Harness {
+        let mut harness = Harness::new(Some(1));
+        harness.client.set_observer(true);
+        harness.start();
+        harness
+    }
+
+    fn observer_hello(kinds: &[&str]) -> Vec<u8> {
+        line(
+            Body::Hello(PresentationHello {
+                version: 1,
+                kinds: kinds.iter().map(|kind| (*kind).to_owned()).collect(),
+                mode: PresentationMode::Presenter,
+            }),
+            7,
+            0,
+        )
+    }
+
+    /// Upstream's `anObserverAsksForCompanionsAndEndedAsAMirror`.
+    #[test]
+    fn an_observer_asks_for_companions_and_ended_as_a_mirror() {
+        let harness = observer();
+        assert_eq!(
+            sent_bodies(&harness),
+            [Body::Hello(PresentationHello {
+                version: frames::VERSION,
+                kinds: OBSERVER_KINDS.map(str::to_owned).to_vec(),
+                mode: PresentationMode::Mirror,
+            })]
+        );
+        assert_eq!(OBSERVER_KINDS, [super::super::hub::COMPANIONS_KIND, ENDED_KIND]);
+    }
+
+    /// Upstream's `anObserverTakesOnlyTheMembershipAndAnswersNothingButPings`.
+    #[test]
+    fn an_observer_takes_only_the_membership_and_answers_nothing_but_pings() {
+        let mut harness = observer();
+        let first = members(frames::CompanionMemberKind::Terminal);
+        harness.deliver(&observer_hello(&[
+            super::super::hub::COMPANIONS_KIND,
+            ENDED_KIND,
+            LEAD_REPORT_KIND,
+        ]));
+        harness.deliver(&line(
+            Body::Snapshot(PresentationSnapshot {
+                status: Some(blocked()),
+                context: Some("ctx".to_owned()),
+                companions: Some(first.clone()),
+                ..PresentationSnapshot::default()
+            }),
+            7,
+            1,
+        ));
+        harness.deliver(&line(Body::PresenterVacant, 7, 2));
+        harness.deliver(&line(Body::Status(Some(blocked())), 7, 3));
+        let empty = frames::PresentationCompanions::default();
+        harness.deliver(&line(Body::Companions(empty.clone()), 7, 4));
+        harness.deliver(&line(Body::Ping, 7, 5));
+        harness.client.report_leads(BTreeSet::from([Uuid::new_v4()]));
+        harness.client.answer(Body::PresenterAcquire);
+
+        assert_eq!(sent_bodies(&harness)[1..], [Body::Ack]);
+        assert_eq!(companions_effects(&harness), [Some(first), Some(empty)]);
+        assert!(!harness.effects.iter().any(|effect| matches!(
+            effect,
+            ClientEffect::Status(_) | ClientEffect::SnapshotStatus(_) | ClientEffect::Context(_)
+        )));
+        assert_eq!(harness.connections().last(), Some(&RemoteConnection::Connected));
+    }
+
+    /// Upstream's `anObserverStopsForGoodOnEndedOrAnOriginWithoutTheKind`.
+    #[test]
+    fn an_observer_stops_for_good_on_ended_or_an_origin_without_the_kind() {
+        for ended in [true, false] {
+            let mut harness = observer();
+            if ended {
+                harness.deliver(&observer_hello(&OBSERVER_KINDS));
+                harness.deliver(&line(Body::Snapshot(PresentationSnapshot::default()), 7, 1));
+                harness.deliver(&line(Body::Ended, 7, 2));
+            } else {
+                harness.deliver(&observer_hello(&[ENDED_KIND]));
+            }
+            harness.close("end of stream");
+            harness.advance(3600);
+            harness.client.retry_now(harness.now);
+            harness.tick();
+
+            let ends = harness
+                .effects
+                .iter()
+                .filter(|effect| **effect == ClientEffect::Ended)
+                .count();
+            assert_eq!(ends, 1, "ended: {ended}");
+            assert!(harness.transport.link(0).0.borrow().stopped);
+            assert_eq!(harness.transport.launched(), 1, "ended: {ended}");
+            assert_eq!(harness.warnings(), 0);
+        }
+    }
+
+    /// Upstream's `aSnapshotReportsItsCompanionsEvenWhenAbsentAndACompanionsFrameReplacesThem`.
+    #[test]
+    fn a_snapshot_reports_its_companions_even_when_absent_and_a_companions_frame_replaces_them() {
+        let mut harness = Harness::started();
+        let first = members(frames::CompanionMemberKind::Page);
+        let snapshot = PresentationSnapshot {
+            companions: Some(first.clone()),
+            ..PresentationSnapshot::default()
+        };
+        harness.connect(snapshot, 7, PresentationMode::Mirror);
+        let empty = frames::PresentationCompanions::default();
+        harness.deliver(&line(Body::Companions(empty.clone()), 7, 2));
+        harness.deliver(&line(Body::Snapshot(PresentationSnapshot::default()), 7, 3));
+
+        assert_eq!(companions_effects(&harness), [Some(first), Some(empty), None]);
     }
 
     #[test]

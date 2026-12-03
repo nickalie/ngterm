@@ -54,6 +54,8 @@ fn saved(host: &str, name: &str, workspace: Uuid) -> RemoteSessionSnapshot {
         parent_session_id: None,
         waiting_since: None,
         peer: None,
+        followed_companions: None,
+        companions_baselined: None,
     }
 }
 

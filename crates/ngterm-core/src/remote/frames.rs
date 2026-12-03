@@ -305,6 +305,30 @@ impl PresentationMail {
     }
 }
 
+/// A session's companion membership in the origin's sidebar order (upstream's `PresentationCompanions`), so a viewer
+/// can attach a member it has not handled yet. Only rows the origin owns are members: one it shows from another host is
+/// not its own. Always a full replacement.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct PresentationCompanions {
+    pub members: Vec<PresentationCompanionMember>,
+}
+
+/// One member of [`PresentationCompanions`].
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct PresentationCompanionMember {
+    #[serde(serialize_with = "serialize_uuid")]
+    pub id: Uuid,
+    pub kind: CompanionMemberKind,
+}
+
+/// What a [`PresentationCompanionMember`] shows.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum CompanionMemberKind {
+    Terminal,
+    Page,
+}
+
 /// A status sound the origin hands its presenter to play instead of playing it itself (upstream's
 /// `PresentationSound`): a one-shot event, never part of a snapshot. A `None` name is the blocked-default marker, which
 /// the presenter plays as its own Settings blocked sound, so each machine's choice applies where it plays; it encodes
@@ -1336,6 +1360,10 @@ pub struct PresentationSnapshot {
     /// `None` from an origin that predates mail counts.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub mail: Option<PresentationMail>,
+    /// `None` from an origin that predates the membership, for a row it shows from another host, and for a parent in
+    /// its undo grace. An empty list means no companions the origin owns.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub companions: Option<PresentationCompanions>,
 }
 
 /// What one frame carries (upstream's `PresentationFrame.Body`).
@@ -1358,6 +1386,8 @@ pub enum Body {
     Message(PresentationMessage),
     /// The session's mail counts; sent to a viewer only when they changed for it.
     Mail(PresentationMail),
+    /// The session's companion membership; sent only to a viewer listing the kind, when it changed for it.
+    Companions(PresentationCompanions),
     Sound(PresentationSound),
     /// A viewer asking to be the session's sole presenter; sent only after the origin's hello offered it.
     PresenterAcquire,
@@ -1448,6 +1478,7 @@ impl Body {
             Self::Notify(_) => "notify",
             Self::Message(_) => "message",
             Self::Mail(_) => "mail",
+            Self::Companions(_) => super::hub::COMPANIONS_KIND,
             Self::Sound(_) => "sound",
             Self::PresenterAcquire => "presenter.acquire",
             Self::PresenterGranted => "presenter.granted",
@@ -1505,6 +1536,7 @@ impl Body {
             Self::Notify(notify) => entry("notify", serde_json::to_value(notify)),
             Self::Message(message) => entry("message", serde_json::to_value(message)),
             Self::Mail(mail) => entry("mail", serde_json::to_value(mail)),
+            Self::Companions(companions) => entry("companions", serde_json::to_value(companions)),
             Self::Sound(sound) => entry("sound", serde_json::to_value(sound)),
             Self::AskRequest(ask) => entry("ask", serde_json::to_value(ask)),
             Self::AskResolve(answer) => entry("ask", serde_json::to_value(answer)),
@@ -1787,6 +1819,7 @@ fn body(kind: &str, object: &mut Map<String, Value>) -> Result<Body, FrameError>
         "notify" => Body::Notify(required(object, "notify")?),
         "message" => Body::Message(required(object, "message")?),
         "mail" => Body::Mail(required(object, "mail")?),
+        super::hub::COMPANIONS_KIND => Body::Companions(required(object, "companions")?),
         "sound" => Body::Sound(required(object, "sound")?),
         "presenter.acquire" => Body::PresenterAcquire,
         "presenter.granted" => Body::PresenterGranted,
@@ -2387,6 +2420,54 @@ mod tests {
             );
             assert_eq!(decode(&bytes[..bytes.len() - 1]).unwrap(), frame);
         }
+    }
+
+    /// Upstream's `aCompanionsFrameAndSnapshotCarryTheMembersInOrderWithTheirKinds` and
+    /// `aSnapshotFromAnOriginWithoutCompanionsDecodesWithNone`.
+    #[test]
+    fn a_companions_frame_and_snapshot_carry_the_members_in_order_with_their_kinds() {
+        let (terminal, page) = (Uuid::new_v4(), Uuid::new_v4());
+        let companions = PresentationCompanions {
+            members: vec![
+                PresentationCompanionMember {
+                    id: page,
+                    kind: CompanionMemberKind::Page,
+                },
+                PresentationCompanionMember {
+                    id: terminal,
+                    kind: CompanionMemberKind::Terminal,
+                },
+            ],
+        };
+        let frame = PresentationFrame {
+            generation: 1,
+            rev: 2,
+            body: Body::Companions(companions),
+        };
+        let bytes = encode(&frame).unwrap();
+        let text = String::from_utf8(bytes.clone()).unwrap();
+        assert!(text.contains(r#""kind":"companions""#), "{text}");
+        assert!(
+            text.contains(&format!(r#"{{"id":"{}","kind":"page"}}"#, uuid_string(page))),
+            "{text}"
+        );
+        assert_eq!(decode(&bytes[..bytes.len() - 1]).unwrap(), frame);
+        let snapshot = PresentationFrame {
+            generation: 1,
+            rev: 1,
+            body: Body::Snapshot(PresentationSnapshot {
+                companions: Some(PresentationCompanions::default()),
+                ..PresentationSnapshot::default()
+            }),
+        };
+        let bytes = encode(&snapshot).unwrap();
+        assert_eq!(decode(&bytes[..bytes.len() - 1]).unwrap(), snapshot);
+        assert!(super::super::hub::SUPPORTED_KINDS.contains(&super::super::hub::COMPANIONS_KIND));
+        let older = decode(br#"{"kind":"snapshot","gen":1,"rev":1,"snapshot":{"context":"PR #517"}}"#).unwrap();
+        let Body::Snapshot(snapshot) = older.body else {
+            panic!("{older:?}")
+        };
+        assert_eq!(snapshot.companions, None);
     }
 
     /// Upstream's `aMailFrameAndSnapshotCarryCountsAsAnObjectKeyedByPane` and

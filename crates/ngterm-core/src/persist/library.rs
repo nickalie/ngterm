@@ -135,6 +135,24 @@ impl LibraryPersistence {
         PersistenceStore::new(self.window_path(id))
     }
 
+    /// Marks origin companions `marks` of origin session `parent` on `host` handled on the saved rows of closed window
+    /// `id`'s file, which its store reads again when it opens; a file that cannot be read is left alone.
+    pub(crate) fn mark_window_rows_followed(&self, id: Uuid, marks: &[String], origin: (&str, &str)) {
+        let store = self.window_store(id);
+        let Ok(mut snapshot) = store.load_checked() else {
+            return;
+        };
+        let Some(rows) = snapshot.remote_sessions.as_mut() else {
+            return;
+        };
+        if !crate::model::mark_saved_rows(rows, marks, origin) {
+            return;
+        }
+        if let Err(error) = store.save(&snapshot) {
+            tracing::warn!(%error, window = %id, "could not record handled companions in a closed window");
+        }
+    }
+
     /// Window `id`'s snapshot as its file holds it, read without writing anything.
     ///
     /// # Errors
@@ -751,6 +769,57 @@ mod tests {
         fs::create_dir_all(file.join("occupied")).unwrap();
         persistence.write_launch_saves(&mut library);
         assert!(persistence.snapshot_unsaved(window));
+    }
+
+    /// Upstream's `WindowLibraryFollowCompanionsTests` for a closed window: its saved rows of the origin session take
+    /// the mark in its file, each keeping its own baseline, and another machine's row is left alone.
+    #[test]
+    fn a_closed_windows_saved_rows_of_the_origin_session_take_the_handled_mark() {
+        let dir = tempfile::tempdir().unwrap();
+        let persistence = LibraryPersistence::new(dir.path());
+        let window = Uuid::new_v4();
+        let row = |host: &str, followed: Option<Vec<String>>| super::super::snapshot::RemoteSessionSnapshot {
+            host: host.to_owned(),
+            session_id: "0a0b0c0d-0000-0000-0000-00000000000a".to_owned(),
+            name: "build".to_owned(),
+            local_name: None,
+            workspace_id: Uuid::new_v4(),
+            after_session_id: None,
+            order: 0,
+            parent_session_id: None,
+            waiting_since: None,
+            peer: None,
+            followed_companions: followed,
+            companions_baselined: Some(true),
+        };
+        let snapshot = Snapshot {
+            remote_sessions: Some(vec![
+                row("studio", Some(vec!["0A0B0C0D-0000-0000-0000-0000000000B1".to_owned()])),
+                row("other", None),
+            ]),
+            ..Snapshot::default()
+        };
+        PersistenceStore::new(persistence.window_path(window))
+            .save(&snapshot)
+            .unwrap();
+
+        let child = "0a0b0c0d-0000-0000-0000-0000000000c1".to_owned();
+        persistence.mark_window_rows_followed(window, &[child], ("studio", "0A0B0C0D-0000-0000-0000-00000000000A"));
+
+        let rows = PersistenceStore::new(persistence.window_path(window))
+            .load()
+            .remote_sessions
+            .unwrap();
+        assert_eq!(
+            rows[0].followed_companions.as_deref(),
+            Some(
+                &[
+                    "0A0B0C0D-0000-0000-0000-0000000000B1".to_owned(),
+                    "0A0B0C0D-0000-0000-0000-0000000000C1".to_owned()
+                ][..]
+            )
+        );
+        assert_eq!(rows[1].followed_companions, None, "another machine's row");
     }
 
     #[test]

@@ -180,6 +180,7 @@ fn an_unusable_page_handover_never_adds_a_companion_row() {
         peer: crate::remote::peer::peer_of("studio"),
         select: false,
         reuse_shown: false,
+        companions: None,
         answer: Answer::default(),
     };
     let before = core.library().store(window).unwrap().sessions().count();

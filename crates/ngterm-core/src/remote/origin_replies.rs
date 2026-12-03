@@ -138,6 +138,13 @@ fn created_id(reply: &Response<ControlResult>) -> Option<String> {
         .filter(|id| frames::parse_uuid(id).is_some())
 }
 
+/// The session a full receipt names when its transport failed, `None` for any other answer.
+#[must_use]
+pub fn receipt_id(result: &RemoteCommandResult) -> Option<String> {
+    let reply = reply_of(result)?;
+    (result.status != 0 && reply.ok).then(|| created_id(&reply)).flatten()
+}
+
 /// What an origin's create of a `noun` said: the created session's id.
 ///
 /// # Errors

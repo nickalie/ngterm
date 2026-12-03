@@ -2056,6 +2056,8 @@ fn saved_row(
         parent_session_id: None,
         waiting_since: None,
         peer: None,
+        followed_companions: None,
+        companions_baselined: None,
     }
 }
 

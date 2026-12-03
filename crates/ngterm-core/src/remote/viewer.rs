@@ -195,6 +195,8 @@ pub(crate) struct ViewerRuntime {
     pub(super) held_ends: HashSet<Uuid>,
     /// The id of the last client made, so a row's recreated client never reuses an earlier one's link keys.
     pub(super) last_client: u64,
+    /// What each top-level attached row follows of its origin's companions ([`super::follow`]).
+    pub(crate) follows: super::follow::FollowBook,
 }
 
 impl ViewerRuntime {
@@ -350,6 +352,7 @@ impl Core {
         self.settle_page_endings();
         self.advance_ended_rows(now);
         self.advance_attached_recent();
+        self.advance_companion_follows(now);
     }
 
     /// When the frontend should run [`Core::remote_tick`] next, `None` while nothing remote is up.
@@ -370,6 +373,7 @@ impl Core {
             || !viewer.page_endings.is_empty()
             || !viewer.ended_rows.is_empty()
             || !viewer.attached_recent.is_idle()
+            || !viewer.follows.is_idle()
             || self.remote.respawns.waiting()
             || self.relaunch_pending() == Some(true)
         {
@@ -559,11 +563,18 @@ impl Core {
             tracing::error!(%session, "no presentation stream: the origin's session id cannot be sent");
             return;
         };
-        let version = binding.presentation_version;
+        // a desktop origin's page root has no stream of its own, so its version is unset; the hello is the check
+        let observer = super::follow::observes_membership_only(found);
+        let version = if observer {
+            Some(super::frames::VERSION)
+        } else {
+            binding.presentation_version
+        };
         let host = host.to_owned();
         self.remote.viewer.last_client += 1;
         let mut client =
             PresentationClient::new(session, self.remote.viewer.last_client, argv, version).over_ssh_to(&host);
+        client.set_observer(observer);
         client.set_shows_pages(self.shows_replica_pages());
         client.set_peer(peer);
         client.set_shows_picks(true);
@@ -579,12 +590,17 @@ impl Core {
             None => client.start(transport.as_ref(), Instant::now()),
         };
         self.remote.viewer.clients.insert(session, client);
+        // a row back from Undo keeps the flag its old stream set; a new stream follows nothing before its snapshot
+        if let Some(store) = self.library_mut().store_for_session_mut(session) {
+            store.set_follows_companions(false, session);
+        }
         self.apply_client_effects(session, effects);
     }
 
     pub(crate) fn stop_remote_presentation(&mut self, session: Uuid) {
         // nothing will answer a pending ping now, so its notice shows
         self.resolve_remote_end(session);
+        self.forget_companion_follow(session);
         if let Some(mut client) = self.remote.viewer.clients.remove(&session) {
             client.stop();
         }
@@ -597,7 +613,17 @@ impl Core {
     // MARK: - effects
 
     fn apply_client_effects(&mut self, session: Uuid, effects: Vec<ClientEffect>) {
+        let observer = self
+            .remote
+            .viewer
+            .clients
+            .get(&session)
+            .is_some_and(PresentationClient::observes);
         for effect in effects {
+            if observer {
+                self.apply_observer_effect(session, effect);
+                continue;
+            }
             self.apply_client_effect(session, effect);
         }
     }
@@ -620,6 +646,7 @@ impl Core {
                 if matches!(connection, RemoteConnection::Failed(_)) {
                     self.resolve_remote_end(session);
                 }
+                self.companion_stream_changed(&connection, session);
                 self.set_remote_connection(session, connection);
             }
             ClientEffect::Ended => self.remote_origin_ended(session),
@@ -663,6 +690,19 @@ impl Core {
             ClientEffect::Warn(reason) => tracing::warn!(%session, %reason, "presentation stream"),
             // desktop shows no agent chat, so its hello never lists the kind
             ClientEffect::Agent(_) => {}
+            ClientEffect::Companions(list) => self.apply_origin_companions(list, session),
+        }
+    }
+
+    /// A membership observer's effect: its state never reaches the row, so the page channel keeps the row's lifetime,
+    /// notice and read-back.
+    fn apply_observer_effect(&mut self, session: Uuid, effect: ClientEffect) {
+        match effect {
+            ClientEffect::Connection(connection) => self.companion_stream_changed(&connection, session),
+            ClientEffect::Companions(list) => self.apply_origin_companions(list, session),
+            ClientEffect::Ended => self.forget_companion_follow(session),
+            ClientEffect::Warn(reason) => tracing::info!(%session, %reason, "membership stream"),
+            _ => {}
         }
     }
 

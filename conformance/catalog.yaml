@@ -567,6 +567,9 @@ exemptions:
   field:tree.session.pending: a remote window row's operation state, exempted with field:tree.remote
   field:tree.session.scratchBacked: set only on a remote window's row, exempted with field:tree.remote
   field:tree.session.remoteSessionID: set only on a session attached from another machine, exempted with field:tree.session.remoteHost
+  field:tree.session.followsCompanions: set only on a top-level row attached from another machine whose stream carries its
+    origin's companion list, which needs live.attach over ssh, excluded by the suite's no-network constraints; its absence is
+    tested and the following is tested with Rust fake runners in Task 20
   field:tree.session.liveHostStale: true only for a pane whose session host was started by an earlier helper build or login
     session, which needs an app update or a second login under the running panes; the harness starts one build in one login
   field:tree.session.splitLiveHostStale: the split pane's form of field:tree.session.liveHostStale, exempted with it

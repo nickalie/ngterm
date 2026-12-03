@@ -6,7 +6,7 @@
 //! Both sides mint their own pane identities, so everything the origin says about a pane names the origin's identity
 //! and is routed through the [`RemoteBinding`]. Nothing here is ever persisted: a remote session never is.
 
-use std::collections::{HashMap, HashSet};
+use std::collections::{BTreeSet, HashMap, HashSet};
 
 use ngterm_proto::ControlLiveEndpoint;
 use ngterm_proto::tree::ControlPresentationNode;
@@ -171,6 +171,13 @@ pub struct RemotePresentationState {
     pub(crate) mail: Option<crate::remote::frames::PresentationMail>,
     /// What typing here already told the origin.
     pub(crate) typing: OriginTyping,
+    /// The origin companions this row handled, by their canonical ids, so none attaches again by itself (upstream's
+    /// `Session.followedCompanions`); saved with the row.
+    pub(crate) followed_companions: BTreeSet<String>,
+    /// The row took its first membership list (or the attach-time listing): only later members are followed.
+    pub(crate) companions_baselined: bool,
+    /// The `tree` read-back of this machine holding the origin's companion list for the row.
+    pub(crate) follows_companions: bool,
 }
 
 /// What typing on an attached row already told its origin (upstream's `statusKeySent`, `seenKeySent` and
@@ -207,7 +214,15 @@ impl RemotePresentationState {
             hud_generation: None,
             mail: None,
             typing: OriginTyping::default(),
+            followed_companions: BTreeSet::new(),
+            companions_baselined: false,
+            follows_companions: false,
         }
+    }
+
+    /// The handled origin companions as a saved row writes them, `None` for none.
+    pub(crate) fn followed_companions_snapshot(&self) -> Option<Vec<String>> {
+        (!self.followed_companions.is_empty()).then(|| self.followed_companions.iter().cloned().collect())
     }
 
     /// Lets the next typing reach the origin's badge again (upstream's `armRemoteSeen`).

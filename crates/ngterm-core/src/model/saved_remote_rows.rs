@@ -169,6 +169,13 @@ impl AppStore {
                     .map(|parent| (*parent).to_owned()),
                 waiting_since: None,
                 peer: Some(origin.endpoint.peer()).filter(|peer| *peer != RemotePeer::Ngterm),
+                followed_companions: row
+                    .remote_presentation()
+                    .and_then(super::remote_presentation::RemotePresentationState::followed_companions_snapshot),
+                companions_baselined: row
+                    .remote_presentation()
+                    .is_some_and(|state| state.companions_baselined)
+                    .then_some(true),
             });
         }
         rows
@@ -210,6 +217,8 @@ mod tests {
             parent_session_id: None,
             waiting_since: None,
             peer: None,
+            followed_companions: None,
+            companions_baselined: None,
         }
     }
 

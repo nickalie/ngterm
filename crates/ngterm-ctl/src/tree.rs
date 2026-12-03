@@ -108,6 +108,7 @@ fn session_suffix(session: &ControlSessionNode) -> String {
         .map(ControlPresentersNode::viewed_by)
         .filter(|viewers| *viewers > 0)
         .map(|viewers| format!("  viewed by: {viewers}"));
+    let follows = (session.follows_companions == Some(true)).then(|| "  follows companions".to_owned());
     [
         labelled("split cwd", split_cwd),
         labelled("scratch cwd", scratch_cwd),
@@ -124,6 +125,7 @@ fn session_suffix(session: &ControlSessionNode) -> String {
         ),
         presentation,
         presenters,
+        follows,
     ]
     .into_iter()
     .flatten()
@@ -219,6 +221,24 @@ mod tests {
                  presentation: failed, presenter (boom)  viewed by: 3"
             )
         );
+    }
+
+    /// Upstream's `SocketClient` tree line for `followsCompanions` (#1044): shown after the viewer count, omitted when
+    /// false or absent.
+    #[test]
+    fn a_row_following_its_origins_companions_says_so_after_the_viewer_count() {
+        for (extra, line) in [
+            (
+                json!({"presenters": {"mirrors": 1}, "followsCompanions": true}),
+                "    s  [s]  /w  viewed by: 1  follows companions",
+            ),
+            (json!({"followsCompanions": false}), "    s  [s]  /w"),
+        ] {
+            let node = session("s", extra.clone());
+            let rendered = format_tree(&tree(json!({"workspaces": [{"id": "W", "name": "w", "active": false,
+                                                                     "sessions": [node]}]})));
+            assert_eq!(rendered.lines().nth(1), Some(line), "{extra}");
+        }
     }
 
     /// Upstream's `theViewerCountComesFromViewersOrFromAnOlderAppsMirrorsAndPresenter`.

@@ -207,6 +207,13 @@ pub struct RemoteSessionSnapshot {
     /// The app it was attached from, which its relaunch lists alone; absent for ngterm, as in older snapshots.
     #[serde(default, deserialize_with = "lossy", skip_serializing_if = "Option::is_none")]
     pub peer: Option<ngterm_proto::RemotePeer>,
+    /// The origin companions a top-level row has handled, so none attaches again by itself (upstream's
+    /// `AttachedSessionSnapshot.followedCompanions`); absent for none.
+    #[serde(default, deserialize_with = "lossy", skip_serializing_if = "Option::is_none")]
+    pub followed_companions: Option<Vec<String>>,
+    /// The row took its first membership list; absent until it has.
+    #[serde(default, deserialize_with = "lossy", skip_serializing_if = "Option::is_none")]
+    pub companions_baselined: Option<bool>,
 }
 
 impl RemoteSessionSnapshot {
@@ -697,6 +704,8 @@ mod tests {
                 parent_session_id: None,
                 waiting_since: None,
                 peer: None,
+                followed_companions: None,
+                companions_baselined: None,
             }]
         );
         assert_eq!(

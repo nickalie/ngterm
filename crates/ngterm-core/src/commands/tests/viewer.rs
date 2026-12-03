@@ -22,7 +22,7 @@ use crate::remote::reconnect::RemoteLinkNotice;
 use crate::remote::tree::{RemoteCommandResult, RemoteCommandRunner};
 use crate::remote::{LinkKey, PresentationLink, PresentationTransport};
 
-const ORIGIN_SESSION: &str = "0A0B0C0D-0000-0000-0000-00000000000A";
+pub(super) const ORIGIN_SESSION: &str = "0A0B0C0D-0000-0000-0000-00000000000A";
 
 // MARK: - fakes
 
@@ -32,6 +32,8 @@ struct Runner {
     list: Mutex<RemoteCommandResult>,
     probe_status: Mutex<i32>,
     runs: Mutex<Vec<Vec<String>>>,
+    /// The answer to `session overlay page-attach`, the listing's when unset.
+    page_attach: Mutex<Option<RemoteCommandResult>>,
 }
 
 impl RemoteCommandRunner for Runner {
@@ -46,6 +48,11 @@ impl RemoteCommandRunner for Runner {
         }
         if argv.last().is_some_and(|last| is_listing(last)) {
             return self.list.lock().unwrap().clone();
+        }
+        if argv.last().is_some_and(|last| last.contains("page-attach"))
+            && let Some(answer) = self.page_attach.lock().unwrap().clone()
+        {
+            return answer;
         }
         self.tree.lock().unwrap().clone()
     }
@@ -138,7 +145,7 @@ fn tree_answer(origin: (Uuid, Uuid), split: bool) -> String {
     .to_string()
 }
 
-fn attach(core: &mut Core, host: Option<&str>, session: Option<&str>) -> Response {
+pub(super) fn attach(core: &mut Core, host: Option<&str>, session: Option<&str>) -> Response {
     core.dispatch(&ngterm_proto::Request {
         cmd: Command::Live(LiveCmd::Attach),
         target: session.map(str::to_owned),
@@ -194,6 +201,7 @@ fn viewer_answered(host: &str, split: bool, setup: impl FnOnce(&mut Fixture), an
         list: Mutex::new(inventory(&[ORIGIN_SESSION])),
         probe_status: Mutex::new(255),
         runs: Mutex::new(Vec::new()),
+        page_attach: Mutex::new(None),
     });
     fixture.core.set_remote_runner(runner.clone());
     let transport = Rc::new(Transport::default());
@@ -281,6 +289,28 @@ impl Viewer {
             .expect("the attached row")
     }
 
+    /// The origin's `live tree` answer, which `edit` changes for every later read.
+    pub(super) fn edit_tree(&self, edit: impl FnOnce(&mut Value)) {
+        let mut tree = self.runner.tree.lock().unwrap();
+        let mut value: Value = serde_json::from_str(&tree.stdout).unwrap();
+        edit(&mut value["result"]["remote"]);
+        tree.stdout = value.to_string();
+    }
+
+    /// What the origin answers `session overlay page-attach` with from now on.
+    pub(super) fn answer_page_attach(&self, status: i32, stdout: &str) {
+        *self.runner.page_attach.lock().unwrap() = Some(RemoteCommandResult {
+            status,
+            stdout: stdout.to_owned(),
+            stderr: String::new(),
+        });
+    }
+
+    /// The command lines run on the origin so far.
+    pub(super) fn runs(&self) -> Vec<Vec<String>> {
+        self.runner.runs.lock().unwrap().clone()
+    }
+
     pub(super) fn session(&self) -> &crate::model::Session {
         self.fixture.store().session(self.session).unwrap()
     }
@@ -311,6 +341,7 @@ fn attach_refuses_before_creating_anything() {
         list: Mutex::new(inventory(&[ORIGIN_SESSION])),
         probe_status: Mutex::new(0),
         runs: Mutex::new(Vec::new()),
+        page_attach: Mutex::new(None),
     });
     fixture.core.set_remote_runner(runner.clone());
     let unknown = super::UNKNOWN;
@@ -412,6 +443,7 @@ fn attach_with_no_select_keeps_the_selection_and_a_plain_attach_takes_it() {
         list: Mutex::new(inventory(&[ORIGIN_SESSION])),
         probe_status: Mutex::new(255),
         runs: Mutex::new(Vec::new()),
+        page_attach: Mutex::new(None),
     });
     fixture.core.set_remote_runner(runner);
     fixture.core.set_presentation_transport(Rc::new(Transport::default()));
@@ -1707,6 +1739,7 @@ fn attach_remote_lists_the_machines_sessions_in_the_picker_and_attaches_the_chos
         list: Mutex::new(inventory(&[ORIGIN_SESSION])),
         probe_status: Mutex::new(0),
         runs: Mutex::new(Vec::new()),
+        page_attach: Mutex::new(None),
     }));
     fixture.core.set_presentation_transport(Rc::new(Transport::default()));
     let window = fixture.window;

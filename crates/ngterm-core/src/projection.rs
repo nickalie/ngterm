@@ -171,6 +171,11 @@ pub fn session_node(session: &Session, active: bool) -> ControlSessionNode {
     node.remote_host = session.remote_host().map(str::to_owned);
     node.remote_session_id = session.remote_session_id().map(str::to_owned);
     node.presentation = session.remote_presentation().map(RemotePresentationState::node);
+    node.follows_companions = (session.parent_id().is_none()
+        && session
+            .remote_presentation()
+            .is_some_and(|state| state.follows_companions))
+    .then_some(true);
     node.unseen = (session.unseen_count > 0).then(|| i64::try_from(session.unseen_count).unwrap_or(i64::MAX));
     node.command_wait = session.launch.holds().then_some(true);
     node.split_command_wait = session.split_launch.holds().then_some(true);

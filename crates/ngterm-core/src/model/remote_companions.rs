@@ -8,6 +8,7 @@ use super::companions::{SessionContent, group_end};
 use super::html_overlay::HtmlOverlayOpenFailure;
 use super::store::{AppStore, NewSession};
 use crate::html::HtmlOverlay;
+use crate::remote::frames::{CompanionMemberKind, PresentationCompanionMember, PresentationCompanions};
 
 /// Where an attached companion of the remote row `parent` goes: its workspace and the end of its group.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -53,7 +54,140 @@ impl ReplicaPageRefusal {
     }
 }
 
+/// What an attached row does with its origin's membership list (upstream's `CompanionFollow`): the members to attach
+/// under it, in origin order, and the ids it only remembers, since this machine already shows them.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub(crate) struct CompanionFollow {
+    pub(crate) attach: Vec<PresentationCompanionMember>,
+    pub(crate) mark_only: Vec<String>,
+}
+
+/// An origin session id in canonical form: ids arrive in either case from a listing or a binding, membership frames
+/// carry the upper case one.
+pub(crate) fn origin_id(id: &str) -> String {
+    crate::remote::frames::parse_uuid(id).map_or_else(|| id.to_owned(), crate::pane_env::uuid_string)
+}
+
 impl AppStore {
+    /// What row `id` does with `list` (upstream's `companionsToFollow`): every member it has not handled yet, unless
+    /// `shown` (origin ids this machine shows anywhere, canonical) names it. A row not yet baselined follows nothing.
+    pub(crate) fn companions_to_follow(
+        &self,
+        list: &PresentationCompanions,
+        id: Uuid,
+        shown: &std::collections::HashSet<String>,
+    ) -> CompanionFollow {
+        let mut follow = CompanionFollow::default();
+        let Some(state) = self
+            .session(id)
+            .and_then(|row| row.remote_presentation.as_ref())
+            .filter(|state| state.companions_baselined)
+        else {
+            return follow;
+        };
+        for member in &list.members {
+            let child = crate::pane_env::uuid_string(member.id);
+            if state.followed_companions.contains(&child) {
+                continue;
+            }
+            if shown.contains(&child) {
+                follow.mark_only.push(child);
+            } else {
+                follow.attach.push(member.clone());
+            }
+        }
+        follow
+    }
+
+    /// Takes `ids`, the origin companions listed when row `id` was attached or in its first membership list, as handled
+    /// (upstream's `baselineCompanions`): none of them is attached by itself.
+    pub(crate) fn baseline_companions<'a>(&mut self, ids: impl IntoIterator<Item = &'a str>, id: Uuid) {
+        let Some(state) = self.session_mut(id).and_then(|row| row.remote_presentation.as_mut()) else {
+            return;
+        };
+        state.followed_companions.extend(ids.into_iter().map(origin_id));
+        state.companions_baselined = true;
+        self.save();
+    }
+
+    /// Records origin ids row `id` handled, whether or not it took its first list yet, and while an undoable close
+    /// holds it (upstream's `markFollowed`). Whether the row is here.
+    pub(crate) fn mark_followed(&mut self, ids: &[String], id: Uuid) -> bool {
+        let visible = self.session(id).is_some();
+        let row = if visible {
+            self.session_mut(id)
+        } else {
+            self.pending_close_session_mut(id)
+        };
+        let Some(state) = row.and_then(|row| row.remote_presentation.as_mut()) else {
+            return false;
+        };
+        let marks: Vec<String> = ids.iter().map(|id| origin_id(id)).collect();
+        if marks.iter().all(|mark| state.followed_companions.contains(mark)) {
+            return true;
+        }
+        state.followed_companions.extend(marks);
+        // a save now would drop a parked row from disk before its close is final; undo saves it with the mark
+        if visible {
+            self.save();
+        }
+        true
+    }
+
+    /// Puts back the handled set a saved row kept (`followed`), baselined: what was listed when it was saved is
+    /// handled, and only members the origin gained since are followed.
+    pub(crate) fn restore_followed_companions(&mut self, followed: &[String], id: Uuid) {
+        let Some(state) = self.session_mut(id).and_then(|row| row.remote_presentation.as_mut()) else {
+            return;
+        };
+        state.followed_companions = followed.iter().map(|id| origin_id(id)).collect();
+        state.companions_baselined = true;
+        self.save();
+    }
+
+    /// Records whether row `id` holds its origin's companion list, for the `tree` read-back.
+    pub(crate) fn set_follows_companions(&mut self, follows: bool, id: Uuid) {
+        let changed = self
+            .session_mut(id)
+            .and_then(|row| row.remote_presentation.as_mut())
+            .is_some_and(|state| std::mem::replace(&mut state.follows_companions, follows) != follows);
+        if changed {
+            self.schedule_tree_changed();
+        }
+    }
+
+    /// Marks `marks` handled on every saved row still waiting to attach again that shows origin session `parent` of
+    /// `host` (`peer`); whether one changed.
+    pub(crate) fn mark_saved_rows_followed(&mut self, marks: &[String], (host, parent): (&str, &str)) -> bool {
+        let changed = mark_saved_rows(&mut self.saved_remote_rows, marks, (host, parent));
+        if changed {
+            self.save();
+        }
+        changed
+    }
+
+    /// `session`'s companion membership as its viewers follow it (upstream's `presentationCompanions`); `None` for a
+    /// row shown from another host, whose companions are that host's to hand out, and for a session not open here.
+    pub(crate) fn presentation_companions(&self, session: Uuid) -> Option<PresentationCompanions> {
+        let found = self.session(session)?;
+        if found.remote_host().is_some() {
+            return None;
+        }
+        let members = self
+            .companions(session)
+            .into_iter()
+            .filter(|companion| companion.remote_host().is_none())
+            .map(|companion| PresentationCompanionMember {
+                id: companion.id(),
+                kind: match companion.content() {
+                    SessionContent::Page => CompanionMemberKind::Page,
+                    SessionContent::Terminal => CompanionMemberKind::Terminal,
+                },
+            })
+            .collect();
+        Some(PresentationCompanions { members })
+    }
+
     /// Where a companion attached under `parent` goes: `parent` must be a top-level row attached from another machine,
     /// which a row here created never is.
     #[must_use]
@@ -145,6 +279,29 @@ impl AppStore {
         }
         Ok(row)
     }
+}
+
+/// Marks `marks` handled on each of `rows` that shows origin session `parent` of `host`; whether one changed. Each
+/// row keeps its own baseline.
+pub(crate) fn mark_saved_rows(
+    rows: &mut [crate::persist::RemoteSessionSnapshot],
+    marks: &[String],
+    (host, parent): (&str, &str),
+) -> bool {
+    let parent = origin_id(parent);
+    let mut changed = false;
+    for row in rows
+        .iter_mut()
+        .filter(|row| row.host == host && origin_id(&row.session_id) == parent)
+    {
+        let mut followed: std::collections::BTreeSet<String> =
+            row.followed_companions.take().unwrap_or_default().into_iter().collect();
+        let before = followed.len();
+        followed.extend(marks.iter().map(|mark| origin_id(mark)));
+        changed |= followed.len() != before;
+        row.followed_companions = Some(followed.into_iter().collect());
+    }
+    changed
 }
 
 #[cfg(test)]

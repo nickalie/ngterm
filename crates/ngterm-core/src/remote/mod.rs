@@ -48,6 +48,7 @@ mod companion_page;
 pub(crate) mod companions;
 pub mod connect_timeout;
 pub(crate) mod ended_rows;
+pub(crate) mod follow;
 pub mod frames;
 /// One parent and its freshly discovered companion group.
 pub(crate) mod group_attach;
@@ -554,6 +555,7 @@ impl Core {
             name: Some(presentation_name(found)),
             respawns,
             mail: self.presentation_mail(session),
+            companions: self.presentation_companions(session),
         }
     }
 
@@ -851,6 +853,13 @@ impl Core {
             .and_then(|store| store.presentation_mail(session))
     }
 
+    /// `session`'s companion membership for its viewers, `None` for a session no open window hosts here.
+    fn presentation_companions(&self, session: Uuid) -> Option<frames::PresentationCompanions> {
+        self.library()
+            .store_for_session(session)
+            .and_then(|store| store.presentation_companions(session))
+    }
+
     /// Hands mail queued for `pane` of `session` to every viewer of the session, presenter or not (upstream's
     /// `publishMessageQueued`): a live event without the body.
     pub(crate) fn publish_message_queued(&mut self, session: Uuid, pane: Uuid, from: Option<&str>, id: Uuid) {
@@ -1008,6 +1017,9 @@ impl Core {
         }
         if let Some(mail) = self.presentation_mail(session) {
             self.remote.hub.publish_mail(&mail, session);
+        }
+        if let Some(companions) = self.presentation_companions(session) {
+            self.remote.hub.publish_companions(&companions, session);
         }
         // after the layout, so the presenter lays the pane out before its page arrives
         if pane_shown {

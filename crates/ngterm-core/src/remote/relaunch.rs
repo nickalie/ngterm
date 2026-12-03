@@ -281,6 +281,9 @@ impl Core {
                 if let Some(name) = row.local_name.as_deref() {
                     store.rename_session(id, name);
                 }
+                if row.companions_baselined == Some(true) {
+                    store.restore_followed_companions(row.followed_companions.as_deref().unwrap_or_default(), id);
+                }
                 if placement.parent.is_none() {
                     store.record_reattached_place(id, (row.after_session_id, row.order));
                 }

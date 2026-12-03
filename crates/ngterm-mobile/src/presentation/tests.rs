@@ -406,6 +406,7 @@ fn the_snapshot_connects_and_its_status_is_no_change() {
                 generations: std::collections::BTreeMap::new(),
             }),
             mail: None,
+            companions: None,
         };
         harness.connect(PresentationMode::Mirror, snapshot).await;
 
@@ -852,6 +853,44 @@ fn mail_counts_and_message_frames_are_ignored_and_the_stream_stays_up() {
         assert!(received.bodies.is_empty() && !received.closed, "{received:?}");
         harness.deliver(Body::Ping).await;
         assert_eq!(harness.received().await.bodies, [Body::Ack]);
+    });
+}
+
+/// Task 20 of the v0.45.0 sync: the hello lists the companions kind, as every viewer's does; the phone shows companions
+/// from `live.tree`, so the membership in a snapshot or a frame makes no event and the stream stays up.
+#[test]
+fn a_companions_frame_is_accepted_when_listed_and_the_stream_stays_up() {
+    local(async {
+        let mut harness = Harness::attached(Some(1)).await;
+        let hello = harness.received().await;
+        let Some(Body::Hello(hello)) = hello.bodies.first() else {
+            panic!("{hello:?}")
+        };
+        assert!(
+            hello
+                .kinds
+                .iter()
+                .any(|kind| kind == ngterm_core::remote::hub::COMPANIONS_KIND)
+        );
+        let companions = frames::PresentationCompanions {
+            members: vec![frames::PresentationCompanionMember {
+                id: Uuid::new_v4(),
+                kind: frames::CompanionMemberKind::Terminal,
+            }],
+        };
+        let snapshot = PresentationSnapshot {
+            companions: Some(companions.clone()),
+            ..PresentationSnapshot::default()
+        };
+        harness.connect(PresentationMode::Mirror, snapshot).await;
+        harness.received().await;
+        harness.take_events();
+
+        harness.deliver(Body::Companions(companions)).await;
+
+        assert!(harness.take_events().is_empty());
+        let received = harness.received().await;
+        assert!(received.bodies.is_empty() && !received.closed, "{received:?}");
     });
 }
 

@@ -18,8 +18,9 @@ use std::time::{Duration, Instant};
 use uuid::Uuid;
 
 use super::frames::{
-    self, Body, PresentationFrame, PresentationHello, PresentationInput, PresentationLayout, PresentationMail,
-    PresentationMode, PresentationPageChange, PresentationSnapshot, PresentationStatus, negotiated_version,
+    self, Body, PresentationCompanions, PresentationFrame, PresentationHello, PresentationInput, PresentationLayout,
+    PresentationMail, PresentationMode, PresentationPageChange, PresentationSnapshot, PresentationStatus,
+    negotiated_version,
 };
 
 /// Where the hub hands a subscriber's frames. The bounded queue and the socket live behind it; the hub only learns
@@ -128,6 +129,8 @@ struct Subscriber {
     dropped_pages: HashMap<String, u32>,
     /// The mail counts it last took, from its snapshot or a mail frame.
     mail: Option<PresentationMail>,
+    /// The companion membership it last took, from its snapshot or a companions frame.
+    companions: Option<PresentationCompanions>,
     /// The origin panes it last reported leading, and that report's place among every viewer's reports.
     leads: HashSet<Uuid>,
     leads_at: u64,
@@ -319,7 +322,7 @@ pub const OFFER_ID_KIND: &str = "offer.id";
 /// viewer ([`PresentationHub::send_to_owner`]) is refused when its kind is listed here but missing from that viewer's
 /// hello, so an older viewer leaves that work on the origin. Published state ([`PresentationHub::publish`])
 /// goes to every viewer whatever its hello listed, as upstream's; this build's [`OPT_IN_KINDS`] are the exception.
-pub const SUPPORTED_KINDS: [&str; 41] = [
+pub const SUPPORTED_KINDS: [&str; 42] = [
     "status",
     "hud",
     "notify",
@@ -351,6 +354,7 @@ pub const SUPPORTED_KINDS: [&str; 41] = [
     LEAD_REPORT_KIND,
     OFFER_ID_KIND,
     ENDED_KIND,
+    COMPANIONS_KIND,
     PAGE_KINDS[0],
     PAGE_KINDS[1],
     PAGE_KINDS[2],
@@ -366,6 +370,10 @@ pub const SUPPORTED_KINDS: [&str; 41] = [
 /// A viewer's capability of taking [`Body::Ended`], the origin's word that the session is gone for good (upstream's
 /// `endedKind`).
 pub const ENDED_KIND: &str = "ended";
+
+/// A viewer's capability of following the session's companion membership ([`Body::Companions`], upstream's
+/// `companionsKind`).
+pub const COMPANIONS_KIND: &str = "companions";
 
 /// A presenter's capability of taking a headless origin's pending interactions as one batch (upstream's
 /// `pendingSnapshotKind`): the chunks and the commit of [`PresentationHub::commit_batch`].
@@ -493,6 +501,7 @@ impl PresentationHub {
                 presents: hello.mode == PresentationMode::Presenter,
                 dropped_pages: HashMap::new(),
                 mail: None,
+                companions: None,
                 leads: HashSet::new(),
                 leads_at: 0,
             },
@@ -507,6 +516,10 @@ impl PresentationHub {
             .and_then(|subscriber| subscriber.held.take())
             .unwrap_or_default();
         for body in [Body::Hello(answer), Body::Snapshot(state)].into_iter().chain(held) {
+            // a held membership is judged at replay, once the hello settled the kinds and the snapshot the last list
+            if !self.takes_companions(&body, id) {
+                continue;
+            }
             if !self.send(body, id) {
                 break;
             }
@@ -786,6 +799,41 @@ impl PresentationHub {
         }
     }
 
+    /// Sends `session`'s companion membership to each viewer listing [`COMPANIONS_KIND`] whose last membership differs
+    /// (upstream's `publishCompanions`); one still taking its snapshot gets it after, judged then.
+    pub fn publish_companions(&mut self, companions: &PresentationCompanions, session: Uuid) {
+        let body = Body::Companions(companions.clone());
+        let ids: Vec<SubscriberId> = self
+            .subscribers
+            .iter()
+            .filter(|(_, subscriber)| subscriber.session == session)
+            .map(|(id, _)| *id)
+            .collect();
+        for id in ids {
+            if let Some(held) = self
+                .subscribers
+                .get_mut(&id)
+                .and_then(|subscriber| subscriber.held.as_mut())
+            {
+                held.push(body.clone());
+            } else if self.takes_companions(&body, id) {
+                self.send(body.clone(), id);
+            }
+        }
+    }
+
+    /// Whether subscriber `id` takes `body`: anything but a membership, which only a viewer listing the kind takes,
+    /// and only when it differs from its last.
+    fn takes_companions(&self, body: &Body, id: SubscriberId) -> bool {
+        let Body::Companions(companions) = body else {
+            return true;
+        };
+        self.subscribers.get(&id).is_some_and(|subscriber| {
+            subscriber.kinds.iter().any(|kind| kind == COMPANIONS_KIND)
+                && subscriber.companions.as_ref() != Some(companions)
+        })
+    }
+
     /// Sends `body` to every viewer of `session`, or of an opt-in kind ([`OPT_IN_KINDS`]) to those whose hello listed
     /// it; one still taking its snapshot gets it after.
     pub fn publish(&mut self, body: &Body, session: Uuid) {
@@ -952,8 +1000,12 @@ impl PresentationHub {
         }
         subscriber.revision += 1;
         match frame.body {
-            Body::Snapshot(snapshot) => subscriber.mail = snapshot.mail,
+            Body::Snapshot(snapshot) => {
+                subscriber.mail = snapshot.mail;
+                subscriber.companions = snapshot.companions;
+            }
             Body::Mail(mail) => subscriber.mail = Some(mail),
+            Body::Companions(companions) => subscriber.companions = Some(companions),
             _ => {}
         }
         true
@@ -1778,6 +1830,130 @@ mod tests {
         }
     }
 
+    fn companions_hello() -> PresentationHello {
+        PresentationHello {
+            version: 1,
+            kinds: vec!["status".to_owned(), COMPANIONS_KIND.to_owned()],
+            mode: PresentationMode::Mirror,
+        }
+    }
+
+    fn companions(ids: &[Uuid]) -> PresentationCompanions {
+        PresentationCompanions {
+            members: ids
+                .iter()
+                .map(|id| frames::PresentationCompanionMember {
+                    id: *id,
+                    kind: frames::CompanionMemberKind::Terminal,
+                })
+                .collect(),
+        }
+    }
+
+    fn companions_snapshot(ids: &[Uuid]) -> PresentationSnapshot {
+        PresentationSnapshot {
+            companions: Some(companions(ids)),
+            ..PresentationSnapshot::default()
+        }
+    }
+
+    /// Upstream's `companionsGoOnlyToAViewerListingTheKind`.
+    #[test]
+    fn companions_go_only_to_a_viewer_listing_the_kind() {
+        let (mut hub, _) = hub();
+        let session = Uuid::new_v4();
+        let (following, followed) = sink();
+        let (older, old) = sink();
+        hub.subscribe(session, &companions_hello(), following, |_| companions_snapshot(&[]))
+            .unwrap();
+        hub.subscribe(session, &hello(PresentationMode::Mirror), older, |_| {
+            companions_snapshot(&[])
+        })
+        .unwrap();
+        let child = Uuid::new_v4();
+
+        hub.publish_companions(&companions(&[child]), session);
+
+        assert_eq!(bodies(&followed).last(), Some(&Body::Companions(companions(&[child]))));
+        assert_eq!(bodies(&old).len(), 2);
+    }
+
+    /// Upstream's `companionsPublishedWhileTheSnapshotIsTakenLandOnlyForAViewerListingTheKind`.
+    #[test]
+    fn companions_published_while_the_snapshot_is_taken_land_only_for_a_viewer_listing_the_kind() {
+        let (mut hub, _) = hub();
+        let session = Uuid::new_v4();
+        let child = Uuid::new_v4();
+        let (following, followed) = sink();
+        let (older, old) = sink();
+        hub.subscribe(session, &companions_hello(), following, |hub| {
+            hub.publish_companions(&companions(&[child]), session);
+            companions_snapshot(&[])
+        })
+        .unwrap();
+        hub.subscribe(session, &hello(PresentationMode::Mirror), older, |hub| {
+            hub.publish_companions(&companions(&[child]), session);
+            companions_snapshot(&[])
+        })
+        .unwrap();
+
+        assert_eq!(
+            bodies(&followed)[1..],
+            [
+                Body::Snapshot(companions_snapshot(&[])),
+                Body::Companions(companions(&[child]))
+            ]
+        );
+        assert_eq!(bodies(&old).len(), 2);
+    }
+
+    /// Upstream's `aCompanionListAViewerAlreadyHasSendsNothing`.
+    #[test]
+    fn a_companion_list_a_viewer_already_has_sends_nothing() {
+        let (mut hub, _) = hub();
+        let session = Uuid::new_v4();
+        let child = Uuid::new_v4();
+        let (own, seen) = sink();
+        hub.subscribe(session, &companions_hello(), own, |hub| {
+            hub.publish_companions(&companions(&[child]), session);
+            companions_snapshot(&[child])
+        })
+        .unwrap();
+        hub.publish_companions(&companions(&[child]), session);
+        assert_eq!(bodies(&seen).len(), 2);
+
+        hub.publish_companions(&companions(&[]), session);
+        hub.publish_companions(&companions(&[]), session);
+
+        assert_eq!(bodies(&seen)[2..], [Body::Companions(companions(&[]))]);
+    }
+
+    /// Upstream's `anObserversHelloIsAgreedAndItIsFinishedWithEnded`.
+    #[test]
+    fn an_observers_hello_is_agreed_and_it_is_finished_with_ended() {
+        let (mut hub, _) = hub();
+        let session = Uuid::new_v4();
+        let (own, seen) = sink();
+        let observer = PresentationHello {
+            version: 1,
+            kinds: crate::remote::client::OBSERVER_KINDS.map(str::to_owned).to_vec(),
+            mode: PresentationMode::Mirror,
+        };
+        hub.subscribe(session, &observer, own, |_| PresentationSnapshot::default())
+            .unwrap();
+
+        hub.end(&[session]);
+
+        let Some(Body::Hello(answer)) = bodies(&seen).first().cloned() else {
+            panic!("no hello")
+        };
+        let agreed: HashSet<&String> = answer.kinds.iter().collect();
+        assert_eq!(agreed, observer.kinds.iter().collect());
+        assert_eq!(answer.mode, PresentationMode::Mirror);
+        assert_eq!(bodies(&seen).last(), Some(&Body::Ended));
+        assert!(seen.borrow().finished);
+    }
+
     fn mail(count: usize, pane: Uuid) -> PresentationMail {
         PresentationMail::counted([(pane, count)])
     }
@@ -1876,6 +2052,7 @@ mod tests {
                 "lead.report",
                 "offer.id",
                 "ended",
+                "companions",
                 "page.request",
                 "page.rejected",
                 "page.close",

@@ -294,13 +294,25 @@ impl Core {
         host: &str,
         placement: Placement,
     ) -> Outcome {
+        self.attach_remote_session_with(remote, remote_tree, host, placement, true)
+    }
+
+    /// [`Core::attach_remote_session`]; `claim_lead` is the user asking for the session here, while a row its origin's
+    /// membership brought in takes no lead.
+    pub(crate) fn attach_remote_session_with(
+        &mut self,
+        remote: &ControlRemoteSession,
+        remote_tree: &ControlRemoteTree,
+        host: &str,
+        placement: Placement,
+        claim_lead: bool,
+    ) -> Outcome {
         if let Some(&row) = self.rows_attached_from(host, &remote_tree.endpoint).get(&remote.id) {
             return Ok(self.reuse_attached_row(row, placement.select));
         }
         let (left, right) = panes_by_role(remote)
             .ok_or_else(|| ControlError::rejected(format!("{host} reported panes ngterm cannot address")))?;
-        // attaching is the user asking for the session HERE, so every pane claims the lead at once
-        let leads = (LeadAttachment::new(true), LeadAttachment::new(true));
+        let leads = (LeadAttachment::new(claim_lead), LeadAttachment::new(claim_lead));
         let command =
             |daemon: &str, lead: &LeadAttachment| attach_pane_command(host, &remote_tree.endpoint, daemon, Some(lead));
         let unaddressable = || ControlError::rejected(format!("{host} reported a session ngterm cannot address"));
@@ -357,7 +369,15 @@ impl Core {
             };
             self.live.leads.begin(identity, lead, false);
         }
-        // the row's created event fired before the binding existed
+        if let Some(members) = &remote.companions
+            && let Some(store) = self.library_mut().store_mut(placement.window)
+        {
+            store.baseline_companions(members.iter().map(|member| member.id.as_str()), created);
+        }
+        if let Some(parent) = &remote.parent {
+            self.mark_origin_companions_handled(std::slice::from_ref(&remote.id), parent, host, &remote_tree.endpoint);
+        }
+        // the row's created event fired before the binding existed; seeded first, so no list beats it
         self.start_remote_presentation(created);
         // a session attached by any path takes over the row a relaunch saved for it, so closing it forgets it
         self.forget_saved_remote_session(host, &remote.id);
