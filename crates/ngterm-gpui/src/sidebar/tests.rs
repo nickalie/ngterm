@@ -1514,6 +1514,37 @@ fn a_companion_drags_only_among_its_siblings(cx: &mut TestAppContext) {
     );
 }
 
+/// A moved companion keeps its id, so the list scrolls to it again under a parent far below the fold.
+#[gpui_kit::test]
+fn a_selected_companion_moved_under_a_parent_out_of_sight_is_scrolled_to(cx: &mut TestAppContext) {
+    let (mut library, _, companions) = library_with_companions(&["mover"]);
+    let store = library.store_mut(library.active_window_id().unwrap()).unwrap();
+    let one = store.workspaces()[0].id();
+    let far = (0..40)
+        .map(|n| store.add_session(one, NewSession::at_cwd(format!("/far{n}"))).unwrap())
+        .last()
+        .unwrap();
+    store.select_session(Some(companions[0]));
+    let (mut h, cx) = harness(cx, library, AppSettings::default());
+    let list = bounds(cx, "sidebar");
+    let mover = row_bounds(&h, companions[0], cx);
+    assert!(mover.bottom() <= list.bottom(), "{mover:?} in {list:?}");
+    assert!(
+        row_bounds(&h, far, cx).top() > list.bottom(),
+        "the far parent starts out of sight"
+    );
+
+    h.store_mut().move_companion(companions[0], far, None).unwrap();
+    h.settle(cx);
+
+    assert_eq!(h.store().session(companions[0]).unwrap().parent_id(), Some(far));
+    let mover = row_bounds(&h, companions[0], cx);
+    assert!(
+        mover.top() >= list.top() && mover.bottom() <= list.bottom(),
+        "{mover:?} in {list:?}"
+    );
+}
+
 /// Upstream's `testACompanionAddedLaterKeepsStatusAndBadgeInsideTheSidebar` (#841): a nested row's status glyph and
 /// badge stay inside the sidebar, however long its name.
 #[gpui_kit::test]

@@ -21,7 +21,7 @@ use crate::error::{ControlError, Noun};
 use crate::model::{CompanionOptions, CompanionRefusal};
 use crate::pane_env::uuid_string;
 use crate::remote::companions::RemoteCompanionRequest;
-use crate::resolve::{ACTIVE, Resolver, resolve_id, session_ids};
+use crate::resolve::{ACTIVE, Resolver};
 
 /// The refusal of a session move that would take a companion out of its group.
 pub(crate) const COMPANION_MOVE_ERROR: &str =
@@ -198,12 +198,7 @@ pub(crate) fn companion_move_arguments(args: &Args) -> Result<CompanionMove, Con
 fn move_under(core: &mut Core, target: Option<&str>, args: &Args) -> Outcome {
     let movement = companion_move_arguments(args)?;
     let (store, id) = session_store(core, target, args.window.as_deref())?;
-    let parent = resolve_id(
-        Noun::Session,
-        &movement.parent,
-        &session_ids(store),
-        store.selected_session_id(),
-    )?;
+    let parent = super::session_in(store, &movement.parent)?;
     store
         .move_companion(id, parent, movement.index)
         .map_err(|refusal| ControlError::rejected(refusal.message()))?;

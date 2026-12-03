@@ -36,7 +36,8 @@ fn companion(fixture: &mut Fixture, parent: Uuid) -> Uuid {
         .unwrap()
 }
 
-/// Upstream's `companionMoveRoutesTargetParentIndexAndWindow` and `testMoveCompanionMovesItAndAnswersIdAndParent`.
+/// Upstream's `companionMoveRoutesParentIndexAndWindow` and
+/// `testMoveCompanionPutsItUnderAFoldedParentAndAnswersWithBoth`.
 #[test]
 fn a_companion_moves_under_the_parent_at_the_index_and_answers_id_and_parent() {
     let mut fixture = Fixture::new(1);
@@ -61,7 +62,8 @@ fn a_companion_moves_under_the_parent_at_the_index_and_answers_id_and_parent() {
     assert_eq!(parent_of(&fixture, moving), Some(second));
 }
 
-/// Upstream's `companionMoveRefusesWhatItCannotTake`: each refusal leaves the tree as it was.
+/// Upstream's `companionMoveRefusesBadArgumentsBeforeActing`, `companionMoveRefusesPlacementAndTargetLists` and
+/// `testMoveCompanionRefusesWithTheStoreReasonAndAnUnknownParent`: each refusal leaves the tree as it was.
 #[test]
 fn a_companion_move_refuses_its_arguments_and_targets_with_nothing_changed() {
     let mut fixture = Fixture::new(1);
@@ -124,8 +126,7 @@ fn a_companion_move_refuses_its_arguments_and_targets_with_nothing_changed() {
     assert_eq!(parent_of(&fixture, moving), Some(first));
 }
 
-/// Upstream's `testMoveCompanionResolvesTheParentInTheCompanionsOwnWindow`: a parent in another window is no session
-/// of this one.
+/// The parent resolves in the companion's own window: a parent in another window is no session of this one.
 #[test]
 fn the_parent_resolves_in_the_companions_own_window() {
     let mut fixture = Fixture::new(0);
@@ -161,7 +162,8 @@ fn a_workspace_move_of_a_companion_names_parent() {
     assert_eq!(response, failure(MOVE_REFUSED));
 }
 
-/// Upstream's `testSidebarMoveCompanionMovesItAndRefusesWithAHud`: Move Under and a drop into another group move the
+/// Upstream's `testMoveCompanionPutsItUnderAnotherSessionAtTheSlot` and
+/// `testARefusedMoveShowsTheReasonInATimedHudOverTheSession`: Move Under and a drop into another group move the
 /// companion; a refusal shows in a timed HUD over it.
 #[test]
 fn the_sidebars_move_moves_the_companion_and_shows_a_refusal_over_it() {
@@ -252,8 +254,8 @@ fn move_attached(rows: &mut Rows, parent: Uuid, index: Option<i64>) -> Response 
     )
 }
 
-/// Upstream's `testAttachedCompanionMovesOnItsOriginThenHere`: the origin appends it under its own parent, this
-/// machine puts the row at the asked slot.
+/// Upstream's `testACompanionMoveRunsOnTheOriginByItsIDsThenTakesTheSlotHere`: the origin appends it under its own
+/// parent, this machine puts the row at the asked slot.
 #[test]
 fn an_attached_companion_moves_on_its_origin_then_here_at_the_asked_slot() {
     let mut rows = rows(vec![ok_reply()]);
@@ -295,7 +297,7 @@ fn an_attached_companion_moves_on_its_origin_then_here_at_the_asked_slot() {
     assert_eq!(group, [rows.c, sibling]);
 }
 
-/// Upstream's `testAttachedCompanionReorderUnderItsParentStaysLocal`.
+/// Upstream's `testACompanionMoveTheChecksHereRefuseNeverReachesTheOrigin`: a reorder under its own parent stays here.
 #[test]
 fn a_move_under_the_rows_own_parent_reorders_here_without_asking_the_origin() {
     let mut rows = rows(Vec::new());
@@ -320,8 +322,8 @@ fn a_move_under_the_rows_own_parent_reorders_here_without_asking_the_origin() {
     assert_eq!(group, [later, rows.c]);
 }
 
-/// Upstream's `testAttachedCompanionMoveRefusalsCostNoRoundTrip`: a local parent, a companion parent and an unknown
-/// one are refused here.
+/// Upstream's `testACompanionMoveTheChecksHereRefuseNeverReachesTheOrigin`: a local parent, a companion parent and an
+/// unknown one are refused here.
 #[test]
 fn an_attached_companion_move_refused_here_never_asks_the_origin() {
     let mut rows = rows(Vec::new());
@@ -386,7 +388,8 @@ fn an_origin_too_old_for_the_move_is_named() {
     );
 }
 
-/// Upstream's `testAttachedCompanionMovedThereButNotHereSaysSo`: the parent closed here while the origin moved it.
+/// Upstream's `testAnOriginMoveWhoseRowLeftThisMacMeanwhileSaysItMovedOnlyThere`: the parent closed here while the
+/// origin moved it.
 #[test]
 fn a_move_the_origin_made_that_cannot_land_here_says_it_moved_there_only() {
     let mut rows = rows(vec![ok_reply()]);
@@ -420,7 +423,7 @@ fn a_move_the_origin_made_that_cannot_land_here_says_it_moved_there_only() {
     );
 }
 
-/// Upstream's `testSidebarMoveOfAnAttachedCompanionGoesThroughItsOrigin`: the sidebar's move asks the origin with a
+/// Upstream's `testAGuiMoveOfAnAttachedCompanionAsksTheOrigin`: the sidebar's move asks the origin with a
 /// panel over the row.
 #[test]
 fn the_sidebars_move_of_an_attached_companion_asks_its_origin() {

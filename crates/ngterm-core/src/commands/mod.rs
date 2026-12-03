@@ -142,7 +142,7 @@ fn session_batch_store<'a>(
 }
 
 /// A session id or prefix resolved inside `store` (`active` is its selection).
-fn session_in(store: &AppStore, target: &str) -> Result<Uuid, ControlError> {
+pub(crate) fn session_in(store: &AppStore, target: &str) -> Result<Uuid, ControlError> {
     resolve_id(Noun::Session, target, &session_ids(store), store.selected_session_id())
 }
 

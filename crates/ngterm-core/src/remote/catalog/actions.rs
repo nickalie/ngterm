@@ -483,7 +483,7 @@ impl RemoteActions {
     }
 
     /// A companion move an older server could not run: nothing ran there, so it leaves no mark (upstream's
-    /// `tooOldForCompanionMoves`).
+    /// `tooOld(_:for:)` with the `.moveCompanion` row of `RemoteOperation.ownCommand`).
     fn too_old(&mut self, link: Link<'_>, send: Outgoing) -> Option<Finished> {
         let server = match peer::window_peer(link.host) {
             peer::RemotePeer::Ngterm => "ngterm-headless",

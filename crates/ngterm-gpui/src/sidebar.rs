@@ -345,9 +345,9 @@ impl Sidebar {
     /// included, so the row being renamed updates too (its glyph and badge live, its name behind the field) and is
     /// current when the field closes; once its row is gone (its workspace folded, the session closed) the rename ends,
     /// keeping the typed name for the row it began on (upstream's `editingNode`). The list scrolls to a newly selected
-    /// session, and again once its parent changes. A selection made elsewhere (the keymap, `ngtermctl`, auto-follow) that leaves the Shift-click anchor
-    /// out moves the anchor to the selected session, as GTK's list moves its range anchor with each row it selects;
-    /// the sidebar's own Shift-click keeps it.
+    /// session, and again once its parent changes. A selection made elsewhere (the keymap, `ngtermctl`, auto-follow)
+    /// that leaves the Shift-click anchor out moves the anchor to the selected session, as GTK's list moves its range
+    /// anchor with each row it selects; the sidebar's own Shift-click keeps it.
     fn show(&mut self, rows: Vec<SidebarRow>, selected: Option<Uuid>, cx: &mut Context<Self>) {
         self.rows = rows;
         if self

@@ -28,11 +28,11 @@ use super::viewer::{Answer, run_off_thread, take_answer};
 use crate::Core;
 use crate::commands::args_of;
 use crate::dispatch::Dispatched;
-use crate::error::{ControlError, Noun};
+use crate::error::ControlError;
 use crate::live::inventory::PaneRole;
 use crate::model::{CompanionMoveRefusal, OverlayPane, Session, StatusPane};
 use crate::pane_env::uuid_string;
-use crate::resolve::{ACTIVE, Resolver, resolve_id, session_ids};
+use crate::resolve::{ACTIVE, Resolver};
 
 /// How often a running ssh call is checked for its answer.
 const POLL: Duration = Duration::from_millis(50);
@@ -161,12 +161,7 @@ fn companion_move(core: &mut Core, args: &Args, window: Uuid, row: Uuid, origin:
     let movement = crate::commands::companions::companion_move_arguments(args).ok()?;
     let store = core.library().store(window)?;
     let refused = |error: ControlError| Some(Dispatched::done(Err(error)));
-    let parent = match resolve_id(
-        Noun::Session,
-        &movement.parent,
-        &session_ids(store),
-        store.selected_session_id(),
-    ) {
+    let parent = match crate::commands::session_in(store, &movement.parent) {
         Ok(parent) => parent,
         Err(error) => return refused(error),
     };

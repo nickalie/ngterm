@@ -62,8 +62,8 @@ pub struct MenuContext {
     /// Every workspace in tree order.
     pub workspaces: Vec<WorkspaceFacts>,
     pub can_remove_workspace: bool,
-    /// The tree as a move sees it: Move to offers only the workspaces the move takes (a companion moves only among
-    /// its siblings).
+    /// The tree as a move sees it: Move to offers only the workspaces a workspace move takes, Move Under only the
+    /// parents a companion move takes.
     pub moves: MoveTree,
     /// The last Show On pick ([`ngterm_core::Core::tint_placement`]), what an untinted row's Show On checks.
     pub tint_placement: TintParts,
