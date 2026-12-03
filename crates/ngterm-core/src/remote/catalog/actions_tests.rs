@@ -888,6 +888,46 @@ fn a_server_that_registers_a_companion_move_but_cannot_run_it_is_a_final_answer(
     }
 }
 
+fn refused_move(error: &'static str, with_receipt: bool) -> Reply {
+    Box::new(move |op_id| {
+        let receipt = with_receipt.then(|| CatalogReceipt {
+            op_id: op_id.to_owned(),
+            epoch: "e1".to_owned(),
+            outcome: "refused".to_owned(),
+            rev: None,
+            error: Some(error.to_owned()),
+        });
+        let response = Response {
+            ok: false,
+            result: receipt.map(|receipt| ControlResult {
+                receipt: Some(receipt),
+                ..ControlResult::default()
+            }),
+            error: Some(error.to_owned()),
+        };
+        serde_json::to_string(&response).unwrap()
+    })
+}
+
+/// A current server's own refusal of a companion move names the command too, and is not "too old".
+#[test]
+fn a_current_server_refusing_a_companion_move_keeps_its_error() {
+    const ERROR: &str = "session.companion.move cannot move a session under itself";
+    let mut h = Harness::new();
+    h.queue(refused_move(ERROR, true));
+    let response = h.send(companion_move(&h, None));
+    h.settle_lookups();
+    assert_eq!(response.error.as_deref(), Some(ERROR));
+    assert!(h.actions.marks().is_empty());
+    assert!(h.script.lookup_calls().is_empty());
+
+    let mut h = Harness::new();
+    h.queue(refused_move(ERROR, false));
+    let response = h.send(companion_move(&h, None));
+    assert_ne!(response.error.as_deref(), Some(TOO_OLD));
+    assert_eq!(h.unknown_marks(), [true]);
+}
+
 /// Upstream's `anyOtherOperationTheFarCLIRefusesIsStillLookedUp`.
 #[test]
 fn any_other_operation_the_far_cli_refuses_is_still_looked_up() {
