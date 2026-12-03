@@ -9,6 +9,7 @@ import pytest
 from agterm_conformance.client import NoResponse
 from agterm_conformance.match import active_session_id, assert_ok, find_session, window_ids
 from agterm_conformance.plugin import Ctl
+from agterm_conformance.wait import wait_until
 
 pytestmark = [
     pytest.mark.since("0.43.0"),
@@ -52,6 +53,16 @@ def _refusal(live, window):
         with pytest.raises(NoResponse):
             stream.read()
         return frame
+
+
+def _listed(live, window, sid):
+    """The catalog's epoch once the window's snapshot lists `sid`, else None."""
+    with live.stream("catalog.subscribe") as stream:
+        assert_ok(stream.reply)
+        epoch = _hello(stream, window)["hello"]["epoch"]
+        snapshot = stream.read()["snapshot"]
+    rows = [row["id"].upper() for workspace in snapshot["workspaces"] for row in workspace["sessions"]]
+    return epoch if sid.upper() in rows else None
 
 
 def _viewers(live, window):
@@ -99,9 +110,8 @@ def test_an_operation_runs_in_its_window_and_catalog_op_reads_its_receipt(live):
     window = _window(live)
     sid = assert_ok(live.request("session.new", window=window))["id"]
     live.wait_mounted(sid, "left")
-    with live.stream("catalog.subscribe") as stream:
-        assert_ok(stream.reply)
-        epoch = _hello(stream, window)["hello"]["epoch"]
+    # the catalog lists a row once its pane runs: a rename before that changes nothing a viewer sees
+    epoch = wait_until(lambda: _listed(live, window, sid))
     selected = active_session_id(live.request("tree", window=window))
     try:
         renamed = assert_ok(live.request("session.rename", sid, name="renamed", opID="t13-rename", epoch=epoch,
