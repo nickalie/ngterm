@@ -542,3 +542,78 @@ fn a_restarting_pane_stays_running_and_a_confirmed_one_is_listed_at_once() {
         "the confirmed shell runs before any read lists it"
     );
 }
+
+/// A running scratch is listed on its row, and an operation pinned to another scratch is refused.
+#[test]
+fn a_running_scratch_is_listed_and_pins_the_rows_operations() {
+    let mut live = origin(0);
+    let scratch = Uuid::new_v4();
+    live.fixture
+        .store_mut()
+        .and_then(|store| store.session_mut(live.session))
+        .unwrap()
+        .live_scratch_identity = Some(scratch);
+    run(&live, scratch);
+    live.fixture.core.read_origin_evidence();
+    let snapshot = live.fixture.core.origin_source(live.fixture.window).unwrap();
+    let listed = entry(&snapshot, live.session)
+        .fields
+        .scratch
+        .as_ref()
+        .map(|shown| shown.pane.identity);
+    assert_eq!(listed, Some(scratch));
+
+    let target = wire(live.session);
+    let seen = wire(scratch);
+    let kept = operate(
+        &mut live,
+        Command::Session(SessionCmd::Rename),
+        Some(&target),
+        args(|a| {
+            a.name = Some("kept".into());
+            a.scratch = Some(seen);
+        }),
+        "op-kept",
+    );
+    assert_eq!(outcome_of(&kept).as_deref(), Some(outcome::APPLIED), "{kept:?}");
+    let stale = operate(
+        &mut live,
+        Command::Session(SessionCmd::Rename),
+        Some(&target),
+        args(|a| {
+            a.name = Some("stale".into());
+            a.scratch = Some("NONE".into());
+        }),
+        "op-stale",
+    );
+    assert_eq!(
+        stale.error.as_deref(),
+        Some("the session's scratch changed; take the catalog again")
+    );
+}
+
+/// A window's receipts are kept in that window's own file in the state directory.
+#[test]
+fn a_windows_receipts_are_kept_in_its_own_file() {
+    let state = tempfile::tempdir().unwrap();
+    let mut live = live_with(0, RestoreMode::Live);
+    live.fixture
+        .core
+        .serve_origin_windows(HOST.to_owned(), Some(state.path()));
+    run(&live, live.left);
+    let target = wire(live.session);
+    let rename = operate(
+        &mut live,
+        Command::Session(SessionCmd::Rename),
+        Some(&target),
+        args(|a| a.name = Some("renamed".into())),
+        "op-kept-on-disk",
+    );
+    assert_eq!(outcome_of(&rename).as_deref(), Some(outcome::APPLIED), "{rename:?}");
+    let file = state.path().join(format!(
+        "catalog-operations-{}.json",
+        crate::pane_env::uuid_string(live.fixture.window)
+    ));
+    let written = std::fs::read_to_string(&file).unwrap();
+    assert!(written.contains("op-kept-on-disk"), "{written}");
+}

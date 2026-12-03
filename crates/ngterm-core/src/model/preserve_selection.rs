@@ -90,6 +90,31 @@ mod tests {
         assert!(!store.focus().ids().contains(&workspace_made));
     }
 
+    /// The focus filter and the fresh workspace come back without the workspaces the change removed.
+    #[test]
+    fn the_focus_and_the_fresh_workspace_come_back_less_what_was_removed() {
+        let mut store = AppStore::new();
+        let workspace = store.add_workspace("w");
+        let first = store.add_session(workspace, NewSession::at_cwd("/tmp")).unwrap();
+        store.select_session(Some(first));
+        let removed = store.add_workspace("removed");
+        store.set_focus_membership(workspace, true);
+        store.set_focus_membership(removed, true);
+        store.set_focus_enabled(true);
+        let fresh = store.add_workspace("fresh");
+        store.preserving_selection(|store| {
+            store.remove_workspace(removed);
+            store.add_workspace("made");
+        });
+        assert_eq!(store.focus().ids().iter().copied().collect::<Vec<_>>(), {
+            let mut kept = vec![workspace, fresh];
+            kept.sort();
+            kept
+        });
+        assert!(store.focus().enabled());
+        assert_eq!(store.fresh_workspace_id, Some(fresh));
+    }
+
     /// Closing the selected row from another machine keeps the reselection the close made.
     #[test]
     fn a_closed_selected_row_keeps_its_reselection() {

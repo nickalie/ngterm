@@ -779,6 +779,27 @@ mod tests {
     }
 
     #[test]
+    fn clear_window_drops_only_that_windows_entries_and_keeps_the_attached_rows() {
+        let dir = tempfile::tempdir().unwrap();
+        let store = RecentClosedStore::new(dir.path());
+        let window = Uuid::new_v4();
+        let mut cleared = session_item(Uuid::new_v4(), "cleared");
+        cleared.window = Some(window);
+        let mut other = session_item(Uuid::new_v4(), "other");
+        other.window = Some(Uuid::new_v4());
+        store.record(cleared).unwrap();
+        store.record(other).unwrap();
+        let attached = remote_item("o1", None);
+        store.record_remote(attached.clone()).unwrap();
+
+        store.clear_window(window).unwrap();
+
+        let reloaded = RecentClosedStore::new(dir.path());
+        assert_eq!(titles(&reloaded.load()), ["other"]);
+        assert_eq!(reloaded.load_remote(), [attached]);
+    }
+
+    #[test]
     fn set_origin_recent_id_names_the_origins_entry_on_its_sessions_entry() {
         let dir = tempfile::tempdir().unwrap();
         let store = RecentClosedStore::new(dir.path());
