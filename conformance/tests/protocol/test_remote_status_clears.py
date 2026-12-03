@@ -1,7 +1,8 @@
 """A viewer presenting a session attached from another machine ends its status and unseen badge on the origin, under
 the origin's own rules (upstream #999): `session seen` and the selection of an auto-reset status reach the origin, and
-the cleared status stays cleared across a reconnect; a second viewer, a mirror, changes nothing there. At the origin
-itself, typing into a pane clears its status and leaves its badge to `session seen`."""
+the cleared status stays cleared across a reconnect; a second viewer, a mirror, changes nothing there while it only
+follows, and lowers the badge too once it leads a pane (upstream #1012). At the origin itself, typing into a pane clears
+its status and leaves its badge to `session seen`."""
 
 import pytest
 from agterm_conformance.match import assert_ok, find_session
@@ -49,6 +50,18 @@ def _unseen(ctl, sid):
     return find_session(ctl.tree(), sid).get("unseen", 0)
 
 
+def _lead(viewer, local, role):
+    """Waits until the left pane of `local` reads `role` at the origin's daemon."""
+
+    def reads(tree):
+        (left,) = [surface for surface in find_session(tree, local)["surfaces"] if surface["kind"] == "left"]
+        assert left.get("lead") == role, left
+        return True
+
+    reads.__qualname__ = f"the left pane of {local} reading {role}"
+    viewer.wait_tree(reads)
+
+
 def _origin_session(origin, name):
     sid = assert_ok(origin.request("session.new", name=name))["id"]
     origin.wait_mounted(sid, "left")
@@ -56,8 +69,10 @@ def _origin_session(origin, name):
     return sid
 
 
-@pytest.mark.covers("live.attach", "session.seen", "notify", "field:tree.session.unseen")
-def test_a_presenters_seen_lowers_the_origins_badge_and_a_mirrors_does_not(remote_origin, remote_viewer, launch):
+@pytest.mark.covers("live.attach", "session.seen", "session.lead", "notify", "field:tree.session.unseen")
+def test_a_presenters_seen_lowers_the_origins_badge_and_a_mirrors_only_while_it_leads_a_pane(
+    remote_origin, remote_viewer, launch
+):
     origin = Ctl(remote_origin.instance)
     sid = _origin_session(origin, "seen-at-origin")
     presenter = None
@@ -68,6 +83,11 @@ def test_a_presenters_seen_lowers_the_origins_badge_and_a_mirrors_does_not(remot
         assert _mode(remote_viewer, presenter) == "presenter"
         mirrored = _attach(mirror, remote_origin, sid)
         assert _mode(mirror, mirrored) == "mirror"
+        # the mirror's attach claims the pane's lead: the presenter takes it back, so the mirror only follows
+        _lead(mirror, mirrored, "leader")
+        assert_ok(remote_viewer.request("session.lead", presenter))
+        _lead(remote_viewer, presenter, "leader")
+        _lead(mirror, mirrored, "follower")
         assert_ok(origin.request("notify", sid, title="build", body="done"))
         origin.wait_tree(lambda tree: find_session(tree, sid).get("unseen", 0) >= 1)
         mirror.wait_tree(lambda tree: find_session(tree, mirrored).get("unseen", 0) >= 1)
@@ -76,9 +96,17 @@ def test_a_presenters_seen_lowers_the_origins_badge_and_a_mirrors_does_not(remot
         mirror.wait_tree(lambda tree: "unseen" not in find_session(tree, mirrored))
         assert_ok(origin.request("session.context", sid, mode="set", text="fence"))
         mirror.wait_tree(lambda tree: find_session(tree, mirrored).get("context") == "fence")
-        assert _unseen(origin, sid) >= 1, "a mirror's seen leaves the origin's badge"
+        assert _unseen(origin, sid) >= 1, "a following mirror's seen leaves the origin's badge"
 
         assert_ok(remote_viewer.request("session.seen", presenter))
+        origin.wait_tree(lambda tree: "unseen" not in find_session(tree, sid))
+
+        assert_ok(mirror.request("session.lead", mirrored))
+        _lead(mirror, mirrored, "leader")
+        assert_ok(origin.request("notify", sid, title="build", body="again"))
+        origin.wait_tree(lambda tree: find_session(tree, sid).get("unseen", 0) >= 1)
+        mirror.wait_tree(lambda tree: find_session(tree, mirrored).get("unseen", 0) >= 1)
+        assert_ok(mirror.request("session.seen", mirrored))
         origin.wait_tree(lambda tree: "unseen" not in find_session(tree, sid))
     finally:
         if mirrored is not None:
