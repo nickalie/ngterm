@@ -16,7 +16,7 @@ pytestmark = [
         "posix-command-line",
         reason="the remote origin's sshd is POSIX only, and a Windows viewer runs a remote pane through viewer-run",
     ),
-    pytest.mark.requires("live-any-shell", reason="the origin's sessions must be Live in any login shell"),
+    pytest.mark.requires("live-sessions", "live-any-shell", any=True, reason="the origin's sessions must be Live"),
     pytest.mark.since("0.43.0"),
 ]
 
@@ -25,7 +25,11 @@ HEADING = "New Remote Session: "
 UNREACHABLE = "ngterm-ui-unreachable.invalid"
 # the origin's probe, its `session new` and the listing until the session is attachable, with room for a loaded host
 ATTACHED = 60.0
-HEADLESS = pytest.mark.parametrize("remote_origin", ["headless"], indirect=True)
+HEADLESS_ORIGIN = pytest.param(
+    "headless",
+    marks=pytest.mark.requires("live-any-shell", reason="ngterm-headless runs every session Live, in any login shell"),
+)
+HEADLESS = pytest.mark.parametrize("remote_origin", [HEADLESS_ORIGIN], indirect=True)
 DESKTOP = pytest.mark.parametrize("remote_origin", ["instance"], indirect=True)
 
 
@@ -42,6 +46,24 @@ def _item(ui, item):
 
 def _current_workspace(ctl):
     return next(ws for ws in workspaces(ctl.tree()) if ws["active"])
+
+
+def _own_workspace(ctl, name):
+    """A new current workspace whose name the origin does not have, so that the origin must get it from the viewer."""
+    workspace = assert_ok(ctl.request("workspace.new", name=name))["id"]
+    assert_ok(ctl.request("workspace.select", workspace))
+    return next(ws for ws in workspaces(ctl.tree()) if ws["id"] == workspace)
+
+
+def _select_window(ctl, window):
+    """Makes `window` frontmost, so that a request without a window does not go to the window under test."""
+    assert_ok(ctl.request("window.select", window))
+
+    def active(response):
+        return any(w["id"] == window and w.get("active") is True for w in assert_ok(response)["windows"])
+
+    active.__qualname__ = f"window {window} active"
+    ctl.wait_response("window.list", None, active)
 
 
 def _remote_rows(ctl):
@@ -83,7 +105,7 @@ def test_one_machine_asks_nothing_and_the_session_attaches_selected(launch, remo
     origin = Ctl(remote_origin.instance)
     viewer = _viewer(launch, remote_origin, remote_origin.host)
     ui = ui_for(viewer)
-    workspace = _current_workspace(viewer)
+    workspace = _own_workspace(viewer, "ui-remote-current")
     panels = []
 
     ui.menu("File", ITEM)
@@ -100,16 +122,15 @@ def test_several_machines_ask_which_host_and_keep_the_workspace_current_at_the_s
     origin = Ctl(remote_origin.instance)
     viewer = _viewer(launch, remote_origin, remote_origin.host, UNREACHABLE)
     ui = ui_for(viewer)
-    workspace = _current_workspace(viewer)
-    elsewhere = assert_ok(viewer.request("workspace.new", name="elsewhere"))["id"]
-    assert_ok(viewer.request("workspace.select", workspace["id"]))
+    first = _current_workspace(viewer)
+    workspace = _own_workspace(viewer, "elsewhere")
 
     ui.menu("File", ITEM)
     ui.find("pick-palette")
     ui.find(_item(ui, UNREACHABLE))
     host = ui.find(_item(ui, remote_origin.host))
     assert ui.text(host) == remote_origin.host
-    assert_ok(viewer.request("workspace.select", elsewhere))
+    assert_ok(viewer.request("workspace.select", first["id"]))
     ui.click(host)
     ui.absent("pick-palette")
 
@@ -139,11 +160,13 @@ def test_a_failure_shows_in_the_new_remote_session_panel(launch, remote_origin, 
 @pytest.mark.covers("ui:pick-palette", "ui:palette-item-{item}")
 def test_a_desktop_with_several_windows_asks_which_window(launch, remote_origin, ui_for):
     origin = Ctl(remote_origin.instance)
+    first = assert_ok(origin.request("window.list"))["windows"][0]["id"]
     second = assert_ok(origin.request("window.new", name="origin-second"))["id"]
     try:
+        _select_window(origin, first)
         viewer = _viewer(launch, remote_origin, remote_origin.host)
         ui = ui_for(viewer)
-        workspace = _current_workspace(viewer)
+        workspace = _own_workspace(viewer, "ui-remote-desktop")
 
         ui.menu("File", ITEM)
         ui.find("pick-palette")
@@ -164,5 +187,6 @@ def test_a_desktop_with_several_windows_asks_which_window(launch, remote_origin,
         second_tree = assert_ok(origin.request("tree", window=second))
         assert _workspace_of(second_tree, sid)["name"] == workspace["name"]
         assert find_session(second_tree, sid)["active"] is False
+        assert all(s["id"] != sid for s in sessions(assert_ok(origin.request("tree", window=first))))
     finally:
         assert_ok(origin.request("window.close", second))
