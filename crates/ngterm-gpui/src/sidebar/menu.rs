@@ -225,7 +225,8 @@ pub enum MenuEntry {
 /// A session row's menu: Clear Status first while a target has a status and Mark for Attention while one is idle,
 /// Rename and Copy Name and Duplicate Session and New Companion for one target, Move to the workspaces the targets are
 /// not all in and can move to, the top-level sessions first (none for a companion, which moves there only under
-/// another parent; disabled for a top-level target while the remote server has no top-level sessions), Move Under for
+/// another parent; disabled for a top-level target while the remote server predates top-level sessions and has no
+/// root), Move Under for
 /// a single companion, a top-level row's Focus and Add to Focus items for the top-level sessions, Flag or Unflag,
 /// Reveal for one target, Close. A remote row in a local window also offers a new
 /// session on its machine, and ending its session there. In a remote window every row is its server's: the
