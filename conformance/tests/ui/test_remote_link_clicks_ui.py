@@ -1,0 +1,370 @@
+"""Link clicks in a program that runs on another machine resolve on that machine, as a user Ctrl-clicks them (upstream's
+`linkClickPane` / `linkClickOrigin`, `LinkOpener.forwarding`, #999): a path in an origin's scratch opens from the
+scratch's own directory, a session link there selects the row of the origin's session, and a loopback web link in a
+remote pane or an origin scratch opens through an ssh forward to that host, which a second click reuses. A forward to
+a port where nothing listens shows its failure over the row, and the next click tries again. A local pane opens a
+loopback link as typed. The origin is another instance of the build, or `ngterm-headless`, behind the harness's own
+sshd (`remote_origin`); clicks are XTest input on the viewer's private Xvfb."""
+
+import os
+import socket
+import sys
+from contextlib import contextmanager
+from http.server import BaseHTTPRequestHandler
+from urllib.parse import urlsplit
+
+import pytest
+from agterm_conformance.loopback import serve
+from agterm_conformance.match import assert_ok, find_session
+from agterm_conformance.plugin import Ctl
+from agterm_conformance.remote_origin import ssh_bound_request
+from agterm_conformance.wait import wait_until
+
+pytestmark = [
+    pytest.mark.since("0.43.0"),
+    pytest.mark.skipif(sys.platform != "linux", reason="the clicks are XTest input on the private Xvfb"),
+    pytest.mark.requires("posix-command-line", reason="the private sshd uses a POSIX shell"),
+    pytest.mark.requires("live-sessions", "live-any-shell", any=True, reason="the origin's sessions must be Live"),
+]
+
+OVER_SSH = 30.0
+HEADLESS = pytest.param(
+    "headless",
+    marks=pytest.mark.requires("live-any-shell", reason="ngterm-headless runs every session Live, in any login shell"),
+)
+ORIGINS = ["instance", HEADLESS]
+CTRL = 0xFFE3
+LINES = 80
+TITLE = "Origin Link"
+BODY = f"<!doctype html><title>{TITLE}</title><p>served on the origin</p>".encode()
+# where a click lands in a pane: far enough right of its edge to sit on the link each line starts with
+INTO_LINE = 24
+
+
+def _handler(seen):
+    class Recorder(BaseHTTPRequestHandler):
+        def do_GET(self):
+            seen.append(self.path)
+            self.send_response(200)
+            self.send_header("Content-Type", "text/html; charset=utf-8")
+            self.send_header("Content-Length", str(len(BODY)))
+            self.end_headers()
+            self.wfile.write(BODY)
+
+        def log_message(self, *args):
+            pass
+
+    return Recorder
+
+
+@contextmanager
+def _server():
+    """A web server on the origin's loopback (this machine's), and the paths it was asked for."""
+    seen = []
+    with serve(_handler(seen)) as server:
+        yield server, seen
+
+
+def _free_port():
+    with socket.socket(socket.AF_INET, socket.SOCK_STREAM) as probe:
+        probe.bind(("127.0.0.1", 0))
+        return probe.getsockname()[1]
+
+
+def _project(origin):
+    """A folder on the origin with `src/main.py`, which a scratch started in it names relatively."""
+    folder = origin.instance.root / f"clicked-{os.urandom(4).hex()}"
+    (folder / "src").mkdir(parents=True)
+    (folder / "src" / "main.py").write_text("import sys\n\nprint('line three')\n")
+    return folder
+
+
+def _listed(origin, sid):
+    origin.wait_response(
+        origin.vocabulary.command("live.tree"), None,
+        lambda response: sid in {row["id"] for row in assert_ok(response)["remote"]["sessions"]},
+    )
+
+
+def _origin_session(origin, cwd=None):
+    """A session on the origin, which the origin's own window does not show, so the viewer leads it."""
+    args = {"cwd": os.fspath(cwd)} if cwd else {}
+    args["noSelect"] = True
+    sid = assert_ok(origin.request("session.new", **args))["id"]
+    origin.wait_mounted(sid, "left")
+    _listed(origin, sid)
+    return sid
+
+
+def _attach(viewer, remote_origin, sid):
+    local = assert_ok(ssh_bound_request(viewer, "live.attach", sid, host=remote_origin.host))["id"]
+    viewer.wait_mounted(local, "left", timeout=OVER_SSH)
+    viewer.wait_tree(
+        lambda tree: (find_session(tree, local).get("presentation") or {}).get("state") == "connected",
+        timeout=OVER_SSH,
+    )
+    return local
+
+
+def _lead(tree, sid):
+    scratch = next((s for s in find_session(tree, sid)["surfaces"] if s["kind"] == "scratch"), None)
+    return (scratch or {}).get("lead")
+
+
+def _scratch_frame(ui, viewer, local):
+    """Shows the origin's scratch on `local` and takes it over; returns its frame, which its lead cover had."""
+    assert_ok(ssh_bound_request(viewer, "session.scratch", local, mode="on"))
+    viewer.wait_mounted(local, "scratch", timeout=OVER_SSH)
+    viewer.wait_tree(lambda tree: _lead(tree, local) == "follower", timeout=OVER_SSH)
+    cover = ui.ui_ids.expand("pane-lead-cover-{pane}", pane="scratch")
+    frame = ui.frame(ui.find(cover))
+    ui.mouse_click(ui.find(cover))
+    ui.press("x")
+    viewer.wait_tree(lambda tree: _lead(tree, local) == "leader", timeout=OVER_SSH)
+    ui.absent(cover)
+    return frame
+
+
+def _fill(ctl, sid, pane, line, osc8=None, folder=None):
+    """Types into `pane` of `sid` a script that fills it with `line` at the start of every row (an OSC 8 link to
+    `osc8` when given), and waits until the pane shows it. `sh` runs the script, written in `folder` (the instance's
+    root by default), as the login shell may be any. On a row attached from another machine the viewer types: it leads
+    the pane, and a key typed on the origin takes the lead back."""
+    text = f"\\033]8;;{osc8}\\033\\\\{line}\\033]8;;\\033\\\\" if osc8 else line
+    script = (folder or ctl.instance.root) / f"fill-{os.urandom(4).hex()}.sh"
+    script.write_text(
+        f"clear\ni=0\nwhile [ $i -lt {LINES} ]; do printf '{text}\\n'; i=$((i+1)); done\nprintf 'filled-%s\\n' {pane}\n"
+    )
+    assert_ok(ctl.request("session.type", sid, pane=pane, text=f"sh {script}\n"))
+    ctl.wait_text(sid, f"filled-{pane}", pane=pane, timeout=OVER_SSH)
+
+
+def _post(ui, *events):
+    from Xlib import X
+    from Xlib.ext import xtest
+
+    connection = ui.connection
+    for event in events:
+        if event in ("down", "up"):
+            xtest.fake_input(connection, X.ButtonPress if event == "down" else X.ButtonRelease, 1)
+        else:
+            kind = X.KeyPress if event > 0 else X.KeyRelease
+            xtest.fake_input(connection, kind, connection.keysym_to_keycode(abs(event)))
+        connection.sync()
+
+
+def _ctrl_click(ui, frame):
+    """A Ctrl-click near the left edge of `frame` (x, y, width, height), a third of the way down. The pointer comes from
+    elsewhere, as a user's does: a link that appears under a pointer that stays still is not found until it moves."""
+    window = ui.window()
+    wx, wy, ww, wh = ui.frame(window)
+    x, y, w, h = frame
+    ui.move(window, offset=(0.9, 0.05))
+    ui.move(window, offset=((x + INTO_LINE - wx) / ww, (y + h / 3 - wy) / wh))
+    try:
+        _post(ui, CTRL, "down", "up")
+    finally:
+        _post(ui, -CTRL)
+
+
+def _pane_frame(ui):
+    """The session's primary pane: the window right of the sidebar's rows."""
+    wx, wy, ww, wh = ui.frame(ui.window())
+    right = max(x + w for x, _, w, _ in (ui.frame(row) for row in ui.all("session-row")))
+    return right + 8, wy + wh / 4, wx + ww - right - 8, wh / 2
+
+
+def _pages(tree, local):
+    return find_session(tree, local).get("htmlOverlays") or []
+
+
+def _loaded(viewer, local):
+    def loaded(tree):
+        pages = _pages(tree, local)
+        return len(pages) == 1 and pages[0]["state"] == "loaded" and pages[0].get("title") == TITLE
+
+    (page,) = _pages(viewer.wait_tree(loaded, timeout=OVER_SSH), local)
+    return page
+
+
+def _close_page(viewer, local):
+    assert_ok(viewer.request("session.overlay.close", local))
+    viewer.wait_tree(lambda tree: not _pages(tree, local))
+
+
+def _shot(ui, name):
+    """A screenshot of the step into the folder `QA_SHOTS` names, when it names one."""
+    folder = os.environ.get("QA_SHOTS")
+    if folder:
+        with open(os.path.join(folder, f"{name}.png"), "wb") as out:
+            out.write(ui.screenshot())
+
+
+def _hud(tree, local):
+    return (find_session(tree, local).get("hud") or {}).get("message")
+
+
+@pytest.mark.parametrize("remote_origin", ORIGINS, indirect=True)
+@pytest.mark.covers("session.scratch", "live.attach")
+def test_a_path_and_a_session_link_in_the_origin_scratch_resolve_on_the_origin(
+    remote_origin, remote_viewer, ui_for, request
+):
+    origin = Ctl(remote_origin.instance)
+    project = _project(origin)
+    target = _origin_session(origin)
+    sid = _origin_session(origin, cwd=project)
+    rows = []
+    try:
+        rows.append(_attach(remote_viewer, remote_origin, target))
+        local = _attach(remote_viewer, remote_origin, sid)
+        rows.append(local)
+        assert_ok(remote_viewer.request("session.select", local))
+        ui = ui_for(remote_viewer)
+        frame = _scratch_frame(ui, remote_viewer, local)
+
+        _fill(remote_viewer, local, "scratch", "src/main.py:3", folder=origin.instance.root)
+        _ctrl_click(ui, frame)
+        shown = {"file": os.fspath(project / "src" / "main.py"), "language": "python", "line": 3}
+        remote_viewer.wait_tree(
+            lambda tree: [(page.get("text"), page["state"]) for page in _pages(tree, local)] == [(shown, "loaded")],
+            timeout=OVER_SSH,
+        )
+        assert find_session(origin.tree(), sid).get("remoteOverlays"), "the origin opened the page for this machine"
+        _shot(ui, f"scratch-path-{request.node.callspec.id}")
+        _close_page(remote_viewer, local)
+
+        _fill(remote_viewer, local, "scratch", "session-link", osc8=f"ngterm://session/{target}",
+              folder=origin.instance.root)
+        _ctrl_click(ui, frame)
+        remote_viewer.wait_tree(lambda tree: find_session(tree, rows[0]).get("active") is True, timeout=OVER_SSH)
+        _shot(ui, f"scratch-session-link-{request.node.callspec.id}")
+    finally:
+        for row in rows:
+            remote_viewer.request("session.close", row)
+        origin.request("session.close", sid)
+        origin.request("session.close", target)
+
+
+def _link(port):
+    return f"http://localhost:{port}/path?q#frag"
+
+
+def _click_frame(ui, viewer, local, pane):
+    if pane == "scratch":
+        return _scratch_frame(ui, viewer, local)
+    return _pane_frame(ui)
+
+
+@pytest.mark.parametrize("pane", ["left", "scratch"])
+@pytest.mark.parametrize("remote_origin", ORIGINS, indirect=True)
+@pytest.mark.covers("browser.links", "field:tree.session.htmlOverlays")
+def test_a_loopback_link_clicked_on_the_origin_opens_through_a_forward_a_second_click_reuses(
+    remote_origin, remote_viewer, ui_for, pane, request
+):
+    origin = Ctl(remote_origin.instance)
+    sid = _origin_session(origin)
+    local = None
+    try:
+        local = _attach(remote_viewer, remote_origin, sid)
+        assert_ok(remote_viewer.request("session.select", local))
+        assert_ok(remote_viewer.request("browser.links", mode="overlay"))
+        ui = ui_for(remote_viewer)
+        frame = _click_frame(ui, remote_viewer, local, pane)
+        with _server() as (server, seen):
+            port = server.server_port
+            _fill(remote_viewer, local, pane, _link(port), folder=origin.instance.root)
+            started = _forwards(remote_origin)
+            _ctrl_click(ui, frame)
+            first = urlsplit(_loaded(remote_viewer, local)["url"])
+            _shot(ui, f"forward-{pane}-{request.node.callspec.id}")
+            assert (first.hostname, first.path, first.query, first.fragment) == ("127.0.0.1", "/path", "q", "frag")
+            assert first.port != port, "the origin's port is busy here: the forward takes another"
+            assert seen == ["/path?q"], seen
+            _close_page(remote_viewer, local)
+
+            _ctrl_click(ui, frame)
+            second = urlsplit(_loaded(remote_viewer, local)["url"])
+            assert second.port == first.port, "a second click uses the same forward"
+            assert seen == ["/path?q", "/path?q"], seen
+            assert _forwards(remote_origin) == started + 1, "one ssh forward serves both clicks"
+            _close_page(remote_viewer, local)
+    finally:
+        if local:
+            remote_viewer.request("session.close", local)
+        origin.request("session.close", sid)
+
+
+@contextmanager
+def _origin_unreachable(remote_origin):
+    """New ssh connections to the origin find nothing listening, as on a lost network; the open ones carry on."""
+    client = remote_origin.client
+    kept = client.config.read_text()
+    port = f"  Port {remote_origin.proxy.port}\n"
+    assert port in kept, kept
+    client.config.write_text(kept.replace(port, f"  Port {_free_port()}\n"))
+    try:
+        yield
+    finally:
+        client.config.write_text(kept)
+
+
+def _forwards(remote_origin):
+    """How many port forwards the viewer's ssh has started."""
+    calls = remote_origin.client.calls
+    return sum("\t-L\t" in line for line in calls.read_text().splitlines()) if calls.exists() else 0
+
+
+@pytest.mark.parametrize("remote_origin", ORIGINS, indirect=True)
+@pytest.mark.covers("browser.links", "field:tree.session.hud")
+def test_a_forward_that_fails_shows_over_the_row_and_the_next_click_tries_again(
+    remote_origin, remote_viewer, ui_for, request
+):
+    origin = Ctl(remote_origin.instance)
+    sid = _origin_session(origin)
+    local = None
+    try:
+        local = _attach(remote_viewer, remote_origin, sid)
+        assert_ok(remote_viewer.request("session.select", local))
+        assert_ok(remote_viewer.request("browser.links", mode="overlay"))
+        ui = ui_for(remote_viewer)
+        frame = _pane_frame(ui)
+        with _server() as (server, seen):
+            _fill(remote_viewer, local, "left", _link(server.server_port), folder=origin.instance.root)
+            with _origin_unreachable(remote_origin):
+                _ctrl_click(ui, frame)
+                failed = f"the port forward to {remote_origin.host} failed"
+                remote_viewer.wait_tree(lambda tree: _hud(tree, local) == failed, timeout=OVER_SSH)
+                _shot(ui, f"forward-failed-{request.node.callspec.id}")
+            assert not _pages(remote_viewer.tree(), local)
+            assert seen == []
+            # a page that opens while the panel shows goes to the browser instead, as upstream's overlay rule says
+            remote_viewer.wait_tree(lambda tree: _hud(tree, local) is None, timeout=OVER_SSH)
+
+            started = _forwards(remote_origin)
+            _ctrl_click(ui, frame)
+            page = urlsplit(_loaded(remote_viewer, local)["url"])
+            assert (page.path, page.query, page.fragment) == ("/path", "q", "frag"), page
+            assert seen == ["/path?q"], seen
+            assert _forwards(remote_origin) == started + 1, "the click after the failure starts another forward"
+            _close_page(remote_viewer, local)
+    finally:
+        if local:
+            remote_viewer.request("session.close", local)
+        origin.request("session.close", sid)
+
+
+@pytest.mark.covers("browser.links", "field:tree.session.htmlOverlays")
+def test_a_loopback_link_clicked_in_a_local_pane_opens_as_typed(ctl, ui, request):
+    with _server() as (server, seen):
+        address = _link(server.server_port)
+        sid = assert_ok(ctl.request("session.new"))["id"]
+        try:
+            ctl.wait_mounted(sid, "left")
+            assert_ok(ctl.request("browser.links", mode="overlay"))
+            _fill(ctl, sid, "left", address)
+            _ctrl_click(ui, _pane_frame(ui))
+            assert _loaded(ctl, sid)["url"] == address
+            _shot(ui, "local-pane")
+            assert seen == ["/path?q"], seen
+        finally:
+            ctl.request("session.close", sid)
