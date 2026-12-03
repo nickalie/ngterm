@@ -195,8 +195,8 @@ fn delete_refusal(request: &Request, target: &str, store: &AppStore) -> Option<S
         format!("{hidden} sessions")
     };
     Some(format!(
-        "workspace {} holds {rows} attached from other hosts, which a remote window does not show; delete it on this \
-         machine",
+        "workspace {} holds {rows} attached from other hosts, which a remote window does not show; \
+         delete it on this machine",
         workspace.name
     ))
 }
