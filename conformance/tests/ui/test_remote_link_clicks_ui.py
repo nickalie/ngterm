@@ -22,7 +22,6 @@ from agterm_conformance.wait import wait_until
 
 pytestmark = [
     pytest.mark.since("0.43.0"),
-    pytest.mark.skipif(sys.platform != "linux", reason="the clicks are XTest input on the private Xvfb"),
     pytest.mark.requires("posix-command-line", reason="the private sshd uses a POSIX shell"),
     pytest.mark.requires("live-sessions", "live-any-shell", any=True, reason="the origin's sessions must be Live"),
 ]
@@ -39,6 +38,13 @@ TITLE = "Origin Link"
 BODY = f"<!doctype html><title>{TITLE}</title><p>served on the origin</p>".encode()
 # where a click lands in a pane: far enough right of its edge to sit on the link each line starts with
 INTO_LINE = 24
+
+
+# Not a skipif marker: those run before `requires`, and `--must-pass` excuses only a skip for a lacking capability.
+@pytest.fixture(scope="module", autouse=True)
+def _xtest_host():
+    if sys.platform != "linux":
+        pytest.skip("the clicks are XTest input on the private Xvfb")
 
 
 def _handler(seen):
