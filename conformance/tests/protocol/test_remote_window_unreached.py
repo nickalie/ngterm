@@ -22,6 +22,8 @@ from agterm_conformance.remote_origin import ssh_bound_request
 from agterm_conformance.ssh_stand_in import SshStandIn
 from agterm_conformance.wait import wait_until
 
+NOT_LIVE = " does not run Live sessions, which a remote window needs"
+
 pytestmark = [
     pytest.mark.since("0.42.0"),
     pytest.mark.requires(
@@ -147,15 +149,21 @@ def test_a_row_command_while_not_connected_is_refused_and_never_sent(viewer, sta
         pytest.param(
             "session.new", {"after": "a", "before": "b"}, "use either --after or --before, not both", id="after-before"
         ),
+        # an operation id is this machine's to serve, never forwarded: without Live sessions it is refused, the
+        # machine's name opening the reason
         pytest.param(
-            "session.new", {"opID": "op-1", "epoch": "E"}, "operation receipts are served only by ngterm-headless",
-            id="operation-id",
+            "session.new", {"opID": "op-1", "epoch": "E"}, NOT_LIVE, id="operation-id",
         ),
     ],
 )
 def test_a_field_the_server_cannot_be_asked_for_is_refused_by_name(viewer, opened, cmd, args, error):
     window = opened("fields")
-    assert_error(viewer.request(cmd, window=window, **args), error)
+    response = viewer.request(cmd, window=window, **args)
+    if error == NOT_LIVE:
+        assert_error(response)
+        assert response.error.endswith(NOT_LIVE) and response.error != NOT_LIVE, response.error
+    else:
+        assert_error(response, error)
     assert session_ids(assert_ok(viewer.request("tree", window=window))) == []
 
 

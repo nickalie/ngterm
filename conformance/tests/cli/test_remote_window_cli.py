@@ -35,8 +35,14 @@ def _failed(result, message):
     assert (result.returncode, result.stdout, result.stderr) == (1, "", f"Error: {message}\n"), result.argv
 
 
-def _server_only(cli, command):
-    return cli.vocabulary.text(f"{command} is served only by ngterm-headless")
+# The machine's name opens the refusal: upstream's Mac says its own, the Rust build its host name.
+NOT_LIVE = " does not run Live sessions, which a remote window needs"
+
+
+def _not_live(result):
+    """A server refusal naming the machine: exit 1, `error: <host> does not run Live sessions, ...` on stderr."""
+    assert (result.returncode, result.stdout) == (1, ""), (result.argv, result.returncode, result.stderr)
+    assert result.stderr.startswith("error: ") and result.stderr.endswith(f"{NOT_LIVE}\n"), result.stderr
 
 
 LEAVES = [
@@ -75,8 +81,11 @@ def test_help_lists_the_v042_subcommands_and_options(cli):
 
 
 @pytest.mark.covers("cli:catalog subscribe", "catalog.subscribe")
-def test_catalog_subscribe_reports_the_refusal_on_stderr_and_writes_no_frame(cli):
-    _failed(cli("catalog", "subscribe", input=""), _server_only(cli, "catalog.subscribe"))
+def test_catalog_subscribe_opens_the_stream_and_ends_with_its_input(cli):
+    """An app with windows opens the stream, as the hello names the window; with no input the CLI writes no frame
+    and ends cleanly."""
+    result = cli("catalog", "subscribe", input="")
+    assert (result.returncode, result.stdout, result.stderr) == (0, "", ""), (result.argv, result.stderr)
 
 
 @pytest.mark.covers("cli:catalog op")
@@ -97,12 +106,11 @@ def test_catalog_op_validation(cli, args, message):
 
 
 @pytest.mark.covers("cli:catalog op", "catalog.op")
-def test_catalog_op_is_the_servers_alone(cli):
-    _refused(cli("catalog", "op", "op-1"), _server_only(cli, "catalog.op"))
-    _refused(cli("catalog", "op", "a.b_c:d-1", "--epoch", "E", "--rev", "3"), _server_only(cli, "catalog.op"))
+def test_catalog_op_without_live_sessions_is_refused(cli):
+    _not_live(cli("catalog", "op", "op-1"))
+    _not_live(cli("catalog", "op", "a.b_c:d-1", "--epoch", "E", "--rev", "3", "--window", "active"))
 
 
-RECEIPTS = "operation receipts are served only by ngterm-headless"
 OPERATION = ["--op-id", "op-1", "--epoch", "E"]
 
 
@@ -121,9 +129,9 @@ OPERATION = ["--op-id", "op-1", "--epoch", "E"]
 )
 def test_a_structural_subcommand_sends_its_operation_id_which_an_app_refuses(cli, words):
     """Upstream's `OperationOptions` on every structural leaf: the id and its epoch go together, and an app with windows
-    keeps no receipts, so it refuses the command before it runs."""
+    keeps receipts only in Live sessions mode, so without it the command is refused before it runs."""
     _usage(cli(*words, "--op-id", "op-1"), "--op-id and --epoch go together")
-    _refused(cli(*words, *OPERATION), cli.vocabulary.text(RECEIPTS))
+    _not_live(cli(*words, *OPERATION))
 
 
 @pytest.mark.covers("cli:session scratch")
@@ -131,7 +139,7 @@ def test_session_scratch_takes_the_scratch_it_expects_only_with_an_operation(cli
     _usage(cli("session", "scratch", "--expect-scratch", "none"), "--expect-scratch needs --op-id")
     _usage(cli("session", "scratch", "--expect-scratch", "x", *OPERATION),
            "--expect-scratch takes a scratch identity or none")
-    _refused(cli("session", "scratch", "--expect-scratch", "none", *OPERATION), cli.vocabulary.text(RECEIPTS))
+    _not_live(cli("session", "scratch", "--expect-scratch", "none", *OPERATION))
 
 
 # -- window remote

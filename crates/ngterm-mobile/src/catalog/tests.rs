@@ -336,6 +336,28 @@ fn an_oversized_snapshot_applies_at_its_commit_and_bad_chunks_ask_again() {
     assert!(mirror.needs_snapshot(), "a commit with too few chunks");
 }
 
+/// A desktop app's window catalog: its versions carry the live flag and a stopped pane comes held; the mirror reads
+/// it as it reads a headless server's.
+#[test]
+fn a_desktop_windows_catalog_is_mirrored_as_a_servers() {
+    let desktop = CatalogVersions {
+        live: Some(true),
+        ..versions()
+    };
+    let mut held = terminal(1, "main", None);
+    held.panes[0].held = Some(true);
+    let mut mirror = Mirror::new("box");
+    mirror.subscribing();
+    assert_eq!(mirror.receive(hello(Some(desktop.clone()))), Received::default());
+    assert!(!mirror.is_refused());
+    let catalog = CatalogSnapshot {
+        versions: desktop,
+        ..snapshot(1, vec![workspace(9, "work", vec![held, terminal(2, "api", None)])])
+    };
+    assert!(mirror.receive(CatalogFrame::Snapshot(catalog)).moved);
+    assert_eq!(names(&mirror), ["main", "api"]);
+}
+
 #[test]
 fn a_refused_frame_ends_the_stream_for_a_retry_or_for_good() {
     let mut mirror = mirrored(snapshot(1, vec![workspace(9, "work", vec![terminal(1, "main", None)])]));

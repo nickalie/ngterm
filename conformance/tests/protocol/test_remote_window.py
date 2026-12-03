@@ -1,15 +1,16 @@
-"""A remote window mirrors a headless server's catalog over ssh, which the suite's no-network constraints exclude. What
-an app with windows answers without one is tested here: the catalog commands and an operation id are the server's
-alone, `window.remote.open` checks its host before any ssh, and the detach commands act only on a remote window's
-rows. The module shares one instance and changes nothing in it."""
+"""A remote window mirrors a catalog over ssh, which the suite's no-network constraints exclude. What an app with
+windows answers without Live sessions is tested here: it serves its windows' catalogs only in Live sessions mode, so a
+hello, a catalog lookup and an operation id are refused with the reason; `window.remote.open` checks its host before
+any ssh, and the detach commands act only on a remote window's rows. The module shares one instance and changes nothing
+in it."""
 
 import pytest
+from agterm_conformance.client import NoResponse
 from agterm_conformance.match import assert_error, assert_ok, find_session, session_ids, window_ids
 
 UNKNOWN = "zzzz"
-# The Rust build names its own headless server; the reference adapter's vocabulary words it as upstream's.
-SERVER_ONLY = "{command} is served only by ngterm-headless"
-RECEIPTS = "operation receipts are served only by ngterm-headless"
+# The machine's name opens the refusal: upstream's Mac says its own, the Rust build its host name.
+NOT_LIVE = " does not run Live sessions, which a remote window needs"
 
 pytestmark = pytest.mark.since("0.42.0")
 
@@ -20,13 +21,23 @@ def _new(ctl):
     return sid
 
 
-def _server_only(ctl, command):
-    return ctl.vocabulary.text(SERVER_ONLY.format(command=command))
+def _not_live(response):
+    assert response.ok is False, response.raw
+    assert response.error.endswith(NOT_LIVE) and len(response.error) > len(NOT_LIVE), response.error
 
 
 @pytest.mark.covers("catalog.subscribe")
-def test_catalog_subscribe_is_the_servers_alone(ctl):
-    assert_error(ctl.request("catalog.subscribe"), _server_only(ctl, "catalog.subscribe"))
+def test_without_live_sessions_a_windows_hello_is_refused_for_good(ctl):
+    """The stream opens; the hello naming a window gets a final refusal with the reason, and the stream ends."""
+    window = window_ids(ctl.request("window.list"))[0]
+    with ctl.stream("catalog.subscribe") as stream:
+        assert_ok(stream.reply)
+        stream.send({"kind": "hello", "hello": {"version": 1, "window": window}})
+        frame = stream.read()
+        assert (frame["kind"], frame["final"]) == ("refused", True), frame
+        assert frame["reason"].endswith(NOT_LIVE), frame
+        with pytest.raises(NoResponse):
+            stream.read()
 
 
 @pytest.mark.covers("catalog.op")
@@ -47,14 +58,14 @@ def test_catalog_op_checks_its_arguments_first(ctl, target, args, error):
 
 @pytest.mark.covers("catalog.op")
 @pytest.mark.parametrize("args", [{}, {"epoch": "E", "rev": 3}], ids=["id-alone", "with-position"])
-def test_catalog_op_is_the_servers_alone(ctl, args):
-    assert_error(ctl.request("catalog.op", "op-1", **args), _server_only(ctl, "catalog.op"))
+def test_without_live_sessions_catalog_op_is_refused(ctl, args):
+    _not_live(ctl.request("catalog.op", "op-1", window=window_ids(ctl.request("window.list"))[0], **args))
 
 
 @pytest.mark.covers("field:result.receipt", "session.rename", "workspace.new", "tree")
-def test_an_operation_id_is_refused_and_nothing_runs(ctl):
-    """Only a headless server keeps receipts: an app with windows refuses the id before the command runs, on any
-    command, so no answer reads as a durable one."""
+def test_without_live_sessions_an_operation_id_is_refused_and_nothing_runs(ctl):
+    """An operation id asks for a receipt, which an app with windows keeps only in Live sessions mode: it refuses the
+    id before the command runs, on any command, so no answer reads as a durable one."""
     sid = _new(ctl)
     before = ctl.tree()
     name = find_session(before, sid)["name"]
@@ -64,7 +75,7 @@ def test_an_operation_id_is_refused_and_nothing_runs(ctl):
         ("tree", None, {}),
     ]:
         response = ctl.request(cmd, target, opID="op-1", epoch="E", **args)
-        assert_error(response, ctl.vocabulary.text(RECEIPTS))
+        _not_live(response)
         assert response.result is None, response.raw
     after = ctl.tree()
     assert find_session(after, sid)["name"] == name

@@ -151,9 +151,7 @@ NAME_TEXTS: Mapping[str, str] = {
         "incomplete pane identity: AGTERM_SESSION_ID and AGTERM_PANE_ID must both be set; pass --as SESSION:PANE-ID"
     ),
     "restart ngterm to apply the configured mode": "restart agterm to apply the configured mode",
-    "catalog.subscribe is served only by ngterm-headless": "catalog.subscribe is served only by agterm-server",
-    "catalog.op is served only by ngterm-headless": "catalog.op is served only by agterm-server",
-    "operation receipts are served only by ngterm-headless": "operation receipts are served only by agterm-server",
+    "delete it on this machine": "delete it on this Mac",
     "{name} is not available on ngterm-headless: it drives a window on the machine showing it": (
         "{name} is not available on agterm-server: it drives a window on the Mac showing it"
     ),
