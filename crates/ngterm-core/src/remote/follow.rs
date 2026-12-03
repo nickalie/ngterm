@@ -230,15 +230,20 @@ impl Core {
                 store.mark_followed(ids, row);
             }
         }
+        let origin = crate::model::SavedOrigin {
+            host,
+            endpoint,
+            session: &parent,
+        };
         for window in self.library().open_ids() {
             if let Some(store) = self.library_mut().store_mut(window) {
-                store.mark_saved_rows_followed(ids, (host, &parent));
+                store.mark_saved_rows_followed(ids, &origin);
             }
         }
-        self.mark_closed_windows_followed(ids, (host, &parent));
+        self.mark_closed_windows_followed(ids, &origin);
     }
 
-    fn mark_closed_windows_followed(&self, marks: &[String], origin: (&str, &str)) {
+    fn mark_closed_windows_followed(&self, marks: &[String], origin: &crate::model::SavedOrigin<'_>) {
         let Some(persistence) = self.persistence.as_ref() else {
             return;
         };

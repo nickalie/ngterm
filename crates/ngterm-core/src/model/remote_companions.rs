@@ -158,8 +158,8 @@ impl AppStore {
 
     /// Marks `marks` handled on every saved row still waiting to attach again that shows origin session `parent` of
     /// `host` (`peer`); whether one changed.
-    pub(crate) fn mark_saved_rows_followed(&mut self, marks: &[String], (host, parent): (&str, &str)) -> bool {
-        let changed = mark_saved_rows(&mut self.saved_remote_rows, marks, (host, parent));
+    pub(crate) fn mark_saved_rows_followed(&mut self, marks: &[String], origin: &SavedOrigin<'_>) -> bool {
+        let changed = mark_saved_rows(&mut self.saved_remote_rows, marks, origin);
         if changed {
             self.save();
         }
@@ -281,19 +281,27 @@ impl AppStore {
     }
 }
 
+/// An origin session as saved rows name it: its host, that host's live endpoint and the session's id.
+pub(crate) struct SavedOrigin<'a> {
+    pub(crate) host: &'a str,
+    pub(crate) endpoint: &'a ngterm_proto::ControlLiveEndpoint,
+    pub(crate) session: &'a str,
+}
+
 /// Marks `marks` handled on each of `rows` that shows origin session `parent` of `host`; whether one changed. Each
 /// row keeps its own baseline.
 pub(crate) fn mark_saved_rows(
     rows: &mut [crate::persist::RemoteSessionSnapshot],
     marks: &[String],
-    (host, parent): (&str, &str),
+    origin: &SavedOrigin<'_>,
 ) -> bool {
-    let parent = origin_id(parent);
+    let parent = origin_id(origin.session);
     let mut changed = false;
-    for row in rows
-        .iter_mut()
-        .filter(|row| row.host == host && origin_id(&row.session_id) == parent)
-    {
+    for row in rows.iter_mut().filter(|row| {
+        row.host == origin.host
+            && row.endpoint.as_ref() == Some(origin.endpoint)
+            && origin_id(&row.session_id) == parent
+    }) {
         let mut followed: std::collections::BTreeSet<String> =
             row.followed_companions.take().unwrap_or_default().into_iter().collect();
         let before = followed.len();

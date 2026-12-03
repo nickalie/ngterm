@@ -214,6 +214,10 @@ pub struct RemoteSessionSnapshot {
     /// The row took its first membership list; absent until it has.
     #[serde(default, deserialize_with = "lossy", skip_serializing_if = "Option::is_none")]
     pub companions_baselined: Option<bool>,
+    /// The origin's live endpoint, which tells its handled companions apart from another instance's on the same host
+    /// (upstream's `AttachedSessionSnapshot.origin.endpoint`); absent in older snapshots, which then take no mark.
+    #[serde(default, deserialize_with = "lossy", skip_serializing_if = "Option::is_none")]
+    pub endpoint: Option<ngterm_proto::ControlLiveEndpoint>,
 }
 
 impl RemoteSessionSnapshot {
@@ -706,6 +710,7 @@ mod tests {
                 peer: None,
                 followed_companions: None,
                 companions_baselined: None,
+                endpoint: None,
             }]
         );
         assert_eq!(
@@ -732,6 +737,44 @@ mod tests {
                 .get("remoteSessions")
                 .is_none()
         );
+    }
+
+    #[test]
+    fn a_saved_remote_rows_endpoint_is_written_and_read_back_and_a_bad_or_missing_one_reads_as_none() {
+        let row = |endpoint: &str| {
+            format!(
+                r#"{{ "host": "studio", "sessionID": "B1", "name": "build", "workspaceID": "{WS}", "order": 0
+                    {endpoint} }}"#
+            )
+        };
+        let read = |endpoint: &str| {
+            decode(&with_snapshot_key(&format!(
+                r#""remoteSessions": [ {} ],"#,
+                row(endpoint)
+            )))
+            .remote_sessions
+            .unwrap()
+            .remove(0)
+        };
+        let endpoint = r#", "endpoint": {"executable": "/opt/ngterm/bin/ngterm-session", "socketDirectory": "/tmp/s"}"#;
+        let saved = read(endpoint);
+        let expected: ngterm_proto::ControlLiveEndpoint = serde_json::from_value(
+            serde_json::json!({"executable": "/opt/ngterm/bin/ngterm-session", "socketDirectory": "/tmp/s"}),
+        )
+        .unwrap();
+        assert_eq!(saved.endpoint.as_ref(), Some(&expected));
+        let written = serde_json::to_value(&saved).unwrap();
+        assert_eq!(
+            written["endpoint"],
+            serde_json::json!({"executable": "/opt/ngterm/bin/ngterm-session", "socketDirectory": "/tmp/s"})
+        );
+
+        let older = read("");
+        assert_eq!(older.endpoint, None, "an older file has none");
+        assert_eq!(older.session_id, "B1");
+        let bad = read(r#", "endpoint": 7"#);
+        assert_eq!(bad.endpoint, None, "a bad endpoint drops alone");
+        assert_eq!(bad.host, "studio");
     }
 
     #[test]

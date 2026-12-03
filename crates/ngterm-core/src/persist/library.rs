@@ -137,7 +137,7 @@ impl LibraryPersistence {
 
     /// Marks origin companions `marks` of origin session `parent` on `host` handled on the saved rows of closed window
     /// `id`'s file, which its store reads again when it opens; a file that cannot be read is left alone.
-    pub(crate) fn mark_window_rows_followed(&self, id: Uuid, marks: &[String], origin: (&str, &str)) {
+    pub(crate) fn mark_window_rows_followed(&self, id: Uuid, marks: &[String], origin: &crate::model::SavedOrigin<'_>) {
         let store = self.window_store(id);
         let Ok(mut snapshot) = store.load_checked() else {
             return;
@@ -772,30 +772,47 @@ mod tests {
     }
 
     /// Upstream's `WindowLibraryFollowCompanionsTests` for a closed window: its saved rows of the origin session take
-    /// the mark in its file, each keeping its own baseline, and another machine's row is left alone.
+    /// the mark in its file, each keeping its own baseline; another machine's row, another live instance's on the same
+    /// host and an older row with no endpoint are left alone.
     #[test]
     fn a_closed_windows_saved_rows_of_the_origin_session_take_the_handled_mark() {
         let dir = tempfile::tempdir().unwrap();
         let persistence = LibraryPersistence::new(dir.path());
         let window = Uuid::new_v4();
-        let row = |host: &str, followed: Option<Vec<String>>| super::super::snapshot::RemoteSessionSnapshot {
-            host: host.to_owned(),
-            session_id: "0a0b0c0d-0000-0000-0000-00000000000a".to_owned(),
-            name: "build".to_owned(),
-            local_name: None,
-            workspace_id: Uuid::new_v4(),
-            after_session_id: None,
-            order: 0,
-            parent_session_id: None,
-            waiting_since: None,
-            peer: None,
-            followed_companions: followed,
-            companions_baselined: Some(true),
+        let endpoint = |socket: &str| -> ngterm_proto::ControlLiveEndpoint {
+            serde_json::from_value(
+                serde_json::json!({"executable": "/opt/ngterm/bin/ngterm-session", "socketDirectory": socket}),
+            )
+            .unwrap()
+        };
+        let live = endpoint("/tmp/ngterm-live-a");
+        let row = |host: &str, at: Option<ngterm_proto::ControlLiveEndpoint>, followed: Option<Vec<String>>| {
+            super::super::snapshot::RemoteSessionSnapshot {
+                host: host.to_owned(),
+                session_id: "0a0b0c0d-0000-0000-0000-00000000000a".to_owned(),
+                name: "build".to_owned(),
+                local_name: None,
+                workspace_id: Uuid::new_v4(),
+                after_session_id: None,
+                order: 0,
+                parent_session_id: None,
+                waiting_since: None,
+                peer: None,
+                followed_companions: followed,
+                companions_baselined: Some(true),
+                endpoint: at,
+            }
         };
         let snapshot = Snapshot {
             remote_sessions: Some(vec![
-                row("studio", Some(vec!["0A0B0C0D-0000-0000-0000-0000000000B1".to_owned()])),
-                row("other", None),
+                row(
+                    "studio",
+                    Some(live.clone()),
+                    Some(vec!["0A0B0C0D-0000-0000-0000-0000000000B1".to_owned()]),
+                ),
+                row("other", Some(live.clone()), None),
+                row("studio", Some(endpoint("/tmp/ngterm-live-b")), None),
+                row("studio", None, None),
             ]),
             ..Snapshot::default()
         };
@@ -804,7 +821,12 @@ mod tests {
             .unwrap();
 
         let child = "0a0b0c0d-0000-0000-0000-0000000000c1".to_owned();
-        persistence.mark_window_rows_followed(window, &[child], ("studio", "0A0B0C0D-0000-0000-0000-00000000000A"));
+        let origin = crate::model::SavedOrigin {
+            host: "studio",
+            endpoint: &live,
+            session: "0A0B0C0D-0000-0000-0000-00000000000A",
+        };
+        persistence.mark_window_rows_followed(window, &[child], &origin);
 
         let rows = PersistenceStore::new(persistence.window_path(window))
             .load()
@@ -820,6 +842,8 @@ mod tests {
             )
         );
         assert_eq!(rows[1].followed_companions, None, "another machine's row");
+        assert_eq!(rows[2].followed_companions, None, "another live instance's row");
+        assert_eq!(rows[3].followed_companions, None, "an older row with no endpoint");
     }
 
     #[test]

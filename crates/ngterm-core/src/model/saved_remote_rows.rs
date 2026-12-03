@@ -176,6 +176,7 @@ impl AppStore {
                     .remote_presentation()
                     .is_some_and(|state| state.companions_baselined)
                     .then_some(true),
+                endpoint: Some(origin.endpoint.clone()),
             });
         }
         rows
@@ -219,6 +220,7 @@ mod tests {
             peer: None,
             followed_companions: None,
             companions_baselined: None,
+            endpoint: None,
         }
     }
 

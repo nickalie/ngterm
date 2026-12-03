@@ -371,6 +371,59 @@ fn a_member_shown_here_already_is_marked_handled_and_not_attached_twice() {
     assert!(followed.contains(CHILD), "{followed:?}");
 }
 
+/// Upstream's `WindowLibraryFollowCompanionsTests` through the core: a member the follow attaches is marked on the
+/// saved rows of a closed window's file that show the origin session at the same endpoint, and on no other.
+#[test]
+fn a_followed_member_is_marked_in_a_closed_windows_file_for_the_same_origin_only() {
+    let dir = tempfile::tempdir().unwrap();
+    let mut viewer = following(&[]);
+    let persistence = crate::persist::LibraryPersistence::new(dir.path());
+    let closed = viewer.fixture.core.library_mut().new_window(Some("old"));
+    viewer.fixture.core.library_mut().close_window(closed);
+    let live = viewer
+        .session()
+        .remote_presentation()
+        .unwrap()
+        .binding
+        .origin
+        .clone()
+        .unwrap()
+        .endpoint;
+    let mut elsewhere = live.clone();
+    elsewhere.socket_directory = "/tmp/ngterm-live-other".to_owned();
+    let row = |endpoint| crate::persist::RemoteSessionSnapshot {
+        host: "origin".to_owned(),
+        session_id: ORIGIN_SESSION.to_lowercase(),
+        name: "build".to_owned(),
+        local_name: None,
+        workspace_id: Uuid::new_v4(),
+        after_session_id: None,
+        order: 0,
+        parent_session_id: None,
+        waiting_since: None,
+        peer: None,
+        followed_companions: None,
+        companions_baselined: Some(true),
+        endpoint: Some(endpoint),
+    };
+    let file = crate::persist::PersistenceStore::new(persistence.window_path(closed));
+    file.save(&crate::persist::Snapshot {
+        remote_sessions: Some(vec![row(live), row(elsewhere)]),
+        ..crate::persist::Snapshot::default()
+    })
+    .unwrap();
+    viewer.fixture.core.persistence = Some(persistence);
+
+    list_children(&viewer, &[CHILD]);
+    viewer.frame(json!({"kind": "companions", "companions": membership(&[CHILD])}));
+    settle(&mut viewer);
+    assert_eq!(rows_showing(&viewer, CHILD).len(), 1);
+
+    let rows = file.load().remote_sessions.unwrap();
+    assert_eq!(rows[0].followed_companions.as_deref(), Some(&[CHILD.to_owned()][..]));
+    assert_eq!(rows[1].followed_companions, None, "another live instance's row");
+}
+
 /// The origin's handover of page companion [`CHILD`] under `parent`.
 fn handover(parent: &str, persistent: bool) -> String {
     let page = json!({"page": Uuid::new_v4(), "token": "tok-1", "identity": "report.html",
