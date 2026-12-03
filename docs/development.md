@@ -286,9 +286,12 @@ and how this build does it where the OS matters:
   presenter runs over ssh) and loaded under the `ngterm-page` scheme; a page on the origin's loopback (a dev server,
   a status page) loads through an ssh port forward the presenter opens, where upstream refuses it
   (`crates/ngterm-core/src/remote/page_tunnel.rs`); `ask` forms show and status sounds play on the
-  presenting machine too. When the presenter shows no pages (a phone took the role first, or a desktop without web
-  views), pages go to a viewer of the session that shows them, and so do program overlays when the presenter refuses
-  them (a phone), while asks and sounds stay the presenter's (`PresentationHub::surface_holder`). A status sound on
+  viewer too. As upstream does, new work for a pane goes to the viewer that leads it (the primary pane for
+  session-wide work), else to the presenter (`PresentationHub::route`). Beyond upstream, pages and program overlays go
+  to the leading viewer only when it shows them, else to the viewer that shows the session's pages and overlays: when
+  the presenter shows no pages (a phone took the role first, or a desktop without web views), a viewer of the session
+  that shows them, and for program overlays also when the presenter refuses them (a phone)
+  (`PresentationHub::route_surface`). A status sound on
   Linux, which has none of macOS's named sounds, rings the display's bell (Wayland's `xdg_system_bell_v1`, X11's core
   bell).
 - Settings ▸ Key Mapping ▸ "Lock in ngterm" selects a keyboard layout while an ngterm window has the keyboard, whatever

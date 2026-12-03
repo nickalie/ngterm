@@ -15,8 +15,8 @@ use crate::Core;
 use crate::modal::PendingPick;
 use crate::windows::WindowRequest;
 
-/// A session-bound pick the origin hands to the viewer presenting the session. `owner` is the presenter generation it
-/// went out under, so an answer from a presenter that has since lost the role is dropped.
+/// A session-bound pick the origin hands to a viewer of the session. `owner` is the token of the viewer it went to, and
+/// an answer counts only from the viewer whose token it echoes.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct PresentationPick {
@@ -37,7 +37,7 @@ pub struct PresentationPick {
 }
 
 impl PresentationPick {
-    /// `pick` as handed to the presenter of generation `owner`.
+    /// `pick` as handed to the viewer whose token is `owner`.
     #[must_use]
     pub fn new(pick: &PendingPick, owner: i64, follow: bool) -> Self {
         Self {

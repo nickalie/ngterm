@@ -221,12 +221,13 @@ impl Core {
     /// Upstream's `remoteOverlayOwnerLost`: the program overlays viewer `owner` showed lose their surface; a viewer
     /// still attached closes them too. A headless origin keeps the jobs nobody claimed for the next viewer (upstream's
     /// `withdrawRemoteOverlays`); a claimed or running job keeps its slot until its helper reports, and is never launched
-    /// again.
+    /// again. A job whose pane `owner` still leads stays with it.
     pub(crate) fn overlays_lost(&mut self, session: Uuid, owner: i64) {
+        let kept = self.jobs_still_routed(Surface::Overlays, session, owner);
         let jobs = self
             .library_mut()
             .store_for_session_mut(session)
-            .map(|store| store.remote_overlay_surfaces_gone(session, owner))
+            .map(|store| store.remote_overlay_surfaces_gone(session, owner, &kept))
             .unwrap_or_default();
         for job in jobs {
             let close = Body::OverlayClose(PresentationOverlayChange::job(job.clone()));
@@ -630,8 +631,8 @@ fn register_remote_job(
 impl Core {
     /// Hands each program a headless origin holds for `session` to the viewer it routes to, under a fresh offer token
     /// (upstream's `offerPendingOverlay`): only to one listing [`HELD_KINDS`], which passes the token to the job's
-    /// helper. Each job's launch window starts here. True when any was handed.
-    pub(crate) fn offer_held_jobs(&mut self, session: Uuid) -> bool {
+    /// helper. Each job's launch window starts here.
+    pub(crate) fn offer_held_jobs(&mut self, session: Uuid) {
         let held: Vec<(RemoteOverlaySlot, PresentationOverlay, Option<i64>)> = self
             .presented_session(session)
             .map(|found| {
@@ -651,7 +652,6 @@ impl Core {
                     .collect()
             })
             .unwrap_or_default();
-        let mut offered = false;
         for (slot, request, owner) in held {
             let Some(owner) = owner else {
                 continue;
@@ -674,9 +674,7 @@ impl Core {
             };
             self.remote.hub.send_to_owner(Body::OverlayRequest(overlay), owner);
             self.arm_job_launch_expiry();
-            offered = true;
         }
-        offered
     }
 }
 

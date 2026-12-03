@@ -639,17 +639,40 @@ impl Core {
     }
 
     /// Parks the pages viewer `owner` showed instead of ending them (an extension beyond upstream); a viewer still
-    /// attached drops its replicas.
+    /// attached drops its replicas. A page whose pane `owner` still leads stays with it.
     pub(crate) fn pages_lost(&mut self, session: Uuid, owner: i64) {
+        let kept = self.jobs_still_routed(Surface::Pages, session, owner);
         let pages = self
             .library_mut()
             .store_for_session_mut(session)
-            .map(|store| store.park_remote_pages(session, owner))
+            .map(|store| store.park_remote_pages(session, owner, &kept))
             .unwrap_or_default();
         for page in pages {
             self.remote.hub.drop_page_replica(uuid_string(page), owner);
             self.shut_page_serve_channel(page);
         }
+    }
+
+    /// The jobs on `surface` that viewer `owner` holds in `session` and still takes, as it leads their pane
+    /// ([`super::hub::PresentationHub::route_surface`]): losing the session's surface does not take them back.
+    pub(crate) fn jobs_still_routed(&self, surface: Surface, session: Uuid, owner: i64) -> Vec<String> {
+        let Some(found) = self.presented_session(session) else {
+            return Vec::new();
+        };
+        found
+            .remote_overlays()
+            .slots()
+            .iter()
+            .filter(|slot| slot.owner == owner && slot.page.is_some() == (surface == Surface::Pages))
+            .filter(|slot| {
+                let identity = slot_identity(found, slot.pane).ok().flatten();
+                self.remote
+                    .hub
+                    .route_surface(surface, session, Some(identity.unwrap_or(found.pane_identity)))
+                    == Some(owner)
+            })
+            .map(|slot| slot.job.clone())
+            .collect()
     }
 
     /// The presenter of `session` let page `job` go without closing it (`page.detached`: its helper ended there): a page

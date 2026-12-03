@@ -649,11 +649,14 @@ impl PresentationHub {
         self.takes(id, body.kind()) && self.hand(body, id)
     }
 
-    /// Starts gathering what is handed to each viewer of `session` (upstream's `batch(session:)`), until
-    /// [`PresentationHub::commit_batch`].
+    /// Starts gathering what is handed to each viewer of `session` that lists [`HELD_KINDS`] (upstream's
+    /// `batch(session:)`), until [`PresentationHub::commit_batch`]; an older viewer cannot apply a batch, so it gets
+    /// its frames as they come.
     pub fn open_batch(&mut self, session: Uuid) {
         for id in self.viewers(session) {
-            self.batches.insert(id, Vec::new());
+            if HELD_KINDS.iter().all(|kind| self.holder_supports(id, kind)) {
+                self.batches.insert(id, Vec::new());
+            }
         }
     }
 
@@ -2788,10 +2791,13 @@ mod tests {
     #[test]
     fn a_session_batch_commits_each_viewers_share_on_its_own() {
         let (mut hub, _) = hub();
-        let (first, first_seen) = viewer(&mut hub, &lead_hello());
-        let (second, second_seen) = viewer(&mut hub, &lead_hello());
-        let (_, idle_seen) = viewer(&mut hub, &lead_hello());
-        let (elsewhere, elsewhere_seen) = viewer_of(&mut hub, Uuid::new_v4(), &lead_hello());
+        let mut held_hello = lead_hello();
+        held_hello.kinds.extend(HELD_KINDS.map(str::to_owned));
+        let (first, first_seen) = viewer(&mut hub, &held_hello);
+        let (second, second_seen) = viewer(&mut hub, &held_hello);
+        let (older, older_seen) = viewer(&mut hub, &lead_hello());
+        let (_, idle_seen) = viewer(&mut hub, &held_hello);
+        let (elsewhere, elsewhere_seen) = viewer_of(&mut hub, Uuid::new_v4(), &held_hello);
         let sound = Body::Sound(crate::remote::frames::PresentationSound { name: None });
         let glass = Body::Sound(crate::remote::frames::PresentationSound {
             name: Some("Glass".to_owned()),
@@ -2801,12 +2807,15 @@ mod tests {
         hub.send_to_owner(sound.clone(), first.generation());
         hub.send_to_owner(glass.clone(), second.generation());
         hub.send_to_owner(sound.clone(), elsewhere.generation());
+        hub.send_to_owner(sound.clone(), older.generation());
         assert!(!bodies(&first_seen).contains(&sound));
+        assert_eq!(bodies(&older_seen).last(), Some(&sound));
         hub.commit_batch(LEAD_SESSION);
         assert_eq!(committed(&first_seen), std::slice::from_ref(&sound));
         assert_eq!(committed(&second_seen), [glass]);
         assert_eq!(idle_seen.borrow().frames.len(), idle_before);
         assert_eq!(bodies(&elsewhere_seen).last(), Some(&sound));
+        assert_eq!(bodies(&older_seen).last(), Some(&sound));
     }
 
     fn committed(seen: &Rc<RefCell<Seen>>) -> Vec<Body> {

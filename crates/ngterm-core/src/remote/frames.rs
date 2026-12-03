@@ -433,8 +433,8 @@ mod choices_wire {
     }
 }
 
-/// An ask the origin hands its presenter to draw. `owner` is the presenter generation it was handed under, and every
-/// answer echoes it, so one arriving after a handback is recognisably stale.
+/// An ask the origin hands a viewer to draw. `owner` is the token of the viewer it was handed to, and every answer
+/// echoes it, so one arriving after a handback is recognisably stale.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct PresentationAsk {
     pub id: String,
@@ -468,7 +468,7 @@ pub struct PresentationAsk {
 }
 
 impl PresentationAsk {
-    /// `ask` as handed to the presenter of generation `owner`.
+    /// `ask` as handed to the viewer whose token is `owner`.
     #[must_use]
     pub fn new(ask: &PendingAsk, pane: Option<PresentationPane>, owner: i64) -> Self {
         let (input, choices) = match &ask.form {

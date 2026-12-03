@@ -406,3 +406,34 @@ fn a_mirror_sends_seen_to_its_origin_only_while_it_leads_a_pane() {
 
     assert_eq!(seen(&mut viewer), 1);
 }
+
+/// A desktop that leads a pane keeps the overlay and the page it got for that pane when the phone presenter leaves and
+/// the session's surfaces move off the desktop: only work it held as the surfaces' holder is taken back.
+#[test]
+fn a_leader_keeps_its_panes_work_when_the_surfaces_leave_it() {
+    let mut kinds = crate::remote::client::viewer_kinds(false);
+    kinds.push(crate::remote::hub::NO_OVERLAYS_KIND.to_owned());
+    let kinds: Vec<&str> = kinds.iter().map(String::as_str).collect();
+    let mut origin = Origin::new(true, &kinds);
+    let (left, right) = (origin.live.left, right(&origin));
+    let (_, desktop) = claimant(&mut origin, &[left, right]);
+    program(&mut origin, "left");
+    let page = page_id(&origin.open(FILE, |a| a.pane = Some("right".to_owned())));
+    assert_eq!(jobs(&desktop).len(), 1);
+    assert_eq!(pages(&desktop), std::slice::from_ref(&page));
+
+    let phone = origin.serial;
+    origin.live.fixture.core.presentation_closed(phone);
+    origin.live.fixture.core.commit();
+
+    assert!(desktop.last("overlay.close").is_none());
+    assert!(desktop.last("page.close").is_none());
+    let read = origin.node();
+    assert_eq!(
+        read["remoteOverlays"],
+        json!([{"pane": "left"}, {"pane": "right", "pageID": page}]),
+        "{read}"
+    );
+    assert_eq!(read["htmlOverlays"][0]["id"], page, "{read}");
+    assert_ne!(read["htmlOverlays"][0]["parked"], json!(true), "{read}");
+}

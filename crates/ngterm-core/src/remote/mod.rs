@@ -797,9 +797,7 @@ impl Core {
                         holder,
                     } => self.pages_lost(session, holder.generation()),
                     HubEvent::SurfaceGained(session, Surface::Pages) => self.hand_on_parked_pages(session),
-                    HubEvent::SurfaceGained(session, Surface::Overlays) => {
-                        self.offer_held_jobs(session);
-                    }
+                    HubEvent::SurfaceGained(session, Surface::Overlays) => self.offer_held_jobs(session),
                     HubEvent::PresenterFrame { session, from, body } => {
                         self.receive_presenter_frame(session, from, *body);
                     }

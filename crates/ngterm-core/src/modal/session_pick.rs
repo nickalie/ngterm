@@ -23,7 +23,7 @@ pub const PICK_ALREADY_PENDING: &str = "pick already pending";
 /// Where a session's pick in flight is drawn.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Placement {
-    /// By the session's presenter, handed over under that presenter generation.
+    /// By a viewer of the session, handed over under that viewer's token.
     Presenter { owner: i64 },
     /// In this window's modal slot.
     Local(Uuid),

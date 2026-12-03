@@ -198,11 +198,11 @@ pub struct SessionAsk {
     pub ask: PendingAsk,
     /// The covered pane's stable identity; `None` covers the whole session.
     pub pane_identity: Option<Uuid>,
-    /// The presenter generation the ask was handed to, `None` while this instance draws it (upstream's
+    /// The token of the viewer the ask was handed to, `None` while this instance draws it (upstream's
     /// `askRemoteOwner`). A remotely presented ask keeps the slot and its result here but is neither drawn nor
     /// answered here.
     pub remote_owner: Option<i64>,
-    /// On a viewer, the origin's presenter generation of an ask the origin handed over (upstream's `askReplica`):
+    /// On a viewer, the token the origin handed an ask over under (upstream's `askReplica`):
     /// drawn and answered here, but owned and resolved on the origin, which its outcome is sent to.
     pub replica: Option<i64>,
     /// The user's unsubmitted input (upstream's `Session.askDraft`): made from the form at open, kept while the dialog
@@ -216,9 +216,9 @@ pub struct EndedAsk {
     pub session: Uuid,
     pub id: String,
     pub result: ControlAskResult,
-    /// The presenter generation it was handed to, which is told to take its dialog down.
+    /// The token of the viewer it was handed to, which is told to take its dialog down.
     pub remote_owner: Option<i64>,
-    /// The origin's owner generation of a replica, whose outcome goes to the origin instead of the registry.
+    /// The token the origin handed a replica over under, whose outcome goes to the origin instead of the registry.
     pub replica: Option<i64>,
 }
 
@@ -294,8 +294,8 @@ impl AppStore {
         }
     }
 
-    /// Reserves session `session`'s ask slot for a replica of an ask its origin handed over under presenter generation
-    /// `owner` (upstream's `openReplicaAsk`); false when the session is unknown or already has an ask pending.
+    /// Reserves session `session`'s ask slot for a replica of an ask its origin handed over under the token `owner`
+    /// (upstream's `openReplicaAsk`); false when the session is unknown or already has an ask pending.
     pub fn open_replica_ask(
         &mut self,
         session: Uuid,
