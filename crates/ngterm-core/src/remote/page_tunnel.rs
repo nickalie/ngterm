@@ -6,8 +6,9 @@
 //!   upstream's refusal.
 //! - The presenter starts the forward as a page helper ([`super::replica_page::PageHelperLauncher`]): an ssh with
 //!   `-L` whose remote command prints [`READY_LINE`] and then waits on its stdin. ssh binds the forward before the
-//!   session runs that command, so the line arriving means the port answers; the page is placed only then, so it never
-//!   loads before its server is reachable. Stopping the helper closes its stdin, which ends the forward.
+//!   session runs that command, so the line arriving means the local port listens; the page is placed only then, so
+//!   it never loads before the forward is up. Nothing checks the origin's server. Stopping the helper closes its
+//!   stdin, which ends the forward.
 //! - The page's address on the presenter is the forwarded one ([`TunnelPlan::local_url`]); what the origin reads back
 //!   names its own address again ([`TunnelPlan::origin_address`]).
 //! - The forward listens on the origin's own port when this machine has it free and no other forward holds it

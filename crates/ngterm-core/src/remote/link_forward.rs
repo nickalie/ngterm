@@ -7,14 +7,15 @@
 //!   stays until the window closes; a row attached from another machine has a forward apart from the window's, ended
 //!   with the last row that uses it.
 //! - The forward is a page tunnel's helper ([`super::page_tunnel`], [`super::ssh::tunnel_command`]): an ssh of its own
-//!   with `-L`, which prints the ready line once the port answers. Upstream runs a server window's forward on that
-//!   window's shared connection; this build keeps one ssh per forward everywhere, as Windows' OpenSSH shares no
-//!   connections, and shares it the same way.
+//!   with `-L`, which prints the ready line once ssh listens on the local port. As upstream, nothing checks that a
+//!   server listens on the host's port: with none, the page opens and does not load. Upstream runs a server window's
+//!   forward on that window's shared connection; this build keeps one ssh per forward everywhere, as Windows' OpenSSH
+//!   shares no connections, and shares it the same way.
 //! - The link opens at 127.0.0.1, also when it named `localhost`, where upstream keeps the link's host: the
 //!   forward listens on IPv4 alone, as a page tunnel's does ([`super::page_tunnel`]), and `localhost` here may reach
 //!   a server of this machine's own on `[::1]`. A page that keys cookies, OAuth redirects or a certificate to
 //!   `localhost` sees another origin.
-//! - A forward that fails, or that cannot start, refuses each click waiting for it on its row
+//! - A forward whose ssh fails, or that cannot start, refuses each click waiting for it on its row
 //!   ([`RemoteLinkRefusal::ForwardFailed`]); the next click starts another. A row that goes away first gets no page.
 
 use std::collections::{HashMap, HashSet};

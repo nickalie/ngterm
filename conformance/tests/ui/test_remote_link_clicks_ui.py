@@ -1,8 +1,8 @@
 """Link clicks in a program that runs on another machine resolve on that machine, as a user Ctrl-clicks them (upstream's
 `linkClickPane` / `linkClickOrigin`, `LinkOpener.forwarding`, #999): a path in an origin's scratch opens from the
 scratch's own directory, a session link there selects the row of the origin's session, and a loopback web link in a
-remote pane or an origin scratch opens through an ssh forward to that host, which a second click reuses. A forward to
-a port where nothing listens shows its failure over the row, and the next click tries again. A local pane opens a
+remote pane or an origin scratch opens through an ssh forward to that host, which a second click reuses. A forward
+whose ssh cannot reach the host shows its failure over the row, and the next click tries again. A local pane opens a
 loopback link as typed. The origin is another instance of the build, or `ngterm-headless`, behind the harness's own
 sshd (`remote_origin`); clicks are XTest input on the viewer's private Xvfb."""
 
@@ -131,12 +131,13 @@ def _fill(ctl, sid, pane, line, osc8=None, folder=None):
     root by default), as the login shell may be any. On a row attached from another machine the viewer types: it leads
     the pane, and a key typed on the origin takes the lead back."""
     text = f"\\033]8;;{osc8}\\033\\\\{line}\\033]8;;\\033\\\\" if osc8 else line
-    script = (folder or ctl.instance.root) / f"fill-{os.urandom(4).hex()}.sh"
+    stem = f"fill-{os.urandom(4).hex()}"
+    script = (folder or ctl.instance.root) / f"{stem}.sh"
     script.write_text(
-        f"clear\ni=0\nwhile [ $i -lt {LINES} ]; do printf '{text}\\n'; i=$((i+1)); done\nprintf 'filled-%s\\n' {pane}\n"
+        f"clear\ni=0\nwhile [ $i -lt {LINES} ]; do printf '{text}\\n'; i=$((i+1)); done\nprintf 'filled-%s\\n' {stem}\n"
     )
     assert_ok(ctl.request("session.type", sid, pane=pane, text=f"sh {script}\n"))
-    ctl.wait_text(sid, f"filled-{pane}", pane=pane, timeout=OVER_SSH)
+    ctl.wait_text(sid, f"filled-{stem}", pane=pane, timeout=OVER_SSH)
 
 
 def _post(ui, *events):
@@ -310,8 +311,7 @@ def _origin_unreachable(remote_origin):
 
 def _forwards(remote_origin):
     """How many port forwards the viewer's ssh has started."""
-    calls = remote_origin.client.calls
-    return sum("\t-L\t" in line for line in calls.read_text().splitlines()) if calls.exists() else 0
+    return sum("-L" in argv for argv in remote_origin.client.invocations())
 
 
 @pytest.mark.parametrize("remote_origin", ORIGINS, indirect=True)
