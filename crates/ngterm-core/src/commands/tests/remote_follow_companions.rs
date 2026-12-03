@@ -695,19 +695,37 @@ fn a_mark_reaches_a_copy_held_by_an_undoable_close_and_a_saved_row_of_an_open_wi
 /// Upstream's `createRemoteCompanion`: this machine's own create holds the followers of its origin session, and a
 /// created child it could not attach is marked under the parent the origin's reply names.
 fn failed_create(reply_parent: &str) -> (Viewer, crate::remote::LinkKey) {
-    let mut viewer = following(&[]);
+    let receipt = json!({"ok": true, "result": {"id": CHILD, "parent": reply_parent}});
+    let (viewer, parent_link, response) = own_create(following(&[]), SessionCmd::CompanionNew, None, 255, &receipt);
+    assert!(!response.ok, "{response:?}");
+    assert!(
+        response.error.unwrap_or_default().contains(CHILD),
+        "the error names the child"
+    );
+    (viewer, parent_link)
+}
+
+/// Runs `cmd` on the viewer's row to its end, the origin answering the create with `receipt` and `status` once the
+/// followers were seen waiting on it.
+fn own_create(
+    mut viewer: Viewer,
+    cmd: SessionCmd,
+    args: Option<ngterm_proto::Args>,
+    status: i32,
+    receipt: &Value,
+) -> (Viewer, crate::remote::LinkKey, ngterm_proto::Response) {
     let parent_link = viewer.link().0.borrow().key.unwrap();
     let create = viewer.gate_create();
     let mut dispatched = viewer.fixture.core.begin(&ngterm_proto::Request {
-        cmd: ngterm_proto::Command::Session(SessionCmd::CompanionNew),
+        cmd: ngterm_proto::Command::Session(cmd),
         target: Some(wire(viewer.session)),
-        args: None,
+        args,
     });
     let creating = |viewer: &Viewer| {
-        viewer
-            .runs()
-            .iter()
-            .any(|argv| argv.last().is_some_and(|line| line.contains("--parent")))
+        viewer.runs().iter().any(|argv| {
+            argv.last()
+                .is_some_and(|line| line.contains("--parent") || line.contains("--companion"))
+        })
     };
     let mut create = Some(create);
     let response = loop {
@@ -723,10 +741,9 @@ fn failed_create(reply_parent: &str) -> (Viewer, crate::remote::LinkKey) {
                         "the followers wait while the create runs"
                     );
                     list_children(&viewer, &[OTHER, CHILD]);
-                    let receipt = json!({"ok": true, "result": {"id": CHILD, "parent": reply_parent}});
                     sender
                         .send(crate::remote::tree::RemoteCommandResult {
-                            status: 255,
+                            status,
                             stdout: receipt.to_string(),
                             stderr: String::new(),
                         })
@@ -737,12 +754,7 @@ fn failed_create(reply_parent: &str) -> (Viewer, crate::remote::LinkKey) {
             }
         }
     };
-    assert!(!response.ok, "{response:?}");
-    assert!(
-        response.error.unwrap_or_default().contains(CHILD),
-        "the error names the child"
-    );
-    (viewer, parent_link)
+    (viewer, parent_link, response)
 }
 
 #[test]
@@ -767,4 +779,51 @@ fn a_failed_own_create_leaves_its_child_to_the_user_and_the_followers_go_on() {
 fn a_failed_own_create_marks_its_child_under_the_parent_the_origin_names() {
     let (viewer, _) = failed_create(OTHER);
     assert!(!followed(&viewer).contains(CHILD), "{:?}", followed(&viewer));
+}
+
+/// The child of a create that never becomes attachable is marked under the parent the origin's reply names.
+#[test]
+fn a_created_child_that_never_becomes_attachable_is_marked_under_the_parent_the_reply_names() {
+    for (parent, marked) in [(OTHER, false), (ORIGIN_SESSION, true)] {
+        let mut viewer = following(&[]);
+        let start = std::time::Instant::now();
+        let reads = std::cell::Cell::new(0_u32);
+        viewer.fixture.core.remote.clock = Box::new(move || {
+            reads.set(reads.get() + 1);
+            start + std::time::Duration::from_secs(u64::from(reads.get()) * 30)
+        });
+        viewer.edit_tree(|remote| remote["sessions"].as_array_mut().unwrap().truncate(1));
+        let receipt = json!({"ok": true, "result": {"id": CHILD, "parent": parent}});
+        let (mut viewer, _, response) = own_create(viewer, SessionCmd::CompanionNew, None, 0, &receipt);
+        assert!(!response.ok, "{response:?}");
+        assert!(
+            response.error.unwrap_or_default().contains("did not become attachable"),
+            "the create times out"
+        );
+        viewer.fixture.core.commit();
+        assert_eq!(followed(&viewer).contains(CHILD), marked, "parent {parent}");
+    }
+}
+
+/// A page New Companion is marked on the origin session its handover names as its parent.
+#[test]
+fn a_page_companion_this_machine_creates_is_marked_under_the_parent_the_handover_names() {
+    for (parent, marked) in [(OTHER, false), (ORIGIN_SESSION, true)] {
+        let mut viewer = following(&[]);
+        viewer.fixture.core.set_html_host(Box::new(PageHost::default()));
+        viewer
+            .fixture
+            .core
+            .set_page_helper_launcher(std::rc::Rc::new(Launcher::default()));
+        viewer.answer_page_attach(0, &handover(parent, false));
+        let receipt = json!({"ok": true, "result": {"id": CHILD, "parent": parent}});
+        let page = args(|a| {
+            a.html = Some("/srv/report.html".to_owned());
+            a.cwd = Some("/srv".to_owned());
+        });
+        let (viewer, _, response) = own_create(viewer, SessionCmd::CompanionPage, Some(page), 0, &receipt);
+        assert!(response.ok, "{response:?}");
+        assert_eq!(rows_showing(&viewer, CHILD).len(), 1, "the page is shown");
+        assert_eq!(followed(&viewer).contains(CHILD), marked, "parent {parent}");
+    }
 }

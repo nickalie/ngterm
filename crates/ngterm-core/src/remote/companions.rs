@@ -512,12 +512,18 @@ impl Core {
             && let Some(key) = hold
         {
             if let (Err(_), Some((created, under))) = (done.as_ref(), created) {
-                let under = under.unwrap_or_else(|| key.session.clone());
-                self.mark_origin_companions_handled(&[created], &under, &host, &key.endpoint);
+                self.leave_to_user(&key, &host, created, under);
             }
             self.release_companion_follow(&key);
         }
         step
+    }
+
+    /// Marks `child` handled on every copy of the origin session `under` names, the held group when the origin
+    /// named none, so no follower attaches a child an error left to the user.
+    fn leave_to_user(&mut self, key: &super::follow::OriginKey, host: &str, child: String, under: Option<String>) {
+        let under = under.unwrap_or_else(|| key.session.clone());
+        self.mark_origin_companions_handled(&[child], &under, host, &key.endpoint);
     }
 
     fn step_companion_stage(&mut self, mut flow: CompanionFlow) -> Step<CompanionFlow> {
@@ -610,13 +616,13 @@ impl Core {
             Err(error) => {
                 // a full receipt with a failed transport names a child that is the user's to attach
                 if let (Some(key), Some(child)) = (flow.hold.clone(), super::origin_replies::receipt_id(result)) {
-                    let under = super::origin_replies::reply_parent(result).unwrap_or_else(|| key.session.clone());
-                    self.mark_origin_companions_handled(&[child], &under, &host, &key.endpoint);
+                    self.leave_to_user(&key, &host, child, super::origin_replies::reply_parent(result));
                 }
                 return Step::done(Err(error));
             }
         };
-        flow.created = Some((created.clone(), super::origin_replies::reply_parent(result)));
+        let reply_parent = super::origin_replies::reply_parent(result);
+        flow.created = Some((created.clone(), reply_parent.clone()));
         flow.progress = Some("attaching the companion…".to_owned());
         if matches!(flow.request, RemoteCompanionRequest::Page(_)) {
             // a page is attachable as soon as it exists, so there is nothing to wait for
@@ -629,7 +635,12 @@ impl Core {
                     flow.stage = Stage::Page { created, attach };
                     Step::Pending(flow, POLL)
                 }
-                Err(reason) => Step::done(Err(unattached(COMPANION_NOUN, &created, &host, &reason))),
+                Err(reason) => {
+                    if let Some(key) = flow.hold.clone() {
+                        self.leave_to_user(&key, &host, created.clone(), reply_parent);
+                    }
+                    Step::done(Err(unattached(COMPANION_NOUN, &created, &host, &reason)))
+                }
             };
         }
         flow.stage = Stage::Waiting {

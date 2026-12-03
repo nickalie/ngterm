@@ -56,7 +56,9 @@ impl RemoteCommandRunner for Runner {
         {
             return answer;
         }
-        if argv.last().is_some_and(|last| last.contains("--parent"))
+        if argv
+            .last()
+            .is_some_and(|last| last.contains("--parent") || last.contains("--companion"))
             && let Some(answer) = self.create.lock().unwrap().take()
         {
             return answer
