@@ -726,6 +726,14 @@ def test_frame_reads_live_bounds_of_the_current_element():
         driver.frame(old)
 
 
+def test_frame_with_a_zero_timeout_reads_a_dropped_element_once():
+    driver = FakeDriver([])
+    driver.timeout = 60
+    with pytest.raises(ElementNotFound, match="frame of add-session"):
+        driver.frame(Element("add-session", "button", "Add", handle="old"), timeout=0)
+    assert driver.polls == 1
+
+
 def test_window_is_the_first_window_element():
     window = Element(None, "window", "ngterm", handle="w")
     driver = FakeDriver([Element("add-session", "button"), window, Element(None, "window", "other")])
