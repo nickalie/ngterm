@@ -223,7 +223,7 @@ pub struct EndedAsk {
     pub remote_owner: Option<i64>,
     /// The token the origin handed a replica over under, whose outcome goes to the origin instead of the registry.
     pub replica: Option<i64>,
-    /// The number of its last hand-over, which a dismissal or a replica's outcome echoes.
+    /// The number of its last hand-over, which a replica's outcome echoes.
     pub offer: Option<i64>,
 }
 

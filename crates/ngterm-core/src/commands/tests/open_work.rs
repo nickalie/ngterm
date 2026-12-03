@@ -114,8 +114,8 @@ fn an_open_ask_and_pick_move_to_the_viewer_that_takes_the_lead() {
     assert_eq!(pick_result(&mut origin, &pick_id)["result"], "picked");
 }
 
-/// Upstream's `aReplyToAnEarlierOfferIsRefused`: a viewer handed the same ask twice is held to its latest offer, and
-/// an answer with none from a viewer that echoes offers is refused too.
+/// Upstream's `aReplyToAnEarlierOfferOfTheAskToTheSameViewerIsRefused`: a viewer handed the same ask twice is held to
+/// its latest offer, and an answer with none from a viewer that echoes offers is refused too.
 #[test]
 fn a_reply_to_an_earlier_offer_of_the_same_ask_is_refused() {
     let mut origin = Origin::new(false, &SUPPORTED_KINDS);
@@ -209,8 +209,8 @@ fn a_lost_viewer_hands_its_ask_and_pick_to_the_viewer_new_work_goes_to() {
     assert_eq!(ask_result(&mut origin.live.fixture.core, &ask_id)["result"], "answered");
 }
 
-/// Upstream's `anOfferlessViewerIsNeverHandedBackWhatItGaveUp`: a viewer that echoes no offers could not tell its old
-/// copy from a new one, so a piece it gave up never goes back to it.
+/// Upstream's `aViewerWithoutOffersGivesWorkUpButIsNeverHandedItAgain`: a viewer that echoes no offers could not tell
+/// its old copy from a new one, so a piece it gave up never goes back to it.
 #[test]
 fn a_viewer_without_offers_is_never_handed_back_an_ask_it_gave_up() {
     let mut origin = Origin::new(false, &SUPPORTED_KINDS);
@@ -435,8 +435,8 @@ fn a_pick_shown_here_moves_to_the_viewer_that_takes_the_lead() {
     assert_eq!(pick_result(&mut origin, &id)["result"], "picked");
 }
 
-/// Upstream's `aReplyToAnEarlierOfferIsRefused` for a pick: a viewer handed the same pick twice is held to its latest
-/// offer, so its answer and its refusal of the earlier one change nothing.
+/// Upstream's `aReplyToAnEarlierOfferOfThePickToTheSameViewerIsRefused`: a viewer handed the same pick twice is held to
+/// its latest offer, so its answer and its refusal of the earlier one change nothing.
 #[test]
 fn a_reply_to_an_earlier_offer_of_the_same_pick_is_refused() {
     let mut origin = Origin::new(false, &SUPPORTED_KINDS);
@@ -465,9 +465,9 @@ fn a_reply_to_an_earlier_offer_of_the_same_pick_is_refused() {
     assert_eq!(pick_result(&mut origin, &id)["result"], "picked");
 }
 
-/// Upstream's `anOfferlessViewerIsNeverHandedBackWhatItGaveUp` for a refusal on a headless origin: a viewer that
-/// echoes no offers and refused an ask and a pick is not handed them again when it leads or presents again; a viewer
-/// with offers is.
+/// Upstream's `aViewerWithoutOffersRefusingTheAskOrPickItIsHandedIsNotHandedItAgain` on a headless origin: a viewer
+/// that echoes no offers and refused an ask and a pick is not handed them again when it leads or presents again; a
+/// viewer with offers is.
 #[test]
 fn a_viewer_without_offers_that_refused_work_is_never_handed_it_again() {
     let mut live = headless();
@@ -510,8 +510,8 @@ fn a_viewer_without_offers_that_refused_work_is_never_handed_it_again() {
     );
 }
 
-/// Upstream's `anOfferlessViewerIsNeverHandedBackWhatItGaveUp` for a pick on a headless origin: a viewer that echoes
-/// no offers gives the pick up to the viewer that takes the lead, and never gets it back.
+/// Upstream's `aViewerWithoutOffersGivesWorkUpButIsNeverHandedItAgain` for a pick on a headless origin: a viewer that
+/// echoes no offers gives the pick up to the viewer that takes the lead, and never gets it back.
 #[test]
 fn a_viewer_without_offers_is_never_handed_back_a_pick_it_gave_up() {
     let mut live = headless();
