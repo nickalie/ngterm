@@ -556,6 +556,41 @@ def test_a_session_and_a_workspace_moved_in_a_remote_window_move_on_the_server(
     _settled(viewer, window, origin, lambda tree, _: workspace not in _workspace_ids(tree))
 
 
+@pytest.mark.since("0.43.0")
+@pytest.mark.covers("cli:session move", "session.companion.move", "field:tree.session.parent")
+def test_a_companion_moved_under_another_session_in_a_remote_window_moves_on_the_server(
+    adapter, remote_origin, remote_viewer, mirror
+):
+    """`session move --parent --index` in a remote window: the server moves its companion to the slot, and the window
+    shows it there once the catalog brings it."""
+    origin, viewer = Ctl(remote_origin.instance), remote_viewer
+    window, _ = mirror
+    cli = _cli(adapter, viewer, window)
+    made = []
+    try:
+        for name in ("from", "to"):
+            made.append(_made(_on_server(cli, "session", "new", "--window", window, "--name", name, "--no-select",
+                                         "--json")))
+        source, destination = made
+        for parent in (source, destination):
+            made.append(_made(_on_server(cli, "session", "new", "--parent", parent, "--no-select", "--json")))
+        mover, resident = made[2:]
+        _settled(viewer, window, origin, lambda tree, served: {*made} <= {*session_ids(tree)} & {*session_ids(served)})
+
+        _done(_on_server(cli, "session", "move", "--target", mover, "--parent", destination, "--index", "0",
+                         "--window", window))
+        tree = _settled(
+            viewer, window, origin,
+            lambda tree, served: find_session(served, mover).get("parent") == destination
+            and find_session(tree, mover).get("parent") == destination,
+        )
+        for served in (origin.tree(), tree):
+            assert [sid for sid in session_ids(served) if sid in made] == [source, destination, mover, resident]
+    finally:
+        _close_on_origin(origin, *reversed(made))
+    _settled(viewer, window, origin, lambda tree, _: not {*made} & {*session_ids(tree)})
+
+
 @pytest.mark.covers("cli:session duplicate", "session.companion.duplicate", "live.attach.group")
 def test_the_still_local_commands_are_refused_in_a_remote_window_and_change_nothing(
     adapter, remote_origin, remote_viewer, mirror
