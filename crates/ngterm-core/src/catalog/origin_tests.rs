@@ -185,3 +185,32 @@ fn a_workspace_holding_attached_rows_is_not_deleted() {
             .starts_with("no workspace ")
     );
 }
+
+/// A connection whose queue is full: it takes no last line and is only closed when asked.
+#[derive(Default)]
+struct Stalled {
+    shut: std::cell::Cell<bool>,
+}
+
+impl LineChannel for Stalled {
+    fn send(&self, _line: Vec<u8>) -> bool {
+        false
+    }
+
+    fn send_final(&self, _line: Vec<u8>) -> bool {
+        false
+    }
+
+    fn shutdown(&self) {
+        self.shut.set(true);
+    }
+}
+
+/// Upstream's `CatalogStream.refuse`: a refusal the connection cannot take closes it at once.
+#[test]
+fn a_refusal_a_stalled_connection_cannot_take_closes_it() {
+    let stalled = Rc::new(Stalled::default());
+    let channel: Rc<dyn LineChannel> = Rc::clone(&stalled) as _;
+    refuse_stream(&channel, "gone", false);
+    assert!(stalled.shut.get());
+}

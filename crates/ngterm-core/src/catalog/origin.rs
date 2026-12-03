@@ -3,12 +3,16 @@
 //! that a viewer's hello or an operation's `--window` names, made on first use and kept until quit.
 //!
 //! - A terminal row is listed once a pane or its scratch runs, then keeps every pane, a stopped one `held`, until it
-//!   leaves the window; a companion is listed only with its parent. Which panes run is read from the session host
-//!   ([`Core::read_origin_evidence`]) only when the window's panes may have changed, never on each publish.
+//!   leaves the window; a companion is listed only with its parent. Which panes run is read from the session host off
+//!   the main loop ([`Core::request_origin_read`]) only when the window's panes may have changed, never on each
+//!   publish.
 //! - An operation runs in its window: what it names must be that window's, creation does not select, and undo, Recent
 //!   Closed and `workspace.new` keep the origin's selection.
 //! - Closing a window ends its streams with a refusal the viewer retries; its receipts stay in memory and are written
-//!   once it is open again.
+//!   once it is open again. Deleting it removes its receipts file.
+
+#[path = "origin_read.rs"]
+mod read;
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::path::{Path, PathBuf};
@@ -44,8 +48,18 @@ pub(crate) struct Origin {
     running: BTreeSet<Uuid>,
     /// Per window, the rows listed so far: a listed row keeps its panes, held, once none runs.
     listed: BTreeMap<Uuid, BTreeSet<Uuid>>,
-    /// Per window, its panes at the last read: a change asks for another.
-    signatures: BTreeMap<Uuid, BTreeSet<Uuid>>,
+    /// Per window, its panes and whether each holds an attachment at the last read: a change asks for another.
+    signatures: BTreeMap<Uuid, BTreeSet<(Uuid, bool)>>,
+    /// A read runs on a worker.
+    reading: bool,
+    /// A read was asked for while one ran.
+    rereads: bool,
+    /// How many reads have landed.
+    landed: u64,
+    /// Whether the last read that landed listed the sessions.
+    read_ok: bool,
+    /// The hellos that wait for a read.
+    parked: Vec<read::ParkedHello>,
 }
 
 /// Why a desktop app does not serve a window's catalog (upstream's `OriginCatalogRefusal`). Only a closed window may
@@ -95,7 +109,7 @@ const WORKSPACE_TARGETED: [Command; 5] = [
     Command::Workspace(WorkspaceCmd::Tint),
 ];
 
-/// The creations that run without selecting, the row appearing in a later revision once its pane runs.
+/// The creations that run without selecting and wait a bounded time for the new row's pane to run.
 const CREATIONS: [Command; 3] = [
     Command::Session(SessionCmd::New),
     Command::Session(SessionCmd::CompanionNew),
@@ -184,7 +198,7 @@ fn delete_refusal(request: &Request, target: &str, store: &AppStore) -> Option<S
     ))
 }
 
-/// `session`'s panes, primary first, and its scratch's live session, which together say whether its panes changed.
+/// `session`'s panes, primary first, then the split's while it exists.
 fn identities(session: &Session) -> Vec<Uuid> {
     std::iter::once(session.pane_identity)
         .chain(session.split_pane_identity.filter(|_| session.split.exists))
@@ -342,39 +356,9 @@ impl Core {
         self.refresh_origin_catalog(window);
     }
 
-    /// Reads which panes run from the session host, for every window's catalog; whether the read succeeded.
-    pub(crate) fn read_origin_evidence(&mut self) -> bool {
-        let Some(host) = self.live.host().cloned() else {
-            return false;
-        };
-        let Ok(records) = host.list_within(INVENTORY_TIMEOUT) else {
-            return false;
-        };
-        // a pane whose shell a restart replaces stays running through the gap (upstream's `restartHolds`)
-        let restarting: Vec<Uuid> = self
-            .live
-            .restarting
-            .lock()
-            .unwrap_or_else(std::sync::PoisonError::into_inner)
-            .iter()
-            .filter_map(|token| crate::persist::parse_uuid_string(token))
-            .collect();
-        let running = records
-            .iter()
-            .filter_map(|record| crate::live::pane_identity(&record.name))
-            .chain(restarting)
-            .collect();
-        let signatures = self.origin_signatures();
-        if let Some(origin) = self.catalog.origin.as_mut() {
-            origin.running = running;
-            origin.signatures = signatures;
-        }
-        true
-    }
-
-    /// A pane attached to its live session, which a served window's catalog lists once it runs (upstream's
-    /// `paneSignature` holding each pane's attachment): the next refresh rereads the panes.
-    pub(crate) fn origin_pane_attached(&mut self) {
+    /// A pane attached, stopped or ended its restart, which changes what a served window's catalog lists (upstream's
+    /// `paneSignature` holding each pane's attachment, `releaseOriginRestart`): the next refresh rereads the panes.
+    pub(crate) fn origin_panes_changed(&mut self) {
         if let Some(origin) = self.catalog.origin.as_mut() {
             origin.signatures.clear();
         }
@@ -391,19 +375,18 @@ impl Core {
         }
     }
 
-    /// Each served window's panes, scratches included.
-    fn origin_signatures(&self) -> BTreeMap<Uuid, BTreeSet<Uuid>> {
+    /// Each served window's panes, scratches included, with whether each holds an attachment.
+    fn origin_signatures(&self) -> BTreeMap<Uuid, BTreeSet<(Uuid, bool)>> {
         self.catalog
             .windows
             .keys()
             .filter_map(|window| self.library.store(*window).map(|store| (*window, store)))
             .map(|(window, store)| {
                 let panes = store
-                    .workspaces()
-                    .iter()
-                    .flat_map(|workspace| workspace.sessions.iter())
+                    .sessions()
                     .filter(|session| session.remote_host().is_none() && session.content() == SessionContent::Terminal)
                     .flat_map(|session| identities(session).into_iter().chain(session.live_scratch_identity))
+                    .map(|pane| (pane, self.live.leads.role(pane).is_some()))
                     .collect();
                 (window, panes)
             })
@@ -416,11 +399,7 @@ impl Core {
         let versions = self.origin_versions()?;
         let store = self.library.store(window)?;
         let origin = self.catalog.origin.as_mut()?;
-        let present: BTreeSet<Uuid> = store
-            .workspaces()
-            .iter()
-            .flat_map(|workspace| workspace.sessions.iter().map(Session::id))
-            .collect();
+        let present: BTreeSet<Uuid> = store.sessions().map(Session::id).collect();
         origin
             .listed
             .entry(window)
@@ -481,22 +460,43 @@ impl Core {
         })
     }
 
-    /// Publishes what changed in every window's catalog, rereading which panes run when a window's panes changed.
+    /// Publishes what changed in every window's catalog, asking for a read of which panes run when a window's panes
+    /// changed (upstream's `originEvent`): the signature is kept before the read, so a failed read is not retried on
+    /// each commit.
     pub(crate) fn refresh_origin_catalogs(&mut self) {
         if self.catalog.windows.is_empty() {
             return;
         }
-        let changed = self
-            .catalog
-            .origin
-            .as_ref()
-            .is_some_and(|origin| origin.signatures != self.origin_signatures());
+        let signatures = self.origin_signatures();
+        let changed = self.catalog.origin.as_mut().is_some_and(|origin| {
+            let changed = origin.signatures != signatures;
+            origin.signatures = signatures;
+            changed
+        });
         if changed {
-            self.read_origin_evidence();
+            self.request_origin_read();
         }
         let windows: Vec<Uuid> = self.catalog.windows.keys().copied().collect();
         for window in windows {
             self.refresh_origin_catalog(window);
+        }
+    }
+
+    /// Window `window`, named `name`, was deleted (upstream keeps its receipts in the window's snapshot): its streams
+    /// end with the refusal the viewer retries, and its catalog and receipts file go with it.
+    pub(crate) fn forget_origin_window(&mut self, window: Uuid, name: String) {
+        let Some(mut served) = self.catalog.windows.remove(&window) else {
+            return;
+        };
+        let reason = self.origin_refusal(&OriginRefusal::Closed(name));
+        served.hub.refuse_all(&reason, false);
+        if let Some(path) = &served.table_path {
+            // best effort: a table never written has no file
+            let _ = std::fs::remove_file(path);
+        }
+        if let Some(origin) = self.catalog.origin.as_mut() {
+            origin.listed.remove(&window);
+            origin.signatures.remove(&window);
         }
     }
 
@@ -521,29 +521,37 @@ impl Core {
         }
     }
 
-    /// `catalog.subscribe` on a desktop app: in Live sessions mode it reads the panes first, so the hello's snapshot
-    /// lists every running row; without Live sessions the hello refuses for good instead.
-    pub(crate) fn origin_subscribe(&mut self) -> Result<(), String> {
-        if !self.origin_live_active() || self.read_origin_evidence() {
-            return Ok(());
+    /// A viewer's opening hello on a desktop app: the window it names subscribes it once a read of which panes run
+    /// lands, so its snapshot lists every running row (upstream's `catalogSubscribe`, which reads before the stream
+    /// opens); else the stream ends with the refusal.
+    pub(super) fn origin_hello(&mut self, serial: u64, channel: &Rc<dyn LineChannel>, hello: &CatalogHello) {
+        if let Err(refusal) = self.origin_window(hello.window.as_deref()) {
+            refuse_stream(channel, &self.origin_refusal(&refusal), refusal.is_final());
+            return;
         }
-        Err(format!("{} could not list its sessions", self.origin_host()))
+        let wanted = self.request_origin_read();
+        if self.origin_read_landed_by(wanted) {
+            self.serve_origin_hello(serial, channel, hello);
+        } else {
+            self.park_origin_hello(serial, wanted, hello.clone());
+        }
     }
 
-    /// A viewer's opening hello on a desktop app: the window it names subscribes it, else the stream ends with the
-    /// refusal.
-    pub(super) fn origin_hello(&mut self, serial: u64, channel: &Rc<dyn LineChannel>, hello: &CatalogHello) {
+    /// Subscribes stream `serial` to the window its hello names, after a read; a failed read is refused for the viewer
+    /// to retry.
+    pub(super) fn serve_origin_hello(&mut self, serial: u64, channel: &Rc<dyn LineChannel>, hello: &CatalogHello) {
         let window = match self.origin_window(hello.window.as_deref()) {
             Ok(window) => window,
             Err(refusal) => {
-                let frame = CatalogFrame::Refused {
-                    reason: self.origin_refusal(&refusal),
-                    r#final: refusal.is_final(),
-                };
-                ChannelSink(Rc::clone(channel)).offer_final(&frame);
+                refuse_stream(channel, &self.origin_refusal(&refusal), refusal.is_final());
                 return;
             }
         };
+        if !self.origin_read_ok() {
+            let reason = format!("{} could not list its sessions", self.origin_host());
+            refuse_stream(channel, &reason, false);
+            return;
+        }
         self.ensure_origin_catalog(window);
         let Some(source) = self.origin_source(window) else {
             channel.shutdown();
@@ -580,11 +588,18 @@ impl Core {
             Err(refusal) => return Dispatched::Done(Response::failure(self.origin_refusal(&refusal))),
         };
         self.ensure_origin_catalog(window);
-        self.read_origin_evidence();
-        let dispatched = self.begin_operation(request, op_id, Some(window));
-        self.read_origin_evidence();
-        self.refresh_origin_catalog(window);
-        dispatched
+        let (request, op_id) = (request.clone(), op_id.to_owned());
+        let wanted = self.request_origin_read();
+        read::after_origin_read(self, wanted, move |core| {
+            let dispatched = core.begin_operation(&request, &op_id, Some(window));
+            read::then(core, dispatched, move |core, response| {
+                let wanted = core.request_origin_read();
+                read::after_origin_read(core, wanted, move |core| {
+                    core.refresh_origin_catalog(window);
+                    Dispatched::Done(response)
+                })
+            })
+        })
     }
 
     /// `catalog.op` on a desktop app: the receipt in the catalog of the window `window` names.
@@ -622,10 +637,17 @@ impl Core {
         args.panes = None;
         args.scratch = None;
         args.window = Some(uuid_string(window));
-        if CREATIONS.contains(&request.cmd) {
+        let creation = CREATIONS.contains(&request.cmd);
+        if creation {
             args.no_select = Some(true);
         }
         plain.args = Some(args);
+        if creation {
+            let dispatched = self.begin_plain(&plain);
+            return read::then(self, dispatched, move |core, response| {
+                read::wait_origin_eligible(core, window, response)
+            });
+        }
         match request.cmd {
             Command::Session(SessionCmd::Undo) => Dispatched::Done(self.origin_undo(&plain, window)),
             Command::Recent(RecentCmd::Open) => Dispatched::Done(self.origin_recent_open(&plain, window)),
@@ -713,13 +735,9 @@ impl Core {
             );
         }
         let rows = |core: &Self| -> BTreeSet<Uuid> {
-            core.library.store(window).map_or_else(BTreeSet::new, |store| {
-                store
-                    .workspaces()
-                    .iter()
-                    .flat_map(|workspace| workspace.sessions.iter().map(Session::id))
-                    .collect()
-            })
+            core.library
+                .store(window)
+                .map_or_else(BTreeSet::new, |store| store.sessions().map(Session::id).collect())
         };
         let before = rows(self);
         let mark = self.library.store_mut(window).map(AppStore::selection_mark);
@@ -756,6 +774,15 @@ impl Core {
         }
         Response::success()
     }
+}
+
+/// Ends a viewer's stream with `reason`, for good when `r#final`.
+fn refuse_stream(channel: &Rc<dyn LineChannel>, reason: &str, r#final: bool) {
+    let frame = CatalogFrame::Refused {
+        reason: reason.to_owned(),
+        r#final,
+    };
+    ChannelSink(Rc::clone(channel)).offer_final(&frame);
 }
 
 fn result_response(result: &ControlResult) -> Response {

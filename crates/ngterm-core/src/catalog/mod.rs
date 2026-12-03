@@ -89,7 +89,11 @@ impl CatalogSink for ChannelSink {
         match frames::encode(frame) {
             Ok(mut line) => {
                 line.pop();
-                self.0.send_final(line)
+                let sent = self.0.send_final(line);
+                if !sent {
+                    self.0.shutdown();
+                }
+                sent
             }
             Err(error) => {
                 tracing::error!(%error, "closing a catalog stream on an unsendable frame");
@@ -487,6 +491,14 @@ impl Core {
         {
             served.hub.unsubscribe(subscriber);
         }
+    }
+
+    /// Stream `serial`'s connection, while it is open.
+    fn catalog_stream_channel(&self, serial: u64) -> Option<Rc<dyn LineChannel>> {
+        self.catalog
+            .streams
+            .get(&serial)
+            .map(|stream| Rc::clone(&stream.channel))
     }
 
     /// Stream `serial`'s hello deadline passed: one that sent none is closed.

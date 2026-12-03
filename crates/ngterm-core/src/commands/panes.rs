@@ -95,10 +95,12 @@ impl Core {
         };
         let last = !(found.surface.is_present() && found.split_surface.is_present());
         match found.pane_role_for_token(token) {
-            Some(StatusPane::Left | StatusPane::Right) if last => self
-                .library_mut()
-                .store_for_session_mut(session)
-                .is_some_and(|store| store.mark_session_ended(session)),
+            Some(StatusPane::Left | StatusPane::Right) if last => {
+                self.origin_panes_changed();
+                self.library_mut()
+                    .store_for_session_mut(session)
+                    .is_some_and(|store| store.mark_session_ended(session))
+            }
             Some(_) => self.pane_exited(session, token),
             None => false,
         }
@@ -182,7 +184,7 @@ impl Core {
         if let PaneReport::Title(title) = report
             && let Some(notice) = crate::live::lead::LeadNotice::parse(title)
         {
-            self.origin_pane_attached();
+            self.origin_panes_changed();
             return self.lead_reported(session, token, &notice);
         }
         // a remote pane's attach wrapper reports a lost connection the same way

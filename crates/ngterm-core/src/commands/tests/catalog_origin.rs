@@ -3,9 +3,11 @@
 //! the hello's window, the rows once their panes run, operations run in their window, and its own Recent Closed.
 
 use std::rc::Rc;
+use std::sync::{Arc, Mutex};
 
+use ngterm_host::fakes::FakeProcessLauncher;
 use ngterm_proto::command::{CatalogCmd, RecentCmd, SessionCmd, WindowCmd, WorkspaceCmd};
-use ngterm_proto::{Args, CatalogReceipt, Command, Response};
+use ngterm_proto::{Args, CatalogReceipt, Command, Request, Response};
 use uuid::Uuid;
 
 use super::catalog_receipts::receipt_of;
@@ -17,7 +19,9 @@ use crate::catalog::operations::outcome;
 use crate::commands::panes::PaneReport;
 use crate::live::daemon_name;
 use crate::live::lead::LeadNotice;
+use crate::model::Session;
 use crate::persist::RestoreMode;
+use crate::{CoreTask, Dispatched, ProcessHost};
 
 const HOST: &str = "box";
 
@@ -128,7 +132,9 @@ fn a_listed_row_whose_pane_stops_keeps_it_held_and_ends() {
         Lifecycle::Live
     );
     let _ = ngterm_host::SessionHost::kill(&*live.host, &daemon_name(live.left), true);
-    live.fixture.core.read_origin_evidence();
+    // the pane stops at a held exit, which rereads the panes on the next commit
+    let _ = live.fixture.core.pane_held(live.session, &wire(live.left));
+    let _ = live.fixture.core.commit();
     let snapshot = live.fixture.core.origin_source(live.fixture.window).unwrap();
     let row = entry(&snapshot, live.session);
     assert_eq!(row.panes[0].held, Some(true));
@@ -485,15 +491,17 @@ fn version_advertises_the_window_catalog_and_whether_live_sessions_run() {
     assert!(version.result.unwrap().get("macCatalog").is_none());
 }
 
-/// Upstream's `testASubscribeWhosePaneReadFailsIsRefusedForARetry`.
+/// Upstream's `testASubscribeWhosePaneReadFailsIsRefusedForARetry`: the read runs at the hello, so the stream is
+/// refused for the viewer to retry.
 #[test]
 fn a_subscribe_whose_pane_read_fails_is_refused() {
     let mut live = origin(0);
     live.host.fail_list("down");
-    let subscribe = live
-        .fixture
-        .send(Command::Catalog(CatalogCmd::Subscribe), None, Args::default());
-    assert_eq!(subscribe.error.as_deref(), Some("box could not list its sessions"));
+    let stream = subscribed(&mut live);
+    assert_eq!(
+        refusal(&stream),
+        Some(("box could not list its sessions".to_owned(), false))
+    );
 }
 
 /// A core serving no catalog refuses an operation id before the command runs.
@@ -525,7 +533,7 @@ fn a_restarting_pane_stays_running_and_a_confirmed_one_is_listed_at_once() {
     let _ = ngterm_host::SessionHost::kill(&*live.host, &daemon, true);
     let token = wire(live.left);
     live.fixture.core.live.restarting.lock().unwrap().insert(token.clone());
-    live.fixture.core.read_origin_evidence();
+    live.fixture.core.request_origin_read();
     let held = |live: &mut Live| {
         let snapshot = live.fixture.core.origin_source(window).unwrap();
         entry(&snapshot, live.session).panes[0].held
@@ -533,7 +541,7 @@ fn a_restarting_pane_stays_running_and_a_confirmed_one_is_listed_at_once() {
     assert_eq!(held(&mut live), None, "the restart holds the pane running");
 
     live.fixture.core.live.restarting.lock().unwrap().remove(&token);
-    live.fixture.core.read_origin_evidence();
+    live.fixture.core.request_origin_read();
     assert_eq!(held(&mut live), Some(true));
     live.fixture.core.publish_respawn(live.session, daemon);
     assert_eq!(
@@ -554,7 +562,7 @@ fn a_running_scratch_is_listed_and_pins_the_rows_operations() {
         .unwrap()
         .live_scratch_identity = Some(scratch);
     run(&live, scratch);
-    live.fixture.core.read_origin_evidence();
+    live.fixture.core.request_origin_read();
     let snapshot = live.fixture.core.origin_source(live.fixture.window).unwrap();
     let listed = entry(&snapshot, live.session)
         .fields
@@ -616,4 +624,284 @@ fn a_windows_receipts_are_kept_in_its_own_file() {
     ));
     let written = std::fs::read_to_string(&file).unwrap();
     assert!(written.contains("op-kept-on-disk"), "{written}");
+}
+
+/// A request with an operation id and this run's epoch for the fixture's window.
+fn operation(live: &Live, cmd: Command, target: Option<&str>, op: &str) -> Request {
+    Request {
+        cmd,
+        target: target.map(str::to_owned),
+        args: Some(args(|a| {
+            a.op_id = Some(op.to_owned());
+            a.epoch = Some(epoch(live));
+            a.window = Some(wire(live.fixture.window));
+        })),
+    }
+}
+
+/// Upstream's `waitOriginEligible`: a viewer's new session waits for its pane to run, so its receipt is `applied` at
+/// the revision that lists the row.
+#[test]
+fn a_viewers_new_session_is_applied_once_its_pane_runs() {
+    let mut live = origin(0);
+    let before: Vec<Uuid> = live.fixture.store().sessions().map(Session::id).collect();
+    let request = operation(&live, Command::Session(SessionCmd::New), None, "op-new");
+    let Dispatched::Pending { resume, .. } = live.fixture.core.begin(&request) else {
+        panic!("the creation answered before its pane ran")
+    };
+    let made = live
+        .fixture
+        .store()
+        .sessions()
+        .find(|session| !before.contains(&session.id()))
+        .expect("the new row");
+    let (made, pane) = (made.id(), made.pane_identity);
+    run(&live, pane);
+    let resumed = resume(&mut live.fixture.core);
+    let response = resumed.finish_now(&mut live.fixture.core);
+    assert_eq!(outcome_of(&response).as_deref(), Some(outcome::APPLIED), "{response:?}");
+    assert_eq!(answered_id(&response), Some(made));
+    let listed = live.fixture.core.origin_source(live.fixture.window).unwrap();
+    assert!(listed.session(made).is_some());
+}
+
+/// A viewer's new session whose pane never runs gives up after the bound: its receipt is `noop`.
+#[test]
+fn a_viewers_new_session_whose_pane_never_runs_is_a_noop() {
+    let mut live = origin(0);
+    let made = operate(
+        &mut live,
+        Command::Session(SessionCmd::New),
+        None,
+        Args::default(),
+        "op-new",
+    );
+    assert!(made.ok, "{made:?}");
+    assert_eq!(outcome_of(&made).as_deref(), Some(outcome::NOOP));
+}
+
+type Posted = Arc<Mutex<Vec<CoreTask>>>;
+
+/// Gives the core a way back onto the main loop that queues each task, so a read runs on its worker.
+fn posting(live: &mut Live) -> Posted {
+    let posted: Posted = Arc::default();
+    let queue = Arc::clone(&posted);
+    live.fixture.core.set_process_host(ProcessHost {
+        launcher: Arc::new(FakeProcessLauncher::new()),
+        poster: Arc::new(move |task| queue.lock().unwrap().push(task)),
+        socket: "/tmp/ngterm-test.sock".to_owned(),
+        cli_dir: None,
+        path: None,
+    });
+    posted
+}
+
+/// Runs the tasks the worker posted, waiting for the first.
+fn land(live: &mut Live, posted: &Posted) {
+    let deadline = std::time::Instant::now() + std::time::Duration::from_secs(10);
+    while posted.lock().unwrap().is_empty() {
+        assert!(std::time::Instant::now() < deadline, "no read landed");
+        std::thread::sleep(std::time::Duration::from_millis(5));
+    }
+    let tasks = std::mem::take(&mut *posted.lock().unwrap());
+    for task in tasks {
+        task(&mut live.fixture.core);
+    }
+}
+
+/// Upstream reads which panes run off the main actor: a hello waits for its read, and a commit only asks for one.
+#[test]
+fn reads_of_the_running_panes_land_through_the_main_loop() {
+    let mut live = origin(1);
+    let posted = posting(&mut live);
+    let stream = subscribed(&mut live);
+    assert!(stream.frames().is_empty(), "the hello waits for its read");
+    land(&mut live, &posted);
+    assert!(entry(&stream.snapshot(), live.session).panes[0].held.is_none());
+
+    let waiting = live.fixture.sessions[1];
+    let pane = live.fixture.store().session(waiting).unwrap().pane_identity;
+    run(&live, pane);
+    live.fixture.core.origin_panes_changed();
+    let _ = live.fixture.core.commit();
+    let listed = |live: &mut Live| {
+        let snapshot = live.fixture.core.origin_source(live.fixture.window).unwrap();
+        snapshot.session(waiting).is_some()
+    };
+    assert!(!listed(&mut live), "the commit did not read in place");
+    land(&mut live, &posted);
+    assert!(listed(&mut live));
+}
+
+/// A failed read is not retried on each commit: the next one waits for the window's panes to change.
+#[test]
+fn a_failed_read_is_not_retried_on_each_commit() {
+    let mut live = origin(0);
+    let _stream = subscribed(&mut live);
+    live.host.fail_list("down");
+    live.fixture.core.origin_panes_changed();
+    let _ = live.fixture.core.commit();
+    let landed = live.fixture.core.request_origin_read();
+    let _ = live.fixture.core.commit();
+    let _ = live.fixture.core.commit();
+    assert!(!live.fixture.core.origin_read_landed_by(landed + 1));
+}
+
+/// Upstream's `testConvertingFromAnotherMacLeavesTheOriginSelectionAlone`.
+#[test]
+fn a_conversion_from_a_viewer_leaves_the_selection_and_focus_alone() {
+    let mut live = origin(1);
+    let other = live.fixture.sessions[1];
+    run(&live, live.fixture.store().session(other).unwrap().pane_identity);
+    live.fixture.store_mut().unwrap().select_session(Some(other));
+    live.fixture.core.clear_pane_focus_requests();
+    let target = wire(live.session);
+    let convert = operate(
+        &mut live,
+        Command::Session(SessionCmd::CompanionConvert),
+        Some(&target),
+        Args::default(),
+        "op-convert",
+    );
+    assert!(convert.ok, "{convert:?}");
+    assert!(
+        live.fixture
+            .store()
+            .session(live.session)
+            .unwrap()
+            .parent_id()
+            .is_some()
+    );
+    assert_eq!(live.fixture.selected(), Some(other));
+    assert!(!live.fixture.core.pane_focus_requested(live.session));
+}
+
+/// Upstream's `testClearFlaggedFromAnotherMacClearsTheWindowsFlags`: `session.flag --mode clear` names no row.
+#[test]
+fn clear_flagged_from_a_viewer_clears_the_windows_flags() {
+    let mut live = origin(0);
+    let target = wire(live.session);
+    let flag = operate(
+        &mut live,
+        Command::Session(SessionCmd::Flag),
+        Some(&target),
+        args(|a| a.mode = Some("on".into())),
+        "op-flag",
+    );
+    assert!(flag.ok, "{flag:?}");
+    assert!(live.fixture.store().session(live.session).unwrap().flagged);
+    let clear = operate(
+        &mut live,
+        Command::Session(SessionCmd::Flag),
+        None,
+        args(|a| a.mode = Some("clear".into())),
+        "op-clear",
+    );
+    assert_eq!(outcome_of(&clear).as_deref(), Some(outcome::APPLIED), "{clear:?}");
+    assert!(!live.fixture.store().session(live.session).unwrap().flagged);
+}
+
+/// Upstream's `testClosingTheWindowEndsItsStreamAndReopeningKeepsItsReceipts` (the reopen): a repeated operation id
+/// answers its receipt without running again.
+#[test]
+fn reopening_a_window_keeps_its_receipts() {
+    let mut live = origin(0);
+    let window = live.fixture.window;
+    let _other = live.fixture.core.library_mut().new_window(Some("other"));
+    let target = wire(live.session);
+    let rename = || args(|a| a.name = Some("renamed".into()));
+    let first = operate(
+        &mut live,
+        Command::Session(SessionCmd::Rename),
+        Some(&target),
+        rename(),
+        "op-once",
+    );
+    assert_eq!(outcome_of(&first).as_deref(), Some(outcome::APPLIED), "{first:?}");
+    let close = live
+        .fixture
+        .send(Command::Window(WindowCmd::Close), Some(&wire(window)), Args::default());
+    assert!(close.ok, "{close:?}");
+    let _ = live.fixture.core.commit();
+    let blank = live.fixture.core.library().blank_store();
+    live.fixture.core.library_mut().open_window(window, blank);
+    let again = operate(
+        &mut live,
+        Command::Session(SessionCmd::Rename),
+        Some(&target),
+        rename(),
+        "op-once",
+    );
+    assert_eq!(receipt_of(&again), receipt_of(&first));
+}
+
+fn receipts_file(directory: &std::path::Path, window: Uuid) -> std::path::PathBuf {
+    directory.join(format!("catalog-operations-{}.json", wire(window)))
+}
+
+/// Upstream keeps a window's receipts in its snapshot: a deleted window takes its receipts file with it and ends its
+/// streams.
+#[test]
+fn deleting_a_window_removes_its_receipts_file() {
+    let state = tempfile::tempdir().unwrap();
+    let mut live = live_with(0, RestoreMode::Live);
+    live.fixture
+        .core
+        .serve_origin_windows(HOST.to_owned(), Some(state.path()));
+    run(&live, live.left);
+    let window = live.fixture.window;
+    let name = live.fixture.core.library().window_name(Some(window));
+    let _other = live.fixture.core.library_mut().new_window(Some("other"));
+    let stream = subscribed(&mut live);
+    let target = wire(live.session);
+    let rename = operate(
+        &mut live,
+        Command::Session(SessionCmd::Rename),
+        Some(&target),
+        args(|a| a.name = Some("renamed".into())),
+        "op-gone",
+    );
+    assert!(rename.ok, "{rename:?}");
+    assert!(receipts_file(state.path(), window).exists());
+    let delete = live
+        .fixture
+        .send(Command::Window(WindowCmd::Delete), Some(&wire(window)), Args::default());
+    assert!(delete.ok, "{delete:?}");
+    let _ = live.fixture.core.commit();
+    assert!(!receipts_file(state.path(), window).exists());
+    assert_eq!(
+        refusal(&stream),
+        Some((format!("window {name} is closed on box"), false))
+    );
+    assert!(live.fixture.core.save_waiting_operations());
+    assert!(!receipts_file(state.path(), window).exists());
+}
+
+/// A closed window's table is never written, not even by the quit's write of the waiting tables.
+#[test]
+fn a_closed_windows_receipts_are_not_written() {
+    let state = tempfile::tempdir().unwrap();
+    let mut live = live_with(0, RestoreMode::Live);
+    live.fixture
+        .core
+        .serve_origin_windows(HOST.to_owned(), Some(state.path()));
+    run(&live, live.left);
+    let window = live.fixture.window;
+    let _other = live.fixture.core.library_mut().new_window(Some("other"));
+    let target = wire(live.session);
+    let _ = operate(
+        &mut live,
+        Command::Session(SessionCmd::Rename),
+        Some(&target),
+        args(|a| a.name = Some("renamed".into())),
+        "op-closed",
+    );
+    std::fs::remove_file(receipts_file(state.path(), window)).unwrap();
+    let close = live
+        .fixture
+        .send(Command::Window(WindowCmd::Close), Some(&wire(window)), Args::default());
+    assert!(close.ok, "{close:?}");
+    live.fixture.core.catalog.windows.get_mut(&window).unwrap().unsaved = true;
+    assert!(live.fixture.core.save_waiting_operations());
+    assert!(!receipts_file(state.path(), window).exists());
 }

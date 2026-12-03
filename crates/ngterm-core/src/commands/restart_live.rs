@@ -102,7 +102,8 @@ fn find_old_shell(core: &mut Core, job: Job, deadline: Instant) -> Dispatched {
     match old {
         Some(old) => {
             let guard = RestartGuard::new(core, job.token.clone());
-            hold_restart(end_old_shell(core, job, old), guard)
+            let ending = end_old_shell(core, job, old);
+            hold_restart(core, ending, guard)
         }
         None if Instant::now() < deadline => later(move |core| find_old_shell(core, job, deadline)),
         None => failure("the pane's shell is not running"),
@@ -135,15 +136,21 @@ impl Drop for RestartGuard {
     }
 }
 
-fn hold_restart(dispatched: Dispatched, guard: RestartGuard) -> Dispatched {
+/// Holds the restart until its last step answers; its end rereads which panes run (upstream's
+/// `releaseOriginRestart`).
+fn hold_restart(core: &mut Core, dispatched: Dispatched, guard: RestartGuard) -> Dispatched {
     match dispatched {
         Dispatched::Done(response) => {
             drop(guard);
+            core.origin_panes_changed();
             Dispatched::Done(response)
         }
         Dispatched::Pending { after, resume } => Dispatched::Pending {
             after,
-            resume: Box::new(move |core| hold_restart(resume(core), guard)),
+            resume: Box::new(move |core| {
+                let next = resume(core);
+                hold_restart(core, next, guard)
+            }),
         },
     }
 }
@@ -461,7 +468,7 @@ mod tests {
         assert!(!waiter.finish_now(&mut core).ok);
         assert!(core.live.restarting.lock().unwrap().contains(&job().token));
         let observed = await_new_shell(&mut core, job(), 100, None, expired);
-        let observed = hold_restart(observed, guard);
+        let observed = hold_restart(&mut core, observed, guard);
         assert!(!observed.finish_now(&mut core).ok);
         assert!(core.live.restarting.lock().unwrap().is_empty());
     }

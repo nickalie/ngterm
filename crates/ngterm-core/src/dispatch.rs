@@ -205,8 +205,8 @@ struct TreeResult {
 /// syntax error; upstream's socket answers it for a line that is not JSON at all.
 const NOT_JSON: &str = "The given data was not valid JSON.";
 
-/// The refusal of a command sent with an operation id (upstream's dispatcher, naming this build's headless server:
-/// conformance/docs/rust-build.md > Other strings of the build's own). Only that server keeps receipts.
+/// The refusal of a command sent with an operation id by a core that keeps no receipts (upstream's dispatcher, naming
+/// this build: conformance/docs/rust-build.md > Other strings of the build's own).
 pub const OPERATION_RECEIPTS_ERROR: &str = "operation receipts are not taken by this ngterm";
 
 /// Whether a frontend settles and syncs its windows after a request of `cmd`. The polls an idle follower repeats
@@ -508,12 +508,19 @@ impl Core {
 
     /// Removes window `id` for good, its file deleted; keeps the last window. Commit afterwards.
     pub(crate) fn remove_window(&mut self, id: Uuid) {
+        let name = self
+            .library
+            .windows()
+            .iter()
+            .find(|info| info.id == id)
+            .map(|info| info.name.clone());
         match self.persistence.as_mut() {
             Some(persistence) => persistence.remove_window(&mut self.library, id),
             None => self.library.remove_window(id),
         }
         if !self.library.windows().iter().any(|info| info.id == id) {
             self.window_states.remove(&id);
+            self.forget_origin_window(id, name.unwrap_or_default());
         }
     }
 

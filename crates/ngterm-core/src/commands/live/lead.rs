@@ -155,6 +155,7 @@ impl Core {
     /// origin removed closes now ([`Core::remote_pane_held`]). Whether the tree changed.
     pub fn pane_held(&mut self, session: Uuid, token: &str) -> bool {
         let stopped = Uuid::parse_str(token).is_ok_and(|identity| self.live.leads.forget(identity));
+        self.origin_panes_changed();
         if stopped {
             self.live.leaders.borrow_mut().note_lifecycle_change();
         }

@@ -19,11 +19,7 @@ pub(crate) fn dispatch(core: &mut Core, cmd: CatalogCmd, request: &Request) -> R
         return Err(refusal(cmd, request));
     }
     match cmd {
-        CatalogCmd::Subscribe if core.serves_catalog() => Ok(Response::success()),
-        CatalogCmd::Subscribe => core
-            .origin_subscribe()
-            .map(|()| Response::success())
-            .map_err(ControlError::rejected),
+        CatalogCmd::Subscribe => Ok(Response::success()),
         CatalogCmd::Op => {
             check_op_args(request).map_err(ControlError::rejected)?;
             let op_id = request.target.as_deref().and_then(trimmed_or_none).unwrap_or_default();

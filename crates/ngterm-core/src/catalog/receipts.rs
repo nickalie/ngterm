@@ -269,8 +269,10 @@ impl Core {
         saved
     }
 
+    /// A closed or deleted window's table waits in memory: it is never written while the window is not open.
     fn save_waiting_operations_of(&mut self, key: CatalogKey) -> bool {
-        let Some(served) = self.catalog.get_mut(key) else {
+        let closed = key.is_some_and(|window| !self.library.is_open(window));
+        let Some(served) = self.catalog.get_mut(key).filter(|_| !closed) else {
             return true;
         };
         if served.windows_unsaved {

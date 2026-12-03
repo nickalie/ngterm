@@ -47,17 +47,19 @@ impl AppStore {
             return;
         }
         self.selected_session_id = mark.selected;
-        let rows: HashSet<Uuid> = self
-            .workspaces
-            .iter()
-            .flat_map(|workspace| workspace.sessions.iter().map(super::Session::id))
-            .collect();
+        let revealed = self.fresh_workspace_id.filter(|id| mark.fresh != Some(*id));
+        let rows: HashSet<Uuid> = self.sessions().map(super::Session::id).collect();
         let workspaces: HashSet<Uuid> = self.workspaces.iter().map(super::Workspace::id).collect();
         self.sidebar_selection_raw = mark.sidebar.into_iter().filter(|id| rows.contains(id)).collect();
+        // a workspace the body brought back (undo, Recent Closed) keeps its focus mark; only a new one's reveal goes
+        let kept = std::mem::take(&mut self.focus.ids)
+            .into_iter()
+            .filter(|id| Some(*id) != revealed);
         self.focus.ids = mark
             .focus
             .ids
             .into_iter()
+            .chain(kept)
             .filter(|id| workspaces.contains(id))
             .collect();
         self.focus.enabled = mark.focus.enabled && !self.focus.ids.is_empty();
@@ -113,6 +115,20 @@ mod tests {
         });
         assert!(store.focus().enabled());
         assert_eq!(store.fresh_workspace_id, Some(fresh));
+    }
+
+    /// A workspace the change marked focused, as an undo or a Recent Closed reopen does, keeps its mark.
+    #[test]
+    fn a_focus_mark_the_change_made_stays() {
+        let mut store = AppStore::new();
+        let workspace = store.add_workspace("w");
+        let back = store.add_workspace("back");
+        store.set_focus_membership(workspace, true);
+        store.set_focus_enabled(true);
+        store.preserving_selection(|store| store.set_focus_membership(back, true));
+        assert!(store.focus().ids().contains(&back));
+        assert!(store.focus().ids().contains(&workspace));
+        assert!(store.focus().enabled());
     }
 
     /// Closing the selected row from another machine keeps the reselection the close made.
