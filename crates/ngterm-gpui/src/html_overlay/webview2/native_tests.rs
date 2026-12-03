@@ -3,11 +3,12 @@
 use std::os::windows::fs::OpenOptionsExt as _;
 use std::time::{Duration, Instant};
 
-use windows_sys::Win32::Foundation::HWND;
+use windows_sys::Win32::Foundation::{HWND, LPARAM, LRESULT, WPARAM};
 use windows_sys::Win32::System::Com::{COINIT_APARTMENTTHREADED, CoInitializeEx, CoUninitialize};
 use windows_sys::Win32::UI::Input::KeyboardAndMouse::{GetFocus, SetFocus};
 use windows_sys::Win32::UI::WindowsAndMessaging::{
-    DestroyWindow, DispatchMessageW, KillTimer, MSG, PM_REMOVE, PeekMessageW, SetTimer, TranslateMessage,
+    CreateWindowExW, DefWindowProcW, DestroyWindow, DispatchMessageW, HWND_MESSAGE, MSG, PM_REMOVE, PeekMessageW,
+    PostMessageW, RegisterClassW, TranslateMessage, WM_APP, WNDCLASSW,
 };
 
 use super::*;
@@ -127,9 +128,9 @@ fn last_page_child() {
     let before = unsafe { GetFocus() };
     assert_eq!(before, focused);
     let native = Native::create(&first).unwrap();
-    // SAFETY: a thread timer that the anchor's make dispatches while it pumps this thread's messages.
-    let timer = unsafe { SetTimer(std::ptr::null_mut(), 0, 0, Some(record_anchoring)) };
-    assert_ne!(timer, 0);
+    let probe = anchoring_probe();
+    // SAFETY: posts to the probe window of this thread; the anchor's make dispatches it before WebView2's answer.
+    assert_ne!(unsafe { PostMessageW(probe, WM_APP, 0, 0) }, 0);
     native.keep_profile();
     assert_eq!(
         ANCHORED_WHILE_MADE.take(),
@@ -164,6 +165,8 @@ fn last_page_child() {
     drop(next);
     drop((first, second, environment));
     drop(ANCHOR.take());
+    // SAFETY: destroys only the probe window made above, on its own thread.
+    assert_ne!(unsafe { DestroyWindow(probe) }, 0);
     // SAFETY: destroy only the hidden parent made above, after all child web views were dropped.
     let destroyed = unsafe { DestroyWindow(std::ptr::with_exposed_provenance_mut(parent.cast_unsigned())) };
     assert_ne!(destroyed, 0);
@@ -177,14 +180,54 @@ fn last_page_child() {
 }
 
 thread_local! {
-    /// Whether the first page's profile counted as anchored when [`record_anchoring`] ran, once it ran.
+    /// Whether the first page's profile counted as anchored before the anchor was kept, when [`record_anchoring`] ran.
     static ANCHORED_WHILE_MADE: std::cell::Cell<Option<bool>> = const { std::cell::Cell::new(None) };
 }
 
-unsafe extern "system" fn record_anchoring(_: HWND, _: u32, timer: usize, _: u32) {
-    // SAFETY: stops this thread's own timer, so it records only once.
-    unsafe { KillTimer(std::ptr::null_mut(), timer) };
-    ANCHORED_WHILE_MADE.set(Some(anchors("coverage")));
+/// A message-only window whose posted [`WM_APP`] runs [`record_anchoring`]. A posted message is retrieved before
+/// `WebView2`'s later answer, so the anchor's make dispatches it on every machine; a `WM_TIMER` comes only when the
+/// queue is empty and the timer is due, which a fast make can finish before.
+fn anchoring_probe() -> HWND {
+    let class: Vec<u16> = "ngterm-anchoring-probe".encode_utf16().chain([0]).collect();
+    // SAFETY: a null name asks for this executable's module, which lives as long as the process.
+    let instance = unsafe { windows_sys::Win32::System::LibraryLoader::GetModuleHandleW(std::ptr::null()) };
+    let description = WNDCLASSW {
+        lpfnWndProc: Some(record_anchoring),
+        hInstance: instance,
+        lpszClassName: class.as_ptr(),
+        // SAFETY: WNDCLASSW is plain data, valid zeroed (no icon, cursor, brush or menu).
+        ..unsafe { std::mem::zeroed() }
+    };
+    // SAFETY: `description` and the class name it points to live through the call.
+    assert_ne!(unsafe { RegisterClassW(&raw const description) }, 0);
+    // SAFETY: the class registered above; a message-only window with no menu or data.
+    let probe = unsafe {
+        CreateWindowExW(
+            0,
+            class.as_ptr(),
+            std::ptr::null(),
+            0,
+            0,
+            0,
+            0,
+            0,
+            HWND_MESSAGE,
+            std::ptr::null_mut(),
+            instance,
+            std::ptr::null(),
+        )
+    };
+    assert!(!probe.is_null());
+    probe
+}
+
+unsafe extern "system" fn record_anchoring(window: HWND, message: u32, wparam: WPARAM, lparam: LPARAM) -> LRESULT {
+    if message == WM_APP {
+        ANCHORED_WHILE_MADE.set(Some(anchors("coverage") && ANCHOR.with_borrow(Option::is_none)));
+        return 0;
+    }
+    // SAFETY: the arguments Windows passed this window procedure.
+    unsafe { DefWindowProcW(window, message, wparam, lparam) }
 }
 
 fn browser_pid(native: &Native) -> u32 {
