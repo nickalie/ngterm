@@ -1,7 +1,10 @@
 package com.nickalie.ngterm.android.data
 
+import androidx.datastore.core.DataStore
 import androidx.datastore.preferences.core.PreferenceDataStoreFactory
+import androidx.datastore.preferences.core.Preferences
 import androidx.datastore.preferences.core.edit
+import androidx.datastore.preferences.core.emptyPreferences
 import androidx.datastore.preferences.core.stringPreferencesKey
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import com.nickalie.ngterm.android.keepSessionsCollapsed
@@ -9,13 +12,19 @@ import com.nickalie.ngterm.android.showSessions
 import com.nickalie.ngterm.android.testStore
 import com.nickalie.ngterm.core.ffi.CollapsedSession
 import com.nickalie.ngterm.core.ffi.ListedSession
+import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.cancelAndJoin
+import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.flow.flow
 import kotlinx.coroutines.job
+import kotlinx.coroutines.joinAll
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.runBlocking
+import kotlinx.coroutines.yield
 import org.junit.Assert.assertEquals
 import org.junit.Rule
 import org.junit.Test
@@ -69,6 +78,33 @@ class SessionListTest {
             assertEquals(emptyList<CollapsedSession>(), list.collapsed.first())
             list.collapse(SessionKey("m1", "s1"), collapsed = true)
             assertEquals(listOf(CollapsedSession("m1", "s1")), list.collapsed.first())
+        }
+
+    @Test
+    fun twoTogglesDuringTheFirstReadBothShow() =
+        runBlocking {
+            val read = CompletableDeferred<Unit>()
+            val slow =
+                object : DataStore<Preferences> {
+                    override val data: Flow<Preferences> =
+                        flow {
+                            read.await()
+                            emit(emptyPreferences())
+                        }
+
+                    override suspend fun updateData(transform: suspend (t: Preferences) -> Preferences) =
+                        transform(emptyPreferences())
+                }
+            val list = SessionList(slow, ::showSessions, ::keepSessionsCollapsed)
+            val toggles =
+                listOf("s1", "s2").map { launch { list.collapse(SessionKey("m1", it), collapsed = true) } }
+            yield()
+            read.complete(Unit)
+            toggles.joinAll()
+            assertEquals(
+                listOf(CollapsedSession("m1", "s1"), CollapsedSession("m1", "s2")),
+                list.collapsed.first(),
+            )
         }
 
     @Test

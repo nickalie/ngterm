@@ -634,8 +634,8 @@ compact: the selected pane alone                regular: the origin's split
   status; the session view says the context) as the tree a machine's sessions shows, kept to what is attached: in the
   machine's order by family, a companion indented once more under its attached parent with "Companion of …" as its
   line. A companion whose parent isn't attached keeps that line but stands at the sessions' own indent, so it never
-  reads as another session's; there is nothing to expand or collapse. The one shown is marked with a checkmark in the
-  tint (the list selects nothing meanwhile: a selection it draws grey once the session has the focus would leave the
+  reads as another session's; a parent with attached companions has their `CompanionsToggle` (Machines, above). The
+  one shown is marked with a checkmark in the tint (the list selects nothing meanwhile: a selection it draws grey once the session has the focus would leave the
   machine's colored text under 4.5:1). A compact width's machines list shows the same rows under each machine, so a phone sees every
   attached session in one place, as Android's Sessions destination shows them.
 - **Selection and the keyboard:** one keyboard serves every pane; the selected pane is the only one anything typed

@@ -143,6 +143,19 @@ class SessionsBodyTest {
     }
 
     @Test
+    fun aFamilyWhoseHiddenCompanionIsAttachedStaysUnderAttached() {
+        val listed = listOf(fakeSession("s1"), fakeSession("s2", parent = "s1"), fakeSession("s3"))
+        val shown =
+            listOf(
+                ShownSession("s1", 1u, collapsed = true, collapsible = true),
+                ShownSession("s3", 0u, collapsed = false, collapsible = false),
+            )
+        val body = sessions(listed = listed, attached = setOf("s2")).copy(shown = shown).body() as SessionsBody.Sessions
+        assertEquals(listOf("s1"), body.attached.map { it.session.id })
+        assertEquals(listOf("s3"), body.others.map { it.session.id })
+    }
+
+    @Test
     fun aSearchThatLeavesNoRowSaysWhatItLookedFor() {
         val listed = listOf(fakeSession("s1"))
         val body = sessions(listed = listed, failure = "no answer").copy(query = "zzz", shown = emptyList()).body()

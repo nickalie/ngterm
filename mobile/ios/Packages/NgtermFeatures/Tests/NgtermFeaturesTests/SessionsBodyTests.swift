@@ -171,4 +171,32 @@ internal struct SessionsBodyTests {
         state.filter = SessionsFilter(query: "zzz", rows: [])
         #expect(SessionsBody(state) == .noMatch(query: "zzz", failure: nil))
     }
+
+    @Test("a family whose hidden companion is attached stays under Attached")
+    internal func hiddenAttachedCompanion() {
+        let listed = [
+            fakeSession(id: "s1", name: "api"),
+            fakeSession(id: "s2", name: "review", parent: "s1"),
+            fakeSession(id: "s3", name: "web"),
+        ]
+        var state = MachineSessions(
+            machine: TestGraph.machine(keyId: "k1"),
+            link: .connected,
+            isListed: true,
+            sessions: listed,
+            failure: nil,
+            attached: ["s2"],
+            isOffline: false
+        )
+        let rows = shownSessions(
+            machineId: state.machine.id,
+            sessions: listed.map(\.listed),
+            query: "",
+            collapsed: [CollapsedSession(machineId: state.machine.id, sessionId: "s1")]
+        )
+        state.filter = SessionsFilter(query: "", rows: rows)
+        let shown = lines(SessionsBody(state))
+        #expect(shown?.attached.map(\.id) == ["s1"])
+        #expect(shown?.others.map(\.id) == ["s3"])
+    }
 }

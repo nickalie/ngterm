@@ -166,11 +166,14 @@ private fun MachineSessions.lines(listed: List<RemoteSession>): SessionsBody {
             collapsible = row?.collapsible == true,
         )
     }
-    // the search keeps a match's parents, so a family keeps its head
-    val families = families(listed.filter { rows == null || it.id in rows }).map { family -> family.map(line) }
-    if (families.isEmpty()) return SessionsBody.NoMatch(query, failure)
-    val (mine, others) = families.partition { family -> family.any { it.attached } }
-    return SessionsBody.Sessions(mine.flatten(), others.flatten(), failure)
+    // a hidden companion still puts its family under Attached; the search keeps a match's parents
+    val (mine, others) = families(listed).partition { family -> family.any { it.id in attached } }
+    val kept = { part: List<List<RemoteSession>> ->
+        part.flatten().filter { rows == null || it.id in rows }.map(line)
+    }
+    val (keptMine, keptOthers) = kept(mine) to kept(others)
+    if (keptMine.isEmpty() && keptOthers.isEmpty()) return SessionsBody.NoMatch(query, failure)
+    return SessionsBody.Sessions(keptMine, keptOthers, failure)
 }
 
 /** What a machine's sessions screen does, as [SessionsViewModel] and the route do it. */

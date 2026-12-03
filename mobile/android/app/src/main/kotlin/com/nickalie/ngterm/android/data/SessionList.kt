@@ -16,6 +16,7 @@ import kotlinx.coroutines.flow.catch
 import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.map
+import kotlinx.coroutines.flow.update
 import org.json.JSONArray
 import org.json.JSONException
 import org.json.JSONObject
@@ -63,7 +64,9 @@ class SessionList(
         key: SessionKey,
         collapsed: Boolean,
     ) {
-        changed.value = keep(changed.value ?: stored.first(), key.collapsed, collapsed)
+        // read before the update, so a second toggle in the meantime can't lose this one
+        val current = changed.value ?: stored.first()
+        changed.update { keep(it ?: current, key.collapsed, collapsed) }
         try {
             store.edit { prefs ->
                 prefs[COLLAPSED] = encode(keep(decode(prefs[COLLAPSED]), key.collapsed, collapsed))

@@ -80,15 +80,13 @@ public enum SessionsBody: Hashable, Sendable {
         }
         let names = Dictionary(listed.map { ($0.id, $0.name) }) { first, _ in first }
         let rows = state.filter.map { filter in Dictionary(filter.rows.map { ($0.id, $0) }) { first, _ in first } }
-        // the search keeps a match's parents, so a family keeps its head
-        let kept = listed.filter { session in rows.map { $0[session.id] != nil } ?? true }
-        guard !kept.isEmpty else {
-            return .noMatch(query: state.filter?.query ?? "", failure: state.failure)
-        }
         // the machine's own badge, in the title, already says it when every session is that app's
         let ownApp = state.peer?.isForeign == true
-        let families = SessionFamilies.of(kept).map { family in
-            family.map { session in
+        // a hidden companion still puts its family under Attached; the search keeps a match's parents
+        let families = SessionFamilies.of(listed)
+        let isMine = { (family: [RemoteSession]) in family.contains { state.attached.contains($0.id) } }
+        let kept = { (part: [[RemoteSession]]) -> [SessionLine] in
+            part.flatMap(\.self).filter { session in rows.map { $0[session.id] != nil } ?? true }.map { session in
                 let row = rows?[session.id]
                 return SessionLine(
                     session: session,
@@ -105,8 +103,11 @@ public enum SessionsBody: Hashable, Sendable {
                 )
             }
         }
-        let mine = families.filter { family in family.contains(where: \.isAttached) }
-        let others = families.filter { family in !family.contains(where: \.isAttached) }
-        return .sessions(attached: mine.flatMap(\.self), others: others.flatMap(\.self), failure: state.failure)
+        let mine = kept(families.filter(isMine))
+        let others = kept(families.filter { !isMine($0) })
+        guard !mine.isEmpty || !others.isEmpty else {
+            return .noMatch(query: state.filter?.query ?? "", failure: state.failure)
+        }
+        return .sessions(attached: mine, others: others, failure: state.failure)
     }
 }
