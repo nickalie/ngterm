@@ -1722,12 +1722,6 @@ def test_live_pane_commands(cli, live):
     )
 
 
-def _tree_line(cli, sid):
-    """The `ngtermctl tree` line of the session `sid`."""
-    (line,) = (line for line in _ok(cli("tree")).splitlines() if f"[{sid}]" in line)
-    return line
-
-
 @LIVE_IN_ANY_SHELL
 @pytest.mark.covers("cli:live present", "cli:tree")
 def test_live_present_bridges_the_stream(cli, live):

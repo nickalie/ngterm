@@ -9,7 +9,6 @@ import os
 import sys
 
 import pytest
-from agterm_conformance.drivers.base import ElementNotFound
 from agterm_conformance.match import assert_ok, find_session, session_ids
 from agterm_conformance.wait import wait_until
 
@@ -42,11 +41,7 @@ def _row(ui, name):
 
 def _in_row(ui, button, row):
     _, row_y, _, row_height = ui.frame(row)
-    try:
-        _, y, _, height = ui.frame(button, timeout=0)
-    except ElementNotFound:
-        # a snapshot of a + the app dropped as the rows moved: the next poll hovers the row where it is now
-        return False
+    _, y, _, height = ui.frame(button, timeout=0)
     return row_y <= y + height / 2 <= row_y + row_height
 
 
