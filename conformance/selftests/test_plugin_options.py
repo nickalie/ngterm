@@ -244,6 +244,43 @@ def test_the_remote_window_pool_cases_skip_as_a_divergence_without_posix_command
     assert result.ret == pytest.ExitCode.OK
 
 
+def test_on_windows_the_link_click_ui_cases_skip_as_a_divergence_without_posix_command_line(
+    pytester: pytest.Pytester, monkeypatch: pytest.MonkeyPatch, bin_path: Path
+) -> None:
+    windows = Profile(parity_level="999.0.0", capabilities=frozenset({"live-any-shell", "cmd-command-line"}))
+    monkeypatch.setattr(RustAdapter, "profile", property(lambda _: windows))
+    source = Path(__file__).resolve().parents[1] / "tests/ui/test_remote_link_clicks_ui.py"
+    clicks = pytester.makepyfile(test_remote_link_clicks_ui=source.read_text())
+    pytester.makepyfile(
+        test_live_any_shell="""
+        import pytest
+
+        @pytest.mark.requires("live-any-shell")
+        def test_live_any_shell(impl_options):
+            pass
+        """
+    )
+
+    class Windows:
+        @pytest.hookimpl(tryfirst=True)
+        def pytest_pycollect_makemodule(self, module_path: Path, parent: pytest.Collector):
+            if module_path != clicks:
+                return None
+            module = pytest.Module.from_parent(parent, path=module_path)
+            with monkeypatch.context() as patch:
+                patch.setattr("sys.platform", "win32")
+                _ = module.obj
+            return module
+
+    result = pytester.runpytest(
+        "--impl", "rust", "--bin", str(bin_path), "--must-pass", "live-any-shell", "-rs", plugins=[Windows()]
+    )
+    result.assert_outcomes(passed=1, skipped=9)
+    # -rs folds the parametrized cases of each function into one line
+    result.stdout.fnmatch_lines(["*test_remote_link_clicks_ui.py*unsupported: rust lacks posix-command-line*"] * 4)
+    assert result.ret == pytest.ExitCode.OK
+
+
 def test_on_windows_only_the_mirror_cases_that_stop_the_server_skip_and_must_pass_excuses_them(
     pytester: pytest.Pytester, monkeypatch: pytest.MonkeyPatch, bin_path: Path
 ) -> None:
