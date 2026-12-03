@@ -665,6 +665,29 @@ fn a_viewers_new_session_is_applied_once_its_pane_runs() {
     assert!(listed.session(made).is_some());
 }
 
+/// Upstream's `serve` once the operation's store is gone: a creation whose window is deleted while it waits for its
+/// pane is answered as unsaved, not as a bare success.
+#[test]
+fn a_creation_whose_window_is_deleted_while_it_waits_is_unsaved() {
+    let mut live = origin(0);
+    let window = live.fixture.window;
+    let _other = live.fixture.core.library_mut().new_window(Some("other"));
+    let request = operation(&live, Command::Session(SessionCmd::New), None, "op-deleted");
+    let Dispatched::Pending { resume, .. } = live.fixture.core.begin(&request) else {
+        panic!("the creation answered before its pane ran")
+    };
+    let delete = live
+        .fixture
+        .send(Command::Window(WindowCmd::Delete), Some(&wire(window)), Args::default());
+    assert!(delete.ok, "{delete:?}");
+    let response = resume(&mut live.fixture.core).finish_now(&mut live.fixture.core);
+    assert_eq!(
+        response.error.as_deref(),
+        Some("the receipt for operation op-deleted could not be saved; ask catalog.op for it"),
+        "{response:?}"
+    );
+}
+
 /// A viewer's new session whose pane never runs gives up after the bound: its receipt is `noop`.
 #[test]
 fn a_viewers_new_session_whose_pane_never_runs_is_a_noop() {
@@ -960,8 +983,11 @@ fn an_operation_whose_window_goes_during_its_read_is_answered_closed() {
 fn a_listed_rows_lost_last_pane_is_held() {
     let mut live = origin(0);
     let stream = subscribed(&mut live);
+    let _ = live.fixture.core.commit();
     assert!(entry(&stream.snapshot(), live.session).panes[0].held.is_none());
     let _ = ngterm_host::SessionHost::kill(&*live.host, &daemon_name(live.left), true);
+    let _ = live.fixture.core.commit();
+    assert!(entry(&stream.snapshot(), live.session).panes[0].held.is_none());
     let _ = live.fixture.core.pane_lost(live.session, &wire(live.left));
     let _ = live.fixture.core.commit();
     let snapshot = live.fixture.core.origin_source(live.fixture.window).unwrap();
@@ -973,6 +999,7 @@ fn a_listed_rows_lost_last_pane_is_held() {
 fn the_end_of_a_restart_rereads_the_panes() {
     let mut live = origin(0);
     let _stream = subscribed(&mut live);
+    let _ = live.fixture.core.commit();
     let daemon = daemon_name(live.left);
     live.host.set_record(&daemon, Some(1), Some(100), None);
     let request = Request {

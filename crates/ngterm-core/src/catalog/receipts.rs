@@ -411,9 +411,6 @@ impl Core {
         if self.operation_running(key, op_id) {
             return still_running(op_id);
         }
-        if key.is_some_and(|window| !self.library.is_open(window)) {
-            return Response::failure(WINDOW_GONE);
-        }
         let Some(served) = self.catalog.get(key) else {
             return Response::failure(crate::dispatch::OPERATION_RECEIPTS_ERROR);
         };
@@ -457,7 +454,7 @@ fn settle_operation(core: &mut Core, running: &Running, response: Response) -> R
     }
     core.refresh_catalog_of(running.key);
     let Some(position) = core.catalog_position(running.key) else {
-        return response;
+        return unsaved(&running.op_id);
     };
     let receipt = if !response.ok {
         CatalogReceipt {

@@ -626,10 +626,7 @@ impl Core {
 
     /// The refusal of an operation in window `window` decided on what it reaches outside the window.
     pub(crate) fn origin_operation_refusal(&self, request: &Request, window: Uuid) -> Option<String> {
-        let Some(store) = self.library.store(window) else {
-            return Some(super::receipts::WINDOW_GONE.to_owned());
-        };
-        scope_refusal(request, store)
+        scope_refusal(request, self.library.store(window)?)
     }
 
     /// Runs one operation's command in window `window` (upstream's `runOriginOperation`): without its receipt fields,
