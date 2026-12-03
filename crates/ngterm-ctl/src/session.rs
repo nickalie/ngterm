@@ -155,8 +155,8 @@ pub struct New {
 
     #[arg(
         long,
-        help = "Target workspace by id/prefix/active (defaults to the current one). Mutually exclusive with \
-                --workspace-name."
+        help = "Target workspace by id/prefix/active, or 'root' for top-level sessions (defaults to the current \
+                one). Excludes --workspace-name."
     )]
     workspace: Option<String>,
 
@@ -689,7 +689,10 @@ impl RequestCommand for Reveal {
              with --top-level."
 )]
 pub struct Move {
-    #[arg(help = "Destination workspace id/prefix (relocate). Omit with --to or --after/--before.")]
+    #[arg(
+        help = "Destination workspace id/prefix, or root for the top-level sessions (relocate). Omit with --to or \
+                --after/--before."
+    )]
     workspace: Option<String>,
 
     #[arg(long, help = "Reorder within the workspace: up, down, top, or bottom.")]

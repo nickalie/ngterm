@@ -672,26 +672,63 @@ fn navigate_workspace_is_a_no_op_in_flagged_mode() {
 }
 
 #[test]
-fn navigate_workspace_enters_the_sole_visible_workspace_when_current_is_hidden() {
-    let (mut store, workspaces, _) = workspace_nav_tree();
+fn navigate_workspace_enters_the_sole_focused_workspace_with_nothing_selected() {
+    let (mut store, workspaces, sessions) = workspace_nav_tree();
     store.set_focus_membership(workspaces[0], true);
     store.set_focus_enabled(true);
     store.select_session(None);
     assert_eq!(visible(&store), [workspaces[0]]);
     assert_eq!(
         store.current_workspace_id(),
-        Some(workspaces[2]),
-        "the fallback sits outside the visible set"
+        Some(workspaces[0]),
+        "with nothing selected the sole visible workspace is current"
     );
     assert!(
         store.can_step_workspaces(),
         "the step must not go dead on a reachable workspace"
     );
     assert_eq!(step(&mut store, WorkspaceNavigation::Next), workspaces[0]);
+    assert_eq!(
+        store.selected_session_id(),
+        Some(sessions[0]),
+        "the step lands on its first session"
+    );
     assert!(
         !store.can_step_workspaces(),
         "inside the sole workspace there is nowhere left to step"
     );
+}
+
+#[test]
+fn navigate_workspace_enters_a_sole_focused_workspace_filled_in_the_background() {
+    let (mut store, _, sessions) = workspace_nav_tree();
+    store.select_session(Some(sessions[2]));
+    let empty = store.add_workspace_with(
+        "empty",
+        WorkspaceOptions {
+            reveal: false,
+            ..WorkspaceOptions::default()
+        },
+    );
+    store.set_focused_workspace(empty);
+    assert_eq!(store.selected_session_id(), Some(sessions[2]));
+    let filled = add_background(&mut store, empty, "/e");
+    assert_eq!(store.current_workspace_id(), Some(empty));
+    assert!(store.can_step_workspaces());
+    assert_eq!(step(&mut store, WorkspaceNavigation::Next), empty);
+    assert_eq!(store.selected_session_id(), Some(filled));
+    assert!(!store.can_step_workspaces());
+}
+
+#[test]
+fn navigate_workspace_goes_nowhere_in_an_empty_sole_focused_workspace() {
+    let (mut store, _, _) = workspace_nav_tree();
+    let empty = store.add_workspace("empty");
+    store.set_focused_workspace(empty);
+    store.select_session(None);
+    assert_eq!(store.current_workspace_id(), Some(empty));
+    assert!(!store.can_step_workspaces());
+    assert_eq!(store.navigate_workspace(WorkspaceNavigation::Next), None);
 }
 
 #[test]

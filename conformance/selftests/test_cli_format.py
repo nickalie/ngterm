@@ -115,6 +115,20 @@ def test_tree_tags_each_session_state():
     ]
 
 
+def test_tree_lists_the_top_level_sessions_first_under_their_label():
+    top = {
+        "workspaces": [
+            {"id": WID, "name": "work", "active": False, "sessions": []},
+            {"id": "R", "name": "", "root": True, "active": True, "sessions": [_session(active=True)]},
+        ]
+    }
+    assert cli_format.tree(top).splitlines() == [
+        "* Top-Level Sessions  [R]",
+        f"  * one  [{SID}]  /home/user",
+        f"  work  [{WID}]",
+    ]
+
+
 def test_windows_tag_open_and_active():
     nodes = [
         {"id": WID, "name": "window 1", "open": True, "active": True},

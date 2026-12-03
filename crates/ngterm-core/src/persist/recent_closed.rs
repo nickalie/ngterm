@@ -73,6 +73,10 @@ pub struct RecentClosedSession {
     /// field.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub companions: Option<Vec<SessionSnapshot>>,
+    /// Marks a session that sat among the top-level sessions when it closed: standing alone, it reopens among the
+    /// restoring window's own, while a companion still follows its parent. Absent for a named workspace's.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub root: Option<bool>,
 }
 
 /// A closed workspace (upstream's `RecentClosedWorkspace`).
@@ -110,8 +114,8 @@ pub struct RemoteRecentPlacement {
         skip_serializing_if = "Option::is_none"
     )]
     pub parent_id: Option<Uuid>,
-    /// Upstream's mark of a row among the top-level sessions; kept as read, since this build has no top-level
-    /// sessions.
+    /// Marks a row that sat among the top-level sessions when it closed: standing alone, it reattaches among the
+    /// destination window's own, while a companion still follows its parent.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub root: Option<bool>,
 }
@@ -468,6 +472,7 @@ mod tests {
             subtitle: Some("work".to_owned()),
             closed_at: SystemTime::now(),
             session: Some(RecentClosedSession {
+                root: None,
                 workspace_id: Uuid::new_v4(),
                 workspace_name: "work".to_owned(),
                 workspace_index: 0,
@@ -493,6 +498,7 @@ mod tests {
             session: None,
             workspace: Some(RecentClosedWorkspace {
                 snapshot: WorkspaceSnapshot {
+                    root: None,
                     id: snapshot_id,
                     name: title.to_owned(),
                     sessions: vec![SessionSnapshot {

@@ -15,6 +15,8 @@ from typing import Any
 from agterm_conformance.vocabulary import LIVE, Vocabulary
 
 UUID = re.compile(r"[0-9A-Fa-f]{8}-[0-9A-Fa-f]{4}-[0-9A-Fa-f]{4}-[0-9A-Fa-f]{4}-[0-9A-Fa-f]{12}")
+# the top-level sessions' label in a tree listing (agterm v0.44.0)
+ROOT_LABEL = "Top-Level Sessions"
 
 
 def normalize(text: str, paths: Mapping[str, str] | None = None) -> str:
@@ -279,8 +281,11 @@ def windows(nodes: Sequence[Mapping[str, Any]]) -> str:
 
 def tree(top: Mapping[str, Any]) -> str:
     lines = []
-    for workspace in top["workspaces"]:
-        lines.append(f"{'*' if workspace['active'] else ' '} {workspace['name']}  [{workspace['id']}]")
+    # agtermctl lists the top-level sessions first, as the sidebar shows them
+    nodes = top["workspaces"]
+    for workspace in [node for node in nodes if node.get("root")] + [node for node in nodes if not node.get("root")]:
+        label = ROOT_LABEL if workspace.get("root") else workspace["name"]
+        lines.append(f"{'*' if workspace['active'] else ' '} {label}  [{workspace['id']}]")
         for session in workspace["sessions"]:
             split = " (split)" if session["split"] else (" (split hidden)" if session.get("hasSplit") is True else "")
             tags = split + (" (not realized)" if session.get("realized") is False else "")

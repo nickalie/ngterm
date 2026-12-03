@@ -429,6 +429,7 @@ fn reopening_a_companion_whose_parent_is_gone_names_that_reason() {
         subtitle: None,
         closed_at: std::time::SystemTime::now(),
         session: Some(RecentClosedSession {
+            root: None,
             workspace_id: Uuid::new_v4(),
             workspace_name: "gone".to_owned(),
             workspace_index: 0,

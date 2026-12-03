@@ -94,6 +94,7 @@ fn write_index(dir: &Path, index: &WindowsIndex) -> io::Result<()> {
 
 fn workspace(name: &str, sessions: Vec<SessionSnapshot>) -> WorkspaceSnapshot {
     WorkspaceSnapshot {
+        root: None,
         id: Uuid::new_v4(),
         name: name.to_owned(),
         sessions,
@@ -122,14 +123,13 @@ fn names(library: &WindowLibrary) -> Vec<String> {
     library.windows().iter().map(|info| info.name.clone()).collect()
 }
 
-/// The workspace names of an open window; none for a closed or unknown one.
+/// The named workspaces of an open window; none for a closed or unknown one.
 fn workspace_names(library: &WindowLibrary, window: Uuid) -> Vec<String> {
     library
         .store(window)
         .map(|store| {
             store
-                .workspaces()
-                .iter()
+                .named_workspaces()
                 .map(|workspace| workspace.name.clone())
                 .collect()
         })
@@ -254,10 +254,18 @@ fn an_upstream_state_dir_launches_as_upstream_would() {
         index_before,
         "the index is rewritten as it was"
     );
+    // upstream saves the root it mints at load, so the next load keeps its id
+    let before: serde_json::Value = serde_json::from_slice(&window_before).unwrap();
+    let mut after: serde_json::Value =
+        serde_json::from_slice(&fs::read(window_store(dir.path(), id(WINDOW_A)).path()).unwrap()).unwrap();
+    let root = after["workspaces"].as_array_mut().unwrap().pop().unwrap();
+    let root_id = store.root_workspace_id().map(|root| root.to_string().to_uppercase());
+    assert_eq!(root["id"].as_str().map(str::to_owned), root_id);
     assert_eq!(
-        fs::read(window_store(dir.path(), id(WINDOW_A)).path()).unwrap(),
-        window_before
+        serde_json::json!({"name": root["name"], "root": root["root"], "sessions": root["sessions"]}),
+        serde_json::json!({"name": "", "root": true, "sessions": []})
     );
+    assert_eq!(after, before, "nothing else changes");
 }
 
 #[test]
@@ -419,7 +427,7 @@ fn a_closed_window_stays_listed_but_does_not_reopen() {
     assert!(!reloaded.is_open(extra));
     assert_eq!(reloaded.open_ids(), [library.windows()[0].id]);
     assert!(persistence.load_window(&mut reloaded, extra));
-    assert_eq!(reloaded.store(extra).unwrap().workspaces().len(), 1);
+    assert_eq!(reloaded.store(extra).unwrap().named_workspaces().count(), 1);
     assert!(!persistence.load_window(&mut reloaded, Uuid::new_v4()));
 }
 
@@ -566,7 +574,8 @@ fn a_missing_or_corrupt_window_file_opens_an_empty_tree() {
     let (_, library) = launch(dir.path());
     assert_eq!(names(&library), ["orphan"]);
     assert!(library.is_open(missing));
-    assert!(library.store(missing).unwrap().workspaces().is_empty());
+    let store = library.store(missing).unwrap();
+    assert!(store.named_workspaces().next().is_none() && store.root_workspace().is_some());
 
     let (dir, persistence) = fresh().unwrap();
     let corrupt = Uuid::new_v4();
@@ -578,7 +587,39 @@ fn a_missing_or_corrupt_window_file_opens_an_empty_tree() {
     )
     .unwrap();
     let (_, library) = launch(dir.path());
-    assert!(library.store(corrupt).unwrap().workspaces().is_empty());
+    let store = library.store(corrupt).unwrap();
+    assert!(store.named_workspaces().next().is_none() && store.root_workspace().is_some());
+    assert_eq!(
+        fs::read_to_string(persistence.window_path(corrupt)).unwrap(),
+        "{ corrupt ]",
+        "the minted root never overwrites an unreadable file"
+    );
+}
+
+#[test]
+fn a_window_file_without_a_root_gains_one_that_a_reload_keeps() {
+    let (dir, _) = fresh().unwrap();
+    let window = Uuid::new_v4();
+    write_window(
+        dir.path(),
+        window,
+        &tree(vec![workspace(
+            "work",
+            vec![SessionSnapshot::new(Uuid::new_v4(), "/w")],
+        )]),
+    )
+    .unwrap();
+    let (_, library) = launch(dir.path());
+    let minted = library
+        .store(window)
+        .unwrap()
+        .root_workspace_id()
+        .expect("a root at load");
+    let saved = window_store(dir.path(), window).load_checked().unwrap();
+    let marks: Vec<Option<bool>> = saved.workspaces.iter().map(|workspace| workspace.root).collect();
+    assert_eq!(marks, [None, Some(true)], "the root is written last, marked");
+    let (_, reloaded) = launch(dir.path());
+    assert_eq!(reloaded.store(window).unwrap().root_workspace_id(), Some(minted));
 }
 
 #[test]

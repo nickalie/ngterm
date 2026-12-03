@@ -236,11 +236,14 @@ fn the_action_palette_lists_commands_windows_and_moves() {
         entry(&entries, "Move Session to ops").action,
         PaletteAction::MoveSession { workspace }
     );
-    assert!(
-        !titles
-            .iter()
-            .any(|title| title.starts_with("Move Session to") && *title != "Move Session to ops"),
-        "the session's own workspace is skipped"
+    let moves: Vec<&&str> = titles
+        .iter()
+        .filter(|title| title.starts_with("Move Session to"))
+        .collect();
+    assert_eq!(
+        moves,
+        [&"Move Session to Top-Level Sessions", &"Move Session to ops"],
+        "the top-level sessions lead and the session's own workspace is skipped"
     );
 }
 

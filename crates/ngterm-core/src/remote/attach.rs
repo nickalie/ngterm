@@ -531,7 +531,7 @@ fn pick_item(session: &ControlRemoteSession) -> PickItem {
         .map(|program| program.rsplit('/').next().unwrap_or(program).to_owned())
         .collect();
     let parts = [
-        format!("{}/{}", session.window_name, session.workspace_name),
+        session.place_label(),
         session.context.clone().unwrap_or_default(),
         session.cwd.clone(),
         programs.join(" | "),

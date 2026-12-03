@@ -144,11 +144,8 @@ impl Core {
             .into_iter()
             .map(|session| {
                 let id = session.id();
-                let workspace = store
-                    .workspace_for_session(id)
-                    .map_or("", |workspace| workspace.name.as_str());
                 PaletteEntry {
-                    subtitle: Some(format!("{workspace} · {}", session.subtitle_detail())),
+                    subtitle: Some(store.list_subtitle(id, &session.subtitle_detail())),
                     indicator: Some(session.agent_indicator.clone()),
                     ..plain_entry(
                         uuid_string(id),
@@ -208,13 +205,12 @@ impl Core {
 /// Each row names its session, never the selection, as unflagging can move the selection.
 fn flagged_editor_entries(store: &AppStore) -> Vec<PaletteEntry> {
     store
-        .workspaces()
-        .iter()
+        .display_workspaces()
         .flat_map(|workspace| {
             workspace.sessions.iter().map(|session| {
                 let id = session.id();
                 PaletteEntry {
-                    subtitle: Some(workspace.name.clone()),
+                    subtitle: (!workspace.is_root()).then(|| workspace.name.clone()),
                     indicator: Some(session.agent_indicator.clone()),
                     mark: Some(PaletteMark::Flag(session.flagged)),
                     ..plain_entry(
@@ -233,8 +229,7 @@ fn flagged_editor_entries(store: &AppStore) -> Vec<PaletteEntry> {
 fn focus_editor_entries(store: &AppStore) -> Vec<PaletteEntry> {
     let marked = store.focus().ids();
     store
-        .workspaces()
-        .iter()
+        .display_workspaces()
         .map(|workspace| {
             let id = workspace.id();
             let count = workspace.sessions.len();
@@ -248,7 +243,7 @@ fn focus_editor_entries(store: &AppStore) -> Vec<PaletteEntry> {
                 mark: Some(PaletteMark::Focus(marked.contains(&id))),
                 ..plain_entry(
                     uuid_string(id),
-                    workspace.name.clone(),
+                    workspace.label().to_owned(),
                     PaletteAction::ToggleFocusMember(id),
                 )
             }
@@ -268,13 +263,12 @@ fn move_session_entries(store: &AppStore) -> Vec<PaletteEntry> {
         return Vec::new();
     };
     store
-        .workspaces()
-        .iter()
+        .display_workspaces()
         .filter(|workspace| workspace.id() != owner)
         .map(|workspace| {
             plain_entry(
                 format!("move-{}", uuid_string(workspace.id())),
-                format!("Move Session to {}", workspace.name),
+                format!("Move Session to {}", workspace.label()),
                 PaletteAction::MoveSession {
                     workspace: workspace.id(),
                 },

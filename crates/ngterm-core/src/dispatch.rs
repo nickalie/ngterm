@@ -474,11 +474,12 @@ impl Core {
         if !self.library.is_open(id) {
             self.library.arm_open_claim(id);
         }
-        match self.persistence.as_mut() {
-            Some(persistence) => {
-                persistence.load_window(&mut self.library, id);
-            }
-            None => self.library.open_window(id, self.library.blank_store()),
+        if let Some(persistence) = self.persistence.as_mut() {
+            persistence.load_window(&mut self.library, id);
+        } else {
+            let mut store = self.library.blank_store();
+            store.ensure_root();
+            self.library.open_window(id, store);
         }
         // the rows it held that were attached from other machines
         self.reattach_saved_remotes();

@@ -230,6 +230,10 @@ pub struct WorkspaceSnapshot {
     /// The workspace row's tint; absent when untinted, so an untinted tree writes what it did before tints.
     #[serde(default, deserialize_with = "lossy", skip_serializing_if = "Option::is_none")]
     pub tint: Option<SidebarTint>,
+    /// True only for the window's root container; absent for every named workspace, so a tree without top-level
+    /// sessions differs from a legacy snapshot by the root entry alone.
+    #[serde(default, deserialize_with = "lossy", skip_serializing_if = "Option::is_none")]
+    pub root: Option<bool>,
 }
 
 /// One persisted session (field docs on upstream's `SessionSnapshot`).
@@ -998,6 +1002,7 @@ mod tests {
             selected_session_id: Some(session()),
             workspaces: vec![
                 WorkspaceSnapshot {
+                    root: None,
                     id: ws(),
                     name: "work".to_owned(),
                     sessions: vec![
@@ -1011,6 +1016,7 @@ mod tests {
                     tint: None,
                 },
                 WorkspaceSnapshot {
+                    root: None,
                     id: Uuid::new_v4(),
                     name: "personal".to_owned(),
                     sessions: Vec::new(),

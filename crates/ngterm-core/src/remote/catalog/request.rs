@@ -13,8 +13,8 @@ use crate::commands::companion_page::{self, PageRowKind};
 use crate::commands::tint::{creation_tint, tint_update};
 use crate::dispatch::OPERATION_RECEIPTS_ERROR;
 use crate::error::Noun;
-use crate::model::{AppStore, ReorderDirection, SplitAxis};
-use crate::resolve::{ACTIVE, resolve_id, session_ids, trimmed, workspace_ids};
+use crate::model::{AppStore, ROOT_REFUSAL, ReorderDirection, SplitAxis};
+use crate::resolve::{ACTIVE, TargetResolution, resolution_error, resolve_id, session_ids, trimmed};
 
 /// The commands a remote window sends to its server instead of running on this machine (upstream's
 /// `structuralCommands`).
@@ -370,16 +370,16 @@ fn parse_workspace(
         }
         WorkspaceCmd::Tint => RemoteOperation::SetWorkspaceTint {
             update: tint_update(args, "workspace.tint").map_err(|error| error.to_string())?,
-            workspace: workspace(target, store)?,
+            workspace: named_workspace(target, store)?,
         },
         WorkspaceCmd::Rename => {
             let name = trimmed(args.name.as_deref()).ok_or("workspace.rename requires a name")?;
             RemoteOperation::RenameWorkspace {
-                workspace: workspace(target, store)?,
+                workspace: named_workspace(target, store)?,
                 name: name.to_owned(),
             }
         }
-        WorkspaceCmd::Delete => RemoteOperation::DeleteWorkspace(workspace(target, store)?),
+        WorkspaceCmd::Delete => RemoteOperation::DeleteWorkspace(named_workspace(target, store)?),
         WorkspaceCmd::Move => {
             let to = args
                 .to
@@ -387,7 +387,7 @@ fn parse_workspace(
                 .filter(|to| ReorderDirection::from_wire(to).is_some())
                 .ok_or("workspace.move --to must be up|down|top|bottom")?;
             RemoteOperation::MoveWorkspace {
-                workspace: workspace(target, store)?,
+                workspace: named_workspace(target, store)?,
                 to: to.to_owned(),
             }
         }
@@ -436,15 +436,22 @@ fn session_of(target: &str, store: &AppStore) -> Result<Uuid, String> {
     resolve_id(Noun::Session, target, &session_ids(store), store.selected_session_id()).map_err(|e| e.to_string())
 }
 
+/// A workspace target in the mirrored tree, `root` naming the origin's top-level sessions its catalog marks.
 fn workspace(target: Option<&str>, store: &AppStore) -> Result<Uuid, String> {
     let target = target.unwrap_or(ACTIVE);
-    resolve_id(
-        Noun::Workspace,
-        target,
-        &workspace_ids(store),
-        store.current_workspace_id(),
-    )
-    .map_err(|e| e.to_string())
+    match store.resolve_workspace_target(target) {
+        TargetResolution::Resolved(id) => Ok(id),
+        resolution => Err(resolution_error(Noun::Workspace, target, resolution).to_string()),
+    }
+}
+
+/// [`workspace`] for a workspace-only command, refusing the root before anything is forwarded.
+fn named_workspace(target: Option<&str>, store: &AppStore) -> Result<Uuid, String> {
+    let id = workspace(target, store)?;
+    if store.is_root_workspace(id) {
+        return Err(ROOT_REFUSAL.to_owned());
+    }
+    Ok(id)
 }
 
 fn workspace_of(store: &AppStore, session: Uuid) -> Result<Uuid, String> {

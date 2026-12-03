@@ -343,6 +343,9 @@ pub struct ControlRemoteSession {
     #[serde(rename = "workspaceID")]
     pub workspace_id: String,
     pub workspace_name: String,
+    /// True for a session among the far side's top-level sessions; omitted otherwise and from an older origin.
+    #[serde(default)]
+    pub workspace_root: Option<bool>,
     /// The far side's own note of what the session is for.
     #[serde(default)]
     pub context: Option<String>,
@@ -367,6 +370,19 @@ pub struct ControlRemoteSession {
     /// Complete sidebar-ordered membership on parent rows; absent on companions or origins predating groups.
     #[serde(default)]
     pub companions: Option<Vec<ControlRemoteMember>>,
+}
+
+impl ControlRemoteSession {
+    /// Where the session lives on the far side: `window/workspace`, the window alone for a top-level session
+    /// (upstream's `placeLabel`).
+    #[must_use]
+    pub fn place_label(&self) -> String {
+        if self.workspace_root == Some(true) {
+            self.window_name.clone()
+        } else {
+            format!("{}/{}", self.window_name, self.workspace_name)
+        }
+    }
 }
 
 /// `live.tree [HOST]` (upstream's `ControlRemoteTree`): every open window's attachable sessions and the one endpoint

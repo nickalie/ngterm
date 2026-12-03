@@ -56,6 +56,7 @@ fn flagged_snapshot(ids: &[Uuid], flagged: impl Fn(usize) -> bool, selected: Uui
     Snapshot {
         selected_session_id: Some(selected),
         workspaces: vec![WorkspaceSnapshot {
+            root: None,
             id: Uuid::new_v4(),
             name: "work".to_owned(),
             sessions,

@@ -548,12 +548,16 @@ fn remove_workspace_leaves_selection_when_active_elsewhere() {
 }
 
 #[test]
-fn remove_workspace_keeps_at_least_one() {
+fn the_last_named_workspace_is_removable_and_the_root_never_is() {
     let mut store = AppStore::new();
     let only = store.add_workspace("only");
-    assert!(!store.can_remove_workspace());
-    assert!(store.remove_workspace(only).is_none());
-    assert_eq!(workspace_ids(&store), [only]);
+    store.ensure_root();
+    let root = store.root_workspace_id().unwrap();
+    assert!(store.can_remove_workspace());
+    assert!(store.remove_workspace(root).is_none());
+    assert!(store.remove_workspace(only).is_some());
+    assert_eq!(workspace_ids(&store), [root]);
+    assert!(!store.can_remove_workspace(), "only the root is left");
 }
 
 // MARK: - Recency

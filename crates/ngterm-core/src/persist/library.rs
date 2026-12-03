@@ -288,6 +288,7 @@ impl LibraryPersistence {
         let id = Uuid::new_v4();
         let mut store = library.blank_store();
         store.restore(&snapshot, true);
+        store.ensure_root();
         store.request_save(SaveRequest::Now);
         library.insert_window(WindowInfo {
             id,
@@ -320,9 +321,10 @@ impl LibraryPersistence {
             library.open_window(id, store);
             return true;
         }
-        let snapshot = self.window_store(id).load();
+        let (snapshot, writable) = self.loaded_window(id);
         let mut store = library.blank_store();
         store.restore(&snapshot, launch_restore);
+        let minted = store.ensure_root();
         let carried_captures = snapshot
             .workspaces
             .iter()
@@ -344,8 +346,22 @@ impl LibraryPersistence {
             }
             store.announce_sessions();
         }
+        // a minted root is written at once, so the next load finds the same id; an unreadable file is left as it is
+        if minted && writable {
+            store.request_save(SaveRequest::Now);
+        }
         library.open_window(id, store);
         true
+    }
+
+    /// Window `id`'s tree, and whether its file may be rewritten: it decoded or does not exist yet. An unreadable file
+    /// loads as an empty tree.
+    fn loaded_window(&self, id: Uuid) -> (Snapshot, bool) {
+        let file = self.window_store(id);
+        match file.load_checked() {
+            Ok(snapshot) => (snapshot, true),
+            Err(_) => (Snapshot::default(), !file.path().exists()),
+        }
     }
 
     /// Rewrites a window's file without the one-shot captures, keeping everything else. Whether it landed.
@@ -709,6 +725,7 @@ mod tests {
         let (window, session) = (Uuid::new_v4(), Uuid::new_v4());
         let snapshot = Snapshot {
             workspaces: vec![WorkspaceSnapshot {
+                root: None,
                 id: Uuid::new_v4(),
                 name: "work".to_owned(),
                 sessions: vec![SessionSnapshot {

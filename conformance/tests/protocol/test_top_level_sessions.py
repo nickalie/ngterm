@@ -1,0 +1,122 @@
+"""The top-level sessions (agterm v0.44.0): the window's one root container, stored after the named workspaces. `root`
+and the root's id address it where a command places sessions or acts on their group; the workspace-only commands
+refuse it. The module shares one instance; every test builds the sessions it needs."""
+
+import pytest
+from agterm_conformance.match import (
+    assert_error,
+    assert_ok,
+    session_ids,
+    workspace_ids,
+    workspaces,
+)
+
+pytestmark = pytest.mark.since("0.44.0")
+
+REFUSAL = "top-level sessions are not a workspace"
+
+
+def _root(ctl):
+    *_, root = workspaces(ctl.tree())
+    assert root.get("root") is True, root
+    return root["id"]
+
+
+def _new(ctl, **args):
+    return assert_ok(ctl.request("session.new", noSelect=True, **args))["id"]
+
+
+def _root_sessions(ctl):
+    return session_ids(ctl.tree(), _root(ctl))
+
+
+def _shape(tree):
+    """What a workspace command could change: each node's identity, name, fold, tint and members, in order."""
+    keys = ("id", "name", "root", "collapsed", "tint", "tintOn")
+    return [({key: node.get(key) for key in keys}, [s["id"] for s in node["sessions"]]) for node in workspaces(tree)]
+
+
+def _close(ctl, *sids):
+    for sid in sids:
+        ctl.request("session.close", sid)
+
+
+@pytest.mark.covers("session.new", "field:tree.workspace.root")
+def test_the_root_target_and_the_roots_id_create_a_top_level_session(ctl):
+    by_target = _new(ctl, workspace="root")
+    by_id = _new(ctl, workspace=_root(ctl))
+    try:
+        assert _root_sessions(ctl)[-2:] == [by_target, by_id]
+    finally:
+        _close(ctl, by_target, by_id)
+
+
+@pytest.mark.covers("session.move", "field:tree.workspace.root")
+def test_session_move_by_the_root_target_takes_one_and_several_sessions(ctl):
+    (wid, *_) = workspace_ids(ctl.tree())
+    sids = [_new(ctl, workspace=wid) for _ in range(3)]
+    try:
+        assert assert_ok(ctl.request("session.move", sids[0], workspace="root"))["id"] == sids[0]
+        moved = assert_ok(ctl.request("session.move", sids[1], workspace=_root(ctl), targets=sids[1:]))
+        assert moved["affected"] == 2, moved
+        assert _root_sessions(ctl)[-3:] == sids
+        assert not set(sids) & set(session_ids(ctl.tree(), wid))
+    finally:
+        _close(ctl, *sids)
+
+
+@pytest.mark.covers("workspace.focus", "workspace.flag", "field:tree.workspace.focused")
+def test_workspace_focus_and_flag_take_the_root_by_its_target_and_as_active(ctl):
+    top = _new(ctl, workspace="root")
+    try:
+        assert_ok(ctl.request("session.select", top))
+        root = _root(ctl)
+        assert assert_ok(ctl.request("workspace.focus", "root", mode="on"))["id"] == root
+        tree = ctl.tree()
+        assert [node["id"] for node in workspaces(tree) if node.get("focused")] == [root]
+        assert tree["tree"]["workspaceFilter"] is True
+        assert_ok(ctl.request("workspace.focus", "active", mode="off"))
+        assert not [node for node in workspaces(ctl.tree()) if node.get("focused")]
+
+        assert assert_ok(ctl.request("workspace.flag", "active", mode="on"))["id"] == root
+        assert all(session["flagged"] for session in workspaces(ctl.tree())[-1]["sessions"])
+        assert_ok(ctl.request("workspace.flag", "root", mode="off"))
+        assert not any(session["flagged"] for session in workspaces(ctl.tree())[-1]["sessions"])
+    finally:
+        _close(ctl, top)
+
+
+@pytest.mark.covers(
+    "workspace.select",
+    "workspace.rename",
+    "workspace.delete",
+    "workspace.move",
+    "workspace.collapse",
+    "workspace.expand",
+    "workspace.tint",
+    "workspace.detach",
+)
+@pytest.mark.parametrize("form", ["root", "id", "prefix", "active"])
+def test_workspace_only_commands_refuse_the_root(ctl, form):
+    top = _new(ctl, workspace="root")
+    try:
+        assert_ok(ctl.request("session.select", top))
+        root = _root(ctl)
+        target = {"root": "root", "id": root, "prefix": root[:8], "active": "active"}[form]
+        before = ctl.tree()
+        for cmd, args in [
+            ("workspace.select", {}),
+            ("workspace.rename", {"name": "x"}),
+            ("workspace.delete", {}),
+            ("workspace.move", {"to": "top"}),
+            ("workspace.collapse", {}),
+            ("workspace.expand", {}),
+            ("workspace.tint", {"mode": "set", "tint": "red"}),
+            ("workspace.detach", {}),
+        ]:
+            assert_error(ctl.request(cmd, target, **args), REFUSAL)
+        after = ctl.tree()
+        assert _shape(after) == _shape(before)
+    finally:
+        _close(ctl, top)
+

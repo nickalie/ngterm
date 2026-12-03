@@ -109,6 +109,7 @@ fn session_item(workspace: Uuid, name: &str, snapshot: SessionSnapshot) -> Recen
         subtitle: Some(name.to_owned()),
         closed_at: SystemTime::now(),
         session: Some(RecentClosedSession {
+            root: None,
             workspace_id: workspace,
             workspace_name: name.to_owned(),
             workspace_index: 0,
@@ -653,6 +654,7 @@ fn open(library: &mut WindowLibrary, id: Uuid, name: &str, snapshot: &Snapshot) 
 fn one_workspace(id: Uuid, name: &str, sessions: Vec<SessionSnapshot>) -> Snapshot {
     Snapshot {
         workspaces: vec![WorkspaceSnapshot {
+            root: None,
             id,
             name: name.to_owned(),
             sessions,
@@ -685,6 +687,7 @@ fn reopen_split_workspace(shell: bool, external_pending: bool) {
     );
     library.set_frontmost(Some(first));
     let snapshot = WorkspaceSnapshot {
+        root: None,
         id: workspace,
         name: "original".to_owned(),
         sessions: vec![x.clone(), y.clone(), z.clone()],
@@ -1075,5 +1078,57 @@ fn the_library_drains_every_change_in_the_order_it_happened() {
         library.store(window).unwrap().recent_closed_items(),
         library.recent_closed_items(),
         "one shared list"
+    );
+}
+
+/// Upstream's `aClosedTopLevelSessionNamesNoWorkspaceAndReopensAmongTheTopLevelSessions`.
+#[test]
+fn a_closed_top_level_session_names_no_workspace_and_reopens_among_the_top_level_sessions() {
+    let (mut library, window) = library();
+    let store = store_mut(&mut library, window);
+    let root = store.root_workspace_id().unwrap();
+    let first = named(store, root, "/first", "first");
+    let session = named(store, root, "/top", "top");
+    store.close_session(session);
+
+    let recent = library.recent_closed_items()[0].clone();
+    assert_eq!(recent.subtitle, None);
+    assert_eq!(recent.session.as_ref().and_then(|entry| entry.root), Some(true));
+
+    assert!(library.reopen_recent_closed(recent.id, None));
+    assert_eq!(ids(library.store(window).unwrap(), root), [first, session]);
+
+    store_mut(&mut library, window).close_session(session);
+    let recent = library.recent_closed_items()[0].clone();
+    let other = library.new_window(None);
+    library.remove_window(window);
+    assert!(library.reopen_recent_closed(recent.id, Some(other)));
+    let store = library.store(other).unwrap();
+    assert_eq!(ids(store, store.root_workspace_id().unwrap()), [session]);
+    assert_eq!(store.named_workspaces().count(), 1, "no workspace is rebuilt for it");
+}
+
+#[test]
+fn a_new_window_opened_from_a_top_level_session_starts_among_its_top_level_sessions() {
+    let (mut library, window) = library();
+    let store = store_mut(&mut library, window);
+    let root = store.root_workspace_id().unwrap();
+    let top = named(store, root, "/top", "top");
+    store.select_session(Some(top));
+
+    let from_root = library.new_window_from(None, Some(window));
+    let store = library.store(from_root).unwrap();
+    assert_eq!(store.root_workspace().unwrap().sessions.len(), 1);
+    assert_eq!(store.named_workspaces().count(), 0);
+
+    let plain = library.new_window_from(None, None);
+    let store = library.store(plain).unwrap();
+    assert!(store.root_workspace().unwrap().sessions.is_empty());
+    assert_eq!(
+        store
+            .named_workspaces()
+            .map(|workspace| workspace.name.as_str())
+            .collect::<Vec<_>>(),
+        ["workspace 1"]
     );
 }

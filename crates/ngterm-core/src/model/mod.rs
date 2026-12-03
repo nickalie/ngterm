@@ -35,6 +35,7 @@ mod remote_overlay;
 mod remote_presentation;
 mod remote_windows;
 mod restore;
+mod root;
 mod saved_remote_rows;
 mod search;
 mod session;
@@ -107,4 +108,4 @@ pub use store::{
 };
 pub use tint::{SidebarTint, TintChoice, TintColor, TintPart, TintParts, TintUpdate, TintValue};
 pub use window_library::{LibraryEffects, WindowEvent, WindowInfo, WindowLibrary};
-pub use workspace::{ReorderDirection, SidebarMode, Workspace};
+pub use workspace::{ROOT_LABEL, ROOT_REFUSAL, ROOT_TARGET, ReorderDirection, SidebarMode, Workspace};

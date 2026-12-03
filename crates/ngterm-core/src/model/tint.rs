@@ -395,7 +395,7 @@ impl AppStore {
 
     /// Replaces a workspace row's own tint (`None` clears) and persists, with the session form's no-op rule.
     pub fn set_workspace_tint(&mut self, tint: Option<SidebarTint>, id: Uuid) -> bool {
-        let Some(index) = self.workspace_index(id) else {
+        let Some(index) = self.named_workspace_index(id) else {
             return false;
         };
         if self.workspaces[index].tint == tint {

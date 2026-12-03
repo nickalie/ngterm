@@ -197,12 +197,13 @@ impl AppStore {
         if !session.is_persistable() {
             return;
         }
+        let root = self.is_root_workspace(place.workspace_id);
         self.record_recent_closed(RecentClosedItem {
             window: None,
             id,
             kind: RecentClosedKind::Session,
             title: session.display_name(),
-            subtitle: Some(place.workspace_name.to_owned()),
+            subtitle: (!root).then(|| place.workspace_name.to_owned()),
             closed_at: reference_date::now(),
             session: Some(RecentClosedSession {
                 workspace_id: place.workspace_id,
@@ -211,6 +212,7 @@ impl AppStore {
                 session_index: place.session_index,
                 snapshot: session_snapshot(session),
                 companions: (!companions.is_empty()).then_some(companions),
+                root: root.then_some(true),
             }),
             workspace: None,
         });
@@ -299,7 +301,7 @@ impl AppStore {
                 workspace_index: place.workspace_index,
                 session_index: place.session_index,
                 parent_id: session.parent_id(),
-                root: None,
+                root: self.is_root_workspace(place.workspace_id).then_some(true),
             },
             close_id,
             peer: (peer != ngterm_proto::RemotePeer::default()).then_some(peer),
@@ -374,6 +376,11 @@ impl AppStore {
                 Some(at) => at.workspace,
                 None => return RecentClosedRestore::FAILED,
             },
+            // the destination's own top-level sessions, whatever window the entry came from
+            None if recent.root == Some(true) => match self.workspaces.iter().position(Workspace::is_root) {
+                Some(root) => root,
+                None => return RecentClosedRestore::FAILED,
+            },
             None => self.workspace_index_or_shell(recent.workspace_id, recent.workspace_index, &recent.workspace_name),
         };
         let mut session = session_from_snapshot(&recent.snapshot, false, &self.home);
@@ -444,7 +451,8 @@ impl AppStore {
         let workspace_id = workspace.id();
         let ids: Vec<Uuid> = workspace.sessions.iter().map(Session::id).collect();
         // a reopen appends, like an editor's recent projects, rather than reshuffling the current workspaces
-        self.workspaces.push(workspace);
+        let end = self.named_end_index();
+        self.workspaces.insert(end, workspace);
         for id in &ids {
             self.emit_session_created(*id, workspace_id);
         }

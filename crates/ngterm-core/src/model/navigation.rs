@@ -242,17 +242,14 @@ impl AppStore {
             })
     }
 
-    /// Steps the current workspace one place through the visible workspaces, wrapping, and selects it as
-    /// [`AppStore::select_workspace`] does. `None` with nowhere to step (see [`AppStore::can_step_workspaces`]).
+    /// Steps the current workspace one place through the visible named workspaces, wrapping, and selects it as
+    /// [`AppStore::select_workspace`] does; the root is never a step. `None` with nowhere to step (see
+    /// [`AppStore::can_step_workspaces`]).
     pub fn navigate_workspace(&mut self, direction: WorkspaceNavigation) -> Option<WorkspaceStep> {
         if !self.can_step_workspaces() {
             return None;
         }
-        let ids: Vec<Uuid> = self
-            .visible_workspaces()
-            .iter()
-            .map(|workspace| workspace.id())
-            .collect();
+        let ids = self.steppable_workspace_ids();
         let current = self
             .current_workspace_id()
             .and_then(|id| ids.iter().position(|&x| x == id));
@@ -303,8 +300,10 @@ impl AppStore {
     /// The positional walk restricted to `scope` over the tree flattened in sidebar order: the in-scope session that
     /// shifted into the removed slot or after it, else the nearest one before it.
     fn nearest_in_scope_target(&self, at: Location, scope: &HashSet<Uuid>) -> Option<Uuid> {
-        let before: usize = self.workspaces[..at.workspace]
-            .iter()
+        let owner = self.workspaces[at.workspace].id();
+        let before: usize = self
+            .display_workspaces()
+            .take_while(|workspace| workspace.id() != owner)
             .map(|workspace| workspace.sessions.len())
             .sum();
         let removed_slot = before + at.session.min(self.workspaces[at.workspace].sessions.len());
@@ -328,8 +327,7 @@ impl AppStore {
         {
             return Some(previous.id());
         }
-        self.workspaces
-            .iter()
+        self.display_workspaces()
             .find_map(|workspace| workspace.sessions.first())
             .map(Session::id)
     }

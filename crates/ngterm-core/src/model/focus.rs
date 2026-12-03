@@ -234,42 +234,57 @@ impl AppStore {
         self.focus.ids.insert(id);
     }
 
-    /// The workspaces the tree renders: the marked ones while the filter applies, else all. Should the invariant ever
-    /// break and nothing be marked, the whole tree beats no rows.
+    /// The workspaces the tree renders, the root first: the marked ones while the filter applies, else all. Should
+    /// the invariant ever break and nothing be marked, the whole tree beats no rows.
     #[must_use]
     pub fn visible_workspaces(&self) -> Vec<&Workspace> {
         if self.focus.enabled {
             let visible: Vec<&Workspace> = self
-                .workspaces
-                .iter()
+                .display_workspaces()
                 .filter(|workspace| self.focus.ids.contains(&workspace.id()))
                 .collect();
             if !visible.is_empty() {
                 return visible;
             }
         }
-        self.workspaces.iter().collect()
+        self.display_workspaces().collect()
+    }
+
+    /// The named workspaces a workspace step walks: [`AppStore::visible_workspaces`] without the root, never a step.
+    pub(crate) fn steppable_workspace_ids(&self) -> Vec<Uuid> {
+        self.visible_workspaces()
+            .iter()
+            .filter(|workspace| !workspace.is_root())
+            .map(|workspace| workspace.id())
+            .collect()
     }
 
     /// Whether a workspace step has anywhere to go: never in flagged mode, and a lone visible workspace is a dead end
-    /// only while it already is current.
+    /// only while it already is current. A sole focused workspace is current by the destination rule even when the
+    /// selection is elsewhere or absent, so it stays enterable while it holds a session the selection is not in.
     #[must_use]
     pub fn can_step_workspaces(&self) -> bool {
         if self.sidebar.mode != SidebarMode::Tree {
             return false;
         }
-        let ids: Vec<Uuid> = self
-            .visible_workspaces()
-            .iter()
-            .map(|workspace| workspace.id())
-            .collect();
+        let ids = self.steppable_workspace_ids();
         if ids.is_empty() {
             return false;
         }
-        match self.current_workspace_id() {
-            Some(current) if ids.contains(&current) => ids.len() > 1,
-            _ => true,
+        let Some(current) = self.current_workspace_id().filter(|current| ids.contains(current)) else {
+            return true;
+        };
+        if ids.len() != 1 || self.sole_focused_workspace_id() != Some(current) {
+            return ids.len() > 1;
         }
+        let selected = self
+            .selected_session_id
+            .and_then(|id| self.workspace_for_session(id))
+            .map(Workspace::id);
+        selected != Some(current)
+            && self
+                .workspace(current)
+                .is_some_and(|workspace| !workspace.sessions.is_empty())
     }
 
     /// The session set navigation works over: the flagged sessions in flagged mode, in the order the layout shows
@@ -322,7 +337,10 @@ impl AppStore {
         self.workspaces[fallback]
             .sessions
             .first()
-            .or_else(|| self.workspaces.iter().find_map(|workspace| workspace.sessions.first()))
+            .or_else(|| {
+                self.display_workspaces()
+                    .find_map(|workspace| workspace.sessions.first())
+            })
             .map(Session::id)
     }
 

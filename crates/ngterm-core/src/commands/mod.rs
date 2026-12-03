@@ -126,6 +126,20 @@ fn workspace_store<'a>(
     Ok((store, resolved.workspace))
 }
 
+/// [`workspace_store`] for a workspace-only command, which refuses the root container (upstream's
+/// `resolveNamedWorkspace`).
+fn named_workspace_store<'a>(
+    core: &'a mut Core,
+    target: Option<&str>,
+    window: Option<&str>,
+) -> Result<(&'a mut AppStore, Uuid), ControlError> {
+    let (store, id) = workspace_store(core, target, window)?;
+    if store.is_root_workspace(id) {
+        return Err(ControlError::rejected(crate::model::ROOT_REFUSAL));
+    }
+    Ok((store, id))
+}
+
 /// A batch of session targets (repeated `--target`) resolved in the first one's window, and that window's store.
 fn session_batch_store<'a>(
     core: &'a mut Core,

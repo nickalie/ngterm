@@ -138,6 +138,7 @@ impl Entries {
             subtitle: Some("project".to_owned()),
             closed_at: UNIX_EPOCH + Duration::from_secs(1_700_000_000),
             session: Some(RecentClosedSession {
+                root: None,
                 workspace_id: self.workspace,
                 workspace_name: "project".to_owned(),
                 workspace_index: 0,
@@ -160,6 +161,7 @@ impl Entries {
             session: None,
             workspace: Some(RecentClosedWorkspace {
                 snapshot: WorkspaceSnapshot {
+                    root: None,
                     id: self.workspace,
                     name: "project".to_owned(),
                     sessions: vec![self.first.clone(), self.second.clone()],

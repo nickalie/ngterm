@@ -162,16 +162,21 @@ fn the_focus_editor_toggles_membership_without_ever_enabling_the_filter() {
     let entries = fixture.core.palette_entries(PaletteMode::FocusEditor);
     let expected: Vec<String> = fixture
         .store()
-        .workspaces()
-        .iter()
+        .display_workspaces()
         .map(|workspace| wire(workspace.id()))
         .collect();
     assert_eq!(
         entries.iter().map(|entry| entry.id.clone()).collect::<Vec<_>>(),
         expected
     );
+    let titles: Vec<&str> = entries.iter().map(|entry| entry.title.as_str()).collect();
+    assert_eq!(
+        titles,
+        ["Top-Level Sessions", "workspace 1", "other"],
+        "the root by its label, first"
+    );
     let subtitles: Vec<Option<&str>> = entries.iter().map(|entry| entry.subtitle.as_deref()).collect();
-    assert_eq!(subtitles, [Some("1 session"), Some("0 sessions")]);
+    assert_eq!(subtitles, [Some("0 sessions"), Some("1 session"), Some("0 sessions")]);
     fixture.core.open_palette(window, PaletteMode::FocusEditor);
     let toggle = |fixture: &mut Fixture, id| {
         fixture

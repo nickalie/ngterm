@@ -392,6 +392,7 @@ fn session(private: &str) -> RemoteSession {
         ended: false,
         page: Some(private.to_owned()),
         scratch: None,
+        workspace_root: false,
     }
 }
 

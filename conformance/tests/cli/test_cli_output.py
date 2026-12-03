@@ -22,6 +22,7 @@ from agterm_conformance.match import (
     assert_subset,
     assert_version_result,
     find_session,
+    named_workspaces,
     presenters_read,
     sessions,
     window_ids,
@@ -355,9 +356,9 @@ def test_workspace_go_and_move(cli, ctl):
         assert next(node for node in workspaces(ctl.tree()) if node["active"])["id"] == first
 
         _ok(cli("workspace", "move", "--to", "top", "--target", second), "ok\n")
-        assert workspaces(ctl.tree())[0]["id"] == second
+        assert named_workspaces(ctl.tree())[0]["id"] == second
         assert _json(cli("workspace", "move", "--to", "bottom", "--target", second, "--json")) == {"id": second}
-        assert workspaces(ctl.tree())[-1]["id"] == second
+        assert named_workspaces(ctl.tree())[-1]["id"] == second
         _usage(cli("workspace", "go"))
     finally:
         for wid in (first, second):

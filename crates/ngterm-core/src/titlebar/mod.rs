@@ -405,13 +405,10 @@ impl WindowLibrary {
     }
 }
 
-/// "`workspace` · switcher detail" for `session` of `store`.
+/// "`workspace` · switcher detail" for `session` of `store`, the detail alone for a top-level session.
 fn session_subtitle(store: Option<&AppStore>, session: &Session) -> String {
-    let workspace = store
-        .and_then(|store| store.workspace_for_session(session.id()))
-        .map(|workspace| workspace.name.clone())
-        .unwrap_or_default();
-    format!("{workspace} · {}", session.switcher_detail())
+    let detail = session.switcher_detail();
+    store.map_or(detail.clone(), |store| store.list_subtitle(session.id(), &detail))
 }
 
 impl Core {

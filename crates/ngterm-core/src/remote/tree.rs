@@ -478,6 +478,7 @@ pub fn candidates(
                 window_name: window.name.clone(),
                 workspace_id: workspace.id.clone(),
                 workspace_name: workspace.name.clone(),
+                workspace_root: workspace.root,
                 context: None,
                 cwd: node.cwd.clone(),
                 split_axis: None,
@@ -544,6 +545,7 @@ fn remote_session(
         window_name: window.name.clone(),
         workspace_id: workspace.id.clone(),
         workspace_name: workspace.name.clone(),
+        workspace_root: workspace.root,
         context: node.context.clone(),
         cwd: node.cwd.clone(),
         split_axis: if split { node.split_axis.clone() } else { None },
@@ -570,6 +572,7 @@ fn page_root(
         window_name: window.name.clone(),
         workspace_id: workspace.id.clone(),
         workspace_name: workspace.name.clone(),
+        workspace_root: workspace.root,
         context: node.context.clone(),
         cwd: node.cwd.clone(),
         split_axis: None,
@@ -1007,6 +1010,17 @@ mod tests {
     }
 
     #[test]
+    fn a_top_level_session_is_offered_as_its_windows_own() {
+        let pane = daemon_name(Uuid::new_v4());
+        let mut root = workspace("ws-root", "", vec![node("s1", "build", "/a", false, Some(true))]);
+        root.root = Some(true);
+        let windows = [window("w-1", "main", vec![root])];
+        let tree = candidates(&windows, &inventory(&[running("s1", "left", &pane)], true)).unwrap();
+        assert_eq!(tree.sessions[0].workspace_root, Some(true));
+        assert_eq!(tree.sessions[0].place_label(), "main");
+    }
+
+    #[test]
     fn a_pane_carries_what_runs_in_it_and_the_session_its_context() {
         let left = daemon_name(Uuid::new_v4());
         let mut busy = node("s1", "build", "/repo", false, Some(true));
@@ -1142,6 +1156,7 @@ mod tests {
                 window_name: "main".to_owned(),
                 workspace_id: "ws-1".to_owned(),
                 workspace_name: "work".to_owned(),
+                workspace_root: None,
                 context: None,
                 cwd: "/repo".to_owned(),
                 split_axis: None,

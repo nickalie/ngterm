@@ -92,6 +92,9 @@ pub struct RemoteSession {
     /// `None` without one, and always on the plain listing.
     #[uniffi(default = None)]
     pub scratch: Option<String>,
+    /// Whether it is one of its window's top-level sessions, in no workspace: `workspace_name` is then empty.
+    #[uniffi(default = false)]
+    pub workspace_root: bool,
 }
 
 impl RemoteSession {
@@ -115,6 +118,7 @@ impl RemoteSession {
             ended: false,
             page: None,
             scratch: None,
+            workspace_root: session.workspace_root == Some(true),
         }
     }
 }

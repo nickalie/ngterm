@@ -139,7 +139,7 @@ fn menu_context(store: &AppStore, tint_placement: TintParts) -> MenuContext {
         }
         workspaces.push(WorkspaceFacts {
             id: workspace.id(),
-            name: workspace.name.clone(),
+            name: workspace.label().to_owned(),
             session_count: workspace.sessions.len(),
             focus_member: store.focus().ids().contains(&workspace.id()),
             sole_focus: store.is_sole_focus(workspace.id()),
@@ -233,7 +233,7 @@ mod tests {
         store.set_flag(true, first);
         let context = SidebarContext::take(store, &settings, TintParts::ICON);
         assert!(context.menu.workspaces[0].all_flagged);
-        assert!(!context.menu.can_remove_workspace);
+        assert!(context.menu.can_remove_workspace, "the last named workspace can go");
         assert_eq!(context.drop.locations[&second].index, 1);
         assert_eq!(context.drop.current_workspace, Some(one));
         assert_eq!(dragged_sessions(&context, first), [first]);

@@ -93,6 +93,7 @@ pub(crate) fn workspace(id: Uuid, name: &str, sessions: Vec<CatalogSession>) -> 
         name: name.to_owned(),
         tint: None,
         tint_on: None,
+        root: None,
         sessions,
     }
 }

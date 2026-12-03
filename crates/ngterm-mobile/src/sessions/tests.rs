@@ -1291,3 +1291,14 @@ fn a_rename_reaches_the_session_whichever_app_listed_it() {
         .collect();
     assert_eq!(names, ["work", "build"]);
 }
+
+#[test]
+fn a_top_level_session_is_listed_as_in_no_workspace() {
+    let mut top = session(PARENT, "top", None, None);
+    top["workspaceName"] = json!("");
+    top["workspaceRoot"] = json!(true);
+    let top: ControlRemoteSession = serde_json::from_value(top).unwrap();
+    let named: ControlRemoteSession = serde_json::from_value(session(PARENT, "named", None, None)).unwrap();
+    assert!(RemoteSession::listed(&top, RemotePeer::Ngterm).workspace_root);
+    assert!(!RemoteSession::listed(&named, RemotePeer::Ngterm).workspace_root);
+}

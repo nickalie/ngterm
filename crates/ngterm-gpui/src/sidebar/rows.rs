@@ -173,6 +173,7 @@ fn workspace_projection<'a>(
     };
     workspaces
         .into_iter()
+        .filter(|workspace| !(workspace.is_root() && workspace.sessions.is_empty()))
         .filter_map(|workspace| {
             let sessions: Vec<&Session> = workspace
                 .sessions
@@ -300,7 +301,7 @@ impl RowBuilder<'_> {
         SidebarRow {
             id: workspace.id(),
             kind: RowKind::Workspace { expanded },
-            label: workspace.name.clone(),
+            label: workspace.label().to_owned(),
             badge: self.badge(unseen),
             icon: Glyph::Workspace {
                 focus_member: self.store.focus().ids().contains(&workspace.id()),
@@ -642,6 +643,21 @@ mod tests {
             .filter(|row| matches!(row.kind, RowKind::Session { selected: true, .. }))
             .map(|row| row.id)
             .collect()
+    }
+
+    #[test]
+    fn the_top_level_sessions_show_first_under_their_label_once_they_hold_one() {
+        let (mut store, [one, two], _) = store();
+        let settings = AppSettings::default();
+        let mut expansion = Expansion::default();
+        let rows = built(&store, &mut expansion, &settings);
+        assert_eq!(rows[0].id, one, "an empty root shows no row");
+        let root = store.root_workspace_id().unwrap();
+        let top = store.add_session(root, NewSession::at_cwd("/top")).unwrap();
+        let rows = built(&store, &mut expansion, &settings);
+        assert_eq!(shape(&rows)[..2], [(root, true), (top, false)]);
+        assert_eq!(rows[0].label, "Top-Level Sessions");
+        assert!(rows.iter().any(|row| row.id == two));
     }
 
     #[test]

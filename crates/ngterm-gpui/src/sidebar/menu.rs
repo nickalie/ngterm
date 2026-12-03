@@ -413,7 +413,7 @@ fn move_under_submenu(context: &MenuContext, companion: Uuid) -> Option<MenuEntr
 
 /// A workspace row's menu: Rename, Copy Name, the session creators, Collapse Workspace while the row shows `expanded`
 /// (else Expand Workspace), the focus pair, Flag All Sessions or Unflag All Sessions (disabled for an empty workspace),
-/// Delete Workspace (disabled at the last workspace). In a remote window, Open Directory… is disabled, Rename and New
+/// Delete Workspace (disabled while no named workspace exists). In a remote window, Open Directory… is disabled, Rename and New
 /// Session are disabled while the server is not connected, and Delete Workspace (a detach or a terminate) stays enabled
 /// for every workspace. The fold item is the one per-row fold left with the chevrons
 /// hidden and the whole-row click off (#909).

@@ -138,12 +138,20 @@ impl Core {
         items
     }
 
-    /// Whether the server of remote window `window` would delete a workspace (upstream's `canTerminateWorkspace`): it
-    /// keeps at least one, counting the ones this window detached.
+    /// Whether the server of remote window `window` would delete a workspace (upstream's `canTerminateWorkspace`),
+    /// counting the ones this window detached.
     #[must_use]
     pub fn can_terminate_remote_workspace(&self, window: Uuid) -> bool {
-        self.window_catalog(window)
-            .is_some_and(|catalog| catalog.workspaces.len() > 1)
+        self.window_catalog(window).is_some_and(|catalog| {
+            let named = catalog
+                .workspaces
+                .iter()
+                .filter(|workspace| workspace.root != Some(true))
+                .count();
+            let has_root = catalog.workspaces.iter().any(|workspace| workspace.root == Some(true));
+            // an origin with top-level sessions deletes its last named workspace, an older one keeps one
+            named > usize::from(!has_root)
+        })
     }
 
     /// What closing row `session` of remote window `window` reaches on the server (upstream's `closeScope`); `None`
@@ -199,7 +207,13 @@ pub(super) fn shown_catalog(
         .iter()
         .flat_map(|workspace| workspace.sessions.iter().map(CatalogSession::id))
         .collect();
-    let workspace_records: BTreeSet<Uuid> = catalog.workspaces.iter().map(|workspace| workspace.id).collect();
+    // the root cannot be detached, so a detach an older build saved for it, as an unnamed workspace, is dropped
+    let workspace_records: BTreeSet<Uuid> = catalog
+        .workspaces
+        .iter()
+        .filter(|workspace| workspace.root != Some(true))
+        .map(|workspace| workspace.id)
+        .collect();
     let sessions: BTreeSet<Uuid> = store.catalog_detached_sessions.intersection(&all).copied().collect();
     let workspaces: BTreeSet<Uuid> = store
         .catalog_detached_workspaces

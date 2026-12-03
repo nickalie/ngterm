@@ -88,6 +88,19 @@ impl AppStore {
         }
     }
 
+    /// A flat list's "`workspace` · `detail`" line (upstream's `listSubtitle`), the detail alone when the owner has no
+    /// name, as the root has none.
+    #[must_use]
+    pub fn list_subtitle(&self, session: Uuid, detail: &str) -> String {
+        match self
+            .workspace_for_session(session)
+            .map(|workspace| workspace.name.as_str())
+        {
+            Some(name) if !name.is_empty() => format!("{name} · {detail}"),
+            _ => detail.to_owned(),
+        }
+    }
+
     /// `sessions` A-Z by label for a flat list (upstream's `listOrdered`), each parent followed by its companions in
     /// input order wherever they sit in the input; a companion listed without its parent sorts on its own label. Equal
     /// labels keep their input order.

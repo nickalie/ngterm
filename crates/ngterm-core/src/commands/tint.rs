@@ -9,7 +9,7 @@
 
 use ngterm_proto::{Args, ControlResult};
 
-use super::{Outcome, session_store, with_id, workspace_store};
+use super::{Outcome, named_workspace_store, session_store, with_id};
 use crate::Core;
 use crate::error::ControlError;
 use crate::model::{SidebarTint, TintPart, TintParts, TintUpdate, TintValue};
@@ -27,7 +27,7 @@ pub(crate) fn session(core: &mut Core, target: Option<&str>, args: &Args) -> Out
 /// `workspace.tint`: the workspace row's own tint; its sessions keep theirs.
 pub(crate) fn workspace(core: &mut Core, target: Option<&str>, args: &Args) -> Result<ControlResult, ControlError> {
     let update = tint_update(args, "workspace.tint")?;
-    let (store, id) = workspace_store(core, target, args.window.as_deref())?;
+    let (store, id) = named_workspace_store(core, target, args.window.as_deref())?;
     let current = store.workspace(id).and_then(|workspace| workspace.tint);
     store.set_workspace_tint(update.resolved(current), id);
     Ok(with_id(id))

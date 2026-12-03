@@ -351,7 +351,7 @@ fn a_targeted_operation_without_a_target_is_refused() {
         delete.error.as_deref(),
         Some("workspace.delete from a remote window names its target")
     );
-    assert_eq!(live.fixture.store().workspaces().len(), 1);
+    assert_eq!(live.fixture.store().named_workspaces().count(), 1);
 }
 
 /// Upstream's `testUndoAndRecentClosedFromAnotherMacLeaveTheOriginSelectionAlone`, `aWindowReopensItsEntryIntoItself`

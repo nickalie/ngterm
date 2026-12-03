@@ -198,7 +198,7 @@ macro_rules! targeted_command {
     };
 }
 
-/// `ngtermctl workspace delete`: the last workspace is refused by the app.
+/// `ngtermctl workspace delete`: the last named workspace goes too, leaving the top-level sessions.
 #[derive(Debug, clap::Args)]
 #[command(about = "Delete a workspace.")]
 pub struct Delete {
@@ -325,7 +325,7 @@ impl Move {
 /// [`FocusMode::ALL`], so a new mode reaches each.
 #[derive(Debug, clap::Args)]
 #[command(about = format!(
-    "Mark a workspace in the sidebar focus set ({}).",
+    "Mark a workspace in the sidebar focus set ({}); use --target root for the top-level sessions.",
     FocusMode::valid_names_list()
 ))]
 pub struct Focus {
@@ -401,7 +401,9 @@ impl RequestCommand for Filter {
 /// unflags only when all are flagged and otherwise flags all, so it is not a per-session invert; the read-back is each
 /// session's `flagged` in `tree`.
 #[derive(Debug, clap::Args)]
-#[command(about = "Flag or unflag every session in a workspace (on|off|toggle).")]
+#[command(
+    about = "Flag or unflag every session in a workspace (on|off|toggle); use --target root for the top-level sessions."
+)]
 pub struct Flag {
     #[arg(
         default_value = "toggle",

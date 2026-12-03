@@ -55,6 +55,13 @@ pub(crate) fn reattach_session(core: &mut Core, request: &Request) -> Result<Con
 pub(crate) fn detach_workspace(core: &mut Core, request: &Request) -> Result<Option<ControlResult>, ControlError> {
     let window = args_of(request).window.as_deref();
     let found = Resolver::new(core.library()).workspace(request.target.as_deref(), window)?;
+    if core
+        .library()
+        .store(found.window)
+        .is_some_and(|store| store.is_root_workspace(found.workspace))
+    {
+        return Err(ControlError::rejected(crate::model::ROOT_REFUSAL));
+    }
     if !core.remote.viewer.catalogs.contains_key(&found.window) {
         return Err(ControlError::rejected(remote_window_only("workspace.detach")));
     }

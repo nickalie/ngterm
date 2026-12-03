@@ -348,6 +348,7 @@ fn a_batch_close_shifts_the_reselection_by_the_earlier_members_removed() {
         &Snapshot {
             selected_session_id: Some(sessions[1]),
             workspaces: vec![WorkspaceSnapshot {
+                root: None,
                 id: Uuid::new_v4(),
                 name: "work".to_owned(),
                 sessions: sessions
@@ -493,15 +494,19 @@ fn a_soft_removed_workspace_keeps_its_terminals_and_undo_restores_it() {
 }
 
 #[test]
-fn the_last_workspace_cannot_be_soft_removed() {
+fn the_root_and_unknown_ids_cannot_be_soft_removed() {
     let mut store = AppStore::new();
     let only = store.add_workspace("only");
-    assert!(!store.soft_remove_workspace(only));
+    store.ensure_root();
+    let root = store.root_workspace_id().unwrap();
+    assert!(!store.soft_remove_workspace(root));
     assert!(!store.soft_remove_workspace(Uuid::new_v4()));
     assert!(!store.soft_close_session(Uuid::new_v4()));
     assert!(!store.soft_close_sessions(&[Uuid::new_v4(), Uuid::new_v4()]));
     assert!(!store.soft_close_sessions(&[]));
-    assert_eq!(workspace_ids(&store), [only]);
+    assert_eq!(workspace_ids(&store), [only, root]);
+    assert!(store.soft_remove_workspace(only), "the last named workspace goes too");
+    assert_eq!(workspace_ids(&store), [root]);
 }
 
 /// A "doomed" workspace of two sessions closed one session first and then as a whole, plus a "keep" workspace.

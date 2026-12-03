@@ -32,9 +32,14 @@ impl RequestCommand for Tree {
 #[must_use]
 pub fn format_tree(tree: &ControlTree) -> String {
     let mut lines = Vec::new();
-    for workspace in &tree.workspaces {
+    // the sidebar shows the top-level sessions above every workspace, so the listing does too
+    let (root, named): (Vec<_>, Vec<_>) = tree
+        .workspaces
+        .iter()
+        .partition(|workspace| workspace.root == Some(true));
+    for workspace in root.into_iter().chain(named) {
         let mark = if workspace.active { "*" } else { " " };
-        lines.push(format!("{mark} {}  [{}]", workspace.name, workspace.id));
+        lines.push(format!("{mark} {}  [{}]", workspace.label(), workspace.id));
         lines.extend(workspace.sessions.iter().map(format_session));
     }
     lines.join("\n")
@@ -151,6 +156,15 @@ mod tests {
             {"id": "W2", "name": "two", "active": false, "sessions": [session("b", json!({}))]},
         ]})));
         assert_eq!(rendered, "* one  [W1]\n  * a  [a]  /w\n  two  [W2]\n    b  [b]  /w");
+    }
+
+    #[test]
+    fn the_top_level_sessions_lead_the_listing_under_their_label() {
+        let rendered = format_tree(&tree(json!({"workspaces": [
+            {"id": "W1", "name": "one", "active": false, "sessions": []},
+            {"id": "R", "name": "", "active": true, "root": true, "sessions": [session("a", json!({"active": true}))]},
+        ]})));
+        assert_eq!(rendered, "* Top-Level Sessions  [R]\n  * a  [a]  /w\n  one  [W1]");
     }
 
     #[test]

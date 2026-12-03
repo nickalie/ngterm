@@ -118,7 +118,7 @@ fn new_opens_a_frontmost_window_with_its_own_workspace_and_session() {
     assert_eq!(core.library().windows()[1].name, "second", "trimmed");
     assert_eq!(active(&core), Some(second));
     let store = core.library().store(second).unwrap();
-    assert_eq!(store.workspaces().len(), 1);
+    assert_eq!(store.named_workspaces().count(), 1);
     assert_eq!(store.sessions().count(), 1);
     let first_workspace = core.library().store(ids[0]).unwrap().workspaces()[0].id();
     assert_ne!(store.workspaces()[0].id(), first_workspace);

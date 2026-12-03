@@ -120,6 +120,24 @@ pub struct ControlWorkspaceNode {
     pub sessions: Vec<ControlSessionNode>,
 }
 
+impl ControlWorkspaceNode {
+    /// The root container's label in the CLI tree listing, the focus editor and Move to.
+    pub const ROOT_LABEL: &'static str = "Top-Level Sessions";
+
+    /// The workspace target that names the root container.
+    pub const ROOT_TARGET: &'static str = "root";
+
+    /// The name a user reads: [`Self::ROOT_LABEL`] for the root, else the name.
+    #[must_use]
+    pub fn label(&self) -> &str {
+        if self.root == Some(true) {
+            Self::ROOT_LABEL
+        } else {
+            &self.name
+        }
+    }
+}
+
 /// A session. Each optional field is absent when it has nothing to report (see upstream's `ControlSessionNode` for
 /// what each one reads back).
 #[skip_serializing_none]

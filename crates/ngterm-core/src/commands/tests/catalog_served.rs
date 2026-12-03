@@ -138,7 +138,11 @@ fn a_subscriber_gets_hello_then_the_snapshot_of_every_session_and_pane() {
     assert_eq!((snapshot.catalog_id, snapshot.rev), (CATALOG, 2));
     assert!(stream.deltas().is_empty());
     assert_eq!(snapshot.epoch, fixture.core.remote.respawns.epoch());
-    assert_eq!(snapshot.workspaces.len(), 1);
+    assert_eq!(
+        snapshot.workspaces.len(),
+        2,
+        "the window's workspace and its top-level sessions"
+    );
     assert_eq!(snapshot.workspaces[0].id, fixture.workspace);
     let ids: Vec<Uuid> = snapshot.workspaces[0].sessions.iter().map(CatalogSession::id).collect();
     assert_eq!(ids, fixture.sessions);
@@ -157,6 +161,21 @@ fn a_subscriber_gets_hello_then_the_snapshot_of_every_session_and_pane() {
         (1, None, false)
     );
     assert_eq!(plain.fields.lifecycle, frames::Lifecycle::Live);
+}
+
+#[test]
+fn the_top_level_sessions_travel_last_and_marked_so_a_viewer_adopts_them() {
+    let mut fixture = served(0);
+    fixture.send(Command::Catalog(CatalogCmd::Subscribe), None, Args::default());
+    let snapshot = subscribed(&mut fixture, false).snapshot();
+    let marks: Vec<(Uuid, Option<bool>, &str)> = snapshot
+        .workspaces
+        .iter()
+        .map(|workspace| (workspace.id, workspace.root, workspace.name.as_str()))
+        .collect();
+    let root = fixture.store().root_workspace_id().unwrap();
+    assert_eq!(marks[1..], [(root, Some(true), "")]);
+    assert_eq!(marks[0].1, None);
 }
 
 /// Upstream's `renamingASessionToItsOwnLabelPublishesTheManualName` and

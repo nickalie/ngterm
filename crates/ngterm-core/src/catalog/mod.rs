@@ -326,6 +326,7 @@ impl Core {
                 name: workspace.name.clone(),
                 tint: frames::catalog_tint(workspace.tint).0,
                 tint_on: frames::catalog_tint(workspace.tint).1,
+                root: workspace.is_root().then_some(true),
                 sessions: workspace
                     .sessions
                     .iter()

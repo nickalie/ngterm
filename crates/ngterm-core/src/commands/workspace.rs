@@ -7,7 +7,7 @@
 use ngterm_proto::command::WorkspaceCmd;
 use ngterm_proto::{Args, ControlResult, Request};
 
-use super::{ToggleMode, args_of, in_placement_store, with_id, workspace_store};
+use super::{ToggleMode, args_of, in_placement_store, named_workspace_store, with_id, workspace_store};
 use crate::Core;
 use crate::error::ControlError;
 use crate::model::naming::trimmed_or_none;
@@ -86,6 +86,12 @@ impl WorkspaceAction {
     fn flag(args: &Args) -> Result<Self, ControlError> {
         flag_mode(args).map(Self::Flag)
     }
+
+    /// Whether the command takes the top-level sessions as its target: focus and flag do, every other one is a
+    /// workspace's alone.
+    fn acts_on_root(&self) -> bool {
+        matches!(self, Self::Focus(_) | Self::Flag(_))
+    }
 }
 
 /// `workspace.flag`'s mode: `on`, `off` or `toggle`, `toggle` when absent.
@@ -105,17 +111,18 @@ fn apply(
     target: Option<&str>,
     window: Option<&str>,
 ) -> Result<ControlResult, ControlError> {
-    let (store, id) = workspace_store(core, target, window)?;
+    let (store, id) = if action.acts_on_root() {
+        workspace_store(core, target, window)?
+    } else {
+        named_workspace_store(core, target, window)?
+    };
     match action {
         WorkspaceAction::Select => {
             store.select_workspace(id);
         }
         WorkspaceAction::Rename(name) => store.rename_workspace(id, &name),
+        // no confirm here; the last named workspace goes too, leaving the top-level sessions
         WorkspaceAction::Delete => {
-            // the GUI asks before deleting; the control channel refuses the last workspace instead
-            if !store.can_remove_workspace() {
-                return Err(ControlError::rejected("cannot delete last workspace"));
-            }
             store.remove_workspace(id);
         }
         WorkspaceAction::Move(direction) => store.reorder_workspace(id, direction),

@@ -285,11 +285,13 @@ fn tree_lists_the_frontmost_window_and_refuses_an_unknown_one() -> TestResult {
     let tree = &response.result.ok_or("no result")?["tree"];
     let workspace = &tree["workspaces"][0];
     let session = &workspace["sessions"][0];
-    let (wid, sid) = (
+    let (wid, sid, rid) = (
         workspace["id"].as_str().ok_or("no workspace id")?,
         session["id"].as_str().ok_or("no session id")?,
+        tree["workspaces"][1]["id"].as_str().ok_or("no root id")?,
     );
-    let human = format!("* workspace 1  [{wid}]\n  * u (not realized)  [{sid}]  /home/u\n");
+    let human =
+        format!("  Top-Level Sessions  [{rid}]\n* workspace 1  [{wid}]\n  * u (not realized)  [{sid}]  /home/u\n");
     assert_eq!(
         outcome(&with_socket(&["tree"])?),
         (Some(0), human.clone(), String::new())
@@ -1645,9 +1647,9 @@ USAGE: ngtermctl session new <options>
 
 OPTIONS:
   --cwd <cwd>             Working directory (defaults to $HOME).
-  --workspace <workspace> Target workspace by id/prefix/active (defaults to the
-                          current one). Mutually exclusive with
-                          --workspace-name.
+  --workspace <workspace> Target workspace by id/prefix/active, or 'root' for
+                          top-level sessions (defaults to the current one).
+                          Excludes --workspace-name.
   --workspace-name <workspace-name>
                           Target workspace by name; errors if not found unless
                           --create-workspace. Mutually exclusive with
@@ -1842,8 +1844,9 @@ session with --parent, or make one a top-level session with --top-level.
 USAGE: ngtermctl session move [<options>] [<workspace>]
 
 ARGUMENTS:
-  <workspace>             Destination workspace id/prefix (relocate). Omit with
-                          --to or --after/--before.
+  <workspace>             Destination workspace id/prefix, or root for the
+                          top-level sessions (relocate). Omit with --to or
+                          --after/--before.
 
 OPTIONS:
   --to <to>               Reorder within the workspace: up, down, top, or
@@ -2006,11 +2009,13 @@ SUBCOMMANDS:
   go                      Navigate workspaces: next|prev.
   move                    Reorder a workspace among its siblings.
   focus                   Mark a workspace in the sidebar focus set
-                          (on|off|toggle|add).
+                          (on|off|toggle|add); use --target root for the
+                          top-level sessions.
   filter                  Turn the sidebar workspace focus filter on or off
                           (on|off|toggle).
   flag                    Flag or unflag every session in a workspace
-                          (on|off|toggle).
+                          (on|off|toggle); use --target root for the top-level
+                          sessions.
   collapse                Collapse a workspace in the sidebar tree.
   expand                  Expand a workspace in the sidebar tree.
   tint                    Tint a workspace's own sidebar row (a color, or
@@ -2049,7 +2054,8 @@ OPTIONS:
 ";
 
 const WORKSPACE_FOCUS_HELP: &str = "\
-OVERVIEW: Mark a workspace in the sidebar focus set (on|off|toggle|add).
+OVERVIEW: Mark a workspace in the sidebar focus set (on|off|toggle|add); use
+--target root for the top-level sessions.
 
 USAGE: ngtermctl workspace focus [<mode>] [--target <target>] [--socket <socket>] [--json] [--window <window>]
 
@@ -2091,7 +2097,8 @@ OPTIONS:
 ";
 
 const WORKSPACE_FLAG_HELP: &str = "\
-OVERVIEW: Flag or unflag every session in a workspace (on|off|toggle).
+OVERVIEW: Flag or unflag every session in a workspace (on|off|toggle); use
+--target root for the top-level sessions.
 
 USAGE: ngtermctl workspace flag [<mode>] [--target <target>] [--socket <socket>] [--json] [--window <window>] [--op-id <op-id>] [--epoch <epoch>] [--expect-panes <expect-panes>]
 

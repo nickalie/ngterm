@@ -118,6 +118,7 @@ pub(crate) fn workspace(n: u128, name: &str, sessions: Vec<CatalogSession>) -> C
         name: name.to_owned(),
         tint: None,
         tint_on: None,
+        root: None,
         sessions,
     }
 }
@@ -700,4 +701,16 @@ fn each_operation_names_its_words_and_keeps_user_text_an_operand() {
         lookup.contains(r"'\''catalog'\'' '\''op'\'' '\''OP'\'' '\''--epoch'\'' '\''E1'\'' '\''--rev'\'' '\''3'\''"),
         "{lookup}"
     );
+}
+
+#[test]
+fn a_row_of_the_marked_root_is_a_top_level_session() {
+    let mut root = workspace(7, "", vec![terminal(1, "top", None)]);
+    root.root = Some(true);
+    let catalog = snapshot(1, vec![workspace(9, "work", vec![terminal(2, "main", None)]), root]);
+    let shown: Vec<(String, bool)> = rows(&catalog, None)
+        .into_iter()
+        .map(|row| (row.name, row.workspace_root))
+        .collect();
+    assert_eq!(shown, [("main".to_owned(), false), ("top".to_owned(), true)]);
 }

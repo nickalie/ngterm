@@ -706,7 +706,7 @@ fn format_app_tree(tree: &ngterm_proto::ControlRemoteTree, beside: bool) -> Stri
                 } else {
                     format!("  {detail}")
                 };
-                let at = format!("{}/{}/{}", session.window_name, session.workspace_name, session.name);
+                let at = format!("{}/{}", session.place_label(), session.name);
                 format!("  {at}{split}  [{}]  {}{tail}", session.id, session.cwd)
             })
             .collect::<Vec<_>>()

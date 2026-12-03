@@ -9,6 +9,7 @@ from agterm_conformance.match import (
     assert_error,
     assert_ok,
     assert_subset,
+    named_workspaces,
     session_ids,
     window_ids,
     workspace_ids,
@@ -96,7 +97,7 @@ def test_new_appends_an_empty_current_workspace(ctl):
     ],
 )
 def test_new_workspace_name(ctl, name):
-    default = f"workspace {len(workspaces(ctl.tree())) + 1}"
+    default = f"workspace {len(named_workspaces(ctl.tree())) + 1}"
     wid, _ = _new_workspace(ctl, **({} if name is None else {"name": name}))
     assert _node(ctl.tree(), wid)["name"] == ((name or "").strip() or default)
 
@@ -227,12 +228,20 @@ def test_go_requires_a_direction(ctl, to):
     assert_error(ctl.request("workspace.go", **args), "workspace.go requires --to next|prev")
 
 
-@pytest.mark.covers("workspace.go", "workspace.delete")
-def test_a_lone_workspace_has_nowhere_to_go_and_cannot_be_deleted(app, ctl):
+@pytest.mark.covers("workspace.go")
+def test_a_lone_workspace_has_nowhere_to_go(app, ctl):
     (wid,) = workspace_ids(ctl.tree())
     assert_error(ctl.request("workspace.go", to="next"), "no other workspace to navigate to")
-    assert_error(ctl.request("workspace.delete", wid), "cannot delete last workspace")
     assert workspace_ids(ctl.tree()) == [wid]
+
+
+@pytest.mark.since("0.44.0")
+@pytest.mark.covers("workspace.delete", "field:tree.workspace.root")
+def test_the_last_named_workspace_is_deleted_leaving_the_top_level_sessions(app, ctl):
+    (wid,) = workspace_ids(ctl.tree())
+    assert assert_ok(ctl.request("workspace.delete", wid))["id"] == wid
+    (root,) = workspaces(ctl.tree())
+    assert_subset(root, {"name": "", "root": True})
 
 
 @pytest.mark.covers("workspace.rename", "field:tree.workspace.name", "event:tree.changed")

@@ -79,7 +79,7 @@ fn fresh_library_seeds_one_window_with_default_tree() {
     assert_eq!(library.windows().len(), 1);
     assert_eq!(library.windows()[0].name, "window 1");
     let store = store(&library, first_window(&library));
-    assert_eq!(store.workspaces().len(), 1);
+    assert_eq!(store.named_workspaces().count(), 1);
     assert_eq!(store.workspaces()[0].name, "workspace 1");
     assert_eq!(store.workspaces()[0].sessions.len(), 1);
     assert_eq!(library.open_ids(), [first_window(&library)]);
@@ -168,7 +168,7 @@ fn new_window_appends_opens_and_seeds() {
     assert!(library.windows().iter().any(|info| info.name == "work"));
     assert!(library.is_open(id));
     let store = store(&library, id);
-    assert_eq!(store.workspaces().len(), 1);
+    assert_eq!(store.named_workspaces().count(), 1);
     assert_eq!(store.workspaces()[0].sessions.len(), 1);
 }
 

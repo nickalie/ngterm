@@ -612,6 +612,7 @@ fn an_attention_row_reveals_the_pane_in_its_own_window_when_another_holds_the_sa
     let (a, b, session) = (Uuid::new_v4(), Uuid::new_v4(), Uuid::new_v4());
     let snapshot = |name: &str| Snapshot {
         workspaces: vec![WorkspaceSnapshot {
+            root: None,
             id: Uuid::new_v4(),
             name: name.to_owned(),
             sessions: vec![SessionSnapshot::new(session, "/project")],

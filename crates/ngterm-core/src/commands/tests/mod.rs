@@ -80,6 +80,7 @@ mod replica_page;
 mod respawn;
 mod restart;
 mod restore;
+mod root;
 mod session;
 mod session_info;
 mod session_picks;

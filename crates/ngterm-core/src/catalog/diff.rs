@@ -238,6 +238,7 @@ impl Diff {
                         name: workspace.name.clone(),
                         tint: workspace.tint.clone(),
                         tint_on: workspace.tint_on.clone(),
+                        root: workspace.root,
                         sessions: Vec::new(),
                     },
                     index: index_of(index),

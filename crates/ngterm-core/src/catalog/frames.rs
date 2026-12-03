@@ -157,6 +157,10 @@ pub struct CatalogWorkspace {
     pub tint: Option<String>,
     #[serde(default)]
     pub tint_on: Option<Vec<String>>,
+    /// Marks the origin's root container, the one a viewer adopts as its own; `None` for a named workspace and from an
+    /// origin predating it, which a viewer then shows as a named workspace.
+    #[serde(default)]
+    pub root: Option<bool>,
     pub sessions: Vec<CatalogSession>,
 }
 

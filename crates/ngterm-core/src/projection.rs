@@ -106,7 +106,7 @@ fn workspace_node(
         collapsed: (!workspace.is_expanded).then_some(true),
         tint: workspace.tint.map(|tint| tint.color().wire()),
         tint_on: workspace.tint.map(|tint| tint.parts().wire_names()),
-        root: None,
+        root: workspace.is_root().then_some(true),
         sessions: workspace
             .sessions
             .iter()
@@ -536,6 +536,7 @@ mod tests {
         let mut library = WindowLibrary::seeded("/home/u");
         let store = library.active_store_mut().unwrap();
         let workspace = store.workspaces()[0].id();
+        let root = store.root_workspace_id().unwrap();
         let session = store.selected_session_id().unwrap();
         // the seeding selection stamped it with the wall clock: pinned to compare
         let stamped = store.session_mut(session).unwrap();
@@ -549,7 +550,7 @@ mod tests {
                 "surfaces": [{"id": format!("surface:{}:left", id(session)), "kind": "left", "active": true,
                               "visible": true, "backedByLive": false}],
                 "realized": false,
-            }]}],
+            }]}, {"id": id(root), "name": "", "active": false, "root": true, "sessions": []}],
             "attentionIncludesActive": false, "attentionNavigationAcrossWindows": false,
             "sidebarVisible": true, "sidebarMode": "tree", "sidebarFlaggedLayout": "flat", "sidebarDensity": "default",
             "linkOpenMode": "browser", "sidebarWidth": 220.0, "workspaceFilter": false, "quickVisible": false,
@@ -568,14 +569,18 @@ mod tests {
         let added = store.add_session(workspace, NewSession::at_cwd("/src")).unwrap();
         let first_tree = tree_json(library.store(first).unwrap(), &AppSettings::default(), false);
         let second_tree = tree_json(library.store(second).unwrap(), &AppSettings::default(), false);
-        assert_eq!(first_tree["workspaces"].as_array().unwrap().len(), 1);
+        assert_eq!(first_tree["workspaces"].as_array().unwrap().len(), 2);
         let names: Vec<&str> = second_tree["workspaces"]
             .as_array()
             .unwrap()
             .iter()
             .map(|node| node["name"].as_str().unwrap())
             .collect();
-        assert_eq!(names, ["workspace 1", "build"]);
+        assert_eq!(
+            names,
+            ["workspace 1", "build", ""],
+            "a new workspace lands before the root"
+        );
         assert_eq!(second_tree["workspaces"][0]["active"], false);
         assert_eq!(second_tree["workspaces"][1]["active"], true);
         assert_eq!(second_tree["workspaces"][1]["sessions"][0]["id"], id(added));

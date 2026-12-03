@@ -371,7 +371,7 @@ def _workspace_of(tree, sid):
 
 
 def _workspace_ids(tree):
-    return [node["id"] for node in tree["tree"]["workspaces"]]
+    return [node["id"] for node in tree["tree"]["workspaces"] if not node.get("root")]
 
 
 def _panes(tree, sid):

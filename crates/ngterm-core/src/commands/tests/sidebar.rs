@@ -27,7 +27,7 @@ impl Fixture {
 
     /// Each workspace's persisted expansion, in tree order.
     fn expanded(&self) -> Vec<bool> {
-        self.store().workspaces().iter().map(|w| w.is_expanded).collect()
+        self.store().named_workspaces().map(|w| w.is_expanded).collect()
     }
 }
 
@@ -396,7 +396,7 @@ fn collapse_keeps_the_current_workspace_open_and_expand_opens_all() {
             fixture.sidebar(SidebarCmd::Collapse, Args::default()),
             Response::success()
         );
-        for workspace in fixture.store().workspaces() {
+        for workspace in fixture.store().named_workspaces() {
             assert_eq!(workspace.is_expanded, workspace.id() == current);
         }
     }

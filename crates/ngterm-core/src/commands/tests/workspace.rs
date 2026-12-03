@@ -17,8 +17,9 @@ impl Fixture {
         self.send(Command::Workspace(cmd), target, args)
     }
 
+    /// The named workspaces' ids, in order: the root is no workspace of these commands.
     fn workspace_ids(&self) -> Vec<Uuid> {
-        self.store().workspaces().iter().map(Workspace::id).collect()
+        self.store().named_workspaces().map(Workspace::id).collect()
     }
 
     fn current_workspace(&self) -> Option<Uuid> {
@@ -117,7 +118,7 @@ fn new_lands_in_the_named_window_and_answers_on_the_empty_window_once_all_are_cl
     );
     let id = answered_id(&response).unwrap();
     assert!(core.library().store(first).unwrap().workspace(id).is_some());
-    assert_eq!(core.library().store(second).unwrap().workspaces().len(), 1);
+    assert_eq!(core.library().store(second).unwrap().named_workspaces().count(), 1);
 
     core.library_mut().close_window(first);
     core.library_mut().close_window(second);
@@ -221,7 +222,7 @@ fn rename_trims_and_requires_a_name() {
 }
 
 #[test]
-fn delete_closes_the_workspace_sessions_and_keeps_the_last_workspace() {
+fn delete_closes_the_workspace_sessions_and_the_last_one_leaves_the_top_level_sessions() {
     let mut fixture = Fixture::new(0);
     let (doomed, sessions) = fixture.add_workspace("doomed", 2);
     fixture.store_mut().unwrap().select_session(Some(sessions[1]));
@@ -232,8 +233,13 @@ fn delete_closes_the_workspace_sessions_and_keeps_the_last_workspace() {
     assert_eq!(fixture.selected(), Some(fixture.sessions[0]));
 
     let response = fixture.workspace(WorkspaceCmd::Delete, None, Args::default());
-    assert_eq!(response, failure("cannot delete last workspace"));
-    assert_eq!(fixture.workspace_ids(), [fixture.workspace]);
+    assert_eq!(answered_id(&response), Some(fixture.workspace));
+    assert!(fixture.workspace_ids().is_empty());
+    assert!(
+        fixture.store().root_workspace().is_some(),
+        "the top-level sessions stay"
+    );
+    assert_eq!(fixture.selected(), None);
 }
 
 #[test]

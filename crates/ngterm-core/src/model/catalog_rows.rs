@@ -128,7 +128,12 @@ impl AppStore {
                 }
                 continue;
             }
-            let mut workspace = Workspace::with_id(entry.id, name);
+            // only an origin that marks its root gives this window one; an older origin's workspaces are all named
+            let mut workspace = if entry.root == Some(true) {
+                Workspace::root_with_id(entry.id)
+            } else {
+                Workspace::with_id(entry.id, name)
+            };
             workspace.is_expanded = !collapsed.contains(&entry.id);
             workspace.tint = tint;
             let at = index.min(self.workspaces.len());

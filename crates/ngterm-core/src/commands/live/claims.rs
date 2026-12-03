@@ -230,6 +230,7 @@ mod tests {
     fn snapshot(primary: Option<uuid::Uuid>, split: Option<uuid::Uuid>, legacy: bool) -> crate::persist::Snapshot {
         crate::persist::Snapshot {
             workspaces: vec![crate::persist::WorkspaceSnapshot {
+                root: None,
                 id: uuid::Uuid::new_v4(),
                 name: "work".to_owned(),
                 collapsed: None,

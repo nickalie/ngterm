@@ -1295,3 +1295,40 @@ fn a_control_companion_move_in_a_remote_window_goes_to_the_server() {
     assert!(lines[0].contains(&expected), "{} lacks {expected}", lines[0]);
     assert_eq!(remote.row(companion.id()).parent_id(), Some(first.id()));
 }
+
+/// Upstream's `testWorkspaceOnlyCommandsOnTheRemoteRootAreRefusedBeforeTheyAreSent`: the window adopts the root the
+/// server marks, lists it as the tree's root node and refuses the workspace-only commands on it without a send.
+#[test]
+fn a_remote_window_adopts_the_marked_root_and_refuses_workspace_only_commands_on_it_unsent() {
+    let (w, root) = (Uuid::new_v4(), Uuid::new_v4());
+    let mut remote = Remote::opened(&server_version());
+    let mut top = workspace(root, "", vec![session("top")]);
+    top.root = Some(true);
+    remote.snapshot(snapshot(vec![workspace(w, "w", vec![session("a")]), top]));
+    assert_eq!(remote.store().root_workspace_id(), Some(root));
+    let nodes = remote.tree()["workspaces"].clone();
+    assert_eq!(nodes[1]["id"], wire(root));
+    assert_eq!(nodes[1]["root"], true);
+    for target in [wire(root), "root".to_owned()] {
+        for (cmd, args) in [
+            (WorkspaceCmd::Rename, args(|a| a.name = Some("ops".to_owned()))),
+            (WorkspaceCmd::Move, args(|a| a.to = Some("top".to_owned()))),
+            (WorkspaceCmd::Delete, Args::default()),
+            (
+                WorkspaceCmd::Tint,
+                args(|a| {
+                    a.mode = Some("set".to_owned());
+                    a.tint = Some("red".to_owned());
+                }),
+            ),
+        ] {
+            let response = remote.fixture.send(Command::Workspace(cmd), Some(&target), args);
+            assert_eq!(
+                response,
+                Response::failure(crate::model::ROOT_REFUSAL),
+                "{cmd:?} {target}"
+            );
+        }
+    }
+    assert!(remote.runner.operations().is_empty());
+}

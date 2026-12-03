@@ -542,6 +542,7 @@ fn restore_drops_an_invalid_companion_link_and_regroups_a_hand_edited_order() {
     };
     let snapshot = Snapshot {
         workspaces: vec![WorkspaceSnapshot {
+            root: None,
             id: Uuid::new_v4(),
             name: "work".to_owned(),
             sessions: vec![

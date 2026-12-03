@@ -3,7 +3,7 @@ flagged layout (`sidebar.flagged-layout`) and density (`sidebar.density`), works
 (`sidebar.width`). The module shares one instance; every test puts back the sidebar state it found."""
 
 import pytest
-from agterm_conformance.match import active_workspace_id, assert_absent, assert_error, assert_ok, window_ids, workspaces
+from agterm_conformance.match import active_workspace_id, assert_absent, assert_error, assert_ok, named_workspaces, window_ids, workspaces
 
 UNKNOWN = "zzz"
 WIDTH_MIN, WIDTH_MAX = 160, 560
@@ -14,7 +14,7 @@ def _top(ctl, **args):
 
 
 def _collapsed(ctl, **args):
-    return {node["id"]: node.get("collapsed", False) for node in workspaces(_top(ctl, **args))}
+    return {node["id"]: node.get("collapsed", False) for node in named_workspaces(_top(ctl, **args))}
 
 
 @pytest.fixture(autouse=True)

@@ -15,7 +15,7 @@ use crate::Core;
 use crate::commands::ToggleMode;
 use crate::model::{
     AppStore, CompanionOptions, FlaggedOrderPlacement, NewSession, NewSessionPlacement, SidebarMode, TintChoice,
-    TintParts,
+    TintParts, Workspace,
 };
 use crate::pane_env::uuid_string;
 use crate::persist::settings::NewSessionPlacementSetting;
@@ -662,10 +662,10 @@ fn close_sessions(store: &mut AppStore, ids: &[Uuid], grace: bool) -> bool {
     }
 }
 
-/// Delete Workspace after its confirmation: soft while close-grace undo is on (`grace`), else for good; one
-/// workspace is always kept.
+/// Delete Workspace after its confirmation: soft while close-grace undo is on (`grace`), else for good; the last
+/// named workspace goes too, and the top-level sessions are never a workspace to delete.
 fn delete_workspace(store: &mut AppStore, id: Uuid, grace: bool) -> bool {
-    if !store.can_remove_workspace() || store.workspace(id).is_none() {
+    if store.workspace(id).is_none_or(Workspace::is_root) {
         return false;
     }
     if grace {
@@ -816,7 +816,7 @@ mod tests {
         });
         assert!(picked.ok, "{picked:?}");
         assert!(!f.act(SidebarAction::NewWorkspace));
-        assert_eq!(f.store().workspaces().len(), 2);
+        assert_eq!(f.store().named_workspaces().count(), 2);
         // the modal taking the rename field's keyboard commits it: the rename is not lost
         let [first, ..] = f.sessions;
         let [_, two] = f.workspaces;
@@ -1043,16 +1043,18 @@ mod tests {
     }
 
     #[test]
-    fn delete_keeps_the_last_workspace() {
+    fn delete_takes_the_last_named_workspace_and_never_the_root() {
         let mut f = fixture(AppSettings {
             close_grace_undo_enabled: Some(false),
             ..AppSettings::default()
         });
         let [one, two] = f.workspaces;
+        let root = f.store().root_workspace_id().unwrap();
         assert!(f.act(SidebarAction::DeleteWorkspace(two)));
-        assert!(!f.act(SidebarAction::DeleteWorkspace(one)));
+        assert!(!f.act(SidebarAction::DeleteWorkspace(root)));
+        assert!(f.act(SidebarAction::DeleteWorkspace(one)));
         let ids: Vec<Uuid> = f.store().workspaces().iter().map(Workspace::id).collect();
-        assert_eq!(ids, [one]);
+        assert_eq!(ids, [root]);
     }
 
     #[test]
@@ -1283,7 +1285,7 @@ mod tests {
         f.act(SidebarAction::ToggleFlaggedView);
         assert_eq!(f.store().sidebar().mode, SidebarMode::Tree);
         assert!(f.act(SidebarAction::NewWorkspace));
-        assert_eq!(f.store().workspaces().len(), 3);
+        assert_eq!(f.store().named_workspaces().count(), 3);
     }
 
     #[test]

@@ -4,7 +4,7 @@ every test opens the windows it needs and deletes them again, so each one starts
 import re
 
 import pytest
-from agterm_conformance.match import assert_absent, assert_error, assert_ok, assert_subset, window_ids, workspaces
+from agterm_conformance.match import assert_absent, assert_error, assert_ok, assert_subset, named_workspaces, window_ids, workspaces
 from agterm_conformance.wait import WaitTimeout
 
 UNKNOWN = "zzz"
@@ -67,7 +67,7 @@ def second(ctl):
 
 
 def _workspace_names(ctl, window):
-    return [node["name"] for node in workspaces(assert_ok(ctl.request("tree", window=window)))]
+    return [node["name"] for node in named_workspaces(assert_ok(ctl.request("tree", window=window)))]
 
 
 @pytest.mark.covers(
@@ -83,7 +83,7 @@ def test_new_opens_a_window_with_its_own_workspace(ctl, second):
     first = _first(ctl)
     assert window_ids(ctl.request("window.list")) == [first, second]
     assert_subset(_window(ctl, second), {"name": "second", "open": True})
-    (own,) = workspaces(assert_ok(ctl.request("tree", window=second)))
+    (own,) = named_workspaces(assert_ok(ctl.request("tree", window=second)))
     assert len(own["sessions"]) == 1
     assert own["id"] not in {node["id"] for node in workspaces(assert_ok(ctl.request("tree", window=first)))}
 

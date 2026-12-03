@@ -11,9 +11,9 @@ from agterm_conformance.match import (
     assert_ok,
     assert_subset,
     find_session,
+    named_workspaces,
     session_ids,
     sessions,
-    workspaces,
 )
 from agterm_conformance.wait import wait_until
 
@@ -44,7 +44,7 @@ def test_fresh_tree_top_level(ctl):
             "quickVisible": False,
         },
     )
-    assert len(tree["workspaces"]) == 1
+    assert len(named_workspaces(tree)) == 1
 
 
 @pytest.mark.covers("tree")
@@ -74,7 +74,7 @@ def test_fresh_tree_omits_unset_top_level_fields(ctl):
     "field:tree.workspace.sessions",
 )
 def test_fresh_workspace_node(ctl):
-    (workspace,) = workspaces(ctl.tree())
+    (workspace,) = named_workspaces(ctl.tree())
     assert_subset(workspace, {"name": "workspace 1", "active": True})
     assert isinstance(workspace["id"], str) and workspace["id"]
     assert len(workspace["sessions"]) == 1

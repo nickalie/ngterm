@@ -146,11 +146,16 @@ fn restored_workspaces(snapshot: &Snapshot, launch_restore: bool, home: &str) ->
             .filter(|session| seen.insert(session.id))
             .map(|session| session_from_snapshot(session, launch_restore, home))
             .collect();
-        if let Some(existing) = restored.iter_mut().find(|workspace| workspace.id() == persisted.id) {
+        let root = persisted.root == Some(true);
+        // a second root folds into the first, as a repeated workspace id does
+        if let Some(existing) = restored
+            .iter_mut()
+            .find(|workspace| workspace.id() == persisted.id || (root && workspace.is_root()))
+        {
             existing.sessions.extend(sessions);
             continue;
         }
-        let mut workspace = Workspace::with_id(persisted.id, persisted.name.clone());
+        let mut workspace = workspace_shell_from(persisted);
         workspace.sessions = sessions;
         workspace.is_expanded = !persisted.collapsed.unwrap_or(false);
         workspace.tint = persisted.tint;
@@ -163,10 +168,19 @@ fn restored_workspaces(snapshot: &Snapshot, launch_restore: bool, home: &str) ->
     restored
 }
 
+/// An empty workspace with a snapshot's id, name and root mark.
+fn workspace_shell_from(snapshot: &WorkspaceSnapshot) -> Workspace {
+    if snapshot.root == Some(true) {
+        Workspace::root_with_id(snapshot.id)
+    } else {
+        Workspace::with_id(snapshot.id, snapshot.name.clone())
+    }
+}
+
 /// Rebuilds one workspace with nothing armed (upstream's `workspace(from:)`, an Open Recent reopen); its file pages'
 /// grants are checked against `home`.
 pub(crate) fn workspace_from_snapshot(snapshot: &WorkspaceSnapshot, home: &str) -> Workspace {
-    let mut workspace = Workspace::with_id(snapshot.id, snapshot.name.clone());
+    let mut workspace = workspace_shell_from(snapshot);
     workspace.sessions = regrouped_companions(
         snapshot
             .sessions
@@ -194,6 +208,7 @@ pub fn workspace_snapshot(workspace: &Workspace) -> WorkspaceSnapshot {
             .collect(),
         collapsed: (!workspace.is_expanded).then_some(true),
         tint: workspace.tint,
+        root: workspace.is_root().then_some(true),
     }
 }
 

@@ -23,7 +23,7 @@ use crate::error::{ControlError, Noun};
 use crate::model::{AppStore, NewSession, ReorderDirection, Session, SessionLocation, SessionNavigation, Workspace};
 use crate::pane_env::uuid_string;
 use crate::remote::attached::AttachedOrigin;
-use crate::resolve::{ACTIVE, Resolver, resolve_id, workspace_ids};
+use crate::resolve::{ACTIVE, Resolver, TargetResolution, resolution_error};
 use crate::sidebar_drop::{DropIndex, SessionDropTarget, SessionSource, resolve_relative, resolve_sessions};
 
 /// Answers a `session.*` command; those not implemented yet are refused by name.
@@ -546,14 +546,13 @@ fn refuse_companion_move(store: &AppStore, ids: &[Uuid], affected: usize) -> Res
 
 // MARK: - resolution in one store
 
-/// A workspace id, prefix or `active` (the current workspace) resolved inside `store`.
-fn workspace_in(store: &AppStore, target: &str) -> Result<Uuid, ControlError> {
-    resolve_id(
-        Noun::Workspace,
-        target,
-        &workspace_ids(store),
-        store.current_workspace_id(),
-    )
+/// A workspace id, prefix, `active` (the current workspace) or `root` (the top-level sessions) resolved inside
+/// `store`.
+pub(crate) fn workspace_in(store: &AppStore, target: &str) -> Result<Uuid, ControlError> {
+    match store.resolve_workspace_target(target) {
+        TargetResolution::Resolved(id) => Ok(id),
+        resolution => Err(resolution_error(Noun::Workspace, target, resolution)),
+    }
 }
 
 /// An `--after`/`--before` anchor resolved across the store's workspaces, so it names its own destination.

@@ -10,7 +10,7 @@
 use uuid::Uuid;
 
 use crate::error::{ControlError, Noun};
-use crate::model::{AppStore, WindowLibrary};
+use crate::model::{AppStore, ROOT_TARGET, WindowLibrary};
 use crate::pane_env::uuid_string;
 
 /// The target every command defaults to.
@@ -190,7 +190,8 @@ impl<'a> Resolver<'a> {
         Ok(SessionTarget { window, session })
     }
 
-    /// A workspace target (default `active`, the window's current workspace), scoped as [`Resolver::session`].
+    /// A workspace target (default `active`, the window's current workspace), scoped as [`Resolver::session`];
+    /// `root` names the scoped window's top-level sessions, as `active` its current workspace.
     ///
     /// # Errors
     ///
@@ -198,11 +199,15 @@ impl<'a> Resolver<'a> {
     pub fn workspace(&self, target: Option<&str>, window: Option<&str>) -> Result<WorkspaceTarget, ControlError> {
         let scoped = self.placement_window(window)?;
         let target = target.unwrap_or(ACTIVE);
-        if trimmed(window).is_some() || target == ACTIVE {
-            let store = scoped.and_then(|id| self.library.store(id));
-            let candidates = store.map(workspace_ids).unwrap_or_default();
-            let active = store.and_then(AppStore::current_workspace_id);
-            let workspace = resolve_id(Noun::Workspace, target, &candidates, active)?;
+        if trimmed(window).is_some() || target == ACTIVE || target == ROOT_TARGET {
+            let resolution = scoped
+                .and_then(|id| self.library.store(id))
+                .map_or(TargetResolution::NotFound, |store| {
+                    store.resolve_workspace_target(target)
+                });
+            let TargetResolution::Resolved(workspace) = resolution else {
+                return Err(resolution_error(Noun::Workspace, target, resolution));
+            };
             let window = scoped.ok_or_else(|| resolution_error(Noun::Workspace, target, TargetResolution::NotFound))?;
             return Ok(WorkspaceTarget { window, workspace });
         }

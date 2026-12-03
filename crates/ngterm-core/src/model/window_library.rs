@@ -19,6 +19,7 @@ use super::pending_close::PendingCloseTimer;
 use super::recent_closed::{RecentClosedList, RecentClosedReopen};
 use super::session::Session;
 use super::store::{AppStore, NewSession};
+use super::workspace::Workspace;
 use crate::persist::settings::FlaggedViewLayout;
 use crate::persist::{RecentClosedItem, RecentClosedKind, RemoteRecentClosedItem};
 
@@ -434,6 +435,21 @@ impl WindowLibrary {
     /// Creates a window seeded with "workspace 1" and one session at home, opens it and makes it frontmost, so the
     /// window-keyed seams target it at once. The name defaults to "window N". Returns the window id.
     pub fn new_window(&mut self, name: Option<&str>) -> Uuid {
+        self.new_window_from(name, None)
+    }
+
+    /// [`Self::new_window`] whose first session is a top-level one when `source` is a local window whose selected
+    /// session is.
+    pub fn new_window_from(&mut self, name: Option<&str>, source: Option<Uuid>) -> Uuid {
+        let at_root = source
+            .filter(|source| !self.is_remote_window(*source))
+            .and_then(|source| self.store(source))
+            .is_some_and(|store| {
+                store
+                    .selected_session_id()
+                    .and_then(|id| store.workspace_for_session(id))
+                    .is_some_and(Workspace::is_root)
+            });
         let name = name
             .and_then(|name| trimmed_or_none(&sanitized(name)))
             .unwrap_or_else(|| self.default_window_name());
@@ -441,7 +457,11 @@ impl WindowLibrary {
         let mut store = self.blank_store();
         store.recent_closed = self.recent_closed.share();
         store.window = Some(id);
-        let workspace = store.add_workspace("workspace 1");
+        store.ensure_root();
+        let workspace = match store.root_workspace_id() {
+            Some(root) if at_root => root,
+            _ => store.add_workspace("workspace 1"),
+        };
         store.add_session(workspace, NewSession::at_cwd(self.home.clone()));
         self.windows.push(WindowInfo { id, name });
         self.stores.insert(id, store);

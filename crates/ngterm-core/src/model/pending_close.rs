@@ -343,7 +343,7 @@ impl AppStore {
         if let Some(existing) = self.workspace_index(id) {
             return existing;
         }
-        let at = index.min(self.workspaces.len());
+        let at = index.min(self.named_end_index());
         let shell = self.rebuilt_workspace_shell(id, name);
         self.workspaces.insert(at, shell);
         at
@@ -559,13 +559,10 @@ impl AppStore {
             })
     }
 
-    /// Hides a workspace and every session in it, keeping their terminals for [`PENDING_CLOSE_GRACE`]. The last
-    /// workspace cannot be closed, as with [`AppStore::remove_workspace`]. False when it is the last or unknown.
+    /// Hides a named workspace and every session in it, keeping their terminals for [`PENDING_CLOSE_GRACE`]. False
+    /// for the root or an unknown id.
     pub fn soft_remove_workspace(&mut self, id: Uuid) -> bool {
-        if !self.can_remove_workspace() {
-            return false;
-        }
-        let Some(index) = self.workspace_index(id) else {
+        let Some(index) = self.named_workspace_index(id) else {
             return false;
         };
         let leaving: Vec<Uuid> = self.workspaces[index].sessions.iter().map(Session::id).collect();
@@ -757,7 +754,7 @@ impl AppStore {
                 self.emit_session_created(id, workspace_id);
             }
         } else {
-            let at = workspace_index.min(self.workspaces.len());
+            let at = workspace_index.min(self.named_end_index());
             let ids: Vec<Uuid> = workspace.sessions.iter().map(Session::id).collect();
             self.workspaces.insert(at, workspace);
             for id in &ids {

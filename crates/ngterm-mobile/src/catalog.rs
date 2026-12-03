@@ -22,7 +22,7 @@ pub(crate) mod tests;
 use std::time::Duration;
 
 use ngterm_core::catalog::frames::{
-    self, CatalogChunks, CatalogFrame, CatalogHello, CatalogSession, CatalogSnapshot, Lifecycle,
+    self, CatalogChunks, CatalogFrame, CatalogHello, CatalogSession, CatalogSnapshot, CatalogWorkspace, Lifecycle,
 };
 use ngterm_core::pane_env::uuid_string;
 use ngterm_proto::{CatalogVersions, ControlRemoteTree, RemotePeer};
@@ -393,12 +393,12 @@ pub fn rows(catalog: &CatalogSnapshot, tree: Option<&ControlRemoteTree>) -> Vec<
             .filter(|session| !placed.iter().any(|kept| kept.id() == session.id()))
             .collect();
         placed.extend(orphans);
-        rows.extend(placed.into_iter().map(|session| row(session, &workspace.name, tree)));
+        rows.extend(placed.into_iter().map(|session| row(session, workspace, tree)));
     }
     rows
 }
 
-fn row(session: &CatalogSession, workspace: &str, tree: Option<&ControlRemoteTree>) -> RemoteSession {
+fn row(session: &CatalogSession, workspace: &CatalogWorkspace, tree: Option<&ControlRemoteTree>) -> RemoteSession {
     let id = uuid_string(session.id());
     let listed = tree.and_then(|tree| {
         tree.apps()
@@ -409,7 +409,8 @@ fn row(session: &CatalogSession, workspace: &str, tree: Option<&ControlRemoteTre
     RemoteSession {
         name: fields.name.clone(),
         window_name: listed.map(|listed| listed.window_name.clone()).unwrap_or_default(),
-        workspace_name: workspace.to_owned(),
+        workspace_name: workspace.name.clone(),
+        workspace_root: workspace.root == Some(true),
         context: listed.and_then(|listed| listed.context.clone()),
         cwd: fields.cwd.clone(),
         status: listed.and_then(|listed| listed.status.clone()),

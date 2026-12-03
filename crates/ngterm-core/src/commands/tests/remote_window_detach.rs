@@ -508,6 +508,14 @@ fn a_workspace_terminates_only_with_another_on_the_server_detached_ones_counted(
 
     remote.snapshot(snapshot(vec![workspace(W, "w", vec![session("a")])]));
     assert!(!remote.fixture.core.can_terminate_remote_workspace(remote.window));
+
+    let mut root = workspace(Uuid::new_v4(), "", Vec::new());
+    root.root = Some(true);
+    remote.snapshot(snapshot(vec![workspace(W, "w", vec![session("a")]), root]));
+    assert!(
+        remote.fixture.core.can_terminate_remote_workspace(remote.window),
+        "a server with top-level sessions deletes its last named workspace"
+    );
 }
 
 #[test]

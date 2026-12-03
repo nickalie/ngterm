@@ -326,9 +326,10 @@ impl AppStore {
             .find(|session| session.id() == id)
     }
 
-    /// Every session in sidebar tree order.
+    /// Every session in sidebar tree order: the top-level sessions, then each named workspace's.
     pub fn sessions(&self) -> impl Iterator<Item = &Session> {
-        self.workspaces.iter().flat_map(|workspace| workspace.sessions.iter())
+        self.display_workspaces()
+            .flat_map(|workspace| workspace.sessions.iter())
     }
 
     /// The workspace owning `session`.
@@ -360,8 +361,9 @@ impl AppStore {
         })
     }
 
-    /// The workspace a new session lands in: a freshly created one, else the selected session's, else the last.
-    /// Resolves `active` for control-channel workspace targets.
+    /// The workspace a new session lands in: a freshly created one, else the one container the tree is focused on
+    /// while the selection lies outside it, else the selected session's (the root included), else the last named
+    /// one, else the root. Resolves `active` for control-channel workspace targets.
     #[must_use]
     pub fn current_workspace_id(&self) -> Option<Uuid> {
         if let Some(fresh) = self.fresh_workspace_id
@@ -369,16 +371,25 @@ impl AppStore {
         {
             return Some(fresh);
         }
-        if let Some(workspace) = self.selected_session_id.and_then(|id| self.workspace_for_session(id)) {
-            return Some(workspace.id());
+        let selected = self
+            .selected_session_id
+            .and_then(|id| self.workspace_for_session(id))
+            .map(Workspace::id);
+        if self.sidebar.mode == SidebarMode::Tree
+            && let Some(sole) = self.sole_focused_workspace_id()
+            && Some(sole) != selected
+        {
+            return Some(sole);
         }
-        self.workspaces.last().map(Workspace::id)
+        selected
+            .or_else(|| self.named_workspaces().last().map(Workspace::id))
+            .or_else(|| self.root_workspace_id())
     }
 
-    /// The auto name of the next new workspace.
+    /// The auto name of the next new workspace, counting named workspaces only.
     #[must_use]
     pub fn default_workspace_name(&self) -> String {
-        default_workspace_name(self.workspaces.len())
+        default_workspace_name(self.named_workspaces().count())
     }
 
     /// The first workspace whose name equals `name`, case-sensitively, after the same sanitize and trim stored names
@@ -386,7 +397,7 @@ impl AppStore {
     #[must_use]
     pub fn workspace_named(&self, name: &str) -> Option<&Workspace> {
         let needle = trimmed_or_none(&sanitized(name))?;
-        self.workspaces.iter().find(|workspace| workspace.name == needle)
+        self.named_workspaces().find(|workspace| workspace.name == needle)
     }
 
     /// A workspace's name; `None` when it is gone or blank (a rebuilt workspace may carry a blank one).
@@ -396,10 +407,10 @@ impl AppStore {
             .and_then(|workspace| trimmed_or_none(&workspace.name))
     }
 
-    /// Whether a workspace may be removed: one is always kept.
+    /// Whether a workspace may be removed: any named one, the last included, which leaves the root.
     #[must_use]
     pub fn can_remove_workspace(&self) -> bool {
-        self.workspaces.len() > 1
+        self.named_workspaces().next().is_some()
     }
 
     /// The flagged sessions across all workspaces, in tree order: the flagged tree's rows and what membership readers
@@ -779,7 +790,8 @@ impl AppStore {
         workspace.is_expanded = !options.collapsed;
         workspace.tint = options.tint;
         let id = workspace.id();
-        self.workspaces.push(workspace);
+        let end = self.named_end_index();
+        self.workspaces.insert(end, workspace);
         if options.reveal {
             self.reveal_new_focus_member(id);
             self.fresh_workspace_id = Some(id);
@@ -810,7 +822,9 @@ impl AppStore {
         let Some(name) = trimmed_or_none(&sanitized(name)) else {
             return;
         };
-        let Some(index) = self.workspace_index(id) else { return };
+        let Some(index) = self.named_workspace_index(id) else {
+            return;
+        };
         if self.workspaces[index].name == name {
             return;
         }
@@ -820,13 +834,9 @@ impl AppStore {
     }
 
     /// Removes a workspace and its sessions, tearing their terminals down, records it in Open Recent and returns it.
-    /// A no-op unless another workspace remains. When it held the selection, the most recent visible session takes
-    /// it.
+    /// A no-op for the root or an unknown id. When it held the selection, the most recent visible session takes it.
     pub fn remove_workspace(&mut self, id: Uuid) -> Option<Workspace> {
-        if !self.can_remove_workspace() {
-            return None;
-        }
-        let index = self.workspace_index(id)?;
+        let index = self.named_workspace_index(id)?;
         let selected = self
             .selected_session_id
             .filter(|selected| self.workspaces[index].session(*selected).is_some());
@@ -880,9 +890,10 @@ impl AppStore {
     }
 
     /// Makes `id` the current workspace and selects its first session when it has one; an empty workspace becomes
-    /// the target itself, revealed through the focus filter. `None` only for an unknown id.
+    /// the target itself, revealed through the focus filter. `None` for an unknown id or the root, which is not a
+    /// workspace.
     pub fn select_workspace(&mut self, id: Uuid) -> Option<WorkspaceStep> {
-        let workspace = self.workspace(id)?;
+        let workspace = &self.workspaces[self.named_workspace_index(id)?];
         if let Some(first) = workspace.sessions.first().map(Session::id) {
             let indicator = self.select_session(Some(first));
             self.fresh_workspace_id = None;
@@ -905,12 +916,12 @@ impl AppStore {
 
     /// Moves a workspace to `index` among its siblings, the destination after the move's removal, clamped.
     pub fn move_workspace(&mut self, id: Uuid, index: usize) {
-        let Some(current) = self.workspace_index(id) else {
+        let Some(current) = self.named_workspace_index(id) else {
             return;
         };
         let before: Vec<Uuid> = self.workspaces.iter().map(Workspace::id).collect();
         let workspace = self.workspaces.remove(current);
-        let destination = index.min(self.workspaces.len());
+        let destination = index.min(self.named_end_index());
         self.workspaces.insert(destination, workspace);
         if self.workspaces.iter().map(Workspace::id).ne(before) {
             self.schedule_tree_changed();
@@ -920,17 +931,19 @@ impl AppStore {
 
     /// Moves a workspace one step among its siblings; a no-op (no write) when already at that end.
     pub fn reorder_workspace(&mut self, id: Uuid, direction: ReorderDirection) {
-        let Some(current) = self.workspace_index(id) else {
+        let Some(current) = self.named_workspace_index(id) else {
             return;
         };
-        if let Some(destination) = direction.destination_index(current, self.workspaces.len()) {
+        if let Some(destination) = direction.destination_index(current, self.named_workspaces().count()) {
             self.move_workspace(id, destination);
         }
     }
 
     /// Sets one workspace's persisted expansion: a genuine per-row user toggle, never a programmatic reveal.
     pub fn set_workspace_expanded(&mut self, id: Uuid, expanded: bool) {
-        let Some(index) = self.workspace_index(id) else { return };
+        let Some(index) = self.named_workspace_index(id) else {
+            return;
+        };
         if self.workspaces[index].is_expanded == expanded {
             return;
         }
@@ -941,7 +954,7 @@ impl AppStore {
     /// Marks each workspace expanded iff `expanded` holds its id, in one write (Expand / Collapse Workspaces).
     pub fn set_workspaces_expanded(&mut self, expanded: &HashSet<Uuid>) {
         let mut changed = false;
-        for workspace in &mut self.workspaces {
+        for workspace in self.workspaces.iter_mut().filter(|workspace| !workspace.is_root()) {
             let want = expanded.contains(&workspace.id());
             if workspace.is_expanded != want {
                 workspace.is_expanded = want;
@@ -957,7 +970,7 @@ impl AppStore {
     /// reveal opened a row the persisted flag already calls collapsed (upstream's `AppActions.setWorkspaceExpanded`:
     /// the store write plus the notification the sidebar coordinator applies).
     pub fn set_workspace_expanded_in_outline(&mut self, id: Uuid, expanded: bool) {
-        if self.workspace(id).is_none() {
+        if self.named_workspace_index(id).is_none() {
             return;
         }
         self.set_workspace_expanded(id, expanded);
@@ -1341,7 +1354,7 @@ impl AppStore {
         if !self.renders_workspace_rows(layout) {
             return;
         }
-        let all: HashSet<Uuid> = self.workspaces.iter().map(Workspace::id).collect();
+        let all: HashSet<Uuid> = self.named_workspaces().map(Workspace::id).collect();
         self.set_workspaces_expanded(&all);
         for id in all {
             self.sidebar.expansion_requests.insert(id, true);
@@ -1357,7 +1370,7 @@ impl AppStore {
         let keep = self.current_workspace_id();
         let open: HashSet<Uuid> = keep.into_iter().collect();
         self.set_workspaces_expanded(&open);
-        let ids: Vec<Uuid> = self.workspaces.iter().map(Workspace::id).collect();
+        let ids: Vec<Uuid> = self.named_workspaces().map(Workspace::id).collect();
         for id in ids {
             self.sidebar.expansion_requests.insert(id, Some(id) == keep);
         }

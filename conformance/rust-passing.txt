@@ -1410,7 +1410,7 @@ tests/protocol/test_window.py::test_resize_echoes_the_applied_size
 tests/protocol/test_window.py::test_select_and_go_move_the_active_window
 tests/protocol/test_window.py::test_window_option_addresses_that_windows_store
 tests/protocol/test_window.py::test_zoom_toggles
-tests/protocol/test_workspace.py::test_a_lone_workspace_has_nowhere_to_go_and_cannot_be_deleted
+tests/protocol/test_workspace.py::test_a_lone_workspace_has_nowhere_to_go
 tests/protocol/test_workspace.py::test_background_create_keeps_the_current_workspace[collapsed]
 tests/protocol/test_workspace.py::test_background_create_keeps_the_current_workspace[session-no-select]
 tests/protocol/test_workspace.py::test_collapse_and_expand

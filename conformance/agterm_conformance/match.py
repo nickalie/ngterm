@@ -195,7 +195,13 @@ def _tree(source: Any) -> Mapping[str, Any]:
 
 
 def workspaces(source: Any) -> list[Mapping[str, Any]]:
+    """Every workspace node, the top-level sessions' `root` node (agterm v0.44.0) included."""
     return list(_tree(source)["workspaces"])
+
+
+def named_workspaces(source: Any) -> list[Mapping[str, Any]]:
+    """The workspace nodes in order, without the top-level sessions' `root` node."""
+    return [node for node in workspaces(source) if not node.get("root")]
 
 
 def sessions(source: Any, workspace: str | None = None) -> list[Mapping[str, Any]]:
@@ -208,7 +214,8 @@ def sessions(source: Any, workspace: str | None = None) -> list[Mapping[str, Any
 
 
 def workspace_ids(source: Any) -> list[str]:
-    return [node["id"] for node in workspaces(source)]
+    """The named workspaces' ids in order: the top-level sessions are no workspace of the workspace commands."""
+    return [node["id"] for node in named_workspaces(source)]
 
 
 def session_ids(source: Any, workspace: str | None = None) -> list[str]:

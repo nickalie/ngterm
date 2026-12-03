@@ -6,6 +6,15 @@ use uuid::Uuid;
 use super::session::Session;
 use super::tint::SidebarTint;
 
+/// The root container's label in the CLI tree listing, the focus editor and Move to.
+pub const ROOT_LABEL: &str = ngterm_proto::tree::ControlWorkspaceNode::ROOT_LABEL;
+
+/// The workspace target that names the root container.
+pub const ROOT_TARGET: &str = ngterm_proto::tree::ControlWorkspaceNode::ROOT_TARGET;
+
+/// What a workspace-only command answers when its target is the root (upstream's `AppStore.rootRefusal`).
+pub const ROOT_REFUSAL: &str = "top-level sessions are not a workspace";
+
 /// A user-named group of sessions (e.g. "work", "personal") with a stable id.
 #[derive(Debug)]
 pub struct Workspace {
@@ -16,6 +25,8 @@ pub struct Workspace {
     pub is_expanded: bool,
     /// The workspace row's own tint (`workspace.tint`); it never colors the sessions inside. Persisted.
     pub tint: Option<SidebarTint>,
+    /// The window's implicit container of top-level sessions (upstream's `Workspace.isRoot`).
+    is_root: bool,
 }
 
 impl Workspace {
@@ -34,12 +45,34 @@ impl Workspace {
             sessions: Vec::new(),
             is_expanded: true,
             tint: None,
+            is_root: false,
+        }
+    }
+
+    /// The root container with a known id: no name, never a workspace row.
+    #[must_use]
+    pub fn root_with_id(id: Uuid) -> Self {
+        Self {
+            is_root: true,
+            ..Self::with_id(id, "")
         }
     }
 
     #[must_use]
     pub fn id(&self) -> Uuid {
         self.id
+    }
+
+    /// Whether this is the window's container of top-level sessions.
+    #[must_use]
+    pub fn is_root(&self) -> bool {
+        self.is_root
+    }
+
+    /// The name a user reads: [`ROOT_LABEL`] for the root, else the name.
+    #[must_use]
+    pub fn label(&self) -> &str {
+        if self.is_root { ROOT_LABEL } else { &self.name }
     }
 
     /// The unseen-notification count across this workspace's sessions, for a collapsed row's badge.

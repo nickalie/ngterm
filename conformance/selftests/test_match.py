@@ -15,11 +15,13 @@ from agterm_conformance.match import (
     assert_version_result,
     find_session,
     held_interactions,
+    named_workspaces,
     presenters_read,
     program_argv,
     session_ids,
     window_ids,
     workspace_ids,
+    workspaces,
 )
 
 
@@ -172,6 +174,15 @@ def test_ids_from_tree() -> None:
     assert active_workspace_id(TREE) == "w2"
     assert active_session_id(TREE) == "s2"
     assert find_session(TREE, "s3") == {"id": "s3", "active": False}
+
+
+def test_the_top_level_sessions_are_a_workspace_node_but_no_named_workspace() -> None:
+    root = {"id": "r", "name": "", "root": True, "active": False, "sessions": [{"id": "s9", "active": False}]}
+    tree = {"tree": {"workspaces": [*TREE["tree"]["workspaces"], root]}}
+    assert [node["id"] for node in workspaces(tree)] == ["w1", "w2", "r"]
+    assert [node["id"] for node in named_workspaces(tree)] == ["w1", "w2"]
+    assert workspace_ids(tree) == ["w1", "w2"]
+    assert session_ids(tree)[-1] == "s9"
 
 
 def test_held_interactions() -> None:

@@ -113,10 +113,12 @@ fn open_window_id(core: &Core, target: Option<&str>) -> Result<Uuid, ControlErro
     }
 }
 
-/// `window.new`: a window seeded with a workspace and a session at home, named after `--name` (else "window N"),
-/// opened and made frontmost; `--minimized` parks it once created, leaving frontmost on a window still in view.
+/// `window.new`: a window seeded with a session at home, named after `--name` (else "window N"), opened and made
+/// frontmost; the session is a top-level one when the frontmost window's selected session is, else it opens in
+/// "workspace 1". `--minimized` parks it once created, leaving frontmost on a window still in view.
 fn new(core: &mut Core, args: &Args) -> ControlResult {
-    let id = core.library_mut().new_window(args.name.as_deref());
+    let source = core.library().active_window_id();
+    let id = core.library_mut().new_window_from(args.name.as_deref(), source);
     // already frontmost: this only counts the take, so a frontend holds back an earlier new window's late focus
     core.take_frontmost(id);
     if args.minimized.unwrap_or(false) {

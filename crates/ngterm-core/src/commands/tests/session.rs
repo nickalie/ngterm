@@ -94,7 +94,7 @@ fn new_into_a_workspace_by_name_requires_it_or_creates_it() {
     assert_eq!(fixture.order(workspace), [created]);
     let reused = answered_id(&fixture.session(SessionCmd::New, None, create("  servers  "))).unwrap();
     assert_eq!(fixture.order(workspace), [created, reused]);
-    assert_eq!(fixture.store().workspaces().len(), 2);
+    assert_eq!(fixture.store().named_workspaces().count(), 2);
     let by_name = fixture.session(
         SessionCmd::New,
         None,
@@ -166,7 +166,7 @@ fn new_rejects_conflicting_arguments_and_unresolved_targets_without_creating() {
             "{error}"
         );
         assert_eq!(fixture.order(fixture.workspace), fixture.sessions);
-        assert_eq!(fixture.store().workspaces().len(), 1);
+        assert_eq!(fixture.store().named_workspaces().count(), 1);
     }
 }
 

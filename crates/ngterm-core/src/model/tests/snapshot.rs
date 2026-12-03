@@ -26,6 +26,7 @@ fn restored(snapshot: &Snapshot, launch_restore: bool) -> AppStore {
 fn one_workspace(sessions: Vec<SessionSnapshot>) -> Snapshot {
     Snapshot {
         workspaces: vec![WorkspaceSnapshot {
+            root: None,
             id: Uuid::new_v4(),
             name: "work".to_owned(),
             sessions,
@@ -67,6 +68,7 @@ fn restore_rebuilds_names_and_cwds_and_leaves_terminals_lazy() {
         selected_session_id: Some(selected),
         workspaces: vec![
             WorkspaceSnapshot {
+                root: None,
                 id: Uuid::new_v4(),
                 name: "work".to_owned(),
                 sessions: vec![
@@ -80,6 +82,7 @@ fn restore_rebuilds_names_and_cwds_and_leaves_terminals_lazy() {
                 tint: None,
             },
             WorkspaceSnapshot {
+                root: None,
                 id: Uuid::new_v4(),
                 name: "personal".to_owned(),
                 sessions: vec![SessionSnapshot::new(Uuid::new_v4(), "/")],
@@ -146,6 +149,7 @@ fn restore_folds_duplicate_workspaces_and_keeps_a_repeated_session_once() {
     let workspace = Uuid::new_v4();
     let (a, b) = (Uuid::new_v4(), Uuid::new_v4());
     let twin = |sessions| WorkspaceSnapshot {
+        root: None,
         id: workspace,
         name: "work".to_owned(),
         sessions,
@@ -483,6 +487,7 @@ fn a_restore_that_repairs_a_hidden_selection_keeps_both_stamps() {
         ..SessionSnapshot::new(id, cwd)
     };
     let workspace = |id, name: &str, session| WorkspaceSnapshot {
+        root: None,
         id,
         name: name.to_owned(),
         sessions: vec![session],
@@ -583,6 +588,7 @@ fn a_selection_the_focus_filter_hides_moves_into_view_and_is_written() {
         focus_enabled: Some(true),
         workspaces: vec![
             WorkspaceSnapshot {
+                root: None,
                 id: Uuid::new_v4(),
                 name: "elsewhere".to_owned(),
                 sessions: vec![SessionSnapshot::new(hidden, "/a")],
@@ -590,6 +596,7 @@ fn a_selection_the_focus_filter_hides_moves_into_view_and_is_written() {
                 tint: None,
             },
             WorkspaceSnapshot {
+                root: None,
                 id: focused,
                 name: "focused".to_owned(),
                 sessions: vec![SessionSnapshot::new(shown, "/b")],

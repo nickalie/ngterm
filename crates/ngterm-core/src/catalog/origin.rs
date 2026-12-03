@@ -444,6 +444,7 @@ impl Core {
                 name: workspace.name.clone(),
                 tint: super::frames::catalog_tint(workspace.tint).0,
                 tint_on: super::frames::catalog_tint(workspace.tint).1,
+                root: workspace.is_root().then_some(true),
                 sessions: sessions
                     .into_iter()
                     .filter(|row| row.fields.parent.is_none_or(|parent| shown.contains(&parent)))
