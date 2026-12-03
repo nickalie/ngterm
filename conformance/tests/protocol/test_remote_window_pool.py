@@ -130,7 +130,10 @@ def test_actions_and_pane_attaches_share_one_master_and_the_close_ends_it(
             for sid in (anchor, made)
         }
 
-        calls = [argv for argv in remote_origin.client.invocations() if not _origin_ask(argv)]
+        invocations = remote_origin.client.invocations()
+        asks = [argv for argv in invocations if _origin_ask(argv)]
+        assert len(asks) == 1, f"only the open's ask of the origin rides no master: {asks}"
+        calls = [argv for argv in invocations if not _origin_ask(argv)]
         paths = {_control_path(argv) for argv in calls}
         assert len(paths) == 1 and None not in paths, calls
         path = paths.pop()

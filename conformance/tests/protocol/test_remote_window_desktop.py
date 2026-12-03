@@ -139,8 +139,11 @@ def test_panes_made_or_split_in_a_desktop_window_take_the_lead(remote_origin, re
         wait_until(lambda: _leads(viewer, window, sid) == ["leader"], timeout=SETTLE)
         assert_ok(ssh_bound_request(viewer, "session.split", sid, mode="on"))
         wait_until(lambda: _leads(viewer, window, sid) == ["leader", "leader"], timeout=SETTLE)
-        served = [surface.get("lead") for surface in find_session(origin.tree(), sid)["surfaces"]]
-        assert "leader" not in served, served
+        wait_until(
+            lambda: [surface.get("lead") for surface in find_session(origin.tree(), sid)["surfaces"]]
+            == ["follower", "follower"],
+            timeout=SETTLE,
+        )
     finally:
         assert_ok(viewer.request("window.close", window))
         if sid:
@@ -183,7 +186,10 @@ def test_recent_and_its_clear_in_a_desktop_window_are_that_windows_own(remote_or
         )
         assert "closed-elsewhere" in _titles(assert_ok(origin.request("recent.list"))["recent"])
         assert "closed-here" in _titles(assert_ok(viewer.request("recent.list"))["recent"])
-        assert _titles(assert_ok(ssh_bound_request(viewer, "recent.list", window=window))["recent"]) == set()
+        wait_until(
+            lambda: not _titles(assert_ok(ssh_bound_request(viewer, "recent.list", window=window))["recent"]),
+            timeout=SETTLE,
+        )
     finally:
         if window:
             assert_ok(viewer.request("window.close", window))
