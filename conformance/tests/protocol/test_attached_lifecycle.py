@@ -76,13 +76,8 @@ def _forwards(remote_origin, verb, sid, pinned=True):
     ]
 
 
-@BOTH_ORIGINS
-@pytest.mark.covers("session.terminate", "live.attach.group", "session.companion.new")
-def test_terminate_on_an_attached_row_ends_the_origin_session_and_closes_only_what_the_origin_ended(
-    remote_origin, remote_viewer
-):
-    """The origin ends the session and its companion, and here both of their rows close."""
-    origin = Ctl(remote_origin.instance)
+def _attached_group(origin, remote_viewer, remote_origin):
+    """An origin session with one companion, attached as a group: the origin's ids and the rows here."""
     sid = _origin_session(origin)
     companion = assert_ok(origin.request("session.companion.new", sid, noSelect=True))["id"]
     origin.wait_mounted(companion, "left")
@@ -93,9 +88,20 @@ def test_terminate_on_an_attached_row_ends_the_origin_session_and_closes_only_wh
     reply = assert_ok(ssh_bound_request(
         remote_viewer, remote_viewer.vocabulary.command("live.attach.group"), sid, host=remote_origin.host
     ))
-    local = reply["id"]
     (member,) = [row["id"] for row in reply["remoteGroup"]["companions"]]
-    remote_viewer.wait_mounted(local, "left", timeout=OVER_SSH)
+    remote_viewer.wait_mounted(reply["id"], "left", timeout=OVER_SSH)
+    remote_viewer.wait_mounted(member, "left", timeout=OVER_SSH)
+    return sid, companion, reply["id"], member
+
+
+@BOTH_ORIGINS
+@pytest.mark.covers("session.terminate", "live.attach.group", "session.companion.new")
+def test_terminate_on_an_attached_row_ends_the_origin_session_and_closes_only_what_the_origin_ended(
+    remote_origin, remote_viewer
+):
+    """The origin ends the session and its companion, and here both of their rows close."""
+    origin = Ctl(remote_origin.instance)
+    sid, companion, local, member = _attached_group(origin, remote_viewer, remote_origin)
     try:
         closed = assert_ok(ssh_bound_request(remote_viewer, "session.terminate", local))
         origin.wait_tree(lambda tree: sid not in _ids(tree), timeout=OVER_SSH)
@@ -406,23 +412,6 @@ def test_two_rows_of_one_origin_session_each_attach_its_scratch_under_a_key_of_t
         _close_if_open(origin, sid)
 
 
-def _attached_group(origin, remote_viewer, remote_origin):
-    """An origin session with one companion, attached as a group: the origin's ids and the rows here."""
-    sid = _origin_session(origin)
-    companion = assert_ok(origin.request("session.companion.new", sid, noSelect=True))["id"]
-    origin.wait_mounted(companion, "left")
-    origin.wait_response(
-        origin.vocabulary.command("live.tree"), None,
-        lambda response: companion in {row["id"] for row in assert_ok(response)["remote"]["sessions"]},
-    )
-    reply = assert_ok(ssh_bound_request(
-        remote_viewer, remote_viewer.vocabulary.command("live.attach.group"), sid, host=remote_origin.host
-    ))
-    (member,) = [row["id"] for row in reply["remoteGroup"]["companions"]]
-    remote_viewer.wait_mounted(reply["id"], "left", timeout=OVER_SSH)
-    return sid, companion, reply["id"], member
-
-
 @pytest.mark.parametrize("remote_origin", [HEADLESS], indirect=True)
 @pytest.mark.covers("session.companion.move", "field:tree.session.parent")
 def test_a_companion_move_on_an_attached_row_moves_it_on_the_origin_then_here(remote_origin, remote_viewer):
@@ -454,12 +443,12 @@ def test_a_companion_move_of_an_attached_row_under_a_local_session_is_refused_he
     sid, companion, local, member = _attached_group(origin, remote_viewer, remote_origin)
     here = assert_ok(remote_viewer.request("session.new", noSelect=True))["id"]
     try:
-        calls = len(remote_origin.client.invocations())
+        before = len(_forwards(remote_origin, "session move", companion, pinned=False))
         assert_error(
             remote_viewer.request("session.companion.move", member, parent=here),
             "a companion moves only under a session from the same host",
         )
-        assert len(remote_origin.client.invocations()) == calls
+        assert len(_forwards(remote_origin, "session move", companion, pinned=False)) == before
         assert find_session(remote_viewer.tree(), member)["parent"] == local
         assert find_session(origin.tree(), companion)["parent"] == sid
     finally:

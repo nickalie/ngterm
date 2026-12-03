@@ -4,6 +4,8 @@ folded parent. The gestures are upstream's `SidebarDropTests` and `WorkspaceSide
 through the tree. A companion row is labelled `companion` (test_sidebar_rows.py), so a test finds it by its place
 under its parent's row. Every test deletes the workspaces it made."""
 
+from collections import Counter
+
 import pytest
 from agterm_conformance.drivers.base import ElementNotFound
 from agterm_conformance.match import assert_ok, find_session, sessions
@@ -68,6 +70,22 @@ def _shown(ui, parent, count):
     wait_until(lambda: (group := _group(ui, parent)) is not None and len(group) == count, timeout=ui.timeout)
 
 
+def _opened(before, after):
+    """The elements of the dump `after` that the dump `before` did not hold, in order."""
+    budget = Counter(before.splitlines())
+    shown = []
+    for line in after.splitlines():
+        if budget[line]:
+            budget[line] -= 1
+        else:
+            shown.append(line)
+    return shown
+
+
+def _first(lines, name):
+    return next(index for index, line in enumerate(lines) if f"name={name!r}" in line)
+
+
 def _select(ctl, ui, row, sid):
     ui.mouse_click(row)
     ctl.wait_tree(lambda tree: find_session(tree, sid).get("active") is True)
@@ -75,7 +93,7 @@ def _select(ctl, ui, row, sid):
 
 @pytest.mark.covers("ui:session-row", "session.companion.move", "behavior:sidebar.drag-reorder")
 def test_a_companion_dragged_onto_the_lower_half_of_another_top_level_row_becomes_its_first_companion(ctl, ui):
-    """`SidebarDropTests.testACompanionDroppedOnAnotherTopLevelRowBecomesItsFirstCompanion`, in another workspace."""
+    """`WorkspaceSidebarCompanionsTests.testACompanionDroppedOnAnotherTopLevelRowBecomesItsFirstCompanion`, in another workspace."""
     one, two = _workspace(ctl, "ui-reparent-one"), _workspace(ctl, "ui-reparent-two")
     try:
         parent = _top_level(ctl, one, "ui-rp-parent")
@@ -102,7 +120,7 @@ def test_a_companion_dragged_onto_the_lower_half_of_another_top_level_row_become
     ],
 )
 def test_a_companion_dragged_into_another_group_lands_where_the_indicator_shows(ctl, ui, offset, order):
-    """`SidebarDropTests.testACompanionDroppedInAGapOrOnARowOfAnotherGroupLandsWhereTheIndicatorShows`: the gap
+    """`WorkspaceSidebarCompanionsTests.testACompanionDroppedInAGapOrOnARowOfAnotherGroupLandsWhereTheIndicatorShows`: the gap
     before a nested companion row takes that slot, the lower half of one the slot after it."""
     wid = _workspace(ctl, "ui-reparent-gap")
     try:
@@ -122,6 +140,7 @@ def test_a_companion_dragged_into_another_group_lands_where_the_indicator_shows(
         ctl.request("workspace.delete", wid)
 
 
+@pytest.mark.since("0.44.1")
 @pytest.mark.covers("ui:session-row", "session.companion.move", "behavior:sidebar.row-context-menu")
 def test_move_under_lists_the_other_parents_under_their_workspaces_and_moves_the_companion_last(ctl, ui):
     """`WorkspaceSidebarCompanionsTests`: the companion row menu's Move Under lists each other top-level session under
@@ -136,11 +155,13 @@ def test_move_under_lists_the_other_parents_under_their_workspaces_and_moves_the
         far = _top_level(ctl, two, "ui-mu-far")
         resident = _companion(ctl, far, "ui-mu-resident")
         _shown(ui, "ui-mu-far", 1)
+        closed = ui.tree_dump()
         ui.mouse_click(_companion_row(ui, "ui-mu-parent"), button="right")
         ui.hover(ui.menu_item("Move Under"))
         ui.menu_item("ui-mu-near")
-        dump = ui.tree_dump()
-        assert "ui-under-one" in dump and "ui-under-two" in dump, "the workspace headers"
+        menu = _opened(closed, ui.tree_dump())
+        order = [_first(menu, name) for name in ("ui-under-one", "ui-mu-near", "ui-under-two", "ui-mu-far")]
+        assert order == sorted(order), menu
         for absent in ("ui-mu-parent", "ui-mu-sibling", "ui-mu-resident"):
             with pytest.raises(ElementNotFound):
                 ui.menu_item(absent, timeout=0.5)
@@ -153,6 +174,7 @@ def test_move_under_lists_the_other_parents_under_their_workspaces_and_moves_the
         ctl.request("workspace.delete", two)
 
 
+@pytest.mark.since("0.44.1")
 @pytest.mark.covers("ui:session-row", "behavior:sidebar.row-context-menu")
 def test_a_parent_rows_menu_has_no_move_under(ctl, ui):
     wid = _workspace(ctl, "ui-under-none")
