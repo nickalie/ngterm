@@ -128,3 +128,95 @@ def test_an_operation_runs_in_its_window_and_catalog_op_reads_its_receipt(live):
         assert active_session_id(tree) == selected, "a viewer's workspace.new moved the selection"
     finally:
         assert_ok(live.request("session.close", sid))
+
+
+@pytest.fixture
+def second(live):
+    """A second window of the app; deleted when the test ends."""
+    window = assert_ok(live.request("window.new", name="second"))["id"]
+    yield window
+    if window in window_ids(live.request("window.list")):
+        assert_ok(live.request("window.delete", window))
+
+
+def _snapshot(live, window):
+    with live.stream("catalog.subscribe") as stream:
+        assert_ok(stream.reply)
+        epoch = _hello(stream, window)["hello"]["epoch"]
+        return epoch, stream.read()["snapshot"]
+
+
+def _frontmost(live):
+    (window,) = [node["id"] for node in assert_ok(live.request("window.list"))["windows"] if node.get("active")]
+    return window
+
+
+def _closed_in(live, window):
+    """A session made in `window`, then closed there once its catalog lists it; its Recent Closed title."""
+    name = f"gone-{window[:8]}"
+    sid = assert_ok(live.request("session.new", name=name, window=window))["id"]
+    wait_until(lambda: _listed(live, window, sid))
+    assert_ok(live.request("session.close", sid, window=window))
+    return name
+
+
+@pytest.mark.covers("catalog.subscribe", "catalog.op", "window.close")
+def test_a_closed_window_is_refused_but_not_for_good(live, second):
+    assert_ok(live.request("window.close", second))
+    refused = _refusal(live, second)
+    assert refused["final"] is False, refused
+    assert re.fullmatch(r"window second is closed on .+", refused["reason"]), refused
+    looked_up = live.request("catalog.op", "t13-closed", window=second)
+    assert not looked_up.ok and looked_up.error == refused["reason"], looked_up
+
+
+@pytest.mark.covers("catalog.subscribe", "recent.clear", "field:result.receipt")
+def test_each_windows_catalog_lists_its_own_recent_closed_and_a_viewer_clears_only_that(live, second):
+    first = next(window for window in window_ids(live.request("window.list")) if window != second)
+    assert_ok(live.request("recent.clear"))
+    try:
+        mine, theirs = _closed_in(live, first), _closed_in(live, second)
+        epoch, snapshot = _snapshot(live, first)
+        assert [item["title"] for item in snapshot["recent"]] == [mine], snapshot["recent"]
+        assert [item["title"] for item in _snapshot(live, second)[1]["recent"]] == [theirs]
+
+        cleared = assert_ok(live.request("recent.clear", opID="t13-clear", epoch=epoch, window=first))
+        assert cleared["receipt"]["outcome"] == "applied", cleared
+        assert _snapshot(live, first)[1]["recent"] == []
+        assert [item["title"] for item in _snapshot(live, second)[1]["recent"]] == [theirs]
+        assert [item["title"] for item in assert_ok(live.request("recent.list"))["recent"]] == [theirs]
+    finally:
+        assert_ok(live.request("recent.clear"))
+
+
+@pytest.mark.covers("catalog.op", "session.new")
+def test_an_operation_in_another_window_keeps_the_frontmost_window_and_both_selections(live, second):
+    first = next(window for window in window_ids(live.request("window.list")) if window != second)
+    assert_ok(live.request("window.select", first))
+    live.wait_response("window.list", None, lambda response: _frontmost(live) == first)
+    selected = {window: active_session_id(live.request("tree", window=window)) for window in (first, second)}
+    epoch, _ = _snapshot(live, second)
+
+    made = assert_ok(live.request("session.new", opID="t13-other-window", epoch=epoch, window=second))
+    assert made["receipt"]["outcome"] in ("applied", "noop"), made
+
+    assert any(made["id"].upper() == row["id"].upper()
+               for workspace in assert_ok(live.request("tree", window=second))["tree"]["workspaces"]
+               for row in workspace["sessions"])
+    assert _frontmost(live) == first
+    assert {window: active_session_id(live.request("tree", window=window)) for window in (first, second)} == selected
+
+
+@pytest.mark.covers("catalog.op", "session.rename", "field:result.receipt")
+def test_a_receipt_outlives_an_app_restart(launch):
+    app = launch(settings={"restoreMode": "live"})
+    window = _window(app)
+    sid = assert_ok(app.request("session.new", window=window))["id"]
+    epoch = wait_until(lambda: _listed(app, window, sid))
+    renamed = assert_ok(app.request("session.rename", sid, name="kept", opID="t13-kept", epoch=epoch, window=window))
+    assert renamed["receipt"]["outcome"] == "applied", renamed
+
+    app = launch.relaunch(app)
+
+    looked_up = assert_ok(app.request("catalog.op", "t13-kept", window=window))["receipt"]
+    assert (looked_up["opID"], looked_up["outcome"]) == ("t13-kept", "applied"), looked_up
