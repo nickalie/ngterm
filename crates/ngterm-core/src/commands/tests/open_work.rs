@@ -347,3 +347,92 @@ fn an_ask_dismissal_names_the_hand_over_it_ends() {
         json!({"id": id, "owner": request["owner"], "offer": request["offer"]})
     );
 }
+
+fn slot_pick(origin: &Origin) -> Option<String> {
+    let window = origin.live.fixture.window;
+    let slot = origin.live.fixture.core.modal_slot(window)?;
+    slot.pending().map(|pick| pick.id.clone())
+}
+
+/// Upstream's `theOriginTakingTheLeadBringsTheWorkBack` for a GUI ask: it moves into the window's slot here, and a
+/// late answer from the viewer that held it is refused.
+#[test]
+fn the_origin_taking_the_lead_brings_a_gui_ask_into_its_window() {
+    let mut origin = Origin::new(false, &SUPPORTED_KINDS);
+    let left = origin.live.left;
+    let (serial, viewer) = claimant(&mut origin, &[left]);
+    let id = open_ask(&mut origin, "gui");
+    let handed = viewer.last("ask.request").expect("the leader gets the ask")["ask"].clone();
+
+    set_lead(&mut origin.live.fixture.core, left, "leader");
+    origin.live.fixture.core.commit();
+
+    let window = origin.live.fixture.window;
+    let shown = origin
+        .live
+        .fixture
+        .core
+        .modals
+        .window_ask(window)
+        .map(|ask| ask.id.clone());
+    assert_eq!(shown, Some(id.clone()), "shown here");
+    let dismiss = viewer.last("ask.dismiss").expect("the viewer takes its copy down")["ask"].clone();
+    assert_eq!(dismiss["offer"], handed["offer"]);
+    send(&mut origin, serial, &viewer, &answer(&id, &handed));
+    assert_eq!(ask_result(&mut origin.live.fixture.core, &id)["result"], "pending");
+}
+
+/// Upstream's `theOriginTakingTheLeadBringsTheWorkBack` for a pick: it moves into the window's slot here, the viewer
+/// takes its copy down, and a viewer taking the lead again takes it away under a fresh offer.
+#[test]
+fn the_origin_taking_the_lead_brings_a_pick_home_and_a_viewer_takes_it_away_again() {
+    let mut origin = Origin::new(false, &SUPPORTED_KINDS);
+    let left = origin.live.left;
+    let (serial, viewer) = claimant(&mut origin, &[left]);
+    let id = open_pick(&mut origin);
+    let handed = viewer.last("pick.request").expect("the leader gets the pick")["pick"].clone();
+
+    set_lead(&mut origin.live.fixture.core, left, "leader");
+    origin.live.fixture.core.commit();
+
+    assert_eq!(slot_pick(&origin), Some(id.clone()), "shown here");
+    let dismiss = viewer.last("pick.dismiss").expect("the viewer takes its copy down")["pick"].clone();
+    assert_eq!(dismiss["offer"], handed["offer"]);
+    assert_eq!(pick_result(&mut origin, &id)["result"], "pending");
+
+    set_lead(&mut origin.live.fixture.core, left, "follower");
+    origin.live.fixture.core.commit();
+
+    assert_eq!(slot_pick(&origin), None, "the slot frees");
+    let picks = viewer.frames("pick.request");
+    assert_eq!(picks.len(), 2, "handed out again");
+    let moved = picks[1]["pick"].clone();
+    assert_ne!(moved["offer"], handed["offer"]);
+    let reply = json!({"kind": "pick.resolve", "pick": {"id": id, "owner": moved["owner"],
+        "offer": moved["offer"], "item": "a"}});
+    send(&mut origin, serial, &viewer, &reply);
+    assert_eq!(pick_result(&mut origin, &id)["result"], "picked");
+}
+
+/// Upstream's `aPickShownHereFollowsTheLead`: a pick this machine shows moves out of the window's slot to the viewer
+/// that takes the lead, which answers it.
+#[test]
+fn a_pick_shown_here_moves_to_the_viewer_that_takes_the_lead() {
+    let mut origin = Origin::new(false, &SUPPORTED_KINDS);
+    let left = origin.live.left;
+    set_lead(&mut origin.live.fixture.core, left, "leader");
+    origin.live.fixture.core.commit();
+    let id = open_pick(&mut origin);
+    assert_eq!(slot_pick(&origin), Some(id.clone()), "shown here");
+
+    set_lead(&mut origin.live.fixture.core, left, "follower");
+    let (serial, viewer) = claimant(&mut origin, &[left]);
+
+    assert_eq!(slot_pick(&origin), None, "the slot frees");
+    let request = viewer.last("pick.request").expect("handed to the leader")["pick"].clone();
+    assert_eq!(request["id"], json!(id));
+    let reply = json!({"kind": "pick.resolve", "pick": {"id": id, "owner": request["owner"],
+        "offer": request["offer"], "item": "a"}});
+    send(&mut origin, serial, &viewer, &reply);
+    assert_eq!(pick_result(&mut origin, &id)["result"], "picked");
+}
