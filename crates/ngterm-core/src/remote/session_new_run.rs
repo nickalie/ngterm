@@ -10,8 +10,7 @@
 
 use std::time::Duration;
 
-use ngterm_proto::command::SessionCmd;
-use ngterm_proto::{Command, ControlResult, ControlWindowNode, PickItem, Request};
+use ngterm_proto::{ControlResult, ControlWindowNode, PickItem, Request};
 use uuid::Uuid;
 
 use super::attach::{AttachFlow, Step as AttachStep};
@@ -76,6 +75,8 @@ enum Stage {
     ListingWindows(Answer),
     ChoosingWindow {
         pick: String,
+        /// The window whose picker asks.
+        window: Uuid,
     },
     Creating(Answer),
     Waiting(Waiting),
@@ -100,7 +101,9 @@ pub(crate) fn begin(core: &mut Core, request: &Request) -> Dispatched {
     };
     // a headless host has no window of its own to attach into
     if core.presenter_only() {
-        return Dispatched::done(Err(ControlError::NotSupported(Command::Session(SessionCmd::RemoteNew))));
+        return Dispatched::done(Err(ControlError::rejected(
+            "session.remote.new is not supported on this platform",
+        )));
     }
     let destination = match core.remote_session_destination(create.window.as_deref()) {
         Ok(destination) => destination,
@@ -185,7 +188,7 @@ impl Core {
         };
         let stage = std::mem::replace(&mut run.stage, Stage::Creating(Answer::default()));
         match (stage, arrived) {
-            (Stage::ChoosingWindow { pick }, _) => self.new_remote_choosing_window(run, pick),
+            (Stage::ChoosingWindow { pick, window }, _) => self.new_remote_choosing_window(run, pick, window),
             (Stage::Waiting(waiting), _) => self.new_remote_waiting(run, waiting),
             (Stage::Probing(_), Some(result)) => self.new_remote_probed(run, &result),
             (Stage::CheckingLive(_), Some(result)) => self.new_remote_checked_live(run, &result),
@@ -272,7 +275,7 @@ impl Core {
             let Some(pick) = self.open_internal_pick(picker, items, &prompt) else {
                 return done(Ok(ControlResult::default()));
             };
-            run.stage = Stage::ChoosingWindow { pick };
+            run.stage = Stage::ChoosingWindow { pick, window: picker };
             return Step::Pending(run, POLL);
         }
         match session_new::choose_window(&host, &windows, run.request.origin_window.as_deref()) {
@@ -286,11 +289,10 @@ impl Core {
         }
     }
 
-    fn new_remote_choosing_window(&mut self, mut run: NewRemoteRun, pick: String) -> Step<NewRemoteRun> {
-        let window = run.picker.unwrap_or(run.destination.window);
+    fn new_remote_choosing_window(&mut self, mut run: NewRemoteRun, pick: String, window: Uuid) -> Step<NewRemoteRun> {
         match self.picked(window, &pick) {
             super::attach::Picked::Waiting => {
-                run.stage = Stage::ChoosingWindow { pick };
+                run.stage = Stage::ChoosingWindow { pick, window };
                 Step::Pending(run, POLL)
             }
             super::attach::Picked::Chosen(id, _) => self.new_remote_create(run, &Origin::Desktop { window: id }),

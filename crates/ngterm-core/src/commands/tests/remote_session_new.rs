@@ -570,7 +570,7 @@ fn a_headless_host_refuses_by_name_and_sends_nothing() {
     viewer.fixture.core.set_presenter_only();
 
     let response = viewer.send(new_remote("srv"));
-    assert_eq!(error(&response), "session.remote.new is not supported by this host");
+    assert_eq!(error(&response), "session.remote.new is not supported on this platform");
     let refused = viewer.send(|a| a.host = Some("-oProxyCommand=x".to_owned()));
     assert_eq!(error(&refused), "session.remote.new: not a host ssh can be given");
     assert!(viewer.runner.lines().is_empty());

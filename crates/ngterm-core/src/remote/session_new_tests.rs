@@ -298,10 +298,3 @@ fn a_named_window_resolves_by_prefix_and_refuses_an_unknown_closed_or_remote_one
         "window server on mac is a remote window itself"
     );
 }
-
-#[test]
-fn an_option_argument_is_joined_unless_it_is_empty_or_absent() {
-    assert!(option_argument("--cwd", None).is_empty());
-    assert_eq!(option_argument("--cwd", Some("")), ["--cwd", ""]);
-    assert_eq!(option_argument("--name", Some("-label")), ["--name=-label"]);
-}

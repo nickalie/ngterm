@@ -390,3 +390,10 @@ fn a_spent_budget_gives_up_with_the_last_reason() {
         unattached(SESSION_NOUN, CREATED, HOST, "ssh: connection lost")
     );
 }
+
+#[test]
+fn an_option_argument_is_joined_unless_it_is_empty_or_absent() {
+    assert!(option_argument("--cwd", None).is_empty());
+    assert_eq!(option_argument("--cwd", Some("")), ["--cwd", ""]);
+    assert_eq!(option_argument("--name", Some("-label")), ["--name=-label"]);
+}

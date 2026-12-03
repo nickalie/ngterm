@@ -7,6 +7,7 @@ use ngterm_proto::{ControlWindowNode, Request};
 use serde::Deserialize;
 use uuid::Uuid;
 
+use super::origin_replies::option_argument;
 use crate::error::ControlError;
 use crate::resolve::{TargetResolution, resolve, trimmed};
 
@@ -130,18 +131,6 @@ impl RemoteSessionCreate {
         arguments.extend(option_argument("--cwd", self.cwd.as_deref()));
         arguments.extend(option_argument("--command", self.command.as_deref()));
         arguments
-    }
-}
-
-/// One optional value for the origin's CLI (upstream's `RemoteSession.optionArgument`): joined to its flag, as the CLI
-/// reads a following word starting with `-` as an option, but an empty one as its own word, as it reads a bare
-/// `--flag=` as a missing value.
-#[must_use]
-pub fn option_argument(flag: &str, value: Option<&str>) -> Vec<String> {
-    match value {
-        None => Vec::new(),
-        Some("") => vec![flag.to_owned(), String::new()],
-        Some(value) => vec![format!("{flag}={value}")],
     }
 }
 

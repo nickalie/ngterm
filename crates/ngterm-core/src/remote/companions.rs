@@ -29,10 +29,10 @@ use super::attach::{ActionPanel, AttachRequest, ERROR_SECONDS, PROGRESS_SECONDS,
 use super::connect_timeout::after_connect;
 use super::frames::{self, PresentationCompanion, PresentationPage};
 use super::origin_replies::{
-    COMPANION_DEADLINE, NOT_ATTACHABLE, PAUSE, READY_BUDGET, origin_created, read_peer_tree, reply_of, unattached,
+    COMPANION_DEADLINE, NOT_ATTACHABLE, PAUSE, READY_BUDGET, option_argument, origin_created, read_peer_tree, reply_of,
+    unattached,
 };
 use super::replica_page;
-use super::session_new::option_argument;
 use super::ssh::{control_command, page_serve_command};
 use super::tree::{RemoteCommandResult, tree_deadline};
 use super::viewer::{Answer, run_off_thread, take_answer};
