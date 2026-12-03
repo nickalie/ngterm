@@ -1722,8 +1722,14 @@ def test_live_pane_commands(cli, live):
     )
 
 
+def _tree_line(cli, sid):
+    """The `ngtermctl tree` line of the session `sid`."""
+    (line,) = (line for line in _ok(cli("tree")).splitlines() if f"[{sid}]" in line)
+    return line
+
+
 @LIVE_IN_ANY_SHELL
-@pytest.mark.covers("cli:live present")
+@pytest.mark.covers("cli:live present", "cli:tree")
 def test_live_present_bridges_the_stream(cli, live):
     cli = cli.on(live.instance)
     sid = _live_session(live)
@@ -1739,9 +1745,11 @@ def test_live_present_bridges_the_stream(cli, live):
         assert read(10.0)["kind"] == "hello"
         wait_frame(read, "snapshot", send)
         live.wait_tree(lambda tree: presenters_read(tree, sid, {"mirrors": 1}))
+        assert _tree_line(cli, sid).endswith("  viewed by: 1")
         assert_ok(live.request("session.status", sid, status="active"))
         assert wait_frame(read, "status", send)["status"]["status"] == "active"
     live.wait_tree(lambda tree: "presenters" not in find_session(tree, sid))
+    assert "viewed by" not in _tree_line(cli, sid)
     assert_ok(live.request("session.close", sid))
 
 

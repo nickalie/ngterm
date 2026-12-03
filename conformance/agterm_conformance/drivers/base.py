@@ -349,11 +349,11 @@ class Driver(ABC):
         self._pointer_move(*self._point(target, offset))
 
     @action
-    def frame(self, target: str | Element) -> tuple[float, float, float, float]:
+    def frame(self, target: str | Element, timeout: float | None = None) -> tuple[float, float, float, float]:
         """The live element's screen rectangle (x, y, width, height), for read-backs of where a control sits."""
         wanted = target if isinstance(target, str) else _describe(target)
         return self._wait(lambda: self._bounds(self._pointer_element(target, enabled=False)), f"frame of {wanted}",
-                          None)
+                          timeout)
 
     @action
     def window(self, timeout: float | None = None) -> Element:
