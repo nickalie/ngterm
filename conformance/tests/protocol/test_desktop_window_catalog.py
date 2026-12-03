@@ -7,7 +7,7 @@ import re
 
 import pytest
 from agterm_conformance.client import NoResponse
-from agterm_conformance.match import active_session_id, assert_ok, find_session, window_ids
+from agterm_conformance.match import active_session_id, assert_ok, find_session, session_ids, window_ids
 from agterm_conformance.plugin import Ctl
 from agterm_conformance.wait import wait_until
 
@@ -55,12 +55,16 @@ def _refusal(live, window):
         return frame
 
 
-def _listed(live, window, sid):
-    """The catalog's epoch once the window's snapshot lists `sid`, else None."""
+def _snapshot(live, window):
     with live.stream("catalog.subscribe") as stream:
         assert_ok(stream.reply)
         epoch = _hello(stream, window)["hello"]["epoch"]
-        snapshot = stream.read()["snapshot"]
+        return epoch, stream.read()["snapshot"]
+
+
+def _listed(live, window, sid):
+    """The catalog's epoch once the window's snapshot lists `sid`, else None."""
+    epoch, snapshot = _snapshot(live, window)
     rows = [row["id"].upper() for workspace in snapshot["workspaces"] for row in workspace["sessions"]]
     return epoch if sid.upper() in rows else None
 
@@ -139,13 +143,6 @@ def second(live):
         assert_ok(live.request("window.delete", window))
 
 
-def _snapshot(live, window):
-    with live.stream("catalog.subscribe") as stream:
-        assert_ok(stream.reply)
-        epoch = _hello(stream, window)["hello"]["epoch"]
-        return epoch, stream.read()["snapshot"]
-
-
 def _frontmost(live):
     (window,) = [node["id"] for node in assert_ok(live.request("window.list"))["windows"] if node.get("active")]
     return window
@@ -200,9 +197,7 @@ def test_an_operation_in_another_window_keeps_the_frontmost_window_and_both_sele
     made = assert_ok(live.request("session.new", opID="t13-other-window", epoch=epoch, window=second))
     assert made["receipt"]["outcome"] in ("applied", "noop"), made
 
-    assert any(made["id"].upper() == row["id"].upper()
-               for workspace in assert_ok(live.request("tree", window=second))["tree"]["workspaces"]
-               for row in workspace["sessions"])
+    assert made["id"] in session_ids(live.request("tree", window=second)), made
     assert _frontmost(live) == first
     assert {window: active_session_id(live.request("tree", window=window)) for window in (first, second)} == selected
 
