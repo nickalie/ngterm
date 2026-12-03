@@ -191,7 +191,9 @@ const READ_CHUNK_BYTES: usize = 16 * 1024;
 /// The reader is the only closer. [`LineStream::shutdown`] wakes it with `shutdown(2)` on a duplicate of the socket
 /// that it keeps until the reader is done (on Windows the pipe's disconnect, which cancels the reader's and the
 /// writer's pending calls: [`Connection::shutdown`]), so where upstream must guard its one descriptor number against
-/// reuse, each handle here is its own descriptor and none is closed while another thread may still call into it.
+/// reuse, each handle here is its own descriptor and none is closed while another thread may still call into it. A
+/// stream that ends after its last line ([`LineStream::send_final`]) ends without that disconnect, which would drop
+/// the line before the peer reads it.
 #[derive(Debug, Clone)]
 pub struct LineStream {
     shared: Arc<Shared>,
@@ -343,6 +345,15 @@ impl Shared {
     }
 
     fn shutdown(&self) {
+        self.close(|control| control.shutdown(Shutdown::Both));
+    }
+
+    /// Closes the stream once its last line is written, leaving that line for the peer to read.
+    fn finish(&self) {
+        self.close(shutdown_after_writes);
+    }
+
+    fn close(&self, end: impl FnOnce(&Connection) -> io::Result<()>) {
         let mut state = self.lock();
         if state.closing {
             return;
@@ -352,7 +363,7 @@ impl Shared {
         self.wake.notify_all();
         // non-blocking; under the lock so the duplicate cannot be dropped in between
         if let Some(control) = &state.control
-            && let Err(error) = control.shutdown(Shutdown::Both)
+            && let Err(error) = end(control)
         {
             tracing::debug!(%error, "control stream: shutdown(2) failed");
         }
@@ -435,7 +446,7 @@ impl Shared {
                 return;
             }
             if self.finished() {
-                self.shutdown();
+                self.finish();
                 return;
             }
         }
@@ -461,6 +472,17 @@ impl Shared {
         self.wake.notify_all();
         line
     }
+}
+
+#[cfg(unix)]
+fn shutdown_after_writes(socket: &Connection) -> io::Result<()> {
+    socket.shutdown(Shutdown::Both)
+}
+
+/// A pipe's disconnect drops what the peer has not read yet, so the last line must not end with one.
+#[cfg(windows)]
+fn shutdown_after_writes(socket: &Connection) -> io::Result<()> {
+    socket.shutdown_after_writes()
 }
 
 /// Writes all of `data` with `MSG_NOSIGNAL`: std's `UnixStream` writes with `write(2)`, which raises `SIGPIPE` on a

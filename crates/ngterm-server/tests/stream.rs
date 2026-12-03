@@ -347,6 +347,22 @@ fn a_final_line_is_written_after_the_queue_and_then_the_stream_closes() -> TestR
     Ok(())
 }
 
+/// The last line outlives the close: a peer that reads only after the stream closed still gets it, then the end.
+#[test]
+fn a_final_line_reaches_a_peer_that_reads_after_the_close() -> TestResult {
+    let stream = LineStream::new(LIMITS);
+    assert!(stream.send(b"a".to_vec()));
+    assert!(stream.send_final(b"last".to_vec()));
+
+    let (mut peer, opened, runner) = run_on_pair(&stream)?;
+    opened.assert_closed_once()?;
+    runner.join().map_err(|_| "runner panicked")?;
+    assert_eq!(peer.line()?, "a\n");
+    assert_eq!(peer.line()?, "last\n");
+    assert_eq!(peer.line()?, "");
+    Ok(())
+}
+
 /// Upstream's `ControlStreamOwner.sendWaiting`: a producer off the main loop waits for room instead of being refused,
 /// and the writer draining the queue wakes it.
 #[test]

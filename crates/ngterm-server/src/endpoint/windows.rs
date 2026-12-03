@@ -252,9 +252,30 @@ impl Connection {
                 "a named pipe has no half-close",
             ));
         }
+        self.end(true);
+        Ok(())
+    }
+
+    /// Ends the connection as [`Connection::shutdown`] does, but leaves what this end wrote for its peer to read, as
+    /// a socket's `shutdown(2)` does: the pipe is not disconnected, so the peer reads those bytes and then the end
+    /// once the last handle to this end closes.
+    ///
+    /// # Errors
+    ///
+    /// None; the signature is [`Connection::shutdown`]'s.
+    pub fn shutdown_after_writes(&self) -> io::Result<()> {
+        self.end(false);
+        Ok(())
+    }
+
+    fn end(&self, disconnect: bool) {
         // sticky, as a socket's: every later read ends at once and every later write fails, on each duplicate
         self.timeouts.shut.store(true, Ordering::SeqCst);
-        self.disconnect();
+        if disconnect {
+            self.disconnect();
+        } else {
+            self.cancel_pending();
+        }
         // a call that read the flag just before it was set may enter the kernel after the cancel above, which would
         // then miss it; cancelling until no call is in flight catches those
         let deadline = Instant::now() + SHUTDOWN_DRAIN;
@@ -262,7 +283,6 @@ impl Connection {
             std::thread::sleep(Duration::from_millis(1));
             self.cancel_pending();
         }
-        Ok(())
     }
 
     /// Runs `call` counted as in flight, or `closed` once the connection is shut down; a call a shutdown cancelled
