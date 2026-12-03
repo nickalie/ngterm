@@ -1,7 +1,8 @@
 """The origin's read-back of remote work routed to the viewer leading each pane (upstream's #1012): `presenters.viewers`
 counts every attached presentation stream, and `surfaces[].remote` marks a pane whose next ask, overlay or page goes
-to a viewer; a viewer's `lead.report` naming a pane takes that pane's new work."""
+to a viewer; a viewer's `lead.report` naming a pane takes that pane's new work, its status sounds too."""
 
+from contextlib import ExitStack
 from typing import Any
 
 import pytest
@@ -21,6 +22,7 @@ pytestmark = [
 
 PRESENTATION_VERSION = 1
 KINDS = ["status", "hud", "notify", "context", "layout", "lead.report"]
+SOUND_KINDS = [*KINDS, "sound"]
 
 
 @pytest.fixture(scope="module")
@@ -47,17 +49,21 @@ def _live_session(live: Ctl) -> str:
     return sid
 
 
+def _surface(tree: dict[str, Any], sid: str, kind: str) -> dict[str, Any]:
+    return next(s for s in find_session(tree, sid)["surfaces"] if s["kind"] == kind)
+
+
 def _left(tree: dict[str, Any], sid: str) -> dict[str, Any]:
-    return next(s for s in find_session(tree, sid)["surfaces"] if s["kind"] == "left")
+    return _surface(tree, sid, "left")
 
 
-def _daemon(live: Ctl, sid: str) -> str:
+def _daemon(live: Ctl, sid: str, pane: str = "left") -> str:
     listing = assert_ok(live.request(live.vocabulary.command("live.list")))
     entries = listing[live.vocabulary.result_key]["entries"]
-    return next(row["daemon"] for row in entries if row.get("sessionID") == sid and row.get("pane") == "left")
+    return next(row["daemon"] for row in entries if row.get("sessionID") == sid and row.get("pane") == pane)
 
 
-def _subscribed(live: Ctl, sid: str, mode: str):
+def _subscribed(live: Ctl, sid: str, mode: str, kinds: list[str] = KINDS):
     stream = live.stream(live.vocabulary.command("live.present"), sid)
     assert stream.reply.ok, stream.reply.raw
     stream.send(
@@ -65,7 +71,7 @@ def _subscribed(live: Ctl, sid: str, mode: str):
             "kind": "hello",
             "gen": 0,
             "rev": 0,
-            "hello": {"version": PRESENTATION_VERSION, "kinds": KINDS, "mode": mode},
+            "hello": {"version": PRESENTATION_VERSION, "kinds": kinds, "mode": mode},
         }
     )
     hello = wait_frame(stream.read, "hello", stream.send)
@@ -145,4 +151,58 @@ def test_a_viewer_reporting_the_lead_of_a_pane_takes_its_new_overlay(live):
                 assert "pane" not in request["overlay"], "a session-wide overlay follows the primary pane's lead"
                 live.wait_tree(lambda tree: find_session(tree, sid).get("remoteOverlays") == [{}])
                 assert_ok(live.request("session.overlay.close", sid))
+    assert_ok(live.request("session.close", sid))
+
+
+def _sounds_before_fence(live: Ctl, sid: str, streams: list[Any], fence: str) -> list[list[Any]]:
+    """The `sound` payloads each stream got before the context frame a `session.context set fence` publishes: the
+    origin sends a sound while it answers `session.status`, so one an earlier request sent precedes the fence."""
+    assert_ok(live.request("session.context", sid, mode="set", text=fence))
+    heard = []
+    for stream in streams:
+        frames = []
+
+        def read(timeout, stream=stream, frames=frames):
+            frame = stream.read(timeout)
+            frames.append(frame)
+            return frame
+
+        while wait_frame(read, "context", stream.send).get("context") != fence:
+            pass
+        heard.append([frame.get("sound") for frame in frames if frame.get("kind") == "sound"])
+    return heard
+
+
+@pytest.mark.covers("live.present", "session.status", "session.split", streams=("live.present",))
+def test_a_panes_status_sound_goes_to_the_viewer_leading_that_pane(live):
+    """Both panes follow, the presenter leads none of them and a second viewer reports that it leads the split: the
+    split's status sound goes to that viewer only, and the primary pane's to the presenter only."""
+    sid = _live_session(live)
+    assert_ok(live.request("session.split", sid, mode="on"))
+    live.wait_mounted(sid, "left", "right")
+    live.wait_tree(lambda tree: _surface(tree, sid, "right").get(live.vocabulary.backed_key) is True)
+    endpoint = assert_ok(live.request(live.vocabulary.command("live.tree")))["remote"]["endpoint"]
+    with ExitStack() as stack:
+        for pane in ("left", "right"):
+            stack.enter_context(live.vocabulary.leading_client(live.instance, endpoint, _daemon(live, sid, pane)))
+        live.wait_tree(
+            lambda tree: all(_surface(tree, sid, pane).get("lead") == "follower" for pane in ("left", "right"))
+        )
+        right = _surface(live.tree(), sid, "right")["paneID"]
+        presenter, presenter_gen = _subscribed(live, sid, "presenter", SOUND_KINDS)
+        with presenter:
+            presenter.send({"kind": "presenter.acquire", "gen": presenter_gen, "rev": 1})
+            wait_frame(presenter.read, "presenter.granted", presenter.send)
+            leader, leader_gen = _subscribed(live, sid, "mirror", SOUND_KINDS)
+            with leader:
+                leader.send({"kind": "lead.report", "gen": leader_gen, "rev": 1, "lead": {"leaders": [right]}})
+                # the origin reads a stream's frames in order: the refusal comes after it took the report
+                leader.send({"kind": "presenter.acquire", "gen": leader_gen, "rev": 2})
+                wait_frame(leader.read, "presenter.refused", leader.send)
+                streams = [leader, presenter]
+
+                assert_ok(live.request("session.status", sid, status="blocked", sound="Glass", pane="right"))
+                assert _sounds_before_fence(live, sid, streams, "right") == [[{"name": "Glass"}], []]
+                assert_ok(live.request("session.status", sid, status="blocked", sound="Glass", pane="left"))
+                assert _sounds_before_fence(live, sid, streams, "left") == [[], [{"name": "Glass"}]]
     assert_ok(live.request("session.close", sid))
