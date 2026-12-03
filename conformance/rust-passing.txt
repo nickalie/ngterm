@@ -294,7 +294,6 @@ tests/cli/test_remote_window_cli.py::test_a_structural_subcommand_sends_its_oper
 tests/cli/test_remote_window_cli.py::test_a_structural_subcommand_sends_its_operation_id_which_an_app_refuses[session-swap]
 tests/cli/test_remote_window_cli.py::test_a_structural_subcommand_sends_its_operation_id_which_an_app_refuses[workspace-delete]
 tests/cli/test_remote_window_cli.py::test_a_structural_subcommand_sends_its_operation_id_which_an_app_refuses[workspace-new]
-tests/cli/test_remote_window_cli.py::test_catalog_op_is_the_servers_alone
 tests/cli/test_remote_window_cli.py::test_catalog_op_validation[epoch-alone]
 tests/cli/test_remote_window_cli.py::test_catalog_op_validation[long-id]
 tests/cli/test_remote_window_cli.py::test_catalog_op_validation[no-id]
@@ -302,7 +301,8 @@ tests/cli/test_remote_window_cli.py::test_catalog_op_validation[rev-alone]
 tests/cli/test_remote_window_cli.py::test_catalog_op_validation[rev-not-a-number]
 tests/cli/test_remote_window_cli.py::test_catalog_op_validation[slash]
 tests/cli/test_remote_window_cli.py::test_catalog_op_validation[spaced-id]
-tests/cli/test_remote_window_cli.py::test_catalog_subscribe_reports_the_refusal_on_stderr_and_writes_no_frame
+tests/cli/test_remote_window_cli.py::test_catalog_op_without_live_sessions_is_refused
+tests/cli/test_remote_window_cli.py::test_catalog_subscribe_opens_the_stream_and_ends_with_its_input
 tests/cli/test_remote_window_cli.py::test_detach_acts_only_on_a_remote_windows_rows[session]
 tests/cli/test_remote_window_cli.py::test_detach_acts_only_on_a_remote_windows_rows[workspace]
 tests/cli/test_remote_window_cli.py::test_help_lists_the_v042_subcommands_and_options
@@ -1013,21 +1013,21 @@ tests/protocol/test_remote_window.py::test_a_local_windows_rows_are_not_detached
 tests/protocol/test_remote_window.py::test_a_local_windows_rows_are_not_detached[workspace.detach]
 tests/protocol/test_remote_window.py::test_a_reattach_names_a_detached_row[session.reattach-detached session]
 tests/protocol/test_remote_window.py::test_a_reattach_names_a_detached_row[workspace.reattach-detached workspace]
-tests/protocol/test_remote_window.py::test_an_operation_id_is_refused_and_nothing_runs
 tests/protocol/test_remote_window.py::test_catalog_op_checks_its_arguments_first[blank-id]
 tests/protocol/test_remote_window.py::test_catalog_op_checks_its_arguments_first[epoch-alone]
 tests/protocol/test_remote_window.py::test_catalog_op_checks_its_arguments_first[long-id]
 tests/protocol/test_remote_window.py::test_catalog_op_checks_its_arguments_first[no-id]
 tests/protocol/test_remote_window.py::test_catalog_op_checks_its_arguments_first[rev-alone]
 tests/protocol/test_remote_window.py::test_catalog_op_checks_its_arguments_first[spaced-id]
-tests/protocol/test_remote_window.py::test_catalog_op_is_the_servers_alone[id-alone]
-tests/protocol/test_remote_window.py::test_catalog_op_is_the_servers_alone[with-position]
-tests/protocol/test_remote_window.py::test_catalog_subscribe_is_the_servers_alone
 tests/protocol/test_remote_window.py::test_remote_open_checks_its_host_before_any_ssh[blank-host]
 tests/protocol/test_remote_window.py::test_remote_open_checks_its_host_before_any_ssh[no-host]
 tests/protocol/test_remote_window.py::test_remote_open_checks_its_host_before_any_ssh[option]
 tests/protocol/test_remote_window.py::test_remote_open_checks_its_host_before_any_ssh[spaced]
 tests/protocol/test_remote_window.py::test_session_detach_resolves_its_targets_first
+tests/protocol/test_remote_window.py::test_without_live_sessions_a_windows_hello_is_refused_for_good
+tests/protocol/test_remote_window.py::test_without_live_sessions_an_operation_id_is_refused_and_nothing_runs
+tests/protocol/test_remote_window.py::test_without_live_sessions_catalog_op_is_refused[id-alone]
+tests/protocol/test_remote_window.py::test_without_live_sessions_catalog_op_is_refused[with-position]
 tests/protocol/test_remote_window.py::test_workspace_detach_resolves_its_target_first
 tests/protocol/test_remote_window_connecting.py::test_a_server_that_has_not_answered_reports_connecting
 tests/protocol/test_remote_window_detach.py::test_a_close_by_id_ends_a_detached_session_on_the_server[headless]
