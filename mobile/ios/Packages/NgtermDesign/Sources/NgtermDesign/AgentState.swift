@@ -68,6 +68,12 @@ public enum AgentState: CaseIterable, Sendable {
         }
     }
 
+    /// The word a row shows for `status` (the origin's wire name): its state's word, or `status` as is for a state this
+    /// build doesn't know.
+    public static func word(for status: String) -> String {
+        fromWire(status)?.word ?? status
+    }
+
     /// The state an origin names (its wire spelling, any case); `nil` for none, or for one this build doesn't know.
     public static func fromWire(_ name: String?) -> Self? {
         guard let name else {

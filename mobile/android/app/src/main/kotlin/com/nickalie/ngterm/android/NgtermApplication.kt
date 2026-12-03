@@ -35,6 +35,7 @@ import com.nickalie.ngterm.android.service.LinkKeeper
 import com.nickalie.ngterm.android.service.LinkService
 import com.nickalie.ngterm.android.ui.chat.PaneChats
 import com.nickalie.ngterm.android.ui.session.SessionPanes
+import com.nickalie.ngterm.android.ui.theme.shownStatusWord
 import com.nickalie.ngterm.android.update.AppUpdates
 import com.nickalie.ngterm.android.update.UpdatesOwner
 import com.nickalie.ngterm.android.update.appUpdates
@@ -127,7 +128,7 @@ class NgtermApplication :
             chats = PaneChats(scope, connections, live, panes.shown, chatViews),
             asks = asks,
             picks = Picks(scope, connections),
-            sessionList = SessionList(store("collapsed_sessions")),
+            sessionList = SessionList(store("collapsed_sessions"), { shownStatusWord(it, ::getString) }),
             notificationPrefs = prefs,
             settings = settings,
             opens = OpenRequests(),

@@ -54,6 +54,14 @@ internal struct StatusTests {
         #expect(AgentState.fromWire(nil) == nil)
     }
 
+    @Test("a status's word is its state's, or the origin's own name for a state this build doesn't know")
+    internal func statusWords() {
+        #expect(AgentState.word(for: "active") == "Working")
+        #expect(AgentState.word(for: "Blocked") == "Waiting")
+        #expect(AgentState.word(for: "completed") == "Done")
+        #expect(AgentState.word(for: "reviewing") == "reviewing")
+    }
+
     @Test("an agent's look takes the origin's shape and color, and the state's for what it leaves unset")
     internal func agentLook() {
         let light = Appearance(isDark: false, isIncreasedContrast: false)

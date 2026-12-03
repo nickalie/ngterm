@@ -23,6 +23,7 @@ import com.nickalie.ngterm.android.ui.theme.StatusShape
 import com.nickalie.ngterm.android.ui.theme.StatusTone
 import com.nickalie.ngterm.android.ui.theme.parseHexColor
 import com.nickalie.ngterm.android.ui.theme.readableOn
+import com.nickalie.ngterm.android.ui.theme.shownStatusWord
 import com.nickalie.ngterm.android.ui.theme.textGrounds
 
 /** A status's glyph alone, in [color]. Decorative: the word next to it is what TalkBack reads. */
@@ -71,7 +72,7 @@ fun AgentStatusBadge(
 
 /** The word for an agent's [status] as its origin names it ([AgentState]); a status this build doesn't know as is. */
 @Composable
-fun agentStatusWord(status: String): String = AgentState.fromWire(status)?.let { stringResource(it.word) } ?: status
+fun agentStatusWord(status: String): String = shownStatusWord(status) { stringResource(it) }
 
 /** The glyph and color an agent status is drawn with. */
 data class AgentStatusLook(

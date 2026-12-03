@@ -19,7 +19,7 @@ public struct AgentStatusLook: Hashable, Sendable {
     @MainActor
     public init(status: String?, colorHex: String?, shape: String?, in appearance: Appearance) {
         let state = AgentState.fromWire(status)
-        word = state?.word ?? status ?? StatusTone.idle.word
+        word = status.map(AgentState.word(for:)) ?? StatusTone.idle.word
         if let shape, !shape.trimmingCharacters(in: .whitespaces).isEmpty {
             self.shape = StatusShape.fromWire(shape)
         } else {

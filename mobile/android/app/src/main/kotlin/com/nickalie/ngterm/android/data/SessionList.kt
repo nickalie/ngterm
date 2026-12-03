@@ -30,13 +30,15 @@ typealias KeepCollapsed = (List<CollapsedSession>, CollapsedSession, Boolean) ->
 
 /**
  * What the session lists show: the rows a search and the collapsed sessions leave ([shown], the core's search through
- * [show]), and the sessions the user collapsed, on either list, kept in [store] (Preferences DataStore) across
- * restarts; the core says what stays after a change ([keep]: the newest ones). An unreadable store (or a value in it)
- * reads as none collapsed, so every family shows open; a change the store can't take still holds until the process
- * ends. [show] and [keep] are the native library's; the JVM tests pass stand-ins.
+ * [show], over the status word the row shows: [word] gives it for the origin's name), and the sessions the user
+ * collapsed, on either list, kept in [store] (Preferences DataStore) across restarts; the core says what stays after a
+ * change ([keep]: the newest ones). An unreadable store (or a value in it) reads as none collapsed, so every family
+ * shows open; a change the store can't take still holds until the process ends. [show] and [keep] are the native
+ * library's; the JVM tests pass stand-ins.
  */
 class SessionList(
     private val store: DataStore<Preferences>,
+    private val word: (String) -> String,
     private val show: ShowSessions = ::shownSessions,
     private val keep: KeepCollapsed = ::keepCollapsed,
 ) {
@@ -51,13 +53,22 @@ class SessionList(
     /** The collapsed sessions, oldest first. */
     val collapsed: Flow<List<CollapsedSession>> = combine(stored, changed) { stored, changed -> changed ?: stored }
 
-    /** The rows of [sessions] (a list on [machineId]) that show for [query] with the [collapsed] sessions closed. */
+    /**
+     * The rows of [sessions] (a list on [machineId], each status as its origin names it) that show for [query] with the
+     * [collapsed] sessions closed. The search reads the status word the row shows, not the origin's name for it.
+     */
     fun shown(
         machineId: String,
         sessions: List<ListedSession>,
         query: String,
         collapsed: List<CollapsedSession>,
-    ): List<ShownSession> = show(machineId, sessions, query, collapsed)
+    ): List<ShownSession> =
+        show(
+            machineId,
+            sessions.map { it.copy(status = it.status?.let(word)) },
+            query,
+            collapsed,
+        )
 
     /** Collapses [key] or opens it again: the lists follow at once, and the store keeps it when it can. */
     suspend fun collapse(

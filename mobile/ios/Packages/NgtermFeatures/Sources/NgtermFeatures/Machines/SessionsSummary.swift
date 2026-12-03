@@ -28,7 +28,7 @@ internal struct SessionsSummary: View {
                         status: group.status,
                         colorHex: group.first.statusColor,
                         shape: group.first.statusShape,
-                        label: "\(group.count) \(Self.word(for: group.status).lowercased())"
+                        label: "\(group.count) \(AgentState.word(for: group.status).lowercased())"
                     )
                 }
                 if idle > 0 {
@@ -56,9 +56,5 @@ internal struct SessionsSummary: View {
 
     private var idle: Int {
         sessions.count { $0.status?.trimmingCharacters(in: .whitespaces).isEmpty ?? true }
-    }
-
-    private static func word(for status: String) -> String {
-        AgentState.fromWire(status)?.word ?? status
     }
 }

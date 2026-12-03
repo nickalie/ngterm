@@ -1,4 +1,5 @@
 import NgtermCore
+import NgtermDesign
 import NgtermPlatform
 
 /// The attached sessions across machines, as the session view, its moves and the sidebar show them (mobile/android's
@@ -76,7 +77,7 @@ public final class AttachedSessions {
                 name: session.name,
                 cwd: session.cwd,
                 context: session.context,
-                status: session.status?.text
+                status: session.status.map { AgentState.word(for: $0.text) }
             )
         }
         let byId = Dictionary(members.map { ($0.key.sessionId, $0) }) { first, _ in first }

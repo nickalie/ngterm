@@ -107,3 +107,12 @@ enum class AgentState(
             entries.firstOrNull { it.wire.equals(name?.trim(), ignoreCase = true) }
     }
 }
+
+/**
+ * The word a row shows for an agent's [status] as its origin names it: its [AgentState]'s word, read by [word] (a
+ * string resource's text), or the status as is when this build doesn't know it.
+ */
+inline fun shownStatusWord(
+    status: String,
+    word: (Int) -> String,
+): String = AgentState.fromWire(status)?.let { word(it.word) } ?: status

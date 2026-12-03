@@ -1,8 +1,10 @@
 package com.nickalie.ngterm.android
 
+import android.content.Context
 import androidx.datastore.core.DataStore
 import androidx.datastore.preferences.core.PreferenceDataStoreFactory
 import androidx.datastore.preferences.core.Preferences
+import androidx.test.core.app.ApplicationProvider
 import com.nickalie.ngterm.android.data.AppKey
 import com.nickalie.ngterm.android.data.AppKeys
 import com.nickalie.ngterm.android.data.Asks
@@ -27,6 +29,7 @@ import com.nickalie.ngterm.android.platform.KeystoreKeyVault
 import com.nickalie.ngterm.android.platform.PinnedHostKeys
 import com.nickalie.ngterm.android.ui.chat.PaneChats
 import com.nickalie.ngterm.android.ui.session.SessionPanes
+import com.nickalie.ngterm.android.ui.theme.shownStatusWord
 import com.nickalie.ngterm.android.update.AppUpdates
 import com.nickalie.ngterm.core.fake.FakeAppLog
 import com.nickalie.ngterm.core.fake.FakeMobileCore
@@ -275,8 +278,17 @@ class TestGraph(
         }
     val opens = OpenRequests()
 
-    /** The session lists' search (the core's, in Kotlin: [showSessions]) and collapsed sessions. */
-    val sessionList = SessionList(testStore(dir, "collapsed_sessions"), ::showSessions, ::keepSessionsCollapsed)
+    /**
+     * The session lists' search (the core's, in Kotlin: [showSessions]) over the app's own status words, and the
+     * collapsed sessions.
+     */
+    val sessionList =
+        SessionList(
+            testStore(dir, "collapsed_sessions"),
+            { status -> shownStatusWord(status, ApplicationProvider.getApplicationContext<Context>()::getString) },
+            ::showSessions,
+            ::keepSessionsCollapsed,
+        )
 
     /** The diagnostic log, in memory: the app's own lines go to it too while this graph is the newest. */
     val logs = FakeAppLog().also { Diagnostics.log = it }

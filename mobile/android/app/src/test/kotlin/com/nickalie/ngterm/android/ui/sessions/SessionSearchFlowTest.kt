@@ -20,6 +20,8 @@ import com.nickalie.ngterm.android.ui.NgtermApp
 import com.nickalie.ngterm.android.ui.theme.NgtermTheme
 import com.nickalie.ngterm.core.fake.fakeSession
 import com.nickalie.ngterm.core.ffi.CollapsedSession
+import com.nickalie.ngterm.core.ffi.MobileEvent
+import com.nickalie.ngterm.core.ffi.RemoteStatus
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.runBlocking
 import org.junit.After
@@ -35,8 +37,8 @@ private const val WAIT_MS = 10_000L
 
 /**
  * Searching and collapsing the session lists as a user does, on the fake core: a machine's sessions and the Sessions
- * destination. The machine runs the screenshot's family: a parent with companions, one of them nested further, and a
- * session of its own.
+ * destination. The machine runs the screenshot's family: a parent with companions, one of them nested further, and two
+ * sessions of their own. The fake core gives each status as the origin names it ("active"), not as the row shows it.
  */
 @RunWith(AndroidJUnit4::class)
 @Config(qualifiers = "w411dp-h891dp-mdpi")
@@ -54,11 +56,12 @@ class SessionSearchFlowTest {
         test = TestGraph(dir.root)
         test.core.sessions["m1"] =
             mutableListOf(
-                fakeSession("s1", name = "fansee-wall-alpha").copy(status = "Working"),
+                fakeSession("s1", name = "fansee-wall-alpha").copy(status = "active"),
                 fakeSession("s2", name = "fw-admin", parent = "s1"),
                 fakeSession("s3", name = "fw-backend-go", parent = "s1").copy(cwd = "/srv/backend"),
                 fakeSession("s4", name = "api-tests", parent = "s3"),
-                fakeSession("s5", name = "docs-site").copy(status = "Done"),
+                fakeSession("s5", name = "docs-site").copy(status = "completed"),
+                fakeSession("s6", name = "release-bot").copy(status = "blocked"),
             )
     }
 
@@ -86,6 +89,16 @@ class SessionSearchFlowTest {
 
     private fun clearSearch() = compose.onNodeWithContentDescription("Clear search").performClick()
 
+    // each status word the rows show finds its session alone, case aside
+    private fun findsByStatus() {
+        val byWord = listOf("working" to "fansee-wall-alpha", "Waiting" to "release-bot", "DONE" to "docs-site")
+        byWord.forEach { (word, name) ->
+            search(word)
+            compose.waitUntil(WAIT_MS) { shows(name) && byWord.none { (_, other) -> other != name && shows(other) } }
+            clearSearch()
+        }
+    }
+
     @Test
     fun aSearchKeepsTheMatchesWithTheirParentsAndClearingItShowsEverySession() {
         openMachine()
@@ -109,6 +122,28 @@ class SessionSearchFlowTest {
         search("/srv")
         compose.awaitText("fw-backend-go")
         gone("docs-site")
+    }
+
+    @Test
+    fun eachStatusWordTheRowShowsFindsItsSessionOnTheMachinesList() {
+        openMachine()
+        findsByStatus()
+    }
+
+    @Test
+    fun eachStatusWordTheRowShowsFindsItsSessionUnderSessions() {
+        openMachine()
+        runBlocking {
+            listOf("s1", "s5", "s6").forEach { test.connections.attach("m1", it) }
+        }
+        compose.onNode(hasText("Sessions") and isSelectable()).performClick()
+        compose.awaitText("release-bot")
+        listOf("s1" to "active", "s5" to "completed", "s6" to "blocked").forEach { (id, status) ->
+            test.core.emit(
+                MobileEvent.SessionStatus("m1", id, RemoteStatus(status, false, null, null, null, null), true),
+            )
+        }
+        findsByStatus()
     }
 
     @Test
