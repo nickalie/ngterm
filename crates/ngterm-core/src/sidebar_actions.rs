@@ -67,6 +67,13 @@ pub enum SidebarAction {
         session: Uuid,
         expanded: bool,
     },
+    /// Row menu Move Under and a companion dropped into another group: companion `session` moves under top-level
+    /// session `parent`, at `index` among its companions or last (upstream's `AppActions.moveCompanion`).
+    MoveCompanion {
+        session: Uuid,
+        parent: Uuid,
+        index: Option<usize>,
+    },
     /// Row menu: Move to.
     MoveSessions {
         sessions: Vec<Uuid>,
@@ -177,6 +184,7 @@ impl SidebarAction {
                 | Self::NewRemoteSession(_)
                 | Self::EndRemoteSession(_)
                 | Self::MoveSessions { .. }
+                | Self::MoveCompanion { .. }
                 | Self::CloseSessions(_)
                 | Self::NewSession { .. }
                 | Self::OpenDirectories { .. }
@@ -279,21 +287,13 @@ impl Core {
             SidebarAction::NewCompanion(session) => self.new_companion(window, session),
             SidebarAction::DuplicateAsCompanion(session) => self.duplicate_as_companion(window, session),
             SidebarAction::ConvertToCompanion(session) => self.convert_to_companion(window, session),
+            SidebarAction::MoveCompanion { session, parent, index } => {
+                self.move_companion_from_sidebar(window, session, parent, index)
+            }
             SidebarAction::NewRemoteSession(session) => self.begin_new_remote_session(window, session),
             SidebarAction::EndRemoteSession(session) => self.begin_end_remote_session(window, session),
-            SidebarAction::DetachSessions(ids) => {
-                if ids.is_empty() || !self.library().is_remote_window(window) {
-                    return false;
-                }
-                self.detach_sessions(window, &ids);
-                true
-            }
-            SidebarAction::DetachWorkspace(workspace) => {
-                if !self.library().is_remote_window(window) {
-                    return false;
-                }
-                self.detach_workspace(window, workspace);
-                true
+            detach @ (SidebarAction::DetachSessions(_) | SidebarAction::DetachWorkspace(_)) => {
+                self.detach_from_sidebar(window, detach)
             }
             other => {
                 let grace = self.settings().close_grace_undo_enabled.unwrap_or(true);
@@ -307,6 +307,19 @@ impl Core {
                 changed || tint_start != before
             }
         }
+    }
+
+    /// Detaches a remote window's rows or workspace; false in a local window or with nothing to detach.
+    fn detach_from_sidebar(&mut self, window: Uuid, action: SidebarAction) -> bool {
+        if !self.library().is_remote_window(window) {
+            return false;
+        }
+        match action {
+            SidebarAction::DetachSessions(ids) if !ids.is_empty() => self.detach_sessions(window, &ids),
+            SidebarAction::DetachWorkspace(workspace) => self.detach_workspace(window, workspace),
+            _ => return false,
+        }
+        true
     }
 
     /// Gives the selected session's terminal the keyboard; false with nothing selected.
@@ -468,6 +481,38 @@ impl Core {
         }
     }
 
+    /// Move Under and a companion drop into another group: a row attached from another machine moves on its origin
+    /// first; a refusal shows in a timed HUD over the session, as Convert to Companion's does.
+    fn move_companion_from_sidebar(&mut self, window: Uuid, session: Uuid, parent: Uuid, index: Option<usize>) -> bool {
+        let movement = Request {
+            target: Some(uuid_string(session)),
+            args: Some(Args {
+                window: Some(uuid_string(window)),
+                parent: Some(uuid_string(parent)),
+                index: index.and_then(|index| i64::try_from(index).ok()),
+                ..Args::default()
+            }),
+            ..Request::new(Command::Session(SessionCmd::CompanionMove))
+        };
+        if self.forward_attached_request(&movement) {
+            return true;
+        }
+        let Some(store) = self.library_mut().store_mut(window) else {
+            return false;
+        };
+        match store.move_companion(session, parent, index) {
+            Ok(()) => {
+                self.note_user_activity(session);
+                true
+            }
+            Err(refusal) => {
+                let over = store.session(session).map(crate::model::Session::id);
+                self.action_failed("Move Companion", window, over, refusal.message());
+                true
+            }
+        }
+    }
+
     /// Sessions at each directory in `workspace`, appended (Open Directory… and a folder drop).
     fn open_directories(&mut self, window: Uuid, workspace: Uuid, directories: &[String]) -> bool {
         let Some(store) = self.library_mut().store_mut(window) else {
@@ -570,6 +615,7 @@ fn store_action(store: &mut AppStore, action: SidebarAction, grace: bool, tint_s
         | SidebarAction::NewCompanion(_)
         | SidebarAction::DuplicateAsCompanion(_)
         | SidebarAction::ConvertToCompanion(_)
+        | SidebarAction::MoveCompanion { .. }
         | SidebarAction::NewRemoteSession(_)
         | SidebarAction::EndRemoteSession(_)
         | SidebarAction::DetachSessions(_)

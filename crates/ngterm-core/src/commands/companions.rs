@@ -1,8 +1,8 @@
-//! `session.companion.new`, `session.companion.convert`, `session.collapse` and `session.expand`: a companion session
-//! under a parent, a running session nested under a fresh one, and folding a parent's companions. Validation and its
-//! messages follow upstream's `ControlDispatcher+Companions.swift`; the effects follow `createCompanion`,
-//! `createLocalCompanion`, `setSessionExpansion` and `convertToCompanion` in
-//! `agterm/Control/ControlServer+Companions.swift`.
+//! `session.companion.new`, `session.companion.convert`, `session.companion.move`, `session.collapse` and
+//! `session.expand`: a companion session under a parent, a running session nested under a fresh one, a companion moved
+//! under another parent, and folding a parent's companions. Validation and its messages follow upstream's
+//! `ControlDispatcher+Companions.swift`; the effects follow `createCompanion`, `createLocalCompanion`,
+//! `setSessionExpansion`, `convertToCompanion` and `moveCompanion` in `agterm/Control/ControlServer+Companions.swift`.
 //!
 //! Upstream's `ControlActions` default that refuses companions on an older host has no target here: one dispatcher
 //! serves the app and `ngterm-headless`. A remote row's companion is its origin's to create ([`begin_remote`]); the
@@ -21,10 +21,11 @@ use crate::error::{ControlError, Noun};
 use crate::model::{CompanionOptions, CompanionRefusal};
 use crate::pane_env::uuid_string;
 use crate::remote::companions::RemoteCompanionRequest;
-use crate::resolve::{ACTIVE, Resolver};
+use crate::resolve::{ACTIVE, Resolver, resolve_id, session_ids};
 
 /// The refusal of a session move that would take a companion out of its group.
-pub(crate) const COMPANION_MOVE_ERROR: &str = "a companion moves only among its siblings";
+pub(crate) const COMPANION_MOVE_ERROR: &str =
+    "a companion moves only among its siblings; use --parent to move it under another session";
 
 /// Answers the companion commands.
 pub(crate) fn dispatch(core: &mut Core, cmd: SessionCmd, request: &Request) -> Outcome {
@@ -39,6 +40,7 @@ pub(crate) fn dispatch(core: &mut Core, cmd: SessionCmd, request: &Request) -> O
         SessionCmd::CompanionPageAttach => super::companion_page::attach(core, target, args.window.as_deref()),
         SessionCmd::CompanionDuplicate => super::companion_duplicate::duplicate(core, request),
         SessionCmd::CompanionConvert => convert(core, target, args),
+        SessionCmd::CompanionMove => move_under(core, target, args),
         other => Err(ControlError::NotSupported(Command::Session(other))),
     }
 }
@@ -148,6 +150,63 @@ fn convert(core: &mut Core, target: Option<&str>, args: &Args) -> Outcome {
     if core.library().active_window_id() == Some(resolved.window) {
         core.request_pane_focus(id);
     }
+    let mut result = with_id(id);
+    result.parent = Some(uuid_string(parent));
+    Ok(result)
+}
+
+/// A validated `session.companion.move` (upstream's `CompanionMove`): the new parent and the slot in its group,
+/// `None` appending.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) struct CompanionMove {
+    pub(crate) parent: String,
+    pub(crate) index: Option<usize>,
+}
+
+/// `session.companion.move`'s own checks (upstream's `companionMoveArguments`): the move lands under `parent`, so a raw
+/// client's workspace, placement or batch field is refused, not dropped.
+pub(crate) fn companion_move_arguments(args: &Args) -> Result<CompanionMove, ControlError> {
+    let parent = args
+        .parent
+        .as_deref()
+        .map(str::trim)
+        .filter(|parent| !parent.is_empty())
+        .ok_or_else(|| ControlError::rejected("session.companion.move needs a parent"))?;
+    if args.workspace.is_some() || args.to.is_some() || args.after.is_some() || args.before.is_some() {
+        return Err(ControlError::rejected(
+            "session.companion.move takes no workspace, --to, --after or --before",
+        ));
+    }
+    if args.targets.is_some() {
+        return Err(ControlError::rejected(
+            "session.companion.move moves one session, named by target",
+        ));
+    }
+    let index = match args.index {
+        Some(index) => Some(usize::try_from(index).map_err(|_| ControlError::rejected("index must be 0 or more"))?),
+        None => None,
+    };
+    Ok(CompanionMove {
+        parent: parent.to_owned(),
+        index,
+    })
+}
+
+/// `session.companion.move` (upstream's `ControlServer.moveCompanion`): `{id, parent}`. The parent resolves in the
+/// companion's own window only, as `session.move` resolves its anchor, so a parent in another window reads as no such
+/// session.
+fn move_under(core: &mut Core, target: Option<&str>, args: &Args) -> Outcome {
+    let movement = companion_move_arguments(args)?;
+    let (store, id) = session_store(core, target, args.window.as_deref())?;
+    let parent = resolve_id(
+        Noun::Session,
+        &movement.parent,
+        &session_ids(store),
+        store.selected_session_id(),
+    )?;
+    store
+        .move_companion(id, parent, movement.index)
+        .map_err(|refusal| ControlError::rejected(refusal.message()))?;
     let mut result = with_id(id);
     result.parent = Some(uuid_string(parent));
     Ok(result)

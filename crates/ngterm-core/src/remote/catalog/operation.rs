@@ -176,6 +176,13 @@ pub enum RemoteOperation {
         session: Uuid,
         to: RemoteSessionPlacement,
     },
+    /// Puts companion `session` under `parent`; `index` counts the server's group, the rows this window detached
+    /// included.
+    MoveCompanion {
+        session: Uuid,
+        parent: Uuid,
+        index: Option<usize>,
+    },
     /// `undoable` keeps the close inside the server's grace.
     CloseSession {
         session: Uuid,
@@ -276,6 +283,7 @@ impl RemoteOperation {
             Self::Swap(_) => "Swap Panes",
             Self::RenameSession { .. } => "Rename Session",
             Self::MoveSession { .. } => "Move Session",
+            Self::MoveCompanion { .. } => "Move Companion",
             Self::CloseSession { .. } => "Close Session",
             Self::CloseSessions { .. } => "Close Sessions",
             Self::MoveSessions { .. } => "Move Sessions",
@@ -313,6 +321,7 @@ impl RemoteOperation {
             | Self::Swap(session)
             | Self::RenameSession { session, .. }
             | Self::MoveSession { session, .. }
+            | Self::MoveCompanion { session, .. }
             | Self::CloseSession { session, .. }
             | Self::SetFlag { session, .. }
             | Self::SetTint { session, .. } => Some(RemoteOperationTarget::Session(*session)),
@@ -405,6 +414,7 @@ impl RemoteOperation {
             Self::Swap(session) => targeted(&["session", "swap"], *session),
             Self::RenameSession { session, .. } => targeted(&["session", "rename"], *session),
             Self::MoveSession { .. }
+            | Self::MoveCompanion { .. }
             | Self::MoveSessions { .. }
             | Self::CloseSession { .. }
             | Self::CloseSessions { .. }
@@ -463,6 +473,12 @@ impl RemoteOperation {
             Self::MoveSessions { sessions, to } => {
                 let mut words = batch(&["session", "move"], sessions);
                 words.extend(to.words());
+                words
+            }
+            Self::MoveCompanion { session, parent, index } => {
+                let mut words = targeted(&["session", "move"], *session);
+                words.extend(["--parent".to_owned(), uuid_string(*parent)]);
+                words.extend(index.iter().flat_map(|index| ["--index".to_owned(), index.to_string()]));
                 words
             }
             Self::CloseSession { session, undoable } => {
@@ -530,6 +546,18 @@ impl RemoteOperation {
             .map_or(RemoteSessionPlacement::Workspace(workspace), |last| {
                 RemoteSessionPlacement::After(*last)
             })
+    }
+
+    /// A slot among `visible`, the new parent's companions this window shows, as the server's index among `group`, all
+    /// of them there with the rows this window detached (upstream's `companionIndex`); both leave out the moving row.
+    #[must_use]
+    pub fn companion_index(slot: Option<usize>, visible: &[Uuid], group: &[Uuid]) -> Option<usize> {
+        let slot = slot?;
+        let position = |id: &Uuid| group.iter().position(|member| member == id);
+        if let Some(index) = visible.get(slot).and_then(position) {
+            return Some(index);
+        }
+        Some(visible.last().and_then(position).map_or(0, |index| index + 1))
     }
 
     /// A workspace drop from `source` to `destination` among `count` workspaces as the one `workspace.move --to` step

@@ -1814,6 +1814,27 @@ fn the_session_menus_items_run_on_their_rows(cx: &mut TestAppContext) {
     assert_eq!(h.store().selected_session_id(), Some(srv));
 }
 
+/// Upstream's Move Under item: the companion joins the picked parent's group.
+#[gpui_kit::test]
+fn move_under_puts_the_companion_under_the_picked_parent(cx: &mut TestAppContext) {
+    let (library, _) = library();
+    let (mut h, cx) = harness(cx, library, AppSettings::default());
+    let (u, srv) = (h.id_of("u", cx), h.id_of("srv", cx));
+    perform(&mut h, cx, MenuAction::NewCompanion(u));
+    let companion = h.store().companions(u)[0].id();
+
+    perform(
+        &mut h,
+        cx,
+        MenuAction::MoveUnder {
+            session: companion,
+            parent: srv,
+        },
+    );
+    assert_eq!(h.store().session(companion).unwrap().parent_id(), Some(srv));
+    assert!(h.store().companions(u).is_empty());
+}
+
 /// The workspace menu's items: a session in it, the focus set, flag all, and Delete Workspace confirmed while it holds
 /// sessions (upstream's `confirmDelete`), at once when empty.
 #[gpui_kit::test]

@@ -456,8 +456,8 @@ pub struct Expansion {
     /// Each session's persisted fold as of the last refresh: a parent row follows only a change of it, so a reveal
     /// holds until the model moves.
     folds: HashMap<Uuid, bool>,
-    /// The selection the last reveal ran for: only a selection change, or a switch of the view, reveals.
-    revealed: Option<Uuid>,
+    /// The selection and its parent the last reveal ran for: only a change of either, or a switch of the view, reveals.
+    revealed: Option<(Uuid, Option<Uuid>)>,
     /// The view the rows were last built for (mode and flagged layout).
     view: Option<(SidebarMode, Option<FlaggedViewLayout>)>,
     /// The workspace rows the user opened or folded whose posted write has not run yet: a refresh in between keeps
@@ -523,12 +523,15 @@ impl Expansion {
             self.view = view;
             self.revealed = None;
         }
-        let selected = store.selected_session_id();
+        // a moved companion keeps its id, so its parent says it now sits under another row
+        let selected = store
+            .selected_session_id()
+            .map(|id| (id, store.session(id).and_then(Session::parent_id)));
         if selected != self.revealed {
-            if let Some(owner) = selected.and_then(|id| store.workspace_for_session(id)) {
+            if let Some(owner) = selected.and_then(|(id, _)| store.workspace_for_session(id)) {
                 self.open.workspaces.insert(owner.id());
             }
-            if let Some(parent) = selected.and_then(|id| store.session(id)).and_then(Session::parent_id) {
+            if let Some((_, Some(parent))) = selected {
                 self.open.parents.insert(parent);
             }
             self.revealed = selected;
@@ -1174,6 +1177,32 @@ mod tests {
         let rows = built(&g.store, &mut expansion, &settings);
         assert!(rows.iter().all(|row| row.id != g.second));
         assert_eq!(g.store.selected_session_id(), Some(g.second));
+    }
+
+    /// Upstream's reveal on a parent change: the selected companion moved under a folded parent shows there.
+    #[test]
+    fn a_selected_companion_moved_under_a_folded_parent_is_revealed_there() {
+        let mut g = group();
+        let options = ngterm_core::model::CompanionOptions::default();
+        g.store.add_companion(g.after, options, "/home/u").unwrap();
+        assert!(g.store.set_session_expanded(g.after, false));
+        let settings = AppSettings::default();
+        let mut expansion = Expansion::default();
+        g.store.select_session(Some(g.second));
+        let _ = built(&g.store, &mut expansion, &settings);
+        assert!(!expansion.shows_companions(g.after));
+
+        g.store.move_companion(g.second, g.after, None).unwrap();
+        let rows = built(&g.store, &mut expansion, &settings);
+        assert!(expansion.shows_companions(g.after));
+        assert!(
+            rows.iter().any(|row| row.id == g.second),
+            "revealed under its new parent"
+        );
+        assert!(
+            !g.store.session(g.after).unwrap().companion.expanded,
+            "a reveal is a view action"
+        );
     }
 
     /// `session.collapse` on a parent a reveal opened, whose saved fold is already folded: the row still folds

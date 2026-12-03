@@ -145,6 +145,11 @@ pub enum MenuAction {
         sessions: Vec<Uuid>,
         workspace: Uuid,
     },
+    /// Move Under: companion `session` joins `parent`'s group, last.
+    MoveUnder {
+        session: Uuid,
+        parent: Uuid,
+    },
     ToggleFlags(Vec<Uuid>),
     /// Reveal a directory in the file manager.
     Reveal(String),
@@ -210,11 +215,11 @@ pub enum MenuEntry {
 
 /// A session row's menu: Clear Status first while a target has a status and Mark for Attention while one is idle,
 /// Rename and Copy Name and Duplicate Session and New Companion for one target, Move to the workspaces the targets are
-/// not all in and can move to (none for a companion, which moves only among its siblings), Flag or Unflag, Reveal for
-/// one target, Close. A remote row in a local window also offers a new session on its machine, and ending its session
-/// there. In a remote window every row is its server's: the machine-local items (New Session and End Session on its
-/// host, Duplicate as Companion) are not shown, and Rename, Duplicate Session, New Companion and Move to are disabled
-/// while the server is not connected.
+/// not all in and can move to (none for a companion, which moves there only under another parent), Move Under for a
+/// single companion, Flag or Unflag, Reveal for one target, Close. A remote row in a local window also offers a new
+/// session on its machine, and ending its session there. In a remote window every row is its server's: the
+/// machine-local items (New Session and End Session on its host, Duplicate as Companion) are not shown, and Rename,
+/// Duplicate Session, New Companion, Move to and Move Under are disabled while the server is not connected.
 #[must_use]
 pub fn session_menu(context: &MenuContext, clicked: Uuid, reveal_enabled: impl Fn(&str) -> bool) -> Vec<MenuEntry> {
     let targets = context.targets(clicked);
@@ -248,6 +253,9 @@ pub fn session_menu(context: &MenuContext, clicked: Uuid, reveal_enabled: impl F
         menu.extend(single_target_items(context, &facts, clicked));
     }
     menu.extend(move_to_submenu(context, &facts, &targets));
+    if single {
+        menu.extend(move_under_submenu(context, clicked));
+    }
     let all_flagged = !facts.is_empty() && facts.iter().all(|facts| facts.flagged);
     let flag = match (single, all_flagged) {
         (true, true) => "Unflag",
@@ -358,6 +366,48 @@ fn move_to_submenu(context: &MenuContext, facts: &[&SessionFacts], targets: &[Uu
     (!destinations.is_empty()).then(|| MenuEntry::Submenu {
         label: "Move to".to_owned(),
         items: destinations,
+    })
+}
+
+/// Move Under, on a single companion row only (upstream's `companionParentMenu`): the window's other top-level sessions
+/// under their workspaces' headers, minus the current parent and what the move refuses
+/// ([`MoveTree::can_move_companion`]); `None` when no parent is eligible.
+fn move_under_submenu(context: &MenuContext, companion: Uuid) -> Option<MenuEntry> {
+    let current = context.moves.parent(companion)?;
+    let mut items = Vec::new();
+    for (workspace, rows) in &context.moves.workspaces {
+        let parents: Vec<MenuEntry> = rows
+            .iter()
+            .filter(|(id, parent)| {
+                parent.is_none() && *id != current && context.moves.can_move_companion(companion, *id).is_ok()
+            })
+            .filter_map(|(id, _)| {
+                let name = context.sessions.get(id)?.name.clone();
+                Some(MenuEntry::Item(MenuItem {
+                    enabled: !context.server_blocked(),
+                    ..MenuItem::new(
+                        name,
+                        MenuAction::MoveUnder {
+                            session: companion,
+                            parent: *id,
+                        },
+                    )
+                }))
+            })
+            .collect();
+        if parents.is_empty() {
+            continue;
+        }
+        let header = context
+            .workspace(*workspace)
+            .map(|facts| facts.name.clone())
+            .unwrap_or_default();
+        items.push(MenuEntry::Header(header));
+        items.extend(parents);
+    }
+    (!items.is_empty()).then(|| MenuEntry::Submenu {
+        label: "Move Under".to_owned(),
+        items,
     })
 }
 
@@ -579,6 +629,7 @@ const SWATCH_GAP: f32 = 6.0;
 #[cfg(test)]
 mod tests {
     use super::*;
+    use ngterm_core::model::RowHost;
 
     fn labels(entries: &[MenuEntry]) -> Vec<String> {
         entries
@@ -626,6 +677,7 @@ mod tests {
             can_remove_workspace: true,
             moves: MoveTree {
                 workspaces: vec![(one, vec![(a, None), (b, None)]), (two, vec![(c, None)])],
+                ..MoveTree::default()
             },
             tint_placement: TintParts::ICON,
             remote: None,
@@ -928,6 +980,7 @@ mod tests {
         let (mut context, [one, two], [a, b, c]) = context();
         context.moves = MoveTree {
             workspaces: vec![(one, vec![(a, None), (b, Some(a))]), (two, vec![(c, None)])],
+            ..MoveTree::default()
         };
         let has_move_to = |context: &MenuContext, clicked| {
             labels(&session_menu(context, clicked, |_| true))
@@ -939,6 +992,63 @@ mod tests {
         // a parent selected with its companion carries the group
         context.selection = vec![a, b];
         assert!(has_move_to(&context, b));
+    }
+
+    fn move_under(entries: &[MenuEntry]) -> Option<&[MenuEntry]> {
+        entries.iter().find_map(|entry| match entry {
+            MenuEntry::Submenu { label, items } if label == "Move Under" => Some(items.as_slice()),
+            _ => None,
+        })
+    }
+
+    /// Upstream's `testMoveUnderListsOtherParentsForACompanionAndIsAbsentForAParent`: one holds a, its companion b and
+    /// d; two holds c.
+    #[test]
+    fn move_under_lists_other_parents_for_a_companion_and_is_absent_for_a_parent() {
+        let (mut context, [one, two], [a, b, c]) = context();
+        let d = Uuid::new_v4();
+        let mut d_facts = context.sessions[&a].clone();
+        d_facts.name = "d".to_owned();
+        context.sessions.insert(d, d_facts);
+        context.moves = MoveTree {
+            workspaces: vec![(one, vec![(a, None), (b, Some(a)), (d, None)]), (two, vec![(c, None)])],
+            ..MoveTree::default()
+        };
+
+        assert!(move_under(&session_menu(&context, a, |_| true)).is_none());
+        let menu = session_menu(&context, b, |_| true);
+        let under = move_under(&menu).expect("a companion's Move Under");
+        assert_eq!(labels(under), ["# one", "d", "# two", "c"]);
+        let MenuEntry::Item(item) = &under[3] else {
+            panic!("c is an item");
+        };
+        assert_eq!(item.action, MenuAction::MoveUnder { session: b, parent: c });
+        let menu_labels = labels(&menu);
+        assert!(menu_labels.contains(&"Move Under [4]".to_owned()), "{menu_labels:?}");
+
+        context.selection = vec![b, d];
+        assert!(
+            move_under(&session_menu(&context, b, |_| true)).is_none(),
+            "one target only"
+        );
+    }
+
+    #[test]
+    fn move_under_is_absent_without_an_eligible_parent_and_off_while_the_server_is_away() {
+        let (mut context, [one, two], [a, b, c]) = context();
+        context.moves = MoveTree {
+            workspaces: vec![(one, vec![(a, None), (b, Some(a))]), (two, vec![(c, None)])],
+            hosts: [(c, RowHost::Unreachable)].into(),
+        };
+        assert!(move_under(&session_menu(&context, b, |_| true)).is_none());
+
+        let (mut remote, [one, two], [a, b, c]) = remote_context(false);
+        remote.moves = MoveTree {
+            workspaces: vec![(one, vec![(a, None), (b, Some(a))]), (two, vec![(c, None)])],
+            ..MoveTree::default()
+        };
+        let menu = session_menu(&remote, b, |_| true);
+        assert_eq!(labels(move_under(&menu).expect("listed")), ["# two", "(c)"]);
     }
 
     #[test]

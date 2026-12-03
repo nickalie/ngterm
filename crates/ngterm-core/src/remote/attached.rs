@@ -93,6 +93,12 @@ pub enum AttachedForward {
     Convert {
         session: String,
     },
+    /// Puts the origin's companion `session` under its session `parent`, at the end of that group: this machine places
+    /// its own row at the asked slot afterwards.
+    MoveCompanion {
+        session: String,
+        parent: String,
+    },
     /// A shell after the origin's session, without moving the origin's own selection.
     Duplicate {
         after: String,
@@ -172,6 +178,9 @@ impl AttachedForward {
                 "--force",
             ]),
             Self::Convert { session } => owned(&["session", "convert", "--companion", "--target", session]),
+            Self::MoveCompanion { session, parent } => {
+                owned(&["session", "move", "--target", session, "--parent", parent])
+            }
             Self::Duplicate { after, cwd } => owned(&["session", "new", "--after", after, "--no-select"])
                 .into_iter()
                 .chain(cwd.as_ref().map(|cwd| format!("--cwd={cwd}")))
@@ -232,6 +241,7 @@ impl AttachedForward {
             Self::Terminate { .. } => SessionCmd::Close,
             Self::Restart { .. } => SessionCmd::Restart,
             Self::Convert { .. } => SessionCmd::CompanionConvert,
+            Self::MoveCompanion { .. } => SessionCmd::CompanionMove,
             Self::Duplicate { .. } => SessionCmd::New,
             Self::Split { .. } => SessionCmd::Split,
             Self::CloseSplit { .. } => SessionCmd::SplitClose,
@@ -272,6 +282,7 @@ impl AttachedForward {
             Self::Restart { .. } => "the pane was restarted",
             Self::KillPane { .. } => "the pane was killed",
             Self::Convert { .. } => "the session was converted",
+            Self::MoveCompanion { .. } => "the companion was moved",
             Self::Duplicate { .. } => "a session was created",
             Self::Split { .. } | Self::CloseSplit { .. } | Self::Swap { .. } => "the split changed",
             Self::Scratch { .. } => "the scratch changed",

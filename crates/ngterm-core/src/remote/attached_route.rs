@@ -1,13 +1,16 @@
 //! Requests on a row attached from another machine that run on its origin (upstream's
 //! `ControlServer+AttachedForward.swift`): `session.terminate`, `session.restart`, `live.kill`, `live.kill.pane`,
-//! `session.restore`, `session.scratch` ([`super::origin_scratch`]), `session.companion.convert`, `session.duplicate`,
-//! `session.split` and `session.split.close`. Each runs once through the origin's own `ngtermctl` over ssh, never
-//! retried or done here. A request the dispatcher refuses on its own arguments never leaves this machine; it goes on to
-//! the dispatcher, which answers it in its own words. A pane token must name a pane of the origin's layout.
+//! `session.restore`, `session.scratch` ([`super::origin_scratch`]), `session.companion.convert`,
+//! `session.companion.move`, `session.duplicate`, `session.split` and `session.split.close`. Each runs once through
+//! the origin's own `ngtermctl` over ssh, never retried or done here. A request the dispatcher refuses on its own
+//! arguments never leaves this machine; it goes on to the dispatcher, which answers it in its own words. A pane token
+//! must name a pane of the origin's layout.
 //!
 //! A split and its close change nothing here: the origin's next layout frame brings the change
 //! ([`super::layout`]). A duplicate and a convert attach the session the origin created
-//! ([`super::attached_created`]).
+//! ([`super::attached_created`]). A companion move is checked here first, so a refusal costs no ssh round trip; the
+//! origin then moves its own companion under its own parent, appended, and this machine moves the row to the asked
+//! slot. A move under the row's current parent is a reorder, which stays on this machine.
 
 use std::collections::HashSet;
 use std::time::Duration;
@@ -25,11 +28,11 @@ use super::viewer::{Answer, run_off_thread, take_answer};
 use crate::Core;
 use crate::commands::args_of;
 use crate::dispatch::Dispatched;
-use crate::error::ControlError;
+use crate::error::{ControlError, Noun};
 use crate::live::inventory::PaneRole;
-use crate::model::{OverlayPane, Session, StatusPane};
+use crate::model::{CompanionMoveRefusal, OverlayPane, Session, StatusPane};
 use crate::pane_env::uuid_string;
-use crate::resolve::{ACTIVE, Resolver};
+use crate::resolve::{ACTIVE, Resolver, resolve_id, session_ids};
 
 /// How often a running ssh call is checked for its answer.
 const POLL: Duration = Duration::from_millis(50);
@@ -63,6 +66,8 @@ pub(super) enum FollowUp {
     CloseSplit,
     /// The origin's reply, and the row is selected here (`session.scratch --follow`).
     Select,
+    /// The row moves under the local `parent` at `index`, the slot the origin was not told.
+    MoveUnder { parent: Uuid, index: Option<usize> },
 }
 
 /// A `session.terminate` split by where each root runs: one origin close per origin, and the rows closed here as
@@ -94,6 +99,7 @@ pub(crate) fn begin(core: &mut Core, request: &Request) -> Option<Dispatched> {
             SessionCmd::Restart
                 | SessionCmd::Restore
                 | SessionCmd::CompanionConvert
+                | SessionCmd::CompanionMove
                 | SessionCmd::Duplicate
                 | SessionCmd::Split
                 | SessionCmd::SplitClose
@@ -114,6 +120,9 @@ pub(crate) fn begin(core: &mut Core, request: &Request) -> Option<Dispatched> {
         .ok()?;
     let row = core.library().store(resolved.window)?.session(resolved.session)?;
     let origin = AttachedOrigin::of(row)?;
+    if request.cmd == Command::Session(SessionCmd::CompanionMove) {
+        return companion_move(core, args, resolved.window, resolved.session, origin);
+    }
     if request.cmd == Command::Session(SessionCmd::Scratch)
         && let Some(refusal) = super::origin_scratch::refusal(core, row, &origin)
     {
@@ -138,8 +147,47 @@ fn refuses_arguments(request: &Request) -> bool {
         Command::Session(SessionCmd::Restore) => crate::commands::restore::refuses_arguments(args),
         Command::Session(SessionCmd::Split) => crate::commands::panes::refuses_split_arguments(args),
         Command::Session(SessionCmd::Scratch) => crate::commands::ToggleMode::parse(args.mode.as_deref()).is_none(),
+        Command::Session(SessionCmd::CompanionMove) => {
+            crate::commands::companions::companion_move_arguments(args).is_err()
+        }
         _ => false,
     }
+}
+
+/// A companion move of attached row `row`, checked here before its origin is asked (upstream's `companionMoveRoute`):
+/// a row attached alone can be top-level here and a companion there. `None` runs it here, a move under the row's own
+/// parent being a reorder.
+fn companion_move(core: &mut Core, args: &Args, window: Uuid, row: Uuid, origin: AttachedOrigin) -> Option<Dispatched> {
+    let movement = crate::commands::companions::companion_move_arguments(args).ok()?;
+    let store = core.library().store(window)?;
+    let refused = |error: ControlError| Some(Dispatched::done(Err(error)));
+    let parent = match resolve_id(
+        Noun::Session,
+        &movement.parent,
+        &session_ids(store),
+        store.selected_session_id(),
+    ) {
+        Ok(parent) => parent,
+        Err(error) => return refused(error),
+    };
+    if let Err(refusal) = store.can_move_companion(row, parent) {
+        return refused(ControlError::rejected(refusal.message()));
+    }
+    if store.session(row)?.parent_id() == Some(parent) {
+        return None;
+    }
+    let Some(parent_origin) = store.session(parent).and_then(AttachedOrigin::of) else {
+        return refused(ControlError::rejected(CompanionMoveRefusal::OtherHost.message()));
+    };
+    let forward = AttachedForward::MoveCompanion {
+        session: origin.session.clone(),
+        parent: parent_origin.session,
+    };
+    let then = FollowUp::MoveUnder {
+        parent,
+        index: movement.index,
+    };
+    Some(run_forward(core, forward, origin, row, then, false))
 }
 
 fn forward_of(
@@ -450,6 +498,9 @@ fn drive_forward(run: ForwardRun) -> Dispatched {
                     let close = AttachedForward::CloseSplit { session };
                     run_forward(core, close, run.origin, run.row, FollowUp::Reply, false)
                 }
+                FollowUp::MoveUnder { parent, index } => {
+                    Dispatched::done(core.move_under_here(run.row, parent, index, &run.origin.host))
+                }
                 FollowUp::AttachAfter | FollowUp::NestUnderCreated => {
                     super::attached_created::begin(core, &reply, run.origin, run.row, run.then)
                 }
@@ -467,6 +518,28 @@ fn failure(outcome: AttachedOutcome) -> Result<Box<Response<ControlResult>>, Str
 }
 
 impl Core {
+    /// Moves row `row` under `parent` at `index` once its origin moved it there: `{id, parent}`, or why it moved there
+    /// only.
+    fn move_under_here(
+        &mut self,
+        row: Uuid,
+        parent: Uuid,
+        index: Option<usize>,
+        host: &str,
+    ) -> Result<ControlResult, ControlError> {
+        let moved = self
+            .library_mut()
+            .store_for_session_mut(row)
+            .ok_or(CompanionMoveRefusal::NoSuchSession)
+            .and_then(|store| store.move_companion(row, parent, index));
+        moved.map_err(|refusal| {
+            ControlError::rejected(format!("moved on {host}, but not here: {}", refusal.message()))
+        })?;
+        let mut result = ControlResult::id(uuid_string(row));
+        result.parent = Some(uuid_string(parent));
+        Ok(result)
+    }
+
     /// The origin's reply as this row's: its id, and a restart receipt naming this machine's pane.
     fn local_result(&self, origin: Option<ControlResult>, row: Uuid) -> ControlResult {
         let mut result = origin.unwrap_or_default();

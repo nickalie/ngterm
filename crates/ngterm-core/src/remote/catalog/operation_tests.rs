@@ -517,3 +517,48 @@ fn an_undo_and_a_reopen_name_the_servers_history_and_no_row() {
         assert!(!operation.pins_panes());
     }
 }
+
+/// Upstream's `moveCompanion` words and label: the index rides only when one was asked for.
+#[test]
+fn a_companion_move_names_its_parent_and_its_index() {
+    let (s, p) = (id(1), id(2));
+    let (s_text, p_text) = (uuid_string(s), uuid_string(p));
+    let words = |index: &[&str]| {
+        let mut words = vec!["session", "move", "--target", &s_text, "--parent", &p_text];
+        words.extend(index);
+        words.into_iter().map(str::to_owned).collect::<Vec<String>>()
+    };
+    let moved = |index| RemoteOperation::MoveCompanion {
+        session: s,
+        parent: p,
+        index,
+    };
+    check(vec![
+        (moved(Some(2)), words(&["--index", "2"]), Vec::new()),
+        (moved(None), words(&[]), Vec::new()),
+    ]);
+    assert_eq!(moved(None).label(), "Move Companion");
+    assert_eq!(moved(None).target(), Some(RemoteOperationTarget::Session(s)));
+}
+
+/// Upstream's `aVisibleSlotMapsToTheServersGroupPastItsDetachedRows`.
+#[test]
+fn a_visible_slot_maps_to_the_servers_group_past_its_detached_rows() {
+    type Case = (Option<usize>, Vec<Uuid>, Vec<Uuid>, Option<usize>);
+    let [a, b, c] = [id(1), id(2), id(3)];
+    let cases: [Case; 6] = [
+        (None, vec![], vec![], None),
+        (Some(0), vec![], vec![], Some(0)),
+        (Some(0), vec![b], vec![a, b], Some(1)),
+        (Some(1), vec![b, c], vec![b, a, c], Some(2)),
+        (Some(2), vec![b, c], vec![b, c, a], Some(2)),
+        (Some(5), vec![b], vec![b, a], Some(1)),
+    ];
+    for (slot, visible, group, expected) in cases {
+        assert_eq!(
+            RemoteOperation::companion_index(slot, &visible, &group),
+            expected,
+            "{slot:?} {visible:?} {group:?}"
+        );
+    }
+}

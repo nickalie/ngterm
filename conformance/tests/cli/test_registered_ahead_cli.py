@@ -85,8 +85,6 @@ def test_help_lists_the_v045_subcommands_and_options(cli):
     ("argv", "command", "stdin"),
     [
         pytest.param(["session", "new", "--remote", "buildbox"], "session.remote.new", None, id="remote-new"),
-        pytest.param(["session", "move", "--target", "COMPANION", "--parent", "OTHER"], "session.companion.move", None,
-                     id="companion-move"),
         pytest.param(["session", "move", "--target", "COMPANION", "--top-level"], "session.companion.promote", None,
                      id="companion-promote"),
         pytest.param(["session", "paste", "--stdin", "--target", "SESSION"], "session.paste.text", "hi",

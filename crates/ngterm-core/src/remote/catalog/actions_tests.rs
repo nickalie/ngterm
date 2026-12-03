@@ -25,6 +25,8 @@ struct Script {
     calls: Mutex<Vec<String>>,
     gate: Mutex<Option<Receiver<()>>>,
     held: AtomicBool,
+    /// The exit status every command (not a lookup) answers with.
+    command_status: std::sync::atomic::AtomicI32,
 }
 
 impl Script {
@@ -71,7 +73,8 @@ impl RemoteCommandRunner for Script {
         let line = Self::plain(argv);
         self.calls.lock().unwrap().push(line.clone());
         let op_id = Self::op_id(&line);
-        let queue = if line.contains(" catalog op ") {
+        let lookup = line.contains(" catalog op ");
+        let queue = if lookup {
             if let Some(gate) = self.gate.lock().unwrap().take() {
                 self.held.store(true, Ordering::SeqCst);
                 let _ = gate.recv();
@@ -82,7 +85,11 @@ impl RemoteCommandRunner for Script {
         };
         let reply = queue.lock().unwrap().pop_front();
         RemoteCommandResult {
-            status: 0,
+            status: if lookup {
+                0
+            } else {
+                self.command_status.load(Ordering::SeqCst)
+            },
             stdout: reply.map_or_else(String::new, |reply| reply(&op_id)),
             stderr: String::new(),
         }
@@ -818,4 +825,58 @@ fn a_plain_reply_names_a_lost_or_unsent_request() {
         Some("box did not answer")
     );
     assert!(server_reply("box", &result(0, r#"{"ok":true}"#)).ok);
+}
+
+fn companion_move(h: &Harness, index: Option<usize>) -> RemoteOperation {
+    RemoteOperation::MoveCompanion {
+        session: h.session,
+        parent: Uuid::new_v4(),
+        index,
+    }
+}
+
+const TOO_OLD: &str = "the ngterm-headless on box is too old for companion moves";
+
+/// Upstream's `aServerTooOldForACompanionMoveIsAFinalAnswer`: the far CLI refuses `--parent`, so nothing ran there.
+#[test]
+fn a_server_too_old_for_a_companion_move_is_a_final_answer() {
+    let mut h = Harness::new();
+    h.script.command_status.store(64, Ordering::SeqCst);
+    h.queue(Box::new(|_| String::new()));
+    let response = h.send(companion_move(&h, Some(0)));
+    h.settle_lookups();
+    assert_eq!(response.error.as_deref(), Some(TOO_OLD));
+    assert!(h.actions.marks().is_empty());
+    assert!(h.script.lookup_calls().is_empty());
+    let target = format!("session move --target {} --parent", uuid_string(h.session));
+    assert!(
+        h.script.command_calls()[0].contains(&target),
+        "{:?}",
+        h.script.command_calls()
+    );
+}
+
+/// Upstream's `aRunningServerThatCannotDecodeACompanionMoveIsAFinalAnswer`.
+#[test]
+fn a_running_server_that_cannot_decode_a_companion_move_is_a_final_answer() {
+    let mut h = Harness::new();
+    h.queue(Box::new(|_| {
+        r#"{"ok":false,"error":"invalid request: unknown cmd session.companion.move"}"#.to_owned()
+    }));
+    let response = h.send(companion_move(&h, None));
+    h.settle_lookups();
+    assert_eq!(response.error.as_deref(), Some(TOO_OLD));
+    assert!(h.actions.marks().is_empty());
+    assert!(h.script.lookup_calls().is_empty());
+}
+
+/// Upstream's `anyOtherOperationTheFarCLIRefusesIsStillLookedUp`.
+#[test]
+fn any_other_operation_the_far_cli_refuses_is_still_looked_up() {
+    let mut h = Harness::new();
+    h.script.command_status.store(64, Ordering::SeqCst);
+    h.queue(Box::new(|_| String::new()));
+    let response = h.send(h.rename());
+    assert!(!response.ok);
+    assert_eq!(h.unknown_marks(), [true]);
 }

@@ -18,7 +18,7 @@ use crate::resolve::{ACTIVE, resolve_id, session_ids, trimmed, workspace_ids};
 
 /// The commands a remote window sends to its server instead of running on this machine (upstream's
 /// `structuralCommands`).
-pub(crate) const STRUCTURAL_COMMANDS: [Command; 21] = [
+pub(crate) const STRUCTURAL_COMMANDS: [Command; 22] = [
     Command::Session(SessionCmd::New),
     Command::Session(SessionCmd::Duplicate),
     Command::Session(SessionCmd::CompanionNew),
@@ -31,6 +31,7 @@ pub(crate) const STRUCTURAL_COMMANDS: [Command; 21] = [
     Command::Session(SessionCmd::Close),
     Command::Session(SessionCmd::Terminate),
     Command::Session(SessionCmd::Move),
+    Command::Session(SessionCmd::CompanionMove),
     Command::Session(SessionCmd::Scratch),
     Command::Workspace(WorkspaceCmd::New),
     Command::Workspace(WorkspaceCmd::Rename),
@@ -143,6 +144,7 @@ fn parse_session(
             };
             Ok((move_sessions(ids, args, store)?, false))
         }
+        SessionCmd::CompanionMove => move_companion(target, args, store),
         SessionCmd::Flag => flag(target, args, store, view.catalog),
         SessionCmd::Tint => {
             let update = tint_update(args, "session.tint").map_err(|error| error.to_string())?;
@@ -286,6 +288,23 @@ fn move_sessions(ids: Vec<Uuid>, args: &Args, store: &AppStore) -> Result<Remote
     })
 }
 
+/// A companion moved under another parent of the window (upstream's `RemoteOperation.moveCompanion(_:in:)`): the
+/// index is already the server's, a control caller addressing the server's group.
+fn move_companion(target: Option<&str>, args: &Args, store: &AppStore) -> Parsed {
+    let movement = crate::commands::companions::companion_move_arguments(args).map_err(|error| error.to_string())?;
+    let session = session(target, store)?;
+    let parent = session_of(&movement.parent, store)?;
+    store
+        .can_move_companion(session, parent)
+        .map_err(|refusal| refusal.message().to_owned())?;
+    let operation = RemoteOperation::MoveCompanion {
+        session,
+        parent,
+        index: movement.index,
+    };
+    Ok((operation, false))
+}
+
 /// A close ends the session on the server, so it reaches every session the catalog lists; several targets close as
 /// one server command.
 fn close(cmd: SessionCmd, target: Option<&str>, args: &Args, store: &AppStore, catalog: &[Uuid]) -> Parsed {
@@ -410,7 +429,10 @@ fn sessions(targets: &[String], store: &AppStore, candidates: &[Uuid]) -> Result
 }
 
 fn session(target: Option<&str>, store: &AppStore) -> Result<Uuid, String> {
-    let target = target.unwrap_or(ACTIVE);
+    session_of(target.unwrap_or(ACTIVE), store)
+}
+
+fn session_of(target: &str, store: &AppStore) -> Result<Uuid, String> {
     resolve_id(Noun::Session, target, &session_ids(store), store.selected_session_id()).map_err(|e| e.to_string())
 }
 

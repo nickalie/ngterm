@@ -158,8 +158,9 @@ pub struct Sidebar {
     context: SidebarContext,
     expansion: Expansion,
     look: Look,
-    /// The selected session the list last scrolled to.
-    revealed: Option<Uuid>,
+    /// The selected session the list last scrolled to, and its parent then: a moved companion keeps its id, so only its
+    /// parent says it now sits under another row.
+    revealed: (Option<Uuid>, Option<Uuid>),
     /// The search cursor's match the list last scrolled to while the field held the keyboard.
     revealed_cursor: Option<Uuid>,
     /// Where a Shift-click extends the selection from: the session row clicked last without Shift, or the model's
@@ -194,7 +195,7 @@ impl Sidebar {
             context: SidebarContext::default(),
             expansion: Expansion::default(),
             look: Look::default(),
-            revealed: None,
+            revealed: (None, None),
             revealed_cursor: None,
             anchor: None,
             menu: None,
@@ -344,7 +345,7 @@ impl Sidebar {
     /// included, so the row being renamed updates too (its glyph and badge live, its name behind the field) and is
     /// current when the field closes; once its row is gone (its workspace folded, the session closed) the rename ends,
     /// keeping the typed name for the row it began on (upstream's `editingNode`). The list scrolls to a newly selected
-    /// session. A selection made elsewhere (the keymap, `ngtermctl`, auto-follow) that leaves the Shift-click anchor
+    /// session, and again once its parent changes. A selection made elsewhere (the keymap, `ngtermctl`, auto-follow) that leaves the Shift-click anchor
     /// out moves the anchor to the selected session, as GTK's list moves its range anchor with each row it selects;
     /// the sidebar's own Shift-click keeps it.
     fn show(&mut self, rows: Vec<SidebarRow>, selected: Option<Uuid>, cx: &mut Context<Self>) {
@@ -360,8 +361,9 @@ impl Sidebar {
         if self.anchor.is_none_or(|anchor| !selection.contains(&anchor)) {
             self.anchor = selected;
         }
-        if selected != self.revealed {
-            self.revealed = selected;
+        let parent = selected.and_then(|id| self.context.menu.moves.parent(id));
+        if (selected, parent) != self.revealed {
+            self.revealed = (selected, parent);
             if let Some(index) = selected.and_then(|id| self.index_of(id)) {
                 self.scroll.scroll_to_item(index);
             }
@@ -660,6 +662,11 @@ impl Sidebar {
             MenuAction::NewRemoteSession(id) => self.act(SidebarAction::NewRemoteSession(id)),
             MenuAction::EndRemoteSession(id) => self.end_remote_session(id, window, cx),
             MenuAction::MoveTo { sessions, workspace } => self.act(SidebarAction::MoveSessions { sessions, workspace }),
+            MenuAction::MoveUnder { session, parent } => self.act(SidebarAction::MoveCompanion {
+                session,
+                parent,
+                index: None,
+            }),
             MenuAction::ToggleFlags(ids) => self.act(SidebarAction::ToggleFlags(ids)),
             MenuAction::Reveal(cwd) => cx.reveal_path(Path::new(&cwd)),
             MenuAction::Close(ids) => self.close_sessions(ids, window, cx),
@@ -916,6 +923,11 @@ impl Sidebar {
                 sessions,
                 placement,
                 anchor,
+            },
+            Some((Proposal::Reparent { session, parent, slot }, _)) => SidebarAction::MoveCompanion {
+                session,
+                parent,
+                index: Some(slot),
             },
             Some((Proposal::Workspace { workspace, destination }, _)) => {
                 SidebarAction::DropWorkspace { workspace, destination }

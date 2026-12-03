@@ -95,7 +95,7 @@ pub use session::{
     AgentIndicator, AgentStatus, CONTEXT_BYTE_LIMIT, CatalogScratchMark, PaneAddress, Session, SessionSeed,
     validate_context,
 };
-pub use session_moves::MoveTree;
+pub use session_moves::{CompanionMoveRefusal, MoveTree, RowHost};
 pub use sidebar_search::{SearchHit, SidebarSearch, match_range};
 pub use status::{
     STANDARD_SOUND_NAMES, StatusKeystroke, StatusReset, StatusShape, StatusWriteResult, is_known_sound,

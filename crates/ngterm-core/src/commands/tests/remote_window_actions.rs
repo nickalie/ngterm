@@ -1220,3 +1220,50 @@ fn a_terminate_of_a_remote_windows_row_goes_to_the_server_as_a_close() {
         "{operations:?}"
     );
 }
+
+/// Upstream's `testAMovedCompanionGoesToTheServerAtItsIndexPastDetachedRowsAndMovesHereOnlyWithTheCatalog`.
+#[test]
+fn a_moved_companion_goes_to_the_server_at_its_index_past_detached_rows_and_moves_here_only_with_the_catalog() {
+    let (first, second) = (session("first"), session("second"));
+    let child = |name: &str, parent: &frames::CatalogSession| {
+        let mut row = session(name);
+        row.fields.parent = Some(parent.id());
+        row
+    };
+    let (companion, detached, resident) = (child("c", &first), child("d", &second), child("r", &second));
+    let rows = vec![
+        first.clone(),
+        companion.clone(),
+        second.clone(),
+        detached.clone(),
+        resident.clone(),
+    ];
+    let mut remote = Remote::showing(Uuid::new_v4(), rows);
+    let window = remote.window;
+    assert!(
+        remote
+            .fixture
+            .core
+            .sidebar_action(window, SidebarAction::DetachSessions(vec![detached.id()]))
+    );
+    remote.settle_actions();
+    let before = remote.runner.operations().len();
+
+    let action = SidebarAction::MoveCompanion {
+        session: companion.id(),
+        parent: second.id(),
+        index: Some(0),
+    };
+    assert!(remote.fixture.core.sidebar_action(window, action));
+    remote.settle_actions();
+
+    let lines = remote.runner.operations();
+    assert_eq!(lines.len(), before + 1, "{lines:#?}");
+    let expected = format!(
+        "session move --target {} --parent {} --index 1 --op-id",
+        wire(companion.id()),
+        wire(second.id())
+    );
+    assert!(lines[before].contains(&expected), "{} lacks {expected}", lines[before]);
+    assert_eq!(remote.row(companion.id()).parent_id(), Some(first.id()));
+}

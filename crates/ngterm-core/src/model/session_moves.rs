@@ -1,8 +1,9 @@
 //! Moving and reordering sessions (upstream's `AppStore+SessionMoves.swift`). A move keeps the session itself, and
 //! so its live terminals. A parent carries its companions as one block, a top-level session lands outside any group,
-//! and a companion moves only among its siblings: any other destination is refused with nothing changed.
+//! and a workspace or placement move takes a companion only among its siblings: any other destination is refused with
+//! nothing changed. [`AppStore::move_companion`] is the one move that puts a companion under another parent.
 
-use std::collections::HashSet;
+use std::collections::{BTreeMap, HashSet};
 
 use uuid::Uuid;
 
@@ -10,8 +11,115 @@ use super::companions::group_end;
 use super::session::Session;
 use super::store::{AppStore, Location};
 use super::workspace::ReorderDirection;
+use crate::remote::attached::AttachedOrigin;
+
+/// Why a companion did not move under another parent (upstream's `CompanionMoveRefusal`); [`Self::message`] is the
+/// text every caller shows.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum CompanionMoveRefusal {
+    NoSuchSession,
+    NotCompanion,
+    ParentIsCompanion,
+    OtherHost,
+}
+
+impl CompanionMoveRefusal {
+    #[must_use]
+    pub const fn message(self) -> &'static str {
+        match self {
+            Self::NoSuchSession => "no such session",
+            Self::NotCompanion => "not a companion",
+            Self::ParentIsCompanion => "the new parent must be a top-level session",
+            Self::OtherHost => "a companion moves only under a session from the same host",
+        }
+    }
+}
+
+/// Where a row's session runs, as a companion move reads it: a group holds the rows of one host only.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub enum RowHost {
+    /// A session of this machine.
+    #[default]
+    Local,
+    /// A remote window's row: every row of the window is its server's.
+    Server,
+    /// A row attached from another machine: its host and the live endpoint there.
+    Attached(String, ngterm_proto::ControlLiveEndpoint),
+    /// A remote row with no origin this machine can reach.
+    Unreachable,
+}
+
+impl RowHost {
+    /// Where `session` runs.
+    #[must_use]
+    pub fn of(session: &Session) -> Self {
+        if session.remote_host().is_none() {
+            return Self::Local;
+        }
+        if session
+            .remote_presentation()
+            .is_some_and(|state| state.binding.catalog_owned)
+        {
+            return Self::Server;
+        }
+        AttachedOrigin::of(session).map_or(Self::Unreachable, |origin| Self::Attached(origin.host, origin.endpoint))
+    }
+
+    /// Whether a row of `self` can join a group of a parent of `other` (upstream's `sharesHost`, every row of a remote
+    /// window sharing its server).
+    #[must_use]
+    pub fn shares(&self, other: &Self) -> bool {
+        match (self, other) {
+            (Self::Unreachable, _) | (_, Self::Unreachable) => false,
+            _ => self == other,
+        }
+    }
+}
 
 impl AppStore {
+    /// Whether [`AppStore::move_companion`] accepts `parent`, without moving (upstream's `canMoveCompanion`): the
+    /// sidebar asks it so a drop or a Move Under entry never offers a parent the move refuses.
+    ///
+    /// # Errors
+    ///
+    /// The refusal [`AppStore::move_companion`] would answer.
+    pub fn can_move_companion(&self, id: Uuid, parent: Uuid) -> Result<(), CompanionMoveRefusal> {
+        MoveTree::of(self).can_move_companion(id, parent)
+    }
+
+    /// Moves companion `id` under top-level session `parent` of this store, in any workspace, keeping the same
+    /// [`Session`] so its terminals survive (upstream's `moveCompanion`). `index` is its slot among the new parent's
+    /// companions counted without it; `None` or past the end appends. A move under its own parent reorders it.
+    ///
+    /// # Errors
+    ///
+    /// Why the companion did not move, with nothing changed.
+    pub fn move_companion(&mut self, id: Uuid, parent: Uuid, index: Option<usize>) -> Result<(), CompanionMoveRefusal> {
+        self.can_move_companion(id, parent)?;
+        let source = self.location(id).ok_or(CompanionMoveRefusal::NoSuchSession)?;
+        let before = self.tree_order();
+        let mut row = self.workspaces[source.workspace].sessions.remove(source.session);
+        let previous = row.companion.parent;
+        let Some(target) = self.location(parent) else {
+            self.workspaces[source.workspace].sessions.insert(source.session, row);
+            return Err(CompanionMoveRefusal::NoSuchSession);
+        };
+        let sessions = &mut self.workspaces[target.workspace].sessions;
+        let companions = group_end(target.session, sessions) - target.session - 1;
+        let destination = target.session + 1 + index.unwrap_or(companions).min(companions);
+        row.companion.parent = Some(parent);
+        sessions.insert(destination, row);
+        if self.selected_session_id == Some(id) {
+            self.disable_focus_if_selection_outside_set(Some(id));
+        }
+        self.prune_sidebar_selection();
+        if previous != Some(parent) || before != self.tree_order() {
+            self.schedule_tree_changed();
+            self.save();
+        }
+        Ok(())
+    }
+
     /// Moves a session to workspace `target`, or within its own. A parent carries its companions; a companion moves
     /// only among its siblings, and any other destination returns false with nothing changed. `index` counts the
     /// target with the moved session alone removed, the slot a caller computes for one row, and a parent's block
@@ -249,6 +357,8 @@ pub type MoveRow = (Uuid, Option<Uuid>);
 pub struct MoveTree {
     /// Each workspace's id and its sessions as (id, parent), in tree order.
     pub workspaces: Vec<(Uuid, Vec<MoveRow>)>,
+    /// Where each row that is not a session of this machine runs; a row not listed is [`RowHost::Local`].
+    pub hosts: BTreeMap<Uuid, RowHost>,
 }
 
 impl MoveTree {
@@ -268,17 +378,68 @@ impl MoveTree {
                     (workspace.id(), sessions)
                 })
                 .collect(),
+            hosts: store
+                .sessions()
+                .filter_map(|session| {
+                    let host = RowHost::of(session);
+                    (host != RowHost::Local).then(|| (session.id(), host))
+                })
+                .collect(),
         }
+    }
+
+    /// Where row `id` runs.
+    fn host(&self, id: Uuid) -> &RowHost {
+        static LOCAL: RowHost = RowHost::Local;
+        self.hosts.get(&id).unwrap_or(&LOCAL)
+    }
+
+    /// The row `id` and its parent, `None` for an unknown row.
+    fn row(&self, id: Uuid) -> Option<MoveRow> {
+        self.workspaces
+            .iter()
+            .flat_map(|(_, sessions)| sessions)
+            .find(|(session, _)| *session == id)
+            .copied()
+    }
+
+    /// The companions of `parent`, in tree order.
+    #[must_use]
+    pub fn companions(&self, parent: Uuid) -> Vec<Uuid> {
+        self.workspaces
+            .iter()
+            .flat_map(|(_, sessions)| sessions)
+            .filter(|(_, owner)| *owner == Some(parent))
+            .map(|(id, _)| *id)
+            .collect()
+    }
+
+    /// Whether [`AppStore::move_companion`] would take companion `id` under `parent` (upstream's
+    /// `canMoveCompanion`).
+    ///
+    /// # Errors
+    ///
+    /// The refusal the move would answer.
+    pub fn can_move_companion(&self, id: Uuid, parent: Uuid) -> Result<(), CompanionMoveRefusal> {
+        let (Some((_, current)), Some((_, grandparent))) = (self.row(id), self.row(parent)) else {
+            return Err(CompanionMoveRefusal::NoSuchSession);
+        };
+        if current.is_none() {
+            return Err(CompanionMoveRefusal::NotCompanion);
+        }
+        if grandparent.is_some() {
+            return Err(CompanionMoveRefusal::ParentIsCompanion);
+        }
+        if !self.host(id).shares(self.host(parent)) {
+            return Err(CompanionMoveRefusal::OtherHost);
+        }
+        Ok(())
     }
 
     /// The parent of companion `id`; `None` for a top-level or unknown session.
     #[must_use]
     pub fn parent(&self, id: Uuid) -> Option<Uuid> {
-        self.workspaces
-            .iter()
-            .flat_map(|(_, sessions)| sessions)
-            .find(|(session, _)| *session == id)
-            .and_then(|(_, parent)| *parent)
+        self.row(id).and_then(|(_, parent)| parent)
     }
 
     /// Whether [`AppStore::move_sessions`] would accept moving `ids` to workspace `target` at `index` (counted with

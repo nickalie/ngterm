@@ -23,7 +23,9 @@ from agterm_conformance.wait import wait_until
 
 UNKNOWN = "zzz"
 PLACEMENT = "a companion takes no workspace or placement: it lands under its parent"
-MOVE_REFUSED = "a companion moves only among its siblings"
+MOVE_REFUSED = "a companion moves only among its siblings; use --parent to move it under another session"
+# promote (0.44.0) names its own flag in the refusal too
+PROMOTE_HINT = ", or --top-level to make it a top-level session"
 
 LIVE = pytest.mark.requires(
     "live-sessions", reason="needs panes in live sessions, which upstream creates only for a zsh or fish login shell"
@@ -103,7 +105,8 @@ def test_collapse_and_expand_fold_a_parent(ctl):
 
 
 @pytest.mark.covers("session.move")
-def test_a_companion_moves_only_among_its_siblings(ctl):
+def test_a_companion_moves_only_among_its_siblings(ctl, adapter):
+    refused = MOVE_REFUSED + (PROMOTE_HINT if adapter.profile.at_level("0.44.0") else "")
     wid, (parent, after) = _workspace(ctl, sessions=2)
     first, second = _companion(ctl, parent), _companion(ctl, parent)
     other, () = _workspace(ctl, sessions=0)
@@ -116,10 +119,10 @@ def test_a_companion_moves_only_among_its_siblings(ctl):
     assert_ok(ctl.request("session.move", after, to="up"))
     assert session_ids(ctl.tree(), wid) == [after, parent, first, second]
 
-    assert_error(ctl.request("session.move", first, workspace=other), MOVE_REFUSED)
-    assert_error(ctl.request("session.move", first, workspace=other, targets=[first, second]), MOVE_REFUSED)
-    assert_error(ctl.request("session.move", first, before=after), MOVE_REFUSED)
-    assert_error(ctl.request("session.move", first, before=parent, targets=[first, second]), MOVE_REFUSED)
+    assert_error(ctl.request("session.move", first, workspace=other), refused)
+    assert_error(ctl.request("session.move", first, workspace=other, targets=[first, second]), refused)
+    assert_error(ctl.request("session.move", first, before=after), refused)
+    assert_error(ctl.request("session.move", first, before=parent, targets=[first, second]), refused)
     # a batch dropped back where it is moves nothing, which is no refusal
     assert assert_ok(ctl.request("session.move", first, after=second, targets=[first, second]))["affected"] == 0
     assert session_ids(ctl.tree(), wid) == [after, parent, first, second]

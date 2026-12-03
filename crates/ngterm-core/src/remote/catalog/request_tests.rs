@@ -863,3 +863,56 @@ fn a_page_row_request_is_a_new_page_on_the_server_after_its_own_checks() {
     });
     assert!(unknown.is_err());
 }
+
+/// Upstream's `aCompanionMoveGoesToTheServerWithTheCallersIndex`: a control caller's index is the server's already.
+#[test]
+fn a_companion_move_goes_to_the_server_with_the_callers_index() {
+    let mut rows = Rows::new();
+    let companion = rows
+        .store
+        .add_companion(rows.first, crate::model::CompanionOptions::default(), "/home/u")
+        .unwrap();
+    let prefix = uuid_string(rows.second)[..8].to_owned();
+    let parsed = rows.parse(session(SessionCmd::CompanionMove), Some(companion), |a| {
+        a.parent = Some(prefix);
+        a.index = Some(3);
+    });
+    let operation = RemoteOperation::MoveCompanion {
+        session: companion,
+        parent: rows.second,
+        index: Some(3),
+    };
+    assert_eq!(parsed, Ok((operation, false)));
+}
+
+/// Upstream's `aCompanionMoveKeepsTheLocalRefusals`.
+#[test]
+fn a_companion_move_keeps_the_local_refusals() {
+    let mut rows = Rows::new();
+    let companion = rows
+        .store
+        .add_companion(rows.first, crate::model::CompanionOptions::default(), "/home/u")
+        .unwrap();
+    let second = uuid_string(rows.second);
+    let refusal = |target, configure: &dyn Fn(&mut Args)| {
+        rows.parse(session(SessionCmd::CompanionMove), Some(target), configure)
+            .unwrap_err()
+    };
+    assert_eq!(refusal(companion, &|_| {}), "session.companion.move needs a parent");
+    assert_eq!(
+        refusal(companion, &|a| {
+            a.parent = Some(second.clone());
+            a.index = Some(-1);
+        }),
+        "index must be 0 or more"
+    );
+    assert_eq!(
+        refusal(companion, &|a| a.parent = Some(uuid_string(companion))),
+        "the new parent must be a top-level session"
+    );
+    assert_eq!(
+        refusal(rows.first, &|a| a.parent = Some(second.clone())),
+        "not a companion"
+    );
+    assert!(!refusal(companion, &|a| a.parent = Some(uuid_string(Uuid::new_v4()))).is_empty());
+}

@@ -1073,7 +1073,6 @@ mod tests {
         let before = core.dispatch(&Request::new(Command::Tree));
         for name in [
             "session.remote.new",
-            "session.companion.move",
             "session.companion.promote",
             "session.paste.text",
             "session.overlay.files",

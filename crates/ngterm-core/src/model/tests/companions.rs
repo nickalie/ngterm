@@ -8,8 +8,8 @@ use uuid::Uuid;
 
 use super::support::{add, ids};
 use crate::model::{
-    AgentIndicator, AgentStatus, AppStore, CompanionOptions, CompanionRefusal, NewSession, ReorderDirection, Session,
-    SidebarTint, TintColor,
+    AgentIndicator, AgentStatus, AppStore, CompanionMoveRefusal, CompanionOptions, CompanionRefusal, NewSession,
+    ReorderDirection, Session, SidebarTint, TintColor,
 };
 use crate::pane_env::uuid_string;
 use crate::persist::{SessionSnapshot, Snapshot, WorkspaceSnapshot};
@@ -592,4 +592,150 @@ fn regrouping_drops_links_without_a_top_level_parent_and_rebuilds_order() {
     assert_eq!(regrouped[1].parent_id(), None);
     assert_eq!(regrouped[3].parent_id(), Some(parent_id));
     assert_eq!(regrouped[4].parent_id(), None);
+}
+
+// MARK: - Moving under another parent (upstream's #1014 `AppStoreCompanionsTests`)
+
+fn tree_changed(store: &mut AppStore) -> bool {
+    store
+        .take_outbox()
+        .events
+        .iter()
+        .any(|event| event.kind == EventKind::TreeChanged)
+}
+
+#[test]
+fn a_moved_companion_lands_last_under_the_new_parent_as_the_same_session() {
+    let mut g = Group::new();
+    let third = companion(&mut g.store, g.after, cwd("/third"));
+    g.store
+        .session_mut(g.first)
+        .unwrap()
+        .split_surface
+        .replace(Box::new(ngterm_host::fakes::FakeSurface::new("right")));
+    g.store.move_companion(g.first, g.after, None).unwrap();
+    assert_eq!(g.order(), [g.parent, g.second, g.after, third, g.first]);
+    assert_eq!(g.session(g.first).parent_id(), Some(g.after));
+    assert!(
+        g.session(g.first).split_surface.is_present(),
+        "its terminal goes with it"
+    );
+    let left: Vec<Uuid> = g.store.companions(g.parent).into_iter().map(Session::id).collect();
+    assert_eq!(left, [g.second]);
+}
+
+#[test]
+fn a_moved_companion_takes_the_requested_slot() {
+    for (index, slot) in [(0, 0), (1, 1), (99, 2), (usize::MAX, 2)] {
+        let mut g = Group::new();
+        let third = companion(&mut g.store, g.after, cwd("/third"));
+        let fourth = companion(&mut g.store, g.after, cwd("/fourth"));
+        g.store.move_companion(g.first, g.after, Some(index)).unwrap();
+        let mut expected = vec![third, fourth];
+        expected.insert(slot, g.first);
+        let group: Vec<Uuid> = g.store.companions(g.after).into_iter().map(Session::id).collect();
+        assert_eq!(group, expected, "index {index}");
+    }
+}
+
+#[test]
+fn a_companion_moves_under_a_parent_in_another_workspace() {
+    let mut g = Group::new();
+    let other = add(&mut g.store, g.personal, "/other");
+    let tail = add(&mut g.store, g.personal, "/tail");
+    g.store.move_companion(g.second, other, None).unwrap();
+    assert_eq!(g.order(), [g.parent, g.first, g.after]);
+    assert_eq!(ids(&g.store, g.personal), [other, g.second, tail]);
+    assert_eq!(g.session(g.second).parent_id(), Some(other));
+}
+
+#[test]
+fn a_move_under_its_own_parent_reorders_the_group() {
+    let mut g = Group::new();
+    g.store.move_companion(g.second, g.parent, Some(0)).unwrap();
+    assert_eq!(g.order(), [g.parent, g.second, g.first, g.after]);
+    assert_eq!(g.session(g.second).parent_id(), Some(g.parent));
+}
+
+#[test]
+fn a_refused_move_leaves_the_tree_and_agrees_with_can_move() {
+    let mut g = Group::new();
+    let remote = g
+        .store
+        .add_session(
+            g.work,
+            NewSession {
+                remote_host: Some("buildbox".into()),
+                ..NewSession::at_cwd("/r")
+            },
+        )
+        .unwrap();
+    let before = g.order();
+    let cases = [
+        (g.parent, g.after, CompanionMoveRefusal::NotCompanion),
+        (g.first, g.second, CompanionMoveRefusal::ParentIsCompanion),
+        (g.first, g.first, CompanionMoveRefusal::ParentIsCompanion),
+        (g.first, Uuid::new_v4(), CompanionMoveRefusal::NoSuchSession),
+        (Uuid::new_v4(), g.after, CompanionMoveRefusal::NoSuchSession),
+        (g.first, remote, CompanionMoveRefusal::OtherHost),
+    ];
+    for (id, parent, expected) in cases {
+        assert_eq!(g.store.can_move_companion(id, parent), Err(expected));
+        assert_eq!(g.store.move_companion(id, parent, Some(0)), Err(expected));
+    }
+    assert_eq!(g.order(), before);
+    assert_eq!(g.session(g.first).parent_id(), Some(g.parent));
+    assert_eq!(g.store.can_move_companion(g.first, g.after), Ok(()));
+}
+
+#[test]
+fn companion_move_refusals_carry_their_message() {
+    let messages = [
+        CompanionMoveRefusal::NoSuchSession,
+        CompanionMoveRefusal::NotCompanion,
+        CompanionMoveRefusal::ParentIsCompanion,
+        CompanionMoveRefusal::OtherHost,
+    ]
+    .map(CompanionMoveRefusal::message);
+    assert_eq!(
+        messages,
+        [
+            "no such session",
+            "not a companion",
+            "the new parent must be a top-level session",
+            "a companion moves only under a session from the same host",
+        ]
+    );
+}
+
+#[test]
+fn a_selected_companion_stays_selected_after_the_move() {
+    let mut g = Group::new();
+    g.store.select_session(Some(g.first));
+    g.store.move_companion(g.first, g.after, None).unwrap();
+    assert_eq!(g.store.selected_session_id(), Some(g.first));
+}
+
+#[test]
+fn only_a_real_move_announces_the_tree() {
+    let mut g = Group::new();
+    tree_changed(&mut g.store);
+    g.store.move_companion(g.second, g.parent, None).unwrap();
+    assert!(!tree_changed(&mut g.store), "already last under its parent");
+    g.store.move_companion(g.second, g.after, None).unwrap();
+    assert!(tree_changed(&mut g.store));
+}
+
+#[test]
+fn a_moved_companion_round_trips_through_snapshot() {
+    let mut g = Group::new();
+    g.store.move_companion(g.first, g.after, None).unwrap();
+    let mut restored = AppStore::new();
+    restored.restore(&g.store.snapshot(), false);
+    let sessions = &restored.workspaces()[0].sessions;
+    assert_eq!(
+        sessions.iter().map(Session::id).collect::<Vec<_>>(),
+        [g.parent, g.second, g.after, g.first]
+    );
+    assert_eq!(sessions[3].parent_id(), Some(g.after));
 }

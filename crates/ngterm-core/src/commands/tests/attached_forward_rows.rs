@@ -41,7 +41,7 @@ fn ok(result: &Value) -> RemoteCommandResult {
 }
 
 /// A one-pane row attached from `origin`, every later ssh call answered from `replies`.
-fn row(replies: Vec<RemoteCommandResult>) -> (Viewer, Arc<Script>) {
+pub(super) fn row(replies: Vec<RemoteCommandResult>) -> (Viewer, Arc<Script>) {
     attached(viewer_with(false), &["layout"], replies)
 }
 
@@ -295,7 +295,7 @@ fn a_duplicate_with_no_answer_is_unknown_and_attaches_nothing() {
 // MARK: - the GUI
 
 /// Moves the GUI's forwards on until none waits.
-fn settle(viewer: &mut Viewer) {
+pub(super) fn settle(viewer: &mut Viewer) {
     let deadline = Instant::now() + Duration::from_secs(10);
     while !viewer.fixture.core.remote.viewer.attached_forwards.is_empty() {
         assert!(Instant::now() < deadline, "the forward never finished");
@@ -304,12 +304,12 @@ fn settle(viewer: &mut Viewer) {
     }
 }
 
-fn hud_message(viewer: &Viewer) -> Option<String> {
+pub(super) fn hud_message(viewer: &Viewer) -> Option<String> {
     viewer.session().overlay.effective_hud_spec().map(|hud| hud.message)
 }
 
 /// [`row`] whose panels can paint: the GUI's panels are HUDs.
-fn gui_row(replies: Vec<RemoteCommandResult>) -> (Viewer, Arc<Script>, tempfile::TempDir) {
+pub(super) fn gui_row(replies: Vec<RemoteCommandResult>) -> (Viewer, Arc<Script>, tempfile::TempDir) {
     let (mut viewer, script) = row(replies);
     let bodies = tempfile::tempdir().unwrap();
     viewer.fixture.core.set_hud_body_dir(bodies.path().to_path_buf());

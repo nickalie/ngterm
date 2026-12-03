@@ -20,6 +20,7 @@ mod clicked_page;
 mod companion_convert;
 mod companion_duplicate;
 mod companion_lists;
+mod companion_move;
 mod companion_pages;
 mod companions;
 mod config_browser;

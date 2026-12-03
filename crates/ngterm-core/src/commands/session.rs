@@ -82,6 +82,7 @@ pub(crate) fn dispatch(core: &mut Core, cmd: SessionCmd, request: &Request) -> O
         | SessionCmd::Page
         | SessionCmd::CompanionDuplicate
         | SessionCmd::CompanionConvert
+        | SessionCmd::CompanionMove
         | SessionCmd::CompanionPageAttach
         | SessionCmd::Collapse
         | SessionCmd::Expand => super::companions::dispatch(core, cmd, request),

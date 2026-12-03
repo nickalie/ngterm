@@ -305,7 +305,9 @@ and how this build does it where the OS matters:
   session server touches its namespace lock hourly, so a temp-dir cleaner never ages it out.
 - A custom command in a session whose directory is gone runs in `HOME`.
 - Companion sessions (v0.39): `session new --parent` nests a companion under its parent's row, `session
-  collapse|expand` folds the group, a companion moves only among its siblings, closes with its parent's group and
+  collapse|expand` folds the group, a companion moves among its siblings or, with `session move --parent P [--index
+  N]` (v0.43), under another top-level session of the window (a row attached from another host only under one from
+  the same origin; a drop on another group's row and the row menu's Move Under do the same), closes with its parent's group and
   comes back with it from close undo and Open Recent, and a parent whose shell exits restarts it while it has
   companions; New Companion and Duplicate as Companion sit on the row menu, in the File menu and in the palette, and
   flat lists label a companion `parent › child`. Convert to Companion (v0.42): `session convert --companion` nests a

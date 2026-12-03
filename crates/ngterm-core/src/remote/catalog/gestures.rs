@@ -69,6 +69,9 @@ impl Core {
             SidebarAction::DropWorkspace { workspace, destination } => {
                 drop_workspace(store, workspace, destination).into_iter().collect()
             }
+            SidebarAction::MoveCompanion { session, parent, index } => {
+                vec![self.remote_companion_move(window, store, session, parent, index)]
+            }
             action if action.sets_marks() => self.mark_operations(window, action),
             // a shell or a row on this machine, which a remote window shows only from its server
             _ => Vec::new(),
@@ -78,6 +81,37 @@ impl Core {
             taken |= self.perform_remote(window, operation, false);
         }
         taken
+    }
+
+    /// A companion move in remote window `window` (upstream's `AppActions.moveCompanion` remote branch): the slot
+    /// counts the rows shown here, mapped onto the server's group, which also holds the rows this window detached.
+    fn remote_companion_move(
+        &self,
+        window: Uuid,
+        store: &AppStore,
+        session: Uuid,
+        parent: Uuid,
+        index: Option<usize>,
+    ) -> RemoteOperation {
+        let visible: Vec<Uuid> = store
+            .companions(parent)
+            .into_iter()
+            .map(crate::model::Session::id)
+            .filter(|id| *id != session)
+            .collect();
+        let group: Vec<Uuid> = self
+            .window_catalog(window)
+            .into_iter()
+            .flat_map(|catalog| &catalog.workspaces)
+            .flat_map(|workspace| &workspace.sessions)
+            .filter(|row| row.fields.parent == Some(parent) && row.id() != session)
+            .map(crate::catalog::frames::CatalogSession::id)
+            .collect();
+        RemoteOperation::MoveCompanion {
+            session,
+            parent,
+            index: RemoteOperation::companion_index(index, &visible, &group),
+        }
     }
 
     /// The flag and tint operations of a row or workspace menu pick in remote window `window`, whose server keeps them

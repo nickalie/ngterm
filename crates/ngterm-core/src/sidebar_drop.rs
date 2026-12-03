@@ -10,7 +10,9 @@
 //! [`reordered_flagged`] with `session.flag move`); the flagged tree moves sessions in the real workspace order, a
 //! move that changes no visible row counting as a no-op ([`FlaggedTree::changes_view`]). A gap among a parent's nested
 //! companion rows maps onto the workspace index through [`companion_child_index`]; whether the store takes the move
-//! (a companion only among its siblings) is [`crate::model::MoveTree::can_move_sessions`].
+//! (a companion only among its siblings) is [`crate::model::MoveTree::can_move_sessions`]. In the ordinary tree a
+//! single companion dropped into another group changes its parent instead ([`companion_reparent`], applied through
+//! [`crate::model::AppStore::move_companion`]).
 
 use std::collections::HashSet;
 use std::hash::BuildHasher;
@@ -328,6 +330,43 @@ pub fn companion_child_index(parent_index: usize, slot: DropIndex) -> usize {
         DropIndex::OnItem => parent_index + 1,
         DropIndex::Before(slot) => parent_index + 1 + slot,
     }
+}
+
+/// The ordinary-tree row a dragged companion is dropped on or among (upstream's `CompanionDropRow`): a top-level
+/// session, or a companion at `position` among its parent's companions.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum CompanionDropRow {
+    Parent(Uuid),
+    Companion { parent: Uuid, position: usize },
+}
+
+/// Where a dropped companion joins another group: the new parent and its slot among that parent's companions.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct CompanionReparent {
+    pub parent: Uuid,
+    pub slot: usize,
+}
+
+/// A single companion of `current` dropped in the ordinary tree, resolved into another group where the indicator shows
+/// (upstream's `companionReparent`): on a top-level row it becomes that row's first companion, in a gap among a
+/// parent's companions it takes that gap, on a companion row it lands right after it. `None` when the drop stays in
+/// its own group.
+#[must_use]
+pub fn companion_reparent(current: Uuid, row: CompanionDropRow, index: DropIndex) -> Option<CompanionReparent> {
+    let resolved = match row {
+        CompanionDropRow::Parent(parent) => CompanionReparent {
+            parent,
+            slot: match index {
+                DropIndex::OnItem => 0,
+                DropIndex::Before(slot) => slot,
+            },
+        },
+        CompanionDropRow::Companion { parent, position } => CompanionReparent {
+            parent,
+            slot: position + 1,
+        },
+    };
+    (resolved.parent != current).then_some(resolved)
 }
 
 /// The workspace tree as the flagged tree layout sees it: every session in its workspace, and which are flagged.
@@ -870,5 +909,25 @@ mod tests {
             count: 3,
         };
         assert_eq!(tree_drop(&f, f.b, (WS_A, 2), on), None);
+    }
+
+    #[test]
+    fn a_companion_dropped_into_another_group_takes_the_shown_slot_and_its_own_group_stays_a_sibling_move() {
+        let (own, other) = (Uuid::from_u128(1), Uuid::from_u128(2));
+        let reparent = |row, index| companion_reparent(own, row, index);
+        let to = |slot| Some(CompanionReparent { parent: other, slot });
+        assert_eq!(reparent(CompanionDropRow::Parent(other), ON_ITEM), to(0));
+        assert_eq!(reparent(CompanionDropRow::Parent(other), at(2)), to(2));
+        let companion = CompanionDropRow::Companion {
+            parent: other,
+            position: 1,
+        };
+        assert_eq!(reparent(companion, ON_ITEM), to(2));
+        assert_eq!(reparent(CompanionDropRow::Parent(own), ON_ITEM), None);
+        let sibling = CompanionDropRow::Companion {
+            parent: own,
+            position: 0,
+        };
+        assert_eq!(reparent(sibling, at(0)), None);
     }
 }

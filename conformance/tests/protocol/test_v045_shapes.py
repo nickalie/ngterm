@@ -11,6 +11,7 @@ from agterm_conformance.match import (
     assert_subset,
     find_session,
     session_ids,
+    sessions,
     workspaces,
 )
 
@@ -170,6 +171,58 @@ def test_a_companion_move_checks_its_arguments_first(ctl, args, error):
     try:
         assert_error(ctl.request("session.companion.move", companion, **args), error)
         assert find_session(ctl.tree(), companion)["parent"] == parent
+    finally:
+        _close(ctl, parent)
+
+
+def _companions_of(ctl, parent):
+    return [node["id"] for node in sessions(ctl.tree()) if node.get("parent") == parent]
+
+
+@pytest.mark.since("0.43.0")
+@pytest.mark.covers("session.companion.move", "field:tree.session.parent")
+def test_a_companion_moves_under_a_folded_parent_at_its_index_and_answers_with_both(ctl):
+    parent, destination = _new(ctl), _new(ctl)
+    first, second = _companion(ctl, parent), _companion(ctl, parent)
+    resident = _companion(ctl, destination)
+    try:
+        assert_ok(ctl.request("session.collapse", destination))
+        result = assert_ok(ctl.request("session.companion.move", second, parent=destination[:8], index=0))
+        assert_subset(result, {"id": second, "parent": destination})
+        assert _companions_of(ctl, destination) == [second, resident]
+        assert _companions_of(ctl, parent) == [first]
+    finally:
+        _close(ctl, parent, destination)
+
+
+@pytest.mark.since("0.43.0")
+@pytest.mark.covers("session.companion.move")
+def test_a_companion_moves_under_a_session_of_another_workspace(ctl):
+    parent = _new(ctl)
+    companion = _companion(ctl, parent)
+    other = assert_ok(ctl.request("workspace.new", name="elsewhere"))["id"]
+    destination = _new(ctl, workspace=other)
+    try:
+        assert_ok(ctl.request("session.companion.move", companion, parent=destination))
+        assert session_ids(ctl.tree(), other) == [destination, companion]
+        assert find_session(ctl.tree(), companion)["parent"] == destination
+    finally:
+        _close(ctl, parent, destination)
+        assert_ok(ctl.request("workspace.delete", other))
+
+
+@pytest.mark.since("0.43.0")
+@pytest.mark.covers("session.companion.move")
+def test_a_companion_move_refuses_a_companion_parent_and_an_unknown_one(ctl):
+    parent = _new(ctl)
+    first, second = _companion(ctl, parent), _companion(ctl, parent)
+    try:
+        assert_error(
+            ctl.request("session.companion.move", first, parent=second),
+            "the new parent must be a top-level session",
+        )
+        assert_error(ctl.request("session.companion.move", first, parent=NEVER_ISSUED))
+        assert _companions_of(ctl, parent) == [first, second]
     finally:
         _close(ctl, parent)
 

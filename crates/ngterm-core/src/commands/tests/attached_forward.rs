@@ -725,7 +725,7 @@ fn a_kill_after_a_swap_here_sends_the_role_the_pane_holds_on_the_origin() {
 }
 
 /// A row attached from `host` showing the origin session `origin_session`, nested under `parent` when given.
-fn attached_beside(viewer: &mut Viewer, host: &str, origin_session: &str, parent: Option<Uuid>) -> Uuid {
+pub(super) fn attached_beside(viewer: &mut Viewer, host: &str, origin_session: &str, parent: Option<Uuid>) -> Uuid {
     attached_from(viewer, host, None, origin_session, parent)
 }
 

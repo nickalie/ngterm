@@ -11,7 +11,8 @@ use std::collections::{HashMap, HashSet};
 use std::sync::Arc;
 use std::time::Instant;
 
-use ngterm_proto::{CatalogReceipt, ControlRemoteOperation, ControlResult, Response};
+use ngterm_proto::command::SessionCmd;
+use ngterm_proto::{CatalogReceipt, Command, ControlRemoteOperation, ControlResult, Response};
 use serde_json::Value;
 use uuid::Uuid;
 
@@ -415,7 +416,7 @@ impl RemoteActions {
         for send in sends {
             match take_answer(&send.answer) {
                 Some(result) if result.status == NOT_SENT => finished.extend(self.not_sent(link, send)),
-                Some(result) => finished.extend(self.answered(link, runner, send, &result.stdout)),
+                Some(result) => finished.extend(self.answered(link, runner, send, &result)),
                 None => self.sends.push(send),
             }
         }
@@ -436,10 +437,13 @@ impl RemoteActions {
         link: Link<'_>,
         runner: &Arc<dyn RemoteCommandRunner>,
         send: Outgoing,
-        stdout: &str,
+        result: &RemoteCommandResult,
     ) -> Option<Finished> {
         let operation = self.entries.get(&send.op_id)?.operation.clone();
-        let reply: Option<Response> = serde_json::from_str(stdout.trim()).ok();
+        if matches!(operation, RemoteOperation::MoveCompanion { .. }) && too_old_for_companion_moves(result) {
+            return self.too_old(link, send);
+        }
+        let reply: Option<Response> = serde_json::from_str(result.stdout.trim()).ok();
         let typed = reply.as_ref().and_then(typed_result);
         let receipt = typed
             .as_ref()
@@ -475,6 +479,28 @@ impl RemoteActions {
             asker: send.asker,
             response,
             created,
+        })
+    }
+
+    /// A companion move an older server could not run: nothing ran there, so it leaves no mark (upstream's
+    /// `tooOldForCompanionMoves`).
+    fn too_old(&mut self, link: Link<'_>, send: Outgoing) -> Option<Finished> {
+        let operation = self.entries.remove(&send.op_id)?.operation;
+        self.changed = true;
+        let server = match peer::window_peer(link.host) {
+            peer::RemotePeer::Ngterm => "ngterm-headless",
+            peer::RemotePeer::Agterm => peer::agterm::SERVER,
+        };
+        let response = Response::failure(format!("the {server} on {} is too old for companion moves", link.host));
+        if send.asker == Asker::Control {
+            self.replies.insert(send.op_id.clone(), response.clone());
+        }
+        Some(Finished {
+            op_id: send.op_id,
+            operation,
+            asker: send.asker,
+            response,
+            created: None,
         })
     }
 
@@ -679,6 +705,14 @@ impl RemoteActions {
 }
 
 /// The receipt a lost reply settles by: the lookup is what tells.
+/// An older CLI refuses `--parent`, and a newer CLI's request is refused by an older running server: either way
+/// nothing ran there, unlike any other lost reply.
+fn too_old_for_companion_moves(result: &RemoteCommandResult) -> bool {
+    result.refused_arguments()
+        || serde_json::from_str::<Response>(result.stdout.trim())
+            .is_ok_and(|reply| reply.refuses_unknown(Command::Session(SessionCmd::CompanionMove)))
+}
+
 fn lost() -> CatalogReceipt {
     CatalogReceipt {
         op_id: String::new(),
