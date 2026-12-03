@@ -155,11 +155,16 @@ def test_a_desktop_with_several_windows_needs_origin_window(adapter, remote_orig
     cli = _cli(adapter, viewer)
     try:
         _select_window(origin, first["id"])
+        viewer_windows = [w["id"] for w in assert_ok(viewer.request("window.list"))["windows"] if w["open"]]
+        viewer_before = _all_session_ids(viewer, viewer_windows)
+        origin_before = _all_session_ids(origin, [first["id"], second])
         listed = ", ".join(f"{w['id'][:8].lower()} {w['name']}"
                            for w in (first, {"id": second, "name": "cli-origin-second"}))
         _refused(_new(cli, remote_origin.host),
                  f"{remote_origin.host} has 2 open windows; name one with --origin-window: {listed}")
         _refused(_new(cli, remote_origin.host, "--origin-window", "zzzz"), f"{remote_origin.host} has no window zzzz")
+        assert _all_session_ids(viewer, viewer_windows) == viewer_before
+        assert _all_session_ids(origin, [first["id"], second]) == origin_before
 
         row_id = _created(_new(cli, remote_origin.host, "--origin-window", second[:8]))
 

@@ -123,7 +123,7 @@ def test_several_machines_ask_which_host_and_keep_the_workspace_current_at_the_s
     viewer = _viewer(launch, remote_origin, remote_origin.host, UNREACHABLE)
     ui = ui_for(viewer)
     first = _current_workspace(viewer)
-    workspace = _own_workspace(viewer, "elsewhere")
+    workspace = _own_workspace(viewer, "ui-remote-start")
 
     ui.menu("File", ITEM)
     ui.find("pick-palette")
