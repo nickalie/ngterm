@@ -243,6 +243,14 @@ class Driver(ABC):
         self._press_element(item)
         self._wait(lambda: self._menu_closed(item), f"closed menu of {' > '.join(path)!r}", timeout)
 
+    @action
+    def choose(self, name: str, timeout: float | None = None) -> None:
+        """Run the open menu's item `name` and wait for its menu to close: an app hit-tests a pointer against the
+        frame it drew last, so a click that comes before that menu is gone from the screen lands on it."""
+        item = self.menu_item(name, timeout)
+        self._press_element(item)
+        self._wait(lambda: self._menu_closed(item), f"closed menu of {name!r}", timeout)
+
     def _menu_closed(self, item: Element) -> bool:
         """Whether the menu that held the pressed `item` is gone, so input that follows reaches the app, not it."""
         return True

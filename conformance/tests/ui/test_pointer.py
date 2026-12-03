@@ -258,11 +258,11 @@ def test_the_workspace_row_menu_collapses_and_expands_it(ctl, ui):
             return {node["id"]: node.get("collapsed", False) for node in workspaces(tree)}
 
         ui.mouse_click(_row(ui, "workspace-row", "ui-menu-fold"), button="right")
-        ui.click(ui.menu_item("Collapse Workspace"))
+        ui.choose("Collapse Workspace")
         ctl.wait_tree(lambda tree: collapsed(tree)[wid] is True)
         assert not any(collapsed(ctl.tree())[other] for other in others), "only the clicked workspace folds"
         ui.mouse_click(_row(ui, "workspace-row", "ui-menu-fold"), button="right")
-        ui.click(ui.menu_item("Expand Workspace"))
+        ui.choose("Expand Workspace")
         ctl.wait_tree(lambda tree: collapsed(tree)[wid] is False)
     finally:
         ctl.request("workspace.delete", wid)
