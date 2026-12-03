@@ -8,6 +8,7 @@ from agterm_conformance.match import (
     assert_error,
     assert_ok,
     session_ids,
+    window_ids,
     workspace_ids,
     workspaces,
 )
@@ -122,6 +123,14 @@ def test_workspace_only_commands_refuse_the_root(ctl, form):
         _close(ctl, top)
 
 
+def _tree(ctl, window):
+    return assert_ok(ctl.request("tree", window=window))
+
+
+def _delete_window(ctl, window):
+    if window in window_ids(ctl.request("window.list")):
+        assert assert_ok(ctl.request("window.delete", window))["id"] == window
+
 
 @pytest.mark.covers("recent.list", "recent.open", "field:result.recent")
 def test_a_closed_top_level_session_reopens_among_the_top_level_sessions(ctl):
@@ -155,5 +164,25 @@ def test_window_new_starts_where_the_selected_session_lives(ctl, at_root):
             assert ([node["name"] for node in named], root["sessions"]) == (["workspace 1"], []), workspaces(tree)
             assert len(named[0]["sessions"]) == 1, named
     finally:
-        ctl.request("window.close", window)
+        _delete_window(ctl, window)
         _close(ctl, source)
+
+
+@pytest.mark.covers("recent.open", "field:tree.workspace.root")
+def test_a_top_level_session_of_a_deleted_window_reopens_among_the_top_level_sessions(ctl):
+    (home, *_) = window_ids(ctl.request("window.list"))
+    window = assert_ok(ctl.request("window.new"))["id"]
+    try:
+        top = _new(ctl, workspace="root", window=window)
+        assert_ok(ctl.request("session.close", top, window=window))
+    finally:
+        _delete_window(ctl, window)
+    entry = next(item for item in assert_ok(ctl.request("recent.list"))["recent"] if top in item["sessionIDs"])
+    named_before = workspace_ids(_tree(ctl, home))
+    try:
+        assert_ok(ctl.request("recent.open", entry["id"], window=home))
+        tree = _tree(ctl, home)
+        assert top in session_ids(tree, workspaces(tree)[-1]["id"])
+        assert workspace_ids(tree) == named_before
+    finally:
+        _close(ctl, top)
