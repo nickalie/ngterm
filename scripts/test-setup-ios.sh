@@ -123,10 +123,11 @@ newline=$'\n'
 [[ "$out" =~ "did not settle in 2 s; the run goes on (idle %: 10"( 10)*")$newline"went-on$ ]] ||
   fail "a wait that runs out goes on: $out"
 
-# a top that gives no percentage counts as busy
+# a top that gives no percentage (Linux's) ends the wait at once, and the run goes on
 out="$(IDLE=/nonexistent run \
-  'top() { echo garbage; }; IDLE_PERCENT=50 IDLE_QUIET_SECONDS=0 IDLE_LIMIT_SECONDS=0 settle_after_boot x A' 2>&1)"
-[[ "$out" == *"did not settle in 0 s; the run goes on (idle %: 0)" ]] || fail "an unreadable top is busy: $out"
+  'top() { echo garbage; }; IDLE_PERCENT=50 IDLE_QUIET_SECONDS=0 IDLE_LIMIT_SECONDS=60 settle_after_boot x A' 2>&1)"
+[[ "$out" == "simulator x (A): can't read the Mac's CPU idle from top; no wait for it" ]] ||
+  fail "an unreadable top ends the wait: $out"
 
 # ready_simulator on fakes of the steps around the boot: the simulator starts in state $1, and the boot call works
 # when $2 is 1; `bootstatus -b` boots it in each case. Prints the UDID that it prints, then the steps in their order.

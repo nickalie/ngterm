@@ -472,11 +472,15 @@ IDLE_QUIET_SECONDS="${IOS_SIM_IDLE_QUIET_SECONDS:-15}"
 IDLE_LIMIT_SECONDS="${IOS_SIM_IDLE_SECONDS:-300}"
 
 # Wait until the Mac is idle after the boot of simulator $1 ($2, its UDID) (see above), then say how long it took and
-# each sample's idle percentage. A wait that runs out only says so: the run goes on.
+# each sample's idle percentage. A wait that runs out, or a top that can't be read, only says so: the run goes on.
 settle_after_boot() {
   local name="$1" udid="$2" start=$SECONDS quiet_since="" idle samples=""
   while :; do
-    idle="$(host_cpu_idle)" || idle=0
+    # a top that gives no idle percentage (not macOS's) would hold the run for the whole limit with nothing to wait on
+    if ! idle="$(host_cpu_idle)"; then
+      echo "simulator $name ($udid): can't read the Mac's CPU idle from top; no wait for it" >&2
+      return 0
+    fi
     samples+="${samples:+ }$idle"
     if ((idle >= IDLE_PERCENT)); then
       quiet_since="${quiet_since:-$SECONDS}"

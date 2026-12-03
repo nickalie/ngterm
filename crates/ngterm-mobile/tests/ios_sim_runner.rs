@@ -8,14 +8,15 @@
 //! then runs the executable on that phone through `xcrun simctl spawn` with its arguments, forwards `RUST_BACKTRACE`
 //! and `RUST_TEST_*` (as `SIMCTL_CHILD_*`) and nothing else, and exits with the executable's status.
 //!
-//! Every case runs the real scripts with stub `uname`, `xcode-select`, `xcodebuild` and `xcrun` first on a `PATH` that
-//! holds nothing else but `/usr/bin` and `/bin`, in a cleared environment, so nothing here needs a simulator. The stub
+//! Every case runs the real scripts with stub `uname`, `xcode-select`, `xcodebuild`, `xcrun` and `top` first on a `PATH`
+//! that holds nothing else but `/usr/bin` and `/bin`, in a cleared environment, so nothing here needs a simulator. The stub
 //! `xcrun` logs each call and keeps the simulators in a file (its `-f simctl` names a stub `simctl` that calls it
 //! back): `simctl create` adds one, `simctl boot` refuses one that is booted, and `simctl bootstatus` marks one booted
 //! unless the case says the boot does not take. Its `simctl spawn` of launchctl exits with the status the case asks for
 //! it (a `bootout` or `list` fails when the case says so), keeps each service it disables, lists the services that run and
 //! takes out each one it stops; any other `simctl spawn` prints what the spawned process would get and exits with the
-//! status the case asks for. The
+//! status the case asks for. The stub `top` reports the Mac's CPU idle that the case gives, with no 5 s between its
+//! samples, and the wait for an idle Mac needs no quiet time (`IOS_SIM_IDLE_QUIET_SECONDS=0`). The
 //! real runner on a real simulator is what `cargo test --target aarch64-apple-ios-sim` uses (Task 2 of the iOS plan).
 //! Unix hosts only: the scripts are macOS-only, and the stub `uname` lets Linux run them too. They use the host's `jq`
 //! in `/usr/bin`: macOS has it, and a Linux host needs it installed (the `unit-coverage` job of `linux.yml` installs
@@ -107,6 +108,9 @@ mod host {
         pub(super) failing: Vec<&'static str>,
         /// The services that `launchctl list` lists as running until a `launchctl bootout` stops them.
         pub(super) running: Vec<&'static str>,
+        /// The CPU idle percentage that each `top` call reports, as macOS's top does; the last one repeats. None makes
+        /// `top` fail as Linux's does on macOS's options.
+        pub(super) idle: Option<Vec<u32>>,
     }
 
     impl World {
@@ -123,6 +127,7 @@ mod host {
                 disabled: Vec::new(),
                 failing: Vec::new(),
                 running: QUIET.to_vec(),
+                idle: Some(vec![90]),
             }
         }
     }
@@ -271,6 +276,7 @@ exit 0
             ),
         );
         write_stub(&stubs, "xcrun", &xcrun_stub(world));
+        write_top(scratch.path(), world);
         let simctl_dir = developer_dir.join("usr/bin");
         fs::create_dir_all(&simctl_dir).unwrap();
         write_stub(&simctl_dir, "simctl", "exec \"$STUB_DIR/stubs/xcrun\" simctl \"$@\"\n");
@@ -285,7 +291,8 @@ exit 0
             .env("TMPDIR", scratch.path())
             .env("NGTERM_VENDOR", scratch.path().join("vendor"))
             .env("STUB_DIR", scratch.path())
-            .env("STUB_DEVELOPER_DIR", &developer_dir);
+            .env("STUB_DEVELOPER_DIR", &developer_dir)
+            .env("IOS_SIM_IDLE_QUIET_SECONDS", "0");
         for (name, value) in env {
             command.env(name, value);
         }
@@ -364,6 +371,25 @@ exit 0
             reading(udid),
         ]
         .concat()
+    }
+
+    /// macOS's `top -l 2 -s 5 -n 0`: two samples, the second with the next idle percentage of `$STUB_DIR/idle`, and no
+    /// wait between them. With no such file it fails, as Linux's top does on those options.
+    const TOP_STUB: &str = r#"f="$STUB_DIR/idle"
+[ -f "$f" ] || { echo "top: unknown option -- l" >&2; exit 1; }
+idle="$(sed -n 1p "$f")"
+[ "$(wc -l <"$f")" -le 1 ] || { tail -n +2 "$f" >"$f.next" && mv "$f.next" "$f"; }
+printf 'Processes: 1 total\nCPU usage: 1.0%% user, 2.0%% sys, 97.0%% idle\n'
+printf 'Processes: 1 total\nCPU usage: 1.0%% user, 2.0%% sys, %s.00%% idle\n' "$idle"
+"#;
+
+    /// The stub `top` in `dir`/stubs, and the idle percentages of `world` for it.
+    fn write_top(dir: &Path, world: &World) {
+        write_stub(&dir.join("stubs"), "top", TOP_STUB);
+        if let Some(idle) = &world.idle {
+            let lines: Vec<String> = idle.iter().map(u32::to_string).collect();
+            fs::write(dir.join("idle"), lines.join("\n") + "\n").unwrap();
+        }
     }
 
     /// `scripts/setup-ios.sh --simulator <name>` over `world`.
@@ -883,4 +909,58 @@ fn simulator_fails_at_once_on_an_unavailable_runtime() {
     );
     assert_eq!(run.changes(), Vec::<String>::new());
     assert_eq!(run.stdout(), "");
+}
+
+#[test]
+fn simulator_waits_for_an_idle_mac_after_a_boot_it_made() {
+    let run = simulator(
+        &World {
+            idle: Some(vec![0, 4, 35]),
+            ..World::ready()
+        },
+        &pin("IOS_SIM_PHONE_NAME"),
+    );
+    assert!(run.output.status.success(), "{}", run.stderr());
+    let stderr = run.stderr();
+    assert!(
+        stderr.contains(&format!("({UDID}): the Mac settled in ")) && stderr.contains(" s (idle %: 0 4 35)\n"),
+        "it samples until the Mac is 10% idle: {stderr}"
+    );
+    assert_eq!(run.stdout(), format!("{UDID}\n"));
+}
+
+#[test]
+fn simulator_that_was_up_already_gets_no_idle_wait() {
+    let tablet = pin("IOS_SIM_TABLET_NAME");
+    let run = simulator(
+        &World {
+            devices: format!("{}    {tablet} ({NEW_UDID}) (Booted)\n", host::devices()),
+            idle: Some(vec![0]),
+            ..World::ready()
+        },
+        &tablet,
+    );
+    assert!(run.output.status.success(), "{}", run.stderr());
+    assert!(!run.stderr().contains("settle"), "{}", run.stderr());
+    assert_eq!(run.stdout(), format!("{NEW_UDID}\n"));
+}
+
+#[test]
+fn simulator_goes_on_without_the_idle_wait_when_top_cannot_be_read() {
+    let run = simulator(
+        &World {
+            idle: None,
+            ..World::ready()
+        },
+        &pin("IOS_SIM_PHONE_NAME"),
+    );
+    assert!(run.output.status.success(), "{}", run.stderr());
+    assert!(
+        run.stderr().contains(&format!(
+            "({UDID}): can't read the Mac's CPU idle from top; no wait for it\n"
+        )),
+        "{}",
+        run.stderr()
+    );
+    assert_eq!(run.stdout(), format!("{UDID}\n"));
 }
