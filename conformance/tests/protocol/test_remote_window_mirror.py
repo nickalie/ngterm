@@ -910,3 +910,43 @@ def test_a_bare_reopen_with_a_remote_window_frontmost_is_refused_and_keeps_the_e
     assert any(item["id"] == receipt["recentID"] for item in listed), listed
     assert sid not in session_ids(_tree(viewer, window))
     assert session_ids(origin.tree()) == origin_before
+
+
+@pytest.mark.since("0.44.0")
+@pytest.mark.covers(
+    "cli:workspace rename",
+    "cli:workspace delete",
+    "cli:workspace move",
+    "cli:workspace tint",
+    "field:tree.workspace.root",
+)
+def test_a_remote_window_shows_the_servers_top_level_sessions_and_refuses_root_edits(
+    adapter, remote_origin, remote_viewer, mirror
+):
+    origin, viewer = Ctl(remote_origin.instance), remote_viewer
+    window, _ = mirror
+    top = assert_ok(origin.request("session.new", workspace="root", name="top-level", noSelect=True))["id"]
+    try:
+        tree = _settled(viewer, window, origin, lambda tree, _: top in session_ids(tree))
+        (root,) = [node for node in tree["tree"]["workspaces"] if node.get("root")]
+        assert top in [session["id"] for session in root["sessions"]], root
+        cli = _cli(adapter, viewer, window)
+        origin_before = _workspace_shape(origin.tree())
+        for target in ("root", root["id"], root["id"][:8]):
+            for args in (("rename", "x"), ("delete",), ("move", "--to", "top"), ("tint", "red")):
+                _refused_by(
+                    cli("workspace", *args, "--target", target, "--window", window),
+                    "top-level sessions are not a workspace",
+                )
+        assert _workspace_shape(origin.tree()) == origin_before
+    finally:
+        _close_on_origin(origin, top)
+
+
+def _workspace_shape(tree):
+    """What a workspace edit could change: each node's id, name, tint and rows, in order."""
+    keys = ("id", "name", "root", "tint", "tintOn")
+    return [
+        ({key: node.get(key) for key in keys}, [session["id"] for session in node["sessions"]])
+        for node in tree["tree"]["workspaces"]
+    ]

@@ -4,6 +4,7 @@ refuse it. The module shares one instance; every test builds the sessions it nee
 
 import pytest
 from agterm_conformance.match import (
+    assert_absent,
     assert_error,
     assert_ok,
     session_ids,
@@ -120,3 +121,39 @@ def test_workspace_only_commands_refuse_the_root(ctl, form):
     finally:
         _close(ctl, top)
 
+
+
+@pytest.mark.covers("recent.list", "recent.open", "field:result.recent")
+def test_a_closed_top_level_session_reopens_among_the_top_level_sessions(ctl):
+    top = _new(ctl, workspace="root", name="closed-top")
+    assert_ok(ctl.request("session.close", top))
+    entry = next(item for item in assert_ok(ctl.request("recent.list"))["recent"] if top in item["sessionIDs"])
+    assert entry["title"] == "closed-top", entry
+    assert_absent(entry, "subtitle")
+    try:
+        assert_ok(ctl.request("recent.open", entry["id"]))
+        assert top in _root_sessions(ctl)
+        assert all(top not in session_ids(ctl.tree(), wid) for wid in workspace_ids(ctl.tree()))
+    finally:
+        _close(ctl, top)
+
+
+@pytest.mark.covers("window.new", "field:tree.workspace.root")
+@pytest.mark.parametrize("at_root", [True, False], ids=["root", "named"])
+def test_window_new_starts_where_the_selected_session_lives(ctl, at_root):
+    (wid, *_) = workspace_ids(ctl.tree())
+    source = _new(ctl, workspace="root" if at_root else wid)
+    assert_ok(ctl.request("session.select", source))
+    window = assert_ok(ctl.request("window.new"))["id"]
+    try:
+        tree = assert_ok(ctl.request("tree", window=window))
+        *named, root = workspaces(tree)
+        assert root.get("root") is True, root
+        if at_root:
+            assert (named, len(root["sessions"])) == ([], 1), workspaces(tree)
+        else:
+            assert ([node["name"] for node in named], root["sessions"]) == (["workspace 1"], []), workspaces(tree)
+            assert len(named[0]["sessions"]) == 1, named
+    finally:
+        ctl.request("window.close", window)
+        _close(ctl, source)

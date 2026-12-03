@@ -13,6 +13,7 @@ from agterm_conformance.match import (
     find_session,
     window_ids,
     workspace_ids,
+    workspaces,
 )
 
 RESOLUTION = "behavior:protocol.target-resolution"
@@ -67,17 +68,18 @@ def test_unresolved_target(ctl, cmd, target, error):
 
 @pytest.mark.covers(RESOLUTION)
 def test_ambiguous_prefix_lists_the_matches(ctl):
-    # Sixteen hex digits, so seventeen workspaces always hold two sharing a first character.
+    # Sixteen hex digits, so seventeen workspaces always hold two sharing a first character. The top-level sessions'
+    # node is a prefix candidate too, listed where the tree keeps it.
     for _ in range(17):
         by_first: dict[str, list[str]] = {}
-        for wid in workspace_ids(ctl.tree()):
+        for wid in (node["id"] for node in workspaces(ctl.tree())):
             by_first.setdefault(wid[0].lower(), []).append(wid)
         shared = [(first, ids) for first, ids in by_first.items() if len(ids) > 1]
         if shared:
             break
         assert_ok(ctl.request("workspace.new"))
     else:
-        pytest.fail(f"no two workspace ids share a first character: {workspace_ids(ctl.tree())}")
+        pytest.fail(f"no two workspace ids share a first character: {[node['id'] for node in workspaces(ctl.tree())]}")
     prefix, hits = shared[0]
     listed = ", ".join(wid[:8] for wid in hits)
     assert_error(ctl.request("workspace.select", prefix), f"ambiguous workspace prefix '{prefix}' → {listed}")
