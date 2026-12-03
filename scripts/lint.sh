@@ -10,8 +10,8 @@
 # - the self-test of every scripts/*.py that has one (`--self-test`), the pre-commit hook's test (it needs cargo and
 #   rustfmt), the load monitor's test (scripts/test-ci-host-monitor.sh), the Mac runner's test
 #   (scripts/test-ios-mac-run.sh: rsync, flock, perl and cargo), the smoke set test, the iOS analyzer scope's test
-#   (scripts/test-ios-lint-scope.sh) and the emulator stop's test
-#   (scripts/test-android-emulator-tests.sh).
+#   (scripts/test-ios-lint-scope.sh), the emulator stop's test (scripts/test-android-emulator-tests.sh) and
+#   setup-ios.sh's boot helpers test (scripts/test-setup-ios.sh).
 #
 # Both are the versions packaging/release/pins.env pins: each release archive is downloaded once into the vendor root
 # and unpacked only after its sha256 matches (scripts/lib/fetch-tool.sh). Runs on Linux, x86_64 or aarch64.

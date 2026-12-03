@@ -1,13 +1,14 @@
 #!/usr/bin/env bash
 # Tests of scripts/setup-ios.sh's boot helpers on a fake simctl and a fake top: PosterBoard's wallpaper work turned off
-# in a shut-down simulator before its boot, and the wait for an idle Mac after a boot. Runs on any host.
+# in a shut-down simulator before its boot, the wait for an idle Mac after a boot, and which boots get that wait. Runs
+# on any host (GNU or BSD tools).
 set -euo pipefail
 
 source_root="$(cd "$(dirname "$0")/.." && pwd)"
 work="$(mktemp -d)"
 trap 'rm -rf "${work:?}"' EXIT
 
-sed -n '/^POSTERBOARD_PY=/,/^# --simulator: make simulator/p' "$source_root/scripts/setup-ios.sh" |
+sed -n '/^# Whether this run booted the simulator/,/^XCODE_ADVICE=/p' "$source_root/scripts/setup-ios.sh" |
   sed '$d' >"$work/functions.sh"
 
 failures=0
@@ -29,7 +30,7 @@ run() {
     top() {
       local idle
       idle="$(sed -n 1p "$IDLE")"
-      [[ "$(wc -l <"$IDLE")" -le 1 ]] || sed -i 1d "$IDLE"
+      [[ "$(wc -l <"$IDLE")" -le 1 ]] || { tail -n +2 "$IDLE" >"$IDLE.next" && mv "$IDLE.next" "$IDLE"; }
       sleep "${TOP_SECONDS:-0}"
       printf "Processes: 1 total\nCPU usage: 1.0%% user, 2.0%% sys, 0.00%% idle\n"
       printf "Processes: 1 total\nCPU usage: 10.5%% user, 4.25%% sys, %s%% idle\n" "$idle"
@@ -76,11 +77,13 @@ expected+=" ('StashedDeviceType', 'iPad15,7')]"
 # a file there keeps its other keys, and one that holds the values already is not written again
 python3 -I -c 'import plistlib, sys
 with open(sys.argv[1], "wb") as f: plistlib.dump({"Other": 7, "stashedBuildVersionString": "old"}, f)' "$(prefs A "")"
-touch -d 2020-01-01 "$(prefs A .unprotectedUserDefaults)"
+touch -t 202001010000 "$(prefs A .unprotectedUserDefaults)"
 LISTING="$work/a.json" run 'skip_wallpaper_work ngterm-tablet A' 2>/dev/null
 [[ "$(plist "$(prefs A "")")" == "[('Other', 7), ('stashedBuildVersionString', '24A434')]" ]] ||
   fail "a file keeps its other keys: $(plist "$(prefs A "")")"
-[[ "$(date -r "$(prefs A .unprotectedUserDefaults)" +%Y)" == 2020 ]] || fail "a file that holds the values is not written"
+year="$(python3 -I -c 'import os, sys, time; print(time.localtime(os.path.getmtime(sys.argv[1])).tm_year)' \
+  "$(prefs A .unprotectedUserDefaults)")"
+[[ "$year" == 2020 ]] || fail "a file that holds the values is not written"
 
 # a simulator that is up is left as it is, and says nothing
 listing Booted B >"$work/b.json"
@@ -116,6 +119,45 @@ newline=$'\n'
 out="$(IDLE=/nonexistent run \
   'top() { echo garbage; }; IDLE_PERCENT=50 IDLE_QUIET_SECONDS=0 IDLE_LIMIT_SECONDS=0 settle_after_boot x A' 2>&1)"
 [[ "$out" == *"did not settle in 0 s; the run goes on (idle %: 0)" ]] || fail "an unreadable top is busy: $out"
+
+# ready_simulator on fakes of the steps around the boot: the simulator starts in state $1, and the boot call works
+# when $2 is 1; `bootstatus -b` boots it in each case. Prints the UDID that it prints, then the steps in their order.
+ready() {
+  printf '%s\n' "$1" >"$work/state"
+  : >"$work/steps"
+  # shellcheck disable=SC2016 # expanded by the inner shell
+  udid="$(STATE="$work/state" STEPS="$work/steps" BOOT_WORKS="$2" run '
+    IOS_SIM_PHONE_NAME=ngterm-phone IOS_SIM_TABLET_NAME=ngterm-tablet IOS_SIM_PHONE=phone IOS_SIM_TABLET=tablet
+    BOOT_SECONDS=1 COULD_NOT=()
+    step() { echo "$1" >>"$STEPS"; }
+    find_xcode() { echo /xcode; }
+    wait_for_simulator_service() { :; }
+    runtime_installed() { :; }
+    ensure_simulator() { :; }
+    simulator_udid() { echo "U${2:+ $(cat "$STATE")}"; }
+    boot_steps() { cat; }
+    skip_wallpaper_work() { step wallpaper; }
+    quiet_simulator() { step quiet; }
+    settle_after_boot() { step settle; }
+    simctl_bounded() {
+      case "$2" in
+        boot) step boot; ((BOOT_WORKS)) && echo Booted >"$STATE" ;;
+        bootstatus) step bootstatus; echo Booted >"$STATE" ;;
+      esac
+    }
+    ready_simulator ngterm-tablet' 2>/dev/null)"
+  echo "$udid: $(tr '\n' ' ' <"$work/steps")"
+}
+
+# a boot of a shut-down simulator turns off the wallpaper work first, and the Mac settles after it
+out="$(ready Shutdown 1)"
+[[ "$out" == "U: wallpaper boot quiet bootstatus quiet settle " ]] || fail "a boot settles after it: $out"
+# a boot call that fails while bootstatus boots the simulator still settles
+out="$(ready Shutdown 0)"
+[[ "$out" == "U: wallpaper boot bootstatus quiet settle " ]] || fail "a boot by bootstatus settles: $out"
+# a simulator that is up already does not wait
+out="$(ready Booted 0)"
+[[ "$out" == "U: wallpaper boot bootstatus quiet " ]] || fail "a simulator that is up does not settle: $out"
 
 if ((failures)); then
   echo "test-setup-ios.sh: $failures failed" >&2

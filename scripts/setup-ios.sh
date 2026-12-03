@@ -43,6 +43,11 @@
 #                                       (QUIET_SERVICES) while it boots and again once it is up, then print its UDID
 #                                       (build-ios.sh, ios-sim-runner.sh and test-ios-e2e.sh call it right before
 #                                       each test run).
+#                                       Before the boot of a shut-down simulator it writes PosterBoard's preferences
+#                                       that turn off its wallpaper work (POSTERBOARD_PY). After a boot that this run
+#                                       made, it waits until the Mac's CPUs are IOS_SIM_IDLE_PERCENT (10) idle for
+#                                       IOS_SIM_IDLE_QUIET_SECONDS (15) in a row, for up to IOS_SIM_IDLE_SECONDS
+#                                       (300); a wait that runs out only says so.
 #                                       It prints how long the boot took. A boot that fails, or whose wait is not
 #                                       done 15 minutes after the boot call and the quieting (IOS_SIM_BOOT_SECONDS sets
 #                                       another limit), prints the simulators' state and the Mac's load, and the
@@ -305,11 +310,12 @@ BOOTED_HERE=0
 boot_simulator() {
   local name="$1" udid="$2" start=$SECONDS status=0
   echo "simulator $name ($udid): booting" >&2
+  # set from the state before the boot: `bootstatus -b` boots the simulator also when the boot call fails or runs out
+  [[ "$(simulator_udid "$name" --state)" == "$udid Booted" ]] || BOOTED_HERE=1
+  skip_wallpaper_work "$name" "$udid"
   # quieted while the boot migrates its data, before SpringBoard starts the widgets: after that the burst holds up each
   # spawn for minutes and stood a CI Mac still for 243 s, long enough for the runner to lose its job (run 45969582599)
-  skip_wallpaper_work "$name" "$udid"
   if simctl_bounded "$SIMCTL_SECONDS" boot "$udid" >/dev/null 2>&1; then
-    BOOTED_HERE=1
     quiet_simulator "$name" "$udid"
   fi
   simctl_bounded "$BOOT_SECONDS" bootstatus "$udid" -b | boot_steps >&2 || status=$?
