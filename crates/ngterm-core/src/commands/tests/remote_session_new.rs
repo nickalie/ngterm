@@ -32,20 +32,33 @@ const NOTES: &str = "9A2B3C4D-0000-4000-8000-000000000002";
 #[derive(Default)]
 struct Scripted {
     results: Mutex<VecDeque<RemoteCommandResult>>,
-    lines: Mutex<Vec<String>>,
+    calls: Mutex<Vec<Vec<String>>>,
 }
 
 impl Scripted {
     fn new(results: Vec<RemoteCommandResult>) -> Arc<Self> {
         Arc::new(Self {
             results: Mutex::new(results.into()),
-            lines: Mutex::default(),
+            calls: Mutex::default(),
         })
     }
 
     /// The remote line of every call, in order.
     fn lines(&self) -> Vec<String> {
-        self.lines.lock().unwrap().clone()
+        let calls = self.calls.lock().unwrap();
+        calls
+            .iter()
+            .map(|argv| argv.last().cloned().unwrap_or_default())
+            .collect()
+    }
+
+    /// Whether any call went to ssh destination `host`.
+    fn reached(&self, host: &str) -> bool {
+        self.calls
+            .lock()
+            .unwrap()
+            .iter()
+            .any(|argv| argv.iter().any(|word| word == host))
     }
 
     fn creates(&self) -> Vec<String> {
@@ -58,10 +71,7 @@ impl Scripted {
 
 impl RemoteCommandRunner for Scripted {
     fn run(&self, argv: &[String], _deadline: Duration) -> RemoteCommandResult {
-        self.lines
-            .lock()
-            .unwrap()
-            .push(argv.last().cloned().unwrap_or_default());
+        self.calls.lock().unwrap().push(argv.to_vec());
         self.results
             .lock()
             .unwrap()
@@ -519,10 +529,11 @@ fn a_new_remote_session_is_refused_in_a_remote_window_before_anything_is_sent() 
         error(&response),
         "session.remote.new is not available in a remote window"
     );
+    std::thread::sleep(Duration::from_millis(100));
     assert!(
-        viewer.runner.lines().iter().all(|line| !line.contains("version")),
+        !viewer.runner.reached("buildbox"),
         "{:?}",
-        viewer.runner.lines()
+        viewer.runner.calls.lock().unwrap()
     );
 }
 
@@ -688,20 +699,27 @@ fn a_new_remote_session_in_a_remote_window_or_with_no_remotes_does_nothing() {
     assert!(none.pending().is_none());
     assert_eq!(none.fixture.core.remote_wake(), None);
 
-    let mut remote = Viewer::with_remotes(Some("studio\nmini\n"), vec![server()]);
-    let mirrored = remote.fixture.core.show_remote_window("box");
-    remote.perform(mirrored);
-    assert!(
-        remote
-            .fixture
-            .core
-            .modal_slot(mirrored)
-            .and_then(|slot| slot.pending())
-            .is_none()
-    );
-    assert!(
-        remote.runner.lines().iter().all(|line| !line.contains("version")),
-        "{:?}",
-        remote.runner.lines()
-    );
+    // the mirrored window's own catalog may ask "box" its version; New Remote Session must reach no configured remote
+    for remotes in ["studio\n", "studio\nmini\n"] {
+        let mut remote = Viewer::with_remotes(Some(remotes), vec![server()]);
+        let mirrored = remote.fixture.core.show_remote_window("box");
+        let store = remote.fixture.core.library_mut().store_mut(mirrored).unwrap();
+        store.add_workspace("work");
+        remote.fixture.core.commit();
+        remote.perform(mirrored);
+        assert!(
+            remote
+                .fixture
+                .core
+                .modal_slot(mirrored)
+                .and_then(|slot| slot.pending())
+                .is_none()
+        );
+        std::thread::sleep(Duration::from_millis(100));
+        assert!(
+            !remote.runner.reached("studio") && !remote.runner.reached("mini"),
+            "{:?}",
+            remote.runner.calls.lock().unwrap()
+        );
+    }
 }
