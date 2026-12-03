@@ -399,3 +399,21 @@ fn an_unsubscribed_viewer_gets_nothing_more() {
     assert_eq!(kept.deltas().len(), 1);
     assert_eq!(hub.subscriber_count(), 1);
 }
+
+/// Upstream's `endOriginCatalog`: every subscriber gets the refusal as its last frame and is dropped.
+#[test]
+fn a_refusal_to_all_is_each_subscribers_last_frame() {
+    let (mut hub, _) = hub();
+    let (_, first) = subscribe(&mut hub, &[], None);
+    let (_, second) = subscribe(&mut hub, &[], None);
+    hub.refuse_all("window main is closed on box", false);
+    let refused = CatalogFrame::Refused {
+        reason: "window main is closed on box".to_owned(),
+        r#final: false,
+    };
+    for received in [first, second] {
+        assert_eq!(received.last(), Some(refused.clone()));
+        assert_eq!(*received.closed.borrow(), [CloseReason::Refused]);
+    }
+    assert_eq!(hub.subscriber_count(), 0);
+}

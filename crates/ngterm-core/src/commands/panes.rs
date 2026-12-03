@@ -182,6 +182,7 @@ impl Core {
         if let PaneReport::Title(title) = report
             && let Some(notice) = crate::live::lead::LeadNotice::parse(title)
         {
+            self.origin_pane_attached();
             return self.lead_reported(session, token, &notice);
         }
         // a remote pane's attach wrapper reports a lost connection the same way

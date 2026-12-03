@@ -28,7 +28,7 @@ use ngterm_core::remote::page_serve::{self, BridgeReply, PageChannel, PageServeS
 use ngterm_core::sidebar_actions::SidebarAction;
 use ngterm_core::{CommitTimers, ControlError, Core, Dispatched, PaneReport, PaneSpawn, Resume};
 use ngterm_host::MainLoop;
-use ngterm_proto::command::{LiveCmd, SessionCmd};
+use ngterm_proto::command::{CatalogCmd, LiveCmd, SessionCmd};
 use ngterm_proto::{Command, Request};
 use ngterm_server::{LineStream, LineStreamLimits, LineStreamOwner, Reply, ReplySender};
 use uuid::Uuid;
@@ -67,6 +67,20 @@ const PRESENTATION_LIMITS: LineStreamLimits = LineStreamLimits {
     max_pending_lines: ngterm_core::remote::frames::MAX_PENDING_FRAMES,
     write_timeout: ngterm_core::remote::WRITE_TIMEOUT,
 };
+
+/// The bounds of a viewer's catalog stream of a window (upstream's `CatalogStream.limits`).
+const CATALOG_LIMITS: LineStreamLimits = LineStreamLimits {
+    max_line_bytes: ngterm_core::remote::frames::MAX_FRAME_BYTES,
+    max_pending_lines: ngterm_core::remote::frames::MAX_PENDING_FRAMES,
+    write_timeout: ngterm_core::catalog::WRITE_TIMEOUT,
+};
+
+/// The stream heartbeats armed on the loop, each re-arming itself while its streams are up.
+#[derive(Default)]
+struct Heartbeats {
+    presentation: bool,
+    catalog: bool,
+}
 
 /// The bounds of a page channel (upstream's `pageServeLimits`).
 const PAGE_SERVE_LIMITS: LineStreamLimits = LineStreamLimits {
@@ -260,8 +274,8 @@ pub struct AppState {
     key_window: Option<Uuid>,
     /// What [`AppState::take_frontend_work`] hands the frontend next.
     frontend: FrontendWork,
-    /// The presentation heartbeat is armed on the loop.
-    heartbeat_armed: bool,
+    /// Which stream heartbeats are armed on the loop.
+    heartbeats: Heartbeats,
     /// The remote tick (the attached rows' clients, reconnects and attaches) is armed on the loop.
     remote_tick_armed: bool,
     /// Panes the core seeded at their ask, waiting for the frontend to hand them the seed.
@@ -327,7 +341,7 @@ impl AppState {
             landing: Landing::Sync,
             key_window: None,
             frontend: FrontendWork::default(),
-            heartbeat_armed: false,
+            heartbeats: Heartbeats::default(),
             remote_tick_armed: false,
             seeded: Vec::new(),
             link_directories: std::collections::HashMap::new(),
@@ -854,6 +868,9 @@ impl AppState {
             Dispatched::Done(response) if request.cmd == Command::Live(LiveCmd::Present) && response.ok => {
                 self.presentation_stream(response)
             }
+            Dispatched::Done(response) if request.cmd == Command::Catalog(CatalogCmd::Subscribe) && response.ok => {
+                self.catalog_stream(response)
+            }
             Dispatched::Done(response)
                 if request.cmd == Command::Session(SessionCmd::OverlayPageServe) && response.ok =>
             {
@@ -970,10 +987,69 @@ impl AppState {
         self.arm_presentation_heartbeat();
         let owner = LineStreamOwner::new(
             stream,
-            presentation_reader(self.poster.clone(), serial),
+            gated_reader(self.poster.clone(), serial, Core::presentation_line),
             presentation_closer(self.poster.clone(), serial),
         );
         Reply::streaming(response, Box::new(owner))
+    }
+
+    /// The answer to an accepted `catalog.subscribe`, which keeps the connection (upstream's `adoptCatalogStream`): a
+    /// viewer's stream of one window's catalog, its lines and close reported back as main-loop tasks, closed without a
+    /// hello in time.
+    fn catalog_stream(&mut self, response: ngterm_proto::Response) -> Reply {
+        let stream = LineStream::new(CATALOG_LIMITS);
+        let serial = self.core.adopt_catalog_stream(Box::new(StreamLines(stream.clone())));
+        if let Some(main_loop) = self.poster.upgrade() {
+            let deadline = Box::new(move |state: &mut Self| {
+                if !state.quitting {
+                    state.core.catalog_hello_deadline(serial);
+                }
+            });
+            if main_loop
+                .post_after(ngterm_core::catalog::HELLO_DEADLINE, deadline)
+                .is_err()
+            {
+                tracing::debug!("catalog hello deadline dropped: the loop is closed");
+            }
+        }
+        self.arm_catalog_heartbeat();
+        let closes = self.poster.clone();
+        let owner = LineStreamOwner::new(
+            stream,
+            gated_reader(self.poster.clone(), serial, Core::catalog_line),
+            move || {
+                post(&closes, move |state: &mut Self| {
+                    if !state.quitting {
+                        state.core.catalog_closed(serial);
+                        state.settle();
+                    }
+                });
+            },
+        );
+        Reply::streaming(response, Box::new(owner))
+    }
+
+    /// Arms the catalog heartbeat unless it is armed (upstream's `startCatalogHeartbeat`); it re-arms itself while a
+    /// stream is up.
+    fn arm_catalog_heartbeat(&mut self) {
+        if self.heartbeats.catalog {
+            return;
+        }
+        let Some(main_loop) = self.poster.upgrade() else {
+            return;
+        };
+        let task = Box::new(|state: &mut Self| {
+            state.heartbeats.catalog = false;
+            if !state.quitting && state.core.catalog_heartbeat() {
+                state.arm_catalog_heartbeat();
+            }
+        });
+        if main_loop
+            .post_after(ngterm_core::catalog::HEARTBEAT_INTERVAL, task)
+            .is_ok()
+        {
+            self.heartbeats.catalog = true;
+        }
     }
 
     /// The answer to an admitted page claim, which keeps the connection (upstream's `adoptPageServeStream`): the
@@ -1085,14 +1161,14 @@ impl AppState {
     /// Arms the presentation heartbeat unless it is armed (upstream's `startPresentationHeartbeat`); it re-arms itself
     /// while a stream is up.
     fn arm_presentation_heartbeat(&mut self) {
-        if self.heartbeat_armed {
+        if self.heartbeats.presentation {
             return;
         }
         let Some(main_loop) = self.poster.upgrade() else {
             return;
         };
         let task = Box::new(|state: &mut Self| {
-            state.heartbeat_armed = false;
+            state.heartbeats.presentation = false;
             if state.quitting {
                 return;
             }
@@ -1106,7 +1182,7 @@ impl AppState {
             .post_after(ngterm_core::remote::HEARTBEAT_INTERVAL, task)
             .is_ok()
         {
-            self.heartbeat_armed = true;
+            self.heartbeats.presentation = true;
         }
     }
 
@@ -1184,6 +1260,7 @@ impl AppState {
             tracing::error!("the quit save did not write everything");
         }
         self.core.shutdown_presentation_streams();
+        self.core.shutdown_catalog_streams();
         self.core.shutdown_remote_presentations();
         self.quitting = true;
     }
@@ -1430,15 +1507,20 @@ fn result_id(response: &ngterm_proto::Response) -> Option<String> {
         .map(str::to_owned)
 }
 
-/// A presentation stream's line handler: each line is a main-loop task, at most `INBOUND_LIMIT` waiting at once.
-fn presentation_reader(poster: Poster, serial: u64) -> impl FnMut(Vec<u8>) + Send + 'static {
+/// A presentation or catalog stream's line handler: each line a main-loop task that hands it to `handle`, at most
+/// `INBOUND_LIMIT` waiting at once.
+fn gated_reader(
+    poster: Poster,
+    serial: u64,
+    handle: fn(&mut Core, u64, &[u8]),
+) -> impl FnMut(Vec<u8>) + Send + 'static {
     let gate = InboundGate::new(ngterm_core::remote::INBOUND_LIMIT);
     move |line| {
         gate.acquire();
         let released = gate.clone();
         let task = move |state: &mut AppState| {
             if !state.quitting {
-                state.core.presentation_line(serial, &line);
+                handle(&mut state.core, serial, &line);
                 state.settle();
             }
             released.release();

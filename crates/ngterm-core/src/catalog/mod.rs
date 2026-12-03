@@ -83,6 +83,21 @@ impl CatalogSink for ChannelSink {
         tracing::info!(?reason, "closing a catalog stream");
         self.0.shutdown();
     }
+
+    fn offer_final(&self, frame: &CatalogFrame) -> bool {
+        tracing::info!("refusing a catalog stream");
+        match frames::encode(frame) {
+            Ok(mut line) => {
+                line.pop();
+                self.0.send_final(line)
+            }
+            Err(error) => {
+                tracing::error!(%error, "closing a catalog stream on an unsendable frame");
+                self.0.shutdown();
+                false
+            }
+        }
+    }
 }
 
 /// What a served catalog keeps.

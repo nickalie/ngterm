@@ -15,6 +15,12 @@ pub trait CatalogSink {
     /// `false` when the consumer's queue is full, which the hub treats as a stalled subscriber.
     fn offer(&self, frame: &CatalogFrame) -> bool;
     fn close(&self, reason: CloseReason);
+    /// Offers `frame` as the subscriber's last, closing it once the frame is written.
+    fn offer_final(&self, frame: &CatalogFrame) -> bool {
+        let sent = self.offer(frame);
+        self.close(CloseReason::Refused);
+        sent
+    }
 }
 
 /// Why the hub dropped a subscriber.
@@ -261,11 +267,8 @@ impl CatalogHub {
             reason: reason.to_owned(),
             r#final,
         };
-        let ids: Vec<SubscriberId> = self.subscribers.keys().copied().collect();
-        for id in ids {
-            if self.send(&frame, id) {
-                self.drop_subscriber(id, CloseReason::Refused);
-            }
+        for (_, subscriber) in std::mem::take(&mut self.subscribers) {
+            subscriber.sink.offer_final(&frame);
         }
     }
 

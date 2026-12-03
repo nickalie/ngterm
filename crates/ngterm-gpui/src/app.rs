@@ -284,6 +284,8 @@ fn start(cx: &mut App, launch: Launch, main_loop: Arc<GpuiMainLoop<AppState>>, p
     core.set_menu_reader(windows.menu_reader());
     // the HTML overlays: the core's page host, their engine's event pump, and the terminals' colors they are drawn in
     crate::html_overlay::install(&mut core, paths::state_dir(&ProcessEnv), poster.clone());
+    let host = ngterm_term::pwd::local_hostname().unwrap_or_else(|| "this machine".to_owned());
+    core.serve_origin_windows(host, Some(&paths::state_dir(&ProcessEnv)));
     crate::html_overlay::init(cx);
     crate::html_overlay::refresh_themes(&crate::html_overlay::colors_of(&windows.env().config()), cx);
     let welcome_due = FirstRunWelcome::is_due(core.settings().welcome_shown, had_prior_state);

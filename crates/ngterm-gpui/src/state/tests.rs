@@ -1801,7 +1801,7 @@ fn a_closed_loop_releases_deferred_replies_and_inbound_stream_capacity() {
         ngterm_proto::Response::from(ControlError::ShuttingDown)
     );
     // a line the loop refused frees its place at once: one more than the limit gets through without blocking
-    let mut reader = presentation_reader(state.poster.clone(), 1);
+    let mut reader = gated_reader(state.poster.clone(), 1, Core::presentation_line);
     let (done, finished) = std::sync::mpsc::channel();
     std::thread::spawn(move || {
         for _ in 0..=ngterm_core::remote::INBOUND_LIMIT {
@@ -1823,7 +1823,7 @@ fn presentation_lines_and_closes_are_main_loop_work_and_stand_down_after_quit() 
     let serial = state
         .core
         .adopt_presentation_stream(&session.to_string(), Box::new(viewer.clone()));
-    presentation_reader(state.poster.clone(), serial)(hello.to_vec());
+    gated_reader(state.poster.clone(), serial, Core::presentation_line)(hello.to_vec());
     assert!(viewer.0.borrow().is_empty(), "the line waits for the loop");
     let posted = main_loop.take();
     assert_eq!(posted.len(), 1);
@@ -1844,7 +1844,7 @@ fn presentation_lines_and_closes_are_main_loop_work_and_stand_down_after_quit() 
         .adopt_presentation_stream(&session.to_string(), Box::new(late.clone()));
     state.save_on_quit();
     // every line is answered by the loop's release, so more than the limit never blocks the reader
-    let mut reader = presentation_reader(state.poster.clone(), serial);
+    let mut reader = gated_reader(state.poster.clone(), serial, Core::presentation_line);
     for _ in 0..=ngterm_core::remote::INBOUND_LIMIT {
         reader(hello.to_vec());
         for (_, task) in main_loop.take() {
@@ -1973,7 +1973,7 @@ fn presentation_deadlines_and_heartbeats_stop_after_the_last_stream_or_quit() {
     heartbeat(&mut state);
     let rearmed = main_loop.take();
     assert!(heartbeat_posted(&rearmed), "the heartbeat re-arms while a stream is up");
-    assert!(state.heartbeat_armed);
+    assert!(state.heartbeats.presentation);
 
     // a viewer that sends no hello is closed at its deadline
     let (server, mut peer) = ngterm_server::endpoint::pair().unwrap();
@@ -1993,7 +1993,7 @@ fn presentation_deadlines_and_heartbeats_stop_after_the_last_stream_or_quit() {
         !heartbeat_posted(&main_loop.take()),
         "no stream is left to keep the heartbeat"
     );
-    assert!(!state.heartbeat_armed);
+    assert!(!state.heartbeats.presentation);
 
     // the quit stops the heartbeat while the stream it closed waits for its close
     let (owner, _, heartbeat) = present(&mut state, &main_loop, session);
@@ -2001,7 +2001,7 @@ fn presentation_deadlines_and_heartbeats_stop_after_the_last_stream_or_quit() {
     assert!(state.core.has_presentation_streams());
     heartbeat(&mut state);
     assert!(main_loop.take().is_empty());
-    assert!(!state.heartbeat_armed);
+    assert!(!state.heartbeats.presentation);
     owner.abandon();
 }
 
@@ -3696,4 +3696,51 @@ fn a_remote_close_lands_the_detach_or_terminate_question_once() {
     assert_eq!(ask.terminate, SidebarAction::CloseSessions(vec![row]));
     assert!(state.take_frontend_work().actions.is_empty());
     assert!(state.core.library().store(window).unwrap().session(row).is_some());
+}
+
+#[test]
+fn a_window_catalog_stream_reads_the_hello_and_refuses_it_without_live_sessions() {
+    use std::io::{BufRead as _, Write as _};
+    let (mut state, window, _) = state_with_terminal();
+    state.core.serve_origin_windows("box".to_owned(), None);
+    let (main_loop, _held) = record(&mut state);
+    let mut reply = state.handle_request(&Request::new(Command::Catalog(CatalogCmd::Subscribe)));
+    assert!(reply.response.ok, "{:?}", reply.response);
+    let owner = reply.stream.take().expect("catalog.subscribe owns the connection");
+    let delays: Vec<_> = main_loop.take().into_iter().map(|(delay, _)| delay).collect();
+    assert!(
+        delays.contains(&Some(ngterm_core::catalog::HELLO_DEADLINE)),
+        "{delays:?}"
+    );
+    assert!(state.heartbeats.catalog);
+
+    let (server, mut peer) = ngterm_server::endpoint::pair().unwrap();
+    peer.set_read_timeout(Some(Duration::from_secs(5))).unwrap();
+    let worker = std::thread::spawn(move || owner.adopt(server, Vec::new()));
+    let hello = format!("{{\"kind\":\"hello\",\"hello\":{{\"version\":1,\"window\":\"{window}\"}}}}\n");
+    peer.write_all(hello.as_bytes()).unwrap();
+    let deadline = Instant::now() + Duration::from_secs(5);
+    while !main_loop.take().into_iter().fold(false, |ran, (delay, task)| {
+        if delay.is_none() {
+            task(&mut state);
+            return true;
+        }
+        ran
+    }) {
+        assert!(Instant::now() < deadline, "the hello was not posted");
+        std::thread::yield_now();
+    }
+    let mut line = String::new();
+    std::io::BufReader::new(peer.try_clone().unwrap())
+        .read_line(&mut line)
+        .unwrap();
+    let frame: serde_json::Value = serde_json::from_str(&line).unwrap();
+    assert_eq!(frame["kind"], "refused", "{frame}");
+    assert_eq!(
+        frame["reason"],
+        "box does not run Live sessions, which a remote window needs"
+    );
+    assert_eq!(frame["final"], true);
+    drop(peer);
+    worker.join().unwrap();
 }

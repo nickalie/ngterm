@@ -362,6 +362,14 @@ impl Core {
         true
     }
 
+    /// A pane attached to its live session, which a served window's catalog lists once it runs (upstream's
+    /// `paneSignature` holding each pane's attachment): the next refresh rereads the panes.
+    pub(crate) fn origin_pane_attached(&mut self) {
+        if let Some(origin) = self.catalog.origin.as_mut() {
+            origin.signatures.clear();
+        }
+    }
+
     /// Each served window's panes, scratches included.
     fn origin_signatures(&self) -> BTreeMap<Uuid, BTreeSet<Uuid>> {
         self.catalog
@@ -511,8 +519,7 @@ impl Core {
                     reason: self.origin_refusal(&refusal),
                     r#final: refusal.is_final(),
                 };
-                ChannelSink(Rc::clone(channel)).offer(&frame);
-                channel.shutdown();
+                ChannelSink(Rc::clone(channel)).offer_final(&frame);
                 return;
             }
         };

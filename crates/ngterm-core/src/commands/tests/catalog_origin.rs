@@ -12,9 +12,11 @@ use super::catalog_receipts::receipt_of;
 use super::catalog_served::{Wire, adopt, entry};
 use super::live::{Live, live_with};
 use super::{answered_id, args, wire};
-use crate::catalog::frames::{CatalogFrame, Lifecycle};
+use crate::catalog::frames::{CatalogChange, CatalogFrame, Lifecycle};
 use crate::catalog::operations::outcome;
+use crate::commands::panes::PaneReport;
 use crate::live::daemon_name;
+use crate::live::lead::LeadNotice;
 use crate::persist::RestoreMode;
 
 const HOST: &str = "box";
@@ -96,14 +98,24 @@ fn a_hello_for_a_window_gets_its_catalog_and_a_row_once_its_pane_runs() {
     assert!(snapshot.session(waiting).is_none());
 
     let pane = live.fixture.store().session(waiting).unwrap().pane_identity;
-    run(&live, pane);
-    live.fixture.core.read_origin_evidence();
+    let added = |stream: &Wire| {
+        stream.frames().iter().any(|frame| {
+            matches!(frame, CatalogFrame::Delta { change: CatalogChange::SessionAdded { session, .. }, .. }
+                if session.fields.id == waiting)
+        })
+    };
     let _ = live.fixture.core.commit();
-    assert!(stream.frames().iter().any(|frame| matches!(
-        frame,
-        CatalogFrame::Delta { change: crate::catalog::frames::CatalogChange::SessionAdded { session, .. }, .. }
-            if session.fields.id == waiting
-    )));
+    run(&live, pane);
+    let _ = live.fixture.core.commit();
+    assert!(!added(&stream), "nothing told the origin the pane runs");
+    // the pane's attach reports its lead, which rereads the panes
+    let attach = format!("{}nonce:follower:1", LeadNotice::PREFIX);
+    let _ = live
+        .fixture
+        .core
+        .report_pane(waiting, "token", &PaneReport::Title(attach));
+    let _ = live.fixture.core.commit();
+    assert!(added(&stream));
 }
 
 /// Upstream's `aHeldPaneStillCountsAsTheRowsPane`: a listed row whose panes stop keeps them, held, and ends.
