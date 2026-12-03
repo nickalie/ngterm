@@ -1567,7 +1567,8 @@ FILE --js --chromeless --size-percent N`; Enter closes it through the page bridg
 ## remote server
 
 A remote window mirrors ngterm-headless's catalog on a host (docs: ngterm.com/docs#remote-server). The
-window commands run on the desktop; `catalog` is served only by ngterm-headless.
+window commands run on the desktop; `catalog` is served by ngterm-headless, and by a desktop app in Live sessions
+mode for each of its windows.
 
 - `window remote open HOST`: open a window mirroring HOST's ngterm-headless (an ssh destination), or raise
   the one already showing it; prints the window id. The window's node in `tree` and `window list` carries
@@ -1585,14 +1586,20 @@ window commands run on the desktop; `catalog` is served only by ngterm-headless.
   `remote.detachedSessions` / `detachedWorkspaces` list it (`active` and an ended session are refused;
   `session close` removes an ended one).
 - `catalog subscribe`: the stream a remote window runs over ssh; not for use by hand.
-- `catalog op OPID [--epoch E --rev N]`: what became of an operation id: `applied` (with its revision),
+- `catalog op OPID [--epoch E --rev N] [--window W]`: what became of an operation id (on a desktop app, in window
+  W): `applied` (with its revision),
   `noop`, `refused` (with the error), `fenced` or `unknown`; an id the server does not hold is recorded so
   the command is refused if it arrives later.
 - Operation ids: the session and workspace structure commands, and `session overlay open` with `--page` or
   `--companion` (`--op-id requires --companion or --page` otherwise), take `--op-id ID --epoch E`; the server keeps
   the last 512 receipts, so the same id within them is not run twice, and answers `result.receipt` `{opID, epoch, outcome, rev?, error?}`; `--expect-panes ID,ID` and `session
-  scratch --expect-scratch ID|none` refuse a target that changed; all need `--op-id`. A desktop app refuses an
-  operation id.
+  scratch --expect-scratch ID|none` refuse a target that changed; all need `--op-id`. A desktop app in Live
+  sessions mode takes them for the window `--window` names by full id: the command runs in that window, never
+  selects or focuses there, and is refused when it names a row or workspace of another window, a row attached from
+  another host, or no target (`the request names no window on HOST` without a window). Without Live sessions it
+  refuses them (`HOST does not run Live sessions, which a remote window needs`). Its `window list` and `tree` report
+  `catalogViewers` on a window other machines mirror, omitted at none, and `version` reports `macCatalog` with
+  `live`.
 - On ngterm-headless: one window (the catalog, `--window` takes its id or `active`); `NAME is not available on
   ngterm-headless` for every command it does not serve (window mutations, sidebar, font, theme, keymap, quick,
   dashboard, zoom and more; `window list` and the presenter bridges `live present`, `run-job`, `page-serve` and
@@ -2761,7 +2768,8 @@ row per entry with the full id. This is the read-back for `open` and `clear`. A 
 with no id. The session returns under its original id. It goes to `--window` or the frontmost window,
 unless another window already holds its session or workspace; the window is not raised. Returns
 `result.recentOpen`: `item` (the entry, as `list` shows it), `window` (where it went) and `complete`,
-false when the entry is still in the list afterwards. An unknown or closed `--window` fails before
+false when the entry is still in the list afterwards; a desktop app answering a remote window's operation adds
+`restored`, every row the open brought back. An unknown or closed `--window` fails before
 anything is restored. Errors: `no recently closed items`, `no such recent item: ID`, ambiguous prefix.
 A lone companion comes back under its parent, reopening the parent's entry (or the removed workspace
 holding the parent) first when the parent is not open; when the parent is neither open nor in Recent
