@@ -568,8 +568,7 @@ SUBCOMMANDS:
   recent                  Recently closed sessions and workspaces (File > Open
                           Recent).
   live                    Inspect and manage the daemons behind live sessions.
-  catalog                 Carry ngterm-headless's catalog to a remote window on
-                          a Mac.
+  catalog                 Carry a catalog to a remote window.
   terminfo                The terminal's terminfo entry on other hosts.
   paste                   Files pasted into a pane whose program runs on this
                           host.
@@ -1690,8 +1689,8 @@ OPTIONS:
   --json                  Print the raw JSON response.
   --window <window>       Target window id, unique prefix, or 'active'
                           (defaults to the frontmost).
-  --op-id <op-id>         Operation id ngterm-headless keeps a receipt under;
-                          needs --epoch.
+  --op-id <op-id>         Operation id the catalog's host keeps a receipt
+                          under; needs --epoch.
   --epoch <epoch>         The catalog epoch the operation was decided at; needs
                           --op-id.
   --expect-panes <expect-panes>
@@ -1718,8 +1717,8 @@ OPTIONS:
   --json                  Print the raw JSON response.
   --window <window>       Target window id, unique prefix, or 'active'
                           (defaults to the frontmost).
-  --op-id <op-id>         Operation id ngterm-headless keeps a receipt under;
-                          needs --epoch.
+  --op-id <op-id>         Operation id the catalog's host keeps a receipt
+                          under; needs --epoch.
   --epoch <epoch>         The catalog epoch the operation was decided at; needs
                           --op-id.
   --expect-panes <expect-panes>
@@ -1747,8 +1746,8 @@ OPTIONS:
   --json                  Print the raw JSON response.
   --window <window>       Target window id, unique prefix, or 'active'
                           (defaults to the frontmost).
-  --op-id <op-id>         Operation id ngterm-headless keeps a receipt under;
-                          needs --epoch.
+  --op-id <op-id>         Operation id the catalog's host keeps a receipt
+                          under; needs --epoch.
   --epoch <epoch>         The catalog epoch the operation was decided at; needs
                           --op-id.
   --expect-panes <expect-panes>
@@ -1808,8 +1807,8 @@ OPTIONS:
   --json                  Print the raw JSON response.
   --window <window>       Target window id, unique prefix, or 'active'
                           (defaults to the frontmost).
-  --op-id <op-id>         Operation id ngterm-headless keeps a receipt under;
-                          needs --epoch.
+  --op-id <op-id>         Operation id the catalog's host keeps a receipt
+                          under; needs --epoch.
   --epoch <epoch>         The catalog epoch the operation was decided at; needs
                           --op-id.
   --expect-panes <expect-panes>
@@ -1868,8 +1867,8 @@ OPTIONS:
   --json                  Print the raw JSON response.
   --window <window>       Target window id, unique prefix, or 'active'
                           (defaults to the frontmost).
-  --op-id <op-id>         Operation id ngterm-headless keeps a receipt under;
-                          needs --epoch.
+  --op-id <op-id>         Operation id the catalog's host keeps a receipt
+                          under; needs --epoch.
   --epoch <epoch>         The catalog epoch the operation was decided at; needs
                           --op-id.
   --expect-panes <expect-panes>
@@ -2037,8 +2036,8 @@ OPTIONS:
   --json                  Print the raw JSON response.
   --window <window>       Target window id, unique prefix, or 'active'
                           (defaults to the frontmost).
-  --op-id <op-id>         Operation id ngterm-headless keeps a receipt under;
-                          needs --epoch.
+  --op-id <op-id>         Operation id the catalog's host keeps a receipt
+                          under; needs --epoch.
   --epoch <epoch>         The catalog epoch the operation was decided at; needs
                           --op-id.
   --expect-panes <expect-panes>
@@ -2106,8 +2105,8 @@ OPTIONS:
   --json                  Print the raw JSON response.
   --window <window>       Target window id, unique prefix, or 'active'
                           (defaults to the frontmost).
-  --op-id <op-id>         Operation id ngterm-headless keeps a receipt under;
-                          needs --epoch.
+  --op-id <op-id>         Operation id the catalog's host keeps a receipt
+                          under; needs --epoch.
   --epoch <epoch>         The catalog epoch the operation was decided at; needs
                           --op-id.
   --expect-panes <expect-panes>
@@ -2578,8 +2577,8 @@ OPTIONS:
   --json                  Print the raw JSON response.
   --window <window>       Target window id, unique prefix, or 'active'
                           (defaults to the frontmost).
-  --op-id <op-id>         Operation id ngterm-headless keeps a receipt under;
-                          needs --epoch.
+  --op-id <op-id>         Operation id the catalog's host keeps a receipt
+                          under; needs --epoch.
   --epoch <epoch>         The catalog epoch the operation was decided at; needs
                           --op-id.
   --expect-panes <expect-panes>
@@ -2810,8 +2809,8 @@ OPTIONS:
   --json                  Print the raw JSON response.
   --window <window>       Target window id, unique prefix, or 'active'
                           (defaults to the frontmost).
-  --op-id <op-id>         Operation id ngterm-headless keeps a receipt under;
-                          needs --epoch.
+  --op-id <op-id>         Operation id the catalog's host keeps a receipt
+                          under; needs --epoch.
   --epoch <epoch>         The catalog epoch the operation was decided at; needs
                           --op-id.
   --expect-panes <expect-panes>

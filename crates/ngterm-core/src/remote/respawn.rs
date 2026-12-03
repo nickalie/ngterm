@@ -291,6 +291,7 @@ impl Core {
 
     /// Counts a new shell under `daemon`'s name for `session` and tells the session's viewers.
     pub(crate) fn publish_respawn(&mut self, session: Uuid, daemon: String) {
+        self.origin_pane_confirmed(&daemon);
         let counts = self.remote.respawns.generations.entry(session).or_default();
         let generation = counts.get(&daemon).copied().unwrap_or_default() + 1;
         counts.insert(daemon.clone(), generation);

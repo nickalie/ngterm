@@ -1,21 +1,21 @@
-//! `ngtermctl catalog ...` (`agtermctlKit/CatalogCommands.swift` `Catalog`): the headless server's catalog stream and
-//! what became of an operation id, and [`OperationOptions`], the operation id a structural command carries. Only
-//! `ngterm-headless` serves these; an app with windows refuses them.
+//! `ngtermctl catalog ...` (`agtermctlKit/CatalogCommands.swift` `Catalog`): a catalog stream and what became of an
+//! operation id, and [`OperationOptions`], the operation id a structural command carries. `ngterm-headless` serves one
+//! catalog, and a desktop app in Live sessions mode one per window.
 
 use ngterm_core::paths::Env;
 use ngterm_core::persist::parse_uuid_string;
 use ngterm_proto::command::CatalogCmd;
 use ngterm_proto::{Args, CatalogReceipt, Command, Request};
 
-use crate::{BasicOptions, Failure, RequestCommand};
+use crate::{BasicOptions, ClientOptions, Failure, RequestCommand};
 
 /// A structural command's operation id and the catalog epoch it was decided at (upstream's `OperationOptions`), so
-/// the server runs it at most once and answers with a receipt.
+/// the catalog's host runs it at most once and answers with a receipt.
 #[derive(Debug, Default, clap::Args)]
 pub struct OperationOptions {
     #[arg(
         long = "op-id",
-        help = "Operation id ngterm-headless keeps a receipt under; needs --epoch."
+        help = "Operation id the catalog's host keeps a receipt under; needs --epoch."
     )]
     op_id: Option<String>,
 
@@ -79,9 +79,10 @@ fn panes(list: &str) -> Vec<String> {
 /// `ngtermctl catalog <subcommand>`.
 #[derive(Debug, clap::Args)]
 #[command(
-    about = "Carry ngterm-headless's catalog to a remote window on a Mac.",
-    long_about = "ngterm-headless keeps one catalog of workspaces, sessions and panes; a remote window on a Mac \
-                  mirrors it. Only ngterm-headless serves these commands. A Mac app refuses them.",
+    about = "Carry a catalog to a remote window.",
+    long_about = "ngterm-headless keeps one catalog of workspaces, sessions and panes, and a desktop app in Live \
+                  sessions mode keeps one per window; a remote window on another machine mirrors it. A desktop app \
+                  names the window with --window.",
     subcommand_required = true,
     arg_required_else_help = true
 )]
@@ -120,8 +121,8 @@ impl Catalog {
 #[derive(Debug, clap::Args)]
 #[command(
     name = "op",
-    about = "Ask ngterm-headless what became of an operation id.",
-    long_about = "Answers from ngterm-headless's operation table: applied (with the revision it reached), no change, \
+    about = "Ask the catalog's host what became of an operation id.",
+    long_about = "Answers from the host's operation table: applied (with the revision it reached), no change, \
                   refused, fenced, or unknown. An id it does not hold is recorded so that command is refused if it \
                   arrives later: fenced, or unknown when the table may have dropped its entry since --epoch and --rev."
 )]
@@ -136,12 +137,12 @@ pub struct Operation {
     rev: Option<i64>,
 
     #[command(flatten)]
-    options: BasicOptions,
+    options: ClientOptions,
 }
 
 impl RequestCommand for Operation {
     fn options(&self) -> &BasicOptions {
-        &self.options
+        &self.options.basic
     }
 
     fn validate(&self) -> Result<(), String> {
@@ -163,7 +164,7 @@ impl RequestCommand for Operation {
         Request {
             cmd: Command::Catalog(CatalogCmd::Op),
             target: Some(self.op_id.clone()),
-            args,
+            args: self.options.with_window(args),
         }
     }
 }
@@ -171,7 +172,7 @@ impl RequestCommand for Operation {
 /// `ngtermctl catalog subscribe`.
 #[derive(Debug, clap::Args)]
 #[command(
-    about = "Carry the catalog stream between stdin/stdout and ngterm-headless.",
+    about = "Carry the catalog stream between stdin/stdout and the catalog's host.",
     long_about = "Run by a Mac's remote window over ssh. Stdout carries newline-delimited JSON frames and nothing \
                   else: the snapshot, then every change as a numbered delta. Stdin takes the other side's frames. It \
                   is not meant to be run by hand. A refusal exits nonzero with the reason on stderr."
@@ -227,6 +228,19 @@ mod tests {
         assert_eq!(
             outcome(&["op", "a.b_c:d-1", "--epoch", "E", "--rev", "7"]),
             Ok(json!({"cmd": "catalog.op", "target": "a.b_c:d-1", "args": {"epoch": "E", "rev": 7}}))
+        );
+    }
+
+    /// A desktop app's window rides as `--window`, beside the position.
+    #[test]
+    fn op_names_the_window_of_a_desktop_app() {
+        assert_eq!(
+            outcome(&["op", "op-1", "--window", "W1"]),
+            Ok(json!({"cmd": "catalog.op", "target": "op-1", "args": {"window": "W1"}}))
+        );
+        assert_eq!(
+            outcome(&["op", "op-1", "--epoch", "E", "--rev", "7", "--window", "W1"]),
+            Ok(json!({"cmd": "catalog.op", "target": "op-1", "args": {"epoch": "E", "rev": 7, "window": "W1"}}))
         );
     }
 

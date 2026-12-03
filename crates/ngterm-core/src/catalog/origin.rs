@@ -350,9 +350,19 @@ impl Core {
         let Ok(records) = host.list_within(INVENTORY_TIMEOUT) else {
             return false;
         };
+        // a pane whose shell a restart replaces stays running through the gap (upstream's `restartHolds`)
+        let restarting: Vec<Uuid> = self
+            .live
+            .restarting
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .iter()
+            .filter_map(|token| crate::persist::parse_uuid_string(token))
+            .collect();
         let running = records
             .iter()
             .filter_map(|record| crate::live::pane_identity(&record.name))
+            .chain(restarting)
             .collect();
         let signatures = self.origin_signatures();
         if let Some(origin) = self.catalog.origin.as_mut() {
@@ -367,6 +377,17 @@ impl Core {
     pub(crate) fn origin_pane_attached(&mut self) {
         if let Some(origin) = self.catalog.origin.as_mut() {
             origin.signatures.clear();
+        }
+    }
+
+    /// A restart saw `daemon`'s new shell: its pane is listed running ahead of the next read (upstream's
+    /// `originPaneConfirmed`).
+    pub(crate) fn origin_pane_confirmed(&mut self, daemon: &str) {
+        let Some(pane) = crate::live::pane_identity(daemon) else {
+            return;
+        };
+        if let Some(origin) = self.catalog.origin.as_mut() {
+            origin.running.insert(pane);
         }
     }
 

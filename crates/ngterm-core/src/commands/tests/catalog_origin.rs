@@ -514,3 +514,31 @@ fn a_core_serving_no_windows_refuses_an_operation_id() {
     );
     assert_ne!(live.fixture.store().session(live.session).unwrap().display_name(), "x");
 }
+
+/// Upstream's `holdOriginRestart` and `originPaneConfirmed` (`b374388f`): a pane whose shell a restart replaces stays
+/// listed running through the gap, and a confirmed new shell is listed before the next read.
+#[test]
+fn a_restarting_pane_stays_running_and_a_confirmed_one_is_listed_at_once() {
+    let mut live = origin(0);
+    let window = live.fixture.window;
+    let daemon = daemon_name(live.left);
+    let _ = ngterm_host::SessionHost::kill(&*live.host, &daemon, true);
+    let token = wire(live.left);
+    live.fixture.core.live.restarting.lock().unwrap().insert(token.clone());
+    live.fixture.core.read_origin_evidence();
+    let held = |live: &mut Live| {
+        let snapshot = live.fixture.core.origin_source(window).unwrap();
+        entry(&snapshot, live.session).panes[0].held
+    };
+    assert_eq!(held(&mut live), None, "the restart holds the pane running");
+
+    live.fixture.core.live.restarting.lock().unwrap().remove(&token);
+    live.fixture.core.read_origin_evidence();
+    assert_eq!(held(&mut live), Some(true));
+    live.fixture.core.publish_respawn(live.session, daemon);
+    assert_eq!(
+        held(&mut live),
+        None,
+        "the confirmed shell runs before any read lists it"
+    );
+}
