@@ -47,7 +47,10 @@ internal struct CollapsedSessionsStoreTests {
         #expect(try Data(contentsOf: file) == before)
         // readable again, the next change starts from what the file holds
         try store.collapse(machine: "m1", session: "s3", collapsed: true)
-        let kept = [CollapsedSession(machineId: "m1", sessionId: "s1"), CollapsedSession(machineId: "m1", sessionId: "s3")]
+        let kept = [
+            CollapsedSession(machineId: "m1", sessionId: "s1"),
+            CollapsedSession(machineId: "m1", sessionId: "s3"),
+        ]
         #expect(store.collapsed == kept)
         #expect(CollapsedSessionsStore(directory: directory.url).collapsed == kept)
     }

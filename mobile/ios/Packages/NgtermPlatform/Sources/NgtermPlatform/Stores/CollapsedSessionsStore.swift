@@ -40,6 +40,10 @@ public final class CollapsedSessionsStore {
         }
     }
 
+    private static func sessions(_ entries: [Entry]) -> [CollapsedSession] {
+        entries.map { CollapsedSession(machineId: $0.machine, sessionId: $0.session) }
+    }
+
     /// Collapses `session` on `machine` (`collapsed`) or opens it again.
     ///
     /// - Throws: ``StoreError/unwritable(reason:)`` when it can't write the change, or
@@ -67,10 +71,6 @@ public final class CollapsedSessionsStore {
         )
         self.collapsed = next
         try file.write(next.map { Entry(machine: $0.machineId, session: $0.sessionId) })
-    }
-
-    private static func sessions(_ entries: [Entry]) -> [CollapsedSession] {
-        entries.map { CollapsedSession(machineId: $0.machine, sessionId: $0.session) }
     }
 
     deinit {
