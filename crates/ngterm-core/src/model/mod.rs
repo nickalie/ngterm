@@ -56,7 +56,7 @@ pub use ask_form::{AskChoiceForm, AskDraft, AskForm, AskInputForm, AskInputMode,
 pub use background::{
     BackdropWashRegion, BackgroundWatermark, PaneBackgrounds, WatermarkFit, WatermarkKind, WatermarkPosition,
 };
-pub use catalog_rows::{CatalogRowCommands, CatalogRowContext};
+pub use catalog_rows::{CatalogRowCommands, CatalogRowContext, catalog_pane_attachable};
 pub use companions::{
     CompanionOptions, CompanionRefusal, CompanionState, ConvertRefusal, PageCompanionOptions, PrimaryPaneExit,
     RESPAWN_MINIMUM_UPTIME, SessionContent,

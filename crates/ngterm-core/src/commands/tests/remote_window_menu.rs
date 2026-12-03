@@ -54,6 +54,18 @@ impl Remote {
         }
     }
 
+    /// Ticks until Open Remote Window's ask of its host answered.
+    fn answered(&mut self) {
+        for _ in 0..1000 {
+            self.tick();
+            if self.fixture.core.remote.viewer.origin_opens.is_empty() {
+                return;
+            }
+            std::thread::sleep(Duration::from_millis(2));
+        }
+        panic!("the host never answered");
+    }
+
     fn banners(&mut self) -> Vec<String> {
         self.fixture
             .core
@@ -115,6 +127,7 @@ fn the_only_remote_opens_its_window_without_asking() {
     remote.fixture.core.open_remote_window_menu(local);
 
     assert!(remote.pending_pick(local).is_none());
+    remote.answered();
     assert_eq!(remote_hosts(&remote), ["box"]);
     let frontmost = remote.fixture.core.library().active_window_id().unwrap();
     assert!(remote.fixture.core.library().is_remote_window(frontmost));
@@ -127,12 +140,13 @@ fn several_remotes_are_offered_and_the_picked_one_gets_a_window() {
 
     remote.fixture.core.open_remote_window_menu(local);
     let pick = remote.pending_pick(local).expect("the server picker opens");
-    assert_eq!(pick.prompt.as_deref(), Some("Open a window for which server?"));
+    assert_eq!(pick.prompt.as_deref(), Some("Open a window for which host?"));
     assert_eq!(pick.items[0].label, "Mac Studio");
     assert_eq!(pick.items[0].subtitle.as_deref(), Some("studio"));
     assert_eq!(pick.items[1].subtitle, None);
     assert!(remote_hosts(&remote).is_empty(), "nothing opens before the pick");
     remote.choose(local, &pick, 0);
+    remote.answered();
 
     assert_eq!(remote_hosts(&remote), ["studio"]);
     assert!(remote.fixture.core.remote_wake().is_some(), "the window connects");
@@ -174,6 +188,7 @@ fn open_remote_window_is_a_keyless_menu_action_needing_a_remote() {
             .perform_builtin(origin, BuiltinAction::OpenRemoteWindow),
         ActionEffect::Done
     );
+    remote.answered();
     assert_eq!(remote_hosts(&remote), ["box"]);
     let (none, _empty) = viewer("");
     let context = none.fixture.core.palette_context(none.fixture.window);

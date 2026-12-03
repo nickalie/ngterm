@@ -75,13 +75,25 @@ impl Core {
         asker: Asker,
         select: bool,
     ) -> Result<String, String> {
-        let selection = self.library.store(window).and_then(AppStore::selected_session_id);
+        let store = self.library.store(window);
+        let selection = store.and_then(AppStore::selected_session_id);
+        // read before the send: the catalog may bring the split before the reply
+        let new_split = match &operation {
+            RemoteOperation::SetSplit {
+                session, shown: true, ..
+            } => store
+                .and_then(|store| store.session(*session))
+                .filter(|row| !row.split.exists)
+                .map(|_| *session),
+            _ => None,
+        };
         let host = self.remote_host(window);
         let Some(run) = self.remote.viewer.catalogs.get_mut(&window) else {
             return Err(super::actions::not_connected(&host));
         };
         let link = super::actions::link(&run.stream);
-        let prepared = run.actions.prepare(link, operation, selection)?;
+        let mut prepared = run.actions.prepare(link, operation, selection)?;
+        prepared.new_split = new_split;
         let sent = run.actions.send(link, &self.remote.runner, prepared, asker, select);
         self.remote_actions_changed(window);
         sent
@@ -149,6 +161,9 @@ impl Core {
             .filter(|_| done.response.ok);
         if let (RemoteOperation::NewWorkspace { collapsed: true, .. }, Some(made)) = (&done.operation, made) {
             self.collapse_when_shown(window, made);
+        }
+        if !done.claimed.is_empty() || done.new_split.is_some() {
+            self.claim_catalog_rows(window, &done.claimed, done.new_split);
         }
         if done.asker == Asker::Gui && !done.response.ok {
             let error = done

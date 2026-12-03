@@ -1900,7 +1900,8 @@ SUBCOMMANDS:
   zoom                    Zoom a window (maximize-to-screen toggle).
   fullscreen              Toggle native macOS full screen for a window.
   minimize                Minimize a window to the Dock, or restore it.
-  remote                  Windows mirroring an ngterm-headless.
+  remote                  Windows mirroring an ngterm-headless or a desktop
+                          ngterm.
 
   See 'ngtermctl help window <subcommand>' for detailed help.
 ";

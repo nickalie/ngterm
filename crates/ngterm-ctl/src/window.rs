@@ -347,7 +347,7 @@ impl RequestCommand for Minimize {
 /// `ngtermctl window remote <subcommand>`.
 #[derive(Debug, clap::Args)]
 #[command(
-    about = "Windows mirroring an ngterm-headless.",
+    about = "Windows mirroring an ngterm-headless or a desktop ngterm.",
     subcommand_required = true,
     arg_required_else_help = true
 )]
@@ -374,10 +374,19 @@ enum RemoteCommand {
 
 /// `ngtermctl window remote open HOST`: echoes the id of the window showing the host's catalog.
 #[derive(Debug, clap::Args)]
-#[command(about = "Open a window mirroring HOST's ngterm-headless, or raise the one already showing it.")]
+#[command(
+    about = "Open a window mirroring HOST's ngterm-headless or a window of the desktop ngterm HOST, or raise the one \
+             already showing it."
+)]
 pub struct RemoteOpen {
-    #[arg(help = "The ssh destination running ngterm-headless.")]
+    #[arg(help = "The ssh destination running ngterm-headless or ngterm.")]
     host: String,
+
+    #[arg(
+        long,
+        help = "The desktop HOST's window to show, an id or unique prefix; needed when it has several open."
+    )]
+    origin_window: Option<String>,
 
     #[command(flatten)]
     options: BasicOptions,
@@ -395,6 +404,7 @@ impl RequestCommand for RemoteOpen {
     fn make_request(&self) -> Request {
         let args = Args {
             host: Some(self.host.clone()),
+            origin_window: self.origin_window.clone(),
             ..Args::default()
         };
         window_request(WindowCmd::RemoteOpen, None, Some(args))

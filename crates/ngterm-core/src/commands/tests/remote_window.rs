@@ -48,6 +48,10 @@ struct Runner {
     page_attaches: pages::Attaches,
     /// The reply to a plain `recent` request, which carries no operation id ([`history`]).
     recent_reply: Mutex<Value>,
+    /// The reply to `window list`, a desktop origin's windows ([`origin`]).
+    windows: Mutex<Value>,
+    /// Fields every applied operation's result also carries ([`origin`]).
+    extra: Mutex<Value>,
 }
 
 /// Whether `argv` checks, starts or ends a shared connection's master rather than run a command on the server.
@@ -107,6 +111,9 @@ impl RemoteCommandRunner for Runner {
             return answered;
         }
         let operation = line.contains("--op-id ") || line.contains(" catalog op ");
+        if !operation && line.contains(" window list") {
+            return answer(&self.windows.lock().unwrap());
+        }
         if !operation && line.contains(" recent ") {
             return answer(&self.recent_reply.lock().unwrap());
         }
@@ -132,13 +139,17 @@ impl RemoteCommandRunner for Runner {
             .flatten();
         let page = line.contains("session overlay open").then(pages::created_page);
         let undoable = line.contains("--undoable");
-        answer(&json!({"ok": true, "result": {
+        let mut reply = json!({"ok": true, "result": {
             "id": created.map(wire),
             "pageID": page.map(wire),
             "undoable": undoable.then_some(true),
             "undoID": undoable.then(|| format!("U{rev}")),
             "receipt": {"opID": op_id, "epoch": "e1", "outcome": "applied", "rev": *rev}
-        }}))
+        }});
+        if let (Some(result), Some(extra)) = (reply["result"].as_object_mut(), self.extra.lock().unwrap().as_object()) {
+            result.extend(extra.clone());
+        }
+        answer(&reply)
     }
 }
 
@@ -187,6 +198,8 @@ impl Remote {
             masters_down: AtomicBool::new(false),
             page_attaches: pages::Attaches::default(),
             recent_reply: Mutex::new(json!({"ok": true, "result": {"recent": []}})),
+            windows: Mutex::new(json!({"ok": true, "result": {"windows": []}})),
+            extra: Mutex::new(json!({})),
         });
         fixture.core.set_remote_runner(runner.clone());
         let transport = Rc::new(Transport::default());
@@ -346,8 +359,12 @@ fn opening_a_remote_window_needs_a_host_ssh_can_be_given() {
 fn a_server_that_advertises_a_catalog_gets_the_stream_opened_with_hello() {
     let remote = Remote::opened(&server_version());
     let runs = remote.runner.remote_runs();
-    assert_eq!(runs.len(), 1);
-    assert!(runs[0].last().unwrap().contains("version"), "{runs:?}");
+    // the open asks what the host serves first, then the window asks for itself
+    assert_eq!(runs.len(), 2);
+    assert!(
+        runs.iter().all(|run| run.last().unwrap().contains("version")),
+        "{runs:?}"
+    );
     let link = remote.link();
     let link = link.0.borrow();
     let tail = crate::remote::ssh::catalog_tail(crate::remote::origin::OriginShell::Posix);
@@ -385,8 +402,8 @@ fn opening_a_host_already_open_answers_its_window() {
 fn an_origin_with_no_catalog_is_refused_and_no_stream_is_opened() {
     let mut remote = Remote::opened(&app_version());
     assert!(remote.streams().is_empty());
-    let reason = "box runs ngterm 0.9.0 without a catalog, an app with windows rather than ngterm-headless; a remote \
-                  window needs ngterm-headless";
+    let reason =
+        "box runs ngterm 0.9.0, which cannot serve a remote window; update ngterm there or run ngterm-headless";
     assert_eq!(remote.state(), CatalogState::Refused(reason.to_owned()));
     let node = remote.tree()["remote"].clone();
     assert_eq!(node, json!({"host": "box", "state": "refused", "reason": reason}));
@@ -395,7 +412,7 @@ fn an_origin_with_no_catalog_is_refused_and_no_stream_is_opened() {
         .fixture
         .core
         .remote_tick(Instant::now() + Duration::from_secs(120));
-    assert_eq!(remote.runner.remote_runs().len(), 1);
+    assert_eq!(remote.runner.remote_runs().len(), 2);
 }
 
 #[test]
@@ -427,11 +444,11 @@ fn an_unreachable_server_stays_disconnected_and_retries_after_the_backoff() {
     *remote.runner.version.lock().unwrap() = answer(&server_version());
     remote.fixture.core.remote_tick(Instant::now() + Duration::from_secs(2));
     remote.settle();
+    // the open's own ask went first; with no master up, the window's first probe was never sent
     let expected = if remote.fixture.core.remote.viewer.ssh_pool_root.is_some() {
-        // with no master up, the first probe was never sent
-        1
-    } else {
         2
+    } else {
+        3
     };
     assert_eq!(remote.runner.remote_runs().len(), expected);
     assert_eq!(remote.streams().len(), 1, "the retry's probe opened the stream");
@@ -707,8 +724,7 @@ fn the_strip_shows_a_refusal_as_final_and_nothing_for_a_local_window() {
     assert_eq!(
         remote.strip(),
         connection(
-            "box runs ngterm 0.9.0 without a catalog, an app with windows rather than ngterm-headless; a remote \
-             window needs ngterm-headless",
+            "box runs ngterm 0.9.0, which cannot serve a remote window; update ngterm there or run ngterm-headless",
             true
         )
     );
@@ -1216,8 +1232,17 @@ fn an_open_that_settles_after_the_duplicate_window_went_names_the_first_window()
         target: None,
         args: Some(args(|a| a.host = Some("alias".to_owned()))),
     };
-    let Dispatched::Pending { resume, .. } = remote.fixture.core.begin(&request) else {
-        panic!("the open waits for its connection");
+    let mut pending = remote.fixture.core.begin(&request);
+    // the open asks what the host serves first, and makes its window once that answered
+    let resume = loop {
+        let Dispatched::Pending { resume, .. } = pending else {
+            panic!("the open waits for its connection");
+        };
+        if remote.fixture.core.library().active_window_id() != Some(first) {
+            break resume;
+        }
+        std::thread::sleep(Duration::from_millis(2));
+        pending = resume(&mut remote.fixture.core);
     };
     remote.window = remote.fixture.core.library().active_window_id().unwrap();
     assert_ne!(remote.window, first);
@@ -1335,6 +1360,9 @@ mod history;
 
 #[path = "remote_window_menu.rs"]
 mod menu;
+
+#[path = "remote_window_origin.rs"]
+mod origin;
 
 #[path = "remote_window_pages.rs"]
 mod pages;

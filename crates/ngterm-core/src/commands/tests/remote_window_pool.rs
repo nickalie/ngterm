@@ -51,7 +51,8 @@ fn present_link(remote: &Remote, id: Uuid) -> Link {
 fn the_probe_and_the_catalog_stream_ride_the_windows_master() {
     let remote = Remote::opened(&server_version());
 
-    let probe = remote.runner.remote_runs().remove(0);
+    // the window's own probe, after the open's ask of what the host serves
+    let probe = remote.runner.remote_runs().remove(1);
     let stream = remote.link().0.borrow().argv.clone();
 
     assert!(pooled(&probe.join(" ")), "{probe:?}");

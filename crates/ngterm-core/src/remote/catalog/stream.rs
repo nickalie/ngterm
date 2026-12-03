@@ -57,17 +57,17 @@ impl CatalogState {
 
 /// Why `host`, which advertised `versions` (`None`: nothing) and runs `app`, cannot serve a remote window (upstream's
 /// `versionRefusal`, its server named `ngterm-headless`, or upstream's own words for an agterm `host` pins); `None`
-/// when it can.
+/// when it can. `versions` is `ngterm-headless`'s catalog or a desktop app's (`macCatalog`).
 #[must_use]
 pub fn version_refusal(host: &str, versions: Option<&CatalogVersions>, app: Option<&AppIdentity>) -> Option<String> {
     let Some(versions) = versions else {
-        let (name, rather, server) = match peer::window_peer(host) {
-            RemotePeer::Ngterm => ("ngterm", "an app with windows", "ngterm-headless"),
-            RemotePeer::Agterm => ("agterm", "a Mac app", peer::agterm::SERVER),
+        let (name, server) = match peer::window_peer(host) {
+            RemotePeer::Ngterm => ("ngterm", "ngterm-headless"),
+            RemotePeer::Agterm => ("agterm", peer::agterm::SERVER),
         };
         let build = app.map_or_else(|| format!("an {name}"), |app| format!("{name} {}", app.version));
         return Some(format!(
-            "{host} runs {build} without a catalog, {rather} rather than {server}; a remote window needs {server}"
+            "{host} runs {build}, which cannot serve a remote window; update {name} there or run {server}"
         ));
     };
     if !(1..=frames::VERSION).contains(&versions.catalog) {
@@ -111,6 +111,8 @@ pub struct CatalogStream {
     needs_snapshot: bool,
     chunks: CatalogChunks,
     hello_epoch: Option<String>,
+    /// The origin advertised a desktop app's catalog rather than `ngterm-headless`'s (upstream's `originIsMac`).
+    desktop_origin: bool,
 }
 
 impl CatalogStream {
@@ -124,7 +126,14 @@ impl CatalogStream {
             needs_snapshot: false,
             chunks: CatalogChunks::default(),
             hello_epoch: None,
+            desktop_origin: false,
         }
+    }
+
+    /// Whether the origin is a desktop app serving one of its windows.
+    #[must_use]
+    pub const fn desktop_origin(&self) -> bool {
+        self.desktop_origin
     }
 
     #[must_use]
@@ -155,9 +164,16 @@ impl CatalogStream {
         self.needs_snapshot
     }
 
-    /// Judges what the server's `version` advertised before anything subscribes: a refusal ends the retries.
-    pub fn check_versions(&mut self, versions: Option<&CatalogVersions>, app: Option<&AppIdentity>) -> bool {
-        match version_refusal(&self.host, versions, app) {
+    /// Judges what the origin's `version` advertised before anything subscribes: `versions` from `ngterm-headless`,
+    /// `desktop` from a desktop app serving its windows. A refusal ends the retries.
+    pub fn check_versions(
+        &mut self,
+        versions: Option<&CatalogVersions>,
+        desktop: Option<&CatalogVersions>,
+        app: Option<&AppIdentity>,
+    ) -> bool {
+        self.desktop_origin = versions.is_none() && desktop.is_some();
+        match version_refusal(&self.host, versions.or(desktop), app) {
             Some(refusal) => {
                 self.refuse(refusal);
                 false

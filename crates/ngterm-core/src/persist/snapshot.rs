@@ -490,6 +490,14 @@ pub struct WindowSourceEntry {
         skip_serializing_if = "Option::is_none"
     )]
     pub catalog_id: Option<Uuid>,
+    /// The desktop host's window it shows (upstream's `originWindow`).
+    #[serde(
+        default,
+        rename = "originWindow",
+        serialize_with = "upper::option",
+        skip_serializing_if = "Option::is_none"
+    )]
+    pub origin_window: Option<Uuid>,
 }
 
 /// `windows.json`: the ordered window list and the frontmost window.

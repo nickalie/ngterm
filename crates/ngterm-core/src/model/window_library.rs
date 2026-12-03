@@ -104,6 +104,8 @@ pub struct WindowLibrary {
     pub(super) remote_sources: HashMap<Uuid, super::remote_windows::RemoteSource>,
     /// A just-opened remote window whose server another window already shows, and that window.
     pub(super) remote_duplicates: HashMap<Uuid, Uuid>,
+    /// Remote windows the user just opened, whose first rows take the lead.
+    pub(super) remote_open_claims: std::collections::HashSet<Uuid>,
 }
 
 impl WindowLibrary {
@@ -530,6 +532,7 @@ impl WindowLibrary {
         self.push_library_event(id, ModelEvent::bare(ngterm_proto::EventKind::TreeChanged));
         self.windows.remove(index);
         self.remote_sources.remove(&id);
+        self.remote_open_claims.remove(&id);
         if self.frontmost_window_id == Some(id) {
             self.frontmost_window_id = None;
         }

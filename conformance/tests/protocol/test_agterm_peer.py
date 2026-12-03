@@ -543,8 +543,8 @@ def test_a_remote_window_onto_an_agterm_mac_app_is_refused_in_upstreams_words(vi
     window = remote_window("agterm:studio")
     remote = wait_until(lambda: (node := _remote(viewer, window)).get("state") == "refused" and node, timeout=CONNECT)
     assert remote["reason"] == (
-        f"agterm:studio runs agterm {AGTERM_VERSION} without a catalog, a Mac app rather than agterm-server; a remote "
-        "window needs agterm-server"
+        f"agterm:studio runs agterm {AGTERM_VERSION}, which cannot serve a remote window; update agterm there or run "
+        "agterm-server"
     ), remote
     assert ["version", "--json"] in [call["argv"] for call in fresh.calls("agtermctl")]
     assert not any(call["argv"][:2] == ["catalog", "subscribe"] for call in fresh.calls("agtermctl"))

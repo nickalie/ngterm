@@ -792,7 +792,7 @@ fn an_undo_is_taken_newest_first_within_its_grace_and_the_oldest_drop_past_the_d
     let mut actions = RemoteActions::default();
     let start = std::time::Instant::now();
     for index in 0..=UNDO_DEPTH {
-        actions.note_undo(format!("U{index}"), start);
+        actions.note_undo(format!("U{index}"), Vec::new(), start);
     }
     assert!(actions.has_undo(start));
     assert_eq!(actions.take_undo(start).as_deref(), Some("U20"));
@@ -803,7 +803,7 @@ fn an_undo_is_taken_newest_first_within_its_grace_and_the_oldest_drop_past_the_d
     assert_eq!(rest.len(), UNDO_DEPTH - 1, "U0 dropped past the depth");
     assert_eq!(rest.last().map(String::as_str), Some("U1"));
 
-    actions.note_undo("late".to_owned(), start);
+    actions.note_undo("late".to_owned(), Vec::new(), start);
     let past = start + PENDING_CLOSE_GRACE;
     assert!(!actions.has_undo(past));
     assert_eq!(actions.take_undo(past), None);

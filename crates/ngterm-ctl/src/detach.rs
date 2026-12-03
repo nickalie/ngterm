@@ -272,4 +272,13 @@ mod tests {
         assert!(group.command().echoes_result_id());
         assert!(Ngtermctl::try_parse_from(["ngtermctl", "window", "remote", "open"]).is_err());
     }
+
+    /// Upstream's `windowRemoteOpenSendsTheOriginWindow`.
+    #[test]
+    fn window_remote_open_sends_the_origin_window() {
+        assert_eq!(
+            outcome(&["window", "remote", "open", "mac", "--origin-window", "6f1c"]),
+            Ok(json!({"cmd": "window.remote.open", "args": {"host": "mac", "originWindow": "6f1c"}}))
+        );
+    }
 }

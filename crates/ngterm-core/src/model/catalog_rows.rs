@@ -3,7 +3,8 @@
 //! and the identities of rows, panes and workspaces are the server's own, so a row is found again by its id.
 //!
 //! What a pane runs comes from the caller ([`CatalogRowCommands`]): the attach of a server pane, the attach of a
-//! row's server scratch, and the line an ended row holds in place of a shell.
+//! row's server scratch, and the line an ended row holds in place of a shell. A desktop origin also lists the panes it
+//! holds stopped (`held`): such a pane keeps its screen, or shows its end, and never attaches again.
 
 use std::collections::HashSet;
 
@@ -24,8 +25,10 @@ use crate::pane_env::uuid_string;
 
 /// The commands a remote window's panes run (upstream's `RemoteCatalogEffects` attach commands).
 pub trait CatalogRowCommands {
-    /// The attach of server pane `pane`.
-    fn attach(&mut self, pane: &CatalogPane) -> String;
+    /// The attach of server pane `pane`, taking its lead from whoever holds it when `claim` is set.
+    fn attach(&mut self, pane: &CatalogPane, claim: bool) -> String;
+    /// Takes the lead of pane `pane` of row `session`, whose attach already started (upstream's `catalogClaimLead`).
+    fn claim_running(&mut self, pane: Uuid, session: Uuid);
     /// The attach of a row's server scratch `pane`.
     fn scratch(&mut self, pane: &CatalogPane) -> String;
     /// What a row whose session ended runs in place of an attach.
@@ -37,7 +40,31 @@ pub struct CatalogRowContext<'a> {
     pub host: &'a str,
     /// The server's presentation protocol version.
     pub protocol: i64,
+    /// False for a desktop origin, which has a screen of its own ([`RemoteBinding::origin_headless`]).
+    pub headless: bool,
     pub commands: &'a mut dyn CatalogRowCommands,
+}
+
+/// Whether pane `pane` of a row listed with `fields` attaches (upstream's `attachable`): its session is live and its
+/// origin does not hold it stopped.
+#[must_use]
+pub fn catalog_pane_attachable(pane: &CatalogPane, fields: &CatalogSessionFields) -> bool {
+    fields.lifecycle == Lifecycle::Live && pane.held != Some(true)
+}
+
+/// What a slot runs for `pane` (upstream's `catalogPaneCommand`): its attach, or the end of an ended row's pane or of
+/// one its desktop origin holds stopped.
+fn catalog_pane_command(
+    pane: &CatalogPane,
+    fields: &CatalogSessionFields,
+    context: &mut CatalogRowContext<'_>,
+    claim: bool,
+) -> String {
+    if catalog_pane_attachable(pane, fields) {
+        context.commands.attach(pane, claim)
+    } else {
+        context.commands.ended()
+    }
 }
 
 impl Session {
@@ -163,6 +190,18 @@ impl AppStore {
         index: usize,
         context: &mut CatalogRowContext<'_>,
     ) -> Option<Uuid> {
+        self.insert_catalog_session_claiming(entry, workspace, index, context, false)
+    }
+
+    /// [`AppStore::insert_catalog_session`], each attach taking its pane's lead when `claim` is set.
+    pub fn insert_catalog_session_claiming(
+        &mut self,
+        entry: &CatalogSession,
+        workspace: Uuid,
+        index: usize,
+        context: &mut CatalogRowContext<'_>,
+        claim: bool,
+    ) -> Option<Uuid> {
         let at = self.workspace_index(workspace)?;
         let fields = &entry.fields;
         let mut session = Session::new(SessionSeed {
@@ -185,19 +224,19 @@ impl AppStore {
             session.launch.command = Some(context.commands.ended());
             session.launch.wait = true;
         } else if let Some(primary) = entry.panes.first() {
-            session.launch.command = Some(context.commands.attach(primary));
+            session.launch.command = Some(catalog_pane_command(primary, fields, context, claim));
             session.launch.wait = true;
         }
-        let split = (fields.lifecycle == Lifecycle::Live)
-            .then(|| entry.panes.get(1))
-            .flatten();
+        let split = entry.panes.get(1);
         if let Some(pane) = split {
-            add_catalog_split(&mut session, pane, fields, context);
+            add_catalog_split(&mut session, pane, fields, context, claim);
         }
+        session.catalog_held = held_panes(entry);
         session.remote_presentation = Some(RemotePresentationState::new(catalog_binding(
             entry,
             context.host,
             context.protocol,
+            context.headless,
         )));
         let id = session.id();
         let sessions = &mut self.workspaces[at].sessions;
@@ -214,8 +253,9 @@ impl AppStore {
 
     /// Moves row `id` to catalog session `entry`: its name, cwd and parent, its lifecycle, then its panes (upstream's
     /// `updateCatalogSession`). A live session listing no pane is between two catalog changes and keeps its layout;
-    /// an ended one keeps its terminals, which hold the last screen. A pane whose server pane moved to another
-    /// daemon or endpoint attaches again: a running terminal is replaced by a fresh attach.
+    /// an ended one keeps its terminals, which hold the last screen, and follows its desktop origin's layout while
+    /// that lists its held panes. A pane that came back, or whose server pane moved to another daemon or endpoint,
+    /// attaches again: a running terminal is replaced by a fresh attach. A pane that stopped keeps its screen.
     pub fn update_catalog_session(&mut self, id: Uuid, entry: &CatalogSession, context: &mut CatalogRowContext<'_>) {
         let fields = &entry.fields;
         let Some(session) = self.session_mut(id) else {
@@ -232,6 +272,8 @@ impl AppStore {
             session.companion.parent = fields.parent;
             changed = true;
         }
+        let was_ended = session.ended;
+        let was_held = std::mem::replace(&mut session.catalog_held, held_panes(entry));
         if changed {
             self.schedule_tree_changed();
         }
@@ -240,12 +282,19 @@ impl AppStore {
         self.apply_catalog_marks(id, fields);
         if fields.lifecycle == Lifecycle::Ended {
             self.end_catalog_row(id, fields.scratch.as_ref(), context);
-            return;
+            if entry.panes.iter().all(|pane| pane.held != Some(true)) {
+                return;
+            }
+        } else if was_ended {
+            if let Some(session) = self.session_mut(id) {
+                session.ended = false;
+            }
+            self.schedule_tree_changed();
         }
-        let previous = self.session_mut(id).and_then(|session| {
-            session.ended = false;
-            session.remote_presentation.as_ref().map(|state| state.binding.clone())
-        });
+        let previous = self
+            .session(id)
+            .and_then(|session| session.remote_presentation.as_ref())
+            .map(|state| state.binding.clone());
         let Some(primary) = entry.panes.first() else {
             self.refresh_catalog_binding(id, entry, context);
             return;
@@ -261,11 +310,43 @@ impl AppStore {
                 .as_ref()
                 .and_then(|binding| binding.daemon(pane.identity))
                 .is_some_and(|daemon| daemon != pane.daemon.as_str());
-            if endpoint_moved || daemon_moved {
-                self.attach_catalog_pane_again(id, pane, context);
+            let attachable = catalog_pane_attachable(pane, fields);
+            let was_attachable = !was_ended && !was_held.contains(&pane.identity);
+            if attachable != was_attachable || (attachable && (endpoint_moved || daemon_moved)) {
+                self.attach_catalog_pane_again(id, pane, fields, context);
             }
         }
         self.refresh_catalog_binding(id, entry, context);
+    }
+
+    /// Takes the lead of row `id`'s `panes` (upstream's `claimCatalogLead`): a slot whose attach has not started gets
+    /// a claiming command, a running one is handed to [`CatalogRowCommands::claim_running`]. A held pane is left alone.
+    pub fn claim_catalog_lead(&mut self, id: Uuid, panes: &[CatalogPane], context: &mut CatalogRowContext<'_>) {
+        for pane in panes.iter().filter(|pane| pane.held != Some(true)) {
+            let Some(session) = self.session(id) else {
+                return;
+            };
+            let (started, primary) = if session.pane_identity == pane.identity {
+                (session.surface.is_present(), true)
+            } else if session.split_pane_identity == Some(pane.identity) {
+                (session.split_surface.is_present(), false)
+            } else {
+                continue;
+            };
+            if started {
+                context.commands.claim_running(pane.identity, id);
+                continue;
+            }
+            let command = context.commands.attach(pane, true);
+            let Some(session) = self.session_mut(id) else {
+                return;
+            };
+            if primary {
+                session.launch.command = Some(command);
+            } else {
+                session.split_launch.command = Some(command);
+            }
+        }
     }
 
     /// Gives row `id` the server's flag and tint (upstream's `applyCatalogMarks`); a server predating them sends
@@ -342,7 +423,7 @@ impl AppStore {
             }
             return;
         }
-        let command = context.commands.attach(primary);
+        let command = catalog_pane_command(primary, &entry.fields, context, false);
         let Some(session) = self.session_mut(id) else {
             return;
         };
@@ -373,7 +454,7 @@ impl AppStore {
             let Some(session) = self.session_mut(id) else {
                 return;
             };
-            add_catalog_split(session, split, fields, context);
+            add_catalog_split(session, split, fields, context, false);
             if fields.shown {
                 self.emit_pane_visibility(EventKind::PaneSplit, id, true);
             }
@@ -391,20 +472,33 @@ impl AppStore {
         }
     }
 
-    /// Pane `pane` of row `id` attaches again: a slot whose terminal started gets a fresh one, one not started yet
-    /// gets the new command.
-    fn attach_catalog_pane_again(&mut self, id: Uuid, pane: &CatalogPane, context: &mut CatalogRowContext<'_>) {
-        let command = context.commands.attach(pane);
+    /// Pane `pane` of row `id` follows the catalog's change to it: a slot not started yet gets the new command, its
+    /// attach or its end; a started one is replaced by a fresh attach when the pane attaches, and keeps its screen
+    /// when it stopped.
+    fn attach_catalog_pane_again(
+        &mut self,
+        id: Uuid,
+        pane: &CatalogPane,
+        fields: &CatalogSessionFields,
+        context: &mut CatalogRowContext<'_>,
+    ) {
+        let attachable = catalog_pane_attachable(pane, fields);
+        let command = catalog_pane_command(pane, fields, context, false);
         let Some(session) = self.session_mut(id) else {
             return;
         };
-        if session.pane_identity == pane.identity {
-            session.surface.teardown();
-            session.launch.command = Some(command);
+        let (surface, launch) = if session.pane_identity == pane.identity {
+            (&mut session.surface, &mut session.launch)
         } else if session.split_pane_identity == Some(pane.identity) {
-            session.split_surface.teardown();
-            session.split_launch.command = Some(command);
+            (&mut session.split_surface, &mut session.split_launch)
+        } else {
+            return;
+        };
+        if surface.is_present() && !attachable {
+            return;
         }
+        surface.teardown();
+        launch.command = Some(command);
     }
 
     fn refresh_catalog_binding(&mut self, id: Uuid, entry: &CatalogSession, context: &CatalogRowContext<'_>) {
@@ -415,7 +509,7 @@ impl AppStore {
             return;
         };
         let version = state.binding.presentation_version.unwrap_or(context.protocol);
-        let binding = catalog_binding(entry, context.host, version);
+        let binding = catalog_binding(entry, context.host, version, state.binding.origin_headless);
         if state.binding != binding {
             state.binding = binding;
         }
@@ -512,6 +606,7 @@ fn add_catalog_split(
     pane: &CatalogPane,
     fields: &CatalogSessionFields,
     context: &mut CatalogRowContext<'_>,
+    claim: bool,
 ) {
     session.split.exists = true;
     session.split.shown = fields.shown;
@@ -522,13 +617,23 @@ fn add_catalog_split(
         .and_then(SplitAxis::from_wire)
         .unwrap_or_default();
     session.split_pane_identity = Some(pane.identity);
-    session.split_launch.command = Some(context.commands.attach(pane));
+    session.split_launch.command = Some(catalog_pane_command(pane, fields, context, claim));
     session.split_launch.wait = true;
 }
 
+/// The panes `entry` lists held.
+fn held_panes(entry: &CatalogSession) -> HashSet<Uuid> {
+    entry
+        .panes
+        .iter()
+        .filter(|pane| pane.held == Some(true))
+        .map(|pane| pane.identity)
+        .collect()
+}
+
 /// Ties a row to its catalog session (upstream's `catalogBinding`): local and server identities are the same, the
-/// row is the catalog's, and its origin is headless.
-fn catalog_binding(entry: &CatalogSession, host: &str, protocol: i64) -> RemoteBinding {
+/// row is the catalog's, and its origin is headless unless it is a desktop app.
+fn catalog_binding(entry: &CatalogSession, host: &str, protocol: i64, headless: bool) -> RemoteBinding {
     let mut daemons = std::collections::HashMap::new();
     for pane in &entry.panes {
         daemons.entry(pane.identity).or_insert_with(|| pane.daemon.clone());
@@ -546,7 +651,7 @@ fn catalog_binding(entry: &CatalogSession, host: &str, protocol: i64) -> RemoteB
     });
     let mut binding = RemoteBinding::new(uuid_string(entry.id()), daemons, Some(protocol), origin);
     binding.catalog_owned = true;
-    binding.origin_headless = true;
+    binding.origin_headless = headless;
     binding
 }
 

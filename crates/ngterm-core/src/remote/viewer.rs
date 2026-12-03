@@ -152,6 +152,8 @@ pub(crate) struct ViewerRuntime {
     pub(crate) attach_flows: Vec<super::attach::AttachFlow>,
     /// File ▸ Open Remote Window… and File ▸ Detached Sessions… waiting on their picker ([`super::catalog::menu`]).
     pub(crate) catalog_picks: Vec<super::catalog::menu::CatalogPick>,
+    /// File ▸ Open Remote Window… asking its host what it serves remote windows from.
+    pub(crate) origin_opens: Vec<super::catalog::menu::OriginOpen>,
     /// The pages origins handed to this machine ([`super::replica_page`]).
     pub(crate) pages: super::replica_page::ReplicaPages,
     /// The forwards loopback links clicked in programs on other hosts open through ([`super::link_forward`]).
@@ -338,6 +340,7 @@ impl Core {
         self.tick_reconnects(now);
         self.advance_attach_flows();
         self.advance_catalog_picks();
+        self.advance_origin_opens();
         self.tick_relaunch(now);
         self.advance_companion_flows(now);
         self.advance_handed_companions();
@@ -358,6 +361,7 @@ impl Core {
             || !viewer.probes.is_empty()
             || !viewer.attach_flows.is_empty()
             || !viewer.catalog_picks.is_empty()
+            || !viewer.origin_opens.is_empty()
             || !viewer.companion_flows.is_empty()
             || !viewer.handed_companions.is_empty()
             || !viewer.end_flows.is_empty()

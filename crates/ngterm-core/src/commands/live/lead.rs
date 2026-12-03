@@ -5,7 +5,7 @@
 //! through the daemon: the role is a report up to 250 ms behind the daemon, so it never guarantees delivery through the
 //! pane's own surface.
 
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 
 use ngterm_host::Surface;
 use uuid::Uuid;
@@ -19,6 +19,8 @@ use crate::live::lead::{LeadAttachment, LeadNotice, LeadRole, LeadState};
 #[derive(Debug, Default)]
 pub(crate) struct LeadBook {
     states: HashMap<Uuid, LeadState>,
+    /// Panes whose attach started without the claim this machine owes them; the first role report takes it.
+    claims: HashSet<Uuid>,
 }
 
 impl LeadBook {
@@ -30,7 +32,18 @@ impl LeadBook {
 
     /// Forgets `pane`'s state; whether it had any.
     pub(crate) fn forget(&mut self, pane: Uuid) -> bool {
+        self.claims.remove(&pane);
         self.states.remove(&pane).is_some()
+    }
+
+    /// Makes `pane`'s next role report take the lead unless it already leads (upstream's `claimOnReport`).
+    pub(crate) fn claim_on_report(&mut self, pane: Uuid) {
+        self.claims.insert(pane);
+    }
+
+    /// Whether `pane` owes a claim, ending it (upstream's `takeClaim`).
+    pub(crate) fn take_claim(&mut self, pane: Uuid) -> bool {
+        self.claims.remove(&pane)
     }
 
     /// `pane`'s state as it stands, for a replacement that may still be dropped to put back.
@@ -143,10 +156,29 @@ impl Core {
             return false;
         };
         self.remote.viewer.respawns.acknowledged(identity);
+        // a pane this machine created or opened, whose attach started before it knew to claim
+        if self.live.leads.take_claim(identity) && role != LeadRole::Leader {
+            self.reattach_pane(session, token, true);
+            return true;
+        }
         if role == LeadRole::Unowned {
             self.reattach_pane(session, token, false);
         }
         true
+    }
+
+    /// Takes the lead of running pane `pane` of row `session` that this machine owes it (upstream's
+    /// `catalogClaimLead`): one that has not reported a role yet takes it on its first report, a covered one attaches
+    /// again with the claim.
+    pub(crate) fn claim_running_pane(&mut self, session: Uuid, pane: Uuid) {
+        let leads = &mut self.live.leads;
+        if leads.role(pane).is_none() {
+            leads.claim_on_report(pane);
+            return;
+        }
+        if leads.covered(pane) && !leads.reattaching(pane) {
+            self.reattach_pane(session, &crate::pane_env::uuid_string(pane), true);
+        }
     }
 
     /// The attach of the pane carrying `token` of `session` stopped on its exit prompt, its terminal held (upstream's

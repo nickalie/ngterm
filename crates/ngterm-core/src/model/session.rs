@@ -318,6 +318,9 @@ pub struct Session {
     pub origin_scratch_client: Option<Uuid>,
     /// A remote window's row: its unacked mail per pane identity, as its server's catalog last listed it. Ephemeral.
     pub(crate) catalog_mail: std::collections::HashMap<Uuid, usize>,
+    /// A remote window's row: the panes its desktop origin holds stopped, as the catalog last listed them, which keep
+    /// their screen and never attach again. Ephemeral.
+    pub(crate) catalog_held: std::collections::HashSet<Uuid>,
 }
 
 /// The scratch a remote window's server runs for a row (upstream's `Session.ScratchDaemon`): its pane identity, and
@@ -422,6 +425,7 @@ impl Session {
             catalog_scratch: None,
             origin_scratch_client: None,
             catalog_mail: std::collections::HashMap::new(),
+            catalog_held: std::collections::HashSet::new(),
         }
     }
 

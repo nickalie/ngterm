@@ -209,6 +209,7 @@ impl LibraryPersistence {
                         RemoteSource {
                             host: source.host.clone(),
                             catalog_id: source.catalog_id,
+                            origin_window: source.origin_window,
                         },
                     );
                 }
@@ -536,6 +537,7 @@ impl LibraryPersistence {
                 source: library.remote_source(info.id).map(|source| WindowSourceEntry {
                     host: source.host.clone(),
                     catalog_id: source.catalog_id,
+                    origin_window: source.origin_window,
                 }),
             })
             .collect();
@@ -748,5 +750,24 @@ mod tests {
         assert!(persistence.save_window(&library, window));
         assert!(!persistence.index_unsaved());
         assert!(index.is_file());
+    }
+
+    #[test]
+    fn a_desktop_windows_origin_window_survives_a_relaunch() {
+        let dir = tempfile::tempdir().unwrap();
+        let mut persistence = LibraryPersistence::new(dir.path());
+        let mut library = WindowLibrary::new("/home/user");
+        let origin = Uuid::new_v4();
+        let (window, _) = library.new_origin_window("mac", Some(origin), Some("build"));
+        let (server, _) = library.new_remote_window("box");
+        for id in [window, server] {
+            library.store_mut(id).unwrap().catalog_mirrored = true;
+        }
+        assert!(persistence.save_all_checked(&library));
+
+        let reloaded = LibraryPersistence::new(dir.path()).bootstrap("/home/user");
+        let source = reloaded.remote_source(window).unwrap();
+        assert_eq!((source.host.as_str(), source.origin_window), ("mac", Some(origin)));
+        assert_eq!(reloaded.remote_source(server).unwrap().origin_window, None);
     }
 }

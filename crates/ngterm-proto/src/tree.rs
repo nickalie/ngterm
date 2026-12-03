@@ -953,6 +953,8 @@ mod tests {
                 detached_sessions: None,
                 detached_workspaces: None,
                 operations: None,
+                origin: None,
+                origin_window: None,
             }),
             catalog_viewers: Some(2),
             live_reset: Some(json!({})),

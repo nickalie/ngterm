@@ -52,10 +52,7 @@ fn each_state_has_its_wire_name_and_window_notice() {
 fn an_origin_without_a_catalog_is_named_by_what_it_runs() {
     assert_eq!(
         version_refusal("box", None, None).as_deref(),
-        Some(
-            "box runs an ngterm without a catalog, an app with windows rather than ngterm-headless; a remote window \
-             needs ngterm-headless"
-        )
+        Some("box runs an ngterm, which cannot serve a remote window; update ngterm there or run ngterm-headless")
     );
     let old = CatalogVersions {
         protocol: 0,
@@ -68,6 +65,21 @@ fn an_origin_without_a_catalog_is_named_by_what_it_runs() {
     assert_eq!(version_refusal("box", Some(&versions()), None), None);
 }
 
+/// Upstream's `aMacCatalogIsAcceptedAndMarksTheOrigin`: a desktop app's catalog serves a window as
+/// `ngterm-headless`'s does, and marks the origin a desktop.
+#[test]
+fn a_desktop_catalog_is_accepted_and_marks_the_origin() {
+    let mut stream = CatalogStream::new("box");
+    assert!(stream.check_versions(None, Some(&versions()), None));
+    assert!(stream.desktop_origin());
+    let mut headless = CatalogStream::new("box");
+    assert!(headless.check_versions(Some(&versions()), Some(&versions()), None));
+    assert!(!headless.desktop_origin());
+    let mut neither = CatalogStream::new("box");
+    assert!(!neither.check_versions(None, None, None));
+    assert!(neither.state().is_refused());
+}
+
 #[test]
 fn an_agterm_origin_without_a_catalog_is_refused_in_upstreams_words() {
     let app = ngterm_proto::AppIdentity {
@@ -77,15 +89,15 @@ fn an_agterm_origin_without_a_catalog_is_refused_in_upstreams_words() {
     assert_eq!(
         version_refusal("agterm:studio", None, Some(&app)).as_deref(),
         Some(
-            "agterm:studio runs agterm 0.42.3 without a catalog, a Mac app rather than agterm-server; a remote window \
-             needs agterm-server"
+            "agterm:studio runs agterm 0.42.3, which cannot serve a remote window; update agterm there or run \
+             agterm-server"
         )
     );
     assert_eq!(
         version_refusal("agterm:studio", None, None).as_deref(),
         Some(
-            "agterm:studio runs an agterm without a catalog, a Mac app rather than agterm-server; a remote window \
-             needs agterm-server"
+            "agterm:studio runs an agterm, which cannot serve a remote window; update agterm there or run \
+             agterm-server"
         )
     );
     assert_eq!(version_refusal("agterm:studio", Some(&versions()), None), None);

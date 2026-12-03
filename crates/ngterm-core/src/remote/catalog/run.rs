@@ -13,6 +13,8 @@ use ngterm_proto::{AppIdentity, CatalogVersions, ControlRemoteWindow, ControlRes
 use uuid::Uuid;
 
 use super::actions::RemoteActions;
+use super::claims::LeadClaims;
+use super::origin_window::{self, OriginProbe, RemoteOrigin};
 use super::page::PageClaim;
 use super::pool::{SshConnectionPool, pane_user, run_pooled_off_thread};
 use super::stream::{CatalogState, CatalogStream};
@@ -25,7 +27,9 @@ use crate::catalog::frames::{
 use crate::dispatch::Dispatched;
 use crate::error::ControlError;
 use crate::live::lead::LeadAttachment;
-use crate::model::{AppStore, CatalogBinding, CatalogRowCommands, CatalogRowContext, Session};
+use crate::model::{
+    AppStore, CatalogBinding, CatalogRowCommands, CatalogRowContext, RemoteSource, Session, catalog_pane_attachable,
+};
 use crate::pane_env::uuid_string;
 use crate::remote::client::{LinkKey, PresentationLink, PresentationTransport};
 use crate::remote::ssh;
@@ -56,6 +60,9 @@ struct ProbeAnswer {
     app: Option<AppIdentity>,
     #[serde(default)]
     versions: Option<CatalogVersions>,
+    /// A desktop app's catalog of its windows.
+    #[serde(default, rename = "macCatalog")]
+    mac_catalog: Option<CatalogVersions>,
 }
 
 /// One remote window's connection.
@@ -83,6 +90,10 @@ pub(crate) struct CatalogRun {
     window_view_applied: bool,
     /// Workspaces this window made with `--collapsed` whose rows have not arrived yet.
     pub(crate) pending_collapse: HashSet<Uuid>,
+    /// The desktop window this window shows; `None` for `ngterm-headless`'s one catalog.
+    pub(crate) origin_window: Option<Uuid>,
+    /// The leads this window owes its user on a desktop origin.
+    pub(crate) claims: LeadClaims,
 }
 
 impl std::fmt::Debug for CatalogRun {
@@ -101,18 +112,11 @@ impl CatalogRun {
         self.client
     }
 
-    fn new(
-        window: Uuid,
-        client: u64,
-        host: &str,
-        view: RemoteWindowViewState,
-        pool: Option<SshConnectionPool>,
-        now: Instant,
-    ) -> Self {
+    fn new(window: Uuid, client: u64, source: &RemoteSource, view: RemoteWindowViewState, now: Instant) -> Self {
         Self {
             window,
             client,
-            stream: CatalogStream::new(host),
+            stream: CatalogStream::new(&source.host),
             view,
             launch: 0,
             link: None,
@@ -120,14 +124,23 @@ impl CatalogRun {
             retry_at: None,
             probe: None,
             last_frame: now,
-            actions: RemoteActions::with_pool(pool.clone()),
-            pool,
+            actions: RemoteActions::with_pool(None),
+            pool: None,
             pending_selection: None,
             page_rows: false,
             pages: HashMap::new(),
             window_view_applied: false,
             pending_collapse: HashSet::new(),
+            origin_window: source.origin_window,
+            claims: LeadClaims::default(),
         }
+    }
+
+    fn with_pool(mut self, pool: Option<SshConnectionPool>) -> Self {
+        self.actions = RemoteActions::with_pool(pool.clone());
+        self.actions.origin_window = self.origin_window;
+        self.pool = pool;
+        self
     }
 
     /// Whether the `version` probe is out.
@@ -175,10 +188,11 @@ impl CatalogRun {
             return;
         };
         let version = reply.result.unwrap_or_default();
-        if self
-            .stream
-            .check_versions(version.versions.as_ref(), version.app.as_ref())
-        {
+        if self.stream.check_versions(
+            version.versions.as_ref(),
+            version.mac_catalog.as_ref(),
+            version.app.as_ref(),
+        ) {
             self.open(transport, now);
         }
     }
@@ -193,6 +207,7 @@ impl CatalogRun {
             argv = ssh::waiting_for_connection(&ssh::pooled(argv, &path), self.stream.host(), &path);
         }
         self.stream.subscribing();
+        self.claims.subscribing();
         self.launch += 1;
         self.last_frame = now;
         let link = transport.open(
@@ -206,6 +221,7 @@ impl CatalogRun {
         if let Ok(hello) = frames::encode(&CatalogFrame::Hello(CatalogHello {
             version: frames::VERSION,
             page_rows: self.page_rows.then_some(true),
+            window: self.origin_window.map(uuid_string),
             ..CatalogHello::default()
         })) {
             link.send(&hello);
@@ -277,6 +293,13 @@ impl CatalogRun {
             self.resubscribe(transport, now);
             return None;
         };
+        // a desktop's window that closed may open again, so its stream ends and the window waits out the backoff
+        if let CatalogFrame::Refused { reason, r#final: false } = &frame {
+            let reason = reason.clone();
+            self.drop_link();
+            self.lost(reason, now);
+            return None;
+        }
         let received = self.stream.receive(frame, bind);
         if let (Some(reply), Some(link)) = (&received.reply, &self.link)
             && let Ok(line) = frames::encode(reply)
@@ -324,10 +347,13 @@ impl CatalogRun {
     }
 }
 
-/// The commands a remote window's panes run, and the leads their attaches register.
+/// The commands a remote window's panes run, the leads their attaches register, and the running panes whose lead this
+/// machine takes.
 struct RowCommands<'a> {
     host: &'a str,
     leads: Vec<(Uuid, LeadAttachment)>,
+    /// `(pane, row)` of each running pane to take the lead of.
+    running_claims: Vec<(Uuid, Uuid)>,
     pool: Option<&'a SshConnectionPool>,
 }
 
@@ -339,10 +365,10 @@ impl RowCommands<'_> {
 }
 
 impl CatalogRowCommands for RowCommands<'_> {
-    /// Never claims the lead: a remote window attaches again on every reconnect, and a claim each time would take the
-    /// pane from another machine at every network blip.
-    fn attach(&mut self, pane: &CatalogPane) -> String {
-        let lead = LeadAttachment::new(false);
+    /// Claims the lead only when the window owes it ([`LeadClaims`]): a remote window attaches again on every
+    /// reconnect, and a claim each time would take the pane from another machine at every network blip.
+    fn attach(&mut self, pane: &CatalogPane, claim: bool) -> String {
+        let lead = LeadAttachment::new(claim);
         let path = self.channel(pane);
         let attach =
             ssh::pooled_attach_pane_command(self.host, &pane.endpoint, &pane.daemon, Some(&lead), path.as_deref());
@@ -352,6 +378,10 @@ impl CatalogRowCommands for RowCommands<'_> {
         };
         self.leads.push((pane.identity, lead));
         command
+    }
+
+    fn claim_running(&mut self, pane: Uuid, session: Uuid) {
+        self.running_claims.push((pane, session));
     }
 
     fn scratch(&mut self, pane: &CatalogPane) -> String {
@@ -417,9 +447,10 @@ impl Core {
     }
 
     fn start_catalog(&mut self, window: Uuid) {
-        let Some(host) = self.library.remote_source(window).map(|source| source.host.clone()) else {
+        let Some(source) = self.library.remote_source(window).cloned() else {
             return;
         };
+        let host = source.host.clone();
         let view = self
             .persistence
             .as_ref()
@@ -432,7 +463,8 @@ impl Core {
         let pool = self.remote_window_pool(window, &host);
         let now = (self.remote.clock)();
         self.remote.viewer.last_client += 1;
-        let mut run = CatalogRun::new(window, self.remote.viewer.last_client, &host, view, pool, now);
+        let mut run = CatalogRun::new(window, self.remote.viewer.last_client, &source, view, now).with_pool(pool);
+        run.claims = LeadClaims::new(self.library.take_open_claim(window));
         run.page_rows = self.shows_replica_pages();
         run.connect(&self.remote.runner, now);
         self.remote.viewer.catalogs.insert(window, run);
@@ -486,6 +518,9 @@ impl Core {
             CatalogBinding::Bound | CatalogBinding::Rebound { .. } => true,
         };
         let moved = run.receive(key.launch, line, transport.as_deref(), now, &mut bind);
+        if moved == Some(true) {
+            run.claims.snapshot(run.stream.desktop_origin());
+        }
         let changed = run.stream.state() != &before;
         if let Some(snapshot) = moved {
             self.reconcile_catalog(window);
@@ -587,6 +622,7 @@ impl Core {
             return;
         };
         let host = run.stream.host().to_owned();
+        let desktop = run.stream.desktop_origin();
         let mut view = run.view.clone();
         view.collapsed_workspaces.extend(run.pending_collapse.iter().copied());
         let Some(store) = self.library.store_mut(window) else {
@@ -621,10 +657,23 @@ impl Core {
         let mut commands = RowCommands {
             host: &host,
             leads: Vec::new(),
+            running_claims: Vec::new(),
             pool: pool.as_ref(),
         };
         let filtering = store.focus.enabled;
-        mirror_rows(store, &catalog, &shown, &view, &mut commands);
+        let Some(claims) = self.remote.viewer.catalogs.get_mut(&window).map(|run| &mut run.claims) else {
+            return;
+        };
+        let rows = Rows {
+            catalog: &catalog,
+            shown: &shown,
+            view: &view,
+            desktop,
+        };
+        let Some(store) = self.library.store_mut(window) else {
+            return;
+        };
+        mirror_rows(store, &rows, &mut commands, claims);
         let view_changed = forgot || store.focus.enabled != filtering;
         let restored = self
             .remote
@@ -632,19 +681,8 @@ impl Core {
             .catalogs
             .get_mut(&window)
             .is_some_and(|run| follow_window_view(run, store, &catalog, &shown, &view));
-        let streams: Vec<(Uuid, bool)> = store
-            .sessions()
-            .filter_map(|session| {
-                let now = session.presents_catalog();
-                presented
-                    .get(&session.id())
-                    .filter(|before| **before != now)
-                    .map(|_| (session.id(), now))
-            })
-            .collect();
-        for (identity, lead) in commands.leads {
-            self.live.leads.begin(identity, lead, false);
-        }
+        let streams = changed_presentations(store, &presented);
+        self.begin_catalog_leads(commands.leads, &commands.running_claims);
         self.follow_remote_rows(streams);
         // a pane the shown catalog dropped gives its channel back; the attaches above leased the ones it lists
         if let Some(pool) = &pool {
@@ -653,6 +691,79 @@ impl Core {
         self.attach_catalog_pages(window);
         if view_changed && !restored {
             self.save_window_checked(window);
+        }
+    }
+
+    /// Takes the lead of what an operation this machine sent brought into desktop window `window` (upstream's
+    /// `claimLead`): `rows` it created, reopened or undid now or once the catalog brings them, and the split it added
+    /// to `new_split` once that runs. A headless origin's window claims nothing.
+    pub(crate) fn claim_catalog_rows(&mut self, window: Uuid, rows: &[Uuid], new_split: Option<Uuid>) {
+        let Some(run) = self.remote.viewer.catalogs.get_mut(&window) else {
+            return;
+        };
+        if !run.stream.desktop_origin() {
+            return;
+        }
+        let host = run.stream.host().to_owned();
+        let pool = run.pool.clone();
+        let catalog = run.stream.catalog().cloned();
+        let Some(store) = self.library.store_mut(window) else {
+            return;
+        };
+        let mut commands = RowCommands {
+            host: &host,
+            leads: Vec::new(),
+            running_claims: Vec::new(),
+            pool: pool.as_ref(),
+        };
+        let mut context = CatalogRowContext {
+            host: &host,
+            protocol: catalog.as_ref().map_or(0, |catalog| catalog.versions.protocol),
+            headless: false,
+            commands: &mut commands,
+        };
+        let claims = &mut run.claims;
+        for &row in rows {
+            let entry = catalog
+                .as_ref()
+                .and_then(|catalog| catalog.session(row))
+                .filter(|_| store.session(row).is_some());
+            let Some(entry) = entry else {
+                claims.wait_for_row(row);
+                continue;
+            };
+            let ready: Vec<CatalogPane> = entry
+                .panes
+                .iter()
+                .filter(|pane| catalog_pane_attachable(pane, &entry.fields))
+                .cloned()
+                .collect();
+            store.claim_catalog_lead(row, &ready, &mut context);
+            claims.await_unattached(entry);
+        }
+        if let Some(row) = new_split {
+            claims.wait_for_split(row);
+            let split = catalog
+                .as_ref()
+                .and_then(|catalog| catalog.session(row))
+                .and_then(|entry| running_split(store, entry));
+            if let Some(split) = split {
+                claims.split_claimed(row);
+                store.claim_catalog_lead(row, &[split], &mut context);
+            }
+        }
+        let (leads, running) = (commands.leads, commands.running_claims);
+        self.begin_catalog_leads(leads, &running);
+    }
+
+    /// Registers the leads of the attaches a reconcile or a claim set, and takes the lead of the running panes it
+    /// claimed.
+    fn begin_catalog_leads(&mut self, leads: Vec<(Uuid, LeadAttachment)>, running: &[(Uuid, Uuid)]) {
+        for (identity, lead) in leads {
+            self.live.leads.begin(identity, lead, false);
+        }
+        for &(pane, session) in running {
+            self.claim_running_pane(session, pane);
         }
     }
 
@@ -707,6 +818,7 @@ impl Core {
         let mut commands = RowCommands {
             host: &host,
             leads: Vec::new(),
+            running_claims: Vec::new(),
             pool: pool.as_ref(),
         };
         store.replace_scratch_surface(session, commands.scratch(&listed));
@@ -761,6 +873,14 @@ impl Core {
                 .store(window)
                 .and_then(|store| wire_ids(&store.catalog_detached_workspaces)),
             operations: self.remote_operations(window),
+            origin: self
+                .remote
+                .viewer
+                .catalogs
+                .get(&window)
+                .filter(|run| run.stream.desktop_origin())
+                .map(|_| "mac".to_owned()),
+            origin_window: source.origin_window.map(uuid_string),
         })
     }
 
@@ -837,16 +957,20 @@ fn parked_flags(catalog: &CatalogSnapshot, store: &AppStore) -> HashSet<Uuid> {
         .collect()
 }
 
-/// Brings `store`'s rows to `shown`, the catalog without what the window detached: a row it creates gets back the view
-/// its detach kept, else `view`'s, and a selection that still names a row is kept, else the saved one is taken, else
-/// the first row.
-fn mirror_rows(
-    store: &mut AppStore,
-    catalog: &CatalogSnapshot,
-    shown: &[CatalogWorkspace],
-    view: &RemoteWindowViewState,
-    commands: &mut RowCommands<'_>,
-) {
+/// What one reconcile brings a window's rows to: its catalog, `shown` (the catalog without what the window detached),
+/// the window's view, and whether the origin is a desktop app.
+struct Rows<'a> {
+    catalog: &'a CatalogSnapshot,
+    shown: &'a [CatalogWorkspace],
+    view: &'a RemoteWindowViewState,
+    desktop: bool,
+}
+
+/// Brings `store`'s rows to `rows.shown`: a row it creates gets back the view its detach kept, else the window's, and
+/// takes the lead `claims` owes it; a selection that still names a row is kept, else the saved one is taken, else the
+/// first row.
+fn mirror_rows(store: &mut AppStore, rows: &Rows<'_>, commands: &mut RowCommands<'_>, claims: &mut LeadClaims) {
+    let view = rows.view;
     let mut collapsed: HashSet<Uuid> = view.collapsed_workspaces.iter().copied().collect();
     for (id, hidden_collapsed) in &store.catalog_hidden_collapsed {
         if *hidden_collapsed {
@@ -856,9 +980,9 @@ fn mirror_rows(
         }
     }
     let flagged_order = store.flagged_order().to_vec();
-    store.prepare_catalog_workspaces(shown, &collapsed);
-    store.keep_flagged_slots(&parked_flags(catalog, store), &flagged_order);
-    for workspace in shown {
+    store.prepare_catalog_workspaces(rows.shown, &collapsed);
+    store.keep_flagged_slots(&parked_flags(rows.catalog, store), &flagged_order);
+    for workspace in rows.shown {
         store.catalog_hidden_collapsed.remove(&workspace.id);
         if store.catalog_hidden_focus.remove(&workspace.id) {
             store.mark_focus_member(workspace.id);
@@ -866,19 +990,26 @@ fn mirror_rows(
     }
     let mut context = CatalogRowContext {
         host: commands.host,
-        protocol: catalog.versions.protocol,
+        protocol: rows.catalog.versions.protocol,
+        headless: !rows.desktop,
         commands,
     };
-    for workspace in shown {
+    for workspace in rows.shown {
         for (index, entry) in workspace.sessions.iter().enumerate() {
             if store.session(entry.id()).is_some() {
                 store.move_catalog_session(entry.id(), workspace.id, index);
                 store.update_catalog_session(entry.id(), entry, &mut context);
+                claim_waiting(store, entry, &mut context, claims);
                 continue;
             }
-            let Some(id) = store.insert_catalog_session(entry, workspace.id, index, &mut context) else {
+            let (claim, owed) = claims.inserting(entry.id(), rows.desktop);
+            let Some(id) = store.insert_catalog_session_claiming(entry, workspace.id, index, &mut context, claim)
+            else {
                 continue;
             };
+            if owed {
+                claims.await_unattached(entry);
+            }
             let kept = store.catalog_hidden_views.remove(&id);
             if let Some(session) = store.session_mut(id) {
                 match kept {
@@ -888,7 +1019,13 @@ fn mirror_rows(
             }
         }
     }
-    store.finish_catalog_workspaces(shown);
+    let listed: HashSet<Uuid> = rows
+        .shown
+        .iter()
+        .flat_map(|workspace| workspace.sessions.iter().map(CatalogSession::id))
+        .collect();
+    claims.reconciled(&listed);
+    store.finish_catalog_workspaces(rows.shown);
     store.catalog_mirrored = true;
     let selected = store.selected_session_id().filter(|id| store.session(*id).is_some());
     if selected.is_none() {
@@ -899,25 +1036,93 @@ fn mirror_rows(
     }
 }
 
-/// `window.remote.open HOST` (upstream's `windowRemoteOpen`): opens `HOST`'s window, or raises the one already showing
-/// it, and answers once it knows which window shows that server's catalog: a host that names a server another window
-/// already shows settles on that window.
+/// Takes the leads row `entry` still waits for: a split this machine added, once listed running, and the panes of a
+/// row it claimed that can attach now.
+fn claim_waiting(
+    store: &mut AppStore,
+    entry: &CatalogSession,
+    context: &mut CatalogRowContext<'_>,
+    claims: &mut LeadClaims,
+) {
+    let id = entry.id();
+    if claims.split_owed(id)
+        && let Some(split) = running_split(store, entry)
+    {
+        claims.split_claimed(id);
+        store.claim_catalog_lead(id, &[split], context);
+    }
+    let ready = claims.ready_panes(entry);
+    if !ready.is_empty() {
+        store.claim_catalog_lead(id, &ready, context);
+    }
+}
+
+/// Row `entry`'s split as the catalog lists it, once it runs on a live row this window shows split.
+fn running_split(store: &AppStore, entry: &CatalogSession) -> Option<CatalogPane> {
+    let row = store.session(entry.id())?;
+    let split = entry.panes.get(1)?;
+    let shown = row.split.exists && !row.ended && row.split_pane_identity == Some(split.identity);
+    (shown && split.held != Some(true)).then(|| split.clone())
+}
+
+/// `window.remote.open HOST [--origin-window W]` (upstream's `windowRemoteOpen`): asks `HOST` what it serves remote
+/// windows from first, then opens the window showing a desktop's window `W` (its one open window when none is named)
+/// or `HOST`'s `ngterm-headless`, or raises the one already showing it. It answers once it knows which window shows
+/// that catalog: a host that names a server another window already shows settles on that window.
 pub(crate) fn begin_open(core: &mut Core, request: &Request) -> Dispatched {
-    let host = trimmed(request.args.as_ref().and_then(|args| args.host.as_deref())).map(str::to_owned);
+    let args = request.args.as_ref();
+    let host = trimmed(args.and_then(|args| args.host.as_deref())).map(str::to_owned);
     let Some(host) = host else {
         return Dispatched::done(Err(ControlError::rejected(OPEN_REQUIRES_HOST)));
     };
     if tree::validate(&host).is_err() {
         return Dispatched::done(Err(ControlError::rejected(NOT_A_HOST)));
     }
-    let window = core.show_remote_window(&host);
-    poll_open(window, OPEN_POLLS)
+    let requested = trimmed(args.and_then(|args| args.origin_window.as_deref())).map(str::to_owned);
+    let probe = OriginProbe::start(&host, core.library.shows_desktop_window(&host), &core.remote.runner);
+    poll_origin(probe, requested)
+}
+
+fn poll_origin(mut probe: OriginProbe, requested: Option<String>) -> Dispatched {
+    Dispatched::Pending {
+        after: OPEN_POLL,
+        resume: Box::new(move |core: &mut Core| match probe.poll() {
+            Some(origin) => open_origin(core, probe.host(), origin, requested.as_deref()),
+            None => poll_origin(probe, requested),
+        }),
+    }
+}
+
+/// Opens the window `origin` allows for `host`, or answers why none opens.
+fn open_origin(core: &mut Core, host: &str, origin: RemoteOrigin, requested: Option<&str>) -> Dispatched {
+    let refused = |error: String| Dispatched::done(Err(ControlError::rejected(error)));
+    match origin {
+        RemoteOrigin::Failed(reason) => refused(reason),
+        RemoteOrigin::Desktop(windows) => match origin_window::choose(host, &windows, requested) {
+            Err(refusal) => refused(refusal.message()),
+            Ok(window) => match Uuid::parse_str(&window.id) {
+                Ok(id) => poll_open(core.show_origin_window(host, Some((id, &window.name))), OPEN_POLLS),
+                Err(_) => refused(format!("{host} listed window {}", window.id)),
+            },
+        },
+        RemoteOrigin::Unanswered if requested.is_some() => refused(format!("{host} did not answer")),
+        RemoteOrigin::Server if requested.is_some() => refused(origin_window::no_windows_to_name(host)),
+        RemoteOrigin::Server | RemoteOrigin::Unanswered => poll_open(core.show_remote_window(host), OPEN_POLLS),
+    }
 }
 
 impl Core {
     /// Opens the window that shows `host`'s catalog, or raises the one already showing it, and makes it frontmost.
     pub(crate) fn show_remote_window(&mut self, host: &str) -> Uuid {
-        let (window, created) = self.library.new_remote_window(host);
+        self.show_origin_window(host, None)
+    }
+
+    /// Opens the window that shows `host`'s catalog, or its desktop window `origin` (id and name), or raises the one
+    /// already showing it, and makes it frontmost.
+    pub(crate) fn show_origin_window(&mut self, host: &str, origin: Option<(Uuid, &str)>) -> Uuid {
+        let (window, created) =
+            self.library
+                .new_origin_window(host, origin.map(|(id, _)| id), origin.map(|(_, name)| name));
         if !created {
             self.open_window(window);
             self.request_window(WindowRequest::Raise(window));
@@ -943,6 +1148,21 @@ fn answer_open(core: &mut Core, settled: Uuid) -> Dispatched {
     // a caller in the background gets no focus handoff, so frontmost is taken here
     core.take_frontmost(settled);
     Dispatched::done(Ok(ControlResult::id(uuid_string(settled))))
+}
+
+/// The rows of `store` whose presentation stream starts or stops: those whose `presents_catalog` differs from
+/// `presented`, read before the reconcile.
+fn changed_presentations(store: &AppStore, presented: &HashMap<Uuid, bool>) -> Vec<(Uuid, bool)> {
+    store
+        .sessions()
+        .filter_map(|session| {
+            let now = session.presents_catalog();
+            presented
+                .get(&session.id())
+                .filter(|before| **before != now)
+                .map(|_| (session.id(), now))
+        })
+        .collect()
 }
 
 #[cfg(test)]

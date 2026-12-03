@@ -1,7 +1,8 @@
 """The subcommands and options upstream added from v0.43.0 to v0.45.0 (`session undo`, `session overlay files|expand`,
-`update check`, `paste receive`, and `session new --remote`, `session move --parent|--top-level`, `session paste
---stdin`), for what each refuses before anything is sent and for the server refusals that change nothing. Nothing here
-reaches ssh or the update feed: `update check` and `paste receive` run only for their help and parse errors."""
+`update check`, `paste receive`, and `session new --remote`, `window remote open --origin-window`, `session move
+--parent|--top-level`, `session paste --stdin`), for what each refuses before anything is sent and for the server
+refusals that change nothing. Nothing here reaches ssh or the update feed: `update check` and `paste receive` run only
+for their help and parse errors."""
 
 import re
 
@@ -123,6 +124,18 @@ def test_session_new_remote_refuses_what_the_row_cannot_carry(cli, extra, messag
 @pytest.mark.covers("cli:session new", "session.remote.new")
 def test_session_new_remote_reaches_the_app_which_checks_the_host(cli):
     _refused(cli("session", "new", "--remote=-oProxyCommand=x"), "session.remote.new: not a host ssh can be given")
+
+
+@pytest.mark.since("0.43.0")
+@pytest.mark.covers("cli:window remote open", "window.remote.open")
+def test_window_remote_open_takes_an_origin_window(cli):
+    """Upstream's #1018: the option names one of a desktop host's windows, and the app checks the host first."""
+    _options(cli.local("window", "remote", "open", "--help").stdout, "--origin-window <origin-window>")
+    _usage(cli("window", "remote", "open", "--origin-window", "6f1c"))
+    _refused(
+        cli("window", "remote", "open", "a b", "--origin-window", "6f1c"),
+        "window.remote.open: not a host ssh can be given",
+    )
 
 
 @pytest.mark.since("0.43.0")

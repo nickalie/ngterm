@@ -13,12 +13,19 @@ use crate::model::AppStore;
 #[derive(Default)]
 struct Commands {
     attached: Vec<Uuid>,
+    /// `(pane, row)` of each running pane claimed.
+    running: Vec<(Uuid, Uuid)>,
 }
 
 impl CatalogRowCommands for Commands {
-    fn attach(&mut self, pane: &CatalogPane) -> String {
+    fn attach(&mut self, pane: &CatalogPane, claim: bool) -> String {
         self.attached.push(pane.identity);
-        format!("attach {}", pane.daemon)
+        let claiming = if claim { " claiming" } else { "" };
+        format!("attach {}{claiming}", pane.daemon)
+    }
+
+    fn claim_running(&mut self, pane: Uuid, session: Uuid) {
+        self.running.push((pane, session));
     }
 
     fn scratch(&mut self, pane: &CatalogPane) -> String {
@@ -34,6 +41,7 @@ fn context(commands: &mut Commands) -> CatalogRowContext<'_> {
     CatalogRowContext {
         host: "box",
         protocol: 1,
+        headless: true,
         commands,
     }
 }
@@ -191,4 +199,127 @@ fn a_shown_split_takes_the_servers_axis() {
     let row = store.session(split.id()).unwrap();
     assert_ne!(row.split.axis, before);
     assert!(row.split.shown);
+}
+
+/// A copy of `pane` its desktop origin holds stopped.
+fn held(pane: &CatalogPane) -> CatalogPane {
+    let mut held = pane.clone();
+    held.held = Some(true);
+    held
+}
+
+/// A store showing `entry` in its one workspace, built with `commands`.
+fn store_with(entry: &crate::catalog::frames::CatalogSession, commands: &mut Commands) -> AppStore {
+    let mut store = AppStore::new();
+    let w = Uuid::new_v4();
+    store.prepare_catalog_workspaces(&[workspace(w, "w", vec![entry.clone()])], &HashSet::new());
+    store.insert_catalog_session(entry, w, 0, &mut context(commands));
+    store
+}
+
+/// Upstream's `aHeldPaneShowsItsEndAndNeverAttaches`: a desktop origin lists the pane it holds stopped, which shows
+/// its end and runs no attach.
+#[test]
+fn a_held_pane_shows_its_end_and_never_attaches() {
+    let (primary, split) = (pane(), pane());
+    let entry = session_with(Uuid::new_v4(), "s", vec![primary.clone(), held(&split)]);
+    let mut commands = Commands::default();
+    let store = store_with(&entry, &mut commands);
+    let row = store.session(entry.id()).unwrap();
+    assert_eq!(row.launch.command, Some(format!("attach {}", primary.daemon)));
+    assert_eq!(row.split_launch.command.as_deref(), Some("ended"));
+    assert_eq!(commands.attached, vec![primary.identity]);
+}
+
+/// Upstream's `aPaneThatComesBackAttachesAndOneThatStopsKeepsItsScreen`.
+#[test]
+fn a_pane_that_comes_back_attaches_and_one_that_stops_keeps_its_screen() {
+    let primary = pane();
+    let entry = session_with(Uuid::new_v4(), "s", vec![held(&primary)]);
+    let mut commands = Commands::default();
+    let mut store = store_with(&entry, &mut commands);
+    assert_eq!(
+        store.session(entry.id()).unwrap().launch.command.as_deref(),
+        Some("ended")
+    );
+    let back = session_with(entry.id(), "s", vec![primary.clone()]);
+    store.update_catalog_session(entry.id(), &back, &mut context(&mut commands));
+    let row = store.session_mut(entry.id()).unwrap();
+    assert_eq!(row.launch.command, Some(format!("attach {}", primary.daemon)));
+    row.surface
+        .replace(Box::new(ngterm_host::fakes::FakeSurface::new("SHOWN")));
+    store.update_catalog_session(entry.id(), &entry, &mut context(&mut commands));
+    let row = store.session(entry.id()).unwrap();
+    assert!(row.surface.is_present(), "a pane that stopped keeps its screen");
+    assert_eq!(row.launch.command, Some(format!("attach {}", primary.daemon)));
+}
+
+/// Upstream's `anEndedRowFollowsItsOriginsLayoutWhileItListsHeldPanes`.
+#[test]
+fn an_ended_row_follows_its_origins_layout_while_it_lists_held_panes() {
+    let (primary, split) = (pane(), pane());
+    let entry = session_with(Uuid::new_v4(), "s", vec![primary.clone()]);
+    let mut commands = Commands::default();
+    let mut store = store_with(&entry, &mut commands);
+    let mut ended = session_with(entry.id(), "s", vec![held(&primary), held(&split)]);
+    ended.fields.lifecycle = Lifecycle::Ended;
+    store.update_catalog_session(entry.id(), &ended, &mut context(&mut commands));
+    let row = store.session(entry.id()).unwrap();
+    assert!(row.ended);
+    assert!(row.split.exists, "the origin's split is shown");
+    assert_eq!(row.split_launch.command.as_deref(), Some("ended"));
+}
+
+/// Upstream's `claimCatalogLead`: an unstarted slot gets a claiming attach, a running one is handed over, and a held
+/// pane is left alone.
+#[test]
+fn a_claim_rewrites_an_unstarted_attach_and_hands_over_a_running_pane() {
+    let (primary, split) = (pane(), pane());
+    let entry = session_with(Uuid::new_v4(), "s", vec![primary.clone(), split.clone()]);
+    let mut commands = Commands::default();
+    let mut store = store_with(&entry, &mut commands);
+    store
+        .session_mut(entry.id())
+        .unwrap()
+        .surface
+        .replace(Box::new(ngterm_host::fakes::FakeSurface::new("RUNNING")));
+    store.claim_catalog_lead(
+        entry.id(),
+        &[primary.clone(), split.clone()],
+        &mut context(&mut commands),
+    );
+    let row = store.session(entry.id()).unwrap();
+    assert_eq!(
+        row.split_launch.command,
+        Some(format!("attach {} claiming", split.daemon))
+    );
+    assert_eq!(commands.running, vec![(primary.identity, entry.id())]);
+    commands.running.clear();
+    store.claim_catalog_lead(entry.id(), &[held(&primary)], &mut context(&mut commands));
+    assert!(commands.running.is_empty());
+}
+
+/// A desktop origin's rows are bound as not headless: their sessions run on a screen of their own.
+#[test]
+fn a_desktop_origins_row_is_not_headless() {
+    let entry = session("a");
+    let mut store = AppStore::new();
+    let w = Uuid::new_v4();
+    store.prepare_catalog_workspaces(&[workspace(w, "w", vec![entry.clone()])], &HashSet::new());
+    let mut commands = Commands::default();
+    let mut desktop = context(&mut commands);
+    desktop.headless = false;
+    store.insert_catalog_session_claiming(&entry, w, 0, &mut desktop, true);
+    let row = store.session(entry.id()).unwrap();
+    assert!(!row.remote_presentation().unwrap().binding.origin_headless);
+    assert_eq!(
+        row.launch.command,
+        Some(format!("attach {} claiming", entry.panes[0].daemon))
+    );
+    store.update_catalog_session(entry.id(), &entry, &mut context(&mut commands));
+    let row = store.session(entry.id()).unwrap();
+    assert!(
+        !row.remote_presentation().unwrap().binding.origin_headless,
+        "an update keeps it"
+    );
 }

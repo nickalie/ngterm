@@ -1,10 +1,10 @@
 """A remote window whose server this machine never reaches, the cases a Windows viewer has without an origin: the
 harness's remote origin needs an unprivileged sshd, which Windows lacks, so a POSIX host runs the remote window against
-a real `ngterm-headless` instead (test_remote_window_mirror.py, test_remote_window_refusal.py).
+a real `ngterm-headless` instead (test_remote_window_mirror.py, test_remote_window_desktop.py).
 
 The viewer's `ssh` is a stand-in (`agterm_conformance.ssh_stand_in`) that reaches no machine. A host that never answers
-shows `disconnected` and is tried again; a host whose `version` names an app with windows, or a catalog or presentation
-version this build does not speak, is refused for good; a catalog stream that ends shows `disconnected`. While the
+shows `disconnected` and is tried again; a host whose `version` names an app that serves no window, or a catalog or
+presentation version this build does not speak, is refused for good; a catalog stream that ends shows `disconnected`. While the
 window is not connected, a command that makes or changes its rows is refused with the host's name and is never sent
 later, a command that makes a local shell or row is refused as in any remote window, and nothing is left to dismiss.
 A closed remote window starts no more ssh.
@@ -102,8 +102,10 @@ def _calls(stand_in, host, words):
 
 
 def _version_reply(viewer, **extra):
-    """A `version` answer of one line: the viewer's own, an app with windows, with `extra` over it."""
+    """A `version` answer of one line: the viewer's own without its desktop catalog, an app with windows that serves
+    none of them, with `extra` over it."""
     result = assert_ok(viewer.request("version"))
+    result.pop("macCatalog", None)
     return json.dumps({"ok": True, "result": {**result, **extra}}) + "\n"
 
 
@@ -217,8 +219,8 @@ def test_an_app_with_windows_is_refused_for_good(viewer, stand_in, opened):
     window = opened("app-host")
     remote = _settled(viewer, window, "refused")
     reason = (
-        f"app-host runs ngterm {version} without a catalog, an app with windows rather than ngterm-headless; "
-        "a remote window needs ngterm-headless"
+        f"app-host runs ngterm {version}, which cannot serve a remote window; update ngterm there or run "
+        "ngterm-headless"
     )
     assert remote == {"host": "app-host", "state": "refused", "reason": reason}, remote
     launches = len(_calls(stand_in, "app-host", ""))
@@ -269,3 +271,90 @@ def test_a_closed_remote_window_starts_no_more_ssh(viewer, stand_in, opened):
     launches = len(_calls(stand_in, "closing", VERSION))
     time.sleep(QUIET)
     assert len(_calls(stand_in, "closing", VERSION)) == launches, stand_in.invocations()
+
+
+# -- a desktop host's windows (upstream's #1018, v0.43.0)
+
+BUILD = "6F1C0D2E-0000-4000-8000-000000000001"
+NOTES = "9A2B3C4D-0000-4000-8000-000000000002"
+WINDOW_LIST = "list"
+
+
+def _desktop(viewer, live=True):
+    """A desktop app's `version`: it serves its windows, and only while Live sessions run."""
+    versions = {"server": "0.0.1", "protocol": PRESENTATION_VERSION, "catalog": CATALOG_VERSION, "live": live}
+    return _version_reply(viewer, macCatalog=versions)
+
+
+def _windows(*windows):
+    nodes = [{"id": id, "name": name, "open": True, "active": False} for id, name in windows]
+    return json.dumps({"ok": True, "result": {"windows": nodes}}) + "\n"
+
+
+def _window_count(viewer):
+    return len(assert_ok(viewer.request("window.list"))["windows"])
+
+
+def _open_origin(viewer, host, origin=None):
+    args = {"host": host} if origin is None else {"host": host, "originWindow": origin}
+    return ssh_bound_request(viewer, "window.remote.open", **args)
+
+
+@pytest.mark.since("0.43.0")
+@pytest.mark.covers("window.remote.open")
+@pytest.mark.parametrize(
+    ("live", "windows", "origin", "error"),
+    [
+        pytest.param(
+            False, (), None, "desk does not run Live sessions, which a remote window needs", id="not-live"
+        ),
+        pytest.param(True, (), None, "desk has no open window", id="no-window"),
+        pytest.param(
+            True,
+            ((BUILD, "build"), (NOTES, "notes")),
+            None,
+            "desk has 2 open windows; name one with --origin-window: 6f1c0d2e build, 9a2b3c4d notes",
+            id="ambiguous",
+        ),
+        pytest.param(True, ((BUILD, "build"),), "ffff", "desk has no window ffff", id="unknown"),
+    ],
+)
+def test_a_desktop_host_that_cannot_show_the_window_asked_for_opens_none(
+    viewer, stand_in, live, windows, origin, error
+):
+    """Upstream's `RemoteOriginWindowTests` refusals: the open asks the host before any window is made."""
+    stand_in.answer((VERSION, _desktop(viewer, live), 0), (WINDOW_LIST, _windows(*windows), 0))
+    try:
+        before = _window_count(viewer)
+        assert_error(_open_origin(viewer, "desk", origin), error)
+        assert _window_count(viewer) == before
+        assert _calls(stand_in, "desk", CATALOG) == [], stand_in.invocations()
+        if not live:
+            assert _calls(stand_in, "desk", WINDOW_LIST) == [], stand_in.invocations()
+    finally:
+        stand_in.answer()
+
+
+@pytest.mark.since("0.43.0")
+@pytest.mark.covers("window.remote.open")
+def test_naming_a_window_of_a_server_or_of_a_silent_host_is_refused(viewer, stand_in):
+    before = _window_count(viewer)
+    assert_error(_open_origin(viewer, "silent", "6f1c"), "silent did not answer")
+    stand_in.answer((VERSION, _headless(viewer), 0))
+    try:
+        assert_error(_open_origin(viewer, "server", "6f1c"), "server runs ngterm-headless, which has no windows to name")
+    finally:
+        stand_in.answer()
+    assert _window_count(viewer) == before
+
+
+@pytest.mark.since("0.43.0")
+@pytest.mark.covers("window.remote.open", "window.list", "field:window.remote")
+def test_a_desktop_hosts_one_window_opens_named_after_it(viewer, stand_in, opened):
+    stand_in.answer((VERSION, _desktop(viewer), 0), (WINDOW_LIST, _windows((BUILD, "build")), 0))
+    window = opened("desk")
+    node = _node(viewer, window)
+    assert node["name"] == "desk · build", node
+    remote = wait_until(lambda: (found := _remote(viewer, window)).get("origin") and found, timeout=SETTLE)
+    assert (remote["host"], remote["origin"], remote["originWindow"]) == ("desk", "mac", BUILD), remote
+    assert assert_ok(_open_origin(viewer, "desk", "6f1c"))["id"] == window

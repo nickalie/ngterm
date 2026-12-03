@@ -802,6 +802,13 @@ pub struct ControlRemoteWindow {
     pub detached_workspaces: Option<Vec<String>>,
     #[serde(default)]
     pub operations: Option<Vec<ControlRemoteOperation>>,
+    /// `mac` once the host advertised a desktop app's catalog (upstream's wire value); absent for `ngterm-headless`
+    /// and before an answer.
+    #[serde(default)]
+    pub origin: Option<String>,
+    /// The desktop host's window this window shows; absent for `ngterm-headless`.
+    #[serde(default)]
+    pub origin_window: Option<String>,
 }
 
 /// A remote window's operation on its way to the server (`pending`) or with an outcome it could not learn
@@ -1096,7 +1103,8 @@ mod tests {
         assert_eq!(back.windows, Some(vec![node]));
     }
 
-    /// Upstream's order: a window's `remote` rides before its `catalogViewers`, a result's `receipt` before `restore`; both absent when unset.
+    /// Upstream's order: a window's `remote` rides before its `catalogViewers`, its `origin` and `originWindow` last, a
+    /// result's `receipt` before `restore`; each absent when unset.
     #[test]
     fn a_remote_window_and_a_receipt_keep_upstreams_order() {
         let remote = ControlRemoteWindow {
@@ -1113,6 +1121,8 @@ mod tests {
                 workspace: None,
                 state: "pending".to_owned(),
             }]),
+            origin: Some("mac".to_owned()),
+            origin_window: Some("O".to_owned()),
         };
         let node = ControlWindowNode {
             id: "W".to_owned(),
@@ -1135,7 +1145,7 @@ mod tests {
                 r#"{"id":"W","name":"w","open":true,"active":false,"minimized":false,"remote":{"host":"box","#,
                 r#""catalogID":"C","state":"disconnected","reason":"gone","detachedSessions":["S"],"#,
                 r#""detachedWorkspaces":["W"],"operations":[{"id":"op","action":"Close","session":"S","#,
-                r#""state":"pending"}]},"catalogViewers":1}"#
+                r#""state":"pending"}],"origin":"mac","originWindow":"O"},"catalogViewers":1}"#
             )
         );
         assert_eq!(serde_json::from_str::<ControlWindowNode>(&text).unwrap(), node);

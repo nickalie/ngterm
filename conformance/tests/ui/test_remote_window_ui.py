@@ -1,12 +1,12 @@
 """A remote window's connection strip over its terminals (upstream's `RemoteConnectionStrip`): before its server
 answers the strip says `Connecting to <host>…`; while the server cannot be reached it says `Disconnected: <reason>.
-Retrying.`; a server that cannot serve the window shows its refusal; and while actions have an outcome the window could
+Retrying.`, a desktop window closed on its host with that reason; and while actions have an outcome the window could
 not learn it counts them, with a Dismiss that forgets them.
 
 The unreachable server is a host no ssh can reach: the viewer's PATH starts with an `ssh` that fails at once, and a
 build that runs another `ssh` gets a host name that never resolves (`.invalid`). The server that has not answered yet
-is an `ssh` on PATH whose connection check never answers, until the viewer gives it up. The refusal needs an app with
-windows behind the harness's sshd (`remote_origin` of kind `instance`), and the lost reply a real server
+is an `ssh` on PATH whose connection check never answers, until the viewer gives it up. The closed window needs a desktop
+app behind the harness's sshd (`remote_origin` of kind `instance`), and the lost reply a real server
 (`remote_origin`'s `ngterm-headless`) stopped with SIGSTOP after it took the action; so those cases need a POSIX host
 and a Live origin in any login shell, which only the Rust build claims."""
 
@@ -131,21 +131,34 @@ def test_a_server_that_has_not_answered_shows_connecting(launch, ui_for, tmp_pat
     assert replies[0].ok, replies[0].raw
 
 
+@pytest.mark.since("0.43.0")
 @pytest.mark.requires("live-any-shell", reason="the origin's sessions must be Live in any login shell")
 @pytest.mark.parametrize("remote_origin", ["instance"], indirect=True)
-@pytest.mark.covers("window.remote.open", "field:window.remote", "ui:remote-connection")
-def test_a_host_without_a_catalog_shows_its_refusal(remote_origin, remote_viewer, ui_for):
-    """An app with windows cannot serve a remote window: the strip shows the refusal that `window.list` reports, the
-    whole of it, so the user reads why the window stays empty."""
-    viewer = remote_viewer
+@pytest.mark.covers("window.remote.open", "window.close", "field:window.remote", "ui:remote-connection")
+def test_a_desktop_window_closed_on_its_host_shows_why(remote_origin, remote_viewer, ui_for):
+    """Upstream's #1018: a desktop window that closes on its host ends its stream with a refusal the viewer retries,
+    and the strip shows that reason, the whole of it, so the user reads why the window went still."""
+    origin, viewer = Ctl(remote_origin.instance), remote_viewer
     ui = ui_for(viewer)
-    window = _open(viewer, ORIGIN_HOST)
+    shown = assert_ok(origin.request("window.new", name="closing-here"))["id"]
+    reply = viewer.instance.client().send(
+        {"cmd": "window.remote.open", "args": {"host": ORIGIN_HOST, "originWindow": shown}}, timeout=OPENED
+    )
+    window = assert_ok(reply)["id"]
+    try:
+        wait_until(lambda: _remote(viewer, window).get("state") == "connected", timeout=CONNECTED)
+        assert_ok(origin.request("window.close", shown))
 
-    remote = wait_until(lambda: (node := _remote(viewer, window)).get("state") == "refused" and node, timeout=REFUSED)
-    assert remote["reason"].startswith(f"{ORIGIN_HOST} runs "), remote
-    notice = _strip_text(ui, "remote-connection", f"{ORIGIN_HOST} runs ")
-    assert notice == remote["reason"], notice
-    assert not ui.all("remote-unknown")
+        remote = wait_until(
+            lambda: (node := _remote(viewer, window)).get("state") == "disconnected" and node, timeout=CONNECTED
+        )
+        assert remote["reason"].startswith("window closing-here is closed on "), remote
+        notice = _strip_text(ui, "remote-connection", "Disconnected: ")
+        assert notice == f"Disconnected: {remote['reason']}. Retrying.", notice
+        assert not ui.all("remote-unknown")
+    finally:
+        assert_ok(viewer.request("window.close", window))
+        assert_ok(origin.request("window.delete", shown))
 
 
 @pytest.mark.requires("live-any-shell", reason="ngterm-headless runs every session Live, in any login shell")

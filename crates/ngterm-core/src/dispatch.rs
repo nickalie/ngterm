@@ -470,6 +470,10 @@ impl Core {
     /// Opens closed window `id` from its file (upstream's `loadStore`), or with an empty tree when the model is kept
     /// in memory only. A no-op for an open or unknown id. Commit afterwards.
     pub(crate) fn open_window(&mut self, id: Uuid) {
+        // a remote window the user opens again takes its rows' lead, as a new one does; a launch restore does not
+        if !self.library.is_open(id) {
+            self.library.arm_open_claim(id);
+        }
         match self.persistence.as_mut() {
             Some(persistence) => {
                 persistence.load_window(&mut self.library, id);

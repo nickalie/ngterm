@@ -235,6 +235,8 @@ pub enum RemoteOperation {
     UndoClose(String),
     /// Reopens the server's Recent Closed entry, the newest when `None`.
     ReopenRecent(Option<String>),
+    /// Empties a desktop window's own Recent Closed entries.
+    ClearRecent,
 }
 
 impl RemoteOperation {
@@ -300,6 +302,7 @@ impl RemoteOperation {
             Self::MoveWorkspace { .. } => "Move Workspace",
             Self::UndoClose(_) => "Reopen Closed Item",
             Self::ReopenRecent(_) => "Reopen Last Closed Item",
+            Self::ClearRecent => "Clear Menu",
         }
     }
 
@@ -332,7 +335,8 @@ impl RemoteOperation {
             | Self::NewSessionInNamedWorkspace { .. }
             | Self::ClearFlags
             | Self::UndoClose(_)
-            | Self::ReopenRecent(_) => None,
+            | Self::ReopenRecent(_)
+            | Self::ClearRecent => None,
         }
     }
 
@@ -344,6 +348,23 @@ impl RemoteOperation {
     /// Whether the server must find the session's panes as the window saw them.
     pub(crate) const fn pins_panes(&self) -> bool {
         matches!(self, Self::SetSplit { .. } | Self::CloseSplit(_) | Self::Swap(_))
+    }
+
+    /// The rows this operation brought into the window, as its reply names them (upstream's `claimedRows`): a
+    /// creation's id, a reopen's restored rows (the entry's sessions from an origin that names none). An undo's rows
+    /// come from the close it undoes.
+    pub(crate) fn claimed_rows(&self, result: Option<&ngterm_proto::ControlResult>) -> Vec<Uuid> {
+        let ids: Vec<String> = match self {
+            Self::NewSession { .. } | Self::NewSessionInNamedWorkspace { .. } | Self::NewCompanion { .. } => {
+                result.and_then(|result| result.id.clone()).into_iter().collect()
+            }
+            Self::ReopenRecent(_) => result
+                .and_then(|result| result.recent_open.as_ref())
+                .map(|open| open.restored.clone().unwrap_or_else(|| open.item.session_ids.clone()))
+                .unwrap_or_default(),
+            _ => Vec::new(),
+        };
+        ids.iter().filter_map(|id| Uuid::parse_str(id).ok()).collect()
     }
 
     /// The repeats a pending operation holds back: the same action on the same row.
@@ -432,7 +453,7 @@ impl RemoteOperation {
                 words.extend(["--to".to_owned(), to.clone()]);
                 words
             }
-            Self::UndoClose(_) | Self::ReopenRecent(_) => self.history_words(),
+            Self::UndoClose(_) | Self::ReopenRecent(_) | Self::ClearRecent => self.history_words(),
         };
         words
     }
@@ -445,6 +466,7 @@ impl RemoteOperation {
                 words.push(undo.clone());
                 words
             }
+            Self::ClearRecent => owned(&["recent", "clear"]),
             _ => owned(&["recent", "open"]),
         }
     }

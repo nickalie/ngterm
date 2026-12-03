@@ -15,17 +15,21 @@
 //! - `history` is the window's Recent Closed and undo, which its server keeps: the menus read the catalog's list and
 //!   send reopen, undo and clear there.
 //! - [`strip`] is what the window's connection strip says.
+//! - `claims` is the leads a window onto a desktop origin takes for its user.
+//! - `origin_window` asks a host what it serves remote windows from: a desktop ngterm's windows, or one catalog.
 //!
 //! The stream rides the presentation transport ([`super::PresentationTransport`]): its link key names the window
 //! where a row's names the session, so [`crate::Core::viewer_line`] routes each line to its owner.
 
 pub(crate) mod actions;
+mod claims;
 pub mod close;
 pub mod detach;
 mod gestures;
 mod history;
 pub(crate) mod menu;
 pub mod operation;
+pub(crate) mod origin_window;
 pub(crate) mod page;
 pub mod pool;
 pub(crate) mod request;

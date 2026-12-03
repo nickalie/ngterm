@@ -57,6 +57,8 @@ pub(crate) struct Prepared {
     scratch: Option<String>,
     /// The window's selected row when the operation was asked for.
     pub selection: Option<Uuid>,
+    /// The row whose split this operation shows where it had none, which the split's lead is owed for.
+    pub new_split: Option<Uuid>,
 }
 
 /// Who asked for an action, which decides where its answer goes.
@@ -77,6 +79,10 @@ pub(crate) struct Finished {
     pub response: Response,
     /// The row the send created, to select once the window shows it unless the selection moved from the baseline.
     pub created: Option<(Uuid, Option<Uuid>)>,
+    /// The rows the send brought into the window, whose lead a desktop origin's window takes.
+    pub claimed: Vec<Uuid>,
+    /// The row whose split the send added.
+    pub new_split: Option<Uuid>,
 }
 
 /// An operation the window shows on its row: still pending, or with an outcome this machine could not learn.
@@ -147,6 +153,9 @@ struct Outgoing {
     asker: Asker,
     select: bool,
     selection: Option<Uuid>,
+    /// The rows an undo brings back, read when it was sent: the offer can expire while it is in flight.
+    undone: Vec<Uuid>,
+    new_split: Option<Uuid>,
 }
 
 /// One remote window's actions.
@@ -169,6 +178,10 @@ pub(crate) struct RemoteActions {
     requests: Vec<(&'static str, Answer)>,
     /// The window's shared ssh connections, which each command rides.
     pub(crate) pool: Option<SshConnectionPool>,
+    /// The rows each undoable close answered it closed, which its undo brings back.
+    undo_rows: HashMap<String, Vec<Uuid>>,
+    /// The desktop window every command names; `None` for `ngterm-headless`.
+    pub(crate) origin_window: Option<Uuid>,
 }
 
 impl std::fmt::Debug for RemoteActions {
@@ -207,11 +220,13 @@ pub(crate) fn not_connected(host: &str) -> String {
 const UNDO_DEPTH: usize = 20;
 
 impl RemoteActions {
-    /// Notes undoable close `undo_id`, answered at `now`.
-    pub(crate) fn note_undo(&mut self, undo_id: String, now: Instant) {
+    /// Notes undoable close `undo_id`, answered at `now`, which closed `rows`.
+    pub(crate) fn note_undo(&mut self, undo_id: String, rows: Vec<Uuid>, now: Instant) {
+        self.undo_rows.insert(undo_id.clone(), rows);
         self.undos.push((undo_id, now));
         let excess = self.undos.len().saturating_sub(UNDO_DEPTH);
         self.undos.drain(..excess);
+        self.forget_undo_rows();
     }
 
     /// Removes and answers the newest undo id whose grace can still run on the server at `now` (upstream's
@@ -219,7 +234,20 @@ impl RemoteActions {
     pub(crate) fn take_undo(&mut self, now: Instant) -> Option<String> {
         self.undos
             .retain(|(_, at)| now.duration_since(*at) < PENDING_CLOSE_GRACE);
-        self.undos.pop().map(|(id, _)| id)
+        let taken = self.undos.pop().map(|(id, _)| id);
+        let kept: HashSet<&str> = self
+            .undos
+            .iter()
+            .map(|(id, _)| id.as_str())
+            .chain(taken.as_deref())
+            .collect();
+        self.undo_rows.retain(|id, _| kept.contains(id.as_str()));
+        taken
+    }
+
+    fn forget_undo_rows(&mut self) {
+        let kept: HashSet<&str> = self.undos.iter().map(|(id, _)| id.as_str()).collect();
+        self.undo_rows.retain(|id, _| kept.contains(id.as_str()));
     }
 
     /// There is a close an undo at `now` would bring back.
@@ -232,7 +260,7 @@ impl RemoteActions {
     /// Sends `words`, a command that changes no catalog row, with no operation id: repeating it after a lost reply is
     /// harmless (upstream's `request`). `None` when it cannot go out.
     pub(crate) fn request(&self, host: &str, runner: &Arc<dyn RemoteCommandRunner>, words: &[&str]) -> Option<Answer> {
-        command(host, words, &[] as &[String])
+        self.command(host, words, &[] as &[String])
             .and_then(|argv| run_pooled_off_thread(self.pool.as_ref(), &[], runner, argv, COMPANION_DEADLINE))
     }
 
@@ -345,6 +373,7 @@ impl RemoteActions {
             panes,
             scratch,
             selection,
+            new_split: None,
         })
     }
 
@@ -385,7 +414,12 @@ impl RemoteActions {
             "--epoch".to_owned(),
             prepared.sent.epoch.clone(),
         ]);
-        let answer = command(link.host, &words, &operation.operands())
+        let undone = match &operation {
+            RemoteOperation::UndoClose(undo_id) => self.undo_rows.get(undo_id).cloned().unwrap_or_default(),
+            _ => Vec::new(),
+        };
+        let answer = self
+            .command(link.host, &words, &operation.operands())
             .and_then(|argv| run_pooled_off_thread(self.pool.as_ref(), &[], runner, argv, COMPANION_DEADLINE))
             .ok_or_else(|| format!("no connection to {}", link.host))?;
         self.next_order += 1;
@@ -405,6 +439,8 @@ impl RemoteActions {
             asker,
             select,
             selection: prepared.selection,
+            undone,
+            new_split: prepared.new_split,
         });
         Ok(op_id)
     }
@@ -449,6 +485,20 @@ impl RemoteActions {
             .as_ref()
             .and_then(|result| result.receipt.clone())
             .filter(|receipt| receipt.op_id == send.op_id);
+        let claimed = typed
+            .as_ref()
+            .filter(|_| reply.as_ref().is_some_and(|reply| reply.ok) && receipt.is_some())
+            .map(|result| {
+                let mut rows = operation.claimed_rows(Some(result));
+                rows.extend(send.undone.iter().copied());
+                rows
+            })
+            .unwrap_or_default();
+        let closed: Vec<Uuid> = typed
+            .as_ref()
+            .and_then(|result| result.closed.as_ref())
+            .map(|ids| ids.iter().filter_map(|id| Uuid::parse_str(id).ok()).collect())
+            .unwrap_or_default();
         let (response, created) = if let (Some(reply), Some(receipt)) = (reply, receipt) {
             self.settle(link, runner, &send.op_id, Some(&receipt));
             let created = typed
@@ -468,8 +518,9 @@ impl RemoteActions {
                 .filter(|result| result.get("undoable").and_then(Value::as_bool) == Some(true))
                 .and_then(|result| result.get("undoID")?.as_str())
         {
-            self.note_undo(undo_id.to_owned(), Instant::now());
+            self.note_undo(undo_id.to_owned(), closed, Instant::now());
         }
+        let new_split = send.new_split.filter(|_| response.ok);
         if send.asker == Asker::Control {
             self.replies.insert(send.op_id.clone(), response.clone());
         }
@@ -479,6 +530,8 @@ impl RemoteActions {
             asker: send.asker,
             response,
             created,
+            claimed,
+            new_split,
         })
     }
 
@@ -514,6 +567,8 @@ impl RemoteActions {
             asker: send.asker,
             response,
             created: None,
+            claimed: Vec::new(),
+            new_split: None,
         })
     }
 
@@ -691,7 +746,8 @@ impl RemoteActions {
                 "--rev",
                 rev.as_str(),
             ];
-            let answer = command(link.host, &words, &[] as &[String])
+            let answer = self
+                .command(link.host, &words, &[] as &[String])
                 .and_then(|argv| run_pooled_off_thread(self.pool.as_ref(), &[], runner, argv, COMPANION_DEADLINE));
             if let Some(answer) = answer {
                 self.lookup = Some((op_id, answer));
@@ -736,10 +792,17 @@ fn typed_result(reply: &Response) -> Option<ControlResult> {
         .and_then(|result: Value| serde_json::from_value(result).ok())
 }
 
-/// The ssh line that runs `ngtermctl WORDS -- OPERANDS` on `host`'s `ngterm-headless`, or `agtermctl` on an
-/// agterm-server the host pins.
-fn command<S: AsRef<str>, O: AsRef<str>>(host: &str, words: &[S], operands: &[O]) -> Option<Vec<String>> {
-    ssh::control_command_with_operands(host, peer::window_peer(host), words, operands).ok()
+impl RemoteActions {
+    /// The ssh line that runs `ngtermctl WORDS -- OPERANDS` on `host`'s `ngterm-headless`, or `agtermctl` on an
+    /// agterm-server the host pins; a desktop window's command names that window, so it runs there.
+    fn command<S: AsRef<str>, O: AsRef<str>>(&self, host: &str, words: &[S], operands: &[O]) -> Option<Vec<String>> {
+        let mut words: Vec<&str> = words.iter().map(AsRef::as_ref).collect();
+        let window = self.origin_window.map(uuid_string);
+        if let Some(window) = &window {
+            words.extend(["--window", window.as_str()]);
+        }
+        ssh::control_command_with_operands(host, peer::window_peer(host), &words, operands).ok()
+    }
 }
 
 fn contains(catalog: &CatalogSnapshot, target: RemoteOperationTarget) -> bool {

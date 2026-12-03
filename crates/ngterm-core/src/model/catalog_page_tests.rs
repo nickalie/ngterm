@@ -12,9 +12,11 @@ use crate::model::{AppStore, CatalogRowCommands, CatalogRowContext};
 struct Commands;
 
 impl CatalogRowCommands for Commands {
-    fn attach(&mut self, pane: &CatalogPane) -> String {
+    fn attach(&mut self, pane: &CatalogPane, _claim: bool) -> String {
         format!("attach {}", pane.daemon)
     }
+
+    fn claim_running(&mut self, _pane: Uuid, _session: Uuid) {}
 
     fn scratch(&mut self, pane: &CatalogPane) -> String {
         format!("scratch {}", pane.daemon)
@@ -36,6 +38,7 @@ fn store() -> (AppStore, Uuid, Uuid) {
     let mut context = CatalogRowContext {
         host: "box",
         protocol: 1,
+        headless: true,
         commands: &mut commands,
     };
     store.insert_catalog_session(&page, w, 0, &mut context);
