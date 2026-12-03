@@ -112,6 +112,8 @@ pub(crate) use self::page::{
     REMOTE_LOOPBACK, REMOTE_TOO_LARGE, RemotePageCommand, RemotePageOpen, VIEWER_GONE, open_remote_page, travels,
 };
 use self::tree::{ProcessRemoteRunner, RemoteCommandResult, RemoteCommandRunner, RemoteWindowProjection};
+#[cfg(test)]
+pub(crate) use self::viewer::refuse_threads;
 pub(crate) use self::viewer::row_changes;
 use crate::Core;
 use crate::commands::Outcome;

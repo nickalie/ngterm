@@ -56,12 +56,31 @@ fn row_transport<'a>(
     }
 }
 
+#[cfg(test)]
+type Refuse = fn(&[String]) -> bool;
+
+// unit tests run in parallel in one process, so each test thread refuses only its own threads
+#[cfg(test)]
+thread_local! {
+    static REFUSED: std::cell::Cell<Option<Refuse>> = const { std::cell::Cell::new(None) };
+}
+
+/// Makes [`run_off_thread`] on the calling thread start no thread for an `argv` that `refuse` matches.
+#[cfg(test)]
+pub(crate) fn refuse_threads(refuse: Option<Refuse>) {
+    REFUSED.with(|refused| refused.set(refuse));
+}
+
 /// Runs `argv` on a thread of its own through `runner`; the slot fills when it is done. `None` when no thread starts.
 pub(crate) fn run_off_thread(
     runner: &Arc<dyn RemoteCommandRunner>,
     argv: Vec<String>,
     deadline: Duration,
 ) -> Option<Answer> {
+    #[cfg(test)]
+    if REFUSED.with(std::cell::Cell::get).is_some_and(|refuse| refuse(&argv)) {
+        return None;
+    }
     let answer: Answer = Arc::new(Mutex::new(None));
     let (runner, slot) = (Arc::clone(runner), Arc::clone(&answer));
     std::thread::Builder::new()

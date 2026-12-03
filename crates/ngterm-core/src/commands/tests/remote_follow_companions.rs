@@ -696,7 +696,13 @@ fn a_mark_reaches_a_copy_held_by_an_undoable_close_and_a_saved_row_of_an_open_wi
 /// created child it could not attach is marked under the parent the origin's reply names.
 fn failed_create(reply_parent: &str) -> (Viewer, crate::remote::LinkKey) {
     let receipt = json!({"ok": true, "result": {"id": CHILD, "parent": reply_parent}});
-    let (viewer, parent_link, response) = own_create(following(&[]), SessionCmd::CompanionNew, None, 255, &receipt);
+    let (viewer, parent_link, response) = own_create(
+        following(&[]),
+        SessionCmd::CompanionNew,
+        None,
+        (255, &receipt),
+        &[OTHER, CHILD],
+    );
     assert!(!response.ok, "{response:?}");
     assert!(
         response.error.unwrap_or_default().contains(CHILD),
@@ -705,14 +711,14 @@ fn failed_create(reply_parent: &str) -> (Viewer, crate::remote::LinkKey) {
     (viewer, parent_link)
 }
 
-/// Runs `cmd` on the viewer's row to its end, the origin answering the create with `receipt` and `status` once the
-/// followers were seen waiting on it.
+/// Runs `cmd` on the viewer's row to its end, the origin answering the create with `receipt` and its status once the
+/// followers were seen waiting on it and listing `listed` under the row from then on.
 fn own_create(
     mut viewer: Viewer,
     cmd: SessionCmd,
     args: Option<ngterm_proto::Args>,
-    status: i32,
-    receipt: &Value,
+    (status, receipt): (i32, &Value),
+    listed: &[&str],
 ) -> (Viewer, crate::remote::LinkKey, ngterm_proto::Response) {
     let parent_link = viewer.link().0.borrow().key.unwrap();
     let create = viewer.gate_create();
@@ -740,7 +746,7 @@ fn own_create(
                         rows_showing(&viewer, OTHER).is_empty(),
                         "the followers wait while the create runs"
                     );
-                    list_children(&viewer, &[OTHER, CHILD]);
+                    list_children(&viewer, listed);
                     sender
                         .send(crate::remote::tree::RemoteCommandResult {
                             status,
@@ -781,7 +787,8 @@ fn a_failed_own_create_marks_its_child_under_the_parent_the_origin_names() {
     assert!(!followed(&viewer).contains(CHILD), "{:?}", followed(&viewer));
 }
 
-/// The child of a create that never becomes attachable is marked under the parent the origin's reply names.
+/// The child of a create that never becomes attachable is marked under the parent the origin's reply names; the clock
+/// moves past the budget before the first listing.
 #[test]
 fn a_created_child_that_never_becomes_attachable_is_marked_under_the_parent_the_reply_names() {
     for (parent, marked) in [(OTHER, false), (ORIGIN_SESSION, true)] {
@@ -792,9 +799,8 @@ fn a_created_child_that_never_becomes_attachable_is_marked_under_the_parent_the_
             reads.set(reads.get() + 1);
             start + std::time::Duration::from_secs(u64::from(reads.get()) * 30)
         });
-        viewer.edit_tree(|remote| remote["sessions"].as_array_mut().unwrap().truncate(1));
         let receipt = json!({"ok": true, "result": {"id": CHILD, "parent": parent}});
-        let (mut viewer, _, response) = own_create(viewer, SessionCmd::CompanionNew, None, 0, &receipt);
+        let (mut viewer, _, response) = own_create(viewer, SessionCmd::CompanionNew, None, (0, &receipt), &[OTHER]);
         assert!(!response.ok, "{response:?}");
         assert!(
             response.error.unwrap_or_default().contains("did not become attachable"),
@@ -821,9 +827,49 @@ fn a_page_companion_this_machine_creates_is_marked_under_the_parent_the_handover
             a.html = Some("/srv/report.html".to_owned());
             a.cwd = Some("/srv".to_owned());
         });
-        let (viewer, _, response) = own_create(viewer, SessionCmd::CompanionPage, Some(page), 0, &receipt);
+        let (viewer, _, response) = own_create(
+            viewer,
+            SessionCmd::CompanionPage,
+            Some(page),
+            (0, &receipt),
+            &[OTHER, CHILD],
+        );
         assert!(response.ok, "{response:?}");
         assert_eq!(rows_showing(&viewer, CHILD).len(), 1, "the page is shown");
+        assert_eq!(followed(&viewer).contains(CHILD), marked, "parent {parent}");
+    }
+}
+
+/// A page New Companion whose attach cannot start is marked under the parent the origin's reply names.
+#[test]
+fn a_page_companion_whose_attach_cannot_start_is_marked_under_the_parent_the_reply_names() {
+    crate::remote::refuse_threads(Some(|argv| argv.iter().any(|arg| arg.contains("page-attach"))));
+    for (parent, marked) in [(OTHER, false), (ORIGIN_SESSION, true)] {
+        let receipt = json!({"ok": true, "result": {"id": CHILD, "parent": parent}});
+        let page = args(|a| {
+            a.html = Some("/srv/report.html".to_owned());
+            a.cwd = Some("/srv".to_owned());
+        });
+        let mut viewer = following(&[]);
+        viewer.fixture.core.set_html_host(Box::new(PageHost::default()));
+        viewer
+            .fixture
+            .core
+            .set_page_helper_launcher(std::rc::Rc::new(Launcher::default()));
+        let (mut viewer, _, response) = own_create(
+            viewer,
+            SessionCmd::CompanionPage,
+            Some(page),
+            (0, &receipt),
+            &[OTHER, CHILD],
+        );
+        assert!(!response.ok, "{response:?}");
+        assert!(
+            response.error.unwrap_or_default().contains("the remote command failed"),
+            "the attach cannot start"
+        );
+        assert!(rows_showing(&viewer, CHILD).is_empty(), "the page is not shown");
+        viewer.fixture.core.commit();
         assert_eq!(followed(&viewer).contains(CHILD), marked, "parent {parent}");
     }
 }
