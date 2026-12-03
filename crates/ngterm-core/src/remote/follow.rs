@@ -19,7 +19,7 @@ use uuid::Uuid;
 
 use super::attach::Placement;
 use super::companions::{PageAttach, PageHandover, PageSpot};
-use super::frames::{CompanionMemberKind, PresentationCompanionMember, PresentationCompanions};
+use super::frames::{self, CompanionMemberKind, PresentationCompanionMember, PresentationCompanions};
 use super::origin_replies::{PAUSE, READY_BUDGET, read_peer_tree};
 use super::tree::tree_deadline;
 use super::viewer::{Answer, take_answer};
@@ -600,15 +600,34 @@ impl Core {
         if self.follow_placement(row, attempt).is_none() {
             return FollowOutcome::Dropped;
         }
-        if let Err(reason) = self.show_followed_page(page, &offered) {
-            tracing::warn!(
-                child = attempt.child,
-                host = attempt.key.host,
-                reason,
-                "a followed page companion was not shown"
-            );
+        let placed = match self.show_followed_page(page, &offered) {
+            Ok(placed) => placed,
+            Err(reason) => {
+                tracing::warn!(
+                    child = attempt.child,
+                    host = attempt.key.host,
+                    reason,
+                    "a followed page companion was not shown"
+                );
+                // a browser store being cleared refuses the page only for now
+                return if reason == crate::html::errors::CLEARING {
+                    FollowOutcome::Retry
+                } else {
+                    FollowOutcome::Handled
+                };
+            }
+        };
+        let local = placed.page_id.as_deref().and_then(frames::parse_uuid);
+        if local.is_some_and(|local| self.page_channel_open(local)) {
+            return FollowOutcome::Handled;
         }
-        FollowOutcome::Handled
+        // a helper that did not start closed the channel already; its row goes now, or the retry would find it shown
+        if let Some(shown) = placed.id.as_deref().and_then(frames::parse_uuid)
+            && let Some(store) = self.library_mut().store_for_session_mut(shown)
+        {
+            store.discard_session(shown);
+        }
+        FollowOutcome::Retry
     }
 
     fn settle(&mut self, row: Uuid, outcome: FollowOutcome, attempt: &Attempt, now: Instant) {

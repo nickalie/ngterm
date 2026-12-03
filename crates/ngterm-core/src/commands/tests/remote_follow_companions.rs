@@ -306,16 +306,14 @@ fn a_page_member_with_no_answer_is_retried_on_the_backoff_and_a_final_refusal_ma
 
 #[test]
 fn a_page_member_handed_over_under_another_session_waits_and_under_this_row_is_shown_beneath_it() {
-    let handover = |parent: &str| {
-        let page = json!({"page": Uuid::new_v4(), "token": "tok-1", "identity": "report.html",
-            "source": {"file": {"path": "/srv/report.html", "grantRoot": "/srv"}}, "chromeless": false,
-            "javascript": true, "navigation": false, "browse": false, "persistent": false, "follow": false});
-        json!({"ok": true, "result": {"id": CHILD, "parent": parent, "companionPage": page}}).to_string()
-    };
+    let handover = |parent: &str| handover(parent, false);
     let list = json!({"kind": "companions", "companions": {"members": [{"id": CHILD, "kind": "page"}]}});
     let mut viewer = following(&[]);
-    viewer.fixture.core.set_html_host(Box::new(PageHost));
-    viewer.fixture.core.set_page_helper_launcher(std::rc::Rc::new(Launcher));
+    viewer.fixture.core.set_html_host(Box::new(PageHost::default()));
+    viewer
+        .fixture
+        .core
+        .set_page_helper_launcher(std::rc::Rc::new(Launcher::default()));
     viewer.answer_page_attach(0, &handover(OTHER));
     viewer.frame(list.clone());
     settle(&mut viewer);
@@ -373,11 +371,85 @@ fn a_member_shown_here_already_is_marked_handled_and_not_attached_twice() {
     assert!(followed.contains(CHILD), "{followed:?}");
 }
 
-struct PageHost;
+/// The origin's handover of page companion [`CHILD`] under `parent`.
+fn handover(parent: &str, persistent: bool) -> String {
+    let page = json!({"page": Uuid::new_v4(), "token": "tok-1", "identity": "report.html",
+        "source": {"file": {"path": "/srv/report.html", "grantRoot": "/srv"}}, "chromeless": false,
+        "javascript": true, "navigation": false, "browse": false, "persistent": persistent, "follow": false});
+    json!({"ok": true, "result": {"id": CHILD, "parent": parent, "companionPage": page}}).to_string()
+}
+
+fn page_attaches(viewer: &Viewer) -> usize {
+    viewer
+        .runs()
+        .iter()
+        .filter(|argv| argv.last().is_some_and(|line| line.contains("page-attach")))
+        .count()
+}
+
+fn followed(viewer: &Viewer) -> std::collections::BTreeSet<String> {
+    viewer
+        .session()
+        .remote_presentation()
+        .unwrap()
+        .followed_companions
+        .clone()
+}
+
+/// Upstream's `followPage`: a helper that did not start closed the page's channel, so the row goes and the member is
+/// asked for again on the backoff.
+#[test]
+fn a_page_member_whose_channel_closed_at_once_is_retried_and_leaves_no_row() {
+    let mut viewer = following(&[]);
+    let launcher = std::rc::Rc::new(Launcher::default());
+    launcher.0.set(true);
+    viewer.fixture.core.set_html_host(Box::new(PageHost::default()));
+    viewer.fixture.core.set_page_helper_launcher(launcher.clone());
+    viewer.answer_page_attach(0, &handover(ORIGIN_SESSION, false));
+    viewer.frame(json!({"kind": "companions", "companions": {"members": [{"id": CHILD, "kind": "page"}]}}));
+    settle(&mut viewer);
+    assert_eq!(page_attaches(&viewer), 1);
+    assert!(rows_showing(&viewer, CHILD).is_empty(), "the closed page leaves no row");
+    assert!(!followed(&viewer).contains(CHILD), "a closed channel is not handled");
+
+    launcher.0.set(false);
+    settle(&mut viewer);
+    assert_eq!(page_attaches(&viewer), 1, "a retry waits for its backoff");
+    settle_after(&mut viewer, std::time::Duration::from_secs(10));
+    assert_eq!(page_attaches(&viewer), 2);
+    assert_eq!(rows_showing(&viewer, CHILD).len(), 1);
+    assert!(followed(&viewer).contains(CHILD));
+}
+
+/// Upstream's `pageRefusal`: a browser store being cleared refuses a persistent page for now, another failure for good.
+#[test]
+fn a_persistent_page_member_waits_out_a_store_clear_and_another_store_failure_is_final() {
+    let mut viewer = following(&[]);
+    let host = PageHost::default();
+    *host.0.borrow_mut() = Some(crate::html::errors::CLEARING.to_owned());
+    viewer.fixture.core.set_html_host(Box::new(host.clone()));
+    viewer
+        .fixture
+        .core
+        .set_page_helper_launcher(std::rc::Rc::new(Launcher::default()));
+    viewer.answer_page_attach(0, &handover(ORIGIN_SESSION, true));
+    viewer.frame(json!({"kind": "companions", "companions": {"members": [{"id": CHILD, "kind": "page"}]}}));
+    settle(&mut viewer);
+    assert!(!followed(&viewer).contains(CHILD), "a clear in progress is retried");
+
+    *host.0.borrow_mut() = Some("the browser store is damaged".to_owned());
+    settle_after(&mut viewer, std::time::Duration::from_secs(10));
+    assert_eq!(page_attaches(&viewer), 2);
+    assert!(followed(&viewer).contains(CHILD), "another store failure is final");
+    assert!(rows_showing(&viewer, CHILD).is_empty());
+}
+
+#[derive(Clone, Default)]
+struct PageHost(std::rc::Rc<std::cell::RefCell<Option<String>>>);
 
 impl crate::html::HtmlHost for PageHost {
     fn persistent_store_failure(&self) -> Option<String> {
-        None
+        self.0.borrow().clone()
     }
 
     fn navigate(&self, _page: Uuid, _navigation: crate::html::HtmlNavigation) -> Result<(), String> {
@@ -395,7 +467,8 @@ impl crate::remote::page_channel::ChannelLink for Helper {
     fn stop(&self) {}
 }
 
-struct Launcher;
+#[derive(Default)]
+struct Launcher(std::cell::Cell<bool>);
 
 impl crate::remote::replica_page::PageHelperLauncher for Launcher {
     fn launch(
@@ -404,6 +477,9 @@ impl crate::remote::replica_page::PageHelperLauncher for Launcher {
         _key: crate::remote::replica_page::HelperKey,
         _permits: std::sync::Arc<crate::remote::page_channel::Permits>,
     ) -> Result<Box<dyn crate::remote::page_channel::ChannelLink>, String> {
+        if self.0.get() {
+            return Err("the helper did not start".to_owned());
+        }
         Ok(Box::new(Helper))
     }
 }

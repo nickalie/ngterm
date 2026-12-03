@@ -810,7 +810,7 @@ impl Core {
         // its outcome is the other machine's, copied in when that machine ends the page; a close here dismisses it
         self.register_page_outcome(local);
         self.follow_companion_replica(local, row, origin, host, &serve);
-        self.follow_page_row(attach, row);
+        self.follow_page_row(attach, row, local);
         Ok(ControlResult {
             page_id: Some(uuid_string(local)),
             parent: attach.parent().map(uuid_string),
@@ -820,7 +820,7 @@ impl Core {
 
     /// A page root takes its listed companions as handled and observes its origin's membership; a page companion is
     /// handled on every copy of its parent.
-    fn follow_page_row(&mut self, attach: &PageAttach, row: Uuid) {
+    fn follow_page_row(&mut self, attach: &PageAttach, row: Uuid, local: Uuid) {
         let Some(parent) = attach.parent() else {
             if let Some(companions) = &attach.companions
                 && let Some(store) = self.library_mut().store_for_session_mut(row)
@@ -830,6 +830,9 @@ impl Core {
             self.start_remote_presentation(row);
             return;
         };
+        if !self.page_channel_open(local) {
+            return;
+        }
         let origin = self
             .library()
             .held_session(parent)
