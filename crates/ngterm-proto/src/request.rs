@@ -90,7 +90,7 @@ impl Request {
 #[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
 #[serde(remote = "Self", rename_all = "camelCase")]
 pub struct Args {
-    /// Names a structural command for the headless server's operation receipts; only that server takes one.
+    /// Names a structural command for a catalog's operation receipts: `ngterm-headless` and a desktop app in Live mode take one.
     #[serde(rename = "opID")]
     pub op_id: Option<String>,
     /// The catalog epoch the caller last saw, sent with `opID`.

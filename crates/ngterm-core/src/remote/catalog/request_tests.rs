@@ -170,7 +170,7 @@ fn a_scratch_refuses_an_expected_scratch_and_a_bad_mode() {
     });
     assert_eq!(
         expected,
-        Err("operation receipts are served only by ngterm-headless".to_owned())
+        Err("operation receipts are not taken by this ngterm".to_owned())
     );
     assert_eq!(sideways, Err("invalid scratch mode: sideways".to_owned()));
 }
@@ -701,7 +701,7 @@ fn a_request_carrying_its_own_operation_is_refused_before_anything_is_sent() {
         });
         assert_eq!(
             parsed,
-            Err("operation receipts are served only by ngterm-headless".to_owned())
+            Err("operation receipts are not taken by this ngterm".to_owned())
         );
     }
 }

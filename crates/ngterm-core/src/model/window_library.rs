@@ -438,6 +438,7 @@ impl WindowLibrary {
         let id = Uuid::new_v4();
         let mut store = self.blank_store();
         store.recent_closed = self.recent_closed.share();
+        store.window = Some(id);
         let workspace = store.add_workspace("workspace 1");
         store.add_session(workspace, NewSession::at_cwd(self.home.clone()));
         self.windows.push(WindowInfo { id, name });
@@ -454,6 +455,7 @@ impl WindowLibrary {
             return;
         }
         store.recent_closed = self.recent_closed.share();
+        store.window = Some(id);
         store.messages = self.messages.clone();
         store.set_flagged_layout(self.flagged_layout);
         store.default_shell_profile.clone_from(&self.default_shell_profile);
@@ -790,6 +792,33 @@ impl WindowLibrary {
     pub fn clear_recent_closed_items(&mut self) {
         self.recent_closed.clear();
         self.push_recent_closed_change(RecentClosedChange::Clear);
+    }
+
+    /// Drops the entries closed in `window` (upstream's `clearRecentClosedItems(inWindow:)`), leaving other windows'
+    /// entries and every attached row's.
+    pub fn clear_recent_closed_items_in(&mut self, window: Uuid) {
+        self.recent_closed.clear_window(window);
+        self.push_recent_closed_change(RecentClosedChange::ClearWindow(window));
+    }
+
+    /// Whether reopening the entry `item` from window `window` would restore it into another window (upstream's
+    /// `reopensElsewhere`): a lone companion whose parent is closed follows the parent's entry, which reopens first.
+    #[must_use]
+    pub fn recent_closed_reopens_elsewhere(&self, item: Uuid, window: Uuid) -> bool {
+        let Some(entry) = self.recent_closed.item(item) else {
+            return false;
+        };
+        if let Some(parent) = companion_parent(&entry)
+            && self.window_with_session_in_tree(parent).is_none()
+            && let Some(holder) = self
+                .recent_closed
+                .items()
+                .into_iter()
+                .find(|candidate| candidate.id != item && restores_session(candidate, parent))
+        {
+            return self.recent_closed_reopens_elsewhere(holder.id, window);
+        }
+        self.restore_destination(&entry, Some(window)) != Some(window)
     }
 
     /// Records again each entry of `history` the list no longer has, oldest first, so the list keeps their order.

@@ -770,12 +770,17 @@ impl CatalogReceipt {
     }
 }
 
-/// What a headless server advertises on `version` (upstream's `CatalogVersions`).
+/// What an origin serving a catalog advertises (upstream's `CatalogVersions`): `ngterm-headless` as `versions`, a
+/// desktop app as `macCatalog`.
+#[skip_serializing_none]
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct CatalogVersions {
     pub server: String,
     pub protocol: i64,
     pub catalog: i64,
+    /// Whether a desktop app runs Live sessions, which serving its windows needs; `ngterm-headless` leaves it out.
+    #[serde(default)]
+    pub live: Option<bool>,
 }
 
 /// The server a remote window mirrors and its connection (upstream's `ControlRemoteWindow`). `state` is `connecting`,

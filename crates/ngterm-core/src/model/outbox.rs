@@ -79,6 +79,8 @@ pub enum RecentClosedChange {
     RemoveClose(Uuid),
     /// Empty both lists.
     Clear,
+    /// Drop the entries closed in this window.
+    ClearWindow(Uuid),
 }
 
 /// A rendered text watermark a mutation left without an owner, for the persistence to delete from the state dir

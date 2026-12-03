@@ -1205,7 +1205,7 @@ fn the_v042_leaves_reach_the_app_and_print_its_refusal() -> TestResult {
         (
             Some(1),
             String::new(),
-            "error: catalog.op is served only by ngterm-headless\n".to_owned()
+            "error: catalog.op is not served by this ngterm\n".to_owned()
         )
     );
     // a stream's refusal is the run's own failure, and no frame is written
@@ -1214,7 +1214,7 @@ fn the_v042_leaves_reach_the_app_and_print_its_refusal() -> TestResult {
         (
             Some(1),
             String::new(),
-            "Error: catalog.subscribe is served only by ngterm-headless\n".to_owned()
+            "Error: catalog.subscribe is not served by this ngterm\n".to_owned()
         )
     );
     Ok(())

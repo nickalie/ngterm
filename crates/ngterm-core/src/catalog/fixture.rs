@@ -21,6 +21,7 @@ pub(crate) fn versions() -> CatalogVersions {
         server: "1.2.3".to_owned(),
         protocol: 1,
         catalog: 1,
+        live: None,
     }
 }
 
@@ -32,6 +33,7 @@ pub(crate) fn pane_with(identity: Uuid, daemon: Option<&str>) -> CatalogPane {
         daemon: daemon.map_or_else(|| crate::live::daemon_name(identity), str::to_owned),
         endpoint: endpoint(),
         pending_messages: None,
+        held: None,
     }
 }
 

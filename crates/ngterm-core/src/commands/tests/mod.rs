@@ -12,6 +12,7 @@ mod attached_recent;
 mod attention_nav;
 mod auto_follow;
 mod background;
+mod catalog_origin;
 mod catalog_receipts;
 mod catalog_served;
 mod clicked_documents;

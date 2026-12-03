@@ -29,6 +29,7 @@ pub(crate) fn versions() -> CatalogVersions {
         server: "0.1.0".to_owned(),
         protocol: 1,
         catalog: 1,
+        live: None,
     }
 }
 
@@ -42,6 +43,7 @@ pub(crate) fn terminal(n: u128, name: &str, parent: Option<u128>) -> CatalogSess
             daemon: ngterm_core::live::daemon_name(pane),
             endpoint: endpoint(),
             pending_messages: None,
+            held: None,
         }],
     )
 }
@@ -92,6 +94,7 @@ pub(crate) fn scratched(n: u128, name: &str, scratch: Uuid) -> CatalogSession {
             daemon: ngterm_core::live::scratch_daemon_name(scratch),
             endpoint: endpoint(),
             pending_messages: None,
+            held: None,
         },
         shown: false,
     });
@@ -121,6 +124,7 @@ pub(crate) fn workspace(n: u128, name: &str, sessions: Vec<CatalogSession>) -> C
 
 fn hello(versions: Option<CatalogVersions>) -> CatalogFrame {
     CatalogFrame::Hello(CatalogHello {
+        window: None,
         version: 1,
         epoch: Some(EPOCH.to_owned()),
         versions,
@@ -330,6 +334,28 @@ fn an_oversized_snapshot_applies_at_its_commit_and_bad_chunks_ask_again() {
     mirror.receive(hello(Some(versions())));
     mirror.receive(chunked.last().unwrap().clone());
     assert!(mirror.needs_snapshot(), "a commit with too few chunks");
+}
+
+#[test]
+fn a_refused_frame_ends_the_stream_for_a_retry_or_for_good() {
+    let mut mirror = mirrored(snapshot(1, vec![workspace(9, "work", vec![terminal(1, "main", None)])]));
+    mirror.receive(CatalogFrame::Refused {
+        reason: "window main is closed on box".to_owned(),
+        r#final: false,
+    });
+    assert_eq!(
+        *mirror.state(),
+        CatalogState::Disconnected {
+            reason: "window main is closed on box".to_owned()
+        }
+    );
+    assert_eq!(names(&mirror), ["main"]);
+    mirror.receive(CatalogFrame::Refused {
+        reason: "box has no window W".to_owned(),
+        r#final: true,
+    });
+    assert!(mirror.is_refused());
+    assert_eq!(mirror.catalog(), None);
 }
 
 #[test]

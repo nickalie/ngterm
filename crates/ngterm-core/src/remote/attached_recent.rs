@@ -373,6 +373,7 @@ fn finish(core: &mut Core, item: &RemoteRecentClosedItem, shown: Option<Uuid>) -
             item: project_remote(item),
             window: uuid_string(window),
             complete: true,
+            restored: None,
         }),
         ..ControlResult::default()
     })

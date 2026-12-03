@@ -105,6 +105,10 @@ impl RecentClosedList {
         lists.remote.clear();
     }
 
+    pub(crate) fn clear_window(&self, window: Uuid) {
+        self.0.borrow_mut().items.retain(|item| item.window != Some(window));
+    }
+
     /// The name, expansion and tint the newest workspace entry with snapshot `id` records.
     pub(crate) fn workspace_shell(&self, id: Uuid) -> Option<(String, bool, Option<SidebarTint>)> {
         self.0
@@ -194,6 +198,7 @@ impl AppStore {
             return;
         }
         self.record_recent_closed(RecentClosedItem {
+            window: None,
             id,
             kind: RecentClosedKind::Session,
             title: session.display_name(),
@@ -224,6 +229,7 @@ impl AppStore {
         let count = snapshot.sessions.len();
         let restorable = selected.filter(|id| snapshot.sessions.iter().any(|session| session.id == *id));
         self.record_recent_closed(RecentClosedItem {
+            window: None,
             id,
             kind: RecentClosedKind::Workspace,
             title: workspace.name.clone(),
@@ -238,7 +244,8 @@ impl AppStore {
         });
     }
 
-    fn record_recent_closed(&mut self, item: RecentClosedItem) {
+    fn record_recent_closed(&mut self, mut item: RecentClosedItem) {
+        item.window = self.window;
         self.recent_closed.record(item.clone());
         self.outbox
             .record_recent_closed(RecentClosedChange::Record(Box::new(item)));

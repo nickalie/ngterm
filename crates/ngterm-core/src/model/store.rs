@@ -210,6 +210,8 @@ pub struct AppStore {
     pub(crate) pending: PendingCloses,
     /// Open Recent, shared with the library and its other stores once the store is open in one.
     pub(crate) recent_closed: RecentClosedList,
+    /// The window holding this store once a library opened it; its Recent Closed entries record it.
+    pub(crate) window: Option<Uuid>,
     /// Session asks that ended since the core last took them ([`AppStore::take_ended_asks`]).
     pub(crate) ended_asks: Vec<super::ask::EndedAsk>,
     /// Changes to the slots a viewer holds since the core last took them ([`AppStore::take_remote_overlay_changes`]).

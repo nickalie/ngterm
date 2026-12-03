@@ -1,7 +1,7 @@
-//! `catalog.*` (upstream's `ControlDispatcher`): a served catalog ([`crate::catalog`]) answers them, and an app with
-//! windows refuses them as upstream's `ControlActionsDefaults` does, since only a headless server owns a catalog and a
-//! remote window must never bind to a live app's windows. `catalog.op` checks its arguments first either way. The
-//! strings name this build's server (conformance/docs/rust-build.md > Other strings of the build's own).
+//! `catalog.*` (upstream's `ControlDispatcher`): `ngterm-headless`'s catalog ([`crate::catalog`]) answers them, a
+//! desktop app serving its windows answers them for the window `--window` names ([`crate::catalog::origin`]), and any
+//! other core refuses them as upstream's `ControlActionsDefaults` does. `catalog.op` checks its arguments first either
+//! way.
 
 use ngterm_proto::command::CatalogCmd;
 use ngterm_proto::{CatalogReceipt, Request, Response};
@@ -12,14 +12,18 @@ use crate::catalog::operations::CatalogPosition;
 use crate::error::ControlError;
 use crate::model::naming::trimmed_or_none;
 
-/// Answers `cmd`: the served catalog's subscription (its stream starts once this reply is out) or operation lookup,
-/// else the refusal.
+/// Answers `cmd`: a catalog's subscription (its stream starts once this reply is out) or operation lookup, else the
+/// refusal.
 pub(crate) fn dispatch(core: &mut Core, cmd: CatalogCmd, request: &Request) -> Result<Response, ControlError> {
-    if !core.serves_catalog() {
+    if !core.serves_any_catalog() {
         return Err(refusal(cmd, request));
     }
     match cmd {
-        CatalogCmd::Subscribe => Ok(Response::success()),
+        CatalogCmd::Subscribe if core.serves_catalog() => Ok(Response::success()),
+        CatalogCmd::Subscribe => core
+            .origin_subscribe()
+            .map(|()| Response::success())
+            .map_err(ControlError::rejected),
         CatalogCmd::Op => {
             check_op_args(request).map_err(ControlError::rejected)?;
             let op_id = request.target.as_deref().and_then(trimmed_or_none).unwrap_or_default();
@@ -30,19 +34,22 @@ pub(crate) fn dispatch(core: &mut Core, cmd: CatalogCmd, request: &Request) -> R
                 .and_then(trimmed_or_none)
                 .zip(args.rev)
                 .map(|(epoch, rev)| CatalogPosition { epoch, rev });
-            Ok(core.catalog_operation(&op_id, sent.as_ref()))
+            if core.serves_catalog() {
+                return Ok(core.catalog_operation(&op_id, sent.as_ref(), None));
+            }
+            Ok(core.origin_catalog_operation(&op_id, sent.as_ref(), args.window.as_deref()))
         }
     }
 }
 
-const SUBSCRIBE_SERVER_ONLY: &str = "catalog.subscribe is served only by ngterm-headless";
-const OP_SERVER_ONLY: &str = "catalog.op is served only by ngterm-headless";
+const SUBSCRIBE_NOT_SERVED: &str = "catalog.subscribe is not served by this ngterm";
+const OP_NOT_SERVED: &str = "catalog.op is not served by this ngterm";
 
 /// Why this host does not answer `cmd`.
 pub(crate) fn refusal(cmd: CatalogCmd, request: &Request) -> ControlError {
     match cmd {
-        CatalogCmd::Subscribe => ControlError::rejected(SUBSCRIBE_SERVER_ONLY),
-        CatalogCmd::Op => ControlError::rejected(check_op_args(request).err().unwrap_or(OP_SERVER_ONLY)),
+        CatalogCmd::Subscribe => ControlError::rejected(SUBSCRIBE_NOT_SERVED),
+        CatalogCmd::Op => ControlError::rejected(check_op_args(request).err().unwrap_or(OP_NOT_SERVED)),
     }
 }
 
@@ -79,17 +86,17 @@ mod tests {
         refusal(CatalogCmd::Op, &request).to_string()
     }
 
-    /// Upstream's `aMacAppRefusesCatalogSubscribe`.
+    /// A core serving no catalog refuses `catalog.subscribe` (upstream's `ControlActionsDefaults.catalogSubscribe`).
     #[test]
     fn subscribe_is_the_servers_alone() {
         let request = Request::new(Command::Catalog(CatalogCmd::Subscribe));
         assert_eq!(
             refusal(CatalogCmd::Subscribe, &request).to_string(),
-            "catalog.subscribe is served only by ngterm-headless"
+            "catalog.subscribe is not served by this ngterm"
         );
     }
 
-    /// Upstream's `aMacAppRefusesCatalogOp` and the dispatcher's argument checks ahead of it.
+    /// A core serving no catalog refuses `catalog.op`, after the dispatcher's argument checks.
     #[test]
     fn op_checks_its_arguments_then_is_the_servers_alone() {
         let needs_id = "catalog.op requires an operation id";
@@ -109,7 +116,7 @@ mod tests {
         assert_eq!(operation(Some("op-1"), None, Some(3)), together);
         // a blank epoch is no epoch
         assert_eq!(operation(Some("op-1"), Some("  "), Some(3)), together);
-        let server_only = "catalog.op is served only by ngterm-headless";
+        let server_only = "catalog.op is not served by this ngterm";
         assert_eq!(operation(Some("op-1"), None, None), server_only);
         assert_eq!(operation(Some(" a.b_c:d-1 "), Some("E"), Some(3)), server_only);
     }

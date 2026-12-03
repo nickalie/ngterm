@@ -422,6 +422,7 @@ fn reopening_a_companion_whose_parent_is_gone_names_that_reason() {
         ..SessionSnapshot::new(Uuid::new_v4(), "/tmp")
     };
     let item = RecentClosedItem {
+        window: None,
         id: entry,
         kind: RecentClosedKind::Session,
         title: "logs".to_owned(),

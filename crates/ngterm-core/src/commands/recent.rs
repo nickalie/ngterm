@@ -363,6 +363,7 @@ impl Core {
                 item: project(item),
                 window: uuid_string(outcome.window),
                 complete: outcome.complete,
+                restored: None,
             }),
             ..ControlResult::default()
         })
@@ -393,7 +394,7 @@ impl Core {
 
     /// Writes the Open Recent changes made so far and reloads the list from the file; nothing without persistence,
     /// where the in-memory list is the only one.
-    fn sync_recent_closed(&mut self) {
+    pub(crate) fn sync_recent_closed(&mut self) {
         if let Some(persistence) = self.persistence.as_ref() {
             persistence.sync_recent_closed(&mut self.library);
         }

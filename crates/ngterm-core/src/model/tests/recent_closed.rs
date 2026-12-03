@@ -102,6 +102,7 @@ fn copies(library: &WindowLibrary, session: Uuid) -> usize {
 
 fn session_item(workspace: Uuid, name: &str, snapshot: SessionSnapshot) -> RecentClosedItem {
     RecentClosedItem {
+        window: None,
         id: Uuid::new_v4(),
         kind: RecentClosedKind::Session,
         title: name.to_owned(),
@@ -121,6 +122,7 @@ fn session_item(workspace: Uuid, name: &str, snapshot: SessionSnapshot) -> Recen
 
 fn workspace_item(snapshot: WorkspaceSnapshot, selected: Option<Uuid>) -> RecentClosedItem {
     RecentClosedItem {
+        window: None,
         id: Uuid::new_v4(),
         kind: RecentClosedKind::Workspace,
         title: snapshot.name.clone(),

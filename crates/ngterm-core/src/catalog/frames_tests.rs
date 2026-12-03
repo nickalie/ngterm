@@ -85,6 +85,7 @@ fn every_frame_round_trips() {
             epoch: Some("e1".to_owned()),
             versions: Some(fixture::versions()),
             page_rows: None,
+            window: None,
         }),
         CatalogFrame::Ping,
         CatalogFrame::Ack,
@@ -391,4 +392,82 @@ fn a_catalog_tint_reads_back_as_a_rows_tint() {
         catalog_tint(Some(SidebarTint::new(TintColor::Red, TintParts::BOTH))),
         (Some("red".to_owned()), Some(parts(&["icon", "name"])))
     );
+}
+
+/// Upstream's `aHeldPaneIsMarkedAndARunningOneCarriesNoMark`.
+#[test]
+fn a_held_pane_is_marked_and_a_running_one_carries_no_mark() {
+    let mut held = pane();
+    let running = serde_json::to_string(&held).unwrap();
+    held.held = Some(true);
+    assert!(!running.contains("held"), "{running}");
+    assert_eq!(serde_json::from_str::<CatalogPane>(&running).unwrap().held, None);
+    let encoded = serde_json::to_string(&held).unwrap();
+    assert_eq!(serde_json::from_str::<CatalogPane>(&encoded).unwrap().held, Some(true));
+}
+
+/// Upstream's `aMacsLiveFlagTravelsAndAServersVersionsCarryNone`.
+#[test]
+fn a_desktops_live_flag_travels_and_a_servers_versions_carry_none() {
+    let desktop = CatalogVersions {
+        live: Some(false),
+        ..fixture::versions()
+    };
+    let decoded: CatalogVersions = serde_json::from_str(&serde_json::to_string(&desktop).unwrap()).unwrap();
+    assert_eq!(decoded.live, Some(false));
+    assert!(!serde_json::to_string(&fixture::versions()).unwrap().contains("live"));
+}
+
+/// Upstream's `aHelloNamesTheOriginWindowAndAnOlderHelloHasNone`.
+#[test]
+fn a_hello_names_the_origin_window_and_an_older_hello_has_none() {
+    let hello = CatalogHello {
+        version: 1,
+        page_rows: Some(true),
+        window: Some("W1".into()),
+        ..CatalogHello::default()
+    };
+    let decoded = round_trip(&CatalogFrame::Hello(hello));
+    let CatalogFrame::Hello(decoded) = decoded else {
+        panic!("{decoded:?}")
+    };
+    assert_eq!(decoded.window.as_deref(), Some("W1"));
+    let older = round_trip(&CatalogFrame::Hello(CatalogHello {
+        version: 1,
+        ..CatalogHello::default()
+    }));
+    let CatalogFrame::Hello(older) = older else {
+        panic!("{older:?}")
+    };
+    assert_eq!(older.window, None);
+}
+
+/// Upstream's `aRefusalTravelsWithItsReasonAndFinality`.
+#[test]
+fn a_refusal_travels_with_its_reason_and_finality() {
+    for frame in [
+        CatalogFrame::Refused {
+            reason: "window closed on box".into(),
+            r#final: false,
+        },
+        CatalogFrame::Refused {
+            reason: "no Live sessions".into(),
+            r#final: true,
+        },
+    ] {
+        assert_eq!(round_trip(&frame), frame);
+    }
+}
+
+/// Upstream's `aRefusalReachesAnOlderDecoderAsAnUnknownKind`.
+#[test]
+fn a_refusal_carries_its_kind_and_no_position() {
+    let line = encode(&CatalogFrame::Refused {
+        reason: "gone".into(),
+        r#final: true,
+    })
+    .unwrap();
+    let json: serde_json::Value = serde_json::from_slice(&line[..line.len() - 1]).unwrap();
+    assert_eq!(json["kind"], "refused");
+    assert!(json.get("epoch").is_none() && json.get("rev").is_none(), "{json}");
 }

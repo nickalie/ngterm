@@ -145,6 +145,7 @@ mod tests {
             installed: Some(AppIdentity::from_recorded("0.2.0", None)),
             headless: Some(true),
             versions: Some(CatalogVersions {
+                live: None,
                 server: "0.2.0".to_owned(),
                 protocol: 1,
                 catalog: 1,
@@ -171,6 +172,7 @@ mod tests {
     #[test]
     fn mac_catalog_and_updates_ride_after_versions_and_are_omitted_when_absent() {
         let versions = CatalogVersions {
+            live: None,
             server: "0.2.0".to_owned(),
             protocol: 1,
             catalog: 1,

@@ -439,6 +439,7 @@ impl LibraryPersistence {
                 RecentClosedChange::Remove(id) => store.remove(*id),
                 RecentClosedChange::RemoveClose(id) => store.remove_close(*id),
                 RecentClosedChange::Clear => store.clear(),
+                RecentClosedChange::ClearWindow(window) => store.clear_window(*window),
             };
             if let Err(error) = written {
                 tracing::warn!(%error, "saving the recent closed list failed");

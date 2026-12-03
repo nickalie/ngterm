@@ -53,6 +53,10 @@ pub struct RecentClosedItem {
     pub session: Option<RecentClosedSession>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub workspace: Option<RecentClosedWorkspace>,
+    /// The window the close happened in; an entry saved before windows were recorded has none and is in no window's
+    /// list.
+    #[serde(default, skip_serializing_if = "Option::is_none", serialize_with = "upper::option")]
+    pub window: Option<Uuid>,
 }
 
 /// A closed session and where it sat (upstream's `RecentClosedSession`).
@@ -357,6 +361,17 @@ impl RecentClosedStore {
         self.save(Vec::new(), Vec::new())
     }
 
+    /// Drops the entries closed in `window`, leaving other windows' entries and every attached row's.
+    ///
+    /// # Errors
+    ///
+    /// The directory could not be created or the file not written.
+    pub fn clear_window(&self, window: Uuid) -> io::Result<()> {
+        let (mut items, remote) = self.lists();
+        items.retain(|item| item.window != Some(window));
+        self.save(items, remote)
+    }
+
     fn lists(&self) -> (Vec<RecentClosedItem>, Vec<RemoteRecentClosedItem>) {
         let state = self.load_state();
         (state.items, state.remote_items.unwrap_or_default())
@@ -446,6 +461,7 @@ mod tests {
 
     fn session_item(snapshot_id: Uuid, title: &str) -> RecentClosedItem {
         RecentClosedItem {
+            window: None,
             id: Uuid::new_v4(),
             kind: RecentClosedKind::Session,
             title: title.to_owned(),
@@ -468,6 +484,7 @@ mod tests {
 
     fn workspace_item(snapshot_id: Uuid, title: &str) -> RecentClosedItem {
         RecentClosedItem {
+            window: None,
             id: Uuid::new_v4(),
             kind: RecentClosedKind::Workspace,
             title: title.to_owned(),

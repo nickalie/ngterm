@@ -207,7 +207,7 @@ const NOT_JSON: &str = "The given data was not valid JSON.";
 
 /// The refusal of a command sent with an operation id (upstream's dispatcher, naming this build's headless server:
 /// conformance/docs/rust-build.md > Other strings of the build's own). Only that server keeps receipts.
-pub const OPERATION_RECEIPTS_ERROR: &str = "operation receipts are served only by ngterm-headless";
+pub const OPERATION_RECEIPTS_ERROR: &str = "operation receipts are not taken by this ngterm";
 
 /// Whether a frontend settles and syncs its windows after a request of `cmd`. The polls an idle follower repeats
 /// (`events.read`, `msg.read`) change nothing a commit or a window reads, so they skip both (upstream's window cache
@@ -402,6 +402,16 @@ impl Core {
 
     pub(crate) fn request_pane_focus(&mut self, session: Uuid) {
         self.pane_focus_requests.insert(session);
+    }
+
+    /// The pane focus requests so far, for [`Core::restore_pane_focus_requests`] to put back after a change that must
+    /// take no focus.
+    pub(crate) fn pane_focus_requests_mark(&self) -> HashSet<Uuid> {
+        self.pane_focus_requests.clone()
+    }
+
+    pub(crate) fn restore_pane_focus_requests(&mut self, mark: HashSet<Uuid>) {
+        self.pane_focus_requests = mark;
     }
 
     /// Drops the zoom of a closed window or of a surface no longer addressable, as upstream's zoom layer clears a
@@ -791,15 +801,19 @@ impl Core {
         if let Some(refusal) = commands::headless::window_refusal(self, request) {
             return Dispatched::Done(refusal.into());
         }
+        // an operation from a window mirroring one of this app's runs in that window, never on a remote route
+        if let Some(op_id) = request.args.as_ref().and_then(|args| args.op_id.clone()) {
+            if self.serves_catalog() {
+                return self.begin_operation(request, &op_id, None);
+            }
+            if self.serves_origin_windows() {
+                return self.begin_origin_operation(request, &op_id);
+            }
+            // a receipt this host never keeps would read as a durable answer
+            return Dispatched::Done(ControlError::rejected(OPERATION_RECEIPTS_ERROR).into());
+        }
         if let Some(routed) = commands::remote_window::begin(self, request) {
             return routed;
-        }
-        if let Some(op_id) = request.args.as_ref().and_then(|args| args.op_id.clone()) {
-            // a receipt this host never keeps would read as a durable answer
-            if !self.serves_catalog() {
-                return Dispatched::Done(ControlError::rejected(OPERATION_RECEIPTS_ERROR).into());
-            }
-            return self.begin_operation(request, &op_id);
         }
         self.begin_plain(request)
     }
@@ -838,7 +852,7 @@ impl Core {
             installed: self.installed.as_ref().and_then(InstalledSource::read),
             headless: self.presenter_only().then_some(true),
             versions: self.presenter_only().then(|| self.catalog_versions()),
-            mac_catalog: None,
+            mac_catalog: self.origin_versions(),
             updates: None,
             conformance: ConformanceProfile {
                 parity_level: PARITY_LEVEL.to_owned(),
@@ -853,6 +867,7 @@ impl Core {
             server: self.app.version.clone(),
             protocol: crate::remote::frames::VERSION,
             catalog: CATALOG_VERSION,
+            live: None,
         }
     }
 
@@ -891,6 +906,7 @@ impl Core {
             scoped.and_then(|id| self.zoom_target(id)).map(SurfaceId::control_id)
         };
         tree.remote = scoped.and_then(|id| self.remote_window_node(id));
+        tree.catalog_viewers = scoped.and_then(|id| self.origin_viewers(id));
         self.project_remote_pending(scoped, &mut tree);
         commands::dashboard::project(self, scoped, &mut tree);
         crate::auto_follow::project(self, scoped, &mut tree);
@@ -1090,20 +1106,20 @@ mod tests {
             let response = core.dispatch(&request);
             assert_eq!(
                 (response.ok, response.error.as_deref()),
-                (false, Some("operation receipts are served only by ngterm-headless")),
+                (false, Some("operation receipts are not taken by this ngterm")),
                 "{cmd}"
             );
         }
         assert_eq!(core.dispatch(&Request::new(Command::Tree)), before);
     }
 
-    /// Only a headless server owns a catalog: an app with windows refuses both commands by that reason.
+    /// A core serving no catalog refuses both commands by that reason.
     #[test]
-    fn catalog_commands_are_the_headless_servers_alone() {
+    fn a_core_serving_no_catalog_refuses_the_catalog_commands() {
         let subscribe = core().dispatch(&Request::new(Command::Catalog(CatalogCmd::Subscribe)));
         assert_eq!(
             (subscribe.ok, subscribe.error.as_deref()),
-            (false, Some("catalog.subscribe is served only by ngterm-headless"))
+            (false, Some("catalog.subscribe is not served by this ngterm"))
         );
         let operation = Request {
             cmd: Command::Catalog(CatalogCmd::Op),
@@ -1113,7 +1129,7 @@ mod tests {
         let response = core().dispatch(&operation);
         assert_eq!(
             (response.ok, response.error.as_deref()),
-            (false, Some("catalog.op is served only by ngterm-headless"))
+            (false, Some("catalog.op is not served by this ngterm"))
         );
         assert!(response.result.is_none());
     }

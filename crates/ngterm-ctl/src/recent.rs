@@ -332,6 +332,7 @@ mod tests {
             item: item("R1", "session", "api", None),
             window: "WIN".to_owned(),
             complete,
+            restored: None,
         };
         assert_eq!(format_recent_open(&open(true)), "reopened session api");
         assert_eq!(

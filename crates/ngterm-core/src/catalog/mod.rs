@@ -8,13 +8,16 @@
 //! - `catalog.subscribe` hands its connection to a stream once its `ok` is out: the viewer's hello subscribes it, then
 //!   it gets the snapshot and every change, published on each commit; [`receipts`] answers an `opID` and `catalog.op`.
 //!
-//! Only a core told to serve it ([`Core::serve_catalog`]) has a catalog; an app with windows refuses both commands
-//! and any `opID` (`commands::catalog`). Sessions attached from another machine are that machine's and stay out.
+//! A core told to serve it ([`Core::serve_catalog`]) has the one catalog of every window; a desktop app told to serve
+//! its windows ([`Core::serve_origin_windows`]) has one catalog per window, made on first use ([`origin`]). Any other
+//! core refuses both commands and any `opID` (`commands::catalog`). Sessions attached from another machine are that
+//! machine's and stay out.
 
 pub mod diff;
 pub mod frames;
 pub mod hub;
 pub mod operations;
+pub mod origin;
 pub(crate) mod receipts;
 pub mod root;
 
@@ -49,10 +52,13 @@ pub const WRITE_TIMEOUT: Duration = Duration::from_secs(5);
 /// The file in the state directory that keeps the operation table.
 pub const OPERATIONS_FILE_NAME: &str = "catalog-operations.json";
 
+/// Which catalog: `ngterm-headless`'s one (`None`), or a desktop window's.
+pub(crate) type CatalogKey = Option<Uuid>;
+
 /// One adopted `catalog.subscribe` connection.
 struct Stream {
     channel: Rc<dyn LineChannel>,
-    subscriber: Option<SubscriberId>,
+    subscriber: Option<(CatalogKey, SubscriberId)>,
 }
 
 /// The hub's sink over a stream's connection: each frame one line.
@@ -98,10 +104,14 @@ pub(crate) struct Served {
 /// What the frontend runs before each catalog refresh ([`Core::set_catalog_preparer`]).
 pub type CatalogPreparer = Box<dyn FnMut(&mut Core)>;
 
-/// The catalog's runtime; [`Self::served`] is `None` on an app with windows.
+/// The catalog's runtime: [`Self::served`] on `ngterm-headless`, [`Self::origin`] and its [`Self::windows`] on a
+/// desktop app serving its windows, neither elsewhere.
 #[derive(Default)]
 pub(crate) struct CatalogRuntime {
     pub(crate) served: Option<Served>,
+    pub(crate) origin: Option<origin::Origin>,
+    /// The desktop windows' catalogs, each kept from first use until quit.
+    pub(crate) windows: BTreeMap<Uuid, Served>,
     streams: BTreeMap<u64, Stream>,
     next_serial: u64,
     prepare: Option<CatalogPreparer>,
@@ -117,7 +127,45 @@ impl std::fmt::Debug for CatalogRuntime {
     }
 }
 
+impl CatalogRuntime {
+    pub(crate) fn get(&self, key: CatalogKey) -> Option<&Served> {
+        match key {
+            None => self.served.as_ref(),
+            Some(window) => self.windows.get(&window),
+        }
+    }
+
+    pub(crate) fn get_mut(&mut self, key: CatalogKey) -> Option<&mut Served> {
+        match key {
+            None => self.served.as_mut(),
+            Some(window) => self.windows.get_mut(&window),
+        }
+    }
+
+    /// Every served catalog's key, `ngterm-headless`'s first.
+    pub(crate) fn keys(&self) -> Vec<CatalogKey> {
+        self.served
+            .as_ref()
+            .map(|_| None)
+            .into_iter()
+            .chain(self.windows.keys().copied().map(Some))
+            .collect()
+    }
+}
+
 impl Served {
+    fn new(epoch: String, catalog_id: Uuid, table: CatalogOperationTable, table_path: Option<PathBuf>) -> Self {
+        Self {
+            hub: CatalogHub::new(epoch, STALE_TIMEOUT, Box::new(Instant::now)),
+            catalog_id,
+            table,
+            table_path,
+            unsaved: false,
+            windows_unsaved: false,
+            running: receipts::RunningOperations::default(),
+        }
+    }
+
     /// Writes the table; whether it landed. A failed write keeps the table in memory and marks it unsaved.
     pub(crate) fn save(&mut self) -> bool {
         let Some(path) = &self.table_path else {
@@ -136,7 +184,7 @@ impl Served {
 }
 
 /// The table `path` holds; a missing, unreadable or malformed one reads as empty and keeps the catalog.
-fn load_table(path: &Path) -> CatalogOperationTable {
+pub(crate) fn load_table(path: &Path) -> CatalogOperationTable {
     match std::fs::read(path) {
         Ok(bytes) => serde_json::from_slice(&bytes).unwrap_or_else(|error| {
             tracing::warn!(%error, path = %path.display(), "the catalog's operation table is malformed; starting empty");
@@ -147,7 +195,11 @@ fn load_table(path: &Path) -> CatalogOperationTable {
 }
 
 /// `session`'s catalog entry, its panes reached through `endpoint` and their unacked mail counted on `messages`.
-fn catalog_session(session: &Session, endpoint: &ControlLiveEndpoint, messages: &MessageBus) -> CatalogSession {
+pub(crate) fn catalog_session(
+    session: &Session,
+    endpoint: &ControlLiveEndpoint,
+    messages: &MessageBus,
+) -> CatalogSession {
     let mail = |pane: Uuid| Some(messages.pending(pane)).filter(|count| *count > 0);
     let page = (session.content() == SessionContent::Page)
         .then(|| session.overlay.page())
@@ -174,6 +226,7 @@ fn catalog_session(session: &Session, endpoint: &ControlLiveEndpoint, messages: 
                 daemon: crate::live::daemon_name(identity),
                 endpoint: endpoint.clone(),
                 pending_messages: mail(identity),
+                held: None,
             })
             .collect()
     };
@@ -200,6 +253,7 @@ fn catalog_session(session: &Session, endpoint: &ControlLiveEndpoint, messages: 
                 daemon: crate::live::scratch_daemon_name(identity),
                 endpoint: endpoint.clone(),
                 pending_messages: mail(identity),
+                held: None,
             },
             shown: session.scratch_active,
         }),
@@ -221,34 +275,27 @@ impl Core {
         let mut table = table_path.as_deref().map(load_table).unwrap_or_default();
         let epoch = self.remote.respawns.epoch().to_owned();
         table.adopt(&epoch, 0);
-        self.catalog.served = Some(Served {
-            hub: CatalogHub::new(epoch, STALE_TIMEOUT, Box::new(Instant::now)),
-            catalog_id,
-            table,
-            table_path,
-            unsaved: false,
-            windows_unsaved: false,
-            running: receipts::RunningOperations::default(),
-        });
+        self.catalog.served = Some(Served::new(epoch, catalog_id, table, table_path));
         self.refresh_catalog();
     }
 
-    /// Whether this core serves a catalog.
+    /// Whether this core serves `ngterm-headless`'s catalog.
     #[must_use]
     pub fn serves_catalog(&self) -> bool {
         self.catalog.served.is_some()
+    }
+
+    /// Whether this core serves a catalog of any kind: `ngterm-headless`'s or its desktop windows'.
+    #[must_use]
+    pub fn serves_any_catalog(&self) -> bool {
+        self.catalog.served.is_some() || self.catalog.origin.is_some()
     }
 
     /// The open windows' workspaces and sessions in order, each live session with its left pane and, while it has a
     /// split, its right one; a page row lists no pane; and the Recent Closed list. Epoch and revision are the hub's to
     /// stamp.
     pub(crate) fn catalog_source(&self, catalog_id: Uuid) -> CatalogSnapshot {
-        let endpoint = self.live.endpoint().cloned().unwrap_or_else(|| ControlLiveEndpoint {
-            attach_bridge: None,
-            executable: String::new(),
-            socket_directory: String::new(),
-            peer: None,
-        });
+        let endpoint = self.catalog_endpoint();
         let workspaces = self
             .library
             .open_ids()
@@ -284,8 +331,32 @@ impl Core {
         }
     }
 
-    /// Publishes what changed in the catalog since the last commit; nothing without a served catalog.
+    /// The live endpoint a catalog's panes are reached through; empty without Live sessions.
+    pub(crate) fn catalog_endpoint(&self) -> ControlLiveEndpoint {
+        self.live.endpoint().cloned().unwrap_or_else(|| ControlLiveEndpoint {
+            attach_bridge: None,
+            executable: String::new(),
+            socket_directory: String::new(),
+            peer: None,
+        })
+    }
+
+    /// Publishes what changed in every served catalog since the last commit.
     pub(crate) fn refresh_catalog(&mut self) {
+        self.refresh_server_catalog();
+        self.refresh_origin_catalogs();
+    }
+
+    /// Publishes what changed in `key`'s catalog.
+    pub(crate) fn refresh_catalog_of(&mut self, key: CatalogKey) {
+        match key {
+            None => self.refresh_server_catalog(),
+            Some(window) => self.refresh_origin_catalog(window),
+        }
+    }
+
+    /// Publishes what changed in `ngterm-headless`'s catalog; nothing without one.
+    fn refresh_server_catalog(&mut self) {
         let Some(catalog_id) = self.catalog.served.as_ref().map(|served| served.catalog_id) else {
             return;
         };
@@ -350,18 +421,22 @@ impl Core {
                 return;
             }
         };
-        let Some(catalog_id) = self.catalog.served.as_ref().map(|served| served.catalog_id) else {
-            channel.shutdown();
-            return;
-        };
-        if let Some(subscriber) = subscriber {
-            if let Some(served) = self.catalog.served.as_mut() {
+        if let Some((key, subscriber)) = subscriber {
+            if let Some(served) = self.catalog.get_mut(key) {
                 served.hub.receive(&frame, subscriber);
             }
             return;
         }
         let CatalogFrame::Hello(hello) = frame else {
             tracing::warn!("closing a catalog stream that did not open with hello");
+            channel.shutdown();
+            return;
+        };
+        if self.catalog.origin.is_some() {
+            self.origin_hello(serial, &channel, &hello);
+            return;
+        }
+        let Some(catalog_id) = self.catalog.served.as_ref().map(|served| served.catalog_id) else {
             channel.shutdown();
             return;
         };
@@ -377,7 +452,7 @@ impl Core {
         {
             Ok(id) => {
                 if let Some(stream) = self.catalog.streams.get_mut(&serial) {
-                    stream.subscriber = Some(id);
+                    stream.subscriber = Some((None, id));
                 }
             }
             Err(error) => {
@@ -392,7 +467,9 @@ impl Core {
         let Some(stream) = self.catalog.streams.remove(&serial) else {
             return;
         };
-        if let (Some(subscriber), Some(served)) = (stream.subscriber, self.catalog.served.as_mut()) {
+        if let Some((key, subscriber)) = stream.subscriber
+            && let Some(served) = self.catalog.get_mut(key)
+        {
             served.hub.unsubscribe(subscriber);
         }
     }
@@ -410,8 +487,10 @@ impl Core {
     /// The heartbeat: stale subscribers dropped, the rest pinged; whether any stream is still up, so the frontend
     /// arms the next one.
     pub fn catalog_heartbeat(&mut self) -> bool {
-        if let Some(served) = self.catalog.served.as_mut() {
-            served.hub.heartbeat();
+        for key in self.catalog.keys() {
+            if let Some(served) = self.catalog.get_mut(key) {
+                served.hub.heartbeat();
+            }
         }
         !self.catalog.streams.is_empty()
     }

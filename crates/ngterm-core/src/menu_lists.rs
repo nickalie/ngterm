@@ -251,6 +251,7 @@ mod tests {
 
     fn item(kind: RecentClosedKind, title: &str, subtitle: Option<&str>) -> RecentClosedItem {
         RecentClosedItem {
+            window: None,
             id: Uuid::new_v4(),
             kind,
             title: title.to_owned(),

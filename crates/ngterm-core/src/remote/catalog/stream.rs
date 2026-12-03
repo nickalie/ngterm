@@ -230,6 +230,13 @@ impl CatalogStream {
                     received.moved = Some(false);
                 }
             }
+            CatalogFrame::Refused { reason, r#final } => {
+                if r#final {
+                    self.refuse(reason);
+                } else {
+                    self.connection_lost(reason);
+                }
+            }
             CatalogFrame::Ping => received.reply = Some(CatalogFrame::Ack),
             CatalogFrame::Ack => {}
         }

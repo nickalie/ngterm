@@ -23,6 +23,8 @@ pub enum CloseReason {
     Stalled,
     Stale,
     Unsendable,
+    /// The origin stopped serving the catalog and told the subscriber why.
+    Refused,
 }
 
 /// Why a viewer's hello was refused.
@@ -219,6 +221,7 @@ impl CatalogHub {
             epoch: Some(self.epoch.clone()),
             versions: Some(versions),
             page_rows: None,
+            window: None,
         };
         let Ok(snapshot) = frames::snapshot_frames(&state) else {
             self.drop_subscriber(id, CloseReason::Unsendable);
@@ -248,6 +251,21 @@ impl CatalogHub {
                 self.send(&CatalogFrame::Ack, id);
             }
             _ => {}
+        }
+    }
+
+    /// Ends every subscription with `reason` (upstream's `CatalogStream.refuse`): the subscriber is sent a `refused`
+    /// frame, final or not, then closed.
+    pub fn refuse_all(&mut self, reason: &str, r#final: bool) {
+        let frame = CatalogFrame::Refused {
+            reason: reason.to_owned(),
+            r#final,
+        };
+        let ids: Vec<SubscriberId> = self.subscribers.keys().copied().collect();
+        for id in ids {
+            if self.send(&frame, id) {
+                self.drop_subscriber(id, CloseReason::Refused);
+            }
         }
     }
 

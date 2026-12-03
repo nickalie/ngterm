@@ -1,0 +1,104 @@
+//! A change made from another machine that leaves alone what the person at this window looks at (upstream's
+//! `AppStore.preservingSelection`).
+
+use std::collections::HashSet;
+
+use uuid::Uuid;
+
+use super::recency::RecencyStack;
+use super::store::{AppStore, FocusFilter};
+
+/// What [`AppStore::preserving_selection`] puts back.
+pub(crate) struct SelectionMark {
+    selected: Option<Uuid>,
+    sidebar: Vec<Uuid>,
+    focus: FocusFilter,
+    fresh: Option<Uuid>,
+    recency: RecencyStack<Uuid>,
+    restoring: bool,
+}
+
+impl AppStore {
+    /// Runs `body` without moving the selected row, the sidebar selection, the focus filter, the fresh workspace or
+    /// the recency; a new workspace's reveal is dropped. When `body` removed the selected row, its reselection stands.
+    pub fn preserving_selection<T>(&mut self, body: impl FnOnce(&mut Self) -> T) -> T {
+        let mark = self.selection_mark();
+        let result = body(self);
+        self.restore_selection(mark);
+        result
+    }
+
+    /// Marks the selection for [`AppStore::restore_selection`]; nothing until then reads as a selection.
+    pub(crate) fn selection_mark(&mut self) -> SelectionMark {
+        SelectionMark {
+            selected: self.selected_session_id,
+            sidebar: self.sidebar_selection_raw.clone(),
+            focus: self.focus.clone(),
+            fresh: self.fresh_workspace_id,
+            recency: self.session_recency.clone(),
+            restoring: std::mem::replace(&mut self.restoring_selection, true),
+        }
+    }
+
+    /// Puts back what `mark` holds, as [`AppStore::preserving_selection`] says.
+    pub(crate) fn restore_selection(&mut self, mark: SelectionMark) {
+        self.restoring_selection = mark.restoring;
+        if mark.selected.is_some_and(|id| self.session(id).is_none()) {
+            return;
+        }
+        self.selected_session_id = mark.selected;
+        let rows: HashSet<Uuid> = self
+            .workspaces
+            .iter()
+            .flat_map(|workspace| workspace.sessions.iter().map(super::Session::id))
+            .collect();
+        let workspaces: HashSet<Uuid> = self.workspaces.iter().map(super::Workspace::id).collect();
+        self.sidebar_selection_raw = mark.sidebar.into_iter().filter(|id| rows.contains(id)).collect();
+        self.focus.ids = mark
+            .focus
+            .ids
+            .into_iter()
+            .filter(|id| workspaces.contains(id))
+            .collect();
+        self.focus.enabled = mark.focus.enabled && !self.focus.ids.is_empty();
+        self.fresh_workspace_id = mark.fresh.filter(|id| workspaces.contains(id));
+        self.session_recency = RecencyStack::new(
+            mark.recency.limit(),
+            mark.recency.items().iter().copied().filter(|id| rows.contains(id)),
+        );
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use crate::model::{AppStore, NewSession};
+
+    /// A row and a workspace made from another machine move neither the selection nor the recency.
+    #[test]
+    fn a_change_from_another_machine_keeps_the_selection_and_drops_the_reveal() {
+        let mut store = AppStore::new();
+        let workspace = store.add_workspace("w");
+        let first = store.add_session(workspace, NewSession::at_cwd("/tmp")).unwrap();
+        store.select_session(Some(first));
+        let (made, workspace_made) = store.preserving_selection(|store| {
+            let other = store.add_workspace("made");
+            (store.add_session(other, NewSession::at_cwd("/tmp")).unwrap(), other)
+        });
+        assert_eq!(store.selected_session_id(), Some(first));
+        assert!(store.session(made).is_some());
+        assert_eq!(store.session_recency().items().first(), Some(&first));
+        assert!(!store.focus().ids().contains(&workspace_made));
+    }
+
+    /// Closing the selected row from another machine keeps the reselection the close made.
+    #[test]
+    fn a_closed_selected_row_keeps_its_reselection() {
+        let mut store = AppStore::new();
+        let workspace = store.add_workspace("w");
+        let first = store.add_session(workspace, NewSession::at_cwd("/tmp")).unwrap();
+        let second = store.add_session(workspace, NewSession::at_cwd("/tmp")).unwrap();
+        store.select_session(Some(second));
+        store.preserving_selection(|store| store.close_session(second));
+        assert_eq!(store.selected_session_id(), Some(first));
+    }
+}

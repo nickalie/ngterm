@@ -18,6 +18,7 @@ fn hello(epoch: &str, versions: CatalogVersions) -> CatalogFrame {
         epoch: Some(epoch.to_owned()),
         versions: Some(versions),
         page_rows: None,
+        window: None,
     })
 }
 

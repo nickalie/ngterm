@@ -9,6 +9,7 @@ use ngterm_proto::command::{LiveCmd, RecentCmd, SessionCmd, WorkspaceCmd};
 use ngterm_proto::{CatalogReceipt, Command, Request, Response};
 use serde_json::Value;
 
+use super::CatalogKey;
 use super::operations::{self, CatalogPosition, outcome};
 use crate::Core;
 use crate::dispatch::Dispatched;
@@ -104,10 +105,11 @@ impl RunningOperations {
         self.0.lock().unwrap_or_else(PoisonError::into_inner)
     }
 
-    fn start(&self, op_id: &str, before: i64) -> Running {
+    fn start(&self, op_id: &str, key: CatalogKey, before: i64) -> Running {
         self.lock().insert(op_id.to_owned(), Run::Active);
         Running {
             op_id: op_id.to_owned(),
+            key,
             before,
             operations: Arc::clone(&self.0),
         }
@@ -140,6 +142,7 @@ impl RunningOperations {
 /// abandoned, so its id never answers as running again.
 struct Running {
     op_id: String,
+    key: CatalogKey,
     before: i64,
     operations: Arc<Mutex<BTreeMap<String, Run>>>,
 }
@@ -154,41 +157,43 @@ impl Drop for Running {
 }
 
 impl Core {
-    fn catalog_position(&self) -> Option<CatalogPosition> {
-        let served = self.catalog.served.as_ref()?;
+    fn catalog_position(&self, key: CatalogKey) -> Option<CatalogPosition> {
+        let served = self.catalog.get(key)?;
         Some(CatalogPosition::new(served.hub.epoch(), served.hub.rev()))
     }
 
-    /// Records `receipt` and writes it; whether it landed. A failed write keeps it in memory, so this run still answers
-    /// the id the same way, but the caller is told nothing durable was kept.
-    fn save_receipt(&mut self, receipt: CatalogReceipt) -> bool {
+    /// Records `receipt` in `key`'s table and writes it; whether it landed. A failed write keeps it in memory, so this
+    /// run still answers the id the same way, but the caller is told nothing durable was kept.
+    fn save_receipt(&mut self, key: CatalogKey, receipt: CatalogReceipt) -> bool {
         self.settle_dropped_operations();
-        if !self.record_receipt(receipt) {
+        if !self.record_receipt(key, receipt) {
             return false;
         }
-        self.save_operations()
+        self.save_operations(key)
     }
 
-    /// Records `receipt` in memory only; false without a served catalog.
-    fn record_receipt(&mut self, receipt: CatalogReceipt) -> bool {
-        let Some(position) = self.catalog_position() else {
+    /// Records `receipt` in memory only; false without that catalog.
+    fn record_receipt(&mut self, key: CatalogKey, receipt: CatalogReceipt) -> bool {
+        let Some(position) = self.catalog_position(key) else {
             return false;
         };
-        let Some(served) = self.catalog.served.as_mut() else {
+        let Some(served) = self.catalog.get_mut(key) else {
             return false;
         };
         served.table.record(receipt, &position);
         true
     }
 
-    /// Writes the open windows, then the table: upstream saves both in one store write, so an entry never reaches the
-    /// disk before the model change it vouches for. Whether both landed.
-    fn save_operations(&mut self) -> bool {
+    /// Writes the open windows, then `key`'s table: upstream saves both in one store write, so an entry never reaches
+    /// the disk before the model change it vouches for. A desktop window's table is written only while the window is
+    /// open: a reopen writes what it kept. Whether both landed.
+    fn save_operations(&mut self, key: CatalogKey) -> bool {
         let windows = self.save_windows();
-        let Some(served) = self.catalog.served.as_mut() else {
+        let closed = key.is_some_and(|window| !self.library.is_open(window));
+        let Some(served) = self.catalog.get_mut(key) else {
             return false;
         };
-        if !windows {
+        if !windows || closed {
             served.windows_unsaved = true;
             served.unsaved = true;
             return false;
@@ -196,15 +201,20 @@ impl Core {
         served.save()
     }
 
-    /// Writes every open window and the index; whether all landed. A full write that landed ends the table's wait for
-    /// its windows.
+    /// Writes every open window and the index; whether all landed. A full write that landed ends each table's wait
+    /// for its windows.
     pub(crate) fn save_windows(&mut self) -> bool {
         let windows = self
             .persistence
             .as_mut()
             .is_none_or(|persistence| persistence.save_all_checked(&self.library));
-        if let Some(served) = self.catalog.served.as_mut().filter(|_| windows) {
-            served.windows_unsaved = false;
+        if windows {
+            for key in self.catalog.keys() {
+                let open = key.is_none_or(|window| self.library.is_open(window));
+                if let Some(served) = self.catalog.get_mut(key).filter(|_| open) {
+                    served.windows_unsaved = false;
+                }
+            }
         }
         windows
     }
@@ -224,7 +234,14 @@ impl Core {
     }
 
     fn settle_operations(&mut self, all: bool) {
-        let Some(served) = self.catalog.served.as_mut() else {
+        for key in self.catalog.keys() {
+            self.settle_operations_of(key, all);
+        }
+    }
+
+    fn settle_operations_of(&mut self, key: CatalogKey, all: bool) {
+        let closed = key.is_some_and(|window| !self.library.is_open(window));
+        let Some(served) = self.catalog.get_mut(key) else {
             return;
         };
         let dropped = served.running.take_unsettled(all);
@@ -234,49 +251,64 @@ impl Core {
             let unknown = operations::receipt(&op_id, served.hub.epoch(), outcome::UNKNOWN);
             served.table.record(unknown, &position);
         }
-        if served.windows_unsaved {
-            self.save_operations();
+        if closed {
+            served.unsaved |= recorded;
+        } else if served.windows_unsaved {
+            self.save_operations(key);
         } else if served.unsaved || recorded {
             served.save();
         }
     }
 
-    /// Writes an unsaved table, after its windows when it waits for them; whether no table waits now. True without a
-    /// served catalog.
+    /// Writes every unsaved table, after its windows when it waits for them; whether no table waits now.
     pub(crate) fn save_waiting_operations(&mut self) -> bool {
-        let Some(served) = self.catalog.served.as_mut() else {
+        let mut saved = true;
+        for key in self.catalog.keys() {
+            saved &= self.save_waiting_operations_of(key);
+        }
+        saved
+    }
+
+    fn save_waiting_operations_of(&mut self, key: CatalogKey) -> bool {
+        let Some(served) = self.catalog.get_mut(key) else {
             return true;
         };
         if served.windows_unsaved {
-            self.save_operations()
+            self.save_operations(key)
         } else {
             !served.unsaved || served.save()
         }
     }
 
-    /// Whether the id's command runs now.
-    fn operation_running(&self, op_id: &str) -> bool {
+    /// Whether the id's command runs now in `key`'s catalog.
+    fn operation_running(&self, key: CatalogKey, op_id: &str) -> bool {
         self.catalog
-            .served
-            .as_ref()
+            .get(key)
             .is_some_and(|served| served.running.state(op_id) == Some(Run::Active))
     }
 
     /// Whether the disk holds what memory does, retrying a write that failed: an entry only memory holds is never
     /// handed out as a receipt, since a restart would lose it. A running id has no entry until its command lands.
-    fn operations_durable(&mut self) -> bool {
-        self.catalog.served.is_some() && self.save_waiting_operations()
+    fn operations_durable(&mut self, key: CatalogKey) -> bool {
+        self.catalog.get(key).is_some() && self.save_waiting_operations_of(key)
     }
 
     /// The refusal of an operation decided on what `request`'s target no longer has: a page row a command cannot
-    /// take, other panes, another scratch. A target that resolves to no session is left to the command's own error.
-    fn operation_refusal(&self, request: &Request) -> Option<String> {
+    /// take, other panes, another scratch; on a desktop window, also what reaches outside the window. A target that
+    /// resolves to no session is left to the command's own error.
+    fn operation_refusal(&self, request: &Request, key: CatalogKey) -> Option<String> {
+        if let Some(window) = key
+            && let Some(refusal) = self.origin_operation_refusal(request, window)
+        {
+            return Some(refusal);
+        }
         if let Some(refusal) = crate::commands::companion_page::refusal(self, request) {
             return Some(refusal.to_string());
         }
         let args = request.args.as_ref()?;
+        let window = key.map(crate::pane_env::uuid_string).or_else(|| args.window.clone());
         let session = Resolver::new(self.library())
-            .session(request.target.as_deref(), args.window.as_deref())
+            .session(request.target.as_deref(), window.as_deref())
             .ok()
             .and_then(|target| self.library().store(target.window)?.session(target.session))?;
         if let Some(expected) = &args.panes {
@@ -294,9 +326,14 @@ impl Core {
                 return Some(PANES_CHANGED.to_owned());
             }
         }
-        let current = session
-            .scratch_identity
-            .map_or_else(|| "none".to_owned(), crate::pane_env::uuid_string);
+        let scratch = if key.is_some() {
+            session
+                .live_scratch_identity
+                .filter(|identity| self.origin_runs(*identity))
+        } else {
+            session.scratch_identity
+        };
+        let current = scratch.map_or_else(|| "none".to_owned(), crate::pane_env::uuid_string);
         let scratch_changed = args
             .scratch
             .as_deref()
@@ -304,9 +341,9 @@ impl Core {
         scratch_changed.then(|| SCRATCH_CHANGED.to_owned())
     }
 
-    /// A command sent with `op_id` on a served catalog: answered from the table when the id is there, refused for
+    /// A command sent with `op_id` to `key`'s catalog: answered from the table when the id is there, refused for
     /// another epoch or a changed target, and otherwise run once; while it runs, its id answers as still running.
-    pub(crate) fn begin_operation(&mut self, request: &Request, op_id: &str) -> Dispatched {
+    pub(crate) fn begin_operation(&mut self, request: &Request, op_id: &str, key: CatalogKey) -> Dispatched {
         if !RECEIPT_COMMANDS.contains(&request.cmd) {
             return Dispatched::Done(Response::failure(format!("{} takes no operation id", request.cmd)));
         }
@@ -314,14 +351,14 @@ impl Core {
             return Dispatched::Done(Response::failure("invalid operation id"));
         }
         self.settle_dropped_operations();
-        if self.operation_running(op_id) {
+        if self.operation_running(key, op_id) {
             return Dispatched::Done(still_running(op_id));
         }
-        let Some(served) = self.catalog.served.as_ref() else {
+        let Some(served) = self.catalog.get(key) else {
             return Dispatched::Done(Response::failure(crate::dispatch::OPERATION_RECEIPTS_ERROR));
         };
         if let Some(recorded) = served.table.receipt(op_id).cloned() {
-            return Dispatched::Done(if self.operations_durable() {
+            return Dispatched::Done(if self.operations_durable(key) {
                 reply(&recorded)
             } else {
                 unsaved(op_id)
@@ -330,7 +367,7 @@ impl Core {
         let epoch = served.hub.epoch().to_owned();
         let sent = request.args.as_ref().and_then(|args| args.epoch.as_deref());
         let refusal = if sent == Some(epoch.as_str()) {
-            self.operation_refusal(request)
+            self.operation_refusal(request, key)
         } else {
             Some(format!(
                 "the catalog is at epoch {epoch}; take its snapshot and send the command again"
@@ -341,29 +378,37 @@ impl Core {
                 error: Some(error),
                 ..operations::receipt(op_id, &epoch, outcome::REFUSED)
             };
-            let saved = self.save_receipt(receipt.clone());
+            let saved = self.save_receipt(key, receipt.clone());
             return Dispatched::Done(if saved { reply(&receipt) } else { unsaved(op_id) });
         }
-        self.refresh_catalog();
-        let before = self.catalog_position().map_or(0, |position| position.rev);
-        let operations = self.catalog.served.as_ref().map(|served| served.running.clone());
-        let running = operations.unwrap_or_default().start(op_id, before);
-        let dispatched = self.begin_plain(request);
+        self.refresh_catalog_of(key);
+        let before = self.catalog_position(key).map_or(0, |position| position.rev);
+        let operations = self.catalog.get(key).map(|served| served.running.clone());
+        let running = operations.unwrap_or_default().start(op_id, key, before);
+        let dispatched = match key {
+            None => self.begin_plain(request),
+            Some(window) => self.run_origin_command(request, window),
+        };
         finish_operation(self, running, dispatched)
     }
 
-    /// `catalog.op`: the table's receipt of `op_id`, or a fence recorded for it, `unknown` when a drop may have taken
-    /// its entry since `sent`.
-    pub(crate) fn catalog_operation(&mut self, op_id: &str, sent: Option<&CatalogPosition>) -> Response {
+    /// `catalog.op`: `key`'s receipt of `op_id`, or a fence recorded for it, `unknown` when a drop may have taken its
+    /// entry since `sent`.
+    pub(crate) fn catalog_operation(
+        &mut self,
+        op_id: &str,
+        sent: Option<&CatalogPosition>,
+        key: CatalogKey,
+    ) -> Response {
         self.settle_dropped_operations();
-        if self.operation_running(op_id) {
+        if self.operation_running(key, op_id) {
             return still_running(op_id);
         }
-        let Some(served) = self.catalog.served.as_ref() else {
+        let Some(served) = self.catalog.get(key) else {
             return Response::failure(crate::dispatch::OPERATION_RECEIPTS_ERROR);
         };
         if let Some(recorded) = served.table.receipt(op_id).cloned() {
-            if !self.operations_durable() {
+            if !self.operations_durable(key) {
                 return unsaved(op_id);
             }
             return Response::with_result(receipt_result(&recorded));
@@ -374,7 +419,7 @@ impl Core {
             outcome::FENCED
         };
         let fence = operations::receipt(op_id, served.hub.epoch(), outcome);
-        if !self.save_receipt(fence.clone()) {
+        if !self.save_receipt(key, fence.clone()) {
             return Response::failure(format!("could not save the fence for operation {op_id}"));
         }
         Response::with_result(receipt_result(&fence))
@@ -397,11 +442,11 @@ fn finish_operation(core: &mut Core, running: Running, dispatched: Dispatched) -
 
 /// The receipt of a finished command: refused with its error, applied at the revision its changes reached, or noop.
 fn settle_operation(core: &mut Core, running: &Running, response: Response) -> Response {
-    if let Some(served) = core.catalog.served.as_ref() {
+    if let Some(served) = core.catalog.get(running.key) {
         served.running.finish(&running.op_id);
     }
-    core.refresh_catalog();
-    let Some(position) = core.catalog_position() else {
+    core.refresh_catalog_of(running.key);
+    let Some(position) = core.catalog_position(running.key) else {
         return response;
     };
     let receipt = if !response.ok {
@@ -417,7 +462,7 @@ fn settle_operation(core: &mut Core, running: &Running, response: Response) -> R
     } else {
         operations::receipt(&running.op_id, &position.epoch, outcome::NOOP)
     };
-    if !core.save_receipt(receipt.clone()) {
+    if !core.save_receipt(running.key, receipt.clone()) {
         return unsaved(&running.op_id);
     }
     with_receipt(response, &receipt)

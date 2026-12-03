@@ -131,6 +131,7 @@ impl Entries {
 
     fn session_item(&self, id: Uuid) -> RecentClosedItem {
         RecentClosedItem {
+            window: None,
             id,
             kind: RecentClosedKind::Session,
             title: "a".to_owned(),
@@ -150,6 +151,7 @@ impl Entries {
 
     fn workspace_item(&self, id: Uuid) -> RecentClosedItem {
         RecentClosedItem {
+            window: None,
             id,
             kind: RecentClosedKind::Workspace,
             title: "project".to_owned(),

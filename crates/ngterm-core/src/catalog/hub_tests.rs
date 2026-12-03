@@ -112,6 +112,7 @@ fn a_subscriber_gets_hello_then_the_snapshot_then_numbered_deltas() {
             epoch: Some("e1".to_owned()),
             versions: Some(fixture::versions()),
             page_rows: None,
+            window: None,
         })
     );
     let CatalogFrame::Snapshot(first) = &frames[1] else {

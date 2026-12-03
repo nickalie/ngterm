@@ -35,6 +35,10 @@ pub struct ControlRecentOpen {
     pub item: ControlRecentItem,
     pub window: String,
     pub complete: bool,
+    /// Every row the open brought into the window, a closed parent reopened first included; only a desktop app
+    /// serving its window to another machine reports it.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub restored: Option<Vec<String>>,
 }
 
 #[cfg(test)]
@@ -119,6 +123,7 @@ mod tests {
                 item: item(None),
                 window: "W1".to_owned(),
                 complete: false,
+                restored: Some(vec!["S1".to_owned()]),
             }),
             ..ControlResult::default()
         };

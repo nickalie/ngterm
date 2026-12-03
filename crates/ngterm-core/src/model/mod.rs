@@ -27,6 +27,7 @@ mod pane_focus;
 mod pane_overlay;
 mod panes;
 mod pending_close;
+mod preserve_selection;
 mod recency;
 mod recent_closed;
 mod remote_companions;

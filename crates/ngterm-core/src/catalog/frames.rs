@@ -37,6 +37,10 @@ pub struct CatalogPane {
     /// The pane's unacked mail on the server, omitted at none and by a server that predates it.
     #[serde(rename = "pendingMessages", default, skip_serializing_if = "Option::is_none")]
     pub pending_messages: Option<usize>,
+    /// Marks a desktop origin's pane whose live session is not running, listed so the row keeps its pane roles; the
+    /// viewer shows it ended and never attaches it. `ngterm-headless` never sets it.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub held: Option<bool>,
 }
 
 /// A session's scratch on the server: its live session, attached like a pane, and whether it is shown.
@@ -276,6 +280,9 @@ pub struct CatalogHello {
     /// Set on a viewer's opening hello when it shows page rows; an older viewer is sent none.
     #[serde(default)]
     pub page_rows: Option<bool>,
+    /// The desktop window a viewer's opening hello subscribes to; `ngterm-headless`'s catalog takes none.
+    #[serde(default)]
+    pub window: Option<String>,
 }
 
 /// One line of the catalog stream. A delta's kind is its change's kind; an unknown kind decodes as
@@ -305,6 +312,11 @@ pub enum CatalogFrame {
     },
     Ping,
     Ack,
+    /// Ends a subscription with the reason to show; a final one stops the viewer's retries.
+    Refused {
+        reason: String,
+        r#final: bool,
+    },
     Unknown {
         kind: String,
         epoch: Option<String>,
@@ -365,6 +377,11 @@ impl CatalogFrame {
             }
             Self::Ping => put("kind", "ping".into()),
             Self::Ack => put("kind", "ack".into()),
+            Self::Refused { reason, r#final } => {
+                put("kind", "refused".into());
+                put("reason", reason.as_str().into());
+                put("final", (*r#final).into());
+            }
             Self::Unknown { kind, epoch, rev } => {
                 put("kind", kind.as_str().into());
                 if let Some(epoch) = epoch {
@@ -394,6 +411,10 @@ impl CatalogFrame {
             },
             "ping" => Self::Ping,
             "ack" => Self::Ack,
+            "refused" => Self::Refused {
+                reason: field(map, "reason")?,
+                r#final: field(map, "final")?,
+            },
             other => match change_of(other, map)? {
                 Some(change) => Self::Delta {
                     epoch: field(map, "epoch")?,
