@@ -45,11 +45,35 @@ internal struct CollapsedSessionsStoreTests {
         #expect(store.collapsed == [CollapsedSession(machineId: "m1", sessionId: "s2")])
         try FileManager.default.setAttributes([.posixPermissions: 0o644], ofItemAtPath: file.path)
         #expect(try Data(contentsOf: file) == before)
-        // readable again, the next change starts from what the file holds
+        // readable again, the next change starts from what the file holds and keeps the change made meanwhile
         try store.collapse(machine: "m1", session: "s3", collapsed: true)
         let kept = [
             CollapsedSession(machineId: "m1", sessionId: "s1"),
+            CollapsedSession(machineId: "m1", sessionId: "s2"),
             CollapsedSession(machineId: "m1", sessionId: "s3"),
+        ]
+        #expect(store.collapsed == kept)
+        #expect(CollapsedSessionsStore(directory: directory.url).collapsed == kept)
+    }
+
+    @Test("the file read again after the first unlock shows its sessions and the changes made meanwhile")
+    internal func readIfUnread() throws {
+        let directory = try TemporaryDirectory()
+        defer { directory.remove() }
+        try CollapsedSessionsStore(directory: directory.url).collapse(machine: "m1", session: "s1", collapsed: true)
+        let file = directory.file(CollapsedSessionsStore.fileName)
+        try FileManager.default.setAttributes([.posixPermissions: 0o000], ofItemAtPath: file.path)
+        let store = CollapsedSessionsStore(directory: directory.url)
+        store.readIfUnread()
+        #expect(store.collapsed.isEmpty)
+        #expect(throws: StoreError.self) {
+            try store.collapse(machine: "m1", session: "s2", collapsed: true)
+        }
+        try FileManager.default.setAttributes([.posixPermissions: 0o644], ofItemAtPath: file.path)
+        store.readIfUnread()
+        let kept = [
+            CollapsedSession(machineId: "m1", sessionId: "s1"),
+            CollapsedSession(machineId: "m1", sessionId: "s2"),
         ]
         #expect(store.collapsed == kept)
         #expect(CollapsedSessionsStore(directory: directory.url).collapsed == kept)

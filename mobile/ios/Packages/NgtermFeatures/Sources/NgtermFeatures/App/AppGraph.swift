@@ -178,8 +178,9 @@ public final class AppGraph {
     /// Reads again every file of the user's that the process couldn't read as it started.
     ///
     /// The system starts the process for a background refresh before the device's first unlock, and its window may
-    /// open later. The machines, the keys, the settings, the notification choices and the trusted machines show what
-    /// their files hold once they can be read; a store that has read its file keeps what it has.
+    /// open later. The machines, the keys, the settings, the notification choices, the trusted machines, the
+    /// sessions' chat views and the collapsed sessions show what their files hold once they can be read; a store that
+    /// has read its file keeps what it has.
     ///
     /// A window calls it before it decides on the first run (which shows while there is no key), and ``start()`` before
     /// it connects.
@@ -190,6 +191,7 @@ public final class AppGraph {
         notificationPrefs.readIfUnread()
         clipboardTrust.readIfUnread()
         sessionChatViews.readIfUnread()
+        collapsedSessions.readIfUnread()
     }
 
     /// Starts following the network and connects every machine the user added, once per process; later calls do
