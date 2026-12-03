@@ -31,22 +31,21 @@ impl Core {
     /// sessions and so has no root to focus.
     fn palette_focus_editor(&self) -> Vec<PaletteEntry> {
         let library = self.library();
-        let Some(window) = library.active_window_id() else {
-            return Vec::new();
-        };
-        let Some(store) = library.store(window) else {
-            return Vec::new();
-        };
-        let rows = focus_editor_entries(store);
-        if !library.is_remote_window(window) || store.root_workspace_id().is_some() {
-            return rows;
-        }
-        let unavailable = plain_entry(
-            "root-unavailable".to_owned(),
-            ROOT_LABEL.to_owned(),
-            PaletteAction::ToggleFocusMember(Uuid::nil()),
-        );
-        std::iter::once(unavailable).chain(rows).collect()
+        let remote = library
+            .active_window_id()
+            .is_some_and(|window| library.is_remote_window(window));
+        self.frontmost_store()
+            .map(|store| {
+                let unavailable = (remote && store.root_workspace_id().is_none()).then(|| {
+                    plain_entry(
+                        "root-unavailable".to_owned(),
+                        ROOT_LABEL.to_owned(),
+                        PaletteAction::ToggleFocusMember(Uuid::nil()),
+                    )
+                });
+                unavailable.into_iter().chain(focus_editor_entries(store)).collect()
+            })
+            .unwrap_or_default()
     }
 
     fn frontmost_store(&self) -> Option<&AppStore> {

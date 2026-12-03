@@ -1425,3 +1425,38 @@ fn new_top_level_session_asks_the_server_for_its_root_and_nothing_of_one_without
     rootless.settle_actions();
     assert!(rootless.runner.operations().is_empty());
 }
+
+#[test]
+fn the_focus_editor_heads_a_rootless_servers_rows_with_an_inert_top_level_sessions_row() {
+    use crate::palette::{PaletteAction, PaletteMode};
+    let (a, w, root) = (session("a"), Uuid::new_v4(), Uuid::new_v4());
+    let mut rootless = Remote::showing(w, vec![a.clone()]);
+    let window = rootless.window;
+    rootless.fixture.core.library_mut().set_frontmost(Some(window));
+    let rows = rootless.fixture.core.palette_entries(PaletteMode::FocusEditor);
+    assert_eq!(rows[0].title, "Top-Level Sessions");
+    assert!(!rootless.fixture.core.palette_entry_enabled(window, &rows[0].action));
+    assert_eq!(rows[1].action, PaletteAction::ToggleFocusMember(w));
+    assert_eq!(rows.len(), 2);
+
+    let mut rooted = Remote::opened(&server_version());
+    rooted.snapshot(snapshot(vec![
+        workspace(w, "w", vec![a]),
+        frames::CatalogWorkspace {
+            root: Some(true),
+            ..workspace(root, "", vec![])
+        },
+    ]));
+    let window = rooted.window;
+    rooted.fixture.core.library_mut().set_frontmost(Some(window));
+    let rows = rooted.fixture.core.palette_entries(PaletteMode::FocusEditor);
+    let actions: Vec<&PaletteAction> = rows.iter().map(|row| &row.action).collect();
+    assert_eq!(
+        actions,
+        [
+            &PaletteAction::ToggleFocusMember(root),
+            &PaletteAction::ToggleFocusMember(w)
+        ]
+    );
+    assert!(rooted.fixture.core.palette_entry_enabled(window, &rows[0].action));
+}

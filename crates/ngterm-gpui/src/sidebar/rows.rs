@@ -692,7 +692,10 @@ mod tests {
         assert_eq!(depths, [0, 1, 0, 0]);
         assert_eq!(row(&rows, top).group(), RowGroup::Parent { expanded: true });
         assert_eq!(row(&rows, top).label, "top");
-        let named = rows.iter().find(|row| row.is_workspace()).unwrap().id;
+        let named_row = rows.iter().find(|row| row.is_workspace()).unwrap();
+        assert_eq!(named_row.kind_workspace(), None);
+        assert_eq!(row(&rows, top).kind_workspace(), Some(root));
+        let named = named_row.id;
         assert!(rows.iter().any(
             |row| matches!(row.kind, RowKind::Session { workspace, .. } if workspace == named) && row.depth() == 1
         ));
