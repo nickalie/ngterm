@@ -2,7 +2,9 @@
 ///
 /// Its machine's name, its name, context and agent status (the stream's once it has said them, the machine's last
 /// listing's until then), its machine's link, its stream's live state, its parent's name when it is a companion,
-/// whether it is nested under that parent (attached too, and listed above it), and the app it is a session of.
+/// whether it is nested under that parent (attached too, and listed above it), the app it is a session of, its working
+/// directory, and the companions under it in the attached list: how many, whether they are hidden, and whether its
+/// row offers to hide or show them.
 public struct AttachedSession: Hashable, Sendable {
     /// Which session it is.
     public let key: SessionKey
@@ -25,6 +27,16 @@ public struct AttachedSession: Hashable, Sendable {
     /// The app it is a session of, when a listing said another than ngterm (on a machine that runs both too); `nil`:
     /// ngterm, or not said.
     public var peer: MachinePeer?
+    /// Its working directory there, from its machine's last listing; empty when not listed.
+    public var cwd = ""
+    /// The parent it is nested under (``isNested``), by id.
+    public var parent: String?
+    /// How many attached sessions the list holds under it, shown or not.
+    public var companions = 0
+    /// Whether its companions are hidden.
+    public var isCollapsed = false
+    /// Whether its row offers to hide or show its companions.
+    public var isCollapsible = false
 
     /// The session `key` on `machine`, named `name`, over `link`, its stream at `live`, about `context`, with `status`,
     /// a companion of `companionOf` (or not), nested under it or not.

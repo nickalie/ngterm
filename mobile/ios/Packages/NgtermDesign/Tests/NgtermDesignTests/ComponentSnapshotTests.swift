@@ -135,6 +135,27 @@ internal struct ComponentSnapshotTests {
         snapshot(list, named: "sessions", variant: variant, height: variant == .accessibility ? 1_200 : 480)
     }
 
+    @Test("companions controls", arguments: SnapshotVariant.allCases)
+    internal func companions(variant: SnapshotVariant) {
+        let gallery = VStack(alignment: .leading, spacing: Spacing.small) {
+            HStack {
+                CompanionsCount(1)
+                CompanionsToggle(name: "docs-site", companions: 1, isCollapsed: true) {
+                    // a golden presses nothing
+                }
+            }
+            HStack {
+                CompanionsCount(3)
+                CompanionsToggle(name: "api-refactor", companions: 3, isCollapsed: false) {
+                    // a golden presses nothing
+                }
+            }
+        }
+        .padding(Spacing.large)
+        .frame(maxWidth: .infinity, alignment: .leading)
+        snapshot(gallery, named: "companions", variant: variant)
+    }
+
     @Test("state panels", arguments: SnapshotVariant.allCases)
     internal func statePanels(variant: SnapshotVariant) {
         let panels: [(name: String, panel: StatePanel)] = [

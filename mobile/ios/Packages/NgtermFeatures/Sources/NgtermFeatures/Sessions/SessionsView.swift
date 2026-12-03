@@ -3,8 +3,9 @@ import NgtermDesign
 import SwiftUI
 
 /// A machine's sessions: the machine's name and address as the title, New session in the toolbar while it is
-/// connected, and the sessions this app has attached, then the others, companions under their parents, with pull to
-/// refresh.
+/// connected, the search over the sessions (`.searchable`), and the sessions this app has attached, then the others,
+/// companions under their parents (a collapsed parent hides them, with their count), with pull to refresh; a search
+/// that finds none says so.
 ///
 /// A machine running another app than ngterm (agterm) has its badge in the title and what it lacks under the list.
 ///
@@ -100,6 +101,14 @@ public struct SessionsView: View {
             }
             .disabled(model.isCreateUnderWay)
             .accessibilityIdentifier("new-session")
+        }
+    }
+
+    private var query: Binding<String> {
+        Binding {
+            model.query
+        } set: { text in
+            model.query = text
         }
     }
 
@@ -250,8 +259,12 @@ public struct SessionsView: View {
             },
             onAskEnd: { line in
                 confirming = line
+            },
+            onCollapse: { sessionId, collapsed in
+                model.collapse(sessionId: sessionId, collapsed: collapsed)
             }
         )
+        .searchable(text: query, prompt: String(localized: "Search sessions"))
     }
 
     // over the list: on the screen's own ground, as the panel showed in the list's place
@@ -273,6 +286,11 @@ public struct SessionsView: View {
         case .problem(let problem):
             SessionsProblem(machine: name, problem: problem, actions: problemActions)
                 .background(Color(uiColor: .systemBackground))
+
+        case .noMatch(let query):
+            ContentUnavailableView.search(text: query.trimmingCharacters(in: .whitespaces))
+                .background(Color(uiColor: .systemGroupedBackground))
+                .accessibilityIdentifier("sessions-no-match")
         }
     }
 

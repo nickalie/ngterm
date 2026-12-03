@@ -13,6 +13,8 @@ public enum SessionsBody: Hashable, Sendable {
     case listFailed(reason: String)
     /// The machine has no `ngtermctl` on the PATH of ssh logins (the shell's `reason`).
     case missingCli(reason: String)
+    /// The search for `query` finds no session; `failure` is why the last refresh failed, if it did.
+    case noMatch(query: String, failure: String?)
     /// Not connected and not trying; `isDeviceOffline` when the device has no network either.
     case notConnected(isDeviceOffline: Bool)
     /// Connected; the first listing is on its way.
@@ -21,7 +23,7 @@ public enum SessionsBody: Hashable, Sendable {
     case reconnecting(retryAt: Date)
     /// The sessions by family (a parent, then its companions right under it), in the machine's order of parents: the
     /// families with a session this app has `attached`, then the `others`. `failure` is why the last refresh failed,
-    /// if it did (the list is the one before).
+    /// if it did (the list is the one before). The search and the collapsed sessions leave out what they hide.
     case sessions(attached: [SessionLine], others: [SessionLine], failure: String?)
     /// The machine can't be reached, for `reason`.
     case unreachable(reason: String)
@@ -77,11 +79,18 @@ public enum SessionsBody: Hashable, Sendable {
             return .empty(failure: state.failure)
         }
         let names = Dictionary(listed.map { ($0.id, $0.name) }) { first, _ in first }
+        let rows = state.filter.map { filter in Dictionary(filter.rows.map { ($0.id, $0) }) { first, _ in first } }
+        // the search keeps a match's parents, so a family keeps its head
+        let kept = listed.filter { session in rows.map { $0[session.id] != nil } ?? true }
+        guard !kept.isEmpty else {
+            return .noMatch(query: state.filter?.query ?? "", failure: state.failure)
+        }
         // the machine's own badge, in the title, already says it when every session is that app's
         let ownApp = state.peer?.isForeign == true
-        let families = SessionFamilies.of(listed).map { family in
+        let families = SessionFamilies.of(kept).map { family in
             family.map { session in
-                SessionLine(
+                let row = rows?[session.id]
+                return SessionLine(
                     session: session,
                     companionOf: session.parent.map { names[$0] ?? $0 },
                     isAttached: state.attached.contains(session.id),
@@ -89,7 +98,10 @@ public enum SessionsBody: Hashable, Sendable {
                     isDuplicating: state.duplicating == session.id,
                     canDuplicate: Self.canDuplicate(session, state),
                     peer: ownApp ? nil : state.sessionPeers[session.id].flatMap { $0.isForeign ? $0 : nil },
-                    host: state.machine.title
+                    host: state.machine.title,
+                    companions: row.map { Int($0.companions) } ?? 0,
+                    isCollapsed: row?.collapsed ?? false,
+                    isCollapsible: row?.collapsible ?? false
                 )
             }
         }

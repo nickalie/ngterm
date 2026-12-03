@@ -7,6 +7,8 @@ import com.github.takahirom.roborazzi.ExperimentalRoborazziApi
 import com.github.takahirom.roborazzi.captureRoboImage
 import com.github.takahirom.roborazzi.captureScreenRoboImage
 import com.nickalie.ngterm.android.data.Link
+import com.nickalie.ngterm.android.data.listed
+import com.nickalie.ngterm.android.showSessions
 import com.nickalie.ngterm.android.ui.sessions.NewSessionDialog
 import com.nickalie.ngterm.android.ui.sessions.NewSessionState
 import com.nickalie.ngterm.android.ui.sessions.RenameSessionDialog
@@ -14,6 +16,7 @@ import com.nickalie.ngterm.android.ui.sessions.RenameState
 import com.nickalie.ngterm.android.ui.theme.NgtermTheme
 import com.nickalie.ngterm.core.fake.fakeSession
 import com.nickalie.ngterm.core.ffi.CatalogState
+import com.nickalie.ngterm.core.ffi.CollapsedSession
 import org.junit.Rule
 import org.junit.Test
 import org.junit.runner.RunWith
@@ -50,6 +53,23 @@ class SessionStatesScreenshotTest {
         SampleSessions.copy(link = Link.Unreachable("build-01.lan:22: connection refused"), sessions = null)
     private val duplicating = SampleSessions.copy(ending = emptySet(), duplicating = "s4", creating = true)
     private val stale = SampleSessions.copy(failure = "build-01 gave no answer (Connection reset by peer)")
+
+    // the core's rows for the sample, api-refactor's companion hidden when [collapsed]
+    private fun shown(
+        query: String,
+        collapsed: Boolean,
+    ) = SampleSessions.copy(
+        ending = emptySet(),
+        query = query,
+        shown =
+            showSessions(
+                "m1",
+                SampleSessions.sessions.orEmpty().map { it.listed },
+                query,
+                listOfNotNull(CollapsedSession("m1", "s1").takeIf { collapsed }),
+            ),
+    )
+
     private val notLive =
         empty.copy(
             hint =
@@ -77,6 +97,20 @@ class SessionStatesScreenshotTest {
     @Test
     @Config(qualifiers = PHONE_NIGHT)
     fun catalogDark() = capture("machine_sessions_catalog_dark") { SessionsSample(catalog) }
+
+    @Test
+    @Config(qualifiers = PHONE)
+    fun companionsShownLight() =
+        capture("machine_sessions_companions_shown_light") { SessionsSample(shown("", collapsed = false)) }
+
+    @Test
+    @Config(qualifiers = PHONE_NIGHT)
+    fun companionsCollapsedDark() =
+        capture("machine_sessions_companions_collapsed_dark") { SessionsSample(shown("", collapsed = true)) }
+
+    @Test
+    @Config(qualifiers = PHONE)
+    fun searchNoMatchLight() = capture("machine_sessions_no_match_light") { SessionsSample(shown("zzz", false)) }
 
     @Test
     @Config(qualifiers = PHONE)

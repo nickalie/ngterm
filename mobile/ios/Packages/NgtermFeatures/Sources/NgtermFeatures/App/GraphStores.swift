@@ -3,7 +3,7 @@ import NgtermPlatform
 
 /// The small stores the app graph's parts keep their state in, beside the machines, the settings and the keys: the
 /// attached set, the machines trusted with the clipboard, the notification choices, the status baseline and the
-/// sessions' own chat views.
+/// sessions' own chat views and the collapsed sessions.
 @preconcurrency
 @MainActor
 public struct GraphStores {
@@ -17,6 +17,8 @@ public struct GraphStores {
     public let statusBaseline: StatusBaselineStore
     /// The sessions whose More menu set their own Agent chat view.
     public let sessionChatViews: SessionChatViewsStore
+    /// The sessions the user collapsed on the session lists.
+    public let collapsedSessions: CollapsedSessionsStore
 
     /// Every store kept in `directory`: the app's Application Support unless a test gives its own.
     public init(directory: URL = .applicationSupportDirectory) {
@@ -25,5 +27,6 @@ public struct GraphStores {
         notificationPrefs = NotificationPrefsStore(directory: directory)
         statusBaseline = StatusBaselineStore(directory: directory)
         sessionChatViews = SessionChatViewsStore(directory: directory)
+        collapsedSessions = CollapsedSessionsStore(directory: directory)
     }
 }

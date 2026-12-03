@@ -14,6 +14,8 @@ public final class MachinesModel {
     public private(set) var removal: Removal?
     /// Why the last change of the machines failed, until it is dismissed or a change lands.
     public internal(set) var failure: String?
+    /// What the search over the attached sessions holds: each machine shows the ones it finds.
+    public var query = ""
     @ObservationIgnored private let graph: AppGraph
 
     /// The machines, in the order they were added, each with its link, listed sessions and the app it runs.
@@ -61,14 +63,27 @@ public final class MachinesModel {
         return nil
     }
 
+    /// Whether the search holds words: the list then shows only the machines with an attached session it finds.
+    public var isSearching: Bool {
+        !query.allSatisfy(\.isWhitespace)
+    }
+
     /// The list over `graph`.
     public init(graph: AppGraph) {
         self.graph = graph
     }
 
     /// The attached sessions of the machine `machineId`, in its listing's order by family (``AttachedSessions``).
+    ///
+    /// Those the search finds, and none under a collapsed session (unless a match there holds it open).
     public func attached(of machineId: String) -> [AttachedSession] {
-        graph.attachedSessions.groups.first { $0.machineId == machineId }?.sessions ?? []
+        graph.attachedSessions.shown(of: machineId, query: query, collapsed: graph.collapsedSessions.collapsed)
+    }
+
+    /// Hides the companions of `key` (`collapsed`) or shows them again, here and on its machine's list.
+    public func collapse(_ key: SessionKey, collapsed: Bool) {
+        // a change the file can't take still holds until the process ends
+        try? graph.collapsedSessions.collapse(machine: key.machineId, session: key.sessionId, collapsed: collapsed)
     }
 
     /// The machine `machineId`, if the user has it.

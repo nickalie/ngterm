@@ -16,6 +16,8 @@ import com.nickalie.ngterm.android.data.offersChat
 import com.nickalie.ngterm.android.data.reason
 import com.nickalie.ngterm.android.data.session
 import com.nickalie.ngterm.android.ui.chat.PaneView
+import com.nickalie.ngterm.core.ffi.CollapsedSession
+import com.nickalie.ngterm.core.ffi.ListedSession
 import com.nickalie.ngterm.core.ffi.MobileException
 import com.nickalie.ngterm.core.ffi.PaneEnd
 import com.nickalie.ngterm.core.ffi.PaneRef
@@ -27,6 +29,7 @@ import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.catch
 import kotlinx.coroutines.flow.combine
+import kotlinx.coroutines.flow.onStart
 import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
@@ -47,8 +50,11 @@ data class AgentStatus(
  * device is [taking] its lead, its parent's name when it is a companion ([companionOf]), whether it is [nested]
  * under that parent, attached too and listed above it, whether its Duplicate is under way ([duplicating]),
  * whether Duplicate takes a tap ([canDuplicate]: not while any create is under way, from any screen), whether its
- * listing says it [ended] (it shows its server scratch while one runs), and the app it is a session of ([peer], when
- * a listing said another than ngterm; `null`: ngterm, or not said).
+ * listing says it [ended] (it shows its server scratch while one runs), the app it is a session of ([peer], when
+ * a listing said another than ngterm; `null`: ngterm, or not said), its working directory there ([cwd]), the parent
+ * it is nested under ([parent], when [nested]), and how many attached sessions the list holds under it
+ * ([companions]), whether they are hidden ([collapsed]) and whether its row offers to hide or show them
+ * ([collapsible]).
  */
 data class AttachedSession(
     val key: SessionKey,
@@ -67,6 +73,11 @@ data class AttachedSession(
     val canDuplicate: Boolean = true,
     val ended: Boolean = false,
     val peer: MachinePeer? = null,
+    val cwd: String = "",
+    val parent: String? = null,
+    val companions: Int = 0,
+    val collapsed: Boolean = false,
+    val collapsible: Boolean = false,
 ) {
     /** The name of the app without a chat view it is a session of, or `null` when its app has one. */
     val noChatOn: String? get() = peer?.takeUnless { it.offersChat }?.badge
@@ -104,10 +115,16 @@ sealed interface OpenSession {
     ) : OpenSession
 }
 
-/** What the Sessions destination shows: the attached sessions by machine, and the one [open], if any. */
+/**
+ * What the Sessions destination shows: the attached sessions by machine, the one [open], if any, what the search field
+ * holds ([query]), and the groups its list shows ([listed]: the rows the search and the collapsed sessions leave, a
+ * machine with none left out).
+ */
 data class AttachedUiState(
     val groups: List<AttachedGroup> = emptyList(),
     val open: OpenSession? = null,
+    val query: String = "",
+    val listed: List<AttachedGroup> = groups,
 ) {
     /** Every attached session, in the order the lists show them. */
     val sessions: List<AttachedSession> get() = groups.flatMap { it.sessions }
@@ -126,6 +143,7 @@ class SessionViewModel(
     private val openKey = MutableStateFlow<SessionKey?>(null)
     private val focus = MutableStateFlow<Map<SessionKey, String>>(emptyMap())
     private val notices = MutableStateFlow<String?>(null)
+    private val query = MutableStateFlow("")
     private val connections = graph.connections
     private val creates = graph.creates
 
@@ -146,6 +164,9 @@ class SessionViewModel(
             Listed(machines, attached, trees, links, peers)
         }
 
+    // an open session must not wait on the store's first read
+    private val collapsedOrNoneYet = graph.sessionList.collapsed.onStart { emit(emptyList()) }
+
     /** The destination's state. */
     val state: StateFlow<AttachedUiState> =
         combine(
@@ -153,10 +174,26 @@ class SessionViewModel(
             graph.panes.live.sessions,
             openKey,
             focus,
-            combine(graph.chats.views, graph.chats.chatViewItems, graph.panes.claims.held, creates.underWay, ::Marks),
-        ) { listed, live, open, focus, marks ->
+            combine(
+                combine(
+                    graph.chats.views,
+                    graph.chats.chatViewItems,
+                    graph.panes.claims.held,
+                    creates.underWay,
+                    ::Marks,
+                ),
+                query,
+                collapsedOrNoneYet,
+                ::Triple,
+            ),
+        ) { listed, live, open, focus, (marks, query, collapsed) ->
             val groups = groups(listed, live, marks, seen)
-            AttachedUiState(groups, open?.let { open(it, listed, groups, focus, marks.views) })
+            AttachedUiState(
+                groups,
+                open?.let { open(it, listed, groups, focus, marks.views) },
+                query,
+                groups.mapNotNull { shown(it, query, collapsed) },
+            )
         }.catch { emit(AttachedUiState()) }
             .stateIn(viewModelScope, SharingStarted.Eagerly, AttachedUiState())
 
@@ -327,6 +364,42 @@ class SessionViewModel(
         }
     }
 
+    /** Narrows the list to the sessions [text] finds (a blank text shows them all). */
+    fun search(text: String) {
+        query.value = text
+    }
+
+    /** Hides [key]'s companions ([collapsed]) or shows them again, on this list and its machine's. */
+    fun collapse(
+        key: SessionKey,
+        collapsed: Boolean,
+    ) {
+        viewModelScope.launch { graph.sessionList.collapse(key, collapsed) }
+    }
+
+    // the group's rows the search and the collapsed sessions leave; none left leaves the machine out
+    private fun shown(
+        group: AttachedGroup,
+        query: String,
+        collapsed: List<CollapsedSession>,
+    ): AttachedGroup? {
+        val listed =
+            group.sessions.map {
+                ListedSession(it.key.sessionId, it.parent, it.name, it.cwd, it.context, it.status?.text)
+            }
+        val rows = graph.sessionList.shown(group.machineId, listed, query, collapsed)
+        val byId = group.sessions.associateBy { it.key.sessionId }
+        val sessions =
+            rows.mapNotNull { row ->
+                byId[row.id]?.copy(
+                    companions = row.companions.toInt(),
+                    collapsed = row.collapsed,
+                    collapsible = row.collapsible,
+                )
+            }
+        return group.copy(sessions = sessions).takeIf { sessions.isNotEmpty() }
+    }
+
     /** The [notice] has been shown. */
     fun noticeShown() {
         notices.value = null
@@ -382,6 +455,7 @@ private fun groups(
                         canDuplicate = marks.create == null,
                         companionOf = parent?.let { shown[it] ?: names[it] ?: it },
                         nested = parent in shown,
+                        parent = parent?.takeIf { it in shown },
                     ).also { shown[id] = it.name }
             }
         AttachedGroup(machine.id, machine.title, sessions)
@@ -415,5 +489,6 @@ private fun attached(
         live = stream,
         ended = listing?.ended == true,
         peer = listed.peers[key],
+        cwd = listing?.cwd.orEmpty(),
     ).also { seen[key] = it }
 }

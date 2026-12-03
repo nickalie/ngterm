@@ -15,6 +15,7 @@ import androidx.compose.runtime.Composable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.res.pluralStringResource
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.text.style.TextOverflow
@@ -27,6 +28,8 @@ import com.nickalie.ngterm.android.ui.theme.NgtermTheme
  * [enabled] false makes a row that takes no tap and reads dimmed (an ended session, a page): its menu still works.
  * [nested] is separate from [companionOf] because Sessions indents a companion only under its attached parent, so one
  * whose parent isn't attached never reads as another session's; a machine's list indents every companion.
+ * [onCollapse] gives a row with [companions] under it the [CompanionsToggle] before its menu; while they are
+ * [collapsed] the row gives their count under its status.
  */
 @Composable
 fun SessionRow(
@@ -41,6 +44,9 @@ fun SessionRow(
     peer: String? = null,
     enabled: Boolean = true,
     menu: (@Composable () -> Unit)? = null,
+    companions: Int = 0,
+    collapsed: Boolean = false,
+    onCollapse: ((Boolean) -> Unit)? = null,
     status: @Composable () -> Unit = {},
 ) {
     val spacing = NgtermTheme.spacing
@@ -74,6 +80,13 @@ fun SessionRow(
             )
             Detail(companionOf?.let { stringResource(R.string.session_companion, it) } ?: context)
             status()
+            if (collapsed && companions > 0) {
+                Text(
+                    text = pluralStringResource(R.plurals.session_companions, companions, companions),
+                    style = MaterialTheme.typography.labelMedium,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+            }
         }
         peer?.let { PeerBadge(it, Modifier.padding(start = spacing.sm)) }
         if (attached) {
@@ -84,6 +97,7 @@ fun SessionRow(
                 modifier = Modifier.padding(start = spacing.sm),
             )
         }
+        if (onCollapse != null && companions > 0) CompanionsToggle(name, companions, collapsed, onCollapse)
         menu?.invoke()
     }
 }

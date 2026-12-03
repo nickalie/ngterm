@@ -30,6 +30,8 @@ public final class SessionsModel {
     public internal(set) var renaming: RenameState?
     /// What the screen should say in a banner, until it is dismissed.
     public internal(set) var notice: String?
+    /// What the search field holds: the list shows the sessions it finds.
+    public var query = ""
     @ObservationIgnored internal let graph: AppGraph
     @ObservationIgnored private let windows: SessionWindows
     // which opening of the New session sheet is showing: a create answers only the sheet it began in
@@ -68,7 +70,16 @@ public final class SessionsModel {
             duplicating: create?.machineId == machineId ? create?.source : nil,
             isCreating: create != nil,
             hint: connections.hints[machineId],
-            catalog: connections.catalogs[machineId]
+            catalog: connections.catalogs[machineId],
+            filter: listing.map { sessions in
+                let rows = shownSessions(
+                    machineId: machineId,
+                    sessions: sessions.map(\.listed),
+                    query: query,
+                    collapsed: graph.collapsedSessions.collapsed
+                )
+                return SessionsFilter(query: query, rows: rows)
+            }
         )
     }
 
@@ -77,6 +88,12 @@ public final class SessionsModel {
         self.graph = graph
         self.machineId = machineId
         self.windows = windows
+    }
+
+    /// Hides the companions of `sessionId` (`collapsed`) or shows them again, on this list and the attached one.
+    public func collapse(sessionId: String, collapsed: Bool) {
+        // a change the file can't take still holds until the process ends
+        try? graph.collapsedSessions.collapse(machine: machineId, session: sessionId, collapsed: collapsed)
     }
 
     /// The screen opened: the machine is listed afresh when it is connected, once per model.

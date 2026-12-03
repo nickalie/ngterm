@@ -7,6 +7,7 @@ import com.nickalie.ngterm.core.fake.fakePeerCapabilities
 import com.nickalie.ngterm.core.fake.fakeSession
 import com.nickalie.ngterm.core.ffi.PeerKind
 import com.nickalie.ngterm.core.ffi.RemoteSession
+import com.nickalie.ngterm.core.ffi.ShownSession
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
@@ -125,5 +126,26 @@ class SessionsBodyTest {
     fun anEndedSessionWhoseScratchRunsIsAttachable() {
         assertTrue(fakeSession("s1").copy(ended = true, scratch = "SCRATCH").attachable)
         assertFalse(fakeSession("p1").copy(page = "file", scratch = "SCRATCH").attachable)
+    }
+
+    @Test
+    fun theShownRowsLeaveOutWhatTheSearchAndTheCollapsedSessionsHide() {
+        val listed = listOf(fakeSession("s1", name = "api"), fakeSession("s2", parent = "s1"), fakeSession("s3"))
+        val shown =
+            listOf(
+                ShownSession("s1", 1u, collapsed = true, collapsible = true),
+                ShownSession("s3", 0u, collapsed = false, collapsible = false),
+            )
+        val body = sessions(listed = listed).copy(shown = shown).body() as SessionsBody.Sessions
+        assertEquals(listOf("s1", "s3"), body.others.map { it.session.id })
+        val head = body.others.first()
+        assertEquals(Triple(1, true, true), Triple(head.companions, head.collapsed, head.collapsible))
+    }
+
+    @Test
+    fun aSearchThatLeavesNoRowSaysWhatItLookedFor() {
+        val listed = listOf(fakeSession("s1"))
+        val body = sessions(listed = listed, failure = "no answer").copy(query = "zzz", shown = emptyList()).body()
+        assertEquals(SessionsBody.NoMatch("zzz", "no answer"), body)
     }
 }

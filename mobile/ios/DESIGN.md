@@ -190,6 +190,8 @@ by themselves.
 | `MachineRow` | a machine: name (a heading), connection badge, mono address, what the state means with its one action (`RowAction`) at the line's end, and a slot for its sessions' statuses. At accessibility sizes the badge goes under the name and the action under the line. VoiceOver reads it as one element, with the action as its custom action |
 | `PeerBadge` | the app a machine runs, or a session is one of, when it isn't ngterm ("agterm"): the word in secondary ink inside a hairline 6 pt outline, so it reads as a fact about the machine, not a status or an action. It takes no tap; what that app lacks is its VoiceOver hint and, with a pointer, its tooltip, and the screen with room says it in full |
 | `SessionRow` | a session: name, its app's `PeerBadge` when its machine's own app is another (on a Mac that runs both; with it, the badge and the mark go under the name at accessibility sizes), the Attached mark (link glyph and "Attached" in verdigris), its line (context, working directory, or "Companion of …"), its status slot, or an `UnderWayLabel` while it is ended or duplicated; a companion is indented (a machine's list indents every companion; the machines' column, one more step, only one under its attached parent); a row that opens nothing here (a session that ended with no running scratch, a page row) is inert: its name in `secondaryText`, its line saying why |
+| `CompanionsToggle` | a session row's control over its companions, at the row's end: `chevron.down` while they show, `chevron.forward` while they are collapsed (the forward one mirrors right to left), in `secondaryText` at `statusWord`'s size, a 44 pt square, a borderless button so the row's selection stays the row's. VoiceOver reads what a tap does ("Hide the companions of api", "Show the 3 companions of api") and the state it leaves (Expanded, Collapsed); with Reduce Motion the change is a cut |
+| `CompanionsCount` | how many companions a collapsed session hides, under its status: "3 companions" (inflected: "1 companion"), `detail` in `secondaryText` |
 | `UnderWayLabel` | what is under way in a status's place: a mini spinner and its word ("Ending", "Duplicating") in `statusWord`, `secondaryText`; read as the word |
 | `StatePanel` | what a screen shows instead of content, on `ContentUnavailableView`, scrolling when it doesn't fit (the largest text sizes): `.loading`, `.empty`, `.error`, `.offline`, each with the one action that moves on and at most one quieter one under it; the glyph (`idle` unless the state has a tone) is decorative, and the title is a heading of its own |
 | `Banner` | a strip about the whole screen while it stays usable: glyph, message, note, optional action and dismiss; the text wraps and the actions go under it when they don't fit beside it; announced to VoiceOver when it appears |
@@ -445,6 +447,11 @@ The first column: an inset grouped `List` of `MachineRow`s, its selection the ma
 - **A Mac running agterm** (its listing says so; one with no sessions listed yet says nothing) has a `PeerBadge`
   after its address; at accessibility sizes it goes under the address. A Mac that runs both apps is ngterm's and has
   no badge here: its agterm sessions carry their own (A machine's sessions, below).
+- **Attached sessions** under a machine (the column's role as the phone's Sessions page, and beside a session) follow
+  the machine's tree: a parent with attached companions under it has their `CompanionsToggle`, the same kept choice
+  as on the machine's own list. The column is then `.searchable` ("Search sessions"): the search of A machine's
+  sessions over the attached sessions, showing only the machines with a session it finds, or the system's
+  `ContentUnavailableView.search` when none has one.
 - **Add machine** is the toolbar's `+`. A row's context menu has Connect or Disconnect, Edit, and Remove; swiping it
   removes it at once, and a banner at the list's end offers **Undo** for 10 s (the machine comes back where it was,
   with its pinned key). Removing doesn't confirm: Undo is the safety.
@@ -488,6 +495,13 @@ session** is the toolbar's `+` while the machine is connected.
   each agterm session has the `PeerBadge` after its name, VoiceOver reading it after the name. The footer gives the
   same note on what agterm lacks.
 
+- **Search:** the list is `.searchable` ("Search sessions"), where the system places the field. Every word must be in a
+  session's name, working directory, context or status (case does not count); a companion that matches keeps its
+  parents over it, and a collapsed family with a match inside opens while the search holds (its toggle steps aside
+  meanwhile). A search that finds none shows the system's `ContentUnavailableView.search` over the list.
+- **Collapse:** a session with companions starts open; its `CompanionsToggle` hides them, at every depth, and its row
+  says how many (`CompanionsCount`). The choice is kept on the device across restarts (`CollapsedSessionsStore`), for
+  the session on that machine, and holds in the machines' column too.
 - **Groups:** the families with a session this app has attached under "Attached", then the others under "On
   build-01", each a parent with its companions right under it (indented, "Companion of …"). The headers are the app's
   `FormHint` headings, not the system's grey. A row's line is the context, else the working directory; its status is

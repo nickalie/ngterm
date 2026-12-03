@@ -50,7 +50,8 @@ import com.nickalie.ngterm.android.ui.theme.NgtermTheme
  * The attached sessions as the Sessions destination lists them when none is open: a heading per machine, then a row
  * per session, its companions indented under it as a machine's sessions shows them, with its status and a menu
  * (Detach, Duplicate session through [onDuplicate], Chat view through [onChatView], End session: [onEnd] confirms
- * first). Tapping a row opens it ([onOpen]).
+ * first). Tapping a row opens it ([onOpen]); a row with attached companions under it hides or shows them
+ * ([onCollapse]).
  * [contentPadding] keeps the list clear of the bars.
  */
 @Composable
@@ -62,6 +63,7 @@ fun AttachedList(
     modifier: Modifier = Modifier,
     onChatView: (SessionKey, Boolean) -> Unit = { _, _ -> },
     onDuplicate: (SessionKey) -> Unit = {},
+    onCollapse: (SessionKey, Boolean) -> Unit = { _, _ -> },
     contentPadding: PaddingValues = PaddingValues(),
 ) {
     LazyColumn(
@@ -79,6 +81,9 @@ fun AttachedList(
                     context = session.context,
                     companionOf = session.companionOf,
                     nested = session.nested,
+                    companions = session.companions,
+                    collapsed = session.collapsed,
+                    onCollapse = if (session.collapsible) ({ onCollapse(session.key, it) }) else null,
                     menu = {
                         SessionMenu(
                             name = session.name,

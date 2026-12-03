@@ -7,7 +7,8 @@ import SwiftUI
 ///
 /// Its selection is the session this window shows; selecting another attaches and opens it (`onOpen`), and a row that
 /// opens nothing here (a session that ended, a page row) can't be selected. A row's Duplicate session asks
-/// `onDuplicate` for a copy of it, and its Rename session `onRename` for the sheet.
+/// `onDuplicate` for a copy of it, its Rename session `onRename` for the sheet, and its companions' control
+/// `onCollapse` to hide or show them.
 internal struct SessionsList: View {
     internal let machine: String
     internal let attached: [SessionLine]
@@ -21,6 +22,9 @@ internal struct SessionsList: View {
     internal let chatView: @MainActor (String) -> ChatViewChoice
     internal let onRename: @MainActor (SessionLine) -> Void
     internal let onAskEnd: @MainActor (SessionLine) -> Void
+    internal var onCollapse: @MainActor (String, Bool) -> Void = { _, _ in
+        // a list without the control: nothing collapses
+    }
 
     internal var body: some View {
         List(selection: selected) {
@@ -63,6 +67,8 @@ internal struct SessionsList: View {
                         onRename(line)
                     } onAskEnd: {
                         onAskEnd(line)
+                    } onCollapse: { collapsed in
+                        onCollapse(line.id, collapsed)
                     }
                     .tag(line.id)
                     .selectionDisabled(!line.isAttachable)

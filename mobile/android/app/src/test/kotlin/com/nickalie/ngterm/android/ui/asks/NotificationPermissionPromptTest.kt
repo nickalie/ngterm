@@ -89,6 +89,7 @@ class NotificationPermissionPromptTest {
                 opens = original.opens,
                 online = original.online,
                 logs = original.logs,
+                sessionList = original.sessionList,
             )
         compose.setContent {
             NgtermTheme {

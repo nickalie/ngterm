@@ -10,7 +10,8 @@ import com.nickalie.ngterm.core.ffi.PaneSize
  * focus, show a pane (and try one again), Take control, Detach, Duplicate session ([onDuplicate]), End session, go to
  * the Machines destination ([onOpenMachines]), say the snackbar was shown ([onNoticeShown]), and show a pane as its
  * chat or its terminal ([onView]), set a session's own chat view ([onChatView]), and open the session a session link
- * names ([onSessionLink]: attached first when it is not).
+ * names ([onSessionLink]: attached first when it is not), search the list ([onSearch]) and hide or show a session's
+ * companions ([onCollapse]).
  */
 data class AttachedActions(
     val onOpen: (SessionKey) -> Unit,
@@ -27,6 +28,8 @@ data class AttachedActions(
     val onChatView: (SessionKey, Boolean) -> Unit = { _, _ -> },
     val onDuplicate: (SessionKey) -> Unit = {},
     val onSessionLink: (SessionKey) -> Unit = {},
+    val onSearch: (String) -> Unit = {},
+    val onCollapse: (SessionKey, Boolean) -> Unit = { _, _ -> },
 ) {
     companion object {
         /** The actions of [viewModel], with [onOpenMachines] going to Machines. */
@@ -48,6 +51,8 @@ data class AttachedActions(
             onChatView = viewModel::setChatView,
             onDuplicate = viewModel::duplicate,
             onSessionLink = viewModel::openLinked,
+            onSearch = viewModel::search,
+            onCollapse = viewModel::collapse,
         )
     }
 }

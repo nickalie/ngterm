@@ -24,13 +24,14 @@ fun isMissingCli(reason: String): Boolean {
 }
 
 /**
- * A session as the list shows it: the session, its parent's name when it is a companion, what is under way, whether
- * its panes running an agent show as a chat ([chatView]: off while Settings' is, else its own choice; off too while
- * one of its panes shows the terminal picked for it, as the session's other menus read it), whether its menu shows
- * Chat view ([chatViewItem]: Settings' is on), whether Duplicate takes
- * a tap ([canDuplicate]: not while a create is under way), the app without a chat view it is a session of
- * ([noChatOn], its badge word; `null` when its app has one), and that app's badge word when the machine's own app is
- * another ([peer]: an agterm session beside ngterm's on a machine that runs both).
+ * A session as the list shows it: the session, its parent's name when it is a companion, what is under way, whether its
+ * panes running an agent show as a chat ([chatView]: off while Settings' is, else its own choice; off too while one of
+ * its panes shows the terminal picked for it, as the session's other menus read it), whether its menu shows Chat view
+ * ([chatViewItem]: Settings' is on), whether Duplicate takes a tap ([canDuplicate]: not while a create is under way),
+ * the app without a chat view it is a session of ([noChatOn], its badge word; `null` when its app has one), that app's
+ * badge word when the machine's own app is another ([peer]: an agterm session beside ngterm's on a machine that runs
+ * both), how many sessions the list holds under it ([companions]), whether they are hidden ([collapsed]) and whether
+ * its row offers to hide or show them ([collapsible]: not while a search match among them holds them open).
  */
 data class SessionLine(
     val session: RemoteSession,
@@ -43,6 +44,9 @@ data class SessionLine(
     val canDuplicate: Boolean = true,
     val noChatOn: String? = null,
     val peer: String? = null,
+    val companions: Int = 0,
+    val collapsed: Boolean = false,
+    val collapsible: Boolean = false,
 )
 
 /**
@@ -92,10 +96,16 @@ sealed interface SessionsBody {
         val failure: String?,
     ) : SessionsBody
 
+    /** The search for [query] finds no session. [failure] is why the last refresh failed, if it did. */
+    data class NoMatch(
+        val query: String,
+        val failure: String?,
+    ) : SessionsBody
+
     /**
      * The sessions, by family (a parent, then its companions right under it), in the machine's order of parents: the
      * families with a session this app has [attached], then the [others]. [failure] is why the last refresh failed, if
-     * it did (the list is the one before).
+     * it did (the list is the one before). The search and the collapsed sessions leave out what they hide.
      */
     data class Sessions(
         val attached: List<SessionLine>,
@@ -132,9 +142,11 @@ private fun MachineSessions.listingBody(): SessionsBody {
     }
 }
 
-private fun MachineSessions.lines(listed: List<RemoteSession>): SessionsBody.Sessions {
+private fun MachineSessions.lines(listed: List<RemoteSession>): SessionsBody {
     val names = listed.associate { it.id to it.name }
+    val rows = shown?.associateBy { it.id }
     val line = { session: RemoteSession ->
+        val row = rows?.get(session.id)
         // a machine whose own app is another than ngterm has only that app's sessions
         val app = sessionPeers[session.id] ?: peer?.takeIf { it.foreign }
         SessionLine(
@@ -149,9 +161,14 @@ private fun MachineSessions.lines(listed: List<RemoteSession>): SessionsBody.Ses
             noChatOn = app?.takeUnless { it.offersChat }?.badge,
             // the machine's own badge, in the top row, already says it when every session is that app's
             peer = app?.takeIf { it.foreign && peer?.foreign != true }?.badge,
+            companions = row?.companions?.toInt() ?: 0,
+            collapsed = row?.collapsed == true,
+            collapsible = row?.collapsible == true,
         )
     }
-    val families = families(listed).map { family -> family.map(line) }
+    // the search keeps a match's parents, so a family keeps its head
+    val families = families(listed.filter { rows == null || it.id in rows }).map { family -> family.map(line) }
+    if (families.isEmpty()) return SessionsBody.NoMatch(query, failure)
     val (mine, others) = families.partition { family -> family.any { it.attached } }
     return SessionsBody.Sessions(mine.flatten(), others.flatten(), failure)
 }
@@ -171,4 +188,6 @@ data class SessionActions(
     val onNewNamedSession: () -> Unit = {},
     val onDuplicate: (String) -> Unit = {},
     val onRename: (String) -> Unit = {},
+    val onSearch: (String) -> Unit = {},
+    val onCollapse: (String, Boolean) -> Unit = { _, _ -> },
 )

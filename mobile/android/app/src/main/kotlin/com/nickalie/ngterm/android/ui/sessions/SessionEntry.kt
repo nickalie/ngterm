@@ -36,13 +36,14 @@ import com.nickalie.ngterm.android.ui.theme.StatusTone
 import com.nickalie.ngterm.core.ffi.RemoteSession
 
 /**
- * One session's row on [machine]: its name, its context (or its working directory) or the parent it is a companion
- * of, its agent's status, and a menu with Attach or Detach, Duplicate session, Chat view, Rename session and End
- * session ([onAskEnd]: the screen confirms it). Tapping it attaches it (the session view opens from there once it
- * lands). While its End or its Duplicate is under way it says so instead of its status. An ended session says "Ended
- * on build-01" and a page row its kind; neither takes a tap, and their menus hold only Rename session and End session
- * (and Detach while an ended session is still attached). An ended session whose server scratch still runs takes a tap
- * and opens on that scratch; its menu holds Attach (or Detach), Rename session and End session.
+ * One session's row on [machine]: its name, its context (or its working directory) or the parent it is a companion of,
+ * its agent's status, the control over its companions when it has any, and a menu with Attach or Detach, Duplicate
+ * session, Chat view, Rename session and End session ([onAskEnd]: the screen confirms it). Tapping it attaches it (the
+ * session view opens from there once it lands). While its End or its Duplicate is under way it says so instead of its
+ * status. An ended session says "Ended on build-01" and a page row its kind; neither takes a tap, and their menus hold
+ * only Rename session and End session (and Detach while an ended session is still attached). An ended session whose
+ * server scratch still runs takes a tap and opens on that scratch; its menu holds Attach (or Detach), Rename session
+ * and End session.
  */
 @Composable
 internal fun SessionEntry(
@@ -69,6 +70,9 @@ internal fun SessionEntry(
         attached = false,
         companionOf = line.companionOf,
         peer = line.peer,
+        companions = line.companions,
+        collapsed = line.collapsed,
+        onCollapse = if (line.collapsible) ({ actions.onCollapse(session.id, it) }) else null,
         menu = {
             SessionMenu(
                 name = session.name,

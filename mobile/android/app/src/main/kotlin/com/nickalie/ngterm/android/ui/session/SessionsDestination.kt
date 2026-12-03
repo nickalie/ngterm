@@ -2,9 +2,13 @@ package com.nickalie.ngterm.android.ui.session
 
 import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.safeDrawingPadding
+import androidx.compose.foundation.layout.widthIn
 import androidx.compose.material3.SnackbarDuration
 import androidx.compose.material3.SnackbarHost
 import androidx.compose.material3.SnackbarHostState
@@ -29,6 +33,7 @@ import com.nickalie.ngterm.android.data.SessionKey
 import com.nickalie.ngterm.android.ui.chat.ChatViewModel
 import com.nickalie.ngterm.android.ui.components.EmptyState
 import com.nickalie.ngterm.android.ui.components.PanelAction
+import com.nickalie.ngterm.android.ui.components.SessionSearchField
 import com.nickalie.ngterm.android.ui.terminal.TerminalState
 import com.nickalie.ngterm.android.ui.theme.NgtermTheme
 import com.nickalie.ngterm.core.ffi.PaneRef
@@ -36,7 +41,8 @@ import com.nickalie.ngterm.core.ffi.PaneSize
 
 /**
  * The Sessions destination: the open session's view ([SessionScreen]), the gone state of one that ended while open,
- * or with none open the attached sessions by machine ([AttachedList]), or the empty state pointing to Machines. Back
+ * or with none open the search and the attached sessions by machine ([AttachedList]; a search that finds none says so),
+ * or the empty state pointing to Machines. Back
  * closes an open session. [compact] (a phone) shows one pane at a time and a Back of its own; [notice] is a failure
  * to show once in a snackbar; [extraKeys] lays out the open session's extra keys; [chats] are the open chats of the
  * panes shown in chat view, by pane; [alone] are the sessions showing their selected pane alone
@@ -186,19 +192,37 @@ private fun Attached(
         return
     }
     val sessions = state.sessions
-    Box(Modifier.fillMaxSize().safeDrawingPadding(), contentAlignment = Alignment.TopCenter) {
+    val gutter = if (compact) NgtermTheme.spacing.lg else NgtermTheme.spacing.xl
+    Column(Modifier.fillMaxSize().safeDrawingPadding(), horizontalAlignment = Alignment.CenterHorizontally) {
+        SessionSearchField(
+            query = state.query,
+            onQuery = actions.onSearch,
+            modifier =
+                Modifier
+                    .widthIn(max = NgtermTheme.spacing.readableWidth)
+                    .fillMaxWidth()
+                    .padding(start = gutter, end = gutter, top = NgtermTheme.spacing.lg),
+        )
+        if (state.listed.isEmpty()) {
+            Centered {
+                EmptyState(
+                    icon = R.drawable.ic_search,
+                    title = stringResource(R.string.search_no_match_title, state.query.trim()),
+                    body = stringResource(R.string.search_no_match_body),
+                    action = PanelAction(stringResource(R.string.search_clear), onClick = { actions.onSearch("") }),
+                )
+            }
+            return@Column
+        }
         AttachedList(
-            groups = state.groups,
+            groups = state.listed,
             onOpen = actions.onOpen,
             onDetach = actions.onDetach,
             onChatView = actions.onChatView,
             onDuplicate = actions.onDuplicate,
+            onCollapse = actions.onCollapse,
             onEnd = { key -> sessions.firstOrNull { it.key == key }?.let(onAskEnd) },
-            contentPadding =
-                PaddingValues(
-                    horizontal = if (compact) NgtermTheme.spacing.lg else NgtermTheme.spacing.xl,
-                    vertical = NgtermTheme.spacing.lg,
-                ),
+            contentPadding = PaddingValues(horizontal = gutter, vertical = NgtermTheme.spacing.lg),
         )
     }
 }

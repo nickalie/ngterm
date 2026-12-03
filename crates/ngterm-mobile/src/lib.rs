@@ -18,7 +18,8 @@
 //! Module map: [`api`] (the facade, its records, events and callback interfaces), [`actor`] (the thread, its runtime
 //! and commands), [`transport`] (the ssh seam, its channels, the russh transport and the scripted fake behind the
 //! `fakes` feature), [`keys`] (generating, importing and loading the app's ssh keys), [`sessions`] (a machine's session
-//! list, New Session, Rename Session and End Session), [`catalog`] (a headless machine's catalog, followed live, and the
+//! list, New Session, Rename Session and End Session), [`session_list`] (the apps' search over a session list and the
+//! companions a collapsed session hides), [`catalog`] (a headless machine's catalog, followed live, and the
 //! actions sent to it under an operation id), [`presentation`] (attached sessions' presentation streams and what they
 //! show), [`pane`] (shown panes: their attach, terminal, leadership, ends and clipboard reads), [`reconnect`] (keeping
 //! machines connected: lost connections, network changes, suspend and resume), [`rows`] (the packed row buffer a pane
@@ -59,6 +60,7 @@ pub mod presentation;
 pub mod reconnect;
 pub mod release;
 pub mod rows;
+pub mod session_list;
 pub mod sessions;
 pub mod transport;
 

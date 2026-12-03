@@ -163,7 +163,7 @@ above headings.
 
 Line icons drawn for the app in `res/drawable/ic_*.xml`: 24dp, 2dp strokes, round ends, tinted by `Icon`. Machines
 (two racked servers), Sessions (a terminal window), Settings (sliders), Menu and Menu open, Add, Retry, Alert, Offline
-(a struck signal), Close, Lock, Back (mirrored right to left), More (an item's menu), Send (the return key's arrow,
+(a struck signal), Close, Search (a magnifier, `ic_search`), Chevron (pointing down, turned for a closed group, `ic_chevron`), Lock, Back (mirrored right to left), More (an item's menu), Send (the return key's arrow,
 mirrored right to left, `ic_send`), Attach (a paperclip, `ic_attach`), Chat (a speech bubble with two
 lines, `ic_chat`) and the extra keys' arrow
 (`ic_key_arrow`, turned for each direction). The chat's lines have a glyph per tool kind (`ic_tool_*`): shell (a `>_`
@@ -184,8 +184,10 @@ white on nothing, as Android masks it. The status glyphs are 16dp filled or stro
 | `MachineCard` | a machine: name, mono address (with its app's `PeerBadge` beside it, moving under it when both don't fit), connection badge, and a summary slot for its sessions' status |
 | `OutlineTag` | a fact about a thing as a word: `labelMedium`, on-surface-variant ink, inside a 1dp `outline` hairline at the badges' 6dp radius; no fill and no status color. `PeerBadge` is one; a page row's kind ("File page", "Web page") is another |
 | `PeerBadge` | the app a machine runs when it isn't ngterm ("agterm"): the word in `labelMedium`, on-surface-variant ink, inside a 1dp `outline` hairline at the badges' 6dp radius; no fill and no status color, since it is a fact about the machine, not a state or a place. With the app's note it takes a tap (48dp target) or a long press and shows the note in a rich tooltip under it, titled with the word; TalkBack reads "agterm. Attached from agterm: …" with the action "Show what it lacks". Without one it is a plain label |
-| `SessionRow` | a session: name, context or companion line (a machine's list indents every companion; Sessions only one under its attached parent), status slot, its app's `PeerBadge` as a plain label when the machine's own app is another, Attached mark, the bus bar when on screen, and an optional menu at the end (Attach or Detach, Duplicate session, Chat view, Rename session, End session). A row that is not `enabled` (an ended session with no running scratch, a page) takes no tap and draws its name in on-surface-variant ink; its menu still works |
+| `SessionRow` | a session: name, context or companion line, a `CompanionsToggle` when it has companions to hide or show (a machine's list indents every companion; Sessions only one under its attached parent), status slot, its app's `PeerBadge` as a plain label when the machine's own app is another, Attached mark, the bus bar when on screen, and an optional menu at the end (Attach or Detach, Duplicate session, Chat view, Rename session, End session). A row that is not `enabled` (an ended session with no running scratch, a page) takes no tap and draws its name in on-surface-variant ink; its menu still works |
 | `SectionHeader` | a group's heading with an optional count and one text action |
+| `SessionSearchField` | the session lists' search: Material's docked search bar (`surfaceContainerHigh`, fully round), never expanded, as the list under it is the results; the Search glyph leads, "Search sessions" holds its place, Clear search (the Close glyph, 48dp) ends it once there is text. The list follows each letter; the keyboard's search key only closes the keyboard |
+| `CompanionsToggle` | a session row's control over its companions, before its menu: the Chevron in on-surface-variant ink, 48dp, pointing down while they show and along the line (mirrored right to left) while they are collapsed, turning between the two in the quick duration. TalkBack reads what a tap does ("Hide the companions of api", "Show the 3 companions of api") and the state it leaves (Expanded, Collapsed). While collapsed the row says "3 companions" under its status, `labelMedium` in on-surface-variant ink |
 | `MessagePanel` with `EmptyState`, `ErrorState`, `OfflineState` | what a screen shows instead of content: icon, title, what to do, and the one action that does it (busy while it runs: a small spinner, no taps); at most one quieter text-button action under it, for a retry after the fix the main one points to. The action is left out only while the same one shows right beside the panel (a banner's). Compact, for a window its host knows to be short: no icon, the title in `titleLarge`, 8dp between the parts; it scrolls itself when even that does not fit |
 | `Banner` | a strip about the whole screen while it stays usable, with an optional action and dismiss; announced politely |
 | `ConfirmDialog` | the confirmation before what can't be undone; the button repeats the action's words, in the error color |
@@ -344,6 +346,15 @@ machine is the subject: the list is quiet rows on the ground, not cards, since a
   rather than losing its end), the machine's `PeerBadge` when it runs agterm (a tap shows what agterm lacks: the agent
   chat view, Kitty clipboard paste, renames made there, page companions), and New session at the end while connected
   (a text button's look; a long press names the session).
+- **Search:** a `SessionSearchField` under the top row, 640dp at most with the list's gutter, while the machine lists
+  sessions (not over a waiting state, a problem or an empty machine). Every word must be in a session's name, working
+  directory, context or status (case does not count); a companion that matches keeps its parents over it, and a
+  collapsed family with a match inside opens while the search holds (its toggle steps aside meanwhile). The headings'
+  counts are of the rows shown. A search that finds none shows the `EmptyState` with the Search glyph, "No sessions
+  match “api”", what the search reads, and Clear search, under the banners.
+- **Collapse:** a session with companions starts open; its `CompanionsToggle` hides them, at every depth, and the row
+  says how many. The choice is kept on the device across restarts, for the session on that machine, and holds on the
+  Sessions destination too (one choice per session, whichever list made it).
 - **List:** 640dp at most, centered. "Attached" (what this app has attached) first, then "On build-01" (the rest);
   each heading with its count, a group with nothing in it left out. A row is a `SessionRow`: the name, the context (or
   the working directory when it has none), the agent's status badge, and a More menu with Attach or Detach, Duplicate
@@ -650,7 +661,9 @@ compact                            medium (rail open)               expanded
   empty state pointing to Machines. The rows are the tree a machine's sessions shows, kept to what is attached: in the
   machine's order by family, an attached companion indented under its attached parent with "Companion of …" as its
   line. A companion whose parent isn't attached keeps that line but stands unindented in its family's place, so it
-  never reads as another session's. There is nothing to expand or collapse, as on a machine's list. Tapping a session opens its view. On a phone the view is a screen of its own over
+  never reads as another session's. A `SessionSearchField` heads the list and a parent with attached companions
+  under it has their `CompanionsToggle`, as on a machine's list (the same search, the same kept choice); a search that
+  finds none says so with Clear search. Tapping a session opens its view. On a phone the view is a screen of its own over
   the list (Back returns to it) and the bottom bar steps aside, so the terminal has the whole height; from the medium
   width up it is the content beside the rail or the sidebar, which list the attached sessions (below).
 - **The bar** (`surfaceContainer`, under the status bar): Back on a phone; the session's name (titleMedium) over its

@@ -29,6 +29,21 @@
   <string name="action_cancel">Cancel</string>
   <string name="session_attached">Attached</string>
   <string name="session_companion">Companion of %1$s</string>
+  <plurals name="session_companions">
+    <item quantity="one">%1$d companion</item>
+    <item quantity="other">%1$d companions</item>
+  </plurals>
+  <string name="session_companions_hide">Hide the companions of %1$s</string>
+  <plurals name="session_companions_show">
+    <item quantity="one">Show the %1$d companion of %2$s</item>
+    <item quantity="other">Show the %1$d companions of %2$s</item>
+  </plurals>
+  <string name="session_companions_shown">Expanded</string>
+  <string name="session_companions_hidden">Collapsed</string>
+  <string name="search_sessions">Search sessions</string>
+  <string name="search_clear">Clear search</string>
+  <string name="search_no_match_title">No sessions match “%1$s”</string>
+  <string name="search_no_match_body">Search finds a session by its name, its folder or its status. Try other words.</string>
 
   <!-- the destinations until their screens land -->
   <string name="machines_empty_title">No machines yet</string>

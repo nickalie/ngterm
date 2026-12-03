@@ -1,7 +1,9 @@
 import NgtermCore
 
 /// A session as the list shows it: the session, its parent's name when it is a companion, what is under way, whether
-/// Duplicate takes a tap, its app when the machine's own is another (``peer``), and the machine it is on (``host``).
+/// Duplicate takes a tap, its app when the machine's own is another (``peer``), the machine it is on (``host``), and
+/// the companions under it: how many (``companions``), whether they are hidden (``isCollapsed``) and whether the row
+/// offers to hide or show them (``isCollapsible``: not while a search match among them holds them open).
 ///
 /// A headless machine's catalog lists sessions that ended there and page rows too: neither shows a terminal here, so
 /// neither is attached (``isAttachable``), and the row's line says what it is. An ended session whose server scratch
@@ -36,6 +38,12 @@ public struct SessionLine: Hashable, Sendable, Identifiable {
     /// The name of the machine it is on, for the line of a session that ended there; empty when the line need not
     /// say it.
     public let host: String
+    /// How many sessions the list holds under it, shown or not.
+    public let companions: Int
+    /// Whether its companions are hidden.
+    public let isCollapsed: Bool
+    /// Whether its row offers to hide or show its companions.
+    public let isCollapsible: Bool
 
     /// Whether a tap attaches and opens it: a page row has no terminal, and a session that ended has nothing to show
     /// unless its server scratch still runs.
@@ -80,7 +88,8 @@ public struct SessionLine: Hashable, Sendable, Identifiable {
     }
 
     /// `session` as a companion of `companionOf` (or not), attached or not, being ended or duplicated or not, whether
-    /// it `canDuplicate`, its app when its machine's own is another (`peer`), and the machine it is on (`host`).
+    /// it `canDuplicate`, its app when its machine's own is another (`peer`), the machine it is on (`host`), and its
+    /// `companions`, hidden or not (`isCollapsed`), behind a control or not (`isCollapsible`).
     public init(
         session: RemoteSession,
         companionOf: String?,
@@ -89,7 +98,10 @@ public struct SessionLine: Hashable, Sendable, Identifiable {
         isDuplicating: Bool = false,
         canDuplicate: Bool = true,
         peer: MachinePeer? = nil,
-        host: String = ""
+        host: String = "",
+        companions: Int = 0,
+        isCollapsed: Bool = false,
+        isCollapsible: Bool = false
     ) {
         self.session = session
         self.companionOf = companionOf
@@ -99,6 +111,9 @@ public struct SessionLine: Hashable, Sendable, Identifiable {
         self.canDuplicate = canDuplicate && Self.isAttachable(session) && !session.ended
         self.peer = peer
         self.host = host
+        self.companions = companions
+        self.isCollapsed = isCollapsed
+        self.isCollapsible = isCollapsible
     }
 
     // a page row has no terminal, and a session that ended shows only its server scratch, while that runs

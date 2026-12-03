@@ -60,7 +60,7 @@ internal struct SessionsProblem: View {
                 action: RowAction(String(localized: "Retry"), perform: actions.refresh)
             )
 
-        case .connecting, .empty, .reading, .sessions:
+        case .connecting, .empty, .noMatch, .reading, .sessions:
             // the waiting states, the empty state and the list are the screen's own
             EmptyView()
         }

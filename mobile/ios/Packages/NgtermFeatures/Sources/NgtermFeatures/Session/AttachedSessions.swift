@@ -65,6 +65,33 @@ public final class AttachedSessions {
         seen[key]
     }
 
+    /// The attached sessions of `machineId` the list shows for `query` with the `collapsed` sessions closed, each with
+    /// its companions' count and state (``shownSessions(machineId:sessions:query:collapsed:)``).
+    public func shown(of machineId: String, query: String, collapsed: [CollapsedSession]) -> [AttachedSession] {
+        let members = groups.first { $0.machineId == machineId }?.sessions ?? []
+        let listed = members.map { session in
+            ListedSession(
+                id: session.key.sessionId,
+                parent: session.parent,
+                name: session.name,
+                cwd: session.cwd,
+                context: session.context,
+                status: session.status?.text
+            )
+        }
+        let byId = Dictionary(members.map { ($0.key.sessionId, $0) }) { first, _ in first }
+        let rows = shownSessions(machineId: machineId, sessions: listed, query: query, collapsed: collapsed)
+        return rows.compactMap { row in
+            guard var session = byId[row.id] else {
+                return nil
+            }
+            session.companions = Int(row.companions)
+            session.isCollapsed = row.collapsed
+            session.isCollapsible = row.collapsible
+            return session
+        }
+    }
+
     /// The session after (or before) `key` in the lists' order, wrapping around; `nil` with fewer than two.
     public func neighbor(of key: SessionKey, forward: Bool) -> SessionKey? {
         sessions.map(\.key).cyclicNeighbor(of: key, forward: forward)
@@ -82,12 +109,13 @@ public final class AttachedSessions {
         // the names of the sessions placed so far: a companion nests only under a parent shown above it
         var shown: [String: String] = [:]
         let members = (listed + unlisted).map { id, parent in
-            let session = attached(
+            var session = attached(
                 SessionKey(machineId: machine.id, sessionId: id),
                 of: machine,
                 companionOf: parent.map { shown[$0] ?? names[$0] ?? $0 },
                 isNested: parent.map { shown[$0] != nil } ?? false
             )
+            session.parent = parent.flatMap { shown[$0] != nil ? $0 : nil }
             shown[id] = session.name
             return session
         }
@@ -114,6 +142,7 @@ public final class AttachedSessions {
             isNested: isNested
         )
         made.peer = connections.sessionPeers[key]
+        made.cwd = listing?.cwd ?? ""
         seen[key] = made
         return made
     }

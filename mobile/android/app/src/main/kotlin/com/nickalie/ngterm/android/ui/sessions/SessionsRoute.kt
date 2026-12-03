@@ -110,6 +110,8 @@ private fun rememberActions(
             onDuplicate = viewModel::duplicate,
             onRename = viewModel::openRename,
             onChatView = viewModel::setChatView,
+            onSearch = viewModel::search,
+            onCollapse = viewModel::collapse,
         )
     }
 }

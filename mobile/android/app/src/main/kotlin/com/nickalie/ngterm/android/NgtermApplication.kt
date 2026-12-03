@@ -21,6 +21,7 @@ import com.nickalie.ngterm.android.data.NotificationPrefs
 import com.nickalie.ngterm.android.data.OpenRequests
 import com.nickalie.ngterm.android.data.Picks
 import com.nickalie.ngterm.android.data.SessionChatViews
+import com.nickalie.ngterm.android.data.SessionList
 import com.nickalie.ngterm.android.data.SettingsStore
 import com.nickalie.ngterm.android.platform.AndroidClipboard
 import com.nickalie.ngterm.android.platform.AndroidKeystoreWrapper
@@ -80,21 +81,20 @@ class NgtermApplication :
         val scope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
         val logs = openLog()
         val vault = KeystoreKeyVault(File(noBackupFilesDir, "keys"), AndroidKeystoreWrapper())
-        val pins = PinnedHostKeys(PreferenceDataStoreFactory.create { file("host_keys") })
+        val pins = PinnedHostKeys(store("host_keys"))
         val connections =
             Connections(scope, SystemClock::elapsedRealtime) { sink -> MobileCore(sink, vault, pins) }
         val network = NetworkMonitor(this, connections::networkChanged).also { it.start() }
         scope.logStates(network)
         val clipboard = AndroidClipboard(this)
         val live = LiveSessions(scope, connections, clipboard)
-        val settings = SettingsStore(PreferenceDataStoreFactory.create { file("settings") })
+        val settings = SettingsStore(store("settings"))
         connections.followConnectTimeout(settings.settings.map { it.connectTimeout })
-        val machines = MachineStore(PreferenceDataStoreFactory.create { file("machines") })
+        val machines = MachineStore(store("machines"))
         val asks = Asks(scope, connections)
-        val chatViews =
-            SessionChatViews(PreferenceDataStoreFactory.create { file("session_chat_views") }, settings.settings)
+        val chatViews = SessionChatViews(store("session_chat_views"), settings.settings)
         val panes = SessionPanes(scope, connections, live, settings = settings.settings)
-        val prefs = NotificationPrefs(PreferenceDataStoreFactory.create { file("notifications") })
+        val prefs = NotificationPrefs(store("notifications"))
         Alerts(scope, connections, asks, machines.machines, prefs.enabled, Notifications(this), live.sessions)
         LinkKeeper(scope, connections.attached) { LinkService.start(this) }
         IdleKeeper(
@@ -109,7 +109,7 @@ class NgtermApplication :
             machines = machines,
             keys =
                 AppKeys(
-                    store = PreferenceDataStoreFactory.create { file("keys") },
+                    store = store("keys"),
                     vault = vault,
                     maker = NativeKeyMaker,
                     comment = keyComment(),
@@ -120,13 +120,14 @@ class NgtermApplication :
                 ClipboardReads(
                     scope = scope,
                     connections = connections,
-                    trust = ClipboardTrust(PreferenceDataStoreFactory.create { file("clipboard") }),
+                    trust = ClipboardTrust(store("clipboard")),
                     clipboard = clipboard,
                 ),
             panes = panes,
             chats = PaneChats(scope, connections, live, panes.shown, chatViews),
             asks = asks,
             picks = Picks(scope, connections),
+            sessionList = SessionList(store("collapsed_sessions")),
             notificationPrefs = prefs,
             settings = settings,
             opens = OpenRequests(),
@@ -164,7 +165,7 @@ class NgtermApplication :
         launch { state.drop(1).collect { Diagnostics.info(LogTag.APP, if (it) on else off) } }
     }
 
-    private fun file(name: String) = preferencesDataStoreFile(name)
+    private fun store(name: String) = PreferenceDataStoreFactory.create { preferencesDataStoreFile(name) }
 
     // the public key's comment, which shows in a machine's authorized_keys: whose key it is
     private fun keyComment(): String {

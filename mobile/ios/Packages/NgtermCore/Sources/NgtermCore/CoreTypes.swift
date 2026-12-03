@@ -107,6 +107,12 @@ public typealias PaneSize = NgtermCoreBindings.PaneSize
 public typealias PaneWheel = NgtermCoreBindings.PaneWheel
 /// Where a wheel turn went.
 public typealias PaneWheelOutcome = NgtermCoreBindings.PaneWheelOutcome
+/// A session a list gives the search, under its parent.
+public typealias ListedSession = NgtermCoreBindings.ListedSession
+/// A row a session list shows: its companions' count and whether they are hidden.
+public typealias ShownSession = NgtermCoreBindings.ShownSession
+/// A session collapsed on one machine.
+public typealias CollapsedSession = NgtermCoreBindings.CollapsedSession
 /// The user's answer to a pick: an item, the search text, or none.
 public typealias PickReply = NgtermCoreBindings.PickReply
 /// One row a pick shows: an item, or the search text as the answer.

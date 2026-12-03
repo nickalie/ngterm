@@ -7,7 +7,8 @@ import SwiftUI
 ///
 /// With no machines it invites the first; a banner says when the device is offline, and when a change failed. Each
 /// machine's attached sessions sit under it with their statuses, the one shown marked, when the caller asks for them
-/// (``attachedSessions(shown:onOpen:)``).
+/// (``attachedSessions(shown:onOpen:)``): the list then searches them (`.searchable`), showing only the machines with
+/// a session the search finds (or saying it finds none), and a session's companions collapse under it.
 public struct MachinesView: View {
     // how long Undo stays on offer after a removal
     private static let undoSeconds = 10.0
@@ -76,6 +77,8 @@ public struct MachinesView: View {
                         .padding(.horizontal, Spacing.large)
                 }
             }
+        } else if onOpenSession != nil {
+            searchedList(items)
         } else {
             list(items)
         }
@@ -104,6 +107,14 @@ public struct MachinesView: View {
             }
         } set: { item in
             review = item?.id
+        }
+    }
+
+    private var query: Binding<String> {
+        Binding {
+            model.query
+        } set: { text in
+            model.query = text
         }
     }
 
@@ -165,6 +176,21 @@ public struct MachinesView: View {
         return copy
     }
 
+    // the attached sessions' search: the machines with a session it finds, or the system's no-results view
+    @ViewBuilder
+    private func searchedList(_ items: [MachineItem]) -> some View {
+        let found = model.isSearching ? items.filter { !model.attached(of: $0.id).isEmpty } : items
+        list(found)
+            .overlay {
+                if found.isEmpty {
+                    ContentUnavailableView.search(text: model.query.trimmingCharacters(in: .whitespaces))
+                        .background(Color(uiColor: .systemGroupedBackground))
+                        .accessibilityIdentifier("machines-no-match")
+                }
+            }
+            .searchable(text: query, prompt: String(localized: "Search sessions"))
+    }
+
     private func list(_ items: [MachineItem]) -> some View {
         List(selection: selected) {
             if model.isOffline {
@@ -194,6 +220,8 @@ public struct MachinesView: View {
                         ForEach(model.attached(of: item.id), id: \.key) { session in
                             SidebarSessionRow(session: session, isShown: session.key == shownSession) {
                                 onOpenSession(session.key)
+                            } onCollapse: { collapsed in
+                                model.collapse(session.key, collapsed: collapsed)
                             }
                         }
                     }

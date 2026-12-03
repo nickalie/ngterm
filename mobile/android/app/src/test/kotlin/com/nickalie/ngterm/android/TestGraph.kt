@@ -19,6 +19,7 @@ import com.nickalie.ngterm.android.data.OpenRequests
 import com.nickalie.ngterm.android.data.PassphraseRule
 import com.nickalie.ngterm.android.data.Picks
 import com.nickalie.ngterm.android.data.SessionChatViews
+import com.nickalie.ngterm.android.data.SessionList
 import com.nickalie.ngterm.android.data.SettingsStore
 import com.nickalie.ngterm.android.data.StoredMachine
 import com.nickalie.ngterm.android.platform.KeyWrapper
@@ -274,6 +275,9 @@ class TestGraph(
         }
     val opens = OpenRequests()
 
+    /** The session lists' search (the core's, in Kotlin: [showSessions]) and collapsed sessions. */
+    val sessionList = SessionList(testStore(dir, "collapsed_sessions"), ::showSessions, ::keepSessionsCollapsed)
+
     /** The diagnostic log, in memory: the app's own lines go to it too while this graph is the newest. */
     val logs = FakeAppLog().also { Diagnostics.log = it }
     val graph =
@@ -292,6 +296,7 @@ class TestGraph(
             opens = opens,
             online = online,
             logs = logs,
+            sessionList = sessionList,
             updates = updates,
         )
 

@@ -13,6 +13,9 @@ import SwiftUI
 /// A row that opens nothing here (a session that ended, a page row) is inert: no Attach, Duplicate or Chat view, only
 /// Rename session and End session (which closes its record there). A session that ended while its server scratch runs
 /// opens on that scratch: Attach or Detach, Rename session and End session.
+///
+/// A row with companions under it ends in their ``CompanionsToggle`` (`onCollapse`), unless a search match among them
+/// holds them open; while they are collapsed, the row says how many under its status.
 internal struct SessionEntry: View {
     internal let line: SessionLine
     internal let chatView: ChatViewChoice
@@ -21,25 +24,19 @@ internal struct SessionEntry: View {
     internal let onDuplicate: @MainActor () -> Void
     internal let onRename: @MainActor () -> Void
     internal let onAskEnd: @MainActor () -> Void
+    internal var onCollapse: @MainActor (Bool) -> Void = { _ in
+        // a row with no companions has nothing to collapse
+    }
 
     internal var body: some View {
-        let session = line.session
-        SessionRow(
-            name: session.name,
-            line: line.line,
-            isCompanion: line.companionOf != nil,
-            // the Attached group's heading says it: the mark would only crowd the row
-            isAttached: false,
-            isEnding: line.isEnding,
-            isDuplicating: line.isDuplicating,
-            peer: line.peer?.badge,
-            isInert: !line.isAttachable
-        ) {
-            if let status = session.status, !status.allSatisfy(\.isWhitespace) {
-                AgentStatusBadge(status: status, colorHex: session.statusColor, shape: session.statusShape)
+        HStack(spacing: Spacing.small) {
+            row
+            if line.isCollapsible {
+                CompanionsToggle(name: line.session.name, companions: line.companions, isCollapsed: line.isCollapsed) {
+                    onCollapse(!line.isCollapsed)
+                }
             }
         }
-        .accessibilityIdentifier("session-\(session.name)")
         .contextMenu {
             ForEach(line.menu, id: \.self) { item in
                 menuButton(item)
@@ -55,6 +52,30 @@ internal struct SessionEntry: View {
                     .tint(Palette.idle.color)
             }
         }
+    }
+
+    private var row: some View {
+        let session = line.session
+        return SessionRow(
+            name: session.name,
+            line: line.line,
+            isCompanion: line.companionOf != nil,
+            // the Attached group's heading says it: the mark would only crowd the row
+            isAttached: false,
+            isEnding: line.isEnding,
+            isDuplicating: line.isDuplicating,
+            peer: line.peer?.badge,
+            isInert: !line.isAttachable
+        ) {
+            if let status = session.status, !status.allSatisfy(\.isWhitespace) {
+                AgentStatusBadge(status: status, colorHex: session.statusColor, shape: session.statusShape)
+            }
+            if line.isCollapsed {
+                CompanionsCount(line.companions)
+            }
+        }
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .accessibilityIdentifier("session-\(session.name)")
     }
 
     @ViewBuilder

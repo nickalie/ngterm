@@ -9,10 +9,12 @@ import com.nickalie.ngterm.android.data.Link
 import com.nickalie.ngterm.android.data.MachinePeer
 import com.nickalie.ngterm.android.data.SessionKey
 import com.nickalie.ngterm.android.data.StoredMachine
+import com.nickalie.ngterm.android.data.listed
 import com.nickalie.ngterm.android.data.reason
 import com.nickalie.ngterm.core.ffi.CatalogState
 import com.nickalie.ngterm.core.ffi.MobileException
 import com.nickalie.ngterm.core.ffi.RemoteSession
+import com.nickalie.ngterm.core.ffi.ShownSession
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
@@ -53,6 +55,10 @@ data class MachineSessions(
     val sessionPeers: Map<String, MachinePeer> = emptyMap(),
     // where the machine's catalog stream is; null for a machine with no catalog
     val catalog: CatalogState? = null,
+    // what the search field holds
+    val query: String = "",
+    // the rows the search and the collapsed sessions leave, in the listing's order; null shows every one, open
+    val shown: List<ShownSession>? = null,
 )
 
 /** What a machine's sessions screen shows. */
@@ -83,11 +89,11 @@ data class NewSessionState(
 )
 
 /**
- * A machine's sessions: its listing with each session's status and whether this app has it attached, refreshing it,
- * New session (named or not; the dialog's state lives here so a rotation keeps a create under way), Duplicate session
- * (landing as New session does), Rename session, End session,
- * attaching and detaching. [opened] lists the machine afresh. [notice] carries what a list can't show (a create, an
- * End or an attach that failed, or a rename that failed after its dialog closed) for a snackbar.
+ * A machine's sessions: its listing with each session's status and whether this app has it attached, refreshing it, New
+ * session (named or not; the dialog's state lives here so a rotation keeps a create under way), Duplicate session
+ * (landing as New session does), Rename session, End session, attaching and detaching, searching the list and
+ * collapsing a session's companions. [opened] lists the machine afresh. [notice] carries what a list can't show (a
+ * create, an End or an attach that failed, or a rename that failed after its dialog closed) for a snackbar.
  */
 @Suppress("TooManyFunctions") // a function per thing the screen does
 class SessionsViewModel(
@@ -100,6 +106,7 @@ class SessionsViewModel(
     private val renames = MutableStateFlow<RenameState?>(null)
     private val lands = MutableStateFlow<SessionKey?>(null)
     private val notices = MutableStateFlow<String?>(null)
+    private val query = MutableStateFlow("")
 
     // which opening of the New session dialog is showing (main thread): a create answers only the dialog it began in
     private var dialog = 0
@@ -161,6 +168,8 @@ class SessionsViewModel(
 
     private val underWay = combine(ending, creates.underWay, ::UnderWay)
 
+    private val search = combine(query, graph.sessionList.collapsed, ::Pair)
+
     private data class UnderWay(
         val ending: Set<String>,
         val create: Create?,
@@ -168,7 +177,13 @@ class SessionsViewModel(
 
     /** The screen's state. */
     val state: StateFlow<SessionsUiState> =
-        combine(machine, live, graph.online, refreshing, underWay) { machine, live, online, refreshing, underWay ->
+        combine(
+            machine,
+            live,
+            combine(graph.online, refreshing, ::Pair),
+            underWay,
+            search,
+        ) { machine, live, (online, refreshing), underWay, (query, collapsed) ->
             if (machine == null) {
                 SessionsUiState.Gone
             } else {
@@ -189,6 +204,11 @@ class SessionsViewModel(
                         sessionPeers = live.sessionPeers,
                         hint = live.hint,
                         catalog = live.catalog,
+                        query = query,
+                        shown =
+                            live.sessions?.let { sessions ->
+                                graph.sessionList.shown(machineId, sessions.map { it.listed }, query, collapsed)
+                            },
                     ),
                 )
             }
@@ -402,6 +422,19 @@ class SessionsViewModel(
         sessionId: String,
         on: Boolean,
     ) = graph.chats.setChatView(SessionKey(machineId, sessionId), on)
+
+    /** Narrows the list to the sessions [text] finds (a blank text shows them all). */
+    fun search(text: String) {
+        query.value = text
+    }
+
+    /** Hides [sessionId]'s companions ([collapsed]) or shows them again, on this list and the attached one. */
+    fun collapse(
+        sessionId: String,
+        collapsed: Boolean,
+    ) {
+        viewModelScope.launch { graph.sessionList.collapse(SessionKey(machineId, sessionId), collapsed) }
+    }
 
     /** The [notice] has been shown. */
     fun noticeShown() {

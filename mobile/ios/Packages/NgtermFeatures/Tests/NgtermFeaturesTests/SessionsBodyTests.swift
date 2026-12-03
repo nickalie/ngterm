@@ -144,4 +144,31 @@ internal struct SessionsBodyTests {
         #expect(!SessionsBody.isMissingCli("build-01 gave no answer; nothing was created"))
         #expect(!SessionsBody.isMissingCli("session not found"))
     }
+
+    @Test("the search and the collapsed sessions hide rows, and a search that finds none says what it sought")
+    internal func searchedAndCollapsed() {
+        let listed = [fakeSession(id: "s1", name: "api"), fakeSession(id: "s2", name: "review", parent: "s1")]
+        var state = MachineSessions(
+            machine: TestGraph.machine(keyId: "k1"),
+            link: .connected,
+            isListed: true,
+            sessions: listed,
+            failure: nil,
+            attached: [],
+            isOffline: false
+        )
+        let rows = shownSessions(
+            machineId: state.machine.id,
+            sessions: listed.map(\.listed),
+            query: "",
+            collapsed: [CollapsedSession(machineId: state.machine.id, sessionId: "s1")]
+        )
+        state.filter = SessionsFilter(query: "", rows: rows)
+        let others = lines(SessionsBody(state))?.others ?? []
+        #expect(others.map(\.id) == ["s1"])
+        #expect(others.first?.companions == 1)
+        #expect(others.first?.isCollapsed == true)
+        state.filter = SessionsFilter(query: "zzz", rows: [])
+        #expect(SessionsBody(state) == .noMatch(query: "zzz", failure: nil))
+    }
 }

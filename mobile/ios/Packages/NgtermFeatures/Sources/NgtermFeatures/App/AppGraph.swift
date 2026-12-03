@@ -7,7 +7,7 @@ import Observation
 /// What the app's screens work with, made once per process: the machines, the settings, the keys, the pinned host
 /// keys, the connections over the mobile core, the session create under way, the attached sessions' live state, their
 /// shown panes and the agents' chats, the programs' clipboard reads, the asks and the notifications, the status
-/// baseline and the background refresh, and whether the device is online.
+/// baseline and the background refresh, whether the device is online, and the sessions collapsed on the session lists.
 ///
 /// The app makes it over the linked core, the Keychain, Application Support and the system's notifications, or over
 /// the fake core and memory for its UI tests; the tests make one over fakes. ``start()`` starts what runs on its own.
@@ -53,6 +53,8 @@ public final class AppGraph {
     public let openRequests = OpenRequests()
     /// The notification kinds turned off, and whether the app asked to notify.
     public let notificationPrefs: NotificationPrefsStore
+    /// The sessions the user collapsed on the session lists.
+    public let collapsedSessions: CollapsedSessionsStore
     /// Where the notifications go, and whether the app may post them.
     public let notices: any NoticeCenter
     /// The last agent status seen of each attached session.
@@ -137,6 +139,7 @@ public final class AppGraph {
         asks = open
         picks = Picks(connections: made)
         notificationPrefs = stores.notificationPrefs
+        collapsedSessions = stores.collapsedSessions
         let center = notices ?? SystemNotices()
         self.notices = center
         let posting = Alerts(

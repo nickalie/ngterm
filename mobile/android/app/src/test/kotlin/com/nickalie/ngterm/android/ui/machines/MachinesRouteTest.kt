@@ -152,6 +152,7 @@ class MachinesRouteTest {
                 base.opens,
                 base.online,
                 base.logs,
+                sessionList = base.sessionList,
             )
         runBlocking { keys.generate() }
         val restoration = StateRestorationTester(compose)

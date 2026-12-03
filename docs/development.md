@@ -1275,7 +1275,7 @@ mobile core over its own ssh channels, and each only sends that Mac the command 
 `crates/ngterm-mobile`, which Kotlin reaches through UniFFI. It is remote-only: it runs no sessions of its own, and
 reaches machines running ngterm (`ngterm-headless` on a server, or a desktop instance) over ssh, as File ▸ Attach Remote
 does, and Macs running upstream agterm ([An agterm origin](#an-agterm-origin)): their machine card, sessions screen and
-session bar carry an "agterm" badge (on the sessions screen and the session bar a tap says what agterm lacks), and their sessions offer no chat view. It lists a machine's live sessions (an `ngterm-headless` machine's list follows its catalog live, its ended sessions and page rows marked and never attached), makes, duplicates, renames and ends them, and attaches them: their panes (one at a time on a
+session bar carry an "agterm" badge (on the sessions screen and the session bar a tap says what agterm lacks), and their sessions offer no chat view. It lists a machine's live sessions (an `ngterm-headless` machine's list follows its catalog live, its ended sessions and page rows marked and never attached; the machine's list and the attached list search their sessions and collapse a session's companions, a choice kept across restarts), makes, duplicates, renames and ends them, and attaches them: their panes (one at a time on a
 phone, the origin's split on a tablet), status, context, HUD and notifications. Asks show as dialogs, or as
 notification actions while the app is in the background; a foreground service keeps attached sessions connected. A
 pick bound to a session (`pick --session`) shows as a sheet over that session, and one that a headless machine held

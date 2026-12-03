@@ -58,6 +58,7 @@ import com.nickalie.ngterm.android.ui.components.OfflineState
 import com.nickalie.ngterm.android.ui.components.PanelAction
 import com.nickalie.ngterm.android.ui.components.PeerBadge
 import com.nickalie.ngterm.android.ui.components.SectionHeader
+import com.nickalie.ngterm.android.ui.components.SessionSearchField
 import com.nickalie.ngterm.android.ui.currentNavLayout
 import com.nickalie.ngterm.android.ui.machines.countdown
 import com.nickalie.ngterm.android.ui.session.EndSessionDialog
@@ -65,8 +66,9 @@ import com.nickalie.ngterm.android.ui.theme.NgtermTheme
 
 /**
  * A machine's sessions: a top row with Back, the machine's name (with its app's [PeerBadge] when that isn't ngterm)
- * and address, and New session; then the sessions this
- * app has attached and the others the machine runs, companions under their parents, with pull to refresh. Instead of
+ * and address, and New session; then, while the machine lists sessions, the search over them; then the sessions this
+ * app has attached and the others the machine runs, companions under their parents (a collapsed parent hides them),
+ * with pull to refresh; a search that finds none says so and offers Clear search. Instead of
  * the list it shows what the machine's link or listing calls for ([SessionsBody]), always with the one action that
  * moves on: Connect, Retry, Review, New session, or the README when the machine has no `ngtermctl`. [now] is the clock
  * a reconnect's countdown counts against.
@@ -84,15 +86,28 @@ fun SessionsScreen(
     // the session whose End waits for its confirmation
     var confirming by rememberSaveable { mutableStateOf<String?>(null) }
     val asking = { id: String -> confirming = id }
+    val body = state.body()
     Column(modifier = modifier.fillMaxSize().safeDrawingPadding()) {
         TopRow(state, actions, newSession = connected, starting = starting)
+        if (body is SessionsBody.Sessions || body is SessionsBody.NoMatch) {
+            SessionSearchField(
+                query = state.query,
+                onQuery = actions.onSearch,
+                modifier =
+                    Modifier
+                        .align(Alignment.CenterHorizontally)
+                        .widthIn(max = NgtermTheme.spacing.readableWidth)
+                        .fillMaxWidth()
+                        .padding(horizontal = gutter(), vertical = NgtermTheme.spacing.xs),
+            )
+        }
         PullToRefreshBox(
             isRefreshing = state.refreshing,
             onRefresh = if (connected) actions.onRefresh else actions.onConnect,
             modifier = Modifier.weight(1f).fillMaxWidth(),
             contentAlignment = Alignment.Center,
         ) {
-            Body(state, actions, asking, now, starting)
+            Body(state, body, actions, asking, now, starting)
         }
         state.sessions?.firstOrNull { it.id == confirming }?.let { session ->
             EndSessionDialog(
@@ -202,16 +217,18 @@ private fun NewSessionButton(
 @Composable
 private fun Body(
     state: MachineSessions,
+    body: SessionsBody,
     actions: SessionActions,
     onAskEnd: (String) -> Unit,
     now: () -> Long,
     starting: Boolean,
 ) {
     val name = state.machine.title
-    when (val body = state.body()) {
+    when (body) {
         SessionsBody.Connecting -> Waiting(stringResource(R.string.machine_sessions_connecting, name))
         SessionsBody.Reading -> Waiting(stringResource(R.string.machine_sessions_reading, name))
         is SessionsBody.Sessions -> Listing(state, body, actions, onAskEnd)
+        is SessionsBody.NoMatch -> NoMatch(state, body, actions)
         is SessionsBody.Empty -> Empty(state, body.failure, actions, starting)
         else -> Problem(name, body, actions, now)
     }
@@ -281,6 +298,41 @@ private fun Empty(
                 modifier = Modifier.heightIn(max = window),
                 busy = starting,
                 enabled = !starting && !state.creating,
+            )
+            Spacer(Modifier.weight(1f))
+        }
+    }
+}
+
+// a search that finds nothing: what was looked for and the way back to the whole list, under what the banners say;
+// laid out as the empty state is
+@Composable
+private fun NoMatch(
+    state: MachineSessions,
+    body: SessionsBody.NoMatch,
+    actions: SessionActions,
+    modifier: Modifier = Modifier,
+) {
+    val spacing = NgtermTheme.spacing
+    BoxWithConstraints(modifier.fillMaxSize()) {
+        val window = maxHeight
+        Column(
+            modifier =
+                Modifier
+                    .fillMaxSize()
+                    .verticalScroll(rememberScrollState())
+                    .heightIn(min = window)
+                    .padding(horizontal = gutter(), vertical = spacing.sm),
+            horizontalAlignment = Alignment.CenterHorizontally,
+        ) {
+            Banners(state, body.failure, actions.onRefresh, Modifier.widthIn(max = spacing.readableWidth))
+            Spacer(Modifier.weight(1f))
+            EmptyState(
+                icon = R.drawable.ic_search,
+                title = stringResource(R.string.search_no_match_title, body.query.trim()),
+                body = stringResource(R.string.search_no_match_body),
+                action = PanelAction(stringResource(R.string.search_clear), onClick = { actions.onSearch("") }),
+                modifier = Modifier.heightIn(max = window),
             )
             Spacer(Modifier.weight(1f))
         }

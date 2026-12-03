@@ -6,19 +6,31 @@ import SwiftUI
 /// checkmark in the tint; a tap opens it.
 ///
 /// A companion says "Companion of …" and sits one indent further under its parent when that is attached and shown
-/// above it; one whose parent isn't keeps the line at the sessions' own indent, so it never reads as another's.
+/// above it; one whose parent isn't keeps the line at the sessions' own indent, so it never reads as another's. One
+/// with attached companions under it ends in their ``CompanionsToggle`` (`onCollapse`), and says how many while they
+/// are collapsed.
 internal struct SidebarSessionRow: View {
     internal let session: AttachedSession
     internal let isShown: Bool
     internal let onOpen: @MainActor () -> Void
+    internal var onCollapse: @MainActor (Bool) -> Void = { _ in
+        // a row with no companions has nothing to collapse
+    }
 
     internal var body: some View {
-        Button(action: onOpen) {
-            label
+        HStack(spacing: Spacing.small) {
+            Button(action: onOpen) {
+                label
+            }
+            .buttonStyle(.plain)
+            .accessibilityAddTraits(isShown ? .isSelected : [])
+            .accessibilityIdentifier("sidebar-session-\(session.key.sessionId)")
+            if session.isCollapsible {
+                CompanionsToggle(name: session.name, companions: session.companions, isCollapsed: session.isCollapsed) {
+                    onCollapse(!session.isCollapsed)
+                }
+            }
         }
-        .buttonStyle(.plain)
-        .accessibilityAddTraits(isShown ? .isSelected : [])
-        .accessibilityIdentifier("sidebar-session-\(session.key.sessionId)")
     }
 
     private var companionLine: String? {
@@ -30,6 +42,9 @@ internal struct SidebarSessionRow: View {
             SessionRow(name: session.name, line: companionLine, isCompanion: true) {
                 if let status = session.status {
                     AgentStatusBadge(status: status.text, colorHex: status.color, shape: status.shape)
+                }
+                if session.isCollapsed {
+                    CompanionsCount(session.companions)
                 }
             }
             .padding(.leading, session.isNested ? Spacing.xLarge : 0)

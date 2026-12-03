@@ -351,7 +351,9 @@ class SessionsRouteTest {
         assertEquals(Link.Connected, test.connections.links.value["m1"])
     }
 
+    // a phone's height: the search field over the list leaves the default window room for three rows
     @Test
+    @Config(qualifiers = "w411dp-h891dp-mdpi")
     fun rowsPreferContextThenWorkingDirectoryAndNameTheirCompanionsParent() {
         test.core.sessions["m1"] =
             mutableListOf(
