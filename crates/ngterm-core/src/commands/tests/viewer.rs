@@ -1833,9 +1833,26 @@ fn a_headless_origins_gui_ask_waits_hidden_for_its_row() {
     assert_eq!(desktop.sent("ask.rejected").last().unwrap()["ask"]["id"], "G1");
 }
 
+/// Upstream's pane rule in `showReplicaAsk`: only an origin that lists `offer.id` gets an ask over a pane not laid out
+/// held; a headless one without it gets it refused.
+#[test]
+fn a_headless_origin_without_offer_ids_gets_an_ask_over_a_hidden_pane_refused() {
+    let mut split = headless_viewer_built(true);
+    split.connect(&json!({}));
+    let hidden = split.origin.1;
+    let session = split.session;
+    let store = split.fixture.store_mut().unwrap();
+    store.session_mut(session).unwrap().split.focused = false;
+    store.set_split_visibility(session, false, None);
+    split.fixture.core.commit();
+    split.frame(ask_request("P1", Some(hidden)));
+    assert_eq!(split.sent("ask.rejected").last().unwrap()["ask"]["id"], "P1");
+    assert_eq!(split.node().get("ask"), None);
+}
+
 /// Upstream's hold for an origin listing `offer.id` (#1023): a GUI ask whose row is off screen and an ask over a hidden
-/// pane wait here instead of being refused, every reply echoes the offer, and a dismissal of an earlier offer leaves the
-/// copy up.
+/// pane wait here instead of being refused, every reply echoes the offer, a dismissal under another owner leaves the
+/// copy up, and one without an offer, as upstream's, takes it down.
 #[test]
 fn an_origin_listing_offer_ids_gets_its_dialogs_held_and_their_replies_echo_the_offer() {
     let mut viewer = viewer_with(false);
@@ -1850,8 +1867,8 @@ fn an_origin_listing_offer_ids_gets_its_dialogs_held_and_their_replies_echo_the_
     assert!(viewer.sent("ask.rejected").is_empty(), "held while the row is covered");
     assert_eq!(viewer.node()["ask"], json!({"id": "G1", "replica": true}));
 
-    viewer.frame(json!({"kind": "ask.dismiss", "ask": {"id": "G1", "owner": 3, "offer": 6}}));
-    assert_eq!(viewer.node()["ask"]["id"], "G1", "an earlier offer's dismissal");
+    viewer.frame(json!({"kind": "ask.dismiss", "ask": {"id": "G1", "owner": 9}}));
+    assert_eq!(viewer.node()["ask"]["id"], "G1", "another owner's dismissal");
     let answer = viewer.session().ask().unwrap().ask.answer(0, None).unwrap();
     let session = viewer.session;
     viewer.fixture.core.answer_session_ask(session, "G1", answer);
@@ -1876,8 +1893,8 @@ fn an_origin_listing_offer_ids_gets_its_dialogs_held_and_their_replies_echo_the_
         split.sent("ask.rejected").is_empty(),
         "held while its pane is not laid out"
     );
-    split.frame(json!({"kind": "ask.dismiss", "ask": {"id": "P1", "owner": 3, "offer": 8}}));
-    assert_eq!(split.node().get("ask"), None, "its own offer's dismissal");
+    split.frame(json!({"kind": "ask.dismiss", "ask": {"id": "P1", "owner": 3}}));
+    assert_eq!(split.node().get("ask"), None, "a dismissal without an offer");
 }
 
 #[test]

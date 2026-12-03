@@ -91,9 +91,9 @@ fn an_open_ask_and_pick_move_to_the_viewer_that_takes_the_lead() {
     assert_eq!(moved_pick["id"], json!(pick_id));
     assert_ne!(moved_ask["offer"], first_ask["offer"], "a fresh offer");
     let ask_dismiss = first.last("ask.dismiss").expect("the old ask comes down")["ask"].clone();
-    assert_eq!(ask_dismiss["offer"], first_ask["offer"]);
+    assert_eq!(ask_dismiss, json!({"id": ask_id, "owner": first_ask["owner"]}));
     let pick_dismiss = first.last("pick.dismiss").expect("the old pick comes down")["pick"].clone();
-    assert_eq!(pick_dismiss["offer"], first_pick["offer"]);
+    assert_eq!(pick_dismiss, json!({"id": pick_id, "owner": first_pick["owner"]}));
     assert!(
         origin.presenter.last("ask.request").is_none(),
         "the presenter role moves nothing"
@@ -326,9 +326,10 @@ fn a_headless_origins_held_ask_moves_between_viewers() {
     assert_eq!(ask_result(&mut live.fixture.core, &id)["result"], "answered");
 }
 
-/// A dismissal of an ask a viewer already lost leaves the next ask open: the dismissal names the old hand-over.
+/// A dismissal names the ask and its owner but no offer, as upstream's does, so an agterm viewer and this one both
+/// match it.
 #[test]
-fn an_ask_dismissal_names_the_hand_over_it_ends() {
+fn an_ask_dismissal_names_no_offer() {
     let mut origin = Origin::new(false, &SUPPORTED_KINDS);
     let left = origin.live.left;
     let (_, viewer) = claimant(&mut origin, &[left]);
@@ -342,10 +343,7 @@ fn an_ask_dismissal_names_the_hand_over_it_ends() {
     origin.live.fixture.core.commit();
     assert!(response.ok, "{response:?}");
     let dismiss = viewer.last("ask.dismiss").unwrap()["ask"].clone();
-    assert_eq!(
-        dismiss,
-        json!({"id": id, "owner": request["owner"], "offer": request["offer"]})
-    );
+    assert_eq!(dismiss, json!({"id": id, "owner": request["owner"]}));
 }
 
 fn slot_pick(origin: &Origin) -> Option<String> {
@@ -377,7 +375,7 @@ fn the_origin_taking_the_lead_brings_a_gui_ask_into_its_window() {
         .map(|ask| ask.id.clone());
     assert_eq!(shown, Some(id.clone()), "shown here");
     let dismiss = viewer.last("ask.dismiss").expect("the viewer takes its copy down")["ask"].clone();
-    assert_eq!(dismiss["offer"], handed["offer"]);
+    assert_eq!(dismiss, json!({"id": id, "owner": handed["owner"]}));
     send(&mut origin, serial, &viewer, &answer(&id, &handed));
     assert_eq!(ask_result(&mut origin.live.fixture.core, &id)["result"], "pending");
 }
@@ -397,7 +395,7 @@ fn the_origin_taking_the_lead_brings_a_pick_home_and_a_viewer_takes_it_away_agai
 
     assert_eq!(slot_pick(&origin), Some(id.clone()), "shown here");
     let dismiss = viewer.last("pick.dismiss").expect("the viewer takes its copy down")["pick"].clone();
-    assert_eq!(dismiss["offer"], handed["offer"]);
+    assert_eq!(dismiss, json!({"id": id, "owner": handed["owner"]}));
     assert_eq!(pick_result(&mut origin, &id)["result"], "pending");
 
     set_lead(&mut origin.live.fixture.core, left, "follower");
@@ -435,4 +433,113 @@ fn a_pick_shown_here_moves_to_the_viewer_that_takes_the_lead() {
         "offer": request["offer"], "item": "a"}});
     send(&mut origin, serial, &viewer, &reply);
     assert_eq!(pick_result(&mut origin, &id)["result"], "picked");
+}
+
+/// Upstream's `aReplyToAnEarlierOfferIsRefused` for a pick: a viewer handed the same pick twice is held to its latest
+/// offer, so its answer and its refusal of the earlier one change nothing.
+#[test]
+fn a_reply_to_an_earlier_offer_of_the_same_pick_is_refused() {
+    let mut origin = Origin::new(false, &SUPPORTED_KINDS);
+    let left = origin.live.left;
+    let (serial, viewer) = claimant(&mut origin, &[left]);
+    let id = open_pick(&mut origin);
+    let earlier = viewer.last("pick.request").expect("the leader gets the pick")["pick"].clone();
+    set_lead(&mut origin.live.fixture.core, left, "leader");
+    origin.live.fixture.core.commit();
+    set_lead(&mut origin.live.fixture.core, left, "follower");
+    origin.live.fixture.core.commit();
+    let latest = viewer.last("pick.request").unwrap()["pick"].clone();
+    assert_ne!(earlier["offer"], latest["offer"]);
+
+    let stale = |kind: &str| {
+        json!({"kind": kind, "pick": {"id": id, "owner": earlier["owner"],
+        "offer": earlier["offer"], "item": "a"}})
+    };
+    send(&mut origin, serial, &viewer, &stale("pick.rejected"));
+    send(&mut origin, serial, &viewer, &stale("pick.resolve"));
+    assert_eq!(pick_result(&mut origin, &id)["result"], "pending");
+    assert_eq!(slot_pick(&origin), None, "still with the viewer");
+    let reply = json!({"kind": "pick.resolve", "pick": {"id": id, "owner": latest["owner"],
+        "offer": latest["offer"], "item": "a"}});
+    send(&mut origin, serial, &viewer, &reply);
+    assert_eq!(pick_result(&mut origin, &id)["result"], "picked");
+}
+
+/// Upstream's `anOfferlessViewerIsNeverHandedBackWhatItGaveUp` for a refusal on a headless origin: a viewer that
+/// echoes no offers and refused an ask and a pick is not handed them again when it leads or presents again; a viewer
+/// with offers is.
+#[test]
+fn a_viewer_without_offers_that_refused_work_is_never_handed_it_again() {
+    let mut live = headless();
+    let ask_id = opened_id(&ask(&mut live, "terminal", |_| {}));
+    let pick_id = super::held_interactions::pick(&mut live);
+    let (serial, old) = present(&mut live, &offerless());
+    let handed = batch(&old);
+    let [Body::AskRequest(asked), Body::PickRequest(picked)] = handed.as_slice() else {
+        panic!("{handed:?}")
+    };
+    for refusal in [
+        json!({"kind": "ask.rejected", "ask": {"id": ask_id, "owner": asked.owner}}),
+        json!({"kind": "pick.rejected", "pick": {"id": pick_id, "owner": picked.owner}}),
+    ] {
+        live.fixture.core.presentation_line(serial, &frame(&old, &refusal));
+        live.fixture.core.commit();
+    }
+    let seen = old.kinds().len();
+    let leaders = json!({"kind": "lead.report", "lead": {"leaders": [wire(live.left)]}});
+    live.fixture.core.presentation_line(serial, &frame(&old, &leaders));
+    live.fixture.core.commit();
+    let acquire = json!({"kind": "presenter.acquire"});
+    live.fixture.core.presentation_line(serial, &frame(&old, &acquire));
+    live.fixture.core.commit();
+    let later = &old.kinds()[seen..];
+    assert!(
+        !later
+            .iter()
+            .any(|kind| ["ask.request", "pick.request", "pending.commit"].contains(&kind.as_str())),
+        "{later:?}"
+    );
+
+    live.fixture.core.presentation_closed(serial);
+    live.fixture.core.commit();
+    let (_, next) = present(&mut live, &SUPPORTED_KINDS);
+    let handed = batch(&next);
+    assert!(
+        matches!(handed.as_slice(), [Body::AskRequest(_), Body::PickRequest(_)]),
+        "{handed:?}"
+    );
+}
+
+/// Upstream's `anOfferlessViewerIsNeverHandedBackWhatItGaveUp` for a pick on a headless origin: a viewer that echoes
+/// no offers gives the pick up to the viewer that takes the lead, and never gets it back.
+#[test]
+fn a_viewer_without_offers_is_never_handed_back_a_pick_it_gave_up() {
+    let mut live = headless();
+    super::held_interactions::pick(&mut live);
+    let (old_serial, old) = present(&mut live, &offerless());
+    assert!(matches!(batch(&old).as_slice(), [Body::PickRequest(_)]));
+    let lead = |leaders: Vec<String>| json!({"kind": "lead.report", "lead": {"leaders": leaders}});
+    let (new_serial, new) = subscribe_listing(&mut live.fixture.core, live.session, "presenter", &SUPPORTED_KINDS);
+    live.fixture
+        .core
+        .presentation_line(new_serial, &frame(&new, &lead(vec![wire(live.left)])));
+    live.fixture.core.commit();
+    assert!(new.last("pick.request").is_some(), "the leader takes the pick");
+    assert!(old.last("pick.dismiss").is_some());
+
+    let seen = old.kinds().len();
+    live.fixture
+        .core
+        .presentation_line(new_serial, &frame(&new, &lead(Vec::new())));
+    live.fixture
+        .core
+        .presentation_line(old_serial, &frame(&old, &lead(vec![wire(live.left)])));
+    live.fixture.core.commit();
+    let later = &old.kinds()[seen..];
+    assert!(
+        !later
+            .iter()
+            .any(|kind| ["pick.request", "pending.commit"].contains(&kind.as_str())),
+        "not handed back: {later:?}"
+    );
 }

@@ -338,13 +338,13 @@ impl AppStore {
 
     /// Hands session `session`'s ask, drawn or held here or shown by another viewer, to viewer `owner` under the
     /// hand-over `offer` (upstream's `offerAsk` and `moveRemoteAsk`): the draft starts again from the form, as what was
-    /// typed elsewhere never travelled. The viewer it leaves, if any.
-    pub(crate) fn hand_session_ask_over(&mut self, session: Uuid, owner: i64, offer: Option<i64>) -> Option<i64> {
-        let pending = self.session_mut(session).and_then(|found| found.ask.as_mut())?;
-        let previous = pending.remote_owner.replace(owner);
-        pending.offer = offer;
-        pending.draft = AskDraft::new(pending.ask.form.as_ref());
-        previous
+    /// typed elsewhere never travelled.
+    pub(crate) fn hand_session_ask_over(&mut self, session: Uuid, owner: i64, offer: Option<i64>) {
+        if let Some(pending) = self.session_mut(session).and_then(|found| found.ask.as_mut()) {
+            pending.remote_owner = Some(owner);
+            pending.offer = offer;
+            pending.draft = AskDraft::new(pending.ask.form.as_ref());
+        }
     }
 
     /// Empties session `session`'s ask slot without an outcome, for an ask that moves to another owner rather than

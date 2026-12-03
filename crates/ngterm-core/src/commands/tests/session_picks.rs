@@ -769,7 +769,7 @@ fn a_desktop_origins_replica_pick_is_refused_by_a_busy_window() {
 
 /// Upstream's `aViewerHoldsAPickWhileItsModalIsBusy` and the offer echo (#1023): an origin listing `offer.id` gets a
 /// pick queued behind a busy window instead of refused, and every reply about it echoes its hand-over's offer; a
-/// dismissal of an earlier offer leaves the newer copy up.
+/// dismissal under another owner leaves the copy up, and one without an offer, as upstream's, takes it down.
 #[test]
 fn an_origin_listing_offer_ids_gets_its_pick_held_and_every_reply_echoes_the_offer() {
     let mut viewer = super::viewer::viewer_built(false, |_| {});
@@ -786,11 +786,11 @@ fn an_origin_listing_offer_ids_gets_its_pick_held_and_every_reply_echoes_the_off
     viewer.frame(offered("K2", 2));
     assert!(viewer.sent("pick.rejected").is_empty(), "held behind the busy window");
 
-    viewer.frame(json!({"kind": "pick.dismiss", "pick": {"id": "K1", "owner": 4, "offer": 9}}));
+    viewer.frame(json!({"kind": "pick.dismiss", "pick": {"id": "K1", "owner": 5}}));
     assert_eq!(
         slot_pick(&viewer.fixture, window),
         Some("K1".to_owned()),
-        "another offer's dismissal"
+        "another owner's dismissal"
     );
     viewer.fixture.core.resolve_pick(window, "K1", picked_beta());
     viewer.fixture.core.commit();
@@ -810,4 +810,9 @@ fn an_origin_listing_offer_ids_gets_its_pick_held_and_every_reply_echoes_the_off
         viewer.sent("pick.resolve").last().unwrap()["pick"],
         json!({"id": "K2", "owner": 4, "offer": 2})
     );
+
+    viewer.frame(offered("K3", 3));
+    assert_eq!(slot_pick(&viewer.fixture, window), Some("K3".to_owned()));
+    viewer.frame(json!({"kind": "pick.dismiss", "pick": {"id": "K3", "owner": 4}}));
+    assert_eq!(slot_pick(&viewer.fixture, window), None, "a dismissal without an offer");
 }

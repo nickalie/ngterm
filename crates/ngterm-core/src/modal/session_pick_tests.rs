@@ -43,12 +43,12 @@ fn a_closing_window_detaches_its_replica_without_answering() {
     assert_eq!(modals.session_picks.take_outbox(), (Vec::new(), Vec::new()));
 }
 
-/// Upstream's `aStaleRefusalUnderTheSameOwnerLeavesTheNewerPick` and `aHeadlessHandbackWithNoWindowCancels`.
 /// A hand-over to viewer `owner` with no offer, as one to a viewer without `offer.id`.
 fn offered(owner: i64, follow: bool) -> PresentationPick {
     PresentationPick::new(&pick("any"), owner, follow)
 }
 
+/// Upstream's `aStaleRefusalUnderTheSameOwnerLeavesTheNewerPick` and `aHeadlessHandbackWithNoWindowCancels`.
 #[test]
 fn a_stale_refusal_leaves_the_newer_pick_and_a_handback_with_no_window_cancels() {
     let mut modals = Modals::default();

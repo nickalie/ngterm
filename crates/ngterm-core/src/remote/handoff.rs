@@ -147,7 +147,7 @@ impl Core {
                 let dismiss = Body::AskDismiss(PresentationAskRef {
                     id: ask.id.clone(),
                     owner,
-                    offer: ask.offer,
+                    offer: None,
                 });
                 self.remote.hub.send_to_owner(dismiss, owner);
             }
@@ -162,15 +162,14 @@ impl Core {
         let Some(window) = self.library().window_holding_session(session) else {
             return;
         };
-        let held = |core: &Self| {
-            core.library()
-                .store(window)
-                .and_then(|store| store.session(session))
-                .and_then(Session::ask)
-                .filter(|pending| pending.remote_owner == Some(owner))
-                .map(|pending| pending.ask.id.clone())
-        };
-        let Some(id) = held(self) else {
+        let Some(id) = self
+            .library()
+            .store(window)
+            .and_then(|store| store.session(session))
+            .and_then(Session::ask)
+            .filter(|pending| pending.remote_owner == Some(owner))
+            .map(|pending| pending.ask.id.clone())
+        else {
             return;
         };
         self.note_given_up(session, &id, owner);

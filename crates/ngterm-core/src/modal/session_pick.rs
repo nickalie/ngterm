@@ -384,14 +384,14 @@ impl Modals {
             Placement::Local(window) if self.slot_pick_is(window, id) => self.resolve_pick(window, cancelled),
             Placement::Local(_) | Placement::Unpresented => self.session_picks.finish(id, cancelled),
             Placement::Presenter { owner } => {
-                let (session, offer) = (entry.session, entry.offer);
+                let session = entry.session;
                 self.session_picks.finish(id, cancelled);
                 self.session_picks.dismissals.push((
                     session,
                     PresentationPickRef {
                         id: id.to_owned(),
                         owner,
-                        offer,
+                        offer: None,
                     },
                 ));
             }
@@ -469,19 +469,19 @@ impl Modals {
                 }
                 None
             }
-            Placement::Presenter { owner: previous } if previous != owner => Some((previous, entry.offer)),
+            Placement::Presenter { owner: previous } if previous != owner => Some(previous),
             Placement::Presenter { .. } | Placement::Unpresented => return None,
         };
         let entry = self.session_picks.entries.get_mut(&id)?;
         entry.placement = Placement::Presenter { owner };
         entry.offer = offer;
-        if let Some((previous, offer)) = left {
+        if let Some(previous) = left {
             self.session_picks.dismissals.push((
                 session,
                 PresentationPickRef {
                     id,
                     owner: previous,
-                    offer,
+                    offer: None,
                 },
             ));
         }
@@ -489,14 +489,14 @@ impl Modals {
     }
 
     /// Moves `session`'s pick viewer `owner` shows into window `window`'s slot here, and that viewer is told to take
-    /// its copy down (upstream's `moveHome`). The pick's id and whether the viewer echoed no offers; `None` when the
-    /// slot is taken and the pick stays with the viewer.
-    pub(crate) fn move_session_pick_home(&mut self, session: Uuid, owner: i64, window: Uuid) -> Option<(String, bool)> {
+    /// its copy down (upstream's `moveHome`). The pick's id; `None` when the slot is taken and the pick stays with the
+    /// viewer.
+    pub(crate) fn move_session_pick_home(&mut self, session: Uuid, owner: i64, window: Uuid) -> Option<String> {
         let (id, entry) = self.session_picks.entry_of(session)?;
         if entry.placement != (Placement::Presenter { owner }) {
             return None;
         }
-        let (id, pick, offer) = (id.clone(), entry.pick.clone(), entry.offer);
+        let (id, pick) = (id.clone(), entry.pick.clone());
         self.open_pick(window, pick).ok()?;
         let entry = self.session_picks.entries.get_mut(&id)?;
         entry.placement = Placement::Local(window);
@@ -507,10 +507,10 @@ impl Modals {
             PresentationPickRef {
                 id: id.clone(),
                 owner,
-                offer,
+                offer: None,
             },
         ));
-        Some((id, offer.is_none()))
+        Some(id)
     }
 
     /// Settles everything bound to `session` once it left its store: its own pick is cancelled, and a replica is taken
@@ -572,9 +572,7 @@ impl Modals {
     /// Takes the replica `reference` names down without answering, once its origin ended the pick. One under another
     /// owner, or no longer shown, changes nothing.
     pub(crate) fn dismiss_replica_pick(&mut self, reference: &PresentationPickRef, session: Uuid) {
-        let named = |replica: &Replica| {
-            replica.session == session && replica.owner == reference.owner && replica.offer == reference.offer
-        };
+        let named = |replica: &Replica| replica.session == session && replica.owner == reference.owner;
         self.session_picks
             .queued
             .retain(|(request, replica)| request.id != reference.id || !named(replica));

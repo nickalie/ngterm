@@ -841,9 +841,9 @@ impl Core {
 
     /// Shows an ask the origin handed over (upstream's `showReplicaAsk` and `presentReplicaAsk`): over the mapped pane or
     /// the session, a GUI one only on a target shown on screen and a pane one only over a pane laid out, as the local
-    /// rule, unless the origin takes held dialogs ([`Core::origin_takes_held_dialogs`]): there it waits hidden until its
-    /// row or pane shows. It carries its form and cancel role and a draft of its own here. False when it cannot be
-    /// shown, which the caller reports as a refusal.
+    /// rule, unless the origin takes held dialogs ([`Core::origin_takes_held_dialogs`], for a pane only one that lists
+    /// `offer.id`): there it waits hidden until its row or pane shows. It carries its form and cancel role and a draft
+    /// of its own here. False when it cannot be shown, which the caller reports as a refusal.
     fn show_replica_ask(&mut self, ask: &PresentationAsk, session: Uuid) -> bool {
         let Some(window) = self.library().window_holding_session(session) else {
             return false;
@@ -857,12 +857,15 @@ impl Core {
         else {
             return false;
         };
+        // a pane not laid out here waits only for an origin that numbers hand-overs; the GUI rule also takes a headless
+        // one (upstream's `originSupports(offerIdentityKind)` and `originHoldsWork`)
+        let pane_waits = self.origin_speaks(session, super::hub::OFFER_ID_KIND);
         let holds = self.origin_takes_held_dialogs(session);
         let mut pane_identity = None;
         if ask.pane.is_some() {
             let Some(role) = found
                 .local_pane(ask.pane.as_ref())
-                .filter(|role| holds || found.renders_overlay_pane(*role))
+                .filter(|role| pane_waits || found.renders_overlay_pane(*role))
             else {
                 return false;
             };
@@ -933,16 +936,15 @@ impl Core {
     }
 
     /// Takes a replica down without answering it, once its origin ended the ask or moved it (upstream's
-    /// `dismissReplicaAsk`); a dismissal of an earlier hand-over leaves a newer one up.
+    /// `dismissReplicaAsk`). Like upstream's, a dismissal names no hand-over.
     fn dismiss_replica_ask(&mut self, reference: &PresentationAskRef, session: Uuid) {
         let Some(store) = self.library_mut().store_for_session_mut(session) else {
             return;
         };
-        let replica = store.session(session).and_then(Session::ask).is_some_and(|pending| {
-            pending.replica == Some(reference.owner)
-                && pending.ask.id == reference.id
-                && pending.offer == reference.offer
-        });
+        let replica = store
+            .session(session)
+            .and_then(Session::ask)
+            .is_some_and(|pending| pending.replica == Some(reference.owner) && pending.ask.id == reference.id);
         if replica {
             store.release_session_ask(session);
         }

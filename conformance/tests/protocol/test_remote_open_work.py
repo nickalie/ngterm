@@ -96,7 +96,7 @@ def test_an_open_ask_moves_to_the_viewer_that_takes_its_panes_lead(live):
                 moved = wait_frame(second.read, "ask.request", second.send)["ask"]
                 assert moved["id"] == ask_id and moved["offer"] != handed["offer"], (handed, moved)
                 dismissed = wait_frame(first.read, "ask.dismiss", first.send)["ask"]
-                assert dismissed == {"id": ask_id, "owner": handed["owner"], "offer": handed["offer"]}
+                assert dismissed == {"id": ask_id, "owner": handed["owner"]}, dismissed
 
                 _answer(first, first_gen, handed)
                 # the origin reads a stream's frames in order: the ack comes after it took the stale answer

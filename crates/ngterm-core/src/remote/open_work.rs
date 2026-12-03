@@ -209,30 +209,29 @@ impl Core {
         }
     }
 
-    /// Hands `session`'s ask, drawn or held here, to viewer `owner` under a fresh offer (upstream's `offerAsk`); false
-    /// when there is none, or that viewer cannot show it and the ask stays where it is.
-    pub(crate) fn offer_ask_to(&mut self, session: Uuid, owner: i64) -> bool {
+    /// Hands `session`'s ask, drawn or held here, to viewer `owner` under a fresh offer (upstream's `offerAsk`); with
+    /// none, or when that viewer cannot show it, the ask stays where it is.
+    pub(crate) fn offer_ask_to(&mut self, session: Uuid, owner: i64) {
         let Some(pending) = self
             .presented_session(session)
             .and_then(Session::ask)
             .filter(|pending| pending.remote_owner.is_none() && pending.replica.is_none())
         else {
-            return false;
+            return;
         };
         let (ask, pane) = (pending.ask.clone(), pending.pane_identity);
         if !self.takes_held_work(owner) || !self.may_hand_over(session, &ask.id, owner) {
-            return false;
+            return;
         }
         let mut request = PresentationAsk::new(&ask, pane.map(PresentationPane::Identity), owner);
         if !super::handoff::presenter_can_show(&self.remote.hub, &request, owner) {
-            return false;
+            return;
         }
         request.offer = self.remote.hub.new_offer(owner);
         if let Some(store) = self.library_mut().store_for_session_mut(session) {
             store.hand_session_ask_over(session, owner, request.offer);
         }
         self.remote.hub.send_to_owner(Body::AskRequest(request), owner);
-        true
     }
 
     /// Hands `session`'s ask from the viewer presenting it to viewer `owner`, then takes the old copy down (upstream's
@@ -241,7 +240,7 @@ impl Core {
         let Some(pending) = self.presented_session(session).and_then(Session::ask) else {
             return false;
         };
-        let (ask, pane, previous_offer) = (pending.ask.clone(), pending.pane_identity, pending.offer);
+        let (ask, pane) = (pending.ask.clone(), pending.pane_identity);
         let Some(previous) = pending.remote_owner.filter(|previous| *previous != owner) else {
             return false;
         };
@@ -262,7 +261,7 @@ impl Core {
         let dismiss = Body::AskDismiss(PresentationAskRef {
             id: ask.id,
             owner: previous,
-            offer: previous_offer,
+            offer: None,
         });
         self.remote.hub.send_to_owner(dismiss, previous);
         true
@@ -274,7 +273,7 @@ impl Core {
         let Some(pending) = self.presented_session(session).and_then(Session::ask) else {
             return;
         };
-        let (id, offer) = (pending.ask.id.clone(), pending.offer);
+        let id = pending.ask.id.clone();
         let Some(owner) = pending.remote_owner else {
             return;
         };
@@ -282,7 +281,7 @@ impl Core {
         if let Some(store) = self.library_mut().store_for_session_mut(session) {
             store.take_session_ask_back(session, owner);
         }
-        let dismiss = Body::AskDismiss(PresentationAskRef { id, owner, offer });
+        let dismiss = Body::AskDismiss(PresentationAskRef { id, owner, offer: None });
         self.remote.hub.send_to_owner(dismiss, owner);
     }
 
@@ -302,7 +301,7 @@ impl Core {
         let Some(owner) = pending.remote_owner else {
             return;
         };
-        let (id, offer) = (pending.ask.id.clone(), pending.offer);
+        let id = pending.ask.id.clone();
         let local = pending.ask.anchored(Some(AskAnchor {
             session,
             pane: found.ask_target_pane(),
@@ -316,7 +315,7 @@ impl Core {
             store.release_session_ask(session);
         }
         self.modals.reassign_ask(&id, AskOwner::Window(window));
-        let dismiss = Body::AskDismiss(PresentationAskRef { id, owner, offer });
+        let dismiss = Body::AskDismiss(PresentationAskRef { id, owner, offer: None });
         self.remote.hub.send_to_owner(dismiss, owner);
     }
 
@@ -358,7 +357,6 @@ impl Core {
             return;
         };
         if !self.takes_work_from_holder(next)
-            || !self.takes_held_work(next)
             || self.modals.expired(&shown.id)
             || !self.may_hand_over(session, &shown.id, next)
         {
@@ -406,7 +404,7 @@ impl Core {
                     let Some(window) = self.library().window_holding_session(session) else {
                         return;
                     };
-                    if let Some((id, _)) = self.modals.move_session_pick_home(session, owner, window) {
+                    if let Some(id) = self.modals.move_session_pick_home(session, owner, window) {
                         self.note_given_up(session, &id, owner);
                     }
                 }
