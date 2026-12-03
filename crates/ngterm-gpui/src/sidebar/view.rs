@@ -760,18 +760,20 @@ fn leading_icon(row: &SidebarRow, color: Hsla) -> gpui_kit::Stateful<gpui_kit::D
 /// How far a row's content is indented: a level per nesting (the density's step), the workspace row's disclosure
 /// taking its first. With the workspace chevrons hidden (upstream's `reservesDisclosureColumn` false, #909) the
 /// workspace row drops that strip and starts at the edge, and the nested rows shift left by it, stopping short of a
-/// disclosure's width so a companion parent's still fits whole ahead of its glyph at either density.
+/// disclosure's width so a companion parent's still fits whole ahead of its glyph at either density. A top-level
+/// session in a tree starts one disclosure in, so a parent's triangle fits inside its pill ahead of its glyph
+/// (upstream's `rootBlockShift`): left of a workspace's sessions, or level with them while the chevrons are hidden.
 pub(super) fn row_lead(row: &SidebarRow, look: &Look) -> f32 {
     let indent = look.metrics().nested_indent;
     let shift = if look.chevrons { 0.0 } else { indent - DISCLOSURE };
+    #[expect(clippy::cast_precision_loss, reason = "a depth is at most 2")]
+    let levels = row.depth() as f32;
     match row.kind {
         RowKind::Workspace { .. } if !look.chevrons => 0.0,
         RowKind::Workspace { .. } => indent,
-        RowKind::Session { .. } => match row.depth() {
-            0 => 0.0,
-            1 => indent - shift,
-            _ => 2.0 * indent - shift,
-        },
+        RowKind::Session { nested: false, .. } if look.flat => 0.0,
+        RowKind::Session { nested: false, .. } => DISCLOSURE + levels * indent,
+        RowKind::Session { .. } => levels * indent - shift,
     }
 }
 

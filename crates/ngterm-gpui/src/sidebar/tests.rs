@@ -2390,8 +2390,9 @@ fn hidden_chevrons_start_workspace_rows_at_the_edge_and_keep_a_parents_disclosur
             "{density:?}: the disclosure's strip"
         );
         assert_eq!(lead_of(&workspace, &hidden), edge, "{density:?}: at the edge");
+        let flat_list = Look { flat: true, ..hidden };
         assert_eq!(
-            lead_of(&flat, &hidden),
+            lead_of(&flat, &flat_list),
             edge,
             "{density:?}: a flat row never had the strip"
         );
@@ -2419,6 +2420,51 @@ fn hidden_chevrons_start_workspace_rows_at_the_edge_and_keep_a_parents_disclosur
     };
     assert!(!Look::of(crate::chrome::default_colors(), &settings).chevrons);
     assert!(Look::default().chevrons);
+}
+
+/// A top-level row (upstream's root block, #1069) leaves its parent's disclosure room inside the pill: left of a
+/// workspace's sessions with the chevrons shown at the default density, level with them while hidden, and its companion
+/// one level in.
+#[test]
+fn a_top_level_row_leaves_its_disclosure_room_and_indents_its_companion_one_level() {
+    use ngterm_core::persist::settings::SidebarDensity;
+    use view::row_lead;
+    let top_level = |group| {
+        let mut row = session_row(Uuid::new_v4(), false);
+        row.kind = RowKind::Session {
+            workspace: Uuid::nil(),
+            nested: false,
+            selected: false,
+            group,
+        };
+        row
+    };
+    let named = session_row(Uuid::new_v4(), false);
+    let (plain, companion) = (
+        top_level(RowGroup::Plain),
+        top_level(RowGroup::Companion { nested: true }),
+    );
+    for density in [SidebarDensity::Default, SidebarDensity::Compact] {
+        let shown = Look {
+            density,
+            ..Look::default()
+        };
+        let hidden = Look {
+            chevrons: false,
+            ..shown
+        };
+        let lead_of = |row: &SidebarRow, look: &Look| px(row_lead(row, look));
+        let indent = px(shown.metrics().nested_indent);
+        assert_eq!(lead_of(&plain, &shown), px(look::DISCLOSURE), "{density:?}");
+        // the compact step is a disclosure wide, so only the default density has room to set the rows apart
+        if density == SidebarDensity::Default {
+            assert!(lead_of(&plain, &shown) < lead_of(&named, &shown), "unindented");
+        }
+        assert_eq!(lead_of(&plain, &hidden), lead_of(&named, &hidden), "{density:?}");
+        for look in [&shown, &hidden] {
+            assert_eq!(lead_of(&companion, look) - lead_of(&plain, look), indent, "{density:?}");
+        }
+    }
 }
 
 /// Upstream's `testTogglingChevronsOnAMountedSidebarReappliesTheLayoutBothWays`: hiding the chevrons drops every

@@ -10,7 +10,9 @@ use gpui_kit::component::menu::{PopupMenu, PopupMenuItem};
 use gpui_kit::{
     Context, ElementId, IntoElement as _, ParentElement as _, SharedString, Styled as _, Text, Window, div, px,
 };
-use ngterm_core::model::{MoveTree, SessionContent, SidebarTint, TintChoice, TintColor, TintParts, TintValue};
+use ngterm_core::model::{
+    MoveTree, ROOT_LABEL, SessionContent, SidebarTint, TintChoice, TintColor, TintParts, TintValue,
+};
 use ngterm_core::remote::catalog::{RemoteWindowFacts, WorkspaceFlags};
 use uuid::Uuid;
 
@@ -59,8 +61,10 @@ pub struct MenuContext {
     /// The multi-selection in visible order (empty unless it holds the selected session).
     pub selection: Vec<Uuid>,
     pub sessions: HashMap<Uuid, SessionFacts>,
-    /// Every workspace in tree order.
+    /// Every workspace in display order, the root first under its label.
     pub workspaces: Vec<WorkspaceFacts>,
+    /// The root container of top-level sessions; `None` in a remote window whose server predates them.
+    pub root: Option<Uuid>,
     pub can_remove_workspace: bool,
     /// The tree as a move sees it: Move to offers only the workspaces a workspace move takes, Move Under only the
     /// parents a companion move takes.
@@ -113,6 +117,11 @@ impl MenuContext {
 
     fn remote_window(&self) -> bool {
         self.remote.is_some()
+    }
+
+    /// A remote window whose server predates top-level sessions, which has no root to move into or focus.
+    fn lacks_root(&self) -> bool {
+        self.remote_window() && self.root.is_none()
     }
 
     /// Flag and tint are the server's and it cannot be asked now (upstream's `marksBlocked`).
@@ -256,6 +265,14 @@ pub fn session_menu(context: &MenuContext, clicked: Uuid, reveal_enabled: impl F
     if single {
         menu.extend(move_under_submenu(context, clicked));
     }
+    if let Some(root) = context.root.filter(|root| {
+        context
+            .sessions
+            .get(&clicked)
+            .is_some_and(|facts| facts.workspace == *root)
+    }) {
+        menu.extend(root_focus_items(context, root));
+    }
     let all_flagged = !facts.is_empty() && facts.iter().all(|facts| facts.flagged);
     let flag = match (single, all_flagged) {
         (true, true) => "Unflag",
@@ -340,28 +357,75 @@ fn remote_host<'a>(facts: &[&'a SessionFacts]) -> Option<&'a str> {
     facts.first().and_then(|facts| facts.remote_host.as_deref())
 }
 
-/// Move to: the workspaces the targets are not all in and the store moves them to (upstream's `canMoveSessions`);
-/// `None` when there is none.
+/// A top-level row's focus pair for the root, which has no row of its own (upstream's `addRootFocusItems`), set apart.
+fn root_focus_items(context: &MenuContext, root: Uuid) -> [MenuEntry; 4] {
+    let facts = context.workspace(root);
+    let focused = facts.is_some_and(|facts| facts.sole_focus);
+    let member = facts.is_some_and(|facts| facts.focus_member);
+    [
+        MenuEntry::Separator,
+        MenuEntry::Item(MenuItem::new(
+            if focused {
+                format!("Unfocus {ROOT_LABEL}")
+            } else {
+                format!("Focus {ROOT_LABEL}")
+            },
+            MenuAction::ToggleFocus(root),
+        )),
+        MenuEntry::Item(MenuItem::new(
+            if member {
+                format!("Remove {ROOT_LABEL} from Focus")
+            } else {
+                format!("Add {ROOT_LABEL} to Focus")
+            },
+            MenuAction::FocusMembership {
+                workspace: root,
+                member: !member,
+            },
+        )),
+        MenuEntry::Separator,
+    ]
+}
+
+/// Move to: the workspaces the targets are not all in and the store moves them to (upstream's `canMoveSessions`), the
+/// top-level sessions first; `None` when there is none. A server predating top-level sessions lists them disabled for
+/// a top-level target, which they would otherwise take.
 fn move_to_submenu(context: &MenuContext, facts: &[&SessionFacts], targets: &[Uuid]) -> Option<MenuEntry> {
-    let destinations: Vec<MenuEntry> = context
-        .workspaces
-        .iter()
-        .filter(|workspace| {
-            facts.iter().any(|facts| facts.workspace != workspace.id)
-                && context.moves.can_move_sessions(targets, workspace.id, None)
+    let unavailable = (context.lacks_root() && facts.iter().any(|facts| facts.parent.is_none())).then(|| {
+        MenuEntry::Item(MenuItem {
+            enabled: false,
+            ..MenuItem::new(
+                ROOT_LABEL,
+                MenuAction::MoveTo {
+                    sessions: Vec::new(),
+                    workspace: Uuid::nil(),
+                },
+            )
         })
-        .map(|workspace| {
-            MenuEntry::Item(MenuItem {
-                enabled: !context.server_blocked(),
-                ..MenuItem::new(
-                    workspace.name.clone(),
-                    MenuAction::MoveTo {
-                        sessions: targets.to_vec(),
-                        workspace: workspace.id,
-                    },
-                )
-            })
-        })
+    });
+    let destinations: Vec<MenuEntry> = unavailable
+        .into_iter()
+        .chain(
+            context
+                .workspaces
+                .iter()
+                .filter(|workspace| {
+                    facts.iter().any(|facts| facts.workspace != workspace.id)
+                        && context.moves.can_move_sessions(targets, workspace.id, None)
+                })
+                .map(|workspace| {
+                    MenuEntry::Item(MenuItem {
+                        enabled: !context.server_blocked(),
+                        ..MenuItem::new(
+                            workspace.name.clone(),
+                            MenuAction::MoveTo {
+                                sessions: targets.to_vec(),
+                                workspace: workspace.id,
+                            },
+                        )
+                    })
+                }),
+        )
         .collect();
     (!destinations.is_empty()).then(|| MenuEntry::Submenu {
         label: "Move to".to_owned(),
@@ -375,7 +439,12 @@ fn move_to_submenu(context: &MenuContext, facts: &[&SessionFacts], targets: &[Uu
 fn move_under_submenu(context: &MenuContext, companion: Uuid) -> Option<MenuEntry> {
     let current = context.moves.parent(companion)?;
     let mut items = Vec::new();
-    for (workspace, rows) in &context.moves.workspaces {
+    // in display order, the top-level sessions first
+    let shown = context
+        .workspaces
+        .iter()
+        .filter_map(|facts| context.moves.workspaces.iter().find(|(id, _)| *id == facts.id));
+    for (workspace, rows) in shown {
         let parents: Vec<MenuEntry> = rows
             .iter()
             .filter(|(id, parent)| {
@@ -674,6 +743,7 @@ mod tests {
             selection: Vec::new(),
             sessions: HashMap::from([(a, facts("a", one)), (b, facts("b", one)), (c, facts("c", two))]),
             workspaces: vec![workspace(one, "one", 2), workspace(two, "two", 1)],
+            root: None,
             can_remove_workspace: true,
             moves: MoveTree {
                 workspaces: vec![(one, vec![(a, None), (b, None)]), (two, vec![(c, None)])],
@@ -717,7 +787,7 @@ mod tests {
                 "New Companion",
                 "(Convert to Companion)",
                 "-",
-                "Move to [1]",
+                "Move to [2]",
                 "Flag",
                 "Tint [18]",
                 "Reveal in Files",
@@ -730,19 +800,24 @@ mod tests {
             labels(&menu)[2..7],
             ["(Rename)", "Copy Name", "(Duplicate Session)", "-", "(New Companion)"]
         );
-        assert!(menu.contains(&MenuEntry::Submenu {
-            label: "Move to".into(),
-            items: vec![MenuEntry::Item(MenuItem {
-                enabled: false,
-                ..MenuItem::new(
-                    "two",
-                    MenuAction::MoveTo {
-                        sessions: vec![a],
-                        workspace: two
-                    }
-                )
-            })],
-        }));
+        let move_to = menu.iter().find_map(|entry| match entry {
+            MenuEntry::Submenu { label, items } if label == "Move to" => Some(items),
+            _ => None,
+        });
+        assert_eq!(
+            move_to.map(|items| labels(items)),
+            Some(vec!["(Top-Level Sessions)".to_owned(), "(two)".to_owned()])
+        );
+        assert!(move_to.unwrap().contains(&MenuEntry::Item(MenuItem {
+            enabled: false,
+            ..MenuItem::new(
+                "two",
+                MenuAction::MoveTo {
+                    sessions: vec![a],
+                    workspace: two
+                }
+            )
+        })));
         assert!(
             labels(&menu).contains(&"Close Session".to_owned()),
             "a detach needs no server"
@@ -992,6 +1067,128 @@ mod tests {
         // a parent selected with its companion carries the group
         context.selection = vec![a, b];
         assert!(has_move_to(&context, b));
+    }
+
+    /// [`context`] with a root, first in display order, holding parent t (companion h) and s.
+    fn rooted_context() -> (MenuContext, Uuid, [Uuid; 3], [Uuid; 3]) {
+        let (mut context, [one, two], [a, b, c]) = context();
+        let root = Uuid::new_v4();
+        let [top, helper, second] = [Uuid::new_v4(), Uuid::new_v4(), Uuid::new_v4()];
+        for (id, name, parent) in [
+            (top, "top", None),
+            (helper, "helper", Some(top)),
+            (second, "second", None),
+        ] {
+            let mut facts = context.sessions[&a].clone();
+            facts.name = name.to_owned();
+            facts.workspace = root;
+            facts.parent = parent;
+            context.sessions.insert(id, facts);
+        }
+        let mut root_facts = context.workspaces[0].clone();
+        root_facts.id = root;
+        root_facts.name = ROOT_LABEL.to_owned();
+        root_facts.session_count = 3;
+        context.workspaces.insert(0, root_facts);
+        context.root = Some(root);
+        context.moves = MoveTree {
+            workspaces: vec![
+                (one, vec![(a, None), (b, None)]),
+                (two, vec![(c, None)]),
+                (root, vec![(top, None), (helper, Some(top)), (second, None)]),
+            ],
+            ..MoveTree::default()
+        };
+        (context, root, [top, helper, second], [a, b, c])
+    }
+
+    fn move_to(entries: &[MenuEntry]) -> Vec<String> {
+        entries
+            .iter()
+            .find_map(|entry| match entry {
+                MenuEntry::Submenu { label, items } if label == "Move to" => Some(labels(items)),
+                _ => None,
+            })
+            .unwrap_or_default()
+    }
+
+    /// Upstream's `testMoveToListsTopLevelSessionsFirstAndMovesANamedSessionIntoTheRoot` and
+    /// `testMoveToOnARootSessionOffersTheNamedWorkspacesOnly`.
+    #[test]
+    fn move_to_lists_the_top_level_sessions_first_and_a_top_level_row_the_named_workspaces() {
+        let (context, root, [_, _, s], [a, ..]) = rooted_context();
+        let menu = session_menu(&context, a, |_| true);
+        assert_eq!(move_to(&menu), ["Top-Level Sessions", "two"]);
+        assert!(menu.iter().any(|entry| matches!(entry, MenuEntry::Submenu { items, .. }
+            if items.first() == Some(&MenuEntry::Item(MenuItem::new(ROOT_LABEL, MenuAction::MoveTo { sessions: vec![a], workspace: root }))))));
+        assert_eq!(move_to(&session_menu(&context, s, |_| true)), ["one", "two"]);
+    }
+
+    /// Upstream's `testTheCompanionMoveMenuHeadsTheRootsParentsTopLevelSessions`.
+    #[test]
+    fn move_under_heads_the_top_level_parents_first() {
+        let (mut context, _, [t, _, s], [a, b, _]) = rooted_context();
+        if let Some((_, rows)) = context.moves.workspaces.first_mut() {
+            rows[1] = (b, Some(a));
+        }
+        context.sessions.get_mut(&b).unwrap().parent = Some(a);
+        let items = move_under(&session_menu(&context, b, |_| true)).unwrap().to_vec();
+        assert_eq!(
+            labels(&items)[..3],
+            ["# Top-Level Sessions".to_owned(), "top".to_owned(), "second".to_owned()]
+        );
+        assert!(items.contains(&MenuEntry::Item(MenuItem::new(
+            "top",
+            MenuAction::MoveUnder { session: b, parent: t }
+        ))));
+        assert!(items.contains(&MenuEntry::Item(MenuItem::new(
+            "second",
+            MenuAction::MoveUnder { session: b, parent: s }
+        ))));
+    }
+
+    /// Upstream's `testARootRowFocusesTheRootAndTogglesItsMembership` and
+    /// `testANamedSessionRowOffersNoTopLevelSessionsFocusItems`.
+    #[test]
+    fn a_top_level_row_offers_the_root_focus_pair_and_a_named_row_none() {
+        let (mut context, root, [t, h, _], [a, ..]) = rooted_context();
+        let titles = |context: &MenuContext, id| labels(&session_menu(context, id, |_| true));
+        for id in [t, h] {
+            let menu = session_menu(&context, id, |_| true);
+            assert!(menu.contains(&MenuEntry::Item(MenuItem::new(
+                "Focus Top-Level Sessions",
+                MenuAction::ToggleFocus(root)
+            ))));
+            assert!(menu.contains(&MenuEntry::Item(MenuItem::new(
+                "Add Top-Level Sessions to Focus",
+                MenuAction::FocusMembership {
+                    workspace: root,
+                    member: true
+                }
+            ))));
+        }
+        assert!(
+            !titles(&context, a)
+                .iter()
+                .any(|title| title.contains(ROOT_LABEL) && !title.starts_with("Move"))
+        );
+        context.workspaces[0].sole_focus = true;
+        context.workspaces[0].focus_member = true;
+        let menu = titles(&context, t);
+        assert!(menu.contains(&"Unfocus Top-Level Sessions".to_owned()), "{menu:?}");
+        assert!(
+            menu.contains(&"Remove Top-Level Sessions from Focus".to_owned()),
+            "{menu:?}"
+        );
+    }
+
+    /// Upstream's `testALoneCompanionInARootlessOwnerGetsNoMoveTo`.
+    #[test]
+    fn a_lone_companion_of_a_rootless_server_gets_no_move_to() {
+        let (mut context, [one, _], [a, b, _]) = remote_context(true);
+        context.moves.workspaces[0] = (one, vec![(a, None), (b, Some(a))]);
+        context.sessions.get_mut(&b).unwrap().parent = Some(a);
+        assert!(move_to(&session_menu(&context, b, |_| true)).is_empty());
     }
 
     fn move_under(entries: &[MenuEntry]) -> Option<&[MenuEntry]> {

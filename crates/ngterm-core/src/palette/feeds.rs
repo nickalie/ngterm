@@ -7,7 +7,7 @@ use uuid::Uuid;
 use super::{PaletteAction, PaletteEntry, PaletteMark, PaletteMode, PaletteShortcut};
 use crate::Core;
 use crate::keymap::{BuiltinAction, CustomCommand};
-use crate::model::{AppStore, TintColor, WindowLibrary};
+use crate::model::{AppStore, ROOT_LABEL, TintColor, WindowLibrary};
 use crate::palette_catalog::PaletteCommand;
 use crate::pane_env::uuid_string;
 use crate::theme::ThemeCatalog;
@@ -23,8 +23,30 @@ impl Core {
             PaletteMode::CustomCommands => self.custom_command_entries(None),
             PaletteMode::Attention => self.palette_attention(),
             PaletteMode::FlaggedEditor => self.frontmost_store().map(flagged_editor_entries).unwrap_or_default(),
-            PaletteMode::FocusEditor => self.frontmost_store().map(focus_editor_entries).unwrap_or_default(),
+            PaletteMode::FocusEditor => self.palette_focus_editor(),
         }
+    }
+
+    /// The focus editor's rows, headed by an inert Top-Level Sessions row in a remote window whose origin predates top-level
+    /// sessions and so has no root to focus.
+    fn palette_focus_editor(&self) -> Vec<PaletteEntry> {
+        let library = self.library();
+        let Some(window) = library.active_window_id() else {
+            return Vec::new();
+        };
+        let Some(store) = library.store(window) else {
+            return Vec::new();
+        };
+        let rows = focus_editor_entries(store);
+        if !library.is_remote_window(window) || store.root_workspace_id().is_some() {
+            return rows;
+        }
+        let unavailable = plain_entry(
+            "root-unavailable".to_owned(),
+            ROOT_LABEL.to_owned(),
+            PaletteAction::ToggleFocusMember(Uuid::nil()),
+        );
+        std::iter::once(unavailable).chain(rows).collect()
     }
 
     fn frontmost_store(&self) -> Option<&AppStore> {

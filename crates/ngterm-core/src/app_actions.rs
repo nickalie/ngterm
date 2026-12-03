@@ -570,6 +570,12 @@ impl Core {
             self.sidebar_act(window, SidebarAction::NewSessionInCurrent);
             return ActionEffect::Done;
         }
+        if action == BuiltinAction::NewRootSession {
+            if let Some(root) = self.library().store(window).and_then(AppStore::root_workspace_id) {
+                self.sidebar_act(window, SidebarAction::NewSession { workspace: root });
+            }
+            return ActionEffect::Done;
+        }
         if action == BuiltinAction::OpenDirectory {
             return self
                 .library()
@@ -1066,6 +1072,11 @@ fn store_facts(store: &AppStore, layout: FlaggedViewLayout) -> PaletteFacts {
         PaletteFacts::HAS_CURRENT_WORKSPACE,
         store.current_workspace_id().is_some(),
     );
+    facts.set(
+        PaletteFacts::ACTIVE_WORKSPACE_IS_ROOT,
+        store.is_current_workspace_root(),
+    );
+    facts.set(PaletteFacts::HAS_ROOT_WORKSPACE, store.root_workspace_id().is_some());
     facts
 }
 

@@ -73,7 +73,8 @@ pub struct RowSearch {
 pub enum RowKind {
     /// A workspace row, rendered open or folded.
     Workspace { expanded: bool },
-    /// A session row in `workspace`, `nested` under its workspace row (the trees) or not (the flat flagged list),
+    /// A session row in `workspace`, `nested` under its workspace row (the trees) or not (a top-level session, and the
+    /// flat flagged list),
     /// `selected` while it is in the sidebar selection, with its place in a companion group.
     Session {
         workspace: Uuid,
@@ -101,17 +102,23 @@ impl SidebarRow {
         matches!(self.kind, RowKind::Workspace { .. })
     }
 
-    /// How many levels the row is indented: a workspace row and a flat-list row none, a session under its workspace
-    /// one, a companion under its parent two.
+    /// How many levels the row is indented: a workspace row, a top-level session and a flat-list row none, a session
+    /// under its workspace and a companion under a top-level parent one, a companion under a workspace's parent two.
     #[must_use]
     pub fn depth(&self) -> usize {
+        let companion = self.group() == (RowGroup::Companion { nested: true });
         match self.kind {
-            RowKind::Workspace { .. } | RowKind::Session { nested: false, .. } => 0,
-            RowKind::Session {
-                group: RowGroup::Companion { nested: true },
-                ..
-            } => 2,
-            RowKind::Session { .. } => 1,
+            RowKind::Workspace { .. } => 0,
+            RowKind::Session { nested, .. } => usize::from(nested) + usize::from(companion),
+        }
+    }
+
+    /// The workspace a session row sits in; `None` for a workspace row.
+    #[must_use]
+    pub fn kind_workspace(&self) -> Option<Uuid> {
+        match self.kind {
+            RowKind::Session { workspace, .. } => Some(workspace),
+            RowKind::Workspace { .. } => None,
         }
     }
 
@@ -157,7 +164,7 @@ pub fn shown_flagged_layout(store: &AppStore, settings: &AppSettings) -> Option<
     (store.sidebar().mode == SidebarMode::Flagged).then(|| settings.effective_flagged_view_layout())
 }
 
-/// The workspace rows and their session rows, in store order: the focus filter's workspaces with all their sessions
+/// The workspace rows and their session rows, in display order (the root first): the focus filter's workspaces with all their sessions
 /// in the ordinary tree, every workspace holding a flagged session with only those in the flagged tree; under a search
 /// only the sessions it keeps, and only the workspaces holding one.
 fn workspace_projection<'a>(
@@ -169,7 +176,7 @@ fn workspace_projection<'a>(
     let workspaces = if tree {
         store.visible_workspaces()
     } else {
-        store.workspaces().iter().collect()
+        store.display_workspaces().collect()
     };
     workspaces
         .into_iter()
@@ -214,10 +221,15 @@ pub fn rows(store: &AppStore, open: &Open, settings: RowSettings<'_>) -> Vec<Sid
         .flatten();
     let mut rows = Vec::new();
     for (workspace, sessions) in workspace_projection(store, hits.as_ref()) {
+        // the root has no row of its own: its sessions are top-level rows above the workspace rows
+        if workspace.is_root() {
+            builder.session_rows(&sessions, false, &mut rows);
+            continue;
+        }
         let shown = open.workspaces.contains(&workspace.id()) || forced == Some(workspace.id()) || hits.is_some();
         rows.push(builder.workspace_row(workspace, &sessions, shown));
         if shown {
-            builder.session_rows(&sessions, &mut rows);
+            builder.session_rows(&sessions, true, &mut rows);
         }
     }
     rows
@@ -322,12 +334,12 @@ impl RowBuilder<'_> {
     /// A workspace's session rows under its open workspace row: in the ordinary tree each companion nests under the
     /// parent row it follows (upstream's `sessionNodes`), hidden while that parent is folded; the flagged tree lists
     /// them unindented.
-    fn session_rows(&self, sessions: &[&Session], rows: &mut Vec<SidebarRow>) {
+    fn session_rows(&self, sessions: &[&Session], nested: bool, rows: &mut Vec<SidebarRow>) {
         if self.store.sidebar().mode != SidebarMode::Tree {
             rows.extend(
                 sessions
                     .iter()
-                    .map(|session| self.session_row(session, true, RowGroup::of_flagged(session))),
+                    .map(|session| self.session_row(session, nested, RowGroup::of_flagged(session))),
             );
             return;
         }
@@ -357,7 +369,7 @@ impl RowBuilder<'_> {
                         .map_or(RowGroup::Plain, |expanded| RowGroup::Parent { expanded: *expanded })
                 }
             };
-            rows.push(self.session_row(session, true, group));
+            rows.push(self.session_row(session, nested, group));
         }
     }
 
@@ -646,19 +658,107 @@ mod tests {
             .collect()
     }
 
-    #[test]
-    fn the_top_level_sessions_show_first_under_their_label_once_they_hold_one() {
-        let (mut store, [one, two], _) = store();
-        let settings = AppSettings::default();
-        let mut expansion = Expansion::default();
-        let rows = built(&store, &mut expansion, &settings);
-        assert_eq!(rows[0].id, one, "an empty root shows no row");
+    /// [`store`] with top-level sessions: "top" with companion "helper", then "second".
+    fn rooted() -> (AppStore, Uuid, [Uuid; 3]) {
+        let (mut store, _, _) = store();
         let root = store.root_workspace_id().unwrap();
         let top = store.add_session(root, NewSession::at_cwd("/top")).unwrap();
-        let rows = built(&store, &mut expansion, &settings);
-        assert_eq!(shape(&rows)[..2], [(root, true), (top, false)]);
-        assert_eq!(rows[0].label, "Top-Level Sessions");
-        assert!(rows.iter().any(|row| row.id == two));
+        store.rename_session(top, "top");
+        let options = ngterm_core::model::CompanionOptions {
+            name: Some("helper".to_owned()),
+            ..ngterm_core::model::CompanionOptions::default()
+        };
+        let helper = store.add_companion(top, options, "/home/u").unwrap();
+        let second = store.add_session(root, NewSession::at_cwd("/second")).unwrap();
+        store.rename_session(second, "second");
+        (store, root, [top, helper, second])
+    }
+
+    #[test]
+    fn top_level_sessions_render_unindented_above_the_first_workspace_row() {
+        let (store, root, [top, helper, second]) = rooted();
+        let rows = built(&store, &mut Expansion::default(), &AppSettings::default());
+        assert!(rows.iter().all(|row| row.id != root), "the root has no row of its own");
+        assert_eq!(
+            shape(&rows)[..4],
+            [
+                (top, false),
+                (helper, false),
+                (second, false),
+                (store.workspaces()[0].id(), true)
+            ]
+        );
+        let depths: Vec<usize> = rows[..4].iter().map(SidebarRow::depth).collect();
+        assert_eq!(depths, [0, 1, 0, 0]);
+        assert_eq!(row(&rows, top).group(), RowGroup::Parent { expanded: true });
+        assert_eq!(row(&rows, top).label, "top");
+        let named = rows.iter().find(|row| row.is_workspace()).unwrap().id;
+        assert!(rows.iter().any(
+            |row| matches!(row.kind, RowKind::Session { workspace, .. } if workspace == named) && row.depth() == 1
+        ));
+    }
+
+    #[test]
+    fn an_empty_root_shows_no_row() {
+        let (store, _, _) = store();
+        let rows = built(&store, &mut Expansion::default(), &AppSettings::default());
+        assert!(rows[0].is_workspace());
+    }
+
+    #[test]
+    fn a_folded_top_level_parent_stays_folded_across_a_rebuild() {
+        let (mut store, _, [top, helper, _]) = rooted();
+        store.set_session_expanded(top, false);
+        let mut expansion = Expansion::default();
+        let settings = AppSettings::default();
+        for _ in 0..2 {
+            let rows = built(&store, &mut expansion, &settings);
+            assert_eq!(row(&rows, top).group(), RowGroup::Parent { expanded: false });
+            assert!(rows.iter().all(|row| row.id != helper));
+        }
+    }
+
+    #[test]
+    fn the_focus_filter_hides_top_level_sessions_unless_the_root_is_a_member() {
+        let (mut store, root, [top, ..]) = rooted();
+        let named = store.named_workspaces().next().unwrap().id();
+        store.set_focus_membership(named, true);
+        store.set_focus_enabled(true);
+        let settings = AppSettings::default();
+        let rows = built(&store, &mut Expansion::default(), &settings);
+        assert!(rows.iter().all(|row| row.id != top));
+        assert!(rows.iter().any(|row| row.id == named));
+        store.set_focus_membership(root, true);
+        let rows = built(&store, &mut Expansion::default(), &settings);
+        assert_eq!(rows[0].id, top);
+    }
+
+    #[test]
+    fn the_flagged_tree_lists_flagged_top_level_sessions_above_its_workspace_rows() {
+        let (mut store, _, [_, _, second]) = rooted();
+        let named = store.named_workspaces().next().unwrap().id();
+        let named_session = store.workspace(named).unwrap().sessions[0].id();
+        for id in [second, named_session] {
+            store.set_flag(true, id);
+        }
+        store.set_sidebar_mode(SidebarMode::Flagged);
+        let settings = AppSettings {
+            flagged_view_layout: Some("tree".to_owned()),
+            ..AppSettings::default()
+        };
+        let rows = built(&store, &mut Expansion::default(), &settings);
+        assert_eq!(shape(&rows), [(second, false), (named, true), (named_session, false)]);
+        assert_eq!(rows[0].depth(), 0);
+    }
+
+    #[test]
+    fn a_search_keeps_a_top_level_match_with_no_workspace_row() {
+        let (mut store, root, [_, _, second]) = rooted();
+        store.set_sidebar_search("second");
+        let rows = built(&store, &mut Expansion::default(), &AppSettings::default());
+        assert_eq!(shape(&rows), [(second, false)]);
+        assert!(rows.iter().all(|row| row.id != root));
+        assert_eq!(rows[0].search.matched, Some(0..6));
     }
 
     #[test]

@@ -3,6 +3,8 @@
 //! says so; what would make a shell or a row on this machine is refused.
 
 use super::*;
+use crate::app_actions::ActionOrigin;
+use crate::keymap::BuiltinAction;
 
 impl Remote {
     /// A connected remote window showing `sessions` in one workspace, `w`.
@@ -1358,4 +1360,68 @@ fn a_remote_workspace_drop_past_the_last_named_row_goes_to_the_bottom_beside_a_r
     assert_eq!(lines.len(), 1, "{lines:#?}");
     let expected = format!("workspace move --target {} --to bottom --op-id", wire(one));
     assert!(lines[0].contains(&expected), "{} lacks {expected}", lines[0]);
+}
+
+#[test]
+fn a_batch_move_to_the_servers_root_is_one_server_command() {
+    let (a, b, w, root) = (session("a"), session("b"), Uuid::new_v4(), Uuid::new_v4());
+    let mut remote = Remote::opened(&server_version());
+    remote.snapshot(snapshot(vec![
+        workspace(w, "w", vec![a.clone(), b.clone()]),
+        frames::CatalogWorkspace {
+            root: Some(true),
+            ..workspace(root, "", vec![])
+        },
+    ]));
+    let window = remote.window;
+    assert!(remote.fixture.core.sidebar_action(
+        window,
+        SidebarAction::MoveSessions {
+            sessions: vec![a.id(), b.id()],
+            workspace: root,
+        },
+    ));
+    remote.settle_actions();
+    let lines = remote.runner.operations();
+    assert_eq!(lines.len(), 1, "{lines:?}");
+    let batch = format!("session move --target {} --target {} ", wire(a.id()), wire(b.id()));
+    assert!(lines[0].contains(&batch), "{}", lines[0]);
+    assert!(lines[0].ends_with(&format!("-- {}", wire(root))), "{}", lines[0]);
+}
+
+#[test]
+fn new_top_level_session_asks_the_server_for_its_root_and_nothing_of_one_without() {
+    let (a, w, root) = (session("a"), Uuid::new_v4(), Uuid::new_v4());
+    let mut remote = Remote::opened(&server_version());
+    remote.snapshot(snapshot(vec![
+        workspace(w, "w", vec![a.clone()]),
+        frames::CatalogWorkspace {
+            root: Some(true),
+            ..workspace(root, "", vec![])
+        },
+    ]));
+    let window = remote.window;
+    remote.store_mut().select_session(Some(a.id()));
+    remote
+        .fixture
+        .core
+        .perform_builtin(ActionOrigin { window, quick: false }, BuiltinAction::NewRootSession);
+    remote.settle_actions();
+    let lines = remote.runner.operations();
+    assert_eq!(lines.len(), 1, "{lines:?}");
+    assert!(
+        lines[0].contains(&format!("session new --workspace {} ", wire(root))),
+        "{}",
+        lines[0]
+    );
+    assert_eq!(remote.rows(), vec![a.id()]);
+
+    let mut rootless = Remote::showing(w, vec![a.clone()]);
+    let window = rootless.window;
+    rootless
+        .fixture
+        .core
+        .perform_builtin(ActionOrigin { window, quick: false }, BuiltinAction::NewRootSession);
+    rootless.settle_actions();
+    assert!(rootless.runner.operations().is_empty());
 }

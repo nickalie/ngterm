@@ -65,6 +65,7 @@ const FILE: &[&[Item]] = &[
     ],
     &[
         Item::Row(PaletteCommand::NewSession),
+        Item::Row(PaletteCommand::NewRootSession),
         Item::Row(PaletteCommand::OpenDirectory),
         Item::Row(PaletteCommand::AttachRemote),
         Item::Row(PaletteCommand::NewRemoteSession),

@@ -128,6 +128,9 @@ pub struct DropContext {
     pub workspaces: Vec<(Uuid, usize)>,
     /// The root container, which a workspace drag never moves or counts.
     pub root: Option<Uuid>,
+    /// The ordinary tree lists the root's sessions (the focus filter does not hide it), so the gap above the first
+    /// workspace row drops into it.
+    pub root_shown: bool,
     pub view: DropView,
     /// The flat and plain lists' rows: the saved flagged order.
     pub flagged_order: Vec<Uuid>,
@@ -226,9 +229,14 @@ pub fn propose_sessions(
                 .parent(*id)
                 .is_some_and(|parent| !dragged.contains(&parent))
         });
-    let (target, child_index, highlight) = match row.kind {
-        RowKind::Workspace { .. } if orphans => return None,
-        RowKind::Workspace { .. } => (
+    let root_gap = root_gap(rows, spans, index, y, context).map(|root| SessionDropTarget::WorkspaceRow {
+        id: root,
+        session_count: context.session_count(root),
+    });
+    let (target, child_index, highlight) = match (row.kind, root_gap) {
+        (RowKind::Workspace { .. }, _) if orphans => return None,
+        (RowKind::Workspace { .. }, Some(root)) => (root, DropIndex::OnItem, Highlight::Above(index)),
+        (RowKind::Workspace { .. }, None) => (
             SessionDropTarget::WorkspaceRow {
                 id: row.id,
                 session_count: context.session_count(row.id),
@@ -236,7 +244,7 @@ pub fn propose_sessions(
             DropIndex::OnItem,
             Highlight::OnRow(index),
         ),
-        RowKind::Session { .. } => {
+        (RowKind::Session { .. }, _) => {
             let location = context.locations.get(&row.id)?;
             let target = SessionDropTarget::SessionRow {
                 workspace: location.workspace,
@@ -285,6 +293,17 @@ pub fn propose_sessions(
         },
         highlight,
     ))
+}
+
+/// The root, when `y` sits in the gap above the ordinary tree's first workspace row (row `index`, its top quarter): the
+/// end of the top-level sessions, which have no row of their own to drop on (upstream's `isRootGap`).
+fn root_gap(rows: &[SidebarRow], spans: &[RowSpan], index: usize, y: f64, context: &DropContext) -> Option<Uuid> {
+    let root = context
+        .root
+        .filter(|_| context.view == DropView::Tree && context.root_shown)?;
+    let first = rows.iter().position(SidebarRow::is_workspace)?;
+    let span = spans.get(index)?;
+    (index == first && y < span.top + span.height / 4.0).then_some(root)
 }
 
 /// A single companion dragged at `y` into another group of the ordinary tree; `None` for a drop in its own group, the
@@ -433,9 +452,16 @@ pub fn propose_directories(
     };
     let workspace =
         sidebar_drop::resolve_directory_workspace(mode, row_workspace, context.sole_focus, context.current_workspace)?;
+    // the root has no row: the top-level row the folders hover takes the highlight
     let highlight = rows
         .iter()
         .position(|row| row.is_workspace() && row.id == workspace)
+        .or_else(|| {
+            row_at(spans, y).filter(|index| {
+                rows.get(*index)
+                    .is_some_and(|row| row.kind_workspace() == Some(workspace))
+            })
+        })
         .map(Highlight::OnRow);
     Some((Proposal::Directories { workspace }, highlight))
 }
@@ -550,6 +576,7 @@ mod tests {
             sole_focus: None,
             current_workspace: Some(one),
             root: None,
+            root_shown: false,
         };
         (rows, spans, context, [one, two], [a, b, c])
     }

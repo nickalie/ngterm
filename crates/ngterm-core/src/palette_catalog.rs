@@ -14,7 +14,7 @@ bitflags! {
     /// The yes/no UI facts behind [`PaletteCommand::is_visible`] and [`PaletteCommand::is_enabled`] (upstream's
     /// `PaletteContext` booleans).
     #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Default)]
-    pub struct PaletteFacts: u32 {
+    pub struct PaletteFacts: u64 {
         const CAN_REMOVE_WORKSPACE = 1;
         const HAS_FLAGGED_SESSIONS = 1 << 1;
         /// The ordinary workspace tree, which workspace stepping keys on. Implies
@@ -72,6 +72,11 @@ bitflags! {
         const REMOTE_MARKS = 1 << 29;
         /// That window's server keeps a Recent Closed list, which Reopen Last Closed Item reopens from.
         const REMOTE_RECENT = 1 << 30;
+        /// New sessions land in the root, which no workspace-only command acts on (upstream's `activeWorkspaceIsRoot`).
+        const ACTIVE_WORKSPACE_IS_ROOT = 1 << 31;
+        /// The window has a root container, empty or not; a server window's catalog may mark none (upstream's
+        /// `hasRootWorkspace`).
+        const HAS_ROOT_WORKSPACE = 1 << 32;
     }
 }
 
@@ -133,6 +138,7 @@ impl PaletteContext {
 #[strum(serialize_all = "camelCase")]
 pub enum PaletteCommand {
     NewSession,
+    NewRootSession,
     NewWorkspace,
     OpenDirectory,
     RenameSession,
@@ -294,11 +300,14 @@ impl PaletteCommand {
             Self::ToggleOverlay => {
                 context.has(PaletteFacts::HAS_ACTIVE_SESSION | PaletteFacts::ACTIVE_SESSION_HAS_OVERLAY)
             }
-            Self::RenameWorkspace
-            | Self::FocusWorkspace
-            | Self::AddWorkspaceToFocus
-            | Self::ToggleWorkspaceCollapse
-            | Self::EditFocusedWorkspaces => context.has(PaletteFacts::HAS_CURRENT_WORKSPACE),
+            Self::RenameWorkspace | Self::ToggleWorkspaceCollapse => {
+                context.has(PaletteFacts::HAS_CURRENT_WORKSPACE) && !context.has(PaletteFacts::ACTIVE_WORKSPACE_IS_ROOT)
+            }
+            Self::DeleteWorkspace => !context.has(PaletteFacts::ACTIVE_WORKSPACE_IS_ROOT),
+            Self::FocusWorkspace | Self::AddWorkspaceToFocus | Self::EditFocusedWorkspaces => {
+                context.has(PaletteFacts::HAS_CURRENT_WORKSPACE)
+            }
+            Self::NewRootSession => context.has(PaletteFacts::HAS_ROOT_WORKSPACE),
             // any session will do: the editor lists them all, the selection need not be one
             Self::EditFlaggedSessions => context.has(PaletteFacts::HAS_SESSIONS),
             // a step needs somewhere to go, so a lone visible workspace disables rather than no-ops
@@ -322,6 +331,7 @@ impl PaletteCommand {
         matches!(
             self,
             Self::NewSession
+                | Self::NewRootSession
                 | Self::NewWorkspace
                 | Self::RenameSession
                 | Self::DuplicateSession
@@ -408,6 +418,10 @@ impl PaletteCommand {
             Self::ToggleWorkspaceCollapse if context.has(PaletteFacts::ACTIVE_WORKSPACE_COLLAPSED) => {
                 "Expand Workspace"
             }
+            Self::FocusWorkspace if context.has(PaletteFacts::ACTIVE_WORKSPACE_IS_ROOT) => "Focus Top-Level Sessions",
+            Self::AddWorkspaceToFocus if context.has(PaletteFacts::ACTIVE_WORKSPACE_IS_ROOT) => {
+                "Add Top-Level Sessions to Focus"
+            }
             Self::FocusLeftPane if top_bottom => "Focus Top Pane",
             Self::FocusRightPane if top_bottom => "Focus Bottom Pane",
             _ => self.title_default(),
@@ -419,6 +433,7 @@ impl PaletteCommand {
     pub fn title_default(self) -> &'static str {
         match self {
             Self::NewSession => "New Session",
+            Self::NewRootSession => "New Top-Level Session",
             Self::NewWorkspace => "New Workspace",
             Self::OpenDirectory => "Open Directory…",
             Self::RenameSession => "Rename Session",
@@ -492,6 +507,7 @@ impl PaletteCommand {
     pub fn builtin_action(self) -> Option<BuiltinAction> {
         Some(match self {
             Self::NewSession => BuiltinAction::NewSession,
+            Self::NewRootSession => BuiltinAction::NewRootSession,
             Self::NewWorkspace => BuiltinAction::NewWorkspace,
             Self::OpenDirectory => BuiltinAction::OpenDirectory,
             Self::RenameSession => BuiltinAction::RenameSession,
@@ -590,7 +606,8 @@ mod tests {
         .union(F::HAS_CURRENT_WORKSPACE)
         .union(F::HAS_REMOTES)
         .union(F::ACTIVE_SESSION_HAS_OVERLAY)
-        .union(F::HAS_SESSIONS);
+        .union(F::HAS_SESSIONS)
+        .union(F::HAS_ROOT_WORKSPACE);
 
     /// The commands whose menu item carries no modal term at all.
     const COVER_PROOF: [PaletteCommand; 8] = [
@@ -642,6 +659,7 @@ mod tests {
             titles,
             [
                 "New Session",
+                "New Top-Level Session",
                 "New Workspace",
                 "Open Directory…",
                 "Rename Session",
@@ -716,7 +734,7 @@ mod tests {
 
     #[test]
     fn catalog_has_the_expected_static_command_count() {
-        assert_eq!(PaletteCommand::all().count(), 66);
+        assert_eq!(PaletteCommand::all().count(), 67);
     }
 
     #[test]
@@ -879,6 +897,48 @@ mod tests {
             assert_eq!(
                 C::ReloadHooks.is_enabled(&context),
                 C::ReloadKeymap.is_enabled(&context)
+            );
+        }
+    }
+
+    #[test]
+    fn focus_titles_name_the_top_level_sessions_when_they_are_the_active_container() {
+        use PaletteCommand as C;
+        let root = ctx(F::ACTIVE_WORKSPACE_IS_ROOT);
+        assert_eq!(C::FocusWorkspace.title(&ctx(F::empty())), "Focus Workspace");
+        assert_eq!(C::FocusWorkspace.title(&root), "Focus Top-Level Sessions");
+        assert_eq!(C::AddWorkspaceToFocus.title(&ctx(F::empty())), "Add Workspace to Focus");
+        assert_eq!(C::AddWorkspaceToFocus.title(&root), "Add Top-Level Sessions to Focus");
+    }
+
+    #[test]
+    fn new_top_level_session_runs_only_in_a_window_with_a_root() {
+        let command = PaletteCommand::NewRootSession;
+        let remote = F::REMOTE_WINDOW | F::REMOTE_CONNECTED;
+        assert!(command.is_enabled(&ctx(F::HAS_CURRENT_WORKSPACE
+            | F::ACTIVE_WORKSPACE_IS_ROOT
+            | F::HAS_ROOT_WORKSPACE)));
+        assert!(!command.is_enabled(&ctx(F::HAS_CURRENT_WORKSPACE)));
+        assert!(command.is_enabled(&ctx(remote | F::HAS_ROOT_WORKSPACE)));
+        assert!(!command.is_enabled(&ctx(remote)));
+        assert!(!command.is_enabled(&ctx(F::REMOTE_WINDOW | F::HAS_ROOT_WORKSPACE)));
+        assert!(!command.is_enabled(&ctx(F::PICKER_ACTIVE | F::HAS_ROOT_WORKSPACE)));
+        assert_eq!(command.builtin_action(), Some(BuiltinAction::NewRootSession));
+        assert_eq!(
+            PaletteCommand::for_builtin(BuiltinAction::NewRootSession),
+            Some(command)
+        );
+    }
+
+    #[test]
+    fn workspace_only_commands_disable_on_the_root() {
+        use PaletteCommand as C;
+        let named = F::CAN_REMOVE_WORKSPACE | F::SIDEBAR_SHOWS_WORKSPACE_TREE | F::HAS_CURRENT_WORKSPACE;
+        for command in [C::DeleteWorkspace, C::RenameWorkspace, C::ToggleWorkspaceCollapse] {
+            assert!(command.is_enabled(&ctx(named)), "{command:?}");
+            assert!(
+                !command.is_enabled(&ctx(named | F::ACTIVE_WORKSPACE_IS_ROOT)),
+                "{command:?}"
             );
         }
     }

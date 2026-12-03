@@ -118,7 +118,7 @@ impl SidebarContext {
 fn menu_context(store: &AppStore, tint_placement: TintParts) -> MenuContext {
     let mut sessions = HashMap::new();
     let mut workspaces = Vec::new();
-    for workspace in store.workspaces() {
+    for workspace in store.display_workspaces() {
         for session in &workspace.sessions {
             sessions.insert(
                 session.id(),
@@ -151,6 +151,7 @@ fn menu_context(store: &AppStore, tint_placement: TintParts) -> MenuContext {
         selection: store.sidebar_selection_ids(),
         sessions,
         workspaces,
+        root: store.root_workspace_id(),
         can_remove_workspace: store.can_remove_workspace(),
         moves: MoveTree::of(store),
         tint_placement,
@@ -185,6 +186,7 @@ fn drop_context(store: &AppStore, settings: &AppSettings) -> DropContext {
             .map(|workspace| (workspace.id(), workspace.sessions.len()))
             .collect(),
         root: store.root_workspace_id(),
+        root_shown: view == DropView::Tree && store.visible_workspaces().iter().any(|workspace| workspace.is_root()),
         view,
         flagged_order: store.ordered_flagged_session_ids(),
         flagged_tree,
@@ -226,14 +228,19 @@ mod tests {
         assert!(context.footer.has_members && !context.footer.filter_on);
         assert!(context.footer.has_flagged && !context.empty_flagged);
         assert!(context.menu.sessions[&second].flagged);
-        assert_eq!(context.menu.workspaces[0].session_count, 2);
+        assert_eq!(
+            context.menu.workspaces[0].id,
+            store.root_workspace_id().unwrap(),
+            "the root first"
+        );
+        assert_eq!(context.menu.workspaces[1].session_count, 2);
         assert!(
-            !context.menu.workspaces[0].all_flagged,
+            !context.menu.workspaces[1].all_flagged,
             "one of its two sessions is flagged"
         );
         store.set_flag(true, first);
         let context = SidebarContext::take(store, &settings, TintParts::ICON);
-        assert!(context.menu.workspaces[0].all_flagged);
+        assert!(context.menu.workspaces[1].all_flagged);
         assert!(context.menu.can_remove_workspace, "the last named workspace can go");
         assert_eq!(context.drop.locations[&second].index, 1);
         assert_eq!(context.drop.current_workspace, Some(one));
@@ -262,7 +269,11 @@ mod tests {
         let mut expansion = Expansion::default();
         let open = expansion.sync(store, shown_flagged_layout(store, &settings)).clone();
         let rows = rows(store, &open, RowSettings { settings: &settings });
-        assert_eq!(rows.first().map(|row| row.id), Some(root));
+        assert!(
+            rows.first().is_some_and(|row| !row.is_workspace()),
+            "a top-level row first"
+        );
+        assert!(rows.iter().all(|row| row.id != root), "the root has no row");
         let spans: Vec<RowSpan> = (0..rows.len())
             .map(|index| RowSpan {
                 top: f64::from(u8::try_from(index).unwrap()) * 20.0,
@@ -296,14 +307,13 @@ mod tests {
         assert_eq!(drop(two, f64::from(u8::try_from(at(two)).unwrap()) * 20.0 + 5.0), None);
     }
     #[test]
-    fn a_session_dropped_on_the_root_row_lands_after_the_top_level_sessions() {
-        use super::super::drag::{Proposal, RowSpan, propose_sessions};
-        use super::super::rows::{Expansion, RowSettings, rows, shown_flagged_layout};
+    fn a_session_dropped_in_the_gap_above_the_first_workspace_row_lands_last_among_the_top_level_sessions() {
+        use super::super::drag::{Highlight, Proposal, RowSpan, propose_sessions};
+        use super::super::rows::{Expansion, RowSettings, SidebarRow, rows, shown_flagged_layout};
 
         let mut library = WindowLibrary::seeded("/home/u");
         let window = library.active_window_id().unwrap();
         let store = library.store_mut(window).unwrap();
-        store.ensure_root();
         let root = store.root_workspace_id().unwrap();
         let top = [
             store.add_session(root, NewSession::at_cwd("/a")).unwrap(),
@@ -316,7 +326,8 @@ mod tests {
         let mut expansion = Expansion::default();
         let open = expansion.sync(store, shown_flagged_layout(store, &settings)).clone();
         let rows = rows(store, &open, RowSettings { settings: &settings });
-        assert_eq!(rows.first().map(|row| row.id), Some(root));
+        let first_workspace = rows.iter().position(SidebarRow::is_workspace).unwrap();
+        assert_eq!(first_workspace, 3, "the three top-level rows come first");
         let spans: Vec<RowSpan> = (0..rows.len())
             .map(|index| RowSpan {
                 top: f64::from(u8::try_from(index).unwrap()) * 20.0,
@@ -324,31 +335,123 @@ mod tests {
             })
             .collect();
         let context = SidebarContext::take(store, &settings, TintParts::ICON);
-        let on_root = |dragged: Uuid| {
-            propose_sessions(&rows, &spans, 10.0, &[dragged], &context.drop).map(|(proposal, _)| proposal)
-        };
+        let gap = 3.0 * 20.0 + 2.0;
+        let drop = |dragged: Uuid, y: f64| propose_sessions(&rows, &spans, y, &[dragged], &context.drop);
 
         assert_eq!(
-            on_root(away),
-            Some(Proposal::Sessions {
-                sessions: vec![away],
-                workspace: root,
-                destination: 3
-            })
+            drop(away, gap),
+            Some((
+                Proposal::Sessions {
+                    sessions: vec![away],
+                    workspace: root,
+                    destination: 3
+                },
+                Highlight::Above(3)
+            ))
         );
         assert_eq!(
-            on_root(top[2]),
+            drop(top[2], gap),
             None,
             "the last top-level session is already at the end"
         );
         assert_eq!(
-            on_root(top[0]),
+            drop(top[0], gap).map(|(proposal, _)| proposal),
             Some(Proposal::Sessions {
                 sessions: vec![top[0]],
                 workspace: root,
                 destination: 2
             }),
             "the first moves to the end"
+        );
+        assert_eq!(
+            drop(top[0], 3.0 * 20.0 + 10.0).map(|(proposal, _)| proposal),
+            Some(Proposal::Sessions {
+                sessions: vec![top[0]],
+                workspace: named,
+                destination: 2
+            }),
+            "the middle of the workspace row is that workspace"
+        );
+        assert_eq!(
+            drop(away, 5.0).map(|(proposal, _)| proposal),
+            Some(Proposal::Sessions {
+                sessions: vec![away],
+                workspace: root,
+                destination: 0
+            }),
+            "the upper half of a top-level row is the gap before it"
+        );
+        assert_eq!(
+            drop(away, 15.0).map(|(proposal, _)| proposal),
+            Some(Proposal::Sessions {
+                sessions: vec![away],
+                workspace: root,
+                destination: 1
+            }),
+            "a drop on a top-level row joins the top-level sessions after it"
+        );
+    }
+    #[test]
+    fn the_gap_above_the_first_workspace_row_is_that_workspaces_while_the_focus_filter_hides_the_root() {
+        use super::super::drag::{Proposal, RowSpan, propose_sessions};
+        use super::super::rows::{Expansion, RowSettings, rows, shown_flagged_layout};
+
+        let mut library = WindowLibrary::seeded("/home/u");
+        let window = library.active_window_id().unwrap();
+        let store = library.store_mut(window).unwrap();
+        let named = store.named_workspaces().next().unwrap().id();
+        let away = store.sessions().next().unwrap().id();
+        let two = store.add_workspace("two");
+        store.set_focus_membership(two, true);
+        store.set_focus_membership(named, true);
+        store.set_focus_enabled(true);
+        let settings = AppSettings::default();
+        let open = Expansion::default()
+            .sync(store, shown_flagged_layout(store, &settings))
+            .clone();
+        let rows = rows(store, &open, RowSettings { settings: &settings });
+        let spans: Vec<RowSpan> = (0..rows.len())
+            .map(|index| RowSpan {
+                top: f64::from(u8::try_from(index).unwrap()) * 20.0,
+                height: 20.0,
+            })
+            .collect();
+        let context = SidebarContext::take(store, &settings, TintParts::ICON);
+        assert!(!context.drop.root_shown);
+        let proposal = propose_sessions(&rows, &spans, 2.0, &[away], &context.drop).map(|(proposal, _)| proposal);
+        assert!(
+            !matches!(proposal, Some(Proposal::Sessions { workspace, .. }) if Some(workspace) == store.root_workspace_id()),
+            "{proposal:?}"
+        );
+    }
+    #[test]
+    fn a_folder_dropped_on_a_top_level_row_opens_among_the_top_level_sessions() {
+        use super::super::drag::{Highlight, Proposal, RowSpan, propose_directories};
+        use super::super::rows::{Expansion, RowSettings, rows, shown_flagged_layout};
+
+        let mut library = WindowLibrary::seeded("/home/u");
+        let window = library.active_window_id().unwrap();
+        let store = library.store_mut(window).unwrap();
+        let root = store.root_workspace_id().unwrap();
+        let named = store.named_workspaces().next().unwrap().id();
+        store.add_session(root, NewSession::at_cwd("/top")).unwrap();
+        let selected = store.workspace(named).unwrap().sessions[0].id();
+        store.select_session(Some(selected));
+        let settings = AppSettings::default();
+        let open = Expansion::default()
+            .sync(store, shown_flagged_layout(store, &settings))
+            .clone();
+        let rows = rows(store, &open, RowSettings { settings: &settings });
+        let spans: Vec<RowSpan> = (0..rows.len())
+            .map(|index| RowSpan {
+                top: f64::from(u8::try_from(index).unwrap()) * 20.0,
+                height: 20.0,
+            })
+            .collect();
+        let context = SidebarContext::take(store, &settings, TintParts::ICON);
+        assert_eq!(
+            propose_directories(&rows, &spans, 10.0, &context.drop),
+            Some((Proposal::Directories { workspace: root }, Some(Highlight::OnRow(0))))
         );
     }
     #[test]

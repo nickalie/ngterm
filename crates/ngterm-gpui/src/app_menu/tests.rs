@@ -375,6 +375,39 @@ fn a_chosen_item_runs_through_the_core_in_its_window() {
 }
 
 #[test]
+fn file_new_top_level_session_follows_new_session_and_lands_selected_in_the_root() {
+    let (core, window) = seeded();
+    let menu = AppMenu::of(&core, window);
+    let mut all = Vec::new();
+    titles(&menu.menus[0].1, &mut all);
+    let at = all.iter().position(|title| title == "New Session").unwrap();
+    assert_eq!(all[at + 1], "New Top-Level Session");
+    let item = find(&menu, PaletteCommand::NewRootSession.id());
+    assert!(item.enabled);
+    assert_eq!(item.chord, None, "keyless");
+
+    let mut state = AppState::new(core);
+    state.menu_activated(window, Item::Row(PaletteCommand::NewRootSession));
+    let store = state.core.library().store(window).unwrap();
+    let root = store.root_workspace().unwrap();
+    assert_eq!(root.sessions.len(), 1);
+    assert_eq!(store.selected_session_id(), Some(root.sessions[0].id()));
+    assert!(store.is_current_workspace_root());
+    let menu = AppMenu::of(&state.core, window);
+    assert_eq!(
+        find(&menu, PaletteCommand::FocusWorkspace.id()).title,
+        "Focus Top-Level Sessions"
+    );
+    assert_eq!(
+        find(&menu, PaletteCommand::AddWorkspaceToFocus.id()).title,
+        "Add Top-Level Sessions to Focus"
+    );
+    for command in [PaletteCommand::RenameWorkspace, PaletteCommand::DeleteWorkspace] {
+        assert!(!find(&menu, command.id()).enabled, "{command:?} refuses the root");
+    }
+}
+
+#[test]
 fn reveal_in_files_reaches_the_frontend() {
     let dir = tempfile::tempdir().unwrap();
     let home = dir.path().to_str().unwrap();

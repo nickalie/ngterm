@@ -17,6 +17,7 @@ pub enum BuiltinAction {
     RenameWorkspace,
     DeleteWorkspace,
     NewSession,
+    NewRootSession,
     OpenDirectory,
     RenameSession,
     DuplicateSession,
@@ -94,12 +95,13 @@ mod tests {
     use super::*;
 
     #[test]
-    fn upstreams_fifty_eight_actions_then_this_builds_own() {
+    fn upstreams_fifty_nine_actions_then_this_builds_own() {
         let names: Vec<&str> = BuiltinAction::all().map(BuiltinAction::name).collect();
-        assert_eq!(names.len(), 59);
+        assert_eq!(names.len(), 60);
         assert_eq!(names[0], "new_window");
+        assert_eq!(names[8..10], ["new_session", "new_root_session"]);
         assert_eq!(
-            names[11..15],
+            names[12..16],
             [
                 "duplicate_session",
                 "new_companion",
@@ -108,7 +110,7 @@ mod tests {
             ]
         );
         assert_eq!(
-            names[52..56],
+            names[53..57],
             [
                 "attach_remote",
                 "open_remote_window",
@@ -117,7 +119,7 @@ mod tests {
             ]
         );
         assert_eq!(
-            names[56..],
+            names[57..],
             [
                 "edit_flagged_sessions",
                 "edit_focused_workspaces",
@@ -126,7 +128,7 @@ mod tests {
         );
         assert_eq!(BuiltinAction::ToggleOverlay.name(), "toggle_overlay");
         assert_eq!(
-            names[26], "toggle_overlay",
+            names[27], "toggle_overlay",
             "after toggle_terminal_zoom, as upstream declares it"
         );
         assert!(names.contains(&"toggle_horizontal_split"));

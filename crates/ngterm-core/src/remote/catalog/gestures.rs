@@ -48,13 +48,15 @@ impl Core {
             }
             SidebarAction::NewWorkspace => vec![RemoteOperation::new_workspace(None)],
             SidebarAction::DeleteWorkspace(workspace) => vec![RemoteOperation::DeleteWorkspace(workspace)],
-            SidebarAction::MoveSessions { sessions, workspace } => sessions
-                .into_iter()
-                .map(|session| RemoteOperation::MoveSession {
-                    session,
-                    to: RemoteSessionPlacement::Workspace(workspace),
-                })
-                .collect(),
+            // several rows go as one server command (upstream's `moveSessions` batch)
+            SidebarAction::MoveSessions { sessions, workspace } => {
+                let to = RemoteSessionPlacement::Workspace(workspace);
+                match sessions[..] {
+                    [session] => vec![RemoteOperation::MoveSession { session, to }],
+                    [] => Vec::new(),
+                    _ => vec![RemoteOperation::MoveSessions { sessions, to }],
+                }
+            }
             SidebarAction::CloseSessions(ids) => {
                 let roots = crate::commands::session::close_roots(store, &ids);
                 terminate_operations(roots, self.remote_close_is_undoable(window))
