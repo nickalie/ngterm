@@ -1,8 +1,10 @@
 """A remote window's ssh traffic shares ControlMaster connections (upstream's `SshConnectionPool`), against a real
 `ngterm-headless` (`remote_origin`, behind the harness's own sshd on loopback): its version probe, catalog stream,
 actions, rows' streams and pane attaches ride one master, whose control socket is under the pool root, and the window's
-close ends that master. An action whose master cannot come up is answered "no connection to HOST" and never sent; the
-next action once the host answers starts a new master and runs.
+close ends that master. The open's own ask of the host's origin (`version`, since 0.43.0) comes before the window and
+its pool, so it rides no master, as upstream's `ControlServer+RemoteCatalog` asks it. An action whose master cannot
+come up is answered "no connection to HOST" and never sent; the next action once the host answers starts a new master
+and runs.
 
 The test counts the window's ssh in the private ssh client's call log (`SshClient.calls`) and the TCP connections open
 through the proxy in front of the origin's sshd. Windows' OpenSSH shares no connections; the Windows build claims no
@@ -54,6 +56,11 @@ def _control_path(argv):
         if word.startswith(CONTROL_PATH):
             return word[len(CONTROL_PATH):]
     return None
+
+
+def _origin_ask(argv):
+    """Whether `argv` is the open's ask of the host's origin, which no master carries."""
+    return _control_path(argv) is None and "version" in argv[-1] and "ngtermctl" in argv[-1]
 
 
 def _pool_root():
@@ -123,7 +130,7 @@ def test_actions_and_pane_attaches_share_one_master_and_the_close_ends_it(
             for sid in (anchor, made)
         }
 
-        calls = remote_origin.client.invocations()
+        calls = [argv for argv in remote_origin.client.invocations() if not _origin_ask(argv)]
         paths = {_control_path(argv) for argv in calls}
         assert len(paths) == 1 and None not in paths, calls
         path = paths.pop()

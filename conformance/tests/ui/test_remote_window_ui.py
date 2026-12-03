@@ -159,6 +159,78 @@ def test_a_desktop_window_closed_on_its_host_shows_why(remote_origin, remote_vie
         assert_ok(origin.request("window.delete", shown))
 
 
+def _titles(ctl, **args):
+    return {entry["title"] for entry in assert_ok(ctl.request("recent.list", **args))["recent"]}
+
+
+def _closed(ctl, name, **args):
+    """A row made and closed by `ctl`, so its entry is in Open Recent."""
+    sid = assert_ok(ctl.request("session.new", name=name, **args))["id"]
+    wait_until(lambda: sid in session_ids(assert_ok(ctl.request("tree", **args))))
+    assert_ok(ctl.request("session.close", sid))
+
+
+@pytest.mark.since("0.43.0")
+@pytest.mark.requires("live-any-shell", reason="the origin's sessions must be Live in any login shell")
+@pytest.mark.parametrize("remote_origin", ["instance"], indirect=True)
+@pytest.mark.covers(
+    "window.remote.open", "recent.clear", "field:window.remote", "ui:pick-palette", "ui:palette-item-{item}",
+    "ui:session-row",
+)
+def test_the_menu_asks_which_desktop_window_and_its_clear_menu_clears_that_window_alone(
+    remote_origin, remote_viewer, ui_for
+):
+    """Upstream's #1018: File > Open Remote Window... asks in the window's picker which of a desktop host's windows to
+    open, and opens it as "HOST · NAME". That window's Open Recent > Clear Menu clears the entries of its own window on
+    the host, not those of the host's other windows or this machine's."""
+    origin, viewer = Ctl(remote_origin.instance), remote_viewer
+    ui = ui_for(viewer)
+    (viewer.instance.state_dir / "config").mkdir(exist_ok=True)
+    (viewer.instance.state_dir / "config" / "remotes.conf").write_text(f"{ORIGIN_HOST} Origin\n")
+    nodes = assert_ok(origin.request("window.list"))["windows"]
+    (shown,) = [node for node in nodes if node["open"] and not node.get("remote")]
+    other = assert_ok(origin.request("window.new", name="notes"))["id"]
+    home = next(node["id"] for node in assert_ok(viewer.request("window.list"))["windows"] if not node.get("remote"))
+    row = assert_ok(origin.request("session.new", name="shown-row", window=shown["id"]))["id"]
+    window = None
+    try:
+        _closed(origin, "closed-elsewhere", window=other)
+        _closed(origin, "closed-in-shown", window=shown["id"])
+        _closed(viewer, "closed-here", window=home)
+        before = {node["id"] for node in assert_ok(viewer.request("window.list"))["windows"]}
+
+        ui.menu("File", "Open Remote Window…")
+        ui.find("pick-palette", timeout=CONNECTED)
+        ui.find(ui.ui_ids.expand("palette-item-{item}", item=other), timeout=CONNECTED)
+        ui.click(ui.ui_ids.expand("palette-item-{item}", item=shown["id"]))
+
+        def opened():
+            return [n["id"] for n in assert_ok(viewer.request("window.list"))["windows"] if n["id"] not in before]
+
+        (window,) = wait_until(opened, timeout=OPENED)
+        wait_until(lambda: _remote(viewer, window).get("state") == "connected", timeout=CONNECTED)
+        assert _remote(viewer, window)["originWindow"] == shown["id"]
+        names = {n["id"]: n["name"] for n in assert_ok(viewer.request("window.list"))["windows"]}
+        assert names[window] == f"{ORIGIN_HOST} · {shown['name']}", names
+
+        ui.mouse_click(wait_until(
+            lambda: next((r for r in ui.all("session-row") if ui.text(r) == "shown-row"), None), timeout=CONNECTED
+        ))
+        ui.menu("File", "Open Recent", "Clear Menu")
+
+        wait_until(lambda: "closed-in-shown" not in _titles(origin), timeout=CONNECTED)
+        assert "closed-elsewhere" in _titles(origin)
+        assert "closed-here" in _titles(viewer, window=home)
+    finally:
+        if window:
+            assert_ok(viewer.request("window.close", window))
+        assert_ok(origin.request("session.close", row))
+        assert_ok(origin.request("window.close", other))
+        assert_ok(origin.request("window.delete", other))
+        assert_ok(origin.request("recent.clear"))
+        assert_ok(viewer.request("recent.clear", window=home))
+
+
 @pytest.mark.requires("live-any-shell", reason="ngterm-headless runs every session Live, in any login shell")
 @pytest.mark.parametrize("remote_origin", ["headless"], indirect=True)
 @pytest.mark.covers(

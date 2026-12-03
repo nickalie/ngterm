@@ -84,6 +84,10 @@ def _catalog_id(origin):
     pytest.fail("no catalog snapshot within 30s")
 
 
+def _window_ids(viewer):
+    return [node["id"] for node in assert_ok(viewer.request("window.list"))["windows"]]
+
+
 def _remote_windows(viewer):
     return [node["id"] for node in assert_ok(viewer.request("window.list"))["windows"] if node.get("remote")]
 
@@ -180,6 +184,18 @@ def test_a_second_open_of_the_server_answers_the_window_that_shows_it(remote_ori
     assert assert_ok(ssh_bound_request(viewer, "window.remote.open", host=alias))["id"] == window
     wait_until(lambda: _remote_windows(viewer) == [window])
     assert _state(viewer, window) == "connected"
+
+
+@pytest.mark.since("0.43.0")
+@pytest.mark.covers("window.remote.open")
+def test_naming_a_window_of_a_server_is_refused_before_any_window(remote_viewer, mirror):
+    """Upstream's #1018: `originWindow` names a desktop app's window, and `ngterm-headless` has none, so the open is
+    refused by the server's name and makes no window."""
+    viewer = remote_viewer
+    before = _window_ids(viewer)
+    refused = ssh_bound_request(viewer, "window.remote.open", host=ORIGIN_HOST, originWindow="abcd")
+    assert_error(refused, f"{ORIGIN_HOST} runs ngterm-headless, which has no windows to name")
+    assert _window_ids(viewer) == before
 
 
 @pytest.mark.covers("window.remote.open")
