@@ -1267,3 +1267,31 @@ fn a_moved_companion_goes_to_the_server_at_its_index_past_detached_rows_and_move
     assert!(lines[before].contains(&expected), "{} lacks {expected}", lines[before]);
     assert_eq!(remote.row(companion.id()).parent_id(), Some(first.id()));
 }
+
+/// Every row of a remote window is its server's, so a control move under another of its rows goes to the server.
+#[test]
+fn a_control_companion_move_in_a_remote_window_goes_to_the_server() {
+    let (first, second) = (session("first"), session("second"));
+    let mut companion = session("c");
+    companion.fields.parent = Some(first.id());
+    let mut remote = Remote::showing(Uuid::new_v4(), vec![first.clone(), companion.clone(), second.clone()]);
+    assert_eq!(remote.store().can_move_companion(companion.id(), second.id()), Ok(()));
+
+    let response = remote.fixture.send(
+        session_cmd(SessionCmd::CompanionMove),
+        Some(&wire(companion.id())),
+        args(|a| a.parent = Some(wire(second.id()))),
+    );
+    remote.settle_actions();
+
+    assert!(response.ok, "{response:?}");
+    let lines = remote.runner.operations();
+    let expected = format!(
+        "session move --target {} --parent {} --op-id",
+        wire(companion.id()),
+        wire(second.id())
+    );
+    assert_eq!(lines.len(), 1, "{lines:#?}");
+    assert!(lines[0].contains(&expected), "{} lacks {expected}", lines[0]);
+    assert_eq!(remote.row(companion.id()).parent_id(), Some(first.id()));
+}

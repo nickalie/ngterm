@@ -485,30 +485,26 @@ impl RemoteActions {
     /// A companion move an older server could not run: nothing ran there, so it leaves no mark (upstream's
     /// `tooOldForCompanionMoves`).
     fn too_old(&mut self, link: Link<'_>, send: Outgoing) -> Option<Finished> {
-        let operation = self.entries.remove(&send.op_id)?.operation;
-        self.changed = true;
         let server = match peer::window_peer(link.host) {
             peer::RemotePeer::Ngterm => "ngterm-headless",
             peer::RemotePeer::Agterm => peer::agterm::SERVER,
         };
-        let response = Response::failure(format!("the {server} on {} is too old for companion moves", link.host));
-        if send.asker == Asker::Control {
-            self.replies.insert(send.op_id.clone(), response.clone());
-        }
-        Some(Finished {
-            op_id: send.op_id,
-            operation,
-            asker: send.asker,
-            response,
-            created: None,
-        })
+        self.unran(
+            send,
+            format!("the {server} on {} is too old for companion moves", link.host),
+        )
     }
 
     /// A send whose master never came up: it was never sent, so it leaves no mark (upstream's `notSent`).
     fn not_sent(&mut self, link: Link<'_>, send: Outgoing) -> Option<Finished> {
+        self.unran(send, format!("no connection to {}", link.host))
+    }
+
+    /// A send that ran nothing on the server: it ends with `message` and leaves no mark.
+    fn unran(&mut self, send: Outgoing, message: String) -> Option<Finished> {
         let operation = self.entries.remove(&send.op_id)?.operation;
         self.changed = true;
-        let response = Response::failure(format!("no connection to {}", link.host));
+        let response = Response::failure(message);
         if send.asker == Asker::Control {
             self.replies.insert(send.op_id.clone(), response.clone());
         }
@@ -704,15 +700,25 @@ impl RemoteActions {
     }
 }
 
-/// The receipt a lost reply settles by: the lookup is what tells.
 /// An older CLI refuses `--parent`, and a newer CLI's request is refused by an older running server: either way
 /// nothing ran there, unlike any other lost reply.
 fn too_old_for_companion_moves(result: &RemoteCommandResult) -> bool {
+    let command = Command::Session(SessionCmd::CompanionMove);
     result.refused_arguments()
         || serde_json::from_str::<Response>(result.stdout.trim())
-            .is_ok_and(|reply| reply.refuses_unknown(Command::Session(SessionCmd::CompanionMove)))
+            .is_ok_and(|reply| reply.refuses_unknown(command) || refuses_unhandled(&reply, command))
 }
 
+/// A server that registers the command but cannot run it yet refuses it by name, before or after its op id.
+fn refuses_unhandled(reply: &Response, command: Command) -> bool {
+    let name = command.wire_name();
+    !reply.ok
+        && reply.error.as_deref().is_some_and(|error| {
+            error == format!("{name} takes no operation id") || error == format!("{name} is not supported by this host")
+        })
+}
+
+/// The receipt a lost reply settles by: the lookup is what tells.
 fn lost() -> CatalogReceipt {
     CatalogReceipt {
         op_id: String::new(),

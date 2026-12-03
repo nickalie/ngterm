@@ -366,6 +366,55 @@ async fn the_list_drops_page_companions_and_puts_parents_first() {
     assert_eq!(transport.execs()[0].pty, None);
 }
 
+/// A companion moved on the machine under another parent names that parent at the next listing, so the apps regroup it.
+#[tokio::test]
+async fn a_moved_companion_lists_under_its_new_parent() {
+    const OTHER: &str = "00000000-0000-0000-0000-0000000000A4";
+    let transport = FakeTransport::new();
+    let (parent, other) = (
+        session(PARENT, "parent", None, None),
+        session(OTHER, "other", None, None),
+    );
+    transport.script_sequence(
+        &tree_tail(ngterm_core::remote::origin::OriginShell::Posix),
+        vec![
+            listing(&[
+                parent.clone(),
+                session(COMPANION, "companion", Some(PARENT), None),
+                other.clone(),
+            ]),
+            listing(&[parent, other, session(COMPANION, "companion", Some(OTHER), None)]),
+        ],
+    );
+    let connection = connected(&transport).await;
+    let grouped = |tree: &ControlRemoteTree| -> Vec<(String, Option<String>)> {
+        listed_sessions(tree)
+            .into_iter()
+            .map(|session| (session.name, session.parent))
+            .collect()
+    };
+
+    let before = list(&connection, HOST).await.expect("a listing");
+    let after = list(&connection, HOST).await.expect("a listing");
+
+    assert_eq!(
+        grouped(&before),
+        [
+            ("parent".to_owned(), None),
+            ("other".to_owned(), None),
+            ("companion".to_owned(), Some(PARENT.to_owned())),
+        ]
+    );
+    assert_eq!(
+        grouped(&after),
+        [
+            ("parent".to_owned(), None),
+            ("other".to_owned(), None),
+            ("companion".to_owned(), Some(OTHER.to_owned())),
+        ]
+    );
+}
+
 /// Convert to Companion on the machine: the fresh session it opened lists first as the parent, the converted session
 /// and its old companion under it.
 #[tokio::test]

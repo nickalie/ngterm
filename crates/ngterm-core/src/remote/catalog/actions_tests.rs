@@ -870,6 +870,24 @@ fn a_running_server_that_cannot_decode_a_companion_move_is_a_final_answer() {
     assert!(h.script.lookup_calls().is_empty());
 }
 
+/// A released server that registers the command ahead of its handler refuses it by name, with no receipt.
+#[test]
+fn a_server_that_registers_a_companion_move_but_cannot_run_it_is_a_final_answer() {
+    for error in [
+        "session.companion.move takes no operation id",
+        "session.companion.move is not supported by this host",
+    ] {
+        let mut h = Harness::new();
+        let reply = format!(r#"{{"ok":false,"error":"{error}"}}"#);
+        h.queue(Box::new(move |_| reply.clone()));
+        let response = h.send(companion_move(&h, None));
+        h.settle_lookups();
+        assert_eq!(response.error.as_deref(), Some(TOO_OLD), "{error}");
+        assert!(h.actions.marks().is_empty(), "{error}");
+        assert!(h.script.lookup_calls().is_empty(), "{error}");
+    }
+}
+
 /// Upstream's `anyOtherOperationTheFarCLIRefusesIsStillLookedUp`.
 #[test]
 fn any_other_operation_the_far_cli_refuses_is_still_looked_up() {
