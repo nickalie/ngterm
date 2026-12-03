@@ -1462,7 +1462,9 @@ scripts/test-ios-e2e.sh [--profile release|debug] [--device phone|tablet] [--evi
   build beside a simulator that has just booted. It prints how long the build and each run took. A plan whose build
   fails boots no simulator and counts no tests. Before a simulator boots, a wallpaper cache over
   `BUILD_IOS_SIM_CACHE_MB` (default 1024) is removed while that simulator is shut down (`scripts/lib/ios-sim-cache.sh`):
-  the iOS 27 simulator adds up to about 350 MB of it at each boot and never removes it. Before each boot,
+  the fallback for a boot where `setup-ios.sh` could not turn off PosterBoard's wallpaper work. Such a boot of the
+  iOS 27 simulator adds up to about 350 MB, which the simulator never removes; a boot with that work off adds about
+  4 MB. Before each boot,
   `build-ios.sh` and `test-ios-e2e.sh` also remove what the simulator kept of a hardware keyboard
   (`ios_sim_forget_hardware_keyboard` in `scripts/lib/native.sh`): after a test that typed a hardware key, the iOS
   simulator otherwise keeps the soft keyboard below the screen from its next boot on. The UI

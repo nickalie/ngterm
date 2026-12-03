@@ -10,6 +10,14 @@ trap 'rm -rf "${work:?}"' EXIT
 
 sed -n '/^# Whether this run booted the simulator/,/^XCODE_ADVICE=/p' "$source_root/scripts/setup-ios.sh" |
   sed '$d' >"$work/functions.sh"
+markers_moved() {
+  echo "FAIL: the markers of setup-ios.sh moved (\"# Whether this run booted the simulator\" .. \"XCODE_ADVICE=\"): $*" >&2
+  exit 1
+}
+for need in '^BOOTED_HERE=0$' '^skip_wallpaper_work()' '^host_cpu_idle()' '^settle_after_boot()' '^ready_simulator()'; do
+  grep -q "$need" "$work/functions.sh" || markers_moved "the extracted helpers do not hold $need"
+done
+! grep -q '^if ((CHECK))' "$work/functions.sh" || markers_moved "the extracted helpers run on into the main part"
 
 failures=0
 fail() {
