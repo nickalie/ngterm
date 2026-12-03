@@ -1,11 +1,12 @@
-"""Open work follows the pane lead (upstream's #1023): an ask already handed to the viewer leading its pane moves to the
-viewer that takes that lead next, under a fresh `offer` the viewer echoes, and the first viewer takes its copy down.
-Only the copy of the latest offer answers the ask."""
+"""Open work follows the pane lead (upstream's #1023): an ask or a pick already handed to the viewer leading its pane
+moves to the viewer that takes that lead next, under a fresh `offer`, and comes back home when this machine takes the
+lead. The previous holder takes its copy down, and only the copy of the latest offer answers."""
 
 import pytest
+from agterm_conformance import clock
 from agterm_conformance.match import assert_ok, find_session
 from agterm_conformance.plugin import Ctl
-from agterm_conformance.wait import wait_frame
+from agterm_conformance.wait import DEFAULT_TIMEOUT, wait_frame
 
 pytestmark = [
     pytest.mark.since("0.43.0"),
@@ -30,6 +31,22 @@ def live(adapter):
         yield ctl
     finally:
         adapter.stop(instance)
+
+
+
+def _frames(viewer, *kinds: str, timeout: float = DEFAULT_TIMEOUT) -> dict:
+    """The next frame of each of `kinds`, in any order; pings are acked on the way, other frames skipped."""
+    deadline = clock.monotonic() + timeout
+    got: dict = {}
+    while missing := set(kinds) - got.keys():
+        remaining = deadline - clock.monotonic()
+        assert remaining > 0, f"no {sorted(missing)} frames within {timeout}s"
+        frame = viewer.read(remaining)
+        if frame.get("kind") == "ping":
+            viewer.send({"kind": "ack", "gen": frame["gen"], "rev": 0})
+        elif frame.get("kind") in missing:
+            got[frame["kind"]] = frame
+    return got
 
 
 def _live_session(live: Ctl) -> str:
@@ -178,9 +195,8 @@ def test_open_work_comes_home_when_this_machine_takes_its_panes_lead(live):
 
             assert_ok(live.request("session.lead", sid))
             live.wait_tree(lambda tree: _left(live, sid).get("lead") == "leader")
-            dismissed = {wait_frame(viewer.read, kind, viewer.send)[kind.split(".")[0]]["id"]
-                         for kind in ("ask.dismiss", "pick.dismiss")}
-            assert dismissed == {ask_id, pick_id}
+            dismissed = _frames(viewer, "ask.dismiss", "pick.dismiss")
+            assert (dismissed["ask.dismiss"]["ask"]["id"], dismissed["pick.dismiss"]["pick"]["id"]) == (ask_id, pick_id)
 
             def home(tree):
                 node = find_session(tree, sid)
