@@ -230,6 +230,28 @@ def test_new_remote_session_is_a_keyless_builtin_after_detached_sessions(ctl, ke
     }
 
 
+@pytest.mark.since("0.44.0")
+@pytest.mark.covers("keymap.list", "keymap.reload", "field:result.keymap", "field:result.count")
+def test_new_root_session_is_a_keyless_builtin_after_new_session(ctl, keymap):
+    """File ▸ New Top-Level Session (#1069) is a built-in that ships with no chord, listed right after `new_session`; a
+    file maps it like any other built-in."""
+    assert assert_ok(ctl.request("keymap.reload")) == {"count": 0}
+    listing = _listed(ctl)
+    names = [action["action"] for action in listing["actions"]]
+    assert names[names.index("new_session") + 1] == "new_root_session"
+    assert _action(listing, "new_root_session") == {"action": "new_root_session"}, "keyless"
+
+    keymap.write_text("map ctrl+shift+f6 new_root_session\n")
+    assert assert_ok(ctl.request("keymap.reload")) == {"count": 0}
+    listing = _listed(ctl)
+    assert listing["diagnostics"] == []
+    assert _action(listing, "new_root_session") == {
+        "action": "new_root_session",
+        "chord": "ctrl+shift+f6",
+        "overridden": True,
+    }
+
+
 @pytest.mark.since("0.39.1")
 @pytest.mark.covers("keymap.list", "keymap.reload", "field:result.keymap", "field:result.count")
 def test_membership_editors_are_keyless_builtins(ctl, keymap):

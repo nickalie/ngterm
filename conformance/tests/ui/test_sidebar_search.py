@@ -275,3 +275,22 @@ def test_the_search_keeps_grouped_matches_opens_folds_and_narrows_the_other_filt
         _reset(ctl, ui)
         assert_ok(ctl.request("workspace.delete", one))
         assert_ok(ctl.request("workspace.delete", two))
+
+
+@pytest.mark.since("0.44.0")
+@pytest.mark.requires("sidebar-search", reason="upstream's sidebar has no search")
+@pytest.mark.covers("ui:sidebar-search", "ui:session-row", "ui:workspace-row", "tree.workspace.root")
+def test_a_top_level_match_shows_with_no_workspace_row(ctl, ui):
+    """A top-level session (agterm v0.44.0) has no workspace row, under a search too: its match is the only row."""
+    top = _new(ctl, "root", "ui-search-toplevel")
+    try:
+        ui.press(_chord(ctl))
+        ui.find("sidebar-search", role="text-field")
+        ui.type_text("search-toplevel")
+        _searched(ctl, "search-toplevel")
+        wait_until(lambda: _rows(ui) == ["ui-search-toplevel"])
+        wait_until(lambda: not ui.all("workspace-row"))
+    finally:
+        if _search_of(ctl.tree()):
+            ui.press(_chord(ctl), "escape")
+        assert_ok(ctl.request("session.close", top))
