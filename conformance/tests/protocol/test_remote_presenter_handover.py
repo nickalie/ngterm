@@ -65,6 +65,18 @@ def _presenters(origin, sid, expected):
     origin.wait_tree(listed)
 
 
+def _hands_over(origin, sid):
+    """Waits until the origin hands the session's next work to a viewer (`surfaces[].remote`, upstream's #1012)."""
+
+    def remote(tree):
+        (left,) = [surface for surface in find_session(tree, sid)["surfaces"] if surface["kind"] == "left"]
+        assert left.get("remote") is True, left
+        return True
+
+    remote.__qualname__ = f"the left pane of {sid} hands its work to a viewer"
+    origin.wait_tree(remote)
+
+
 def _replica(viewer, local, pick_id):
     viewer.wait_tree(lambda tree: find_session(tree, local).get("pick") == {"id": pick_id, "replica": True})
 
@@ -97,15 +109,17 @@ def test_the_mirror_takes_the_presenter_role_when_the_presenter_goes(remote_orig
     try:
         window = assert_ok(first.request("window.new"))["id"] if how == "window" else None
         presented = _attach(first, remote_origin, sid, **({"window": window} if window else {}))
-        assert _mode(first, presented) == "presenter"
+        # the stream reads connected on the hello answer, before the grant it asks for after it
+        first.wait_tree(lambda tree: find_session(tree, presented)["presentation"]["mode"] == "presenter")
+        held = None
+        if remote_origin.kind == "headless":
+            # opened before the mirror attaches, which can lead the pane and so take new work (upstream's #1012)
+            held = assert_ok(origin.request("pick.open", sid, items=ITEMS, prompt="Branch"))["id"]
+            _replica(first, presented, held)
         mirrored = _attach(second, remote_origin, sid)
         assert _mode(second, mirrored) == "mirror"
         _presenters(origin, sid, {"mirrors": 1, "presenter": True})
 
-        held = None
-        if remote_origin.kind == "headless":
-            held = assert_ok(origin.request("pick.open", sid, items=ITEMS, prompt="Branch"))["id"]
-            _replica(first, presented, held)
         launches = len(_presents(remote_origin, sid))
 
         _go_away(how, first, presented, window, launch)
@@ -119,6 +133,8 @@ def test_the_mirror_takes_the_presenter_role_when_the_presenter_goes(remote_orig
             assert "pick" not in find_session(second.tree(), mirrored)
             held = None
         if held is None:
+            # the origin's pane leads there for a moment after the presenter left, until the new one takes the lead
+            _hands_over(origin, sid)
             held = assert_ok(origin.request("pick.open", sid, items=ITEMS, prompt="Branch"))["id"]
         _replica(second, mirrored, held)
         assert_ok(origin.request("pick.cancel", held))
