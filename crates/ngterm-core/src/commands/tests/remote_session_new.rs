@@ -707,6 +707,7 @@ fn a_new_remote_session_in_a_remote_window_or_with_no_remotes_does_nothing() {
         store.add_workspace("work");
         remote.fixture.core.commit();
         remote.perform(mirrored);
+        assert!(remote.fixture.core.remote.viewer.attach_flows.is_empty());
         assert!(
             remote
                 .fixture
