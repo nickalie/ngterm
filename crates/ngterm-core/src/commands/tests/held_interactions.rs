@@ -19,7 +19,7 @@ use crate::remote::hub::{HELD_KINDS, SUPPORTED_KINDS};
 const PAGE_FILE: &str = "/tmp/docs/index.html";
 
 /// A live session on a headless origin no viewer presents yet.
-fn headless() -> Live {
+pub(super) fn headless() -> Live {
     let mut live = live();
     live.fixture.core.set_presenter_only();
     live
@@ -34,7 +34,7 @@ fn offered_program(viewer: &Viewer) -> crate::remote::frames::PresentationOverla
 }
 
 /// A viewer listing `kinds` that takes `live`'s session as its presenter.
-fn present(live: &mut Live, kinds: &[&str]) -> (u64, Viewer) {
+pub(super) fn present(live: &mut Live, kinds: &[&str]) -> (u64, Viewer) {
     let (serial, viewer) = subscribe_listing(&mut live.fixture.core, live.session, "presenter", kinds);
     let acquire = frame(&viewer, &json!({"kind": "presenter.acquire"}));
     live.fixture.core.presentation_line(serial, &acquire);
@@ -43,7 +43,7 @@ fn present(live: &mut Live, kinds: &[&str]) -> (u64, Viewer) {
 }
 
 /// What `viewer` was handed in its pending batch, applied at the commit.
-fn batch(viewer: &Viewer) -> Vec<Body> {
+pub(super) fn batch(viewer: &Viewer) -> Vec<Body> {
     assert_eq!(viewer.kinds().last().map(String::as_str), Some("pending.commit"));
     let mut pending = PendingBatch::default();
     for chunk in viewer.frames("pending.chunk") {
@@ -79,7 +79,7 @@ fn held(kind: &str, state: &str) -> (String, String) {
     (kind.to_owned(), state.to_owned())
 }
 
-fn ask(live: &mut Live, style: &str, edit: impl FnOnce(&mut Args)) -> Response {
+pub(super) fn ask(live: &mut Live, style: &str, edit: impl FnOnce(&mut Args)) -> Response {
     let session = live.session;
     live.fixture.send(
         Command::Ask(AskCmd::Open),
@@ -97,16 +97,16 @@ fn ask(live: &mut Live, style: &str, edit: impl FnOnce(&mut Args)) -> Response {
     )
 }
 
-fn opened_id(response: &Response) -> String {
+pub(super) fn opened_id(response: &Response) -> String {
     assert!(response.ok, "{response:?}");
     response.result.as_ref().unwrap()["id"].as_str().unwrap().to_owned()
 }
 
-fn pick(live: &mut Live) -> String {
+pub(super) fn pick(live: &mut Live) -> String {
     pick_with(live, |_| {})
 }
 
-fn pick_with(live: &mut Live, edit: impl FnOnce(&mut Args)) -> String {
+pub(super) fn pick_with(live: &mut Live, edit: impl FnOnce(&mut Args)) -> String {
     let session = live.session;
     let response = live.fixture.send(
         Command::Pick(PickCmd::Open),
@@ -187,7 +187,7 @@ fn a_lost_or_refusing_presenter_returns_the_ask_to_pending_for_the_next_one() {
         };
         let rejected = frame(
             &presenter,
-            &json!({"kind": "ask.rejected", "ask": {"id": id, "owner": request.owner}}),
+            &json!({"kind": "ask.rejected", "ask": {"id": id, "owner": request.owner, "offer": request.offer}}),
         );
         live.fixture.core.presentation_line(serial, &rejected);
         live.fixture.core.commit();
@@ -270,7 +270,7 @@ fn a_pick_with_no_presenter_waits_and_returns_to_pending_when_refused_or_lost() 
     assert_eq!(states(&mut live), [held("pick", "offered")]);
     let rejected = frame(
         &presenter,
-        &json!({"kind": "pick.rejected", "pick": {"id": id, "owner": request.owner}}),
+        &json!({"kind": "pick.rejected", "pick": {"id": id, "owner": request.owner, "offer": request.offer}}),
     );
     live.fixture.core.presentation_line(serial, &rejected);
     live.fixture.core.commit();

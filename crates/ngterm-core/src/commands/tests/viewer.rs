@@ -1049,6 +1049,7 @@ fn a_form_replica_sends_its_draft_with_the_answer() {
         button: Some("ok".to_owned()),
         text: Some(text.to_owned()),
         selected: None,
+        offer: None,
     });
     let line = frames::encode(&PresentationFrame {
         generation: 1,
@@ -1830,6 +1831,53 @@ fn a_headless_origins_gui_ask_waits_hidden_for_its_row() {
     desktop.fixture.core.commit();
     desktop.frame(request);
     assert_eq!(desktop.sent("ask.rejected").last().unwrap()["ask"]["id"], "G1");
+}
+
+/// Upstream's hold for an origin listing `offer.id` (#1023): a GUI ask whose row is off screen and an ask over a hidden
+/// pane wait here instead of being refused, every reply echoes the offer, and a dismissal of an earlier offer leaves the
+/// copy up.
+#[test]
+fn an_origin_listing_offer_ids_gets_its_dialogs_held_and_their_replies_echo_the_offer() {
+    let mut viewer = viewer_with(false);
+    viewer.connect_listing(&["status", "layout", crate::remote::hub::OFFER_ID_KIND], &json!({}));
+    let window = viewer.fixture.window;
+    viewer.fixture.core.toggle_dashboard(window);
+    viewer.fixture.core.commit();
+    let mut request = ask_request("G1", None);
+    request["ask"]["style"] = json!("gui");
+    request["ask"]["offer"] = json!(7);
+    viewer.frame(request);
+    assert!(viewer.sent("ask.rejected").is_empty(), "held while the row is covered");
+    assert_eq!(viewer.node()["ask"], json!({"id": "G1", "replica": true}));
+
+    viewer.frame(json!({"kind": "ask.dismiss", "ask": {"id": "G1", "owner": 3, "offer": 6}}));
+    assert_eq!(viewer.node()["ask"]["id"], "G1", "an earlier offer's dismissal");
+    let answer = viewer.session().ask().unwrap().ask.answer(0, None).unwrap();
+    let session = viewer.session;
+    viewer.fixture.core.answer_session_ask(session, "G1", answer);
+    viewer.fixture.core.commit();
+    assert_eq!(
+        viewer.sent("ask.resolve").last().unwrap()["ask"],
+        json!({"id": "G1", "owner": 3, "offer": 7, "button": "yes"})
+    );
+
+    let mut split = viewer_with(true);
+    split.connect_listing(&["status", "layout", crate::remote::hub::OFFER_ID_KIND], &json!({}));
+    let hidden = split.origin.1;
+    let session = split.session;
+    let store = split.fixture.store_mut().unwrap();
+    store.session_mut(session).unwrap().split.focused = false;
+    store.set_split_visibility(session, false, None);
+    split.fixture.core.commit();
+    let mut request = ask_request("P1", Some(hidden));
+    request["ask"]["offer"] = json!(8);
+    split.frame(request);
+    assert!(
+        split.sent("ask.rejected").is_empty(),
+        "held while its pane is not laid out"
+    );
+    split.frame(json!({"kind": "ask.dismiss", "ask": {"id": "P1", "owner": 3, "offer": 8}}));
+    assert_eq!(split.node().get("ask"), None, "its own offer's dismissal");
 }
 
 #[test]

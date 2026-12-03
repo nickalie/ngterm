@@ -568,6 +568,7 @@ impl Core {
         client.set_peer(peer);
         client.set_shows_picks(true);
         client.set_takes_held(true);
+        client.set_echoes_offers(true);
         let Some(transport) = self.remote.viewer.transport.clone() else {
             tracing::debug!(%session, "no presentation transport installed");
             return;
@@ -839,9 +840,10 @@ impl Core {
     // MARK: - replica asks
 
     /// Shows an ask the origin handed over (upstream's `showReplicaAsk` and `presentReplicaAsk`): over the mapped pane or
-    /// the session, a GUI one only on a target shown on screen, as the local rule, unless the origin is headless and has
-    /// no screen to take it back to: there it waits hidden for its row. It carries its form and cancel role and a draft
-    /// of its own here. False when it cannot be shown, which the caller reports as a refusal.
+    /// the session, a GUI one only on a target shown on screen and a pane one only over a pane laid out, as the local
+    /// rule, unless the origin takes held dialogs ([`Core::origin_takes_held_dialogs`]): there it waits hidden until its
+    /// row or pane shows. It carries its form and cancel role and a draft of its own here. False when it cannot be
+    /// shown, which the caller reports as a refusal.
     fn show_replica_ask(&mut self, ask: &PresentationAsk, session: Uuid) -> bool {
         let Some(window) = self.library().window_holding_session(session) else {
             return false;
@@ -855,11 +857,12 @@ impl Core {
         else {
             return false;
         };
+        let holds = self.origin_takes_held_dialogs(session);
         let mut pane_identity = None;
         if ask.pane.is_some() {
             let Some(role) = found
                 .local_pane(ask.pane.as_ref())
-                .filter(|role| found.renders_overlay_pane(*role))
+                .filter(|role| holds || found.renders_overlay_pane(*role))
             else {
                 return false;
             };
@@ -870,10 +873,7 @@ impl Core {
         let shown = store.selected_session_id() == Some(session)
             && self.zoom_target(window).is_none()
             && self.dashboard(window).is_none();
-        let headless = found
-            .remote_presentation()
-            .is_some_and(|state| state.binding.origin_headless);
-        if ask.style == AskStyle::Gui && !shown && !headless {
+        if ask.style == AskStyle::Gui && !shown && !holds {
             return false;
         }
         let pending = PendingAsk {
@@ -892,7 +892,7 @@ impl Core {
         };
         self.library_mut()
             .store_mut(window)
-            .is_some_and(|store| store.open_replica_ask(session, pending, pane_identity, ask.owner))
+            .is_some_and(|store| store.open_replica_ask(session, pending, pane_identity, ask.owner, ask.offer))
     }
 
     /// Shows an ask or a pick the origin handed over, or refuses it so the origin takes it back; takes one down that
@@ -903,6 +903,7 @@ impl Core {
                 let reference = PresentationAskRef {
                     id: ask.id,
                     owner: ask.owner,
+                    offer: ask.offer,
                 };
                 self.answer_origin(session, Body::AskRejected(reference));
             }
@@ -911,6 +912,7 @@ impl Core {
                 let reference = PresentationPickRef {
                     id: pick.id,
                     owner: pick.owner,
+                    offer: pick.offer,
                 };
                 self.answer_origin(session, Body::PickRejected(reference));
             }
@@ -919,15 +921,28 @@ impl Core {
         }
     }
 
-    /// Takes a replica down without answering it, once its origin ended the ask (upstream's `dismissReplicaAsk`).
+    /// Whether `session`'s origin hands over dialogs this machine holds until it can show them, instead of refusing
+    /// them: a headless one, which has no screen to take them back to, and one that lists `offer.id` (upstream's
+    /// `originHoldsDialogs`).
+    pub(crate) fn origin_takes_held_dialogs(&self, session: Uuid) -> bool {
+        let headless = self
+            .presented_session(session)
+            .and_then(Session::remote_presentation)
+            .is_some_and(|state| state.binding.origin_headless);
+        headless || self.origin_speaks(session, super::hub::OFFER_ID_KIND)
+    }
+
+    /// Takes a replica down without answering it, once its origin ended the ask or moved it (upstream's
+    /// `dismissReplicaAsk`); a dismissal of an earlier hand-over leaves a newer one up.
     fn dismiss_replica_ask(&mut self, reference: &PresentationAskRef, session: Uuid) {
         let Some(store) = self.library_mut().store_for_session_mut(session) else {
             return;
         };
-        let replica = store
-            .session(session)
-            .and_then(Session::ask)
-            .is_some_and(|pending| pending.replica.is_some() && pending.ask.id == reference.id);
+        let replica = store.session(session).and_then(Session::ask).is_some_and(|pending| {
+            pending.replica == Some(reference.owner)
+                && pending.ask.id == reference.id
+                && pending.offer == reference.offer
+        });
         if replica {
             store.release_session_ask(session);
         }
@@ -949,6 +964,7 @@ impl Core {
                     button: ask.result.id.clone(),
                     text: ask.result.text.clone(),
                     selected: ask.result.selected.clone(),
+                    offer: ask.offer,
                 }),
                 ControlAskOutcome::Escaped => Body::AskResolve(PresentationAskAnswer {
                     id: ask.id.clone(),
@@ -956,10 +972,12 @@ impl Core {
                     button: None,
                     text: None,
                     selected: None,
+                    offer: ask.offer,
                 }),
                 ControlAskOutcome::Cancelled | ControlAskOutcome::Pending => Body::AskRejected(PresentationAskRef {
                     id: ask.id.clone(),
                     owner,
+                    offer: ask.offer,
                 }),
             };
             self.answer_origin(ask.session, body);

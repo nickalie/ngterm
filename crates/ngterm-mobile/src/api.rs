@@ -1349,6 +1349,7 @@ mod tests {
             input: None,
             choices: None,
             cancel_id: None,
+            offer: None,
         };
         present_ask(&peer, ask);
         let asked = next(&events, |event| match event {
@@ -1373,6 +1374,7 @@ mod tests {
                 button: None,
                 text: Some("prod".to_owned()),
                 selected: None,
+                offer: None,
             }
         );
     }

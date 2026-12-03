@@ -321,6 +321,7 @@ fn ask(id: &str, owner: i64) -> PresentationAsk {
         input: None,
         choices: None,
         cancel_id: Some("no".to_owned()),
+        offer: None,
     }
 }
 
@@ -633,6 +634,7 @@ fn an_ask_is_accepted_and_its_answer_echoes_the_owner() {
                 button: Some("yes".to_owned()),
                 text: None,
                 selected: None,
+                offer: None,
             })]
         );
         // answered once
@@ -660,6 +662,7 @@ fn a_dismissed_ask_is_taken_down_and_no_longer_answered() {
             .deliver(Body::AskDismiss(PresentationAskRef {
                 id: "a1".to_owned(),
                 owner: 42,
+                offer: None,
             }))
             .await;
         assert_eq!(
@@ -675,6 +678,7 @@ fn a_dismissed_ask_is_taken_down_and_no_longer_answered() {
             .deliver(Body::AskDismiss(PresentationAskRef {
                 id: "a9".to_owned(),
                 owner: 1,
+                offer: None,
             }))
             .await;
         assert!(harness.take_events().is_empty());

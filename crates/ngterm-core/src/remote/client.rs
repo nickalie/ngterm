@@ -23,9 +23,9 @@ use super::frames::{
     PresentationSound, PresentationStatus,
 };
 use super::hub::{
-    AGENT_KIND, COMPANION_PAGE_KIND, HELD_KINDS, LEAD_REPORT_KIND, LINK_CLICK_KIND, NO_OVERLAYS_KIND, OPT_IN_KINDS,
-    PAGE_CONTENT_KIND, PAGE_DETACHED_KIND, PAGE_DOCUMENT_KIND, PAGE_KINDS, PAGE_LINKS_KIND, PAGE_TEXT_KIND,
-    PANE_INPUT_KIND, PICK_KINDS, SUPPORTED_KINDS,
+    AGENT_KIND, COMPANION_PAGE_KIND, HELD_KINDS, LEAD_REPORT_KIND, LINK_CLICK_KIND, NO_OVERLAYS_KIND, OFFER_ID_KIND,
+    OPT_IN_KINDS, PAGE_CONTENT_KIND, PAGE_DETACHED_KIND, PAGE_DOCUMENT_KIND, PAGE_KINDS, PAGE_LINKS_KIND,
+    PAGE_TEXT_KIND, PANE_INPUT_KIND, PICK_KINDS, SUPPORTED_KINDS,
 };
 use super::peer::RemotePeer;
 use super::peer::agterm::PAGE_FORWARD_KIND;
@@ -51,12 +51,13 @@ pub const PAGES_UNSUPPORTED: &str = "pages are not shown on this Mac";
 /// again when the origin reports it vacant. Live text pages ([`PAGE_TEXT_KIND`]) go with the page kinds: such a viewer
 /// follows a log page and runs the origin's text actions. The pick kinds ([`PICK_KINDS`]) and the held kinds
 /// ([`HELD_KINDS`]) are left out: a viewer that shows handed-over picks or takes what a headless origin held adds them
-/// ([`PresentationClient::set_shows_picks`], [`PresentationClient::set_takes_held`]).
+/// ([`PresentationClient::set_shows_picks`], [`PresentationClient::set_takes_held`]); so is `offer.id`
+/// ([`OFFER_ID_KIND`]), which a viewer that echoes offers adds ([`PresentationClient::set_echoes_offers`]).
 #[must_use]
 pub fn viewer_kinds(pages: bool) -> Vec<String> {
     SUPPORTED_KINDS
         .iter()
-        .filter(|kind| !PICK_KINDS.contains(kind) && !HELD_KINDS.contains(kind))
+        .filter(|kind| !PICK_KINDS.contains(kind) && !HELD_KINDS.contains(kind) && **kind != OFFER_ID_KIND)
         .filter(|kind| {
             pages
                 || !(PAGE_KINDS.contains(kind)
@@ -192,6 +193,8 @@ pub struct PresentationClient {
     pick_kinds: &'static [&'static str],
     /// [`HELD_KINDS`] while the hello lists them ([`PresentationClient::set_takes_held`]), else empty.
     held_kinds: &'static [&'static str],
+    /// The hello lists [`OFFER_ID_KIND`] ([`PresentationClient::set_echoes_offers`]).
+    echoes_offers: bool,
     /// The chunks of a headless origin's pending batch since the last commit.
     pending: PendingBatch,
     /// The [`OPT_IN_KINDS`] the hello lists; [`AGENT_KIND`]'s frames are reported only when it is one.
@@ -240,6 +243,7 @@ impl PresentationClient {
             peer: RemotePeer::Ngterm,
             pick_kinds: &[],
             held_kinds: &[],
+            echoes_offers: false,
             pending: PendingBatch::default(),
             opt_in: Vec::new(),
             origin_kinds: Vec::new(),
@@ -277,6 +281,13 @@ impl PresentationClient {
     /// a viewer that does neither sees only what opens while it presents.
     pub fn set_takes_held(&mut self, takes_held: bool) {
         self.held_kinds = if takes_held { &HELD_KINDS } else { &[] };
+    }
+
+    /// Whether this viewer echoes each hand-over's `offer` in every reply about it and holds what it cannot show yet,
+    /// which the next hello says ([`OFFER_ID_KIND`]). Off by default, so a viewer that does neither is matched by its
+    /// token alone and keeps refusing.
+    pub fn set_echoes_offers(&mut self, echoes_offers: bool) {
+        self.echoes_offers = echoes_offers;
     }
 
     /// Whether this viewer shows what each pane runs (the Android chat view): the next hello lists [`AGENT_KIND`], an
@@ -319,6 +330,9 @@ impl PresentationClient {
         }
         kinds.extend(self.pick_kinds.iter().map(|kind| (*kind).to_owned()));
         kinds.extend(self.held_kinds.iter().map(|kind| (*kind).to_owned()));
+        if self.echoes_offers {
+            kinds.push(OFFER_ID_KIND.to_owned());
+        }
         kinds.extend(
             OPT_IN_KINDS
                 .iter()
@@ -1146,6 +1160,7 @@ mod tests {
         harness.client.set_shows_pages(true);
         harness.client.set_shows_picks(true);
         harness.client.set_takes_held(true);
+        harness.client.set_echoes_offers(true);
         harness.start();
         let hello = harness.transport.link(0).0.borrow().sent[0].body.clone();
         let Body::Hello(hello) = hello else {
@@ -1154,6 +1169,7 @@ mod tests {
         let mut expected = viewer_kinds(true);
         expected.extend(PICK_KINDS.map(str::to_owned));
         expected.extend(HELD_KINDS.map(str::to_owned));
+        expected.push(OFFER_ID_KIND.to_owned());
         assert_eq!(hello.kinds, expected);
         assert_eq!(hello.kinds.len(), SUPPORTED_KINDS.len(), "every kind");
         harness.connect(PresentationSnapshot::default(), 7, PresentationMode::Presenter);
@@ -1294,6 +1310,7 @@ mod tests {
         let reference = PresentationAskRef {
             id: "a1".to_owned(),
             owner: 2,
+            offer: None,
         };
         harness.deliver(&line(Body::AskDismiss(reference.clone()), 7, 2));
         assert!(harness.effects.contains(&ClientEffect::AskDismiss(reference)));
@@ -1303,6 +1320,7 @@ mod tests {
             button: Some("yes".to_owned()),
             text: None,
             selected: None,
+            offer: None,
         });
         harness.client.answer(answer.clone());
         assert_eq!(

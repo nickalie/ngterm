@@ -766,3 +766,48 @@ fn a_desktop_origins_replica_pick_is_refused_by_a_busy_window() {
     );
     assert_eq!(viewer.fixture.core.modals.session_picks.result("K2"), None);
 }
+
+/// Upstream's `aViewerHoldsAPickWhileItsModalIsBusy` and the offer echo (#1023): an origin listing `offer.id` gets a
+/// pick queued behind a busy window instead of refused, and every reply about it echoes its hand-over's offer; a
+/// dismissal of an earlier offer leaves the newer copy up.
+#[test]
+fn an_origin_listing_offer_ids_gets_its_pick_held_and_every_reply_echoes_the_offer() {
+    let mut viewer = super::viewer::viewer_built(false, |_| {});
+    let mut kinds = PICK_KINDS.to_vec();
+    kinds.push(crate::remote::hub::OFFER_ID_KIND);
+    viewer.connect_listing(&kinds, &json!({}));
+    let window = viewer.fixture.window;
+    let offered = |id: &str, offer: i64| {
+        let mut request = pick_request(id, 4);
+        request["pick"]["offer"] = json!(offer);
+        request
+    };
+    viewer.frame(offered("K1", 1));
+    viewer.frame(offered("K2", 2));
+    assert!(viewer.sent("pick.rejected").is_empty(), "held behind the busy window");
+
+    viewer.frame(json!({"kind": "pick.dismiss", "pick": {"id": "K1", "owner": 4, "offer": 9}}));
+    assert_eq!(
+        slot_pick(&viewer.fixture, window),
+        Some("K1".to_owned()),
+        "another offer's dismissal"
+    );
+    viewer.fixture.core.resolve_pick(window, "K1", picked_beta());
+    viewer.fixture.core.commit();
+    assert_eq!(
+        viewer.sent("pick.resolve").last().unwrap()["pick"],
+        json!({"id": "K1", "owner": 4, "offer": 1, "item": "b"})
+    );
+    assert_eq!(
+        slot_pick(&viewer.fixture, window),
+        Some("K2".to_owned()),
+        "shown once the slot frees"
+    );
+    let cancelled = ControlPickResult::outcome(ControlPickOutcome::Cancelled);
+    viewer.fixture.core.resolve_pick(window, "K2", cancelled);
+    viewer.fixture.core.commit();
+    assert_eq!(
+        viewer.sent("pick.resolve").last().unwrap()["pick"],
+        json!({"id": "K2", "owner": 4, "offer": 2})
+    );
+}

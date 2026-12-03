@@ -25,6 +25,7 @@ fn reference() -> PresentationPickRef {
     PresentationPickRef {
         id: "k1".to_owned(),
         owner: 3,
+        offer: None,
     }
 }
 
@@ -34,6 +35,7 @@ fn answer(item: Option<&str>, query: Option<&str>) -> PresentationPickAnswer {
         owner: 3,
         item: item.map(str::to_owned),
         query: query.map(str::to_owned),
+        offer: None,
     }
 }
 
@@ -138,14 +140,17 @@ fn an_answer_stands_for_the_result_it_carries() {
         id: Some("a".to_owned()),
         ..ControlPickResult::outcome(ControlPickOutcome::Picked)
     };
-    assert_eq!(PresentationPickAnswer::new("k1", 3, &picked), answer(Some("a"), None));
     assert_eq!(
-        PresentationPickAnswer::new("k1", 3, &PendingPick::custom("q")),
+        PresentationPickAnswer::new("k1", 3, None, &picked),
+        answer(Some("a"), None)
+    );
+    assert_eq!(
+        PresentationPickAnswer::new("k1", 3, None, &PendingPick::custom("q")),
         answer(None, Some("q"))
     );
     for outcome in [ControlPickOutcome::Cancelled, ControlPickOutcome::Pending] {
         assert_eq!(
-            PresentationPickAnswer::new("k1", 3, &ControlPickResult::outcome(outcome)),
+            PresentationPickAnswer::new("k1", 3, None, &ControlPickResult::outcome(outcome)),
             answer(None, None)
         );
     }

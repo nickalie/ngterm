@@ -39,12 +39,24 @@ struct Entry {
     window: Option<Uuid>,
     /// `--follow`, which each presenter it is offered to is asked again.
     follow: bool,
+    /// The current hand-over's number, which every reply from its presenter echoes.
+    offer: Option<i64>,
+}
+
+impl Entry {
+    /// Whether a refusal, when there is one, names this pick's current hand-over to `owner`.
+    fn accepts(&self, refused: Option<&PresentationPickRef>, owner: i64) -> bool {
+        refused.is_none_or(|reference| {
+            reference.id == self.pick.id && reference.owner == owner && reference.offer == self.offer
+        })
+    }
 }
 
 #[derive(Debug, Clone, Copy)]
 struct Replica {
     session: Uuid,
     owner: i64,
+    offer: Option<i64>,
     window: Uuid,
 }
 
@@ -88,15 +100,14 @@ impl SessionPicks {
         self.entry_of(session).map(|(_, entry)| entry.placement)
     }
 
-    /// Books `pick` as drawn by `session`'s presenter under `owner`, keeping its `--follow` for a later offer; false
-    /// when the session already has one.
+    /// Books `pick` as drawn by the viewer whose token is `request.owner` under its hand-over `request.offer`, keeping
+    /// its `--follow` for a later offer; false when the session already has one.
     pub(crate) fn open_remote(
         &mut self,
         pick: PendingPick,
         session: Uuid,
-        owner: i64,
+        request: &PresentationPick,
         window: Option<Uuid>,
-        follow: bool,
     ) -> bool {
         if self.placement(session).is_some() {
             return false;
@@ -104,9 +115,10 @@ impl SessionPicks {
         let entry = Entry {
             session,
             pick,
-            placement: Placement::Presenter { owner },
+            placement: Placement::Presenter { owner: request.owner },
             window,
-            follow,
+            follow: request.follow == Some(true),
+            offer: request.offer,
         };
         self.entries.insert(entry.pick.id.clone(), entry);
         true
@@ -124,9 +136,15 @@ impl SessionPicks {
             placement: Placement::Unpresented,
             window: None,
             follow,
+            offer: None,
         };
         self.entries.insert(entry.pick.id.clone(), entry);
         true
+    }
+
+    /// The id of `session`'s pick in flight (upstream's `pickID`).
+    pub(crate) fn pick_id(&self, session: Uuid) -> Option<&str> {
+        self.entry_of(session).map(|(id, _)| id.as_str())
     }
 
     /// `session`'s unpresented pick and its `--follow`.
@@ -137,31 +155,48 @@ impl SessionPicks {
             .map(|(_, entry)| (&entry.pick, entry.follow))
     }
 
-    /// Marks `session`'s unpresented pick as handed to its presenter under `owner` (upstream's `offer`).
-    pub(crate) fn offer(&mut self, session: Uuid, owner: i64) {
+    /// Marks `session`'s unpresented pick as handed to its presenter under `owner` and the hand-over `offer` (upstream's
+    /// `offer`).
+    pub(crate) fn offer(&mut self, session: Uuid, owner: i64, offer: Option<i64>) {
         if let Some(entry) = self
             .entries
             .values_mut()
             .find(|entry| entry.session == session && entry.placement == Placement::Unpresented)
         {
             entry.placement = Placement::Presenter { owner };
+            entry.offer = offer;
         }
     }
 
     /// Takes `session`'s pick viewer `owner` holds back as unpresented after that viewer was lost or refused it
-    /// (`refused`, which must name it); an answer from that viewer is then stale (upstream's `returnToPending`). A pick
-    /// another viewer holds stays with it.
-    pub(crate) fn return_to_pending(&mut self, session: Uuid, owner: i64, refused: Option<&PresentationPickRef>) {
-        let Some(entry) = self.entries.values_mut().find(|entry| entry.session == session) else {
-            return;
-        };
-        if entry.placement != (Placement::Presenter { owner }) {
-            return;
-        }
-        if refused.is_some_and(|reference| reference.id != entry.pick.id || reference.owner != owner) {
-            return;
+    /// (`refused`, which must name its current hand-over); an answer from that viewer is then stale (upstream's
+    /// `returnToPending`). A pick another viewer holds stays with it. The pick's id and whether its holder echoed no
+    /// offers, when it was taken back.
+    pub(crate) fn return_to_pending(
+        &mut self,
+        session: Uuid,
+        owner: i64,
+        refused: Option<&PresentationPickRef>,
+    ) -> Option<(String, bool)> {
+        let entry = self.entries.values_mut().find(|entry| entry.session == session)?;
+        if entry.placement != (Placement::Presenter { owner }) || !entry.accepts(refused, owner) {
+            return None;
         }
         entry.placement = Placement::Unpresented;
+        let offerless = entry.offer.is_none();
+        entry.offer = None;
+        Some((entry.pick.id.clone(), offerless))
+    }
+
+    /// `session`'s pick drawn in a window here or by a viewer other than `owner`, with its `--follow`, for a move to
+    /// `owner` (upstream's `pickToMove`).
+    pub(crate) fn pick_to_move(&self, session: Uuid, owner: i64) -> Option<(&PendingPick, bool)> {
+        let (_, entry) = self.entry_of(session)?;
+        match entry.placement {
+            Placement::Local(_) => Some((&entry.pick, entry.follow)),
+            Placement::Presenter { owner: previous } if previous != owner => Some((&entry.pick, entry.follow)),
+            Placement::Presenter { .. } | Placement::Unpresented => None,
+        }
     }
 
     /// `session`'s pick id and whether a presenter holds it, while a presenter holds it or one is awaited; `None` for
@@ -256,8 +291,10 @@ impl SessionPicks {
     /// or the replica shown there.
     fn controller_resolved(&mut self, id: &str, result: &ControlPickResult) {
         if let Some(replica) = self.replicas.remove(id) {
-            self.answers
-                .push((replica.session, PresentationPickAnswer::new(id, replica.owner, result)));
+            self.answers.push((
+                replica.session,
+                PresentationPickAnswer::new(id, replica.owner, replica.offer, result),
+            ));
         }
         if self
             .entries
@@ -315,6 +352,7 @@ impl Modals {
                 placement: Placement::Local(window),
                 window: Some(window),
                 follow: false,
+                offer: None,
             },
         );
         Ok(())
@@ -334,7 +372,7 @@ impl Modals {
             self.session_picks.retain(id, cancelled.clone(), Some(waiting.window));
             self.session_picks.answers.push((
                 waiting.session,
-                PresentationPickAnswer::new(id, waiting.owner, &cancelled),
+                PresentationPickAnswer::new(id, waiting.owner, waiting.offer, &cancelled),
             ));
             return true;
         }
@@ -346,13 +384,14 @@ impl Modals {
             Placement::Local(window) if self.slot_pick_is(window, id) => self.resolve_pick(window, cancelled),
             Placement::Local(_) | Placement::Unpresented => self.session_picks.finish(id, cancelled),
             Placement::Presenter { owner } => {
-                let session = entry.session;
+                let (session, offer) = (entry.session, entry.offer);
                 self.session_picks.finish(id, cancelled);
                 self.session_picks.dismissals.push((
                     session,
                     PresentationPickRef {
                         id: id.to_owned(),
                         owner,
+                        offer,
                     },
                 ));
             }
@@ -366,7 +405,10 @@ impl Modals {
         let Some(entry) = self.session_picks.entries.get(&answer.id) else {
             return;
         };
-        if entry.session != session || entry.placement != (Placement::Presenter { owner: answer.owner }) {
+        if entry.session != session
+            || entry.placement != (Placement::Presenter { owner: answer.owner })
+            || entry.offer != answer.offer
+        {
             return;
         }
         let Some(result) = entry
@@ -384,36 +426,91 @@ impl Modals {
     }
 
     /// Moves `session`'s pick viewer `owner` holds into window `window`'s slot after that viewer refused it
-    /// (`refused`, which must name it) or went away (`None`). With no window, or a slot that holds another pick or ask,
-    /// the pick ends cancelled and stays readable, and the other modal is left alone. A pick another viewer holds stays
-    /// with it.
+    /// (`refused`, which must name its current hand-over) or went away (`None`). With no window, or a slot that holds
+    /// another pick or ask, the pick ends cancelled and stays readable, and the other modal is left alone. A pick
+    /// another viewer holds stays with it. The pick's id and whether its holder echoed no offers, when it was taken
+    /// back.
     pub(crate) fn hand_back_session_pick(
         &mut self,
         session: Uuid,
         owner: i64,
         refused: Option<&PresentationPickRef>,
         window: Option<Uuid>,
-    ) {
-        let Some((id, entry)) = self.session_picks.entry_of(session) else {
-            return;
-        };
-        if entry.placement != (Placement::Presenter { owner }) {
-            return;
+    ) -> Option<(String, bool)> {
+        let (id, entry) = self.session_picks.entry_of(session)?;
+        if entry.placement != (Placement::Presenter { owner }) || !entry.accepts(refused, owner) {
+            return None;
         }
-        if refused.is_some_and(|reference| reference.id != *id || reference.owner != owner) {
-            return;
-        }
-        let (id, pick) = (id.clone(), entry.pick.clone());
+        let (id, pick, offerless) = (id.clone(), entry.pick.clone(), entry.offer.is_none());
         let shown = window.filter(|window| self.open_pick(*window, pick).is_ok());
         match (shown, self.session_picks.entries.get_mut(&id)) {
             (Some(window), Some(entry)) => {
                 entry.placement = Placement::Local(window);
                 entry.window = Some(window);
+                entry.offer = None;
             }
             _ => self
                 .session_picks
                 .finish(&id, ControlPickResult::outcome(ControlPickOutcome::Cancelled)),
         }
+        Some((id, offerless))
+    }
+
+    /// Hands `session`'s pick to viewer `owner` under the hand-over `offer` (upstream's `reassign`): taken from its
+    /// window's slot here without an outcome, or from the viewer showing it, which is told to take its copy down. Where it
+    /// was drawn before; `None` when there is none to move, or its window's slot no longer shows it.
+    pub(crate) fn reassign_session_pick(&mut self, session: Uuid, owner: i64, offer: Option<i64>) -> Option<Placement> {
+        let (id, entry) = self.session_picks.entry_of(session)?;
+        let (id, before) = (id.clone(), entry.placement);
+        let left = match entry.placement {
+            Placement::Local(window) => {
+                if !self.slot_pick_is(window, &id) || self.take_pick(window).is_none() {
+                    return None;
+                }
+                None
+            }
+            Placement::Presenter { owner: previous } if previous != owner => Some((previous, entry.offer)),
+            Placement::Presenter { .. } | Placement::Unpresented => return None,
+        };
+        let entry = self.session_picks.entries.get_mut(&id)?;
+        entry.placement = Placement::Presenter { owner };
+        entry.offer = offer;
+        if let Some((previous, offer)) = left {
+            self.session_picks.dismissals.push((
+                session,
+                PresentationPickRef {
+                    id,
+                    owner: previous,
+                    offer,
+                },
+            ));
+        }
+        Some(before)
+    }
+
+    /// Moves `session`'s pick viewer `owner` shows into window `window`'s slot here, and that viewer is told to take
+    /// its copy down (upstream's `moveHome`). The pick's id and whether the viewer echoed no offers; `None` when the
+    /// slot is taken and the pick stays with the viewer.
+    pub(crate) fn move_session_pick_home(&mut self, session: Uuid, owner: i64, window: Uuid) -> Option<(String, bool)> {
+        let (id, entry) = self.session_picks.entry_of(session)?;
+        if entry.placement != (Placement::Presenter { owner }) {
+            return None;
+        }
+        let (id, pick, offer) = (id.clone(), entry.pick.clone(), entry.offer);
+        self.open_pick(window, pick).ok()?;
+        let entry = self.session_picks.entries.get_mut(&id)?;
+        entry.placement = Placement::Local(window);
+        entry.window = Some(window);
+        entry.offer = None;
+        self.session_picks.dismissals.push((
+            session,
+            PresentationPickRef {
+                id: id.clone(),
+                owner,
+                offer,
+            },
+        ));
+        Some((id, offer.is_none()))
     }
 
     /// Settles everything bound to `session` once it left its store: its own pick is cancelled, and a replica is taken
@@ -441,6 +538,7 @@ impl Modals {
         let replica = Replica {
             session,
             owner: request.owner,
+            offer: request.offer,
             window,
         };
         if self.open_pick(window, request.pending()).is_err() {
@@ -474,14 +572,17 @@ impl Modals {
     /// Takes the replica `reference` names down without answering, once its origin ended the pick. One under another
     /// owner, or no longer shown, changes nothing.
     pub(crate) fn dismiss_replica_pick(&mut self, reference: &PresentationPickRef, session: Uuid) {
-        self.session_picks.queued.retain(|(request, replica)| {
-            request.id != reference.id || replica.session != session || replica.owner != reference.owner
-        });
+        let named = |replica: &Replica| {
+            replica.session == session && replica.owner == reference.owner && replica.offer == reference.offer
+        };
+        self.session_picks
+            .queued
+            .retain(|(request, replica)| request.id != reference.id || !named(replica));
         let matches = self
             .session_picks
             .replicas
             .get(&reference.id)
-            .filter(|replica| replica.session == session && replica.owner == reference.owner)
+            .filter(|replica| named(replica))
             .copied();
         if let Some(replica) = matches {
             self.close_replica_pick(&reference.id, replica.window);

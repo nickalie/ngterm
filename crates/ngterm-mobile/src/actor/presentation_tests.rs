@@ -337,6 +337,7 @@ fn an_answer_echoes_the_owner_and_detaching_or_disconnecting_ends_the_stream() {
                 button: Some("yes".to_owned()),
                 text: None,
                 selected: None,
+                offer: None,
             })]
         );
 
@@ -413,6 +414,7 @@ fn an_answer_posted_just_before_a_suspend_is_written_before_the_connection_close
                 button: Some("yes".to_owned()),
                 text: None,
                 selected: None,
+                offer: None,
             }),
             "the answer reached the machine"
         );

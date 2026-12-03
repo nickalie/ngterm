@@ -15,7 +15,7 @@ use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 use ngterm_proto::{ControlInteraction, ControlTree};
 use uuid::Uuid;
 
-use super::frames::{self, Body, PresentationAsk, PresentationPane};
+use super::frames;
 use crate::Core;
 use crate::html::HtmlSource;
 use crate::model::{RemoteOverlaySlot, Session};
@@ -150,19 +150,11 @@ impl Core {
             drop(crate::commands::ask::cancel(self, &ask.id, None));
             return;
         }
-        let Some(owner) = self
+        if let Some(owner) = self
             .presented_session(session)
             .and_then(|found| self.pending_recipient(self.remote_recipient(found, pane)))
-        else {
-            return;
-        };
-        let request = PresentationAsk::new(&ask, pane.map(PresentationPane::Identity), owner);
-        if !super::handoff::presenter_can_show(&self.remote.hub, &request, owner) {
-            return;
+        {
+            self.offer_ask_to(session, owner);
         }
-        if let Some(store) = self.library_mut().store_for_session_mut(session) {
-            store.hand_session_ask_over(session, owner);
-        }
-        self.remote.hub.send_to_owner(Body::AskRequest(request), owner);
     }
 }

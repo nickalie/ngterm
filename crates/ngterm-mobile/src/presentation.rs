@@ -515,6 +515,7 @@ impl<C: Connection> Presentations<C> {
             button: reply.button,
             text: reply.text,
             selected: reply.selected,
+            offer: None,
         }));
         true
     }
@@ -539,6 +540,7 @@ impl<C: Connection> Presentations<C> {
             owner,
             item,
             query,
+            offer: None,
         }));
         true
     }

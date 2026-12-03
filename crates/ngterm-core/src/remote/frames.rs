@@ -465,6 +465,9 @@ pub struct PresentationAsk {
     /// The button that resolves `escaped`.
     #[serde(default, rename = "cancelID", skip_serializing_if = "Option::is_none")]
     pub cancel_id: Option<String>,
+    /// The hand-over's number under `offer.id` ([`super::hub::OFFER_ID_KIND`]), which every reply about it echoes.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub offer: Option<i64>,
 }
 
 impl PresentationAsk {
@@ -491,6 +494,7 @@ impl PresentationAsk {
             input,
             choices,
             cancel_id: ask.cancel_id.clone(),
+            offer: None,
         }
     }
 
@@ -524,7 +528,11 @@ impl PresentationAsk {
     /// every id.
     #[must_use]
     pub fn fits_frames(&self) -> bool {
-        if !fits(Body::AskRequest(self.clone())) {
+        let widest = Self {
+            offer: Some(i64::MAX),
+            ..self.clone()
+        };
+        if !fits(Body::AskRequest(widest)) {
             return false;
         }
         let text = "\"".repeat(AskInputForm::MAX_TEXT_BYTES);
@@ -535,6 +543,7 @@ impl PresentationAsk {
                 button: Some(button.id.clone()),
                 text: Some(text.clone()),
                 selected,
+                offer: Some(i64::MAX),
             })
         };
         if self.input.is_some() {
@@ -578,6 +587,9 @@ pub struct PresentationAskAnswer {
     /// A choice list's selected ids, in the caller's order.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub selected: Option<Vec<String>>,
+    /// The number of the hand-over it answers under `offer.id` ([`super::hub::OFFER_ID_KIND`]), which every reply about it echoes.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub offer: Option<i64>,
 }
 
 /// Names one handed-over ask, for a refusal or a dismissal.
@@ -585,6 +597,9 @@ pub struct PresentationAskAnswer {
 pub struct PresentationAskRef {
     pub id: String,
     pub owner: i64,
+    /// The number of the hand-over it names under `offer.id` ([`super::hub::OFFER_ID_KIND`]), which every reply about it echoes.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub offer: Option<i64>,
 }
 
 /// Asks the presenter to show an overlay whose program runs on the origin: the viewer opens a surface running the
@@ -1900,6 +1915,7 @@ mod tests {
         PresentationAskRef {
             id: "a1".to_owned(),
             owner: 3,
+            offer: None,
         }
     }
 
@@ -2277,6 +2293,7 @@ mod tests {
             button: button.map(str::to_owned),
             text: text.map(str::to_owned),
             selected: selected.map(|ids| ids.iter().map(|id| (*id).to_owned()).collect()),
+            offer: None,
         }
     }
 
@@ -2855,6 +2872,7 @@ mod tests {
             button: Some("ok".to_owned()),
             text: Some(widest_text()),
             selected: Some(Vec::new()),
+            offer: None,
         };
         let room = MAX_FRAME_BYTES - encoded_len(Body::AskResolve(probe), i64::MAX);
         let ask = |id_length: usize, multiple: bool| {
@@ -2917,6 +2935,7 @@ mod tests {
             button: Some(String::new()),
             text: Some(widest_text()),
             selected: None,
+            offer: None,
         };
         let slack = MAX_FRAME_BYTES - encoded_len(Body::AskResolve(probe), 0) - 1;
         let id = "b".repeat(slack - 5);
@@ -2934,6 +2953,7 @@ mod tests {
             button: Some(id),
             text: Some(widest_text()),
             selected: None,
+            offer: None,
         };
         assert!(
             encode(&PresentationFrame {

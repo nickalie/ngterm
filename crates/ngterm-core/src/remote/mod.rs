@@ -58,6 +58,7 @@ mod layout;
 pub mod link_click;
 pub mod link_forward;
 pub mod not_live;
+mod open_work;
 pub mod origin;
 pub mod origin_replies;
 pub(crate) mod origin_scratch;
@@ -238,6 +239,8 @@ pub(crate) struct PresentationRuntime {
     pub(crate) clock: Box<dyn Fn() -> Instant>,
     /// The text actions waiting for their presenter's result.
     pub(crate) text_waits: remote_text::TextWaits,
+    /// The open-work passes due, and who gave work up without echoing offers.
+    pub(crate) open_work: open_work::OpenWorkState,
 }
 
 impl Default for PresentationRuntime {
@@ -257,6 +260,7 @@ impl Default for PresentationRuntime {
             respawns: respawn::OriginRespawns::default(),
             clock: Box::new(Instant::now),
             text_waits: remote_text::TextWaits::default(),
+            open_work: open_work::OpenWorkState::default(),
         }
     }
 }
@@ -781,14 +785,23 @@ impl Core {
         loop {
             let events = self.remote.hub.take_events();
             if events.is_empty() {
+                // a pass runs after the events that asked for it, never inside them
+                if self.run_open_work() {
+                    continue;
+                }
                 return;
             }
             for event in events {
                 match event {
-                    HubEvent::OwnerLost { session, owner } => self.owner_lost(session, owner),
+                    HubEvent::OwnerLost { session, owner } => {
+                        self.owner_lost(session, owner);
+                        self.remote.open_work.schedule(session);
+                    }
                     HubEvent::PresenterGranted(session) | HubEvent::LeadReport(session) => {
                         self.offer_held_work(session);
+                        self.remote.open_work.schedule(session);
                     }
+                    HubEvent::LayoutChanged(session) => self.remote.open_work.schedule(session),
                     HubEvent::SurfaceLost {
                         session,
                         surface: Surface::Overlays,
@@ -812,11 +825,16 @@ impl Core {
         }
     }
 
-    /// Viewer `owner` of `session` went away (upstream's `ownerLost`): only the work it owned is taken back, or on a
-    /// headless origin returned to pending and offered to whoever takes it now.
+    /// Viewer `owner` of `session` went away (upstream's `ownerLost`): only the work it owned moves. On a desktop origin
+    /// its ask and pick go to the viewer new work would go to, else come back here; a headless origin returns them to
+    /// pending and offers them to whoever takes them now.
     fn owner_lost(&mut self, session: Uuid, owner: i64) {
-        self.take_back_remote_ask(session, owner);
-        self.take_back_remote_pick(session, owner, None);
+        if self.presenter_only() || !self.place_lost_ask(session, owner) {
+            self.take_back_remote_ask(session, owner);
+        }
+        if self.presenter_only() || !self.place_lost_pick(session, owner) {
+            self.take_back_remote_pick(session, owner, None);
+        }
         self.overlays_lost(session, owner);
         self.pages_lost(session, owner);
         if self.presenter_only() {
@@ -914,6 +932,8 @@ impl Core {
         for session in self.remote.watched() {
             self.publish_state(session);
             self.publish_agents(session);
+            // the origin's own lead roles and what its windows can show now may place work elsewhere
+            self.remote.open_work.schedule(session);
         }
         self.run_hub_events();
     }

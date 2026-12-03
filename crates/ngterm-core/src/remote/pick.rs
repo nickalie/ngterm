@@ -34,6 +34,9 @@ pub struct PresentationPick {
     /// Raises the presenter's window holding the row, as `--follow` raises the origin's.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub follow: Option<bool>,
+    /// The hand-over's number under `offer.id` ([`super::hub::OFFER_ID_KIND`]), which every reply about it echoes.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub offer: Option<i64>,
 }
 
 impl PresentationPick {
@@ -49,6 +52,7 @@ impl PresentationPick {
             allow_custom: pick.allow_custom.then_some(true),
             selection: pick.selection.clone(),
             follow: follow.then_some(true),
+            offer: None,
         }
     }
 
@@ -68,7 +72,10 @@ impl PresentationPick {
     /// Whether the request encodes under the frame cap; a thousand long rows may not.
     #[must_use]
     pub fn fits_frame(&self) -> bool {
-        fits(Body::PickRequest(self.clone()))
+        fits(Body::PickRequest(Self {
+            offer: Some(i64::MAX),
+            ..self.clone()
+        }))
     }
 }
 
@@ -82,12 +89,15 @@ pub struct PresentationPickAnswer {
     pub item: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub query: Option<String>,
+    /// The number of the hand-over it answers under `offer.id` ([`super::hub::OFFER_ID_KIND`]), which every reply about it echoes.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub offer: Option<i64>,
 }
 
 impl PresentationPickAnswer {
-    /// The answer that stands for `result` on pick `id` under `owner`.
+    /// The answer that stands for `result` on pick `id` under `owner` and its hand-over's `offer`.
     #[must_use]
-    pub fn new(id: &str, owner: i64, result: &ControlPickResult) -> Self {
+    pub fn new(id: &str, owner: i64, offer: Option<i64>, result: &ControlPickResult) -> Self {
         let (item, query) = match result.result {
             ControlPickOutcome::Picked => (result.id.clone(), None),
             ControlPickOutcome::Custom => (None, Some(result.query.clone().unwrap_or_default())),
@@ -98,6 +108,7 @@ impl PresentationPickAnswer {
             owner,
             item,
             query,
+            offer,
         }
     }
 }
@@ -107,6 +118,9 @@ impl PresentationPickAnswer {
 pub struct PresentationPickRef {
     pub id: String,
     pub owner: i64,
+    /// The number of the hand-over it names under `offer.id` ([`super::hub::OFFER_ID_KIND`]), which every reply about it echoes.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub offer: Option<i64>,
 }
 
 impl PendingPick {
@@ -145,14 +159,15 @@ impl Core {
         if !self.remote.hub.supports("pick.request", owner) {
             return None;
         }
-        let request = PresentationPick::new(pick, owner, follow);
+        let mut request = PresentationPick::new(pick, owner, follow);
         if !request.fits_frame() {
             return None;
         }
+        request.offer = self.remote.hub.new_offer(owner);
         if !self
             .modals
             .session_picks
-            .open_remote(pick.clone(), session, owner, window, follow)
+            .open_remote(pick.clone(), session, &request, window)
         {
             return Some(false);
         }
@@ -164,14 +179,20 @@ impl Core {
 
     /// Takes `session`'s pick viewer `owner` holds back into the session's window after that viewer refused it
     /// (`refused`) or went away (upstream's `takeBackRemotePick`); one that cannot be shown there ends cancelled. A
-    /// headless origin, which draws nothing, holds it for another viewer instead (upstream's `returnToPending`).
+    /// headless origin, which draws nothing, holds it for another viewer instead (upstream's `returnToPending`). A viewer
+    /// that refused it without echoing offers is never handed it again.
     pub(crate) fn take_back_remote_pick(&mut self, session: Uuid, owner: i64, refused: Option<&PresentationPickRef>) {
-        if self.presenter_only() {
-            self.modals.session_picks.return_to_pending(session, owner, refused);
-            return;
+        let taken = if self.presenter_only() {
+            self.modals.session_picks.return_to_pending(session, owner, refused)
+        } else {
+            let window = self.library().window_holding_session(session);
+            self.modals.hand_back_session_pick(session, owner, refused, window)
+        };
+        if let Some((id, offerless)) = taken
+            && (refused.is_some() && offerless)
+        {
+            self.remote.open_work.record_refusal(session, &id, owner);
         }
-        let window = self.library().window_holding_session(session);
-        self.modals.hand_back_session_pick(session, owner, refused, window);
     }
 
     /// Hands `session`'s unpresented pick to the viewer it routes to (upstream's `offerPendingPick`), ending it first
@@ -194,14 +215,16 @@ impl Core {
             .presented_session(session)
             .and_then(|found| self.pending_recipient(self.remote_recipient(found, None)))
             .filter(|owner| self.remote.hub.supports("pick.request", *owner))
+            .filter(|owner| self.may_hand_over(session, &pick.id, *owner))
         else {
             return;
         };
-        let request = PresentationPick::new(&pick, owner, follow);
+        let mut request = PresentationPick::new(&pick, owner, follow);
         if !request.fits_frame() {
             return;
         }
-        self.modals.session_picks.offer(session, owner);
+        request.offer = self.remote.hub.new_offer(owner);
+        self.modals.session_picks.offer(session, owner, request.offer);
         self.remote.hub.send_to_owner(Body::PickRequest(request), owner);
     }
 
@@ -226,20 +249,22 @@ impl Core {
     // MARK: - the viewer
 
     /// Shows a pick `session`'s origin handed over in the window holding the attached row (upstream's
-    /// `showReplicaPick`). A busy window refuses it, unless the origin is headless and has no screen to take it back
-    /// to: there it waits. False when it cannot be shown, which the caller reports as a refusal.
+    /// `showReplicaPick`). A busy window refuses it, unless the origin takes held dialogs
+    /// ([`Core::origin_takes_held_dialogs`]): there it waits for the slot. False when it cannot be shown, which the
+    /// caller reports as a refusal.
     pub(crate) fn show_replica_pick(&mut self, request: &PresentationPick, session: Uuid) -> bool {
         let Some(window) = self.library().window_holding_session(session) else {
             return false;
         };
-        let Some(headless) = self
+        if self
             .presented_session(session)
             .and_then(|found| found.remote_presentation())
-            .map(|state| state.binding.origin_headless)
-        else {
+            .is_none()
+        {
             return false;
-        };
-        if (!headless && self.modal_pending(window)) || !self.modals.open_replica_pick(request, session, window) {
+        }
+        let holds = self.origin_takes_held_dialogs(session);
+        if (!holds && self.modal_pending(window)) || !self.modals.open_replica_pick(request, session, window) {
             return false;
         }
         if request.follow == Some(true) {

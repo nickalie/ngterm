@@ -147,6 +147,7 @@ impl Core {
                 let dismiss = Body::AskDismiss(PresentationAskRef {
                     id: ask.id.clone(),
                     owner,
+                    offer: ask.offer,
                 });
                 self.remote.hub.send_to_owner(dismiss, owner);
             }
@@ -161,13 +162,24 @@ impl Core {
         let Some(window) = self.library().window_holding_session(session) else {
             return;
         };
+        let held = |core: &Self| {
+            core.library()
+                .store(window)
+                .and_then(|store| store.session(session))
+                .and_then(Session::ask)
+                .filter(|pending| pending.remote_owner == Some(owner))
+                .map(|pending| pending.ask.id.clone())
+        };
+        let Some(id) = held(self) else {
+            return;
+        };
+        self.note_given_up(session, &id, owner);
         let Some(found) = self.library().store(window).and_then(|store| store.session(session)) else {
             return;
         };
-        let Some(pending) = found.ask().filter(|pending| pending.remote_owner == Some(owner)) else {
+        let Some(pending) = found.ask() else {
             return;
         };
-        let id = pending.ask.id.clone();
         // a headless origin draws neither style: it holds the ask for the next presenter (upstream's
         // `returnAskToPending`)
         if pending.ask.style != AskStyle::Gui || self.presenter_only() {
@@ -200,7 +212,7 @@ impl Core {
 
     /// Whether a GUI ask anchored to `session` could be shown now, the rule `ask.open` applies: the session selected
     /// with no zoom and no dashboard over it, and a pane anchor laid out (upstream's `guiAskFits`).
-    fn gui_ask_fits(&self, session: &Session, window: Uuid) -> bool {
+    pub(super) fn gui_ask_fits(&self, session: &Session, window: Uuid) -> bool {
         let shown = self
             .library()
             .store(window)
@@ -257,10 +269,9 @@ impl Core {
                 }
             }
             Body::AskRejected(reference) => {
-                let presenting = self
-                    .library()
-                    .store_for_session(session)
-                    .is_some_and(|store| store.is_presenting_remotely(session, &reference.id, reference.owner));
+                let presenting = self.library().store_for_session(session).is_some_and(|store| {
+                    store.is_presenting_remotely(session, &reference.id, reference.owner, reference.offer)
+                });
                 if presenting {
                     self.take_back_remote_ask(session, from);
                 }
@@ -461,14 +472,16 @@ pub(crate) fn present_ask_remotely(
     };
     let identity = resolved.map(|(identity, _)| identity);
     let owner = core.remote_recipient(found, identity)?;
-    let request = PresentationAsk::new(ask, identity.map(PresentationPane::Identity), owner);
+    let mut request = PresentationAsk::new(ask, identity.map(PresentationPane::Identity), owner);
     if !presenter_can_show(&core.remote.hub, &request, owner) {
         return None;
     }
+    request.offer = core.remote.hub.new_offer(owner);
     let store = core.library_mut().store_mut(window)?;
     if !store.open_session_ask_owned(session, ask.clone(), identity, Some(owner)) {
         return Some(Err(ControlError::rejected("ask already pending")));
     }
+    store.hand_session_ask_over(session, owner, request.offer);
     core.modals
         .register_ask(ask.id.clone(), AskOwner::Session { session, window });
     core.remote.hub.send_to_owner(Body::AskRequest(request), owner);

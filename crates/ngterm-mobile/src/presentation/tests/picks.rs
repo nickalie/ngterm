@@ -34,6 +34,7 @@ fn pick(id: &str, owner: i64) -> PresentationPick {
         allow_custom: Some(true),
         selection: Some("web".to_owned()),
         follow: Some(true),
+        offer: None,
     }
 }
 
@@ -58,6 +59,7 @@ fn resolve(id: &str, owner: i64, item: Option<&str>, query: Option<&str>) -> Bod
         owner,
         item: item.map(str::to_owned),
         query: query.map(str::to_owned),
+        offer: None,
     })
 }
 
@@ -159,6 +161,7 @@ fn a_pick_the_origin_ends_at_its_timeout_is_dismissed_and_no_longer_answered() {
             .deliver(Body::PickDismiss(PresentationPickRef {
                 id: "p1".to_owned(),
                 owner: 4,
+                offer: None,
             }))
             .await;
         assert!(harness.take_events().is_empty());
@@ -167,6 +170,7 @@ fn a_pick_the_origin_ends_at_its_timeout_is_dismissed_and_no_longer_answered() {
             .deliver(Body::PickDismiss(PresentationPickRef {
                 id: "p1".to_owned(),
                 owner: 5,
+                offer: None,
             }))
             .await;
         assert_eq!(harness.take_events(), [pick_dismiss("p1")]);
@@ -186,6 +190,7 @@ fn an_ask_the_origin_ends_at_its_timeout_is_dismissed() {
             .deliver(Body::AskDismiss(PresentationAskRef {
                 id: "a1".to_owned(),
                 owner: 5,
+                offer: None,
             }))
             .await;
 

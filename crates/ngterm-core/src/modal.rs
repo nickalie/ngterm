@@ -267,6 +267,24 @@ impl Modals {
         self.drain_replica_picks(window);
     }
 
+    /// Empties window `window`'s picker slot without a result, for a pick moving to another place (upstream's
+    /// `takePick`); a replica queued for the slot shows next.
+    pub(crate) fn take_pick(&mut self, window: Uuid) -> Option<PendingPick> {
+        let taken = self.controllers.get_mut(&window)?.pending.take()?;
+        self.drain_replica_picks(window);
+        Some(taken)
+    }
+
+    /// Empties window `window`'s GUI ask slot without a result, for an ask moving to another place (upstream's
+    /// `takeAsk`); its registry entry stays for its new owner, and a replica queued for the slot shows next.
+    pub(crate) fn take_window_ask(&mut self, window: Uuid) -> Option<PendingAsk> {
+        let controller = self.controllers.get_mut(&window)?;
+        let taken = controller.pending_ask.take()?;
+        controller.ask_draft = None;
+        self.drain_replica_picks(window);
+        Some(taken)
+    }
+
     /// The live picker `id` and its window, looked up by its globally unique id (upstream's `livePick`).
     #[must_use]
     pub(crate) fn live_pick(&self, id: &str) -> Option<(Uuid, ControlPickResult)> {

@@ -77,6 +77,8 @@ pub enum HubEvent {
     OwnerLost { session: Uuid, owner: i64 },
     /// A viewer of the session replaced the set of panes it leads (upstream's `onLeadReport`).
     LeadReport(Uuid),
+    /// The session's layout reached its viewers changed (upstream's `scheduleOpenWork` in `publishLayout`).
+    LayoutChanged(Uuid),
     /// `holder`, which showed the session's `surface` ([`PresentationHub::surface_holder`]), went away or gave it
     /// up; what it held is the owner's to take back, and to close there while `holder` stays attached.
     SurfaceLost {
@@ -308,11 +310,16 @@ pub const PRESENTER_VACANT_KIND: &str = "presenter.vacant";
 /// `leadReportKind`). A viewer that does not list it takes work only as the fallback presenter.
 pub const LEAD_REPORT_KIND: &str = "lead.report";
 
+/// Every hand-over of work carries an `offer` number that each reply about it echoes, so a reply to an earlier offer
+/// of the same work to the same viewer is told apart (upstream's `offerIdentityKind`). A viewer holds what an origin
+/// listing it hands over and it cannot show yet, instead of refusing it.
+pub const OFFER_ID_KIND: &str = "offer.id";
+
 /// The frame kinds this origin produces, in upstream's order; a hello's kinds are filtered through it. Work handed to a
 /// viewer ([`PresentationHub::send_to_owner`]) is refused when its kind is listed here but missing from that viewer's
 /// hello, so an older viewer leaves that work on the origin. Published state ([`PresentationHub::publish`])
 /// goes to every viewer whatever its hello listed, as upstream's; this build's [`OPT_IN_KINDS`] are the exception.
-pub const SUPPORTED_KINDS: [&str; 40] = [
+pub const SUPPORTED_KINDS: [&str; 41] = [
     "status",
     "hud",
     "notify",
@@ -342,6 +349,7 @@ pub const SUPPORTED_KINDS: [&str; 40] = [
     PANE_INPUT_KIND,
     PRESENTER_VACANT_KIND,
     LEAD_REPORT_KIND,
+    OFFER_ID_KIND,
     ENDED_KIND,
     PAGE_KINDS[0],
     PAGE_KINDS[1],
@@ -422,6 +430,7 @@ pub struct PresentationHub {
     /// What is handed to each viewer of a session while its batch is open ([`PresentationHub::open_batch`]).
     batches: HashMap<SubscriberId, Vec<Body>>,
     last_lead_report: u64,
+    last_offer: i64,
 }
 
 impl fmt::Debug for PresentationHub {
@@ -450,6 +459,7 @@ impl PresentationHub {
             events: Vec::new(),
             batches: HashMap::new(),
             last_lead_report: 0,
+            last_offer: 0,
         }
     }
 
@@ -600,6 +610,23 @@ impl PresentationHub {
             .map(SubscriberId::generation)
     }
 
+    /// The token of the viewer newest leading `pane` of `session`, its primary pane when `None` (upstream's
+    /// `leadClaimant`); unlike [`PresentationHub::route`] it never falls back to the presenter.
+    #[must_use]
+    pub fn lead_claimant(&self, session: Uuid, pane: Option<Uuid>) -> Option<i64> {
+        self.claimant(session, pane).map(SubscriberId::generation)
+    }
+
+    /// Numbers a hand-over to viewer `owner` (upstream's `newOffer`), `None` when its hello did not list
+    /// [`OFFER_ID_KIND`] and its replies are matched by owner alone.
+    pub fn new_offer(&mut self, owner: i64) -> Option<i64> {
+        if !self.holder_supports(SubscriberId(owner), OFFER_ID_KIND) {
+            return None;
+        }
+        self.last_offer += 1;
+        Some(self.last_offer)
+    }
+
     // the newest report still naming the pane wins, so withdrawing a claim hands the pane back to an older claimant
     fn claimant(&self, session: Uuid, pane: Option<Uuid>) -> Option<SubscriberId> {
         let pane = pane.or_else(|| self.layouts.get(&session).map(|layout| layout.primary))?;
@@ -734,6 +761,8 @@ impl PresentationHub {
         }
         self.layouts.insert(session, layout.clone());
         self.publish(&Body::Layout(layout), session);
+        // a swapped primary pane moves session-wide work
+        self.events.push(HubEvent::LayoutChanged(session));
     }
 
     /// Sends `session`'s mail counts to each viewer whose last counts differ (upstream's `publishMail`), so every viewer
@@ -1688,6 +1717,7 @@ mod tests {
             let ask = Body::AskDismiss(crate::remote::frames::PresentationAskRef {
                 id: "a1".to_owned(),
                 owner: 1,
+                offer: None,
             });
             assert_eq!(hub.supports("sound", owner), advertised);
             assert!(
@@ -1844,6 +1874,7 @@ mod tests {
                 "pane.input",
                 "presenter.vacant",
                 "lead.report",
+                "offer.id",
                 "ended",
                 "page.request",
                 "page.rejected",
@@ -2196,10 +2227,12 @@ mod tests {
         let rejected = Body::AskRejected(PresentationAskRef {
             id: "a".to_owned(),
             owner: owner.generation(),
+            offer: None,
         });
         let picked = Body::PickRejected(PresentationPickRef {
             id: "k".to_owned(),
             owner: owner.generation(),
+            offer: None,
         });
         for body in [&rejected, &picked] {
             hub.receive(frame(other, body.clone()), other);

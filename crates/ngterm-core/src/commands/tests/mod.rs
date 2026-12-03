@@ -44,6 +44,7 @@ mod markdown_links;
 mod messages;
 mod metadata;
 mod moves;
+mod open_work;
 mod overlay;
 mod overlay_log;
 mod overlay_page;

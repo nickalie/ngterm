@@ -17,7 +17,7 @@ use crate::remote::status_clear::STATUS_CLEAR_KIND;
 const FILE: &str = "/tmp/docs/index.html";
 
 /// A viewer of `origin`'s session that does not take the presenter role and reports that it leads `leads`.
-fn claimant(origin: &mut Origin, leads: &[Uuid]) -> (u64, Viewer) {
+pub(super) fn claimant(origin: &mut Origin, leads: &[Uuid]) -> (u64, Viewer) {
     let session = origin.session();
     let core = &mut origin.live.fixture.core;
     let (serial, viewer) = subscribe_listing(core, session, "presenter", &SUPPORTED_KINDS);
@@ -25,7 +25,7 @@ fn claimant(origin: &mut Origin, leads: &[Uuid]) -> (u64, Viewer) {
     (serial, viewer)
 }
 
-fn report(origin: &mut Origin, serial: u64, viewer: &Viewer, leads: &[Uuid]) {
+pub(super) fn report(origin: &mut Origin, serial: u64, viewer: &Viewer, leads: &[Uuid]) {
     let leaders: Vec<String> = leads.iter().map(|pane| wire(*pane)).collect();
     let body = json!({"kind": "lead.report", "lead": {"leaders": leaders}});
     let core = &mut origin.live.fixture.core;
@@ -33,7 +33,7 @@ fn report(origin: &mut Origin, serial: u64, viewer: &Viewer, leads: &[Uuid]) {
     core.commit();
 }
 
-fn right(origin: &Origin) -> Uuid {
+pub(super) fn right(origin: &Origin) -> Uuid {
     let session = origin.session();
     origin
         .live
@@ -70,7 +70,7 @@ fn pages(viewer: &Viewer) -> Vec<Value> {
         .collect()
 }
 
-fn send(origin: &mut Origin, serial: u64, viewer: &Viewer, body: &Value) {
+pub(super) fn send(origin: &mut Origin, serial: u64, viewer: &Viewer, body: &Value) {
     let core = &mut origin.live.fixture.core;
     core.presentation_line(serial, &frame(viewer, body));
     core.commit();
@@ -202,7 +202,8 @@ fn an_ask_goes_to_the_primary_panes_claimant_else_the_holder() {
         }
         let owner = claimant.generation();
         assert_eq!(claimant.last("ask.request").unwrap()["ask"]["owner"], json!(owner));
-        let answer = json!({"kind": "ask.resolve", "ask": {"id": id, "owner": owner, "button": "yes"}});
+        let offer = claimant.last("ask.request").unwrap()["ask"]["offer"].clone();
+        let answer = json!({"kind": "ask.resolve", "ask": {"id": id, "owner": owner, "offer": offer, "button": "yes"}});
         let (presenter_serial, presenter) = (origin.serial, origin.presenter.clone());
         send(&mut origin, presenter_serial, &presenter, &answer);
         assert_eq!(ask_result(&mut origin.live.fixture.core, &id)["result"], "pending");

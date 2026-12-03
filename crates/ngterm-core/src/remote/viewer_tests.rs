@@ -134,6 +134,7 @@ fn removed_and_local_rows_refuse_remote_work() {
             &PresentationAskRef {
                 id: "question".to_owned(),
                 owner: 1,
+                offer: None,
             },
             session,
         );

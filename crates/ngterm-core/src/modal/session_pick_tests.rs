@@ -44,6 +44,11 @@ fn a_closing_window_detaches_its_replica_without_answering() {
 }
 
 /// Upstream's `aStaleRefusalUnderTheSameOwnerLeavesTheNewerPick` and `aHeadlessHandbackWithNoWindowCancels`.
+/// A hand-over to viewer `owner` with no offer, as one to a viewer without `offer.id`.
+fn offered(owner: i64, follow: bool) -> PresentationPick {
+    PresentationPick::new(&pick("any"), owner, follow)
+}
+
 #[test]
 fn a_stale_refusal_leaves_the_newer_pick_and_a_handback_with_no_window_cancels() {
     let mut modals = Modals::default();
@@ -51,17 +56,18 @@ fn a_stale_refusal_leaves_the_newer_pick_and_a_handback_with_no_window_cancels()
     assert!(
         modals
             .session_picks
-            .open_remote(pick("first"), session, 2, Some(window), false)
+            .open_remote(pick("first"), session, &offered(2, false), Some(window))
     );
     assert!(modals.cancel_session_pick("first"));
     assert!(
         modals
             .session_picks
-            .open_remote(pick("second"), session, 2, Some(window), false)
+            .open_remote(pick("second"), session, &offered(2, false), Some(window))
     );
     let stale = PresentationPickRef {
         id: "first".to_owned(),
         owner: 2,
+        offer: None,
     };
     modals.hand_back_session_pick(session, 2, Some(&stale), Some(window));
     assert_eq!(modals.controller(window).and_then(PickController::pending), None);
@@ -89,7 +95,7 @@ fn retained_results_stop_at_the_limit_dropping_the_oldest() {
         assert!(
             modals
                 .session_picks
-                .open_remote(pick(&format!("p{n}")), session, 1, None, false)
+                .open_remote(pick(&format!("p{n}")), session, &offered(1, false), None)
         );
         assert!(modals.cancel_session_pick(&format!("p{n}")));
     }
@@ -102,12 +108,17 @@ fn retained_results_stop_at_the_limit_dropping_the_oldest() {
 fn an_answer_on_another_sessions_stream_is_ignored() {
     let mut modals = Modals::default();
     let (session, other) = (Uuid::new_v4(), Uuid::new_v4());
-    assert!(modals.session_picks.open_remote(pick("k1"), session, 2, None, false));
+    assert!(
+        modals
+            .session_picks
+            .open_remote(pick("k1"), session, &offered(2, false), None)
+    );
     let answer = PresentationPickAnswer {
         id: "k1".to_owned(),
         owner: 2,
         item: None,
         query: Some("typed".to_owned()),
+        offer: None,
     };
     modals.resolve_remote_pick(&answer, other);
     assert_eq!(
@@ -134,7 +145,11 @@ fn an_answer_on_another_sessions_stream_is_ignored() {
 fn a_pick_returned_to_pending_keeps_its_follow() {
     let mut modals = Modals::default();
     let session = Uuid::new_v4();
-    assert!(modals.session_picks.open_remote(pick("f1"), session, 3, None, true));
+    assert!(
+        modals
+            .session_picks
+            .open_remote(pick("f1"), session, &offered(3, true), None)
+    );
     modals.session_picks.return_to_pending(session, 3, None);
     assert_eq!(
         modals

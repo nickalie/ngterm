@@ -205,6 +205,9 @@ pub struct SessionAsk {
     /// On a viewer, the token the origin handed an ask over under (upstream's `askReplica`):
     /// drawn and answered here, but owned and resolved on the origin, which its outcome is sent to.
     pub replica: Option<i64>,
+    /// The number of its current hand-over under `offer.id`: on the origin the one a reply must echo, on a viewer the
+    /// one its replies echo; `None` for a viewer that echoes none.
+    pub offer: Option<i64>,
     /// The user's unsubmitted input (upstream's `Session.askDraft`): made from the form at open, kept while the dialog
     /// is hidden, gone with the slot.
     pub draft: AskDraft,
@@ -220,6 +223,8 @@ pub struct EndedAsk {
     pub remote_owner: Option<i64>,
     /// The token the origin handed a replica over under, whose outcome goes to the origin instead of the registry.
     pub replica: Option<i64>,
+    /// The number of its last hand-over, which a dismissal or a replica's outcome echoes.
+    pub offer: Option<i64>,
 }
 
 impl Session {
@@ -277,6 +282,7 @@ impl AppStore {
             pane_identity,
             remote_owner,
             replica: None,
+            offer: None,
             draft,
         });
         true
@@ -294,20 +300,23 @@ impl AppStore {
         }
     }
 
-    /// Reserves session `session`'s ask slot for a replica of an ask its origin handed over under the token `owner`
-    /// (upstream's `openReplicaAsk`); false when the session is unknown or already has an ask pending.
+    /// Reserves session `session`'s ask slot for a replica of an ask its origin handed over under the token `owner` and
+    /// the hand-over `offer` (upstream's `openReplicaAsk`); false when the session is unknown or already has an ask
+    /// pending.
     pub fn open_replica_ask(
         &mut self,
         session: Uuid,
         ask: PendingAsk,
         pane_identity: Option<Uuid>,
         owner: i64,
+        offer: Option<i64>,
     ) -> bool {
         if !self.open_session_ask_owned(session, ask, pane_identity, None) {
             return false;
         }
         if let Some(pending) = self.session_mut(session).and_then(|found| found.ask.as_mut()) {
             pending.replica = Some(owner);
+            pending.offer = offer;
         }
         true
     }
@@ -321,16 +330,21 @@ impl AppStore {
             .filter(|pending| pending.remote_owner == Some(owner))
         {
             pending.remote_owner = None;
+            pending.offer = None;
             // drawn here from the form's initial values: what the presenter typed never travelled
             pending.draft = AskDraft::new(pending.ask.form.as_ref());
         }
     }
 
-    /// Hands session `session`'s ask, held here, to viewer `owner` (upstream's `offerPendingAsk`).
-    pub(crate) fn hand_session_ask_over(&mut self, session: Uuid, owner: i64) {
-        if let Some(pending) = self.session_mut(session).and_then(|found| found.ask.as_mut()) {
-            pending.remote_owner = Some(owner);
-        }
+    /// Hands session `session`'s ask, drawn or held here or shown by another viewer, to viewer `owner` under the
+    /// hand-over `offer` (upstream's `offerAsk` and `moveRemoteAsk`): the draft starts again from the form, as what was
+    /// typed elsewhere never travelled. The viewer it leaves, if any.
+    pub(crate) fn hand_session_ask_over(&mut self, session: Uuid, owner: i64, offer: Option<i64>) -> Option<i64> {
+        let pending = self.session_mut(session).and_then(|found| found.ask.as_mut())?;
+        let previous = pending.remote_owner.replace(owner);
+        pending.offer = offer;
+        pending.draft = AskDraft::new(pending.ask.form.as_ref());
+        previous
     }
 
     /// Empties session `session`'s ask slot without an outcome, for an ask that moves to another owner rather than
@@ -341,13 +355,14 @@ impl AppStore {
         }
     }
 
-    /// Whether session `session` presents ask `id` remotely on viewer `owner`, so a refusal from a viewer that already
-    /// lost it cannot take back a newer one (upstream's `isPresentingRemotely`).
+    /// Whether session `session` presents ask `id` remotely on viewer `owner` under the hand-over `offer`, so a refusal
+    /// from a viewer that already lost it, or a reply to an earlier copy, cannot take back a newer one (upstream's
+    /// `isPresentingRemotely`).
     #[must_use]
-    pub fn is_presenting_remotely(&self, session: Uuid, id: &str, owner: i64) -> bool {
-        self.session(session)
-            .and_then(Session::ask)
-            .is_some_and(|pending| pending.ask.id == id && pending.remote_owner == Some(owner))
+    pub fn is_presenting_remotely(&self, session: Uuid, id: &str, owner: i64, offer: Option<i64>) -> bool {
+        self.session(session).and_then(Session::ask).is_some_and(|pending| {
+            pending.ask.id == id && pending.remote_owner == Some(owner) && pending.offer == offer
+        })
     }
 
     /// Applies the presenter's answer to session `session`'s ask (upstream's `resolveRemoteAsk`). Refused unless it is
@@ -355,7 +370,7 @@ impl AppStore {
     /// payload, or a button the ask does not have or a payload its form would not produce
     /// ([`PendingAsk::validated_answer`]) changes nothing, and the ask stays pending.
     pub fn resolve_remote_ask(&mut self, session: Uuid, answer: &PresentationAskAnswer) -> bool {
-        if !self.is_presenting_remotely(session, &answer.id, answer.owner) {
+        if !self.is_presenting_remotely(session, &answer.id, answer.owner, answer.offer) {
             return false;
         }
         let Some(button) = answer.button.as_deref() else {
@@ -388,16 +403,16 @@ impl AppStore {
         if target.ask.as_ref().is_none_or(|pending| pending.ask.id != id) {
             return false;
         }
-        let (remote_owner, replica) = target
-            .ask
-            .take()
-            .map_or((None, None), |pending| (pending.remote_owner, pending.replica));
+        let (remote_owner, replica, offer) = target.ask.take().map_or((None, None, None), |pending| {
+            (pending.remote_owner, pending.replica, pending.offer)
+        });
         self.ended_asks.push(EndedAsk {
             session,
             id: id.to_owned(),
             result,
             remote_owner,
             replica,
+            offer,
         });
         true
     }
