@@ -124,8 +124,10 @@ impl DropView {
 #[derive(Debug, Clone, Default)]
 pub struct DropContext {
     pub locations: HashMap<Uuid, SessionLocation>,
-    /// Every named workspace in stored order, with its session count: the root row never moves.
+    /// Every workspace in stored order, with its session count.
     pub workspaces: Vec<(Uuid, usize)>,
+    /// The root container, which a workspace drag never moves or counts.
+    pub root: Option<Uuid>,
     pub view: DropView,
     /// The flat and plain lists' rows: the saved flagged order.
     pub flagged_order: Vec<Uuid>,
@@ -376,7 +378,12 @@ pub fn propose_workspace(
     dragged: Uuid,
     context: &DropContext,
 ) -> Option<(Proposal, Highlight)> {
-    let order: Vec<Uuid> = context.workspaces.iter().map(|(id, _)| *id).collect();
+    let order: Vec<Uuid> = context
+        .workspaces
+        .iter()
+        .map(|(id, _)| *id)
+        .filter(|id| Some(*id) != context.root)
+        .collect();
     let source = order.iter().position(|id| *id == dragged)?;
     // (row index, full index) of each rendered workspace row
     let rendered: Vec<(usize, usize)> = rows
@@ -542,6 +549,7 @@ mod tests {
             },
             sole_focus: None,
             current_workspace: Some(one),
+            root: None,
         };
         (rows, spans, context, [one, two], [a, b, c])
     }

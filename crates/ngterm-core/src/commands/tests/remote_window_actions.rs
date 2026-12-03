@@ -1332,3 +1332,30 @@ fn a_remote_window_adopts_the_marked_root_and_refuses_workspace_only_commands_on
     }
     assert!(remote.runner.operations().is_empty());
 }
+
+/// A workspace drag in a remote window with a root counts the named workspaces only: one dropped below three goes to
+/// the bottom.
+#[test]
+fn a_remote_workspace_drop_past_the_last_named_row_goes_to_the_bottom_beside_a_root() {
+    let (one, two, three, root) = (Uuid::new_v4(), Uuid::new_v4(), Uuid::new_v4(), Uuid::new_v4());
+    let mut remote = Remote::opened(&server_version());
+    let mut top = workspace(root, "", vec![session("top")]);
+    top.root = Some(true);
+    remote.snapshot(snapshot(vec![
+        workspace(one, "one", vec![session("a")]),
+        workspace(two, "two", vec![session("b")]),
+        workspace(three, "three", vec![session("c")]),
+        top,
+    ]));
+    let window = remote.window;
+    let action = SidebarAction::DropWorkspace {
+        workspace: one,
+        destination: 2,
+    };
+    assert!(remote.fixture.core.sidebar_action(window, action));
+    remote.settle_actions();
+    let lines = remote.runner.operations();
+    assert_eq!(lines.len(), 1, "{lines:#?}");
+    let expected = format!("workspace move --target {} --to bottom --op-id", wire(one));
+    assert!(lines[0].contains(&expected), "{} lacks {expected}", lines[0]);
+}

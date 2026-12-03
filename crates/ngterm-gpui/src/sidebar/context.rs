@@ -180,9 +180,11 @@ fn drop_context(store: &AppStore, settings: &AppSettings) -> DropContext {
             .filter_map(|session| Some((session.id(), store.session_location(session.id())?)))
             .collect(),
         workspaces: store
-            .named_workspaces()
+            .workspaces()
+            .iter()
             .map(|workspace| (workspace.id(), workspace.sessions.len()))
             .collect(),
+        root: store.root_workspace_id(),
         view,
         flagged_order: store.ordered_flagged_session_ids(),
         flagged_tree,
@@ -292,6 +294,62 @@ mod tests {
             })
         );
         assert_eq!(drop(two, f64::from(u8::try_from(at(two)).unwrap()) * 20.0 + 5.0), None);
+    }
+    #[test]
+    fn a_session_dropped_on_the_root_row_lands_after_the_top_level_sessions() {
+        use super::super::drag::{Proposal, RowSpan, propose_sessions};
+        use super::super::rows::{Expansion, RowSettings, rows, shown_flagged_layout};
+
+        let mut library = WindowLibrary::seeded("/home/u");
+        let window = library.active_window_id().unwrap();
+        let store = library.store_mut(window).unwrap();
+        store.ensure_root();
+        let root = store.root_workspace_id().unwrap();
+        let top = [
+            store.add_session(root, NewSession::at_cwd("/a")).unwrap(),
+            store.add_session(root, NewSession::at_cwd("/b")).unwrap(),
+            store.add_session(root, NewSession::at_cwd("/c")).unwrap(),
+        ];
+        let named = store.named_workspaces().next().unwrap().id();
+        let away = store.add_session(named, NewSession::at_cwd("/n")).unwrap();
+        let settings = AppSettings::default();
+        let mut expansion = Expansion::default();
+        let open = expansion.sync(store, shown_flagged_layout(store, &settings)).clone();
+        let rows = rows(store, &open, RowSettings { settings: &settings });
+        assert_eq!(rows.first().map(|row| row.id), Some(root));
+        let spans: Vec<RowSpan> = (0..rows.len())
+            .map(|index| RowSpan {
+                top: f64::from(u8::try_from(index).unwrap()) * 20.0,
+                height: 20.0,
+            })
+            .collect();
+        let context = SidebarContext::take(store, &settings, TintParts::ICON);
+        let on_root = |dragged: Uuid| {
+            propose_sessions(&rows, &spans, 10.0, &[dragged], &context.drop).map(|(proposal, _)| proposal)
+        };
+
+        assert_eq!(
+            on_root(away),
+            Some(Proposal::Sessions {
+                sessions: vec![away],
+                workspace: root,
+                destination: 3
+            })
+        );
+        assert_eq!(
+            on_root(top[2]),
+            None,
+            "the last top-level session is already at the end"
+        );
+        assert_eq!(
+            on_root(top[0]),
+            Some(Proposal::Sessions {
+                sessions: vec![top[0]],
+                workspace: root,
+                destination: 2
+            }),
+            "the first moves to the end"
+        );
     }
     #[test]
     fn the_chooser_starts_only_in_an_existing_directory() {
