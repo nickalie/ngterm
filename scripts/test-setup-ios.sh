@@ -129,11 +129,11 @@ out="$(IDLE=/nonexistent run \
 [[ "$out" == "simulator x (A): can't read the Mac's CPU idle from top; no wait for it" ]] ||
   fail "an unreadable top ends the wait: $out"
 
-# a sample that can't be read after a good one counts as busy, and the wait goes on
+# a later unreadable sample counts as busy; a 3 s limit always reads it, as SECONDS counts whole seconds
 printf '5\nx\n' >"$work/idle"
 out="$(IDLE="$work/idle" TOP_SECONDS=1 run \
-  'IDLE_PERCENT=50 IDLE_QUIET_SECONDS=0 IDLE_LIMIT_SECONDS=2 settle_after_boot x A' 2>&1)"
-[[ "$out" =~ ^"simulator x (A): the Mac did not settle in 2 s; the run goes on (idle %: 5 0"( 0)*")"$ ]] ||
+  'IDLE_PERCENT=50 IDLE_QUIET_SECONDS=0 IDLE_LIMIT_SECONDS=3 settle_after_boot x A' 2>&1)"
+[[ "$out" =~ ^"simulator x (A): the Mac did not settle in 3 s; the run goes on (idle %: 5 0"( 0)*")"$ ]] ||
   fail "a later unreadable sample is busy: $out"
 
 # ready_simulator on fakes of the steps around the boot: the simulator starts in state $1, and the boot call works
