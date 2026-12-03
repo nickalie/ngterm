@@ -4,7 +4,7 @@
 use ngterm_core::keymap::{BuiltinAction, KeymapOs, parse_keymap};
 use ngterm_core::menu_lists::MenuListAction;
 use ngterm_core::model::WindowLibrary;
-use ngterm_core::palette_catalog::{PaletteCommand, PaletteContext};
+use ngterm_core::palette_catalog::{PaletteCommand, PaletteContext, PaletteFacts};
 use ngterm_core::persist::AppSettings;
 use ngterm_core::{Core, CoreConfig, CoreState};
 use uuid::Uuid;
@@ -208,6 +208,9 @@ fn the_toggles_name_what_they_will_do() {
         ..Toggles::default()
     };
     assert_eq!(item.title(context, sole), "Unfocus Workspace");
+    let root = PaletteContext::new(PaletteFacts::ACTIVE_WORKSPACE_IS_ROOT);
+    assert_eq!(item.title(root, Toggles::default()), "Focus Top-Level Sessions");
+    assert_eq!(item.title(root, sole), "Unfocus Top-Level Sessions");
     let (core, window) = seeded();
     let menu = AppMenu::of(&core, window);
     assert_eq!(find(&menu, PaletteCommand::ToggleSidebar.id()).title, "Hide Sidebar");

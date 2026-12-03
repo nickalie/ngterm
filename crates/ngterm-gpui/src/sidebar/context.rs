@@ -186,7 +186,13 @@ fn drop_context(store: &AppStore, settings: &AppSettings) -> DropContext {
             .map(|workspace| (workspace.id(), workspace.sessions.len()))
             .collect(),
         root: store.root_workspace_id(),
-        root_shown: view == DropView::Tree && store.visible_workspaces().iter().any(|workspace| workspace.is_root()),
+        root_shown: match view {
+            DropView::Tree => store.visible_workspaces().iter().any(|workspace| workspace.is_root()),
+            DropView::FlaggedTree => store
+                .root_workspace()
+                .is_some_and(|root| root.sessions.iter().any(|session| session.flagged)),
+            DropView::FlaggedList => false,
+        },
         view,
         flagged_order: store.ordered_flagged_session_ids(),
         flagged_tree,
@@ -389,6 +395,60 @@ mod tests {
                 destination: 1
             }),
             "a drop on a top-level row joins the top-level sessions after it"
+        );
+    }
+    #[test]
+    fn the_flagged_trees_gap_above_the_first_workspace_row_lands_after_the_last_flagged_top_level_session() {
+        use super::super::drag::{Highlight, Proposal, RowSpan, propose_sessions};
+        use super::super::rows::{Expansion, RowSettings, SidebarRow, rows, shown_flagged_layout};
+
+        let mut library = WindowLibrary::seeded("/home/u");
+        let window = library.active_window_id().unwrap();
+        let store = library.store_mut(window).unwrap();
+        let root = store.root_workspace_id().unwrap();
+        let shown = store.add_session(root, NewSession::at_cwd("/a")).unwrap();
+        store.add_session(root, NewSession::at_cwd("/hidden")).unwrap();
+        let named = store.named_workspaces().next().unwrap().id();
+        let away = store.workspace(named).unwrap().sessions[0].id();
+        let behind = store.add_session(named, NewSession::at_cwd("/n")).unwrap();
+        store.set_flags(true, &[away, behind]);
+        store.set_sidebar_mode(SidebarMode::Flagged);
+        let settings = AppSettings {
+            flagged_view_layout: Some("tree".into()),
+            ..AppSettings::default()
+        };
+        let drop = |store: &AppStore| {
+            let open = Expansion::default()
+                .sync(store, shown_flagged_layout(store, &settings))
+                .clone();
+            let rows = rows(store, &open, RowSettings { settings: &settings });
+            let first = rows.iter().position(SidebarRow::is_workspace).unwrap();
+            let spans: Vec<RowSpan> = (0..rows.len())
+                .map(|index| RowSpan {
+                    top: f64::from(u8::try_from(index).unwrap()) * 20.0,
+                    height: 20.0,
+                })
+                .collect();
+            let context = SidebarContext::take(store, &settings, TintParts::ICON);
+            let y = f64::from(u8::try_from(first).unwrap()) * 20.0 + 2.0;
+            propose_sessions(&rows, &spans, y, &[away], &context.drop)
+        };
+        assert!(
+            matches!(drop(store), Some((Proposal::Sessions { workspace, .. }, Highlight::OnRow(0))) if workspace == named),
+            "no flagged top-level session: the top quarter is the workspace's own row"
+        );
+        store.set_flags(true, &[shown]);
+        assert_eq!(
+            drop(store),
+            Some((
+                Proposal::Sessions {
+                    sessions: vec![away],
+                    workspace: root,
+                    destination: 1
+                },
+                Highlight::Above(1)
+            )),
+            "after the flagged top-level session, the hidden unflagged one staying behind it"
         );
     }
     #[test]

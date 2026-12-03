@@ -224,8 +224,10 @@ pub enum MenuEntry {
 
 /// A session row's menu: Clear Status first while a target has a status and Mark for Attention while one is idle,
 /// Rename and Copy Name and Duplicate Session and New Companion for one target, Move to the workspaces the targets are
-/// not all in and can move to (none for a companion, which moves there only under another parent), Move Under for a
-/// single companion, Flag or Unflag, Reveal for one target, Close. A remote row in a local window also offers a new
+/// not all in and can move to, the top-level sessions first (none for a companion, which moves there only under
+/// another parent; disabled for a top-level target while the remote server has no top-level sessions), Move Under for
+/// a single companion, a top-level row's Focus and Add to Focus items for the top-level sessions, Flag or Unflag,
+/// Reveal for one target, Close. A remote row in a local window also offers a new
 /// session on its machine, and ending its session there. In a remote window every row is its server's: the
 /// machine-local items (New Session and End Session on its host, Duplicate as Companion) are not shown, and Rename,
 /// Duplicate Session, New Companion, Move to and Move Under are disabled while the server is not connected.
@@ -1124,7 +1126,7 @@ mod tests {
         assert_eq!(move_to(&session_menu(&context, s, |_| true)), ["one", "two"]);
     }
 
-    /// Upstream's `testTheCompanionMoveMenuHeadsTheRootsParentsTopLevelSessions`.
+    /// Upstream's `WorkspaceSidebarTests.testMoveUnderOnACompanionHeadsTheRootsTopLevelSessions`.
     #[test]
     fn move_under_heads_the_top_level_parents_first() {
         let (mut context, _, [t, _, s], [a, b, _]) = rooted_context();
@@ -1182,7 +1184,9 @@ mod tests {
         );
     }
 
-    /// Upstream's `testALoneCompanionInARootlessOwnerGetsNoMoveTo`.
+    /// Pins the behavior before companion promotion (plan Task 19). Upstream's
+    /// `testALoneCompanionInARootlessOwnerMovesOnlyToItsWorkspaceWithTopLevelSessionsDisabled` shows Move to with
+    /// Top-Level Sessions disabled and the companion's workspaces, which promotion brings.
     #[test]
     fn a_lone_companion_of_a_rootless_server_gets_no_move_to() {
         let (mut context, [one, _], [a, b, _]) = remote_context(true);

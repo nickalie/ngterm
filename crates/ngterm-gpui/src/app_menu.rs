@@ -27,7 +27,7 @@ use ngterm_core::Core;
 use ngterm_core::app_actions::{ActionEffect, ActionOrigin};
 use ngterm_core::keymap::{BuiltinAction, Chord};
 use ngterm_core::menu_lists::{MenuListAction, RecentEntries, WindowEntry};
-use ngterm_core::palette_catalog::{PaletteCommand, PaletteContext};
+use ngterm_core::palette_catalog::{PaletteCommand, PaletteContext, PaletteFacts};
 use ngterm_proto::ControlKeymapMenuItem;
 use uuid::Uuid;
 
@@ -193,7 +193,13 @@ impl Item {
             Self::Row(PaletteCommand::ToggleScratch) => "Show Scratch",
             Self::Row(PaletteCommand::ToggleOverlay) if toggles.overlays_shown => "Hide Overlays",
             Self::Row(PaletteCommand::ToggleOverlay) => "Show Overlays",
-            Self::Row(PaletteCommand::FocusWorkspace) if toggles.sole_focus => "Unfocus Workspace",
+            Self::Row(PaletteCommand::FocusWorkspace) if toggles.sole_focus => {
+                if context.has(PaletteFacts::ACTIVE_WORKSPACE_IS_ROOT) {
+                    "Unfocus Top-Level Sessions"
+                } else {
+                    "Unfocus Workspace"
+                }
+            }
             Self::Row(command) => command.title(&context),
         }
     }
@@ -215,7 +221,8 @@ impl Item {
 }
 
 /// The window's state the toggling items name: Hide/Show Sidebar, Scratch and Overlays, and Focus Workspace reading
-/// Unfocus Workspace while the current workspace is the sole focus (upstream's `isCurrentWorkspaceSoleFocus`).
+/// Unfocus Workspace (or Top-Level Sessions) while the current workspace is the sole focus (upstream's
+/// `isCurrentWorkspaceSoleFocus`).
 #[derive(Debug, Clone, Copy, Default)]
 #[expect(
     clippy::struct_excessive_bools,

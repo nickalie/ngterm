@@ -86,8 +86,8 @@ def test_a_top_level_session_shows_unindented_above_the_first_workspace_row(ctl,
 
 
 @pytest.mark.covers("ui:session-row", "session.move", "behavior:sidebar.drag-reorder")
-def test_a_session_dragged_onto_a_top_level_row_joins_the_top_level_sessions(ctl, ui):
-    """`ReorderUITests.testDraggingASessionOntoARootRowMovesItIntoTheRoot`."""
+def test_a_session_dropped_into_the_top_level_gap_joins_the_top_level_sessions(ctl, ui):
+    """`ReorderUITests.testDraggingASessionIntoTheRootGapMovesItIntoTheRoot`."""
     root = _root(ctl.tree())["id"]
     wid = _workspace(ctl, "ui-root-drag-in")
     made = []
@@ -106,8 +106,8 @@ def test_a_session_dragged_onto_a_top_level_row_joins_the_top_level_sessions(ctl
 
 
 @pytest.mark.covers("ui:session-row", "session.move", "behavior:sidebar.drag-reorder")
-def test_a_top_level_session_dragged_onto_a_workspaces_row_leaves_the_top_level_sessions(ctl, ui):
-    """`ReorderUITests.testDraggingARootSessionOntoAWorkspaceRowMovesItOut`."""
+def test_a_top_level_session_dropped_into_a_workspaces_gap_leaves_the_top_level_sessions(ctl, ui):
+    """`ReorderUITests.testDraggingARootSessionIntoAWorkspaceGapMovesItOut`."""
     root = _root(ctl.tree())["id"]
     wid = _workspace(ctl, "ui-root-drag-out")
     made = []

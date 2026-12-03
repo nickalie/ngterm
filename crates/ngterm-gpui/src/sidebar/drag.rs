@@ -3,7 +3,9 @@
 //! host-free [`ngterm_core::sidebar_drop`], shared with `session.move --after/--before`.
 //!
 //! - A session drag lands on a workspace row (appended), on the upper half of a session row (before it) or on its
-//!   lower half (just after it); a selected row drags the whole selection, in visible order.
+//!   lower half (just after it); a selected row drags the whole selection, in visible order. While the tree shows the
+//!   top-level sessions, the top quarter of its first workspace row is the gap after them and drops into the root
+//!   (upstream's `isRootGap`).
 //! - Companions (upstream's #840 `resolveSessionMove`): in the ordinary tree, where they nest, a companion dragged
 //!   without its parent has no workspace-level slot (a workspace row, the gap before a top-level row), and the gap
 //!   before a nested companion row takes only that parent's own companions. Any drop the store would refuse
@@ -29,7 +31,8 @@ use std::collections::HashMap;
 use ngterm_core::model::{FlaggedOrderPlacement, MoveTree, SessionLocation};
 use ngterm_core::sidebar_drop::{
     self, CompanionDropRow, DropIndex, FlaggedTree, SessionDropTarget, SessionSource, companion_child_index,
-    companion_reparent, resolve_flagged_reorder, resolve_sessions, resolve_workspace, workspace_insert_index,
+    companion_reparent, flagged_tree_child_index, resolve_flagged_reorder, resolve_sessions, resolve_workspace,
+    workspace_insert_index,
 };
 use uuid::Uuid;
 
@@ -128,8 +131,8 @@ pub struct DropContext {
     pub workspaces: Vec<(Uuid, usize)>,
     /// The root container, which a workspace drag never moves or counts.
     pub root: Option<Uuid>,
-    /// The ordinary tree lists the root's sessions (the focus filter does not hide it), so the gap above the first
-    /// workspace row drops into it.
+    /// The tree lists the root's sessions (the ordinary tree while the focus filter does not hide it, the flagged tree
+    /// while one is flagged), so the gap above the first workspace row drops into it.
     pub root_shown: bool,
     pub view: DropView,
     /// The flat and plain lists' rows: the saved flagged order.
@@ -235,7 +238,7 @@ pub fn propose_sessions(
     });
     let (target, child_index, highlight) = match (row.kind, root_gap) {
         (RowKind::Workspace { .. }, _) if orphans => return None,
-        (RowKind::Workspace { .. }, Some(root)) => (root, DropIndex::OnItem, Highlight::Above(index)),
+        (RowKind::Workspace { .. }, Some(root)) => (root, root_gap_index(context), Highlight::Above(index)),
         (RowKind::Workspace { .. }, None) => (
             SessionDropTarget::WorkspaceRow {
                 id: row.id,
@@ -295,15 +298,38 @@ pub fn propose_sessions(
     ))
 }
 
-/// The root, when `y` sits in the gap above the ordinary tree's first workspace row (row `index`, its top quarter): the
-/// end of the top-level sessions, which have no row of their own to drop on (upstream's `isRootGap`).
+/// The root, when `y` sits in the gap above the tree's first workspace row (row `index`, its top quarter): the end of
+/// the top-level sessions, which have no row of their own to drop on (upstream's `isRootGap`).
 fn root_gap(rows: &[SidebarRow], spans: &[RowSpan], index: usize, y: f64, context: &DropContext) -> Option<Uuid> {
     let root = context
         .root
-        .filter(|_| context.view == DropView::Tree && context.root_shown)?;
+        .filter(|_| context.view != DropView::FlaggedList && context.root_shown)?;
     let first = rows.iter().position(SidebarRow::is_workspace)?;
     let span = spans.get(index)?;
     (index == first && y < span.top + span.height / 4.0).then_some(root)
+}
+
+/// Where the root gap lands: after the last top-level session, in the flagged tree right after the last flagged one so
+/// a hidden unflagged sibling keeps its side (upstream's `flaggedTreeChildIndex`).
+fn root_gap_index(context: &DropContext) -> DropIndex {
+    if context.view != DropView::FlaggedTree {
+        return DropIndex::OnItem;
+    }
+    let visible: Vec<usize> = context
+        .flagged_tree
+        .workspaces
+        .iter()
+        .find(|(id, _)| Some(*id) == context.root)
+        .map(|(_, sessions)| {
+            sessions
+                .iter()
+                .enumerate()
+                .filter(|(_, id)| context.flagged_tree.flagged.contains(id))
+                .map(|(index, _)| index)
+                .collect()
+        })
+        .unwrap_or_default();
+    flagged_tree_child_index(&visible, DropIndex::Before(visible.len()))
 }
 
 /// A single companion dragged at `y` into another group of the ordinary tree; `None` for a drop in its own group, the

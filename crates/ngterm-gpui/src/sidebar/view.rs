@@ -762,7 +762,8 @@ fn leading_icon(row: &SidebarRow, color: Hsla) -> gpui_kit::Stateful<gpui_kit::D
 /// workspace row drops that strip and starts at the edge, and the nested rows shift left by it, stopping short of a
 /// disclosure's width so a companion parent's still fits whole ahead of its glyph at either density. A top-level
 /// session in a tree starts one disclosure in, so a parent's triangle fits inside its pill ahead of its glyph
-/// (upstream's `rootBlockShift`): left of a workspace's sessions, or level with them while the chevrons are hidden.
+/// (upstream's `rootBlockShift`): left of a workspace's sessions at the default density, level with them at the
+/// compact density or while the chevrons are hidden.
 pub(super) fn row_lead(row: &SidebarRow, look: &Look) -> f32 {
     let indent = look.metrics().nested_indent;
     let shift = if look.chevrons { 0.0 } else { indent - DISCLOSURE };
