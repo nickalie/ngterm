@@ -16,9 +16,7 @@ use uuid::Uuid;
 use super::attach::{AttachFlow, Step as AttachStep};
 use super::companions::{Answered, Step};
 use super::connect_timeout::after_connect;
-use super::origin_replies::{
-    COMPANION_DEADLINE, ListingWait, RESTORE_MODE_ARGUMENTS, SESSION_NOUN, check_restore_mode, origin_created, reply_of,
-};
+use super::origin_replies::{COMPANION_DEADLINE, ListingWait, SESSION_NOUN, origin_created, reply_of};
 use super::origin_sessions::Waiting;
 use super::peer::{self, RemotePeer};
 use super::session_new::{self, Origin, OriginKind, RemoteSessionCreate};
@@ -70,8 +68,6 @@ pub(crate) struct NewRemoteRun {
 enum Stage {
     /// The host's `version`.
     Probing(Answer),
-    /// A desktop naming no catalog proves it runs Live sessions with its restore mode.
-    CheckingLive(Answer),
     ListingWindows(Answer),
     ChoosingWindow {
         pick: String,
@@ -180,10 +176,7 @@ impl Core {
     /// Moves `run` on by what has arrived.
     pub(crate) fn step_new_remote(&mut self, mut run: NewRemoteRun) -> Step<NewRemoteRun> {
         let arrived = match &run.stage {
-            Stage::Probing(answer)
-            | Stage::CheckingLive(answer)
-            | Stage::ListingWindows(answer)
-            | Stage::Creating(answer) => take_answer(answer),
+            Stage::Probing(answer) | Stage::ListingWindows(answer) | Stage::Creating(answer) => take_answer(answer),
             Stage::ChoosingWindow { .. } | Stage::Waiting(_) => None,
         };
         let stage = std::mem::replace(&mut run.stage, Stage::Creating(Answer::default()));
@@ -191,7 +184,6 @@ impl Core {
             (Stage::ChoosingWindow { pick, window }, _) => self.new_remote_choosing_window(run, pick, window),
             (Stage::Waiting(waiting), _) => self.new_remote_waiting(run, waiting),
             (Stage::Probing(_), Some(result)) => self.new_remote_probed(run, &result),
-            (Stage::CheckingLive(_), Some(result)) => self.new_remote_checked_live(run, &result),
             (Stage::ListingWindows(_), Some(result)) => self.new_remote_listed_windows(run, &result),
             (Stage::Creating(_), Some(result)) => self.new_remote_created(run, &result),
             (stage, None) => {
@@ -201,7 +193,7 @@ impl Core {
         }
     }
 
-    fn new_remote_probed(&mut self, mut run: NewRemoteRun, result: &RemoteCommandResult) -> Step<NewRemoteRun> {
+    fn new_remote_probed(&mut self, run: NewRemoteRun, result: &RemoteCommandResult) -> Step<NewRemoteRun> {
         let host = run.request.host.clone();
         let kind = if result.status == 0 {
             session_new::origin_kind(&result.stdout, &host)
@@ -222,20 +214,6 @@ impl Core {
             }
             OriginKind::Server => self.new_remote_create(run, &Origin::Server),
             OriginKind::Desktop => self.new_remote_list_windows(run),
-            OriginKind::AskRestoreMode => {
-                let Some(answer) = self.ask_host(&host, run.peer, &RESTORE_MODE_ARGUMENTS, PROBE_DEADLINE) else {
-                    return done(Err("invalid host".to_owned()));
-                };
-                run.stage = Stage::CheckingLive(answer);
-                Step::Pending(run, POLL)
-            }
-        }
-    }
-
-    fn new_remote_checked_live(&mut self, run: NewRemoteRun, result: &RemoteCommandResult) -> Step<NewRemoteRun> {
-        match check_restore_mode(result, &run.request.host) {
-            Ok(()) => self.new_remote_list_windows(run),
-            Err(reason) => done(Err(reason)),
         }
     }
 

@@ -38,8 +38,6 @@ pub enum OriginKind {
     /// A desktop that says it runs Live sessions.
     Desktop,
     Server,
-    /// A desktop that names no catalog yet: its `restore mode` decides ([`super::origin_replies::not_live`]).
-    AskRestoreMode,
 }
 
 const REQUIRES_HOST: &str = "session.remote.new requires a host";
@@ -146,7 +144,6 @@ struct VersionFields {
     headless: Option<bool>,
     #[serde(rename = "macCatalog")]
     mac_catalog: Option<MacCatalog>,
-    app: Option<serde_json::Value>,
 }
 
 #[derive(Deserialize)]
@@ -156,7 +153,7 @@ struct MacCatalog {
 
 /// What `host`'s `version` reply (`stdout` of a call that exited 0) says it is, read strictly: only a desktop
 /// running Live sessions or `ngterm-headless` counts, as any other host gives no proof the session it creates could be
-/// attached. A desktop that names no catalog still proves it with its restore mode.
+/// attached.
 ///
 /// # Errors
 ///
@@ -178,9 +175,6 @@ pub fn origin_kind(stdout: &str, host: &str) -> Result<OriginKind, Option<String
     }
     if fields.headless == Some(true) {
         return Ok(OriginKind::Server);
-    }
-    if fields.app.is_some() {
-        return Ok(OriginKind::AskRestoreMode);
     }
     Err(Some(too_old(host)))
 }

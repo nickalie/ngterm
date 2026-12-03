@@ -93,16 +93,9 @@ fn server() -> RemoteCommandResult {
     ok(&json!({"app": {"version": "1.0.0", "commit": "abc"}, "headless": true}))
 }
 
-/// A desktop ngterm whose `version` names no catalog yet.
+/// A desktop whose `version` names no catalog: one older than desktop origins.
 fn uncataloged() -> RemoteCommandResult {
     ok(&json!({"app": {"version": "1.0.0", "commit": "abc"}}))
-}
-
-fn restore(active: &str) -> RemoteCommandResult {
-    ok(
-        &json!({"restore": {"configured": active, "requestedAtLaunch": active, "active": active,
-        "restartRequired": false}}),
-    )
 }
 
 fn windows(listed: &[(&str, &str)]) -> RemoteCommandResult {
@@ -276,40 +269,6 @@ fn a_desktop_with_one_window_creates_in_the_same_named_workspace_there_and_the_r
     }
 }
 
-/// This build's own: a desktop ngterm naming no catalog yet is asked its restore mode before anything is created.
-#[test]
-fn a_desktop_naming_no_catalog_creates_once_its_restore_mode_is_live() {
-    let mut viewer = Viewer::new(vec![
-        uncataloged(),
-        restore("live"),
-        windows(&[(BUILD, "build")]),
-        reply(CREATED),
-        tree(&[session(CREATED)]),
-    ]);
-
-    let response = viewer.send(new_remote("mac"));
-
-    assert!(response.ok, "{response:?}");
-    let lines = viewer.runner.lines();
-    assert!(lines[1].contains("restore") && lines[1].contains("mode"), "{lines:?}");
-    assert!(lines[2].contains("window") && lines[2].contains("list"), "{lines:?}");
-    assert_eq!(viewer.runner.creates().len(), 1);
-}
-
-#[test]
-fn a_desktop_naming_no_catalog_and_not_running_live_sessions_gets_nothing_created() {
-    let mut viewer = Viewer::new(vec![uncataloged(), restore("normal")]);
-
-    let response = viewer.send(new_remote("mac"));
-
-    assert_eq!(
-        error(&response),
-        "mac does not run live sessions (restore mode normal), so a session made there could not attach; nothing \
-         was created"
-    );
-    assert_eq!(viewer.runner.lines().len(), 2);
-}
-
 #[test]
 fn a_desktop_with_several_windows_and_none_named_creates_nothing() {
     let mut viewer = Viewer::new(vec![
@@ -382,6 +341,10 @@ fn a_host_that_is_neither_a_live_desktop_nor_a_server_gets_nothing_created() {
     let cases = [
         (
             ok(&json!({})),
+            "the ngterm on mac is too old to create sessions for another machine",
+        ),
+        (
+            uncataloged(),
             "the ngterm on mac is too old to create sessions for another machine",
         ),
         (

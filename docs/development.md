@@ -71,8 +71,7 @@ Linux build unless it names another OS.
   a third machine ends there too.
   File ▸ New Remote Session… and `session new --remote HOST` (upstream's #1034,
   `crates/ngterm-core/src/remote/session_new_run.rs`) take upstream's path onto the same origin commands: the host's
-  `version` decides between a desktop and `ngterm-headless`, and a desktop whose `version` names no `macCatalog` yet
-  proves it runs Live sessions with `restore mode`, as New Session does. The phone apps keep their own New Session.
+  `version` decides between a desktop and `ngterm-headless`. The phone apps keep their own New Session.
 - Another extension beyond upstream, in an order that is the user's choice (2026-11-19): Attach Remote's picker
   starts with Attach All, then New Session, then the sessions, so Enter on an untouched picker attaches all. Attach All
   shows whenever the machine lists a session; with all of them attached here it attaches nothing and shows no error.

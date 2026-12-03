@@ -229,15 +229,9 @@ fn the_origin_kind_takes_only_a_live_desktop_or_a_server() {
         "the ngterm on h is too old to create sessions for another machine".to_owned(),
     ));
     assert_eq!(origin_kind(&reply(json!({})), "h"), old);
+    assert_eq!(origin_kind(&reply(json!({"app": {"version": "0.5.0"}})), "h"), old);
     assert_eq!(origin_kind(r#"{"ok":false,"error":"unknown cmd"}"#, "h"), old);
     assert_eq!(origin_kind("not json", "h"), Err(None));
-}
-
-/// This build's own: a desktop ngterm that names no catalog yet proves it runs Live sessions with its restore mode.
-#[test]
-fn a_desktop_naming_no_catalog_is_asked_its_restore_mode() {
-    let reply = json!({"ok": true, "result": {"app": {"version": "0.5.0", "commit": "abc"}}}).to_string();
-    assert_eq!(origin_kind(&reply, "h"), Ok(OriginKind::AskRestoreMode));
 }
 
 #[test]
