@@ -287,7 +287,7 @@ fn attach_sessions(
     let sessions = with_page_parent(&tree, sessions, &item.origin_session_id, |parent| {
         shown_row(core, parent, &host).is_some()
     });
-    attach_next(core, tree, sessions.into_iter(), item, window, None)
+    attach_next(core, tree, sessions.into_iter(), item, window, Shown::default())
 }
 
 /// `sessions` with the parent of the entry's session `own` first when `own` is a page companion whose parent the
@@ -319,13 +319,13 @@ fn attach_next(
     mut sessions: std::vec::IntoIter<String>,
     item: RemoteRecentClosedItem,
     window: Uuid,
-    mut shown: Option<Uuid>,
+    mut shown: Shown,
 ) -> Dispatched {
     for session in sessions.by_ref() {
         let own = session == item.origin_session_id;
         if let Some(row) = shown_row(core, &session, &item.host) {
             if own {
-                shown = Some(row);
+                shown.row = Some(row);
             }
             continue;
         }
@@ -342,7 +342,10 @@ fn attach_next(
                 return Dispatched::Done(reply);
             }
             if own {
-                shown = reply_id(&reply).or_else(|| shown_row(core, &session, &item.host));
+                shown = Shown {
+                    row: reply_id(&reply).or_else(|| shown_row(core, &session, &item.host)),
+                    reattached: true,
+                };
             }
             attach_next(core, tree, sessions, item, window, shown)
         });
@@ -350,9 +353,18 @@ fn attach_next(
     Dispatched::Done(finish(core, &item, shown))
 }
 
+/// The row showing the entry's own session, and whether this reopen attached it.
+#[derive(Default, Clone, Copy)]
+struct Shown {
+    row: Option<Uuid>,
+    reattached: bool,
+}
+
 /// Moves the entry's top-level row back to its saved place, drops the entry and answers the reopen.
-fn finish(core: &mut Core, item: &RemoteRecentClosedItem, shown: Option<Uuid>) -> Response {
-    let placed = shown.and_then(|row| Some((row, core.library().window_holding_session(row)?)));
+fn finish(core: &mut Core, item: &RemoteRecentClosedItem, shown: Shown) -> Response {
+    let placed = shown
+        .row
+        .and_then(|row| Some((row, core.library().window_holding_session(row)?)));
     let Some((row, window)) = placed else {
         return Response::failure(format!("{} did not attach", item.name));
     };
@@ -360,7 +372,12 @@ fn finish(core: &mut Core, item: &RemoteRecentClosedItem, shown: Option<Uuid>) -
         // a row already shown stays where it is unless this window still has its saved workspace
         let home = store
             .workspace(item.placement.workspace_id)
-            .map(|_| item.placement.workspace_id);
+            .map(|_| item.placement.workspace_id)
+            .or_else(|| {
+                (shown.reattached && item.placement.root == Some(true))
+                    .then(|| store.root_workspace_id())
+                    .flatten()
+            });
         let top_level = store.session(row).is_some_and(|session| session.parent_id().is_none());
         if top_level && let Some(home) = home {
             store.move_session(row, home, Some(item.placement.session_index));

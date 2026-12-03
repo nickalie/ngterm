@@ -262,9 +262,7 @@ fn drop_sessions(store: &AppStore, sessions: &[Uuid], workspace: Uuid, destinati
 
 /// A workspace drop as the one move step that lands it there; none when no single step does.
 fn drop_workspace(store: &AppStore, workspace: Uuid, destination: usize) -> Option<RemoteOperation> {
-    let workspaces = store.workspaces();
-    let source = workspaces.iter().position(|candidate| candidate.id() == workspace)?;
-    let step = RemoteOperation::workspace_step(source, destination, workspaces.len())?;
+    let step = store.workspace_step(workspace, destination)?;
     Some(RemoteOperation::MoveWorkspace {
         workspace,
         to: step.to_owned(),

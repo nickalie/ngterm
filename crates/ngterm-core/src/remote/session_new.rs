@@ -3,7 +3,7 @@
 //! the origin's `ngtermctl` command line. The run that asks the host and attaches the result is
 //! [`super::session_new_run`].
 
-use ngterm_proto::{ControlWindowNode, Request};
+use ngterm_proto::{ControlWindowNode, ControlWorkspaceNode, Request};
 use serde::Deserialize;
 use uuid::Uuid;
 
@@ -115,16 +115,21 @@ impl RemoteSessionCreate {
         })
     }
 
-    /// The origin's command line, in the workspace `workspace_name`. The origin keeps its own selection: the session is
-    /// wanted here, not there.
+    /// The origin's command line, in the workspace `workspace_name`, or in the origin's top-level sessions when it is
+    /// `None`. The origin keeps its own selection: the session is wanted here, not there.
     #[must_use]
-    pub fn arguments(&self, origin: &Origin, workspace_name: &str) -> Vec<String> {
+    pub fn arguments(&self, origin: &Origin, workspace_name: Option<&str>) -> Vec<String> {
         let mut arguments = vec!["session".to_owned(), "new".to_owned()];
         if let Origin::Desktop { window } = origin {
             arguments.push(format!("--window={window}"));
         }
-        arguments.push(format!("--workspace-name={workspace_name}"));
-        arguments.push("--create-workspace".to_owned());
+        match workspace_name {
+            Some(name) => {
+                arguments.push(format!("--workspace-name={name}"));
+                arguments.push("--create-workspace".to_owned());
+            }
+            None => arguments.push(format!("--workspace={}", ControlWorkspaceNode::ROOT_TARGET)),
+        }
         arguments.push("--no-select".to_owned());
         arguments.extend(option_argument("--cwd", self.cwd.as_deref()));
         arguments.extend(option_argument("--command", self.command.as_deref()));

@@ -280,6 +280,35 @@ fn a_desktop_with_one_window_creates_in_the_same_named_workspace_there_and_the_r
 }
 
 #[test]
+fn a_root_destination_creates_in_the_origins_root_and_the_row_lands_in_the_root() {
+    let mut viewer = Viewer::new(vec![
+        desktop(&json!(true)),
+        windows(&[(BUILD, "build")]),
+        reply(CREATED),
+        tree(&[session(CREATED)]),
+    ]);
+    let store = viewer.fixture.store_mut().unwrap();
+    store.ensure_root();
+    let root = store.root_workspace_id().unwrap();
+    let top_level = store
+        .add_session(root, crate::model::NewSession::at_cwd("/tmp"))
+        .unwrap();
+    store.select_session(Some(top_level));
+    viewer.fixture.core.commit();
+
+    let response = viewer.send(new_remote("mac"));
+
+    assert!(response.ok, "{response:?}");
+    let row = super::answered_id(&response).unwrap();
+    assert_eq!(viewer.fixture.store().workspace_for_session(row).unwrap().id(), root);
+    let lines = viewer.runner.lines();
+    let create = lines.iter().find(|line| line.contains("--no-select")).unwrap();
+    assert!(create.contains("--workspace=root"), "{create}");
+    assert!(!create.contains("--workspace-name"), "{create}");
+    assert!(!create.contains("--create-workspace"), "{create}");
+}
+
+#[test]
 fn a_desktop_with_several_windows_and_none_named_creates_nothing() {
     let mut viewer = Viewer::new(vec![
         desktop(&json!(true)),

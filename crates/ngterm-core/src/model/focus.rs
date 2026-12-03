@@ -337,10 +337,7 @@ impl AppStore {
         self.workspaces[fallback]
             .sessions
             .first()
-            .or_else(|| {
-                self.display_workspaces()
-                    .find_map(|workspace| workspace.sessions.first())
-            })
+            .or_else(|| self.workspaces.iter().find_map(|workspace| workspace.sessions.first()))
             .map(Session::id)
     }
 

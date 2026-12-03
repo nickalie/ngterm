@@ -783,3 +783,50 @@ fn a_snapshot_without_a_scratch_restores_none() {
     let json = serde_json::to_value(&store.snapshot().workspaces[0].sessions[0]).unwrap();
     assert!(json.get("scratchPaneIdentity").is_none());
 }
+
+#[test]
+fn restore_folds_a_second_root_before_repairing_the_selection() {
+    let root = Uuid::new_v4();
+    let first = SessionSnapshot::new(Uuid::new_v4(), "/a");
+    let second = SessionSnapshot::new(Uuid::new_v4(), "/b");
+    let workspace = |id: Uuid, name: &str, sessions: Vec<SessionSnapshot>, is_root: bool| WorkspaceSnapshot {
+        root: is_root.then_some(true),
+        id,
+        name: name.to_owned(),
+        sessions,
+        collapsed: None,
+        tint: None,
+    };
+    let snapshot = Snapshot {
+        selected_session_id: Some(first.id),
+        workspaces: vec![
+            workspace(root, "", vec![first.clone()], true),
+            workspace(Uuid::new_v4(), "one", Vec::new(), false),
+            workspace(Uuid::new_v4(), "", vec![second.clone()], true),
+        ],
+        focused_workspace_ids: Some(vec![root]),
+        focus_enabled: Some(true),
+        ..Snapshot::default()
+    };
+
+    let mut store = restored(&snapshot, false);
+    store.ensure_root();
+
+    let roots: Vec<bool> = store
+        .workspaces()
+        .iter()
+        .map(crate::model::Workspace::is_root)
+        .collect();
+    assert_eq!(roots, [false, true]);
+    assert_eq!(store.root_workspace_id(), Some(root));
+    let sessions: Vec<Uuid> = store
+        .root_workspace()
+        .unwrap()
+        .sessions
+        .iter()
+        .map(Session::id)
+        .collect();
+    assert_eq!(sessions, [first.id, second.id]);
+    assert_eq!(store.selected_session_id(), Some(first.id));
+    assert!(store.focus().enabled);
+}

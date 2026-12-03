@@ -14,7 +14,7 @@ use crate::commands::tint::{creation_tint, tint_update};
 use crate::dispatch::OPERATION_RECEIPTS_ERROR;
 use crate::error::Noun;
 use crate::model::{AppStore, ROOT_REFUSAL, ReorderDirection, SplitAxis};
-use crate::resolve::{ACTIVE, TargetResolution, resolution_error, resolve_id, session_ids, trimmed};
+use crate::resolve::{ACTIVE, resolve_id, session_ids, trimmed};
 
 /// The commands a remote window sends to its server instead of running on this machine (upstream's
 /// `structuralCommands`).
@@ -438,11 +438,7 @@ fn session_of(target: &str, store: &AppStore) -> Result<Uuid, String> {
 
 /// A workspace target in the mirrored tree, `root` naming the origin's top-level sessions its catalog marks.
 fn workspace(target: Option<&str>, store: &AppStore) -> Result<Uuid, String> {
-    let target = target.unwrap_or(ACTIVE);
-    match store.resolve_workspace_target(target) {
-        TargetResolution::Resolved(id) => Ok(id),
-        resolution => Err(resolution_error(Noun::Workspace, target, resolution).to_string()),
-    }
+    crate::commands::session::workspace_in(store, target.unwrap_or(ACTIVE)).map_err(|e| e.to_string())
 }
 
 /// [`workspace`] for a workspace-only command, refusing the root before anything is forwarded.

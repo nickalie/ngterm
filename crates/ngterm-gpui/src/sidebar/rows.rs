@@ -371,8 +371,9 @@ impl RowBuilder<'_> {
                 // a list label ends its `parent › child` part with the session's own name
                 let list = self.store.list_label(session);
                 let name_at = list.len() - name.len();
-                let label = if layout == FlaggedViewLayout::Flat {
-                    format!("{list} : {}", workspace.map_or("", |workspace| workspace.name.as_str()))
+                let workspace_name = workspace.map_or("", |workspace| workspace.name.as_str());
+                let label = if layout == FlaggedViewLayout::Flat && !workspace_name.is_empty() {
+                    format!("{list} : {workspace_name}")
                 } else {
                     list
                 };
@@ -929,6 +930,24 @@ mod tests {
         let rows = built(&store, &mut expansion, &AppSettings::default());
         let row = rows.iter().find(|row| row.id == id).unwrap();
         assert_eq!(row.icon, Glyph::Page { flagged: true });
+    }
+
+    #[test]
+    fn the_flat_flagged_list_names_a_top_level_session_bare() {
+        let (mut store, _, [first, ..]) = store();
+        store.ensure_root();
+        let root = store.root_workspace_id().unwrap();
+        let top = store.add_session(root, NewSession::at_cwd("/top")).unwrap();
+        store.rename_session(top, "top");
+        for id in [first, top] {
+            store.session_mut(id).unwrap().flagged = true;
+        }
+        store.set_sidebar_mode(SidebarMode::Flagged);
+
+        let flat = built(&store, &mut Expansion::default(), &AppSettings::default());
+
+        assert_eq!(row(&flat, top).label, "top");
+        assert_eq!(row(&flat, first).label, "u : workspace 1");
     }
 
     #[test]

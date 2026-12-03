@@ -204,6 +204,47 @@ fn an_entry_whose_session_the_origin_still_lists_attaches_back_in_its_place() {
 }
 
 #[test]
+fn a_top_level_entry_reopened_in_another_window_lands_among_its_top_level_sessions() {
+    let mut viewer = viewer_with(false);
+    viewer.connect_listing(&["layout"], &json!({}));
+    let row = viewer.session;
+    let store = viewer.fixture.store_mut().unwrap();
+    store.ensure_root();
+    let root = store.root_workspace_id().unwrap();
+    assert!(store.move_session(row, root, None));
+    let script = Arc::new(Script::default());
+    script.push(ok(&closed()));
+    viewer.fixture.core.set_remote_runner(script.clone());
+    let response = viewer
+        .fixture
+        .send(Command::Session(SessionCmd::Terminate), Some(&wire(row)), args(|_| {}));
+    assert!(response.ok, "{response:?}");
+    viewer.fixture.core.commit();
+    let id = entry(&viewer);
+    let library = viewer.fixture.core.library_mut();
+    let other = library.new_window(None);
+    let other_store = library.store_mut(other).unwrap();
+    other_store.ensure_root();
+    let other_root = other_store.root_workspace_id().unwrap();
+    let named = other_store.current_workspace_id().unwrap();
+    assert_ne!(named, other_root);
+    script.push(tree(&[ORIGIN_SESSION]));
+
+    let response = reopen(&mut viewer, Some(&wire(id)), Some(&wire(other)));
+
+    assert!(response.ok, "{response:?}");
+    let reattached: Uuid = response.result.unwrap()["id"].as_str().unwrap().parse().unwrap();
+    let other_store = viewer.fixture.core.library().store(other).unwrap();
+    assert_eq!(
+        other_store
+            .workspace_for_session(reattached)
+            .map(crate::model::Workspace::id),
+        Some(other_root)
+    );
+    assert!(entries(&viewer).is_empty());
+}
+
+#[test]
 fn a_gone_session_is_reopened_on_its_origin_through_the_recorded_entry() {
     let result = json!({"closed": [ORIGIN_SESSION], "recentID": "r1"});
     let replies = vec![tree(&[]), reopened("r1"), tree(&[ORIGIN_SESSION])];

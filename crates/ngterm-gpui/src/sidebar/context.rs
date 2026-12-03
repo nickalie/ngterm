@@ -180,8 +180,7 @@ fn drop_context(store: &AppStore, settings: &AppSettings) -> DropContext {
             .filter_map(|session| Some((session.id(), store.session_location(session.id())?)))
             .collect(),
         workspaces: store
-            .workspaces()
-            .iter()
+            .named_workspaces()
             .map(|workspace| (workspace.id(), workspace.sessions.len()))
             .collect(),
         view,
@@ -238,6 +237,61 @@ mod tests {
         assert_eq!(context.drop.current_workspace, Some(one));
         assert_eq!(dragged_sessions(&context, first), [first]);
         assert!(context.row_click_expands && context.close_grace && !context.confirm_close);
+    }
+    #[test]
+    fn a_workspace_drop_above_the_first_named_row_lands_on_top_past_the_root_row() {
+        use super::super::drag::{Proposal, RowSpan, propose_workspace};
+        use super::super::rows::{Expansion, RowSettings, rows, shown_flagged_layout};
+
+        let mut library = WindowLibrary::seeded("/home/u");
+        let window = library.active_window_id().unwrap();
+        let store = library.store_mut(window).unwrap();
+        store.ensure_root();
+        let root = store.root_workspace_id().unwrap();
+        store.add_session(root, NewSession::at_cwd("/top")).unwrap();
+        let named: Vec<Uuid> = store
+            .named_workspaces()
+            .map(ngterm_core::model::Workspace::id)
+            .collect();
+        let [one] = named[..] else { panic!("{named:?}") };
+        let two = store.add_workspace("two");
+        let three = store.add_workspace("three");
+        let settings = AppSettings::default();
+        let mut expansion = Expansion::default();
+        let open = expansion.sync(store, shown_flagged_layout(store, &settings)).clone();
+        let rows = rows(store, &open, RowSettings { settings: &settings });
+        assert_eq!(rows.first().map(|row| row.id), Some(root));
+        let spans: Vec<RowSpan> = (0..rows.len())
+            .map(|index| RowSpan {
+                top: f64::from(u8::try_from(index).unwrap()) * 20.0,
+                height: 20.0,
+            })
+            .collect();
+        let context = SidebarContext::take(store, &settings, TintParts::ICON);
+        let at = |id: Uuid| rows.iter().position(|row| row.id == id).unwrap();
+        let drop = |dragged: Uuid, y: f64| {
+            propose_workspace(&rows, &spans, y, dragged, &context.drop).map(|(proposal, _)| proposal)
+        };
+
+        let above_one = f64::from(u8::try_from(at(one)).unwrap()) * 20.0 + 5.0;
+        assert_eq!(
+            drop(three, above_one),
+            Some(Proposal::Workspace {
+                workspace: three,
+                destination: 0
+            })
+        );
+        assert_eq!(drop(one, above_one), None, "one is already first");
+        assert_eq!(drop(root, above_one), None, "the root never moves");
+        let below_three = f64::from(u8::try_from(rows.len()).unwrap()) * 20.0 - 1.0;
+        assert_eq!(
+            drop(one, below_three),
+            Some(Proposal::Workspace {
+                workspace: one,
+                destination: 2
+            })
+        );
+        assert_eq!(drop(two, f64::from(u8::try_from(at(two)).unwrap()) * 20.0 + 5.0), None);
     }
     #[test]
     fn the_chooser_starts_only_in_an_existing_directory() {

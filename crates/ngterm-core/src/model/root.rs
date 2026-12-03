@@ -8,6 +8,7 @@ use uuid::Uuid;
 
 use super::store::AppStore;
 use super::workspace::{ROOT_TARGET, Workspace};
+use crate::remote::catalog::RemoteOperation;
 use crate::resolve::{TargetResolution, resolve};
 
 impl AppStore {
@@ -52,6 +53,13 @@ impl AppStore {
             .iter()
             .position(Workspace::is_root)
             .unwrap_or(self.workspaces.len())
+    }
+
+    /// The remote move step that lands named workspace `id` at named index `destination`; `None` for the root or when
+    /// no single step does.
+    pub(crate) fn workspace_step(&self, id: Uuid, destination: usize) -> Option<&'static str> {
+        let source = self.named_workspace_index(id)?;
+        RemoteOperation::workspace_step(source, destination, self.named_workspaces().count())
     }
 
     /// Whether new sessions land in the root.

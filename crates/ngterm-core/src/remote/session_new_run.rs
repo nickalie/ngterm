@@ -44,8 +44,8 @@ const DESTINATION_CLOSED: &str = "the window or workspace to attach into was clo
 pub(crate) struct Destination {
     pub(crate) window: Uuid,
     pub(crate) workspace: Uuid,
-    /// The workspace the origin creates in by default.
-    pub(crate) name: String,
+    /// The workspace the origin creates in by default; `None` for the top-level sessions.
+    pub(crate) name: Option<String>,
 }
 
 /// One session being created on another host and attached here.
@@ -130,7 +130,7 @@ impl Core {
         Some(Destination {
             window,
             workspace: workspace.id(),
-            name: workspace.name.clone(),
+            name: (!workspace.is_root()).then(|| workspace.name.clone()),
         })
     }
 
@@ -286,8 +286,8 @@ impl Core {
             .request
             .workspace_name
             .clone()
-            .unwrap_or_else(|| run.destination.name.clone());
-        let arguments = run.request.arguments(origin, &name);
+            .or_else(|| run.destination.name.clone());
+        let arguments = run.request.arguments(origin, name.as_deref());
         let Some(answer) = self.ask_host(&host, run.peer, &arguments, COMPANION_DEADLINE) else {
             return done(Err("invalid host".to_owned()));
         };

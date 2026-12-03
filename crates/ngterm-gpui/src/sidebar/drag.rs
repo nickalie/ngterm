@@ -124,7 +124,7 @@ impl DropView {
 #[derive(Debug, Clone, Default)]
 pub struct DropContext {
     pub locations: HashMap<Uuid, SessionLocation>,
-    /// Every workspace in tree order, with its session count.
+    /// Every named workspace in stored order, with its session count: the root row never moves.
     pub workspaces: Vec<(Uuid, usize)>,
     pub view: DropView,
     /// The flat and plain lists' rows: the saved flagged order.

@@ -1369,3 +1369,33 @@ fn reselecting_the_active_session_stamps_nothing() {
 
     assert_eq!(get(&store, a).last_selected_at, pinned);
 }
+
+#[test]
+fn a_remote_workspace_step_counts_named_workspaces_only() {
+    let mut store = AppStore::new();
+    let first = store.add_workspace("one");
+    store.add_workspace("two");
+    store.add_workspace("three");
+    store.ensure_root();
+    let root = store.root_workspace_id().unwrap();
+
+    assert_eq!(store.workspace_step(first, 2), Some("bottom"));
+    assert_eq!(store.workspace_step(first, 1), Some("down"));
+    assert_eq!(store.workspace_step(first, 0), None);
+    assert_eq!(store.workspace_step(root, 0), None);
+}
+
+#[test]
+fn the_current_workspace_is_the_root_only_when_a_top_level_session_is_selected() {
+    let mut store = AppStore::new();
+    let named = store.add_workspace("named");
+    let in_named = add(&mut store, named, "/n");
+    store.ensure_root();
+    let root = store.root_workspace_id().unwrap();
+    let top_level = add(&mut store, root, "/t");
+
+    store.select_session(Some(in_named));
+    assert!(!store.is_current_workspace_root());
+    store.select_session(Some(top_level));
+    assert!(store.is_current_workspace_root());
+}

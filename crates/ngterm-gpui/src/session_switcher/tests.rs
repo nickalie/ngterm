@@ -141,3 +141,38 @@ fn a_walks_rows_follow_the_live_status(cx: &mut TestAppContext) {
         "the glyph trails the row: {glyph:?} in {panel:?}"
     );
 }
+
+#[test]
+fn a_top_level_candidate_shows_its_detail_without_a_workspace() {
+    use ngterm_core::model::{NewSession, WindowLibrary};
+    use ngterm_core::{CoreConfig, CoreState};
+    use ngterm_proto::AppIdentity;
+
+    let mut library = WindowLibrary::seeded("/home/u");
+    let window = library.active_window_id().unwrap();
+    let store = library.store_mut(window).unwrap();
+    let named = store.sessions().next().unwrap().id();
+    store.ensure_root();
+    let root = store.root_workspace_id().unwrap();
+    let top = store.add_session(root, NewSession::at_cwd("/top")).unwrap();
+    store.select_session(Some(top));
+    store.select_session(Some(named));
+    let core = Core::new(
+        CoreConfig {
+            app: AppIdentity::from_recorded("1.2.3", None),
+            capabilities: Vec::new(),
+        },
+        CoreState {
+            library,
+            ..CoreState::default()
+        },
+    );
+
+    let rows = candidates(&core, window);
+
+    let subtitle = |id: Uuid| rows.iter().find(|row| row.id == id).unwrap().subtitle.clone();
+    assert!(subtitle(named).starts_with("workspace 1 · "), "{}", subtitle(named));
+    let top_subtitle = subtitle(top);
+    assert!(!top_subtitle.contains(" · "), "{top_subtitle}");
+    assert!(!top_subtitle.is_empty());
+}

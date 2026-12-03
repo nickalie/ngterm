@@ -141,13 +141,10 @@ pub fn candidates(core: &Core, window: Uuid) -> Vec<Candidate> {
         .into_iter()
         .filter_map(|id| {
             let session = store.session(id)?;
-            let workspace = store
-                .workspace_for_session(id)
-                .map_or("", |workspace| workspace.name.as_str());
             Some(Candidate {
                 id,
                 title: store.list_label(session),
-                subtitle: format!("{workspace} · {}", session.switcher_detail()),
+                subtitle: store.list_subtitle(id, &session.switcher_detail()),
                 remote: session.remote_host().is_some(),
                 glyph: status_glyph::resolve(&session.agent_indicator, core.settings()),
             })

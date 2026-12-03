@@ -1528,3 +1528,23 @@ fn workspace_focus_prunes_rows_outside_focused_workspace() {
         "rows hidden by the focus filter must not re-enter the selection when unfocused"
     );
 }
+
+#[test]
+fn a_removal_with_nothing_navigable_walks_the_stored_order_past_the_root() {
+    let mut store = AppStore::new();
+    let doomed = store.add_workspace("doomed");
+    let selected = add(&mut store, doomed, "/d");
+    store.add_workspace("empty");
+    let named = store.add_workspace("named");
+    let in_named = add(&mut store, named, "/n");
+    store.ensure_root();
+    let root = store.root_workspace_id().unwrap();
+    add(&mut store, root, "/r");
+    store.select_session(Some(selected));
+    store.set_sidebar_mode(SidebarMode::Flagged);
+    assert_eq!(store.selected_session_id(), Some(selected));
+
+    store.remove_workspace(doomed);
+
+    assert_eq!(store.selected_session_id(), Some(in_named));
+}

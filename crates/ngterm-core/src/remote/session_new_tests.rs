@@ -150,7 +150,7 @@ fn arguments_name_the_desktop_window_and_keep_the_origins_selection() {
         window: "6f1c".to_owned(),
     };
     assert_eq!(
-        create.arguments(&origin, "dev"),
+        create.arguments(&origin, Some("dev")),
         [
             "session",
             "new",
@@ -163,6 +163,21 @@ fn arguments_name_the_desktop_window_and_keep_the_origins_selection() {
 }
 
 #[test]
+fn arguments_with_no_workspace_name_create_in_the_origins_root() {
+    let create = RemoteSessionCreate {
+        host: "mac".to_owned(),
+        ..RemoteSessionCreate::default()
+    };
+    let origin = Origin::Desktop {
+        window: "6f1c".to_owned(),
+    };
+    assert_eq!(
+        create.arguments(&origin, None),
+        ["session", "new", "--window=6f1c", "--workspace=root", "--no-select"]
+    );
+}
+
+#[test]
 fn arguments_for_a_server_name_no_window_and_carry_cwd_and_command() {
     let create = RemoteSessionCreate {
         host: "srv".to_owned(),
@@ -171,7 +186,7 @@ fn arguments_for_a_server_name_no_window_and_carry_cwd_and_command() {
         ..RemoteSessionCreate::default()
     };
     assert_eq!(
-        create.arguments(&Origin::Server, "dev"),
+        create.arguments(&Origin::Server, Some("dev")),
         [
             "session",
             "new",
@@ -200,10 +215,10 @@ fn arguments_keep_an_empty_value_as_its_own_word_and_join_a_dash_leading_one() {
         "--create-workspace",
         "--no-select",
     ];
-    let empty = create("", "").arguments(&Origin::Server, "dev");
+    let empty = create("", "").arguments(&Origin::Server, Some("dev"));
     assert_eq!(empty[..5], head);
     assert_eq!(empty[5..], ["--cwd", "", "--command", ""]);
-    let dashed = create("-dir", "-v").arguments(&Origin::Server, "dev");
+    let dashed = create("-dir", "-v").arguments(&Origin::Server, Some("dev"));
     assert_eq!(dashed[5..], ["--cwd=-dir", "--command=-v"]);
 }
 
