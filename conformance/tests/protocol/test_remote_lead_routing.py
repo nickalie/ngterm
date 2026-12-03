@@ -8,7 +8,7 @@ from typing import Any
 import pytest
 from agterm_conformance.match import assert_ok, find_session
 from agterm_conformance.plugin import Ctl
-from agterm_conformance.wait import wait_frame
+from agterm_conformance.wait import frames_before_context, wait_frame
 
 pytestmark = [
     pytest.mark.since("0.43.0"),
@@ -158,19 +158,10 @@ def _sounds_before_fence(live: Ctl, sid: str, streams: list[Any], fence: str) ->
     """The `sound` payloads each stream got before the context frame a `session.context set fence` publishes: the
     origin sends a sound while it answers `session.status`, so one an earlier request sent precedes the fence."""
     assert_ok(live.request("session.context", sid, mode="set", text=fence))
-    heard = []
-    for stream in streams:
-        frames = []
-
-        def read(timeout, stream=stream, frames=frames):
-            frame = stream.read(timeout)
-            frames.append(frame)
-            return frame
-
-        while wait_frame(read, "context", stream.send).get("context") != fence:
-            pass
-        heard.append([frame.get("sound") for frame in frames if frame.get("kind") == "sound"])
-    return heard
+    return [
+        [frame.get("sound") for frame in frames_before_context(stream, fence) if frame.get("kind") == "sound"]
+        for stream in streams
+    ]
 
 
 @pytest.mark.covers("live.present", "session.status", "session.split", streams=("live.present",))

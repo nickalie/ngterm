@@ -35,6 +35,12 @@ class Requester(Protocol):
     def request(self, cmd: str, target: str | None = None, **args: Any) -> Response: ...
 
 
+class FrameStream(Protocol):
+    def read(self, timeout: float) -> dict[str, Any]: ...
+
+    def send(self, frame: dict[str, Any]) -> None: ...
+
+
 class WaitTimeout(AssertionError):
     pass
 
@@ -189,6 +195,20 @@ def wait_frame(
             send({"kind": "ack", "gen": frame["gen"], "rev": 0})
         skipped.append(str(frame.get("kind")))
     raise WaitTimeout(f"no {kind} frame within {timeout}s; last skipped: {list(skipped)}")
+
+
+def frames_before_context(stream: FrameStream, fence: str, timeout: float = DEFAULT_TIMEOUT) -> list[dict[str, Any]]:
+    """The frames `stream` got before the context frame carrying `fence`, pings included."""
+    frames: list[dict[str, Any]] = []
+
+    def read(seconds: float) -> dict[str, Any]:
+        frame = stream.read(seconds)
+        frames.append(frame)
+        return frame
+
+    while wait_frame(read, "context", stream.send, timeout).get("context") != fence:
+        pass
+    return frames[:-1]
 
 
 def wait_text(

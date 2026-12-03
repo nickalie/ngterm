@@ -8,8 +8,8 @@
 //!
 //! Status sounds are queued for the frontend ([`Core::take_status_sounds`]); upstream resolves a name with
 //! `NSSound(named:)`, here a name is known when it is `default`, `beep` or one of upstream's standard names. While a
-//! viewer presents the session and the status pane follows its lead, the sound goes to that presenter instead
-//! (`present_status_sound_remotely`, upstream's `presentStatusSoundRemotely`).
+//! viewer presents the session and the status pane follows remotely, the sound goes to the viewer that leads that
+//! pane, else to the presenter (`present_status_sound_remotely`, upstream's `presentStatusSoundRemotely`).
 
 use ngterm_proto::command::SessionCmd;
 use ngterm_proto::{Args, Command, ControlResult, Request};
@@ -113,9 +113,9 @@ impl<'a> StatusUpdate<'a> {
 /// `session.status`: a fresh indicator per call, so an override the call leaves out is gone. An unknown sound is
 /// refused before the target resolves and leaves the status unchanged; a write another pane's block refuses, or an
 /// `ifIdle` write a non-idle row skips, plays nothing. A sound plays on apply: the per-call one, else the configured blocked sound on a transition INTO
-/// `blocked`. Either goes to the session's presenter instead when the status pane follows it: the per-call name, or
-/// on a transition into `blocked` the marker the presenter plays as its own blocked sound, sent even when this
-/// instance has none configured.
+/// `blocked`. While the status pane follows remotely, either goes instead to the viewer that leads that pane, else to
+/// the presenter: the per-call name, or on a transition into `blocked` the marker that viewer plays as its own blocked
+/// sound, sent even when this instance has none configured.
 fn status(core: &mut Core, target: Option<&str>, args: &Args) -> Outcome {
     let update = StatusUpdate::parse(args)?;
     if let Some(sound) = update.sound

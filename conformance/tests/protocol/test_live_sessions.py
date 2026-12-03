@@ -41,7 +41,7 @@ from agterm_conformance.match import (
 )
 from agterm_conformance.plugin import Ctl
 from agterm_conformance.vocabulary import foundation_resolved
-from agterm_conformance.wait import wait_frame, wait_until
+from agterm_conformance.wait import frames_before_context, wait_frame, wait_until
 
 UNKNOWN = "zzz"
 LIVE = pytest.mark.requires(
@@ -1189,16 +1189,7 @@ def _sounds_before_fence(live, sid, stream, fence):
     """The `sound` payloads `stream` got before the context frame a `session.context set fence` publishes: the origin
     sends a sound while it answers `session.status`, so one sent by an earlier request precedes the fence."""
     assert_ok(live.request("session.context", sid, mode="set", text=fence))
-    frames = []
-
-    def read(timeout):
-        frame = stream.read(timeout)
-        frames.append(frame)
-        return frame
-
-    while wait_frame(read, "context", stream.send).get("context") != fence:
-        pass
-    return [frame.get("sound") for frame in frames if frame.get("kind") == "sound"]
+    return [frame.get("sound") for frame in frames_before_context(stream, fence) if frame.get("kind") == "sound"]
 
 
 @LIVE_IN_ANY_SHELL
@@ -1236,16 +1227,7 @@ def test_status_sound_goes_to_a_following_presenter(live):
 
 def _kinds_before(stream, fence):
     """The kinds of the frames `stream` got before the context frame carrying `fence`."""
-    kinds = []
-
-    def read(timeout):
-        frame = stream.read(timeout)
-        kinds.append(frame.get("kind"))
-        return frame
-
-    while wait_frame(read, "context", stream.send).get("context") != fence:
-        pass
-    return kinds[:-1]
+    return [frame.get("kind") for frame in frames_before_context(stream, fence)]
 
 
 @LIVE_IN_ANY_SHELL
