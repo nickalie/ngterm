@@ -18,8 +18,9 @@ use crate::resolve::{ACTIVE, Resolver, TargetResolution, resolution_error, resol
 
 /// The commands that make shells or rows on this machine, which a remote window shows only from its server
 /// (upstream's `localOnlyCommands`).
-const LOCAL_ONLY_COMMANDS: [Command; 5] = [
+const LOCAL_ONLY_COMMANDS: [Command; 6] = [
     Command::Session(SessionCmd::CompanionDuplicate),
+    Command::Session(SessionCmd::RemoteNew),
     Command::Session(SessionCmd::CompanionConvert),
     Command::Live(LiveCmd::Attach),
     Command::Live(LiveCmd::AttachGroup),
@@ -266,7 +267,7 @@ fn routed_window(core: &Core, request: &Request) -> Option<Uuid> {
     let clears_flags = request.cmd == Command::Session(SessionCmd::Flag)
         && args.and_then(|args| args.mode.as_deref()) == Some("clear");
     match request.cmd {
-        Command::Session(SessionCmd::New)
+        Command::Session(SessionCmd::New | SessionCmd::RemoteNew)
         | Command::Workspace(WorkspaceCmd::New)
         | Command::Live(_)
         | Command::Recent(_) => resolver.placement_window(window).ok().flatten(),

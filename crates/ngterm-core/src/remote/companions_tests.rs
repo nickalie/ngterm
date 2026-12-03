@@ -47,7 +47,7 @@ fn page() -> PresentationPage {
 }
 
 #[test]
-fn terminal_options_reach_the_origin_as_separate_arguments() {
+fn terminal_options_reach_the_origin_joined_to_their_flags() {
     let request = RemoteCompanionRequest::Terminal(CompanionOptions {
         cwd: Some("/repo with spaces".to_owned()),
         command: Some("printf 'hello'".to_owned()),
@@ -63,13 +63,10 @@ fn terminal_options_reach_the_origin_as_separate_arguments() {
             "--parent",
             "parent",
             "--no-select",
-            "--cwd",
-            "/repo with spaces",
-            "--command",
-            "printf 'hello'",
+            "--cwd=/repo with spaces",
+            "--command=printf 'hello'",
             "--wait",
-            "--name",
-            "build logs"
+            "--name=build logs"
         ]
     );
 }
@@ -219,4 +216,39 @@ fn a_gui_companion_for_a_missing_row_posts_a_failure_banner() {
     assert!(matches!(&banners[0], crate::NotificationEffect::App { title, body, .. }
         if title == "Command failed" && body == "New Companion (the remote session is not attached)"));
     assert!(core.remote.viewer.companion_flows.is_empty());
+}
+
+/// Upstream's `testCompanionValuesReachTheOriginJoinedToTheirFlagsAndAnEmptyOneAsItsOwnWord`: a dash-leading value
+/// sent as its own word made the origin exit 64, which read as a too-old ngterm.
+#[test]
+fn companion_values_reach_the_origin_joined_to_their_flags_and_an_empty_one_as_its_own_word() {
+    let options = CompanionOptions {
+        cwd: Some("/srv/-build".to_owned()),
+        command: Some("-v".to_owned()),
+        name: Some("-label".to_owned()),
+        wait: true,
+        ..CompanionOptions::default()
+    };
+    assert_eq!(
+        RemoteCompanionRequest::Terminal(options).arguments("origin-1"),
+        [
+            "session",
+            "new",
+            "--parent",
+            "origin-1",
+            "--no-select",
+            "--cwd=/srv/-build",
+            "--command=-v",
+            "--wait",
+            "--name=-label"
+        ]
+    );
+    let unnamed = CompanionOptions {
+        name: Some(String::new()),
+        ..CompanionOptions::default()
+    };
+    assert_eq!(
+        RemoteCompanionRequest::Terminal(unnamed).arguments("origin-1"),
+        ["session", "new", "--parent", "origin-1", "--no-select", "--name", ""]
+    );
 }

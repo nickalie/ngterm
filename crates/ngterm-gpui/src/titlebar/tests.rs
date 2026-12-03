@@ -830,6 +830,10 @@ fn the_app_menu_shows_the_remotes_as_they_stand_at_each_opening(cx: &mut TestApp
     // File is the first submenu: Down lands on it, Right opens it
     cx.simulate_keystrokes("down right");
     cx.run_until_parked();
+    assert!(
+        cx.debug_bounds("app-menu-item-newRemoteSession").is_some(),
+        "File lists New Remote Session…"
+    );
     // a menu row runs on a click once the pointer is over it, as a user's click comes
     let row = cx
         .debug_bounds("app-menu-item-openRemoteWindow")

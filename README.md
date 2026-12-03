@@ -130,7 +130,8 @@ such as a searchable Go to window over every session and pane.
 Any computer running ngterm can share its Live sessions over ssh.
 
 **From a desktop**, list the machine in `remotes.conf`, one `destination [label]` per line, with key-based ssh set up.
-Then choose **File ▸ Attach Remote…**.
+Then choose **File ▸ Attach Remote…**. To start a new session there instead, choose **File ▸ New Remote Session…**
+or run `ngtermctl session new --remote HOST`: the session opens in your current workspace.
 
 **From a phone**, the app creates an ssh key on first launch and shows the line to add to `~/.ssh/authorized_keys` on
 each machine. Then add the machine by host, port and user.

@@ -72,6 +72,7 @@ mod remote_markdown_links;
 mod remote_page;
 mod remote_page_routing;
 mod remote_roles;
+mod remote_session_new;
 mod remote_text_pages;
 mod remote_window;
 mod replica_page;

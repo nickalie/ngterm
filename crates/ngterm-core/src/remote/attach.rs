@@ -444,6 +444,13 @@ pub(super) enum Step {
     },
     /// The machine creates a session, which attaches here once it is attachable ([`super::origin_sessions`]).
     CreatingSession(CreateRun),
+    /// New Remote Session's picker asks which configured machine; the row goes to `destination`, taken at the start.
+    ChoosingNewSessionHost {
+        pick: String,
+        destination: super::session_new_run::Destination,
+    },
+    /// New Remote Session runs ([`super::session_new_run`]).
+    NewRemoteSession(Box<super::session_new_run::NewRemoteRun>),
 }
 
 /// The session picker of one Attach Remote, open over the host's listing.
@@ -655,7 +662,18 @@ impl Core {
             self.begin_listing(window, hud_session, host);
             return;
         }
-        let items = remotes
+        let items = self.remote_host_items();
+        let Some(pick) = self.open_internal_pick(window, items, "Attach from which Mac?") else {
+            return;
+        };
+        let mut flow = AttachFlow::new(window, hud_session);
+        flow.step = Step::ChoosingHost { pick };
+        self.remote.viewer.attach_flows.push(flow);
+    }
+
+    /// The configured machines as a picker's rows.
+    pub(super) fn remote_host_items(&self) -> Vec<PickItem> {
+        self.configured_remotes()
             .iter()
             .map(|remote| PickItem {
                 id: remote.destination.clone(),
@@ -663,13 +681,7 @@ impl Core {
                 subtitle: (remote.label != remote.destination).then(|| remote.destination.clone()),
                 ..PickItem::default()
             })
-            .collect();
-        let Some(pick) = self.open_internal_pick(window, items, "Attach from which Mac?") else {
-            return;
-        };
-        let mut flow = AttachFlow::new(window, hud_session);
-        flow.step = Step::ChoosingHost { pick };
-        self.remote.viewer.attach_flows.push(flow);
+            .collect()
     }
 
     pub(crate) fn open_internal_pick(&mut self, window: Uuid, items: Vec<PickItem>, prompt: &str) -> Option<String> {
@@ -769,6 +781,15 @@ impl Core {
                 None
             }
             Step::CreatingSession(run) => self.advance_origin_session(flow, run),
+            Step::ChoosingNewSessionHost { pick, destination } => match self.picked(flow.window, &pick) {
+                Picked::Waiting => {
+                    flow.step = Step::ChoosingNewSessionHost { pick, destination };
+                    Some(flow)
+                }
+                Picked::Chosen(host, _) => self.start_gui_new_remote(flow, host, destination),
+                Picked::Ended => None,
+            },
+            Step::NewRemoteSession(run) => self.advance_gui_new_remote(flow, *run),
         }
     }
 

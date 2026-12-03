@@ -177,6 +177,7 @@ pub enum PaletteCommand {
     AttachRemote,
     OpenRemoteWindow,
     DetachedSessions,
+    NewRemoteSession,
     EditKeymap,
     ReloadKeymap,
     EditHooks,
@@ -305,7 +306,9 @@ impl PaletteCommand {
                 context.has(PaletteFacts::HAS_CURRENT_WORKSPACE | PaletteFacts::CAN_STEP_WORKSPACES)
             }
             Self::PreviousWindow | Self::NextWindow => context.has(PaletteFacts::CAN_STEP_WINDOWS),
-            Self::AttachRemote => context.has(PaletteFacts::HAS_REMOTES | PaletteFacts::HAS_CURRENT_WORKSPACE),
+            Self::AttachRemote | Self::NewRemoteSession => {
+                context.has(PaletteFacts::HAS_REMOTES | PaletteFacts::HAS_CURRENT_WORKSPACE)
+            }
             Self::OpenRemoteWindow => context.has(PaletteFacts::HAS_REMOTES),
             Self::DetachedSessions => context.has(PaletteFacts::REMOTE_WINDOW | PaletteFacts::REMOTE_HAS_DETACHED),
             _ => true,
@@ -343,6 +346,7 @@ impl PaletteCommand {
                 | Self::ConvertCompanion
                 | Self::AttachRemote
                 | Self::ReopenRecent
+                | Self::NewRemoteSession
         )
     }
 
@@ -459,6 +463,7 @@ impl PaletteCommand {
             Self::AttachRemote => "Attach Remote…",
             Self::OpenRemoteWindow => "Open Remote Window…",
             Self::DetachedSessions => "Detached Sessions…",
+            Self::NewRemoteSession => "New Remote Session…",
             Self::EditKeymap => "Edit Keymap",
             Self::ReloadKeymap => "Reload Keymap",
             Self::EditHooks => "Edit Hooks",
@@ -535,6 +540,7 @@ impl PaletteCommand {
             Self::AttachRemote => BuiltinAction::AttachRemote,
             Self::OpenRemoteWindow => BuiltinAction::OpenRemoteWindow,
             Self::DetachedSessions => BuiltinAction::DetachedSessions,
+            Self::NewRemoteSession => BuiltinAction::NewRemoteSession,
             Self::EditFlaggedSessions => BuiltinAction::EditFlaggedSessions,
             Self::EditFocusedWorkspaces => BuiltinAction::EditFocusedWorkspaces,
             Self::SearchSessions => BuiltinAction::FocusSidebarSearch,
@@ -680,6 +686,7 @@ mod tests {
                 "Attach Remote…",
                 "Open Remote Window…",
                 "Detached Sessions…",
+                "New Remote Session…",
                 "Edit Keymap",
                 "Reload Keymap",
                 "Edit Hooks",
@@ -709,7 +716,7 @@ mod tests {
 
     #[test]
     fn catalog_has_the_expected_static_command_count() {
-        assert_eq!(PaletteCommand::all().count(), 65);
+        assert_eq!(PaletteCommand::all().count(), 66);
     }
 
     #[test]
@@ -930,6 +937,20 @@ mod tests {
         );
     }
 
+    /// Upstream's `newRemoteSessionNeedsAConfiguredRemoteAndAWorkspaceToLandIn`.
+    #[test]
+    fn new_remote_session_needs_a_configured_remote_and_a_workspace_to_land_in() {
+        let command = PaletteCommand::NewRemoteSession;
+        let none = ctx(F::HAS_CURRENT_WORKSPACE);
+        assert!(command.is_visible(&none), "stays listed, inert");
+        assert!(!command.is_enabled(&none));
+        assert!(!command.is_enabled(&ctx(F::HAS_REMOTES)));
+        assert!(command.is_enabled(&ctx(F::HAS_CURRENT_WORKSPACE | F::HAS_REMOTES)));
+        assert!(!command.is_enabled(&ctx(F::HAS_CURRENT_WORKSPACE | F::HAS_REMOTES | F::PICKER_ACTIVE)));
+        assert_eq!(command.title_default(), "New Remote Session…");
+        assert_eq!(command.builtin_action(), Some(BuiltinAction::NewRemoteSession));
+    }
+
     /// Upstream's `detachedSessionsNeedsARemoteWindowWithSomethingDetached`.
     #[test]
     fn detached_sessions_needs_a_remote_window_with_something_detached() {
@@ -1006,7 +1027,12 @@ mod tests {
     #[test]
     fn a_local_only_action_is_disabled_in_a_remote_window() {
         use PaletteCommand as C;
-        for command in [C::OpenDirectory, C::DuplicateCompanion, C::AttachRemote] {
+        for command in [
+            C::OpenDirectory,
+            C::DuplicateCompanion,
+            C::AttachRemote,
+            C::NewRemoteSession,
+        ] {
             assert!(!command.is_enabled(&remote_context(true, true)), "{command:?}");
             assert!(command.is_enabled(&remote_context(false, false)), "{command:?}");
         }
@@ -1173,6 +1199,7 @@ mod tests {
             C::NextWorkspace,
             C::ToggleWorkspaceCollapse,
             C::AttachRemote,
+            C::NewRemoteSession,
             C::EditFocusedWorkspaces,
         ];
         for command in PaletteCommand::all() {

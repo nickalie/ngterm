@@ -32,6 +32,7 @@ use super::origin_replies::{
     COMPANION_DEADLINE, NOT_ATTACHABLE, PAUSE, READY_BUDGET, origin_created, read_peer_tree, reply_of, unattached,
 };
 use super::replica_page;
+use super::session_new::option_argument;
 use super::ssh::{control_command, page_serve_command};
 use super::tree::{RemoteCommandResult, tree_deadline};
 use super::viewer::{Answer, run_off_thread, take_answer};
@@ -97,18 +98,12 @@ impl RemoteCompanionRequest {
             Self::Duplicate => words(&["session", "duplicate", "--companion", "--target", origin, "--no-select"]),
             Self::Terminal(options) => {
                 let mut arguments = words(&["session", "new", "--parent", origin, "--no-select"]);
-                let flag = |name: &str, value: &Option<String>| {
-                    value
-                        .iter()
-                        .flat_map(|value| [name.to_owned(), value.clone()])
-                        .collect::<Vec<String>>()
-                };
-                arguments.extend(flag("--cwd", &options.cwd));
-                arguments.extend(flag("--command", &options.command));
+                arguments.extend(option_argument("--cwd", options.cwd.as_deref()));
+                arguments.extend(option_argument("--command", options.command.as_deref()));
                 if options.wait {
                     arguments.push("--wait".to_owned());
                 }
-                arguments.extend(flag("--name", &options.name));
+                arguments.extend(option_argument("--name", options.name.as_deref()));
                 arguments
             }
             Self::Page(page) => page_arguments(page, origin),

@@ -147,6 +147,7 @@ pub(crate) fn deferred(core: &mut Core, request: &Request) -> Option<Dispatched>
         Command::Quick(QuickCmd::Type | QuickCmd::Text) => Some(super::quick::begin(core, request)),
         Command::Config(ConfigCmd::Reload) => Some(super::config::begin_reload(core)),
         Command::Browser(BrowserCmd::Clear) => Some(super::browser::begin_clear(core, request)),
+        Command::Session(SessionCmd::RemoteNew) => Some(crate::remote::session_new_run::begin(core, request)),
         Command::Live(LiveCmd::Tree) => Some(crate::remote::begin_tree(core, request)),
         Command::Live(LiveCmd::Attach) => Some(crate::remote::attach::begin_attach(core, request)),
         Command::Live(LiveCmd::AttachGroup) => Some(crate::remote::group_attach::begin(core, request)),

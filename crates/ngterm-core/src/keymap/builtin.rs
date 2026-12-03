@@ -63,6 +63,7 @@ pub enum BuiltinAction {
     AttachRemote,
     OpenRemoteWindow,
     DetachedSessions,
+    NewRemoteSession,
     EditFlaggedSessions,
     EditFocusedWorkspaces,
     /// This build's own: the keyboard goes to the sidebar's session search field.
@@ -93,9 +94,9 @@ mod tests {
     use super::*;
 
     #[test]
-    fn upstreams_fifty_seven_actions_then_this_builds_own() {
+    fn upstreams_fifty_eight_actions_then_this_builds_own() {
         let names: Vec<&str> = BuiltinAction::all().map(BuiltinAction::name).collect();
-        assert_eq!(names.len(), 58);
+        assert_eq!(names.len(), 59);
         assert_eq!(names[0], "new_window");
         assert_eq!(
             names[11..15],
@@ -107,11 +108,16 @@ mod tests {
             ]
         );
         assert_eq!(
-            names[52..55],
-            ["attach_remote", "open_remote_window", "detached_sessions"]
+            names[52..56],
+            [
+                "attach_remote",
+                "open_remote_window",
+                "detached_sessions",
+                "new_remote_session"
+            ]
         );
         assert_eq!(
-            names[55..],
+            names[56..],
             [
                 "edit_flagged_sessions",
                 "edit_focused_workspaces",

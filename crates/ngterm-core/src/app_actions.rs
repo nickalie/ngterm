@@ -396,6 +396,7 @@ impl Core {
             | BuiltinAction::AttachRemote
             | BuiltinAction::OpenRemoteWindow
             | BuiltinAction::DetachedSessions
+            | BuiltinAction::NewRemoteSession
             | BuiltinAction::ReopenRecent
             | BuiltinAction::IncreaseFontSize
             | BuiltinAction::DecreaseFontSize
@@ -534,6 +535,10 @@ impl Core {
             }
             BuiltinAction::DetachedSessions => {
                 self.open_detached_sessions(window);
+                None
+            }
+            BuiltinAction::NewRemoteSession => {
+                self.new_remote_session_action(window);
                 None
             }
             // File ▸ Attach Remote runs in the core: its pickers are the window's modal slot ([`crate::remote`])

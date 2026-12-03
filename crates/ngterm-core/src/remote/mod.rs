@@ -23,8 +23,9 @@
 //! - a remote row's companions, which its origin creates and this machine attaches under the row ([`companions`]), a
 //!   viewer's new split created on the origin and attached here ([`split`]), a
 //!   parent's respawn on the origin carried to its viewers' held panes ([`respawn`]), and the sessions this machine asks
-//!   an origin to create or end ([`origin_sessions`]); what an origin answers to those lines, read with no `Core`
-//!   ([`origin_replies`]);
+//!   an origin to create or end ([`origin_sessions`]), and `session.remote.new` with File ▸ New Remote Session…,
+//!   a session created on a host with no row here yet ([`session_new`], [`session_new_run`]); what an origin answers
+//!   to those lines, read with no `Core` ([`origin_replies`]);
 //! - `ngtermctl server install`'s host-free rules: the host's architecture and the remote commands that unpack a
 //!   release archive there and run its installer ([`server_install`]).
 //!
@@ -75,6 +76,8 @@ pub mod remotes;
 pub mod replica_page;
 pub mod respawn;
 pub mod server_install;
+pub mod session_new;
+pub(crate) mod session_new_run;
 mod split;
 pub mod ssh;
 pub mod status_clear;
