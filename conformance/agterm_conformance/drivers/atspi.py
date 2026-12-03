@@ -287,8 +287,23 @@ class AtspiDriver(Driver):
 
     def _menu_closed(self, item):
         # GPUI's accesskit handler only queues the press: the popup stays open and takes the keys until the app runs it.
-        scope = self._menu_scope
-        return self._read(lambda: all(handle != scope for handle in self.walk() if handle.get_role_name() == 'menu'))
+        def closed():
+            try:
+                held = self._menu_ancestors(item.handle) or [self._menu_scope]
+            except self._native_error:
+                return True  # a defunct item: its menu is gone
+            return not any(handle == menu for handle in self.walk() if handle.get_role_name() == 'menu'
+                           for menu in held)
+        return self._read(closed)
+
+    @staticmethod
+    def _menu_ancestors(handle):
+        menus = []
+        while handle is not None and handle.get_role_name() != 'application':
+            if handle.get_role_name() == 'menu':
+                menus.append(handle)
+            handle = handle.get_parent()
+        return menus
 
     def _reveal(self, scope, item, attempts=40):
         # A menu taller than its room scrolls, and a press lands at the item's centre: wheel the

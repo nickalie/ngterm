@@ -755,8 +755,11 @@ def test_a_menu_command_returns_once_its_popup_is_closed():
     from agterm_conformance.drivers.base import Element
     class Node:
         def __init__(self, role, children=()):
-            self.role, self.children = role, list(children)
+            self.role, self.parent, self.children = role, None, list(children)
+            for child in self.children:
+                child.parent = self
         def get_role_name(self): return self.role
+        def get_parent(self): return self.parent
         def get_child_count(self): return len(self.children)
         def get_child_at_index(self, i): return self.children[i]
         def clear_cache(self): pass
@@ -779,3 +782,41 @@ def test_a_menu_command_returns_once_its_popup_is_closed():
     driver.menu('File', 'Open')
     assert len(reads) == 3, 'menu returned while the popup was still open'
     assert frame.children == [other]
+
+
+def test_a_chosen_items_menu_counts_as_closed_only_once_that_popup_is_gone():
+    from agterm_conformance.drivers.atspi import AtspiDriver
+    from agterm_conformance.drivers.base import Element
+    class Node:
+        def __init__(self, role, children=()):
+            self.role, self.parent, self.children = role, None, []
+            for child in children:
+                self.adopt(child)
+        def adopt(self, child):
+            child.parent = self
+            self.children.append(child)
+        def get_role_name(self): return self.role
+        def get_parent(self): return self.parent
+        def get_child_count(self): return len(self.children)
+        def get_child_at_index(self, i): return self.children[i]
+        def clear_cache(self): pass
+    # A right-click menu: no main-menu command ran, so the driver's main-menu scope is a popup long closed.
+    item = Node('menu item')
+    popup = Node('menu', [item])
+    frame = Node('frame', [popup])
+    driver = object.__new__(AtspiDriver)
+    driver.app = Node('application', [frame])
+    driver._native_error = OSError
+    driver.pid = 42
+    driver._menu_scope = Node('menu')
+    chosen = Element(None, 'menu-item', 'Collapse Workspace', handle=item)
+    assert not driver._menu_closed(chosen)
+    frame.children.remove(popup)
+    assert driver._menu_closed(chosen)
+    # A main-menu command's item still waits on its scope.
+    driver._menu_scope = popup
+    frame.adopt(popup)
+    assert not driver._menu_closed(chosen)
+    def defunct(): raise OSError('defunct')
+    item.get_parent = defunct
+    assert driver._menu_closed(chosen)
