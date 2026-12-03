@@ -813,8 +813,7 @@ def test_a_chosen_items_menu_counts_as_closed_only_once_that_popup_is_gone():
     assert not driver._menu_closed(chosen)
     frame.children.remove(popup)
     assert driver._menu_closed(chosen)
-    # A main-menu command's item still waits on its scope.
-    driver._menu_scope = popup
+    # The same popup opens again: the item waits on it again.
     frame.adopt(popup)
     assert not driver._menu_closed(chosen)
     def defunct(): raise OSError('defunct')
