@@ -1047,6 +1047,8 @@ def test_hud(cli, ctl):
     assert_subset(_node(ctl, sid)["hud"], {"message": "first", "detail": "waiting", "position": "top-center"})
     _ok(cli("session", "hud", "update", "second", "--target", sid), "ok\n")
     assert _node(ctl, sid)["hud"]["message"] == "second"
+    # the CLI decodes the whole tree, so a HUD it cannot read would refuse the listing
+    assert f"[{sid}]" in _ok(cli("tree"))
     assert _json(cli("session", "hud", "close", "--target", sid, "--json")) == {"id": sid}
     assert_absent(_node(ctl, sid), "hud")
     _refused(cli("session", "hud", "update", "third", "--target", sid), "no hud")

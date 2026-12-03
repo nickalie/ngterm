@@ -83,6 +83,7 @@ def agterm_ssh(tmp_path):
     from distlib.scripts import ScriptMaker
 
     session = str(uuid.uuid4()).upper()
+    top = str(uuid.uuid4()).upper()
     daemon = f"agterm-{uuid.uuid4().hex}"
     listing = json.dumps(
         {
@@ -101,7 +102,18 @@ def agterm_ssh(tmp_path):
                             "workspaceName": "work",
                             "cwd": "/Users/me/repo",
                             "panes": [{"pane": "left", "daemon": daemon}],
-                        }
+                        },
+                        {
+                            "id": top,
+                            "name": "notes",
+                            "windowID": str(uuid.uuid4()).upper(),
+                            "windowName": "Main",
+                            "workspaceID": str(uuid.uuid4()).upper(),
+                            "workspaceName": "",
+                            "workspaceRoot": True,
+                            "cwd": "/Users/me/notes",
+                            "panes": [{"pane": "left", "daemon": f"agterm-{uuid.uuid4().hex}"}],
+                        },
                     ],
                 }
             },
@@ -132,7 +144,22 @@ def agterm_ssh(tmp_path):
         """The `QA_SHELL` each ssh.exe call saw: a default profile's variable, were the profile run."""
         return {entry["QA_SHELL"] for entry in records()}
 
-    return folder, session, daemon, calls, shells
+    return folder, session, daemon, calls, shells, top
+
+
+def test_a_windows_viewer_lists_an_agterm_top_level_session_under_its_window(adapter, request, agterm_ssh):
+    folder, session, _, _, _, top = agterm_ssh
+    instance = adapter.launch(path_prefix=[folder], **launch_options(request))
+    try:
+        cli = Cli(adapter.ctl_path, instance, adapter.ctl_name)
+        listed = cli("live", "tree", "agterm:studio")
+        assert (listed.returncode, listed.stderr) == (0, ""), listed.stdout
+        rows = listed.stdout.splitlines()
+        assert f"  Main/work/build  [{session}]  /Users/me/repo" in rows, rows
+        # a top-level session has no workspace, so its place is the window alone
+        assert f"  Main/notes  [{top}]  /Users/me/notes" in rows, rows
+    finally:
+        adapter.stop(instance)
 
 
 def _cmd():
@@ -152,7 +179,7 @@ def _git_bash():
     ],
 )
 def test_a_windows_viewer_attaches_an_agterm_pane_through_ssh_exe(adapter, request, agterm_ssh, default):
-    folder, session, daemon, calls, shells = agterm_ssh
+    folder, session, daemon, calls, shells, _ = agterm_ssh
     seeded = settings(default()) if default else None
     instance = adapter.launch(path_prefix=[folder], settings=seeded, **launch_options(request))
     try:
