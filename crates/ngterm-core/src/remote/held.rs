@@ -1,12 +1,13 @@
-//! What a session holds for a presenter (upstream's `AppStore+Interactions.swift` and agterm-server's
-//! `presenterGranted`): its ask, pick, pages and overlay jobs, read back as the session node's `interactions`, and on a
-//! headless origin handed to the next presenter that can show them.
+//! What a session holds for a viewer (upstream's `AppStore+Interactions.swift` and agterm-server's `offerPending`): its
+//! ask, pick, pages and overlay jobs, read back as the session node's `interactions`, and on a headless origin handed
+//! to the viewer each one routes to once that viewer can show it.
 //!
-//! A headless origin has no screen, so what opens while no viewer presents a session waits there, unpresented. A
-//! presenter that lists [`HELD_KINDS`] is handed all of it at once when it takes the session: one batch of pending
-//! chunks and a commit ([`super::hub::PresentationHub::commit_batch`]), which it applies together or not at all. An older presenter
-//! sees only what opens while it holds the session. A page with no viewer is parked as before (`pages-survive`) and
-//! handed on by its own rules; inside the batch when the presenter shows pages.
+//! A headless origin has no screen, so what opens while no viewer takes it waits there, unpresented. On a grant, a lead
+//! report and after a viewer left, each piece goes to the viewer it routes to ([`Core::remote_recipient`]) when that
+//! viewer lists [`HELD_KINDS`]: each viewer's share goes as one batch of pending chunks and a commit of its own
+//! ([`super::hub::PresentationHub::commit_batch`]), which it applies together or not at all. An older viewer sees only
+//! what opens while it is connected. A page with no viewer is parked as before (`pages-survive`) and handed on by its
+//! own rules; inside the batch when its viewer shows pages.
 
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
@@ -14,7 +15,6 @@ use ngterm_proto::{ControlInteraction, ControlTree};
 use uuid::Uuid;
 
 use super::frames::{self, Body, PresentationAsk, PresentationPane};
-use super::hub::HELD_KINDS;
 use crate::Core;
 use crate::html::HtmlSource;
 use crate::model::{RemoteOverlaySlot, Session};
@@ -117,13 +117,12 @@ impl Core {
         }
     }
 
-    /// A viewer just took `session`'s presenter role (upstream's `presenterGranted`): on a headless origin, a presenter
-    /// listing [`HELD_KINDS`] is handed what the session holds, at once.
-    pub(crate) fn presenter_granted(&mut self, session: Uuid) {
-        let takes_held = HELD_KINDS
-            .iter()
-            .all(|kind| self.remote.hub.presenter_supports(kind, session));
-        if !self.presenter_only() || !takes_held {
+    /// A grant, a lead report or a lost viewer may have changed who takes `session`'s held work (upstream's
+    /// `offerPending`): a headless origin hands each held piece to the viewer it routes to, each viewer's share in a
+    /// batch of its own; any origin hands on its parked pages.
+    pub(crate) fn offer_held_work(&mut self, session: Uuid) {
+        if !self.presenter_only() {
+            self.hand_on_parked_pages(session);
             return;
         }
         self.remote.hub.open_batch(session);
@@ -134,9 +133,9 @@ impl Core {
         self.remote.hub.commit_batch(session);
     }
 
-    /// Hands `session`'s unpresented ask to its presenter under the current generation (upstream's
-    /// `offerPendingAsk`), ending it first when its deadline passed, so an expired ask is never shown. It stays
-    /// unpresented when the presenter cannot show it.
+    /// Hands `session`'s unpresented ask to the viewer it routes to (upstream's `offerPendingAsk`), ending it first when
+    /// its deadline passed, so an expired ask is never shown. It stays unpresented when no viewer that takes held work
+    /// can show it.
     fn offer_held_ask(&mut self, session: Uuid) {
         let Some(pending) = self
             .presented_session(session)
@@ -150,14 +149,19 @@ impl Core {
             drop(crate::commands::ask::cancel(self, &ask.id, None));
             return;
         }
-        let owner = self.remote.hub.presenter_generation(session);
+        let Some(owner) = self
+            .presented_session(session)
+            .and_then(|found| self.pending_recipient(self.remote_recipient(found, pane)))
+        else {
+            return;
+        };
         let request = PresentationAsk::new(&ask, pane.map(PresentationPane::Identity), owner);
-        if !super::handoff::presenter_can_show(&self.remote.hub, &request, session) {
+        if !super::handoff::presenter_can_show(&self.remote.hub, &request, owner) {
             return;
         }
         if let Some(store) = self.library_mut().store_for_session_mut(session) {
             store.hand_session_ask_over(session, owner);
         }
-        self.remote.hub.send_to_presenter(Body::AskRequest(request), session);
+        self.remote.hub.send_to_owner(Body::AskRequest(request), owner);
     }
 }

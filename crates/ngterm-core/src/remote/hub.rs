@@ -1,12 +1,17 @@
 //! The origin's presentation hub (upstream's `PresentationHub.swift` and `PresenterGrant.swift`): it fans a session's
-//! presentation state out to the viewers subscribed to it, decides which one viewer is the session's sole presenter,
-//! tells the mirrors that list `presenter.vacant` when that presenter's stream ends, and keeps every subscriber alive
-//! with pings or drops it.
+//! presentation state out to the viewers subscribed to it, routes each piece of new work to the viewer leading its
+//! pane ([`PresentationHub::route`], from each viewer's `lead.report`), else to the session's fallback presenter, tells
+//! the mirrors that list `presenter.vacant` when that presenter's stream ends, and keeps every subscriber alive with
+//! pings or drops it.
 //!
-//! Where upstream's hub calls back into the server (`onPresenterLost`, `onPresenterFrame`), this one queues
-//! [`HubEvent`]s its owner takes after each call, so the hub never needs to reach the model it serves.
+//! Work handed out is owned by the viewer it went to, by that viewer's token ([`SubscriberId::generation`]), which every
+//! answer echoes: follow-ups go to that owner ([`PresentationHub::send_to_owner`]), never through routing again, so a
+//! lead change moves no work already open.
+//!
+//! Where upstream's hub calls back into the server (`onOwnerLost`, `onPresenterFrame`), this one queues [`HubEvent`]s
+//! its owner takes after each call, so the hub never needs to reach the model it serves.
 
-use std::collections::{BTreeMap, HashMap};
+use std::collections::{BTreeMap, HashMap, HashSet};
 use std::fmt;
 use std::time::{Duration, Instant};
 
@@ -56,7 +61,8 @@ pub enum SubscribeError {
 pub struct SubscriberId(i64);
 
 impl SubscriberId {
-    /// The connection generation every frame to this subscriber carries.
+    /// The connection generation every frame to this subscriber carries, unique in its hub: the token of the work it
+    /// owns.
     #[must_use]
     pub fn generation(self) -> i64 {
         self.0
@@ -66,8 +72,11 @@ impl SubscriberId {
 /// What the hub's owner acts on after a call.
 #[derive(Debug, Clone, PartialEq)]
 pub enum HubEvent {
-    /// The session's presenter went away; the role is released.
-    PresenterLost(Uuid),
+    /// A viewer of `session` whose token is `owner` went away, after any role it held was released: the work it owned
+    /// has nobody left to answer it (upstream's `onOwnerLost`).
+    OwnerLost { session: Uuid, owner: i64 },
+    /// A viewer of the session replaced the set of panes it leads (upstream's `onLeadReport`).
+    LeadReport(Uuid),
     /// `holder`, which showed the session's `surface` ([`PresentationHub::surface_holder`]), went away or gave it
     /// up; what it held is the owner's to take back, and to close there while `holder` stays attached.
     SurfaceLost {
@@ -81,9 +90,10 @@ pub enum HubEvent {
     SurfaceGained(Uuid, Surface),
     /// A viewer just took the session's presenter role and was told so (upstream's `onPresenterGranted`).
     PresenterGranted(Uuid),
-    /// What the session's presenter sent about an ask, or its surface holder about an overlay or a page. Frames of
-    /// these kinds from any other viewer are dropped before they get here.
-    PresenterFrame(Uuid, Box<Body>),
+    /// What viewer `from` (its token) sent about work. An answer echoing another viewer's owner, and a clear, seen or
+    /// click from a viewer neither holding the role nor leading a pane, are dropped before they get here; the owner
+    /// checks that `from` owns the overlay or page a frame names.
+    PresenterFrame { session: Uuid, from: i64, body: Box<Body> },
     /// A key any viewer of the session typed into one of its panes.
     Input(Uuid, PresentationInput),
 }
@@ -102,10 +112,9 @@ pub enum Surface {
 struct Subscriber {
     session: Uuid,
     sink: Box<dyn PresentationSink>,
-    /// The [`SUPPORTED_KINDS`] and [`OPT_IN_KINDS`] its hello listed. Work handed to it as the presenter or a surface
-    /// holder ([`PresentationHub::send_to_presenter`], [`PresentationHub::send_to_surface`]) is refused when its kind
-    /// is listed there but missing here; published state goes to every viewer whatever its hello listed, but for an
-    /// opt-in kind.
+    /// The [`SUPPORTED_KINDS`] and [`OPT_IN_KINDS`] its hello listed. Work handed to it as its owner
+    /// ([`PresentationHub::send_to_owner`]) is refused when its kind is listed there but missing here; published state
+    /// goes to every viewer whatever its hello listed, but for an opt-in kind.
     kinds: Vec<String>,
     revision: i64,
     /// The first ping still unanswered: a late heartbeat sends a ping before it can call the viewer stale.
@@ -117,6 +126,9 @@ struct Subscriber {
     dropped_pages: HashMap<String, u32>,
     /// The mail counts it last took, from its snapshot or a mail frame.
     mail: Option<PresentationMail>,
+    /// The origin panes it last reported leading, and that report's place among every viewer's reports.
+    leads: HashSet<Uuid>,
+    leads_at: u64,
 }
 
 impl Subscriber {
@@ -175,13 +187,12 @@ fn decodes_shape(kinds: &[String], shape: crate::model::StatusShape) -> bool {
         || (shape == crate::model::StatusShape::Checkmark && lists(STATUS_CHECKMARK_KIND))
 }
 
-/// Decides which viewer connection is a session's sole presenter (upstream's `PresenterGrant`). The first acquire wins
-/// and keeps the role until its connection goes; nothing preempts it and nothing hands it back early. Every change of
-/// holder bumps the session's generation, which later work owned by a presenter is bound to.
+/// Decides which viewer connection is a session's fallback presenter, the one that takes new work for a pane no viewer
+/// reports leading (upstream's `PresenterGrant`). The first acquire wins and keeps the role until its connection goes;
+/// nothing preempts it and nothing hands it back early.
 #[derive(Debug, Default)]
 struct PresenterGrant {
     holders: HashMap<Uuid, SubscriberId>,
-    generations: HashMap<Uuid, i64>,
 }
 
 impl PresenterGrant {
@@ -191,7 +202,6 @@ impl PresenterGrant {
             return *holder == subscriber;
         }
         self.holders.insert(session, subscriber);
-        *self.generations.entry(session).or_default() += 1;
         true
     }
 
@@ -206,7 +216,6 @@ impl PresenterGrant {
         held.sort_unstable();
         for session in &held {
             self.holders.remove(session);
-            *self.generations.entry(*session).or_default() += 1;
         }
         held
     }
@@ -214,17 +223,12 @@ impl PresenterGrant {
     fn holder(&self, session: Uuid) -> Option<SubscriberId> {
         self.holders.get(&session).copied()
     }
-
-    fn generation(&self, session: Uuid) -> i64 {
-        self.generations.get(&session).copied().unwrap_or_default()
-    }
 }
 
 /// Unlike [`PresenterGrant`], a surface moves to whoever shows it best as viewers come and go.
 #[derive(Debug, Default)]
 struct SurfaceHolders {
     holders: HashMap<(Uuid, Surface), SubscriberId>,
-    generations: HashMap<(Uuid, Surface), i64>,
 }
 
 impl SurfaceHolders {
@@ -240,12 +244,7 @@ impl SurfaceHolders {
             Some(holder) => self.holders.insert((session, surface), holder),
             None => self.holders.remove(&(session, surface)),
         };
-        *self.generations.entry((session, surface)).or_default() += 1;
         true
-    }
-
-    fn generation(&self, session: Uuid, surface: Surface) -> i64 {
-        self.generations.get(&(session, surface)).copied().unwrap_or_default()
     }
 }
 
@@ -305,11 +304,15 @@ pub const PANE_INPUT_KIND: &str = "pane.input";
 /// `presenterVacantKind`. A viewer that does not list it stays a mirror until its own reconnect.
 pub const PRESENTER_VACANT_KIND: &str = "presenter.vacant";
 
+/// A viewer reports the panes it leads ([`Body::LeadReport`]), so new work for them goes to it (upstream's
+/// `leadReportKind`). A viewer that does not list it takes work only as the fallback presenter.
+pub const LEAD_REPORT_KIND: &str = "lead.report";
+
 /// The frame kinds this origin produces, in upstream's order; a hello's kinds are filtered through it. Work handed to a
-/// presenter ([`PresentationHub::send_to_presenter`]) is refused when its kind is listed here but missing from that
-/// presenter's hello, so an older presenter leaves that work on the origin. Published state ([`PresentationHub::publish`])
+/// viewer ([`PresentationHub::send_to_owner`]) is refused when its kind is listed here but missing from that viewer's
+/// hello, so an older viewer leaves that work on the origin. Published state ([`PresentationHub::publish`])
 /// goes to every viewer whatever its hello listed, as upstream's; this build's [`OPT_IN_KINDS`] are the exception.
-pub const SUPPORTED_KINDS: [&str; 39] = [
+pub const SUPPORTED_KINDS: [&str; 40] = [
     "status",
     "hud",
     "notify",
@@ -338,6 +341,7 @@ pub const SUPPORTED_KINDS: [&str; 39] = [
     super::attached_route::RESTART_RESPAWN_KIND,
     PANE_INPUT_KIND,
     PRESENTER_VACANT_KIND,
+    LEAD_REPORT_KIND,
     ENDED_KIND,
     PAGE_KINDS[0],
     PAGE_KINDS[1],
@@ -415,8 +419,9 @@ pub struct PresentationHub {
     grant: PresenterGrant,
     surfaces: SurfaceHolders,
     events: Vec<HubEvent>,
-    /// What is handed to a presenter while its batch is open ([`PresentationHub::open_batch`]), by subscriber.
+    /// What is handed to each viewer of a session while its batch is open ([`PresentationHub::open_batch`]).
     batches: HashMap<SubscriberId, Vec<Body>>,
+    last_lead_report: u64,
 }
 
 impl fmt::Debug for PresentationHub {
@@ -444,6 +449,7 @@ impl PresentationHub {
             surfaces: SurfaceHolders::default(),
             events: Vec::new(),
             batches: HashMap::new(),
+            last_lead_report: 0,
         }
     }
 
@@ -477,6 +483,8 @@ impl PresentationHub {
                 presents: hello.mode == PresentationMode::Presenter,
                 dropped_pages: HashMap::new(),
                 mail: None,
+                leads: HashSet::new(),
+                leads_at: 0,
             },
         );
         let state = snapshot(self);
@@ -571,50 +579,68 @@ impl PresentationHub {
         }
     }
 
-    /// Sends `body` to `session`'s presenter alone. False when there is none, it stalled and was dropped, or `body` is
-    /// a negotiated kind ([`SUPPORTED_KINDS`], [`OPT_IN_KINDS`]) its hello did not list, which an older presenter would
-    /// skip.
-    pub fn send_to_presenter(&mut self, body: Body, session: Uuid) -> bool {
-        let Some(holder) = self.grant.holder(session) else {
-            return false;
-        };
-        if negotiated(body.kind()) && !self.holder_supports(holder, body.kind()) {
-            return false;
-        }
-        self.hand(body, holder)
+    /// The token of the viewer that takes new work for `pane` of `session`, or for the session as a whole when `pane` is
+    /// `None` (upstream's `route`): the viewer leading that pane (the layout's primary for session-wide work), else the
+    /// session's presenter; `None` when neither exists.
+    #[must_use]
+    pub fn route(&self, session: Uuid, pane: Option<Uuid>) -> Option<i64> {
+        self.claimant(session, pane)
+            .or_else(|| self.grant.holder(session))
+            .map(SubscriberId::generation)
     }
 
-    /// Who shows `session`'s `surface` (this build's extension): the presenter, unless it shows none (a phone) and
-    /// another viewer of the session that asked to present does, so a page or a program overlay is not refused while a
-    /// desktop beside the phone could show it. Asks and sounds stay the presenter's.
+    /// [`PresentationHub::route`] for work shown on `surface` (this build's extension): the viewer leading the pane when
+    /// it shows that surface, else the session's [`PresentationHub::surface_holder`], so a phone leading a pane leaves
+    /// its pages and overlays to the desktop beside it.
+    #[must_use]
+    pub fn route_surface(&self, surface: Surface, session: Uuid, pane: Option<Uuid>) -> Option<i64> {
+        self.claimant(session, pane)
+            .filter(|claimant| self.can_show(*claimant, surface))
+            .or_else(|| self.surfaces.holder(session, surface))
+            .map(SubscriberId::generation)
+    }
+
+    // the newest report still naming the pane wins, so withdrawing a claim hands the pane back to an older claimant
+    fn claimant(&self, session: Uuid, pane: Option<Uuid>) -> Option<SubscriberId> {
+        let pane = pane.or_else(|| self.layouts.get(&session).map(|layout| layout.primary))?;
+        self.subscribers
+            .iter()
+            .filter(|(_, subscriber)| subscriber.session == session && subscriber.leads.contains(&pane))
+            .max_by_key(|(_, subscriber)| subscriber.leads_at)
+            .map(|(id, _)| *id)
+    }
+
+    /// Whether viewer `owner` is connected and its hello listed `kind` (upstream's `supports`). A hello's kinds are
+    /// filtered through [`SUPPORTED_KINDS`] and [`OPT_IN_KINDS`], so a kind outside them always answers false.
+    #[must_use]
+    pub fn supports(&self, kind: &str, owner: i64) -> bool {
+        self.holder_supports(SubscriberId(owner), kind)
+    }
+
+    /// Whether the stream of viewer `owner` is still up, so work it owns can still be answered (upstream's
+    /// `isConnected`).
+    #[must_use]
+    pub fn is_connected(&self, owner: i64) -> bool {
+        self.subscribers.contains_key(&SubscriberId(owner))
+    }
+
+    /// Hands `body` to viewer `owner` (upstream's `send(_:toOwner:)`), into its open batch when it has one. False when
+    /// it is gone, it stalled and was dropped, or `body` is a negotiated kind ([`SUPPORTED_KINDS`], [`OPT_IN_KINDS`])
+    /// its hello did not list, which an older viewer would skip.
+    pub fn send_to_owner(&mut self, body: Body, owner: i64) -> bool {
+        let id = SubscriberId(owner);
+        if !self.subscribers.contains_key(&id) || (negotiated(body.kind()) && !self.holder_supports(id, body.kind())) {
+            return false;
+        }
+        self.hand(body, id)
+    }
+
+    /// Who shows `session`'s `surface` when no viewer leading the pane does (this build's extension): the presenter,
+    /// unless it shows none (a phone) and another viewer of the session that asked to present does, so a page or a
+    /// program overlay is not refused while a desktop beside the phone could show it.
     #[must_use]
     pub fn surface_holder(&self, surface: Surface, session: Uuid) -> Option<SubscriberId> {
         self.surfaces.holder(session, surface)
-    }
-
-    /// [`PresentationHub::presenter_supports`] for `session`'s [`PresentationHub::surface_holder`] of `surface`.
-    #[must_use]
-    pub fn surface_supports(&self, surface: Surface, kind: &str, session: Uuid) -> bool {
-        self.surface_holder(surface, session)
-            .is_some_and(|holder| self.holder_supports(holder, kind))
-    }
-
-    /// [`PresentationHub::send_to_presenter`] for `session`'s [`PresentationHub::surface_holder`] of `surface`.
-    pub fn send_to_surface(&mut self, surface: Surface, body: Body, session: Uuid) -> bool {
-        let Some(holder) = self.surface_holder(surface, session) else {
-            return false;
-        };
-        if negotiated(body.kind()) && !self.holder_supports(holder, body.kind()) {
-            return false;
-        }
-        self.hand(body, holder)
-    }
-
-    /// Counts changes of `session`'s [`PresentationHub::surface_holder`] of `surface`, which the work handed to it is
-    /// bound to.
-    #[must_use]
-    pub fn surface_generation(&self, surface: Surface, session: Uuid) -> i64 {
-        self.surfaces.generation(session, surface)
     }
 
     /// Sends `body` to subscriber `id` alone, unless it is an opt-in kind ([`OPT_IN_KINDS`]) its hello did not list.
@@ -623,34 +649,39 @@ impl PresentationHub {
         self.takes(id, body.kind()) && self.hand(body, id)
     }
 
-    /// Starts gathering what is handed to `session`'s presenter (upstream's `batchToPresenter`), until
-    /// [`PresentationHub::commit_batch`]; nothing with no presenter.
+    /// Starts gathering what is handed to each viewer of `session` (upstream's `batch(session:)`), until
+    /// [`PresentationHub::commit_batch`].
     pub fn open_batch(&mut self, session: Uuid) {
-        if let Some(holder) = self.grant.holder(session) {
-            self.batches.insert(holder, Vec::new());
+        for id in self.viewers(session) {
+            self.batches.insert(id, Vec::new());
         }
     }
 
-    /// Sends what was handed to `session`'s presenter since [`PresentationHub::open_batch`] as pending chunks and one
-    /// commit, so the presenter applies it all together or, when the stream ends first, none of it. An empty batch
-    /// sends nothing.
+    /// Sends what was handed to each viewer of `session` since [`PresentationHub::open_batch`] as pending chunks and a
+    /// commit of its own, so each applies its share together or, when its stream ends first, none of it. An empty
+    /// share sends nothing.
     pub fn commit_batch(&mut self, session: Uuid) {
-        let Some(holder) = self.grant.holder(session) else {
-            return;
-        };
-        let bodies = self.batches.remove(&holder).unwrap_or_default();
-        if bodies.is_empty() {
-            return;
-        }
-        let Ok(chunks) = frames::PendingBatch::chunks(&bodies) else {
-            return;
-        };
-        for chunk in chunks {
-            if !self.send(Body::PendingChunk(chunk), holder) {
-                return;
+        for id in self.viewers(session) {
+            let bodies = self.batches.remove(&id).unwrap_or_default();
+            if bodies.is_empty() {
+                continue;
+            }
+            let Ok(chunks) = frames::PendingBatch::chunks(&bodies) else {
+                continue;
+            };
+            let sent = chunks.into_iter().all(|chunk| self.send(Body::PendingChunk(chunk), id));
+            if sent {
+                self.send(Body::PendingCommit, id);
             }
         }
-        self.send(Body::PendingCommit, holder);
+    }
+
+    fn viewers(&self, session: Uuid) -> Vec<SubscriberId> {
+        self.subscribers
+            .iter()
+            .filter(|(_, subscriber)| subscriber.session == session)
+            .map(|(id, _)| *id)
+            .collect()
     }
 
     /// Hands work to subscriber `id`, into its open batch when it has one.
@@ -662,9 +693,10 @@ impl PresentationHub {
         self.send(body, id)
     }
 
-    /// Tells subscriber `id` to drop its replica of `page`, which stays open here to be handed on. Its answer to this
+    /// Tells viewer `owner` to drop its replica of `page`, which stays open here to be handed on. Its answer to this
     /// close never reaches the page, which may be handed back to it before that answer arrives.
-    pub fn drop_page_replica(&mut self, page: String, id: SubscriberId) -> bool {
+    pub fn drop_page_replica(&mut self, page: String, owner: i64) -> bool {
+        let id = SubscriberId(owner);
         let close = Body::PageClose(PresentationPageChange::page(page.clone()));
         let sent = self.send_to(close, id);
         if sent && let Some(subscriber) = self.subscribers.get_mut(&id) {
@@ -684,15 +716,6 @@ impl PresentationHub {
     /// Whether subscriber `id` takes a frame of `kind`: every kind but an opt-in one its hello did not list.
     fn takes(&self, id: SubscriberId, kind: &str) -> bool {
         !OPT_IN_KINDS.contains(&kind) || self.holder_supports(id, kind)
-    }
-
-    /// Whether `session` has a presenter whose hello listed `kind` (upstream's `presenterSupports`). A hello's kinds
-    /// are filtered through [`SUPPORTED_KINDS`] and [`OPT_IN_KINDS`], so a kind outside them always answers false.
-    #[must_use]
-    pub fn presenter_supports(&self, kind: &str, session: Uuid) -> bool {
-        self.grant
-            .holder(session)
-            .is_some_and(|holder| self.holder_supports(holder, kind))
     }
 
     fn holder_supports(&self, holder: SubscriberId, kind: &str) -> bool {
@@ -784,33 +807,48 @@ impl PresentationHub {
                     self.reroute_surfaces(session);
                 }
             }
-            body @ (Body::AskResolve(_)
-            | Body::AskRejected(_)
-            | Body::PickResolve(_)
-            | Body::PickRejected(_)
-            | Body::LinkClick(_)
-            | Body::StatusClear(_)
-            | Body::StatusSeen(_))
-                if self.grant.holder(session) == Some(from) =>
-            {
-                self.events.push(HubEvent::PresenterFrame(session, Box::new(body)));
+            Body::LeadReport(report) => {
+                if subscriber.kinds.iter().any(|kind| kind == LEAD_REPORT_KIND) {
+                    self.last_lead_report += 1;
+                    subscriber.leads = report.leaders.into_iter().collect();
+                    subscriber.leads_at = self.last_lead_report;
+                    self.events.push(HubEvent::LeadReport(session));
+                }
             }
             Body::Input(input) => self.events.push(HubEvent::Input(session, input)),
-            body @ (Body::OverlayRejected(_) | Body::OverlayClosed(_))
-                if self.surfaces.holder(session, Surface::Overlays) == Some(from) =>
-            {
-                self.events.push(HubEvent::PresenterFrame(session, Box::new(body)));
+            body => {
+                let leads = !subscriber.leads.is_empty();
+                if self.takes_work_frame(&body, from, leads, session) {
+                    self.events.push(HubEvent::PresenterFrame {
+                        session,
+                        from: from.0,
+                        body: Box::new(body),
+                    });
+                }
             }
-            body @ (Body::PageRejected(_)
+        }
+    }
+
+    /// Whether a work frame from viewer `from` (`leads` when it leads a pane of the session) reaches the owner: an
+    /// answer only when it echoes `from`'s own token, a click, clear or seen only from the presenter or a viewer leading
+    /// a pane, an overlay or page report always, as the owner checks the sender owns what it names.
+    fn takes_work_frame(&self, body: &Body, from: SubscriberId, leads: bool, session: Uuid) -> bool {
+        match body {
+            Body::AskResolve(answer) => answer.owner == from.0,
+            Body::AskRejected(reference) => reference.owner == from.0,
+            Body::PickResolve(answer) => answer.owner == from.0,
+            Body::PickRejected(reference) => reference.owner == from.0,
+            Body::LinkClick(_) | Body::StatusClear(_) | Body::StatusSeen(_) => {
+                leads || self.grant.holder(session) == Some(from)
+            }
+            Body::OverlayRejected(_)
+            | Body::OverlayClosed(_)
+            | Body::PageRejected(_)
             | Body::PageClosed(_)
             | Body::PageDetached(_)
             | Body::PageState(_)
-            | Body::PageResult(_))
-                if self.surfaces.holder(session, Surface::Pages) == Some(from) =>
-            {
-                self.events.push(HubEvent::PresenterFrame(session, Box::new(body)));
-            }
-            _ => {}
+            | Body::PageResult(_) => true,
+            _ => false,
         }
     }
 
@@ -850,16 +888,16 @@ impl PresentationHub {
         self.subscribers.is_empty()
     }
 
-    /// Whether a viewer holds `session`'s presenter role.
+    /// Whether a viewer holds `session`'s presenter role, the fallback for work no viewer leading a pane takes.
     #[must_use]
     pub fn has_presenter(&self, session: Uuid) -> bool {
         self.grant.holder(session).is_some()
     }
 
-    /// Counts changes of `session`'s presenter, a grant and a loss alike.
+    /// The token of the viewer holding `session`'s presenter role (upstream's `presenter(of:)`).
     #[must_use]
-    pub fn presenter_generation(&self, session: Uuid) -> i64 {
-        self.grant.generation(session)
+    pub fn presenter(&self, session: Uuid) -> Option<i64> {
+        self.grant.holder(session).map(SubscriberId::generation)
     }
 
     /// What the hub's owner has to act on since the last take, in order.
@@ -906,8 +944,9 @@ impl PresentationHub {
 
     fn release(&mut self, id: SubscriberId, session: Uuid) {
         self.batches.remove(&id);
-        for session in self.grant.release(id) {
-            self.events.push(HubEvent::PresenterLost(session));
+        let vacated = self.grant.release(id);
+        self.events.push(HubEvent::OwnerLost { session, owner: id.0 });
+        for session in vacated {
             self.announce_vacancy(session);
         }
         self.reroute_surfaces(session);
@@ -929,11 +968,14 @@ impl PresentationHub {
     }
 
     fn shows(&self, id: SubscriberId, surface: Surface) -> bool {
-        self.subscribers.get(&id).is_some_and(|subscriber| subscriber.presents)
-            && match surface {
-                Surface::Overlays => !self.holder_supports(id, NO_OVERLAYS_KIND),
-                Surface::Pages => PAGE_KINDS.iter().all(|kind| self.holder_supports(id, kind)),
-            }
+        self.subscribers.get(&id).is_some_and(|subscriber| subscriber.presents) && self.can_show(id, surface)
+    }
+
+    fn can_show(&self, id: SubscriberId, surface: Surface) -> bool {
+        match surface {
+            Surface::Overlays => !self.holder_supports(id, NO_OVERLAYS_KIND),
+            Surface::Pages => PAGE_KINDS.iter().all(|kind| self.holder_supports(id, kind)),
+        }
     }
 
     fn wanted_holder(&self, session: Uuid, surface: Surface) -> Option<SubscriberId> {
@@ -1113,6 +1155,21 @@ mod tests {
 
     const BOTH: [Surface; 2] = [Surface::Overlays, Surface::Pages];
 
+    fn owner_lost(session: Uuid, viewer: SubscriberId) -> HubEvent {
+        HubEvent::OwnerLost {
+            session,
+            owner: viewer.generation(),
+        }
+    }
+
+    fn work(session: Uuid, from: SubscriberId, body: Body) -> HubEvent {
+        HubEvent::PresenterFrame {
+            session,
+            from: from.generation(),
+            body: Box::new(body),
+        }
+    }
+
     fn ended_hello(mode: PresentationMode) -> PresentationHello {
         let mut hello = hello(mode);
         hello.kinds.push(ENDED_KIND.to_owned());
@@ -1148,7 +1205,10 @@ mod tests {
         assert!(!bodies(&older_seen).contains(&Body::Ended));
         assert_eq!(hub.subscriber_count(session), 0);
         assert!(!hub.has_presenter(session));
-        assert!(hub.take_events().contains(&HubEvent::PresenterLost(session)));
+        assert!(hub.take_events().contains(&HubEvent::OwnerLost {
+            session,
+            owner: taker.generation()
+        }));
         assert_eq!(hub.subscriber_count(other), 1);
         assert!(bystander_seen.borrow().closed.is_none());
     }
@@ -1616,8 +1676,8 @@ mod tests {
             let id = hub
                 .subscribe(session, &asked, sink, |_| PresentationSnapshot::default())
                 .unwrap();
-            assert!(!hub.presenter_supports("sound", session), "no presenter yet");
             hub.receive(frame(id, Body::PresenterAcquire), id);
+            let owner = hub.presenter(session).unwrap();
             let sound = Body::Sound(crate::remote::frames::PresentationSound {
                 name: Some("Glass".to_owned()),
             });
@@ -1626,13 +1686,13 @@ mod tests {
                 id: "a1".to_owned(),
                 owner: 1,
             });
-            assert_eq!(hub.presenter_supports("sound", session), advertised);
+            assert_eq!(hub.supports("sound", owner), advertised);
             assert!(
-                !hub.presenter_supports("ask.dismiss", session),
+                !hub.supports("ask.dismiss", owner),
                 "a kind outside the supported list is never advertised"
             );
-            assert_eq!(hub.send_to_presenter(sound.clone(), session), advertised);
-            assert!(hub.send_to_presenter(ask.clone(), session));
+            assert_eq!(hub.send_to_owner(sound.clone(), owner), advertised);
+            assert!(hub.send_to_owner(ask.clone(), owner));
             assert_eq!(bodies(&seen).contains(&sound), advertised);
             assert_eq!(bodies(&seen).last(), Some(&ask));
             assert!(
@@ -1642,14 +1702,13 @@ mod tests {
         }
     }
 
-    /// Upstream's `presenterSupportReflectsTheHelloOfTheCurrentPresenterOnly`, plus a mirror listing the kind beside a
-    /// presenter that does not.
+    /// Upstream's `supportReflectsTheViewersOwnHello`: each viewer's support is its own hello's, a presenter or not.
     #[test]
-    fn presenter_support_reflects_the_hello_of_the_current_presenter_only() {
+    fn support_reflects_the_viewers_own_hello() {
         for advertised in [true, false] {
             let (mut hub, _) = hub();
             let session = Uuid::new_v4();
-            let (presenter_sink, seen) = sink();
+            let (own_sink, seen) = sink();
             let kinds: Vec<String> = if advertised {
                 vec!["status".to_owned(), ASK_FORM_KIND.to_owned()]
             } else {
@@ -1661,25 +1720,20 @@ mod tests {
                 mode: PresentationMode::Presenter,
             };
             let id = hub
-                .subscribe(session, &asked, presenter_sink, |_| PresentationSnapshot::default())
+                .subscribe(session, &asked, own_sink, |_| PresentationSnapshot::default())
                 .unwrap();
-            let (mirror_sink, _) = sink();
-            let mirror = PresentationHello {
+            let (other_sink, _) = sink();
+            let other_hello = PresentationHello {
                 version: 1,
-                kinds: vec![ASK_FORM_KIND.to_owned(), ASK_OTHER_KIND.to_owned()],
-                mode: PresentationMode::Mirror,
+                kinds: vec!["status".to_owned(), ASK_FORM_KIND.to_owned()],
+                mode: PresentationMode::Presenter,
             };
-            hub.subscribe(session, &mirror, mirror_sink, |_| PresentationSnapshot::default())
+            let other = hub
+                .subscribe(session, &other_hello, other_sink, |_| PresentationSnapshot::default())
                 .unwrap();
-            assert!(!hub.presenter_supports(ASK_FORM_KIND, session), "no presenter yet");
 
-            hub.receive(frame(id, Body::PresenterAcquire), id);
-
-            assert_eq!(hub.presenter_supports(ASK_FORM_KIND, session), advertised);
-            assert!(
-                !hub.presenter_supports(ASK_OTHER_KIND, session),
-                "a mirror's hello says nothing of the presenter"
-            );
+            assert_eq!(hub.supports(ASK_FORM_KIND, id.generation()), advertised);
+            assert!(hub.supports(ASK_FORM_KIND, other.generation()));
             assert_eq!(
                 bodies(&seen).first(),
                 Some(&Body::Hello(PresentationHello {
@@ -1786,6 +1840,7 @@ mod tests {
                 "restart.respawn",
                 "pane.input",
                 "presenter.vacant",
+                "lead.report",
                 "ended",
                 "page.request",
                 "page.rejected",
@@ -1931,13 +1986,13 @@ mod tests {
         let session = Uuid::new_v4();
         let (first, first_seen) = subscribe(&mut hub, session, PresentationMode::Presenter);
         let (second, second_seen) = subscribe(&mut hub, session, PresentationMode::Presenter);
-        assert_eq!(hub.presenter_generation(session), 0);
+        assert_eq!(hub.presenter(session), None);
         hub.receive(frame(first, Body::PresenterAcquire), first);
         hub.receive(frame(second, Body::PresenterAcquire), second);
         assert_eq!(bodies(&first_seen).last(), Some(&Body::PresenterGranted));
         assert_eq!(bodies(&second_seen).last(), Some(&Body::PresenterRefused));
         assert!(hub.has_presenter(session));
-        assert_eq!(hub.presenter_generation(session), 1);
+        assert_eq!(hub.presenter(session), Some(first.generation()));
         assert_eq!(hub.take_events(), granted(session), "only the new holder is announced");
         hub.publish(&Body::Status(None), session);
         assert_eq!(bodies(&second_seen).last(), Some(&Body::Status(None)), "still mirrors");
@@ -1946,7 +2001,7 @@ mod tests {
         hub.receive(frame(first, Body::PresenterAcquire), first);
         assert_eq!(bodies(&second_seen).last(), Some(&Body::PresenterRefused));
         assert_eq!(bodies(&first_seen).last(), Some(&Body::PresenterGranted));
-        assert_eq!(hub.presenter_generation(session), 1);
+        assert_eq!(hub.presenter(session), Some(first.generation()));
         assert!(hub.take_events().is_empty(), "a repeat grants nothing new");
         // the role freed, the next acquire is a new holder again
         hub.unsubscribe(first);
@@ -1954,13 +2009,13 @@ mod tests {
         assert_eq!(
             hub.take_events(),
             [
-                vec![HubEvent::PresenterLost(session)],
+                vec![owner_lost(session, first)],
                 lost(session, &BOTH, first),
                 granted(session)
             ]
             .concat()
         );
-        assert_eq!(hub.presenter_generation(session), 3);
+        assert_eq!(hub.presenter(session), Some(second.generation()));
     }
 
     fn vacancy_hello() -> PresentationHello {
@@ -2049,7 +2104,7 @@ mod tests {
         let sent = presenter_seen.borrow().frames.len();
         presenter_seen.borrow_mut().capacity = Some(sent);
 
-        hub.send_to_presenter(Body::Status(None), session);
+        hub.send_to_owner(Body::Status(None), presenter.generation());
 
         assert_eq!(presenter_seen.borrow().closed, Some(CloseReason::Stalled));
         assert!(!hub.has_presenter(session));
@@ -2082,7 +2137,7 @@ mod tests {
         let sent = seen.borrow().frames.len();
         seen.borrow_mut().capacity = Some(sent);
         hub.receive(frame(id, Body::PresenterAcquire), id);
-        assert_eq!(hub.take_events(), vec![HubEvent::PresenterLost(session)]);
+        assert_eq!(hub.take_events(), vec![owner_lost(session, id)]);
         assert!(!hub.has_presenter(session));
     }
 
@@ -2102,10 +2157,10 @@ mod tests {
                 hub.unsubscribe(id);
             }
             assert!(!hub.has_presenter(session));
-            assert_eq!(hub.presenter_generation(session), 2);
+            assert!(!hub.is_connected(id.generation()));
             assert_eq!(
                 hub.take_events(),
-                [vec![HubEvent::PresenterLost(session)], lost(session, &BOTH, id)].concat()
+                [vec![owner_lost(session, id)], lost(session, &BOTH, id)].concat()
             );
         }
     }
@@ -2120,88 +2175,103 @@ mod tests {
         hub.receive(frame(second, Body::PresenterAcquire), second);
         assert_eq!(bodies(&first_seen).last(), Some(&Body::PresenterGranted));
         assert_eq!(bodies(&second_seen).last(), Some(&Body::PresenterGranted));
-        assert!(hub.send_to_presenter(Body::Ping, one));
+        assert!(hub.send_to_owner(Body::Ping, hub.presenter(one).unwrap()));
         assert_eq!(bodies(&first_seen).last(), Some(&Body::Ping));
         assert_eq!(bodies(&second_seen).last(), Some(&Body::PresenterGranted));
     }
 
+    /// Upstream's `anAnswerEchoingAnotherViewersOwnerIsDropped`: an ask or pick answer reaches the owner only from the
+    /// viewer whose token it echoes, with that token.
     #[test]
-    fn only_the_current_presenters_work_frames_reach_the_owner() {
+    fn an_answer_echoing_another_viewers_owner_is_dropped() {
+        use crate::remote::frames::{PresentationAskRef, PresentationPickRef};
         let (mut hub, _) = hub();
         let session = Uuid::new_v4();
-        let (presenter, _) = subscribe(&mut hub, session, PresentationMode::Presenter);
-        let (mirror, _) = subscribe(&mut hub, session, PresentationMode::Mirror);
-        let rejected = Body::AskRejected(crate::remote::frames::PresentationAskRef {
+        let (owner, _) = subscribe(&mut hub, session, PresentationMode::Presenter);
+        let (other, _) = subscribe(&mut hub, session, PresentationMode::Mirror);
+        hub.take_events();
+        let rejected = Body::AskRejected(PresentationAskRef {
             id: "a".to_owned(),
-            owner: 1,
+            owner: owner.generation(),
         });
-        hub.receive(frame(presenter, rejected.clone()), presenter);
-        assert!(hub.take_events().is_empty(), "not the presenter yet");
-        hub.receive(frame(presenter, Body::PresenterAcquire), presenter);
-        hub.receive(frame(mirror, rejected.clone()), mirror);
-        hub.receive(frame(presenter, rejected.clone()), presenter);
+        let picked = Body::PickRejected(PresentationPickRef {
+            id: "k".to_owned(),
+            owner: owner.generation(),
+        });
+        for body in [&rejected, &picked] {
+            hub.receive(frame(other, body.clone()), other);
+            hub.receive(frame(owner, body.clone()), owner);
+        }
         assert_eq!(
             hub.take_events(),
-            [
-                granted(session),
-                vec![HubEvent::PresenterFrame(session, Box::new(rejected))]
-            ]
-            .concat()
-        );
-        assert!(!hub.send_to_presenter(Body::Ping, Uuid::new_v4()));
-    }
-
-    /// Upstream's `AppStoreRemotePageTests.aPageReportFromAMirrorIsIgnored`: a page report reaches the owner only from
-    /// the session's presenter.
-    #[test]
-    fn a_page_report_from_a_mirror_is_ignored() {
-        use crate::remote::frames::PresentationPageChange;
-        let (mut hub, _) = hub();
-        let session = Uuid::new_v4();
-        let (presenter, _) = subscribe(&mut hub, session, PresentationMode::Presenter);
-        let (mirror, _) = subscribe(&mut hub, session, PresentationMode::Mirror);
-        hub.receive(frame(presenter, Body::PresenterAcquire), presenter);
-        assert_eq!(hub.take_events(), granted(session));
-        let closed = Body::PageClosed(PresentationPageChange::page("p1"));
-        // this build's detach goes the same way
-        let detached = Body::PageDetached(PresentationPageChange::page("p1"));
-        hub.receive(frame(mirror, closed.clone()), mirror);
-        hub.receive(frame(mirror, detached.clone()), mirror);
-        assert!(hub.take_events().is_empty());
-        hub.receive(frame(presenter, closed.clone()), presenter);
-        hub.receive(frame(presenter, detached.clone()), presenter);
-        assert_eq!(
-            hub.take_events(),
-            vec![
-                HubEvent::PresenterFrame(session, Box::new(closed)),
-                HubEvent::PresenterFrame(session, Box::new(detached))
-            ]
+            vec![work(session, owner, rejected), work(session, owner, picked)]
         );
     }
 
-    /// Upstream's `onlyThePresentersLinkClickReachesTheHost`: a mirror's forwarded click is dropped, the presenter's reaches
-    /// the owner.
+    /// Upstream's `anOverlayOrPageAnswerArrivesWithItsSender` and `aPageResultReachesTheHostWithItsSender`: the owner
+    /// decides whether the sender holds the overlay or page a report names, so every report arrives with its sender.
     #[test]
-    fn only_the_presenters_link_click_reaches_the_owner() {
-        use crate::remote::frames::PresentationLinkClick;
+    fn an_overlay_or_page_answer_arrives_with_its_sender() {
+        use crate::remote::frames::{PresentationOverlayChange, PresentationPageChange};
         let (mut hub, _) = hub();
         let session = Uuid::new_v4();
         let (presenter, _) = subscribe(&mut hub, session, PresentationMode::Presenter);
         let (mirror, _) = subscribe(&mut hub, session, PresentationMode::Mirror);
         hub.receive(frame(presenter, Body::PresenterAcquire), presenter);
         hub.take_events();
-        let click = Body::LinkClick(PresentationLinkClick {
-            raw: "a.md".to_owned(),
-            pane: Uuid::new_v4(),
-            mode: crate::persist::settings::LinkOpenMode::Overlay,
-        });
-        hub.receive(frame(mirror, click.clone()), mirror);
-        assert!(hub.take_events().is_empty());
-        hub.receive(frame(presenter, click.clone()), presenter);
+        let closed = Body::OverlayClosed(PresentationOverlayChange::job("j1"));
+        // this build's detach goes the same way
+        let detached = Body::PageDetached(PresentationPageChange::page("p1"));
+        let page_closed = Body::PageClosed(PresentationPageChange::page("p1"));
+        hub.receive(frame(mirror, closed.clone()), mirror);
+        hub.receive(frame(mirror, detached.clone()), mirror);
+        hub.receive(frame(presenter, page_closed.clone()), presenter);
         assert_eq!(
             hub.take_events(),
-            vec![HubEvent::PresenterFrame(session, Box::new(click))]
+            vec![
+                work(session, mirror, closed),
+                work(session, mirror, detached),
+                work(session, presenter, page_closed)
+            ]
         );
+    }
+
+    /// Upstream's `clearsSeenAndClicksComeFromTheHolderOrALeader`: a click, a clear and a seen reach the owner from the
+    /// presenter or a viewer leading a pane, never from a bystander.
+    #[test]
+    fn clears_seen_and_clicks_come_from_the_holder_or_a_leader() {
+        use crate::remote::frames::PresentationLinkClick;
+        use crate::remote::status_clear::{PresentationClearReason, PresentationSeen, PresentationStatusClear};
+        let (mut hub, _) = hub();
+        let (holder, _) = viewer(&mut hub, &lead_hello());
+        let (leader, _) = viewer(&mut hub, &lead_hello());
+        let (bystander, _) = viewer(&mut hub, &lead_hello());
+        hub.receive(frame(holder, Body::PresenterAcquire), holder);
+        report(&mut hub, leader, &[RIGHT]);
+        hub.take_events();
+        let bodies = [
+            Body::StatusSeen(PresentationSeen {
+                reason: Some(PresentationClearReason::Select),
+            }),
+            Body::StatusClear(PresentationStatusClear {
+                reason: Some(PresentationClearReason::Manual),
+                pane: None,
+            }),
+            Body::LinkClick(PresentationLinkClick {
+                raw: "a.md".to_owned(),
+                pane: RIGHT,
+                mode: crate::persist::settings::LinkOpenMode::Overlay,
+            }),
+        ];
+        let mut expected = Vec::new();
+        for body in bodies {
+            for viewer in [holder, leader, bystander] {
+                hub.receive(frame(viewer, body.clone()), viewer);
+            }
+            expected.push(work(LEAD_SESSION, holder, body.clone()));
+            expected.push(work(LEAD_SESSION, leader, body));
+        }
+        assert_eq!(hub.take_events(), expected);
     }
 
     /// A page frame is a negotiated kind: only a presenter listing it is sent one.
@@ -2225,12 +2295,10 @@ mod tests {
                 .subscribe(session, &asked, sink, |_| PresentationSnapshot::default())
                 .unwrap();
             hub.receive(frame(id, Body::PresenterAcquire), id);
-            assert_eq!(
-                PAGE_KINDS.iter().all(|kind| hub.presenter_supports(kind, session)),
-                listed
-            );
+            let owner = id.generation();
+            assert_eq!(PAGE_KINDS.iter().all(|kind| hub.supports(kind, owner)), listed);
             let close = Body::PageClose(PresentationPageChange::page("p1"));
-            assert_eq!(hub.send_to_presenter(close, session), listed);
+            assert_eq!(hub.send_to_owner(close, owner), listed);
         }
     }
 
@@ -2320,10 +2388,10 @@ mod tests {
         assert_eq!(hub.take_events(), granted(session));
         let (desktop, desktop_seen) = attach(&mut hub, session, PresentationMode::Presenter, Shows::Both);
         assert_eq!(bodies(&desktop_seen).last(), Some(&Body::PresenterRefused));
-        assert!(hub.presenter_supports("status", session));
-        assert!(!hub.presenter_supports(PAGE_KINDS[0], session));
+        assert!(hub.supports("status", phone.generation()));
+        assert!(!hub.supports(PAGE_KINDS[0], phone.generation()));
         assert_eq!(holders(&hub, session), [Some(desktop); 2]);
-        assert!(hub.surface_supports(Surface::Pages, PAGE_KINDS[0], session));
+        assert!(hub.supports(PAGE_KINDS[0], desktop.generation()));
         assert_eq!(hub.take_events(), moved(session, phone));
     }
 
@@ -2336,9 +2404,8 @@ mod tests {
         let session = Uuid::new_v4();
         let (bare, bare_seen) = attach(&mut hub, session, PresentationMode::Presenter, Shows::Overlays);
         assert_eq!(holders(&hub, session), [Some(bare); 2]);
-        assert!(!hub.surface_supports(Surface::Pages, PAGE_KINDS[0], session));
+        assert!(!hub.supports(PAGE_KINDS[0], bare.generation()));
         hub.take_events();
-        let overlays = hub.surface_generation(Surface::Overlays, session);
         let (desktop, desktop_seen) = attach(&mut hub, session, PresentationMode::Presenter, Shows::Both);
         assert_eq!(holders(&hub, session), [Some(bare), Some(desktop)]);
         assert_eq!(
@@ -2349,57 +2416,35 @@ mod tests {
             ]
             .concat()
         );
-        assert_eq!(hub.surface_generation(Surface::Overlays, session), overlays);
-
+        assert_eq!(
+            hub.route_surface(Surface::Overlays, session, None),
+            Some(bare.generation())
+        );
+        assert_eq!(
+            hub.route_surface(Surface::Pages, session, None),
+            Some(desktop.generation())
+        );
         let close = Body::OverlayClose(PresentationOverlayChange::job("j1"));
-        assert!(hub.send_to_surface(Surface::Overlays, close.clone(), session));
+        assert!(hub.send_to_owner(close.clone(), bare.generation()));
         assert_eq!(bodies(&bare_seen).last(), Some(&close));
         assert_ne!(bodies(&desktop_seen).last(), Some(&close));
-        let closed = Body::OverlayClosed(PresentationOverlayChange::job("j1"));
-        hub.receive(frame(desktop, closed.clone()), desktop);
-        assert!(hub.take_events().is_empty(), "the overlay is not the desktop's");
-        hub.receive(frame(bare, closed.clone()), bare);
-        assert_eq!(
-            hub.take_events(),
-            vec![HubEvent::PresenterFrame(session, Box::new(closed))]
-        );
     }
 
-    /// Work on a page goes to the viewer showing pages and only its page reports count; asks stay the presenter's.
+    /// With no viewer leading the pane, page work routes to the viewer showing pages and asks to the presenter.
     #[test]
     fn page_work_goes_to_the_surface_holder_and_asks_to_the_presenter() {
-        use crate::remote::frames::{PresentationAskRef, PresentationPageChange};
         let Beside {
-            mut hub,
+            hub,
             session,
             phone,
             desktop,
-            desktop_seen,
             ..
         } = beside();
-        let close = Body::PageClose(PresentationPageChange::page("p1"));
-        assert!(hub.send_to_surface(Surface::Pages, close.clone(), session));
-        assert_eq!(bodies(&desktop_seen).last(), Some(&close));
-        let closed = Body::PageClosed(PresentationPageChange::page("p1"));
-        let rejected = Body::AskRejected(PresentationAskRef {
-            id: "a".to_owned(),
-            owner: 1,
-        });
-        hub.receive(frame(phone, closed.clone()), phone);
-        hub.receive(frame(desktop, rejected.clone()), desktop);
-        assert!(
-            hub.take_events().is_empty(),
-            "the phone's page report and the desktop's ask report are dropped"
-        );
-        hub.receive(frame(desktop, closed.clone()), desktop);
-        hub.receive(frame(phone, rejected.clone()), phone);
         assert_eq!(
-            hub.take_events(),
-            vec![
-                HubEvent::PresenterFrame(session, Box::new(closed)),
-                HubEvent::PresenterFrame(session, Box::new(rejected))
-            ]
+            hub.route_surface(Surface::Pages, session, None),
+            Some(desktop.generation())
         );
+        assert_eq!(hub.route(session, None), Some(phone.generation()));
     }
 
     /// The overlays and pages move on when their viewer goes, back to the presenter after the last, and go with it;
@@ -2414,21 +2459,23 @@ mod tests {
             later,
             ..
         } = beside();
-        let generations = BOTH.map(|surface| hub.surface_generation(surface, session));
         hub.unsubscribe(desktop);
         assert_eq!(holders(&hub, session), [Some(later); 2]);
-        for (surface, generation) in BOTH.iter().zip(generations) {
-            assert!(hub.surface_generation(*surface, session) > generation);
-        }
-        assert_eq!(hub.take_events(), moved(session, desktop));
+        assert_eq!(
+            hub.take_events(),
+            [vec![owner_lost(session, desktop)], moved(session, desktop)].concat()
+        );
         hub.unsubscribe(later);
         assert_eq!(holders(&hub, session), [Some(phone); 2]);
-        assert_eq!(hub.take_events(), moved(session, later));
+        assert_eq!(
+            hub.take_events(),
+            [vec![owner_lost(session, later)], moved(session, later)].concat()
+        );
         hub.unsubscribe(phone);
         assert_eq!(holders(&hub, session), [None; 2]);
         assert_eq!(
             hub.take_events(),
-            [vec![HubEvent::PresenterLost(session)], lost(session, &BOTH, phone)].concat()
+            [vec![owner_lost(session, phone)], lost(session, &BOTH, phone)].concat()
         );
     }
 
@@ -2446,7 +2493,7 @@ mod tests {
         assert_eq!(holders(&hub, session), [None; 2]);
         assert_eq!(
             hub.take_events(),
-            [vec![HubEvent::PresenterLost(session)], lost(session, &BOTH, desktop)].concat()
+            [vec![owner_lost(session, phone)], lost(session, &BOTH, desktop)].concat()
         );
     }
 
@@ -2463,7 +2510,7 @@ mod tests {
             desktop_seen,
             ..
         } = beside();
-        assert!(hub.drop_page_replica("p1".to_owned(), desktop));
+        assert!(hub.drop_page_replica("p1".to_owned(), desktop.generation()));
         assert_eq!(
             bodies(&desktop_seen).last(),
             Some(&Body::PageClose(PresentationPageChange::page("p1")))
@@ -2476,10 +2523,7 @@ mod tests {
         hub.take_events();
 
         hub.receive(frame(desktop, closed.clone()), desktop);
-        assert_eq!(
-            hub.take_events(),
-            vec![HubEvent::PresenterFrame(session, Box::new(closed))]
-        );
+        assert_eq!(hub.take_events(), vec![work(session, desktop, closed)]);
     }
 
     /// A presenter that shows pages keeps them whoever attaches after it.
@@ -2492,5 +2536,288 @@ mod tests {
         attach(&mut hub, session, PresentationMode::Presenter, Shows::Nothing);
         assert_eq!(holders(&hub, session), [Some(desktop); 2]);
         assert_eq!(hub.take_events(), granted(session));
+    }
+
+    // MARK: - routing by the pane lead (upstream's #1012 `PresentationHubTests`)
+
+    const LEAD_SESSION: Uuid = Uuid::from_u128(0x5E55);
+    const LEFT: Uuid = Uuid::from_u128(0x1EF7);
+    const RIGHT: Uuid = Uuid::from_u128(0x219E);
+
+    fn lead_hello() -> PresentationHello {
+        PresentationHello {
+            version: 1,
+            kinds: vec!["status".to_owned(), "sound".to_owned(), LEAD_REPORT_KIND.to_owned()],
+            mode: PresentationMode::Presenter,
+        }
+    }
+
+    fn split_snapshot() -> PresentationSnapshot {
+        PresentationSnapshot {
+            layout: Some(PresentationLayout {
+                panes: vec![LEFT, RIGHT],
+                primary: LEFT,
+                axis: Some("horizontal".to_owned()),
+                shown: true,
+                scratch: None,
+                scratch_shown: None,
+            }),
+            ..PresentationSnapshot::default()
+        }
+    }
+
+    fn viewer(hub: &mut PresentationHub, hello: &PresentationHello) -> (SubscriberId, Rc<RefCell<Seen>>) {
+        viewer_of(hub, LEAD_SESSION, hello)
+    }
+
+    fn viewer_of(
+        hub: &mut PresentationHub,
+        session: Uuid,
+        hello: &PresentationHello,
+    ) -> (SubscriberId, Rc<RefCell<Seen>>) {
+        let (sink, seen) = sink();
+        let id = hub.subscribe(session, hello, sink, |_| split_snapshot()).unwrap();
+        (id, seen)
+    }
+
+    fn report(hub: &mut PresentationHub, viewer: SubscriberId, leaders: &[Uuid]) {
+        let report = crate::remote::frames::PresentationLeadReport {
+            leaders: leaders.to_vec(),
+        };
+        hub.receive(frame(viewer, Body::LeadReport(report)), viewer);
+    }
+
+    #[test]
+    fn a_pane_routes_to_the_viewer_leading_it() {
+        let (mut hub, _) = hub();
+        let (first, _) = viewer(&mut hub, &lead_hello());
+        let (second, _) = viewer(&mut hub, &lead_hello());
+        report(&mut hub, first, &[LEFT]);
+        report(&mut hub, second, &[RIGHT]);
+        assert_eq!(hub.route(LEAD_SESSION, Some(LEFT)), Some(first.generation()));
+        assert_eq!(hub.route(LEAD_SESSION, Some(RIGHT)), Some(second.generation()));
+        assert_eq!(
+            hub.take_events(),
+            vec![HubEvent::LeadReport(LEAD_SESSION), HubEvent::LeadReport(LEAD_SESSION)]
+        );
+    }
+
+    #[test]
+    fn session_wide_work_routes_to_the_primary_panes_leader() {
+        let (mut hub, _) = hub();
+        let (first, _) = viewer(&mut hub, &lead_hello());
+        let (second, _) = viewer(&mut hub, &lead_hello());
+        report(&mut hub, second, &[LEFT]);
+        report(&mut hub, first, &[RIGHT]);
+        assert_eq!(hub.route(LEAD_SESSION, None), Some(second.generation()));
+    }
+
+    #[test]
+    fn an_unclaimed_pane_falls_to_the_grant_holder() {
+        let (mut hub, _) = hub();
+        let (holder, _) = viewer(&mut hub, &lead_hello());
+        let (leader, _) = viewer(&mut hub, &lead_hello());
+        hub.receive(frame(holder, Body::PresenterAcquire), holder);
+        report(&mut hub, leader, &[RIGHT]);
+        assert_eq!(hub.route(LEAD_SESSION, Some(LEFT)), Some(holder.generation()));
+        assert_eq!(hub.route(LEAD_SESSION, None), Some(holder.generation()));
+        assert_eq!(hub.route(LEAD_SESSION, Some(RIGHT)), Some(leader.generation()));
+    }
+
+    #[test]
+    fn nothing_routes_without_a_claim_or_a_grant() {
+        let (mut hub, _) = hub();
+        viewer(&mut hub, &lead_hello());
+        assert_eq!(hub.route(LEAD_SESSION, Some(LEFT)), None);
+        assert_eq!(hub.route(LEAD_SESSION, None), None);
+    }
+
+    #[test]
+    fn a_report_from_a_viewer_that_did_not_negotiate_the_kind_is_ignored() {
+        let (mut hub, _) = hub();
+        let (older, _) = viewer(&mut hub, &hello(PresentationMode::Presenter));
+        report(&mut hub, older, &[LEFT]);
+        assert_eq!(hub.route(LEAD_SESSION, Some(LEFT)), None);
+        assert!(hub.take_events().is_empty());
+    }
+
+    #[test]
+    fn an_empty_report_clears_the_viewers_claims() {
+        let (mut hub, _) = hub();
+        let (first, _) = viewer(&mut hub, &lead_hello());
+        report(&mut hub, first, &[LEFT, RIGHT]);
+        report(&mut hub, first, &[]);
+        assert_eq!(hub.route(LEAD_SESSION, Some(LEFT)), None);
+        assert_eq!(hub.route(LEAD_SESSION, Some(RIGHT)), None);
+    }
+
+    #[test]
+    fn a_dropped_viewers_claims_vanish() {
+        let (mut hub, _) = hub();
+        let (first, _) = viewer(&mut hub, &lead_hello());
+        report(&mut hub, first, &[LEFT]);
+        hub.unsubscribe(first);
+        assert_eq!(hub.route(LEAD_SESSION, Some(LEFT)), None);
+    }
+
+    #[test]
+    fn a_withdrawn_claim_leaves_the_pane_with_the_older_claimant() {
+        let (mut hub, _) = hub();
+        let (first, _) = viewer(&mut hub, &lead_hello());
+        let (second, _) = viewer(&mut hub, &lead_hello());
+        report(&mut hub, second, &[LEFT]);
+        report(&mut hub, first, &[LEFT]);
+        assert_eq!(hub.route(LEAD_SESSION, Some(LEFT)), Some(first.generation()));
+        report(&mut hub, first, &[]);
+        assert_eq!(hub.route(LEAD_SESSION, Some(LEFT)), Some(second.generation()));
+    }
+
+    #[test]
+    fn claims_stay_within_their_session() {
+        let (mut hub, _) = hub();
+        let other = Uuid::new_v4();
+        let (id, _) = viewer_of(&mut hub, other, &lead_hello());
+        report(&mut hub, id, &[LEFT]);
+        assert_eq!(hub.route(LEAD_SESSION, Some(LEFT)), None);
+        assert_eq!(hub.route(other, Some(LEFT)), Some(id.generation()));
+    }
+
+    /// This build's surfaces: a viewer leading the pane takes its pages and overlays only when it shows them, and a
+    /// phone leading one leaves them to the viewer showing the session's.
+    #[test]
+    fn surface_work_routes_to_the_leader_only_when_it_shows_that_surface() {
+        let (mut hub, _) = hub();
+        let mut desktop_hello = lead_hello();
+        desktop_hello
+            .kinds
+            .extend(PAGE_KINDS.iter().map(|kind| (*kind).to_owned()));
+        let mut phone_hello = lead_hello();
+        phone_hello.kinds.push(NO_OVERLAYS_KIND.to_owned());
+        let (desktop, _) = viewer(&mut hub, &desktop_hello);
+        let (phone, _) = viewer(&mut hub, &phone_hello);
+        let (leader, _) = viewer(&mut hub, &desktop_hello);
+        hub.receive(frame(desktop, Body::PresenterAcquire), desktop);
+        report(&mut hub, phone, &[LEFT]);
+        report(&mut hub, leader, &[RIGHT]);
+        assert_eq!(hub.route(LEAD_SESSION, Some(LEFT)), Some(phone.generation()));
+        for surface in BOTH {
+            assert_eq!(
+                hub.route_surface(surface, LEAD_SESSION, Some(LEFT)),
+                Some(desktop.generation())
+            );
+            assert_eq!(
+                hub.route_surface(surface, LEAD_SESSION, Some(RIGHT)),
+                Some(leader.generation())
+            );
+        }
+    }
+
+    /// A claim is the viewer's own report, so a mirror leading a pane takes its overlays and pages as upstream's
+    /// `route` gives it its work; a mirror that leads nothing never holds a surface.
+    #[test]
+    fn a_mirror_leading_a_pane_takes_its_surface_work() {
+        let (mut hub, _) = hub();
+        let mut mirror_hello = lead_hello();
+        mirror_hello.mode = PresentationMode::Mirror;
+        mirror_hello
+            .kinds
+            .extend(PAGE_KINDS.iter().map(|kind| (*kind).to_owned()));
+        let (presenter, _) = viewer(&mut hub, &lead_hello());
+        let (mirror, _) = viewer(&mut hub, &mirror_hello);
+        hub.receive(frame(presenter, Body::PresenterAcquire), presenter);
+        assert_eq!(
+            hub.route_surface(Surface::Overlays, LEAD_SESSION, Some(LEFT)),
+            Some(presenter.generation())
+        );
+        report(&mut hub, mirror, &[LEFT]);
+        for surface in BOTH {
+            assert_eq!(
+                hub.route_surface(surface, LEAD_SESSION, Some(LEFT)),
+                Some(mirror.generation()),
+                "{surface:?}"
+            );
+        }
+    }
+
+    #[test]
+    fn a_send_to_an_owner_reaches_that_viewer_alone() {
+        let (mut hub, _) = hub();
+        let (first, first_seen) = viewer(&mut hub, &lead_hello());
+        let (_, second_seen) = viewer(&mut hub, &lead_hello());
+        let sound = Body::Sound(crate::remote::frames::PresentationSound { name: None });
+        assert!(hub.send_to_owner(sound.clone(), first.generation()));
+        assert_eq!(bodies(&first_seen).last(), Some(&sound));
+        assert!(!bodies(&second_seen).contains(&sound));
+    }
+
+    #[test]
+    fn a_send_to_a_gone_owner_or_of_an_unlisted_kind_is_refused() {
+        let (mut hub, _) = hub();
+        let (gone, _) = viewer(&mut hub, &lead_hello());
+        let (older, _) = viewer(&mut hub, &hello(PresentationMode::Presenter));
+        hub.unsubscribe(gone);
+        let sound = Body::Sound(crate::remote::frames::PresentationSound { name: None });
+        assert!(!hub.send_to_owner(sound.clone(), gone.generation()));
+        assert!(!hub.send_to_owner(sound, older.generation()));
+        assert!(!hub.is_connected(gone.generation()));
+        assert!(hub.is_connected(older.generation()));
+        assert!(hub.supports("status", older.generation()));
+        assert!(!hub.supports("sound", older.generation()));
+    }
+
+    #[test]
+    fn every_dropped_viewer_reports_the_loss_of_its_own_work() {
+        let (mut hub, _) = hub();
+        let (holder, _) = viewer(&mut hub, &lead_hello());
+        let (other, _) = viewer(&mut hub, &lead_hello());
+        hub.receive(frame(holder, Body::PresenterAcquire), holder);
+        hub.take_events();
+        hub.unsubscribe(other);
+        hub.unsubscribe(holder);
+        let lost: Vec<HubEvent> = hub
+            .take_events()
+            .into_iter()
+            .filter(|event| matches!(event, HubEvent::OwnerLost { .. }))
+            .collect();
+        assert_eq!(
+            lost,
+            vec![owner_lost(LEAD_SESSION, other), owner_lost(LEAD_SESSION, holder)]
+        );
+    }
+
+    #[test]
+    fn a_session_batch_commits_each_viewers_share_on_its_own() {
+        let (mut hub, _) = hub();
+        let (first, first_seen) = viewer(&mut hub, &lead_hello());
+        let (second, second_seen) = viewer(&mut hub, &lead_hello());
+        let (_, idle_seen) = viewer(&mut hub, &lead_hello());
+        let (elsewhere, elsewhere_seen) = viewer_of(&mut hub, Uuid::new_v4(), &lead_hello());
+        let sound = Body::Sound(crate::remote::frames::PresentationSound { name: None });
+        let glass = Body::Sound(crate::remote::frames::PresentationSound {
+            name: Some("Glass".to_owned()),
+        });
+        let idle_before = idle_seen.borrow().frames.len();
+        hub.open_batch(LEAD_SESSION);
+        hub.send_to_owner(sound.clone(), first.generation());
+        hub.send_to_owner(glass.clone(), second.generation());
+        hub.send_to_owner(sound.clone(), elsewhere.generation());
+        assert!(!bodies(&first_seen).contains(&sound));
+        hub.commit_batch(LEAD_SESSION);
+        assert_eq!(committed(&first_seen), std::slice::from_ref(&sound));
+        assert_eq!(committed(&second_seen), [glass]);
+        assert_eq!(idle_seen.borrow().frames.len(), idle_before);
+        assert_eq!(bodies(&elsewhere_seen).last(), Some(&sound));
+    }
+
+    fn committed(seen: &Rc<RefCell<Seen>>) -> Vec<Body> {
+        let bodies = bodies(seen);
+        assert_eq!(bodies.last(), Some(&Body::PendingCommit));
+        let mut batch = frames::PendingBatch::default();
+        for body in &bodies {
+            if let Body::PendingChunk(chunk) = body {
+                batch.add(chunk);
+            }
+        }
+        batch.commit().unwrap()
     }
 }

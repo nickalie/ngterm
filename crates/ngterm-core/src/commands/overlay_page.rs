@@ -35,7 +35,7 @@ use crate::html::{
 use crate::model::{HtmlOverlayOpenFailure, HtmlPageSlot, OverlayPane, OverlayPointSize, OverlaySize, StatusPane};
 use crate::pane_env::uuid_string;
 use crate::persist::PageSnapshot;
-use crate::remote::hub::{PAGE_TEXT_KIND, Surface};
+use crate::remote::hub::PAGE_TEXT_KIND;
 use crate::remote::{REMOTE_LOOPBACK, REMOTE_TOO_LARGE, RemotePageCommand, RemotePageOpen};
 
 /// A page that passed validation in a build with no web views (the `html` feature off).
@@ -117,9 +117,9 @@ pub(crate) struct PageOpening {
     /// A clicked Markdown page's link grant, read with its file off the main thread; the control path computes its own
     /// once the file checks out, and the dispatcher never sets it (upstream's `markdownLinks` option).
     pub markdown_links: Option<MarkdownLinkGrant>,
-    /// A click on the presenting machine asked for the page ([`crate::remote::link_click`]): it opens there or not at
-    /// all, and replaces a clicked page that machine hides; the dispatcher never sets it (upstream's `forwarded`).
-    pub forwarded: bool,
+    /// The token of the viewer whose click asked for the page ([`crate::remote::link_click`]): it opens there or not at
+    /// all, and replaces a clicked page that viewer hides; the dispatcher never sets it (upstream's `forwardedTo`).
+    pub forwarded_to: Option<i64>,
 }
 
 impl PageOpening {
@@ -155,7 +155,7 @@ impl PageOpening {
             text_log,
             image_pixels: None,
             markdown_links: None,
-            forwarded: false,
+            forwarded_to: None,
         }
     }
 }
@@ -198,7 +198,7 @@ fn open_checked(
     let page = opened_page(&opening, Uuid::new_v4(), links);
     let page_id = page.id;
     let refusal = match crate::remote::open_remote_page(core, resolved.window, resolved.session, &page, &opening) {
-        RemotePageOpen::Local if opening.forwarded => Some(PRESENTER),
+        RemotePageOpen::Local if opening.forwarded_to.is_some() => Some(PRESENTER),
         RemotePageOpen::Local => None,
         RemotePageOpen::Opened => {
             return Ok(ControlResult {
@@ -282,7 +282,7 @@ fn clicked_opening(source: HtmlSource, size_percent: Option<i64>) -> PageOpening
         text_log: None,
         image_pixels: None,
         markdown_links: None,
-        forwarded: false,
+        forwarded_to: None,
     }
 }
 
@@ -365,12 +365,10 @@ fn read_for_hand_over(
         probe_before_hand_over(core, opening)?.or(image)
     };
     opening.image_pixels = image.as_ref().map(ImageData::pixels);
-    if opening.text_log.is_some()
-        && !core
-            .remote
-            .hub
-            .surface_supports(Surface::Pages, PAGE_TEXT_KIND, session)
-    {
+    let owner = opening
+        .forwarded_to
+        .or_else(|| core.page_recipient(session, opening.pane));
+    if opening.text_log.is_some() && !owner.is_some_and(|owner| core.remote.hub.supports(PAGE_TEXT_KIND, owner)) {
         return Err(ControlError::rejected(LOG_REMOTE));
     }
     Ok(image)
@@ -1064,6 +1062,7 @@ impl Core {
         &mut self,
         source: HtmlSource,
         session: Uuid,
+        from: i64,
         size_percent: Option<i64>,
         text_log: Option<text_page::TextLog>,
     ) -> bool {
@@ -1076,22 +1075,19 @@ impl Core {
             return false;
         }
         let opening = PageOpening {
-            forwarded: true,
+            forwarded_to: Some(from),
             text_log,
             ..clicked_opening(source, size_percent)
         };
         open_checked(self, Some(&uuid_string(session)), None, opening, None, false).is_ok()
     }
 
-    /// Whether a clicked log in `session` opens as a log page: here, or on a presenting machine listing live text pages;
-    /// one without them is handed the plain text page it can show (upstream's check in `openTextLink`).
+    /// Whether a clicked log in `session` opens as a log page: here, or on a viewer listing live text pages; one
+    /// without them is handed the plain text page it can show (upstream's check in `openTextLink`).
     #[must_use]
     pub fn click_opens_log(&self, session: Uuid) -> bool {
-        !self.page_belongs_remote(session, None)
-            || self
-                .remote
-                .hub
-                .surface_supports(Surface::Pages, PAGE_TEXT_KIND, session)
+        self.page_recipient(session, None)
+            .is_none_or(|owner| self.remote.hub.supports(PAGE_TEXT_KIND, owner))
     }
 
     /// The app's last read of log page `id` (upstream's `setTextLogReport`): recorded only, emitting nothing.
@@ -1155,7 +1151,7 @@ impl Core {
             text_log: None,
             image_pixels: None,
             markdown_links: None,
-            forwarded: false,
+            forwarded_to: None,
         };
         open(self, Some(&uuid_string(session)), None, opening).is_ok()
     }

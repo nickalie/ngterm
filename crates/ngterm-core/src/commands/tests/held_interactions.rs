@@ -13,7 +13,7 @@ use super::live::{Live, live};
 use super::remote::{Viewer, frame, node, subscribe_listing};
 use super::remote_page::Origin;
 use super::{args, failure, wire};
-use crate::remote::frames::{Body, PendingBatch, PresentationPendingChunk};
+use crate::remote::frames::{Body, PendingBatch, PresentationPane, PresentationPendingChunk};
 use crate::remote::hub::{HELD_KINDS, SUPPORTED_KINDS};
 
 const PAGE_FILE: &str = "/tmp/docs/index.html";
@@ -364,6 +364,127 @@ fn a_claimed_job_keeps_its_slot_and_is_never_offered_again() {
     let (_, next) = present(&mut live, &SUPPORTED_KINDS);
     assert!(next.frames("pending.chunk").is_empty(), "{:?}", next.kinds());
     assert!(next.last("overlay.request").is_none());
+}
+
+/// A viewer of `live`'s session that does not take the presenter role and reports that it leads `leads`.
+fn claimant(live: &mut Live, leads: &[uuid::Uuid]) -> (u64, Viewer) {
+    let (serial, viewer) = subscribe_listing(&mut live.fixture.core, live.session, "presenter", &SUPPORTED_KINDS);
+    let leaders: Vec<String> = leads.iter().map(|pane| wire(*pane)).collect();
+    let report = frame(&viewer, &json!({"kind": "lead.report", "lead": {"leaders": leaders}}));
+    live.fixture.core.presentation_line(serial, &report);
+    live.fixture.core.commit();
+    (serial, viewer)
+}
+
+fn program_on(live: &mut Live, pane: &str) {
+    let session = live.session;
+    let response = live.fixture.session(
+        SessionCmd::OverlayOpen,
+        Some(&wire(session)),
+        args(|a| {
+            a.command = Some("true".to_owned());
+            a.pane = Some(pane.to_owned());
+        }),
+    );
+    assert!(response.ok, "{response:?}");
+}
+
+/// Upstream's `aHeldPaneAskReachesTheViewerLeadingThatPaneOnceItReports`.
+#[test]
+fn a_held_pane_ask_reaches_the_viewer_leading_that_pane_once_it_reports() {
+    let mut live = headless();
+    let right = live.split();
+    let id = opened_id(&ask(&mut live, "terminal", |a| a.pane = Some("right".to_owned())));
+    let left = live.left;
+    let (_, other) = claimant(&mut live, &[left]);
+    assert!(other.frames("pending.commit").is_empty());
+
+    let (_, leader) = claimant(&mut live, &[right]);
+
+    let handed = batch(&leader);
+    let [Body::AskRequest(request)] = handed.as_slice() else {
+        panic!("{handed:?}")
+    };
+    assert_eq!((request.id.as_str(), request.owner), (id.as_str(), leader.generation()));
+    assert!(other.frames("pending.commit").is_empty());
+}
+
+/// Upstream's `heldOverlaysOnBothPanesGoToTheirOwnLeadersInSeparateCommits`.
+#[test]
+fn held_overlays_on_both_panes_go_to_their_own_leaders_in_separate_commits() {
+    let mut live = headless();
+    let right = live.split();
+    program_on(&mut live, "left");
+    program_on(&mut live, "right");
+    let left = live.left;
+
+    let (_, left_viewer) = claimant(&mut live, &[left]);
+    let (_, right_viewer) = claimant(&mut live, &[right]);
+
+    let pane = |viewer: &Viewer| offered_program(viewer).pane;
+    assert_eq!(pane(&left_viewer), Some(PresentationPane::Identity(left)));
+    assert_eq!(pane(&right_viewer), Some(PresentationPane::Identity(right)));
+    assert_eq!(left_viewer.frames("pending.commit").len(), 1);
+    assert_eq!(right_viewer.frames("pending.commit").len(), 1);
+}
+
+/// Upstream's `workAViewerHeldIsOfferedToTheHolderWhenThatViewerLeaves`.
+#[test]
+fn work_a_viewer_held_is_offered_to_the_holder_when_that_viewer_leaves() {
+    let mut live = headless();
+    let id = opened_id(&ask(&mut live, "terminal", |_| {}));
+    let left = live.left;
+    let (leader_serial, leader) = claimant(&mut live, &[left]);
+    assert!(matches!(batch(&leader).as_slice(), [Body::AskRequest(_)]));
+    let (_, holder) = present(&mut live, &SUPPORTED_KINDS);
+    assert!(holder.frames("pending.commit").is_empty());
+
+    live.fixture.core.presentation_closed(leader_serial);
+    live.fixture.core.commit();
+
+    let handed = batch(&holder);
+    let [Body::AskRequest(request)] = handed.as_slice() else {
+        panic!("{handed:?}")
+    };
+    assert_eq!((request.id.as_str(), request.owner), (id.as_str(), holder.generation()));
+}
+
+/// Upstream's `aHeadlessOriginReturnsOnlyTheLostViewersJobToPending`.
+#[test]
+fn a_headless_origin_returns_only_the_lost_viewers_job_to_pending() {
+    let mut live = headless();
+    let right = live.split();
+    let left = live.left;
+    let (left_serial, left_viewer) = claimant(&mut live, &[left]);
+    let (_, right_viewer) = claimant(&mut live, &[right]);
+    program_on(&mut live, "left");
+    program_on(&mut live, "right");
+    let job = |viewer: &Viewer| {
+        viewer.last("overlay.request").unwrap()["overlay"]["job"]
+            .as_str()
+            .unwrap()
+            .to_owned()
+    };
+    let (left_job, right_job) = (job(&left_viewer), job(&right_viewer));
+
+    live.fixture.core.presentation_closed(left_serial);
+    live.fixture.core.commit();
+
+    let mut entries: Vec<(String, String)> = interactions(&mut live)
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|entry| {
+            (
+                entry["id"].as_str().unwrap().to_owned(),
+                entry["state"].as_str().unwrap().to_owned(),
+            )
+        })
+        .collect();
+    entries.sort();
+    let mut expected = vec![(left_job, "unpresented".to_owned()), (right_job, "offered".to_owned())];
+    expected.sort();
+    assert_eq!(entries, expected);
 }
 
 fn page_entry(live: &mut Live) -> Value {

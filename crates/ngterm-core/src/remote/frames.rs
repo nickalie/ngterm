@@ -1142,6 +1142,18 @@ pub struct PresentationRespawns {
     pub generations: std::collections::BTreeMap<String, i64>,
 }
 
+/// The whole set of the session's origin panes a viewer leads (upstream's `PresentationLeadReport`); each report
+/// replaces the last ([`super::hub::LEAD_REPORT_KIND`]).
+#[derive(Debug, Clone, PartialEq, Eq, Default, Serialize, Deserialize)]
+pub struct PresentationLeadReport {
+    #[serde(serialize_with = "serialize_uuids")]
+    pub leaders: Vec<Uuid>,
+}
+
+fn serialize_uuids<S: Serializer>(ids: &[Uuid], serializer: S) -> Result<S::Ok, S::Error> {
+    serializer.collect_seq(ids.iter().map(|id| uuid_string(*id)))
+}
+
 /// A path clicked in a pane the presenter shows, for the origin to open (upstream's `PresentationLinkClick`). `pane` is
 /// the origin's identity of that pane. The mode decodes leniently, an unknown one as `overlay`, since a frame that
 /// fails to decode closes the whole stream.
@@ -1339,6 +1351,8 @@ pub enum Body {
     PresenterRefused,
     /// The presenter's stream ended, so a mirror may send `presenter.acquire` again; the first to arrive wins.
     PresenterVacant,
+    /// A viewer tells the origin which of the session's panes it leads, so new work for them goes to it.
+    LeadReport(PresentationLeadReport),
     /// The origin removed the session for good; the stream closes after it and is not retried
     /// ([`super::hub::ENDED_KIND`]).
     Ended,
@@ -1424,6 +1438,7 @@ impl Body {
             Self::PresenterGranted => "presenter.granted",
             Self::PresenterRefused => "presenter.refused",
             Self::PresenterVacant => "presenter.vacant",
+            Self::LeadReport(_) => super::hub::LEAD_REPORT_KIND,
             Self::Ended => super::hub::ENDED_KIND,
             Self::AskRequest(_) => "ask.request",
             Self::AskResolve(_) => "ask.resolve",
@@ -1506,6 +1521,7 @@ impl Body {
             Self::StatusSeen(seen) => entry("status", serde_json::to_value(seen)),
             Self::PendingChunk(chunk) => entry("pending", serde_json::to_value(chunk)),
             Self::Input(input) => entry("input", serde_json::to_value(input)),
+            Self::LeadReport(report) => entry("lead", serde_json::to_value(report)),
             Self::Status(None)
             | Self::Context(None)
             | Self::Info(None)
@@ -1761,6 +1777,7 @@ fn body(kind: &str, object: &mut Map<String, Value>) -> Result<Body, FrameError>
         "presenter.granted" => Body::PresenterGranted,
         "presenter.refused" => Body::PresenterRefused,
         "presenter.vacant" => Body::PresenterVacant,
+        super::hub::LEAD_REPORT_KIND => Body::LeadReport(required(object, "lead")?),
         super::hub::ENDED_KIND => Body::Ended,
         "ask.request" => Body::AskRequest(required(object, "ask")?),
         "ask.resolve" => Body::AskResolve(required(object, "ask")?),
@@ -1958,6 +1975,10 @@ mod tests {
             Body::PresenterGranted,
             Body::PresenterRefused,
             Body::PresenterVacant,
+            Body::LeadReport(PresentationLeadReport {
+                leaders: vec![Uuid::new_v4()],
+            }),
+            Body::LeadReport(PresentationLeadReport::default()),
             Body::Ended,
             Body::AskRequest(PresentationAsk::new(&ask(), Some(pane()), 3)),
             Body::AskResolve(answer("a1", Some("y"), None, None)),

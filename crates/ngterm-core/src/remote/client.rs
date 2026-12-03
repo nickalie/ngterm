@@ -10,20 +10,22 @@
 //!
 //! [`tick`]: PresentationClient::tick
 
+use std::collections::BTreeSet;
 use std::time::{Duration, Instant};
 
 use uuid::Uuid;
 
 use super::frames::{
     self, Body, PendingBatch, PresentationAgent, PresentationAsk, PresentationAskRef, PresentationCompanion,
-    PresentationFrame, PresentationHello, PresentationHud, PresentationInput, PresentationLayout, PresentationMode,
-    PresentationNotify, PresentationOverlay, PresentationOverlayChange, PresentationPage, PresentationPageChange,
-    PresentationPageCommand, PresentationPane, PresentationRespawns, PresentationSound, PresentationStatus,
+    PresentationFrame, PresentationHello, PresentationHud, PresentationInput, PresentationLayout,
+    PresentationLeadReport, PresentationMode, PresentationNotify, PresentationOverlay, PresentationOverlayChange,
+    PresentationPage, PresentationPageChange, PresentationPageCommand, PresentationPane, PresentationRespawns,
+    PresentationSound, PresentationStatus,
 };
 use super::hub::{
-    AGENT_KIND, COMPANION_PAGE_KIND, HELD_KINDS, LINK_CLICK_KIND, NO_OVERLAYS_KIND, OPT_IN_KINDS, PAGE_CONTENT_KIND,
-    PAGE_DETACHED_KIND, PAGE_DOCUMENT_KIND, PAGE_KINDS, PAGE_LINKS_KIND, PAGE_TEXT_KIND, PANE_INPUT_KIND, PICK_KINDS,
-    SUPPORTED_KINDS,
+    AGENT_KIND, COMPANION_PAGE_KIND, HELD_KINDS, LEAD_REPORT_KIND, LINK_CLICK_KIND, NO_OVERLAYS_KIND, OPT_IN_KINDS,
+    PAGE_CONTENT_KIND, PAGE_DETACHED_KIND, PAGE_DOCUMENT_KIND, PAGE_KINDS, PAGE_LINKS_KIND, PAGE_TEXT_KIND,
+    PANE_INPUT_KIND, PICK_KINDS, SUPPORTED_KINDS,
 };
 use super::peer::RemotePeer;
 use super::peer::agterm::PAGE_FORWARD_KIND;
@@ -197,6 +199,8 @@ pub struct PresentationClient {
     /// The kinds the origin's last hello answer listed, kept after its link goes so what is said about that link's
     /// work still follows them ([`PresentationClient::origin_speaks`]).
     origin_kinds: Vec<String>,
+    /// The lead set last reported on the current link, `None` until its first report.
+    sent_leads: Option<BTreeSet<Uuid>>,
 }
 
 impl std::fmt::Debug for PresentationClient {
@@ -239,6 +243,7 @@ impl PresentationClient {
             pending: PendingBatch::default(),
             opt_in: Vec::new(),
             origin_kinds: Vec::new(),
+            sent_leads: None,
         }
     }
 
@@ -410,6 +415,32 @@ impl PresentationClient {
         sends
     }
 
+    /// Reports `leads`, the origin panes this machine leads, to an origin that takes lead reports when they differ from
+    /// what the current link last reported (upstream's `refreshLeads`); nothing before the origin's hello answer.
+    pub fn report_leads(&mut self, leads: BTreeSet<Uuid>) {
+        let Some(link) = self.link.as_deref() else {
+            return;
+        };
+        if self.generation.is_none()
+            || !self.origin_speaks(LEAD_REPORT_KIND)
+            || self.sent_leads.as_ref() == Some(&leads)
+        {
+            return;
+        }
+        let report = PresentationLeadReport {
+            leaders: leads.iter().copied().collect(),
+        };
+        self.send(Body::LeadReport(report), link);
+        self.sent_leads = Some(leads);
+    }
+
+    /// Whether the origin knows this machine leads one of its panes (upstream's `claimsLead`), which lets a mirror send
+    /// clicks and status clears as the presenter does.
+    #[must_use]
+    pub fn claims_lead(&self) -> bool {
+        self.link_speaks(LEAD_REPORT_KIND) && self.sent_leads.as_ref().is_some_and(|leads| !leads.is_empty())
+    }
+
     /// Reconnects when a retry is due and drops a link that has gone quiet.
     pub fn tick(&mut self, transport: &dyn PresentationTransport, now: Instant) -> Vec<ClientEffect> {
         let mut effects = Vec::new();
@@ -558,6 +589,7 @@ impl PresentationClient {
                 Err(_) => effects.push(ClientEffect::Warn("malformed pending batch".to_owned())),
             },
             Body::PresenterAcquire
+            | Body::LeadReport(_)
             | Body::LinkClick(_)
             | Body::StatusClear(_)
             | Body::StatusSeen(_)
@@ -584,6 +616,7 @@ impl PresentationClient {
         self.generation = None;
         self.revision = -1;
         self.pending = PendingBatch::default();
+        self.sent_leads = None;
         // A launch's first frame may also wait for ssh to connect.
         let connecting = self.host.as_deref().map_or(Duration::ZERO, |host| {
             super::tree::renew_connect_timeout(&mut self.argv, host);
@@ -621,6 +654,7 @@ impl PresentationClient {
     }
 
     fn drop_link(&mut self) {
+        self.sent_leads = None;
         if let Some(link) = self.link.take() {
             link.stop();
         }

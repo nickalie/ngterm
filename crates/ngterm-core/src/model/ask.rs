@@ -255,8 +255,8 @@ impl AppStore {
         self.open_session_ask_owned(session, ask, pane_identity, None)
     }
 
-    /// [`AppStore::open_session_ask`] for an ask handed to the presenter of generation `remote_owner` (`None` draws
-    /// it here).
+    /// [`AppStore::open_session_ask`] for an ask handed to the viewer whose token is `remote_owner` (`None` draws it
+    /// here).
     pub fn open_session_ask_owned(
         &mut self,
         session: Uuid,
@@ -312,17 +312,21 @@ impl AppStore {
         true
     }
 
-    /// Takes a handed-over ask back to be drawn here, so an answer from its former presenter is stale (upstream's
-    /// `takeAskBack`).
-    pub fn take_session_ask_back(&mut self, session: Uuid) {
-        if let Some(pending) = self.session_mut(session).and_then(|found| found.ask.as_mut()) {
+    /// Takes the ask handed to viewer `owner` back to be drawn here, so an answer from that viewer is stale (upstream's
+    /// `takeAskBack`); an ask another viewer holds stays with it.
+    pub fn take_session_ask_back(&mut self, session: Uuid, owner: i64) {
+        if let Some(pending) = self
+            .session_mut(session)
+            .and_then(|found| found.ask.as_mut())
+            .filter(|pending| pending.remote_owner == Some(owner))
+        {
             pending.remote_owner = None;
             // drawn here from the form's initial values: what the presenter typed never travelled
             pending.draft = AskDraft::new(pending.ask.form.as_ref());
         }
     }
 
-    /// Hands session `session`'s ask, held here, to the presenter of generation `owner` (upstream's `offerPendingAsk`).
+    /// Hands session `session`'s ask, held here, to viewer `owner` (upstream's `offerPendingAsk`).
     pub(crate) fn hand_session_ask_over(&mut self, session: Uuid, owner: i64) {
         if let Some(pending) = self.session_mut(session).and_then(|found| found.ask.as_mut()) {
             pending.remote_owner = Some(owner);
@@ -337,8 +341,8 @@ impl AppStore {
         }
     }
 
-    /// Whether session `session` presents ask `id` remotely under presenter generation `owner`, so a refusal from a
-    /// presenter that already lost it cannot take back a newer one (upstream's `isPresentingRemotely`).
+    /// Whether session `session` presents ask `id` remotely on viewer `owner`, so a refusal from a viewer that already
+    /// lost it cannot take back a newer one (upstream's `isPresentingRemotely`).
     #[must_use]
     pub fn is_presenting_remotely(&self, session: Uuid, id: &str, owner: i64) -> bool {
         self.session(session)

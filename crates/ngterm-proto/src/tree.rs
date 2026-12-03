@@ -414,6 +414,9 @@ pub struct ControlSurfaceNode {
     /// Unacknowledged messages, omitted when zero by the projection.
     #[serde(default)]
     pub pending_messages: Option<usize>,
+    /// True when this pane's next ask, overlay or page goes to an attached viewer, omitted otherwise.
+    #[serde(default)]
+    pub remote: Option<bool>,
 }
 
 /// A remote pane waiting to be attached again.
@@ -658,9 +661,23 @@ pub struct ControlInteraction {
 #[skip_serializing_none]
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct ControlPresentersNode {
+    /// The viewers without the fallback presenter role.
     pub mirrors: i64,
+    /// True while a viewer holds the fallback presenter role.
     #[serde(default)]
     pub presenter: Option<bool>,
+    /// Every attached stream, the presenter included; absent from a build that predates it.
+    #[serde(default)]
+    pub viewers: Option<i64>,
+}
+
+impl ControlPresentersNode {
+    /// The attached streams, derived from `mirrors` and `presenter` for a build that sends no `viewers`.
+    #[must_use]
+    pub fn viewed_by(&self) -> i64 {
+        self.viewers
+            .unwrap_or(self.mirrors + i64::from(self.presenter == Some(true)))
+    }
 }
 
 #[cfg(test)]
@@ -696,6 +713,19 @@ mod tests {
             keys(&value),
             ["id", "name", "cwd", "active", "split", "overlay", "scratch", "flagged"]
         );
+    }
+
+    fn set_presentation_fields(node: &mut ControlSessionNode) {
+        node.presentation = Some(ControlPresentationNode {
+            state: String::new(),
+            mode: String::new(),
+            error: None,
+        });
+        node.presenters = Some(ControlPresentersNode {
+            mirrors: 0,
+            presenter: None,
+            viewers: Some(0),
+        });
     }
 
     #[test]
@@ -764,15 +794,7 @@ mod tests {
         node.surfaces = Some(vec![]);
         node.realized = Some(true);
         node.remote_host = Some(String::new());
-        node.presentation = Some(ControlPresentationNode {
-            state: String::new(),
-            mode: String::new(),
-            error: None,
-        });
-        node.presenters = Some(ControlPresentersNode {
-            mirrors: 0,
-            presenter: None,
-        });
+        set_presentation_fields(&mut node);
         node.remote_overlays = Some(vec![]);
         node.html_overlays = Some(vec![]);
         node.hidden_overlays = Some(vec![]);

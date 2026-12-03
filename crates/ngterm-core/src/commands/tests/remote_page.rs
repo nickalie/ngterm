@@ -279,21 +279,15 @@ fn a_pane_that_does_not_follow_keeps_the_page_here() {
     }
 }
 
+/// Upstream's `aSessionWidePageFollowsThePrimaryPane`.
 #[test]
-fn a_session_wide_page_with_mixed_roles_stays_here() {
+fn a_session_wide_page_follows_the_primary_pane() {
     let mut origin = Origin::new(true, &SUPPORTED_KINDS);
-    let right = origin
-        .live
-        .fixture
-        .store()
-        .session(origin.session())
-        .unwrap()
-        .split_pane_identity
-        .unwrap();
-    set_lead(&mut origin.live.fixture.core, right, "leader");
+    let left = origin.live.left;
+    set_lead(&mut origin.live.fixture.core, left, "leader");
     assert!(origin.open(FILE, |_| {}).ok);
     assert!(origin.presenter.last("page.request").is_none(), "kept here");
-    origin.opened(FILE, |a| a.pane = Some("left".to_owned()));
+    origin.opened(FILE, |a| a.pane = Some("right".to_owned()));
 }
 
 /// The kinds of a presenter that shows pages but does not forward a loopback page: upstream's, or an older build.

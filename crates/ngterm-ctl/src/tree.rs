@@ -1,7 +1,7 @@
 //! `ngtermctl tree` (`agtermctlKit/Commands.swift` `Tree`): the workspace and session tree of a window, as
 //! `formatTree` in `SocketClient.swift` renders it.
 
-use ngterm_proto::tree::{ControlSessionNode, ControlTree};
+use ngterm_proto::tree::{ControlPresentersNode, ControlSessionNode, ControlTree};
 use ngterm_proto::{Command, Request};
 
 use crate::{BasicOptions, ClientOptions, RequestCommand};
@@ -97,19 +97,12 @@ fn session_suffix(session: &ControlSessionNode) -> String {
             .unwrap_or_default();
         format!("  presentation: {}{presenter}{error}", presentation.state)
     });
-    let presenters = session.presenters.as_ref().map(|presenters| {
-        let remote = if presenters.presenter == Some(true) {
-            "  presented remotely"
-        } else {
-            ""
-        };
-        let mirrors = if presenters.mirrors > 0 {
-            format!("  mirrored by: {}", presenters.mirrors)
-        } else {
-            String::new()
-        };
-        format!("{remote}{mirrors}")
-    });
+    let presenters = session
+        .presenters
+        .as_ref()
+        .map(ControlPresentersNode::viewed_by)
+        .filter(|viewers| *viewers > 0)
+        .map(|viewers| format!("  viewed by: {viewers}"));
     [
         labelled("split cwd", split_cwd),
         labelled("scratch cwd", scratch_cwd),
@@ -209,9 +202,27 @@ mod tests {
             rendered.lines().nth(1),
             Some(
                 "    s  [s]  /w  split cwd: /x  title: t  live attribution: app  split live attribution: unknown  \
-                 presentation: failed, presenter (boom)  presented remotely  mirrored by: 2"
+                 presentation: failed, presenter (boom)  viewed by: 3"
             )
         );
+    }
+
+    /// Upstream's `theViewerCountComesFromViewersOrFromAnOlderAppsMirrorsAndPresenter`.
+    #[test]
+    fn the_viewer_count_comes_from_viewers_or_from_an_older_apps_mirrors_and_presenter() {
+        for (presenters, line) in [
+            (
+                json!({"mirrors": 1, "presenter": true, "viewers": 3}),
+                "    s  [s]  /w  viewed by: 3",
+            ),
+            (json!({"mirrors": 1, "presenter": true}), "    s  [s]  /w  viewed by: 2"),
+            (json!({"mirrors": 2}), "    s  [s]  /w  viewed by: 2"),
+        ] {
+            let node = session("s", json!({ "presenters": presenters }));
+            let rendered = format_tree(&tree(json!({"workspaces": [{"id": "W", "name": "w", "active": false,
+                                                                     "sessions": [node]}]})));
+            assert_eq!(rendered.lines().nth(1), Some(line), "{presenters}");
+        }
     }
 
     #[test]

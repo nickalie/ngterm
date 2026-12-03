@@ -148,16 +148,16 @@ impl SessionPicks {
         }
     }
 
-    /// Takes `session`'s presenter-held pick back as unpresented after its presenter was lost or refused it
-    /// (`refused`, which must name it under its owner); an answer from that presenter is then stale (upstream's
-    /// `returnToPending`).
-    pub(crate) fn return_to_pending(&mut self, session: Uuid, refused: Option<&PresentationPickRef>) {
+    /// Takes `session`'s pick viewer `owner` holds back as unpresented after that viewer was lost or refused it
+    /// (`refused`, which must name it); an answer from that viewer is then stale (upstream's `returnToPending`). A pick
+    /// another viewer holds stays with it.
+    pub(crate) fn return_to_pending(&mut self, session: Uuid, owner: i64, refused: Option<&PresentationPickRef>) {
         let Some(entry) = self.entries.values_mut().find(|entry| entry.session == session) else {
             return;
         };
-        let Placement::Presenter { owner } = entry.placement else {
+        if entry.placement != (Placement::Presenter { owner }) {
             return;
-        };
+        }
         if refused.is_some_and(|reference| reference.id != entry.pick.id || reference.owner != owner) {
             return;
         }
@@ -383,21 +383,23 @@ impl Modals {
         self.session_picks.finish(&answer.id, result);
     }
 
-    /// Moves `session`'s presenter-held pick into window `window`'s slot after the presenter refused it (`refused`,
-    /// which must name it under its owner) or went away (`None`). With no window, or a slot that holds another pick or
-    /// ask, the pick ends cancelled and stays readable, and the other modal is left alone.
+    /// Moves `session`'s pick viewer `owner` holds into window `window`'s slot after that viewer refused it
+    /// (`refused`, which must name it) or went away (`None`). With no window, or a slot that holds another pick or ask,
+    /// the pick ends cancelled and stays readable, and the other modal is left alone. A pick another viewer holds stays
+    /// with it.
     pub(crate) fn hand_back_session_pick(
         &mut self,
         session: Uuid,
+        owner: i64,
         refused: Option<&PresentationPickRef>,
         window: Option<Uuid>,
     ) {
         let Some((id, entry)) = self.session_picks.entry_of(session) else {
             return;
         };
-        let Placement::Presenter { owner } = entry.placement else {
+        if entry.placement != (Placement::Presenter { owner }) {
             return;
-        };
+        }
         if refused.is_some_and(|reference| reference.id != *id || reference.owner != owner) {
             return;
         }

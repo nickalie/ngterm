@@ -237,7 +237,10 @@ fn a_viewer_gets_hello_then_the_snapshot_then_each_change() {
         "an origin that runs no Live scratch still says it shows none, so a viewer follows its scratch"
     );
     assert!(snapshot.get("status").is_none(), "idle travels as no status");
-    assert_eq!(node(&mut live.fixture, session)["presenters"], json!({"mirrors": 1}));
+    assert_eq!(
+        node(&mut live.fixture, session)["presenters"],
+        json!({"mirrors": 1, "viewers": 1})
+    );
     publish_changes(&mut live, &viewer);
     let revisions: Vec<i64> = viewer
         .0
@@ -1357,6 +1360,42 @@ fn a_status_sound_follows_only_the_lead_of_the_pane_that_set_it() {
             assert_eq!(presenter.sounds(), expected, "{pane:?} {role}");
             assert!(mirror.sounds().is_empty(), "a mirror never gets one");
         }
+    }
+}
+
+/// Upstream's `aStatusSoundGoesToTheViewerLeadingItsPane`.
+#[test]
+fn a_status_sound_goes_to_the_viewer_leading_its_pane() {
+    for pane in [StatusPane::Left, StatusPane::Right] {
+        let (mut live, viewers) = sound_origin(true, &SUPPORTED_KINDS, true);
+        let (presenter, _) = viewers.unwrap();
+        let session = live.session;
+        let right = live
+            .fixture
+            .store()
+            .session(session)
+            .unwrap()
+            .split_pane_identity
+            .unwrap();
+        let (serial, claimant) = subscribe_listing(&mut live.fixture.core, session, "presenter", &SUPPORTED_KINDS);
+        let report = json!({"kind": "lead.report", "lead": {"leaders": [wire(right)]}});
+        live.fixture.core.presentation_line(serial, &frame(&claimant, &report));
+        live.fixture.core.commit();
+
+        assert!(
+            live.fixture
+                .core
+                .present_status_sound_remotely(glass(), session, Some(pane))
+        );
+
+        let glass_sent = vec![json!({"name": "Glass"})];
+        let (to_claimant, to_presenter) = if pane == StatusPane::Right {
+            (glass_sent, Vec::new())
+        } else {
+            (Vec::new(), glass_sent)
+        };
+        assert_eq!(claimant.sounds(), to_claimant, "{pane:?}");
+        assert_eq!(presenter.sounds(), to_presenter, "{pane:?}");
     }
 }
 

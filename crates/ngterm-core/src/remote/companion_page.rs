@@ -190,7 +190,8 @@ impl Core {
         let body = Body::CompanionPage(PresentationCompanion {
             session: uuid_string(companion),
         });
-        if !self.remote.hub.send_to_surface(Surface::Pages, body, parent) {
+        let holder = self.remote.hub.surface_holder(Surface::Pages, parent);
+        if !holder.is_some_and(|holder| self.remote.hub.send_to_owner(body, holder.generation())) {
             tracing::info!(%parent, %companion, "no viewer takes the page companion; it waits for an attach");
         }
     }

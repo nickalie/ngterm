@@ -302,8 +302,10 @@ def tree(top: Mapping[str, Any]) -> str:
                 suffix += ", presenter" if presentation.get("mode") == "presenter" else ""
                 suffix += f" ({presentation['error']})" if presentation.get("error") is not None else ""
             if (presenters := session.get("presenters")) is not None:
-                suffix += "  presented remotely" if presenters.get("presenter") is True else ""
-                suffix += f"  mirrored by: {presenters['mirrors']}" if presenters["mirrors"] > 0 else ""
+                viewers = presenters.get("viewers")
+                if viewers is None:
+                    viewers = presenters["mirrors"] + (1 if presenters.get("presenter") is True else 0)
+                suffix += f"  viewed by: {viewers}" if viewers > 0 else ""
             mark = "*" if session["active"] else " "
             lines.append(f"  {mark} {session['name']}{tags}  [{session['id']}]  {session['cwd']}{suffix}")
     return "\n".join(lines)

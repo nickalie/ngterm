@@ -109,7 +109,7 @@ def test_tree_tags_each_session_state():
         f"* work  [{WID}]",
         f"  * one (split)  [{SID}]  /home/user  split cwd: /srv  scratch cwd: /tmp  title: vim",
         f"    one (split hidden) (not realized) (scratch)  [{SID}]  /home/user",
-        f"    one (overlay)  [{SID}]  /home/user  live attribution: supervisor  presented remotely  mirrored by: 2",
+        f"    one (overlay)  [{SID}]  /home/user  live attribution: supervisor  viewed by: 3",
         f"    one  [{SID}]  /home/user  presentation: connected, presenter (slow)",
         "  empty  [W2]",
     ]

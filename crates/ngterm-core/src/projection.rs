@@ -487,6 +487,7 @@ fn surface_nodes(session: &Session) -> Vec<ControlSurfaceNode> {
                 attach_ended: None,
                 pane_id: pane_token(slot),
                 pending_messages: None,
+                remote: None,
             }
         })
         .collect()

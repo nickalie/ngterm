@@ -287,20 +287,61 @@ fn a_forwarded_page_the_presenter_cannot_build_keeps_the_hidden_page() {
     assert_eq!(requests(&origin).len(), 1);
 }
 
-/// Upstream's `testEveryPageKindIsRefusedWhenAPaneLedHereKeepsItHere`: with one pane led from the origin the session-wide page would
+/// Upstream's `testEveryPageKindIsRefusedWhenAPaneLedHereKeepsItHere`: with the primary pane led from the origin the session-wide page would
 /// open here, so the click is refused and nothing opens on either machine.
 #[test]
 fn a_click_on_a_session_led_from_the_origin_is_refused_for_every_page_kind() {
     for name in ["README.md", "shot.png", "main.go", "pr.html"] {
         let (mut origin, files) = origin();
-        let (left, right) = identities(&origin);
-        set_lead(&mut origin.fixture().core, right, "leader");
+        let (left, _) = identities(&origin);
+        set_lead(&mut origin.fixture().core, left, "leader");
         origin.fixture().core.commit();
         click(&mut origin, &files.path(name), left, "overlay");
         assert_eq!(refusals(&origin), [json!("notOpened")], "{name}");
         assert!(requests(&origin).is_empty(), "{name}");
         assert!(!session_overlay_active(&origin), "{name}");
     }
+}
+
+/// Upstream's `testALeadingViewersClickReturnsItsPageAndRefusalToThatViewer`: a viewer that leads the clicked pane but
+/// does not hold the presenter role gets its own refusal and page; the presenter gets neither.
+#[test]
+fn a_leading_viewers_click_returns_its_page_and_refusal_to_that_viewer() {
+    let (mut origin, files) = origin();
+    let (left, _) = identities(&origin);
+    let session = origin.session();
+    let core = &mut origin.fixture().core;
+    let (serial, leader) = super::remote::subscribe_listing(core, session, "presenter", &SUPPORTED_KINDS);
+    let send = |origin: &mut Origin, body: &Value| {
+        let core = &mut origin.fixture().core;
+        core.presentation_line(serial, &super::remote::frame(&leader, body));
+        core.commit();
+    };
+    send(
+        &mut origin,
+        &json!({"kind": "lead.report", "lead": {"leaders": [wire(left)]}}),
+    );
+    let click =
+        |raw: String| json!({"kind": "link.click", "link": {"raw": raw, "pane": wire(left), "mode": "overlay"}});
+
+    send(&mut origin, &click(files.path("gone.md")));
+    send(&mut origin, &click(files.path("README.md")));
+
+    let reasons: Vec<Value> = leader
+        .frames("link.refused")
+        .into_iter()
+        .map(|frame| frame["link"]["reason"].clone())
+        .collect();
+    assert_eq!(reasons, [json!("notFound")]);
+    let pages = leader.frames("page.request");
+    assert_eq!(pages.len(), 1);
+    assert_eq!(
+        pages[0]["page"]["source"]["markdown"]["path"],
+        json!(files.path("README.md")),
+        "{pages:?}"
+    );
+    assert!(refusals(&origin).is_empty());
+    assert!(requests(&origin).is_empty());
 }
 
 /// Upstream's `testAZoomedTerminalOnThisMacDoesNotBlockAForwardedClick`: a zoomed terminal on the origin is not what the presenter shows, while a
@@ -461,6 +502,40 @@ fn a_click_in_a_server_windows_scratch_travels_with_the_servers_scratch_identity
     assert!(viewer.fixture.core.take_status_sounds().is_empty());
 }
 
+/// Upstream's `aMirrorLeadingTheClickedPaneForwardsOnlyToAnOriginTakingLeads`: a mirror forwards a click on a pane it
+/// leads when its origin takes lead reports, and refuses a click on a pane it does not lead.
+#[test]
+fn a_mirror_leading_the_clicked_pane_forwards_only_to_an_origin_taking_leads() {
+    for takes_leads in [true, false] {
+        let dir = tempfile::tempdir().unwrap();
+        let bodies = dir.path().join("bodies");
+        let mut viewer = viewer_built(true, |fixture| fixture.core.set_hud_body_dir(bodies));
+        let mut kinds = with_link_click();
+        if takes_leads {
+            kinds.push(crate::remote::hub::LEAD_REPORT_KIND);
+        }
+        viewer.connect_listing(&kinds, &json!({}));
+        let (left, right) = local_panes(&viewer);
+        set_lead(&mut viewer.fixture.core, left, "leader");
+        viewer.fixture.core.commit();
+
+        forward(&mut viewer, "/repo/README.md", Some(left), false);
+        forward(&mut viewer, "/repo/README.md", Some(right), false);
+
+        let panes: Vec<Value> = viewer
+            .sent("link.click")
+            .into_iter()
+            .map(|frame| frame["link"]["pane"].clone())
+            .collect();
+        let expected = if takes_leads {
+            vec![json!(wire(viewer.origin.0))]
+        } else {
+            Vec::new()
+        };
+        assert_eq!(panes, expected, "takes leads: {takes_leads}");
+    }
+}
+
 /// Upstream's `testAClickThatCannotTravelSendsNothing` and `eachReasonAClickCannotTravelIsNamed`: a mirror, an origin without the kind, the reveal chord
 /// and a pane with no origin twin each show their reason in a panel that hides itself, and nothing is sent.
 #[test]
@@ -597,7 +672,7 @@ fn a_local_session_has_nothing_to_forward() {
         mode: LinkOpenMode::Overlay,
     };
     assert_eq!(
-        fixture.core.link_click_request(&click, true, false),
+        fixture.core.link_click_request(&click, true, false, false),
         Err(RemoteLinkRefusal::NotPresenter)
     );
     fixture.core.forward_remote_link_click(&click, false);

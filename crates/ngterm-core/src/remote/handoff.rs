@@ -4,11 +4,12 @@
 //! sounds (`AppStore+Presentation.swift`'s `presentStatusSoundRemotely`). Pages have a module of their own
 //! ([`super::page`]); their slots share the program overlays' reservations, closes and presenter loss here.
 //!
-//! An ask opened on a session that presents remotely ([`Core::presents_remotely`]: its panes follow a remote lead, or
-//! any session on a presenter-only origin such as `ngterm-headless`), or an overlay on one whose panes follow a remote
-//! lead, goes to its presenter: the ask keeps the session's slot and its result here, marked remote, so every cancel
-//! and teardown path that ends an ask ends it and tells the presenter; the overlay reserves its slot for a job the
-//! presenter's helper runs.
+//! An ask or an overlay opened on a session that presents remotely ([`Core::presents_remotely`]: its target pane, or
+//! its primary pane for session-wide work, follows a remote lead, or any session on a presenter-only origin such as
+//! `ngterm-headless`) goes to the viewer leading that pane, else to the session's presenter ([`Core::remote_recipient`]),
+//! and that viewer owns it: every follow-up goes to it, only its answer counts, and only its loss takes the work back.
+//! The ask keeps the session's slot and its result here, marked remote, so every cancel and teardown path that ends an
+//! ask ends it and tells its viewer; the overlay reserves its slot for a job that viewer's helper runs.
 
 use ngterm_proto::{ControlAskOutcome, ControlAskResult, ControlResult};
 use uuid::Uuid;
@@ -17,7 +18,7 @@ use super::frames::{
     Body, MAX_FRAME_BYTES, PresentationAsk, PresentationAskRef, PresentationOverlay, PresentationOverlayChange,
     PresentationPageAction, PresentationPane, PresentationSound,
 };
-use super::hub::{ASK_FORM_KIND, ASK_OTHER_KIND, JOB_TOKEN_KIND, PresentationHub, SubscriberId, Surface};
+use super::hub::{ASK_FORM_KIND, ASK_OTHER_KIND, HELD_KINDS, JOB_TOKEN_KIND, PresentationHub, Surface};
 use super::presentation_status_pane;
 use crate::Core;
 use crate::commands::Outcome;
@@ -58,52 +59,88 @@ pub(crate) enum RemoteOverlayResize {
 }
 
 impl Core {
-    /// Whether every pane `pane_identity` names, or each of the session's panes when `None`, follows a remote lead
-    /// (upstream's `Session.followsRemotely`).
+    /// Whether the pane `pane_identity` names, or the session's primary pane when `None`, follows a remote lead
+    /// (upstream's `Session.followsRemotely`): the same pane whose leader the work is routed to.
     pub(super) fn follows_remotely(&self, session: &Session, pane_identity: Option<Uuid>) -> bool {
-        let panes: Vec<Uuid> = match pane_identity {
-            Some(identity) => vec![identity],
-            None => std::iter::once(session.pane_identity)
-                .chain(session.split_pane_identity)
-                .collect(),
-        };
-        panes
-            .iter()
-            .all(|pane| self.live.leads.role(*pane) == Some(LeadRole::Follower))
+        self.live.leads.role(pane_identity.unwrap_or(session.pane_identity)) == Some(LeadRole::Follower)
     }
 
-    /// Whether what opens in that place goes to the presenter (upstream's `presentsRemotely`): always on a presenter-only
+    /// Whether what opens in that place goes to a viewer (upstream's `presentsRemotely`): always on a presenter-only
     /// (headless) origin, which draws nothing itself, else only where [`Self::follows_remotely`].
     pub(crate) fn presents_remotely(&self, session: &Session, pane_identity: Option<Uuid>) -> bool {
         self.presenter_only() || self.follows_remotely(session, pane_identity)
     }
 
-    /// Hands a status sound to the presenter of session `session` instead of playing it here (upstream's
-    /// `presentStatusSoundRemotely`): only while a viewer presents the session, the status pane `pane` names (none or
-    /// left the primary, right the split or the primary without one) follows a remote lead, and the presenter's hello
-    /// listed `sound`. A scratch status stays here, as its pane has no daemon. False when the sound plays here.
+    /// The token of the viewer new work for the pane `pane_identity` names, or for the whole session when `None`, goes
+    /// to (upstream's `remoteRecipient`): the viewer leading that pane (the primary one for session-wide work), else the
+    /// presenter. `None` keeps it here or, on a headless origin, holds it for a viewer to come.
+    pub(crate) fn remote_recipient(&self, session: &Session, pane_identity: Option<Uuid>) -> Option<i64> {
+        if !self.presents_remotely(session, pane_identity) {
+            return None;
+        }
+        self.remote
+            .hub
+            .route(session.id(), Some(pane_identity.unwrap_or(session.pane_identity)))
+    }
+
+    /// [`Self::remote_recipient`] for work shown on `surface` ([`PresentationHub::route_surface`]).
+    pub(crate) fn surface_recipient(
+        &self,
+        surface: Surface,
+        session: &Session,
+        pane_identity: Option<Uuid>,
+    ) -> Option<i64> {
+        if !self.presents_remotely(session, pane_identity) {
+            return None;
+        }
+        self.remote.hub.route_surface(
+            surface,
+            session.id(),
+            Some(pane_identity.unwrap_or(session.pane_identity)),
+        )
+    }
+
+    /// The `tree` read-back of whether the primary or split pane `kind` names hands its next work to an attached viewer
+    /// (upstream's `remotelyPresented`); `None` for any other surface and when it does not.
+    pub(crate) fn remote_readback(&self, session: &Session, kind: &str) -> Option<bool> {
+        let identity = match crate::zoom::ZoomSurface::from_control_name(kind).and_then(crate::zoom::ZoomSurface::pane)
+        {
+            Some(StatusPane::Left) => session.pane_identity,
+            Some(StatusPane::Right) => session.split_pane_identity?,
+            _ => return None,
+        };
+        self.remote_recipient(session, Some(identity)).map(|_| true)
+    }
+
+    /// The recipient of work a headless origin holds (upstream's `pendingRecipient`), `None` when that viewer does not
+    /// list [`HELD_KINDS`]: an older one sees only what opens while it is connected.
+    pub(crate) fn pending_recipient(&self, recipient: Option<i64>) -> Option<i64> {
+        recipient.filter(|owner| HELD_KINDS.iter().all(|kind| self.remote.hub.supports(kind, *owner)))
+    }
+
+    /// Hands a status sound to the viewer leading the status pane instead of playing it here (upstream's
+    /// `presentStatusSoundRemotely`): only while that pane (none or left the primary, right the split or the primary
+    /// without one) presents remotely, a viewer takes it ([`Self::remote_recipient`]) and its hello listed `sound`. A
+    /// scratch status stays here, as its pane has no daemon. False when the sound plays here.
     pub(crate) fn present_status_sound_remotely(
         &mut self,
         sound: PresentationSound,
         session: Uuid,
         pane: Option<StatusPane>,
     ) -> bool {
-        if !self.remote.hub.has_presenter(session) {
-            return false;
-        }
         let Some(found) = self.presented_session(session) else {
             return false;
         };
         let PresentationPane::Identity(identity) = presentation_status_pane(pane, found) else {
             return false;
         };
-        if !self.follows_remotely(found, Some(identity)) {
+        let Some(owner) = self.remote_recipient(found, Some(identity)) else {
             return false;
-        }
-        self.remote.hub.send_to_presenter(Body::Sound(sound), session)
+        };
+        self.remote.hub.send_to_owner(Body::Sound(sound), owner)
     }
 
-    /// Tells each ended ask's presenter to take its dialog down; an ask that never left this instance has none.
+    /// Tells the viewer of each ended ask to take its dialog down; an ask that never left this instance has none.
     pub(crate) fn dismiss_remote_asks(&mut self, ended: &[EndedAsk]) {
         for ask in ended {
             if let Some(owner) = ask.remote_owner {
@@ -111,23 +148,23 @@ impl Core {
                     id: ask.id.clone(),
                     owner,
                 });
-                self.remote.hub.send_to_presenter(dismiss, ask.session);
+                self.remote.hub.send_to_owner(dismiss, owner);
             }
         }
     }
 
-    /// Takes back the ask a viewer was presenting for `session`, after the viewer went away or refused it (upstream's
-    /// `takeBackRemoteAsk`). A terminal ask is drawn here from now on; a GUI one moves into its window's slot when its
-    /// target is shown and the slot is free, and otherwise ends cancelled with `presentation-lost`. On a headless origin
-    /// either waits, unpresented, for the next presenter.
-    pub(crate) fn take_back_remote_ask(&mut self, session: Uuid) {
+    /// Takes back the ask viewer `owner` was presenting for `session`, after it went away or refused it (upstream's
+    /// `takeBackRemoteAsk`); an ask another viewer holds stays with it. A terminal ask is drawn here from now on; a GUI
+    /// one moves into its window's slot when its target is shown and the slot is free, and otherwise ends cancelled
+    /// with `presentation-lost`. On a headless origin either waits, unpresented, for another viewer.
+    pub(crate) fn take_back_remote_ask(&mut self, session: Uuid, owner: i64) {
         let Some(window) = self.library().window_holding_session(session) else {
             return;
         };
         let Some(found) = self.library().store(window).and_then(|store| store.session(session)) else {
             return;
         };
-        let Some(pending) = found.ask().filter(|pending| pending.remote_owner.is_some()) else {
+        let Some(pending) = found.ask().filter(|pending| pending.remote_owner == Some(owner)) else {
             return;
         };
         let id = pending.ask.id.clone();
@@ -135,7 +172,7 @@ impl Core {
         // `returnAskToPending`)
         if pending.ask.style != AskStyle::Gui || self.presenter_only() {
             if let Some(store) = self.library_mut().store_mut(window) {
-                store.take_session_ask_back(session);
+                store.take_session_ask_back(session, owner);
             }
             return;
         }
@@ -181,18 +218,19 @@ impl Core {
             .is_some_and(|pane| session.renders_overlay_pane(pane))
     }
 
-    /// Upstream's `onPresenterLost` for program overlays; a holder still attached closes them too. A headless origin
-    /// keeps the jobs nobody claimed for the next viewer (upstream's `withdrawRemoteOverlays`); a claimed or running job
-    /// keeps its slot until its helper reports, and is never launched again.
-    pub(crate) fn overlays_lost(&mut self, session: Uuid, holder: SubscriberId) {
+    /// Upstream's `remoteOverlayOwnerLost`: the program overlays viewer `owner` showed lose their surface; a viewer
+    /// still attached closes them too. A headless origin keeps the jobs nobody claimed for the next viewer (upstream's
+    /// `withdrawRemoteOverlays`); a claimed or running job keeps its slot until its helper reports, and is never launched
+    /// again.
+    pub(crate) fn overlays_lost(&mut self, session: Uuid, owner: i64) {
         let jobs = self
             .library_mut()
             .store_for_session_mut(session)
-            .map(|store| store.remote_overlay_surfaces_gone(session))
+            .map(|store| store.remote_overlay_surfaces_gone(session, owner))
             .unwrap_or_default();
         for job in jobs {
             let close = Body::OverlayClose(PresentationOverlayChange::job(job.clone()));
-            self.remote.hub.send_to(close, holder);
+            self.remote.hub.send_to_owner(close, owner);
             let unclaimed = self
                 .jobs
                 .jobs
@@ -205,8 +243,12 @@ impl Core {
         }
     }
 
-    /// Applies what `session`'s presenter sent about work it was handed (upstream's `receivePresenterFrame`).
-    pub(crate) fn receive_presenter_frame(&mut self, session: Uuid, body: Body) {
+    /// Applies what viewer `from` sent about work it was handed (upstream's `receivePresenterFrame`): an overlay or page
+    /// report counts only from the viewer that owns what it names.
+    pub(crate) fn receive_presenter_frame(&mut self, session: Uuid, from: i64, body: Body) {
+        if !self.sender_owns(session, from, &body) {
+            return;
+        }
         match body {
             Body::AskResolve(answer) => {
                 if let Some(store) = self.library_mut().store_for_session_mut(session) {
@@ -219,11 +261,11 @@ impl Core {
                     .store_for_session(session)
                     .is_some_and(|store| store.is_presenting_remotely(session, &reference.id, reference.owner));
                 if presenting {
-                    self.take_back_remote_ask(session);
+                    self.take_back_remote_ask(session, from);
                 }
             }
             Body::PickResolve(answer) => self.resolve_remote_pick(session, &answer),
-            Body::PickRejected(reference) => self.take_back_remote_pick(session, Some(&reference)),
+            Body::PickRejected(reference) => self.take_back_remote_pick(session, from, Some(&reference)),
             Body::OverlayRejected(change) => {
                 let held = self
                     .library_mut()
@@ -243,7 +285,7 @@ impl Core {
             }
             Body::PageDetached(change) => self.detach_remote_page(session, &change.page),
             Body::PageResult(result) => self.receive_remote_text_result(session, &result),
-            Body::LinkClick(click) => self.receive_forwarded_click(session, &click),
+            Body::LinkClick(click) => self.receive_forwarded_click(session, from, &click),
             Body::StatusClear(clear) => self.apply_presenter_clear(session, clear),
             Body::StatusSeen(seen) => self.apply_presenter_seen(session, seen),
             _ => {}
@@ -251,7 +293,21 @@ impl Core {
         self.sync_modals();
     }
 
-    /// The remote overlays the model closed are taken down on their presenter and their jobs cancelled, and each job
+    /// Whether viewer `from` owns the overlay or page `body` reports on; every other frame passes, as the hub checked it.
+    fn sender_owns(&self, session: Uuid, from: i64, body: &Body) -> bool {
+        let job = match body {
+            Body::OverlayRejected(change) | Body::OverlayClosed(change) => &change.job,
+            Body::PageRejected(change) | Body::PageClosed(change) | Body::PageDetached(change) => &change.page,
+            Body::PageState(state) => &state.page,
+            Body::PageResult(result) => &result.page,
+            _ => return true,
+        };
+        self.presented_session(session)
+            .and_then(|found| found.remote_overlays().slot_of_job(job))
+            .is_some_and(|slot| slot.owner == from)
+    }
+
+    /// The remote overlays the model closed are taken down on their viewer and their jobs cancelled, and each job
     /// that ended records its outcome into its slot (upstream's `closeRemoteOverlay` hub half and `onFinished`). A
     /// page the model closed is taken down there too and its outcome dismissed unless it was answered, and a page
     /// visibility request the model numbered (hide or show) is sent here, and only here, while the page's slot is
@@ -259,13 +315,18 @@ impl Core {
     pub(crate) fn settle_remote_overlays(&mut self) {
         for change in self.library_mut().take_remote_overlay_changes() {
             match change {
-                RemoteOverlayChange::Closed { session, job } => {
+                RemoteOverlayChange::Closed { job, owner, .. } => {
                     let body = Body::OverlayClose(PresentationOverlayChange::job(job.clone()));
-                    self.remote.hub.send_to_surface(Surface::Overlays, body, session);
+                    self.remote.hub.send_to_owner(body, owner);
                     self.cancel_overlay_job(&job);
                 }
-                RemoteOverlayChange::PageClosed { session, page, shown } => {
-                    self.close_remote_page(session, page, shown);
+                RemoteOverlayChange::PageClosed {
+                    session,
+                    page,
+                    shown,
+                    owner,
+                } => {
+                    self.close_remote_page(page, shown.then_some(owner));
                     if !shown {
                         // a parked pane page waiting for its pane may have held the pages after it back
                         self.hand_on_parked_pages(session);
@@ -303,13 +364,7 @@ impl Core {
             .and_then(|store| store.session(session))
             .and_then(|found| found.remote_overlays().slot(None).cloned())?;
         let parked = slot.page.as_ref().is_some_and(|page| page.parked);
-        let surface = if slot.page.is_some() {
-            Surface::Pages
-        } else {
-            Surface::Overlays
-        };
-        let hub = &self.remote.hub;
-        if !parked && (!hub.has_presenter(session) || hub.surface_generation(surface, session) != slot.owner) {
+        if !parked && !self.remote.hub.is_connected(slot.owner) {
             return Some(RemoteOverlayResize::ViewerGone);
         }
         let (size, merged) = if let Some(percent) = size_percent {
@@ -331,7 +386,7 @@ impl Core {
         if parked {
             return Some(RemoteOverlayResize::Sent);
         }
-        let sent = self.presentable_points(surface, session, if merge { points } else { merged });
+        let sent = self.presentable_points(slot.owner, if merge { points } else { merged });
         let delivered = if slot.page.is_some() {
             let size = OverlaySize {
                 percent: size,
@@ -345,15 +400,14 @@ impl Core {
                 merge.then_some(true),
             )
         } else {
-            self.remote.hub.send_to_surface(
-                Surface::Overlays,
+            self.remote.hub.send_to_owner(
                 Body::OverlayResize(PresentationOverlayChange {
                     job: slot.job,
                     size_percent: size,
                     width: sent.width,
                     height: sent.height,
                 }),
-                session,
+                slot.owner,
             )
         };
         Some(if delivered {
@@ -363,18 +417,9 @@ impl Core {
         })
     }
 
-    /// Older presenters receive the percent alone; requested axes stay in the origin's slot.
-    pub(super) fn presentable_points(
-        &self,
-        surface: Surface,
-        session: Uuid,
-        points: OverlayPointSize,
-    ) -> OverlayPointSize {
-        if self
-            .remote
-            .hub
-            .surface_supports(surface, super::hub::OVERLAY_POINTS_KIND, session)
-        {
+    /// Older viewers receive the percent alone; requested axes stay in the origin's slot.
+    pub(super) fn presentable_points(&self, owner: i64, points: OverlayPointSize) -> OverlayPointSize {
+        if self.remote.hub.supports(super::hub::OVERLAY_POINTS_KIND, owner) {
             points
         } else {
             OverlayPointSize::default()
@@ -390,8 +435,8 @@ pub(crate) struct AskPlacement<'a> {
     pub invalid_pane: &'a str,
 }
 
-/// Hands a session-associated ask to the viewer presenting the session (upstream's `presentAskRemotely`), or returns
-/// `None` for the caller to handle it here. `follow` raises nothing, as nothing is shown here.
+/// Hands a session-associated ask to the viewer it routes to (upstream's `presentAskRemotely`), or returns `None` for
+/// the caller to handle it here. `follow` raises nothing, as nothing is shown here.
 pub(crate) fn present_ask_remotely(
     core: &mut Core,
     ask: &PendingAsk,
@@ -399,7 +444,7 @@ pub(crate) fn present_ask_remotely(
     session: Uuid,
     placement: &AskPlacement<'_>,
 ) -> Option<Outcome> {
-    if !core.remote.hub.has_presenter(session) {
+    if core.remote.hub.subscriber_count(session) == 0 {
         return None;
     }
     let found = core.library().store(window).and_then(|store| store.session(session))?;
@@ -414,12 +459,9 @@ pub(crate) fn present_ask_remotely(
         Err(error) => return Some(Err(error)),
     };
     let identity = resolved.map(|(identity, _)| identity);
-    if !core.presents_remotely(found, identity) {
-        return None;
-    }
-    let owner = core.remote.hub.presenter_generation(session);
+    let owner = core.remote_recipient(found, identity)?;
     let request = PresentationAsk::new(ask, identity.map(PresentationPane::Identity), owner);
-    if !presenter_can_show(&core.remote.hub, &request, session) {
+    if !presenter_can_show(&core.remote.hub, &request, owner) {
         return None;
     }
     let store = core.library_mut().store_mut(window)?;
@@ -428,7 +470,8 @@ pub(crate) fn present_ask_remotely(
     }
     core.modals
         .register_ask(ask.id.clone(), AskOwner::Session { session, window });
-    core.remote.hub.send_to_presenter(Body::AskRequest(request), session);
+    core.remote.hub.send_to_owner(Body::AskRequest(request), owner);
+    core.run_hub_events();
     Some(Ok(ControlResult {
         id: Some(ask.id.clone()),
         pane: resolved.map(|(_, pane)| pane.wire_name().to_owned()),
@@ -436,14 +479,14 @@ pub(crate) fn present_ask_remotely(
     }))
 }
 
-/// Whether `session`'s presenter can show `request` as the origin means it (upstream's gate in `presentAskRemotely`):
-/// a form or a cancel role needs a presenter listing `ask.form` and a request whose frames fit, and a choice list's
-/// free-form row needs `ask.other` too. Otherwise the ask stays here.
-pub(super) fn presenter_can_show(hub: &PresentationHub, request: &PresentationAsk, session: Uuid) -> bool {
-    if request.needs_form_support() && !(hub.presenter_supports(ASK_FORM_KIND, session) && request.fits_frames()) {
+/// Whether viewer `owner` can show `request` as the origin means it (upstream's gate in `presentAskRemotely`): a form
+/// or a cancel role needs a viewer listing `ask.form` and a request whose frames fit, and a choice list's free-form row
+/// needs `ask.other` too. Otherwise the ask stays here.
+pub(super) fn presenter_can_show(hub: &PresentationHub, request: &PresentationAsk, owner: i64) -> bool {
+    if request.needs_form_support() && !(hub.supports(ASK_FORM_KIND, owner) && request.fits_frames()) {
         return false;
     }
-    !request.needs_other_support() || hub.presenter_supports(ASK_OTHER_KIND, session)
+    !request.needs_other_support() || hub.supports(ASK_OTHER_KIND, owner)
 }
 
 /// A program overlay to hand over: what `session.overlay.open` asked for.
@@ -453,10 +496,10 @@ pub(crate) struct RemoteProgram<'a> {
     pub follow: bool,
 }
 
-/// Hands an overlay to the viewer presenting `session` (upstream's `openRemoteOverlay`, both halves): registers the
-/// job, reserves the slot so no second overlay opens there, and asks the presenter to show it. Nothing is mounted
-/// here, so the session stays uncovered. The launch context is built as a local overlay's would be. A headless origin
-/// with no presenter holds the job, unpresented, for the next one ([`Core::offer_held_jobs`]).
+/// Hands an overlay to the viewer it routes to (upstream's `openRemoteOverlay`, both halves): registers the job,
+/// reserves the slot so no second overlay opens there, and asks that viewer to show it. Nothing is mounted here, so the
+/// session stays uncovered. The launch context is built as a local overlay's would be. A headless origin with no viewer
+/// to take it holds the job, unpresented, for the next one ([`Core::offer_held_jobs`]).
 pub(crate) fn open_remote_overlay(
     core: &mut Core,
     window: Uuid,
@@ -464,10 +507,6 @@ pub(crate) fn open_remote_overlay(
     request: &RemoteProgram<'_>,
 ) -> RemoteOverlayOpen {
     let pane = request.pane;
-    let presented = core.remote.hub.has_presenter(session);
-    if !presented && !core.presenter_only() {
-        return RemoteOverlayOpen::NotPresented;
-    }
     let Some(found) = core.library().store(window).and_then(|store| store.session(session)) else {
         return RemoteOverlayOpen::NotPresented;
     };
@@ -482,7 +521,8 @@ pub(crate) fn open_remote_overlay(
             None => return RemoteOverlayOpen::PaneMissing,
         },
     };
-    if !core.presents_remotely(found, identity) {
+    let recipient = core.surface_recipient(Surface::Overlays, found, identity);
+    if recipient.is_none() && !(core.presenter_only() && core.presents_remotely(found, identity)) {
         return RemoteOverlayOpen::NotPresented;
     }
     let context = launch_context(core, window, found, request.program);
@@ -495,7 +535,7 @@ pub(crate) fn open_remote_overlay(
         return RemoteOverlayOpen::TooLarge;
     }
     let hud = found.overlay.hud_active();
-    let owner = core.remote.hub.surface_generation(Surface::Overlays, session);
+    let owner = recipient.unwrap_or_default();
     let Some(store) = core.library_mut().store_mut(window) else {
         return RemoteOverlayOpen::NotPresented;
     };
@@ -503,7 +543,7 @@ pub(crate) fn open_remote_overlay(
     if pane.is_none() && hud {
         store.close_hud(session);
     }
-    let (job, token) = register_remote_job(core, session, pane, owner, context, presented);
+    let (job, token) = register_remote_job(core, session, pane, recipient, context);
     let size = (request.program.size_percent)
         .filter(|_| pane.is_none())
         .map(|percent| percent.clamp(1, 100));
@@ -540,49 +580,47 @@ pub(crate) fn open_remote_overlay(
             },
         );
     }
-    if presented {
-        send_remote_overlay(core, session, points, held, token);
+    if recipient.is_some() {
+        send_remote_overlay(core, owner, points, held, token);
+        core.run_hub_events();
     }
     RemoteOverlayOpen::Opened
 }
 
-/// Asks `session`'s presenter to show `held` at the size it can draw, with its offer token.
+/// Asks viewer `owner` to show `held` at the size it can draw, with its offer token.
 fn send_remote_overlay(
     core: &mut Core,
-    session: Uuid,
+    owner: i64,
     points: OverlayPointSize,
     held: PresentationOverlay,
     token: Option<String>,
 ) {
-    let sent = core.presentable_points(Surface::Overlays, session, points);
+    let sent = core.presentable_points(owner, points);
     let overlay = PresentationOverlay {
         width: sent.width,
         height: sent.height,
         token,
         ..held
     };
-    core.remote
-        .hub
-        .send_to_surface(Surface::Overlays, Body::OverlayRequest(overlay), session);
+    core.remote.hub.send_to_owner(Body::OverlayRequest(overlay), owner);
 }
 
-/// Registers the job of a remote overlay: a presented one under the presenter's generation, with an offer token when
-/// it lists [`JOB_TOKEN_KIND`]; an unpresented one held for the next presenter.
+/// Registers the job of a remote overlay: one handed to viewer `recipient` under its token, with an offer token when
+/// it lists [`JOB_TOKEN_KIND`]; an unpresented one held for the next viewer.
 fn register_remote_job(
     core: &mut Core,
     session: Uuid,
     pane: Option<OverlayPane>,
-    owner: i64,
+    recipient: Option<i64>,
     context: OverlayLaunchContext,
-    presented: bool,
 ) -> (String, Option<String>) {
-    if !presented {
+    let Some(owner) = recipient else {
         return (core.jobs.jobs.register_unpresented(session, pane, context), None);
-    }
+    };
     let token = core
         .remote
         .hub
-        .surface_supports(Surface::Overlays, JOB_TOKEN_KIND, session)
+        .supports(JOB_TOKEN_KIND, owner)
         .then(|| uuid_string(Uuid::new_v4()));
     let job = core.jobs.jobs.register(session, pane, owner, context, token.clone());
     core.arm_job_launch_expiry();
@@ -590,19 +628,11 @@ fn register_remote_job(
 }
 
 impl Core {
-    /// Hands the programs a headless origin holds for `session` to the viewer now showing its overlays, each under a
-    /// fresh offer token (upstream's `offerPendingOverlay`): only to one listing [`JOB_TOKEN_KIND`], which passes the
-    /// token to the job's helper. Each job's launch window starts here.
-    pub(crate) fn offer_held_jobs(&mut self, session: Uuid) {
-        if !self
-            .remote
-            .hub
-            .surface_supports(Surface::Overlays, JOB_TOKEN_KIND, session)
-        {
-            return;
-        }
-        let owner = self.remote.hub.surface_generation(Surface::Overlays, session);
-        let held: Vec<(String, PresentationOverlay, Option<i64>, OverlayPointSize)> = self
+    /// Hands each program a headless origin holds for `session` to the viewer it routes to, under a fresh offer token
+    /// (upstream's `offerPendingOverlay`): only to one listing [`HELD_KINDS`], which passes the token to the job's
+    /// helper. Each job's launch window starts here. True when any was handed.
+    pub(crate) fn offer_held_jobs(&mut self, session: Uuid) -> bool {
+        let held: Vec<(RemoteOverlaySlot, PresentationOverlay, Option<i64>)> = self
             .presented_session(session)
             .map(|found| {
                 found
@@ -611,12 +641,22 @@ impl Core {
                     .iter()
                     .filter_map(|slot| {
                         let request = slot.request.clone()?;
-                        Some((slot.job.clone(), request, slot.size_percent, slot.points))
+                        let identity = match request.pane {
+                            Some(PresentationPane::Identity(identity)) => Some(identity),
+                            _ => None,
+                        };
+                        let owner = self.pending_recipient(self.surface_recipient(Surface::Overlays, found, identity));
+                        Some((slot.clone(), request, owner))
                     })
                     .collect()
             })
             .unwrap_or_default();
-        for (job, request, size_percent, points) in held {
+        let mut offered = false;
+        for (slot, request, owner) in held {
+            let Some(owner) = owner else {
+                continue;
+            };
+            let (job, size_percent, points) = (slot.job, slot.size_percent, slot.points);
             let token = uuid_string(Uuid::new_v4());
             if !self.jobs.jobs.offer(&job, owner, Some(token.clone())) {
                 continue;
@@ -624,7 +664,7 @@ impl Core {
             if let Some(store) = self.library_mut().store_for_session_mut(session) {
                 store.offer_remote_overlay(session, &job, owner, request.wait);
             }
-            let sent = self.presentable_points(Surface::Overlays, session, points);
+            let sent = self.presentable_points(owner, points);
             let overlay = PresentationOverlay {
                 size_percent,
                 width: sent.width,
@@ -632,11 +672,11 @@ impl Core {
                 token: Some(token),
                 ..request
             };
-            self.remote
-                .hub
-                .send_to_surface(Surface::Overlays, Body::OverlayRequest(overlay), session);
+            self.remote.hub.send_to_owner(Body::OverlayRequest(overlay), owner);
             self.arm_job_launch_expiry();
+            offered = true;
         }
+        offered
     }
 }
 

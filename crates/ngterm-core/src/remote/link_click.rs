@@ -25,7 +25,7 @@ use std::path::Path;
 use uuid::Uuid;
 
 use super::frames::{Body, PresentationLinkClick, PresentationLinkRefusal, PresentationMode};
-use super::hub::LINK_CLICK_KIND;
+use super::hub::{LEAD_REPORT_KIND, LINK_CLICK_KIND, PAGE_TEXT_KIND};
 use crate::Core;
 use crate::html::HtmlSource;
 use crate::html::text_page::{self, TextLog};
@@ -141,27 +141,34 @@ impl Core {
     fn send_remote_link_click(&mut self, click: &RemoteLinkClick) -> Result<(), RemoteLinkRefusal> {
         let supported = self.origin_link_speaks(click.session, LINK_CLICK_KIND);
         let hidden = self.remote_link_page_hidden(click.session);
-        let frame = self.link_click_request(click, supported, hidden)?;
+        let takes_leads = self.origin_link_speaks(click.session, LEAD_REPORT_KIND);
+        let frame = self.link_click_request(click, supported, hidden, takes_leads)?;
         self.answer_origin(click.session, Body::LinkClick(frame));
         Ok(())
     }
 
     /// The frame that forwards `click` to its session's origin, or why it cannot go (upstream's `linkClickRequest`):
-    /// this machine must present the session, the origin must speak `link.click`, nothing here may hide the page it
-    /// opens, and the clicked pane must have an origin twin.
+    /// this machine must present the session or, with an origin that takes lead reports (`origin_takes_leads`), lead
+    /// the clicked pane; the origin must speak `link.click`, nothing here may hide the page it opens, and the clicked
+    /// pane must have an origin twin.
     pub(crate) fn link_click_request(
         &self,
         click: &RemoteLinkClick,
         origin_supports_click: bool,
         hidden: bool,
+        origin_takes_leads: bool,
     ) -> Result<PresentationLinkClick, RemoteLinkRefusal> {
+        let leads = origin_takes_leads
+            && click
+                .pane
+                .is_some_and(|pane| self.live.leads.role(pane) == Some(crate::live::lead::LeadRole::Leader));
         let row = self
             .library()
             .store_for_session(click.session)
             .and_then(|store| store.session(click.session));
         let presentation = row
             .and_then(crate::model::Session::remote_presentation)
-            .filter(|presentation| presentation.mode == PresentationMode::Presenter)
+            .filter(|presentation| presentation.mode == PresentationMode::Presenter || leads)
             .ok_or(RemoteLinkRefusal::NotPresenter)?;
         if !origin_supports_click {
             return Err(RemoteLinkRefusal::OriginTooOld);
@@ -266,17 +273,22 @@ impl Core {
 
     // MARK: - origin
 
-    /// Opens the page a path clicked on the presenting machine names, the way a click in that pane here would, and
-    /// never on this machine (upstream's `receiveForwardedClick`); a click it cannot open is answered with one refusal
-    /// to the presenter that sent it.
-    pub(super) fn receive_forwarded_click(&mut self, session: Uuid, click: &PresentationLinkClick) {
-        if let Err(reason) = self.open_forwarded_click(session, click) {
+    /// Opens the page a path clicked on viewer `from` names, on that viewer, the way a click in that pane here would,
+    /// and never on this machine (upstream's `receiveForwardedClick`); a click it cannot open is answered with one
+    /// refusal to that viewer.
+    pub(super) fn receive_forwarded_click(&mut self, session: Uuid, from: i64, click: &PresentationLinkClick) {
+        if let Err(reason) = self.open_forwarded_click(session, from, click) {
             let refusal = Body::LinkRefused(PresentationLinkRefusal { reason });
-            self.remote.hub.send_to_presenter(refusal, session);
+            self.remote.hub.send_to_owner(refusal, from);
         }
     }
 
-    fn open_forwarded_click(&mut self, session: Uuid, click: &PresentationLinkClick) -> Result<(), RemoteLinkRefusal> {
+    fn open_forwarded_click(
+        &mut self,
+        session: Uuid,
+        from: i64,
+        click: &PresentationLinkClick,
+    ) -> Result<(), RemoteLinkRefusal> {
         let cwd = self
             .forwarded_click_cwd(session, click.pane)
             .ok_or(RemoteLinkRefusal::PaneNotAttached)?;
@@ -297,8 +309,8 @@ impl Core {
             return Err(RemoteLinkRefusal::NotFound);
         }
         let path = |path: std::path::PathBuf| path.to_string_lossy().into_owned();
-        // a presenter without live text pages is handed the plain page it can show
-        let log = (route.opens_as_log() && self.click_opens_log(session)).then_some(TextLog {
+        // a viewer without live text pages is handed the plain page it can show
+        let log = (route.opens_as_log() && self.remote.hub.supports(PAGE_TEXT_KIND, from)).then_some(TextLog {
             tail: text_page::DEFAULT_TAIL,
             follow: true,
         });
@@ -322,7 +334,7 @@ impl Core {
             } => (HtmlSource::Text { path: path(file), line }, size_percent),
             _ => return Err(RemoteLinkRefusal::NotAPage),
         };
-        if self.open_forwarded_link(source, session, size_percent, log) {
+        if self.open_forwarded_link(source, session, from, size_percent, log) {
             Ok(())
         } else {
             Err(RemoteLinkRefusal::NotOpened)

@@ -130,9 +130,9 @@ impl PendingPick {
 // MARK: - the origin
 
 impl Core {
-    /// Hands a session-bound pick to the presenter of `session` (upstream's `presentPickRemotely`): only while the
-    /// session presents remotely and its presenter speaks the pick frames. `None` leaves it to the caller; `Some(false)`
-    /// means the session already has a pick.
+    /// Hands a session-bound pick to the viewer it routes to (upstream's `presentPickRemotely`), the one leading the
+    /// session's primary pane, else the presenter: only while the session presents remotely and that viewer speaks the
+    /// pick frames. `None` leaves it to the caller; `Some(false)` means the session already has a pick.
     pub(crate) fn present_pick_remotely(
         &mut self,
         pick: &PendingPick,
@@ -140,15 +140,11 @@ impl Core {
         window: Option<Uuid>,
         follow: bool,
     ) -> Option<bool> {
-        let hub = &self.remote.hub;
-        if !hub.has_presenter(session) || !hub.presenter_supports("pick.request", session) {
-            return None;
-        }
         let found = self.presented_session(session)?;
-        if !self.presents_remotely(found, None) {
+        let owner = self.remote_recipient(found, None)?;
+        if !self.remote.hub.supports("pick.request", owner) {
             return None;
         }
-        let owner = self.remote.hub.presenter_generation(session);
         let request = PresentationPick::new(pick, owner, follow);
         if !request.fits_frame() {
             return None;
@@ -160,27 +156,27 @@ impl Core {
         {
             return Some(false);
         }
-        // booked first: a presenter this send drops is taken back as a lost one
-        self.remote.hub.send_to_presenter(Body::PickRequest(request), session);
+        // booked first: a viewer this send drops is taken back as a lost one
+        self.remote.hub.send_to_owner(Body::PickRequest(request), owner);
         self.run_hub_events();
         Some(true)
     }
 
-    /// Takes `session`'s presenter-held pick back into the session's window after the presenter refused it
+    /// Takes `session`'s pick viewer `owner` holds back into the session's window after that viewer refused it
     /// (`refused`) or went away (upstream's `takeBackRemotePick`); one that cannot be shown there ends cancelled. A
-    /// headless origin, which draws nothing, holds it for the next presenter instead (upstream's `returnToPending`).
-    pub(crate) fn take_back_remote_pick(&mut self, session: Uuid, refused: Option<&PresentationPickRef>) {
+    /// headless origin, which draws nothing, holds it for another viewer instead (upstream's `returnToPending`).
+    pub(crate) fn take_back_remote_pick(&mut self, session: Uuid, owner: i64, refused: Option<&PresentationPickRef>) {
         if self.presenter_only() {
-            self.modals.session_picks.return_to_pending(session, refused);
+            self.modals.session_picks.return_to_pending(session, owner, refused);
             return;
         }
         let window = self.library().window_holding_session(session);
-        self.modals.hand_back_session_pick(session, refused, window);
+        self.modals.hand_back_session_pick(session, owner, refused, window);
     }
 
-    /// Hands `session`'s unpresented pick to its presenter under the current generation (upstream's
-    /// `offerPendingPick`), ending it first when its deadline passed, so an expired pick is never shown. It stays
-    /// unpresented when the presenter cannot show it.
+    /// Hands `session`'s unpresented pick to the viewer it routes to (upstream's `offerPendingPick`), ending it first
+    /// when its deadline passed, so an expired pick is never shown. It stays unpresented when no viewer that takes held
+    /// work can show it.
     pub(crate) fn offer_held_pick(&mut self, session: Uuid) {
         let Some((pick, follow)) = self
             .modals
@@ -194,17 +190,19 @@ impl Core {
             drop(crate::commands::pick::cancel(self, &pick.id, None));
             return;
         }
-        let hub = &self.remote.hub;
-        if !hub.has_presenter(session) || !hub.presenter_supports("pick.request", session) {
+        let Some(owner) = self
+            .presented_session(session)
+            .and_then(|found| self.pending_recipient(self.remote_recipient(found, None)))
+            .filter(|owner| self.remote.hub.supports("pick.request", *owner))
+        else {
             return;
-        }
-        let owner = hub.presenter_generation(session);
+        };
         let request = PresentationPick::new(&pick, owner, follow);
         if !request.fits_frame() {
             return;
         }
         self.modals.session_picks.offer(session, owner);
-        self.remote.hub.send_to_presenter(Body::PickRequest(request), session);
+        self.remote.hub.send_to_owner(Body::PickRequest(request), owner);
     }
 
     /// Applies the presenter's answer to a pick it was handed; a stale or invalid one changes nothing.
@@ -212,12 +210,13 @@ impl Core {
         self.modals.resolve_remote_pick(answer, session);
     }
 
-    /// Sends what the book queued: each origin pick that ended here is taken down on its presenter, and each replica
-    /// answered here goes back to its origin.
+    /// Sends what the book queued: each origin pick that ended here is taken down on the viewer that holds it, and each
+    /// replica answered here goes back to its origin.
     pub(crate) fn flush_session_picks(&mut self) {
         let (dismissals, answers) = self.modals.session_picks.take_outbox();
-        for (session, reference) in dismissals {
-            self.remote.hub.send_to_presenter(Body::PickDismiss(reference), session);
+        for (_, reference) in dismissals {
+            let owner = reference.owner;
+            self.remote.hub.send_to_owner(Body::PickDismiss(reference), owner);
         }
         for (session, answer) in answers {
             self.answer_origin(session, Body::PickResolve(answer));

@@ -7,7 +7,7 @@
 //! The frontend installs the [`PresentationTransport`] that runs each bridge and reports its lines and its end, and
 //! runs [`Core::remote_tick`] whenever [`Core::remote_wake`] asks; everything else happens here.
 
-use std::collections::{HashMap, HashSet};
+use std::collections::{BTreeSet, HashMap, HashSet};
 use std::rc::Rc;
 use std::sync::{Arc, Mutex, PoisonError};
 use std::time::{Duration, Instant};
@@ -666,6 +666,45 @@ impl Core {
         if let Some(client) = self.remote.viewer.clients.get(&session) {
             client.answer(body);
         }
+    }
+
+    /// The origin panes this machine leads in row `session` (upstream's `originLeads`), the claim its presentation
+    /// stream reports: its primary and split panes that lead here, by their origin twins; a pane with no twin claims
+    /// nothing.
+    pub(crate) fn origin_leads(&self, session: Uuid) -> BTreeSet<Uuid> {
+        let Some(found) = self.presented_session(session) else {
+            return BTreeSet::new();
+        };
+        let Some(state) = found.remote_presentation() else {
+            return BTreeSet::new();
+        };
+        std::iter::once(found.pane_identity)
+            .chain(found.split_pane_identity)
+            .filter(|pane| self.live.leads.role(*pane) == Some(crate::live::lead::LeadRole::Leader))
+            .filter_map(|pane| state.binding.remote_pane(pane))
+            .collect()
+    }
+
+    /// Reports to each attached row's origin the panes this machine leads there now, when the set changed since that
+    /// link last heard it: run on every commit, so a hello answer, a layout, a lead change or a rewritten binding is
+    /// reported once it lands (upstream's `refreshLeads` on those events and the tick).
+    pub(crate) fn report_origin_leads(&mut self) {
+        let sessions: Vec<Uuid> = self.remote.viewer.clients.keys().copied().collect();
+        for session in sessions {
+            let leads = self.origin_leads(session);
+            if let Some(client) = self.remote.viewer.clients.get_mut(&session) {
+                client.report_leads(leads);
+            }
+        }
+    }
+
+    /// Whether `session`'s origin knows this machine leads one of its panes ([`PresentationClient::claims_lead`]).
+    pub(crate) fn claims_origin_lead(&self, session: Uuid) -> bool {
+        self.remote
+            .viewer
+            .clients
+            .get(&session)
+            .is_some_and(PresentationClient::claims_lead)
     }
 
     /// Whether `session`'s origin listed `kind` in its last hello answer; false with no stream client.

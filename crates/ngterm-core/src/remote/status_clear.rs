@@ -163,9 +163,9 @@ impl<'de> Deserialize<'de> for PresentationSeen {
 impl Core {
     // MARK: - viewer
 
-    /// Sends `body` to `session`'s origin while this machine presents the session to an origin that takes status
-    /// clears on a link up now (upstream's `sendToOrigin`); false otherwise, and the caller keeps to what this machine
-    /// decides alone.
+    /// Sends `body` to `session`'s origin while this machine presents the session, or leads one of its panes for an
+    /// origin that takes lead reports, to an origin that takes status clears on a link up now (upstream's
+    /// `sendToOrigin`); false otherwise, and the caller keeps to what this machine decides alone.
     fn send_status_to_origin(&self, session: Uuid, body: Body) -> bool {
         let presents = self
             .library()
@@ -173,7 +173,7 @@ impl Core {
             .and_then(|store| store.session(session))
             .and_then(crate::model::Session::remote_presentation)
             .is_some_and(crate::model::RemotePresentationState::presents);
-        if !presents || !self.origin_link_speaks(session, STATUS_CLEAR_KIND) {
+        if !(presents || self.claims_origin_lead(session)) || !self.origin_link_speaks(session, STATUS_CLEAR_KIND) {
             return false;
         }
         self.answer_origin(session, body);

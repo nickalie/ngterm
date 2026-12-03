@@ -583,6 +583,7 @@ impl Core {
             node.presenters = Some(ngterm_proto::tree::ControlPresentersNode {
                 mirrors: i64::try_from(mirrors).unwrap_or(i64::MAX),
                 presenter: presented.then_some(true),
+                viewers: Some(i64::try_from(viewers).unwrap_or(i64::MAX)),
             });
         }
     }
@@ -771,8 +772,8 @@ impl Core {
         }
     }
 
-    /// Acts on what the hub queued: a presenter lost takes its ask back, a surface's holder lost what it showed, a new
-    /// holder of pages is handed the session's parked pages, a viewer's frame is applied.
+    /// Acts on what the hub queued: a viewer lost takes back only the work it owned, a surface's holder lost what it
+    /// showed, a grant, a lead report or a new holder of pages hands on held work, a viewer's frame is applied.
     fn run_hub_events(&mut self) {
         loop {
             let events = self.remote.hub.take_events();
@@ -781,29 +782,44 @@ impl Core {
             }
             for event in events {
                 match event {
-                    HubEvent::PresenterLost(session) => {
-                        self.take_back_remote_ask(session);
-                        self.take_back_remote_pick(session, None);
+                    HubEvent::OwnerLost { session, owner } => self.owner_lost(session, owner),
+                    HubEvent::PresenterGranted(session) | HubEvent::LeadReport(session) => {
+                        self.offer_held_work(session);
                     }
-                    HubEvent::PresenterGranted(session) => self.presenter_granted(session),
                     HubEvent::SurfaceLost {
                         session,
                         surface: Surface::Overlays,
                         holder,
-                    } => self.overlays_lost(session, holder),
+                    } => self.overlays_lost(session, holder.generation()),
                     HubEvent::SurfaceLost {
                         session,
                         surface: Surface::Pages,
                         holder,
-                    } => self.pages_lost(session, holder),
+                    } => self.pages_lost(session, holder.generation()),
                     HubEvent::SurfaceGained(session, Surface::Pages) => self.hand_on_parked_pages(session),
-                    HubEvent::SurfaceGained(session, Surface::Overlays) => self.offer_held_jobs(session),
-                    HubEvent::PresenterFrame(session, body) => self.receive_presenter_frame(session, *body),
+                    HubEvent::SurfaceGained(session, Surface::Overlays) => {
+                        self.offer_held_jobs(session);
+                    }
+                    HubEvent::PresenterFrame { session, from, body } => {
+                        self.receive_presenter_frame(session, from, *body);
+                    }
                     HubEvent::Input(session, input) => {
                         self.clear_badge_on_viewer_input(session, input);
                     }
                 }
             }
+        }
+    }
+
+    /// Viewer `owner` of `session` went away (upstream's `ownerLost`): only the work it owned is taken back, or on a
+    /// headless origin returned to pending and offered to whoever takes it now.
+    fn owner_lost(&mut self, session: Uuid, owner: i64) {
+        self.take_back_remote_ask(session, owner);
+        self.take_back_remote_pick(session, owner, None);
+        self.overlays_lost(session, owner);
+        self.pages_lost(session, owner);
+        if self.presenter_only() {
+            self.offer_held_work(session);
         }
     }
 

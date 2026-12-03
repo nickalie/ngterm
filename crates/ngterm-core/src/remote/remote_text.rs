@@ -21,7 +21,7 @@ use super::frames::{
     Body, PresentationPageAction, PresentationPageCommand, PresentationPageResult, PresentationTextState,
     PresentationTextStep, PresentationToggle,
 };
-use super::hub::{PAGE_TEXT_KIND, Surface};
+use super::hub::PAGE_TEXT_KIND;
 use super::page::VIEWER_GONE;
 use crate::Core;
 use crate::commands::ToggleMode;
@@ -273,14 +273,10 @@ impl Core {
             return RemoteTextOutcome::Local;
         };
         // a headless origin holds the page with no owner until a presenter connects
-        if !self.page_shown_by_owner(session, slot) {
+        if !self.page_shown_by_owner(slot) {
             return RemoteTextOutcome::Failed(VIEWER_GONE);
         }
-        if !self
-            .remote
-            .hub
-            .surface_supports(Surface::Pages, PAGE_TEXT_KIND, session)
-        {
+        if !self.remote.hub.supports(PAGE_TEXT_KIND, slot.owner) {
             return RemoteTextOutcome::Local;
         }
         let job = slot.job.clone();
@@ -302,11 +298,7 @@ impl Core {
             deadline: self.remote_now() + PresentationPageResult::DEADLINE,
         };
         let command = action.command(wait.job.clone(), seq);
-        if !self
-            .remote
-            .hub
-            .send_to_surface(Surface::Pages, Body::PageCommand(command), session)
-        {
+        if !self.remote.hub.send_to_owner(Body::PageCommand(command), owner) {
             self.remote.text_waits.0.remove(&(wait.job, wait.seq));
             return RemoteTextOutcome::Failed(VIEWER_GONE);
         }
@@ -342,7 +334,7 @@ impl Core {
     fn text_wait_held(&self, wait: &RemoteTextWait) -> bool {
         self.presented_session(wait.session)
             .and_then(|found| found.remote_overlays().slot_of_job(&wait.job))
-            .is_some_and(|slot| slot.owner == wait.owner && self.page_shown_by_owner(wait.session, slot))
+            .is_some_and(|slot| slot.owner == wait.owner && self.page_shown_by_owner(slot))
     }
 
     /// Applies the state a presenter's result carries, then hands the result to the action waiting for it (upstream's
@@ -351,7 +343,7 @@ impl Core {
         let held = self
             .presented_session(session)
             .and_then(|found| found.remote_overlays().slot_of_job(&result.page))
-            .is_some_and(|slot| self.page_shown_by_owner(session, slot));
+            .is_some_and(|slot| self.page_shown_by_owner(slot));
         if !held {
             return;
         }

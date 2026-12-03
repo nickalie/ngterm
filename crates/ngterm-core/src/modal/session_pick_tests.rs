@@ -63,7 +63,7 @@ fn a_stale_refusal_leaves_the_newer_pick_and_a_handback_with_no_window_cancels()
         id: "first".to_owned(),
         owner: 2,
     };
-    modals.hand_back_session_pick(session, Some(&stale), Some(window));
+    modals.hand_back_session_pick(session, 2, Some(&stale), Some(window));
     assert_eq!(modals.controller(window).and_then(PickController::pending), None);
     assert_eq!(
         modals.session_picks.node(session),
@@ -73,7 +73,7 @@ fn a_stale_refusal_leaves_the_newer_pick_and_a_handback_with_no_window_cancels()
             replica: None,
         })
     );
-    modals.hand_back_session_pick(session, None, None);
+    modals.hand_back_session_pick(session, 2, None, None);
     assert_eq!(
         modals.session_picks.result("second"),
         Some(ControlPickResult::outcome(ControlPickOutcome::Cancelled))
@@ -135,7 +135,7 @@ fn a_pick_returned_to_pending_keeps_its_follow() {
     let mut modals = Modals::default();
     let session = Uuid::new_v4();
     assert!(modals.session_picks.open_remote(pick("f1"), session, 3, None, true));
-    modals.session_picks.return_to_pending(session, None);
+    modals.session_picks.return_to_pending(session, 3, None);
     assert_eq!(
         modals
             .session_picks

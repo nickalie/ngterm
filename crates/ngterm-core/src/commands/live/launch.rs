@@ -274,6 +274,7 @@ impl Core {
                     .and_then(|token| uuid::Uuid::parse_str(token).ok());
                 surface.reconnect = pane.and_then(|pane| self.reconnect_readback(pane));
                 surface.attach_ended = pane.and_then(|pane| self.attach_ended_readback(pane));
+                surface.remote = self.remote_readback(session, &surface.kind);
             }
         }
     }

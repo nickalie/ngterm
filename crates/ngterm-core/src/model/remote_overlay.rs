@@ -27,8 +27,8 @@ pub struct RemoteOverlaySlot {
     pub job: String,
     /// The pane the slot covers, `None` for the session-wide slot. Follows its pane across a swap.
     pub pane: Option<OverlayPane>,
-    /// The generation of the viewer holding the slot's surface the job was handed to
-    /// (`PresentationHub::surface_generation`); only that stream can still reach it.
+    /// The token of the viewer the job was handed to ([`crate::remote::hub::SubscriberId::generation`]), or 0 while a
+    /// headless origin holds it for none; only that stream can still reach it.
     pub owner: i64,
     /// The size requested for a session-wide overlay, `None` for full. What the viewer applied is not known.
     pub size_percent: Option<i64>,
@@ -223,16 +223,18 @@ impl RemoteOverlays {
             .map(change)
     }
 
-    /// Parks every page a presenter shows; the pages parked now.
-    fn park_pages(&mut self) -> Vec<Uuid> {
-        self.slots
-            .iter_mut()
-            .filter_map(|slot| slot.page.as_mut().filter(|page| !page.parked))
-            .map(|page| {
+    /// Parks every page viewer `owner` shows, held for none, so the same viewer can take them back; the pages parked
+    /// now.
+    fn park_pages(&mut self, owner: i64) -> Vec<Uuid> {
+        let mut parked = Vec::new();
+        for slot in self.slots.iter_mut().filter(|slot| slot.owner == owner) {
+            if let Some(page) = slot.page.as_mut().filter(|page| !page.parked) {
                 page.park();
-                page.overlay.id
-            })
-            .collect()
+                parked.push(page.overlay.id);
+                slot.owner = 0;
+            }
+        }
+        parked
     }
 
     #[must_use]
@@ -336,11 +338,16 @@ impl RemoteOverlays {
 /// What the model changed about a slot a viewer holds, for the core to carry out, in order.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum RemoteOverlayChange {
-    /// A program overlay closed: the presenter takes its surface down and the job is cancelled.
-    Closed { session: Uuid, job: String },
-    /// A page closed here: the presenter takes it down when it was `shown` there (a parked page is shown nowhere), and
+    /// A program overlay closed: its `owner` takes its surface down and the job is cancelled.
+    Closed { session: Uuid, job: String, owner: i64 },
+    /// A page closed here: its `owner` takes it down when it was `shown` there (a parked page is shown nowhere), and
     /// its outcome is dismissed unless it was answered.
-    PageClosed { session: Uuid, page: Uuid, shown: bool },
+    PageClosed {
+        session: Uuid,
+        page: Uuid,
+        shown: bool,
+        owner: i64,
+    },
     /// A page's visibility was asked for (upstream's `sendRemotePageCommand` from `setOverlaysHidden`).
     PageCommand {
         session: Uuid,
@@ -456,18 +463,22 @@ impl AppStore {
         let Some(slot) = found.remote_overlays.slot(pane) else {
             return false;
         };
-        let job = slot.job.clone();
+        let (job, owner) = (slot.job.clone(), slot.owner);
         if let Some(page) = &slot.page {
             let shown = !page.parked;
             if let Some(page) = self.end_remote_page(session, &job) {
-                self.remote_overlay_changes
-                    .push(RemoteOverlayChange::PageClosed { session, page, shown });
+                self.remote_overlay_changes.push(RemoteOverlayChange::PageClosed {
+                    session,
+                    page,
+                    shown,
+                    owner,
+                });
             }
             return true;
         }
         self.tracking_remote_slots(session, |overlays| overlays.surface_gone(&job));
         self.remote_overlay_changes
-            .push(RemoteOverlayChange::Closed { session, job });
+            .push(RemoteOverlayChange::Closed { session, job, owner });
         true
     }
 
@@ -616,14 +627,15 @@ impl AppStore {
         }
     }
 
-    /// The viewer showing `session`'s program overlays is gone or gave them up: each program slot's surface counts as
-    /// gone. The program jobs are returned, for the caller to cancel the unclaimed ones.
-    pub fn remote_overlay_surfaces_gone(&mut self, session: Uuid) -> Vec<String> {
+    /// Viewer `owner` is gone or gave up the program overlays it showed for `session`: each of their slots' surface
+    /// counts as gone (upstream's `remoteOverlayOwnerLost`). Their jobs are returned, for the caller to cancel the
+    /// unclaimed ones.
+    pub fn remote_overlay_surfaces_gone(&mut self, session: Uuid, owner: i64) -> Vec<String> {
         self.tracking_remote_slots(session, |overlays| {
             let jobs: Vec<String> = overlays
                 .slots()
                 .iter()
-                .filter(|slot| slot.page.is_none())
+                .filter(|slot| slot.page.is_none() && slot.owner == owner)
                 .map(|slot| slot.job.clone())
                 .collect();
             for job in &jobs {
@@ -634,21 +646,20 @@ impl AppStore {
         .unwrap_or_default()
     }
 
-    /// The held program under `job` was offered to the overlays' holder of generation `owner`: its slot is held for that
-    /// viewer, and for its surface after the program ends when the request asked to `wait`.
+    /// The held program under `job` was offered to viewer `owner`: its slot is held for that viewer, and for its surface after the program ends when the request asked to `wait`.
     pub(crate) fn offer_remote_overlay(&mut self, session: Uuid, job: &str, owner: i64, wait: bool) {
         if let Some(found) = self.session_mut(session) {
             found.remote_overlays.offer(job, owner, wait);
         }
     }
 
-    /// The viewer showing `session`'s pages is gone or gave them up: each page it showed is parked for the next one.
-    /// The pages parked now are returned, for the caller to shut their channels.
-    pub fn park_remote_pages(&mut self, session: Uuid) -> Vec<Uuid> {
+    /// Viewer `owner` is gone or gave up the pages it showed for `session`: each is parked for the next viewer. The
+    /// pages parked now are returned, for the caller to shut their channels.
+    pub fn park_remote_pages(&mut self, session: Uuid, owner: i64) -> Vec<Uuid> {
         let Some(found) = self.session_mut(session) else {
             return Vec::new();
         };
-        let pages = found.remote_overlays.park_pages();
+        let pages = found.remote_overlays.park_pages(owner);
         if !pages.is_empty() {
             self.schedule_tree_changed();
         }
@@ -674,7 +685,7 @@ impl AppStore {
         parked
     }
 
-    /// Hands the parked page under `job` to the pages' holder of generation `owner` under a fresh claim `token`; `None`
+    /// Hands the parked page under `job` to viewer `owner` under a fresh claim `token`; `None`
     /// when no parked page is held there, else what follows its request.
     pub(crate) fn hand_on_remote_page(
         &mut self,

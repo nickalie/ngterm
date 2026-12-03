@@ -126,9 +126,9 @@ def test_an_ask_from_an_attached_pane_shows_on_the_viewer(remote_origin, remote_
 )
 @pytest.mark.covers("ask.open", "ask.cancel", "session.split", "field:tree.session.ask")
 def test_an_ask_from_an_attached_pane_while_a_new_split_on_the_origin_leads(remote_origin, remote_viewer, style):
-    """A split made on the origin leads there while the first pane follows the viewer. A headless origin still hands
-    the ask over, a terminal or a GUI one, from either pane; a desktop origin keeps it, since the session's panes do
-    not all follow (upstream rule)."""
+    """A split made on the origin leads there while the first pane follows the viewer. The session-wide ask, a
+    terminal or a GUI one, from either pane, goes to the viewer, since it follows the primary pane's lead (upstream's
+    #1012), on a desktop origin as on a headless one."""
     origin = Ctl(remote_origin.instance)
     home = remote_origin.instance.home
     before = set(session_ids(origin.tree()))
@@ -148,13 +148,10 @@ def test_an_ask_from_an_attached_pane_while_a_new_split_on_the_origin_leads(remo
     origin.wait_tree(split_leads)
     for pane in ("left", "right"):
         ask = _ask_from_the_pane(remote_origin, origin, sid, home, style=style, pane=pane)
-        if remote_origin.kind == "headless":
-            assert ask.get("remote") is True, f"a headless origin keeps the ask from the {pane} pane: {ask}"
-            remote_viewer.wait_tree(
-                lambda tree, ask=ask: find_session(tree, local).get("ask") == {"id": ask["id"], "replica": True}
-            )
-        else:
-            assert "remote" not in ask, f"a desktop origin with a leading split draws the ask itself: {ask}"
+        assert ask.get("remote") is True, f"the primary pane follows, so the ask from the {pane} pane goes over: {ask}"
+        remote_viewer.wait_tree(
+            lambda tree, ask=ask: find_session(tree, local).get("ask") == {"id": ask["id"], "replica": True}
+        )
         assert_ok(origin.request("ask.cancel", ask["id"]))
         assert _answer(home) == {"result": "cancelled"}
         remote_viewer.wait_tree(lambda tree: "ask" not in find_session(tree, local))

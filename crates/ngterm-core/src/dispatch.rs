@@ -700,6 +700,7 @@ impl Core {
         let tree_changed = self.events.record(events);
         self.follow_remote_rows(rows);
         self.sync_remote_windows();
+        self.report_origin_leads();
         self.run_hooks();
         self.refresh_catalog();
         self.record_pending_closes();
