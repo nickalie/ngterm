@@ -521,12 +521,29 @@ fn a_copy_whose_terminal_went_away_ends_through_the_sink(cx: &mut TestAppContext
     let seen = Rc::clone(&ended);
     f.shared()
         .set_paste_sink(Rc::new(move |copy, notice| seen.borrow_mut().push((copy, notice))));
-    let Fixture { terminal, view, cx, .. } = f;
+    let Fixture {
+        terminal,
+        view,
+        cx,
+        events,
+        ..
+    } = f;
     let weak = terminal.downgrade();
     let paths = ExternalPaths(vec![file].into());
-    // the drop and the teardown in one update: the copy is still running when the terminal goes
-    cx.update(move |window, cx| {
-        view.update(cx, |view, cx| view.dropped(&paths, cx));
+    // no run until parked between the drop and the teardown: the copy is still running when the terminal goes
+    cx.update(|_, cx| view.update(cx, |view, cx| view.dropped(&paths, cx)));
+    let copying = events
+        .borrow()
+        .iter()
+        .find_map(|event| match event {
+            TerminalEvent::Paste {
+                copy,
+                notice: PasteNotice::Copying { .. },
+            } => Some(*copy),
+            _ => None,
+        })
+        .expect("the drop started a copy");
+    cx.update(move |window, _| {
         window.remove_window();
         drop((terminal, view));
     });
@@ -539,7 +556,7 @@ fn a_copy_whose_terminal_went_away_ends_through_the_sink(cx: &mut TestAppContext
         std::thread::yield_now();
     }
     assert!(
-        matches!(ended.borrow().as_slice(), [(_, PasteNotice::Done)]),
+        matches!(ended.borrow().as_slice(), [(copy, PasteNotice::Done)] if *copy == copying),
         "{:?}",
         ended.borrow()
     );

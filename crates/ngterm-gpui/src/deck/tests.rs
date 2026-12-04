@@ -1818,6 +1818,31 @@ fn install_hud(h: &mut Harness<'_>) {
     h.state.core.set_cell_estimator(crate::hud::cell_estimator(text));
 }
 
+/// Asserts that the paste sink of `shared` closes a copy's progress panel over `session`'s row.
+fn assert_the_paste_sink_ends_a_copy(h: &mut Harness<'_>, session: Uuid, shared: &Shared) {
+    install_hud(h);
+    let copying = ngterm_core::paste_transfer::PasteNotice::Copying {
+        host: "me@box".to_owned(),
+    };
+    assert!(h.state.core.paste_notice(session, 9, &copying));
+    assert!(h.session(session).overlay.hud_active(), "the copy's panel opens");
+    let sink = shared.paste_sink().expect("the terminal has a paste sink");
+    sink(9, ngterm_core::paste_transfer::PasteNotice::Done);
+    h.turn();
+    assert!(!h.session(session).overlay.hud_active(), "the sink closes the panel");
+}
+
+#[gpui_kit::test]
+fn a_pane_terminal_ends_a_copy_through_its_paste_sink(cx: &mut TestAppContext) {
+    let (library, window, ids) = three_sessions();
+    let mut h = harness(cx, core_of(library), window);
+    let session = ids[0];
+    h.until("the pane to start", |h| h.realized(session, StatusPane::Left));
+    let token = h.token(session, StatusPane::Left);
+    let shared = h.shared(session, &token);
+    assert_the_paste_sink_ends_a_copy(&mut h, session, &shared);
+}
+
 fn hud_generation(h: &mut Harness<'_>, session: Uuid) -> Option<u64> {
     h.deck.read_with(h.cx, |deck, _| {
         deck.page(session)

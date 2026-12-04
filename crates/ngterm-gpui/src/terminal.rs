@@ -670,6 +670,11 @@ impl Shared {
         *self.paste_sink.borrow_mut() = Some(sink);
     }
 
+    #[cfg(test)]
+    pub(crate) fn paste_sink(&self) -> Option<PasteSink> {
+        self.paste_sink.borrow().clone()
+    }
+
     /// Marks the pane covered while another machine leads its live session, or not.
     pub fn set_lead_covered(&self, covered: bool) {
         self.lead_covered.set(covered);

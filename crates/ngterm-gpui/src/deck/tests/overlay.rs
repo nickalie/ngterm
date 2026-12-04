@@ -284,6 +284,28 @@ fn a_held_program_waits_for_a_key_before_its_overlay_closes(cx: &mut TestAppCont
     h.until("the key to close it", |h| !h.session(session).overlay.active);
 }
 
+#[gpui_kit::test]
+fn a_pane_overlay_terminal_ends_a_copy_through_its_paste_sink(cx: &mut TestAppContext) {
+    let (mut h, session, _) = overlay_harness(cx);
+    h.dispatch(Command::Session(SessionCmd::OverlayOpen), session, |args| {
+        args.command = Some("exec cat".to_owned());
+        args.pane = Some("left".to_owned());
+    });
+    h.turn();
+    let (generation, ..) = pane_overlays(&mut h, session)[0];
+    let shared = h.deck.read_with(h.cx, |deck, _| {
+        Rc::clone(
+            deck.page(session)
+                .unwrap()
+                .overlays()
+                .pane(generation)
+                .unwrap()
+                .shared(),
+        )
+    });
+    super::assert_the_paste_sink_ends_a_copy(&mut h, session, &shared);
+}
+
 /// A 4x2 opaque PNG at `path`.
 fn write_png(path: &Path) {
     let image = image::RgbaImage::from_pixel(4, 2, image::Rgba([200, 40, 40, 255]));
