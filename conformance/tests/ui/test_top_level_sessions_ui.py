@@ -5,10 +5,11 @@ offers "Focus Top-Level Sessions"; File ▸ New Top-Level Session, the palette r
 `new_root_session` create one. A drop into the top edge of the first workspace row also makes a session top-level, and
 a top-level parent's companion is one level in. In a server window, New Top-Level Session and Move to go to the server
 (a real `ngterm-headless` behind the harness's sshd, so only the Rust build runs that case). The cases are upstream's
-`ControlSidebarStatusUITests`, `ReorderUITests`, `KeymapUITests`, `PaletteCatalogTests` and
-`AppActions+RemoteCatalogTests` ones, read back through the tree. Every test on the shared instance closes the sessions
-and deletes the workspaces it made."""
+`ControlSidebarStatusUITests`, `ReorderUITests`, `WorkspaceSidebarTests`, `KeymapUITests`, `PaletteCatalogTests`
+and `AppActions+RemoteCatalogTests` ones, read back through the tree. Every test on the shared instance closes the
+sessions and deletes the workspaces it made."""
 
+import re
 from collections import Counter
 
 import pytest
@@ -245,7 +246,8 @@ def test_a_companion_of_a_top_level_parent_is_one_level_in(ctl, ui):
 
 @pytest.mark.covers("ui:session-row", "ui:workspace-row", "session.move", "behavior:sidebar.drag-reorder")
 def test_a_session_dropped_into_the_gap_above_the_first_workspace_row_becomes_the_last_top_level_session(ctl, ui):
-    """`ReorderUITests` / `SidebarDrop.isRootGap`: the top edge of the first workspace row is the root's gap."""
+    """`WorkspaceSidebarTests.testASessionDroppedInTheGapAboveTheFirstWorkspaceRowLandsLastInTheRoot` /
+    `SidebarDrop.isRootGap`: the top edge of the first workspace row is the root's gap."""
     root = _root(ctl.tree())["id"]
     wid = _workspace(ctl, "ui-root-gap")
     made = []
@@ -269,7 +271,8 @@ def test_the_command_palettes_new_top_level_session_row_creates_one(launch, ui_f
     assert _root_ids(ctl.tree()) == []
     ui.press("ctrl+shift+p")
     ui.set_text(ui.find("command-palette", role="text-field"), "New Top-Level Session")
-    wait_until(lambda: "name='New Top-Level Session'" in ui.tree_dump(), timeout=ui.timeout)
+    # the blank query lists the row too, below New Session, so only the filtered list puts it first
+    wait_until(lambda: _first_palette_row_reads(ui, "New Top-Level Session"), timeout=ui.timeout)
     ui.press("return")
     ui.absent("command-palette")
     tree = ctl.wait_tree(lambda tree: len(_root_ids(tree)) == 1)
@@ -292,6 +295,12 @@ def test_view_focus_top_level_sessions_while_a_top_level_session_is_selected(ctl
     finally:
         ctl.request("workspace.focus", "root", mode="off")
         _close_root_sessions(ctl, made)
+
+
+def _first_palette_row_reads(ui, title):
+    """The builds give a catalog row different ids (the command's, the title), so this reads the row by place."""
+    rows = re.findall(r"^(palette-item-[^(]+)\(", ui.tree_dump(), re.MULTILINE)
+    return bool(rows) and ui.texts(rows[0])[:1] == [title]
 
 
 def _remote_connected(viewer, window):
