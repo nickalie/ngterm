@@ -22,8 +22,10 @@ import pytest
 from agterm_conformance.match import assert_ok, find_session
 from agterm_conformance.plugin import Ctl
 from agterm_conformance.remote_origin import ssh_bound_request
+from agterm_conformance.wait import wait_until
 
 WINDOWS = sys.platform == "win32"
+OVER_SSH = 30.0
 CHORDS = ("escape", "shift+tab", "ctrl+c") + (() if sys.platform == "darwin" else ("alt+v",))
 PROBE = r"""
 import os, re
@@ -170,8 +172,8 @@ def test_a_viewer_of_a_posix_origin_takes_the_lead_back_and_its_keys_reach_the_p
     remote_origin, remote_viewer, ui_for
 ):
     """The origin's own client takes the lead: the viewer's pane is covered. Take Lead (`session.lead` on the viewer)
-    clears the cover. After a lost connection the pane attaches again behind a cover, as the origin's client leads
-    again, and a key press takes it back. Each time the keys reach the program in the Kitty encodings it asked for:
+    clears the cover. After a lost connection the pane attaches again leading, as nobody used it during the drop
+    (#1072); when the origin's client takes the lead again, a key press takes it back. Each time the keys reach the program in the Kitty encodings it asked for:
     only a Windows origin's pseudoconsole needs the legacy ones, and its role reports take the attach bridge too."""
     origin = Ctl(remote_origin.instance)
     probe = remote_origin.instance.home / "keys_probe.py"
@@ -201,7 +203,14 @@ def test_a_viewer_of_a_posix_origin_takes_the_lead_back_and_its_keys_reach_the_p
         forms = _pressed(ui, origin, sid, 0)
         assert forms == dict.fromkeys(CHORDS, "kitty"), assert_ok(origin.request("session.text", sid, all=True))["text"]
 
+        proxy = remote_origin.proxy
+        links, opened = proxy.connections(), proxy.opened()
         remote_origin.sever()
+        wait_until(lambda: proxy.opened() >= opened + links and proxy.connections() >= links, timeout=OVER_SSH)
+        # #1072: nobody used the pane during the drop, so the reconnect takes the lead back
+        remote_viewer.wait_tree(lambda tree: _lead(tree, local) == "leader")
+        ui.absent(cover)
+        assert_ok(origin.request("session.lead", sid))
         remote_viewer.wait_tree(lambda tree: _lead(tree, local) == "follower")
         ui.find(cover)
         ui.press("x")
