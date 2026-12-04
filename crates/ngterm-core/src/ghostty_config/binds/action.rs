@@ -341,8 +341,9 @@ impl Action {
     }
 
     /// Whether `performBindingAction` and a frontend perform it on every terminal: `ignore`, `end_key_sequence`,
-    /// `reset`, `select_all`, the font size, scroll and toggle actions, `text:` (also when it does not decode) and the
-    /// `csi:` and `esc:` bytes. A `performable:` binding with one of them never lets its key through.
+    /// `reset`, `select_all`, the font size actions, the scroll actions except `scroll_to_selection`, `jump_to_prompt`,
+    /// `toggle_mouse_reporting`, `toggle_readonly`, `text:` (also when it does not decode) and the `csi:` and `esc:`
+    /// bytes. A `performable:` binding with one of them never lets its key through.
     #[must_use]
     pub fn always_performs(&self) -> bool {
         matches!(
