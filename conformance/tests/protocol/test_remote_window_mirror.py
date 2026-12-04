@@ -603,6 +603,47 @@ def test_a_companion_moved_under_another_session_in_a_remote_window_moves_on_the
     _settled(viewer, window, origin, lambda tree, _: not {*made} & {*session_ids(tree)})
 
 
+@pytest.mark.since("0.44.0")
+@pytest.mark.covers("cli:session move", "session.companion.promote", "field:tree.session.parent")
+def test_a_companion_made_top_level_in_a_remote_window_becomes_top_level_on_the_server(
+    adapter, remote_origin, remote_viewer, mirror
+):
+    """`session move --top-level` in a remote window (#1073): the server promotes its companion, by default right
+    after its group and with `--before` before the anchor, and the window shows it there once the catalog brings
+    it."""
+    origin, viewer = Ctl(remote_origin.instance), remote_viewer
+    window, _ = mirror
+    cli = _cli(adapter, viewer, window)
+    made = []
+    try:
+        made.append(_made(_on_server(cli, "session", "new", "--window", window, "--name", "group", "--no-select",
+                                     "--json")))
+        parent = made[0]
+        for _ in range(2):
+            made.append(_made(_on_server(cli, "session", "new", "--parent", parent, "--no-select", "--json")))
+        made.append(_made(_on_server(cli, "session", "new", "--window", window, "--name", "after", "--no-select",
+                                     "--json")))
+        _, first, second, after = made
+        _settled(viewer, window, origin, lambda tree, served: {*made} <= {*session_ids(tree)} & {*session_ids(served)})
+
+        for mover, placement, order in (
+            (first, (), [parent, second, first, after]),
+            (second, ("--before", parent), [second, parent, first, after]),
+        ):
+            _done(_on_server(cli, "session", "move", "--target", mover, "--top-level", *placement,
+                             "--window", window))
+            tree = _settled(
+                viewer, window, origin,
+                lambda tree, served, mover=mover: "parent" not in find_session(served, mover)
+                and "parent" not in find_session(tree, mover),
+            )
+            for served in (origin.tree(), tree):
+                assert [sid for sid in session_ids(served) if sid in made] == order
+    finally:
+        _close_on_origin(origin, *reversed(made))
+    _settled(viewer, window, origin, lambda tree, _: not {*made} & {*session_ids(tree)})
+
+
 @pytest.mark.covers("cli:session duplicate", "session.companion.duplicate", "live.attach.group")
 def test_the_still_local_commands_are_refused_in_a_remote_window_and_change_nothing(
     adapter, remote_origin, remote_viewer, mirror

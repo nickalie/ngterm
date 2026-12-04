@@ -1,6 +1,7 @@
 """A companion moved under another top-level session from the sidebar, as a user does it (upstream's #1014 and #1081):
 a drag into another group, the companion row menu's Move Under, and the reveal of a selected companion moved under a
-folded parent. The gestures are upstream's `SidebarDropTests` and `WorkspaceSidebarCompanionsTests` cases, read back
+folded parent; and a session that becomes a companion and back (#1073): a top-level row dropped on the center of
+another nests, a companion dropped on a workspace row or before a top-level row, or picked in Move to, is promoted. The gestures are upstream's `SidebarDropTests` and `WorkspaceSidebarCompanionsTests` cases, read back
 through the tree. A companion row is labelled `companion` (test_sidebar_rows.py), so a test finds it by its place
 under its parent's row. Every test deletes the workspaces it made."""
 
@@ -212,3 +213,103 @@ def test_a_selected_companion_moved_under_a_folded_parent_is_revealed_there(ctl,
         assert find_session(tree, folded).get("collapsed") is True
     finally:
         ctl.request("workspace.delete", wid)
+
+
+CENTER = (0.5, 0.5)
+
+
+def _workspace_row(ui, name):
+    return wait_until(lambda: next((row for row in ui.all("workspace-row") if ui.text(row) == name), None),
+                      timeout=ui.timeout)
+
+
+def _order(tree, wid):
+    return [node["id"] for node in sessions(tree, wid)]
+
+
+@pytest.mark.since("0.44.0")
+@pytest.mark.covers("ui:session-row", "ui:workspace-row", "session.companion.promote", "behavior:sidebar.drag-reorder")
+def test_a_companion_dragged_onto_a_workspace_row_becomes_a_top_level_session_there(ctl, ui):
+    """`WorkspaceSidebarCompanionsTests.testACompanionDroppedInATopLevelGapOrOnAWorkspaceRowBecomesTopLevelThere`, its
+    workspace row: the companion is appended to that workspace's top-level sessions."""
+    one, two = _workspace(ctl, "ui-promote-one"), _workspace(ctl, "ui-promote-two")
+    try:
+        parent = _top_level(ctl, one, "ui-pr-parent")
+        mover = _companion(ctl, parent, "ui-pr-mover")
+        resident = _top_level(ctl, two, "ui-pr-resident")
+        _row(ui, "ui-pr-resident")
+        _select(ctl, ui, _companion_row(ui, "ui-pr-parent"), mover)
+        ui.drag(_companion_row(ui, "ui-pr-parent"), _workspace_row(ui, "ui-promote-two"), dst_offset=CENTER,
+                **ROW_DRAG)
+        tree = ctl.wait_tree(lambda tree: "parent" not in find_session(tree, mover))
+        assert _order(tree, two) == [resident, mover]
+        assert _companions(tree, parent) == []
+    finally:
+        ctl.request("workspace.delete", one)
+        ctl.request("workspace.delete", two)
+
+
+@pytest.mark.since("0.44.0")
+@pytest.mark.covers("ui:session-row", "session.companion.promote", "behavior:sidebar.drag-reorder")
+def test_a_companion_dragged_into_the_gap_before_a_top_level_row_becomes_top_level_before_it(ctl, ui):
+    """`WorkspaceSidebarCompanionsTests.testACompanionDroppedInATopLevelGapOrOnAWorkspaceRowBecomesTopLevelThere`, its
+    gap: the upper half of a top-level row takes the slot before it."""
+    wid = _workspace(ctl, "ui-promote-gap")
+    try:
+        parent = _top_level(ctl, wid, "ui-pg-parent")
+        mover = _companion(ctl, parent, "ui-pg-mover")
+        sibling = _companion(ctl, parent, "ui-pg-sibling")
+        after = _top_level(ctl, wid, "ui-pg-after")
+        _shown(ui, "ui-pg-parent", 2)
+        _row(ui, "ui-pg-after")
+        _select(ctl, ui, _companion_row(ui, "ui-pg-parent"), mover)
+        ui.drag(_companion_row(ui, "ui-pg-parent"), _row(ui, "ui-pg-after"), dst_offset=UPPER_HALF, **ROW_DRAG)
+        tree = ctl.wait_tree(lambda tree: "parent" not in find_session(tree, mover))
+        assert _order(tree, wid) == [parent, sibling, mover, after]
+    finally:
+        ctl.request("workspace.delete", wid)
+
+
+@pytest.mark.since("0.44.0")
+@pytest.mark.covers("ui:session-row", "session.companion.move", "behavior:sidebar.drag-reorder")
+def test_a_top_level_session_dragged_onto_the_center_of_another_becomes_its_first_companion_with_its_group(ctl, ui):
+    """`WorkspaceSidebarCompanionsTests.testATopLevelSessionDroppedOnAnotherTopLevelRowBecomesItsFirstCompanionWithItsGroup`."""
+    wid = _workspace(ctl, "ui-nest")
+    try:
+        mover = _top_level(ctl, wid, "ui-nest-mover")
+        follower = _companion(ctl, mover, "ui-nest-follower")
+        target = _top_level(ctl, wid, "ui-nest-target")
+        resident = _companion(ctl, target, "ui-nest-resident")
+        _shown(ui, "ui-nest-target", 1)
+        _select(ctl, ui, _row(ui, "ui-nest-mover"), mover)
+        ui.drag(_row(ui, "ui-nest-mover"), _row(ui, "ui-nest-target"), dst_offset=CENTER, **ROW_DRAG)
+        tree = ctl.wait_tree(lambda tree: find_session(tree, mover).get("parent") == target)
+        assert _companions(tree, target) == [mover, follower, resident]
+        assert _order(tree, wid) == [target, mover, follower, resident]
+    finally:
+        ctl.request("workspace.delete", wid)
+
+
+@pytest.mark.since("0.44.0")
+@pytest.mark.covers("ui:session-row", "session.companion.promote", "behavior:sidebar.row-context-menu")
+def test_move_to_on_a_companion_lists_the_workspaces_and_makes_it_top_level_there(ctl, ui):
+    """`WorkspaceSidebarCompanionsTests.testMoveToOnACompanionListsEveryWorkspaceAndMakesItTopLevelThere`: beside Move
+    Under, Move to lists every workspace, its own too, and the pick appends the companion there."""
+    one, two = _workspace(ctl, "ui-mt-one"), _workspace(ctl, "ui-mt-two")
+    try:
+        parent = _top_level(ctl, one, "ui-mt-parent")
+        mover = _companion(ctl, parent, "ui-mt-mover")
+        _top_level(ctl, one, "ui-mt-near")
+        _row(ui, "ui-mt-near")
+        _workspace_row(ui, "ui-mt-two")
+        ui.mouse_click(_companion_row(ui, "ui-mt-parent"), button="right")
+        ui.menu_item("Move Under")
+        ui.hover(ui.menu_item("Move to"))
+        ui.menu_item("ui-mt-one")
+        ui.click(ui.menu_item("ui-mt-two"))
+        tree = ctl.wait_tree(lambda tree: "parent" not in find_session(tree, mover))
+        assert _order(tree, two) == [mover]
+        assert _companions(tree, parent) == []
+    finally:
+        ctl.request("workspace.delete", one)
+        ctl.request("workspace.delete", two)

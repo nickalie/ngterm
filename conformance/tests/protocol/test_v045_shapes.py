@@ -261,6 +261,73 @@ def test_a_promotion_checks_its_arguments_first(ctl, args, error):
         _close(ctl, parent)
 
 
+def _group_workspace(ctl, name):
+    """A workspace of its own holding top-level sessions first and second, and companion of first."""
+    wid = assert_ok(ctl.request("workspace.new", name=name))["id"]
+    first, second = _new(ctl, workspace=wid), _new(ctl, workspace=wid)
+    return wid, first, second, _companion(ctl, first)
+
+
+@pytest.mark.since("0.44.0")
+@pytest.mark.covers("session.companion.promote", "field:tree.session.parent")
+@pytest.mark.parametrize(
+    ("placement", "order"),
+    [
+        pytest.param({}, ["first", "companion", "second"], id="after-its-group"),
+        pytest.param({"after": "second"}, ["first", "second", "companion"], id="after-an-anchor"),
+        pytest.param({"before": "first"}, ["companion", "first", "second"], id="before-an-anchor"),
+        pytest.param({"workspace": "wid"}, ["first", "second", "companion"], id="in-a-workspace"),
+    ],
+)
+def test_a_promoted_companion_lands_where_its_placement_says(ctl, placement, order):
+    """Upstream's `companionPromoteRoutesItsPlacement`: with no placement right after its former group, else beside
+    the anchor's whole group or appended to the workspace; the answer is its id."""
+    wid, first, second, companion = _group_workspace(ctl, "promote-placement")
+    ids = {"wid": wid, "first": first, "second": second, "companion": companion}
+    try:
+        args = {key: ids[value] for key, value in placement.items()}
+        result = assert_ok(ctl.request("session.companion.promote", companion, **args))
+        assert result["id"] == companion
+        tree = ctl.tree()
+        assert_absent(find_session(tree, companion), "parent")
+        assert session_ids(tree, wid) == [ids[name] for name in order]
+    finally:
+        ctl.request("workspace.delete", wid)
+
+
+@pytest.mark.since("0.44.0")
+@pytest.mark.covers("session.companion.promote")
+def test_a_promotion_refuses_a_top_level_target_and_its_own_anchor(ctl):
+    wid, first, second, companion = _group_workspace(ctl, "promote-refusals")
+    try:
+        assert_error(ctl.request("session.companion.promote", first), "not a companion")
+        assert_error(ctl.request("session.companion.promote", companion, after=companion),
+                     "a session cannot be placed beside itself")
+        assert_error(ctl.request("session.companion.promote", companion, workspace=NEVER_ISSUED))
+        tree = ctl.tree()
+        assert session_ids(tree, wid) == [first, companion, second]
+        assert find_session(tree, companion)["parent"] == first
+    finally:
+        ctl.request("workspace.delete", wid)
+
+
+@pytest.mark.since("0.44.0")
+@pytest.mark.covers("session.companion.move", "field:tree.session.parent")
+def test_a_top_level_session_moves_under_another_with_its_companions(ctl):
+    """Upstream's `testMoveCompanionTakesATopLevelSessionWithItsCompanions`: the session and its companions all join
+    the new parent's group, after its own companions."""
+    wid, first, second, companion = _group_workspace(ctl, "nest-top-level")
+    resident = _companion(ctl, second)
+    try:
+        result = assert_ok(ctl.request("session.companion.move", first, parent=second))
+        assert_subset(result, {"id": first, "parent": second})
+        tree = ctl.tree()
+        assert session_ids(tree, wid) == [second, resident, first, companion]
+        assert _companions_of(ctl, second) == [resident, first, companion]
+    finally:
+        ctl.request("workspace.delete", wid)
+
+
 # -- the surface commands
 
 

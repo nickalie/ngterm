@@ -176,3 +176,31 @@ def test_session_move_top_level_refuses_conflicting_options(cli, extra, message)
 def test_session_paste_text_refuses_before_sending(cli):
     _usage(cli("session", "paste", "--pane-id", "T"), "--pane-id requires --stdin")
     _usage(cli("session", "paste", "--stdin", input=""), "stdin is empty: nothing to paste")
+
+
+@pytest.mark.since("0.44.0")
+@pytest.mark.covers("cli:session move", "session.companion.promote", "session.companion.move")
+def test_session_move_top_level_promotes_and_parent_nests_a_top_level_session(cli, ctl):
+    """`session move --top-level` makes a companion top-level after its group, `--parent` takes a top-level session
+    with its companions, and a plain move of a companion names both forms."""
+    from agterm_conformance.match import assert_ok, find_session, session_ids
+
+    wid = assert_ok(ctl.request("workspace.new", name="cli-promote"))["id"]
+    try:
+        first, second = (assert_ok(ctl.request("session.new", workspace=wid, noSelect=True))["id"] for _ in range(2))
+        companion = assert_ok(ctl.request("session.companion.new", first, noSelect=True))["id"]
+        _refused(cli("session", "move", "--target", companion, "--after", second),
+                 "a companion moves only among its siblings; use --parent to move it under another session, "
+                 "or --top-level to make it a top-level session")
+        result = cli("session", "move", "--target", companion, "--top-level")
+        assert (result.returncode, result.stdout, result.stderr) == (0, "ok\n", ""), result.argv
+        assert "parent" not in find_session(ctl.tree(), companion)
+        assert session_ids(ctl.tree(), wid) == [first, companion, second]
+        _refused(cli("session", "move", "--target", first, "--top-level"), "not a companion")
+
+        result = cli("session", "move", "--target", first, "--parent", second, "--json")
+        assert (result.returncode, result.stderr) == (0, ""), result.argv
+        assert find_session(ctl.tree(), first)["parent"] == second
+        assert session_ids(ctl.tree(), wid) == [companion, second, first]
+    finally:
+        ctl.request("workspace.delete", wid)
