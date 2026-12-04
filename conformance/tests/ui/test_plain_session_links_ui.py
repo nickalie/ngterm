@@ -20,6 +20,7 @@ CTRL = 0xFFE3
 LINES = 80
 # a click this far right of the pane's edge lands inside the link, after the label's `api (`
 INTO_LINK = 120
+ROW_HALF = 16
 
 
 # Not a skipif marker: those run before `requires`, and `--must-pass` excuses only a skip for a lacking capability.
@@ -30,9 +31,10 @@ def _xtest_host():
 
 
 def _fill(ctl, ui, sid, line):
-    """Fills the pane of `sid` with `line` on every row, as plain text, and waits until the window draws it: the
-    click finds its link in the drawn frame, which comes after the text."""
-    drawn = _clicked_row(ui)
+    """Fills the new, blank pane of `sid` with `line` on every row, as plain text, and waits until the window draws
+    it: the click finds its link in the drawn frame, which comes after the text. The blank row first proves the
+    window shows this pane, and no frame between the two can show text in that row but the fill's own."""
+    wait_until(lambda: not _row_shows_text(ui))
     stem = f"fill-{os.urandom(4).hex()}"
     script = ctl.instance.root / f"{stem}.sh"
     script.write_text(
@@ -41,7 +43,7 @@ def _fill(ctl, ui, sid, line):
     )
     assert_ok(ctl.request("session.type", sid, text=f"sh {script}\n"))
     ctl.wait_text(sid, f"filled-{stem}")
-    wait_until(lambda: _clicked_row(ui) != drawn)
+    wait_until(lambda: _row_shows_text(ui))
 
 
 def _post(ui, *events):
@@ -65,13 +67,15 @@ def _click_point(ui):
     return right + 8 + INTO_LINK, wy + wh / 3
 
 
-def _clicked_row(ui):
-    """The pixels of the row a click lands on, from the pane's edge past the click."""
+def _row_shows_text(ui):
+    """Whether the row a click lands on, around the click and clear of the sidebar's divider, has more than its
+    background color. The crop is taller than a cell, so a row of text always has glyph pixels in it."""
     from PIL import Image
 
     x, y = _click_point(ui)
     image = Image.open(BytesIO(ui.screenshot())).convert("RGB")
-    return image.crop((int(x - INTO_LINK), int(y - 3), int(x + INTO_LINK), int(y + 3))).tobytes()
+    row = image.crop((int(x - INTO_LINK / 2), int(y - ROW_HALF), int(x + INTO_LINK), int(y + ROW_HALF)))
+    return row.getcolors(1) is None
 
 
 def _ctrl_click(ui):
@@ -120,17 +124,22 @@ def test_ctrl_click_on_a_plain_text_session_link_selects_its_session(ctl, ui, ta
 @pytest.mark.covers("session.new", "session.text", "session.type", "tree")
 def test_ctrl_click_on_an_agterm_session_link_in_a_local_pane_selects_nothing(ctl, ui):
     target = assert_ok(ctl.request("session.new", noSelect=True))["id"]
+    witness = assert_ok(ctl.request("session.new", noSelect=True))["id"]
     source = assert_ok(ctl.request("session.new"))["id"]
+    sessions = [source, target, witness]
     try:
         ctl.wait_mounted(source, "left")
         _fill(ctl, ui, source, f"api (agterm://session/{target}).")
         _ctrl_click(ui)
         _shot(ui, "agterm-link-local")
-        # the same click on the build's own link afterwards proves the first one arrived and was dropped
-        _fill(ctl, ui, source, f"api (ngterm://session/{target}).")
-        assert _active(ctl, source) and not _active(ctl, target)
+        # a click on the build's own link, handled after the first one, proves the first one arrived and was dropped
+        second = assert_ok(ctl.request("session.new"))["id"]
+        sessions.append(second)
+        ctl.wait_mounted(second, "left")
+        _fill(ctl, ui, second, f"api (ngterm://session/{witness}).")
         _ctrl_click(ui)
-        ctl.wait_tree(lambda tree: find_session(tree, target).get("active") is True)
+        ctl.wait_tree(lambda tree: find_session(tree, witness).get("active") is True)
+        assert not _active(ctl, target)
     finally:
-        ctl.request("session.close", source)
-        ctl.request("session.close", target)
+        for sid in sessions:
+            ctl.request("session.close", sid)
