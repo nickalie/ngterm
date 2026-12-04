@@ -143,6 +143,21 @@ impl Keyboard {
         self.tables.iter().map(|(name, _)| name.as_str())
     }
 
+    /// The binding `event` would fire, without firing it: the active key tables innermost first, then the root set;
+    /// `None` while a sequence is half typed or when nothing binds the key.
+    #[must_use]
+    pub fn binding<'b>(&self, binds: &'b Keybinds, event: &KeyEvent<'_>) -> Option<&'b Entry> {
+        if self.sequence.is_some() {
+            return None;
+        }
+        self.tables
+            .iter()
+            .rev()
+            .find_map(|(name, _)| binds.table(name)?.lookup(event))
+            .or_else(|| binds.set.lookup(event))
+            .map(|(_, entry)| entry)
+    }
+
     /// Routes a key: `keymap` first (ngterm's keymap; `Some` when it takes the key), then [`Keyboard::handle`].
     pub fn route<T>(
         &mut self,

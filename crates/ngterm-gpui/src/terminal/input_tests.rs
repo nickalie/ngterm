@@ -693,6 +693,36 @@ fn local_ctrl_v_still_reaches_the_program(cx: &mut TestAppContext) {
     assert!(!f.painted().contains("must-not-paste"));
 }
 
+/// The paste chords on a pane another machine leads refuse the paste with the covered text and keep the lead there,
+/// as upstream's Edit ▸ Paste does; any other key still takes the pane over.
+#[gpui_kit::test]
+#[cfg_attr(windows, ignore = "drives its pane with a POSIX sh script")]
+fn a_paste_chord_on_a_covered_pane_refuses_and_keeps_the_lead(cx: &mut TestAppContext) {
+    let script = "stty raw -echo; printf 'ready\\r\\n'; exec cat -v";
+    let mut f = fixture_host(cx, script, config(""), Some("remote".to_owned()));
+    f.cx.write_to_clipboard(ClipboardItem::new_string("never-pasted".into()));
+    f.focus();
+    let shared = f.view.read_with(f.cx, |view, _| Rc::clone(view.shared()));
+    let takeovers = Rc::new(std::cell::Cell::new(0));
+    let counted = Rc::clone(&takeovers);
+    shared.set_lead_covered(true);
+    shared.hold_keys(Some(Rc::new(move || counted.set(counted.get() + 1))));
+    for chord in ["ctrl-shift-v", "ctrl-v"] {
+        f.events.borrow_mut().clear();
+        f.type_keys(chord);
+        run_queued(&f.terminal, f.cx);
+        let refused = f.events.borrow().iter().any(|event| {
+            matches!(event, TerminalEvent::Paste { notice: ngterm_core::paste_transfer::PasteNotice::Failed(reason), .. }
+                if reason == super::paste::COVERED)
+        });
+        assert!(refused, "{chord}: {:?}", f.events.borrow());
+        assert_eq!(takeovers.get(), 0, "{chord} took the lead");
+    }
+    f.type_keys("a");
+    assert_eq!(takeovers.get(), 1, "another key takes the pane over");
+    assert!(!f.painted().contains("never-pasted"));
+}
+
 /// Ctrl+V on a remote pane copies an image-only clipboard to the origin and pastes the staged path as bracketed text,
 /// even with Kitty paste events on, so the program never asks this machine's clipboard for it; a read-only terminal
 /// sends nothing.

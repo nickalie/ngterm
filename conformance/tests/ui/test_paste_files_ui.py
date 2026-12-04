@@ -6,7 +6,8 @@ origin's copies.
 
 - `session.paste` replies once the paste is done or refused: a second paste while a copy still goes is refused with
   "a paste is still copying", and the copy's panel hides after 30 s, as upstream's progress panels do.
-- A pane another machine leads refuses a paste with upstream's covered text; a held exit takes it.
+- A pane another machine leads refuses a paste with upstream's covered text over the row, from `session.paste`, the
+  paste chord and a drop alike, and the lead stays where it is; a held exit takes a paste.
 
 The clipboard and the drag come from agterm_conformance/x11_transfer.py on the instance's own X display (Linux ui
 layer), so nothing reaches the desktop's clipboard or windows. A slow copy is the origin's `paste receive` stopped with
@@ -248,6 +249,24 @@ def test_a_copy_shows_its_panel_for_30s_and_refuses_a_second_paste(remote_origin
         _close(remote_viewer, origin, local, sid)
 
 
+def _scratch_lead(tree, local):
+    return next((s for s in find_session(tree, local)["surfaces"] if s["kind"] == "scratch"), {}).get("lead")
+
+
+def _cover_scratch(viewer, local):
+    """Shows the origin's scratch on the attached row, which the origin leads until the viewer takes it over."""
+    assert_ok(ssh_bound_request(viewer, "session.scratch", local, mode="on"))
+    viewer.wait_mounted(local, "scratch", timeout=OVER_SSH)
+    viewer.wait_tree(lambda tree: _scratch_lead(tree, local) == "follower", timeout=OVER_SSH)
+
+
+def _assert_refused_and_still_led(viewer, local):
+    """The covered text shows over the row, and the origin still leads the scratch."""
+    refused = f"Paste: {COVERED}"
+    wait_until(lambda: refused in _panels(viewer, local) or None, timeout=OVER_SSH)
+    assert _scratch_lead(viewer.tree(), local) == "follower"
+
+
 @pytest.mark.parametrize("remote_origin", [HEADLESS], indirect=True)
 @pytest.mark.covers("session.paste", "session.scratch")
 @pytest.mark.requires(
@@ -261,15 +280,47 @@ def test_a_paste_into_a_pane_another_machine_leads_is_refused_with_the_covered_t
     origin, sid, local = _attach(remote_origin, remote_viewer)
     spaced, _ = _files(tmp_path)
     try:
-        assert_ok(ssh_bound_request(remote_viewer, "session.scratch", local, mode="on"))
-        remote_viewer.wait_mounted(local, "scratch", timeout=OVER_SSH)
-
-        def follows(tree):
-            scratch = next((s for s in find_session(tree, local)["surfaces"] if s["kind"] == "scratch"), {})
-            return scratch.get("lead") == "follower"
-
-        remote_viewer.wait_tree(follows, timeout=OVER_SSH)
+        _cover_scratch(remote_viewer, local)
         with _clipboard(remote_viewer, tmp_path, {URI_LIST: uri_list([spaced])}):
             assert_error(remote_viewer.request("session.paste", local, pane="scratch"), COVERED)
+    finally:
+        _close(remote_viewer, origin, local, sid)
+
+
+@pytest.mark.parametrize("remote_origin", [HEADLESS], indirect=True)
+@pytest.mark.requires(
+    "private-clipboard",
+    reason="the test's clipboard owner would replace the clipboard the desktop shares with the user's session",
+)
+def test_the_paste_chord_on_a_pane_another_machine_leads_shows_the_covered_text_and_keeps_the_lead(
+    remote_origin, remote_viewer, ui_for, tmp_path
+):
+    """Upstream's Edit ▸ Paste on a covered pane: Linux's paste chord refuses there, and never takes the lead."""
+    origin, sid, local = _attach(remote_origin, remote_viewer)
+    ui = ui_for(remote_viewer)
+    spaced, _ = _files(tmp_path)
+    try:
+        _cover_scratch(remote_viewer, local)
+        ui.find(ui.ui_ids.expand("pane-lead-cover-{pane}", pane="scratch"))
+        with _clipboard(remote_viewer, tmp_path, {URI_LIST: uri_list([spaced])}):
+            ui.press("ctrl+shift+v")
+            _assert_refused_and_still_led(remote_viewer, local)
+    finally:
+        _close(remote_viewer, origin, local, sid)
+
+
+@pytest.mark.parametrize("remote_origin", [HEADLESS], indirect=True)
+def test_a_drop_on_a_pane_another_machine_leads_shows_the_covered_text_and_keeps_the_lead(
+    remote_origin, remote_viewer, ui_for, tmp_path
+):
+    """Upstream's performDragOperation on a covered pane: the drop is refused, and the lead does not change."""
+    origin, sid, local = _attach(remote_origin, remote_viewer)
+    ui = ui_for(remote_viewer)
+    spaced, _ = _files(tmp_path)
+    try:
+        _cover_scratch(remote_viewer, local)
+        left, top, width, height = ui.frame(ui.find(ui.ui_ids.expand("pane-lead-cover-{pane}", pane="scratch")))
+        drop_files(remote_viewer.instance.ui.display, int(left + width / 2), int(top + height / 2), [spaced])
+        _assert_refused_and_still_led(remote_viewer, local)
     finally:
         _close(remote_viewer, origin, local, sid)

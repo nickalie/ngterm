@@ -1011,6 +1011,42 @@ fn end_key_sequence_sends_the_queued_keys_before_a_chained_action() {
     );
 }
 
+/// What a key would fire, read without firing it: the innermost active table first, then the root set, and nothing
+/// while a sequence is half typed; the keyboard is left as it was.
+#[test]
+fn a_binding_is_read_without_firing_it() {
+    let leaf = |entry: Option<&Entry>| match entry {
+        Some(Entry::Leaf(leaf)) => Some(leaf.actions.clone()),
+        _ => None,
+    };
+    let binds = with_lines(&["vim/j=text:down", "ctrl+a>b=text:seq"]);
+    let mut keyboard = Keyboard::default();
+    let paste = latin('v', Mods::CTRL | Mods::SHIFT);
+    assert_eq!(
+        leaf(keyboard.binding(&binds, &paste)),
+        Some(vec![Action::PasteFromClipboard])
+    );
+    assert_eq!(keyboard.binding(&binds, &latin('j', Mods::empty())), None);
+    assert!(matches!(
+        keyboard.binding(&binds, &latin('a', Mods::CTRL)),
+        Some(Entry::Leader(_))
+    ));
+    keyboard.apply(&binds, &action("activate_key_table:vim"));
+    assert_eq!(
+        leaf(keyboard.binding(&binds, &latin('j', Mods::empty()))),
+        Some(vec![action("text:down")])
+    );
+    assert_eq!(
+        leaf(keyboard.binding(&binds, &paste)),
+        Some(vec![Action::PasteFromClipboard]),
+        "the root set below"
+    );
+    let mut terminal = Terminal::capable();
+    keyboard.handle(&binds, &latin('a', Mods::CTRL), &mut terminal);
+    assert_eq!(keyboard.binding(&binds, &paste), None, "a sequence is half typed");
+    assert!(keyboard.in_sequence() && terminal.performed.is_empty());
+}
+
 #[test]
 fn an_all_binding_applies_key_tables_to_this_keyboard_and_hands_them_on() {
     let binds = with_lines(&["vim/j=text:down", "all:ctrl+t=activate_key_table:vim"]);

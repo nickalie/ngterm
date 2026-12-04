@@ -25,7 +25,7 @@ use gpui_kit::{
     AnyWindowHandle, App, Bounds, Context, CursorHideMode, EntityInputHandler, FocusHandle, KeyUpEvent, Pixels,
     Subscription, UTF16Selection, WeakEntity, Window, point, px, size,
 };
-use ngterm_core::ghostty_config::binds::{Action, KeyEffect, Keyboard, Mods, Performer, Queued};
+use ngterm_core::ghostty_config::binds::{Action, Entry, KeyEffect, Keyboard, Mods, Performer, Queued};
 use ngterm_core::keymap::TypingSurface;
 use ngterm_term::{ClipboardLocation, Pane, SelectionText, Typing};
 
@@ -204,6 +204,13 @@ fn send(shared: &Shared, pane: &Pane, keys: impl IntoIterator<Item = KeyStroke>)
     }
 }
 
+/// Ctrl+V on a remote pane, which pastes this machine's clipboard where no binding takes it (upstream's remote paste).
+fn remote_ctrl_v(shared: &Shared, stroke: &KeyStroke) -> bool {
+    shared.spec.remote_host.is_some()
+        && stroke.mods & (Mods::CTRL | Mods::ALT | Mods::SHIFT | Mods::SUPER) == Mods::CTRL
+        && super::input::chord(stroke).is_some_and(|chord| chord.key == "v")
+}
+
 /// Typing follows the live `selection-clear-on-typing`, for a key and for committed text alike.
 fn set_typing(shared: &Shared, pane: &Pane) {
     pane.set_typing(Typing {
@@ -230,6 +237,11 @@ impl TerminalView {
         let keystroke = super::input::status_keystroke(stroke);
         self.terminal
             .update(cx, |_, cx| cx.emit(super::TerminalEvent::Keystroke(keystroke)));
+        // a paste on a covered pane is refused there and keeps the lead, as upstream's Edit ▸ Paste
+        if self.shared.lead_covered() && self.pastes(stroke) {
+            self.shared.queue(super::Effect::Paste(ClipboardLocation::Standard));
+            return true;
+        }
         // a lead cover's takeover and a held exit's close run instead of the program's key
         if self.shared.held_key() {
             return true;
@@ -258,11 +270,7 @@ impl TerminalView {
             Queued::Drop => queued.clear(),
         }
         match result.effect {
-            KeyEffect::Encode
-                if self.shared.spec.remote_host.is_some()
-                    && stroke.mods & (Mods::CTRL | Mods::ALT | Mods::SHIFT | Mods::SUPER) == Mods::CTRL
-                    && super::input::chord(stroke).is_some_and(|chord| chord.key == "v") =>
-            {
+            KeyEffect::Encode if remote_ctrl_v(&self.shared, stroke) => {
                 self.shared.queue(super::Effect::Paste(ClipboardLocation::Standard));
             }
             KeyEffect::Encode => send(&self.shared, &pane, [stroke.clone()]),
@@ -271,6 +279,21 @@ impl TerminalView {
         }
         cx.notify();
         true
+    }
+
+    /// Whether `stroke` pastes the clipboard: a binding to `paste_from_clipboard`, or an unbound Ctrl+V on a remote
+    /// pane.
+    fn pastes(&self, stroke: &KeyStroke) -> bool {
+        let config = self.shared.config();
+        match self
+            .keys
+            .keyboard
+            .binding(&config.keybinds, &stroke.input().binds_event())
+        {
+            Some(Entry::Leaf(leaf)) => leaf.actions.contains(&Action::PasteFromClipboard),
+            Some(Entry::Leader(_)) => false,
+            None => !self.keys.keyboard.in_sequence() && remote_ctrl_v(&self.shared, stroke),
+        }
     }
 
     /// Another terminal's `all:` binding changed every keyboard: the key tables, or `end_key_sequence` (this

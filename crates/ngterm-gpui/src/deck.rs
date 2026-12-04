@@ -804,7 +804,8 @@ impl Deck {
                     let cover = page.cover(pane.token())?;
                     let slot = page.plan.as_ref()?.slot_of(pane.token()).unwrap_or(Slot::Primary);
                     let handle = pane.focus_handle(cx);
-                    pane_lead::element(cover, slot, (self.look.background, self.look.foreground), &handle, None)
+                    let colors = (self.look.background, self.look.foreground);
+                    pane_lead::element(cover, slot, colors, (&handle, drop_into(&pane.terminal)), None)
                 });
                 crate::dashboard::CellParts {
                     index,
@@ -1322,7 +1323,8 @@ impl Deck {
             let handle = terminal.focus_handle(cx);
             let retry = retry_now(&self.env.poster, page.session, token);
             let colors = (self.look.background, self.look.foreground);
-            if let Some(cover) = pane_lead::element(cover, slot, colors, &handle, Some(retry)) {
+            let target = (&handle, drop_into(&terminal.terminal));
+            if let Some(cover) = pane_lead::element(cover, slot, colors, target, Some(retry)) {
                 element = element.child(cover, Place::Over(slot));
             }
         }
@@ -1820,6 +1822,14 @@ fn osc_background_changed(
     }
     let config = env.config_for(pane.effective_overlay().as_deref());
     pane.terminal.update(cx, |terminal, cx| terminal.set_config(config, cx));
+}
+
+/// What files dropped on a pane's cover do: `terminal`'s own drop.
+fn drop_into(terminal: &Entity<Terminal>) -> pane_lead::Dropped {
+    let terminal = terminal.downgrade();
+    Rc::new(move |paths, cx| {
+        let _ = terminal.update(cx, |terminal, cx| terminal.drop_paths(paths, cx));
+    })
 }
 
 /// What a click on the reconnecting card of the pane carrying `token` does: what a key press on it does.

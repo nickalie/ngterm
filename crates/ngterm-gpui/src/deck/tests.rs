@@ -144,9 +144,10 @@ fn the_look_carries_the_split_divider_color() {
 
 // MARK: - the deck in a window
 
-/// A loop that keeps what is posted for the test to run.
+/// A loop that keeps what is posted for the test to run; a delayed task runs at once unless the test holds them
+/// (`Some`), so a timed panel stays up for the test to read.
 #[derive(Default)]
-struct Posted(Mutex<Vec<MainTask<AppState>>>);
+struct Posted(Mutex<Vec<MainTask<AppState>>>, Mutex<Option<Vec<MainTask<AppState>>>>);
 
 impl MainLoop<AppState> for Posted {
     fn post(&self, task: MainTask<AppState>) -> Result<(), MainLoopClosed> {
@@ -155,6 +156,10 @@ impl MainLoop<AppState> for Posted {
     }
 
     fn post_after(&self, _: Duration, task: MainTask<AppState>) -> Result<(), MainLoopClosed> {
+        if let Some(held) = self.1.lock().unwrap().as_mut() {
+            held.push(task);
+            return Ok(());
+        }
         self.post(task)
     }
 }
@@ -924,9 +929,8 @@ fn live_core_on(library: WindowLibrary, resources: &Path, host: Arc<dyn SessionH
     core
 }
 
-#[gpui_kit::test]
-fn a_key_press_on_a_covered_pane_takes_it_over_in_a_fresh_terminal(cx: &mut TestAppContext) {
-    let resources = live_resources();
+/// A live pane another client leads, covered and holding its keys: its harness, session, token and terminal.
+fn covered_live_pane<'a>(cx: &'a mut TestAppContext, resources: &Path) -> (Harness<'a>, Uuid, String, Rc<Shared>) {
     let mut library = WindowLibrary::seeded("/home/u");
     let window = library.active_window_id().unwrap();
     let store = library.store_mut(window).unwrap();
@@ -934,7 +938,7 @@ fn a_key_press_on_a_covered_pane_takes_it_over_in_a_fresh_terminal(cx: &mut Test
     let workspace = store.workspaces()[0].id();
     store.add_session(workspace, NewSession::at_cwd("/srv"));
     store.select_session(Some(session));
-    let mut h = harness(cx, live_core(library, resources.path()), window);
+    let mut h = harness(cx, live_core(library, resources), window);
     h.until("the live pane to start", |h| h.realized(session, StatusPane::Left));
     let token = h.token(session, StatusPane::Left);
     let nonce = {
@@ -968,6 +972,13 @@ fn a_key_press_on_a_covered_pane_takes_it_over_in_a_fresh_terminal(cx: &mut Test
     assert!(cover.holds_keys && shared.holds_keys() && shared.lead_covered());
     assert!(h.focused(session, &token));
 
+    (h, session, token, shared)
+}
+
+#[gpui_kit::test]
+fn a_key_press_on_a_covered_pane_takes_it_over_in_a_fresh_terminal(cx: &mut TestAppContext) {
+    let resources = live_resources();
+    let (mut h, session, token, shared) = covered_live_pane(cx, resources.path());
     // a key press takes the pane over: the core asks for a fresh attach with the claim, which replaces the terminal
     h.cx.simulate_keystrokes("a");
     h.turn();
@@ -1007,6 +1018,42 @@ fn a_key_press_on_a_covered_pane_takes_it_over_in_a_fresh_terminal(cx: &mut Test
         Some("Taking over…"),
         "covered until the fresh attach reports"
     );
+}
+
+/// Runs `paste` on a pane another client leads: the covered text shows over the row, and the lead stays with the
+/// other client (upstream's Edit ▸ Paste and `performDragOperation`).
+fn assert_a_covered_pane_refuses(cx: &mut TestAppContext, paste: impl FnOnce(&mut VisualTestContext, &Path)) {
+    let resources = live_resources();
+    let (mut h, session, token, shared) = covered_live_pane(cx, resources.path());
+    install_hud(&mut h);
+    *h.posted.1.lock().unwrap() = Some(Vec::new());
+    paste(h.cx, resources.path());
+    let panel = |h: &Harness<'_>| h.session(session).overlay.effective_hud_spec().map(|spec| spec.message);
+    h.until("the paste to end", |h| panel(h).is_some());
+    assert_eq!(panel(&h), Some(format!("Paste: {}", crate::terminal::paste::COVERED)));
+    assert!(
+        h.state.core.take_pane_replacements().is_empty(),
+        "the paste took the lead"
+    );
+    assert!(shared.lead_covered() && !shared.is_torn_down());
+    assert_eq!(h.token(session, StatusPane::Left), token);
+}
+
+#[gpui_kit::test]
+fn the_paste_chord_on_a_covered_pane_shows_the_refusal_and_keeps_the_lead(cx: &mut TestAppContext) {
+    assert_a_covered_pane_refuses(cx, |cx, _| cx.simulate_keystrokes("ctrl-shift-v"));
+}
+
+#[gpui_kit::test]
+fn a_drop_on_a_covered_pane_shows_the_refusal_and_keeps_the_lead(cx: &mut TestAppContext) {
+    assert_a_covered_pane_refuses(cx, |cx, dir| {
+        let viewport = cx.update(|window, _| window.viewport_size());
+        let over = gpui_kit::point(viewport.width * 0.75, viewport.height * 0.5);
+        let paths = gpui_kit::ExternalPaths(vec![dir.join("dropped.txt")].into());
+        cx.simulate_event(gpui_kit::FileDropEvent::Entered { position: over, paths });
+        cx.simulate_event(gpui_kit::FileDropEvent::Pending { position: over });
+        cx.simulate_event(gpui_kit::FileDropEvent::Submit { position: over });
+    });
 }
 
 #[gpui_kit::test]

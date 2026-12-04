@@ -13,9 +13,9 @@ use gpui_kit::prelude::FluentBuilder as _;
 use std::rc::Rc;
 
 use gpui_kit::{
-    AnyElement, App, Bounds, BoxShadow, FocusHandle, FontWeight, InteractiveElement as _, IntoElement, MouseButton,
-    ParentElement as _, PathBuilder, Pixels, SharedString, StatefulInteractiveElement as _, Styled as _, Window,
-    canvas, div, point, px,
+    AnyElement, App, Bounds, BoxShadow, ExternalPaths, FocusHandle, FontWeight, InteractiveElement as _, IntoElement,
+    MouseButton, ParentElement as _, PathBuilder, Pixels, SharedString, StatefulInteractiveElement as _, Styled as _,
+    Window, canvas, div, point, px,
 };
 use ngterm_core::chrome::Rgb;
 use ngterm_core::{Core, LeadCover, PaneNotice};
@@ -38,6 +38,9 @@ pub struct PaneCover {
 
 /// What a click on a reconnecting card does: retries now.
 pub type Retry = Rc<dyn Fn(&mut Window, &mut App)>;
+
+/// What files dropped on the cover do: the covered terminal's drop, which refuses with the covered text.
+pub type Dropped = Rc<dyn Fn(&ExternalPaths, &mut App)>;
 
 impl PaneCover {
     /// Whether anything shows over the pane while it is laid out and the page is on screen.
@@ -70,14 +73,15 @@ fn role(slot: Slot) -> &'static str {
 }
 
 /// The cover drawn over the pane at `slot` for `cover` (`None` when nothing shows), in the terminal's `background` and
-/// `foreground`: the cover takes the pointer and a click focuses `terminal`; of the panel, only a reconnecting card
-/// with `retry` takes a click. `retry` is `None` in a dashboard cell, which owns its keys and clicks.
+/// `foreground`: the cover takes the pointer, a click focuses `terminal` and a drop of files goes to `dropped`, as
+/// upstream's surface under the cover takes the drop; of the panel, only a reconnecting card with `retry` takes a
+/// click. `retry` is `None` in a dashboard cell, which owns its keys and clicks.
 #[must_use]
 pub fn element(
     cover: &PaneCover,
     slot: Slot,
     colors: (Rgb, Rgb),
-    terminal: &FocusHandle,
+    (terminal, dropped): (&FocusHandle, Dropped),
     retry: Option<Retry>,
 ) -> Option<AnyElement> {
     let (background, foreground) = colors;
@@ -100,6 +104,7 @@ pub fn element(
                 window.focus(&focus, cx);
                 cx.stop_propagation();
             })
+            .on_drop::<ExternalPaths>(move |paths, _, cx| dropped(paths, cx))
             .child(card(lead, foreground));
     }
     if let Some(notice) = &cover.notice {
@@ -386,7 +391,7 @@ mod tests {
                 &self.cover,
                 Slot::Scratch,
                 (Rgb::BLACK, Rgb::WHITE),
-                &self.focus,
+                (&self.focus, Rc::new(|_, _| {})),
                 Some(retry),
             ))
         }
@@ -495,7 +500,7 @@ mod tests {
                     &PaneCover::default(),
                     Slot::Primary,
                     (Rgb::BLACK, Rgb::WHITE),
-                    &focus,
+                    (&focus, Rc::new(|_, _| {})),
                     None
                 )
                 .is_none()

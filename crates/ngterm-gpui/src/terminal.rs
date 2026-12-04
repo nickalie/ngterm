@@ -966,6 +966,15 @@ impl Terminal {
         &self.shared
     }
 
+    /// Files dropped on the terminal, or on the cover over it, paste through the paste seam, so a dropped path never
+    /// runs as a typed line and a covered pane refuses the drop with its reason.
+    pub fn drop_paths(&mut self, paths: &ExternalPaths, cx: &mut Context<Self>) {
+        let offer = paste::drop_offer(paths);
+        if offer.action().is_some() {
+            paste::paste(&Rc::clone(&self.shared), &offer, true, None, cx);
+        }
+    }
+
     /// The core's Surface over this terminal.
     #[must_use]
     pub fn surface(&self) -> TerminalSurface {
@@ -1333,16 +1342,8 @@ impl Focusable for TerminalView {
 }
 
 impl TerminalView {
-    /// Files dropped on the terminal paste through the paste seam, so a dropped path never runs as a typed line.
     fn dropped(&mut self, paths: &ExternalPaths, cx: &mut Context<Self>) {
-        let offer = paste::drop_offer(paths);
-        if offer.action().is_none() {
-            return;
-        }
-        self.terminal.update(cx, |terminal, cx| {
-            let shared = Rc::clone(terminal.shared());
-            paste::paste(&shared, &offer, true, None, cx);
-        });
+        self.terminal.update(cx, |terminal, cx| terminal.drop_paths(paths, cx));
     }
 }
 
