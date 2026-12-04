@@ -306,7 +306,7 @@ fn drive_page(attach: PageAttach) -> Dispatched {
 }
 
 /// `live.attach HOST ID` of a page (upstream's `attachRemotePageRow`): a top-level page as a row of the request's
-/// window's current workspace, a page companion under the one row here, in that window, showing its parent from the
+/// destination workspace (the window's current one by default), a page companion under the one row here, in that window, showing its parent from the
 /// same origin.
 pub(crate) fn begin_page_row_attach(
     core: &mut Core,

@@ -244,8 +244,8 @@ impl Core {
         self.attach_standalone(remote, remote_tree, host, (window, &destination), request.select)
     }
 
-    /// Attaches `remote` as a row of its own in `destination` of `window`, adding a named destination only once
-    /// nothing else can refuse but an unaddressable payload.
+    /// Attaches `remote` as a row of its own in `destination` of `window`, adding a named destination only after
+    /// `prepare_attach` passed, so a shown or unaddressable session adds none.
     pub(crate) fn attach_standalone(
         &mut self,
         remote: &ControlRemoteSession,

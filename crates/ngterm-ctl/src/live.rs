@@ -495,7 +495,7 @@ pub struct Attach {
 
     #[arg(
         long,
-        help = "Workspace id, unique prefix, or active (default: the window's current workspace)."
+        help = "Workspace id, unique prefix, active, or root for the top-level sessions (default: the window's current workspace)."
     )]
     workspace: Option<String>,
 
