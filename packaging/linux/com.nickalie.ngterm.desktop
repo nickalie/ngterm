@@ -2,8 +2,9 @@
 Type=Application
 Name=ngterm
 Comment=Terminal with persistent sessions and agent integrations
-Exec=ngterm
+Exec=ngterm %u
 Icon=com.nickalie.ngterm
 Terminal=false
 Categories=System;TerminalEmulator;
+MimeType=x-scheme-handler/ngterm;
 StartupWMClass=com.nickalie.ngterm

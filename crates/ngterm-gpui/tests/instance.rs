@@ -30,6 +30,8 @@ use support::{
 /// The token and startup id a forwarding launch is handed in these tests.
 const TOKEN: &str = "ngterm-test-token";
 const STARTUP_ID: &str = "ngterm-test-launch_TIME4242";
+/// A session link no session carries.
+const LINK: &str = "ngterm://session/3b334baa-791c-478b-94e2-9a11f8e2df85";
 /// The startup id of a primary's own launch.
 const PRIMARY_STARTUP_ID: &str = "ngterm-test-primary_TIME777";
 
@@ -245,8 +247,17 @@ fn registration_on_the_private_bus() -> TestResult {
         token: Some(TOKEN.to_owned()),
         startup_id: None,
     };
-    remote.activate(&forwarded, Some(std::path::Path::new("/srv")))?;
-    assert_eq!(next_request(&received)?, BusRequest::Activate(forwarded));
+    remote.activate(&forwarded, Some(std::path::Path::new("/srv")), None)?;
+    assert_eq!(next_request(&received)?, BusRequest::Activate(forwarded.clone()));
+    remote.activate(&forwarded, None, Some(LINK))?;
+    assert_eq!(
+        next_request(&received)?,
+        BusRequest::OpenSessionLink {
+            link: LINK.to_owned(),
+            activation: forwarded
+        },
+        "a launch's session link travels in an Open"
+    );
 
     let client = zbus::blocking::connection::Builder::address(address.as_str())?.build()?;
     let path = object_path(&app_id);
@@ -266,6 +277,7 @@ fn registration_on_the_private_bus() -> TestResult {
         }),
         "an Open raises the window as an Activate does"
     );
+    an_open_of_a_session_link_selects_it(&client, &app_id, &received)?;
     gapplications_actions_are_none(&client, &app_id)?;
     assert!(received.is_empty(), "an action asks the app nothing");
 
@@ -290,6 +302,35 @@ fn registration_on_the_private_bus() -> TestResult {
             "{why}: {message}"
         );
     }
+    Ok(())
+}
+
+/// An `Open` whose URIs hold a session link asks the primary to open it, not to raise the window.
+fn an_open_of_a_session_link_selects_it(
+    client: &zbus::blocking::Connection,
+    app_id: &str,
+    received: &async_channel::Receiver<BusRequest>,
+) -> TestResult {
+    let path = object_path(app_id);
+    client.call_method(
+        Some(app_id),
+        path.as_str(),
+        Some("org.gtk.Application"),
+        "Open",
+        &(
+            vec![LINK, "file:///srv/notes.txt"],
+            "",
+            HashMap::<&str, zbus::zvariant::Value<'_>>::new(),
+        ),
+    )?;
+    assert_eq!(
+        next_request(received)?,
+        BusRequest::OpenSessionLink {
+            link: LINK.to_owned(),
+            activation: Activation::default()
+        },
+        "an Open of a session link selects it"
+    );
     Ok(())
 }
 
@@ -536,5 +577,116 @@ fn a_launchers_token_raises_the_primary_under_a_nested_niri() -> TestResult {
     wait_focused(&sandbox, &app_id)?;
     let log = sandbox.wait_log("primary.log", "activation: window raised")?;
     assert!(log.contains("token=true"), "the token arrived: {log}");
+    Ok(())
+}
+
+/// Sends `cmd` with `args` to the sandbox's socket; the reply's result.
+fn control(sandbox: &Sandbox, cmd: &str, args: &serde_json::Value) -> TestResult<serde_json::Value> {
+    use std::io::{BufRead as _, Write as _};
+    let mut socket = std::os::unix::net::UnixStream::connect(sandbox.path("state/ngterm.sock"))?;
+    socket.set_read_timeout(Some(DEADLINE))?;
+    writeln!(socket, "{}", serde_json::json!({ "cmd": cmd, "args": args }))?;
+    let mut reply = String::new();
+    std::io::BufReader::new(socket).read_line(&mut reply)?;
+    let reply: serde_json::Value = serde_json::from_str(&reply)?;
+    if reply["ok"] == serde_json::json!(true) {
+        Ok(reply.get("result").cloned().unwrap_or_default())
+    } else {
+        Err(format!("{cmd}: {reply}").into())
+    }
+}
+
+/// The ids of the active workspace's sessions, the selected one first.
+fn sessions(sandbox: &Sandbox) -> TestResult<Vec<String>> {
+    let tree = control(sandbox, "tree", &serde_json::json!({}))?;
+    let workspace = tree["tree"]["workspaces"]
+        .as_array()
+        .and_then(|workspaces| workspaces.iter().find(|workspace| workspace["active"] == true))
+        .ok_or_else(|| format!("no active workspace: {tree}"))?;
+    let mut rows: Vec<(bool, String)> = workspace["sessions"]
+        .as_array()
+        .ok_or("no sessions")?
+        .iter()
+        .filter_map(|session| Some((session["active"] != true, session["id"].as_str()?.to_owned())))
+        .collect();
+    rows.sort();
+    Ok(rows.into_iter().map(|(_, id)| id).collect())
+}
+
+/// Starts the GPUI build with `args`, output in `log`.
+fn spawn_gpui_with(sandbox: &mut Sandbox, args: &[&str], log: &str) -> TestResult<usize> {
+    let mut command = sandbox.command(support::GPUI);
+    command.args(args);
+    sandbox.spawn(command, log)
+}
+
+/// A weston session for a windowed primary, or why there is none.
+fn windowed(sandbox: &mut Sandbox) -> TestResult<Option<&'static str>> {
+    if seated_weston().is_none() {
+        return Ok(Some(NO_SEATED_WESTON));
+    }
+    let Some(lavapipe) = lavapipe_icd() else {
+        return Ok(Some("no lavapipe ICD (scripts/fetch-lavapipe.sh)"));
+    };
+    sandbox.start_weston()?;
+    sandbox.use_software_rendering(&lavapipe);
+    Ok(None)
+}
+
+#[test]
+fn a_launch_with_a_session_link_selects_that_session_in_the_running_primary() -> TestResult {
+    let mut sandbox = Sandbox::new()?;
+    if let Some(reason) = windowed(&mut sandbox)? {
+        skip!("{reason}");
+    }
+    let primary = start_primary(&mut sandbox)?;
+    let first = wait_for(|| sessions(&sandbox).ok()?.into_iter().next())?;
+    control(&sandbox, "session.new", &serde_json::json!({}))?;
+    wait_for(|| (sessions(&sandbox).ok()?.first()? != &first).then_some(()))?;
+
+    let link = format!("ngterm://session/{}", first.to_uppercase());
+    let second = spawn_gpui_with(&mut sandbox, &[&link], "second.log")?;
+    let (status, _) = sandbox.wait_exit(second, DEADLINE)?;
+    assert!(status.success(), "{status:?}\n{}", sandbox.log("second.log"));
+    wait_for(|| (sessions(&sandbox).ok()?.first()? == &first).then_some(()))
+        .map_err(|_| format!("the link did not select its session:\n{}", sandbox.log("primary.log")))?;
+
+    let unknown = spawn_gpui_with(&mut sandbox, &[LINK], "unknown.log")?;
+    assert!(sandbox.wait_exit(unknown, DEADLINE)?.0.success());
+    sandbox.wait_log("primary.log", "session link: opened from another app")?;
+    assert_eq!(
+        sessions(&sandbox)?.first(),
+        Some(&first),
+        "an unknown id selects nothing"
+    );
+    sandbox.terminate(primary)?;
+    assert_eq!(sandbox.wait_exit(primary, Duration::from_secs(10))?.0.code(), Some(0));
+    Ok(())
+}
+
+#[test]
+fn a_cold_launch_with_a_session_link_restores_every_window_and_selects_that_session() -> TestResult {
+    let mut sandbox = Sandbox::new()?;
+    if let Some(reason) = windowed(&mut sandbox)? {
+        skip!("{reason}");
+    }
+    let primary = start_primary(&mut sandbox)?;
+    let first = wait_for(|| sessions(&sandbox).ok()?.into_iter().next())?;
+    control(&sandbox, "window.new", &serde_json::json!({}))?;
+    control(&sandbox, "session.new", &serde_json::json!({}))?;
+    let windows_before = control(&sandbox, "window.list", &serde_json::json!({}))?;
+    sandbox.terminate(primary)?;
+    assert_eq!(sandbox.wait_exit(primary, Duration::from_secs(10))?.0.code(), Some(0));
+
+    let link = format!("ngterm://session/{first}");
+    let cold = spawn_gpui_with(&mut sandbox, &[&link], "cold.log")?;
+    wait_for_socket(&sandbox.path("state/ngterm.sock"))?;
+    wait_for(|| (sessions(&sandbox).ok()?.first()? == &first).then_some(()))
+        .map_err(|_| format!("the cold link did not select its session:\n{}", sandbox.log("cold.log")))?;
+    let count = |list: &serde_json::Value| list["windows"].as_array().map(Vec::len);
+    let windows_after = control(&sandbox, "window.list", &serde_json::json!({}))?;
+    assert_eq!(count(&windows_after), count(&windows_before), "{windows_after}");
+    sandbox.terminate(cold)?;
+    assert_eq!(sandbox.wait_exit(cold, Duration::from_secs(10))?.0.code(), Some(0));
     Ok(())
 }

@@ -16,7 +16,8 @@ package's version; the user's PATH in the registry holds bin\ and keeps its valu
 PowerShell given that PATH finds the installed ngtermctl and runs it; the Start-menu shortcut targets ngterm.exe, starts
 in the user's profile, carries the app id as its System.AppUserModel.ID and takes its icon from ngterm.exe (a taskbar
 pin copies the shortcut's icon path; an icon in the product's own Installer folder would leave that folder behind after
-an upgrade, and before the late removal it went away with the earlier product, which made the pin blank).
+an upgrade, and before the late removal it went away with the earlier product, which made the pin blank); the
+ngterm URL scheme starts ngterm.exe with the link (`"%1"`).
 With -UpgradeMsi, that MSI (a higher version, built from the same tree) replaces the first: the first product is gone,
 the second installed, the files in place, bin\ on the user's PATH once, and a file in the app's state directory is kept.
 The removal of the first product removes no file and no shortcut (its upgrade log has no FileRemove or ShortcutRemove):
@@ -26,8 +27,8 @@ and the uninstall log has the FileRemove of ngterm.exe and the ShortcutRemove th
 folder is recorded in HKCU\Software\ngterm\Installer, so that an upgrade without an INSTALLFOLDER goes into it.
 Then the uninstall, after the app id's toast registration is written as the app writes it at each launch: no install
 folder, shortcut, product registration, icon folder of either product, PATH entry (the user's PATH has its entries and
-kind back), HKCU\Software\ngterm or app id registration is left, and the state directory's file stays (user state is
-never the installer's).
+kind back), HKCU\Software\ngterm, app id registration or ngterm URL scheme is left, and the state directory's file
+stays (user state is never the installer's).
 With -UpgradeMsi, a second pass then installs the first MSI into a folder that INSTALLFOLDER names, and upgrades it with
 no INSTALLFOLDER, as a user runs a newer MSI: the upgrade stays in that folder (nothing in the default one), removes no
 file or shortcut, and the user's PATH holds that folder's bin\ once. Its uninstall leaves no folder, shortcut, PATH
@@ -68,6 +69,7 @@ $root = Join-Path $env:LOCALAPPDATA 'Programs\ngterm'
 $bin = Join-Path $root 'bin'
 $shortcut = Join-Path ([Environment]::GetFolderPath('Programs')) 'ngterm.lnk'
 $aumidKey = "HKCU:\Software\Classes\AppUserModelId\$AppId"
+$schemeKey = 'HKCU:\Software\Classes\ngterm'
 # the ops of a verbose msiexec log that remove an installed file or shortcut
 $removalPattern = 'Executing op: (FileRemove|ShortcutRemove)\('
 $failures = 0
@@ -176,6 +178,10 @@ function Test-Installed([string] $msi, [bool] $versioned) {
         # no icon of its own: the shell shows ngterm.exe's, which a pin keeps across an upgrade
         Check "the shortcut takes its icon from ngterm.exe (got '$($link.IconLocation)')" ($link.IconLocation -eq ',0')
     }
+    $scheme = (Get-ItemProperty -ErrorAction SilentlyContinue -Path $schemeKey).'URL Protocol'
+    Check 'the ngterm scheme is a URL protocol' ($null -ne $scheme)
+    $open = (Get-ItemProperty -ErrorAction SilentlyContinue -Path "$schemeKey\shell\open\command").'(default)'
+    Check "the ngterm scheme starts ngterm.exe with the link (got '$open')" ($open -like '"*\bin\ngterm.exe" "%1"')
     $code
 }
 
@@ -260,6 +266,7 @@ foreach ($product in $products) {
     Check "no icon folder of product $product is left ($icons)" (-not (Test-Path $icons))
 }
 Check "no app id registration is left ($aumidKey)" (-not (Test-Path $aumidKey))
+Check "no ngterm scheme is left ($schemeKey)" (-not (Test-Path $schemeKey))
 Check 'the state directory is kept' (Test-Path -PathType Leaf $stateFile)
 Remove-Item -Force $stateFile
 if (-not $stateDirExisted) { Remove-Item -Force $stateDir }

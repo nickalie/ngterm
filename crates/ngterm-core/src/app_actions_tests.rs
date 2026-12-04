@@ -567,3 +567,71 @@ fn session_links_refuse_unknown_targets_and_windows_with_covers() {
     f.core.library_mut().close_window(window);
     assert!(!f.core.follow_session_link(target, origin, None));
 }
+
+#[test]
+fn a_session_link_from_another_app_selects_its_row_and_raises_even_the_active_window() {
+    let mut f = Fixture::new();
+    let target_window = f.core.library_mut().new_window(None);
+    let store = f.core.library_mut().store_mut(target_window).unwrap();
+    let workspace = store.current_workspace_id().unwrap();
+    let target = store
+        .add_session(workspace, crate::model::NewSession::at_cwd("/tmp"))
+        .unwrap();
+    store.select_session(None);
+    f.core.take_frontmost(f.window);
+    f.core.take_window_requests();
+    assert_eq!(
+        f.core.open_session_link(target, |window| window != target_window),
+        SessionLinkOpen::Waiting,
+        "the row's window is not shown yet"
+    );
+    assert_eq!(f.core.library().active_window_id(), Some(f.window));
+    assert_eq!(f.core.open_session_link(target, |_| true), SessionLinkOpen::Selected);
+    assert_eq!(f.core.library().active_window_id(), Some(target_window));
+    assert_eq!(
+        f.core.library().store(target_window).unwrap().selected_session_id(),
+        Some(target)
+    );
+    assert!(f.core.pane_focus_requested(target));
+    assert!(
+        f.core
+            .take_window_requests()
+            .contains(&crate::WindowRequest::Raise(target_window))
+    );
+    assert_eq!(f.core.open_session_link(target, |_| true), SessionLinkOpen::Selected);
+    assert!(
+        f.core
+            .take_window_requests()
+            .contains(&crate::WindowRequest::Raise(target_window)),
+        "the active window is raised too: it may be minimized"
+    );
+}
+
+#[test]
+fn a_session_link_from_another_app_waits_for_an_unknown_row_and_refuses_gates_and_duplicates() {
+    let mut f = Fixture::new();
+    assert_eq!(
+        f.core.open_session_link(Uuid::new_v4(), |_| true),
+        SessionLinkOpen::Waiting
+    );
+    let window = f.core.library_mut().new_window(None);
+    let target = f.core.library().store(window).unwrap().selected_session_id().unwrap();
+    f.core.take_frontmost(f.window);
+    f.core.toggle_dashboard(window);
+    assert_eq!(f.core.open_session_link(target, |_| true), SessionLinkOpen::Refused);
+    f.core.toggle_dashboard(window);
+    assert_eq!(f.core.library().active_window_id(), Some(f.window));
+
+    let copy_id = Uuid::new_v4();
+    let snapshot = f.core.library().store(window).unwrap().snapshot();
+    let mut copy = f.core.library().blank_store();
+    copy.restore(&snapshot, false);
+    f.core.library_mut().insert_window(crate::model::WindowInfo {
+        id: copy_id,
+        name: "copy".into(),
+    });
+    f.core.library_mut().open_window(copy_id, copy);
+    assert!(f.core.library().store(copy_id).unwrap().session(target).is_some());
+    assert_eq!(f.core.open_session_link(target, |_| true), SessionLinkOpen::Refused);
+    assert_eq!(f.core.library().active_window_id(), Some(f.window));
+}

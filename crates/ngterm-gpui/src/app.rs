@@ -11,6 +11,8 @@ use std::cell::{Cell, RefCell};
 use std::path::{Path, PathBuf};
 use std::rc::Rc;
 use std::sync::Arc;
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::time::Instant;
 
 use gpui_kit::{App, AppContext, Entity, QuitMode};
 use ngterm_core::first_run::FirstRunWelcome;
@@ -219,6 +221,9 @@ pub struct Launch {
     pub requests: async_channel::Receiver<BusRequest>,
     /// What this launch was handed (read before GPUI started): its own X11 startup sequence ends on the first window.
     pub activation: Activation,
+    /// The session link among this launch's arguments ([`crate::instance::launch_link`]): selected once every restored
+    /// window is shown.
+    pub link: Option<String>,
 }
 
 /// Runs the app until it quits; the exit status.
@@ -239,6 +244,8 @@ pub fn run(launch: Launch) -> i32 {
                 state.activation_requested(Activation::default());
             });
         });
+        let poster = Arc::downgrade(&posting);
+        app.on_open_urls(move |urls| open_urls(&poster, urls));
     }
     // SIGTERM (the console's Ctrl events and the session's end on Windows) is this process's from here: it is the
     // primary
@@ -333,6 +340,7 @@ fn start(cx: &mut App, launch: Launch, main_loop: Arc<GpuiMainLoop<AppState>>, p
         post(&poster, AppState::request_welcome);
     }
     forward_bus_requests(launch.requests, poster.clone(), cx);
+    open_launch_link(launch.link, &poster);
     // `remotes.conf` is read at launch (`install_launch_hosts`); from here its edits are followed, and the remote links
     // retried when the network comes back or the machine wakes
     post(&poster, AppState::watch_remotes);
@@ -453,6 +461,10 @@ fn land(shell: &Shell, state: &Entity<AppState>, cx: &mut App) {
     if resettle {
         // a dropped replacement closed its pane, or a pane the deck focused cleared its badge: committed by the next
         // settle
+        let poster: Poster = Arc::downgrade(&shell.posting);
+        post(&poster, AppState::settle);
+    }
+    if state.read(cx).session_link_pending() && drain_session_link(shell, state, cx) {
         let poster: Poster = Arc::downgrade(&shell.posting);
         post(&poster, AppState::settle);
     }
@@ -645,6 +657,44 @@ fn shut_down(shell: &Shell, cx: &mut App) {
     crate::html_overlay::shutdown();
 }
 
+/// Tries the pending session link against the windows on screen; whether it selected a row.
+fn drain_session_link(shell: &Shell, state: &Entity<AppState>, cx: &mut App) -> bool {
+    let windows = shell.windows.borrow();
+    state.update(cx, |state, _| {
+        state.drain_session_link(&|id| windows.get(id).is_some(), Instant::now())
+    })
+}
+
+/// Set once the launch has started the app: a URL the system opens before it came with the launch (upstream's
+/// `AppDelegate.launchFinished`).
+static LAUNCHED: AtomicBool = AtomicBool::new(false);
+
+/// The session link this launch was started with waits for the restored windows; from here a URL the system opens
+/// came after the launch.
+fn open_launch_link(link: Option<String>, poster: &Poster) {
+    if let Some(link) = link {
+        post(poster, move |state: &mut AppState| {
+            state.session_link_opened(&link, Activation::default(), true, Instant::now());
+        });
+    }
+    LAUNCHED.store(true, Ordering::Release);
+}
+
+/// The system opened `urls` with this app (macOS `application:openURLs:`): the batch's last session link is selected;
+/// other URLs are not ngterm's.
+#[cfg_attr(
+    not(target_os = "macos"),
+    expect(dead_code, reason = "only macOS opens URLs through the app")
+)]
+fn open_urls(poster: &Poster, urls: Vec<String>) {
+    let cold = !LAUNCHED.load(Ordering::Acquire);
+    if let Some(link) = crate::instance::launch_link(urls.into_iter().map(Into::into)) {
+        post(poster, move |state: &mut AppState| {
+            state.session_link_opened(&link, Activation::default(), cold, Instant::now());
+        });
+    }
+}
+
 /// The bus requests become main-loop tasks, in arrival order.
 fn forward_bus_requests(requests: async_channel::Receiver<BusRequest>, poster: Poster, cx: &mut App) {
     cx.spawn(async move |_| {
@@ -653,6 +703,11 @@ fn forward_bus_requests(requests: async_channel::Receiver<BusRequest>, poster: P
                 BusRequest::Activate(activation) => {
                     post(&poster, move |state: &mut AppState| {
                         state.activation_requested(activation);
+                    });
+                }
+                BusRequest::OpenSessionLink { link, activation } => {
+                    post(&poster, move |state: &mut AppState| {
+                        state.session_link_opened(&link, activation, false, Instant::now());
                     });
                 }
             }

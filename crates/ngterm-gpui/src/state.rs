@@ -291,6 +291,8 @@ pub struct AppState {
     revealed: Rc<RefCell<Vec<std::path::PathBuf>>>,
     /// The watch on `remotes.conf`; `None` until the launch starts it (and in tests).
     remotes_watcher: Option<ngterm_app::remotes_watcher::RemotesWatcher>,
+    /// The session link another app opened, while it waits for its row ([`session_link_open`]).
+    session_links: session_link_open::SessionLinks,
 }
 
 /// The presentation bridges' reports ([`ngterm_app::remote`]).
@@ -349,6 +351,7 @@ impl AppState {
             link_lookups: Vec::new(),
             appearance: crate::appearance::Appearance::default(),
             remotes_watcher: None,
+            session_links: session_link_open::SessionLinks::default(),
         }
     }
 
@@ -1583,5 +1586,6 @@ fn finalize_pending_close(state: &mut AppState, timer: PendingCloseTimer) {
 }
 
 mod links;
+pub mod session_link_open;
 #[cfg(test)]
 mod tests;

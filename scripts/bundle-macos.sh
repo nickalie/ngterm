@@ -70,6 +70,10 @@ cat > "$bundle/Contents/Info.plist" <<EOF
 <key>CFBundleIconFile</key><string>ngterm.icns</string>
 <key>CFBundleShortVersionString</key><string>$version</string>
 <key>CFBundleVersion</key><string>$version</string>
+<key>CFBundleURLTypes</key><array><dict>
+<key>CFBundleURLName</key><string>com.nickalie.ngterm.session-link</string>
+<key>CFBundleURLSchemes</key><array><string>ngterm</string></array>
+</dict></array>
 <key>GitCommit</key><string>$commit</string>
 <key>LSMinimumSystemVersion</key><string>14.0</string>
 <key>NSAppTransportSecurity</key><dict>

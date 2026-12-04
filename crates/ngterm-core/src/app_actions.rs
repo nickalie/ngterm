@@ -85,6 +85,17 @@ pub enum ConfigFile {
 #[derive(Debug, Default)]
 pub(crate) struct ConfigEdits(Vec<(Uuid, u64, ConfigFile)>);
 
+/// The outcome of [`Core::open_session_link`].
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum SessionLinkOpen {
+    /// The row is selected and its window raised.
+    Selected,
+    /// The link is settled without a selection: two open rows carry the id, or a gate refuses it.
+    Refused,
+    /// No open row carries the id yet, or its window is not shown yet: try again.
+    Waiting,
+}
+
 /// The outcome of [`Core::perform_builtin`].
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum ActionEffect {
@@ -118,6 +129,37 @@ impl Core {
         }
         self.request_pane_focus(session);
         true
+    }
+
+    /// Select the session a link from another app names, by this instance's row id (upstream's
+    /// `AppActions.openSessionLink`). `shown` tells whether a window's frontend window exists yet. The target window
+    /// is raised even when it is the active one, which an outside click can find minimized. Commit afterwards.
+    pub fn open_session_link(&mut self, id: Uuid, shown: impl Fn(Uuid) -> bool) -> SessionLinkOpen {
+        let library = self.library();
+        let owners: Vec<Uuid> = library
+            .open_ids()
+            .into_iter()
+            .filter(|window| library.store(*window).is_some_and(|store| store.session(id).is_some()))
+            .collect();
+        let window = match owners[..] {
+            [] => return SessionLinkOpen::Waiting,
+            [window] => window,
+            _ => return SessionLinkOpen::Refused,
+        };
+        if !shown(window) {
+            return SessionLinkOpen::Waiting;
+        }
+        if !self.can_select_attention(window, id) {
+            return SessionLinkOpen::Refused;
+        }
+        self.request_window(crate::WindowRequest::Raise(window));
+        self.take_frontmost(window);
+        self.note_window_activity(window);
+        if let Some(store) = self.library_mut().store_mut(window) {
+            store.select_session(Some(id));
+        }
+        self.request_pane_focus(id);
+        SessionLinkOpen::Selected
     }
 
     /// The UI facts of window `window` behind the palette's and the menu's enablement (upstream's

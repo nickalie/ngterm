@@ -164,7 +164,7 @@ fn forwarding_delivers_activation_to_a_private_instance() {
         token: Some("test-token".into()),
         startup_id: Some("test_TIME1".into()),
     };
-    assert_eq!(forward(&remote, &activation), ExitCode::SUCCESS);
+    assert_eq!(forward(&remote, &activation, None), ExitCode::SUCCESS);
     let deadline = std::time::Instant::now() + std::time::Duration::from_secs(5);
     let request = loop {
         if let Ok(request) = received.try_recv() {
@@ -248,7 +248,7 @@ fn forward_after_bus_stops(pid: libc::pid_t) {
     assert_eq!(stopped, 0);
     let deadline = std::time::Instant::now() + std::time::Duration::from_secs(5);
     loop {
-        if forward(&remote, &Activation::default()) == ExitCode::FAILURE {
+        if forward(&remote, &Activation::default(), None) == ExitCode::FAILURE {
             break;
         }
         assert!(

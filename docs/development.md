@@ -443,6 +443,15 @@ and how this build does it where the OS matters:
   Windows (⌘-click on macOS). In a pane attached from another machine the id is that machine's and
   selects the matching attached row; a pane attached from an agterm origin reads `agterm://session/<id>` too. An
   unknown id does nothing. The Android and iOS apps open session links of their sessions.
+- Session links from other apps (v0.44): a notification tool, a browser or `ngterm ngterm://session/<id>` selects that
+  session and raises its window, starting ngterm when needed. The id must name exactly one open row of this instance;
+  the gates of the terminal link apply, and a link no row takes within 10 s is dropped. A link that starts ngterm waits
+  until every restored window is shown. The release packages register the scheme: the Linux `.desktop` file
+  (`x-scheme-handler/ngterm`), the macOS bundle's `CFBundleURLTypes` and the MSI's `HKCU\Software\Classes\ngterm`;
+  a running ngterm takes the link from the launch the handler starts (D-Bus `Open`, the instance socket or pipe), and
+  on macOS from the system's URL open. A plain-text `ngterm://session/<id>` in pane output (Codex prints a Markdown
+  link as `label (url)`) is a link too (v0.43), and so is `agterm://session/<id>`, which only a pane attached from an
+  agterm origin follows.
 - Badge reset (v0.42): typing in a session clears its unseen badge. Settings ▸ Notifications ▸ Badge reset selects On
   first key (default), On Enter or Disabled. `session type` input never clears it.
 - `remoteSessionID` (v0.42): `tree` and the `remote.opened` and `remote.closed` events give the origin's id of an

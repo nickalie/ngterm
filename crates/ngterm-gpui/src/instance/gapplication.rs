@@ -97,11 +97,19 @@ impl ApplicationIface {
         }
     }
 
-    /// Files are not ngterm's: an `Open` raises the window as an `Activate` does.
+    /// A session link among `uris` (the URL handler's launch, the last one winning) selects that session; files are
+    /// not ngterm's, so any other `Open` raises the window as an `Activate` does.
     #[expect(clippy::needless_pass_by_value, reason = "zbus hands a method its arguments owned")]
     fn open(&self, uris: Vec<String>, hint: String, platform_data: HashMap<String, OwnedValue>) {
         tracing::info!(uris = uris.len(), hint, "instance: open requested over the bus");
-        self.activate(platform_data);
+        let Some(link) = super::launch_link(uris.into_iter().map(Into::into)) else {
+            self.activate(platform_data);
+            return;
+        };
+        let request = BusRequest::forwarded(Some(link), Activation::from_platform_data(&platform_data));
+        if self.requests.try_send(request).is_err() {
+            tracing::debug!("instance: the session link dropped, the app is gone");
+        }
     }
 }
 
@@ -195,19 +203,24 @@ pub struct Remote {
 }
 
 impl Remote {
-    /// Sends `org.gtk.Application.Activate` with this launch's platform data, expecting no reply (`GApplication`'s
-    /// remote activation is fire-and-forget: the primary's answer never holds the launch up).
+    /// Sends `org.gtk.Application.Activate` with this launch's platform data, or `Open` with its session link as
+    /// `GApplication` sends a launch's URIs, expecting no reply (`GApplication`'s remote activation is
+    /// fire-and-forget: the primary's answer never holds the launch up).
     ///
     /// # Errors
     ///
     /// The message could not be built or written to the bus.
-    pub fn activate(&self, activation: &Activation, cwd: Option<&Path>) -> zbus::Result<()> {
+    pub fn activate(&self, activation: &Activation, cwd: Option<&Path>, link: Option<&str>) -> zbus::Result<()> {
         let path = object_path(&self.app_id);
-        let message = Message::method_call(path.as_str(), "Activate")?
+        let builder = Message::method_call(path.as_str(), if link.is_some() { "Open" } else { "Activate" })?
             .destination(self.app_id.as_str())?
             .interface("org.gtk.Application")?
-            .with_flags(Flags::NoReplyExpected)?
-            .build(&(activation.platform_data(cwd),))?;
+            .with_flags(Flags::NoReplyExpected)?;
+        let data = activation.platform_data(cwd);
+        let message = match link {
+            Some(link) => builder.build(&(vec![link], "", data))?,
+            None => builder.build(&(data,))?,
+        };
         self.connection.send(&message)
     }
 }

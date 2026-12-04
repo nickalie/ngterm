@@ -9,8 +9,8 @@
 //! allows it, and a launch from Explorer or a console holds that right), writes one line and waits until the primary
 //! read it (`FlushFileBuffers`), then exits. All of it happens in `main` before GPUI starts and before any state read.
 //!
-//! The line is a JSON object, `{"cwd": <the launch's directory or null>}`, which the primary logs; an activation on
-//! Windows carries no token.
+//! The line is a JSON object, `{"cwd": <the launch's directory or null>, "link": <the launch's session link or
+//! null>}`: the primary logs the directory and opens the link; an activation on Windows carries no token.
 
 use std::io::{self, BufRead as _, BufReader, Read as _, Write as _};
 use std::os::windows::io::{AsHandle as _, AsRawHandle as _};
@@ -144,13 +144,27 @@ fn receive(pipe: &Pipe, requests: &BusRequests) {
         tracing::debug!(%error, "instance: an unreadable forward");
         return;
     }
-    let cwd = serde_json::from_str::<serde_json::Value>(&line)
-        .ok()
-        .and_then(|value| value.get("cwd").and_then(serde_json::Value::as_str).map(str::to_owned));
-    tracing::info!(cwd, "instance: activation requested over the instance pipe");
-    if requests.try_send(BusRequest::Activate(Activation::default())).is_err() {
+    let request = forward_request(&line);
+    if requests.try_send(request).is_err() {
         tracing::debug!("instance: activation dropped, the app is gone");
     }
+}
+
+/// The request a forward's line carries: its `link`, when it has one, opens that session link.
+fn forward_request(line: &str) -> BusRequest {
+    let value = serde_json::from_str::<serde_json::Value>(line).ok();
+    let field = |name: &str| {
+        value
+            .as_ref()
+            .and_then(|value| value.get(name).and_then(serde_json::Value::as_str).map(str::to_owned))
+    };
+    let (cwd, link) = (field("cwd"), field("link"));
+    tracing::info!(
+        cwd,
+        link = link.is_some(),
+        "instance: activation requested over the instance pipe"
+    );
+    BusRequest::forwarded(link, Activation::default())
 }
 
 /// The primary another process runs, as a forwarding launch reaches it.
@@ -177,13 +191,14 @@ impl Remote {
         Ok(Self { pipe, server_pid })
     }
 
-    /// Lets the primary take the foreground, then sends this launch's forward and waits until the primary has read it.
+    /// Lets the primary take the foreground, then sends this launch's forward (its directory and session link) and waits
+    /// until the primary has read it.
     /// The activation carries nothing on Windows (see the module docs).
     ///
     /// # Errors
     ///
     /// The forward could not be written.
-    pub fn activate(&self, activation: &Activation, cwd: Option<&Path>) -> io::Result<()> {
+    pub fn activate(&self, activation: &Activation, cwd: Option<&Path>, link: Option<&str>) -> io::Result<()> {
         let _ = activation;
         // SAFETY: a plain call on a process id; a refusal (this launch holds no foreground right) only leaves the
         // primary to flash instead of rising.
@@ -194,7 +209,7 @@ impl Remote {
             );
         }
         let cwd = cwd.map(|cwd| cwd.to_string_lossy().into_owned());
-        let mut line = serde_json::json!({ "cwd": cwd }).to_string();
+        let mut line = serde_json::json!({ "cwd": cwd, "link": link }).to_string();
         line.push('\n');
         (&self.pipe).write_all(line.as_bytes())?;
         // SAFETY: the open pipe end `self.pipe` owns, borrowed for the call.
@@ -229,6 +244,30 @@ mod tests {
     }
 
     #[test]
+    fn a_forward_line_opens_its_link_and_anything_else_raises() {
+        let link = "ngterm://session/3b334baa-791c-478b-94e2-9a11f8e2df85";
+        assert_eq!(
+            forward_request(&format!(r#"{{"cwd":"C:\\x","link":"{link}"}}"#)),
+            BusRequest::OpenSessionLink {
+                link: link.to_owned(),
+                activation: Activation::default()
+            }
+        );
+        for line in [
+            r#"{"cwd":null,"link":null}"#,
+            r#"{"cwd":"C:\\x"}"#,
+            "not json",
+            r#"{"link":7}"#,
+        ] {
+            assert_eq!(
+                forward_request(line),
+                BusRequest::Activate(Activation::default()),
+                "{line}"
+            );
+        }
+    }
+
+    #[test]
     fn a_second_launch_forwards_to_the_first() {
         let dir = tempfile::tempdir().unwrap();
         let app_id = "com.nickalie.ngterm.test.forward";
@@ -240,9 +279,22 @@ mod tests {
         let Ok(Registration::Remote(remote)) = register(app_id, dir.path(), other) else {
             panic!("the second launch forwards");
         };
-        remote.activate(&Activation::default(), Some(dir.path())).unwrap();
+        remote.activate(&Activation::default(), Some(dir.path()), None).unwrap();
         let request = received.recv_blocking().unwrap();
         assert_eq!(request, BusRequest::Activate(Activation::default()));
+        let (link_launch, _unused) = async_channel::unbounded();
+        let Ok(Registration::Remote(remote)) = register(app_id, dir.path(), link_launch) else {
+            panic!("a third launch forwards");
+        };
+        let link = "ngterm://session/3b334baa-791c-478b-94e2-9a11f8e2df85";
+        remote.activate(&Activation::default(), None, Some(link)).unwrap();
+        assert_eq!(
+            received.recv_blocking().unwrap(),
+            BusRequest::OpenSessionLink {
+                link: link.to_owned(),
+                activation: Activation::default()
+            }
+        );
         let (third, _unused) = async_channel::unbounded();
         assert!(
             matches!(

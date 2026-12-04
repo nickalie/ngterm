@@ -7,7 +7,8 @@
 //! rest).
 //!
 //! URLs and paths are found with Ghostty's default matcher (`src/config/url.zig` at `LIBGHOSTTY_VT_REV`, MIT: its
-//! scheme URL branch, its rooted or dot-relative path branch and its bare relative path branch) over the soft-wrapped
+//! scheme URL branch, its rooted or dot-relative path branch and its bare relative path branch; session links added to
+//! its schemes, as upstream patches them in) over the soft-wrapped
 //! line under the pointer, in the frame's rows (within [`REACH`] of the pointer). A path is underlined under the pointer as libghostty underlines it;
 //! its click goes through the owning pane, which resolves a relative path against its reported local cwd before
 //! the link policy classifies it. Remote primary/split pane paths stay remote. An OSC 8
@@ -28,6 +29,16 @@ use ngterm_term::{CellFlags, CellWidth, Frame, GridPoint, Pane};
 mod url_zig {
     pub const SCHEMES: &str =
         r"https?://|mailto:|ftp://|file:|ssh:|git://|ssh://|tel:|magnet:|ipfs://|ipns://|gemini://|gopher://|news:";
+
+    /// [`SCHEMES`] and the session link prefixes, as upstream's `0004-agterm-session-link-scheme.patch` adds its own to
+    /// url.zig: an agent such as Codex prints a session link's Markdown as plain `label (url)` text. Only the session
+    /// form is added, since every other URL of the scheme opens nothing.
+    pub fn schemes() -> String {
+        use ngterm_core::remote::peer::{RemotePeer, session_link_prefix};
+        let session =
+            [RemotePeer::Ngterm, RemotePeer::Agterm].map(|peer| fancy_regex::escape(session_link_prefix(peer)));
+        format!("{SCHEMES}|{}", session.join("|"))
+    }
     pub const SCHEME_URL_CHARS: &str = r"[\w\-.~:/?#@!$&*+,;=%]";
     pub const PATH_CHARS: &str = r"[\w\-.~:/?#@!$&*+;=%]";
     pub const OPTIONAL_BRACKETED_WORD_SUFFIX: &str = r"(?:[\(\[]\w*[\)\]])?";
@@ -46,8 +57,9 @@ mod url_zig {
         const ROOTED_OR_RELATIVE_PATH_PREFIX: &str =
             r"(?:\.\./|\./|(?<!\w)~/|(?:[\w][\w\-.]*/)*(?<!\w)\$[A-Za-z_]\w*/|\.[\w][\w\-.]*/|(?<![\w~/])/(?!/))";
         const BARE_RELATIVE_PATH_PREFIX: &str = r"(?<![$\w])[\w][\w\-.]*/";
+        let schemes = schemes();
         let scheme = format!(
-            "(?:{SCHEMES})(?:{IPV6_URL}|{SCHEME_URL_CHARS}+{OPTIONAL_BRACKETED_WORD_SUFFIX})+{NO_TRAILING_PUNCTUATION}"
+            "(?:{schemes})(?:{IPV6_URL}|{SCHEME_URL_CHARS}+{OPTIONAL_BRACKETED_WORD_SUFFIX})+{NO_TRAILING_PUNCTUATION}"
         );
         let bare = format!("{DOTTED_PATH_LOOKAHEAD}{BARE_RELATIVE_PATH_PREFIX}{PATH_CHARS}+{NO_TRAILING_COLON}");
         format!("{scheme}|{}|{bare}", rooted(ROOTED_OR_RELATIVE_PATH_PREFIX))
@@ -73,8 +85,9 @@ mod url_zig {
             r"(?:\.\./|\./|(?<!\w)~/|(?<!\w)(?=[\w\-./]*\$)(?>(?:\w(?>[\w\-.]*)/)*)(?<!\w)\$[A-Za-z_]\w*/",
             r"|\.\w(?>[\w\-.]*)/|(?<![\w~/])/(?!/))"
         );
+        let schemes = schemes();
         let scheme = format!(
-            "(?:{SCHEMES})(?:{IPV6_URL}|{SCHEME_URL_CHARS}{OPTIONAL_BRACKETED_WORD_SUFFIX})+{NO_TRAILING_PUNCTUATION}"
+            "(?:{schemes})(?:{IPV6_URL}|{SCHEME_URL_CHARS}{OPTIONAL_BRACKETED_WORD_SUFFIX})+{NO_TRAILING_PUNCTUATION}"
         );
         let bare = format!(r"(?<![$\w]){DOTTED_PATH_LOOKAHEAD}\w(?>[\w\-.]*)/{PATH_CHARS}+{NO_TRAILING_COLON}");
         format!("{scheme}|{}|{bare}", rooted(ROOTED_OR_RELATIVE_PATH_PREFIX))
@@ -586,6 +599,27 @@ mod tests {
             assert_eq!(first_match(input).as_deref(), Some(*expected), "in {input:?}");
         }
         for input in NO_MATCH {
+            assert_eq!(first_match(input), None, "in {input:?}");
+        }
+    }
+
+    #[test]
+    fn plain_text_session_links_match_without_their_surroundings() {
+        for link in [
+            "ngterm://session/3B334BAA-791C-478B-94E2-9A11F8E2DF85",
+            "agterm://session/3b334baa-791c-478b-94e2-9a11f8e2df85",
+        ] {
+            for input in [
+                link.to_owned(),
+                format!("Open .dot-files session ({link})"),
+                format!("switch to {link}."),
+                format!("{link}, then return"),
+                format!("- [api]({link})"),
+            ] {
+                assert_eq!(first_match(&input).as_deref(), Some(link), "in {input:?}");
+            }
+        }
+        for input in ["ngterm://window/3B334BAA", "ngterm://other", "agterm://other"] {
             assert_eq!(first_match(input), None, "in {input:?}");
         }
     }

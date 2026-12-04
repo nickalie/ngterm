@@ -51,6 +51,7 @@ fn main() -> ExitCode {
     #[cfg(target_os = "macos")]
     ngterm_session::limits::raise_open_files();
     let activation = Activation::from_env(&ProcessEnv);
+    let link = instance::launch_link(std::env::args_os().skip(1));
     // GDK unsets it once read, so no child (a hook, a custom command, a shell) claims this launch's sequence
     // SAFETY: first thing in main, while the process has one thread.
     unsafe { std::env::remove_var(instance::STARTUP_ID_ENV) };
@@ -66,7 +67,7 @@ fn main() -> ExitCode {
             tracing::info!(app_id, "instance: primary");
             Some(connection)
         }
-        Ok(Registration::Remote(remote)) => return forward(&remote, &activation),
+        Ok(Registration::Remote(remote)) => return forward(&remote, &activation, link.as_deref()),
         Ok(Registration::Unique(error)) => {
             tracing::warn!(%error, "instance: no session bus; running without single-instance");
             None
@@ -96,6 +97,7 @@ fn main() -> ExitCode {
         app_id,
         requests: received,
         activation,
+        link,
     });
     exit_now(status, state_lock)
 }
@@ -168,14 +170,15 @@ fn is_build_identity_query(mut args: impl Iterator<Item = OsString>) -> bool {
     args.next().is_some_and(|arg| arg == app::BUILD_IDENTITY_FLAG) && args.next().is_none()
 }
 
-/// Hands this launch to the running primary.
-fn forward(remote: &instance::Remote, activation: &Activation) -> ExitCode {
+/// Hands this launch, and its session link, to the running primary.
+fn forward(remote: &instance::Remote, activation: &Activation, link: Option<&str>) -> ExitCode {
     let cwd = std::env::current_dir().ok();
-    match remote.activate(activation, cwd.as_deref()) {
+    match remote.activate(activation, cwd.as_deref(), link) {
         Ok(()) => {
             tracing::info!(
                 token = activation.token.is_some(),
                 startup_id = activation.startup_id.is_some(),
+                link = link.is_some(),
                 "instance: forwarded to the running instance"
             );
             ExitCode::SUCCESS

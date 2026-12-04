@@ -21,6 +21,28 @@ impl Drop for Primary {
 
 pub struct Remote(UnixStream);
 
+/// A forward's first byte: raise the frontmost window, or open the session link on the line after it.
+const ACTIVATE: u8 = 1;
+const OPEN_LINK: u8 = 2;
+/// The most a forwarded link's line may hold.
+const LINK_LIMIT: u64 = 1024;
+
+/// The request one forward carries; `None` for anything else.
+fn read_forward(stream: &mut UnixStream) -> Option<BusRequest> {
+    let mut byte = [0];
+    stream.read_exact(&mut byte).ok()?;
+    let link = match byte[0] {
+        ACTIVATE => None,
+        OPEN_LINK => {
+            let mut line = String::new();
+            io::BufRead::read_line(&mut io::BufReader::new(Read::take(&mut *stream, LINK_LIMIT)), &mut line).ok()?;
+            Some(line.strip_suffix('\n')?.to_owned())
+        }
+        _ => return None,
+    };
+    Some(BusRequest::forwarded(link, Activation::default()))
+}
+
 /// Register this launch or reach the primary.
 ///
 /// # Errors
@@ -65,10 +87,9 @@ pub fn register(app_id: &str, state_dir: &Path, requests: BusRequests) -> Result
             for stream in listener.incoming() {
                 let Ok(mut stream) = stream else { break };
                 let _ = stream.set_read_timeout(Some(Duration::from_secs(1)));
-                let mut byte = [0];
-                if stream.read_exact(&mut byte).is_ok() && byte[0] == 1 {
-                    let _ = requests.try_send(BusRequest::Activate(Activation::default()));
-                    let _ = stream.write_all(&[1]);
+                if let Some(request) = read_forward(&mut stream) {
+                    let _ = requests.try_send(request);
+                    let _ = stream.write_all(&[ACTIVATE]);
                 }
             }
         })
@@ -77,13 +98,17 @@ pub fn register(app_id: &str, state_dir: &Path, requests: BusRequests) -> Result
 }
 
 impl Remote {
-    /// Forward activation and wait for acknowledgement.
+    /// Forward activation, with the launch's session link when it has one, and wait for acknowledgement.
     ///
     /// # Errors
     /// The primary disconnected or did not acknowledge within the timeout.
-    pub fn activate(&self, _: &Activation, _: Option<&Path>) -> io::Result<()> {
+    pub fn activate(&self, _: &Activation, _: Option<&Path>, link: Option<&str>) -> io::Result<()> {
         self.0.set_read_timeout(Some(Duration::from_secs(3)))?;
-        (&self.0).write_all(&[1])?;
+        let forward = match link {
+            Some(link) => [&[OPEN_LINK][..], link.as_bytes(), b"\n"].concat(),
+            None => vec![ACTIVATE],
+        };
+        (&self.0).write_all(&forward)?;
         let mut ack = [0];
         (&self.0).read_exact(&mut ack)
     }
@@ -103,8 +128,17 @@ mod tests {
         let Registration::Remote(remote) = register("com.example.test", root.path(), send.clone()).unwrap() else {
             panic!("remote")
         };
-        remote.activate(&Activation::default(), None).unwrap();
+        remote.activate(&Activation::default(), None, None).unwrap();
         assert!(matches!(receive.recv_blocking().unwrap(), BusRequest::Activate(_)));
+        let link = "ngterm://session/3b334baa-791c-478b-94e2-9a11f8e2df85";
+        remote_link(root.path(), &send, link);
+        assert_eq!(
+            receive.recv_blocking().unwrap(),
+            BusRequest::OpenSessionLink {
+                link: link.to_owned(),
+                activation: Activation::default()
+            }
+        );
         let socket = primary.socket.clone();
         assert_eq!(std::fs::metadata(&socket).unwrap().permissions().mode() & 0o777, 0o600);
         drop(primary);
@@ -113,6 +147,30 @@ mod tests {
             registers_as_primary(root.path(), &send),
             "the stale socket is recovered"
         );
+    }
+
+    /// A second launch over `root` forwarding `link`.
+    fn remote_link(root: &Path, send: &BusRequests, link: &str) {
+        let Registration::Remote(remote) = register("com.example.test", root, send.clone()).unwrap() else {
+            panic!("remote")
+        };
+        remote.activate(&Activation::default(), None, Some(link)).unwrap();
+    }
+
+    #[test]
+    fn a_link_forward_without_its_line_end_is_not_acknowledged() {
+        let root = tempfile::tempdir_in("/tmp").unwrap();
+        let (send, receive) = requests();
+        let Registration::Primary(primary) = register(APP_ID, root.path(), send).unwrap() else {
+            panic!("primary")
+        };
+        let mut cut = UnixStream::connect(&primary.socket).unwrap();
+        cut.write_all(b"\x02ngterm://session/x").unwrap();
+        cut.shutdown(std::net::Shutdown::Write).unwrap();
+        let mut answer = Vec::new();
+        cut.read_to_end(&mut answer).unwrap();
+        assert!(answer.is_empty());
+        assert_eq!(receive.try_recv(), Err(async_channel::TryRecvError::Empty));
     }
 
     const APP_ID: &str = "com.example.test";
@@ -231,7 +289,7 @@ mod tests {
             panic!("primary")
         };
         let mut stranger = UnixStream::connect(&primary.socket).unwrap();
-        stranger.write_all(&[2]).unwrap();
+        stranger.write_all(&[7]).unwrap();
         let mut answer = Vec::new();
         stranger.read_to_end(&mut answer).unwrap();
         assert_eq!(answer, Vec::<u8>::new(), "another byte is not acknowledged");
@@ -257,7 +315,7 @@ mod tests {
             primary.read_exact(&mut byte).unwrap();
             byte[0]
         });
-        let error = Remote(launch).activate(&Activation::default(), None).unwrap_err();
+        let error = Remote(launch).activate(&Activation::default(), None, None).unwrap_err();
         assert_eq!(reader.join().unwrap(), 1, "the forward's activation byte");
         assert_eq!(error.kind(), io::ErrorKind::UnexpectedEof);
     }
@@ -266,7 +324,7 @@ mod tests {
     fn a_forward_fails_when_its_connection_cannot_carry_it() {
         let (launch, _primary) = UnixStream::pair().unwrap();
         launch.shutdown(std::net::Shutdown::Write).unwrap();
-        let error = Remote(launch).activate(&Activation::default(), None).unwrap_err();
+        let error = Remote(launch).activate(&Activation::default(), None, None).unwrap_err();
         assert_eq!(error.kind(), io::ErrorKind::BrokenPipe);
     }
 
@@ -274,14 +332,14 @@ mod tests {
     fn a_forward_fails_when_the_primary_is_gone() {
         let (launch, primary) = UnixStream::pair().unwrap();
         drop(primary);
-        assert!(Remote(launch).activate(&Activation::default(), None).is_err());
+        assert!(Remote(launch).activate(&Activation::default(), None, None).is_err());
     }
 
     #[test]
     fn a_forward_gives_up_on_a_silent_primary() {
         let (launch, _primary) = UnixStream::pair().unwrap();
         let started = std::time::Instant::now();
-        let error = Remote(launch).activate(&Activation::default(), None).unwrap_err();
+        let error = Remote(launch).activate(&Activation::default(), None, None).unwrap_err();
         assert_eq!(error.kind(), io::ErrorKind::WouldBlock);
         assert!(
             started.elapsed() >= Duration::from_millis(2500),

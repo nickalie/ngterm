@@ -94,8 +94,35 @@ impl Activation {
 /// What another launch asked of the primary.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum BusRequest {
-    /// `org.gtk.Application.Activate` (or `Open`), or a forward over the instance pipe: raise the frontmost window.
+    /// `org.gtk.Application.Activate` (or an `Open` with no session link), or a forward over the instance pipe or
+    /// socket: raise the frontmost window.
     Activate(Activation),
+    /// A launch handed a session link (`ngterm ngterm://session/<id>`, the URL handler's launch): select that session
+    /// and raise its window.
+    OpenSessionLink { link: String, activation: Activation },
+}
+
+impl BusRequest {
+    /// The request a forward makes: a session link opens, anything else raises the frontmost window.
+    #[must_use]
+    pub fn forwarded(link: Option<String>, activation: Activation) -> Self {
+        match link {
+            Some(link) => Self::OpenSessionLink { link, activation },
+            None => Self::Activate(activation),
+        }
+    }
+}
+
+/// The session link among a launch's arguments (without the program's name), the last one winning, as the last URL of
+/// an open batch wins upstream. Other arguments play no part.
+#[must_use]
+pub fn launch_link(args: impl IntoIterator<Item = std::ffi::OsString>) -> Option<String> {
+    args.into_iter()
+        .filter_map(|arg| arg.into_string().ok())
+        .filter(|arg| {
+            ngterm_core::link_policy::session_link(arg, ngterm_core::remote::peer::RemotePeer::Ngterm).is_some()
+        })
+        .last()
 }
 
 /// Where the instance's handlers hand requests: drained into the main loop once the app runs.
@@ -169,6 +196,34 @@ mod tests {
         assert!(id_is_valid(&format!("a.{}", "b".repeat(253))));
         assert!(!id_is_valid(&format!("a.{}", "b".repeat(254))));
         assert!(!id_is_valid("a.1b"));
+    }
+
+    #[test]
+    fn a_launch_takes_its_last_session_link_and_ignores_other_arguments() {
+        let first = "ngterm://session/3b334baa-791c-478b-94e2-9a11f8e2df85";
+        let last = "NGTERM://session/3B334BAA-791C-478B-94E2-9A11F8E2DF86";
+        let args = |args: &[&str]| args.iter().map(std::ffi::OsString::from).collect::<Vec<_>>();
+        assert_eq!(
+            launch_link(args(&[first, "--flag", last, "/tmp"])),
+            Some(last.to_owned())
+        );
+        assert_eq!(
+            launch_link(args(&[first, "ngterm://session/x"])),
+            Some(first.to_owned())
+        );
+        assert_eq!(launch_link(args(&["ngterm://window/x", "/tmp"])), None);
+        assert_eq!(launch_link(Vec::new()), None);
+        assert_eq!(
+            BusRequest::forwarded(Some(first.to_owned()), Activation::default()),
+            BusRequest::OpenSessionLink {
+                link: first.to_owned(),
+                activation: Activation::default()
+            }
+        );
+        assert_eq!(
+            BusRequest::forwarded(None, Activation::default()),
+            BusRequest::Activate(Activation::default())
+        );
     }
 
     #[test]

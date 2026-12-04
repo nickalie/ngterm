@@ -103,6 +103,7 @@
       <ComponentRef Id="UserPath" />
       <ComponentRef Id="InstallFolder" />
       <ComponentRef Id="StaleUserPath" />
+      <ComponentRef Id="SessionLinkScheme" />
     </Feature>
   </Package>
 
@@ -162,6 +163,16 @@
     <Component Id="InstallFolder" Directory="INSTALLFOLDER">
       <RegistryValue Root="HKCU" Key="Software\ngterm\Installer" Name="InstallFolder" Type="string"
                      Value="[INSTALLFOLDER]" KeyPath="yes" />
+    </Component>
+    <!-- ngterm://session/<id> links from other apps start ngterm.exe with the link, which hands it to a running ngterm -->
+    <Component Id="SessionLinkScheme" Directory="INSTALLFOLDER">
+      <RegistryKey Root="HKCU" Key="Software\Classes\ngterm">
+        <RegistryValue Type="string" Value="URL:ngterm session link" KeyPath="yes" />
+        <RegistryValue Name="URL Protocol" Type="string" Value="" />
+        <RegistryValue Key="DefaultIcon" Type="string" Value="&quot;[#ngterm.exe]&quot;,0" />
+        <RegistryValue Key="shell\open\command" Type="string" Value="&quot;[#ngterm.exe]&quot; &quot;%1&quot;" />
+      </RegistryKey>
+      <RemoveRegistryKey Root="HKCU" Key="Software\Classes\ngterm" Action="removeOnUninstall" />
     </Component>
     <!-- removes the PATH entry of an earlier version in another folder, at the install only: with Permanent, the
          removal of the component (the uninstall, or a later upgrade that removes this version) changes no PATH entry -->

@@ -65,7 +65,7 @@ fn a_refused_foreground_handoff_still_delivers_the_launch_directory() {
         pipe: Pipe::connect_by_path(path.as_str()).unwrap(),
         server_pid: 0,
     };
-    let delivered = remote.activate(&Activation::default(), Some(dir.path()));
+    let delivered = remote.activate(&Activation::default(), Some(dir.path()), None);
     release.send(()).unwrap();
     let line = serving.join().unwrap();
     delivered.unwrap();
