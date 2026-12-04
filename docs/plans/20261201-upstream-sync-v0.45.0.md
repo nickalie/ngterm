@@ -623,7 +623,7 @@ otherwise unit tests on the handoff.
 **Upstream:** `9fdf74cd`; `scripts/zmx-patches/0008-reclaim-dropped-lead.patch`, `RemoteReconnectBook`, `RemoteAttachLines.scratchAttach`, `ZmxLead.swift`. **Swift tests:** `ZmxLeadTests.swift`, `RemoteReconnectTests.swift`, `check.py` reclaim cases.
 **Rust side:** modify `crates/ngterm-session/src/server/{lead.rs,attach.rs,clients.rs}`, `crates/ngterm-session/src/{protocol.rs,attach_tty*,client*}`, `crates/ngterm-core/src/remote/{reconnect.rs,attach.rs}`, `crates/ngterm-core/src/live/*`.
 **Apps:** desktop; Android and iOS pass the reclaim token on reconnect (Task 52).
-**ngterm's own:** the attach contract's names: an identity token and `NGTERM_LIVE_RECLAIM` (rust-build.md's table
+**ngterm's own:** the attach contract's names: an identity token and `NGTERM_LIVE_MANAGED_RECLAIM` (rust-build.md's table
 gains the row).
 **Conformance:** `ngterm-session` e2e tests on real PTYs; a `live.lead` behavior case on a local instance.
 

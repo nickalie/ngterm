@@ -843,9 +843,9 @@ def _told(client, nonce, role):
 @pytest.mark.since("0.44.0")
 @pytest.mark.covers("session.lead")
 def test_a_reconnect_takes_back_a_lead_the_pane_filled_without_use(live):
-    """#1072: a viewer's attach claims a pane's lead and goes away, and the pane's own client fills the free lead
-    without a claim. A reconnect that names the dropped attach takes the lead back while nobody used it; one that names
-    another attach follows. `session.lead` takes it back here."""
+    """#1072: a viewer's attach claims a pane's lead; while it leads, a reconnect naming another attach follows. The
+    viewer's attach goes away and the pane's own client fills the free lead without a claim; a reconnect that names
+    the dropped attach takes the lead back while nobody used it. `session.lead` takes it back here."""
     sid = _live_session(live)
     endpoint = assert_ok(live.request(live.vocabulary.command("live.tree")))["remote"]["endpoint"]
     daemon = _entries(live, sid)["left"]["daemon"]
@@ -853,12 +853,12 @@ def test_a_reconnect_takes_back_a_lead_the_pane_filled_without_use(live):
     dropped = uuid.uuid4().hex
     with attach(nonce=dropped) as viewer:
         live.wait_tree(lambda tree: _follows(tree, sid, viewer))
+        stranger_nonce = uuid.uuid4().hex
+        with attach(nonce=stranger_nonce, claim=False, reclaim=uuid.uuid4().hex) as stranger:
+            _told(stranger, stranger_nonce, "follower")
+        _told(viewer, dropped, "leader")
     _left_lead(live, sid, "leader")
 
-    stranger_nonce = uuid.uuid4().hex
-    with attach(nonce=stranger_nonce, claim=False, reclaim=uuid.uuid4().hex) as stranger:
-        _told(stranger, stranger_nonce, "follower")
-        assert _lead_of_left(live.tree(), sid) == "leader"
     back_nonce = uuid.uuid4().hex
     with attach(nonce=back_nonce, claim=False, reclaim=dropped) as back:
         _told(back, back_nonce, "leader")

@@ -1837,6 +1837,38 @@ fn a_reconnect_takes_back_the_lead_the_dropped_attach_held_and_nothing_a_followe
     assert!(!third.contains("NGTERM_LIVE_MANAGED_RECLAIM"), "{third}");
 }
 
+#[test]
+fn a_row_hidden_for_undo_keeps_waiting_with_the_lead_it_takes_back() {
+    let mut viewer = viewer_with(false);
+    let (session, pane) = (viewer.session, viewer.session().pane_identity);
+    let token = wire(pane);
+    let nonce = viewer.fixture.core.live.leads.nonce(pane).unwrap().to_owned();
+    let led = crate::PaneReport::Title(format!("ngterm-live-role;{nonce}:leader:3"));
+    assert!(viewer.fixture.core.report_pane(session, &token, &led));
+    *viewer.runner.probe_status.lock().unwrap() = 0;
+    let lost = crate::PaneReport::Title(RemoteLinkNotice::title(&nonce));
+    assert!(viewer.fixture.core.report_pane(session, &token, &lost));
+    assert!(viewer.fixture.store_mut().unwrap().soft_close_session(session));
+    probe_until_idle(&mut viewer);
+    assert!(
+        viewer.fixture.core.take_pane_replacements().is_empty(),
+        "a hidden row attaches nothing"
+    );
+    let waiting = viewer.fixture.core.remote.viewer.reconnects.entry(pane).cloned();
+    assert_eq!(waiting.and_then(|entry| entry.reclaim), Some(nonce.clone()));
+
+    assert!(viewer.fixture.store_mut().unwrap().undo_pending_close(None));
+    viewer.fixture.core.retry_reconnect(pane, Instant::now());
+    probe_until_idle(&mut viewer);
+    let replacements = viewer.fixture.core.take_pane_replacements();
+    assert_eq!(replacements.len(), 1);
+    let command = crate::remote::viewer_run::readable(&replacements[0].command);
+    assert!(
+        command.contains(&format!("NGTERM_LIVE_MANAGED_RECLAIM={nonce}")),
+        "{command}"
+    );
+}
+
 // MARK: - File ▸ Attach Remote
 
 #[test]
