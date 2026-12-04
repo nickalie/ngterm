@@ -740,7 +740,10 @@ fn a_ctrl_v_binding_that_lets_the_key_through_refuses_on_a_covered_remote_pane(c
     for (bind, refuses) in [
         ("unconsumed:ctrl+v=text:x", true),
         ("performable:ctrl+v=copy_to_clipboard", true),
+        ("unconsumed:ctrl+v=close_surface", true),
         ("ctrl+v=text:x", false),
+        ("performable:ctrl+v=text:x", false),
+        ("performable:ctrl+v=ignore", false),
     ] {
         f.terminal.update(f.cx, |terminal, cx| {
             terminal.set_config(config(&format!("keybind = {bind}\n")), cx);

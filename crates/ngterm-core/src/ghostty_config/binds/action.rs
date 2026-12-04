@@ -340,6 +340,20 @@ impl Action {
         matches!(self, Self::CloseSurface | Self::CloseWindow | Self::CloseTab(_))
     }
 
+    /// Whether `performBindingAction` performs it on every terminal: `ignore`, the font size actions and the bytes
+    /// `csi:`, `esc:` and `text:` write. A `performable:` binding with one of them never lets its key through.
+    #[must_use]
+    pub fn always_performs(&self) -> bool {
+        matches!(
+            self,
+            Self::Ignore
+                | Self::IncreaseFontSize(_)
+                | Self::DecreaseFontSize(_)
+                | Self::ResetFontSize
+                | Self::SetFontSize(_)
+        ) || self.pty_bytes().is_some()
+    }
+
     /// The bytes `csi:`, `esc:` and `text:` write to the terminal, as `performBindingAction` builds them: `ESC [`
     /// or `ESC` before the parameter as written (at most 128 bytes in all), or the `text:` parameter decoded as a Zig
     /// string literal (`\xNN` a byte, `\n`, `\u{...}`). `None` for any other action, an over-long sequence or text

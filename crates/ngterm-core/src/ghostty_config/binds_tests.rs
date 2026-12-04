@@ -1064,7 +1064,11 @@ fn a_binding_may_encode_its_key_when_it_does_not_consume_it_or_performs_nothing(
         ("unconsumed:ctrl+v=text:x", true),
         ("performable:ctrl+v=copy_to_clipboard", true),
         ("unconsumed:ctrl+v=ignore", false),
-        ("unconsumed:ctrl+v=close_surface", false),
+        ("unconsumed:ctrl+v=close_surface", true),
+        ("performable:ctrl+v=ignore", false),
+        ("performable:ctrl+v=text:x", false),
+        ("performable:ctrl+v=increase_font_size:1", false),
+        ("performable:ctrl+v=reset_font_size", false),
         ("all:unconsumed:ctrl+v=text:x", false),
         ("global:performable:ctrl+v=text:x", false),
     ];
