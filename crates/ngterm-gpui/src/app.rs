@@ -245,7 +245,9 @@ pub fn run(launch: Launch) -> i32 {
             });
         });
         let poster = Arc::downgrade(&posting);
-        app.on_open_urls(move |urls| open_urls(&poster, urls));
+        app.on_open_urls(move |urls| {
+            crate::state::session_link_open::open_urls(&poster, urls, !LAUNCHED.load(Ordering::Acquire));
+        });
     }
     // SIGTERM (the console's Ctrl events and the session's end on Windows) is this process's from here: it is the
     // primary
@@ -678,21 +680,6 @@ fn open_launch_link(link: Option<String>, poster: &Poster) {
         });
     }
     LAUNCHED.store(true, Ordering::Release);
-}
-
-/// The system opened `urls` with this app (macOS `application:openURLs:`): the batch's last session link is selected;
-/// other URLs are not ngterm's.
-#[cfg_attr(
-    not(target_os = "macos"),
-    expect(dead_code, reason = "only macOS opens URLs through the app")
-)]
-fn open_urls(poster: &Poster, urls: Vec<String>) {
-    let cold = !LAUNCHED.load(Ordering::Acquire);
-    if let Some(link) = crate::instance::launch_link(urls.into_iter().map(Into::into)) {
-        post(poster, move |state: &mut AppState| {
-            state.session_link_opened(&link, Activation::default(), cold, Instant::now());
-        });
-    }
 }
 
 /// The bus requests become main-loop tasks, in arrival order.

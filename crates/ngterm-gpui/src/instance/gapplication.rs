@@ -1,10 +1,11 @@
 //! The single instance on Linux: `GApplication`'s own D-Bus protocol on the session bus.
 //!
 //! The primary owns the app id's well-known name on the session bus and serves, at `GApplication`'s object path,
-//! `org.gtk.Application` (`Activate` with platform data: the only call a default-flags GTK launch makes; `Open` the
-//! same) and `org.gtk.Actions` (`DescribeAll`, which a non-primary `GApplication` calls while it registers and fails
-//! without, and `Activate`). A launch that finds the name owned sends `Activate` with its own platform data and exits
-//! (the parent module's docs say when). As `GApplication` does, a launch with no session bus runs as a primary of its
+//! `org.gtk.Application` (`Activate` with platform data: the only call a default-flags GTK launch makes; `Open` with a
+//! session link among its URIs opens that link, any other `Open` raises the window as `Activate` does) and
+//! `org.gtk.Actions` (`DescribeAll`, which a non-primary `GApplication` calls while it registers and fails without, and
+//! `Activate`). A launch that finds the name owned sends `Open` with its session link when it carries one, else
+//! `Activate`, with its own platform data, and exits (the parent module's docs say when). As `GApplication` does, a launch with no session bus runs as a primary of its
 //! own.
 //!
 //! The activation token travels in the platform data: a plain `GApplication` forwards no token (`GtkApplication`

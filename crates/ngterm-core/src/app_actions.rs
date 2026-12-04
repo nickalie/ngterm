@@ -123,12 +123,16 @@ impl Core {
             self.request_window(crate::WindowRequest::Raise(window));
             self.take_frontmost(window);
         }
+        self.select_and_focus(window, session);
+        true
+    }
+
+    fn select_and_focus(&mut self, window: Uuid, session: Uuid) {
         self.note_window_activity(window);
         if let Some(store) = self.library_mut().store_mut(window) {
             store.select_session(Some(session));
         }
         self.request_pane_focus(session);
-        true
     }
 
     /// Select the session a link from another app names, by this instance's row id (upstream's
@@ -154,11 +158,7 @@ impl Core {
         }
         self.request_window(crate::WindowRequest::Raise(window));
         self.take_frontmost(window);
-        self.note_window_activity(window);
-        if let Some(store) = self.library_mut().store_mut(window) {
-            store.select_session(Some(id));
-        }
-        self.request_pane_focus(id);
+        self.select_and_focus(window, id);
         SessionLinkOpen::Selected
     }
 

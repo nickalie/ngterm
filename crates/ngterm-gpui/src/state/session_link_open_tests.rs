@@ -7,17 +7,21 @@ use ngterm_proto::AppIdentity;
 
 use super::*;
 
-/// Counts the delayed posts: the retries armed.
+/// Keeps the posts: the delayed ones are the retries armed.
 #[derive(Default)]
-struct Retries(Mutex<Vec<(Duration, MainTask<AppState>)>>);
+struct Retries {
+    after: Mutex<Vec<(Duration, MainTask<AppState>)>>,
+    posted: Mutex<Vec<MainTask<AppState>>>,
+}
 
 impl MainLoop<AppState> for Retries {
-    fn post(&self, _: MainTask<AppState>) -> Result<(), MainLoopClosed> {
+    fn post(&self, task: MainTask<AppState>) -> Result<(), MainLoopClosed> {
+        self.posted.lock().unwrap().push(task);
         Ok(())
     }
 
     fn post_after(&self, delay: Duration, task: MainTask<AppState>) -> Result<(), MainLoopClosed> {
-        self.0.lock().unwrap().push((delay, task));
+        self.after.lock().unwrap().push((delay, task));
         Ok(())
     }
 }
@@ -82,10 +86,20 @@ impl Fixture {
 
     /// Runs the armed retries as the loop would when they fire.
     fn fire_retries(&mut self) -> usize {
-        let armed = std::mem::take(&mut *self.retries.0.lock().unwrap());
+        let armed = std::mem::take(&mut *self.retries.after.lock().unwrap());
         let count = armed.len();
         for (delay, task) in armed {
             assert_eq!(delay, RETRY);
+            task(&mut self.state);
+        }
+        count
+    }
+
+    /// Runs the posted tasks as the loop would.
+    fn run_posted(&mut self) -> usize {
+        let posted = std::mem::take(&mut *self.retries.posted.lock().unwrap());
+        let count = posted.len();
+        for task in posted {
             task(&mut self.state);
         }
         count
@@ -129,18 +143,57 @@ fn a_cold_link_waits_for_every_window_and_a_replacement_keeps_that_wait() {
     assert!(!f.state.drain_session_link(&only_first, now));
     assert_eq!(f.fire_retries(), 1, "one retry is armed at a time");
     f.state
-        .session_link_opened(&Fixture::link(f.second), Fixture::token("warm"), false, now);
+        .session_link_opened(&Fixture::link(f.first), Fixture::token("warm"), false, now);
     assert!(
         !f.state.drain_session_link(&only_first, now),
         "the replacement keeps the cold wait"
     );
     assert_eq!(f.state.core.library().active_window_id(), Some(f.other));
     assert!(f.state.drain_session_link(&|_| true, now));
+    assert_eq!(f.state.core.library().active_window_id(), Some(f.window));
+    assert_eq!(
+        f.state.core.library().store(f.window).unwrap().selected_session_id(),
+        Some(f.first)
+    );
+    assert_eq!(f.state.take_frontend_work().activations, [Fixture::token("warm")]);
+}
+
+#[test]
+fn a_system_url_open_takes_the_batch_last_session_link_with_the_launch_state() {
+    let mut f = Fixture::new();
+    let poster = f.state.poster.clone();
+    open_urls(&poster, vec!["https://example.com".to_owned()], true);
+    assert_eq!(f.run_posted(), 0, "a batch with no session link posts nothing");
+
+    let now = Instant::now();
+    let other = f.other;
+    let only_other = move |window| window == other;
+    let batch = vec![
+        Fixture::link(f.first),
+        Fixture::link(f.second),
+        "https://example.com".to_owned(),
+    ];
+    open_urls(&poster, batch.clone(), true);
+    assert_eq!(f.run_posted(), 1);
+    assert!(
+        !f.state.drain_session_link(&only_other, now),
+        "a link before the launch waits for every window"
+    );
+    assert!(f.state.drain_session_link(&|_| true, now));
+    assert_eq!(f.state.core.library().active_window_id(), Some(f.other));
     assert_eq!(
         f.state.core.library().store(f.other).unwrap().selected_session_id(),
         Some(f.second)
     );
-    assert_eq!(f.state.take_frontend_work().activations, [Fixture::token("warm")]);
+
+    f.state.core.library_mut().set_frontmost(Some(f.window));
+    open_urls(&poster, batch, false);
+    assert_eq!(f.run_posted(), 1);
+    assert!(
+        f.state.drain_session_link(&only_other, now),
+        "a link after the launch only waits for its own window"
+    );
+    assert_eq!(f.state.core.library().active_window_id(), Some(f.other));
 }
 
 #[test]

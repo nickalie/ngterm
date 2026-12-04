@@ -13,7 +13,7 @@ use ngterm_core::link_policy;
 use ngterm_core::remote::peer::RemotePeer;
 use uuid::Uuid;
 
-use super::AppState;
+use super::{AppState, Poster, post};
 use crate::instance::Activation;
 
 /// How often a pending link is tried again.
@@ -105,6 +105,16 @@ impl AppState {
         };
         let task = Box::new(|state: &mut Self| state.session_links.retry_armed = false);
         self.session_links.retry_armed = main_loop.post_after(RETRY, task).is_ok();
+    }
+}
+
+/// The system opened `urls` with this app (macOS `application:openURLs:`): the batch's last session link is selected;
+/// other URLs are not ngterm's. `cold` when the launch has not started the app yet.
+pub fn open_urls(poster: &Poster, urls: Vec<String>, cold: bool) {
+    if let Some(link) = crate::instance::launch_link(urls.into_iter().map(Into::into)) {
+        post(poster, move |state: &mut AppState| {
+            state.session_link_opened(&link, Activation::default(), cold, Instant::now());
+        });
     }
 }
 

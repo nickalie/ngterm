@@ -653,7 +653,7 @@ fn a_launch_with_a_session_link_selects_that_session_in_the_running_primary() ->
 
     let unknown = spawn_gpui_with(&mut sandbox, &[LINK], "unknown.log")?;
     assert!(sandbox.wait_exit(unknown, DEADLINE)?.0.success());
-    sandbox.wait_log("primary.log", "session link: opened from another app")?;
+    sandbox.wait_log("primary.log", "session link: dropped")?;
     assert_eq!(
         sessions(&sandbox)?.first(),
         Some(&first),
@@ -674,7 +674,13 @@ fn a_cold_launch_with_a_session_link_restores_every_window_and_selects_that_sess
     let first = wait_for(|| sessions(&sandbox).ok()?.into_iter().next())?;
     control(&sandbox, "window.new", &serde_json::json!({}))?;
     control(&sandbox, "session.new", &serde_json::json!({}))?;
+    let count = |list: &serde_json::Value| {
+        list["windows"]
+            .as_array()
+            .map(|windows| windows.iter().filter(|window| window["open"] == true).count())
+    };
     let windows_before = control(&sandbox, "window.list", &serde_json::json!({}))?;
+    assert_eq!(count(&windows_before), Some(2), "{windows_before}");
     sandbox.terminate(primary)?;
     assert_eq!(sandbox.wait_exit(primary, Duration::from_secs(10))?.0.code(), Some(0));
 
@@ -683,7 +689,6 @@ fn a_cold_launch_with_a_session_link_restores_every_window_and_selects_that_sess
     wait_for_socket(&sandbox.path("state/ngterm.sock"))?;
     wait_for(|| (sessions(&sandbox).ok()?.first()? == &first).then_some(()))
         .map_err(|_| format!("the cold link did not select its session:\n{}", sandbox.log("cold.log")))?;
-    let count = |list: &serde_json::Value| list["windows"].as_array().map(Vec::len);
     let windows_after = control(&sandbox, "window.list", &serde_json::json!({}))?;
     assert_eq!(count(&windows_after), count(&windows_before), "{windows_after}");
     sandbox.terminate(cold)?;
