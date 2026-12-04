@@ -313,9 +313,12 @@ and how this build does it where the OS matters:
 - Companion sessions (v0.39): `session new --parent` nests a companion under its parent's row, `session
   collapse|expand` folds the group, a companion moves among its siblings or, with `session move --parent P [--index
   N]` (v0.43), under another top-level session of the window (a row attached from another host only under one from
-  the same origin; a drop on another group's row and the row menu's Move Under do the same), closes with its parent's group and
-  comes back with it from close undo and Open Recent, and a parent whose shell exits restarts it while it has
-  companions; New Companion and Duplicate as Companion sit on the row menu, in the File menu and in the palette, and
+  the same origin; a drop on another group's row and the row menu's Move Under do the same), and `--parent` also takes
+  a top-level session there with its companions (v0.44; a drop on the middle of another top-level row does the same).
+  A companion becomes top-level again with `session move --top-level [WORKSPACE | --after S | --before S]` (v0.44; a
+  drop on a workspace row or before a top-level row and the companion's Move to do the same). A companion closes with
+  its parent's group and comes back with it from close undo and Open Recent, and a parent whose shell exits restarts
+  it while it has companions; New Companion and Duplicate as Companion sit on the row menu, in the File menu and in the palette, and
   flat lists label a companion `parent › child`. Convert to Companion (v0.42): `session convert --companion` nests a
   running session and its companions under a fresh login shell in its slot; it is on the row menu, the File menu and
   the palette, with the keyless `convert_companion` action. `session overlay open --companion` opens a page as a companion row

@@ -88,24 +88,17 @@ impl AppStore {
         std::mem::take(&mut self.promoted_remote_rows)
     }
 
-    /// `placement` as the anchor an owner elsewhere places companion `id` by, `None` for
+    /// `placement` as the anchor an owner elsewhere places a companion by, `None` for
     /// [`CompanionPromotion::AfterOwnGroup`] (upstream's `promotionPlacement`): a workspace slot names the top-level
     /// session it lands before, since the owner's workspace can hold rows this store does not show.
     #[must_use]
-    pub fn promotion_placement(&self, id: Uuid, placement: CompanionPromotion) -> Option<RemoteSessionPlacement> {
+    pub fn promotion_placement(&self, placement: CompanionPromotion) -> Option<RemoteSessionPlacement> {
         match placement {
             CompanionPromotion::AfterOwnGroup => None,
             CompanionPromotion::Workspace(workspace, slot) => {
-                let roots: Vec<Uuid> = self
+                let roots = self
                     .workspace_index(workspace)
-                    .map(|index| {
-                        self.workspaces[index]
-                            .sessions
-                            .iter()
-                            .filter(|session| session.companion.parent.is_none() && session.id() != id)
-                            .map(super::Session::id)
-                            .collect()
-                    })
+                    .map(|index| self.top_level_ids_in(index))
                     .unwrap_or_default();
                 Some(RemoteOperation::promotion_placement(workspace, slot, &roots))
             }

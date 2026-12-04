@@ -80,7 +80,7 @@ impl Core {
                     self.action_failed(crate::sidebar_actions::PROMOTE_ACTION, window, Some(session), message);
                     return true;
                 }
-                let to = store.promotion_placement(session, promotion);
+                let to = store.promotion_placement(promotion);
                 vec![RemoteOperation::PromoteCompanion { session, to }]
             }
             action if action.sets_marks() => self.mark_operations(window, action),

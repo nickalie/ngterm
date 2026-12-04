@@ -202,7 +202,7 @@ fn companion_promotion_refusals_carry_their_message() {
 #[test]
 fn a_promotion_placement_names_the_anchor_an_owner_elsewhere_places_by() {
     let g = Group::new();
-    let placement = |promotion| g.store.promotion_placement(g.first, promotion);
+    let placement = |promotion| g.store.promotion_placement(promotion);
     assert_eq!(placement(CompanionPromotion::AfterOwnGroup), None);
     assert_eq!(
         placement(CompanionPromotion::Workspace(g.work, Some(1))),

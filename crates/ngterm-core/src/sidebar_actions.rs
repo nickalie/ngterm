@@ -542,7 +542,7 @@ impl Core {
             window: Some(uuid_string(window)),
             ..Args::default()
         };
-        match store.promotion_placement(session, promotion) {
+        match store.promotion_placement(promotion) {
             Some(RemoteSessionPlacement::Workspace(workspace)) => args.workspace = Some(uuid_string(workspace)),
             Some(RemoteSessionPlacement::After(anchor)) => args.after = Some(uuid_string(anchor)),
             Some(RemoteSessionPlacement::Before(anchor)) => args.before = Some(uuid_string(anchor)),

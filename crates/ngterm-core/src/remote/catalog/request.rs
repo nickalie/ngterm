@@ -310,33 +310,14 @@ fn move_companion(target: Option<&str>, args: &Args, store: &AppStore) -> Parsed
 /// A companion made a top-level session (upstream's `RemoteOperation.promoteCompanion(_:in:)`): checked here, then
 /// sent with the anchor or workspace the server places it by.
 fn promote_companion(target: Option<&str>, args: &Args, store: &AppStore) -> Parsed {
-    use crate::commands::companions::ControlPromotion;
-    use crate::model::CompanionPromotion;
     let placement =
         crate::commands::companions::companion_promote_arguments(args).map_err(|error| error.to_string())?;
     let session = session(target, store)?;
-    let (local, to) = match placement {
-        ControlPromotion::AfterOwnGroup => (CompanionPromotion::AfterOwnGroup, None),
-        ControlPromotion::Workspace(target) => {
-            let workspace = workspace(Some(&target), store)?;
-            (
-                CompanionPromotion::Workspace(workspace, None),
-                Some(RemoteSessionPlacement::Workspace(workspace)),
-            )
-        }
-        ControlPromotion::Beside(anchor, after) => {
-            let anchor = session_of(&anchor, store)?;
-            let to = if after {
-                RemoteSessionPlacement::After(anchor)
-            } else {
-                RemoteSessionPlacement::Before(anchor)
-            };
-            (CompanionPromotion::Beside(anchor, after), Some(to))
-        }
-    };
+    let local = crate::commands::companions::promotion_target(store, &placement).map_err(|error| error.to_string())?;
     store
         .can_promote_companion(session, local)
         .map_err(|refusal| refusal.message().to_owned())?;
+    let to = store.promotion_placement(local);
     Ok((RemoteOperation::PromoteCompanion { session, to }, false))
 }
 
