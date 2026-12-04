@@ -266,6 +266,12 @@ pub struct Session {
     /// What the next scratch terminal runs instead of a login shell (`session.scratch --command`); the frontend takes
     /// it when it creates the scratch, so it runs once. Ephemeral.
     pub scratch_command: Option<String>,
+    /// The next scratch's program waits for a viewer's attach (`ngterm-headless`'s attach intent); the frontend takes
+    /// it with `scratch_command`. Ephemeral.
+    pub scratch_attach_hold: bool,
+    /// The program the next live seed of the primary pane starts waits for a viewer's attach (`ngterm-headless`'s
+    /// attach intent on the request that made the session); taken by that seed. Ephemeral.
+    pub attach_hold: bool,
     /// The session's background; `None` is none. Persisted.
     pub background_watermark: Option<BackgroundWatermark>,
     /// Per-pane overrides of the background; the scratch's is never persisted.
@@ -403,6 +409,8 @@ impl Session {
             ended: false,
             scratch_active: false,
             scratch_command: None,
+            scratch_attach_hold: false,
+            attach_hold: false,
             shell_profile: None,
             split_shell_profile: None,
             background_watermark: None,

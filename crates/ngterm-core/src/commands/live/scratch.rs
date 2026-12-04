@@ -28,13 +28,17 @@ impl Core {
     }
 
     /// The seed of the server scratch `identity`: an attach that creates its live session, running `command` once in
-    /// place of the login shell. `None` (logged) when this instance cannot wrap a pane, so the scratch runs as an
-    /// ordinary terminal.
+    /// place of the login shell, held until a viewer leads it when `hold` ([`super::super::attach_intent`]). `None`
+    /// (logged) when this instance cannot wrap a pane, so the scratch runs as an ordinary terminal.
     #[must_use]
-    pub fn scratch_seed(&self, identity: Uuid, command: Option<&str>) -> Option<LaunchSeed> {
+    pub fn scratch_seed(&self, identity: Uuid, command: Option<&str>, hold: bool) -> Option<LaunchSeed> {
         let mut configuration = self.wrap_configuration(identity, None)?;
         configuration.daemon_name = scratch_daemon_name(identity);
-        Some(scratch_attach_seed(&configuration, command))
+        let mut seed = scratch_attach_seed(&configuration, command);
+        if let Some(attach) = &mut seed.attach {
+            attach.hold = hold;
+        }
+        Some(seed)
     }
 
     /// The launch of `session`'s desktop scratch (upstream's `liveScratch`): in Live sessions mode an attach to its

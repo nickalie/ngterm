@@ -1725,6 +1725,10 @@ OPTIONS:
   --expect-panes <expect-panes>
                           Comma-separated pane identities the target session
                           must still have; needs --op-id.
+  --attach-pending        The caller attaches the new pane next:
+                          ngterm-headless holds its command until a terminal
+                          attaches, so the command's startup queries reach one.
+                          A desktop ngterm ignores it.
   -h, --help              Show help information.
 
 ";
@@ -1733,7 +1737,7 @@ const SESSION_DUPLICATE_HELP: &str = "\
 OVERVIEW: Duplicate a session: a fresh shell in its directory, placed right
 after it.
 
-USAGE: ngtermctl session duplicate [--companion] [--no-select] [--target <target>] [--socket <socket>] [--json] [--window <window>] [--op-id <op-id>] [--epoch <epoch>] [--expect-panes <expect-panes>]
+USAGE: ngtermctl session duplicate [--companion] [--no-select] [--target <target>] [--socket <socket>] [--json] [--window <window>] [--op-id <op-id>] [--epoch <epoch>] [--expect-panes <expect-panes>] [--attach-pending]
 
 OPTIONS:
   --companion             Create a companion copying the session's split layout
@@ -1753,6 +1757,10 @@ OPTIONS:
   --expect-panes <expect-panes>
                           Comma-separated pane identities the target session
                           must still have; needs --op-id.
+  --attach-pending        The caller attaches the new pane next:
+                          ngterm-headless holds its command until a terminal
+                          attaches, so the command's startup queries reach one.
+                          A desktop ngterm ignores it.
   -h, --help              Show help information.
 
 ";

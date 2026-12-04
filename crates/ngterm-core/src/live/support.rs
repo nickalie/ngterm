@@ -478,7 +478,13 @@ pub struct LiveAttach {
     pub session: String,
     /// What a session the attach creates runs; empty runs the attach's own default, the login shell `SHELL` names.
     pub argv: Vec<String>,
+    /// A session the attach creates holds `argv` before it runs until a viewer leads it, at most [`ATTACH_HOLD`]
+    /// (`ngterm-headless`'s attach intent, upstream's `ZMX_HOLD_UNTIL_ATTACH`).
+    pub hold: bool,
 }
+
+/// How long a program held for a viewer's attach waits at most (upstream's `ServerPanes.attachHoldSeconds`).
+pub const ATTACH_HOLD: std::time::Duration = std::time::Duration::from_secs(30);
 
 impl LiveAttach {
     /// `ngterm-session attach <session> [argv…]`.
@@ -515,6 +521,7 @@ pub fn live_attach<S: AsRef<str>>(
         executable: configuration.executable.clone(),
         session: configuration.daemon_name.clone(),
         argv: creation_arguments(configuration, replaying, creation, denylist),
+        hold: false,
     }
 }
 
@@ -688,6 +695,7 @@ mod tests {
             executable: configuration.executable.clone(),
             session: configuration.daemon_name.clone(),
             argv: Vec::new(),
+            hold: false,
         };
         shell_quoted_line(&attach.arguments())
     }

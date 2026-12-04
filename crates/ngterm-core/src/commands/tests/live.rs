@@ -1245,6 +1245,67 @@ fn a_restart_ends_the_old_shell_and_rebuilds_the_pane_on_its_daemon() {
     assert!(live.core().live.claimed_exits.is_empty());
 }
 
+/// Upstream's held restart (`ServerActionsRestartTests`): on `ngterm-headless` a restart sent with the attach intent
+/// holds the new program, announces the new shell at once so a viewer can attach and let it run, and confirms only
+/// once the program ran.
+#[test]
+fn a_held_restart_confirms_only_once_its_program_ran() {
+    let mut live = live();
+    live.core().set_presenter_only();
+    let daemon = daemon_name(live.left);
+    live.host.set_record(&daemon, Some(1), Some(100), None);
+    let request = Request {
+        cmd: Command::Session(SessionCmd::Restart),
+        target: Some(wire(live.session)),
+        args: Some(args(|a| {
+            (a.pane, a.command) = (Some("left".to_owned()), Some("cat".to_owned()));
+            a.attach_pending = Some(true);
+        })),
+    };
+    let dispatched = live.core().begin(&request);
+    let host = Arc::clone(&live.host);
+    let table = |argv: &[&str]| {
+        let table = FakeProcessTable::default();
+        table.insert(
+            ProcessStat {
+                pid: 200,
+                ppid: 1,
+                pgrp: 200,
+                session: 200,
+            },
+            Some(argv),
+        );
+        Box::new(table)
+    };
+    let (mut held_steps, mut ran) = (0, false);
+    let response = drive(live.core(), dispatched, |core, _| {
+        if let Some(replacement) = core.take_pane_replacements().first() {
+            assert!(replacement.attach.as_ref().unwrap().hold, "the new program is not held");
+            host.set_record(&daemon, Some(1), Some(200), None);
+            core.set_process_table(table(&["/opt/ngterm-session", "held", "--", "/bin/zsh"]), None);
+        } else if listed(core, &daemon) == Some(200) && !ran {
+            held_steps += 1;
+            if held_steps == 3 {
+                core.set_process_table(table(&["/bin/zsh", "-il"]), None);
+                ran = true;
+            }
+        }
+        std::thread::sleep(std::time::Duration::from_millis(5));
+    });
+    assert!(ran, "confirmed while the program was held: {response:?}");
+    assert_eq!(result(&response)["restart"]["newPid"], json!(200));
+}
+
+fn listed(core: &Core, daemon: &str) -> Option<i32> {
+    core.live
+        .host()?
+        .list()
+        .ok()?
+        .into_iter()
+        .find(|record| record.name == daemon)?
+        .leader_pid
+}
+
 /// The restart kills the daemon each viewer is attached to, so the viewer's attach ends on its exit prompt; the
 /// restart's new shell is published as a respawn, which attaches the viewer again.
 #[test]

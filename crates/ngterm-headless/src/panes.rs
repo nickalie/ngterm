@@ -565,12 +565,18 @@ impl Panes {
             return;
         };
         let identity = chosen.unwrap_or_else(Uuid::new_v4);
-        let command = core
+        let (command, hold) = core
             .library_mut()
             .store_mut(slot.window)
             .and_then(|store| store.session_mut(slot.session))
-            .and_then(|session| session.scratch_command.take());
-        let seed = chosen.and_then(|identity| core.scratch_seed(identity, command.as_deref()));
+            .map(|session| {
+                (
+                    session.scratch_command.take(),
+                    std::mem::take(&mut session.scratch_attach_hold),
+                )
+            })
+            .unwrap_or_default();
+        let seed = chosen.and_then(|identity| core.scratch_seed(identity, command.as_deref(), hold));
         let token = pane_env::uuid_string(identity);
         let cell = self.cell(&token);
         let Some(session) = core

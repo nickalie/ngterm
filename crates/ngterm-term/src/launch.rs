@@ -1571,6 +1571,7 @@ mod tests {
             executable: "/opt/ngterm/bin/ngterm-session".to_owned(),
             session: "ngterm-0123".to_owned(),
             argv: Vec::new(),
+            hold: false,
         };
         let app: Vec<(String, String)> = [
             ("AGTERM_SESSION_ID", "OUTER"),
@@ -1604,6 +1605,7 @@ mod tests {
             executable: "/opt/ngterm/bin/ngterm-session".to_owned(),
             session: "ngterm-0123".to_owned(),
             argv: Vec::new(),
+            hold: false,
         };
         let app = vec![("XDG_DATA_DIRS".to_owned(), "/app/share".to_owned())];
         let data_dirs = |host: &Host| {
@@ -2013,6 +2015,7 @@ mod tests {
                 executable: "ngterm-session".to_owned(),
                 session: "x".to_owned(),
                 argv: Vec::new(),
+                hold: false,
             }),
             remote: false,
             legacy_keys: false,

@@ -258,6 +258,9 @@ pub struct Scratch {
 
     #[command(flatten)]
     operation: crate::catalog::OperationOptions,
+
+    #[command(flatten)]
+    attach: crate::catalog::AttachOptions,
 }
 
 impl RequestCommand for Scratch {
@@ -280,7 +283,7 @@ impl RequestCommand for Scratch {
     }
 
     fn make_request(&self) -> Request {
-        self.operation.stamp(self.unstamped())
+        self.attach.stamp(self.operation.stamp(self.unstamped()))
     }
 }
 

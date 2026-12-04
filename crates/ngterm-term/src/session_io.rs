@@ -70,7 +70,7 @@ const KITTY_ANSWER: &[u8] = b"\x1b_G";
 
 /// The session `attach` names under the launch's `command` (its environment over the app's `base`, its working
 /// directory, else the app's `current_dir`, a relative one taken from there), prepared as `ngterm-session attach`
-/// prepares its command line, environment and directory.
+/// prepares its command line, environment and directory; a held attach's program waits for a viewer's lead.
 pub(crate) fn resolve(
     attach: &LiveAttach,
     command: &PaneCommand,
@@ -88,7 +88,12 @@ pub(crate) fn resolve(
         cwd,
         executable: PathBuf::from(&attach.executable),
     };
-    prepare(&contract, &attach.session, attach.argv.clone(), origin)
+    let mut prepared = prepare(&contract, &attach.session, attach.argv.clone(), origin)?;
+    // a plain login shell gains nothing from waiting for its terminal
+    if attach.hold && !attach.argv.is_empty() {
+        prepared.spec.hold = Some(ngterm_core::live::support::ATTACH_HOLD);
+    }
+    Ok(prepared)
 }
 
 /// The environment `command`'s child would run in over `base` (the app's, unless it clears it): its removals, then its

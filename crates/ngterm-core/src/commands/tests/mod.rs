@@ -5,6 +5,7 @@ mod actions;
 mod agent;
 mod ask;
 mod ask_form;
+mod attach_intent;
 mod attach_remote;
 mod attached_forward;
 mod attached_forward_rows;

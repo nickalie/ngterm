@@ -240,6 +240,9 @@ pub struct New {
 
     #[command(flatten)]
     operation: crate::catalog::OperationOptions,
+
+    #[command(flatten)]
+    attach: crate::catalog::AttachOptions,
 }
 
 impl RequestCommand for New {
@@ -301,7 +304,7 @@ impl RequestCommand for New {
             };
             return session_request(SessionCmd::RemoteNew, None, Some(args), &self.options);
         }
-        self.operation.stamp(self.unstamped())
+        self.attach.stamp(self.operation.stamp(self.unstamped()))
     }
 }
 
@@ -391,6 +394,9 @@ pub struct Duplicate {
 
     #[command(flatten)]
     operation: crate::catalog::OperationOptions,
+
+    #[command(flatten)]
+    attach: crate::catalog::AttachOptions,
 }
 
 impl RequestCommand for Duplicate {
@@ -429,12 +435,12 @@ impl RequestCommand for Duplicate {
             no_select: Some(true),
             ..Args::default()
         });
-        self.operation.stamp(session_request(
+        self.attach.stamp(self.operation.stamp(session_request(
             cmd,
             Some(self.target.target.clone()),
             args,
             &self.options,
-        ))
+        )))
     }
 }
 

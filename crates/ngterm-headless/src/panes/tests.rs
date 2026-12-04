@@ -841,7 +841,7 @@ fn a_live_scratch_that_does_not_start_closes_without_a_kill() {
     let mut panes = Panes::new(environment, Arc::new(|_, _| {}));
     show_scratch(&mut core, session, "exec cat");
     let identity = session_mut(&mut core, session).scratch_identity.unwrap();
-    assert!(core.scratch_seed(identity, None).is_some_and(|seed| seed.live));
+    assert!(core.scratch_seed(identity, None, false).is_some_and(|seed| seed.live));
 
     panes.sync(&mut core);
 

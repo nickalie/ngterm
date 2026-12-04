@@ -342,6 +342,7 @@ impl Core {
                 .into_iter()
                 .map(str::to_owned)
                 .collect(),
+            hold: false,
         };
         self.begin_replacement_lead(token, identity, attachment, true);
         self.live.leaders.borrow_mut().note_lifecycle_change();

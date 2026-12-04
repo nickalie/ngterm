@@ -55,6 +55,7 @@ fn attach(argv: &[&str]) -> LiveAttach {
         executable: "/opt/ngterm/bin/ngterm-session".to_owned(),
         session: "ngterm-0123".to_owned(),
         argv: argv.iter().map(|arg| (*arg).to_owned()).collect(),
+        hold: false,
     }
 }
 
@@ -126,6 +127,23 @@ fn the_in_process_attach_is_the_one_its_shell_line_runs() {
         assert_eq!(lookup(&session.spec.env, "GHOSTTY_LOG"), None);
         assert!(session.spec.tracked_env.is_empty());
     }
+}
+
+#[test]
+fn a_held_attach_holds_its_program_but_never_a_login_shell() {
+    let program = LiveAttach {
+        hold: true,
+        ..attach(&["/bin/sh", "-c", "codex"])
+    };
+    let session = resolve(&program, &command(), base(), None).unwrap();
+    assert_eq!(session.spec.hold, Some(ngterm_core::live::support::ATTACH_HOLD));
+    let shell = LiveAttach {
+        hold: true,
+        ..attach(&[])
+    };
+    assert_eq!(resolve(&shell, &command(), base(), None).unwrap().spec.hold, None);
+    let plain = attach(&["/bin/sh", "-c", "codex"]);
+    assert_eq!(resolve(&plain, &command(), base(), None).unwrap().spec.hold, None);
 }
 
 #[test]

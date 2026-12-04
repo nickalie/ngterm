@@ -71,6 +71,28 @@ impl OperationOptions {
     }
 }
 
+/// The intent of a caller that attaches the pane a command creates (upstream's `AttachOptions`), so `ngterm-headless`
+/// holds the pane's program until that attach.
+#[derive(Debug, Default, clap::Args)]
+pub struct AttachOptions {
+    #[arg(
+        long = "attach-pending",
+        help = "The caller attaches the new pane next: ngterm-headless holds its command until a terminal attaches, so \
+                the command's startup queries reach one. A desktop ngterm ignores it."
+    )]
+    attach_pending: bool,
+}
+
+impl AttachOptions {
+    /// `request` with `attachPending` when it was given; unchanged otherwise.
+    pub fn stamp(&self, mut request: Request) -> Request {
+        if self.attach_pending {
+            request.args.get_or_insert_with(Args::default).attach_pending = Some(true);
+        }
+        request
+    }
+}
+
 /// A comma-separated list's members, each trimmed; an empty member stays, so it fails the identity check.
 fn panes(list: &str) -> Vec<String> {
     list.split(',').map(|pane| pane.trim().to_owned()).collect()

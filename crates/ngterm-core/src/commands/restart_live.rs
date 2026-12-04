@@ -53,6 +53,8 @@ pub(crate) struct Job {
     pub(crate) daemon: String,
     /// The caller's line; `None` replays the foreground program.
     pub(crate) command: Option<String>,
+    /// The new program waits for a viewer's attach ([`super::attach_intent`]).
+    pub(crate) hold: bool,
 }
 
 /// Starts the live restart of `job`'s pane.
@@ -312,12 +314,13 @@ fn rebuild(core: &mut Core, job: Job, ending: &Ending) -> Dispatched {
         .filter(|cwd| Path::new(cwd).is_dir());
     // the denylist was applied before the kill: a rejection here would start a plain shell instead
     let none: [&str; 0] = [];
-    let attach = live_attach(
+    let mut attach = live_attach(
         &configuration,
         ending.replay.as_ref().map(|launch| launch.argv.as_slice()),
         job.command.as_deref().map(Creation::ReturningToShell),
         &none,
     );
+    attach.hold = job.hold;
     let command = attach_line(&configuration, &attach);
     core.begin_replacement_lead(&job.token, job.identity, attachment, false);
     core.request_pane_replacement(super::live::PaneReplacement {
@@ -358,8 +361,62 @@ fn await_new_shell(
         return failure(format!("the old shell ended (pid {old}) and no new one was observed"));
     };
     core.live.leaders.borrow_mut().note_lifecycle_change();
-    // the kill ended every viewer's attach on its exit prompt: the respawn attaches them to the new shell
+    // the kill ended every viewer's attach on its exit prompt: the respawn attaches them to the new shell, and a held
+    // program waits for that attach, so it is announced before the program runs
     core.publish_respawn(job.session, job.daemon.clone());
+    if job.hold {
+        return await_held_shell(core, job, old, new, replayed, deadline);
+    }
+    confirmed(job, old, new, replayed)
+}
+
+/// A held restart's new shell `new`, announced already, confirmed once it ran its program (upstream's `watch`).
+fn await_held_shell(
+    core: &mut Core,
+    job: Job,
+    old: i32,
+    new: i32,
+    replayed: Option<Vec<String>>,
+    deadline: Instant,
+) -> Dispatched {
+    match shell_state(core, &job.daemon, new) {
+        ShellState::Ran => confirmed(job, old, new, replayed),
+        ShellState::Held if Instant::now() < deadline && pane_unchanged(core, &job) => {
+            later(move |core| await_held_shell(core, job, old, new, replayed, deadline))
+        }
+        ShellState::Held | ShellState::Gone => {
+            failure("the pane was started but its shell could not be verified in time")
+        }
+    }
+}
+
+/// Where a held restart's new shell stands.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum ShellState {
+    Held,
+    Ran,
+    Gone,
+}
+
+/// Whether the daemon's shell `pid` still waits in its hold (upstream's `shellState`): an unreadable argv counts as run
+/// only while the daemon still names that pid, as a setuid program withholds its argv, and so does a gone pid.
+fn shell_state(core: &Core, daemon: &str, pid: i32) -> ShellState {
+    if let Some(argv) = core.restore.table().and_then(|table| table.argv(pid)) {
+        return if crate::command_restore::is_held_creation(&argv) {
+            ShellState::Held
+        } else {
+            ShellState::Ran
+        };
+    }
+    if listed_shell(core, daemon, None) == Some(pid) {
+        ShellState::Ran
+    } else {
+        ShellState::Gone
+    }
+}
+
+/// The confirmed restart's reply.
+fn confirmed(job: Job, old: i32, new: i32, replayed: Option<Vec<String>>) -> Dispatched {
     let pane = job.pane.as_str();
     let note = replayed
         .as_ref()
@@ -450,6 +507,7 @@ mod tests {
             identity: Uuid::nil(),
             daemon: "missing".to_owned(),
             command: Some("exit".to_owned()),
+            hold: false,
         }
     }
 

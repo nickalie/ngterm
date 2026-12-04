@@ -131,7 +131,7 @@ fn a_scratch_seed_attaches_to_a_live_session_of_the_scratch_name() {
     let live = live();
     let identity = Uuid::new_v4();
 
-    let seed = live.fixture.core.scratch_seed(identity, None).unwrap();
+    let seed = live.fixture.core.scratch_seed(identity, None, false).unwrap();
 
     assert!(seed.live && !seed.wait_after_command);
     let attach = seed.attach.clone().unwrap();
@@ -145,7 +145,11 @@ fn a_scratch_seed_attaches_to_a_live_session_of_the_scratch_name() {
 fn a_scratch_command_runs_once_in_place_of_the_login_shell() {
     let live = live();
 
-    let seed = live.fixture.core.scratch_seed(Uuid::new_v4(), Some("htop")).unwrap();
+    let seed = live
+        .fixture
+        .core
+        .scratch_seed(Uuid::new_v4(), Some("htop"), false)
+        .unwrap();
 
     let argv = seed.attach.unwrap().argv.join(" ");
     assert!(argv.contains("htop"), "{argv}");
@@ -155,7 +159,7 @@ fn a_scratch_command_runs_once_in_place_of_the_login_shell() {
 fn an_instance_that_wraps_no_pane_seeds_no_live_scratch() {
     let fixture = Fixture::new(0);
 
-    assert_eq!(fixture.core.scratch_seed(Uuid::new_v4(), None), None);
+    assert_eq!(fixture.core.scratch_seed(Uuid::new_v4(), None, false), None);
 }
 
 /// After upstream's `closingTheSessionEndsItsScratch` and `onWithACommandReplacesTheScratch`: what drops a scratch

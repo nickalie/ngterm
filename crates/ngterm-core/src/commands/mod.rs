@@ -4,6 +4,7 @@
 
 pub(crate) mod agent;
 pub(crate) mod ask;
+pub(crate) mod attach_intent;
 pub(crate) mod background;
 pub(crate) mod browser;
 pub(crate) mod catalog;

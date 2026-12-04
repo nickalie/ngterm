@@ -707,6 +707,7 @@ fn a_missing_session_server_cannot_wrap_and_its_attach_ends_the_pane() -> TestRe
             executable: missing.display().to_string(),
             session: "ngterm-gone".to_owned(),
             argv: Vec::new(),
+            hold: false,
         }),
         ..Launch::default()
     };

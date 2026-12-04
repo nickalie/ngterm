@@ -161,6 +161,9 @@ pub struct Restart {
 
     #[command(flatten)]
     operation: crate::catalog::OperationOptions,
+
+    #[command(flatten)]
+    attach: crate::catalog::AttachOptions,
 }
 
 impl RequestCommand for Restart {
@@ -183,12 +186,12 @@ impl RequestCommand for Restart {
             pane_id: self.pane_id.clone(),
             ..Args::default()
         };
-        self.operation.stamp(session_request(
+        self.attach.stamp(self.operation.stamp(session_request(
             SessionCmd::Restart,
             Some(self.target.target.clone()),
             Some(args),
             &self.options,
-        ))
+        )))
     }
 }
 
@@ -210,6 +213,34 @@ mod tests {
             command.validate(),
             serde_json::to_value(command.make_request()).unwrap(),
         )
+    }
+
+    /// Upstream's `AttachOptions` on the four commands that start a program in a pane the caller attaches next.
+    #[test]
+    fn attach_pending_rides_on_the_commands_that_start_a_program() {
+        let target = "0B6F5F5E-9A0C-4E0B-8B0A-0A1B2C3D4E5F";
+        let lines: [&[&str]; 5] = [
+            &["new", "--command", "codex", "--attach-pending"],
+            &["new", "--parent", target, "--command", "codex", "--attach-pending"],
+            &["duplicate", "--target", target, "--companion", "--attach-pending"],
+            &[
+                "scratch",
+                "on",
+                "--target",
+                target,
+                "--command",
+                "codex",
+                "--attach-pending",
+            ],
+            &["restart", "--target", target, "--pane", "primary", "--attach-pending"],
+        ];
+        for words in lines {
+            let (valid, request) = parse(words);
+            assert_eq!(valid, Ok(()), "{words:?}");
+            assert_eq!(request["args"]["attachPending"], json!(true), "{words:?}: {request}");
+        }
+        let (_, plain) = parse(&["restart", "--target", target, "--pane", "primary"]);
+        assert_eq!(plain["args"].get("attachPending"), None, "{plain}");
     }
 
     #[test]

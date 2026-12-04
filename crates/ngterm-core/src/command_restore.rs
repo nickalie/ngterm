@@ -430,7 +430,16 @@ fn host_option(host: PowerShellHost, key: &str) -> Option<HostOption> {
         .map(|(_, _, option)| *option)
 }
 
-/// Classifies a pane's raw foreground argv for the tree read; `None` for an empty argv only. `extra` is `$SHELL`'s
+/// The runner a held live program waits in before it runs (`ngterm-session held -- <program>…`, upstream's
+/// `isHeldCreation`): until then the pane has no foreground program of its own.
+#[must_use]
+pub fn is_held_creation(argv: &[String]) -> bool {
+    matches!(argv, [runner, command, separator, ..]
+        if shell_name(basename(runner)) == "ngterm-session" && command == "held" && separator == "--")
+}
+
+/// Classifies a pane's raw foreground argv for the tree read; `None` for an empty argv or a program still held
+/// ([`is_held_creation`]). `extra` is `$SHELL`'s
 /// basename, widening recognition to a non-standard login shell exactly as [`is_idle_shell`] does.
 ///
 /// The shell basename is taken after [`strip_login_dash`], never before: [`basename`] splits on `/`, so it drops the
@@ -439,6 +448,9 @@ fn host_option(host: PowerShellHost, key: &str) -> Option<HostOption> {
 /// captured", or `had_foreground` would suppress the session's initial command in [`restore_plan`].
 #[must_use]
 pub fn pane_foreground(argv: &[String], extra: Option<&str>) -> Option<PaneForeground> {
+    if is_held_creation(argv) {
+        return None;
+    }
     let stripped = strip_login_dash(argv);
     let first = stripped.first()?;
     if is_idle_shell(argv, extra) {
@@ -1409,6 +1421,27 @@ mod tests {
         ] {
             assert_eq!(command_wrapper_argv(other), None, "{other}");
         }
+    }
+
+    #[test]
+    fn a_held_program_is_no_foreground_until_it_runs() {
+        let held = argv(&["/opt/ngterm/bin/ngterm-session", "held", "--", "codex", "--yolo"]);
+        assert!(is_held_creation(&held));
+        assert_eq!(pane_foreground(&held, None), None);
+        let windows = argv(&["C:/ngterm/ngterm-session.EXE", "held", "--", "codex"]);
+        assert!(is_held_creation(&windows));
+        for running in [
+            argv(&["codex", "--yolo"]),
+            argv(&["/opt/ngterm/bin/ngterm-session", "attach", "s"]),
+            argv(&["/opt/ngterm/bin/ngterm-session", "held"]),
+            argv(&["/usr/bin/held", "held", "--", "x"]),
+        ] {
+            assert!(!is_held_creation(&running), "{running:?}");
+        }
+        assert_eq!(
+            pane_foreground(&argv(&["codex", "--yolo"]), None),
+            Some(PaneForeground::Program(argv(&["codex", "--yolo"])))
+        );
     }
 
     #[test]
