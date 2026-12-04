@@ -1,14 +1,12 @@
 import XCTest
 
-/// The steps of ``SessionSearchOnAMachineTests`` on the session lists: a machine's sessions and the machines' column,
-/// their search fields and their companions' controls.
+/// The steps of ``SessionSearchTests`` and ``SessionSearchOnAMachineTests`` on the session lists: a machine's sessions
+/// and the machines' column, their search fields and their companions' controls.
 internal enum SessionLists {
     // how many times a step that may not take is tried
     private static let tries = 3
     // how long a view that may come is waited for
     private static let wait: TimeInterval = 3
-    // how long a search field that may be hidden is waited for before it is brought up
-    private static let fieldWait: TimeInterval = 2
     // how long a press holds before it drags
     private static let hold: TimeInterval = 0.1
     // a drag down that refreshes the list, and a drag up that moves a row from under the search bar
@@ -102,11 +100,18 @@ internal enum SessionLists {
     }
 
     /// The search field of the column (`column`) or of the machine's sessions, brought up when it is hidden.
+    ///
+    /// An iPad shows both lists, each with its own field, the column's at the leading side.
     @MainActor
     internal static func searchField(column: Bool, in app: XCUIApplication) -> XCUIElement {
         let fields = app.searchFields
-        if !fields.firstMatch.waitForExistence(timeout: fieldWait) {
-            app.buttons["Search"].firstMatch.tap()
+        let open = app.buttons["Search"].firstMatch
+        ScreenRead.expect("no search field and no Search button", lasting: 0) {
+            let field = ScreenRead.isShown(fields.firstMatch)
+            return field == .doesNotHold ? ScreenRead.isShown(open) : field
+        }
+        if ScreenRead.now({ ScreenRead.isShown(fields.firstMatch) }) == .doesNotHold {
+            open.tap()
         }
         return leading(fields, first: column, "the search field")
     }
