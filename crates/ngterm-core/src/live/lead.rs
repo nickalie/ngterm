@@ -1,10 +1,11 @@
 //! Which client of a pane's live session owns the pty size (upstream's `ZmxLead.swift`). Only the leader's grid is
 //! applied, so every other client draws output laid out for a grid it does not have. The session server keeps the
 //! explicit leadership of upstream's patched zmx (its `0001-explicit-leadership.patch`): a client attached with
-//! `NGTERM_LIVE_MANAGED=<nonce>` leads only by claiming at attach (`NGTERM_LIVE_MANAGED_CLAIM`), and reports its role
-//! as a terminal title under a reserved prefix carrying the nonce (`ngterm_session::server::lead`). An attach after a
-//! dropped link names the nonce of the attach that led then (`NGTERM_LIVE_MANAGED_RECLAIM`, upstream's
-//! `ZMX_MANAGED_RECLAIM`), and takes that lead back while nobody used it since.
+//! `NGTERM_LIVE_MANAGED=<nonce>` leads only by claiming at attach (`NGTERM_LIVE_MANAGED_CLAIM`) or by taking back a
+//! dropped lead (below), and reports its role as a terminal title under a reserved prefix carrying the nonce
+//! (`ngterm_session::server::lead`). An attach after a dropped link names the nonce of the attach that led then
+//! (`NGTERM_LIVE_MANAGED_RECLAIM`, upstream's `ZMX_MANAGED_RECLAIM`), and takes that lead back while nobody used it
+//! since.
 
 use std::collections::BTreeMap;
 

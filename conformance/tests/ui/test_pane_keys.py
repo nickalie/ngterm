@@ -22,7 +22,6 @@ import pytest
 from agterm_conformance.match import assert_ok, find_session
 from agterm_conformance.plugin import Ctl
 from agterm_conformance.remote_origin import ssh_bound_request
-from agterm_conformance.wait import wait_until
 
 WINDOWS = sys.platform == "win32"
 OVER_SSH = 30.0
@@ -147,8 +146,12 @@ def test_keys_reach_a_program_in_a_session_attached_from_a_posix_origin(remote_o
         origin.request("session.close", sid)
 
 
+def _left(tree, sid):
+    return next(s for s in find_session(tree, sid)["surfaces"] if s["kind"] == "left")
+
+
 def _lead(tree, sid):
-    return next(s for s in find_session(tree, sid)["surfaces"] if s["kind"] == "left").get("lead")
+    return _left(tree, sid).get("lead")
 
 
 def _pressed(ui, origin, sid, presses):
@@ -173,8 +176,9 @@ def test_a_viewer_of_a_posix_origin_takes_the_lead_back_and_its_keys_reach_the_p
 ):
     """The origin's own client takes the lead: the viewer's pane is covered. Take Lead (`session.lead` on the viewer)
     clears the cover. After a lost connection the pane attaches again leading, as nobody used it during the drop
-    (#1072); when the origin's client takes the lead again, a key press takes it back. Each time the keys reach the program in the Kitty encodings it asked for:
-    only a Windows origin's pseudoconsole needs the legacy ones, and its role reports take the attach bridge too."""
+    (#1072); when the origin's client takes the lead again, a key press takes it back. Each time the keys reach the
+    program in the Kitty encodings it asked for: only a Windows origin's pseudoconsole needs the legacy ones, and its
+    role reports take the attach bridge too."""
     origin = Ctl(remote_origin.instance)
     probe = remote_origin.instance.home / "keys_probe.py"
     probe.write_text(PROBE, encoding="utf-8")
@@ -203,12 +207,15 @@ def test_a_viewer_of_a_posix_origin_takes_the_lead_back_and_its_keys_reach_the_p
         forms = _pressed(ui, origin, sid, 0)
         assert forms == dict.fromkeys(CHORDS, "kitty"), assert_ok(origin.request("session.text", sid, all=True))["text"]
 
-        proxy = remote_origin.proxy
-        links, opened = proxy.connections(), proxy.opened()
-        remote_origin.sever()
-        wait_until(lambda: proxy.opened() >= opened + links and proxy.connections() >= links, timeout=OVER_SSH)
+        # sshd answers no new login until the pane waits to reconnect: the pane reads its old role until then
+        with remote_origin.machine.unanswered():
+            remote_origin.sever()
+            remote_viewer.wait_tree(lambda tree: "reconnect" in _left(tree, local), timeout=OVER_SSH)
         # #1072: nobody used the pane during the drop, so the reconnect takes the lead back
-        remote_viewer.wait_tree(lambda tree: _lead(tree, local) == "leader")
+        remote_viewer.wait_tree(
+            lambda tree: "reconnect" not in _left(tree, local) and _lead(tree, local) == "leader",
+            timeout=3 * OVER_SSH,
+        )
         ui.absent(cover)
         assert_ok(origin.request("session.lead", sid))
         remote_viewer.wait_tree(lambda tree: _lead(tree, local) == "follower")

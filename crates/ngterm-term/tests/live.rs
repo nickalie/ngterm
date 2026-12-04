@@ -388,6 +388,24 @@ fn a_live_sessions_environment_and_directory_are_the_launchs() -> TestResult {
     Ok(())
 }
 
+/// Waits until the session `name` runs on with no client attached.
+fn wait_detached(live: &Live, name: &str) -> TestResult {
+    let host = live.session_host();
+    let deadline = Instant::now() + PATIENCE;
+    loop {
+        let records = host.list()?;
+        let record = records
+            .iter()
+            .find(|record| record.name == name)
+            .ok_or("the session ended with its pane")?;
+        if record.clients == Some(0) {
+            return Ok(());
+        }
+        assert!(Instant::now() < deadline, "the dropped pane is still attached");
+        std::thread::sleep(Duration::from_millis(20));
+    }
+}
+
 #[test]
 fn a_dropped_live_pane_leaves_its_session_and_a_reattach_paints_its_snapshot() -> TestResult {
     let live = Live::new()?;
@@ -398,20 +416,7 @@ fn a_dropped_live_pane_leaves_its_session_and_a_reattach_paints_its_snapshot() -
     wait_text(&pane, "kept-here");
     drop(pane);
     // the session runs on, with no client
-    let host = live.session_host();
-    let deadline = Instant::now() + PATIENCE;
-    loop {
-        let records = host.list()?;
-        let record = records
-            .iter()
-            .find(|record| record.name == configuration.daemon_name)
-            .ok_or("the session ended with its pane")?;
-        if record.clients == Some(0) {
-            break;
-        }
-        assert!(Instant::now() < deadline, "the dropped pane is still attached");
-        std::thread::sleep(Duration::from_millis(20));
-    }
+    wait_detached(&live, &configuration.daemon_name)?;
     // a new pane of the same session paints what it showed, and its shell is the same one
     let again = live.pane(&configuration)?;
     wait_text(&again, "kept-here");
@@ -1064,10 +1069,13 @@ fn a_live_pane_typed_into_after_filling_a_free_lead_keeps_it_from_a_reconnect() 
             reclaim: reclaim.map(str::to_owned),
         })
     };
-    let viewer = live.pane(&live.configuration_for(identity, lead("n1", true, None))?)?;
+    let first = live.configuration_for(identity, lead("n1", true, None))?;
+    let viewer = live.pane(&first)?;
     wait_events(&viewer, |events| reported(events, "n1", "leader"));
     wait_frame(&viewer, prompt_painted);
     drop(viewer);
+    // the server reads each client on a thread of its own: an attach before it sees the detach only follows
+    wait_detached(&live, &first.daemon_name)?;
     let origin = live.pane(&live.configuration_for(identity, lead("n2", false, None))?)?;
     wait_events(&origin, |events| reported(events, "n2", "leader"));
     wait_frame(&origin, prompt_painted);
