@@ -1,7 +1,8 @@
 //! Leadership on a real pane, on every OS: which attached client owns the session's size, as the program sees it,
 //! and what each managed client is told of its role. The lead passing between two managed clients by claiming, a
 //! follower's resize held and not applied, an unmanaged client taking the lead by typing, the lead leaving with its
-//! client, detached or dropped, and a reconnect taking back a lead lost with its link.
+//! client, detached or dropped, and a reconnect taking back a lead lost with its link, also from a vacant fill only the
+//! API typed into.
 
 #[expect(dead_code, reason = "the helpers serve the pane and the lead tests alike")]
 mod support;
@@ -271,6 +272,30 @@ fn a_reconnect_takes_back_a_lead_a_vacant_fill_left_unused_and_follows_a_used_on
 
     quit(&pane)?;
     used.finish();
+    Ok(())
+}
+
+/// Upstream's zmx `handleType`: the API's typing is automation, queued without touching the lead, so it is no use of
+/// a vacant fill and a reconnect still takes the lead back.
+#[test]
+fn the_apis_typing_is_no_use_of_a_vacant_fill_lead() -> TestResult {
+    let dir = tempfile::tempdir()?;
+    let (pane, viewer) = spawn("reclaim-automation", &dir, Some(managed("viewer-1", true)))?;
+    assert!(pane.detach(viewer.id()));
+    let mut origin = Client::join(&pane, WIDE, Some(&managed("origin-1", false)))?;
+    origin.drain();
+    assert_eq!(origin.roles(), [(LeadRole::Leader, 3)]);
+    let enter = if cfg!(windows) { "\r" } else { "\n" };
+    pane.write(format!("{}{enter}", size_line()).as_bytes())?;
+    origin.expect(&seen(WIDE));
+
+    let mut back = Client::join(&pane, TALL, Some(&reclaiming("viewer-2", "viewer-1")))?;
+    back.drain();
+    assert_eq!(back.roles(), [(LeadRole::Leader, 4)]);
+    assert_eq!(pane.leader(), Some(back.id()));
+
+    quit(&pane)?;
+    back.finish();
     Ok(())
 }
 

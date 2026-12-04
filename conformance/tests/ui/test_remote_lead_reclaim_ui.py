@@ -75,6 +75,20 @@ def _drop(remote_origin, remote_viewer, origin, sid, local, pane):
     origin.wait_tree(lambda tree: _lead(tree, sid, pane) == "leader", timeout=OVER_SSH)
 
 
+def _type_on_the_origin(ui, origin, sid, pane, text):
+    """A person at the origin's window types `text` into its `pane` with the keyboard. Not `session.type`: that goes
+    through the daemon's automation path, which upstream's zmx (`handleType`) does not count as a use of the lead."""
+    assert_ok(origin.request("session.select", sid))
+    target = {}
+    if pane == "scratch":
+        # keys go to a scratch that is up
+        assert_ok(origin.request("session.scratch", sid, mode="on"))
+        target = {"pane": pane}
+    ui.type_text(f"echo {text}")
+    ui.press("return")
+    origin.wait_text(sid, text, **target)
+
+
 def _back(remote_viewer, local, pane):
     """The viewer's pane once its reconnect attached it again: the lead it reads then."""
 
@@ -119,9 +133,7 @@ def test_a_pane_typed_in_on_the_origin_during_the_drop_comes_back_behind_the_cov
         _lead_here(ui, remote_viewer, local, pane)
         with remote_origin.machine.unanswered():
             _drop(remote_origin, remote_viewer, origin, sid, local, pane)
-            target = {"pane": pane} if pane != "left" else {}
-            assert_ok(origin.request("session.type", sid, text="echo used-on-the-origin\n", **target))
-            origin.wait_text(sid, "used-on-the-origin", **target)
+            _type_on_the_origin(ui_for(remote_origin.instance), origin, sid, pane, "used-on-the-origin")
         assert _back(remote_viewer, local, pane) == "follower"
         ui.find(_cover(ui, pane))
         assert _lead(origin.tree(), sid, pane) == "leader"

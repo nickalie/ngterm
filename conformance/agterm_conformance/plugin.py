@@ -1233,7 +1233,9 @@ def remote_origin(
     `"headless"`, the staged `ngterm-headless`. Stopped, its sessions reaped through its own server, after the module."""
     from agterm_conformance.remote_origin import RemoteOrigin
 
-    origin = RemoteOrigin(adapter, tmp_path_factory.mktemp("remote-origin"), getattr(request, "param", "instance"))
+    origin = RemoteOrigin(
+        adapter, tmp_path_factory.mktemp("remote-origin"), getattr(request, "param", "instance"), launch_options(request)
+    )
     try:
         yield origin.start()
     finally:

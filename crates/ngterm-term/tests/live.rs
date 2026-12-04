@@ -2,10 +2,11 @@
 //! Live panes attached in process to the cargo-built session server (`crate::session_io`), on every OS: a fresh
 //! session's prompt, typing and a resize reaching it, its environment and directory, the pane dropped leaving the
 //! session running and a reattach painting its snapshot, a pane looping on titles dropped in time, the role a managed
-//! pane is told (also when another client takes the lead), the session's end and an attach that cannot start ending
-//! the pane, and, as reply owner, the server answering the program with the pane's theme, a clipboard read and a Kitty
-//! query answered through the pane. Each test runs under its own state directory, so its own namespace and server,
-//! reaped through that server alone. A test of this crate alone builds the server first (`session_bin`).
+//! pane is told (also when another client takes the lead, and when a reconnect cannot take back a lead the pane used),
+//! the session's end and an attach that cannot start ending the pane, and, as reply owner, the server answering the
+//! program with the pane's theme, a clipboard read and a Kitty query answered through the pane. Each test runs under
+//! its own state directory, so its own namespace and server, reaped through that server alone. A test of this crate
+//! alone builds the server first (`session_bin`).
 //!
 //! The session's shell is the OS's live shell with a stand-in integration that sets the prompt `live-ready$ `: bash
 //! on Linux; zsh on macOS, whose bash (3.2) never reads its integration and whose `/etc/profile` sets a prompt of its
@@ -1047,5 +1048,34 @@ fn an_origins_clipboard_writes_reach_a_viewer_pane_one_after_another() -> TestRe
     for osc_input in osc_inputs() {
         clipboard_writes_reach_the_viewer_one_after_another(osc_input)?;
     }
+    Ok(())
+}
+
+/// Upstream #1072: a pane that filled the lead a dropped attach left free, and was typed into through its keys since,
+/// keeps it when that attach's reconnect comes to take it back.
+#[test]
+fn a_live_pane_typed_into_after_filling_a_free_lead_keeps_it_from_a_reconnect() -> TestResult {
+    let live = Live::new()?;
+    let identity = Uuid::new_v4();
+    let lead = |nonce: &str, claim: bool, reclaim: Option<&str>| {
+        Some(LeadAttachment {
+            nonce: nonce.to_owned(),
+            claim,
+            reclaim: reclaim.map(str::to_owned),
+        })
+    };
+    let viewer = live.pane(&live.configuration_for(identity, lead("n1", true, None))?)?;
+    wait_events(&viewer, |events| reported(events, "n1", "leader"));
+    wait_frame(&viewer, prompt_painted);
+    drop(viewer);
+    let origin = live.pane(&live.configuration_for(identity, lead("n2", false, None))?)?;
+    wait_events(&origin, |events| reported(events, "n2", "leader"));
+    wait_frame(&origin, prompt_painted);
+    assert!(origin.type_text("echo used-on-origin\n")?);
+    wait_frame(&origin, |frame| {
+        frame.lines().iter().any(|line| line.trim_end() == "used-on-origin")
+    });
+    let back = live.pane(&live.configuration_for(identity, lead("n3", false, Some("n1")))?)?;
+    wait_events(&back, |events| reported(events, "n3", "follower"));
     Ok(())
 }

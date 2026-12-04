@@ -259,14 +259,18 @@ def relaunch_headless(adapter: Adapter, instance: Instance, program: Path) -> In
 
 class RemoteOrigin:
     """The origin (`kind`: one of `KINDS`), its sshd, the proxy in front of it and the viewer's ssh client, under
-    `root`. `start` brings them up; `stop` ends whatever started, also after a failed `start`."""
+    `root`. `start` brings them up; `stop` ends whatever started, also after a failed `start`. An instance origin
+    launches with `launch_options` (a ui module's, so a test can drive the origin's window too)."""
 
-    def __init__(self, adapter: Adapter, root: Path, kind: str = "instance") -> None:
+    def __init__(
+        self, adapter: Adapter, root: Path, kind: str = "instance", launch_options: dict[str, Any] | None = None
+    ) -> None:
         if kind not in KINDS:
             raise ValueError(f"remote origin kind {kind!r}: one of {', '.join(KINDS)}")
         self.adapter = adapter
         self.root = root
         self.kind = kind
+        self.launch_options = launch_options or {}
         self.host = ORIGIN_HOST
         self.instance: Instance | None = None
         self.client: SshClient | LocalOriginSsh | None = None
@@ -313,7 +317,7 @@ class RemoteOrigin:
         if program is not None:
             self.instance = launch_headless(self.adapter, program)
         else:
-            self.instance = self.adapter.launch(settings=LIVE_SETTINGS)
+            self.instance = self.adapter.launch(settings=LIVE_SETTINGS, **self.launch_options)
 
     def _serve_over_sshd(self, found: dict[str, str | None], ctl: Path, program: Path | None) -> None:
         sshd, ssh, keygen = found["sshd"], found["ssh"], found["ssh-keygen"]
