@@ -1,0 +1,275 @@
+"""Paste and drop of files into a pane (upstream's #1035), as a desktop user does it: a file manager's copy on the
+clipboard, then a paste; or a drag of files from it onto the pane. Files and folders insert as shell-escaped paths,
+before any text the clipboard also offers. In a pane attached from another machine, the files are copied to that
+origin first (its `paste receive`), the row shows "Paste: copying to HOST" while they go, and the pasted paths are the
+origin's copies.
+
+- `session.paste` replies once the paste is done or refused: a second paste while a copy still goes is refused with
+  "a paste is still copying", and the copy's panel hides after 30 s, as upstream's progress panels do.
+- A pane another machine leads refuses a paste with upstream's covered text; a held exit takes it.
+
+The clipboard and the drag come from agterm_conformance/x11_transfer.py on the instance's own X display (Linux ui
+layer), so nothing reaches the desktop's clipboard or windows. A slow copy is the origin's `paste receive` stopped with
+SIGSTOP while the test reads the panel and the refusal."""
+
+import os
+import re
+import signal
+import sys
+
+import pytest
+from agterm_conformance import clock
+from agterm_conformance.impls.base import processes
+from agterm_conformance.match import assert_error, assert_ok, find_session, sessions
+from agterm_conformance.plugin import Cli, Ctl
+from agterm_conformance.remote_origin import ssh_bound_request
+from agterm_conformance.wait import wait_until
+from agterm_conformance.x11_transfer import TEXT, URI_LIST, ClipboardOwner, drop_files, uri_list
+
+pytestmark = [
+    pytest.mark.since("0.44.0"),
+    pytest.mark.requires("posix-command-line", reason="the panes run a POSIX shell, which reads the escaped paths"),
+]
+
+OVER_SSH = 60.0
+HEADLESS = pytest.param(
+    "headless",
+    marks=pytest.mark.requires("live-any-shell", reason="ngterm-headless runs every session Live, in any login shell"),
+)
+STILL_COPYING = "a paste is still copying"
+COVERED = "pane is covered while another Mac leads it; take the lead first (session lead)"
+PANEL = "Paste: copying to {host}"
+# upstream's remoteAttachProgressSeconds, with room for a loaded host on each side
+PANEL_SECONDS = 30.0
+PANEL_SLACK = 8.0
+# a file large enough that its copy is still going when the test stops the origin's receiver
+BIG_BYTES = 64 * 1024 * 1024
+RECEIVE_WORDS = ("paste", "receive")
+
+
+# Not a skipif marker: those run before `requires`, and `--must-pass` excuses only a skip for a lacking capability.
+@pytest.fixture(scope="module", autouse=True)
+def _x11_host():
+    if sys.platform != "linux":
+        pytest.skip("the clipboard owner and the drag source are X11 clients on the private Xvfb")
+
+
+def _files(tmp_path):
+    """A file whose name needs escaping and a folder with a file in it."""
+    spaced = tmp_path / "a b.txt"
+    spaced.write_text("hello")
+    folder = tmp_path / "pics"
+    folder.mkdir()
+    (folder / "x.txt").write_text("why")
+    return spaced, folder
+
+
+def _escaped(path):
+    return str(path).replace(" ", "\\ ")
+
+
+def _clipboard(ctl, tmp_path, offers):
+    return ClipboardOwner(ctl.instance.ui.display, offers, tmp_path)
+
+
+def _drop(ui, ctl, paths):
+    """Drops `paths` in the middle of the shown pane: right of the sidebar, half way down the window."""
+    left, top, width, height = ui.frame(ui.window())
+    drop_files(ctl.instance.ui.display, int(left + width * 0.7), int(top + height * 0.5), paths)
+
+
+def _shell(ctl):
+    sid = assert_ok(ctl.request("session.new"))["id"]
+    ctl.wait_mounted(sid, "left")
+    assert_ok(ctl.request("session.select", sid))
+    return sid
+
+
+# -- local
+
+
+@pytest.mark.covers("session.paste")
+@pytest.mark.requires(
+    "private-clipboard",
+    reason="the test's clipboard owner would replace the clipboard the desktop shares with the user's session",
+)
+def test_a_file_list_on_the_clipboard_pastes_its_paths_shell_escaped_before_its_text(launch, ui_for, tmp_path):
+    ctl = launch()
+    ui = ui_for(ctl)
+    spaced, folder = _files(tmp_path)
+    sid = _shell(ctl)
+    offers = {URI_LIST: uri_list([spaced, folder]), TEXT[0]: b"text-the-paths-win-over"}
+    with _clipboard(ctl, tmp_path, offers):
+        assert_ok(ctl.request("session.paste", sid))
+        ctl.wait_text(sid, re.escape(f"{_escaped(spaced)} {folder}"))
+        ui.press("ctrl+u")
+        ui.press("ctrl+shift+v")
+        ctl.wait_text(sid, re.escape(_escaped(spaced)))
+    assert "text-the-paths-win-over" not in assert_ok(ctl.request("session.text", sid, all=True))["text"]
+
+
+def test_files_dropped_on_a_pane_insert_their_paths_shell_escaped(launch, ui_for, tmp_path):
+    ctl = launch()
+    ui = ui_for(ctl)
+    spaced, folder = _files(tmp_path)
+    sid = _shell(ctl)
+    _drop(ui, ctl, [spaced, folder])
+    ctl.wait_text(sid, re.escape(f"{_escaped(spaced)} {folder}"))
+
+
+@pytest.mark.covers("session.paste")
+@pytest.mark.requires(
+    "private-clipboard",
+    reason="the test's clipboard owner would replace the clipboard the desktop shares with the user's session",
+)
+def test_a_pane_holding_its_exit_takes_a_paste(launch, tmp_path):
+    """Upstream's pasteRefusal holds only while another machine leads the pane: a held exit takes the paste."""
+    ctl = launch()
+    spaced, _ = _files(tmp_path)
+    held = assert_ok(ctl.request("session.new", command="echo held-output; sleep 1", wait=True))["id"]
+    ctl.wait_mounted(held, "left")
+    ctl.wait_text(held, r"Process exited\. Press any key")
+    with _clipboard(ctl, tmp_path, {URI_LIST: uri_list([spaced])}):
+        assert_ok(ctl.request("session.paste", held))
+
+
+# -- into a pane attached from another machine
+
+
+def _attach(remote_origin, viewer):
+    """A new session on the origin, attached and shown on the viewer."""
+    origin = Ctl(remote_origin.instance)
+    sid = assert_ok(origin.request("session.new"))["id"]
+    origin.wait_mounted(sid, "left")
+    origin.wait_response(
+        origin.vocabulary.command("live.tree"), None,
+        lambda response: sid in {row["id"] for row in assert_ok(response)["remote"]["sessions"]},
+    )
+    local = assert_ok(ssh_bound_request(viewer, "live.attach", sid, host=remote_origin.host))["id"]
+    viewer.wait_mounted(local, "left", timeout=OVER_SSH)
+    viewer.wait_tree(
+        lambda tree: (find_session(tree, local).get("presentation") or {}).get("state") == "connected",
+        timeout=OVER_SSH,
+    )
+    assert_ok(viewer.request("session.select", local))
+    return origin, sid, local
+
+
+def _close(viewer, origin, local, sid):
+    viewer.request("session.close", local)
+    origin.request("session.close", sid)
+
+
+def _origin_copy(origin, sid, name):
+    """The path of the origin's copy of `name` its pane shows: the staged folder's item, escaped."""
+    found = origin.wait_text(sid, r"(/\S*/\d+/" + re.escape(_escaped(name)) + ")", timeout=OVER_SSH)
+    return found.group(1).replace("\\ ", " ")
+
+
+def _panels(viewer, local):
+    return [s["hud"].get("message") for s in sessions(viewer.tree()) if s["id"] == local and s.get("hud")]
+
+
+def _receivers(remote_origin):
+    """The origin's running `paste receive` processes: its logins' (HOME is the origin's) that run the subcommand."""
+    marker = f"HOME={remote_origin.instance.home}"
+    return [
+        pid for pid, _, _, words in processes()
+        if words[1:3] == list(RECEIVE_WORDS) and marker in words
+    ]
+
+
+@pytest.mark.parametrize("remote_origin", [HEADLESS], indirect=True)
+@pytest.mark.covers("session.paste")
+@pytest.mark.requires(
+    "private-clipboard",
+    reason="the test's clipboard owner would replace the clipboard the desktop shares with the user's session",
+)
+def test_a_paste_into_an_attached_pane_copies_the_files_to_the_origin(remote_origin, remote_viewer, tmp_path):
+    origin, sid, local = _attach(remote_origin, remote_viewer)
+    spaced, folder = _files(tmp_path)
+    try:
+        with _clipboard(remote_viewer, tmp_path, {URI_LIST: uri_list([spaced, folder])}):
+            assert_ok(ssh_bound_request(remote_viewer, "session.paste", local))
+        copy = _origin_copy(origin, sid, spaced.name)
+        assert copy != str(spaced) and open(copy).read() == "hello"
+        folder_copy = _origin_copy(origin, sid, folder.name)
+        assert open(os.path.join(folder_copy, "x.txt")).read() == "why"
+        assert not _panels(remote_viewer, local), "the panel closes once the files are there"
+    finally:
+        _close(remote_viewer, origin, local, sid)
+
+
+@pytest.mark.parametrize("remote_origin", [HEADLESS], indirect=True)
+def test_a_drop_on_an_attached_pane_copies_the_file_to_the_origin(remote_origin, remote_viewer, ui_for, tmp_path):
+    origin, sid, local = _attach(remote_origin, remote_viewer)
+    spaced, _ = _files(tmp_path)
+    try:
+        _drop(ui_for(remote_viewer), remote_viewer, [spaced])
+        copy = _origin_copy(origin, sid, spaced.name)
+        assert copy != str(spaced) and open(copy).read() == "hello"
+    finally:
+        _close(remote_viewer, origin, local, sid)
+
+
+@pytest.mark.parametrize("remote_origin", [HEADLESS], indirect=True)
+@pytest.mark.covers("session.paste")
+@pytest.mark.requires(
+    "private-clipboard",
+    reason="the test's clipboard owner would replace the clipboard the desktop shares with the user's session",
+)
+def test_a_copy_shows_its_panel_for_30s_and_refuses_a_second_paste(remote_origin, remote_viewer, adapter, tmp_path):
+    """The first paste's own outcome is not asserted: the stopped receiver's sshd ends the stream when it resumes."""
+    origin, sid, local = _attach(remote_origin, remote_viewer)
+    big = tmp_path / "big.bin"
+    big.write_bytes(os.urandom(BIG_BYTES))
+    stopped = []
+    first = None
+    try:
+        with _clipboard(remote_viewer, tmp_path, {URI_LIST: uri_list([big])}):
+            first = Cli(adapter.ctl_path, remote_viewer.instance, adapter.ctl_name).spawn(
+                "session", "paste", "--target", local
+            )
+            pids = wait_until(lambda: _receivers(remote_origin) or None, timeout=OVER_SSH)
+            for pid in pids:
+                os.kill(pid, signal.SIGSTOP)
+                stopped.append(pid)
+            panel = PANEL.format(host=remote_origin.host)
+            wait_until(lambda: panel in _panels(remote_viewer, local) or None, timeout=OVER_SSH)
+            shown = clock.monotonic()
+            assert_error(remote_viewer.request("session.paste", local), STILL_COPYING)
+            wait_until(lambda: panel not in _panels(remote_viewer, local), timeout=PANEL_SECONDS + PANEL_SLACK)
+            assert clock.monotonic() - shown > PANEL_SECONDS - PANEL_SLACK
+    finally:
+        for pid in stopped:
+            os.kill(pid, signal.SIGCONT)
+        if first is not None:
+            first.close()
+        _close(remote_viewer, origin, local, sid)
+
+
+@pytest.mark.parametrize("remote_origin", [HEADLESS], indirect=True)
+@pytest.mark.covers("session.paste", "session.scratch")
+@pytest.mark.requires(
+    "private-clipboard",
+    reason="the test's clipboard owner would replace the clipboard the desktop shares with the user's session",
+)
+def test_a_paste_into_a_pane_another_machine_leads_is_refused_with_the_covered_text(
+    remote_origin, remote_viewer, tmp_path
+):
+    """The origin's scratch on an attached row is led by the origin until the viewer takes it over."""
+    origin, sid, local = _attach(remote_origin, remote_viewer)
+    spaced, _ = _files(tmp_path)
+    try:
+        assert_ok(ssh_bound_request(remote_viewer, "session.scratch", local, mode="on"))
+        remote_viewer.wait_mounted(local, "scratch", timeout=OVER_SSH)
+
+        def follows(tree):
+            scratch = next((s for s in find_session(tree, local)["surfaces"] if s["kind"] == "scratch"), {})
+            return scratch.get("lead") == "follower"
+
+        remote_viewer.wait_tree(follows, timeout=OVER_SSH)
+        with _clipboard(remote_viewer, tmp_path, {URI_LIST: uri_list([spaced])}):
+            assert_error(remote_viewer.request("session.paste", local, pane="scratch"), COVERED)
+    finally:
+        _close(remote_viewer, origin, local, sid)
