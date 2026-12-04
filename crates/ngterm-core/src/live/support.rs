@@ -494,6 +494,14 @@ impl LiveAttach {
         arguments.extend(self.argv.iter().cloned());
         arguments
     }
+
+    /// The attach holding its program for a viewer's lead when `hold`; a plain login shell, the argv a creation with
+    /// no payload runs, is never held (upstream holds only a program that is not `.loginShell`).
+    #[must_use]
+    pub fn held(mut self, configuration: &Configuration, hold: bool) -> Self {
+        self.hold = hold && self.argv != creation_arguments::<&str>(configuration, None, None, &[]);
+        self
+    }
 }
 
 /// A shell line a new daemon runs when no captured argv is replayed (upstream's `ZmxSupport.Creation`).
@@ -1408,6 +1416,33 @@ mod tests {
             ..Inherited::default()
         };
         inputs
+    }
+
+    /// Upstream holds only a program, never `.loginShell`: bash's login shell runs `bash --posix -l`, an argv of its
+    /// own, and still is no program.
+    #[test]
+    #[cfg_attr(
+        windows,
+        ignore = "the zsh, bash and fish integrations are Unix shells' and spelled with /; a Windows live pane runs PowerShell"
+    )]
+    fn a_held_attach_holds_a_program_and_never_a_login_shell() {
+        let resources = bundled("bash/ghostty.bash", "");
+        let configuration = configuration(&shell_inputs(resources.path(), "/bin/bash")).unwrap();
+        let held = |replaying: Option<&[String]>, creation, hold| {
+            live_attach(&configuration, replaying, creation, &["tmux"])
+                .held(&configuration, hold)
+                .hold
+        };
+        assert!(!held(None, None, true), "a bash login shell is held");
+        let denied = ["tmux".to_owned()];
+        assert!(!held(
+            Some(&denied),
+            Some(Creation::ReturningToShell("echo durable")),
+            true
+        ));
+        assert!(held(None, Some(Creation::EndingPane("codex")), true));
+        assert!(held(Some(&["top".to_owned()]), None, true));
+        assert!(!held(None, Some(Creation::EndingPane("codex")), false));
     }
 
     #[test]

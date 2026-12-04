@@ -1,6 +1,6 @@
 A child started with `CommandBuilder::inherit_fd` keeps that one descriptor open across the close of every other
 descriptor above stderr, under its number and without close-on-exec. ngterm-pty passes a held child the read end of its
-gate pipe this way: the session server's held program waits on it before it runs (`crates/ngterm-pty/src/unix/mod.rs`).
+gate pipe this way: the session server's held program waits on it before it runs (`crates/ngterm-pty/src/unix/gate.rs`).
 
 ngterm's own. Its test: ngterm-pty's `a_gated_child_runs_only_once_released`.
 

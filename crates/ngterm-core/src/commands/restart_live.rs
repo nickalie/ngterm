@@ -284,7 +284,7 @@ fn await_program_end(core: &mut Core, job: Job, mut ending: Ending) -> Dispatche
     ))
 }
 
-fn rebuild(core: &mut Core, job: Job, ending: &Ending) -> Dispatched {
+fn rebuild(core: &mut Core, mut job: Job, ending: &Ending) -> Dispatched {
     let old = ending.old;
     if !pane_unchanged(core, &job) {
         close_ended_pane(core, &job);
@@ -314,13 +314,14 @@ fn rebuild(core: &mut Core, job: Job, ending: &Ending) -> Dispatched {
         .filter(|cwd| Path::new(cwd).is_dir());
     // the denylist was applied before the kill: a rejection here would start a plain shell instead
     let none: [&str; 0] = [];
-    let mut attach = live_attach(
+    let attach = live_attach(
         &configuration,
         ending.replay.as_ref().map(|launch| launch.argv.as_slice()),
         job.command.as_deref().map(Creation::ReturningToShell),
         &none,
-    );
-    attach.hold = job.hold;
+    )
+    .held(&configuration, job.hold);
+    job.hold = attach.hold;
     let command = attach_line(&configuration, &attach);
     core.begin_replacement_lead(&job.token, job.identity, attachment, false);
     core.request_pane_replacement(super::live::PaneReplacement {
@@ -384,9 +385,9 @@ fn await_held_shell(
         ShellState::Held if Instant::now() < deadline && pane_unchanged(core, &job) => {
             later(move |core| await_held_shell(core, job, old, new, replayed, deadline))
         }
-        ShellState::Held | ShellState::Gone => {
-            failure("the pane was started but its shell could not be verified in time")
-        }
+        ShellState::Held | ShellState::Gone => failure(format!(
+            "the old shell ended (pid {old}) and the replacement was requested but could not be verified in time"
+        )),
     }
 }
 

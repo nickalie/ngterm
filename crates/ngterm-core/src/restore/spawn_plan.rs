@@ -236,13 +236,14 @@ pub fn resolve_live_seed(
         None
     };
     let denylist: Vec<&str> = policy.denylist.iter().map(String::as_str).collect();
-    let mut attach = live_attach(
+    let hold = pane == StatusPane::Left && std::mem::take(&mut session.attach_hold);
+    let attach = live_attach(
         configuration,
         replay.as_deref(),
         pane_command.as_deref().map(Creation::EndingPane),
         &denylist,
-    );
-    attach.hold = pane == StatusPane::Left && std::mem::take(&mut session.attach_hold);
+    )
+    .held(configuration, hold);
     LaunchSeed {
         shell_profile: None,
         command: Some(settled(&attach_line(configuration, &attach))),

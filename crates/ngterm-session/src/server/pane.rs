@@ -192,8 +192,9 @@ pub struct PaneConfig {
     /// How long a Kitty barrier waits for the reply owner's completion ([`KITTY_WAIT`]).
     pub kitty_wait: Duration,
     /// What runs a held program on Unix ([`SessionSpec::hold`]): `<runner> held -- <program> <argument>...` waits on
-    /// its gate and then runs the program in its place ([`super::held`]). This executable, the session server.
-    pub held_runner: PathBuf,
+    /// its gate and then runs the program in its place ([`super::held`]). This executable, the session server; `None`
+    /// when its path cannot be read, so a held create fails.
+    pub held_runner: Option<PathBuf>,
 }
 
 impl PaneConfig {
@@ -212,10 +213,7 @@ impl PaneConfig {
             metadata: ReplyMetadata::default(),
             delegation_wait: DELEGATION_WAIT,
             kitty_wait: KITTY_WAIT,
-            held_runner: match std::env::current_exe() {
-                Ok(exe) => exe,
-                Err(_) => PathBuf::from("ngterm-session"),
-            },
+            held_runner: std::env::current_exe().ok().map(super::held::runner),
         }
     }
 }
@@ -630,7 +628,13 @@ impl Pane {
         let pty_size = Size::cells(size.rows, size.cols);
         let (Spawned { master, child }, gate) = match config.spec.hold {
             Some(_) => {
-                let (spawned, gate) = ngterm_pty::spawn_gated(&held(command, &config.held_runner), pty_size)?;
+                let runner = config.held_runner.as_deref().ok_or_else(|| {
+                    io::Error::new(
+                        io::ErrorKind::NotFound,
+                        "the held program's runner, this executable, is unknown",
+                    )
+                })?;
+                let (spawned, gate) = ngterm_pty::spawn_gated(&held(command, runner), pty_size)?;
                 (spawned, Some(gate))
             }
             None => (ngterm_pty::spawn(&command, pty_size)?, None),
@@ -1068,8 +1072,8 @@ impl Pane {
 
     /// Let go of the pane's lock; have the helper thread write the replies made ready under it (a size report the
     /// program asked for, in-band resize notifications, a clipboard read answered, a reply owner's Kitty answers), in
-    /// order with every other reply; and read the PTY again once the output held behind a clipboard read went
-    /// through.
+    /// order with every other reply; read the PTY again once the output held behind a clipboard read went through;
+    /// and let a held program run once a client other than its creator leads ([`State::take_led_hold`]).
     fn release(&self, mut state: MutexGuard<'_, State>) {
         let wake = self.core.unpause(&state);
         let due = state.take_led_hold();
@@ -1994,7 +1998,7 @@ mod tests {
         let mut config = PaneConfig::new("held", dir, spec, GridSize { cols: 80, rows: 24 });
         // `/bin/sh held -- <program>...` reads the script `held` from the working directory: no executable written,
         // which another test's fork could keep busy
-        config.held_runner = PathBuf::from("/bin/sh");
+        config.held_runner = Some(PathBuf::from("/bin/sh"));
         config.spec.cwd = Some(dir.display().to_string());
         let runner = format!(
             "shift\nx=$(head -c1 <&\"${gate}\" | od -An -c | tr -d ' \\n')\n[ -n \"$x\" ] || exit 1\nexec \"$@\"\n",
@@ -2027,6 +2031,23 @@ mod tests {
         keep_hold_bound("held", &pane.core, NO_BOUND, |_| Err(io::Error::other("no thread")));
         assert!(held_ran(&marker, HELD_PATIENCE), "never ran");
         assert!(pane.kill(true).unwrap());
+    }
+
+    #[test]
+    fn a_held_create_with_no_runner_fails_and_starts_nothing() {
+        let spec = SessionSpec {
+            argv: vec!["none".to_owned()],
+            env: Vec::new(),
+            cwd: None,
+            tracked_env: Vec::new(),
+            hold: Some(NO_BOUND),
+        };
+        let mut config = PaneConfig::new("held", "unit", spec, GridSize { cols: 80, rows: 24 });
+        config.held_runner = None;
+        let Err(error) = Pane::spawn(config) else {
+            panic!("a held create with no runner started");
+        };
+        assert_eq!(error.kind(), io::ErrorKind::NotFound);
     }
 
     #[test]

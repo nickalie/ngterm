@@ -18,7 +18,7 @@ const LONG_HOLD: Duration = Duration::from_secs(60);
 fn held(name: &str, namespace: &Path, mut spec: SessionSpec, bound: Duration) -> PaneConfig {
     spec.hold = Some(bound);
     let mut config = config(name, namespace, spec);
-    config.held_runner = PathBuf::from(support::exe());
+    config.held_runner = Some(PathBuf::from(support::exe()));
     config
 }
 

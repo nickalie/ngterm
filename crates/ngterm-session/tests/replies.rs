@@ -609,7 +609,7 @@ fn a_held_programs_first_query_is_answered_with_the_leading_viewers_facts() -> T
     let mut spec = probe(&[BACKGROUND], &[]);
     spec.hold = Some(Duration::from_secs(30));
     let mut config = pane_config("held", dir.path(), spec);
-    config.held_runner = PathBuf::from(support::exe());
+    config.held_runner = Some(PathBuf::from(support::exe()));
     let (pane, _creator) = Pane::spawn(config)?;
     std::thread::sleep(Duration::from_millis(300));
     assert!(

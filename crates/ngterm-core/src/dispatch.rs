@@ -129,8 +129,6 @@ pub struct Core {
     pub(crate) events: ControlEvents,
     /// How many times a command took frontmost ([`Core::frontmost_takes`]).
     frontmost_takes: u64,
-    /// The request now running carries the attach intent on `ngterm-headless` ([`commands::attach_intent`]).
-    pub(crate) attach_intent: bool,
     /// The frontend's on-screen windows, by window id.
     window_states: HashMap<Uuid, WindowState>,
     /// What window commands left for the frontend's windows, in order, until it takes them.
@@ -264,7 +262,6 @@ impl Core {
             persistence: state.persistence,
             events: ControlEvents::default(),
             frontmost_takes: 0,
-            attach_intent: false,
             window_states: HashMap::new(),
             window_requests: Vec::new(),
             frontend_actions: Vec::new(),

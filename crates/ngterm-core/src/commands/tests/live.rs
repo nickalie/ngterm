@@ -1296,6 +1296,53 @@ fn a_held_restart_confirms_only_once_its_program_ran() {
     assert_eq!(result(&response)["restart"]["newPid"], json!(200));
 }
 
+/// Upstream's `aHeldReplacementIsAnnouncedAtOnceAndConfirmedOnlyOnceItRuns`, the failing side: a held program that
+/// ends before it ran fails the restart with upstream's string for a replacement it could not verify.
+#[test]
+fn a_held_restart_whose_program_never_ran_is_not_verified() {
+    let mut live = live();
+    live.core().set_presenter_only();
+    let daemon = daemon_name(live.left);
+    live.host.set_record(&daemon, Some(1), Some(100), None);
+    let request = Request {
+        cmd: Command::Session(SessionCmd::Restart),
+        target: Some(wire(live.session)),
+        args: Some(args(|a| {
+            (a.pane, a.command) = (Some("left".to_owned()), Some("cat".to_owned()));
+            a.attach_pending = Some(true);
+        })),
+    };
+    let dispatched = live.core().begin(&request);
+    let host = Arc::clone(&live.host);
+    let mut held_seen = false;
+    let response = drive(live.core(), dispatched, |core, _| {
+        if !core.take_pane_replacements().is_empty() {
+            host.set_record(&daemon, Some(1), Some(200), None);
+            let table = FakeProcessTable::default();
+            table.insert(
+                ProcessStat {
+                    pid: 200,
+                    ppid: 1,
+                    pgrp: 200,
+                    session: 200,
+                },
+                Some(&["/opt/ngterm-session", "held", "--", "cat"]),
+            );
+            core.set_process_table(Box::new(table), None);
+        } else if listed(core, &daemon) == Some(200) && !held_seen {
+            held_seen = true;
+            host.set_record(&daemon, Some(1), Some(300), None);
+            core.set_process_table(Box::new(FakeProcessTable::default()), None);
+        }
+        std::thread::sleep(std::time::Duration::from_millis(5));
+    });
+    assert!(held_seen, "{response:?}");
+    assert_eq!(
+        response.error.as_deref(),
+        Some("the old shell ended (pid 100) and the replacement was requested but could not be verified in time")
+    );
+}
+
 fn listed(core: &Core, daemon: &str) -> Option<i32> {
     core.live
         .host()?

@@ -556,27 +556,9 @@ impl Panes {
     /// command the model holds for it once: the live session the model named, or an ordinary terminal when it named
     /// none or this instance cannot wrap it.
     fn mount_scratch(&mut self, core: &mut Core, slot: &ScratchSlot) {
-        let Some(chosen) = core
-            .library()
-            .store(slot.window)
-            .and_then(|store| store.session(slot.session))
-            .map(|session| session.scratch_identity)
-        else {
+        let Some((identity, command, seed)) = scratch_start(core, slot) else {
             return;
         };
-        let identity = chosen.unwrap_or_else(Uuid::new_v4);
-        let (command, hold) = core
-            .library_mut()
-            .store_mut(slot.window)
-            .and_then(|store| store.session_mut(slot.session))
-            .map(|session| {
-                (
-                    session.scratch_command.take(),
-                    std::mem::take(&mut session.scratch_attach_hold),
-                )
-            })
-            .unwrap_or_default();
-        let seed = chosen.and_then(|identity| core.scratch_seed(identity, command.as_deref(), hold));
         let token = pane_env::uuid_string(identity);
         let cell = self.cell(&token);
         let Some(session) = core
@@ -910,6 +892,29 @@ fn report(event: &PaneEvent, ran: Ran, lost: bool, hostname: &str) -> Option<Rep
         PaneEvent::Exited(_) => Some(Report::Exited),
         _ => None,
     }
+}
+
+/// What `slot`'s scratch starts: its identity, the command the model held for it (taken), and its live seed when the
+/// model named a live session this instance can wrap, held for a viewer when the attach intent marked it (taken too).
+fn scratch_start(core: &mut Core, slot: &ScratchSlot) -> Option<(Uuid, Option<String>, Option<LaunchSeed>)> {
+    let chosen = core
+        .library()
+        .store(slot.window)
+        .and_then(|store| store.session(slot.session))
+        .map(|session| session.scratch_identity)?;
+    let (command, hold) = core
+        .library_mut()
+        .store_mut(slot.window)
+        .and_then(|store| store.session_mut(slot.session))
+        .map(|session| {
+            (
+                session.scratch_command.take(),
+                std::mem::take(&mut session.scratch_attach_hold),
+            )
+        })
+        .unwrap_or_default();
+    let seed = chosen.and_then(|identity| core.scratch_seed(identity, command.as_deref(), hold));
+    Some((chosen.unwrap_or_else(Uuid::new_v4), command, seed))
 }
 
 #[cfg(test)]

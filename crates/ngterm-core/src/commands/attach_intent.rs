@@ -4,9 +4,9 @@
 //! viewer's terminal. A desktop ngterm ignores it: its own panes create their live sessions.
 //!
 //! The request runs as any other; the sessions it made and the scratches it asked to start a command are marked
-//! after it ([`Session::attach_hold`], [`Session::scratch_attach_hold`]), and a restart it began carries the intent in
-//! its job ([`Core::attach_intent`]). The seed that starts the pane takes the mark and holds only a program, never a
-//! plain login shell.
+//! after it ([`Session::attach_hold`], [`Session::scratch_attach_hold`]), and a restart reads the intent from its
+//! request into its job ([`Core::attach_intent`]). The seed that starts the pane takes the mark and holds only a
+//! program, never a plain login shell.
 
 use std::collections::HashSet;
 
@@ -24,10 +24,10 @@ struct Before {
 }
 
 impl Core {
-    /// Whether the request now running carries the attach intent on `ngterm-headless`.
+    /// Whether `request` carries the attach intent on `ngterm-headless`.
     #[must_use]
-    pub(crate) const fn attach_intent(&self) -> bool {
-        self.attach_intent
+    pub(crate) fn attach_intent(&self, request: &Request) -> bool {
+        request.args.as_ref().and_then(|args| args.attach_pending) == Some(true) && self.presenter_only()
     }
 
     /// [`Core::begin`] of `request` under its attach intent: `run` as it is, then the sessions it made and the scratch
@@ -37,14 +37,11 @@ impl Core {
         request: &Request,
         run: impl FnOnce(&mut Self) -> Dispatched,
     ) -> Dispatched {
-        let asked = request.args.as_ref().and_then(|args| args.attach_pending) == Some(true);
-        if !asked || !self.presenter_only() {
+        if !self.attach_intent(request) {
             return run(self);
         }
         let before = self.before_intent();
-        self.attach_intent = true;
         let dispatched = run(self);
-        self.attach_intent = false;
         self.mark_attach_holds(&before);
         dispatched
     }

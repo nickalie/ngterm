@@ -34,11 +34,7 @@ impl Core {
     pub fn scratch_seed(&self, identity: Uuid, command: Option<&str>, hold: bool) -> Option<LaunchSeed> {
         let mut configuration = self.wrap_configuration(identity, None)?;
         configuration.daemon_name = scratch_daemon_name(identity);
-        let mut seed = scratch_attach_seed(&configuration, command);
-        if let Some(attach) = &mut seed.attach {
-            attach.hold = hold;
-        }
-        Some(seed)
+        Some(scratch_attach_seed(&configuration, command, hold))
     }
 
     /// The launch of `session`'s desktop scratch (upstream's `liveScratch`): in Live sessions mode an attach to its
@@ -67,7 +63,7 @@ impl Core {
         self.library.store_mut(window)?.record_live_scratch(session, identity);
         self.live.leads.begin(identity, attachment, false);
         self.live.leaders.borrow_mut().note_lifecycle_change();
-        Some((identity, scratch_attach_seed(&configuration, command)))
+        Some((identity, scratch_attach_seed(&configuration, command, false)))
     }
 
     /// Ends the live session of the server scratch `identity`, which its session's close or a replacement dropped.
@@ -117,8 +113,9 @@ impl Core {
 
 /// A scratch's attach to the live session `configuration` names, creating it with `command` run once in place of the
 /// login shell.
-fn scratch_attach_seed(configuration: &Configuration, command: Option<&str>) -> LaunchSeed {
-    let attach = live_attach(configuration, None, command.map(Creation::EndingPane), &[] as &[&str]);
+fn scratch_attach_seed(configuration: &Configuration, command: Option<&str>, hold: bool) -> LaunchSeed {
+    let attach =
+        live_attach(configuration, None, command.map(Creation::EndingPane), &[] as &[&str]).held(configuration, hold);
     LaunchSeed {
         command: Some(settled(&attach_line(configuration, &attach))),
         env: configuration.environment.clone().into_iter().collect(),

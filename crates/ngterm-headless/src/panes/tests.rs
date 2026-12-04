@@ -852,6 +852,41 @@ fn a_live_scratch_that_does_not_start_closes_without_a_kill() {
     assert!(host.kills().is_empty());
 }
 
+/// A scratch command sent with the attach intent (`session scratch on --command … --attach-pending`) starts a live
+/// session whose program waits for a viewer; the mark goes with that one start, and an unmarked scratch runs at once.
+#[cfg(unix)]
+#[test]
+fn a_scratch_the_attach_intent_marked_holds_its_program_once() {
+    let resources = tempfile::tempdir().unwrap();
+    let integration = resources.path().join("shell-integration/zsh");
+    std::fs::create_dir_all(&integration).unwrap();
+    std::fs::write(integration.join(".zshenv"), "").unwrap();
+    let (mut core, session, _host) = scratch_core_with(ngterm_core::live::support::Inputs {
+        executable: PathBuf::from("/bin/sh"),
+        login_shell: Some("/bin/zsh".to_owned()),
+        resources_dir: Some(resources.path().to_path_buf()),
+        state_dir: resources.path().join("state"),
+        ..ngterm_core::live::support::Inputs::default()
+    });
+    let slot = ScratchSlot {
+        window: core.library().window_id_for_session(session).unwrap(),
+        workspace: Uuid::nil(),
+        session,
+        token: None,
+    };
+    let held = |core: &mut Core| {
+        let (_, command, seed) = super::scratch_start(core, &slot).unwrap();
+        assert_eq!(command.as_deref(), Some("codex"));
+        seed.and_then(|seed| seed.attach).expect("a live attach").hold
+    };
+    show_scratch(&mut core, session, "codex");
+    session_mut(&mut core, session).scratch_attach_hold = true;
+    assert!(held(&mut core));
+    assert!(!session_mut(&mut core, session).scratch_attach_hold);
+    show_scratch(&mut core, session, "codex");
+    assert!(!held(&mut core));
+}
+
 /// The sync before a catalog refresh returns once each live terminal it started had its first attach answered
 /// (module docs): here the session executable cannot serve, so the answer is the attach's failure.
 #[cfg(unix)]

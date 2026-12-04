@@ -76,7 +76,7 @@ fn target_job(core: &mut Core, request: &Request) -> Result<Job, ControlError> {
         identity,
         daemon: daemon_name(identity),
         command: options.command.map(str::to_owned),
-        hold: core_ref.attach_intent(),
+        hold: core_ref.attach_intent(request),
     })
 }
 
