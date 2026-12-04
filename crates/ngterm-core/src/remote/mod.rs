@@ -36,6 +36,7 @@
 
 mod agents;
 pub(crate) mod attach;
+pub(crate) mod attach_workspace;
 pub mod attached;
 mod attached_created;
 pub(crate) mod attached_gui;

@@ -17,6 +17,7 @@ use ngterm_proto::{
 };
 use uuid::Uuid;
 
+use super::attach_workspace::{AttachWorkspace, Destination};
 use super::frames;
 use super::origin_replies::{is_pickable, pickable_sessions, read_remote_tree};
 use super::origin_sessions::{CreateRun, NEW_SESSION, NEW_SESSION_ID};
@@ -104,7 +105,7 @@ pub(crate) fn start_peer_tree_read_within(
         .ok_or_else(|| ControlError::rejected(format!("the remote command failed on {host}")))
 }
 
-/// Starts `live.attach HOST SESSION [--window] [--no-select]` (upstream's dispatcher arm): no `active` default, as the target names a
+/// Starts `live.attach HOST SESSION [--window] [--no-select] [--workspace | --workspace-name [--create-workspace]]` (upstream's dispatcher arm): no `active` default, as the target names a
 /// session on another machine, and a target with control characters is refused before it can reach an error message.
 pub(crate) fn begin_attach(core: &mut Core, request: &Request) -> Dispatched {
     let args = request.args.as_ref();
@@ -119,6 +120,10 @@ pub(crate) fn begin_attach(core: &mut Core, request: &Request) -> Dispatched {
     }
     let window = trimmed(args.and_then(|args| args.window.as_deref())).map(str::to_owned);
     let select = args.and_then(|args| args.no_select) != Some(true);
+    let workspace = match super::attach_workspace::parse(args) {
+        Ok(workspace) => workspace,
+        Err(error) => return Dispatched::done(Err(error)),
+    };
     match start_tree_read(core, &host) {
         Ok(answer) => poll_attach(
             answer,
@@ -127,6 +132,7 @@ pub(crate) fn begin_attach(core: &mut Core, request: &Request) -> Dispatched {
                 session,
                 window,
                 select,
+                workspace,
             },
         ),
         Err(error) => Dispatched::done(Err(error)),
@@ -141,6 +147,8 @@ pub(crate) struct AttachRequest {
     pub(crate) window: Option<String>,
     /// Whether the row it makes is selected; `--no-select` leaves the window's selection as it was.
     pub(crate) select: bool,
+    /// Where a row that stands alone goes instead of the window's current workspace.
+    pub(crate) workspace: Option<AttachWorkspace>,
 }
 
 fn poll_attach(answer: Answer, request: AttachRequest) -> Dispatched {
@@ -229,10 +237,37 @@ impl Core {
             [parent] => Placement::under(self.library(), *parent, request.select),
             _ => None,
         };
-        let placement = under
-            .or_else(|| self.workspace_placement(window, request.select))
-            .ok_or_else(|| ControlError::rejected("no window to attach into"))?;
-        self.attach_remote_session(remote, remote_tree, host, placement)
+        if let Some(placement) = under {
+            return self.attach_remote_session(remote, remote_tree, host, placement);
+        }
+        let destination = self.attach_destination(window, request.workspace.as_ref())?;
+        self.attach_standalone(remote, remote_tree, host, (window, &destination), request.select)
+    }
+
+    /// Attaches `remote` as a row of its own in `destination` of `window`, adding a named destination only once
+    /// nothing else can refuse but an unaddressable payload.
+    pub(crate) fn attach_standalone(
+        &mut self,
+        remote: &ControlRemoteSession,
+        remote_tree: &ControlRemoteTree,
+        host: &str,
+        (window, destination): (Uuid, &Destination),
+        select: bool,
+    ) -> Outcome {
+        let prepared = match self.prepare_attach(remote, remote_tree, host, select, true)? {
+            Prepared::Shown(result) => return Ok(*result),
+            Prepared::New(prepared) => prepared,
+        };
+        let store = self.library_mut().store_mut(window).ok_or(ControlError::NoOpenWindow)?;
+        let workspace = destination.workspace(store, select)?;
+        let placement = Placement {
+            window,
+            workspace,
+            at: None,
+            parent: None,
+            select,
+        };
+        self.create_attached_row(remote, remote_tree, host, *prepared, placement)
     }
 
     /// The row here that already shows the origin session, in whichever window holds it: a second row would run a
@@ -307,8 +342,24 @@ impl Core {
         placement: Placement,
         claim_lead: bool,
     ) -> Outcome {
+        match self.prepare_attach(remote, remote_tree, host, placement.select, claim_lead)? {
+            Prepared::Shown(result) => Ok(*result),
+            Prepared::New(prepared) => self.create_attached_row(remote, remote_tree, host, *prepared, placement),
+        }
+    }
+
+    /// Every check of an attach that needs no placement: the row here already showing `remote`, or its panes'
+    /// commands.
+    fn prepare_attach(
+        &mut self,
+        remote: &ControlRemoteSession,
+        remote_tree: &ControlRemoteTree,
+        host: &str,
+        select: bool,
+        claim_lead: bool,
+    ) -> Result<Prepared, ControlError> {
         if let Some(&row) = self.rows_attached_from(host, &remote_tree.endpoint).get(&remote.id) {
-            return Ok(self.reuse_attached_row(row, placement.select));
+            return Ok(Prepared::Shown(Box::new(self.reuse_attached_row(row, select))));
         }
         let (left, right) = panes_by_role(remote)
             .ok_or_else(|| ControlError::rejected(format!("{host} reported panes ngterm cannot address")))?;
@@ -322,6 +373,31 @@ impl Core {
             .map(|daemon| command(daemon, &leads.1))
             .transpose()
             .map_err(|_| unaddressable())?;
+        Ok(Prepared::New(Box::new(PreparedRow {
+            left,
+            right,
+            primary,
+            split,
+            leads,
+        })))
+    }
+
+    /// Creates the row [`Core::prepare_attach`] checked, where `placement` says, and binds its panes.
+    fn create_attached_row(
+        &mut self,
+        remote: &ControlRemoteSession,
+        remote_tree: &ControlRemoteTree,
+        host: &str,
+        prepared: PreparedRow,
+        placement: Placement,
+    ) -> Outcome {
+        let PreparedRow {
+            left,
+            right,
+            primary,
+            split,
+            leads,
+        } = prepared;
         // the LOCAL working directory, not the remote one: a path on the far side may not exist here
         let home = self.library().home().to_owned();
         let store = self
@@ -390,6 +466,22 @@ impl Core {
             ..ControlResult::id(uuid_string(created))
         })
     }
+}
+
+/// What [`Core::prepare_attach`] found.
+enum Prepared {
+    /// A row here already shows the session; its answer.
+    Shown(Box<ControlResult>),
+    New(Box<PreparedRow>),
+}
+
+/// The checked parts of a row to create: its daemons, their attach commands and leads.
+struct PreparedRow {
+    left: String,
+    right: Option<String>,
+    primary: String,
+    split: Option<String>,
+    leads: (LeadAttachment, LeadAttachment),
 }
 
 /// The left and the optional right daemon, by role and never by position: a payload with two lefts or no left fails
@@ -1048,6 +1140,7 @@ impl Core {
             session,
             window: Some(uuid_string(flow.window)),
             select: true,
+            workspace: None,
         };
         match super::group_attach::start(self, request) {
             Ok(run) => {
@@ -1093,6 +1186,7 @@ impl Core {
                         session,
                         window: Some(uuid_string(flow.window)),
                         select: true,
+                        workspace: None,
                     },
                     answer,
                 };

@@ -1119,3 +1119,233 @@ fn new_companion_on_a_page_roots_row_makes_one_under_that_root_on_the_origin() {
         assert!(create.contains(word), "{word}: {create}");
     }
 }
+
+// MARK: - into a named workspace (upstream's #1049)
+
+/// A `live attach` or `live attach --companions` of `target` with `workspace` set on its arguments.
+fn attach_into(group: &mut Group, cmd: LiveCmd, target: &str, workspace: impl FnOnce(&mut Args)) -> Response {
+    group.request(
+        cmd,
+        target,
+        args(|a| {
+            a.host = Some("buildbox".to_owned());
+            workspace(a);
+        }),
+    )
+}
+
+fn named(name: &str, create: bool) -> impl FnOnce(&mut Args) {
+    let name = name.to_owned();
+    move |a: &mut Args| {
+        a.workspace_name = Some(name);
+        a.create_workspace = create.then_some(true);
+    }
+}
+
+fn row_of(reply: &Response) -> Uuid {
+    assert!(reply.ok, "{reply:?}");
+    Uuid::parse_str(receipt(reply).id.as_deref().unwrap()).unwrap()
+}
+
+impl Group {
+    fn workspace_of(&self, row: Uuid) -> Option<Uuid> {
+        self.fixture
+            .store()
+            .workspace_for_session(row)
+            .map(crate::model::Workspace::id)
+    }
+
+    fn workspace_named(&self, name: &str) -> Option<Uuid> {
+        self.fixture
+            .store()
+            .workspace_named(name)
+            .map(crate::model::Workspace::id)
+    }
+}
+
+/// Upstream's `anAttachRefusesAContradictoryWorkspaceBeforeTheHostIsCalled`.
+#[test]
+fn an_attach_refuses_a_contradictory_workspace_before_the_host_is_called() {
+    let mut group = Group::new(vec![]);
+    let cases: [(Option<&str>, Option<&str>, bool, &str); 4] = [
+        (
+            Some("w"),
+            Some("api"),
+            false,
+            "use either --workspace or --workspace-name, not both",
+        ),
+        (None, None, true, "--create-workspace requires --workspace-name"),
+        (Some("w"), None, true, "--create-workspace requires --workspace-name"),
+        (None, Some(" "), false, "workspace name must not be blank"),
+    ];
+    for cmd in [LiveCmd::Attach, LiveCmd::AttachGroup] {
+        for (id, name, create, error) in cases {
+            let reply = attach_into(&mut group, cmd, "P", |a| {
+                a.workspace = id.map(str::to_owned);
+                a.workspace_name = name.map(str::to_owned);
+                a.create_workspace = create.then_some(true);
+            });
+            assert_eq!(reply.error.as_deref(), Some(error), "{cmd:?}");
+        }
+    }
+    assert!(group.runner.calls().is_empty());
+}
+
+/// Upstream's `testAttachIntoANamedWorkspaceCreatesItOnlyWhenAsked`.
+#[test]
+fn attach_into_a_named_workspace_creates_it_only_when_asked() {
+    let listing = || tree(&[parent(Some(&[])), terminal("S2", None)]);
+    let mut group = Group::new(vec![listing(), listing(), listing()]);
+    let current = group.fixture.store().current_workspace_id().unwrap();
+
+    let missing = attach_into(&mut group, LiveCmd::Attach, "P", named("api", false));
+    assert_eq!(
+        missing.error.as_deref(),
+        Some("no workspace named \"api\" (pass --create-workspace to add it)")
+    );
+    assert_eq!(group.workspace_named("api"), None);
+    assert!(group.no_remote_rows());
+
+    let first = row_of(&attach_into(&mut group, LiveCmd::Attach, "P", named("api", true)));
+    let second = row_of(&attach_into(&mut group, LiveCmd::Attach, "S2", named("api", true)));
+
+    let api = group.workspace_named("api").unwrap();
+    assert_ne!(api, current);
+    let store = group.fixture.store();
+    assert_eq!(store.named_workspaces().filter(|w| w.name == "api").count(), 1);
+    assert_eq!([group.workspace_of(first), group.workspace_of(second)], [Some(api); 2]);
+}
+
+/// Upstream's `testAttachIntoAWorkspaceByIdTakesItOverTheCurrentOne`: a blank id fails to resolve, as on
+/// `session.new`, instead of reading as omitted.
+#[test]
+fn attach_into_a_workspace_by_id_takes_it_over_the_current_one() {
+    let listing = || tree(&[parent(Some(&[]))]);
+    let mut group = Group::new(vec![listing(), listing(), listing()]);
+    let first = group.fixture.store().current_workspace_id().unwrap();
+    group.fixture.add_workspace("other", 0);
+    assert_ne!(group.fixture.store().current_workspace_id(), Some(first));
+
+    let prefix = wire(first)[..8].to_owned();
+    let reply = attach_into(&mut group, LiveCmd::Attach, "P", |a| a.workspace = Some(prefix));
+    let unknown = attach_into(&mut group, LiveCmd::Attach, "P", |a| {
+        a.workspace = Some("zzzz".to_owned());
+    });
+    let blank = attach_into(&mut group, LiveCmd::Attach, "P", |a| a.workspace = Some(" ".to_owned()));
+
+    let row = row_of(&reply);
+    assert_eq!(group.workspace_of(row), Some(first));
+    assert_eq!(unknown.error.as_deref(), Some("no such workspace: zzzz"));
+    assert_eq!(blank.error.as_deref(), Some("no such workspace:  "));
+}
+
+/// Upstream's `testACompanionJoiningItsParentStaysInTheParentsWorkspaceWhateverWorkspaceIsNamed`.
+#[test]
+fn a_companion_joining_its_parent_stays_in_the_parents_workspace_whatever_workspace_is_named() {
+    let listing = || tree(&[parent(Some(&["c1"])), terminal("c1", Some("P"))]);
+    let mut group = Group::new(vec![listing(), listing()]);
+    let parent = row_of(&attach_into(&mut group, LiveCmd::Attach, "P", |_| {}));
+    let home = group.workspace_of(parent);
+
+    let reply = attach_into(&mut group, LiveCmd::Attach, "c1", named("api", true));
+
+    let companion = row_of(&reply);
+    assert_eq!(receipt(&reply).parent, Some(wire(parent)));
+    assert_eq!(group.workspace_of(companion), home);
+    assert_eq!(
+        group.workspace_named("api"),
+        None,
+        "a companion that joins its parent creates no workspace"
+    );
+}
+
+/// A session a row here already shows answers with that row and adds no named workspace.
+#[test]
+fn attaching_a_shown_session_into_a_new_workspace_adds_none() {
+    let listing = || tree(&[parent(Some(&[]))]);
+    let mut group = Group::new(vec![listing(), listing()]);
+    let row = row_of(&attach_into(&mut group, LiveCmd::Attach, "P", |_| {}));
+
+    let again = row_of(&attach_into(&mut group, LiveCmd::Attach, "P", named("api", true)));
+
+    assert_eq!(again, row);
+    assert_eq!(group.workspace_named("api"), None);
+}
+
+/// Upstream's `testAGroupAttachedIntoANamedWorkspaceBringsItsCompanionsThere`.
+#[test]
+fn a_group_attached_into_a_named_workspace_brings_its_companions_there() {
+    let mut group = Group::new(vec![tree(&[parent(Some(&["c1"])), terminal("c1", Some("P"))])]);
+
+    let row = row_of(&attach_into(&mut group, LiveCmd::AttachGroup, "P", named("api", true)));
+
+    let api = group.workspace_named("api");
+    assert!(api.is_some());
+    assert_eq!(group.workspace_of(row), api);
+    let companions: Vec<Option<Uuid>> = group
+        .fixture
+        .store()
+        .companions(row)
+        .into_iter()
+        .map(|companion| group.workspace_of(companion.id()))
+        .collect();
+    assert_eq!(companions, [api]);
+}
+
+/// Upstream's `testAGroupWithAMissingWorkspaceIsRefusedBeforeAnyRowExists`.
+#[test]
+fn a_group_with_a_missing_workspace_is_refused_before_any_row_exists() {
+    let mut group = Group::new(vec![tree(&[parent(Some(&["c1"])), terminal("c1", Some("P"))])]);
+
+    let reply = attach_into(&mut group, LiveCmd::AttachGroup, "P", named("api", false));
+
+    assert_eq!(
+        reply.error.as_deref(),
+        Some("no workspace named \"api\" (pass --create-workspace to add it)")
+    );
+    assert!(group.no_remote_rows());
+}
+
+/// Upstream's `testAPageRootAttachedIntoANamedWorkspaceLandsThereAloneOrAsAGroup`.
+#[test]
+fn a_page_root_attached_into_a_named_workspace_lands_there_alone_or_as_a_group() {
+    let listing = || tree(&[page_root(&[])]);
+    let mut group = Group::new(vec![listing(), root_attach(), listing(), root_attach()]);
+
+    let single = row_of(&attach_into(&mut group, LiveCmd::Attach, "PR", named("pages", true)));
+    let grouped = row_of(&attach_into(
+        &mut group,
+        LiveCmd::AttachGroup,
+        "PR",
+        named("pages", true),
+    ));
+
+    let pages = group.workspace_named("pages");
+    assert!(pages.is_some());
+    assert_eq!([group.workspace_of(single), group.workspace_of(grouped)], [pages; 2]);
+    assert_eq!(
+        group
+            .fixture
+            .store()
+            .named_workspaces()
+            .filter(|w| w.name == "pages")
+            .count(),
+        1
+    );
+}
+
+/// Upstream's `testAPageRootTheOriginRefusesCreatesNoNamedWorkspace`.
+#[test]
+fn a_page_root_the_origin_refuses_creates_no_named_workspace() {
+    let refused = || result(0, &json!({"ok":false,"error":"not a shareable page"}));
+    let listing = || tree(&[page_root(&[])]);
+    let mut group = Group::new(vec![listing(), refused(), listing(), refused()]);
+    let current = group.fixture.store().current_workspace_id();
+
+    let single = attach_into(&mut group, LiveCmd::Attach, "PR", named("pages", true));
+    let grouped = attach_into(&mut group, LiveCmd::AttachGroup, "PR", named("pages", true));
+
+    assert!(!single.ok && !grouped.ok, "{single:?} {grouped:?}");
+    assert_eq!(group.workspace_named("pages"), None);
+    assert_eq!(group.fixture.store().current_workspace_id(), current);
+}

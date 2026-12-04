@@ -451,7 +451,7 @@ impl RequestCommand for Tree {
     }
 }
 
-/// `ngtermctl live attach HOST SESSION [--window]`.
+/// `ngtermctl live attach HOST SESSION [--window] [--workspace | --workspace-name [--create-workspace]]`.
 #[derive(Debug, clap::Args)]
 #[command(
     about = "Attach to a session on another Mac, as a session here.",
@@ -493,6 +493,24 @@ pub struct Attach {
     )]
     no_select: bool,
 
+    #[arg(
+        long,
+        help = "Workspace id, unique prefix, or active (default: the window's current workspace)."
+    )]
+    workspace: Option<String>,
+
+    #[arg(
+        long,
+        help = "Workspace by name; errors if not found unless --create-workspace. Mutually exclusive with --workspace."
+    )]
+    workspace_name: Option<String>,
+
+    #[arg(
+        long,
+        help = "With --workspace-name, create the workspace when it does not exist (reuse it otherwise)."
+    )]
+    create_workspace: bool,
+
     #[command(flatten)]
     options: BasicOptions,
 }
@@ -500,6 +518,16 @@ pub struct Attach {
 impl RequestCommand for Attach {
     fn options(&self) -> &BasicOptions {
         &self.options
+    }
+
+    fn validate(&self) -> Result<(), String> {
+        if self.workspace.is_some() && self.workspace_name.is_some() {
+            return Err("use either --workspace or --workspace-name, not both".to_owned());
+        }
+        if self.create_workspace && self.workspace_name.is_none() {
+            return Err("--create-workspace requires --workspace-name".to_owned());
+        }
+        Ok(())
     }
 
     /// It creates a local session, or names the row that shows it already, so it echoes that session's id like every
@@ -513,6 +541,9 @@ impl RequestCommand for Attach {
             host: Some(self.host.clone()),
             window: self.window.clone(),
             no_select: flag(self.no_select),
+            workspace: self.workspace.clone(),
+            workspace_name: self.workspace_name.clone(),
+            create_workspace: flag(self.create_workspace),
             ..Args::default()
         };
         let cmd = if self.companions {
@@ -790,6 +821,52 @@ mod tests {
                 serde_json::to_value(group.command().make_request()).unwrap(),
                 serde_json::json!({"cmd": cmd, "target": "remote", "args": {"host": "host", "noSelect": true}})
             );
+        }
+    }
+
+    fn parsed_attach(flags: &[&str]) -> Live {
+        use clap::Parser;
+        let argv = ["ngtermctl", "live", "attach", "host", "remote"]
+            .into_iter()
+            .chain(flags.iter().copied());
+        let crate::Command::Live(group) = crate::Ngtermctl::try_parse_from(argv).unwrap().command else {
+            unreachable!()
+        };
+        group
+    }
+
+    #[test]
+    fn attach_carries_the_destination_workspace_on_both_commands() {
+        let named = parsed_attach(&["--companions", "--workspace-name", "api", "--create-workspace"]);
+        assert_eq!(named.check(), Ok(()));
+        assert_eq!(
+            serde_json::to_value(named.command().make_request()).unwrap(),
+            serde_json::json!({"cmd": "live.attach.group", "target": "remote",
+                "args": {"host": "host", "workspaceName": "api", "createWorkspace": true}})
+        );
+        let by_id = parsed_attach(&["--workspace", "1a2b"]);
+        assert_eq!(
+            serde_json::to_value(by_id.command().make_request()).unwrap(),
+            serde_json::json!({"cmd": "live.attach", "target": "remote",
+                "args": {"host": "host", "workspace": "1a2b"}})
+        );
+    }
+
+    #[test]
+    fn attach_refuses_a_contradictory_workspace() {
+        let cases: [(&[&str], &str); 3] = [
+            (
+                &["--workspace", "w", "--workspace-name", "api"],
+                "use either --workspace or --workspace-name, not both",
+            ),
+            (&["--create-workspace"], "--create-workspace requires --workspace-name"),
+            (
+                &["--workspace", "w", "--create-workspace"],
+                "--create-workspace requires --workspace-name",
+            ),
+        ];
+        for (flags, error) in cases {
+            assert_eq!(parsed_attach(flags).check(), Err(error.to_owned()), "{flags:?}");
         }
     }
 

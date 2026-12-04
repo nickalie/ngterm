@@ -26,6 +26,7 @@ use ngterm_proto::{Command, ControlRemoteSession, ControlRemoteTree, ControlResu
 use uuid::Uuid;
 
 use super::attach::{ActionPanel, AttachRequest, ERROR_SECONDS, PROGRESS_SECONDS, Placement};
+use super::attach_workspace::Destination;
 use super::connect_timeout::after_connect;
 use super::frames::{self, PresentationCompanion, PresentationPage};
 use super::origin_replies::{
@@ -56,7 +57,6 @@ const INVALID_HOST: &str = "invalid host";
 const PARENT_CLOSED: &str = "its parent row here was closed";
 /// Upstream's refusal of a top-level page whose destination closed during the handover.
 const DESTINATION_CLOSED: &str = "the window or workspace to attach into was closed";
-const NO_WINDOW: &str = "no window to attach into";
 
 /// A page companion the origin is asked to open: the page `session.companion.page` validated.
 #[derive(Debug, Clone)]
@@ -223,12 +223,12 @@ pub(crate) struct CompanionFlow {
 }
 
 /// Where an origin's page goes here (upstream's `RemotePageSpot`).
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) enum PageSpot {
     /// Under this top-level row attached from that machine.
     Companion(Uuid),
-    /// A top-level row of `workspace` in window `window`.
-    Root { window: Uuid, workspace: Uuid },
+    /// A top-level row of `destination` in window `window`, a named one added only once the page was handed over.
+    Root { window: Uuid, destination: Destination },
 }
 
 /// One attachment of a page session of another machine being shown here (upstream's `attachRemotePage`).
@@ -319,7 +319,7 @@ pub(crate) fn begin_page_row_attach(
         Ok(window) => window,
         Err(error) => return Dispatched::done(Err(error)),
     };
-    let spot = match page_row_spot(core, window, remote, tree, host) {
+    let spot = match page_row_spot(core, window, remote, tree, request) {
         Ok(spot) => spot,
         Err(error) => return Dispatched::done(Err(ControlError::rejected(error))),
     };
@@ -339,11 +339,14 @@ fn page_row_spot(
     window: Uuid,
     remote: &ControlRemoteSession,
     tree: &ControlRemoteTree,
-    host: &str,
+    request: &AttachRequest,
 ) -> Result<PageSpot, String> {
+    let host = request.host.as_str();
     if remote.parent.is_none() {
-        let workspace = core.workspace_placement(window, true).ok_or(NO_WINDOW)?.workspace;
-        return Ok(PageSpot::Root { window, workspace });
+        let destination = core
+            .attach_destination(window, request.workspace.as_ref())
+            .map_err(|error| error.to_string())?;
+        return Ok(PageSpot::Root { window, destination });
     }
     let rows = matching_parent_rows(core, window, host, remote.parent.as_deref(), &tree.endpoint);
     match rows[..] {
@@ -897,13 +900,22 @@ impl Core {
                 .ok_or(PARENT_CLOSED)?
                 .add_replica_page_companion(parent, seed, attach.select, &home)
                 .map_err(refused),
-            PageSpot::Root { window, workspace } => {
+            PageSpot::Root {
+                window,
+                ref destination,
+            } => {
                 let name = attach.origin.as_ref().map(|origin| origin.session_name.clone());
                 let open = self.library().is_open(window);
-                self.library_mut()
+                let store = self
+                    .library_mut()
                     .store_mut(window)
-                    .filter(|store| open && store.workspace(workspace).is_some())
-                    .ok_or(DESTINATION_CLOSED)?
+                    .filter(|_| open)
+                    .ok_or(DESTINATION_CLOSED)?;
+                let workspace = destination
+                    .workspace(store, attach.select)
+                    .map_err(|error| error.to_string())?;
+                store.workspace(workspace).ok_or(DESTINATION_CLOSED)?;
+                store
                     .add_replica_page_root(
                         ReplicaPageRoot {
                             workspace,

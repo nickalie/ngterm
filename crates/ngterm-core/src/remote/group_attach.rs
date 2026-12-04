@@ -76,11 +76,16 @@ pub(crate) fn begin(core: &mut Core, request: &Request) -> Dispatched {
     if !tree::is_plain(session) {
         return Dispatched::done(Err(ControlError::rejected(tree::INVALID_REMOTE_SESSION)));
     }
+    let workspace = match super::attach_workspace::parse(args) {
+        Ok(workspace) => workspace,
+        Err(error) => return Dispatched::done(Err(error)),
+    };
     let request = AttachRequest {
         host: host.to_owned(),
         session: session.to_owned(),
         window: trimmed(args.and_then(|args| args.window.as_deref())).map(str::to_owned),
         select: args.and_then(|args| args.no_select) != Some(true),
+        workspace,
     };
     match start(core, request) {
         Ok(run) => drive(core, run),
@@ -187,26 +192,21 @@ fn discovered(
         )));
     }
     let window = Resolver::new(core.library()).open_placement_window(request.window.as_deref())?;
-    let placement = core
-        .workspace_placement(window, request.select)
-        .ok_or_else(|| ControlError::rejected("no window to attach into"))?;
+    let destination = core.attach_destination(window, request.workspace.as_ref())?;
     if remote.content.as_deref() == Some("page") {
         let origin = RemoteOrigin {
             host: request.host.clone(),
             endpoint: tree.endpoint.clone(),
             session_name: remote.name.clone(),
         };
-        let spot = PageSpot::Root {
-            window,
-            workspace: placement.workspace,
-        };
+        let spot = PageSpot::Root { window, destination };
         let page = core
             .start_page_attach(&remote.id, &request.host, spot, Some(origin), request.select)
             .map_err(ControlError::rejected)?
             .listing_companions(&remote);
         return Ok(State::Rooting(Box::new(Rooting { tree, remote, page })));
     }
-    let result = core.attach_remote_session(&remote, &tree, &request.host, placement)?;
+    let result = core.attach_standalone(&remote, &tree, &request.host, (window, &destination), request.select)?;
     let parent = result
         .id
         .as_deref()

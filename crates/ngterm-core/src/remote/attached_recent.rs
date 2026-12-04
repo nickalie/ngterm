@@ -335,6 +335,7 @@ fn attach_next(
             session: session.clone(),
             window: Some(uuid_string(target)),
             select: true,
+            workspace: None,
         };
         let attached = core.attach_listed(&tree, &request);
         return then(core, attached, move |core, reply| {
