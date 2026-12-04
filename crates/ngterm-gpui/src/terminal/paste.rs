@@ -284,9 +284,15 @@ fn copy(shared: &Shared, offer: PasteOffer, host: Option<String>, ticket: Option
             .map_err(|error| error.to_string())
     });
     let original = Rc::downgrade(&pane);
+    let sink = shared.paste_sink.borrow().clone();
     cx.spawn(async move |this, cx| {
         let copied = work.await;
-        let _ = this.update(cx, |this, cx| {
+        let copy_end = copied
+            .as_ref()
+            .err()
+            .cloned()
+            .map_or(PasteNotice::Done, PasteNotice::Failed);
+        let delivered = this.update(cx, |this, cx| {
             let shared = Rc::clone(this.shared());
             shared.paste_copying.set(false);
             let reason = finish(&shared, &original, copied);
@@ -294,6 +300,11 @@ fn copy(shared: &Shared, offer: PasteOffer, host: Option<String>, ticket: Option
             let notice = reason.map_or(PasteNotice::Done, PasteNotice::Failed);
             cx.emit(TerminalEvent::Paste { copy, notice });
         });
+        if delivered.is_err()
+            && let Some(sink) = sink
+        {
+            sink(copy, copy_end);
+        }
     })
     .detach();
 }

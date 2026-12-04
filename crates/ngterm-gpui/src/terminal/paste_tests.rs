@@ -496,3 +496,52 @@ fn a_ticket_of_another_terminal_ends_not_realized(cx: &mut TestAppContext) {
     assert_eq!(outcome(&f, theirs), PasteOutcome::Refused(NOT_REALIZED.to_owned()));
     assert_eq!(outcome(&f, ours), PasteOutcome::Running);
 }
+
+/// A copy whose terminal went away before it ended still ends through the paste sink, so the row's panel closes.
+#[gpui_kit::test]
+#[cfg_attr(windows, ignore = "drives its pane with a POSIX sh script")]
+fn a_copy_whose_terminal_went_away_ends_through_the_sink(cx: &mut TestAppContext) {
+    let origin_dir = tempfile::tempdir().unwrap();
+    let runner = Arc::new(Origin::new(origin_dir.path().join("paste")));
+    let source = tempfile::tempdir().unwrap();
+    let file = source.path().join("notes.txt");
+    std::fs::write(&file, "local notes").unwrap();
+    let spec = TerminalSpec {
+        remote_host: Some("me@box".to_owned()),
+        ..TerminalSpec::default()
+    };
+    let f = Fixture::with_spec(cx, spec, ECHO, "");
+    f.cx.update(|_, cx| {
+        cx.set_global(PasteTransfer {
+            staging_root: source.path().join("unused"),
+            runner: runner.clone(),
+        });
+    });
+    let ended = Rc::new(std::cell::RefCell::new(Vec::new()));
+    let seen = Rc::clone(&ended);
+    f.shared()
+        .set_paste_sink(Rc::new(move |copy, notice| seen.borrow_mut().push((copy, notice))));
+    let Fixture { terminal, view, cx, .. } = f;
+    let weak = terminal.downgrade();
+    let paths = ExternalPaths(vec![file].into());
+    // the drop and the teardown in one update: the copy is still running when the terminal goes
+    cx.update(move |window, cx| {
+        view.update(cx, |view, cx| view.dropped(&paths, cx));
+        window.remove_window();
+        drop((terminal, view));
+    });
+    cx.run_until_parked();
+    assert!(weak.upgrade().is_none());
+    let deadline = std::time::Instant::now() + Duration::from_secs(20);
+    while ended.borrow().is_empty() {
+        assert!(std::time::Instant::now() < deadline, "the copy never ended");
+        cx.run_until_parked();
+        std::thread::yield_now();
+    }
+    assert!(
+        matches!(ended.borrow().as_slice(), [(_, PasteNotice::Done)]),
+        "{:?}",
+        ended.borrow()
+    );
+    assert_eq!(walk(&runner.root).len(), 1, "the copy reached the origin");
+}

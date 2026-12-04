@@ -569,3 +569,40 @@ fn queued_font_and_search_reports_update_the_addressed_pane() {
     assert_eq!(session.search.total, Some(4));
     assert_eq!(session.search.selected, Some(2));
 }
+
+/// A copy that ended after its terminal went away still reaches its row: a progress panel opened over it closes.
+#[test]
+fn a_paste_sink_ends_the_copy_over_its_row() {
+    let (library, window, ids) = three_sessions();
+    let id = ids[0];
+    let mut state = AppState::new(Core::new(
+        CoreConfig {
+            app: ngterm_proto::AppIdentity::from_recorded("1.2.3", None),
+            capabilities: Vec::new(),
+        },
+        CoreState {
+            library,
+            ..CoreState::default()
+        },
+    ));
+    let bodies = tempfile::tempdir().unwrap();
+    state.core.set_hud_body_dir(bodies.path().to_path_buf());
+    let copying = ngterm_core::paste_transfer::PasteNotice::Copying {
+        host: "me@box".to_owned(),
+    };
+    assert!(state.core.paste_notice(id, 9, &copying));
+    let hud = |state: &AppState| {
+        let store = state.core.library().store(window).unwrap();
+        store.session(id).unwrap().overlay.hud_active()
+    };
+    assert!(hud(&state));
+
+    let queue = Arc::new(Posted::default());
+    let main_loop: Arc<dyn MainLoop<AppState>> = queue.clone();
+    let sink = paste_sink(&Arc::downgrade(&main_loop), id);
+    sink(9, ngterm_core::paste_transfer::PasteNotice::Done);
+    for task in std::mem::take(&mut *queue.0.lock().unwrap()) {
+        task(&mut state);
+    }
+    assert!(!hud(&state));
+}

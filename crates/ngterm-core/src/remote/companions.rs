@@ -26,7 +26,7 @@ use ngterm_proto::command::SessionCmd;
 use ngterm_proto::{Command, ControlRemoteSession, ControlRemoteTree, ControlResult};
 use uuid::Uuid;
 
-use super::attach::{ActionPanel, AttachRequest, ERROR_SECONDS, PROGRESS_SECONDS, Placement};
+use super::attach::{ActionPanel, AttachRequest, PanelKind, Placement};
 use super::attach_workspace::Destination;
 use super::connect_timeout::after_connect;
 use super::frames::{self, PresentationCompanion, PresentationPage};
@@ -1164,7 +1164,9 @@ impl Core {
             window: gui.window,
             session: gui.session,
         };
-        gui.owned_hud = self.open_action_hud(&panel, &text, PROGRESS_SECONDS, true);
+        if let Some(opened) = self.open_action_hud(&panel, &text, PanelKind::Progress, gui.owned_hud) {
+            gui.owned_hud = Some(opened);
+        }
     }
 
     /// The panel this run opened closes, never one another caller posted meanwhile.
@@ -1182,7 +1184,10 @@ impl Core {
             window: gui.window,
             session: gui.session,
         };
-        if self.open_action_hud(&panel, reason, ERROR_SECONDS, false).is_some() {
+        if self
+            .open_action_hud(&panel, reason, PanelKind::Error, gui.owned_hud)
+            .is_some()
+        {
             return;
         }
         self.close_companion_hud(gui);

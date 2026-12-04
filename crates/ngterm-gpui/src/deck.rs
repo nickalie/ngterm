@@ -1700,6 +1700,7 @@ fn mount_with(
         session: spec.session,
         token: spec.token.clone(),
     }));
+    shared.set_paste_sink(pane::paste_sink(&env.poster, spec.session));
     let view = cx.new(|cx| {
         let mut view = TerminalView::new(&terminal, ViewRole::Owner, cx);
         view.set_shown(false, cx);

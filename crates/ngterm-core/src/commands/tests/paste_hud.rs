@@ -144,3 +144,34 @@ fn a_session_with_no_window_shows_nothing() {
     let mut fixture = Fixture::new(1);
     assert!(!fixture.core.paste_notice(uuid::Uuid::new_v4(), 1, &PasteNotice::Done));
 }
+
+/// Every action's error panel is one a later action may cover, as upstream's shared `RemoteAttachHud.failed` is: a
+/// paste covers an End Session error, and an action's error covers a paste's error but not its running copy.
+#[test]
+fn an_actions_error_panel_is_covered_and_a_running_copy_is_not() {
+    let mut fixture = Fixture::new(1);
+    let _bodies = with_painter(&mut fixture);
+    let session = fixture.sessions[0];
+    let window = fixture.window;
+    fixture.core.take_notifications();
+    fixture
+        .core
+        .action_failed("End Session", window, Some(session), "ssh failed");
+    assert_eq!(panel(&fixture).unwrap().message, "End Session: ssh failed");
+    assert!(fixture.core.paste_notice(session, 1, &copying("a@box")));
+    assert_eq!(panel(&fixture).unwrap().message, "Paste: copying to a@box");
+
+    fixture
+        .core
+        .action_failed("End Session", window, Some(session), "still down");
+    assert_eq!(panel(&fixture).unwrap().message, "Paste: copying to a@box");
+    assert_eq!(banners(&mut fixture), ["Command failed|End Session (still down)"]);
+
+    let failed = PasteNotice::Failed("ssh failed".to_owned());
+    assert!(fixture.core.paste_notice(session, 1, &failed));
+    fixture
+        .core
+        .action_failed("End Session", window, Some(session), "still down");
+    assert_eq!(panel(&fixture).unwrap().message, "End Session: still down");
+    assert!(banners(&mut fixture).is_empty());
+}

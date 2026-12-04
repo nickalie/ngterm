@@ -245,6 +245,9 @@ pub(crate) struct PresentationRuntime {
     pub(crate) text_waits: remote_text::TextWaits,
     /// The paste panels ([`paste_hud`]).
     pub(crate) paste_huds: paste_hud::PasteHuds,
+    /// The error panel an action last opened over each session, by its slot generation: a later action's panel may
+    /// cover it (upstream's `RemoteAttachHud.failed`).
+    pub(crate) failed_huds: HashMap<Uuid, u64>,
     /// The open-work passes due, and who gave work up without echoing offers.
     pub(crate) open_work: open_work::OpenWorkState,
 }
@@ -267,6 +270,7 @@ impl Default for PresentationRuntime {
             clock: Box::new(Instant::now),
             text_waits: remote_text::TextWaits::default(),
             paste_huds: paste_hud::PasteHuds::default(),
+            failed_huds: HashMap::new(),
             open_work: open_work::OpenWorkState::default(),
         }
     }

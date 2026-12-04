@@ -218,6 +218,10 @@ pub type AskLaunch = Box<dyn FnOnce()>;
 /// What a key press on a terminal that holds its keys does instead of reaching the program ([`Shared::hold_keys`]).
 pub type KeyHold = Rc<dyn Fn()>;
 
+/// Where a paste's copy ends when its terminal went away during the copy, so the row's panel still closes
+/// ([`Shared::set_paste_sink`]): the copy and its end.
+pub type PasteSink = Rc<dyn Fn(u64, ngterm_core::paste_transfer::PasteNotice)>;
+
 /// What a terminal tells its frontend.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum TerminalEvent {
@@ -364,6 +368,8 @@ pub struct Shared {
     paste_copying: Cell<bool>,
     /// How each `session.paste` of this terminal stands.
     paste_tickets: RefCell<paste::Tickets>,
+    /// Where a copy ends once this terminal is gone.
+    paste_sink: RefCell<Option<PasteSink>>,
     /// Another machine leads the pane's live session, so its daemon drops what this terminal sends.
     lead_covered: Cell<bool>,
     /// The dashboard's transient font size while the terminal sits in a grid cell: its size reports are not the
@@ -659,6 +665,11 @@ impl Shared {
         *self.key_hold.borrow_mut() = hold;
     }
 
+    /// Sets where a paste's copy ends when this terminal is gone before the copy is.
+    pub fn set_paste_sink(&self, sink: PasteSink) {
+        *self.paste_sink.borrow_mut() = Some(sink);
+    }
+
     /// Marks the pane covered while another machine leads its live session, or not.
     pub fn set_lead_covered(&self, covered: bool) {
         self.lead_covered.set(covered);
@@ -929,6 +940,7 @@ impl Terminal {
             key_hold: RefCell::new(None),
             paste_copying: Cell::new(false),
             paste_tickets: RefCell::new(paste::Tickets::default()),
+            paste_sink: RefCell::new(None),
             lead_covered: Cell::new(false),
             font_override: Cell::new(None),
             font_underneath: Cell::new(points),

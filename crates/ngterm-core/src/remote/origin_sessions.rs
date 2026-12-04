@@ -17,7 +17,7 @@
 use ngterm_proto::{ControlRemoteSession, ControlRemoteTree};
 use uuid::Uuid;
 
-use super::attach::{ActionPanel, AttachFlow, PROGRESS_SECONDS, Placement, Step};
+use super::attach::{ActionPanel, AttachFlow, PanelKind, Placement, Step};
 use super::connect_timeout::after_connect;
 use super::origin_replies::COMPANION_DEADLINE;
 use super::origin_replies::{
@@ -381,7 +381,7 @@ impl Core {
             return true;
         };
         let text = format!("ending the session on {host}…");
-        let owned_hud = self.open_action_hud(&panel, &text, PROGRESS_SECONDS, true);
+        let owned_hud = self.open_action_hud(&panel, &text, PanelKind::Progress, None);
         let held = attached
             .as_ref()
             .map(|origin| self.hold_terminating(origin))

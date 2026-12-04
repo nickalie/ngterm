@@ -23,7 +23,7 @@ use ngterm_term::{Launch, PaneEvent};
 use uuid::Uuid;
 
 use crate::state::{AppState, Poster, post};
-use crate::terminal::{LinkKind, Spawn, TerminalEvent, TerminalSpec};
+use crate::terminal::{LinkKind, PasteSink, Spawn, TerminalEvent, TerminalSpec};
 
 /// A terminal a page runs: one of its session's panes.
 #[derive(Debug, Clone, PartialEq)]
@@ -396,6 +396,19 @@ pub fn post_report(
         Report::Keystroke(keystroke) => state.pane_keystroke(session, &token, keystroke),
         Report::Notification { title, body } => state.terminal_notification(session, &token, &title, &body, focus),
     });
+}
+
+/// Shows a paste's end over `session`'s row once its terminal is gone, as a [`Report::Paste`] would.
+#[must_use]
+pub fn paste_sink(poster: &Poster, session: Uuid) -> PasteSink {
+    let poster = poster.clone();
+    Rc::new(move |copy, notice| {
+        post(&poster, move |state: &mut AppState| {
+            if state.core.paste_notice(session, copy, &notice) {
+                state.settle();
+            }
+        });
+    })
 }
 
 #[cfg(test)]

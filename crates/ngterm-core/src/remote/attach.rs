@@ -579,6 +579,24 @@ pub(super) struct ChoosingSession {
     unattached: usize,
 }
 
+/// What an action's HUD shows: how long it stays, whether it spins, and whether a later action's panel may cover it.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(super) enum PanelKind {
+    Progress,
+    Hint,
+    Error,
+}
+
+impl PanelKind {
+    fn hide_after(self) -> f64 {
+        match self {
+            Self::Progress => PROGRESS_SECONDS,
+            Self::Hint => HINT_SECONDS,
+            Self::Error => ERROR_SECONDS,
+        }
+    }
+}
+
 /// Where an action's HUD goes: over `session` in `window`, its message headed by `action`.
 pub(super) struct ActionPanel<'a> {
     pub(super) action: &'a str,
@@ -1222,7 +1240,7 @@ impl Core {
     // MARK: - the attach's panels
 
     /// Opens the attach's panel over the session it started from; whether it opened.
-    fn attach_open_hud(&mut self, flow: &mut AttachFlow, text: &str, hide_after: f64, spinner: bool) -> bool {
+    fn attach_open_hud(&mut self, flow: &mut AttachFlow, text: &str, kind: PanelKind) -> bool {
         let Some(session) = flow.hud_session else {
             return false;
         };
@@ -1231,23 +1249,33 @@ impl Core {
             window: flow.window,
             session,
         };
-        flow.owned_hud = self.open_action_hud(&panel, text, hide_after, spinner);
-        flow.owned_hud.is_some()
+        let Some(opened) = self.open_action_hud(&panel, text, kind, flow.owned_hud) else {
+            return false;
+        };
+        flow.owned_hud = Some(opened);
+        true
     }
 
-    /// Opens `panel`'s HUD saying `text` (upstream's `RemoteAttachHud`); the slot generation of the panel it opened,
-    /// `None` when none opened.
+    /// Opens `panel`'s HUD saying `text` (upstream's `RemoteAttachHud.open`) over no HUD, the caller's own panel
+    /// (`owned`) or an action's error panel; the slot generation of the panel it opened, `None` when none opened.
     pub(super) fn open_action_hud(
         &mut self,
         panel: &ActionPanel<'_>,
         text: &str,
-        hide_after: f64,
-        spinner: bool,
+        kind: PanelKind,
+        owned: Option<u64>,
     ) -> Option<u64> {
+        let session = panel.session;
+        if let Some(showing) = self.live_hud(session)
+            && owned != Some(showing)
+            && self.remote.failed_huds.get(&session) != Some(&showing)
+        {
+            return None;
+        }
         let args = Args {
             message: Some(crate::keymap::failure::message(panel.action, text)),
-            spinner: spinner.then(|| "bar".to_owned()),
-            hide_after: Some(hide_after),
+            spinner: (kind == PanelKind::Progress).then(|| "bar".to_owned()),
+            hide_after: Some(kind.hide_after()),
             window: Some(uuid_string(panel.window)),
             ..Args::default()
         };
@@ -1259,7 +1287,13 @@ impl Core {
         if !response.ok {
             return None;
         }
-        self.live_hud(panel.session)
+        let opened = self.live_hud(session)?;
+        if kind == PanelKind::Error {
+            self.remote.failed_huds.insert(session, opened);
+        } else {
+            self.remote.failed_huds.remove(&session);
+        }
+        Some(opened)
     }
 
     /// The slot generation of the HUD `session` shows, `None` when it shows none.
@@ -1280,7 +1314,7 @@ impl Core {
                 window,
                 session,
             };
-            self.open_action_hud(&panel, text, ERROR_SECONDS, false)
+            self.open_action_hud(&panel, text, PanelKind::Error, None)
         });
         if opened.is_none() {
             self.post_app_banner(
@@ -1292,7 +1326,7 @@ impl Core {
     }
 
     pub(super) fn attach_progress(&mut self, flow: &mut AttachFlow, text: &str) {
-        self.attach_open_hud(flow, text, PROGRESS_SECONDS, true);
+        self.attach_open_hud(flow, text, PanelKind::Progress);
     }
 
     /// Closes the panel this flow opened, never one another caller posted meanwhile.
@@ -1319,7 +1353,7 @@ impl Core {
 
     /// The picker's hint row was chosen: its whole text in a panel over the flow's session, else a banner.
     fn attach_hint(&mut self, flow: &mut AttachFlow, hint: &str) {
-        if !self.attach_open_hud(flow, hint, HINT_SECONDS, false) {
+        if !self.attach_open_hud(flow, hint, PanelKind::Hint) {
             self.post_app_banner(NOT_LIVE_ID, flow.action, hint);
         }
     }
@@ -1327,7 +1361,7 @@ impl Core {
     /// The attach failed: an error panel over its session, else a banner (upstream's `RemoteAttachHud.fail`).
     pub(super) fn attach_failed(&mut self, flow: &mut AttachFlow, text: &str) {
         tracing::info!(reason = text, "attach remote failed");
-        if self.attach_open_hud(flow, text, ERROR_SECONDS, false) {
+        if self.attach_open_hud(flow, text, PanelKind::Error) {
             return;
         }
         self.attach_close_hud(flow);

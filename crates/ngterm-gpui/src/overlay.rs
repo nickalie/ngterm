@@ -683,6 +683,7 @@ fn spawn(
         generation,
         pane: pane.is_some(),
     }));
+    shared.set_paste_sink(crate::pane::paste_sink(&env.poster, id));
     let view = cx.new(|cx| {
         let mut view = TerminalView::new(&terminal, ViewRole::Owner, cx);
         view.set_shown(false, cx);

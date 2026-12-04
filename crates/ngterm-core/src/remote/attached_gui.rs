@@ -9,7 +9,7 @@ use ngterm_proto::command::SessionCmd;
 use ngterm_proto::{Command, Request, Response};
 use uuid::Uuid;
 
-use super::attach::{ActionPanel, PROGRESS_SECONDS};
+use super::attach::{ActionPanel, PanelKind};
 use super::attached::AttachedOrigin;
 use crate::Core;
 use crate::commands::args_of;
@@ -93,7 +93,7 @@ impl Core {
                     session,
                 };
                 let text = format!("asking {}…", run.host);
-                run.owned_hud = self.open_action_hud(&panel, &text, PROGRESS_SECONDS, true);
+                run.owned_hud = self.open_action_hud(&panel, &text, PanelKind::Progress, None);
                 run.due = Instant::now() + after;
                 run.resume = Some(resume);
                 self.remote.viewer.attached_forwards.push(run);
