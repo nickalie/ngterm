@@ -93,7 +93,7 @@ def _close_root_sessions(ctl, made):
         ctl.request("session.close", sid)
 
 
-@pytest.mark.covers("ui:session-row", "ui:workspace-row", "tree.workspace.root", "session.new")
+@pytest.mark.covers("ui:session-row", "ui:workspace-row", "field:tree.workspace.root", "session.new")
 def test_a_top_level_session_shows_unindented_above_the_first_workspace_row(ctl, ui):
     """`ControlSidebarStatusUITests.testARootSessionPlacedByIDShowsUnindentedAboveTheFirstWorkspaceRow`."""
     root = _root(ctl.tree())["id"]

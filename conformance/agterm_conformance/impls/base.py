@@ -202,8 +202,8 @@ CAPABILITIES: Mapping[str, str] = {
     "in place of the login shell: Settings' `defaultShellProfile` for new sessions, a `shellProfiles` entry from the "
     "sidebar's + menu for one session, kept by the pane through splits, duplicates and restores",
     "sidebar-search": "Rust-only: the sidebar's session search: a field over the sidebar (`focus_sidebar_search`, "
-    "Search Sessions…) keeps the sessions whose name holds its text, case-insensitive, under their workspaces, a "
-    "matching companion's parent as context; Return opens the first match, Escape empties it, and the tree reads its "
+    "Search Sessions…) keeps the sessions whose name holds its text, case-insensitive, under their workspaces (a "
+    "top-level session with no workspace row), a matching companion's parent as context; Return opens the first match, Escape empties it, and the tree reads its "
     "text back as `sidebarSearch`",
     "auto-follow-skips-ended": "Rust-only: auto-follow never selects a blocked session that runs nothing: one whose "
     "live session was lost, or an attached row every pane of which holds its exit, since the build closes such a "
