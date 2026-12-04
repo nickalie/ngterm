@@ -4,13 +4,15 @@ During a sync the build implements a release's commands task by task and raises 
 so the since-marked cases skip as `not-yet-at-level` and the e2e coverage runs never reach the ported code.
 `ported_ahead(case)` gives the same case, with the same fixtures, parameters and other markers, that runs on a build
 below the case's level and skips on a build at it, where the since-marked case holds it. The task that raises the
-level removes each copy.
+level removes each copy. Only the case's own `since` goes: a module's or a `pytest.param`'s `since` stays on the copy,
+so one at or above the case's level is refused, as the copy would never run.
 """
 
 from __future__ import annotations
 
 import functools
 import inspect
+import sys
 from collections.abc import Callable
 from typing import Any
 
@@ -25,6 +27,11 @@ def ported_ahead(case: Callable[..., Any]) -> Callable[..., Any]:
     if not levels:
         raise ValueError(f"{case.__name__} has no since marker: it runs below every level already")
     level = max(levels, key=version_tuple)
+    held = [since for since in _kept_levels(case, marks) if version_tuple(since) >= version_tuple(level)]
+    if held:
+        raise ValueError(
+            f"{case.__name__}: its module or a param holds it at {max(held, key=version_tuple)}: the copy never runs"
+        )
     signature = inspect.signature(case)
     takes_adapter = "adapter" in signature.parameters
 
@@ -43,3 +50,17 @@ def ported_ahead(case: Callable[..., Any]) -> Callable[..., Any]:
     below_the_level.__signature__ = signature.replace(parameters=parameters)  # type: ignore[attr-defined]
     below_the_level.pytestmark = [mark for mark in marks if mark.name != "since"]  # type: ignore[attr-defined]
     return below_the_level
+
+
+def _kept_levels(case: Callable[..., Any], marks: list[Any]) -> list[str]:
+    module_marks = getattr(sys.modules.get(case.__module__), "pytestmark", [])
+    if not isinstance(module_marks, list):
+        module_marks = [module_marks]
+    param_marks = [
+        param_mark
+        for mark in marks
+        if mark.name == "parametrize"
+        for value in mark.args[1]
+        for param_mark in getattr(value, "marks", ())
+    ]
+    return [mark.args[0] for mark in [*module_marks, *param_marks] if mark.name == "since"]

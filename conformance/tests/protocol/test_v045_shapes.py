@@ -448,7 +448,7 @@ def test_a_window_no_viewer_mirrors_and_its_own_sessions_carry_no_origin_fields(
         _close(ctl, sid)
 
 
-# -- ported ahead of the level: the companion moves and promotions of the build below 0.44.0 (ported_ahead)
+# -- ported ahead of the level: the companion moves and promotions, each below its own level (0.43.0 or 0.44.0)
 
 test_a_companion_moves_under_another_session_below_the_level = ported_ahead(
     test_a_companion_moves_under_another_session

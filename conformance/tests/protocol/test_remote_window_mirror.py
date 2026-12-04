@@ -994,7 +994,7 @@ def _workspace_shape(tree):
     ]
 
 
-# -- ported ahead of the level: a companion's move and promotion in a remote window below 0.44.0 (ported_ahead)
+# -- ported ahead of the level: a companion's move (below 0.43.0) and promotion (below 0.44.0) in a remote window
 
 test_a_companion_moved_under_another_session_in_a_remote_window_below_the_level = ported_ahead(
     test_a_companion_moved_under_another_session_in_a_remote_window_moves_on_the_server

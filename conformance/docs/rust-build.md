@@ -26,6 +26,7 @@ Rust build reports, and no other key (`assert_version_result` in `agterm_conform
   The Rust build claims `0.42.3` (`PARITY_LEVEL` in `ngterm-proto`), raised after the release's feature ports.
   The catalog independently names the reference release: a mechanical catalog bump does not raise the Rust claim.
   Tests through v0.42.3 are eligible at this level; capabilities and host requirements still govern execution.
+  A case that `ported_ahead` collects again also runs below its level (conformance/README.md > Markers).
 - `conformance.capabilities`: names from the vocabulary below; a test whose `requires` names one missing skips as
   `unsupported`.
   Names outside the vocabulary match nothing.

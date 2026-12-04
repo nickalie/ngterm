@@ -84,7 +84,9 @@ SIGSTOP requires `posix-command-line`, so Windows skips it as unsupported.
   class or module may each carry one; the latest of an item's levels gates it.
   `ported_ahead(case)` (`agterm_conformance/ported_ahead.py`) collects a since-marked case again without its `since`
   for a command the Rust build ports before it raises its level: the copy runs below the level, so the e2e coverage
-  runs reach the ported code, and skips at it. The task that raises the level removes the copies.
+  runs reach the ported code, and skips at the case's own level. The task that raises the level removes the copies.
+  A module's or a param's `since` stays on the copy: `ported_ahead` refuses a case that one of them holds at its level.
+  The parity figure counts such a case twice below the level: the case as a gap and its copy as a pass.
 - `requires("capability", reason=...)`: skipped as `unsupported` when the build lacks it.
   `requires("a", "b", any=True)` is skipped only when the build lacks both (Live sessions in the login shell, from
   upstream's `live-sessions` or the Rust build's `live-any-shell`); `--must-pass` on either counts it.
