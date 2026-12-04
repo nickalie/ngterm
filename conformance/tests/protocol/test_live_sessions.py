@@ -17,12 +17,14 @@ harness (see the catalog exemption)."""
 import base64
 import concurrent.futures
 import contextlib
+import functools
 import itertools
 import json
 import os
 import shlex
 import socket
 import time
+import uuid
 
 import pytest
 from agterm_conformance import clock
@@ -815,6 +817,56 @@ def _follows(tree, sid, viewer):
     left = next(s for s in find_session(tree, sid)["surfaces"] if s["kind"] == "left")
     assert left.get("lead") == "follower", f"lead {left.get('lead')!r}; viewer's client: {viewer.output()[-500:]!r}"
     return True
+
+
+def _lead_of_left(tree, sid):
+    return next(s for s in find_session(tree, sid)["surfaces"] if s["kind"] == "left").get("lead")
+
+
+def _left_lead(live, sid, role):
+    def leads(tree):
+        assert _lead_of_left(tree, sid) == role, f"lead {_lead_of_left(tree, sid)!r}"
+        return True
+
+    leads.__qualname__ = f"left pane of {sid} reading lead {role}"
+    live.wait_tree(leads)
+
+
+def _told(client, nonce, role):
+    """`client`, attached under `nonce`, wrote the role title reporting `role` (`ngterm-live-role;` here, zmx's
+    `zmx-role;` on the reference)."""
+    report = f"role;{nonce}:{role}:"
+    wait_until(lambda: report in client.output(), timeout=20)
+
+
+@LIVE_IN_ANY_SHELL
+@pytest.mark.since("0.44.0")
+@pytest.mark.covers("session.lead")
+def test_a_reconnect_takes_back_a_lead_the_pane_filled_without_use(live):
+    """#1072: a viewer's attach claims a pane's lead and goes away, and the pane's own client fills the free lead
+    without a claim. A reconnect that names the dropped attach takes the lead back while nobody used it; one that names
+    another attach follows. `session.lead` takes it back here."""
+    sid = _live_session(live)
+    endpoint = assert_ok(live.request(live.vocabulary.command("live.tree")))["remote"]["endpoint"]
+    daemon = _entries(live, sid)["left"]["daemon"]
+    attach = functools.partial(live.vocabulary.leading_client, live.instance, endpoint, daemon)
+    dropped = uuid.uuid4().hex
+    with attach(nonce=dropped) as viewer:
+        live.wait_tree(lambda tree: _follows(tree, sid, viewer))
+    _left_lead(live, sid, "leader")
+
+    stranger_nonce = uuid.uuid4().hex
+    with attach(nonce=stranger_nonce, claim=False, reclaim=uuid.uuid4().hex) as stranger:
+        _told(stranger, stranger_nonce, "follower")
+        assert _lead_of_left(live.tree(), sid) == "leader"
+    back_nonce = uuid.uuid4().hex
+    with attach(nonce=back_nonce, claim=False, reclaim=dropped) as back:
+        _told(back, back_nonce, "leader")
+        live.wait_tree(lambda tree: _follows(tree, sid, back))
+        assert assert_ok(live.request("session.lead", sid)) == {"id": sid}
+        _left_lead(live, sid, "leader")
+        _told(back, back_nonce, "follower")
+    assert_ok(live.request("session.close", sid))
 
 
 def _presenters(live, sid, expected):

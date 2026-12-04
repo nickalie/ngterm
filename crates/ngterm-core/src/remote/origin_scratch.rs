@@ -13,6 +13,7 @@ use uuid::Uuid;
 
 use super::attached::{AttachedForward, AttachedOrigin};
 use super::attached_route::FollowUp;
+use super::reconnect::Wait;
 use super::ssh::attach_pane_command;
 use crate::Core;
 use crate::live::lead::LeadAttachment;
@@ -89,7 +90,7 @@ impl Core {
         row.catalog_scratch = Some(CatalogScratchMark { identity, shown });
         let client = *row.origin_scratch_client.get_or_insert_with(Uuid::new_v4);
         if shown && !row.scratch_surface.is_present() && row.scratch_command.is_none() {
-            let command = self.origin_scratch_attach(&origin, identity, client);
+            let command = self.origin_scratch_attach(&origin, identity, client, None);
             if let Some(row) = self.row_mut(id) {
                 row.scratch_command = Some(command);
             }
@@ -127,9 +128,16 @@ impl Core {
     }
 
     /// The attach of the origin's scratch `identity` under this row's key `client`, which never claims the lead, as the
-    /// origin's own scratch client does not (upstream's `scratchAttach`).
-    fn origin_scratch_attach(&mut self, origin: &AttachedOrigin, identity: Uuid, client: Uuid) -> String {
-        let lead = LeadAttachment::new(false);
+    /// origin's own scratch client does not, but takes back the lead of the attach `reclaim` names after a dropped link
+    /// (upstream's `scratchAttach`).
+    fn origin_scratch_attach(
+        &mut self,
+        origin: &AttachedOrigin,
+        identity: Uuid,
+        client: Uuid,
+        reclaim: Option<String>,
+    ) -> String {
+        let lead = LeadAttachment::reclaiming(reclaim);
         let daemon = origin.scratch_daemon(identity);
         match attach_pane_command(&origin.host, &origin.endpoint, &daemon, Some(&lead)) {
             Ok(command) => {
@@ -164,7 +172,11 @@ impl Core {
         }
         let host = host.to_owned();
         let now = (self.remote.clock)();
-        self.remote.viewer.reconnects.wait(client, session, &host, false, now);
+        let wait = Wait {
+            cover: false,
+            reclaim: self.live.leads.reclaim_after_drop(client),
+        };
+        self.remote.viewer.reconnects.wait(client, session, &host, wait, now);
         true
     }
 
@@ -223,9 +235,10 @@ impl Core {
             .is_some_and(|row| row.origin_scratch_client == Some(pane) && row.catalog_scratch.is_some())
     }
 
-    /// Swaps row `session`'s stopped origin scratch attach for a fresh one, the scratch left shown or hidden as the
-    /// origin has it (upstream's `replaceOriginScratchAttachment`). False once the layout changed that scratch.
-    pub(crate) fn replace_origin_scratch_attachment(&mut self, session: Uuid) -> bool {
+    /// Swaps row `session`'s stopped origin scratch attach for a fresh one taking back the lead `reclaim` names, the
+    /// scratch left shown or hidden as the origin has it (upstream's `replaceOriginScratchAttachment`). False once the
+    /// layout changed that scratch.
+    pub(crate) fn replace_origin_scratch_attachment(&mut self, session: Uuid, reclaim: Option<String>) -> bool {
         let Some(row) = self.library().held_session(session) else {
             return false;
         };
@@ -238,7 +251,7 @@ impl Core {
         if listed != Some(mark.identity) || !row.scratch_surface.is_present() {
             return false;
         }
-        let command = self.origin_scratch_attach(&origin, mark.identity, client);
+        let command = self.origin_scratch_attach(&origin, mark.identity, client, reclaim);
         let Some(store) = self.library_mut().store_for_session_mut(session) else {
             return false;
         };

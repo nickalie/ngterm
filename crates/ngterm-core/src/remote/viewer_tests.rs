@@ -323,7 +323,8 @@ fn reconnect_replacements_rotate_the_expected_nonce_and_disable_it_for_old_endpo
             pane,
             LeadAttachment {
                 nonce: nonce.into(),
-                claim: true
+                claim: true,
+                reclaim: None,
             },
             true
         ));

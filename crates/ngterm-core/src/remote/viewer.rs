@@ -21,7 +21,7 @@ use super::frames::{
     Body, PresentationAsk, PresentationAskAnswer, PresentationAskRef, PresentationHud, PresentationNotify,
     PresentationOverlay, PresentationOverlayChange, PresentationPageChange, PresentationPickRef, PresentationSound,
 };
-use super::reconnect::{ReconnectBook, RemoteLinkNotice};
+use super::reconnect::{ReconnectBook, RemoteLinkNotice, Wait};
 use super::tree::{RemoteCommandResult, RemoteCommandRunner};
 use crate::Core;
 use crate::commands::hud::Placement;
@@ -1241,7 +1241,10 @@ impl Core {
         if self.live.leads.nonce(pane) != Some(notice.nonce.as_str()) {
             return false;
         }
-        let cover = self.live.leads.role(pane).is_some() || self.live.leads.reattaching(pane);
+        let wait = Wait {
+            cover: self.live.leads.role(pane).is_some() || self.live.leads.reattaching(pane),
+            reclaim: self.live.leads.reclaim_after_drop(pane),
+        };
         let library = self.library();
         let Some(found) = library.held_session(session) else {
             return false;
@@ -1258,7 +1261,7 @@ impl Core {
         self.remote
             .viewer
             .reconnects
-            .wait(pane, session, &host, cover, Instant::now());
+            .wait(pane, session, &host, wait, Instant::now());
         true
     }
 
@@ -1318,18 +1321,23 @@ impl Core {
             return;
         }
         if self.is_origin_scratch(entry.session, pane) {
-            self.replace_origin_scratch_attachment(entry.session);
+            self.replace_origin_scratch_attachment(entry.session, entry.reclaim);
             return;
         }
         // a row hidden for undo keeps waiting; finalizing its close lets the next due probe drop it
         let shown = self.library().store_for_session(entry.session).is_some();
-        if shown && self.reattach_remote_pane(entry.session, pane, LeadAttachment::new(false), entry.cover) {
+        let lead = LeadAttachment::reclaiming(entry.reclaim.clone());
+        if shown && self.reattach_remote_pane(entry.session, pane, lead, entry.cover) {
             return;
         }
+        let wait = Wait {
+            cover: entry.cover,
+            reclaim: entry.reclaim,
+        };
         self.remote
             .viewer
             .reconnects
-            .wait(pane, entry.session, &entry.host, entry.cover, now);
+            .wait(pane, entry.session, &entry.host, wait, now);
     }
 
     /// Whether the pane `pane` of session `session` still has its terminal, its row in a window or a pending close.

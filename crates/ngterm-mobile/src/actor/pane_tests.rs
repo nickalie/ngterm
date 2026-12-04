@@ -93,6 +93,7 @@ pub(super) fn lead_of(command: &str) -> LeadAttachment {
     LeadAttachment {
         nonce,
         claim: command.contains("NGTERM_LIVE_MANAGED_CLAIM=1"),
+        reclaim: None,
     }
 }
 
@@ -1045,6 +1046,7 @@ fn zmx_lead_of(command: &str) -> LeadAttachment {
     LeadAttachment {
         nonce: command[at..].chars().take_while(char::is_ascii_hexdigit).collect(),
         claim: command.contains("ZMX_MANAGED_CLAIM=1"),
+        reclaim: None,
     }
 }
 

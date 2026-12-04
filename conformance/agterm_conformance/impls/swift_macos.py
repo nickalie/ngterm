@@ -90,13 +90,23 @@ def hosts_session_directory(words: Sequence[str], directory: str) -> bool:
     )
 
 
-def leading_client(instance: LiveInstance, endpoint: Mapping[str, Any], daemon: str) -> PtyProcess:
+def leading_client(
+    instance: LiveInstance,
+    endpoint: Mapping[str, Any],
+    daemon: str,
+    *,
+    nonce: str | None = None,
+    claim: bool = True,
+    reclaim: str | None = None,
+) -> PtyProcess:
     """`zmx attach <daemon>` claiming the lead, so the pane's own client in `instance` follows: upstream hands an overlay
     to a presenter only while every pane's own client follows (`followsRemotely`), and a pane follows only when another
     client of its daemon claimed the lead. Started the way `RemoteSession.attachCommand` starts the viewer's on the
     origin, minus ssh.
 
-    `endpoint` is the `zmx.tree` read-back; one naming another instance's daemons is refused.
+    `endpoint` is the `zmx.tree` read-back; one naming another instance's daemons is refused. `nonce`, `claim` and
+    `reclaim` are `ZmxLeadAttachment`'s: the token (a fresh one by default), the claim, and the token of an attach whose
+    lead it takes back after a dropped link.
     """
     # Late: POSIX-only, and this module loads on Windows too.
     from agterm_conformance.pty_process import PtyProcess
@@ -115,9 +125,12 @@ def leading_client(instance: LiveInstance, endpoint: Mapping[str, Any], daemon: 
         "ZMX_SESSION_PREFIX": "",
         "ZMX_NO_DETACH_KEY": "1",
         "ZMX_DIR": directory,
-        "ZMX_MANAGED": uuid.uuid4().hex,
-        "ZMX_MANAGED_CLAIM": "1",
+        "ZMX_MANAGED": nonce or uuid.uuid4().hex,
     }
+    if claim:
+        env["ZMX_MANAGED_CLAIM"] = "1"
+    if reclaim:
+        env["ZMX_MANAGED_RECLAIM"] = reclaim
     return PtyProcess([executable, "attach", daemon, "/bin/sh", "-c", GONE_GUARD], env)
 
 

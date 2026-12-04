@@ -70,6 +70,8 @@ pub struct ReconnectEntry {
     pub host: String,
     /// The origin reported lead roles, so the fresh attach will too and may be covered until it does.
     pub cover: bool,
+    /// The nonce of the attach that led when the link dropped, which the fresh attach takes the lead back from.
+    pub reclaim: Option<String>,
     failures: u32,
     /// Failed probes in this wait: unlike `failures`, a retry on demand keeps them; a wait after a probe answered starts
     /// over, as the host did answer.
@@ -79,6 +81,21 @@ pub struct ReconnectEntry {
     reason: Option<String>,
     retry_at: Instant,
     probing: bool,
+}
+
+/// How a pane waits to be attached again: covered until its first report, taking back the lead of the attach the
+/// reclaim names.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct Wait {
+    pub cover: bool,
+    pub reclaim: Option<String>,
+}
+
+impl Wait {
+    #[must_use]
+    pub fn covered(cover: bool) -> Self {
+        Self { cover, reclaim: None }
+    }
 }
 
 /// Panes whose ssh lost the connection and wait to be attached again, keyed by pane identity (upstream's
@@ -108,14 +125,15 @@ impl ReconnectBook {
     }
 
     /// Registers a pane to be reconnected, unless it is already waiting.
-    pub fn wait(&mut self, pane: Uuid, session: Uuid, host: &str, cover: bool, now: Instant) {
+    pub fn wait(&mut self, pane: Uuid, session: Uuid, host: &str, wait: Wait, now: Instant) {
         if self.entries.contains_key(&pane) {
             return;
         }
         let mut entry = ReconnectEntry {
             session,
             host: host.to_owned(),
-            cover,
+            cover: wait.cover,
+            reclaim: wait.reclaim,
             failures: 0,
             attempts: 0,
             reason: None,
@@ -293,7 +311,7 @@ mod tests {
 
         fn waiting(&self, cover: bool) -> ReconnectBook {
             let mut book = ReconnectBook::default();
-            book.wait(self.pane, self.session, "mini", cover, self.t0);
+            book.wait(self.pane, self.session, "mini", Wait::covered(cover), self.t0);
             book
         }
     }
@@ -363,7 +381,7 @@ mod tests {
         book.finished(f.pane, false, "", f.t0);
         book.due(f.at(1.0));
         assert!(book.finished(f.pane, true, "", f.at(1.0)).is_some());
-        book.wait(f.pane, f.session, "mini", false, f.at(2.0));
+        book.wait(f.pane, f.session, "mini", Wait::covered(false), f.at(2.0));
         assert_eq!(
             book.readback(f.pane),
             Some(ControlReconnect {
@@ -470,7 +488,7 @@ mod tests {
         book.finished(f.pane, false, "", f.t0);
         book.due(f.at(1.0));
         assert!(book.finished(f.pane, true, "", f.at(1.0)).is_some());
-        book.wait(f.pane, f.session, "mini", false, f.at(2.0));
+        book.wait(f.pane, f.session, "mini", Wait::covered(false), f.at(2.0));
         assert_eq!(book.note(f.pane, f.at(2.0)), None, "the host answered the last probe");
         book.due(f.at(4.0));
         book.finished(f.pane, false, "", f.at(4.0));
@@ -478,6 +496,21 @@ mod tests {
             book.note(f.pane, f.at(4.0)).as_deref(),
             Some("1 failed attempt · next try in 4s · ssh: no answer from mini")
         );
+    }
+
+    #[test]
+    fn a_probe_that_answers_carries_the_reclaim_and_a_wait_while_waiting_keeps_the_first() {
+        let f = Fixture::new();
+        let mut book = ReconnectBook::default();
+        let reclaim = |nonce: &str| Wait {
+            cover: true,
+            reclaim: Some(nonce.to_owned()),
+        };
+        book.wait(f.pane, f.session, "mini", reclaim("n1"), f.t0);
+        book.wait(f.pane, f.session, "mini", reclaim("n2"), f.t0);
+        book.due(f.t0);
+        let entry = book.finished(f.pane, true, "", f.t0).unwrap();
+        assert_eq!(entry.reclaim.as_deref(), Some("n1"));
     }
 
     #[test]
@@ -513,8 +546,8 @@ mod tests {
         let f = Fixture::new();
         let other = Uuid::new_v4();
         let mut book = ReconnectBook::default();
-        book.wait(f.pane, f.session, "mini", false, f.t0);
-        book.wait(other, f.session, "mini", false, f.t0);
+        book.wait(f.pane, f.session, "mini", Wait::covered(false), f.t0);
+        book.wait(other, f.session, "mini", Wait::covered(false), f.t0);
         let mut now = f.t0;
         for step in 0..9 {
             now = f.at(f64::from(step) * 400.0);
@@ -577,7 +610,7 @@ mod tests {
         book.finished(f.pane, false, "", f.t0);
         book.due(f.at(1.0));
         book.finished(f.pane, true, "", f.at(1.0));
-        book.wait(f.pane, f.session, "mini", false, f.at(5.0));
+        book.wait(f.pane, f.session, "mini", Wait::covered(false), f.at(5.0));
         assert!(book.due(f.at(6.0)).is_empty());
         assert_eq!(book.due(f.at(7.0)), [f.pane]);
     }
@@ -588,7 +621,7 @@ mod tests {
         let mut book = f.waiting(false);
         book.due(f.t0);
         book.finished(f.pane, true, "", f.t0);
-        book.wait(f.pane, f.session, "mini", false, f.at(600.0));
+        book.wait(f.pane, f.session, "mini", Wait::covered(false), f.at(600.0));
         assert_eq!(book.due(f.at(600.0)), [f.pane]);
     }
 
@@ -597,7 +630,7 @@ mod tests {
         let f = Fixture::new();
         let mut book = f.waiting(false);
         assert_eq!(book.due(f.t0), [f.pane]);
-        book.wait(f.pane, Uuid::new_v4(), "other", true, f.t0);
+        book.wait(f.pane, Uuid::new_v4(), "other", Wait::covered(true), f.t0);
         assert!(book.due(f.t0).is_empty());
         assert_eq!(
             book.finished(f.pane, true, "", f.t0).map(|entry| entry.host),

@@ -71,6 +71,12 @@ impl LeadBook {
         self.states.get(&pane).map(|state| state.attachment().nonce.as_str())
     }
 
+    /// The nonce a reconnect of `pane` after its link dropped takes the lead back from ([`LeadState::reclaim_after_drop`]).
+    #[must_use]
+    pub(crate) fn reclaim_after_drop(&self, pane: Uuid) -> Option<String> {
+        self.states.get(&pane).and_then(LeadState::reclaim_after_drop)
+    }
+
     #[must_use]
     pub(crate) fn role(&self, pane: Uuid) -> Option<LeadRole> {
         self.states.get(&pane).and_then(LeadState::role)

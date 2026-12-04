@@ -18,7 +18,7 @@ use std::path::{Path, PathBuf};
 
 use uuid::Uuid;
 
-use super::lead::{CLAIM_VARIABLE, LeadAttachment, NONCE_VARIABLE};
+use super::lead::{CLAIM_VARIABLE, LeadAttachment, NONCE_VARIABLE, RECLAIM_VARIABLE};
 use super::replay::FinalShell;
 use super::shell_integration::{self, Inherited, LoginShell};
 use super::{
@@ -339,6 +339,7 @@ fn base_configuration(inputs: &Inputs, executable: &Path, shell: &str) -> Config
     // a stale value inherited from the app's own environment would opt the client in under a nonce no pane expects
     environment.remove(NONCE_VARIABLE);
     environment.remove(CLAIM_VARIABLE);
+    environment.remove(RECLAIM_VARIABLE);
     if let Some(lead) = &inputs.lead {
         environment.extend(lead.environment());
     }
@@ -793,21 +794,26 @@ mod tests {
             inputs.base_environment = BTreeMap::from([
                 ("NGTERM_LIVE_MANAGED".to_owned(), "stale".to_owned()),
                 ("NGTERM_LIVE_MANAGED_CLAIM".to_owned(), "1".to_owned()),
+                ("NGTERM_LIVE_MANAGED_RECLAIM".to_owned(), "stale".to_owned()),
             ]);
             inputs.lead = lead;
             configuration(&inputs).unwrap().environment
         };
         let unmanaged = environment(None);
         assert!(!unmanaged.contains_key("NGTERM_LIVE_MANAGED") && !unmanaged.contains_key("NGTERM_LIVE_MANAGED_CLAIM"));
+        assert!(!unmanaged.contains_key("NGTERM_LIVE_MANAGED_RECLAIM"));
         let recovering = environment(Some(LeadAttachment {
             nonce: "n1".to_owned(),
             claim: false,
+            reclaim: None,
         }));
         assert_eq!(recovering.get("NGTERM_LIVE_MANAGED").map(String::as_str), Some("n1"));
         assert!(!recovering.contains_key("NGTERM_LIVE_MANAGED_CLAIM"));
+        assert!(!recovering.contains_key("NGTERM_LIVE_MANAGED_RECLAIM"));
         let claiming = environment(Some(LeadAttachment {
             nonce: "n2".to_owned(),
             claim: true,
+            reclaim: None,
         }));
         assert_eq!(claiming.get("NGTERM_LIVE_MANAGED").map(String::as_str), Some("n2"));
         assert_eq!(claiming.get("NGTERM_LIVE_MANAGED_CLAIM").map(String::as_str), Some("1"));

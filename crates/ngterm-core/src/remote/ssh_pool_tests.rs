@@ -20,6 +20,7 @@ fn lead() -> LeadAttachment {
     LeadAttachment {
         nonce: "n1".to_owned(),
         claim: false,
+        reclaim: None,
     }
 }
 

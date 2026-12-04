@@ -63,6 +63,7 @@ pub mod agterm {
     /// Its explicit-leadership variables (upstream's `ZmxLeadAttachment`).
     pub const NONCE_VARIABLE: &str = "ZMX_MANAGED";
     pub const CLAIM_VARIABLE: &str = "ZMX_MANAGED_CLAIM";
+    pub const RECLAIM_VARIABLE: &str = "ZMX_MANAGED_RECLAIM";
     /// The title prefix its zmx client reports a pane's role under (upstream's `ZmxLeadNotice.prefix`).
     pub const ROLE_TITLE_PREFIX: &str = "zmx-role;";
     /// Its headless server, which serves a remote window's catalog.
@@ -338,6 +339,9 @@ pub fn lead_environment(peer: RemotePeer, lead: &LeadAttachment) -> Vec<(String,
             if lead.claim {
                 environment.push((agterm::CLAIM_VARIABLE.to_owned(), "1".to_owned()));
             }
+            if let Some(reclaim) = &lead.reclaim {
+                environment.push((agterm::RECLAIM_VARIABLE.to_owned(), reclaim.clone()));
+            }
             environment.sort();
             environment
         }
@@ -582,6 +586,7 @@ mod tests {
         let lead = LeadAttachment {
             nonce: "n1".to_owned(),
             claim: true,
+            reclaim: None,
         };
         assert_eq!(
             lead_environment(RemotePeer::Agterm, &lead),
@@ -593,10 +598,22 @@ mod tests {
         let follower = LeadAttachment {
             nonce: "n2".to_owned(),
             claim: false,
+            reclaim: None,
         };
         assert_eq!(
             lead_environment(RemotePeer::Agterm, &follower),
             [("ZMX_MANAGED".to_owned(), "n2".to_owned())]
+        );
+        let reconnect = LeadAttachment {
+            reclaim: Some("n1".to_owned()),
+            ..follower
+        };
+        assert_eq!(
+            lead_environment(RemotePeer::Agterm, &reconnect),
+            [
+                ("ZMX_MANAGED".to_owned(), "n2".to_owned()),
+                ("ZMX_MANAGED_RECLAIM".to_owned(), "n1".to_owned())
+            ]
         );
         assert_eq!(
             lead_environment(RemotePeer::Ngterm, &lead),

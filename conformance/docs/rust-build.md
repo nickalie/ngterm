@@ -592,8 +592,10 @@ The session server (`ngterm-session`) takes zmx's place with names of its own, w
 error string carries: `bin/ngterm-session` and `share/ngterm/session-BUILD` in the stage (upstream's bundled zmx and
 its build stamp), `NGTERM_SESSION_PATH` (upstream's `AGTERM_ZMX_PATH`), the `session-build.json` record in the state
 dir (`zmx-build.json`), the namespace `/tmp/ngterm-live-<hash>` (`/tmp/agterm-zmx-<hash>`), its attach contract's
-`ngterm-session attach` line and `NGTERM_LIVE_*` variables (zmx's `ZMX_*`), and the role title `ngterm-live-role;`
-(the patched zmx's `zmx-role;`). ngterm's own panes attach to their sessions in process through the server's client
+`ngterm-session attach` line and `NGTERM_LIVE_*` variables (zmx's `ZMX_*`, `NGTERM_LIVE_MANAGED_RECLAIM` for the
+patched zmx's `ZMX_MANAGED_RECLAIM`), and the role title `ngterm-live-role;` (the patched zmx's `zmx-role;`). The
+patched zmx sends each managed client's token and the token it takes the lead back from in an `Identity` message of
+their own; ngterm-session reads both from the attach request, the token from its `Managed` nonce. ngterm's own panes attach to their sessions in process through the server's client
 library, so no attach client runs under the app (upstream's live panes run `zmx attach` in their PTYs); the remote
 path and a terminal outside the app run the attach line. `clipboard set` prints through `ngterm-session print`, so its texts are the table's
 above with the print's own complaint after `the live-session print exited N: ` (the session gone, or no server:

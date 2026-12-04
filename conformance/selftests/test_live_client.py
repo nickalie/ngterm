@@ -45,6 +45,21 @@ def test_leading_client_attaches_under_the_attach_contract_claiming_the_lead(
         _printed(client, f"nonce 32 home {instance.home}")
 
 
+def test_a_reconnecting_client_names_its_nonce_and_the_dropped_attach_without_the_claim(
+    tmp_path: Path, instance: SimpleNamespace
+) -> None:
+    fake = _script(
+        tmp_path,
+        'echo "lead $NGTERM_LIVE_MANAGED [$NGTERM_LIVE_MANAGED_CLAIM] [$NGTERM_LIVE_MANAGED_RECLAIM]"\n'
+        "exec cat\n",
+    )
+    endpoint = {"executable": str(fake), "socketDirectory": instance.live_dir}
+    with leading_client(instance, endpoint, "ngterm-abc", nonce="n2", claim=False, reclaim="n1") as client:
+        _printed(client, "lead n2 [] [n1]")
+    with leading_client(instance, endpoint, "ngterm-abc", nonce="n3") as client:
+        _printed(client, "lead n3 [1] []")
+
+
 def test_leading_client_refuses_another_instances_namespace(instance: SimpleNamespace) -> None:
     with pytest.raises(ValueError, match="not this instance's"):
         leading_client(

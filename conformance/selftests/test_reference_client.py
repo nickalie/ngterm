@@ -41,6 +41,16 @@ def test_leading_client_attaches_claiming_the_lead(tmp_path: Path, instance: Sim
         _printed(client, f"nonce 32 home {instance.home}")
 
 
+def test_a_reconnecting_client_passes_zmxs_reclaim_without_the_claim(tmp_path: Path, instance: SimpleNamespace) -> None:
+    fake_zmx = _script(
+        tmp_path,
+        'echo "lead $ZMX_MANAGED [${ZMX_MANAGED_CLAIM-unset}] [${ZMX_MANAGED_RECLAIM-unset}]"\nexec cat\n',
+    )
+    endpoint = {"executable": str(fake_zmx), "socketDirectory": instance.live_dir}
+    with leading_client(instance, endpoint, "agterm-abc", nonce="n2", claim=False, reclaim="n1") as client:
+        _printed(client, "lead n2 [unset] [n1]")
+
+
 def test_leading_client_refuses_another_instances_daemons(instance: SimpleNamespace) -> None:
     with pytest.raises(ValueError, match="not this instance's"):
         leading_client(instance, {"executable": "/bin/true", "socketDirectory": "/tmp/agterm-zmx-other"}, "agterm-abc")

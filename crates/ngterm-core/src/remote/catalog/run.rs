@@ -32,6 +32,7 @@ use crate::model::{
 };
 use crate::pane_env::uuid_string;
 use crate::remote::client::{LinkKey, PresentationLink, PresentationTransport};
+use crate::remote::reconnect::Wait;
 use crate::remote::ssh;
 use crate::remote::tree::{self, RemoteCommandResult, RemoteCommandRunner};
 use crate::remote::viewer::{Answer, run_off_thread, take_answer};
@@ -791,7 +792,8 @@ impl Core {
             self.remote
                 .viewer
                 .reconnects
-                .wait(mark.identity, session, &host, false, now);
+                // a server window's scratch attaches with no lead
+                .wait(mark.identity, session, &host, Wait::default(), now);
         }
         true
     }

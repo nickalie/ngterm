@@ -448,6 +448,7 @@ fn a_managed_live_pane_reports_its_role_as_its_title() -> TestResult {
     let lead = LeadAttachment {
         nonce: "n1".to_owned(),
         claim: true,
+        reclaim: None,
     };
     let configuration = live.configuration_with(Some(lead))?;
     let pane = live.pane(&configuration)?;
@@ -491,6 +492,7 @@ fn a_managed_live_pane_is_told_when_another_client_takes_the_lead() -> TestResul
         Some(LeadAttachment {
             nonce: nonce.to_owned(),
             claim: true,
+            reclaim: None,
         })
     };
     let first = live.pane(&live.configuration_for(identity, lead("n1"))?)?;
@@ -510,6 +512,7 @@ fn waiting_command_keeps_output(rows: usize) -> TestResult {
     let configuration = live.configuration_with(Some(LeadAttachment {
         nonce: "held-command".to_owned(),
         claim: true,
+        reclaim: None,
     }))?;
     let command = if cfg!(windows) {
         format!(

@@ -1171,6 +1171,10 @@ mod tests {
         ] {
             assert!(is_leader_use(used.as_bytes()), "{used:?}");
         }
+        // a CSI broken off by a byte no CSI ends with
+        for used in [&b"\x1b[1\x80"[..], b"\x1b[1\x7f"] {
+            assert!(is_leader_use(used), "{used:?}");
+        }
     }
 
     #[test]

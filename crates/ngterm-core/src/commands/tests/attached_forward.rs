@@ -1090,12 +1090,38 @@ fn a_stopped_origin_scratch_waits_to_attach_again_while_the_origin_lists_it() {
     let row = viewer.session;
     assert!(viewer.session().scratch_active && viewer.session().scratch_surface.is_present());
     assert!(viewer.fixture.core.remote.viewer.reconnects.entry(client).is_some());
-    assert!(viewer.fixture.core.replace_origin_scratch_attachment(row));
+    assert!(viewer.fixture.core.replace_origin_scratch_attachment(row, None));
     let reattached = viewer.session();
     assert!(!reattached.scratch_surface.is_present() && reattached.scratch_active);
     let command = readable(reattached.scratch_command.as_deref().expect("a fresh attach"));
     assert!(command.contains(&crate::live::daemon_name(scratch)), "{command}");
     assert_eq!(reattached.origin_scratch_client, Some(client));
+}
+
+/// Upstream's scratch half of #1072: an origin scratch whose attach led when it stopped books that attach's nonce, and
+/// its fresh attach takes the lead back from it.
+#[test]
+fn a_stopped_origin_scratch_that_led_takes_its_lead_back_when_it_attaches_again() {
+    let scratch = Uuid::new_v4();
+    let (mut viewer, script) = with_scratch(Some(scratch), Some(true));
+    let row = viewer.session;
+    let client = viewer.session().origin_scratch_client.unwrap();
+    let nonce = viewer.fixture.core.live.leads.nonce(client).unwrap().to_owned();
+    let led = crate::PaneReport::Title(format!("ngterm-live-role;{nonce}:leader:2"));
+    assert!(viewer.fixture.core.report_pane(row, &uuid_string(client), &led));
+    stop_origin_scratch(&mut viewer);
+    let waiting = viewer.fixture.core.remote.viewer.reconnects.entry(client).cloned();
+    assert_eq!(waiting.and_then(|entry| entry.reclaim), Some(nonce.clone()));
+
+    script.replies.lock().unwrap().push_back(printed(&json!({})));
+    super::viewer::probe_until_idle(&mut viewer);
+    let command = readable(viewer.session().scratch_command.as_deref().expect("a fresh attach"));
+    assert!(command.contains(&crate::live::daemon_name(scratch)), "{command}");
+    assert!(
+        command.contains(&format!("NGTERM_LIVE_MANAGED_RECLAIM={nonce}")),
+        "{command}"
+    );
+    assert!(!command.contains("NGTERM_LIVE_MANAGED_CLAIM"), "{command}");
 }
 
 /// Upstream's `reattachScratch`: a key press on the cover of an origin scratch another client leads swaps its terminal

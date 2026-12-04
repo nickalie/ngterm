@@ -1780,6 +1780,63 @@ fn a_lost_link_waits_probes_with_backoff_and_attaches_the_pane_again() {
     assert!(!viewer.fixture.core.reconnect_waiting(&token));
 }
 
+/// Runs the due probes until none is left running.
+pub(super) fn probe_until_idle(viewer: &mut Viewer) {
+    for _ in 0..200 {
+        viewer.fixture.core.remote_tick(Instant::now());
+        if viewer.fixture.core.remote.viewer.probes_idle() {
+            return;
+        }
+        std::thread::sleep(Duration::from_millis(5));
+    }
+    panic!("the probe never finished");
+}
+
+/// The pane's link drops under its current attachment, the host answers at once, and the pane attaches again: the
+/// fresh attach's command, readable.
+fn reconnect_at_once(viewer: &mut Viewer, pane: Uuid) -> String {
+    let (session, token) = (viewer.session, wire(pane));
+    *viewer.runner.probe_status.lock().unwrap() = 0;
+    let nonce = viewer.fixture.core.live.leads.nonce(pane).unwrap().to_owned();
+    let lost = crate::PaneReport::Title(RemoteLinkNotice::title(&nonce));
+    assert!(viewer.fixture.core.report_pane(session, &token, &lost));
+    // a link lost again this soon keeps its backoff
+    viewer.fixture.core.retry_reconnect(pane, Instant::now());
+    probe_until_idle(viewer);
+    let replacements = viewer.fixture.core.take_pane_replacements();
+    assert_eq!(replacements.len(), 1);
+    crate::remote::viewer_run::readable(&replacements[0].command)
+}
+
+#[test]
+fn a_reconnect_takes_back_the_lead_the_dropped_attach_held_and_nothing_a_follower_held() {
+    let mut viewer = viewer_with(false);
+    let (session, pane) = (viewer.session, viewer.session().pane_identity);
+    let token = wire(pane);
+    let report = |viewer: &mut Viewer, role: &str| {
+        let nonce = viewer.fixture.core.live.leads.nonce(pane).unwrap().to_owned();
+        let title = crate::PaneReport::Title(format!("ngterm-live-role;{nonce}:{role}:7"));
+        assert!(viewer.fixture.core.report_pane(session, &token, &title));
+        nonce
+    };
+    let led = report(&mut viewer, "leader");
+    let first = reconnect_at_once(&mut viewer, pane);
+    assert!(
+        first.contains(&format!("NGTERM_LIVE_MANAGED_RECLAIM={led}")) && !first.contains("NGTERM_LIVE_MANAGED_CLAIM"),
+        "{first}"
+    );
+    // dropped again before its first report: it takes back the same lead, not its own
+    let second = reconnect_at_once(&mut viewer, pane);
+    assert!(
+        second.contains(&format!("NGTERM_LIVE_MANAGED_RECLAIM={led}")),
+        "{second}"
+    );
+    // a pane that followed when its link dropped takes nothing back
+    report(&mut viewer, "follower");
+    let third = reconnect_at_once(&mut viewer, pane);
+    assert!(!third.contains("NGTERM_LIVE_MANAGED_RECLAIM"), "{third}");
+}
+
 // MARK: - File ▸ Attach Remote
 
 #[test]

@@ -827,6 +827,7 @@ mod tests {
         LeadAttachment {
             nonce: nonce.to_owned(),
             claim,
+            reclaim: None,
         }
     }
 

@@ -37,10 +37,20 @@ class LiveInstance(Protocol):
     env: dict[str, str]
 
 
-def leading_client(instance: LiveInstance, endpoint: Mapping[str, Any], session: str) -> PtyProcess | PipedProcess:
+def leading_client(
+    instance: LiveInstance,
+    endpoint: Mapping[str, Any],
+    session: str,
+    *,
+    nonce: str | None = None,
+    claim: bool = True,
+    reclaim: str | None = None,
+) -> PtyProcess | PipedProcess:
     """`ngterm-session attach <session>` claiming the lead, so the pane's own client in `instance` follows.
 
-    `endpoint` is the `live.tree` read-back; one naming another instance's namespace is refused.
+    `endpoint` is the `live.tree` read-back; one naming another instance's namespace is refused. `nonce` is the attach's
+    token (a fresh one by default); without `claim` it does not claim, and `reclaim` names the token of an attach whose
+    lead it takes back as a viewer's reconnect after a dropped link does.
     """
     executable, directory = endpoint["executable"], endpoint["socketDirectory"]
     if directory != instance.live_dir:
@@ -58,8 +68,9 @@ def leading_client(instance: LiveInstance, endpoint: Mapping[str, Any], session:
         "NGTERM_LIVE_SESSION_PREFIX": "",
         "NGTERM_LIVE_NO_DETACH_KEY": "1",
         "NGTERM_LIVE_DIR": directory,
-        "NGTERM_LIVE_MANAGED": uuid.uuid4().hex,
-        "NGTERM_LIVE_MANAGED_CLAIM": "1",
+        "NGTERM_LIVE_MANAGED": nonce or uuid.uuid4().hex,
+        "NGTERM_LIVE_MANAGED_CLAIM": "1" if claim else "",
+        "NGTERM_LIVE_MANAGED_RECLAIM": reclaim or "",
     }
     # the run's coverage profile, as every process of the build under test gets (`llvm_profiles`)
     llvm_profiles.apply(env)

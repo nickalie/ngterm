@@ -2,7 +2,9 @@
 //! applied, so every other client draws output laid out for a grid it does not have. The session server keeps the
 //! explicit leadership of upstream's patched zmx (its `0001-explicit-leadership.patch`): a client attached with
 //! `NGTERM_LIVE_MANAGED=<nonce>` leads only by claiming at attach (`NGTERM_LIVE_MANAGED_CLAIM`), and reports its role
-//! as a terminal title under a reserved prefix carrying the nonce (`ngterm_session::server::lead`).
+//! as a terminal title under a reserved prefix carrying the nonce (`ngterm_session::server::lead`). An attach after a
+//! dropped link names the nonce of the attach that led then (`NGTERM_LIVE_MANAGED_RECLAIM`, upstream's
+//! `ZMX_MANAGED_RECLAIM`), and takes that lead back while nobody used it since.
 
 use std::collections::BTreeMap;
 
@@ -22,6 +24,8 @@ pub enum LeadRole {
 pub const NONCE_VARIABLE: &str = "NGTERM_LIVE_MANAGED";
 /// The variable that makes the attach claim the lead.
 pub const CLAIM_VARIABLE: &str = "NGTERM_LIVE_MANAGED_CLAIM";
+/// The variable naming the attach whose lead this one takes back.
+pub const RECLAIM_VARIABLE: &str = "NGTERM_LIVE_MANAGED_RECLAIM";
 
 /// One attachment of a pane to its daemon: the token its attach client echoes in every role report, and whether it
 /// asked for the lead.
@@ -31,6 +35,10 @@ pub struct LeadAttachment {
     /// False for the automatic re-attach after the leader left: that one leads only if the session is still unowned
     /// when it arrives, so it cannot take a lead someone claimed in the meantime.
     pub claim: bool,
+    /// The nonce of the attach that led when its link dropped. The server gives this attach the lead only while that
+    /// attach still holds it, or while the leader took the pane only because it was free and was not typed into or
+    /// clicked since.
+    pub reclaim: Option<String>,
 }
 
 impl LeadAttachment {
@@ -40,6 +48,16 @@ impl LeadAttachment {
         Self {
             nonce: make_nonce(),
             claim,
+            reclaim: None,
+        }
+    }
+
+    /// An attachment under a fresh nonce without the claim, taking back the lead of the attach `reclaim` names.
+    #[must_use]
+    pub fn reclaiming(reclaim: Option<String>) -> Self {
+        Self {
+            reclaim,
+            ..Self::new(false)
         }
     }
 
@@ -49,6 +67,9 @@ impl LeadAttachment {
         let mut environment = BTreeMap::from([(NONCE_VARIABLE.to_owned(), self.nonce.clone())]);
         if self.claim {
             environment.insert(CLAIM_VARIABLE.to_owned(), "1".to_owned());
+        }
+        if let Some(reclaim) = &self.reclaim {
+            environment.insert(RECLAIM_VARIABLE.to_owned(), reclaim.clone());
         }
         environment
     }
@@ -157,6 +178,18 @@ impl LeadState {
         self.reattaching
     }
 
+    /// The nonce a reconnect after this attachment's link dropped takes the lead back from: its own when it led or
+    /// claimed, or the one it was taking back itself when no report came before the drop.
+    #[must_use]
+    pub fn reclaim_after_drop(&self) -> Option<String> {
+        match self.role {
+            Some(LeadRole::Leader) => Some(self.attachment.nonce.clone()),
+            Some(_) => None,
+            None if self.attachment.claim => Some(self.attachment.nonce.clone()),
+            None => self.attachment.reclaim.clone(),
+        }
+    }
+
     /// Whether the pane draws output laid out for another client's grid, or nothing yet, and must be covered.
     #[must_use]
     pub fn covered(&self) -> bool {
@@ -191,6 +224,7 @@ mod tests {
         LeadAttachment {
             nonce: nonce.to_owned(),
             claim,
+            reclaim: None,
         }
     }
 
@@ -215,6 +249,53 @@ mod tests {
         assert_eq!(
             attachment("n2", false).environment(),
             BTreeMap::from([("NGTERM_LIVE_MANAGED".to_owned(), "n2".to_owned())])
+        );
+    }
+
+    #[test]
+    fn a_reclaiming_attachment_names_the_dropped_attach_and_never_claims() {
+        let reclaiming = LeadAttachment::reclaiming(Some("n1".to_owned()));
+        assert!(!reclaiming.claim);
+        assert_ne!(reclaiming.nonce, "n1");
+        assert_eq!(
+            reclaiming.assignments(),
+            [
+                format!("NGTERM_LIVE_MANAGED={}", reclaiming.nonce),
+                "NGTERM_LIVE_MANAGED_RECLAIM=n1".to_owned()
+            ]
+        );
+        assert_eq!(LeadAttachment::reclaiming(None).environment().len(), 1);
+    }
+
+    // upstream's ZmxLeadTests reclaimAfterDrop cases
+
+    #[test]
+    fn a_drop_reclaims_the_lead_this_attachment_held_or_was_taking() {
+        let mut leader = LeadState::new(attachment("n1", false), false);
+        assert!(leader.apply(&notice("ngterm-live-role;n1:leader:1")));
+        assert_eq!(leader.reclaim_after_drop().as_deref(), Some("n1"));
+
+        let mut follower = LeadState::new(attachment("n1", true), false);
+        assert!(follower.apply(&notice("ngterm-live-role;n1:follower:2")));
+        assert_eq!(follower.reclaim_after_drop(), None);
+        let mut unowned = LeadState::new(attachment("n1", false), false);
+        assert!(unowned.apply(&notice("ngterm-live-role;n1:unowned:2")));
+        assert_eq!(unowned.reclaim_after_drop(), None);
+
+        // no report before the drop: a claim reclaims its own nonce, a reconnect the one it was taking back
+        let claiming = LeadState::new(attachment("n2", true), true);
+        assert_eq!(claiming.reclaim_after_drop().as_deref(), Some("n2"));
+        let reconnecting = LeadState::new(
+            LeadAttachment {
+                reclaim: Some("n1".to_owned()),
+                ..attachment("n3", false)
+            },
+            true,
+        );
+        assert_eq!(reconnecting.reclaim_after_drop().as_deref(), Some("n1"));
+        assert_eq!(
+            LeadState::new(attachment("n4", false), false).reclaim_after_drop(),
+            None
         );
     }
 
