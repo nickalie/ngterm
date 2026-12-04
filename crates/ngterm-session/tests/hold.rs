@@ -85,3 +85,39 @@ fn a_session_killed_while_held_never_runs_its_program() -> TestResult {
     assert!(!marker.exists(), "the program ran");
     Ok(())
 }
+
+/// `ngterm-session held -- <program>` started held, its gate released or dropped: its exit status.
+#[cfg(unix)]
+fn runner_status(program: &[&str], release: bool) -> Result<u32, Box<dyn std::error::Error>> {
+    let command = ngterm_pty::Command::new(support::exe())
+        .arg("held")
+        .arg("--")
+        .args(program.iter().copied());
+    let (ngterm_pty::Spawned { master, mut child }, gate) =
+        ngterm_pty::spawn_gated(&command, ngterm_pty::Size::cells(24, 80))?;
+    if release {
+        gate.release()?;
+    } else {
+        drop(gate);
+    }
+    let status = child.wait()?;
+    drop(master);
+    Ok(status.exit_code())
+}
+
+#[cfg(unix)]
+#[test]
+fn the_held_runner_reports_a_program_it_cannot_run() -> TestResult {
+    assert_eq!(
+        runner_status(&["/nonexistent/program"], true)?,
+        127,
+        "a missing program"
+    );
+    assert_eq!(runner_status(&["/"], true)?, 126, "a program that cannot run");
+    assert_eq!(runner_status(&["/bin/true"], false)?, 1, "a gate closed unreleased");
+    let missing = std::process::Command::new(support::exe())
+        .args(["held", "--"])
+        .status()?;
+    assert_eq!(missing.code(), Some(2), "no program");
+    Ok(())
+}

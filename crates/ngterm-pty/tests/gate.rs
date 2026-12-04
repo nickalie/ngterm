@@ -82,3 +82,49 @@ fn passing_a_gate_needs_its_descriptor() {
         assert_eq!(err.kind(), std::io::ErrorKind::NotFound);
     }
 }
+
+/// What [`a_held_child_of_this_binary_passes_its_gate`] asks of the child it starts: `pass` or `closed`.
+#[cfg(unix)]
+const EXPECT: &str = "NGTERM_PTY_GATE_TEST_EXPECT";
+
+/// In a child this binary started held (unset otherwise): pass the gate as a held program's runner does.
+#[cfg(unix)]
+#[test]
+fn gate_child() {
+    match std::env::var(EXPECT).as_deref() {
+        Ok("pass") => ngterm_pty::pass_gate().unwrap(),
+        Ok("closed") => assert_eq!(
+            ngterm_pty::pass_gate().unwrap_err().kind(),
+            std::io::ErrorKind::UnexpectedEof
+        ),
+        _ => {}
+    }
+}
+
+/// [`ngterm_pty::pass_gate`] in a held child, through the variable [`ngterm_pty::spawn_gated`] sets: a released gate
+/// is passed, one dropped unreleased is not.
+#[cfg(unix)]
+#[test]
+fn a_held_child_of_this_binary_passes_its_gate() -> TestResult {
+    for expect in ["pass", "closed"] {
+        let command = marking(Path::new("unused"));
+        let command = Command {
+            program: std::env::current_exe()?.into(),
+            args: ["--exact", "gate_child", "--test-threads=1"]
+                .into_iter()
+                .map(Into::into)
+                .collect(),
+            ..command
+        }
+        .env(EXPECT, expect);
+        let (Spawned { master, mut child }, gate) = ngterm_pty::spawn_gated(&command, Size::cells(24, 80))?;
+        if expect == "pass" {
+            gate.release()?;
+        } else {
+            drop(gate);
+        }
+        assert!(child.wait()?.success(), "the child failed to {expect} its gate");
+        drop(master);
+    }
+    Ok(())
+}

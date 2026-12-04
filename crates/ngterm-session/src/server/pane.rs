@@ -212,7 +212,10 @@ impl PaneConfig {
             metadata: ReplyMetadata::default(),
             delegation_wait: DELEGATION_WAIT,
             kitty_wait: KITTY_WAIT,
-            held_runner: std::env::current_exe().unwrap_or_else(|_| PathBuf::from("ngterm-session")),
+            held_runner: match std::env::current_exe() {
+                Ok(exe) => exe,
+                Err(_) => PathBuf::from("ngterm-session"),
+            },
         }
     }
 }

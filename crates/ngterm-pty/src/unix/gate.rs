@@ -74,12 +74,15 @@ fn pipe() -> io::Result<(OwnedFd, OwnedFd)> {
 /// [`GATE_VARIABLE`] names no open descriptor; the gate closed unreleased ([`io::ErrorKind::UnexpectedEof`]); the read
 /// failed.
 pub fn pass_gate() -> io::Result<()> {
-    let fd: RawFd = std::env::var(GATE_VARIABLE)
-        .ok()
+    pass(descriptor(std::env::var(GATE_VARIABLE).ok().as_deref())?)
+}
+
+/// The gate descriptor [`GATE_VARIABLE`]'s `value` names: a number past the standard streams.
+fn descriptor(value: Option<&str>) -> io::Result<RawFd> {
+    value
         .and_then(|fd| fd.parse().ok())
         .filter(|fd| *fd > 2)
-        .ok_or_else(|| io::Error::new(io::ErrorKind::NotFound, format!("{GATE_VARIABLE} names no descriptor")))?;
-    pass(fd)
+        .ok_or_else(|| io::Error::new(io::ErrorKind::NotFound, format!("{GATE_VARIABLE} names no descriptor")))
 }
 
 /// [`pass_gate`] on the descriptor `fd`.
@@ -139,6 +142,25 @@ mod tests {
         }
         .release()
         .unwrap();
+    }
+
+    #[test]
+    fn the_variable_names_a_descriptor_past_the_standard_streams() {
+        assert_eq!(descriptor(Some("7")).unwrap(), 7);
+        for value in [None, Some(""), Some("seven"), Some("2"), Some("-1")] {
+            assert_eq!(
+                descriptor(value).unwrap_err().kind(),
+                io::ErrorKind::NotFound,
+                "{value:?}"
+            );
+        }
+    }
+
+    #[test]
+    fn a_gate_that_cannot_be_read_is_not_passed() {
+        let (_read, write) = pipe().unwrap();
+        let err = pass(write.into_raw_fd()).unwrap_err();
+        assert_ne!(err.kind(), io::ErrorKind::UnexpectedEof, "{err}");
     }
 
     #[test]
