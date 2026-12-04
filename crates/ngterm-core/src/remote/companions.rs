@@ -7,7 +7,8 @@
 //! A page companion stays the other machine's: the row here shows one attachment of it (`session.companion.page.attach`
 //! there), over its own page channel, and closes when the page ends there, its outcome copied in first. `live attach`
 //! of a page companion attaches it under the one row here showing its parent; of a top-level page session, as a
-//! top-level row of the window's current workspace, which takes the origin's later companions under it.
+//! top-level row of the destination workspace (the window's current one by default), which takes the origin's later
+//! companions under it.
 //!
 //! Each run is a [`CompanionFlow`] stepped on the main loop: a control request waits on it ([`drive`]), the GUI's runs
 //! from the remote tick with a progress and a failure HUD over the row ([`Core::begin_gui_remote_companion`]). Closing
@@ -306,8 +307,8 @@ fn drive_page(attach: PageAttach) -> Dispatched {
 }
 
 /// `live.attach HOST ID` of a page (upstream's `attachRemotePageRow`): a top-level page as a row of the request's
-/// destination workspace (the window's current one by default), a page companion under the one row here, in that window, showing its parent from the
-/// same origin.
+/// destination workspace (the window's current one by default), a page companion under the one row here, in that
+/// window, showing its parent from the same origin.
 pub(crate) fn begin_page_row_attach(
     core: &mut Core,
     remote: &ControlRemoteSession,
