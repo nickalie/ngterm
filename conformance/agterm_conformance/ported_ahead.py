@@ -4,8 +4,9 @@ During a sync the build implements a release's commands task by task and raises 
 so the since-marked cases skip as `not-yet-at-level` and the e2e coverage runs never reach the ported code.
 `ported_ahead(case)` gives the same case, with the same fixtures, parameters and other markers, that runs on a build
 below the case's level and skips on a build at it, where the since-marked case holds it. The task that raises the
-level removes each copy. Only the case's own `since` goes: a module's or a `pytest.param`'s `since` stays on the copy,
-so one at or above the case's level is refused, as the copy would never run.
+level removes each copy. Only the case's own `since` goes: a module's or a `pytest.param`'s `since` stays on the copy
+and still gates it. `ported_ahead` refuses one at or above the case's level, and the plugin errors, instead of
+skipping, a copy that a kept `since` above the build's level holds: either way the copy would never run.
 """
 
 from __future__ import annotations
@@ -25,7 +26,7 @@ def ported_ahead(case: Callable[..., Any]) -> Callable[..., Any]:
     marks = list(getattr(case, "pytestmark", []))
     levels = [mark.args[0] for mark in marks if mark.name == "since"]
     if not levels:
-        raise ValueError(f"{case.__name__} has no since marker: it runs below every level already")
+        raise ValueError(f"{case.__name__} has no since marker of its own: ported_ahead drops only that one")
     level = max(levels, key=version_tuple)
     held = [since for since in _kept_levels(case, marks) if version_tuple(since) >= version_tuple(level)]
     if held:
@@ -49,6 +50,7 @@ def ported_ahead(case: Callable[..., Any]) -> Callable[..., Any]:
         parameters.append(inspect.Parameter("adapter", inspect.Parameter.KEYWORD_ONLY))
     below_the_level.__signature__ = signature.replace(parameters=parameters)  # type: ignore[attr-defined]
     below_the_level.pytestmark = [mark for mark in marks if mark.name != "since"]  # type: ignore[attr-defined]
+    below_the_level.ported_ahead = True  # type: ignore[attr-defined]
     return below_the_level
 
 

@@ -737,6 +737,8 @@ def pytest_runtest_setup(item: pytest.Item) -> None:
         unmet = unmet_requirements(item, adapter.capabilities)
         item.config.stash.setdefault(_UNMET_KEY, {})[item.nodeid] = unmet
     if reason is not None and reason.startswith(f"{NOT_YET_AT_LEVEL}: since "):
+        if getattr(getattr(item, "function", None), "ported_ahead", False):
+            pytest.fail(f"a ported_ahead copy runs below the level, but its module or a param holds it: {reason}")
         item.config.stash.setdefault(_ABOVE_LEVEL_KEY, set()).add(item.nodeid)
     if reason is None and UI_FIXTURES.intersection(getattr(item, "fixturenames", ())):
         reason = ui_skip_reason(adapter)

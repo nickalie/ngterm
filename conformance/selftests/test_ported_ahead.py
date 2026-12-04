@@ -70,7 +70,7 @@ def test_a_case_that_takes_the_adapter_gets_it():
 
 
 def test_a_case_with_no_level_is_refused():
-    with pytest.raises(ValueError, match="has no since marker"):
+    with pytest.raises(ValueError, match="has no since marker of its own"):
         ported_ahead(lambda ctl: None)
 
 
@@ -128,3 +128,33 @@ def test_a_param_level_at_the_cases_level_is_refused():
 
     with pytest.raises(ValueError, match=r"holds it at 0\.45\.0"):
         ported_ahead(case)
+
+
+HELD_MODULE = """
+import pytest
+from agterm_conformance.ported_ahead import ported_ahead
+
+pytestmark = pytest.mark.since("0.43.0")
+
+@pytest.mark.since("0.44.0")
+def test_case(impl_options):
+    pass
+
+test_case_below_the_level = ported_ahead(test_case)
+"""
+
+
+@pytest.mark.parametrize(
+    ("level", "outcomes"), [("0.42.3", {"errors": 1, "skipped": 1}), ("0.43.0", {"passed": 1, "skipped": 1})]
+)
+def test_a_copy_that_its_module_holds_above_the_build_errors(
+    pytester: pytest.Pytester, monkeypatch: pytest.MonkeyPatch, tmp_path: Path, level, outcomes
+) -> None:
+    build = Profile(parity_level=level, capabilities=frozenset())
+    monkeypatch.setattr(RustAdapter, "profile", property(lambda _: build))
+    (tmp_path / "ngterm").write_text("")
+    pytester.makepyfile(test_held=HELD_MODULE)
+    result = pytester.runpytest("--impl", "rust", "--bin", str(tmp_path / "ngterm"), "-rs")
+    result.assert_outcomes(**outcomes)
+    if "errors" in outcomes:
+        result.stdout.fnmatch_lines(["*a param holds it: not-yet-at-level: since 0.43.0, rust is at 0.42.3*"])
