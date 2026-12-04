@@ -614,8 +614,9 @@ impl Pane {
     ///
     /// # Errors
     ///
-    /// [`io::ErrorKind::InvalidInput`] for an empty argv; the terminal could not be created, the PTY opened, the
-    /// program started or the PTY's thread started.
+    /// [`io::ErrorKind::InvalidInput`] for an empty argv; [`io::ErrorKind::NotFound`] for a held create when this
+    /// executable's path is unknown ([`PaneConfig::held_runner`]); the terminal could not be created, the PTY opened,
+    /// the program started or the PTY's thread started.
     pub fn spawn(config: PaneConfig) -> io::Result<(Self, Attached)> {
         let size = GridSize {
             cols: config.size.cols.max(1),

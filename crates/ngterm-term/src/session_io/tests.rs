@@ -130,18 +130,13 @@ fn the_in_process_attach_is_the_one_its_shell_line_runs() {
 }
 
 #[test]
-fn a_held_attach_holds_its_program_but_never_a_login_shell() {
+fn a_held_attach_holds_its_program() {
     let program = LiveAttach {
         hold: true,
         ..attach(&["/bin/sh", "-c", "codex"])
     };
     let session = resolve(&program, &command(), base(), None).unwrap();
     assert_eq!(session.spec.hold, Some(ngterm_core::live::support::ATTACH_HOLD));
-    let shell = LiveAttach {
-        hold: true,
-        ..attach(&[])
-    };
-    assert_eq!(resolve(&shell, &command(), base(), None).unwrap().spec.hold, None);
     let plain = attach(&["/bin/sh", "-c", "codex"]);
     assert_eq!(resolve(&plain, &command(), base(), None).unwrap().spec.hold, None);
 }

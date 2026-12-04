@@ -54,6 +54,13 @@ fn a_session_made_with_the_intent_on_a_headless_origin_holds_its_program() {
 }
 
 #[test]
+fn a_session_made_with_the_intent_but_no_command_never_holds_its_login_shell() {
+    let mut live = headless();
+    let shell = created(&mut live, SessionCmd::New, None, None, true);
+    assert!(!seed_holds(&mut live, shell));
+}
+
+#[test]
 fn a_companion_made_with_the_intent_holds_its_program() {
     let mut live = headless();
     let parent = wire(live.session);

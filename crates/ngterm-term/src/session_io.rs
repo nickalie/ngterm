@@ -89,8 +89,7 @@ pub(crate) fn resolve(
         executable: PathBuf::from(&attach.executable),
     };
     let mut prepared = prepare(&contract, &attach.session, attach.argv.clone(), origin)?;
-    // a plain login shell gains nothing from waiting for its terminal
-    if attach.hold && !attach.argv.is_empty() {
+    if attach.hold {
         prepared.spec.hold = Some(ngterm_core::live::support::ATTACH_HOLD);
     }
     Ok(prepared)
