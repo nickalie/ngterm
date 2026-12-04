@@ -205,6 +205,18 @@ pub struct ProcessRemoteRunner;
 
 impl RemoteCommandRunner for ProcessRemoteRunner {
     fn run(&self, argv: &[String], deadline: Duration) -> RemoteCommandResult {
+        Self::run_with_stdin(argv, deadline, Stdio::null())
+    }
+}
+
+impl ProcessRemoteRunner {
+    /// [`RemoteCommandRunner::run`] with `input` as the command's standard input, as a paste's bundle is sent.
+    #[must_use]
+    pub fn run_with_input(argv: &[String], deadline: Duration, input: std::fs::File) -> RemoteCommandResult {
+        Self::run_with_stdin(argv, deadline, Stdio::from(input))
+    }
+
+    fn run_with_stdin(argv: &[String], deadline: Duration, stdin: Stdio) -> RemoteCommandResult {
         let Some(executable) = argv.first() else {
             return RemoteCommandResult::failed("no command to run");
         };
@@ -217,7 +229,7 @@ impl RemoteCommandRunner for ProcessRemoteRunner {
         let spawned = stdout.try_clone().and_then(|out| {
             let err = stderr.try_clone()?;
             local_command(argv)?
-                .stdin(Stdio::null())
+                .stdin(stdin)
                 .stdout(Stdio::from(out))
                 .stderr(Stdio::from(err))
                 .spawn()

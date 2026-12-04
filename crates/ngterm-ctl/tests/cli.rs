@@ -1344,17 +1344,44 @@ fn an_app_too_old_for_the_v045_commands_is_named_by_each() -> TestResult {
     Ok(())
 }
 
-/// `paste receive` is local: it takes no socket, and refuses piped input until its staging lands.
+/// `paste receive` is local: it takes no socket, stages the bundle piped to it in the state directory a dev instance
+/// sets, and prints the staged paths as JSON; a refused bundle prints its reason and exits 1.
 #[test]
-fn paste_receive_refuses_locally() -> TestResult {
+fn paste_receive_stages_a_piped_bundle_locally() -> TestResult {
     let dir = short_dir()?;
-    let output = run(dir.path(), &[], ["paste", "receive"])?;
+    let state = dir.path().join("state");
+    let receive = |input: &[u8]| -> TestResult<Output> {
+        let mut command = Command::new(NGTERMCTL);
+        for (name, _) in std::env::vars_os() {
+            if name.to_string_lossy().starts_with("NGTERM_") || name.to_string_lossy().starts_with("AGTERM_") {
+                command.env_remove(name);
+            }
+        }
+        let mut child = command
+            .envs(isolated(dir.path()))
+            .env("NGTERM_STATE_DIR", &state)
+            .args(["paste", "receive"])
+            .stdin(Stdio::piped())
+            .stdout(Stdio::piped())
+            .stderr(Stdio::piped())
+            .spawn()?;
+        child.stdin.take().ok_or("no stdin")?.write_all(input)?;
+        Ok(child.wait_with_output()?)
+    };
+    let staged = receive(b"ngterm-paste 1\n{\"kind\":\"file\",\"path\":\"a b.txt\",\"root\":0,\"size\":2}\nhi")?;
+    assert_eq!((staged.status.code(), text(&staged.stderr)), (Some(0), String::new()));
+    let reply: serde_json::Value = serde_json::from_slice(&staged.stdout)?;
+    let path = reply["paths"][0].as_str().ok_or("no path")?;
+    assert!(Path::new(path).starts_with(state.join("paste")), "{path}");
+    assert_eq!(fs::read(path)?, b"hi");
+
+    let refused = receive(b"not a bundle\n")?;
     assert_eq!(
-        outcome(&output),
+        outcome(&refused),
         (
             Some(1),
-            String::new(),
-            "Error: paste receive is not supported by this build\n".to_owned()
+            "{\"error\":\"unsupported paste format\"}\n".to_owned(),
+            String::new()
         )
     );
     Ok(())

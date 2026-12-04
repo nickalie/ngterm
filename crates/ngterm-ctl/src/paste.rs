@@ -1,17 +1,21 @@
 //! `ngtermctl paste receive` (`agtermctlKit/PasteCommands.swift` `Paste`): stages the files a desktop ngterm sends over
 //! ssh for a paste or drop into a pane whose program runs on this host. Local-only: it never opens the control socket,
-//! so it has no `--socket` or `--json`. The staging is not in this build yet: the command parses, checks its input and
-//! refuses.
+//! so it has no `--socket` or `--json`. It stages the bundle read on standard input
+//! ([`ngterm_core::paste_transfer::staging`]) and prints the staged paths, or the reason there are none, as one JSON
+//! line; a failure also exits 1.
 
-use std::io::{self, IsTerminal};
+use std::io::{self, IsTerminal, Read, Write};
+use std::process::ExitCode;
+
+use ngterm_core::paste_transfer::Reply;
+use ngterm_core::paste_transfer::bundle::Limits;
+use ngterm_core::paste_transfer::staging::{PasteStaging, default_root};
+use ngterm_core::paths::ProcessEnv;
 
 use crate::Failure;
 
 /// The refusal of a run whose standard input is a terminal: the files come on standard input, never by hand.
 pub const NEEDS_STDIN: &str = "ngterm sends the files on standard input";
-
-/// The refusal of every other run until the staging lands.
-pub const NOT_SUPPORTED: &str = "paste receive is not supported by this build";
 
 /// `ngtermctl paste <subcommand>`.
 #[derive(Debug, clap::Args)]
@@ -35,7 +39,11 @@ impl Paste {
     /// Runs the command.
     pub fn execute(&self) -> Result<(), Failure> {
         match &self.command {
-            PasteCommand::Receive(_) => Receive::run(io::stdin().is_terminal()),
+            PasteCommand::Receive(_) => {
+                Receive::check_input(io::stdin().is_terminal())?;
+                let staging = PasteStaging::new(default_root(&ProcessEnv));
+                Receive::run(&staging, io::stdin().lock(), &mut io::stdout().lock())
+            }
         }
     }
 }
@@ -54,11 +62,31 @@ pub struct Receive {}
 
 impl Receive {
     /// A terminal on standard input is a usage error, as upstream's `ValidationError` from `run()`.
-    fn run(stdin_is_terminal: bool) -> Result<(), Failure> {
+    fn check_input(stdin_is_terminal: bool) -> Result<(), Failure> {
         if stdin_is_terminal {
             return Err(Failure::Usage(NEEDS_STDIN.to_owned()));
         }
-        Err(Failure::Local(NOT_SUPPORTED.to_owned()))
+        Ok(())
+    }
+
+    /// Stages `input` with `staging` and prints the reply line to `out`; a failure exits 1 once its reply is printed.
+    fn run(staging: &PasteStaging, input: impl Read, out: &mut impl Write) -> Result<(), Failure> {
+        let reply = match staging.receive(input, Limits::STANDARD) {
+            Ok(paths) => Reply::paths(paths),
+            Err(error) => Reply::error(error.to_string()),
+        };
+        writeln!(out, "{}", reply.line())
+            .and_then(|()| out.flush())
+            .map_err(|error| {
+                Failure::Local(format!(
+                    "could not write the reply: {}",
+                    crate::client::os_message(&error)
+                ))
+            })?;
+        if reply.paths.is_none() {
+            return Err(Failure::Exit(ExitCode::FAILURE));
+        }
+        Ok(())
     }
 }
 
@@ -79,13 +107,52 @@ mod tests {
     /// Upstream's `PasteCommandsTests`: a terminal on standard input is refused before anything is read.
     #[test]
     fn a_terminal_on_standard_input_is_a_usage_error() {
-        parses();
-        assert!(matches!(Receive::run(true), Err(Failure::Usage(message)) if message == NEEDS_STDIN));
+        assert!(matches!(Receive::check_input(true), Err(Failure::Usage(message)) if message == NEEDS_STDIN));
+        assert!(Receive::check_input(false).is_ok());
     }
 
+    fn staging() -> (tempfile::TempDir, PasteStaging) {
+        let dir = tempfile::tempdir().unwrap();
+        let staging = PasteStaging::new(dir.path().join("paste"));
+        (dir, staging)
+    }
+
+    /// Upstream's `PasteCommandsTests`: a bundle on standard input is staged and its paths printed as JSON.
     #[test]
-    fn piped_input_is_refused_until_the_staging_lands() {
-        assert!(matches!(Receive::run(false), Err(Failure::Local(message)) if message == NOT_SUPPORTED));
+    fn a_bundle_on_standard_input_is_staged_and_its_paths_printed() {
+        parses();
+        let (_dir, staging) = staging();
+        let bundle = "ngterm-paste 1\n{\"kind\":\"file\",\"path\":\"a.txt\",\"root\":0,\"size\":2}\nhi";
+        let mut out = Vec::new();
+        Receive::run(&staging, bundle.as_bytes(), &mut out).unwrap();
+        let reply: Reply = serde_json::from_slice(&out).unwrap();
+        let paths = reply.paths.unwrap();
+        assert_eq!(paths.len(), 1);
+        assert!(paths[0].ends_with("a.txt") && paths[0].starts_with(staging.root().to_str().unwrap()));
+        assert_eq!(std::fs::read(&paths[0]).unwrap(), b"hi");
+        assert!(out.ends_with(b"\n"));
+    }
+
+    /// A refused bundle prints its reason as JSON and exits 1.
+    #[test]
+    fn a_refused_bundle_prints_the_reason_and_fails() {
+        let (_dir, staging) = staging();
+        for (input, reason) in [
+            ("", "unsupported paste format"),
+            ("ngterm-paste 1\n", "nothing to paste"),
+            (
+                "ngterm-paste 1\n{\"kind\":\"file\",\"path\":\"../x\",\"root\":0}\n",
+                "unsafe path in paste: ../x",
+            ),
+        ] {
+            let mut out = Vec::new();
+            let result = Receive::run(&staging, input.as_bytes(), &mut out);
+            assert!(
+                matches!(result, Err(Failure::Exit(code)) if code == ExitCode::FAILURE),
+                "{input:?}"
+            );
+            assert_eq!(String::from_utf8(out).unwrap(), format!("{{\"error\":\"{reason}\"}}\n"));
+        }
     }
 
     /// Local-only: no socket or JSON option.

@@ -44,7 +44,6 @@ pub(crate) mod attached_recent;
 pub(crate) mod attached_route;
 pub mod catalog;
 pub mod client;
-pub mod clipboard;
 mod companion_page;
 pub(crate) mod companions;
 pub mod connect_timeout;
@@ -70,6 +69,7 @@ pub mod page_channel;
 pub mod page_serve;
 pub mod page_tunnel;
 pub mod pane_end;
+mod paste_hud;
 pub mod peer;
 pub mod pick;
 pub mod reconnect;
@@ -243,6 +243,8 @@ pub(crate) struct PresentationRuntime {
     pub(crate) clock: Box<dyn Fn() -> Instant>,
     /// The text actions waiting for their presenter's result.
     pub(crate) text_waits: remote_text::TextWaits,
+    /// The copy panel each pasting session's row shows, by the panel's generation ([`paste_hud`]).
+    pub(crate) paste_huds: HashMap<Uuid, u64>,
     /// The open-work passes due, and who gave work up without echoing offers.
     pub(crate) open_work: open_work::OpenWorkState,
 }
@@ -264,6 +266,7 @@ impl Default for PresentationRuntime {
             respawns: respawn::OriginRespawns::default(),
             clock: Box::new(Instant::now),
             text_waits: remote_text::TextWaits::default(),
+            paste_huds: HashMap::new(),
             open_work: open_work::OpenWorkState::default(),
         }
     }

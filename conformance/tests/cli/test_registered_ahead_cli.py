@@ -54,11 +54,6 @@ def _refused(result, error):
     assert (result.returncode, result.stdout, result.stderr) == (1, "", f"error: {error}\n"), result.argv
 
 
-def _failed(result, message):
-    """A local failure: exit 1, `Error: <message>` on stderr and no usage block under it."""
-    assert (result.returncode, result.stdout, result.stderr) == (1, "", f"Error: {message}\n"), result.argv
-
-
 def test_help_lists_the_v045_subcommands_and_options(cli):
     for leaf in LEAVES:
         *groups, name = leaf.split()
@@ -102,8 +97,3 @@ def test_a_command_registered_ahead_of_its_feature_is_refused_by_name(cli, ctl, 
     assert (raw.returncode, raw.stderr) == (1, ""), raw
     assert raw.json() == {"ok": False, "error": refusal}
     assert _holds(ctl) == before
-
-
-def test_paste_receive_refuses_until_its_staging_lands(cli):
-    """Local-only: nothing is connected to."""
-    _failed(cli.local("paste", "receive", input=""), "paste receive is not supported by this build")

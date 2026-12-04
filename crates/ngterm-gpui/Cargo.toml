@@ -33,8 +33,9 @@ fancy-regex.workspace = true
 futures-lite.workspace = true
 futures-util.workspace = true
 gpui-kit.workspace = true
-# `bmp`: a Windows clipboard image (CF_DIB) is uploaded as PNG for a remote paste
-image = { workspace = true, features = ["bmp"] }
+# `bmp`, `tiff`: a pasted clipboard image is saved as PNG, a Windows bitmap (CF_DIB) or a macOS TIFF converted
+# (terminal/paste.rs); GPUI's platform crates already link the TIFF decoder
+image = { workspace = true, features = ["bmp", "tiff"] }
 # text watermarks are written as PNG files the terminals' `background-image` reads
 png.workspace = true
 raw-window-handle.workspace = true

@@ -35,6 +35,11 @@ pub(crate) struct Fixture<'a> {
 
 impl<'a> Fixture<'a> {
     pub(crate) fn new(cx: &'a mut TestAppContext, script: &str, extra: &str) -> Self {
+        Self::with_spec(cx, TerminalSpec::default(), script, extra)
+    }
+
+    /// [`Self::new`] for a terminal of `spec` (a remote pane's).
+    pub(crate) fn with_spec(cx: &'a mut TestAppContext, spec: TerminalSpec, script: &str, extra: &str) -> Self {
         cx.executor().allow_parking();
         let dir = tempfile::tempdir().unwrap();
         let mut command = PaneCommand::new("/bin/sh").arg("-c").arg(script).cwd(dir.path());
@@ -45,7 +50,7 @@ impl<'a> Fixture<'a> {
         }
         let spawn: super::super::Spawn = Box::new(move |config: PaneConfig| Pane::spawn(&command, &config));
         // settle the test platform's initial scale before the child can draw a full screen
-        let terminal = cx.new(|cx| Terminal::gated(TerminalSpec::default(), config(extra), Box::new(|| {}), cx));
+        let terminal = cx.new(|cx| Terminal::gated(spec, config(extra), Box::new(|| {}), cx));
         let events = Rc::new(RefCell::new(Vec::new()));
         let seen = Rc::clone(&events);
         cx.update(|cx| {

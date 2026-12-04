@@ -298,6 +298,8 @@ pub enum Report {
     /// The Badge reset setting controls the unseen badge reset for main and split panes, but not scratch panes.
     /// The separate Status reset setting controls the status glyph reset when this pane owns the status.
     Keystroke(StatusKeystroke),
+    /// A paste's copy, its end, or why it inserted nothing: the panel over the row.
+    Paste(ngterm_core::paste_transfer::PasteNotice),
     /// OSC 9/777; the focus sample travels beside it (`post_report`'s `focus`).
     Notification {
         title: String,
@@ -324,6 +326,7 @@ pub fn report(event: &TerminalEvent, ran: Ran, hostname: &str, points: f32, cove
         }],
         TerminalEvent::Keystroke(_) if covered => Vec::new(),
         TerminalEvent::Keystroke(keystroke) => vec![Report::Keystroke(*keystroke)],
+        TerminalEvent::Paste(notice) => vec![Report::Paste(notice.clone())],
         _ => Vec::new(),
     }
 }
@@ -378,6 +381,11 @@ pub fn post_report(
             }
         }
         Report::OpenUrl { url, intent, kind } => state.follow_pane_link(&url, session, &token, intent, kind),
+        Report::Paste(notice) => {
+            if state.core.paste_notice(session, &notice) {
+                state.settle();
+            }
+        }
         Report::Keystroke(keystroke) => state.pane_keystroke(session, &token, keystroke),
         Report::Notification { title, body } => state.terminal_notification(session, &token, &title, &body, focus),
     });

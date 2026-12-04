@@ -40,6 +40,7 @@ pub mod keymap;
 pub mod keystrokes;
 pub mod link_policy;
 pub mod live;
+pub mod local_time;
 pub mod menu_lists;
 mod messages;
 pub mod modal;
@@ -52,6 +53,7 @@ mod owner_only;
 pub mod palette;
 pub mod palette_catalog;
 pub mod pane_env;
+pub mod paste_transfer;
 pub mod paths;
 pub mod persist;
 #[cfg(windows)]

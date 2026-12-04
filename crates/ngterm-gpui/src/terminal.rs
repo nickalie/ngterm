@@ -29,7 +29,6 @@ pub mod clipboard_preview;
 mod colors;
 mod element;
 mod font;
-mod image_paste;
 pub mod input;
 mod keyboard;
 mod keycodes;
@@ -37,6 +36,7 @@ pub mod kitty;
 pub mod links;
 mod metrics;
 mod mouse;
+pub mod paste;
 mod row_cache;
 mod selection_clipboard;
 pub mod sprite;
@@ -55,9 +55,9 @@ use std::sync::Arc;
 use std::sync::atomic::{AtomicU64, Ordering};
 
 use gpui_kit::{
-    App, ClipboardItem, Context, Entity, EventEmitter, FocusHandle, Focusable, InteractiveElement as _, IntoElement,
-    ModifiersChangedEvent, ParentElement as _, Render, StatefulInteractiveElement as _, Styled as _, Subscription,
-    Task, TextSystem, Window, div, px,
+    App, ClipboardItem, Context, Entity, EventEmitter, ExternalPaths, FocusHandle, Focusable, InteractiveElement as _,
+    IntoElement, ModifiersChangedEvent, ParentElement as _, Render, StatefulInteractiveElement as _, Styled as _,
+    Subscription, Task, TextSystem, Window, div, px,
 };
 use ngterm_core::ghostty_config::binds::Keybinds;
 use ngterm_core::ghostty_config::{self, CopyOnSelect, GhosttyConfig};
@@ -195,7 +195,7 @@ impl Default for TerminalConfig {
 /// Who a terminal is (GTK's `SurfaceSpec` identity part).
 #[derive(Debug, Clone, Default, PartialEq)]
 pub struct TerminalSpec {
-    /// SSH destination for clipboard uploads and local Ctrl+V handling.
+    /// The ssh destination of a remote pane's origin, where its pasted files and images are copied.
     pub remote_host: Option<String>,
     /// Baked into the shell as `NGTERM_PANE_ID`; empty for a terminal with no pane identity.
     pub token: String,
@@ -254,6 +254,8 @@ pub enum TerminalEvent {
     /// The event controls status glyph and unseen badge resets.
     /// Committed text uses `StatusKeystroke::Other`.
     Keystroke(ngterm_core::model::StatusKeystroke),
+    /// A paste that copies files or an image: its progress, its end, or why it inserted nothing, for the row's panel.
+    Paste(ngterm_core::paste_transfer::PasteNotice),
 }
 
 /// Work that needs the app, queued by the Surface for the pump.
@@ -351,6 +353,8 @@ pub struct Shared {
     live: Cell<bool>,
     /// While set, a key press runs this instead of reaching the program (a lead cover, a held exit).
     key_hold: RefCell<Option<KeyHold>>,
+    /// A paste's files or image are being copied: another paste is refused meanwhile.
+    paste_copying: Cell<bool>,
     /// The dashboard's transient font size while the terminal sits in a grid cell: its size reports are not the
     /// pane's meanwhile.
     font_override: Cell<Option<f32>>,
@@ -901,6 +905,7 @@ impl Terminal {
             ask: RefCell::new(ask),
             live: Cell::new(live),
             key_hold: RefCell::new(None),
+            paste_copying: Cell::new(false),
             font_override: Cell::new(None),
             font_underneath: Cell::new(points),
             pending_font_restore: Cell::new(None),
@@ -1012,17 +1017,15 @@ fn run_effect(shared: &Shared, effect: Effect, cx: &mut Context<Terminal>) {
         Effect::CopyHtml { text, html } => copy_html(text, html, cx),
         // each location's store per OS (`selection_clipboard.rs`)
         Effect::Copy(text, location) => selection_clipboard::write(location, ClipboardItem::new_string(text), cx),
+        Effect::Paste(ClipboardLocation::Standard) => {
+            let offer = paste::read_clipboard(cx);
+            paste::paste(shared, &offer, false, cx);
+        }
         Effect::Paste(location) => {
             if shared.is_readonly() {
                 return;
             }
             let item = selection_clipboard::read(location, cx);
-            if location == ClipboardLocation::Standard
-                && let (Some(host), Some(item)) = (&shared.spec.remote_host, &item)
-                && image_paste::start(shared, host, item, cx)
-            {
-                return;
-            }
             let (Some(text), Some(pane)) = (item.and_then(|item| item.text()), shared.pane()) else {
                 return;
             };
@@ -1290,6 +1293,20 @@ impl Focusable for TerminalView {
     }
 }
 
+impl TerminalView {
+    /// Files dropped on the terminal paste through the paste seam, so a dropped path never runs as a typed line.
+    fn dropped(&mut self, paths: &ExternalPaths, cx: &mut Context<Self>) {
+        let offer = paste::drop_offer(paths);
+        if offer.action().is_none() {
+            return;
+        }
+        self.terminal.update(cx, |terminal, cx| {
+            let shared = Rc::clone(terminal.shared());
+            paste::paste(&shared, &offer, true, cx);
+        });
+    }
+}
+
 impl Render for TerminalView {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let focused = self.role == ViewRole::Owner && self.focus.is_focused(window);
@@ -1305,6 +1322,9 @@ impl Render for TerminalView {
                     .aria_label("Terminal")
                     .track_focus(&self.focus)
                     .on_key_up(cx.listener(Self::key_up))
+                    .on_drop::<ExternalPaths>(cx.listener(|view, paths: &ExternalPaths, _, cx| {
+                        view.dropped(paths, cx);
+                    }))
                     .on_modifiers_changed(cx.listener(|view, event: &ModifiersChangedEvent, _, cx| {
                         view.modifiers_changed(event.modifiers, cx);
                     }))

@@ -740,6 +740,26 @@ pub fn catalog_command(host: &str) -> Result<Vec<String>, InvocationError> {
     Ok(argv)
 }
 
+/// One ssh invocation running the far side's `paste receive`, which reads a paste bundle on plain stdin and prints
+/// the staged paths (upstream's `pasteReceiveCommand`), in the form of `peer` and `host`'s shell.
+///
+/// # Errors
+///
+/// A host ssh may not take.
+pub fn paste_receive_command(host: &str, peer: RemotePeer) -> Result<Vec<String>, InvocationError> {
+    validate(host)?;
+    let form = OriginForm::of(host, peer);
+    let words = ["paste", "receive"];
+    let tail = match form.shell {
+        _ if form.is_agterm() => agterm_cli_tail(&words, true),
+        OriginShell::Posix => remote_cli_chain(&format!("exec {REMOTE_CLI} paste receive")),
+        OriginShell::Windows => windows_cli_tail(&words),
+    };
+    let mut argv = ssh_arguments(host, false);
+    argv.push(tail);
+    Ok(argv)
+}
+
 /// What a remote window's row whose session ended on `host` runs in place of an attach (upstream's `endedCommand`):
 /// a dim line naming the host, held open, so a row this machine has no screen for never starts a local shell. A
 /// `/bin/sh` line on Unix; a Windows viewer's pane runs it as a [`ViewerRun::Held`].
@@ -1140,6 +1160,25 @@ mod tests {
         assert_eq!(argv.last(), Some(&catalog_tail(OriginShell::Posix)));
         assert!(catalog_command("").is_err());
         assert!(catalog_command("-oProxyCommand=x").is_err());
+    }
+
+    #[test]
+    fn a_paste_receive_is_one_plain_ssh_to_the_origins_cli() {
+        let argv = paste_receive_command("me@box", RemotePeer::Ngterm).unwrap();
+        assert_eq!(argv[0], "ssh");
+        assert!(argv.contains(&"-T".to_owned()), "the bundle travels on plain stdio");
+        let tail = argv.last().unwrap();
+        assert!(tail.contains("exec ngtermctl paste receive"), "{tail}");
+        assert!(paste_receive_command("-oProxyCommand=x", RemotePeer::Ngterm).is_err());
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn an_agterm_origins_paste_receive_runs_agtermctl() {
+        let argv = paste_receive_command("agterm:me@studio", RemotePeer::Agterm).unwrap();
+        let tail = argv.last().unwrap();
+        assert_eq!(cli_words_of_named(tail, "agtermctl"), "[paste][receive]");
+        assert_eq!(argv[argv.len() - 2], "me@studio");
     }
 
     /// The ended line a row runs prints the host dimmed and holds until its input ends, starting no shell. Unix only:

@@ -136,6 +136,11 @@ or run `ngtermctl session new --remote HOST`: the session opens in your current 
 **From a phone**, the app creates an ssh key on first launch and shows the line to add to `~/.ssh/authorized_keys` on
 each machine. Then add the machine by host, port and user.
 
+Paste or drop files, folders or a copied image into a session from another machine, and ngterm copies them to that
+machine first, then types their paths there. The other machine needs an ngterm with this feature. Files are kept for
+24 hours, readable only by your account. An image you paste into a local session is saved as a PNG file, and ngterm
+types its path.
+
 You can attach to Linux, macOS and Windows machines, from any desktop or the phone app. A Windows machine needs
 Windows' OpenSSH server, with key-based ssh set up for your account. A Windows desktop connects with the `ssh` on its
 `PATH`, which is Windows' own OpenSSH client by default.

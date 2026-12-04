@@ -693,38 +693,37 @@ fn local_ctrl_v_still_reaches_the_program(cx: &mut TestAppContext) {
     assert!(!f.painted().contains("must-not-paste"));
 }
 
+/// Ctrl+V on a remote pane copies an image-only clipboard to the origin and pastes the staged path as bracketed text,
+/// even with Kitty paste events on, so the program never asks this machine's clipboard for it; a read-only terminal
+/// sends nothing.
 #[gpui_kit::test]
 #[cfg_attr(windows, ignore = "drives its pane with a POSIX sh script")]
-fn remote_image_paste_reports_upload_failure_and_readonly_does_not_upload(cx: &mut TestAppContext) {
-    let mut f = fixture_host(cx, ECHO, config(""), Some("unused-host".to_owned()));
-    // Empty data fails before launching SSH, making the real asynchronous error path deterministic.
-    f.cx.write_to_clipboard(ClipboardItem::new_image(&gpui_kit::Image::empty()));
+fn remote_ctrl_v_copies_an_image_to_the_origin_and_pastes_its_path_as_bracketed_text(cx: &mut TestAppContext) {
+    use std::sync::Arc;
+    let origin = tempfile::tempdir().unwrap();
+    let runner = Arc::new(super::paste::tests::Origin::new(origin.path().join("paste")));
+    let script = "stty raw -echo; printf '\\033[?2004h\\033[?5522hready\\r\\n'; exec cat -v";
+    let mut f = fixture_host(cx, script, config(""), Some("remote".to_owned()));
+    let transfer = super::paste::PasteTransfer {
+        staging_root: origin.path().join("unused"),
+        runner: runner.clone(),
+    };
+    f.cx.update(|_, cx| cx.set_global(transfer));
+    let png = gpui_kit::Image::from_bytes(gpui_kit::ImageFormat::Png, crate::app_icon::PNG.to_vec());
+    f.cx.write_to_clipboard(ClipboardItem::new_image(&png));
     f.focus();
     let shared = f.view.read_with(f.cx, |view, _| Rc::clone(view.shared()));
     shared.set_readonly(true);
     f.type_keys("ctrl-v");
     run_queued(&f.terminal, f.cx);
-    assert!(!f.alert_open());
+    assert!(runner.ran().is_empty());
     shared.set_readonly(false);
     f.type_keys("ctrl-v");
-    f.settle(Fixture::alert_open);
-    assert!(!f.painted().contains("^V"));
-    f.answer_alert("OK", false);
-    f.focus();
-    f.type_keys("ctrl-shift-v");
-    f.settle(Fixture::alert_open);
-}
-
-#[gpui_kit::test]
-#[cfg_attr(windows, ignore = "drives its pane with a POSIX sh script")]
-fn remote_image_filename_is_bracketed_text_even_with_kitty_paste_events(cx: &mut TestAppContext) {
-    let script = "stty raw -echo; printf '\\033[?2004h\\033[?5522hready\\r\\n'; exec cat -v";
-    let mut f = fixture_host(cx, script, config(""), Some("remote".to_owned()));
-    let path = "/tmp/ngterm-paste.0123456789/clipboard.png";
-    super::image_paste::paste_filename(&f.pane(), path).unwrap();
-    f.wait_painted(path);
     f.wait_painted("^[[201~");
-    assert!(f.painted().contains("^[[200~"));
+    let painted = f.painted();
+    assert!(painted.contains("^[[200~") && painted.contains(".png"), "{painted}");
+    assert!(!painted.contains("^V"));
+    assert_eq!(runner.ran().len(), 1);
 }
 
 #[gpui_kit::test]

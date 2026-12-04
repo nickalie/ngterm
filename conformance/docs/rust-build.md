@@ -673,13 +673,14 @@ it no longer does:
 | `server install`: `this agtermctl is not inside a release agterm.app; scripts/install-server.sh installs from a source tree` | `this ngtermctl is not part of an ngterm release; a development build has no release to install`: a release is an install its packaging marked (`share/ngterm/update-format`) or a running AppImage, which carries no marker, on every desktop OS, not a bundle only |
 | `server install`: `this app's agterm-server.sha256 has no usable entry for ASSET: …`, `ASSET does not match the sha256 this app was built with; nothing was installed` | `release vVERSION has no usable checksum for ASSET: …`, `ASSET does not match the sha256 release vVERSION was published with; nothing was installed`: the checksum is the release's `SHA256SUMS`, verified with the build's release key as an update verifies it, not a file sealed into the bundle (`ngterm-update`'s `release_asset.rs`) |
 | `paste receive`: `agterm sends the files on standard input` | `ngterm sends the files on standard input` (`ngterm-ctl`'s `paste.rs`) |
+| `paste receive`: the bundle's version line `agterm-paste 1`, the staging folder `agterm/paste` in the user's cache folder | `ngterm-paste 1` and `ngterm/paste` (the local application data on Windows), or `paste` in a set `NGTERM_STATE_DIR`, so a dev or test instance stages in its own state; a paste into a pane attached from an agterm origin sends `agterm-paste 1` (`ngterm-core`'s `paste_transfer`) |
+| `the origin's agterm is too old to receive pasted files` | the same text naming `ngterm` (`ngterm-core`'s `paste_transfer/send.rs`) |
+| a pasted or dropped path escaped with backslashes (`ShellEscape.path`) | the same for a POSIX shell; a pane on Windows, or attached from a Windows origin, gets a path that needs it in double quotes, since a backslash is Windows' separator (`ngterm-core`'s `paste_transfer/offer.rs`) |
 | `server install`: `installed agterm-server V on HOST`, `unsupported host architecture 'A'; agterm-server is built for aarch64 and x86_64`, the host installer's `install-server:` lines | the same texts naming `ngterm-headless` and `server install:` (`ngterm-ctl`'s `server.rs`, `scripts/server-host-install.sh`) |
 
 Texts with no upstream counterpart, each the build's own: `live.reset is not supported on this platform` (above),
-`paste receive is not supported by this build` (until the paste transfer lands; `test_registered_ahead_cli.py`),
 and on Windows an HTML page's refusal without the WebView2 Runtime, `the Microsoft Edge WebView2 Runtime is not
-installed; get it from <link>` (`ngterm-gpui`'s `html_overlay/webview2/runtime.rs`). Only the `paste receive`
-text has a suite test; no suite test asserts the other two.
+installed; get it from <link>` (`ngterm-gpui`'s `html_overlay/webview2/runtime.rs`). No suite test asserts them.
 
 A request field with no upstream counterpart: `callerDrive`, the drive (`D:`) or share of a Windows `ngtermctl`'s
 directory, sent only with a page companion (`session overlay open --companion`) whose `--html` or `--cwd` is rooted
