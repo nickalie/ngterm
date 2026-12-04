@@ -32,8 +32,8 @@
 //!   key, paste or mouse press since ([`is_leader_use`]).
 //! - The leader's input goes to the program. A follower's is dropped, except that an unmanaged follower's typing
 //!   ([`is_user_input`]: keys, not its terminal's reports) takes the lead and goes to the program. A managed client
-//!   leads only by claiming or reclaiming at attach: what it sends while following is its terminal answering queries,
-//!   or a person typing at a pane ngterm covers.
+//!   gains the lead only at attach (a vacancy, a claim or a reclaim): what it sends while following is its terminal
+//!   answering queries, or a person typing at a pane ngterm covers.
 //! - Only the leader's resize applies. An unmanaged client's resize while no client leads takes the lead first; a
 //!   managed client's window changing size is never a claim.
 //! - The leader detaching leaves the session unowned: the session keeps its last size until a client takes the lead.
