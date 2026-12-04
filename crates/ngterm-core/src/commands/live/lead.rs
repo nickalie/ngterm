@@ -140,7 +140,8 @@ pub(crate) enum PaneSource {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct LeadCover {
     pub title: &'static str,
-    /// The cover asks for a key press to take the pane over; not while a takeover is on its way.
+    /// The cover asks for a key press or click to take the pane over; not while a takeover is on its way or the
+    /// pane waits to reconnect.
     pub offers_takeover: bool,
 }
 

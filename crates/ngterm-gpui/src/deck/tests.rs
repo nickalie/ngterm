@@ -1030,7 +1030,7 @@ fn a_key_press_on_a_covered_pane_takes_it_over_in_a_fresh_terminal(cx: &mut Test
 }
 
 /// Runs a cover click and asserts it asked the core for no fresh attach.
-fn click_asks_nothing(h: &mut Harness<'_>, click: &pane_lead::Retry) {
+fn click_asks_nothing(h: &mut Harness<'_>, click: &pane_lead::Click) {
     h.cx.update(|window, cx| click(window, cx));
     h.turn();
     assert!(h.state.core.take_pane_replacements().is_empty());

@@ -39,7 +39,7 @@ pub struct PaneCover {
 }
 
 /// What a click on a cover or a reconnecting card does.
-pub type Retry = Rc<dyn Fn(&mut Window, &mut App)>;
+pub type Click = Rc<dyn Fn(&mut Window, &mut App)>;
 
 /// What files dropped on the cover do: the covered terminal's drop, which refuses with the covered text.
 pub type Dropped = Rc<dyn Fn(&ExternalPaths, &mut App)>;
@@ -48,9 +48,9 @@ pub type Dropped = Rc<dyn Fn(&ExternalPaths, &mut App)>;
 #[derive(Clone)]
 pub struct Clicks {
     /// A click on the cover: what a key press on it does (`Core::take_pane_lead`).
-    pub take: Retry,
+    pub take: Click,
     /// A click on the reconnecting card: a retry now, never a claim (`Core::retry_pane_reconnect`).
-    pub retry: Retry,
+    pub retry: Click,
 }
 
 impl PaneCover {
@@ -128,7 +128,7 @@ pub fn element(
     if let Some(notice) = &cover.notice {
         let retry = clicks.map(|clicks| {
             let focus = terminal.clone();
-            let retry: Retry = Rc::new(move |window, cx| {
+            let retry: Click = Rc::new(move |window, cx| {
                 window.focus(&focus, cx);
                 (clicks.retry)(window, cx);
             });
@@ -202,7 +202,7 @@ fn notice_panel(
     notice: &PaneNotice,
     slot: Slot,
     (background, foreground): (Rgb, Rgb),
-    retry: Option<Retry>,
+    retry: Option<Click>,
 ) -> AnyElement {
     let id = SharedString::from(format!("remote-pane-notice-{}", role(slot)));
     let retries = retry.is_some();
@@ -414,7 +414,7 @@ mod tests {
         cell: bool,
     }
 
-    fn counter(count: &Rc<Cell<u32>>) -> Retry {
+    fn counter(count: &Rc<Cell<u32>>) -> Click {
         let count = Rc::clone(count);
         Rc::new(move |_, _| count.set(count.get() + 1))
     }
