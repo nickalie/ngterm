@@ -243,8 +243,8 @@ pub(crate) struct PresentationRuntime {
     pub(crate) clock: Box<dyn Fn() -> Instant>,
     /// The text actions waiting for their presenter's result.
     pub(crate) text_waits: remote_text::TextWaits,
-    /// The copy panel each pasting session's row shows, by the panel's generation ([`paste_hud`]).
-    pub(crate) paste_huds: HashMap<Uuid, u64>,
+    /// The paste panels ([`paste_hud`]).
+    pub(crate) paste_huds: paste_hud::PasteHuds,
     /// The open-work passes due, and who gave work up without echoing offers.
     pub(crate) open_work: open_work::OpenWorkState,
 }
@@ -266,7 +266,7 @@ impl Default for PresentationRuntime {
             respawns: respawn::OriginRespawns::default(),
             clock: Box::new(Instant::now),
             text_waits: remote_text::TextWaits::default(),
-            paste_huds: HashMap::new(),
+            paste_huds: paste_hud::PasteHuds::default(),
             open_work: open_work::OpenWorkState::default(),
         }
     }

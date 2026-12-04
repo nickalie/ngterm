@@ -1259,9 +1259,14 @@ impl Core {
         if !response.ok {
             return None;
         }
+        self.live_hud(panel.session)
+    }
+
+    /// The slot generation of the HUD `session` shows, `None` when it shows none.
+    pub(super) fn live_hud(&self, session: Uuid) -> Option<u64> {
         self.library()
-            .store_for_session(panel.session)
-            .and_then(|store| store.session(panel.session))
+            .store_for_session(session)
+            .and_then(|store| store.session(session))
             .filter(|found| found.overlay.hud_active())
             .map(|found| found.overlay.generation)
     }

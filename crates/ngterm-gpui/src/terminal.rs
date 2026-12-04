@@ -256,7 +256,11 @@ pub enum TerminalEvent {
     /// Committed text uses `StatusKeystroke::Other`.
     Keystroke(ngterm_core::model::StatusKeystroke),
     /// A paste that copies files or an image: its progress, its end, or why it inserted nothing, for the row's panel.
-    Paste(ngterm_core::paste_transfer::PasteNotice),
+    /// `copy` is unique in the process, so the panel of one paste is told from another's.
+    Paste {
+        copy: u64,
+        notice: ngterm_core::paste_transfer::PasteNotice,
+    },
 }
 
 /// Work that needs the app, queued by the Surface for the pump.

@@ -140,6 +140,13 @@ pub(super) struct Tickets {
 /// never takes that terminal's outcome.
 static LAST_TICKET: AtomicU64 = AtomicU64::new(0);
 
+/// The last copy of any terminal, so the row's panel tells one paste from another.
+static LAST_COPY: AtomicU64 = AtomicU64::new(0);
+
+fn next_copy() -> u64 {
+    LAST_COPY.fetch_add(1, Ordering::Relaxed) + 1
+}
+
 /// A new `session.paste` ticket of the terminal.
 pub(super) fn open_ticket(shared: &Shared) -> u64 {
     let ticket = LAST_TICKET.fetch_add(1, Ordering::Relaxed) + 1;
@@ -178,7 +185,10 @@ fn refuse(shared: &Shared, ticket: Option<u64>, reason: String, cx: &mut Context
     if ticket.is_some() {
         end(shared, ticket, Some(reason));
     } else {
-        cx.emit(TerminalEvent::Paste(PasteNotice::Failed(reason)));
+        cx.emit(TerminalEvent::Paste {
+            copy: next_copy(),
+            notice: PasteNotice::Failed(reason),
+        });
     }
 }
 
@@ -251,8 +261,12 @@ fn copy(shared: &Shared, offer: PasteOffer, host: Option<String>, ticket: Option
         return;
     };
     shared.paste_copying.set(true);
+    let copy = next_copy();
     if let Some(host) = &host {
-        cx.emit(TerminalEvent::Paste(PasteNotice::Copying { host: host.clone() }));
+        cx.emit(TerminalEvent::Paste {
+            copy,
+            notice: PasteNotice::Copying { host: host.clone() },
+        });
     }
     let (root, runner) = transfer(cx);
     let now = SystemTime::now();
@@ -278,7 +292,7 @@ fn copy(shared: &Shared, offer: PasteOffer, host: Option<String>, ticket: Option
             let reason = finish(&shared, &original, copied);
             end(&shared, ticket, reason.clone());
             let notice = reason.map_or(PasteNotice::Done, PasteNotice::Failed);
-            cx.emit(TerminalEvent::Paste(notice));
+            cx.emit(TerminalEvent::Paste { copy, notice });
         });
     })
     .detach();

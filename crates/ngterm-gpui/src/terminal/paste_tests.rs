@@ -137,7 +137,7 @@ fn notices(fixture: &Fixture) -> Vec<PasteNotice> {
         .borrow()
         .iter()
         .filter_map(|event| match event {
-            TerminalEvent::Paste(notice) => Some(notice.clone()),
+            TerminalEvent::Paste { notice, .. } => Some(notice.clone()),
             _ => None,
         })
         .collect()

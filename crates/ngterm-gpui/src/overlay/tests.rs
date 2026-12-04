@@ -67,10 +67,7 @@ impl ngterm_host::MainLoop<AppState> for Posted {
     }
 }
 
-/// A paste into an overlay terminal shows its copy and its failure over the session's row, as a pane's paste does.
-#[test]
-fn an_overlay_paste_shows_its_copy_and_failure_over_the_row() {
-    use ngterm_core::paste_transfer::PasteNotice;
+fn paste_state() -> (AppState, Uuid, std::sync::Arc<Posted>, tempfile::TempDir) {
     let bodies = tempfile::tempdir().unwrap();
     let library = ngterm_core::model::WindowLibrary::seeded("/home/u");
     let window = library.active_window_id().unwrap();
@@ -89,28 +86,78 @@ fn an_overlay_paste_shows_its_copy_and_failure_over_the_row() {
     let posted = std::sync::Arc::new(Posted::default());
     let main_loop: std::sync::Arc<dyn ngterm_host::MainLoop<AppState>> = posted.clone();
     state.attach(std::sync::Arc::downgrade(&main_loop));
+    (state, session, posted, bodies)
+}
+
+/// What the row shows after the overlay terminal of `pane` reports `notice`: its panel's text and the banners.
+fn after_paste(
+    state: &mut AppState,
+    posted: &Posted,
+    session: Uuid,
+    pane: Option<OverlayPane>,
+    notice: ngterm_core::paste_transfer::PasteNotice,
+) -> (Option<String>, Vec<String>) {
     let route = Route {
         poster: state.poster().clone(),
         session,
         generation: 1,
-        pane: None,
+        pane,
         shared: std::rc::Weak::new(),
         held: Rc::new(Cell::new(false)),
     };
-    let mut panel = |notice: PasteNotice| {
-        route.event(&TerminalEvent::Paste(notice));
-        for task in std::mem::take(&mut *posted.0.lock().unwrap()) {
-            task(&mut state);
-        }
-        let found = state.core.library().held_session(session).unwrap();
-        found.overlay.effective_hud_spec().map(|spec| spec.message)
-    };
+    route.event(&TerminalEvent::Paste { copy: 7, notice });
+    for task in std::mem::take(&mut *posted.0.lock().unwrap()) {
+        task(state);
+    }
+    let found = state.core.library().held_session(session).unwrap();
+    let panel = found.overlay.effective_hud_spec().map(|spec| spec.message);
+    let banners = state
+        .take_frontend_work()
+        .banners
+        .into_iter()
+        .filter_map(|effect| match effect {
+            ngterm_core::NotificationEffect::App { body, .. } => Some(body),
+            _ => None,
+        })
+        .collect();
+    (panel, banners)
+}
+
+/// A paste in a pane overlay's terminal shows its copy and its failure over the session's row, as a pane's paste does.
+#[test]
+fn a_pane_overlay_paste_shows_its_copy_and_failure_over_the_row() {
+    use ngterm_core::paste_transfer::PasteNotice;
+    let (mut state, session, posted, _bodies) = paste_state();
+    let left = Some(OverlayPane::Left);
     let copying = PasteNotice::Copying {
         host: "me@box".to_owned(),
     };
-    assert_eq!(panel(copying).as_deref(), Some("Paste: copying to me@box"));
-    assert_eq!(
-        panel(PasteNotice::Failed("nothing to paste".to_owned())).as_deref(),
-        Some("Paste: nothing to paste")
-    );
+    let (panel, _) = after_paste(&mut state, &posted, session, left, copying);
+    assert_eq!(panel.as_deref(), Some("Paste: copying to me@box"));
+    let failed = PasteNotice::Failed("nothing to paste".to_owned());
+    let (panel, banners) = after_paste(&mut state, &posted, session, left, failed);
+    assert_eq!(panel.as_deref(), Some("Paste: nothing to paste"));
+    assert!(banners.is_empty());
+}
+
+/// A session-wide overlay's program holds the slot a panel needs: its paste shows no progress and fails as a banner.
+#[test]
+fn a_session_overlay_paste_fails_as_a_banner() {
+    use ngterm_core::paste_transfer::PasteNotice;
+    let (mut state, session, posted, _bodies) = paste_state();
+    let program = ngterm_core::model::OverlayProgram {
+        command: "top".to_owned(),
+        ..ngterm_core::model::OverlayProgram::default()
+    };
+    let store = state.core.library_mut().store_for_session_mut(session).unwrap();
+    assert!(store.open_overlay(session, program));
+    let copying = PasteNotice::Copying {
+        host: "me@box".to_owned(),
+    };
+    let (panel, banners) = after_paste(&mut state, &posted, session, None, copying);
+    assert_eq!((panel, banners.len()), (None, 0));
+    let failed = PasteNotice::Failed("nothing to paste".to_owned());
+    let (panel, banners) = after_paste(&mut state, &posted, session, None, failed);
+    assert_eq!(panel, None);
+    assert_eq!(banners, ["Paste (nothing to paste)"]);
 }
