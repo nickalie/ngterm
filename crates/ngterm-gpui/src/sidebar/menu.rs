@@ -159,6 +159,11 @@ pub enum MenuAction {
         session: Uuid,
         parent: Uuid,
     },
+    /// A companion's Move to: `session` becomes a top-level session of `workspace`, last.
+    Promote {
+        session: Uuid,
+        workspace: Uuid,
+    },
     ToggleFlags(Vec<Uuid>),
     /// Reveal a directory in the file manager.
     Reveal(String),
@@ -224,11 +229,10 @@ pub enum MenuEntry {
 
 /// A session row's menu: Clear Status first while a target has a status and Mark for Attention while one is idle,
 /// Rename and Copy Name and Duplicate Session and New Companion for one target, Move to the workspaces the targets are
-/// not all in and can move to, the top-level sessions first (none for a companion, which moves there only under
-/// another parent; disabled for a top-level target while the remote server predates top-level sessions and has no
-/// root), Move Under for
-/// a single companion, a top-level row's Focus and Add to Focus items for the top-level sessions, Flag or Unflag,
-/// Reveal for one target, Close. A remote row in a local window also offers a new
+/// not all in and can move to, the top-level sessions first (disabled for a top-level target while the remote server
+/// predates top-level sessions and has no root); for a single companion, Move to lists every workspace it becomes
+/// top-level in and Move Under the other parents; a top-level row's Focus and Add to Focus items for the top-level
+/// sessions, Flag or Unflag, Reveal for one target, Close. A remote row in a local window also offers a new
 /// session on its machine, and ending its session there. In a remote window every row is its server's: the
 /// machine-local items (New Session and End Session on its host, Duplicate as Companion) are not shown, and Rename,
 /// Duplicate Session, New Companion, Move to and Move Under are disabled while the server is not connected.
@@ -264,10 +268,7 @@ pub fn session_menu(context: &MenuContext, clicked: Uuid, reveal_enabled: impl F
     if single {
         menu.extend(single_target_items(context, &facts, clicked));
     }
-    menu.extend(move_to_submenu(context, &facts, &targets));
-    if single {
-        menu.extend(move_under_submenu(context, clicked));
-    }
+    menu.extend(move_entries(context, &facts, &targets, clicked));
     if let Some(root) = context.root.filter(|root| {
         context
             .sessions
@@ -390,20 +391,69 @@ fn root_focus_items(context: &MenuContext, root: Uuid) -> [MenuEntry; 4] {
     ]
 }
 
+/// A single companion's Move to (promotion) and Move Under, else the targets' Move to (upstream's `companionID`
+/// branch).
+fn move_entries(context: &MenuContext, facts: &[&SessionFacts], targets: &[Uuid], clicked: Uuid) -> Vec<MenuEntry> {
+    let companion_moves: Vec<MenuEntry> = if targets.len() == 1 {
+        promotion_submenu(context, clicked)
+            .into_iter()
+            .chain(move_under_submenu(context, clicked))
+            .collect()
+    } else {
+        Vec::new()
+    };
+    if companion_moves.is_empty() {
+        move_to_submenu(context, facts, targets).into_iter().collect()
+    } else {
+        companion_moves
+    }
+}
+
 /// Move to: the workspaces the targets are not all in and the store moves them to (upstream's `canMoveSessions`), the
 /// top-level sessions first; `None` when there is none. A server predating top-level sessions lists them disabled for
 /// a top-level target, which they would otherwise take.
 fn move_to_submenu(context: &MenuContext, facts: &[&SessionFacts], targets: &[Uuid]) -> Option<MenuEntry> {
-    let unavailable = (context.lacks_root() && facts.iter().any(|facts| facts.parent.is_none())).then(|| {
+    workspace_submenu(
+        context,
+        facts.iter().any(|facts| facts.parent.is_none()),
+        |workspace| {
+            facts.iter().any(|facts| facts.workspace != workspace)
+                && context.moves.can_move_sessions(targets, workspace, None)
+        },
+        |workspace| MenuAction::MoveTo {
+            sessions: targets.to_vec(),
+            workspace,
+        },
+    )
+}
+
+/// Move to on a single companion row (upstream's `companionPromotionMenu`): every workspace the store promotes it into,
+/// appended; `None` when there is none.
+fn promotion_submenu(context: &MenuContext, companion: Uuid) -> Option<MenuEntry> {
+    context.moves.parent(companion)?;
+    workspace_submenu(
+        context,
+        true,
+        |workspace| context.moves.can_promote_companion(companion, workspace),
+        |workspace| MenuAction::Promote {
+            session: companion,
+            workspace,
+        },
+    )
+}
+
+/// A Move to submenu of the `eligible` workspaces, each running `action`; the top-level sessions show first, disabled,
+/// when a server predating them would take a target that `takes_root`; `None` when it lists nothing.
+fn workspace_submenu(
+    context: &MenuContext,
+    takes_root: bool,
+    eligible: impl Fn(Uuid) -> bool,
+    action: impl Fn(Uuid) -> MenuAction,
+) -> Option<MenuEntry> {
+    let unavailable = (context.lacks_root() && takes_root).then(|| {
         MenuEntry::Item(MenuItem {
             enabled: false,
-            ..MenuItem::new(
-                ROOT_LABEL,
-                MenuAction::MoveTo {
-                    sessions: Vec::new(),
-                    workspace: Uuid::nil(),
-                },
-            )
+            ..MenuItem::new(ROOT_LABEL, action(Uuid::nil()))
         })
     });
     let destinations: Vec<MenuEntry> = unavailable
@@ -412,20 +462,11 @@ fn move_to_submenu(context: &MenuContext, facts: &[&SessionFacts], targets: &[Uu
             context
                 .workspaces
                 .iter()
-                .filter(|workspace| {
-                    facts.iter().any(|facts| facts.workspace != workspace.id)
-                        && context.moves.can_move_sessions(targets, workspace.id, None)
-                })
+                .filter(|workspace| eligible(workspace.id))
                 .map(|workspace| {
                     MenuEntry::Item(MenuItem {
                         enabled: !context.server_blocked(),
-                        ..MenuItem::new(
-                            workspace.name.clone(),
-                            MenuAction::MoveTo {
-                                sessions: targets.to_vec(),
-                                workspace: workspace.id,
-                            },
-                        )
+                        ..MenuItem::new(workspace.name.clone(), action(workspace.id))
                     })
                 }),
         )
@@ -1052,24 +1093,21 @@ mod tests {
         assert!(remote.contains(&"Convert to Companion".to_owned()), "{remote:?}");
     }
 
-    /// Upstream's `testMoveToIsOfferedForAParentAndNotForACompanion`: b becomes a's companion.
+    /// Upstream's `testMoveToOnACompanionListsEveryWorkspaceAndMakesItTopLevelThere`: b is a's companion; a parent
+    /// selected with its companion still moves the group.
     #[test]
-    fn move_to_is_offered_for_a_parent_and_not_for_a_companion() {
+    fn move_to_on_a_companion_lists_every_workspace_and_makes_it_top_level_there() {
         let (mut context, [one, two], [a, b, c]) = context();
         context.moves = MoveTree {
             workspaces: vec![(one, vec![(a, None), (b, Some(a))]), (two, vec![(c, None)])],
             ..MoveTree::default()
         };
-        let has_move_to = |context: &MenuContext, clicked| {
-            labels(&session_menu(context, clicked, |_| true))
-                .iter()
-                .any(|label| label.starts_with("Move to"))
-        };
-        assert!(has_move_to(&context, a));
-        assert!(!has_move_to(&context, b), "a companion moves only among its siblings");
-        // a parent selected with its companion carries the group
+        let menu = session_menu(&context, b, |_| true);
+        assert_eq!(move_to(&menu), ["one", "two"]);
+        assert!(menu.iter().any(|entry| matches!(entry, MenuEntry::Submenu { label, items }
+            if label == "Move to" && items.get(1) == Some(&MenuEntry::Item(MenuItem::new("two", MenuAction::Promote { session: b, workspace: two }))))));
         context.selection = vec![a, b];
-        assert!(has_move_to(&context, b));
+        assert_eq!(move_to(&session_menu(&context, b, |_| true)), ["two"]);
     }
 
     /// [`context`] with a root, first in display order, holding parent t (companion h) and s.
@@ -1185,15 +1223,18 @@ mod tests {
         );
     }
 
-    /// Pins the behavior before companion promotion (plan Task 19). Upstream's
-    /// `testALoneCompanionInARootlessOwnerMovesOnlyToItsWorkspaceWithTopLevelSessionsDisabled` shows Move to with
-    /// Top-Level Sessions disabled and the companion's workspaces, which promotion brings.
+    /// Upstream's `testALoneCompanionInARootlessOwnerMovesOnlyToItsWorkspaceWithTopLevelSessionsDisabled`.
     #[test]
-    fn a_lone_companion_of_a_rootless_server_gets_no_move_to() {
-        let (mut context, [one, _], [a, b, _]) = remote_context(true);
-        context.moves.workspaces[0] = (one, vec![(a, None), (b, Some(a))]);
+    fn a_lone_companion_of_a_rootless_server_moves_to_its_workspaces_with_the_top_level_sessions_disabled() {
+        let (mut context, [one, two], [a, b, _]) = remote_context(true);
+        context.moves.workspaces = vec![(one, vec![(a, None), (b, Some(a))]), (two, Vec::new())];
         context.sessions.get_mut(&b).unwrap().parent = Some(a);
-        assert!(move_to(&session_menu(&context, b, |_| true)).is_empty());
+        let menu = session_menu(&context, b, |_| true);
+        assert_eq!(
+            move_to(&menu),
+            [format!("({ROOT_LABEL})"), "one".to_owned(), "two".to_owned()]
+        );
+        assert!(move_under(&menu).is_none(), "{:?}", labels(&menu));
     }
 
     fn move_under(entries: &[MenuEntry]) -> Option<&[MenuEntry]> {

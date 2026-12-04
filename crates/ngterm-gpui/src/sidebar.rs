@@ -36,7 +36,7 @@ use gpui_kit::{
     Modifiers, ScrollHandle, Subscription, Task, WeakEntity, Window,
 };
 use ngterm_core::Core;
-use ngterm_core::model::{SIDEBAR_WIDTH_MAX, SIDEBAR_WIDTH_MIN};
+use ngterm_core::model::{CompanionPromotion, SIDEBAR_WIDTH_MAX, SIDEBAR_WIDTH_MIN};
 use ngterm_core::persist::settings::FlaggedViewLayout;
 use ngterm_core::remote::catalog::RemoteCloseQuestion;
 use ngterm_core::sidebar_actions::SidebarAction;
@@ -667,6 +667,10 @@ impl Sidebar {
                 parent,
                 index: None,
             }),
+            MenuAction::Promote { session, workspace } => self.act(SidebarAction::PromoteCompanion {
+                session,
+                promotion: CompanionPromotion::Workspace(workspace, None),
+            }),
             MenuAction::ToggleFlags(ids) => self.act(SidebarAction::ToggleFlags(ids)),
             MenuAction::Reveal(cwd) => cx.reveal_path(Path::new(&cwd)),
             MenuAction::Close(ids) => self.close_sessions(ids, window, cx),
@@ -928,6 +932,17 @@ impl Sidebar {
                 session,
                 parent,
                 index: Some(slot),
+            },
+            Some((
+                Proposal::Promote {
+                    session,
+                    workspace,
+                    slot,
+                },
+                _,
+            )) => SidebarAction::PromoteCompanion {
+                session,
+                promotion: CompanionPromotion::Workspace(workspace, slot),
             },
             Some((Proposal::Workspace { workspace, destination }, _)) => {
                 SidebarAction::DropWorkspace { workspace, destination }

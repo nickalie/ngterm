@@ -13,8 +13,12 @@
 //!   session dropped inside a group is drawn after the group, where the store lands it.
 //! - A single companion dropped into another group of the ordinary tree changes its parent (upstream's
 //!   `resolveCompanionReparent`): on the lower half of a top-level row it becomes that row's first companion, in the
-//!   gap before a nested companion row it takes that gap, on the lower half of one it lands right after it. The gap
-//!   before a top-level row sits between groups and takes none; the flagged layouts keep sibling-only drops.
+//!   gap before a nested companion row it takes that gap, on the lower half of one it lands right after it. Dropped on
+//!   a workspace row or in the gap before a top-level row, it becomes a top-level session there (upstream's
+//!   `resolveCompanionPromotion`). The flagged layouts keep sibling-only drops.
+//! - A single top-level session dropped on the middle third of another top-level row becomes its first companion,
+//!   with its own companions (upstream's `isTopLevelNestDrop`); a nest the store refuses proposes nothing, rather than
+//!   a reorder. The upper and lower thirds stay the gaps before and after the row.
 //! - The flagged view drags session rows in every layout (upstream's #833). The flat and plain lists reorder the saved
 //!   flagged order across workspaces; the flagged tree moves sessions in the real workspace order like the ordinary
 //!   tree, its rows addressed by their full indices so a hidden unflagged sibling keeps its side, and a move that
@@ -82,11 +86,17 @@ pub enum Proposal {
         workspace: Uuid,
         destination: usize,
     },
-    /// Companion `session` joins `parent`'s group at `slot` among its companions.
+    /// `session` joins `parent`'s group at `slot` among its companions, a top-level one with its own companions.
     Reparent {
         session: Uuid,
         parent: Uuid,
         slot: usize,
+    },
+    /// Companion `session` becomes a top-level session of `workspace`, before its `slot`th top-level session or last.
+    Promote {
+        session: Uuid,
+        workspace: Uuid,
+        slot: Option<usize>,
     },
     /// A move in the flat or plain flagged list's saved order.
     Flagged {
@@ -218,9 +228,9 @@ pub fn propose_sessions(
     context: &DropContext,
 ) -> Option<(Proposal, Highlight)> {
     if context.view == DropView::Tree
-        && let Some(reparent) = propose_reparent(rows, spans, y, dragged, context)
+        && let Some(drop) = propose_group_change(rows, spans, y, dragged, context)
     {
-        return Some(reparent);
+        return drop.proposal();
     }
     let index = row_at(spans, y)?;
     let row = rows.get(index)?;
@@ -382,6 +392,110 @@ fn propose_reparent(
         },
         highlight,
     ))
+}
+
+/// A single companion dragged at `y` onto a workspace row (appended), into the root gap (after the root's last shown
+/// top-level row) or into the gap before a top-level row, where it becomes a top-level session (upstream's
+/// `resolveCompanionPromotion`).
+fn propose_promotion(
+    rows: &[SidebarRow],
+    spans: &[RowSpan],
+    y: f64,
+    dragged: &[Uuid],
+    context: &DropContext,
+) -> Option<(Proposal, Highlight)> {
+    let [session] = *dragged else {
+        return None;
+    };
+    context.moves.parent(session)?;
+    let index = row_at(spans, y)?;
+    let row = rows.get(index)?;
+    let (workspace, slot, highlight) = if row.is_workspace() {
+        match root_gap(rows, spans, index, y, context) {
+            Some(root) => (root, Some(context.moves.top_level(root).len()), Highlight::Above(index)),
+            None => (row.id, None, Highlight::OnRow(index)),
+        }
+    } else {
+        if context.moves.parent(row.id).is_some() || y >= spans[index].mid() {
+            return None;
+        }
+        let workspace = context.locations.get(&row.id)?.workspace;
+        let slot = context.moves.top_level(workspace).iter().position(|id| *id == row.id)?;
+        (workspace, Some(slot), Highlight::Above(index))
+    };
+    if !context.moves.can_promote_companion(session, workspace) {
+        return None;
+    }
+    Some((
+        Proposal::Promote {
+            session,
+            workspace,
+            slot,
+        },
+        highlight,
+    ))
+}
+
+/// A drop that changes a session's group in the ordinary tree, or one refused there rather than read as a reorder.
+enum GroupChange {
+    Proposed((Proposal, Highlight)),
+    Refused,
+}
+
+impl GroupChange {
+    fn proposal(self) -> Option<(Proposal, Highlight)> {
+        match self {
+            Self::Proposed(proposal) => Some(proposal),
+            Self::Refused => None,
+        }
+    }
+}
+
+/// A reparent, a promotion or a top-level nest of the drag at `y`; `None` leaves it to the sibling and workspace moves.
+fn propose_group_change(
+    rows: &[SidebarRow],
+    spans: &[RowSpan],
+    y: f64,
+    dragged: &[Uuid],
+    context: &DropContext,
+) -> Option<GroupChange> {
+    propose_reparent(rows, spans, y, dragged, context)
+        .or_else(|| propose_promotion(rows, spans, y, dragged, context))
+        .map(GroupChange::Proposed)
+        .or_else(|| propose_nest(rows, spans, y, dragged, context))
+}
+
+/// A single top-level session dragged at `y` over the middle third of another top-level row: refused when the store
+/// refuses that nest, so the drop is not read as a reorder; `None` for any other drag.
+fn propose_nest(
+    rows: &[SidebarRow],
+    spans: &[RowSpan],
+    y: f64,
+    dragged: &[Uuid],
+    context: &DropContext,
+) -> Option<GroupChange> {
+    let [session] = *dragged else {
+        return None;
+    };
+    let index = row_at(spans, y)?;
+    let row = rows.get(index).filter(|row| !row.is_workspace())?;
+    let span = spans[index];
+    let middle = y >= span.top + span.height / 3.0 && y < span.top + span.height * 2.0 / 3.0;
+    let top_level = |id: Uuid| context.locations.contains_key(&id) && context.moves.parent(id).is_none();
+    if !middle || !top_level(session) || !top_level(row.id) {
+        return None;
+    }
+    if context.moves.can_move_companion(session, row.id).is_err() {
+        return Some(GroupChange::Refused);
+    }
+    Some(GroupChange::Proposed((
+        Proposal::Reparent {
+            session,
+            parent: row.id,
+            slot: 0,
+        },
+        Highlight::OnRow(index),
+    )))
 }
 
 /// The gap before nested companion row `companion` (at `location`) as a workspace child index: only that parent's own
@@ -887,10 +1001,139 @@ mod tests {
             propose_sessions(&rows, &spans, 35.0, &[s], &context),
             Some(moved(&[s], one, 1, Highlight::Below(1)))
         );
-        // no sibling move outside the group: on a workspace row, in the gap before a top-level row
-        for y in [5.0, 105.0, 125.0, 82.0, 22.0] {
-            assert_eq!(propose_sessions(&rows, &spans, y, &[f], &context), None, "at {y}");
+    }
+
+    fn promoted(session: Uuid, workspace: Uuid, slot: Option<usize>, highlight: Highlight) -> (Proposal, Highlight) {
+        (
+            Proposal::Promote {
+                session,
+                workspace,
+                slot,
+            },
+            highlight,
+        )
+    }
+
+    /// Upstream's `resolveCompanionPromotion`: a companion leaves its group as a top-level session on a workspace row
+    /// (appended) or in the gap before a top-level row (before it); several companions never do.
+    #[test]
+    fn a_companion_dropped_on_a_workspace_row_or_before_a_top_level_row_becomes_top_level() {
+        let (rows, spans, context, [one, two], [_, f, s, ..]) = companion_tree();
+        assert_eq!(
+            propose_sessions(&rows, &spans, 5.0, &[f], &context),
+            Some(promoted(f, one, None, Highlight::OnRow(0)))
+        );
+        assert_eq!(
+            propose_sessions(&rows, &spans, 105.0, &[f], &context),
+            Some(promoted(f, two, None, Highlight::OnRow(5)))
+        );
+        assert_eq!(
+            propose_sessions(&rows, &spans, 22.0, &[f], &context),
+            Some(promoted(f, one, Some(0), Highlight::Above(1)))
+        );
+        assert_eq!(
+            propose_sessions(&rows, &spans, 82.0, &[f], &context),
+            Some(promoted(f, one, Some(1), Highlight::Above(4)))
+        );
+        assert_eq!(
+            propose_sessions(&rows, &spans, 125.0, &[f], &context),
+            Some(promoted(f, two, Some(0), Highlight::Above(6)))
+        );
+        for y in [5.0, 22.0, 105.0] {
+            assert_eq!(propose_sessions(&rows, &spans, y, &[f, s], &context), None, "at {y}");
         }
+    }
+
+    /// Upstream's `isRootGap` in `resolveCompanionPromotion`: with the root shown (a, its companion c, then b) above
+    /// workspace one, the top quarter of one's row appends the companion to the root, the rest to one.
+    #[test]
+    fn a_companion_dropped_in_the_root_gap_becomes_a_top_level_session_of_the_root() {
+        let [root, one] = [Uuid::new_v4(), Uuid::new_v4()];
+        let [a, c, b, x] = [0; 4].map(|_| Uuid::new_v4());
+        let rows = vec![
+            grouped_row(a, root, RowGroup::Parent { expanded: true }),
+            grouped_row(c, root, RowGroup::Companion { nested: true }),
+            session_row(b, root),
+            workspace_row(one),
+            session_row(x, one),
+        ];
+        let location = |workspace, index, count| SessionLocation {
+            workspace,
+            index,
+            count,
+        };
+        let context = DropContext {
+            locations: HashMap::from([
+                (a, location(root, 0, 3)),
+                (c, location(root, 1, 3)),
+                (b, location(root, 2, 3)),
+                (x, location(one, 0, 1)),
+            ]),
+            workspaces: vec![(root, 3), (one, 1)],
+            view: DropView::Tree,
+            moves: MoveTree {
+                workspaces: vec![(root, vec![(a, None), (c, Some(a)), (b, None)]), (one, vec![(x, None)])],
+                ..MoveTree::default()
+            },
+            root: Some(root),
+            root_shown: true,
+            ..DropContext::default()
+        };
+        let spans = spans_of(rows.len());
+        assert_eq!(
+            propose_sessions(&rows, &spans, 62.0, &[c], &context),
+            Some(promoted(c, root, Some(2), Highlight::Above(3)))
+        );
+        assert_eq!(
+            propose_sessions(&rows, &spans, 70.0, &[c], &context),
+            Some(promoted(c, one, None, Highlight::OnRow(3)))
+        );
+    }
+
+    /// Upstream's `isTopLevelNestDrop`: a top-level session on the middle third of another top-level row becomes its
+    /// first companion, with its own companions; the outer thirds stay the gaps around the row.
+    #[test]
+    fn a_top_level_session_dropped_on_the_middle_of_another_top_level_row_nests() {
+        let (rows, spans, context, [one, _], [p, _, _, a, c]) = companion_tree();
+        assert_eq!(
+            propose_sessions(&rows, &spans, 90.0, &[c], &context),
+            Some(reparented(c, a, 0, Highlight::OnRow(4)))
+        );
+        assert_eq!(
+            propose_sessions(&rows, &spans, 30.0, &[a], &context),
+            Some(reparented(a, p, 0, Highlight::OnRow(1)))
+        );
+        assert_eq!(
+            propose_sessions(&rows, &spans, 90.0, &[p], &context),
+            Some(reparented(p, a, 0, Highlight::OnRow(4)))
+        );
+        assert_eq!(
+            propose_sessions(&rows, &spans, 95.0, &[c], &context),
+            Some(moved(&[c], one, 4, Highlight::Below(4))),
+            "the lower third"
+        );
+        assert!(
+            !matches!(
+                propose_sessions(&rows, &spans, 50.0, &[c], &context),
+                Some((Proposal::Reparent { .. }, _))
+            ),
+            "a companion row takes no nest"
+        );
+        assert!(
+            !matches!(
+                propose_sessions(&rows, &spans, 30.0, &[a, c], &context),
+                Some((Proposal::Reparent { .. }, _))
+            ),
+            "several sessions take no nest"
+        );
+    }
+
+    /// A nest the store refuses refuses the drop, rather than read as a reorder.
+    #[test]
+    fn a_refused_nest_proposes_nothing() {
+        let (rows, spans, mut context, _, [_, _, _, a, c]) = companion_tree();
+        context.moves.hosts.insert(a, RowHost::Unreachable);
+        assert_eq!(propose_sessions(&rows, &spans, 90.0, &[c], &context), None);
     }
 
     fn reparented(session: Uuid, parent: Uuid, slot: usize, highlight: Highlight) -> (Proposal, Highlight) {

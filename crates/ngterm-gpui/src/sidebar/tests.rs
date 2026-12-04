@@ -1481,9 +1481,10 @@ fn the_row_menus_new_companion_adds_a_sibling_under_the_parent(cx: &mut TestAppC
 }
 
 /// Upstream's `testCompanionsNestFoldAndReorderAmongSiblings`, its drag: the last companion dragged above its sibling
-/// reorders inside the group, and one dropped on another workspace stays put.
+/// reorders inside the group; and `testACompanionDroppedInATopLevelGapOrOnAWorkspaceRowBecomesTopLevelThere`: one
+/// dropped on another workspace's row becomes a top-level session there.
 #[gpui_kit::test]
-fn a_companion_drags_only_among_its_siblings(cx: &mut TestAppContext) {
+fn a_companion_reorders_among_its_siblings_and_becomes_top_level_on_a_workspace_row(cx: &mut TestAppContext) {
     let (library, srv, companions) = library_with_companions(&["a1", "a2"]);
     let (mut h, cx) = harness(cx, library, AppSettings::default());
     let one = h.store().workspaces()[0].id();
@@ -1507,11 +1508,13 @@ fn a_companion_drags_only_among_its_siblings(cx: &mut TestAppContext) {
     let at = bounds(cx, "row:a1").center();
     drag(cx, at, two);
     h.settle(cx);
+    assert_eq!(order(&h), [u, srv, companions[1]]);
+    let two = &h.store().workspaces()[1];
     assert_eq!(
-        order(&h),
-        [u, srv, companions[1], companions[0]],
-        "no workspace slot for a companion"
+        two.sessions.last().map(ngterm_core::model::Session::id),
+        Some(companions[0])
     );
+    assert_eq!(two.sessions.last().unwrap().parent_id(), None);
 }
 
 /// A moved companion keeps its id, so the list scrolls to it again under a parent far below the fold.
@@ -1863,6 +1866,35 @@ fn move_under_puts_the_companion_under_the_picked_parent(cx: &mut TestAppContext
         },
     );
     assert_eq!(h.store().session(companion).unwrap().parent_id(), Some(srv));
+    assert!(h.store().companions(u).is_empty());
+}
+
+/// Upstream's Move to on a companion row: the companion becomes a top-level session of the picked workspace, last.
+#[gpui_kit::test]
+fn move_to_on_a_companion_makes_it_top_level_in_the_picked_workspace(cx: &mut TestAppContext) {
+    let (library, _) = library();
+    let (mut h, cx) = harness(cx, library, AppSettings::default());
+    let (u, two) = (h.id_of("u", cx), h.id_of("two", cx));
+    perform(&mut h, cx, MenuAction::NewCompanion(u));
+    let companion = h.store().companions(u)[0].id();
+
+    perform(
+        &mut h,
+        cx,
+        MenuAction::Promote {
+            session: companion,
+            workspace: two,
+        },
+    );
+    assert_eq!(h.store().session(companion).unwrap().parent_id(), None);
+    let last = h
+        .store()
+        .workspace(two)
+        .unwrap()
+        .sessions
+        .last()
+        .map(ngterm_core::model::Session::id);
+    assert_eq!(last, Some(companion));
     assert!(h.store().companions(u).is_empty());
 }
 
