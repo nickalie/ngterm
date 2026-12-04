@@ -188,3 +188,20 @@ fn anything_but_a_session_link_only_raises_the_window() {
         ]
     );
 }
+
+#[test]
+fn a_quitting_app_takes_no_link_and_a_detached_loop_arms_no_retry() {
+    let mut f = Fixture::new();
+    let now = Instant::now();
+    assert!(!f.state.drain_session_link(&|_| true, now), "nothing is pending");
+    f.state.poster = crate::state::detached_poster();
+    f.state
+        .session_link_opened(&Fixture::link(Uuid::new_v4()), Activation::default(), false, now);
+    assert!(!f.state.drain_session_link(&|_| true, now));
+    assert!(f.state.session_link_pending(), "it waits for the next landing instead");
+    assert_eq!(f.fire_retries(), 0);
+    f.state.quitting = true;
+    f.state
+        .session_link_opened(&Fixture::link(f.first), Fixture::token("q"), false, now);
+    assert!(f.state.take_frontend_work().activations.is_empty());
+}
