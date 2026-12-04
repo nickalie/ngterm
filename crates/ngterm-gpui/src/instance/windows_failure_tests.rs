@@ -72,7 +72,7 @@ fn a_refused_foreground_handoff_still_delivers_the_launch_directory() {
     assert!(line.ends_with('\n'));
     assert_eq!(
         serde_json::from_str::<serde_json::Value>(&line).unwrap(),
-        serde_json::json!({"cwd": dir.path().to_string_lossy()})
+        serde_json::json!({"cwd": dir.path().to_string_lossy(), "link": null})
     );
 }
 
