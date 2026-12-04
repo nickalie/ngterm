@@ -47,6 +47,7 @@ PANEL_SLACK = 8.0
 # a file large enough that its copy is still going when the test stops the origin's receiver
 BIG_BYTES = 64 * 1024 * 1024
 RECEIVE_WORDS = ("paste", "receive")
+HELD = "Process exited. Press any key"
 
 
 # Not a skipif marker: those run before `requires`, and `--must-pass` excuses only a skip for a lacking capability.
@@ -130,7 +131,7 @@ def test_a_pane_holding_its_exit_takes_a_paste(launch, tmp_path):
     spaced, _ = _files(tmp_path)
     held = assert_ok(ctl.request("session.new", command="echo held-output; sleep 1", wait=True))["id"]
     ctl.wait_mounted(held, "left")
-    ctl.wait_text(held, r"Process exited\. Press any key")
+    ctl.wait_text(held, re.escape(HELD))
     with _clipboard(ctl, tmp_path, {URI_LIST: uri_list([spaced])}):
         assert_ok(ctl.request("session.paste", held))
 
@@ -141,17 +142,17 @@ def test_a_pane_holding_its_exit_takes_a_paste(launch, tmp_path):
     reason="the test's clipboard owner would replace the clipboard the desktop shares with the user's session",
 )
 def test_a_pane_under_a_finished_overlay_takes_a_paste(launch, tmp_path):
-    """Upstream's pasteRefusal holds only while another machine leads the pane: a finished overlay takes the paste."""
+    """Upstream's pasteRefusal holds only while another machine leads the pane: a finished overlay that holds its exit
+    on screen takes the paste into the pane under it, and stays."""
     ctl = launch()
     spaced, _ = _files(tmp_path)
     sid = _shell(ctl)
-    assert_ok(ctl.request("session.overlay.open", sid, command="echo overlay-done"))
-    ctl.wait_response(
-        "session.overlay.result", sid, lambda response: response.ok and response.result.get("exitCode") == 0
-    )
+    assert_ok(ctl.request("session.overlay.open", sid, command="echo overlay-done", wait=True))
+    ctl.wait_response("session.overlay.text", sid, lambda response: response.ok and HELD in response.result["text"])
     with _clipboard(ctl, tmp_path, {URI_LIST: uri_list([spaced])}):
         assert_ok(ctl.request("session.paste", sid))
         ctl.wait_text(sid, re.escape(_escaped(spaced)))
+    assert find_session(ctl.tree(), sid)["overlay"] is True
 
 
 def _staged_pngs(ctl):
@@ -174,12 +175,12 @@ def test_an_image_an_image_viewer_copied_pastes_the_path_of_a_staged_png(launch,
         staged = _staged_pngs(ctl)
         assert len(staged) == 1, f"the reply came before the PNG was staged: {staged}"
         assert staged[0].read_bytes() == image
-        ctl.wait_text(sid, re.escape(staged[0].name))
+        ctl.wait_text(sid, re.escape(str(staged[0])))
         ui.press("ctrl+u")
         ui.press("ctrl+shift+v")
         second = wait_until(lambda: [p for p in _staged_pngs(ctl) if p not in staged] or None)
         assert second[0].read_bytes() == image
-        ctl.wait_text(sid, re.escape(second[0].name))
+        ctl.wait_text(sid, re.escape(str(second[0])))
 
 
 # -- into a pane attached from another machine
