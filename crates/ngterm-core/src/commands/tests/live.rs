@@ -1113,6 +1113,11 @@ fn a_key_on_a_reconnecting_cover_queues_the_claim() {
         !live.fixture.core.take_pane_lead(live.session, &token),
         "an uncovered pane"
     );
+    assert!(
+        !live.fixture.core.retry_pane_reconnect(&token),
+        "not waiting to reconnect"
+    );
+    assert!(!live.fixture.core.retry_pane_reconnect("not-a-pane"));
 }
 
 #[test]

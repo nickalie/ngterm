@@ -929,6 +929,28 @@ fn live_core_on(library: WindowLibrary, resources: &Path, host: Arc<dyn SessionH
     core
 }
 
+/// The attachment nonce of the first live launch.
+fn first_live_nonce(h: &Harness<'_>) -> String {
+    let launches = h.launches.lock().unwrap();
+    launches
+        .iter()
+        .find_map(|launch| {
+            launch
+                .env
+                .iter()
+                .find(|(key, _)| key == "NGTERM_LIVE_MANAGED")
+                .map(|(_, value)| value.clone())
+        })
+        .expect("a live launch carries its attachment")
+}
+
+/// The title of the lead cover over the pane carrying `token`.
+fn cover_title(h: &Harness<'_>, session: Uuid, token: &str) -> Option<&'static str> {
+    h.deck.read_with(h.cx, |deck, _| {
+        deck.page(session)?.cover(token)?.cover.as_ref().map(|lead| lead.title)
+    })
+}
+
 /// A live pane another client leads, covered and holding its keys: its harness, session, token and terminal.
 fn covered_live_pane<'a>(cx: &'a mut TestAppContext, resources: &Path) -> (Harness<'a>, Uuid, String, Rc<Shared>) {
     let mut library = WindowLibrary::seeded("/home/u");
@@ -941,21 +963,7 @@ fn covered_live_pane<'a>(cx: &'a mut TestAppContext, resources: &Path) -> (Harne
     let mut h = harness(cx, live_core(library, resources), window);
     h.until("the live pane to start", |h| h.realized(session, StatusPane::Left));
     let token = h.token(session, StatusPane::Left);
-    let nonce = {
-        let launches = h.launches.lock().unwrap();
-        let first = launches
-            .iter()
-            .find(|launch| launch.env.iter().any(|(key, _)| key == "NGTERM_LIVE_MANAGED"));
-        first
-            .and_then(|launch| {
-                launch
-                    .env
-                    .iter()
-                    .find(|(key, _)| key == "NGTERM_LIVE_MANAGED")
-                    .map(|(_, value)| value.clone())
-            })
-            .expect("a live launch carries its attachment")
-    };
+    let nonce = first_live_nonce(&h);
     let shared = h.shared(session, &token);
     assert!(shared.is_live(), "the seed made the terminal a live client");
     assert!(!shared.holds_keys());
@@ -971,7 +979,6 @@ fn covered_live_pane<'a>(cx: &'a mut TestAppContext, resources: &Path) -> (Harne
     assert_eq!(cover.cover.map(|lead| lead.title), Some("In use from another machine"));
     assert!(cover.holds_keys && shared.holds_keys() && shared.lead_covered());
     assert!(h.focused(session, &token));
-
     (h, session, token, shared)
 }
 
@@ -979,6 +986,9 @@ fn covered_live_pane<'a>(cx: &'a mut TestAppContext, resources: &Path) -> (Harne
 fn a_key_press_on_a_covered_pane_takes_it_over_in_a_fresh_terminal(cx: &mut TestAppContext) {
     let resources = live_resources();
     let (mut h, session, token, shared) = covered_live_pane(cx, resources.path());
+    let clicks = super::cover_clicks(h.state.poster(), session, &token);
+    // a click on the reconnect panel only retries, and a pane not waiting has nothing to retry
+    click_asks_nothing(&mut h, &clicks.retry);
     // a key press takes the pane over: the core asks for a fresh attach with the claim, which replaces the terminal
     h.cx.simulate_keystrokes("a");
     h.turn();
@@ -1010,14 +1020,20 @@ fn a_key_press_on_a_covered_pane_takes_it_over_in_a_fresh_terminal(cx: &mut Test
     assert_eq!(h.token(session, StatusPane::Left), token, "with the pane's own token");
     h.until("the fresh terminal to start", |h| h.realized(session, StatusPane::Left));
     assert!(fresh.is_live());
-    let cover = h
-        .deck
-        .read_with(h.cx, |deck, _| deck.page(session).unwrap().cover(&token).cloned());
     assert_eq!(
-        cover.and_then(|cover| cover.cover).map(|lead| lead.title),
+        cover_title(&h, session, &token),
         Some("Taking over…"),
         "covered until the fresh attach reports"
     );
+    // a click on the cover asks for what a key asks for: nothing more while a takeover is on its way
+    click_asks_nothing(&mut h, &clicks.take);
+}
+
+/// Runs a cover click and asserts it asked the core for no fresh attach.
+fn click_asks_nothing(h: &mut Harness<'_>, click: &pane_lead::Retry) {
+    h.cx.update(|window, cx| click(window, cx));
+    h.turn();
+    assert!(h.state.core.take_pane_replacements().is_empty());
 }
 
 /// Runs `paste` on a pane another client leads: the covered text shows over the row, and the lead stays with the
