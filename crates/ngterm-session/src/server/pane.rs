@@ -1409,26 +1409,38 @@ fn held(command: ngterm_pty::Command, runner: &Path) -> ngterm_pty::Command {
 
 /// Let a held program run at its `bound` when no other client led by then.
 fn start_hold_bound(id: u64, name: &str, core: &Arc<Core>, bound: Duration) {
+    keep_hold_bound(name, core, bound, |wait| {
+        std::thread::Builder::new()
+            .name(format!("live-{id}-hold"))
+            .spawn(wait)
+            .map(drop)
+    });
+}
+
+/// [`start_hold_bound`] with the thread that waits for the bound started by `start`; one that cannot start lets the
+/// program run at once.
+fn keep_hold_bound(
+    name: &str,
+    core: &Arc<Core>,
+    bound: Duration,
+    start: impl FnOnce(Box<dyn FnOnce() + Send>) -> io::Result<()>,
+) {
     let waiting = Arc::clone(core);
-    let fallback = name.to_owned();
-    let name = name.to_owned();
-    let started = std::thread::Builder::new()
-        .name(format!("live-{id}-hold"))
-        .spawn(move || {
-            let (mut state, _) = waiting.wait_until(bound, |state| state.held.is_none());
-            let due = state.held.take();
-            drop(state);
-            if let Some(held) = due {
-                tracing::debug!(session = %name, "a held live program runs at its bound");
-                held.release(&name);
-            }
-        });
+    let owner = name.to_owned();
+    let started = start(Box::new(move || {
+        let (mut state, _) = waiting.wait_until(bound, |state| state.held.is_none());
+        let due = state.held.take();
+        drop(state);
+        if let Some(held) = due {
+            tracing::debug!(session = %owner, "a held live program runs at its bound");
+            held.release(&owner);
+        }
+    }));
     if let Err(err) = started {
-        // no bound to wait for: the program runs now
         tracing::warn!(%err, "a held live program's bound could not be kept");
         let due = core.lock().held.take();
         if let Some(held) = due {
-            held.release(&fallback);
+            held.release(name);
         }
     }
 }
@@ -1945,6 +1957,73 @@ mod tests {
         let mut config = PaneConfig::new("unit", "unit", spec, GridSize { cols: 80, rows: 24 });
         config.metadata = metadata;
         new_core(&config, config.size, None).unwrap()
+    }
+
+    const HELD_PATIENCE: Duration = Duration::from_secs(60);
+    /// A bound no test waits for.
+    pub(super) const NO_BOUND: Duration = Duration::from_secs(3600);
+
+    /// A pane whose program writes `ran` into `dir`'s `marker` once let run, held until another client leads or
+    /// `bound` passes. On Unix a script that waits on the gate as `ngterm-session held` does stands in for the runner.
+    pub(super) fn held_pane(dir: &Path, bound: Duration) -> (Pane, Attached, PathBuf) {
+        let marker = dir.join("marker");
+        let argv = if cfg!(windows) {
+            vec![
+                "cmd.exe".to_owned(),
+                "/d".to_owned(),
+                "/c".to_owned(),
+                format!("echo ran> \"{}\"", marker.display()),
+            ]
+        } else {
+            vec![
+                "/bin/sh".to_owned(),
+                "-c".to_owned(),
+                format!("echo ran > '{}'", marker.display()),
+            ]
+        };
+        let spec = SessionSpec {
+            argv,
+            env: std::env::vars().filter(|(key, _)| key == "PATH").collect(),
+            cwd: None,
+            tracked_env: Vec::new(),
+            hold: Some(bound),
+        };
+        let mut config = PaneConfig::new("held", dir, spec, GridSize { cols: 80, rows: 24 });
+        // `/bin/sh held -- <program>...` reads the script `held` from the working directory: no executable written,
+        // which another test's fork could keep busy
+        config.held_runner = PathBuf::from("/bin/sh");
+        config.spec.cwd = Some(dir.display().to_string());
+        let runner = format!(
+            "shift\nx=$(head -c1 <&\"${gate}\" | od -An -c | tr -d ' \\n')\n[ -n \"$x\" ] || exit 1\nexec \"$@\"\n",
+            gate = ngterm_pty::GATE_VARIABLE,
+        );
+        std::fs::write(dir.join(crate::server::held::COMMAND), runner).unwrap();
+        let (pane, creator) = Pane::spawn(config).unwrap();
+        (pane, creator, marker)
+    }
+
+    /// Whether the program of [`held_pane`] wrote its marker within `within`.
+    pub(super) fn held_ran(marker: &Path, within: Duration) -> bool {
+        let deadline = Instant::now() + within;
+        loop {
+            if std::fs::read_to_string(marker).is_ok_and(|text| text.trim_end() == "ran") {
+                return true;
+            }
+            if Instant::now() >= deadline {
+                return false;
+            }
+            std::thread::sleep(Duration::from_millis(20));
+        }
+    }
+
+    #[test]
+    fn a_held_program_runs_at_once_when_its_bound_cannot_be_kept() {
+        let dir = tempfile::tempdir().unwrap();
+        let (pane, _creator, marker) = held_pane(dir.path(), NO_BOUND);
+        assert!(!held_ran(&marker, Duration::from_millis(500)), "ran while held");
+        keep_hold_bound("held", &pane.core, NO_BOUND, |_| Err(io::Error::other("no thread")));
+        assert!(held_ran(&marker, HELD_PATIENCE), "never ran");
+        assert!(pane.kill(true).unwrap());
     }
 
     #[test]

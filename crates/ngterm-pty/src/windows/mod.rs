@@ -552,12 +552,12 @@ fn join_and_resume(
     thread: &OwnedHandle,
     job: &OwnedHandle,
 ) -> io::Result<Box<dyn portable_pty::Child + Send + Sync>> {
-    // SAFETY: resumes the main thread of a child started suspended, whose handle `thread` owns.
-    join_then(
-        child,
-        job,
-        || unsafe { ResumeThread(thread.as_raw_handle()) } != u32::MAX,
-    )
+    let resume = || {
+        // SAFETY: resumes the main thread of a child started suspended, whose handle `thread` owns.
+        let suspended = unsafe { ResumeThread(thread.as_raw_handle()) };
+        suspended != u32::MAX
+    };
+    join_then(child, job, resume)
 }
 
 /// Assign a child started suspended to `job`, then run `then`; a child that cannot join, or whose `then` fails, is

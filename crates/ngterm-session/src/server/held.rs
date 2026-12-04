@@ -4,17 +4,15 @@
 //! variable. A gate that closes unreleased (the session ended meanwhile) ends it with status 1, the program never run.
 //! Windows has no runner: the gate holds the program's own main thread.
 
-use std::ffi::OsString;
-use std::process::ExitCode;
-
 /// The runner's command.
 pub const COMMAND: &str = "held";
 
 /// Run the held program `argv` once the gate lets it; returns only when it does not run.
 #[cfg(unix)]
 #[must_use]
-pub fn run(argv: &[OsString]) -> ExitCode {
+pub fn run(argv: &[std::ffi::OsString]) -> std::process::ExitCode {
     use std::os::unix::process::CommandExt as _;
+    use std::process::ExitCode;
 
     let Some((program, arguments)) = argv.split_first() else {
         eprintln!("ngterm-session: {COMMAND} needs a program to run");

@@ -948,6 +948,21 @@ mod tests {
         assert!(pane.kill(true).unwrap());
     }
 
+    /// The gate of a held program stays in this server: a freeze lets the program run before its pane moves.
+    #[test]
+    fn a_frozen_pane_lets_its_held_program_run() {
+        let dir = tempfile::tempdir().unwrap();
+        let (pane, _creator, marker) = super::super::tests::held_pane(dir.path(), super::super::tests::NO_BOUND);
+        assert!(
+            !super::super::tests::held_ran(&marker, Duration::from_millis(500)),
+            "ran while held"
+        );
+        assert!(pane.freeze());
+        assert!(super::super::tests::held_ran(&marker, PATIENCE), "never ran");
+        pane.thaw();
+        assert!(pane.kill(true).unwrap());
+    }
+
     #[test]
     fn an_ended_pane_is_not_frozen() {
         let namespace = tempfile::tempdir().unwrap();

@@ -650,6 +650,29 @@ server left from an earlier macOS login:
   `0005-detached-create` has nothing to port: a session is created by an attach request with no terminal through
   the client library, and its exit comes in the attach stream, not in an exit file.
 
+### The held program (upstream v0.44.1, #1083)
+
+Upstream's zmx patch `0013-hold-until-attach` holds a Live pane's program before it runs until the first leading
+terminal attaches, 5 s for a local pane and 30 s on agterm-server, so that a program's first terminal queries (OSC
+10/11, the cursor position) get the attached terminal's answers. This build holds only on `ngterm-headless`:
+
+- A local Live pane has no hold. The pane's own attach request creates its session, with the pane's terminal facts
+  and size, so the program starts at that size with the terminal's answers already known; upstream's 5 s local hold
+  has no cause here.
+- The hold is an option of `ngterm-session`'s create (`SessionSpec.hold`, protocol 7). `ngterm-headless` sets it to
+  30 s for the panes created with `--attach-pending`. The program runs when a client other than its creator leads the
+  session, after that client's size is applied, or at the bound. A kill or an end while held never runs it. An update
+  handoff lets it run before its pane moves to the replacement server. A plain login shell is never held.
+- On macOS and Linux the program starts as `ngterm-session held -- <program> <argument>...`, which waits on its gate
+  and then runs the program in its own place; the tree, restore capture, restart and Duplicate as Companion read that
+  process as no foreground, as upstream reads its held daemon.
+- On Windows the program's own main thread stays suspended until the release, so the process table shows the
+  program itself, and a held pane on a Windows `ngterm-headless` reads its program as the foreground until it runs.
+  This is an open gap: the foreground comes from the OS process table, not from the session server, so a fix needs a
+  held flag carried from the server to that read.
+- `0005`'s setsid acknowledgement has nothing to port, as `0005-detached-create` has not: no session is created
+  detached ([The session host](#the-session-host-upstream-v0421-and-v0422)).
+
 ## Other strings of the build's own
 
 Outside the `live` group, where the build does a thing differently from upstream and upstream's text would name what
