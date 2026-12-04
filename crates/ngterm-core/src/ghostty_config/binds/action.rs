@@ -340,17 +340,32 @@ impl Action {
         matches!(self, Self::CloseSurface | Self::CloseWindow | Self::CloseTab(_))
     }
 
-    /// Whether `performBindingAction` performs it on every terminal: `ignore`, the font size actions and the bytes
-    /// `csi:`, `esc:` and `text:` write. A `performable:` binding with one of them never lets its key through.
+    /// Whether `performBindingAction` and a frontend perform it on every terminal: `ignore`, `end_key_sequence`,
+    /// `reset`, `select_all`, the font size, scroll and toggle actions, `text:` (also when it does not decode) and the
+    /// `csi:` and `esc:` bytes. A `performable:` binding with one of them never lets its key through.
     #[must_use]
     pub fn always_performs(&self) -> bool {
         matches!(
             self,
             Self::Ignore
+                | Self::EndKeySequence
+                | Self::Reset
+                | Self::SelectAll
                 | Self::IncreaseFontSize(_)
                 | Self::DecreaseFontSize(_)
                 | Self::ResetFontSize
                 | Self::SetFontSize(_)
+                | Self::ScrollToTop
+                | Self::ScrollToBottom
+                | Self::ScrollToRow(_)
+                | Self::ScrollPageUp
+                | Self::ScrollPageDown
+                | Self::ScrollPageFractional(_)
+                | Self::ScrollPageLines(_)
+                | Self::JumpToPrompt(_)
+                | Self::ToggleMouseReporting
+                | Self::ToggleReadonly
+                | Self::Text(_)
         ) || self.pty_bytes().is_some()
     }
 

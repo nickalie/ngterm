@@ -207,6 +207,11 @@ impl Performer for Actions<'_> {
             }
             return true;
         }
+        if let Action::Text(text) = action {
+            // as Ghostty: text that does not decode writes nothing and still counts as performed
+            tracing::warn!(target: "ngterm::surface", text, "a text binding does not decode");
+            return true;
+        }
         self.font(action)
             .or_else(|| self.search(&pane, action))
             .or_else(|| self.clipboard(&pane, action))

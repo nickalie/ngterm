@@ -1055,29 +1055,39 @@ fn a_release_reads_no_binding() {
     assert_eq!(Keyboard::default().binding(&binds, &release(&paste)), None);
 }
 
-/// A binding that can send its key on to the encoder, the same that [`Keyboard::handle`] answers `Encode` for after
-/// it fires.
+/// A binding that can send its key on to the encoder: the same that [`Keyboard::handle`] answers `Encode` for on a
+/// performer that performs only the actions that always perform.
 #[test]
 fn a_binding_may_encode_its_key_when_it_does_not_consume_it_or_performs_nothing() {
-    let cases = [
-        ("ctrl+v=text:x", false),
-        ("unconsumed:ctrl+v=text:x", true),
-        ("performable:ctrl+v=copy_to_clipboard", true),
-        ("unconsumed:ctrl+v=ignore", false),
-        ("unconsumed:ctrl+v=close_surface", true),
-        ("performable:ctrl+v=ignore", false),
-        ("performable:ctrl+v=text:x", false),
-        ("performable:ctrl+v=increase_font_size:1", false),
-        ("performable:ctrl+v=reset_font_size", false),
-        ("all:unconsumed:ctrl+v=text:x", false),
-        ("global:performable:ctrl+v=text:x", false),
+    let cases: [(&[&str], bool); 17] = [
+        (&["ctrl+v=text:x"][..], false),
+        (&["unconsumed:ctrl+v=text:x"][..], true),
+        (&["performable:ctrl+v=copy_to_clipboard"][..], true),
+        (&["unconsumed:ctrl+v=ignore"][..], false),
+        (&["unconsumed:ctrl+v=close_surface"][..], true),
+        (&["unconsumed:ctrl+v=text:x", "chain=close_surface"], false),
+        (&["performable:ctrl+v=ignore"][..], false),
+        (&["performable:ctrl+v=text:x"][..], false),
+        (&["performable:ctrl+v=increase_font_size:1"][..], false),
+        (&["performable:ctrl+v=reset_font_size"][..], false),
+        (&["performable:ctrl+v=scroll_to_bottom"][..], false),
+        (&["performable:ctrl+v=end_key_sequence"][..], false),
+        (&["performable:ctrl+v=text:\\q"][..], false),
+        (&["performable:unconsumed:ctrl+v=text:x"][..], true),
+        (&["performable:unconsumed:ctrl+v=ignore"][..], false),
+        (&["all:unconsumed:ctrl+v=text:x"][..], false),
+        (&["global:performable:ctrl+v=text:x"][..], false),
     ];
-    for (line, encodes) in cases {
-        let binds = with_lines(&[line]);
-        let Some(Entry::Leaf(leaf)) = Keyboard::default().binding(&binds, &latin('v', Mods::CTRL)) else {
-            panic!("{line}: no binding");
+    for (lines, encodes) in cases {
+        let binds = with_lines(lines);
+        let ctrl_v = latin('v', Mods::CTRL);
+        let Some(Entry::Leaf(leaf)) = Keyboard::default().binding(&binds, &ctrl_v) else {
+            panic!("{lines:?}: no binding");
         };
-        assert_eq!(leaf.may_encode(), encodes, "{line}");
+        assert_eq!(leaf.may_encode(), encodes, "{lines:?}");
+        let mut terminal = Terminal::new(Action::always_performs);
+        let effect = Keyboard::default().handle(&binds, &ctrl_v, &mut terminal).effect;
+        assert_eq!(effect == KeyEffect::Encode, encodes, "{lines:?}: {effect:?}");
     }
 }
 

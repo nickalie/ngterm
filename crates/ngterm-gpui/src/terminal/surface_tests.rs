@@ -172,6 +172,17 @@ fn every_selection_adjustment_keeps_its_direction() {
     }
 }
 
+/// As Ghostty: `text:` that does not decode writes nothing and still counts as performed.
+#[gpui_kit::test]
+#[cfg_attr(windows, ignore = "drives its pane with a POSIX sh script")]
+fn a_text_action_that_does_not_decode_writes_nothing_and_performs(cx: &mut TestAppContext) {
+    let mut f = Fixture::new(cx, "stty raw -echo; printf 'ready'; exec cat -v", "");
+    f.wait("ready");
+    assert!(f.perform("text:\\q"));
+    assert!(f.perform("text:ok"));
+    f.wait("readyok");
+}
+
 #[gpui_kit::test]
 #[cfg_attr(windows, ignore = "drives its pane with a POSIX sh script")]
 fn scroll_actions_move_by_rows_pages_and_truncated_fractions(cx: &mut TestAppContext) {

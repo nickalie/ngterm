@@ -134,18 +134,19 @@ pub struct Leaf {
 }
 
 impl Leaf {
-    /// Whether firing the binding can send its key on to the encoder: a `performable:` binding with no action that
-    /// always performs, or one that does not consume its key and does not ignore it. A close action counts as one that
-    /// can fail to perform, because a frontend can leave it to its window.
+    /// Whether [`super::Keyboard::handle`] can send the binding's key on to the encoder on some performer: when no
+    /// action always performs, a `performable:` or `unconsumed:` binding; otherwise an `unconsumed:` one that neither
+    /// closes nor ignores.
     #[must_use]
     pub fn may_encode(&self) -> bool {
         if self.flags.intersects(BindFlags::ALL | BindFlags::GLOBAL) {
             return false;
         }
-        if self.flags.contains(BindFlags::PERFORMABLE) {
-            return !self.actions.iter().any(Action::always_performs);
+        let consumed = self.flags.contains(BindFlags::CONSUMED);
+        if !self.actions.iter().any(Action::always_performs) {
+            return self.flags.contains(BindFlags::PERFORMABLE) || !consumed;
         }
-        !self.flags.contains(BindFlags::CONSUMED) && !self.actions.contains(&Action::Ignore)
+        !consumed && !self.actions.iter().any(Action::closes) && !self.actions.contains(&Action::Ignore)
     }
 }
 
