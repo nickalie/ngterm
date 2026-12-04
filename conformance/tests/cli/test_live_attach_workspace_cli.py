@@ -113,12 +113,14 @@ def test_an_attach_lands_in_the_named_workspace_created_only_when_asked(adapter,
             viewer.request("workspace.delete", workspace["id"])
 
 
-def _served(origin: Ctl, name: str, parent: str | None = None) -> str:
-    """A session the origin runs and lists for viewers: top-level, or a companion of `parent`."""
+def _served(origin: Ctl, sids: list[str], name: str, parent: str | None = None) -> str:
+    """A session the origin runs and lists for viewers: top-level, or a companion of `parent`. Its id goes into `sids`
+    before the waits, so the caller's cleanup closes it when a wait fails."""
     if parent is None:
         sid = assert_ok(origin.request("session.new", name=name, noSelect=True))["id"]
     else:
         sid = assert_ok(origin.request("session.companion.new", parent, name=name, noSelect=True))["id"]
+    sids.append(sid)
     origin.wait_mounted(sid, "left")
     origin.wait_response(
         origin.vocabulary.command("live.tree"), None,
@@ -163,8 +165,8 @@ def test_an_attach_lands_in_the_workspace_an_id_or_root_names(adapter, remote_or
         named = assert_ok(viewer.request("workspace.new", name="attach-by-id"))["id"]
         target = assert_ok(viewer.request("workspace.new", name="attach-current"))["id"]
         assert next(node for node in workspaces(viewer.tree()) if node["id"] == target).get("active") is True
-        sids.append(_served(origin, "attach-by-id"))
-        sids.append(_served(origin, "attach-root"))
+        _served(origin, sids, "attach-by-id")
+        _served(origin, sids, "attach-root")
 
         by_id = _attached(cli, remote_origin.host, sids[0], "--workspace", named[:8])
         tree = viewer.wait_tree(lambda tree: _workspace_of(tree, by_id))
@@ -192,10 +194,8 @@ def test_a_group_lands_in_the_named_workspace_and_a_late_companion_joins_it(adap
     name, unused = "attach-group-named", "attach-never-made"
     sids: list[str] = []
     try:
-        parent = _served(origin, "attach-group-parent")
-        sids.append(parent)
-        member = _served(origin, "attach-group-member", parent)
-        sids.append(member)
+        parent = _served(origin, sids, "attach-group-parent")
+        member = _served(origin, sids, "attach-group-member", parent)
         row = _attached(
             cli, remote_origin.host, parent, "--companions", "--workspace-name", name, "--create-workspace"
         )
@@ -207,8 +207,7 @@ def test_a_group_lands_in_the_named_workspace_and_a_late_companion_joins_it(adap
         assert shown[parent]["id"] == row
         assert shown[member]["parent"] == row
 
-        late = _served(origin, "attach-group-late", parent)
-        sids.append(late)
+        late = _served(origin, sids, "attach-group-late", parent)
         joined = _attached(cli, remote_origin.host, late, "--workspace-name", unused, "--create-workspace")
         tree = viewer.wait_tree(lambda tree: _workspace_of(tree, joined))
         assert _workspace_of(tree, joined)["name"] == name
@@ -231,8 +230,7 @@ def test_a_shown_session_answers_with_its_row_and_adds_no_workspace(adapter, rem
     name, unused = "attach-shown-named", "attach-shown-never-made"
     sids: list[str] = []
     try:
-        sid = _served(origin, "attach-shown")
-        sids.append(sid)
+        sid = _served(origin, sids, "attach-shown")
         row = _attached(cli, remote_origin.host, sid, "--workspace-name", name, "--create-workspace")
         viewer.wait_tree(lambda tree: _workspace_of(tree, row))
 
