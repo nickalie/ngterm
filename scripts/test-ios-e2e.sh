@@ -33,8 +33,8 @@
 #   --device   the pinned simulator (default: phone)
 #   --seed-pages  the instance starts with page sessions (above); CatalogOnAMachineTests sets it, and runs alone, since
 #                 it stops the instance and ends its session server
-#   TEST: a class or Class/method of NgTermUITests (default: LogsOnAMachineTests), each run on its own after a fresh
-#   install. MOBILE_E2E_WORK_ROOT overrides where the scratch directory is made (default: cargo's target dir, or
+#   TEST: a class or Class/method of NgTermUITests (default: LogsOnAMachineTests); a class stands for each of its
+#   test methods, in source order, and each method runs on its own after a fresh install. MOBILE_E2E_WORK_ROOT overrides where the scratch directory is made (default: cargo's target dir, or
 #   $TMPDIR or /tmp when the private control socket under it would be too long); one too long is refused at the start.
 set -euo pipefail
 
@@ -88,6 +88,23 @@ for test in "${TESTS[@]}"; do
     SEED_PAGES=1
   fi
 done
+# a class stands for each of its test methods, in source order, so that each starts from a fresh install of its own:
+# one xcodebuild for the whole class would run its second method on the state the first left
+EXPANDED=()
+for test in "${TESTS[@]}"; do
+  source_file="$NATIVE_ROOT/mobile/ios/NgTermUITests/$test.swift"
+  if [[ "$test" == */* || ! -f "$source_file" ]]; then
+    EXPANDED+=("$test")
+    continue
+  fi
+  methods=()
+  while IFS= read -r method; do
+    methods+=("$test/$method")
+  done < <(sed -nE 's/^[[:space:]]*(internal[[:space:]]+)?func[[:space:]]+(test[A-Za-z0-9_]*)[[:space:]]*\(.*/\2/p' "$source_file")
+  ((${#methods[@]})) || die "scripts/test-ios-e2e.sh: $test has no test method"
+  EXPANDED+=("${methods[@]}")
+done
+TESTS=("${EXPANDED[@]}")
 [[ "$(uname -s)" == Darwin ]] || die "scripts/test-ios-e2e.sh: the iOS e2e test runs on macOS (Xcode)"
 # the evidence directory is made and resolved now, before anything starts and before the cd below
 if [[ -n "$EVIDENCE" ]]; then

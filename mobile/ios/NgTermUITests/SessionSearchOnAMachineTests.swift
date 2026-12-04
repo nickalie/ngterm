@@ -5,10 +5,10 @@ import XCTest
 /// From a fresh install a person imports their key, adds the machine and opens a named session. In its shell they
 /// make companions of it (one in another folder and working, one with a context, one waiting, one done) and other
 /// sessions, with ngtermctl. On the machine's sessions the search finds a session by its name, folder, context and the
-/// status word its row shows (not the origin's name for the status), keeps a matching companion's parent over it and
-/// says when nothing matches; the chevron collapses the companions, and the choice stays after the app starts again.
-/// In the machines' column (a phone's Sessions page) the attached sessions take the same search and the same collapse,
-/// and a collapse made there shows on the machine's sessions too.
+/// status word its row shows (the origin's names for the statuses find none), keeps a matching companion's parent over
+/// it and says when nothing matches; the chevron collapses the companions, and the choice stays after the app starts
+/// again. In the machines' column (a phone's Sessions page) the attached sessions take the same search and the same
+/// collapse, and a collapse made there shows on the machine's sessions too.
 ///
 /// The machine is a private `ngterm-headless` behind a private `sshd`, which `scripts/test-ios-e2e.sh` starts. Without
 /// a machine the test is skipped.
@@ -229,8 +229,12 @@ internal final class SessionSearchOnAMachineTests: XCTestCase {
             }
             shot("02-status-\(word)")
         }
-        SessionLists.search("blocked", column: false, in: app)
-        FakeApp.expect(app.descendants(matching: .any)["sessions-no-match"].firstMatch, "no session for blocked")
+        for wireName in ["active", "blocked", "completed"] {
+            SessionLists.search(wireName, column: false, in: app)
+            let noMatch = app.descendants(matching: .any)["sessions-no-match"].firstMatch
+            FakeApp.expect(noMatch, "no session for \(wireName)")
+            shot("02-status-wire-\(wireName)")
+        }
     }
 
     @MainActor
