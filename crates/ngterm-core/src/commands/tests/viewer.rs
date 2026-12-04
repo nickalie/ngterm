@@ -1764,6 +1764,9 @@ fn a_lost_link_waits_probes_with_backoff_and_attaches_the_pane_again() {
     );
     assert!(viewer.fixture.core.take_pane_replacements().is_empty());
     *viewer.runner.probe_status.lock().unwrap() = 0;
+    cover_the_waiting_pane(&mut viewer.fixture.core, &token);
+    // a click on the reconnect panel retries too
+    assert!(viewer.fixture.core.retry_pane_reconnect(&token));
     // a key press on the waiting pane retries now rather than after the backoff
     assert!(viewer.fixture.core.take_pane_lead(session, &token));
     probe(&mut viewer, Duration::ZERO);
@@ -1778,6 +1781,23 @@ fn a_lost_link_waits_probes_with_backoff_and_attaches_the_pane_again() {
         "a reconnect never claims the lead"
     );
     assert!(!viewer.fixture.core.reconnect_waiting(&token));
+    assert!(!viewer.fixture.core.retry_pane_reconnect(&token), "nothing to retry");
+}
+
+/// A lead cover still up over a pane waiting to reconnect offers no takeover: its key or click retries (upstream's
+/// #1100).
+fn cover_the_waiting_pane(core: &mut crate::Core, token: &str) {
+    let pane = Uuid::parse_str(token).unwrap();
+    let attachment = crate::live::lead::LeadAttachment::new(false);
+    let follower = crate::live::lead::LeadNotice {
+        nonce: attachment.nonce.clone(),
+        role: crate::live::lead::LeadRole::Follower,
+        generation: 1,
+    };
+    core.live.leads.begin(pane, attachment, false);
+    core.live.leads.apply(pane, &follower);
+    let cover = core.pane_lead_cover(token).expect("covered");
+    assert!(!cover.offers_takeover, "{cover:?}");
 }
 
 /// Runs the due probes until none is left running.

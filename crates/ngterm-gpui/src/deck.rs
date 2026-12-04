@@ -1321,10 +1321,10 @@ impl Deck {
             };
             let Some(terminal) = page.terminal(token) else { continue };
             let handle = terminal.focus_handle(cx);
-            let retry = retry_now(&self.env.poster, page.session, token);
+            let clicks = cover_clicks(&self.env.poster, page.session, token);
             let colors = (self.look.background, self.look.foreground);
             let target = (&handle, drop_into(&terminal.terminal));
-            if let Some(cover) = pane_lead::element(cover, slot, colors, target, Some(retry)) {
+            if let Some(cover) = pane_lead::element(cover, slot, colors, target, Some(clicks)) {
                 element = element.child(cover, Place::Over(slot));
             }
         }
@@ -1832,13 +1832,27 @@ fn drop_into(terminal: &Entity<Terminal>) -> pane_lead::Dropped {
     })
 }
 
-/// What a click on the reconnecting card of the pane carrying `token` does: what a key press on it does.
-fn retry_now(poster: &Poster, session: Uuid, token: &str) -> pane_lead::Retry {
+/// What clicks on the cover and the reconnecting card of the pane carrying `token` do: a click on the cover what a key
+/// press on it does, one on the card a retry now that never claims the lead.
+fn cover_clicks(poster: &Poster, session: Uuid, token: &str) -> pane_lead::Clicks {
+    let (take_poster, take_token) = (poster.clone(), token.to_owned());
     let (poster, token) = (poster.clone(), token.to_owned());
-    Rc::new(move |_, _| {
-        let token = token.clone();
-        post(&poster, move |state: &mut AppState| take_lead(state, session, &token));
-    })
+    pane_lead::Clicks {
+        take: Rc::new(move |_, _| {
+            let token = take_token.clone();
+            post(&take_poster, move |state: &mut AppState| {
+                take_lead(state, session, &token);
+            });
+        }),
+        retry: Rc::new(move |_, _| {
+            let token = token.clone();
+            post(&poster, move |state: &mut AppState| {
+                if state.core.retry_pane_reconnect(&token) {
+                    state.settle();
+                }
+            });
+        }),
+    }
 }
 
 fn take_lead(state: &mut AppState, session: Uuid, token: &str) {

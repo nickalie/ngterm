@@ -1047,6 +1047,92 @@ fn an_unowned_report_reattaches_without_the_claim() {
     );
 }
 
+/// The fresh attach an unowned report started, which claims nothing: its nonce.
+fn unowned_retry(live: &mut Live, token: &str, nonce: &str) -> String {
+    assert!(report(live, token, nonce, "unowned", 1));
+    assert_eq!(live.core().take_pane_replacements().len(), 1);
+    let pane = Uuid::parse_str(token).unwrap();
+    live.core().live.leads.nonce(pane).unwrap().to_owned()
+}
+
+fn claims(replacement: &crate::PaneReplacement) -> bool {
+    replacement
+        .env
+        .iter()
+        .any(|(key, value)| key == "NGTERM_LIVE_MANAGED_CLAIM" && value == "1")
+}
+
+/// Upstream's #1066: a reattach that claims nothing reads "Reconnecting…", not "Taking over…", and still offers the
+/// takeover its key or click queues.
+#[test]
+fn a_reattach_without_the_claim_reads_reconnecting() {
+    let mut live = live();
+    let token = uuid_string(live.left);
+    let nonce = spawn_live(&mut live);
+    unowned_retry(&mut live, &token, &nonce);
+    let cover = live.core().pane_lead_cover(&token).unwrap();
+    assert_eq!((cover.title, cover.offers_takeover), ("Reconnecting…", true));
+}
+
+/// Upstream's #1071: `session lead` during a reattach that claims nothing answers ok and takes the lead on the first
+/// report, where it used to leave the pane a follower.
+#[test]
+fn session_lead_during_a_reconnect_takes_the_lead_on_the_first_report() {
+    let mut live = live();
+    let token = uuid_string(live.left);
+    let nonce = spawn_live(&mut live);
+    let fresh = unowned_retry(&mut live, &token, &nonce);
+    let sid = wire(live.session);
+    assert!(live.fixture.session(SessionCmd::Lead, Some(&sid), Args::default()).ok);
+    assert!(
+        live.core().take_pane_replacements().is_empty(),
+        "the attach under way stays"
+    );
+    assert!(report(&mut live, &token, &fresh, "follower", 1));
+    let replacements = live.core().take_pane_replacements();
+    assert_eq!(replacements.len(), 1);
+    assert!(claims(&replacements[0]), "the first report takes the lead");
+    assert_eq!(live.core().pane_lead_cover(&token).unwrap().title, "Taking over…");
+}
+
+/// Upstream's #1071 and #1095: a key or a click on a reconnecting cover queues the claim as `session lead` does, and
+/// a takeover already on its way asks for nothing more.
+#[test]
+fn a_key_on_a_reconnecting_cover_queues_the_claim() {
+    let mut live = live();
+    let token = uuid_string(live.left);
+    let nonce = spawn_live(&mut live);
+    let fresh = unowned_retry(&mut live, &token, &nonce);
+    assert!(live.fixture.core.take_pane_lead(live.session, &token));
+    assert!(live.core().take_pane_replacements().is_empty());
+    // the first report already leads: nothing more to ask
+    assert!(report(&mut live, &token, &fresh, "leader", 1));
+    assert!(live.core().take_pane_replacements().is_empty());
+    assert_eq!(live.core().pane_lead_cover(&token), None);
+    assert!(
+        !live.fixture.core.take_pane_lead(live.session, &token),
+        "an uncovered pane"
+    );
+}
+
+#[test]
+fn a_key_on_a_reconnecting_cover_takes_over_a_follower_report() {
+    let mut live = live();
+    let token = uuid_string(live.left);
+    let nonce = spawn_live(&mut live);
+    let fresh = unowned_retry(&mut live, &token, &nonce);
+    assert!(live.fixture.core.take_pane_lead(live.session, &token));
+    assert!(report(&mut live, &token, &fresh, "follower", 1));
+    let replacements = live.core().take_pane_replacements();
+    assert!(replacements.len() == 1 && claims(&replacements[0]));
+    let cover = live.core().pane_lead_cover(&token).unwrap();
+    assert_eq!((cover.title, cover.offers_takeover), ("Taking over…", false));
+    assert!(
+        !live.fixture.core.take_pane_lead(live.session, &token),
+        "a takeover on its way"
+    );
+}
+
 /// Upstream's `remotePaneStopped` on a held exit: a `--wait` pane whose command ended holds its terminal, and with
 /// its daemon gone its reads and cover fall back to that terminal.
 #[test]

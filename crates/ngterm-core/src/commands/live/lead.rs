@@ -91,6 +91,38 @@ impl LeadBook {
     pub(crate) fn reattaching(&self, pane: Uuid) -> bool {
         self.states.get(&pane).is_some_and(LeadState::reattaching)
     }
+
+    /// Whether `pane`'s current attachment is a fresh one that claims the lead, still waiting on its first report.
+    #[must_use]
+    pub(crate) fn taking_over(&self, pane: Uuid) -> bool {
+        self.states
+            .get(&pane)
+            .is_some_and(|state| state.reattaching() && state.attachment().claim)
+    }
+
+    /// Takes the lead of covered `pane` for a key, a click or `session.lead` (upstream's `PaneLead.take`): a reattach
+    /// that claims nothing (a reconnect, the unowned retry) takes it on its first report. What is left to do.
+    pub(crate) fn take(&mut self, pane: Uuid) -> Take {
+        if !self.covered(pane) || self.taking_over(pane) {
+            return Take::Nothing;
+        }
+        if self.reattaching(pane) {
+            self.claim_on_report(pane);
+            return Take::Queued;
+        }
+        Take::Reattach
+    }
+}
+
+/// What taking a covered pane's lead leaves to do.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum Take {
+    /// Not covered, or a takeover is already on its way.
+    Nothing,
+    /// The attach under way takes the lead on its first report.
+    Queued,
+    /// Attach again with the claim.
+    Reattach,
 }
 
 /// Where a pane's reads and typing go (upstream's `PaneSource`).
@@ -213,19 +245,21 @@ impl Core {
         if !leads.covered(identity) {
             return None;
         }
-        let reattaching = leads.reattaching(identity);
-        let title = if reattaching {
+        let taking_over = leads.taking_over(identity);
+        let title = if taking_over {
             "Taking over…"
-        } else if leads.role(identity) == Some(LeadRole::Unowned) {
+        } else if leads.reattaching(identity) || leads.role(identity) == Some(LeadRole::Unowned) {
             "Reconnecting…"
         } else if self.pane_is_remote(identity) {
             "In use on the machine it runs on"
         } else {
             "In use from another machine"
         };
+        // a click on a pane waiting to reconnect retries rather than takes it over
+        let waiting = self.remote.viewer.reconnects.waiting(identity);
         Some(LeadCover {
             title,
-            offers_takeover: !reattaching,
+            offers_takeover: !taking_over && !waiting,
         })
     }
 
@@ -237,22 +271,35 @@ impl Core {
         self.live.leads.role(identity).map(<&'static str>::from)
     }
 
-    /// A key press on a covered pane, or on a remote pane waiting to be attached again (upstream's
-    /// `PaneLead.consumes`): a waiting pane's reconnect probe is due now, its backoff over; a covered one is attached
-    /// again with the claim, unless a takeover is already on its way. Whether either happened; settle afterwards.
+    /// A key press or a click on a covered pane, or on a remote pane waiting to be attached again (upstream's
+    /// `PaneLead.consumes` and `coverClicked`): a waiting pane's reconnect probe is due now, its backoff over; a
+    /// reattach that claims nothing takes the lead on its first report; a covered one is attached again with the
+    /// claim, unless a takeover is already on its way. Whether any happened; settle afterwards.
     pub fn take_pane_lead(&mut self, session: Uuid, token: &str) -> bool {
         let Ok(identity) = Uuid::parse_str(token) else {
             return false;
         };
-        // a remote pane waiting to be attached again retries now instead (upstream's `PaneLead.consumes`)
-        if self.remote.viewer.reconnects.waiting(identity) {
-            self.retry_reconnect(identity, std::time::Instant::now());
+        if self.retry_pane_reconnect(token) {
             return true;
         }
-        if !self.live.leads.covered(identity) || self.live.leads.reattaching(identity) {
+        match self.live.leads.take(identity) {
+            Take::Nothing => false,
+            Take::Queued => true,
+            Take::Reattach => self.reattach_pane(session, token, true),
+        }
+    }
+
+    /// A click on the reconnect panel of the pane carrying `token` (upstream's `noticeClicked`): a waiting pane's next
+    /// probe is due now, and nothing claims the lead. Whether it was waiting.
+    pub fn retry_pane_reconnect(&mut self, token: &str) -> bool {
+        let Ok(identity) = Uuid::parse_str(token) else {
+            return false;
+        };
+        if !self.remote.viewer.reconnects.waiting(identity) {
             return false;
         }
-        self.reattach_pane(session, token, true)
+        self.retry_reconnect(identity, std::time::Instant::now());
+        true
     }
 
     /// Replaces the live pane carrying `token` with a fresh attach to its daemon (upstream's `reattachPane` and

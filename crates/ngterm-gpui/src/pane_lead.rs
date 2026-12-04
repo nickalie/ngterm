@@ -2,7 +2,8 @@
 //! key handling of `Ghostty/PaneLead.swift`; ported from the GTK build's `pane_lead.rs`): the terminal draws output
 //! laid out for another client's grid, so the pane shows an opaque cover saying so, and a key press on it takes the
 //! pane over in a fresh terminal; a paste chord does not, the covered terminal refuses the paste with the covered
-//! text. A click on the cover gives the pane the keyboard, so the next press can take it over.
+//! text. A click on the cover focuses the pane and asks for the same, or retries a pane still waiting to reconnect. A
+//! dashboard cell owns its clicks and keys, so its cover takes no click and offers no takeover.
 //!
 //! The core decides what a cover says ([`Core::pane_lead_cover`]). A remote pane whose attach ended shows one panel
 //! along its bottom, uncovered (upstream's `RemotePaneNotice`): waiting to be attached again, with what ssh said on its
@@ -25,7 +26,7 @@ use crate::mute::color;
 use crate::split::Slot;
 
 /// What the cover asks for under its title while no takeover is on its way.
-pub const TAKEOVER_HINT: &str = "Press any key to use it here";
+pub const TAKEOVER_HINT: &str = "Press any key or click to use it here";
 
 /// What one pane needs over its terminal now.
 #[derive(Debug, Clone, PartialEq, Eq, Default)]
@@ -37,11 +38,20 @@ pub struct PaneCover {
     pub notice: Option<PaneNotice>,
 }
 
-/// What a click on a reconnecting card does: retries now.
+/// What a click on a cover or a reconnecting card does.
 pub type Retry = Rc<dyn Fn(&mut Window, &mut App)>;
 
 /// What files dropped on the cover do: the covered terminal's drop, which refuses with the covered text.
 pub type Dropped = Rc<dyn Fn(&ExternalPaths, &mut App)>;
+
+/// What clicks on a pane's cover and panel do; a dashboard cell has none.
+#[derive(Clone)]
+pub struct Clicks {
+    /// A click on the cover: what a key press on it does (`Core::take_pane_lead`).
+    pub take: Retry,
+    /// A click on the reconnecting card: a retry now, never a claim (`Core::retry_pane_reconnect`).
+    pub retry: Retry,
+}
 
 impl PaneCover {
     /// Whether anything shows over the pane while it is laid out and the page is on screen.
@@ -74,16 +84,17 @@ fn role(slot: Slot) -> &'static str {
 }
 
 /// The cover drawn over the pane at `slot` for `cover` (`None` when nothing shows), in the terminal's `background` and
-/// `foreground`: the cover takes the pointer, a click focuses `terminal` and a drop of files goes to `dropped`, as
-/// upstream's surface under the cover takes the drop; of the panel, only a reconnecting card with `retry` takes a
-/// click. `retry` is `None` in a dashboard cell, which owns its keys and clicks.
+/// `foreground`: files dropped on the cover go to `dropped`, as upstream's surface under the cover takes the drop; with
+/// `clicks`, the cover takes the pointer, and a click focuses `terminal` and runs `take`; of the panel, only a
+/// reconnecting card takes a click, which runs `retry`. `clicks` is `None` in a dashboard cell, which owns its keys and
+/// clicks: the cover lets them through and names neither.
 #[must_use]
 pub fn element(
     cover: &PaneCover,
     slot: Slot,
     colors: (Rgb, Rgb),
     (terminal, dropped): (&FocusHandle, Dropped),
-    retry: Option<Retry>,
+    clicks: Option<Clicks>,
 ) -> Option<AnyElement> {
     let (background, foreground) = colors;
     if !cover.shows() {
@@ -97,25 +108,44 @@ pub fn element(
         .size_full()
         .relative();
     if let Some(lead) = &cover.cover {
-        let focus = terminal.clone();
+        let hint = hint(lead, clicks.is_some());
+        let label = hint.map_or_else(|| lead.title.to_owned(), |hint| format!("{}, {hint}", lead.title));
         root = root
             .bg(color(background, 1.0))
-            .occlude()
-            .on_mouse_down(MouseButton::Left, move |_, window, cx| {
-                window.focus(&focus, cx);
-                cx.stop_propagation();
-            })
+            .aria_label(SharedString::from(label))
             .on_drop::<ExternalPaths>(move |paths, _, cx| dropped(paths, cx))
-            .child(card(lead, foreground));
+            .child(card(lead.title, hint, foreground));
+        if let Some(take) = clicks.as_ref().map(|clicks| Rc::clone(&clicks.take)) {
+            // the fresh terminal of a takeover takes the keyboard only from a pane that holds it
+            let focus = terminal.clone();
+            root = root.occlude().on_mouse_down(MouseButton::Left, move |_, window, cx| {
+                window.focus(&focus, cx);
+                take(window, cx);
+                cx.stop_propagation();
+            });
+        }
     }
     if let Some(notice) = &cover.notice {
+        let retry = clicks.map(|clicks| {
+            let focus = terminal.clone();
+            let retry: Retry = Rc::new(move |window, cx| {
+                window.focus(&focus, cx);
+                (clicks.retry)(window, cx);
+            });
+            retry
+        });
         root = root.child(notice_panel(notice, slot, colors, retry));
     }
     Some(root.into_any_element())
 }
 
-/// The cover's centered column: the icon, the title and, unless a takeover is on its way, the hint.
-fn card(lead: &LeadCover, foreground: Rgb) -> impl IntoElement {
+/// The hint under the cover's title: on a cover that takes clicks and keys, unless a takeover is on its way.
+fn hint(lead: &LeadCover, interactive: bool) -> Option<&'static str> {
+    (interactive && lead.offers_takeover).then_some(TAKEOVER_HINT)
+}
+
+/// The cover's centered column: the icon, the title and the hint.
+fn card(title: &'static str, hint: Option<&'static str>, foreground: Rgb) -> impl IntoElement {
     let text = color(foreground, 1.0);
     div()
         .size_full()
@@ -127,13 +157,8 @@ fn card(lead: &LeadCover, foreground: Rgb) -> impl IntoElement {
         .p(px(16.))
         .text_color(text)
         .child(icon(foreground))
-        .child(
-            div()
-                .text_size(px(14.))
-                .font_weight(FontWeight::MEDIUM)
-                .child(lead.title),
-        )
-        .when_some(lead.offers_takeover.then_some(TAKEOVER_HINT), |column, hint| {
+        .child(div().text_size(px(14.)).font_weight(FontWeight::MEDIUM).child(title))
+        .when_some(hint, |column, hint| {
             column.child(div().text_size(px(12.)).opacity(0.7).child(hint))
         })
 }
@@ -382,20 +407,105 @@ mod tests {
         cover: PaneCover,
         focus: FocusHandle,
         retried: Rc<Cell<u32>>,
+        taken: Rc<Cell<u32>>,
+        /// Clicks that passed the cover to what lies under it.
+        under: Rc<Cell<u32>>,
+        /// A dashboard cell's cover, which takes no click.
+        cell: bool,
+    }
+
+    fn counter(count: &Rc<Cell<u32>>) -> Retry {
+        let count = Rc::clone(count);
+        Rc::new(move |_, _| count.set(count.get() + 1))
     }
 
     impl gpui_kit::Render for CoverView {
         fn render(&mut self, _: &mut Window, _: &mut gpui_kit::Context<Self>) -> impl IntoElement {
-            let retried = Rc::clone(&self.retried);
-            let retry: Retry = Rc::new(move |_, _| retried.set(retried.get() + 1));
-            div().size_full().children(element(
-                &self.cover,
-                Slot::Scratch,
-                (Rgb::BLACK, Rgb::WHITE),
-                (&self.focus, Rc::new(|_, _| {})),
-                Some(retry),
-            ))
+            let clicks = (!self.cell).then(|| Clicks {
+                take: counter(&self.taken),
+                retry: counter(&self.retried),
+            });
+            let under = Rc::clone(&self.under);
+            div()
+                .size_full()
+                .relative()
+                .on_mouse_down(MouseButton::Left, move |_, _, _| under.set(under.get() + 1))
+                .children(element(
+                    &self.cover,
+                    Slot::Scratch,
+                    (Rgb::BLACK, Rgb::WHITE),
+                    (&self.focus, Rc::new(|_, _| {})),
+                    clicks,
+                ))
         }
+    }
+
+    fn cover_view(cover: PaneCover, cell: bool, cx: &mut gpui_kit::Context<CoverView>) -> CoverView {
+        CoverView {
+            cover,
+            focus: cx.focus_handle(),
+            retried: Rc::default(),
+            taken: Rc::default(),
+            under: Rc::default(),
+            cell,
+        }
+    }
+
+    fn covered(offers_takeover: bool) -> PaneCover {
+        PaneCover {
+            cover: Some(LeadCover {
+                title: "In use from another machine",
+                offers_takeover,
+            }),
+            holds_keys: true,
+            notice: None,
+        }
+    }
+
+    /// Upstream's #1095: a click on the cover focuses the pane and asks for what its key asks for, and the hint names
+    /// both.
+    #[gpui_kit::test]
+    fn a_click_on_the_cover_focuses_the_pane_and_takes_it(cx: &mut gpui_kit::TestAppContext) {
+        let (view, cx) = cx.add_window_view(|_, cx| cover_view(covered(true), false, cx));
+        cx.simulate_resize(gpui_kit::size(px(400.), px(240.)));
+        cx.run_until_parked();
+        cx.activate_a11y();
+        let tree = cx.a11y_tree_update().expect("the cover's accessibility tree");
+        assert_eq!(
+            node(&tree, "pane-lead-cover-scratch").label(),
+            Some("In use from another machine, Press any key or click to use it here")
+        );
+        click(cx, 100., 40.);
+        view.read_with(cx, |view, _| {
+            assert_eq!((view.taken.get(), view.retried.get(), view.under.get()), (1, 0, 0));
+        });
+        assert!(cx.update(|window, cx| view.read(cx).focus.is_focused(window)));
+    }
+
+    /// Upstream's #1095 and #1100: a dashboard cell owns its clicks and keys, so its cover lets a click through and
+    /// names no takeover, and its reconnecting card names no click either.
+    #[gpui_kit::test]
+    fn a_dashboard_cells_cover_lets_clicks_through_and_offers_nothing(cx: &mut gpui_kit::TestAppContext) {
+        let cover = PaneCover {
+            notice: Some(reconnecting(None)),
+            ..covered(true)
+        };
+        let (view, cx) = cx.add_window_view(|_, cx| cover_view(cover, true, cx));
+        cx.simulate_resize(gpui_kit::size(px(400.), px(240.)));
+        cx.run_until_parked();
+        cx.activate_a11y();
+        let tree = cx.a11y_tree_update().expect("the cover's accessibility tree");
+        assert_eq!(
+            node(&tree, "pane-lead-cover-scratch").label(),
+            Some("In use from another machine")
+        );
+        let card = node(&tree, "remote-pane-notice-scratch");
+        assert_eq!(card.label(), Some("Connection to mini lost, Reconnecting…"));
+        click(cx, 100., 40.);
+        view.read_with(cx, |view, _| {
+            assert_eq!((view.taken.get(), view.retried.get(), view.under.get()), (0, 0, 1));
+        });
+        assert!(!cx.update(|window, cx| view.read(cx).focus.is_focused(window)));
     }
 
     type Tree = gpui_kit::accesskit::TreeUpdate;
@@ -443,6 +553,9 @@ mod tests {
             },
             focus: cx.focus_handle(),
             retried: Rc::default(),
+            taken: Rc::default(),
+            under: Rc::default(),
+            cell: false,
         });
         cx.simulate_resize(gpui_kit::size(px(400.), px(240.)));
         cx.run_until_parked();
@@ -522,6 +635,9 @@ mod tests {
             },
             focus: cx.focus_handle(),
             retried: Rc::default(),
+            taken: Rc::default(),
+            under: Rc::default(),
+            cell: false,
         });
         cx.simulate_resize(gpui_kit::size(px(400.), px(240.)));
         cx.run_until_parked();

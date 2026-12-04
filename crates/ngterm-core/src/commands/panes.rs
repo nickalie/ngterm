@@ -325,8 +325,9 @@ fn swap_error(refusal: SwapRefusal) -> ControlError {
 // MARK: - lead
 
 /// `session.lead [--pane]`: takes the lead of a pane's live-session client: a covered pane is attached again with the
-/// claim (unless a takeover is already on its way), a leading one answers ok, and one whose attach never reported a
-/// role has no lead to take.
+/// claim (unless a takeover is already on its way), one still attaching without the claim (a reconnect, the unowned
+/// retry) takes it on its first report, a leading one answers ok, and one whose attach never reported a role has no
+/// lead to take.
 fn lead(core: &mut Core, target: Option<&str>, args: &Args) -> Outcome {
     let pane = parse_surface_pane(args.pane.as_deref())?;
     let (store, id) = session_store(core, target, args.window.as_deref())?;
@@ -363,11 +364,10 @@ fn lead(core: &mut Core, target: Option<&str>, args: &Args) -> Outcome {
         return Err(not_realized());
     };
     let leads = &core.live.leads;
-    let covered = leads.covered(identity);
-    if leads.role(identity).is_none() && !covered {
+    if leads.role(identity).is_none() && !leads.covered(identity) {
         return Err(ControlError::rejected("pane has no lead to take"));
     }
-    if covered && !leads.reattaching(identity) {
+    if core.live.leads.take(identity) == crate::commands::live::Take::Reattach {
         core.reattach_pane(id, &token, true);
     }
     Ok(with_id(id))

@@ -180,8 +180,8 @@ impl Swap {
 #[command(
     about = "Take the lead of a pane's terminal for this Mac.",
     long_about = "A session attached from another Mac has one leading client per pane, whose window size the program \
-                  sees. A pane that does not lead is covered; this uncovers it, as pressing a key on the cover does, \
-                  and covers it on the other Mac. Read each pane's `lead` from `tree`."
+                  sees. A pane that does not lead is covered; this uncovers it, as a key press or click on the cover \
+                  does, and covers it on the other Mac. Read each pane's `lead` from `tree`."
 )]
 pub struct Lead {
     #[arg(
