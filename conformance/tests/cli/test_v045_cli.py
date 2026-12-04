@@ -7,6 +7,7 @@ for their help and parse errors."""
 import re
 
 import pytest
+from agterm_conformance.ported_ahead import ported_ahead
 
 PLACEMENT = "--remote takes no --parent, --workspace, --create-workspace, --after or --before"
 CREATION = "--remote takes no --wait, --name, --no-select, --tint or --op-id"
@@ -204,3 +205,10 @@ def test_session_move_top_level_promotes_and_parent_nests_a_top_level_session(cl
         assert session_ids(ctl.tree(), wid) == [companion, second, first]
     finally:
         ctl.request("workspace.delete", wid)
+
+
+# -- ported ahead of the level: the companion promotion and the top-level nest below 0.44.0 (ported_ahead)
+
+test_session_move_top_level_promotes_and_parent_nests_below_the_level = ported_ahead(
+    test_session_move_top_level_promotes_and_parent_nests_a_top_level_session
+)

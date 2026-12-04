@@ -14,6 +14,7 @@ from agterm_conformance.match import (
     sessions,
     workspaces,
 )
+from agterm_conformance.ported_ahead import ported_ahead
 
 NEVER_ISSUED = "6F1F3F0E-4A3B-4C58-9D0E-0D6F3C1F2A10"
 
@@ -445,3 +446,35 @@ def test_a_window_no_viewer_mirrors_and_its_own_sessions_carry_no_origin_fields(
             assert_absent(window, "catalogViewers")
     finally:
         _close(ctl, sid)
+
+
+# -- ported ahead of the level: the companion moves and promotions of the build below 0.44.0 (ported_ahead)
+
+test_a_companion_moves_under_another_session_below_the_level = ported_ahead(
+    test_a_companion_moves_under_another_session
+)
+test_a_companion_move_checks_its_arguments_first_below_the_level = ported_ahead(
+    test_a_companion_move_checks_its_arguments_first
+)
+test_a_companion_moves_under_a_folded_parent_below_the_level = ported_ahead(
+    test_a_companion_moves_under_a_folded_parent_at_its_index_and_answers_with_both
+)
+test_a_companion_moves_under_a_session_of_another_workspace_below_the_level = ported_ahead(
+    test_a_companion_moves_under_a_session_of_another_workspace
+)
+test_a_companion_move_refuses_a_companion_parent_and_an_unknown_one_below_the_level = ported_ahead(
+    test_a_companion_move_refuses_a_companion_parent_and_an_unknown_one
+)
+test_a_companion_is_promoted_to_a_top_level_session_below_the_level = ported_ahead(
+    test_a_companion_is_promoted_to_a_top_level_session
+)
+test_a_promotion_checks_its_arguments_first_below_the_level = ported_ahead(test_a_promotion_checks_its_arguments_first)
+test_a_promoted_companion_lands_where_its_placement_says_below_the_level = ported_ahead(
+    test_a_promoted_companion_lands_where_its_placement_says
+)
+test_a_promotion_refuses_a_top_level_target_and_its_own_anchor_below_the_level = ported_ahead(
+    test_a_promotion_refuses_a_top_level_target_and_its_own_anchor
+)
+test_a_top_level_session_moves_under_another_with_its_companions_below_the_level = ported_ahead(
+    test_a_top_level_session_moves_under_another_with_its_companions
+)

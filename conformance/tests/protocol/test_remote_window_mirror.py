@@ -31,6 +31,7 @@ from agterm_conformance.match import (
     window_ids,
 )
 from agterm_conformance.plugin import Cli, Ctl
+from agterm_conformance.ported_ahead import ported_ahead
 from agterm_conformance.remote_origin import ORIGIN_HOST, SSH_BOUND_REPLY, ssh_bound_request
 from agterm_conformance.wait import wait_until
 
@@ -991,3 +992,13 @@ def _workspace_shape(tree):
         ({key: node.get(key) for key in keys}, [session["id"] for session in node["sessions"]])
         for node in tree["tree"]["workspaces"]
     ]
+
+
+# -- ported ahead of the level: a companion's move and promotion in a remote window below 0.44.0 (ported_ahead)
+
+test_a_companion_moved_under_another_session_in_a_remote_window_below_the_level = ported_ahead(
+    test_a_companion_moved_under_another_session_in_a_remote_window_moves_on_the_server
+)
+test_a_companion_made_top_level_in_a_remote_window_below_the_level = ported_ahead(
+    test_a_companion_made_top_level_in_a_remote_window_becomes_top_level_on_the_server
+)
