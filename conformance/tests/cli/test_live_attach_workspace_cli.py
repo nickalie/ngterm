@@ -8,7 +8,7 @@ import re
 from typing import Any
 
 import pytest
-from agterm_conformance.match import assert_error, assert_ok, named_workspaces, sessions
+from agterm_conformance.match import assert_error, assert_ok, named_workspaces, session_ids, sessions, workspaces
 from agterm_conformance.plugin import Cli, Ctl
 
 pytestmark = pytest.mark.since("0.44.0")
@@ -110,4 +110,103 @@ def test_an_attach_lands_in_the_named_workspace_created_only_when_asked(adapter,
             viewer.request("session.close", row)
         origin.request("session.close", sid)
         if (workspace := _workspace_named(viewer.tree(), name)) is not None:
+            viewer.request("workspace.delete", workspace["id"])
+
+
+def _served(origin: Ctl, name: str, parent: str | None = None) -> str:
+    """A session the origin runs and lists for viewers: top-level, or a companion of `parent`."""
+    if parent is None:
+        sid = assert_ok(origin.request("session.new", name=name, noSelect=True))["id"]
+    else:
+        sid = assert_ok(origin.request("session.companion.new", parent, name=name, noSelect=True))["id"]
+    origin.wait_mounted(sid, "left")
+    origin.wait_response(
+        origin.vocabulary.command("live.tree"), None,
+        lambda response: sid in {row["id"] for row in assert_ok(response)["remote"]["sessions"]},
+    )
+    return sid
+
+
+def _workspace_of(tree: Any, row: str) -> Any:
+    return next((node for node in workspaces(tree) if row in {s["id"] for s in node["sessions"]}), None)
+
+
+def _attached(cli: Cli, host: str, sid: str, *flags: str) -> str:
+    """The row the attach answers with: the first line, before a group's `companion -> row` lines."""
+    result = cli(*cli.vocabulary.cli("live", "attach", host, sid, *flags))
+    assert result.returncode == 0, result
+    return result.stdout.splitlines()[0]
+
+
+@pytest.mark.requires("posix-command-line", reason="the private sshd uses a POSIX shell")
+@pytest.mark.requires("live-sessions", "live-any-shell", any=True, reason="the origin's session must be Live")
+@pytest.mark.covers("cli:live attach", "field:tree.workspace.root")
+def test_an_attach_lands_in_the_workspace_an_id_or_root_names(adapter, remote_origin, remote_viewer):
+    """Not the window's current workspace, which is the newest one here."""
+    origin, viewer = Ctl(remote_origin.instance), remote_viewer
+    cli = _cli(adapter, viewer)
+    named = assert_ok(viewer.request("workspace.new", name="attach-by-id"))["id"]
+    target = assert_ok(viewer.request("workspace.new", name="attach-current"))["id"]
+    assert next(node for node in workspaces(viewer.tree()) if node["id"] == target).get("active") is True
+    sids = [_served(origin, "attach-by-id"), _served(origin, "attach-root")]
+    rows: list[str] = []
+    try:
+        rows.append(_attached(cli, remote_origin.host, sids[0], "--workspace", named[:8], "--no-select"))
+        tree = viewer.wait_tree(lambda tree: _workspace_of(tree, rows[0]))
+        assert _workspace_of(tree, rows[0])["id"] == named
+
+        rows.append(_attached(cli, remote_origin.host, sids[1], "--workspace", "root", "--no-select"))
+        tree = viewer.wait_tree(lambda tree: _workspace_of(tree, rows[1]))
+        assert _workspace_of(tree, rows[1]).get("root") is True
+        assert session_ids(tree, target) == []
+    finally:
+        for row in rows:
+            viewer.request("session.close", row)
+        for sid in sids:
+            origin.request("session.close", sid)
+        for workspace in (named, target):
+            viewer.request("workspace.delete", workspace)
+
+
+@pytest.mark.requires("posix-command-line", reason="the private sshd uses a POSIX shell")
+@pytest.mark.requires("live-sessions", "live-any-shell", any=True, reason="the origin's session must be Live")
+@pytest.mark.covers("cli:live attach", "field:tree.workspace.name", "field:tree.session.parent")
+def test_a_group_lands_in_the_named_workspace_and_a_shown_session_adds_none(adapter, remote_origin, remote_viewer):
+    """The parent and its companion go into the new workspace. A session a row already shows, and a companion that
+    joins its parent's row, answer with that row and add no workspace."""
+    origin, viewer = Ctl(remote_origin.instance), remote_viewer
+    cli = _cli(adapter, viewer)
+    name, unused = "attach-group-named", "attach-never-made"
+    parent = _served(origin, "attach-group-parent")
+    member = _served(origin, "attach-group-member", parent)
+    late: str | None = None
+    try:
+        row = _attached(
+            cli, remote_origin.host, parent, "--companions", "--workspace-name", name, "--create-workspace"
+        )
+        tree = viewer.wait_tree(
+            lambda tree: len((_workspace_named(tree, name) or {}).get("sessions", [])) == 2
+        )
+        shown = {s["remoteSessionID"]: s for s in _workspace_named(tree, name)["sessions"]}
+        assert set(shown) == {parent, member}
+        assert shown[parent]["id"] == row
+        assert shown[member]["parent"] == row
+
+        again = _attached(cli, remote_origin.host, parent, "--workspace-name", unused, "--create-workspace")
+        assert again == row
+        assert _workspace_named(viewer.tree(), unused) is None
+
+        late = _served(origin, "attach-group-late", parent)
+        joined = _attached(cli, remote_origin.host, late, "--workspace-name", unused, "--create-workspace")
+        tree = viewer.wait_tree(lambda tree: _workspace_of(tree, joined))
+        assert _workspace_of(tree, joined)["name"] == name
+        assert next(s for s in sessions(tree) if s["id"] == joined)["parent"] == row
+        assert _workspace_named(tree, unused) is None
+    finally:
+        for sid in (late, member, parent):
+            if sid is not None:
+                origin.request("session.close", sid)
+        if (workspace := _workspace_named(viewer.tree(), name)) is not None:
+            for node in workspace["sessions"]:
+                viewer.request("session.close", node["id"])
             viewer.request("workspace.delete", workspace["id"])
