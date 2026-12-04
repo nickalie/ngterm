@@ -625,6 +625,14 @@ impl WindowLibrary {
         closed
     }
 
+    /// Takes the rows attached from another machine that became top-level since the last take, from every open store.
+    pub fn take_promoted_remote_rows(&mut self) -> Vec<Uuid> {
+        self.stores
+            .values_mut()
+            .flat_map(AppStore::take_promoted_remote_rows)
+            .collect()
+    }
+
     /// Takes the frames queued for attached rows' origins since the last take, from every open store: a row whose
     /// window closed has no stream left to send them on.
     pub fn take_origin_frames(&mut self) -> Vec<(Uuid, crate::remote::frames::Body)> {

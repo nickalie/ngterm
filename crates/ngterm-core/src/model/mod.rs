@@ -9,6 +9,7 @@ mod ask_form;
 mod background;
 mod catalog_page;
 mod catalog_rows;
+mod companion_promotion;
 mod companions;
 mod duplicate;
 mod flagged_order;
@@ -58,6 +59,7 @@ pub use background::{
     BackdropWashRegion, BackgroundWatermark, PaneBackgrounds, WatermarkFit, WatermarkKind, WatermarkPosition,
 };
 pub use catalog_rows::{CatalogRowCommands, CatalogRowContext, catalog_pane_attachable};
+pub use companion_promotion::{CompanionPromotion, CompanionPromotionRefusal};
 pub use companions::{
     CompanionOptions, CompanionRefusal, CompanionState, ConvertRefusal, PageCompanionOptions, PrimaryPaneExit,
     RESPAWN_MINIMUM_UPTIME, SessionContent,

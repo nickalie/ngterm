@@ -19,18 +19,18 @@ const HOME: &str = "/home/u";
 
 /// Upstream's `CompanionGroup`: `work` holds `parent` with its companions `first` and `second`, then `after`;
 /// `personal` is empty.
-struct Group {
-    store: AppStore,
-    work: Uuid,
-    personal: Uuid,
-    parent: Uuid,
-    first: Uuid,
-    second: Uuid,
-    after: Uuid,
+pub(super) struct Group {
+    pub(super) store: AppStore,
+    pub(super) work: Uuid,
+    pub(super) personal: Uuid,
+    pub(super) parent: Uuid,
+    pub(super) first: Uuid,
+    pub(super) second: Uuid,
+    pub(super) after: Uuid,
 }
 
 impl Group {
-    fn new() -> Self {
+    pub(super) fn new() -> Self {
         let mut store = AppStore::new();
         let work = store.add_workspace("work");
         let personal = store.add_workspace("personal");
@@ -50,23 +50,23 @@ impl Group {
     }
 
     /// The order of `work`.
-    fn order(&self) -> Vec<Uuid> {
+    pub(super) fn order(&self) -> Vec<Uuid> {
         ids(&self.store, self.work)
     }
 
-    fn session(&self, id: Uuid) -> &Session {
+    pub(super) fn session(&self, id: Uuid) -> &Session {
         self.store.session(id).expect("the session exists")
     }
 }
 
-fn cwd(path: &str) -> CompanionOptions {
+pub(super) fn cwd(path: &str) -> CompanionOptions {
     CompanionOptions {
         cwd: Some(path.to_owned()),
         ..CompanionOptions::default()
     }
 }
 
-fn companion(store: &mut AppStore, target: Uuid, options: CompanionOptions) -> Uuid {
+pub(super) fn companion(store: &mut AppStore, target: Uuid, options: CompanionOptions) -> Uuid {
     store
         .add_companion(target, options, HOME)
         .expect("the companion is created")
@@ -597,7 +597,7 @@ fn regrouping_drops_links_without_a_top_level_parent_and_rebuilds_order() {
 
 // MARK: - Moving under another parent (upstream's #1014 `AppStoreCompanionsTests`)
 
-fn tree_changed(store: &mut AppStore) -> bool {
+pub(super) fn tree_changed(store: &mut AppStore) -> bool {
     store
         .take_outbox()
         .events
@@ -673,7 +673,8 @@ fn a_refused_move_leaves_the_tree_and_agrees_with_can_move() {
         .unwrap();
     let before = g.order();
     let cases = [
-        (g.parent, g.after, CompanionMoveRefusal::NotCompanion),
+        (g.after, g.after, CompanionMoveRefusal::OwnParent),
+        (g.parent, g.first, CompanionMoveRefusal::ParentIsCompanion),
         (g.first, g.second, CompanionMoveRefusal::ParentIsCompanion),
         (g.first, g.first, CompanionMoveRefusal::ParentIsCompanion),
         (g.first, Uuid::new_v4(), CompanionMoveRefusal::NoSuchSession),
@@ -693,7 +694,7 @@ fn a_refused_move_leaves_the_tree_and_agrees_with_can_move() {
 fn companion_move_refusals_carry_their_message() {
     let messages = [
         CompanionMoveRefusal::NoSuchSession,
-        CompanionMoveRefusal::NotCompanion,
+        CompanionMoveRefusal::OwnParent,
         CompanionMoveRefusal::ParentIsCompanion,
         CompanionMoveRefusal::OtherHost,
     ]
@@ -702,7 +703,7 @@ fn companion_move_refusals_carry_their_message() {
         messages,
         [
             "no such session",
-            "not a companion",
+            "a session cannot move under itself",
             "the new parent must be a top-level session",
             "a companion moves only under a session from the same host",
         ]

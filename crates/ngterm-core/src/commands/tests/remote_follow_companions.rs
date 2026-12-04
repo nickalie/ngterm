@@ -10,6 +10,7 @@ use super::live::live;
 use super::remote::{OLDER_KINDS, subscribe_listing};
 use super::viewer::{ORIGIN_SESSION, Viewer, viewer_with};
 use super::{answered_id, args, wire};
+use crate::model::{CompanionPromotion, NewSession, SessionContent};
 
 const FOLLOWING_KINDS: [&str; 2] = ["status", "companions"];
 
@@ -781,17 +782,19 @@ fn a_failed_own_create_leaves_its_child_to_the_user_and_the_followers_go_on() {
     );
 }
 
+/// Upstream's `markFollowersHandled` (#1073): a child left to the user is marked on every follower of the origin host
+/// too, whichever parent the origin names, since the held row can have joined another group meanwhile.
 #[test]
-fn a_failed_own_create_marks_its_child_under_the_parent_the_origin_names() {
+fn a_failed_own_create_marks_its_child_on_every_follower_whichever_parent_the_origin_names() {
     let (viewer, _) = failed_create(OTHER);
-    assert!(!followed(&viewer).contains(CHILD), "{:?}", followed(&viewer));
+    assert!(followed(&viewer).contains(CHILD), "{:?}", followed(&viewer));
 }
 
-/// The child of a create that never becomes attachable is marked under the parent the origin's reply names; the clock
-/// moves past the budget before the first listing.
+/// The child of a create that never becomes attachable is left to the user on every follower of the origin host,
+/// whichever parent the reply names; the clock moves past the budget before the first listing.
 #[test]
-fn a_created_child_that_never_becomes_attachable_is_marked_under_the_parent_the_reply_names() {
-    for (parent, marked) in [(OTHER, false), (ORIGIN_SESSION, true)] {
+fn a_created_child_that_never_becomes_attachable_is_marked_whichever_parent_the_reply_names() {
+    for parent in [OTHER, ORIGIN_SESSION] {
         let mut viewer = following(&[]);
         let start = std::time::Instant::now();
         let reads = std::cell::Cell::new(0_u32);
@@ -807,7 +810,7 @@ fn a_created_child_that_never_becomes_attachable_is_marked_under_the_parent_the_
             "the create times out"
         );
         viewer.fixture.core.commit();
-        assert_eq!(followed(&viewer).contains(CHILD), marked, "parent {parent}");
+        assert!(followed(&viewer).contains(CHILD), "parent {parent}");
     }
 }
 
@@ -840,11 +843,12 @@ fn a_page_companion_this_machine_creates_is_marked_under_the_parent_the_handover
     }
 }
 
-/// A page New Companion whose attach cannot start is marked under the parent the origin's reply names.
+/// A page New Companion whose attach cannot start is left to the user on every follower of the origin host, whichever
+/// parent the reply names.
 #[test]
-fn a_page_companion_whose_attach_cannot_start_is_marked_under_the_parent_the_reply_names() {
+fn a_page_companion_whose_attach_cannot_start_is_marked_whichever_parent_the_reply_names() {
     crate::remote::refuse_threads(Some(|argv| argv.iter().any(|arg| arg.contains("page-attach"))));
-    for (parent, marked) in [(OTHER, false), (ORIGIN_SESSION, true)] {
+    for parent in [OTHER, ORIGIN_SESSION] {
         let receipt = json!({"ok": true, "result": {"id": CHILD, "parent": parent}});
         let page = args(|a| {
             a.html = Some("/srv/report.html".to_owned());
@@ -870,6 +874,267 @@ fn a_page_companion_whose_attach_cannot_start_is_marked_under_the_parent_the_rep
         );
         assert!(rows_showing(&viewer, CHILD).is_empty(), "the page is not shown");
         viewer.fixture.core.commit();
-        assert_eq!(followed(&viewer).contains(CHILD), marked, "parent {parent}");
+        assert!(followed(&viewer).contains(CHILD), "parent {parent}");
     }
+}
+
+// MARK: - a row made top-level here (upstream's `remoteRowPromoted`, #1073)
+
+const JOINED: &str = "0A0B0C0D-0000-0000-0000-0000000000D1";
+const PAGE: &str = "0A0B0C0D-0000-0000-0000-0000000000E1";
+
+/// A row of the viewer's origin, session `origin_session`, added under `parent` (or top-level) with `content`.
+fn origin_row(viewer: &mut Viewer, origin_session: &str, parent: Option<Uuid>, content: SessionContent) -> Uuid {
+    let workspace = viewer.fixture.workspace;
+    let mut binding = viewer.session().remote_presentation().unwrap().binding.clone();
+    binding.remote_session_id = origin_session.to_owned();
+    let store = viewer.fixture.store_mut().unwrap();
+    let row = store
+        .add_session(
+            workspace,
+            NewSession {
+                remote_host: Some("origin".to_owned()),
+                parent,
+                content,
+                ..NewSession::at_cwd("/tmp")
+            },
+        )
+        .unwrap();
+    store.bind_remote(binding, row);
+    viewer.fixture.core.commit();
+    row
+}
+
+fn promote(viewer: &mut Viewer, row: Uuid) {
+    let response = viewer.fixture.send(
+        ngterm_proto::Command::Session(SessionCmd::CompanionPromote),
+        Some(&wire(row)),
+        args(|_| {}),
+    );
+    assert!(response.ok, "{response:?}");
+    viewer.fixture.core.commit();
+}
+
+/// Upstream's `testACompanionMadeTopLevelHereFollowsTheFirstCompanionItsOriginAddsAfterwards`: the list its stream
+/// sent while nested is the baseline, so the first companion after the promotion attaches.
+#[test]
+fn a_companion_made_top_level_here_follows_the_first_companion_its_origin_adds_afterwards() {
+    let mut viewer = viewer_with(false);
+    let workspace = viewer.fixture.workspace;
+    let local = viewer
+        .fixture
+        .store_mut()
+        .unwrap()
+        .add_session(workspace, NewSession::at_cwd("/local"))
+        .unwrap();
+    viewer.fixture.store_mut().unwrap().nest(viewer.session, local);
+    let left = viewer.origin.0;
+    viewer.connect_listing(
+        &FOLLOWING,
+        &json!({"layout": {"panes": [wire(left)], "primary": wire(left), "shown": false},
+                "companions": membership(&[])}),
+    );
+    settle(&mut viewer);
+    let baselined = |viewer: &Viewer| viewer.session().remote_presentation().unwrap().companions_baselined;
+    assert!(!baselined(&viewer), "a nested row follows nothing");
+    assert!(viewer.node().get("followsCompanions").is_none());
+
+    let row = viewer.session;
+    promote(&mut viewer, row);
+    assert!(baselined(&viewer), "the list it already had is the baseline");
+    assert_eq!(viewer.node()["followsCompanions"], json!(true));
+
+    list_children(&viewer, &[CHILD]);
+    viewer.frame(json!({"kind": "companions", "companions": membership(&[CHILD])}));
+    settle(&mut viewer);
+    let rows = rows_showing(&viewer, CHILD);
+    assert_eq!(rows.len(), 1, "the first companion after the promotion attaches");
+    assert_eq!(
+        viewer.fixture.store().session(rows[0]).unwrap().parent_id(),
+        Some(viewer.session)
+    );
+}
+
+/// Upstream's `testAPageCompanionMadeTopLevelSwitchesToTheMembershipObserverAndFollowsItsCompanions`: a desktop
+/// origin's page row runs its full stream while nested and the membership observer once top-level.
+#[test]
+fn a_page_companion_made_top_level_switches_to_the_membership_observer() {
+    let mut viewer = viewer_with(false);
+    let parent = viewer.session;
+    let page = origin_row(&mut viewer, PAGE, Some(parent), SessionContent::Page);
+    let nested = viewer.link();
+    let hello_kinds = |link: &super::viewer::Link| -> Vec<Value> {
+        let state = link.0.borrow();
+        let hello = state.sent.iter().find(|frame| frame["kind"] == "hello").unwrap();
+        hello["hello"]["kinds"].as_array().unwrap().clone()
+    };
+    assert!(
+        nested.0.borrow().argv.iter().any(|word| word.contains(PAGE)),
+        "{:?}",
+        nested.0.borrow().argv
+    );
+    let observer: Vec<Value> = crate::remote::client::OBSERVER_KINDS
+        .iter()
+        .map(|kind| json!(kind))
+        .collect();
+    assert_ne!(hello_kinds(&nested), observer, "a nested page row runs its full stream");
+
+    viewer
+        .fixture
+        .store_mut()
+        .unwrap()
+        .promote_companion(page, CompanionPromotion::AfterOwnGroup)
+        .unwrap();
+    viewer.fixture.core.commit();
+
+    assert!(nested.0.borrow().stopped, "the full stream stops");
+    let observing = viewer.link();
+    assert!(!std::rc::Rc::ptr_eq(&observing.0, &nested.0), "a new stream opens");
+    assert_eq!(hello_kinds(&observing), observer);
+}
+
+#[test]
+fn a_promoted_row_closed_before_the_commit_starts_no_stream() {
+    let mut viewer = viewer_with(false);
+    let parent = viewer.session;
+    let page = origin_row(&mut viewer, PAGE, Some(parent), SessionContent::Page);
+    let nested = viewer.link();
+    let store = viewer.fixture.store_mut().unwrap();
+    store
+        .promote_companion(page, CompanionPromotion::AfterOwnGroup)
+        .unwrap();
+    store.close_session(page);
+    viewer.fixture.core.commit();
+
+    assert!(viewer.fixture.store().session(page).is_none());
+    assert!(
+        std::rc::Rc::ptr_eq(&viewer.link().0, &nested.0),
+        "no stream opens for a closed row"
+    );
+}
+
+/// Upstream's `releaseCompanionFollow` by `OriginHost`: this machine's own create holds every follower of its origin
+/// host and endpoint, since the parent can join another group during it.
+#[test]
+fn this_machines_own_create_holds_every_follower_of_the_origin_host() {
+    let mut viewer = following(&[]);
+    list_children(&viewer, &[CHILD]);
+    let key = crate::remote::follow::OriginKey::new("origin", &origin_endpoint(), JOINED);
+    viewer.fixture.core.hold_companion_follow(key.clone());
+
+    viewer.frame(json!({"kind": "companions", "companions": membership(&[CHILD])}));
+    settle(&mut viewer);
+    assert!(
+        rows_showing(&viewer, CHILD).is_empty(),
+        "a hold on another session of the host keeps it waiting"
+    );
+
+    viewer.fixture.core.release_companion_follow(&key);
+    settle(&mut viewer);
+    assert_eq!(rows_showing(&viewer, CHILD).len(), 1);
+}
+
+/// The origin lists `children` under its session `parent`, beside its own and `JOINED`, each attachable.
+fn list_under(viewer: &Viewer, parent: &str, children: &[&str]) {
+    viewer.edit_tree(|remote| {
+        let sessions = remote["sessions"].as_array_mut().unwrap();
+        sessions.truncate(1);
+        let mut joined = sessions[0].clone();
+        joined["id"] = json!(JOINED);
+        sessions.push(joined);
+        let at = sessions.iter().position(|session| session["id"] == parent).unwrap();
+        sessions[at]["companions"] = json!(
+            children
+                .iter()
+                .map(|id| json!({"id": id, "name": "child"}))
+                .collect::<Vec<_>>()
+        );
+        for child in children {
+            let daemon = crate::remote::peer::daemon_name(crate::remote::peer::RemotePeer::Ngterm, Uuid::new_v4());
+            sessions.push(
+                json!({"id": child, "name": "child", "windowID": "W", "windowName": "main",
+                "workspaceID": "WS", "workspaceName": "dev", "cwd": "/repo", "parent": parent,
+                "panes": [{"pane": "left", "daemon": daemon}]}),
+            );
+        }
+    });
+}
+
+/// Upstream's `testAFailedNewCompanionWhoseParentJoinedAnotherGroupIsNotAttachedByThatGroup`: the parent moves under
+/// another row of the origin during the create, whose follower the host hold keeps waiting, and a child the error
+/// leaves to the user is marked under that group too.
+#[test]
+fn a_failed_own_create_whose_parent_joined_another_group_is_not_attached_by_that_group() {
+    let mut viewer = following(&[]);
+    let row = viewer.session;
+    let joined = origin_row(&mut viewer, JOINED, None, SessionContent::Terminal);
+    let left = viewer.origin.0;
+    viewer.connect_listing(
+        &FOLLOWING,
+        &json!({"layout": {"panes": [wire(left)], "primary": wire(left), "shown": false},
+                "companions": membership(&[])}),
+    );
+    let joined_link = viewer.link().0.borrow().key.unwrap();
+    viewer.fixture.store_mut().unwrap().select_session(Some(row));
+    let create = viewer.gate_create();
+    let mut dispatched = viewer.fixture.core.begin(&ngterm_proto::Request {
+        cmd: ngterm_proto::Command::Session(SessionCmd::CompanionNew),
+        target: Some(wire(row)),
+        args: None,
+    });
+    let mut create = Some(create);
+    let response = loop {
+        match dispatched {
+            crate::dispatch::Dispatched::Done(response) => break response,
+            crate::dispatch::Dispatched::Pending { resume, .. } => {
+                let creating = viewer
+                    .runs()
+                    .iter()
+                    .any(|argv| argv.last().is_some_and(|line| line.contains("--parent")));
+                if let Some(sender) = create.take_if(|_| creating) {
+                    viewer.fixture.store_mut().unwrap().nest(row, joined);
+                    viewer.fixture.core.commit();
+                    list_under(&viewer, JOINED, &[CHILD]);
+                    deliver(&mut viewer, joined_link, 50, &[CHILD]);
+                    settle(&mut viewer);
+                    assert!(
+                        rows_showing(&viewer, CHILD).is_empty(),
+                        "the joined group's follower waits"
+                    );
+                    let receipt = json!({"ok": true, "result": {"id": CHILD, "parent": ORIGIN_SESSION}});
+                    sender
+                        .send(crate::remote::tree::RemoteCommandResult {
+                            status: 255,
+                            stdout: receipt.to_string(),
+                            stderr: "connection closed".to_owned(),
+                        })
+                        .unwrap();
+                }
+                std::thread::sleep(std::time::Duration::from_millis(5));
+                dispatched = resume(&mut viewer.fixture.core);
+            }
+        }
+    };
+    viewer.fixture.core.commit();
+    assert!(!response.ok, "{response:?}");
+    assert!(response.error.unwrap_or_default().contains(CHILD));
+
+    deliver(&mut viewer, joined_link, 51, &[CHILD]);
+    settle(&mut viewer);
+    assert!(
+        rows_showing(&viewer, CHILD).is_empty(),
+        "the child is the user's to attach"
+    );
+    let marks = &viewer
+        .fixture
+        .store()
+        .session(joined)
+        .unwrap()
+        .remote_presentation()
+        .unwrap()
+        .followed_companions;
+    assert!(
+        marks.contains(&CHILD.to_lowercase()) || marks.contains(CHILD),
+        "{marks:?}"
+    );
 }

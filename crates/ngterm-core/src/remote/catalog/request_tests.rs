@@ -911,8 +911,61 @@ fn a_companion_move_keeps_the_local_refusals() {
         "the new parent must be a top-level session"
     );
     assert_eq!(
-        refusal(rows.first, &|a| a.parent = Some(second.clone())),
-        "not a companion"
+        refusal(rows.first, &|a| a.parent = Some(uuid_string(rows.first))),
+        "a session cannot move under itself"
     );
     assert!(!refusal(companion, &|a| a.parent = Some(uuid_string(Uuid::new_v4()))).is_empty());
+}
+
+/// Upstream's `aTopLevelSessionMoveIsAnOperation`.
+#[test]
+fn a_top_level_session_move_is_an_operation() {
+    let rows = Rows::new();
+    let second = uuid_string(rows.second);
+    let parsed = rows.parse(session(SessionCmd::CompanionMove), Some(rows.first), |a| {
+        a.parent = Some(second);
+    });
+    let operation = RemoteOperation::MoveCompanion {
+        session: rows.first,
+        parent: rows.second,
+        index: None,
+    };
+    assert_eq!(parsed, Ok((operation, false)));
+}
+
+/// Upstream's `aCompanionPromotionGoesToTheServerWithItsAnchor`: checked here, then sent with the anchor or workspace.
+#[test]
+fn a_companion_promotion_goes_to_the_server_with_its_anchor() {
+    let mut rows = Rows::new();
+    let companion = rows
+        .store
+        .add_companion(rows.first, crate::model::CompanionOptions::default(), "/home/u")
+        .unwrap();
+    let promote = |rows: &Rows, target, configure: &dyn Fn(&mut Args)| {
+        rows.parse(session(SessionCmd::CompanionPromote), Some(target), configure)
+    };
+    let operation = |to| Ok((RemoteOperation::PromoteCompanion { session: companion, to }, false));
+    let prefix = uuid_string(rows.second)[..8].to_owned();
+    assert_eq!(promote(&rows, companion, &|_| {}), operation(None));
+    assert_eq!(
+        promote(&rows, companion, &|a| a.after = Some(prefix.clone())),
+        operation(Some(RemoteSessionPlacement::After(rows.second)))
+    );
+    assert_eq!(
+        promote(&rows, companion, &|a| a.before = Some(uuid_string(rows.first))),
+        operation(Some(RemoteSessionPlacement::Before(rows.first)))
+    );
+    assert_eq!(
+        promote(&rows, companion, &|a| a.workspace = Some(uuid_string(rows.workspace))),
+        operation(Some(RemoteSessionPlacement::Workspace(rows.workspace)))
+    );
+    assert_eq!(promote(&rows, rows.first, &|_| {}).unwrap_err(), "not a companion");
+    assert_eq!(
+        promote(&rows, companion, &|a| a.after = Some(uuid_string(companion))).unwrap_err(),
+        "a session cannot be placed beside itself"
+    );
+    assert_eq!(
+        promote(&rows, companion, &|a| a.parent = Some(uuid_string(rows.first))).unwrap_err(),
+        "session.companion.promote takes no --parent, --index or --to"
+    );
 }

@@ -149,7 +149,56 @@ fn lifecycle_cases() -> Vec<WordCase> {
             vec!["session", "convert", "--companion", "--target", "a"],
             Command::Session(SessionCmd::CompanionConvert),
         ),
+        (
+            AttachedForward::PromoteCompanion { session: s("a") },
+            vec!["session", "move", "--target", "a", "--top-level"],
+            Command::Session(SessionCmd::CompanionPromote),
+        ),
     ]
+}
+
+/// Upstream's `aCompanionPromotionNamesTheOriginSessionAndIsTooOldWhereTheOriginLacksIt` and
+/// `anOriginWhereTheSessionIsAlreadyTopLevelSatisfiesOnlyAPromotion`.
+#[test]
+fn a_promotion_is_too_old_where_the_origin_lacks_it_and_done_where_the_session_is_top_level_already() {
+    let promote = AttachedForward::PromoteCompanion { session: s("c1") };
+    let usage = RemoteCommandResult {
+        status: 64,
+        stdout: String::new(),
+        stderr: "Error: Unknown option '--top-level'".to_owned(),
+    };
+    assert_eq!(promote.outcome(&usage, "box"), too_old());
+    let unknown = serde_json::json!({"ok": false, "error": "invalid request: unknown cmd session.companion.promote"});
+    assert_eq!(promote.outcome(&printed(&unknown, 1), "box"), too_old());
+    // v0.2.14 registered the command ahead of running it
+    let ahead = serde_json::json!({"ok": false, "error": "session.companion.promote is not supported by this host"});
+    assert_eq!(promote.outcome(&printed(&ahead, 1), "box"), too_old());
+    let silent = RemoteCommandResult {
+        status: 255,
+        stdout: String::new(),
+        stderr: String::new(),
+    };
+    assert_eq!(
+        promote.outcome(&silent, "box"),
+        AttachedOutcome::Unknown(
+            "box gave no answer; whether the companion became a top-level session there is unknown".to_owned()
+        )
+    );
+    let already = serde_json::json!({"ok": false, "error": "not a companion"});
+    assert!(matches!(
+        promote.outcome(&printed(&already, 1), "box"),
+        AttachedOutcome::Done(reply) if !reply.ok
+    ));
+    let missing = serde_json::json!({"ok": false, "error": "no such session"});
+    assert_eq!(
+        promote.outcome(&printed(&missing, 1), "box"),
+        AttachedOutcome::Refused("no such session".to_owned())
+    );
+    let convert = AttachedForward::Convert { session: s("c1") };
+    assert_eq!(
+        convert.outcome(&printed(&already, 1), "box"),
+        AttachedOutcome::Refused("not a companion".to_owned())
+    );
 }
 
 /// The duplicate, split, scratch and restore forwards with their words and wire commands.

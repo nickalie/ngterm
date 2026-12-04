@@ -7,6 +7,7 @@ mod companion_convert;
 mod companion_duplicate;
 mod companion_naming;
 mod companion_pages;
+mod companion_promotion;
 mod companion_respawn;
 mod companions;
 mod duplicate;

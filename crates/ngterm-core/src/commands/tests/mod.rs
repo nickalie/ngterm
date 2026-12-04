@@ -22,6 +22,7 @@ mod companion_duplicate;
 mod companion_lists;
 mod companion_move;
 mod companion_pages;
+mod companion_promote;
 mod companions;
 mod config_browser;
 mod content_pages;

@@ -9,7 +9,7 @@ use uuid::Uuid;
 use super::origin_replies::{no_answer, reply_of};
 use super::tree::RemoteCommandResult;
 use crate::live::inventory::PaneRole;
-use crate::model::Session;
+use crate::model::{CompanionPromotionRefusal, Session};
 use crate::pane_env::uuid_string;
 
 /// Where a row attached from another machine runs: the host, the live endpoint there and the origin's own session id.
@@ -93,11 +93,16 @@ pub enum AttachedForward {
     Convert {
         session: String,
     },
-    /// Puts the origin's companion `session` under its session `parent`, at the end of that group: this machine places
+    /// Puts the origin's session `session` under its session `parent`, at the end of that group: this machine places
     /// its own row at the asked slot afterwards.
     MoveCompanion {
         session: String,
         parent: String,
+    },
+    /// Makes the origin's companion `session` top-level after its group there: this machine places its own row
+    /// afterwards.
+    PromoteCompanion {
+        session: String,
     },
     /// A shell after the origin's session, without moving the origin's own selection.
     Duplicate {
@@ -131,7 +136,7 @@ pub enum AttachedForward {
 /// What became of a request sent to an attached row's origin.
 #[derive(Debug, Clone, PartialEq)]
 pub enum AttachedOutcome {
-    /// The origin's ok reply.
+    /// The origin's ok reply, or its refusal of a promotion the session already satisfies there.
     Done(Box<Response<ControlResult>>),
     /// The origin did not do it, with the reason to show.
     Refused(String),
@@ -181,6 +186,7 @@ impl AttachedForward {
             Self::MoveCompanion { session, parent } => {
                 owned(&["session", "move", "--target", session, "--parent", parent])
             }
+            Self::PromoteCompanion { session } => owned(&["session", "move", "--target", session, "--top-level"]),
             Self::Duplicate { after, cwd } => owned(&["session", "new", "--after", after, "--no-select"])
                 .into_iter()
                 .chain(cwd.as_ref().map(|cwd| format!("--cwd={cwd}")))
@@ -242,6 +248,7 @@ impl AttachedForward {
             Self::Restart { .. } => SessionCmd::Restart,
             Self::Convert { .. } => SessionCmd::CompanionConvert,
             Self::MoveCompanion { .. } => SessionCmd::CompanionMove,
+            Self::PromoteCompanion { .. } => SessionCmd::CompanionPromote,
             Self::Duplicate { .. } => SessionCmd::New,
             Self::Split { .. } => SessionCmd::Split,
             Self::CloseSplit { .. } => SessionCmd::SplitClose,
@@ -265,10 +272,15 @@ impl AttachedForward {
                 &format!("whether {} there is unknown", self.what()),
             ));
         };
-        if reply.ok {
+        // an origin where it is top-level already: still not ok, so this machine places its row
+        if reply.ok
+            || matches!(self, Self::PromoteCompanion { .. })
+                && reply.error.as_deref() == Some(CompanionPromotionRefusal::NotCompanion.message())
+        {
             return AttachedOutcome::Done(Box::new(reply));
         }
-        if reply.refuses_unknown(self.command()) {
+        let unsupported = format!("{} is not supported by this host", self.command().wire_name());
+        if reply.refuses_unknown(self.command()) || reply.error.as_deref() == Some(unsupported.as_str()) {
             return AttachedOutcome::Refused(too_old);
         }
         AttachedOutcome::Refused(reply.error.unwrap_or_else(|| format!("the command failed on {host}")))
@@ -283,6 +295,7 @@ impl AttachedForward {
             Self::KillPane { .. } => "the pane was killed",
             Self::Convert { .. } => "the session was converted",
             Self::MoveCompanion { .. } => "the companion was moved",
+            Self::PromoteCompanion { .. } => "the companion became a top-level session",
             Self::Duplicate { .. } => "a session was created",
             Self::Split { .. } | Self::CloseSplit { .. } | Self::Swap { .. } => "the split changed",
             Self::Scratch { .. } => "the scratch changed",

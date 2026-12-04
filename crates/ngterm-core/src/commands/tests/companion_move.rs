@@ -17,7 +17,8 @@ use crate::model::{CompanionOptions, NewSession};
 use crate::remote::tree::RemoteCommandResult;
 use crate::sidebar_actions::SidebarAction;
 
-const MOVE_REFUSED: &str = "a companion moves only among its siblings; use --parent to move it under another session";
+const MOVE_REFUSED: &str = "a companion moves only among its siblings; use --parent to move it under another session, or \
+                            --top-level to make it a top-level session";
 const OTHER_HOST: &str = "a companion moves only under a session from the same host";
 
 fn move_under(fixture: &mut Fixture, target: Uuid, edit: impl FnOnce(&mut Args)) -> Response {
@@ -111,7 +112,11 @@ fn a_companion_move_refuses_its_arguments_and_targets_with_nothing_changed() {
             }),
             "index must be 0 or more",
         ),
-        (first, args(|a| a.parent.clone_from(&parent)), "not a companion"),
+        (
+            second,
+            args(|a| a.parent.clone_from(&parent)),
+            "a session cannot move under itself",
+        ),
         (
             moving,
             args(|a| a.parent = Some(wire(other))),
@@ -124,6 +129,21 @@ fn a_companion_move_refuses_its_arguments_and_targets_with_nothing_changed() {
     }
     assert_eq!(fixture.order(fixture.workspace), before);
     assert_eq!(parent_of(&fixture, moving), Some(first));
+}
+
+/// Upstream's `aTopLevelSessionMovesUnderAnotherWithItsWholeGroup`: a top-level session goes under another with its
+/// companions.
+#[test]
+fn a_top_level_session_moves_under_another_with_its_whole_group() {
+    let mut fixture = Fixture::new(1);
+    let (first, second) = (fixture.sessions[0], fixture.sessions[1]);
+    let own = companion(&mut fixture, first);
+    let response = move_under(&mut fixture, first, |a| a.parent = Some(wire(second)));
+    assert!(response.ok, "{response:?}");
+    assert_eq!(response.result.unwrap()["parent"], json!(wire(second)));
+    assert_eq!(fixture.order(fixture.workspace), [second, first, own]);
+    assert_eq!(parent_of(&fixture, first), Some(second));
+    assert_eq!(parent_of(&fixture, own), Some(second));
 }
 
 /// The parent resolves in the companion's own window: a parent in another window is no session of this one.

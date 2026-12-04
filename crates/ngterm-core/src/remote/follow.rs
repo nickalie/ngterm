@@ -9,7 +9,9 @@
 //!   stops it before its next member, and the rerun takes that list.
 //! - An outcome is final (handled), retried on the reconnect backoff while the stream is up (no answer, a failed
 //!   ssh), or parked until the next list (not attachable now). A stream that leaves `connected` drops the list until
-//!   its next snapshot, and this machine's own New Companion holds the origin session until it is placed.
+//!   its next snapshot, and this machine's own New Companion holds every follower of its origin host and endpoint
+//!   until it is placed: the parent can join another group meanwhile, whose follower would attach the child too.
+//! - A row made top-level here starts following what it now heads ([`Core::follow_promoted_remote_rows`]).
 
 use std::collections::{HashMap, HashSet, VecDeque};
 use std::time::Instant;
@@ -42,6 +44,11 @@ impl OriginKey {
             session: origin_id(session),
         }
     }
+
+    /// Whether `other` is a session of the same origin host and endpoint (upstream's `OriginHost`).
+    fn same_host(&self, other: &Self) -> bool {
+        self.host == other.host && self.endpoint == other.endpoint
+    }
 }
 
 /// What this machine knows about following each attached row's origin companions, by local row (upstream's
@@ -49,7 +56,8 @@ impl OriginKey {
 #[derive(Default)]
 pub(crate) struct FollowBook {
     rows: HashMap<Uuid, FollowRow>,
-    /// Origin sessions whose followers wait while this machine's own New Companion creates under them.
+    /// Origin hosts, by host and endpoint (the key's session aside), whose followers wait while this machine's own
+    /// New Companion creates there.
     holds: Vec<(OriginKey, usize)>,
     counter: u64,
 }
@@ -62,7 +70,7 @@ impl FollowBook {
     }
 
     fn held(&self, key: &OriginKey) -> bool {
-        self.holds.iter().any(|(held, _)| held == key)
+        self.holds.iter().any(|(held, _)| held.same_host(key))
     }
 
     /// Whether no pass runs.
@@ -166,20 +174,20 @@ impl Core {
         self.set_row_follows(row, false);
     }
 
-    /// Holds the followers of origin session `key` while this machine's own create runs under it.
+    /// Holds every follower of `key`'s origin host and endpoint while this machine's own create runs under it.
     pub(crate) fn hold_companion_follow(&mut self, key: OriginKey) -> OriginKey {
         let holds = &mut self.remote.viewer.follows.holds;
-        match holds.iter_mut().find(|(held, _)| *held == key) {
+        match holds.iter_mut().find(|(held, _)| held.same_host(&key)) {
             Some((_, count)) => *count += 1,
             None => holds.push((key.clone(), 1)),
         }
         key
     }
 
-    /// Releases one hold of `key`; the last one runs its rows' passes.
+    /// Releases one hold of `key`'s origin host; the last one runs the passes of every row following that host.
     pub(crate) fn release_companion_follow(&mut self, key: &OriginKey) {
         let holds = &mut self.remote.viewer.follows.holds;
-        let Some(at) = holds.iter().position(|(held, _)| held == key) else {
+        let Some(at) = holds.iter().position(|(held, _)| held.same_host(key)) else {
             return;
         };
         holds[at].1 -= 1;
@@ -189,10 +197,62 @@ impl Core {
         holds.remove(at);
         let rows: Vec<Uuid> = self.remote.viewer.follows.rows.keys().copied().collect();
         for row in rows {
-            if self.follow_target(row).as_ref() == Some(key) {
+            if self.follow_target(row).is_some_and(|target| target.same_host(key)) {
                 self.reconcile_companions(row);
             }
         }
+    }
+
+    /// Marks `child` handled under every row following an origin session of `key`'s host and endpoint (upstream's
+    /// `markFollowersHandled`).
+    pub(crate) fn mark_followers_handled(&mut self, child: &str, key: &OriginKey) {
+        let rows: Vec<Uuid> = self.remote.viewer.follows.rows.keys().copied().collect();
+        let mut groups: Vec<OriginKey> = Vec::new();
+        for target in rows.into_iter().filter_map(|row| self.follow_target(row)) {
+            if target.same_host(key) && !groups.contains(&target) {
+                groups.push(target);
+            }
+        }
+        for group in groups {
+            self.mark_origin_companions_handled(&[child.to_owned()], &group.session, &group.host, &group.endpoint);
+        }
+    }
+
+    /// Starts following what each row attached from another machine and made top-level since the last commit now
+    /// heads (upstream's `remoteRowPromoted`).
+    pub(crate) fn follow_promoted_remote_rows(&mut self) {
+        for row in self.library_mut().take_promoted_remote_rows() {
+            self.remote_row_promoted(row);
+        }
+    }
+
+    /// A desktop origin's page root needs the membership observer its nested row had no use for; any other row
+    /// baselines the list its stream already delivered, which the promotion left unchanged, so the first companion
+    /// after it is followed rather than baselined.
+    fn remote_row_promoted(&mut self, row: Uuid) {
+        let Some(found) = self
+            .library()
+            .store_for_session(row)
+            .and_then(|store| store.session(row))
+        else {
+            return;
+        };
+        let observer = observes_membership_only(found);
+        if observer && !self.stream_observes(row) {
+            self.stop_remote_presentation(row);
+            self.start_remote_presentation(row);
+            return;
+        }
+        let listed = self
+            .remote
+            .viewer
+            .follows
+            .rows
+            .get(&row)
+            .is_some_and(|state| state.list.is_some());
+        let follows = listed && self.follow_target(row).is_some() && self.stream_follows(row);
+        self.set_row_follows(row, follows);
+        self.reconcile_companions(row);
     }
 
     /// Records origin companions `ids` of origin session `parent` on `host` at `endpoint` as handled on every copy

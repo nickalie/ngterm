@@ -74,6 +74,15 @@ impl Core {
             SidebarAction::MoveCompanion { session, parent, index } => {
                 vec![self.remote_companion_move(window, store, session, parent, index)]
             }
+            SidebarAction::PromoteCompanion { session, promotion } => {
+                if let Err(refusal) = store.can_promote_companion(session, promotion) {
+                    let message = refusal.message();
+                    self.action_failed(crate::sidebar_actions::PROMOTE_ACTION, window, Some(session), message);
+                    return true;
+                }
+                let to = store.promotion_placement(session, promotion);
+                vec![RemoteOperation::PromoteCompanion { session, to }]
+            }
             action if action.sets_marks() => self.mark_operations(window, action),
             // a shell or a row on this machine, which a remote window shows only from its server
             _ => Vec::new(),

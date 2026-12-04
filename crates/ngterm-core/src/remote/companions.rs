@@ -217,7 +217,8 @@ pub(crate) struct CompanionFlow {
     progress: Option<String>,
     /// The origin session the request names.
     target: String,
-    /// The origin group whose followers wait while the create runs ([`Core::hold_companion_follow`]).
+    /// The origin group a failure leaves the child to; its host's followers wait while the create runs
+    /// ([`Core::hold_companion_follow`]).
     hold: Option<super::follow::OriginKey>,
     /// The session the origin created, once it named one, and the parent its reply says it went under.
     created: Option<(String, Option<String>)>,
@@ -507,8 +508,8 @@ impl Core {
         })
     }
 
-    /// Moves `flow` on by what has arrived; once it is done, its group's followers go on, and a created child it could
-    /// not attach is left to the user, so no follower attaches it as well.
+    /// Moves `flow` on by what has arrived; once it is done, the followers of its origin host go on, and a created child
+    /// it could not attach is left to the user, so no follower attaches it as well.
     pub(crate) fn step_companion(&mut self, flow: CompanionFlow) -> Step<CompanionFlow> {
         let (hold, host, created) = (flow.hold.clone(), flow.host.clone(), flow.created.clone());
         let step = self.step_companion_stage(flow);
@@ -516,7 +517,7 @@ impl Core {
             && let Some(key) = hold
         {
             if let (Err(_), Some((created, under))) = (done.as_ref(), created) {
-                self.leave_to_user(&key, &host, created, under);
+                self.leave_to_user(&key, &host, &created, under);
             }
             self.release_companion_follow(&key);
         }
@@ -525,9 +526,11 @@ impl Core {
 
     /// Marks `child` handled on every copy of the origin session `under` names, the held group when the origin
     /// named none, so no follower attaches a child an error left to the user.
-    fn leave_to_user(&mut self, key: &super::follow::OriginKey, host: &str, child: String, under: Option<String>) {
+    fn leave_to_user(&mut self, key: &super::follow::OriginKey, host: &str, child: &str, under: Option<String>) {
         let under = under.unwrap_or_else(|| key.session.clone());
-        self.mark_origin_companions_handled(&[child], &under, host, &key.endpoint);
+        self.mark_origin_companions_handled(&[child.to_owned()], &under, host, &key.endpoint);
+        // the parent can have joined another group meanwhile, whose follower the host hold kept waiting
+        self.mark_followers_handled(child, key);
     }
 
     fn step_companion_stage(&mut self, mut flow: CompanionFlow) -> Step<CompanionFlow> {
@@ -582,7 +585,7 @@ impl Core {
                 "the session on {host} is not attachable now; nothing was created"
             )));
         }
-        // the origin creates under the target's current parent there, which is the group whose followers must wait; a
+        // the origin creates under the target's current parent there, which is the group a failure leaves the child to; a
         // target missing from the listing is still in its parent's membership
         let target = flow.target.as_str();
         let group = tree
@@ -620,7 +623,7 @@ impl Core {
             Err(error) => {
                 // a full receipt with a failed transport names a child that is the user's to attach
                 if let (Some(key), Some(child)) = (flow.hold.clone(), super::origin_replies::receipt_id(result)) {
-                    self.leave_to_user(&key, &host, child, super::origin_replies::reply_parent(result));
+                    self.leave_to_user(&key, &host, &child, super::origin_replies::reply_parent(result));
                 }
                 return Step::done(Err(error));
             }
@@ -641,7 +644,7 @@ impl Core {
                 }
                 Err(reason) => {
                     if let Some(key) = flow.hold.clone() {
-                        self.leave_to_user(&key, &host, created.clone(), reply_parent);
+                        self.leave_to_user(&key, &host, &created, reply_parent);
                     }
                     Step::done(Err(unattached(COMPANION_NOUN, &created, &host, &reason)))
                 }
@@ -725,7 +728,9 @@ impl Core {
         remote: &ControlRemoteSession,
         tree: &ControlRemoteTree,
     ) -> Result<ControlResult, NotAttached> {
-        let placement = Placement::under(self.library(), flow.parent, flow.select)
+        // a parent moved under another session during the wait takes the companion into that group
+        let parent = self.group_root_of(flow.parent);
+        let placement = Placement::under(self.library(), parent, flow.select)
             .ok_or_else(|| NotAttached::Failed(PARENT_CLOSED.to_owned()))?;
         if self.shown_outside_group(remote, tree, &flow.host, placement.parent) {
             return Err(NotAttached::ShownOutsideGroup);
@@ -895,12 +900,14 @@ impl Core {
                 .to_owned()
         };
         match attach.spot {
-            PageSpot::Companion(parent) => self
-                .library_mut()
-                .store_for_session_mut(parent)
-                .ok_or(PARENT_CLOSED)?
-                .add_replica_page_companion(parent, seed, attach.select, &home)
-                .map_err(refused),
+            PageSpot::Companion(parent) => {
+                let parent = self.group_root_of(parent);
+                self.library_mut()
+                    .store_for_session_mut(parent)
+                    .ok_or(PARENT_CLOSED)?
+                    .add_replica_page_companion(parent, seed, attach.select, &home)
+                    .map_err(refused)
+            }
             PageSpot::Root {
                 window,
                 ref destination,
@@ -930,6 +937,13 @@ impl Core {
                     .map_err(refused)
             }
         }
+    }
+
+    /// The top-level row of `row`'s group now: the row itself, or its parent once it joined another group.
+    fn group_root_of(&self, row: Uuid) -> Uuid {
+        self.library()
+            .store_for_session(row)
+            .map_or(row, |store| store.group_root(row))
     }
 
     /// The origin of a companion `session` of remote row `parent`: the parent's endpoint, under the companion's name.

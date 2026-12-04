@@ -13,7 +13,8 @@ use crate::model::{NewSession, SaveRequest, Session, SidebarTint, TintColor};
 use crate::persist::{AppSettings, RecentClosedItem, RecentClosedKind, RecentClosedSession, SessionSnapshot};
 
 const PLACEMENT: &str = "a companion takes no workspace or placement: it lands under its parent";
-const MOVE_REFUSED: &str = "a companion moves only among its siblings; use --parent to move it under another session";
+const MOVE_REFUSED: &str = "a companion moves only among its siblings; use --parent to move it under another session, or \
+                            --top-level to make it a top-level session";
 
 fn new_companion(fixture: &mut Fixture, target: Uuid, args: Args) -> Response {
     fixture.session(SessionCmd::CompanionNew, Some(&wire(target)), args)

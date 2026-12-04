@@ -476,8 +476,10 @@ impl RemoteActions {
         result: &RemoteCommandResult,
     ) -> Option<Finished> {
         let operation = self.entries.get(&send.op_id)?.operation.clone();
-        if matches!(operation, RemoteOperation::MoveCompanion { .. }) && too_old_for_companion_moves(result) {
-            return self.too_old(link, send);
+        if let Some((command, what)) = own_command(&operation)
+            && too_old_for(command, result)
+        {
+            return self.too_old(link, send, what);
         }
         let reply: Option<Response> = serde_json::from_str(result.stdout.trim()).ok();
         let typed = reply.as_ref().and_then(typed_result);
@@ -535,17 +537,14 @@ impl RemoteActions {
         })
     }
 
-    /// A companion move an older server could not run: nothing ran there, so it leaves no mark (upstream's
-    /// `tooOld(_:for:)` with the `.moveCompanion` row of `RemoteOperation.ownCommand`).
-    fn too_old(&mut self, link: Link<'_>, send: Outgoing) -> Option<Finished> {
+    /// An operation an older server could not run (a companion move or promotion): nothing ran there, so it leaves no
+    /// mark (upstream's `tooOld(_:for:)` with `RemoteOperation.ownCommand`).
+    fn too_old(&mut self, link: Link<'_>, send: Outgoing, what: &str) -> Option<Finished> {
         let server = match peer::window_peer(link.host) {
             peer::RemotePeer::Ngterm => "ngterm-headless",
             peer::RemotePeer::Agterm => peer::agterm::SERVER,
         };
-        self.unran(
-            send,
-            format!("the {server} on {} is too old for companion moves", link.host),
-        )
+        self.unran(send, format!("the {server} on {} is too old for {what}", link.host))
     }
 
     /// A send whose master never came up: it was never sent, so it leaves no mark (upstream's `notSent`).
@@ -756,10 +755,20 @@ impl RemoteActions {
     }
 }
 
-/// An older CLI refuses `--parent`, and a newer CLI's request is refused by an older running server: either way
-/// nothing ran there, unlike any other lost reply.
-fn too_old_for_companion_moves(result: &RemoteCommandResult) -> bool {
-    let command = Command::Session(SessionCmd::CompanionMove);
+/// The wire command an operation travels as when an older server refuses it whole, with what it does (upstream's
+/// `ownCommand`).
+const fn own_command(operation: &RemoteOperation) -> Option<(SessionCmd, &'static str)> {
+    match operation {
+        RemoteOperation::MoveCompanion { .. } => Some((SessionCmd::CompanionMove, "companion moves")),
+        RemoteOperation::PromoteCompanion { .. } => Some((SessionCmd::CompanionPromote, "companion promotion")),
+        _ => None,
+    }
+}
+
+/// An older CLI refuses `--parent` or `--top-level`, and a newer CLI's request is refused by an older running server:
+/// either way nothing ran there, unlike any other lost reply.
+fn too_old_for(command: SessionCmd, result: &RemoteCommandResult) -> bool {
+    let command = Command::Session(command);
     result.refused_arguments()
         || serde_json::from_str::<Response>(result.stdout.trim())
             .is_ok_and(|reply| reply.refuses_unknown(command) || refuses_unhandled(&reply, command))

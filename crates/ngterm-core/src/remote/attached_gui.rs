@@ -23,6 +23,7 @@ fn action_name(cmd: Command) -> &'static str {
         Command::Session(SessionCmd::SplitClose) => "Close Split",
         Command::Session(SessionCmd::CompanionConvert) => "Convert to Companion",
         Command::Session(SessionCmd::CompanionMove) => "Move Companion",
+        Command::Session(SessionCmd::CompanionPromote) => "Make Top-Level Session",
         Command::Session(SessionCmd::Duplicate) => "Duplicate Session",
         Command::Session(SessionCmd::Scratch) => "Scratch",
         other => other.wire_name(),

@@ -5,6 +5,7 @@
 use super::*;
 use crate::app_actions::ActionOrigin;
 use crate::keymap::BuiltinAction;
+use crate::model::CompanionPromotion;
 
 impl Remote {
     /// A connected remote window showing `sessions` in one workspace, `w`.
@@ -1268,6 +1269,142 @@ fn a_moved_companion_goes_to_the_server_at_its_index_past_detached_rows_and_move
     );
     assert!(lines[before].contains(&expected), "{} lacks {expected}", lines[before]);
     assert_eq!(remote.row(companion.id()).parent_id(), Some(first.id()));
+}
+
+/// Upstream's `testAPromotedCompanionAppendedToItsWorkspaceGoesToTheServerAsAnAppendPastDetachedRows`.
+#[test]
+fn a_promoted_companion_appended_to_its_workspace_goes_to_the_server_as_an_append_past_detached_rows() {
+    let (first, second, detached) = (session("first"), session("second"), session("d"));
+    let mut companion = session("c");
+    companion.fields.parent = Some(first.id());
+    let w = Uuid::new_v4();
+    let rows = vec![first.clone(), companion.clone(), second.clone(), detached.clone()];
+    let mut remote = Remote::showing(w, rows);
+    let window = remote.window;
+    assert!(
+        remote
+            .fixture
+            .core
+            .sidebar_action(window, SidebarAction::DetachSessions(vec![detached.id()]))
+    );
+    remote.settle_actions();
+    let before = remote.runner.operations().len();
+
+    let action = SidebarAction::PromoteCompanion {
+        session: companion.id(),
+        promotion: CompanionPromotion::Workspace(w, None),
+    };
+    assert!(remote.fixture.core.sidebar_action(window, action));
+    remote.settle_actions();
+
+    let lines = remote.runner.operations();
+    assert_eq!(lines.len(), before + 1, "{lines:#?}");
+    let line = &lines[before];
+    assert!(
+        line.contains(&format!("session move --target {} --top-level", wire(companion.id()))),
+        "{line}"
+    );
+    assert!(line.ends_with(&format!("-- {}", wire(w))), "{line}");
+    assert!(!line.contains("--before") && !line.contains("--after"), "{line}");
+    assert_eq!(
+        remote.row(companion.id()).parent_id(),
+        Some(first.id()),
+        "nothing moves here before the catalog reports it"
+    );
+}
+
+/// A drop in the gap before a shown top-level row pins the promotion to that row, which the server also holds.
+#[test]
+fn a_companion_dropped_before_a_top_level_row_goes_to_the_server_before_that_row() {
+    let (first, second) = (session("first"), session("second"));
+    let mut companion = session("c");
+    companion.fields.parent = Some(first.id());
+    let w = Uuid::new_v4();
+    let mut remote = Remote::showing(w, vec![first.clone(), companion.clone(), second.clone()]);
+    let window = remote.window;
+
+    let action = SidebarAction::PromoteCompanion {
+        session: companion.id(),
+        promotion: CompanionPromotion::Workspace(w, Some(1)),
+    };
+    assert!(remote.fixture.core.sidebar_action(window, action));
+    remote.settle_actions();
+
+    let lines = remote.runner.operations();
+    assert_eq!(lines.len(), 1, "{lines:#?}");
+    let expected = format!(
+        "session move --target {} --top-level --before {} --op-id",
+        wire(companion.id()),
+        wire(second.id())
+    );
+    assert!(lines[0].contains(&expected), "{} lacks {expected}", lines[0]);
+}
+
+/// A promotion the window's tree refuses shows the reason over its row and sends nothing.
+#[test]
+fn a_refused_promotion_shows_its_reason_over_the_row_and_sends_nothing() {
+    let first = session("first");
+    let w = Uuid::new_v4();
+    let mut remote = Remote::showing(w, vec![first.clone()]);
+    let dir = tempfile::tempdir().unwrap();
+    remote.fixture.core.set_hud_body_dir(dir.path().join("bodies"));
+    let window = remote.window;
+
+    let action = SidebarAction::PromoteCompanion {
+        session: first.id(),
+        promotion: CompanionPromotion::Workspace(w, None),
+    };
+    remote.fixture.core.sidebar_action(window, action);
+    remote.settle_actions();
+
+    let spec = remote
+        .row(first.id())
+        .overlay
+        .effective_hud_spec()
+        .expect("an error panel over the row");
+    assert_eq!(spec.message, "Make Top-Level Session: not a companion");
+    assert!(remote.runner.operations().is_empty());
+}
+
+/// The server's promotion reaches the window as the row's parent cleared and its move: the row stays the same
+/// session, becomes top-level here and the tree announces the change.
+#[test]
+fn a_promotion_the_catalog_reports_makes_the_row_top_level_in_place() {
+    let (first, second) = (session("first"), session("second"));
+    let mut companion = session("c");
+    companion.fields.parent = Some(first.id());
+    let w = Uuid::new_v4();
+    let mut remote = Remote::showing(w, vec![first.clone(), companion.clone(), second.clone()]);
+    let key = remote.link().0.borrow().key.unwrap();
+    let mut promoted = companion.fields.clone();
+    promoted.parent = None;
+    let frames = [
+        CatalogFrame::Delta {
+            epoch: "e1".to_owned(),
+            rev: 1,
+            change: CatalogChange::SessionChanged(promoted),
+        },
+        CatalogFrame::Delta {
+            epoch: "e1".to_owned(),
+            rev: 2,
+            change: CatalogChange::SessionMoved {
+                id: companion.id(),
+                workspace: w,
+                index: 2,
+            },
+        },
+    ];
+    for frame in &frames {
+        let line = frames::encode(frame).unwrap();
+        remote
+            .fixture
+            .core
+            .viewer_line(key, line.strip_suffix(b"\n").unwrap_or(&line));
+    }
+
+    assert!(!remote.fixture.core.commit().tree_changed.is_empty());
+    assert_eq!(remote.row(companion.id()).parent_id(), None);
+    assert_eq!(remote.rows(), [first.id(), second.id(), companion.id()]);
 }
 
 /// Every row of a remote window is its server's, so a control move under another of its rows goes to the server.

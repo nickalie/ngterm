@@ -18,7 +18,7 @@ use crate::resolve::{ACTIVE, resolve_id, session_ids, trimmed};
 
 /// The commands a remote window sends to its server instead of running on this machine (upstream's
 /// `structuralCommands`).
-pub(crate) const STRUCTURAL_COMMANDS: [Command; 22] = [
+pub(crate) const STRUCTURAL_COMMANDS: [Command; 23] = [
     Command::Session(SessionCmd::New),
     Command::Session(SessionCmd::Duplicate),
     Command::Session(SessionCmd::CompanionNew),
@@ -32,6 +32,7 @@ pub(crate) const STRUCTURAL_COMMANDS: [Command; 22] = [
     Command::Session(SessionCmd::Terminate),
     Command::Session(SessionCmd::Move),
     Command::Session(SessionCmd::CompanionMove),
+    Command::Session(SessionCmd::CompanionPromote),
     Command::Session(SessionCmd::Scratch),
     Command::Workspace(WorkspaceCmd::New),
     Command::Workspace(WorkspaceCmd::Rename),
@@ -145,6 +146,7 @@ fn parse_session(
             Ok((move_sessions(ids, args, store)?, false))
         }
         SessionCmd::CompanionMove => move_companion(target, args, store),
+        SessionCmd::CompanionPromote => promote_companion(target, args, store),
         SessionCmd::Flag => flag(target, args, store, view.catalog),
         SessionCmd::Tint => {
             let update = tint_update(args, "session.tint").map_err(|error| error.to_string())?;
@@ -303,6 +305,39 @@ fn move_companion(target: Option<&str>, args: &Args, store: &AppStore) -> Parsed
         index: movement.index,
     };
     Ok((operation, false))
+}
+
+/// A companion made a top-level session (upstream's `RemoteOperation.promoteCompanion(_:in:)`): checked here, then
+/// sent with the anchor or workspace the server places it by.
+fn promote_companion(target: Option<&str>, args: &Args, store: &AppStore) -> Parsed {
+    use crate::commands::companions::ControlPromotion;
+    use crate::model::CompanionPromotion;
+    let placement =
+        crate::commands::companions::companion_promote_arguments(args).map_err(|error| error.to_string())?;
+    let session = session(target, store)?;
+    let (local, to) = match placement {
+        ControlPromotion::AfterOwnGroup => (CompanionPromotion::AfterOwnGroup, None),
+        ControlPromotion::Workspace(target) => {
+            let workspace = workspace(Some(&target), store)?;
+            (
+                CompanionPromotion::Workspace(workspace, None),
+                Some(RemoteSessionPlacement::Workspace(workspace)),
+            )
+        }
+        ControlPromotion::Beside(anchor, after) => {
+            let anchor = session_of(&anchor, store)?;
+            let to = if after {
+                RemoteSessionPlacement::After(anchor)
+            } else {
+                RemoteSessionPlacement::Before(anchor)
+            };
+            (CompanionPromotion::Beside(anchor, after), Some(to))
+        }
+    };
+    store
+        .can_promote_companion(session, local)
+        .map_err(|refusal| refusal.message().to_owned())?;
+    Ok((RemoteOperation::PromoteCompanion { session, to }, false))
 }
 
 /// A close ends the session on the server, so it reaches every session the catalog lists; several targets close as

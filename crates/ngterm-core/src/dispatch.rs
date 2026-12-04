@@ -704,6 +704,7 @@ impl Core {
         let rows = crate::remote::row_changes(&events);
         let tree_changed = self.events.record(events);
         self.follow_remote_rows(rows);
+        self.follow_promoted_remote_rows();
         self.sync_remote_windows();
         self.report_origin_leads();
         self.run_hooks();
@@ -1078,7 +1079,6 @@ mod tests {
         let mut core = core();
         let before = core.dispatch(&Request::new(Command::Tree));
         for name in [
-            "session.companion.promote",
             "session.paste.text",
             "session.overlay.files",
             "session.overlay.expand",

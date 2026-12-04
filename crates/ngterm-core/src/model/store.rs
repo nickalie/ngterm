@@ -218,6 +218,9 @@ pub struct AppStore {
     pub(crate) remote_overlay_changes: Vec<super::remote_overlay::RemoteOverlayChange>,
     /// Frames for attached rows' origins since the core last took them ([`AppStore::take_origin_frames`]).
     pub(crate) origin_frames: Vec<(Uuid, crate::remote::frames::Body)>,
+    /// Rows attached from another machine that became top-level since the core last took them
+    /// ([`AppStore::take_promoted_remote_rows`]).
+    pub(crate) promoted_remote_rows: Vec<Uuid>,
     /// The selected pane identities `pane.focused` diffs ([`AppStore::emit_pane_focus_changes`]).
     pub(crate) pane_focus: super::pane_focus::PaneFocusTracking,
     /// The rows attached from other machines that the snapshot this window was restored from listed and that have not
@@ -1095,11 +1098,13 @@ impl AppStore {
     /// and nothing goes to Open Recent except the entry of a row attached from another machine.
     pub fn close_session_alone(&mut self, id: Uuid) -> Option<Session> {
         let at = self.location(id)?;
-        for companion in &mut self.workspaces[at.workspace].sessions {
-            if companion.companion.parent == Some(id) {
-                companion.companion.parent = None;
-            }
-        }
+        let survivors: Vec<Uuid> = self.workspaces[at.workspace]
+            .sessions
+            .iter()
+            .filter(|companion| companion.companion.parent == Some(id))
+            .map(Session::id)
+            .collect();
+        self.make_top_level(&survivors);
         let removed = self.close_one_session(id, None, true);
         self.finalize_parked_companions(&[id]);
         removed

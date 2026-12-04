@@ -541,6 +541,52 @@ fn a_companion_move_names_its_parent_and_its_index() {
     assert_eq!(moved(None).target(), Some(RemoteOperationTarget::Session(s)));
 }
 
+/// Upstream's `promoteCompanion` words, operands and label: a workspace rides as an operand, an anchor as its flag.
+#[test]
+fn a_companion_promotion_names_its_placement() {
+    let (s, w) = (id(1), id(2));
+    let (s_text, w_text) = (uuid_string(s), uuid_string(w));
+    let words = |placement: &[&str]| {
+        let mut words = vec!["session", "move", "--target", &s_text, "--top-level"];
+        words.extend(placement);
+        words.into_iter().map(str::to_owned).collect::<Vec<String>>()
+    };
+    let promoted = |to| RemoteOperation::PromoteCompanion { session: s, to };
+    check(vec![
+        (promoted(None), words(&[]), Vec::new()),
+        (
+            promoted(Some(RemoteSessionPlacement::Before(w))),
+            words(&["--before", &w_text]),
+            Vec::new(),
+        ),
+        (
+            promoted(Some(RemoteSessionPlacement::After(w))),
+            words(&["--after", &w_text]),
+            Vec::new(),
+        ),
+        (
+            promoted(Some(RemoteSessionPlacement::Workspace(w))),
+            words(&[]),
+            vec![w_text.clone()],
+        ),
+    ]);
+    assert_eq!(promoted(None).label(), "Make Top-Level Session");
+    assert_eq!(promoted(None).target(), Some(RemoteOperationTarget::Session(s)));
+}
+
+/// Upstream's `aPromotionSlotBecomesAnAnchorAmongTheShownTopLevelRows`.
+#[test]
+fn a_promotion_slot_becomes_an_anchor_among_the_shown_top_level_rows() {
+    let roots = [id(1), id(2)];
+    let target = id(3);
+    let placement = |slot, roots: &[Uuid]| RemoteOperation::promotion_placement(target, slot, roots);
+    assert_eq!(placement(Some(0), &roots), RemoteSessionPlacement::Before(roots[0]));
+    assert_eq!(placement(Some(1), &roots), RemoteSessionPlacement::Before(roots[1]));
+    assert_eq!(placement(Some(2), &roots), RemoteSessionPlacement::After(roots[1]));
+    assert_eq!(placement(None, &roots), RemoteSessionPlacement::Workspace(target));
+    assert_eq!(placement(Some(0), &[]), RemoteSessionPlacement::Workspace(target));
+}
+
 /// Upstream's `aVisibleSlotMapsToTheServersGroupPastItsDetachedRows`.
 #[test]
 fn a_visible_slot_maps_to_the_servers_group_past_its_detached_rows() {

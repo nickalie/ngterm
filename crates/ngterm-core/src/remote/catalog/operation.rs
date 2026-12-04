@@ -183,6 +183,12 @@ pub enum RemoteOperation {
         parent: Uuid,
         index: Option<usize>,
     },
+    /// Makes companion `session` a top-level session beside the anchor or in the workspace of `to`, right after its own
+    /// group when `None`.
+    PromoteCompanion {
+        session: Uuid,
+        to: Option<RemoteSessionPlacement>,
+    },
     /// `undoable` keeps the close inside the server's grace.
     CloseSession {
         session: Uuid,
@@ -286,6 +292,7 @@ impl RemoteOperation {
             Self::RenameSession { .. } => "Rename Session",
             Self::MoveSession { .. } => "Move Session",
             Self::MoveCompanion { .. } => "Move Companion",
+            Self::PromoteCompanion { .. } => "Make Top-Level Session",
             Self::CloseSession { .. } => "Close Session",
             Self::CloseSessions { .. } => "Close Sessions",
             Self::MoveSessions { .. } => "Move Sessions",
@@ -325,6 +332,7 @@ impl RemoteOperation {
             | Self::RenameSession { session, .. }
             | Self::MoveSession { session, .. }
             | Self::MoveCompanion { session, .. }
+            | Self::PromoteCompanion { session, .. }
             | Self::CloseSession { session, .. }
             | Self::SetFlag { session, .. }
             | Self::SetTint { session, .. } => Some(RemoteOperationTarget::Session(*session)),
@@ -436,6 +444,7 @@ impl RemoteOperation {
             Self::RenameSession { session, .. } => targeted(&["session", "rename"], *session),
             Self::MoveSession { .. }
             | Self::MoveCompanion { .. }
+            | Self::PromoteCompanion { .. }
             | Self::MoveSessions { .. }
             | Self::CloseSession { .. }
             | Self::CloseSessions { .. }
@@ -503,6 +512,12 @@ impl RemoteOperation {
                 words.extend(index.iter().flat_map(|index| ["--index".to_owned(), index.to_string()]));
                 words
             }
+            Self::PromoteCompanion { session, to } => {
+                let mut words = targeted(&["session", "move"], *session);
+                words.push("--top-level".to_owned());
+                words.extend(to.iter().flat_map(RemoteSessionPlacement::words));
+                words
+            }
             Self::CloseSession { session, undoable } => {
                 let mut words = targeted(&["session", "close"], *session);
                 words.extend(undoable.then(|| "--undoable".to_owned()));
@@ -550,6 +565,10 @@ impl RemoteOperation {
             | Self::MoveSessions {
                 to: RemoteSessionPlacement::Workspace(workspace),
                 ..
+            }
+            | Self::PromoteCompanion {
+                to: Some(RemoteSessionPlacement::Workspace(workspace)),
+                ..
             } => vec![uuid_string(*workspace)],
             _ => Vec::new(),
         }
@@ -564,6 +583,24 @@ impl RemoteOperation {
             return RemoteSessionPlacement::Before(*anchor);
         }
         others
+            .last()
+            .map_or(RemoteSessionPlacement::Workspace(workspace), |last| {
+                RemoteSessionPlacement::After(*last)
+            })
+    }
+
+    /// A sidebar drop of a companion into `workspace` before its `slot`th shown top-level session (`roots`), as the
+    /// anchor the server places it by (upstream's `promotionPlacement`): the server's workspace can also hold rows this
+    /// window detached, so an append stays the server's own and only a gap is pinned to a shown row.
+    #[must_use]
+    pub fn promotion_placement(workspace: Uuid, slot: Option<usize>, roots: &[Uuid]) -> RemoteSessionPlacement {
+        let Some(slot) = slot else {
+            return RemoteSessionPlacement::Workspace(workspace);
+        };
+        if let Some(anchor) = roots.get(slot) {
+            return RemoteSessionPlacement::Before(*anchor);
+        }
+        roots
             .last()
             .map_or(RemoteSessionPlacement::Workspace(workspace), |last| {
                 RemoteSessionPlacement::After(*last)

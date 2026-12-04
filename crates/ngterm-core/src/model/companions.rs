@@ -236,11 +236,12 @@ impl AppStore {
         closed
     }
 
-    fn make_top_level(&mut self, ids: &[Uuid]) {
+    pub(super) fn make_top_level(&mut self, ids: &[Uuid]) {
         for id in ids {
             if let Some(session) = self.session_mut(*id) {
                 session.companion.parent = None;
             }
+            self.note_remote_row_promoted(*id);
         }
     }
 

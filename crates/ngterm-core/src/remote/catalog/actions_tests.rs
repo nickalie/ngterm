@@ -856,6 +856,27 @@ fn a_server_too_old_for_a_companion_move_is_a_final_answer() {
     );
 }
 
+/// Upstream's `aServerTooOldForACompanionPromotionIsAFinalAnswer`: a promotion names its own action.
+#[test]
+fn a_server_too_old_for_a_companion_promotion_is_a_final_answer() {
+    let mut h = Harness::new();
+    h.queue(Box::new(|_| {
+        r#"{"ok":false,"error":"invalid request: unknown cmd session.companion.promote"}"#.to_owned()
+    }));
+    let promotion = RemoteOperation::PromoteCompanion {
+        session: h.session,
+        to: None,
+    };
+    let response = h.send(promotion);
+    h.settle_lookups();
+    assert_eq!(
+        response.error.as_deref(),
+        Some("the ngterm-headless on box is too old for companion promotion")
+    );
+    assert!(h.actions.marks().is_empty());
+    assert!(h.script.lookup_calls().is_empty());
+}
+
 /// Upstream's `aRunningServerThatCannotDecodeACompanionMoveIsAFinalAnswer`.
 #[test]
 fn a_running_server_that_cannot_decode_a_companion_move_is_a_final_answer() {

@@ -616,6 +616,15 @@ impl Core {
         self.apply_client_effects(session, effects);
     }
 
+    /// Whether `session` has a stream running as a membership observer.
+    pub(super) fn stream_observes(&self, session: Uuid) -> bool {
+        self.remote
+            .viewer
+            .clients
+            .get(&session)
+            .is_some_and(PresentationClient::observes)
+    }
+
     pub(crate) fn stop_remote_presentation(&mut self, session: Uuid) {
         // nothing will answer a pending ping now, so its notice shows
         self.resolve_remote_end(session);
@@ -632,12 +641,7 @@ impl Core {
     // MARK: - effects
 
     fn apply_client_effects(&mut self, session: Uuid, effects: Vec<ClientEffect>) {
-        let observer = self
-            .remote
-            .viewer
-            .clients
-            .get(&session)
-            .is_some_and(PresentationClient::observes);
+        let observer = self.stream_observes(session);
         for effect in effects {
             if observer {
                 self.apply_observer_effect(session, effect);

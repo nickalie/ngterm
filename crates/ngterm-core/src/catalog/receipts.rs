@@ -16,7 +16,7 @@ use crate::dispatch::Dispatched;
 use crate::resolve::Resolver;
 
 /// The served structural commands; any other command refuses an `opID`.
-const RECEIPT_COMMANDS: [Command; 29] = [
+const RECEIPT_COMMANDS: [Command; 30] = [
     Command::Session(SessionCmd::New),
     Command::Session(SessionCmd::Split),
     Command::Session(SessionCmd::SplitClose),
@@ -41,6 +41,7 @@ const RECEIPT_COMMANDS: [Command; 29] = [
     Command::Session(SessionCmd::CompanionDuplicate),
     Command::Session(SessionCmd::CompanionConvert),
     Command::Session(SessionCmd::CompanionMove),
+    Command::Session(SessionCmd::CompanionPromote),
     Command::Live(LiveCmd::Kill),
     Command::Live(LiveCmd::KillPane),
     Command::Recent(RecentCmd::Open),

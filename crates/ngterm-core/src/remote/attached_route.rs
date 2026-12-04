@@ -1,7 +1,8 @@
 //! Requests on a row attached from another machine that run on its origin (upstream's
 //! `ControlServer+AttachedForward.swift`): `session.terminate`, `session.restart`, `live.kill`, `live.kill.pane`,
 //! `session.restore`, `session.scratch` ([`super::origin_scratch`]), `session.companion.convert`,
-//! `session.companion.move`, `session.duplicate`, `session.split` and `session.split.close`. Each runs once through
+//! `session.companion.move`, `session.companion.promote`, `session.duplicate`, `session.split` and
+//! `session.split.close`. Each runs once through
 //! the origin's own `ngtermctl` over ssh, never retried or done here. A request the dispatcher refuses on its own
 //! arguments never leaves this machine; it goes on to the dispatcher, which answers it in its own words. A pane token
 //! must name a pane of the origin's layout.
@@ -10,7 +11,9 @@
 //! ([`super::layout`]). A duplicate and a convert attach the session the origin created
 //! ([`super::attached_created`]). A companion move is checked here first, so a refusal costs no ssh round trip; the
 //! origin then moves its own companion under its own parent, appended, and this machine moves the row to the asked
-//! slot. A move under the row's current parent is a reorder, which stays on this machine.
+//! slot. A move under the row's current parent is a reorder, which stays on this machine. A promotion goes to the
+//! origin only when the row's parent comes from that origin; the origin makes it top-level after its group there, and
+//! this machine places the row where it was asked.
 
 use std::collections::HashSet;
 use std::time::Duration;
@@ -30,7 +33,9 @@ use crate::commands::args_of;
 use crate::dispatch::Dispatched;
 use crate::error::ControlError;
 use crate::live::inventory::PaneRole;
-use crate::model::{CompanionMoveRefusal, OverlayPane, Session, StatusPane};
+use crate::model::{
+    CompanionMoveRefusal, CompanionPromotion, CompanionPromotionRefusal, OverlayPane, Session, StatusPane,
+};
 use crate::pane_env::uuid_string;
 use crate::resolve::{ACTIVE, Resolver};
 
@@ -68,6 +73,8 @@ pub(super) enum FollowUp {
     Select,
     /// The row moves under the local `parent` at `index`, the slot the origin was not told.
     MoveUnder { parent: Uuid, index: Option<usize> },
+    /// The row becomes top-level at the local placement, which the origin was not told.
+    PromoteHere(CompanionPromotion),
 }
 
 /// A `session.terminate` split by where each root runs: one origin close per origin, and the rows closed here as
@@ -100,6 +107,7 @@ pub(crate) fn begin(core: &mut Core, request: &Request) -> Option<Dispatched> {
                 | SessionCmd::Restore
                 | SessionCmd::CompanionConvert
                 | SessionCmd::CompanionMove
+                | SessionCmd::CompanionPromote
                 | SessionCmd::Duplicate
                 | SessionCmd::Split
                 | SessionCmd::SplitClose
@@ -122,6 +130,9 @@ pub(crate) fn begin(core: &mut Core, request: &Request) -> Option<Dispatched> {
     let origin = AttachedOrigin::of(row)?;
     if request.cmd == Command::Session(SessionCmd::CompanionMove) {
         return companion_move(core, args, resolved.window, resolved.session, origin);
+    }
+    if request.cmd == Command::Session(SessionCmd::CompanionPromote) {
+        return companion_promote(core, args, resolved.window, resolved.session, origin);
     }
     if request.cmd == Command::Session(SessionCmd::Scratch)
         && let Some(refusal) = super::origin_scratch::refusal(core, row, &origin)
@@ -149,6 +160,9 @@ fn refuses_arguments(request: &Request) -> bool {
         Command::Session(SessionCmd::Scratch) => crate::commands::ToggleMode::parse(args.mode.as_deref()).is_none(),
         Command::Session(SessionCmd::CompanionMove) => {
             crate::commands::companions::companion_move_arguments(args).is_err()
+        }
+        Command::Session(SessionCmd::CompanionPromote) => {
+            crate::commands::companions::companion_promote_arguments(args).is_err()
         }
         _ => false,
     }
@@ -183,6 +197,45 @@ fn companion_move(core: &mut Core, args: &Args, window: Uuid, row: Uuid, origin:
         index: movement.index,
     };
     Some(run_forward(core, forward, origin, row, then, false))
+}
+
+/// A promotion of attached row `row` (upstream's `companionPromoteRoute`): checked here, then asked of its origin only
+/// when the row's parent shares that origin. A row nested here under a local row or another host's is a companion on
+/// this machine alone, so `None` promotes it here as a local one is.
+fn companion_promote(
+    core: &mut Core,
+    args: &Args,
+    window: Uuid,
+    row: Uuid,
+    origin: AttachedOrigin,
+) -> Option<Dispatched> {
+    let placement = crate::commands::companions::companion_promote_arguments(args).ok()?;
+    let store = core.library().store(window)?;
+    let promotion = match crate::commands::companions::promotion_target(store, &placement) {
+        Ok(promotion) => promotion,
+        Err(error) => return Some(Dispatched::done(Err(error))),
+    };
+    if let Err(refusal) = store.can_promote_companion(row, promotion) {
+        return Some(Dispatched::done(Err(ControlError::rejected(refusal.message()))));
+    }
+    let parent = store
+        .session(row)?
+        .parent_id()
+        .and_then(|parent| store.session(parent))?;
+    if !AttachedOrigin::of(parent).is_some_and(|parent| parent.shares(&origin)) {
+        return None;
+    }
+    let forward = AttachedForward::PromoteCompanion {
+        session: origin.session.clone(),
+    };
+    Some(run_forward(
+        core,
+        forward,
+        origin,
+        row,
+        FollowUp::PromoteHere(promotion),
+        false,
+    ))
 }
 
 fn forward_of(
@@ -496,6 +549,9 @@ fn drive_forward(run: ForwardRun) -> Dispatched {
                 FollowUp::MoveUnder { parent, index } => {
                     Dispatched::done(core.move_under_here(run.row, parent, index, &run.origin.host))
                 }
+                FollowUp::PromoteHere(promotion) => {
+                    Dispatched::done(core.promote_here(run.row, promotion, &run.origin.host, reply.ok))
+                }
                 FollowUp::AttachAfter | FollowUp::NestUnderCreated => {
                     super::attached_created::begin(core, &reply, run.origin, run.row, run.then)
                 }
@@ -533,6 +589,36 @@ impl Core {
         let mut result = ControlResult::id(uuid_string(row));
         result.parent = Some(uuid_string(parent));
         Ok(result)
+    }
+
+    /// Makes row `row` top-level at `promotion` once its origin made it top-level there (`confirmed`) or found it so:
+    /// `{id}`, or why it became top-level there only.
+    fn promote_here(
+        &mut self,
+        row: Uuid,
+        promotion: CompanionPromotion,
+        host: &str,
+        confirmed: bool,
+    ) -> Result<ControlResult, ControlError> {
+        self.library_mut()
+            .store_for_session_mut(row)
+            .ok_or(CompanionPromotionRefusal::NoSuchSession)
+            .and_then(|store| {
+                // the origin's new group starts empty, so a stream reconnecting meanwhile cannot hand its first
+                // companion in as the baseline
+                let baselined = store
+                    .session(row)
+                    .and_then(Session::remote_presentation)
+                    .is_none_or(|state| state.companions_baselined);
+                if confirmed && !baselined {
+                    store.baseline_companions(std::iter::empty(), row);
+                }
+                store.promote_companion(row, promotion)
+            })
+            .map_err(|refusal| {
+                ControlError::rejected(format!("top-level on {host}, but not here: {}", refusal.message()))
+            })?;
+        Ok(ControlResult::id(uuid_string(row)))
     }
 
     /// The origin's reply as this row's: its id, and a restart receipt naming this machine's pane.

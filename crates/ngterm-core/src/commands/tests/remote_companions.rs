@@ -544,6 +544,106 @@ fn a_parent_closed_during_the_wait_leaves_the_companion_named_and_no_orphan_row(
     );
 }
 
+impl Remote {
+    /// Adds a top-level row of `buildbox` and moves the attached row under it, as a drop during a wait does.
+    fn nest_row_under_a_new_parent(&mut self) -> Uuid {
+        let workspace = self.fixture.workspace;
+        let row = self.row;
+        let store = self.fixture.store_mut().unwrap();
+        let spec = NewSession {
+            remote_host: Some("buildbox".to_owned()),
+            ..NewSession::at_cwd("/home/u")
+        };
+        let parent = store.add_session(workspace, spec).unwrap();
+        let origin = |name: &str| RemoteOrigin {
+            host: "buildbox".to_owned(),
+            endpoint: serde_json::from_value(endpoint()).unwrap(),
+            session_name: name.to_owned(),
+        };
+        let mut binding = RemoteBinding::new("origin-2", HashMap::new(), None, None);
+        binding.origin = Some(origin("other"));
+        store.bind_remote(binding, parent);
+        let mut binding = store
+            .session(row)
+            .unwrap()
+            .remote_presentation()
+            .unwrap()
+            .binding
+            .clone();
+        binding.origin = Some(origin("row"));
+        store.bind_remote(binding, row);
+        store.move_companion(row, parent, None).unwrap();
+        parent
+    }
+}
+
+/// A parent moved under another session while New Companion waits takes the companion into its new group: a
+/// companion is never nested under a companion.
+#[test]
+fn a_parent_nested_during_the_wait_takes_the_companion_into_its_new_group() {
+    let mut remote = Remote::new(vec![origin(), reply(CREATED), tree(&[session(CREATED)])]);
+    let request = Request {
+        cmd: Command::Session(SessionCmd::CompanionNew),
+        target: Some(wire(remote.row)),
+        args: None,
+    };
+    let mut dispatched = remote.core().begin(&request);
+    let mut nested = None;
+    let response = loop {
+        match dispatched {
+            Dispatched::Done(response) => break response,
+            Dispatched::Pending { resume, .. } => {
+                if nested.is_none() && remote.runner.calls().len() >= 2 {
+                    nested = Some(remote.nest_row_under_a_new_parent());
+                }
+                dispatched = resume(remote.core());
+            }
+        }
+    };
+
+    assert!(response.ok, "{response:?}");
+    let parent = nested.expect("the row was nested during the wait");
+    let companion = id_of(&response);
+    assert_eq!(
+        remote.fixture.store().session(companion).unwrap().parent_id(),
+        Some(parent)
+    );
+    assert_eq!(
+        remote.fixture.store().session(remote.row).unwrap().parent_id(),
+        Some(parent)
+    );
+}
+
+/// A page companion whose parent row joined another group before it attached lands in that group.
+#[test]
+fn a_page_companion_of_a_parent_nested_meanwhile_lands_in_its_new_group() {
+    let mut remote = Remote::new(vec![page_attach(CREATED)]);
+    let row = remote.row;
+    let spot = crate::remote::companions::PageSpot::Companion(row);
+    let mut attach = remote
+        .core()
+        .start_page_attach(CREATED, "buildbox", spot, None, false)
+        .unwrap();
+    let parent = remote.nest_row_under_a_new_parent();
+    let result = loop {
+        match remote.core().step_page_attach(attach) {
+            crate::remote::companions::Step::Pending(next, _) => attach = next,
+            crate::remote::companions::Step::Done(done) => break *done,
+        }
+    };
+
+    assert!(result.is_ok(), "{result:?}");
+    let pages: Vec<Uuid> = remote
+        .fixture
+        .store()
+        .companions(parent)
+        .into_iter()
+        .filter(|session| session.content() == SessionContent::Page)
+        .map(crate::model::Session::id)
+        .collect();
+    assert_eq!(pages.len(), 1, "the page joins the new group");
+}
+
 #[test]
 fn an_attach_failure_after_creation_names_the_created_companion() {
     let mut unaddressable = session(CREATED);
