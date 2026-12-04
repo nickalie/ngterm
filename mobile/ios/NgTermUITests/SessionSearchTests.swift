@@ -72,11 +72,7 @@ internal final class SessionSearchTests: XCTestCase {
                 FakeApp.expect(Self.row("notes", in: app), "split's sessions")
             }
         }
-        let add = app.buttons["add-machine"]
-        for _ in 0..<2 where !add.exists {
-            app.navigationBars.buttons.element(boundBy: 0).tap()
-        }
-        FakeApp.expect(add, "the machines")
+        SessionLists.showColumn(in: app)
         FakeApp.expect(Self.sidebarRow("review", in: app), "the attached companion under its machine")
 
         SessionLists.companionsToggle(of: "work", column: true, in: app).tap()
