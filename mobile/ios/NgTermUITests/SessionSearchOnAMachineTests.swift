@@ -13,8 +13,29 @@ import XCTest
 /// The machine is a private `ngterm-headless` behind a private `sshd`, which `scripts/test-ios-e2e.sh` starts. Without
 /// a machine the test is skipped.
 internal final class SessionSearchOnAMachineTests: XCTestCase {
+    private struct HomeHoldsASearchedWord: Error, CustomStringConvertible {
+        let home: String
+        let word: String
+
+        var description: String {
+            "the machine's home \(home) holds the searched word \(word): set MOBILE_E2E_WORK_ROOT to a path without it"
+        }
+    }
+
     private static let seeded = "SEEDED-42"
     private static let nothing = "zzz-none"
+    // the core searches a session's whole folder, which is under the machine's home
+    private static let searched = [
+        "ledger", "checkout", "waiting", "working", "done", "active", "blocked", "completed", "qa-misc", nothing,
+    ]
+
+    // every session would match a word that the home holds, and the checks that a search finds none would fail
+    private static func expectAHomeFreeOfTheSearchedWords(_ machine: E2EMachine) throws {
+        let home = machine.home.lowercased()
+        if let word = searched.first(where: { home.contains($0) }) {
+            throw HomeHoldsASearchedWord(home: machine.home, word: word)
+        }
+    }
 
     @MainActor
     internal func testTheMachinesSessionsSearchAndCollapseTheirCompanions() throws {
@@ -27,7 +48,7 @@ internal final class SessionSearchOnAMachineTests: XCTestCase {
         let family = [("qa-db", "active"), ("qa-web", ""), ("qa-jobs", "blocked"), ("qa-cache", "completed")]
         let companions = family.map(\.0)
         let others = ["qa-notes", "qa-misc"]
-        seed(machine, parent: parent, companions: family, others: others, folder: "qa-ledger", in: app)
+        try seed(machine, parent: parent, companions: family, others: others, folder: "qa-ledger", in: app)
         // the context and the status come with the machine's listing, which a pull on the list reads again
         SessionLists.refreshTheList(in: app)
         for name in [parent] + companions + others {
@@ -106,7 +127,7 @@ internal final class SessionSearchOnAMachineTests: XCTestCase {
         }
         var app = FakeApp.launchOnTheRealCore(for: self)
         let parent = "qa-col-api"
-        seed(
+        try seed(
             machine,
             parent: parent,
             companions: [("qa-col-db", "completed"), ("qa-col-web", "")],
@@ -189,7 +210,8 @@ internal final class SessionSearchOnAMachineTests: XCTestCase {
         others: [String],
         folder: String,
         in app: XCUIApplication
-    ) {
+    ) throws {
+        try Self.expectAHomeFreeOfTheSearchedWords(machine)
         CatalogDriving.signIn(with: machine, in: app)
         CatalogDriving.addMachine(machine, in: app)
         CatalogDriving.openTheMachine(in: app)

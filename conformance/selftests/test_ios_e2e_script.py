@@ -1,7 +1,8 @@
-"""scripts/test-ios-e2e.sh: where it makes its scratch directory, which holds the private control socket. Each case runs
-the real script over a copy of it, its library and the pins, as on a Mac that holds the iOS build lock, with stand-in
-uname, sshd, lockf, build-ios.sh, setup-ios.sh, cargo and a stage.sh that fails, so the run stops right after the
-scratch directory is made and names it; nothing is built and no simulator is used."""
+"""scripts/test-ios-e2e.sh: the tests a class stands for, and where it makes its scratch directory, which holds the
+private control socket. Each case runs the real script over a copy of it, its library and the pins, as on a Mac that
+holds the iOS build lock, with stand-in uname, sshd, lockf, build-ios.sh, setup-ios.sh, cargo and a stage.sh that
+fails, so the run stops right after the scratch directory is made and names it; nothing is built and no simulator is
+used."""
 
 import os
 import re
@@ -66,8 +67,11 @@ class Checkout:
         path.chmod(0o755)
 
     def run(self, **env: str) -> subprocess.CompletedProcess[str]:
+        return self.run_tests(**env)
+
+    def run_tests(self, *tests: str, **env: str) -> subprocess.CompletedProcess[str]:
         return subprocess.run(
-            ["bash", str(self.root / SCRIPT)],
+            ["bash", str(self.root / SCRIPT), *tests],
             env={**self.env, **env},
             cwd=self.root,
             capture_output=True,
@@ -160,4 +164,37 @@ def test_a_work_root_override_too_long_for_the_socket_is_refused_before_the_lock
         f"ios e2e: MOBILE_E2E_WORK_ROOT is too long for the control socket ({root}/ie2e.XXXXXX/s/ngterm.sock): "
         "give a shorter path\n"
     )
+    assert checkout.calls() == []
+
+
+def test_a_class_stands_for_each_of_its_test_methods_in_source_order(checkout: Checkout) -> None:
+    checkout.script(
+        "mobile/ios/NgTermUITests/TwoOnAMachineTests.swift",
+        """internal final class TwoOnAMachineTests: XCTestCase {
+    @MainActor
+    internal func testFirst() throws {}
+    @MainActor internal func testSecond() async throws {}
+    override func testThird() {}
+    func testFourth () {}
+    private func testHidden() {}
+    internal func helper() {}
+    internal static func testStatic() {}
+}""",
+    )
+    result = checkout.run_tests("TwoOnAMachineTests", "LogsOnAMachineTests/testOne", "NoSuchTests")
+    tests = [line for line in result.stderr.splitlines() if line.startswith("→ the tests: ")]
+    assert tests == [
+        "→ the tests: TwoOnAMachineTests/testFirst TwoOnAMachineTests/testSecond TwoOnAMachineTests/testThird "
+        "TwoOnAMachineTests/testFourth LogsOnAMachineTests/testOne NoSuchTests"
+    ]
+
+
+def test_a_class_with_no_test_method_stops_the_run_before_anything_starts(checkout: Checkout) -> None:
+    checkout.script(
+        "mobile/ios/NgTermUITests/EmptyOnAMachineTests.swift",
+        "internal final class EmptyOnAMachineTests: XCTestCase {\n    internal func helper() {}\n}",
+    )
+    result = checkout.run_tests("EmptyOnAMachineTests")
+    assert result.returncode == 1
+    assert "scripts/test-ios-e2e.sh: EmptyOnAMachineTests has no test method" in result.stderr
     assert checkout.calls() == []

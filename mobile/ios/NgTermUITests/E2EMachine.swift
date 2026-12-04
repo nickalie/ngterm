@@ -19,6 +19,8 @@ internal struct E2EMachine {
     internal let passphrase: String
     /// The client key's fingerprint, without `SHA256:`.
     internal let fingerprint: String
+    /// The machine's home: the folder of the sessions a test makes.
+    internal let home: String
 
     /// The machine the test runner's environment names.
     ///
@@ -29,7 +31,8 @@ internal struct E2EMachine {
             environment["IOS_E2E_\(name)"].flatMap { $0.isEmpty ? nil : $0 }
         }
         guard let address = read("HOST"), let sshPort = read("PORT"), let account = read("USER"),
-            let keyFile = read("KEY"), let secret = read("PASSPHRASE"), let digest = read("FINGERPRINT")
+            let keyFile = read("KEY"), let secret = read("PASSPHRASE"), let digest = read("FINGERPRINT"),
+            let homePath = read("HOME")
         else {
             throw XCTSkip("no machine: run it through scripts/test-ios-e2e.sh")
         }
@@ -39,7 +42,8 @@ internal struct E2EMachine {
             user: account,
             key: try String(contentsOfFile: keyFile, encoding: .utf8),
             passphrase: secret,
-            fingerprint: digest
+            fingerprint: digest,
+            home: homePath
         )
     }
 

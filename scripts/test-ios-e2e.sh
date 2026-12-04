@@ -11,10 +11,10 @@
 # script was started from), makes a throwaway host key and a client key under a throwaway passphrase, installs the app
 # anew on the simulator (the app removed, the simulator's keychain reset: a test signs in as from a fresh install), and
 # runs each test with the machine in the test runner's environment (TEST_RUNNER_IOS_E2E_*: host, port, user, the client
-# key's file, its passphrase and its fingerprint). The machine's PATH also holds `e2e-claude`, the mobile e2e's stand-in
-# Claude Code in its standalone form (crates/ngterm-mobile/tests/support/fake_agent.py --standalone), which a test
-# starts in a session's shell as a person starts Claude Code, and `e2e-clip-read`, which reads the clipboard once with
-# OSC 52 and prints the answer. Each test runs with the app allowed to read another app's copy in the simulator (its
+# key's file, its passphrase, its fingerprint and the machine's home). The machine's PATH also holds `e2e-claude`, the
+# mobile e2e's stand-in Claude Code in its standalone form (crates/ngterm-mobile/tests/support/fake_agent.py
+# --standalone), which a test starts in a session's shell as a person starts Claude Code, and `e2e-clip-read`, which
+# reads the clipboard once with OSC 52 and prints the answer. Each test runs with the app allowed to read another app's copy in the simulator (its
 # pasteboard row in the simulator's TCC.db, put back after the test and on any exit).
 #
 # With --seed-pages, the instance starts from a saved window that holds a file page session, a web page session and a
@@ -100,7 +100,7 @@ for test in "${TESTS[@]}"; do
   methods=()
   while IFS= read -r method; do
     methods+=("$test/$method")
-  done < <(sed -nE 's/^[[:space:]]*(internal[[:space:]]+)?func[[:space:]]+(test[A-Za-z0-9_]*)[[:space:]]*\(.*/\2/p' "$source_file")
+  done < <(sed -nE 's/^[[:space:]]*(@[A-Za-z]+[[:space:]]+)*((internal|public|open|override|final|nonisolated)[[:space:]]+)*func[[:space:]]+(test[A-Za-z0-9_]*)[[:space:]]*\(.*/\4/p' "$source_file")
   ((${#methods[@]})) || die "scripts/test-ios-e2e.sh: $test has no test method"
   EXPANDED+=("${methods[@]}")
 done
@@ -121,6 +121,7 @@ ROOT="$(e2e_work_root "ios e2e" /ie2e.XXXXXX/s/ngterm.sock "$TARGET")"
 # set, then runs under this run's hold.
 take_ios_build_lock test-ios-e2e.sh "$0" ${ARGS[@]+"${ARGS[@]}"}
 
+echo "→ the tests: ${TESTS[*]}" >&2
 cd "$NATIVE_ROOT"
 SSHD=
 for candidate in "$(command -v sshd 2>/dev/null || true)" /usr/sbin/sshd; do
@@ -392,7 +393,7 @@ while IFS= read -r name; do
 done < <(env | sed -nE 's/^((SIMCTL_CHILD_|TEST_RUNNER_)?NGTERM_[A-Za-z0-9_]*)=.*/\1/p')
 MACHINE=(TEST_RUNNER_IOS_E2E_HOST=127.0.0.1 "TEST_RUNNER_IOS_E2E_PORT=$PORT" "TEST_RUNNER_IOS_E2E_USER=$USER_NAME"
   "TEST_RUNNER_IOS_E2E_KEY=$WORK/client/id_ed25519" "TEST_RUNNER_IOS_E2E_PASSPHRASE=$PASSPHRASE"
-  "TEST_RUNNER_IOS_E2E_FINGERPRINT=$FINGERPRINT")
+  "TEST_RUNNER_IOS_E2E_FINGERPRINT=$FINGERPRINT" "TEST_RUNNER_IOS_E2E_HOME=$WORK/home")
 
 status=0
 # the keyboard as on a new simulator before its first boot here (lib/native.sh): nothing kept of a hardware keyboard.
