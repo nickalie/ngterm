@@ -54,14 +54,9 @@ impl Default for PasteTransfer {
     }
 }
 
-fn transfer(cx: &App) -> (PathBuf, Arc<dyn InputRunner>) {
-    cx.try_global::<PasteTransfer>().map_or_else(
-        || {
-            let transfer = PasteTransfer::default();
-            (transfer.staging_root, transfer.runner)
-        },
-        |transfer| (transfer.staging_root.clone(), Arc::clone(&transfer.runner)),
-    )
+fn transfer(cx: &mut App) -> (PathBuf, Arc<dyn InputRunner>) {
+    let transfer = cx.default_global::<PasteTransfer>();
+    (transfer.staging_root.clone(), Arc::clone(&transfer.runner))
 }
 
 /// What the clipboard `item` offers, with Linux's `uri_list` and `png` read per MIME beside it.
@@ -220,30 +215,22 @@ pub(super) fn paste(shared: &Shared, offer: &PasteOffer, drop: bool, ticket: Opt
                 Some(PasteAction::Text(_)) if !drop => PasteSource::Clipboard,
                 _ => PasteSource::Text,
             };
-            match insert(shared, &text, source) {
-                Inserted::NoPane => refuse(shared, ticket, NOT_REALIZED.to_owned(), cx),
-                Inserted::Done => end(shared, ticket, None),
-            }
+            let Some(pane) = shared.pane() else {
+                refuse(shared, ticket, NOT_REALIZED.to_owned(), cx);
+                return;
+            };
+            insert(shared, &pane, &text, source);
+            end(shared, ticket, None);
         }
         PasteRoute::StageHere | PasteRoute::SendToOrigin => copy(shared, offer.clone(), host, ticket, cx),
     }
 }
 
-/// How an insert went.
-enum Inserted {
-    Done,
-    NoPane,
-}
-
 /// Inserts `text` as a confirmed paste, as upstream and the GTK build complete libghostty's unsafe-paste confirmation.
-fn insert(shared: &Shared, text: &str, source: PasteSource) -> Inserted {
-    let Some(pane) = shared.pane() else {
-        return Inserted::NoPane;
-    };
+fn insert(shared: &Shared, pane: &ngterm_term::Pane, text: &str, source: PasteSource) {
     if let Err(error) = pane.paste(text, source, ClipboardLocation::Standard, true) {
         tracing::warn!(target: "ngterm::surface", key = shared.key, %error, "paste failed");
     }
-    Inserted::Done
 }
 
 /// Copies `offer` to where the pane's program runs (`host`, else here), then inserts the path text.
@@ -310,10 +297,8 @@ fn finish(
     if shared.lead_covered() {
         return Some(COVERED.to_owned());
     }
-    match insert(shared, &text, PasteSource::Text) {
-        Inserted::Done => None,
-        Inserted::NoPane => Some(NOT_REALIZED.to_owned()),
-    }
+    insert(shared, &current, &text, PasteSource::Text);
+    None
 }
 
 #[cfg(test)]

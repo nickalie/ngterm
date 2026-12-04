@@ -441,3 +441,42 @@ fn an_image_written_per_mime_pastes_as_a_staged_png(cx: &mut TestAppContext) {
     assert_eq!(std::fs::read(&staged[0]).unwrap(), PNG);
     Fake::System.write(Vec::new());
 }
+
+/// A drop of local files on a local pane inserts their escaped paths at once; a drop while a copy runs is refused over
+/// the row.
+#[gpui_kit::test]
+#[cfg_attr(windows, ignore = "drives its pane with a POSIX sh script")]
+fn a_local_drop_inserts_its_paths_and_one_during_a_copy_is_refused(cx: &mut TestAppContext) {
+    let mut f = Fixture::new(cx, ECHO, "");
+    let paths = ExternalPaths(vec![PathBuf::from("/tmp/my notes.txt")].into());
+    f.view.update(f.cx, |view, cx| view.dropped(&paths, cx));
+    wait_buffer(&mut f, "/tmp/my\\ notes.txt");
+    assert!(notices(&f).is_empty());
+
+    f.shared().paste_copying.set(true);
+    f.view.update(f.cx, |view, cx| view.dropped(&paths, cx));
+    f.settle(|f| !notices(f).is_empty());
+    assert_eq!(notices(&f), [PasteNotice::Failed(STILL_COPYING.to_owned())]);
+}
+
+/// A paste reaching a terminal whose pane is gone inserts nothing and ends as never realized.
+#[gpui_kit::test]
+#[cfg_attr(windows, ignore = "drives its pane with a POSIX sh script")]
+fn a_paste_into_a_torn_down_terminal_ends_not_realized(cx: &mut TestAppContext) {
+    let f = Fixture::new(cx, ECHO, "");
+    let shared = f.shared();
+    shared.teardown();
+    let text = PasteOffer::new(vec![], Some("words".to_owned()), None);
+    let image = PasteOffer::new(vec![], None, Some(PNG.to_vec()));
+    let tickets = f.terminal.update(f.cx, |_, cx| {
+        [&text, &image].map(|offer| {
+            let ticket = open_ticket(&shared);
+            paste(&shared, offer, false, Some(ticket), cx);
+            ticket
+        })
+    });
+    for ticket in tickets {
+        assert_eq!(outcome(&f, ticket), PasteOutcome::Refused(NOT_REALIZED.to_owned()));
+    }
+    assert!(!shared.paste_copying.get());
+}
