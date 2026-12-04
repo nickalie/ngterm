@@ -158,13 +158,13 @@ fn forward_request(line: &str) -> BusRequest {
             .as_ref()
             .and_then(|value| value.get(name).and_then(serde_json::Value::as_str).map(str::to_owned))
     };
-    let (cwd, link) = (field("cwd"), field("link"));
+    let (cwd, session_link) = (field("cwd"), field("link"));
     tracing::info!(
         cwd,
-        link = link.is_some(),
+        link = session_link.is_some(),
         "instance: activation requested over the instance pipe"
     );
-    BusRequest::forwarded(link, Activation::default())
+    BusRequest::forwarded(session_link, Activation::default())
 }
 
 /// The primary another process runs, as a forwarding launch reaches it.
@@ -198,7 +198,7 @@ impl Remote {
     /// # Errors
     ///
     /// The forward could not be written.
-    pub fn activate(&self, activation: &Activation, cwd: Option<&Path>, link: Option<&str>) -> io::Result<()> {
+    pub fn activate(&self, activation: &Activation, cwd: Option<&Path>, session_link: Option<&str>) -> io::Result<()> {
         let _ = activation;
         // SAFETY: a plain call on a process id; a refusal (this launch holds no foreground right) only leaves the
         // primary to flash instead of rising.
@@ -209,7 +209,7 @@ impl Remote {
             );
         }
         let cwd = cwd.map(|cwd| cwd.to_string_lossy().into_owned());
-        let mut line = serde_json::json!({ "cwd": cwd, "link": link }).to_string();
+        let mut line = serde_json::json!({ "cwd": cwd, "link": session_link }).to_string();
         line.push('\n');
         (&self.pipe).write_all(line.as_bytes())?;
         // SAFETY: the open pipe end `self.pipe` owns, borrowed for the call.
