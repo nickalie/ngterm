@@ -24,6 +24,7 @@ fn the_contract_takes_an_empty_variable_as_unset() {
         ("NGTERM_LIVE_NO_DETACH_KEY", "1"),
         ("NGTERM_LIVE_MANAGED", "n1"),
         ("NGTERM_LIVE_MANAGED_CLAIM", "1"),
+        ("NGTERM_LIVE_MANAGED_RECLAIM", "n0"),
     ]);
     assert_eq!(
         set,
@@ -34,7 +35,8 @@ fn the_contract_takes_an_empty_variable_as_unset() {
             detach_key: false,
             managed: Some(Managed {
                 nonce: "n1".to_owned(),
-                claim: true
+                claim: true,
+                reclaim: Some("n0".to_owned()),
             }),
         }
     );
@@ -65,6 +67,16 @@ fn a_nonce_that_is_no_token_leaves_the_attach_unmanaged() {
     for nonce in ["a;b", "a b", &"x".repeat(65)] {
         assert_eq!(contract(&[("NGTERM_LIVE_MANAGED", nonce)]).managed, None, "{nonce:?}");
     }
+}
+
+#[test]
+fn a_reclaim_that_is_no_token_or_empty_is_unset() {
+    for reclaim in ["", "a;b", &"x".repeat(65)] {
+        let managed = contract(&[("NGTERM_LIVE_MANAGED", "n1"), ("NGTERM_LIVE_MANAGED_RECLAIM", reclaim)]).managed;
+        assert_eq!(managed.map(|managed| managed.reclaim), Some(None), "{reclaim:?}");
+    }
+    let unmanaged = contract(&[("NGTERM_LIVE_MANAGED_RECLAIM", "n0")]);
+    assert_eq!(unmanaged.managed, None, "a reclaim without a nonce opts nothing in");
 }
 
 #[test]

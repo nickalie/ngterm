@@ -505,6 +505,7 @@ fn managed(nonce: &str, claim: bool) -> ngterm_session::protocol::Managed {
     ngterm_session::protocol::Managed {
         nonce: nonce.to_owned(),
         claim,
+        reclaim: None,
     }
 }
 

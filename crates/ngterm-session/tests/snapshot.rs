@@ -268,6 +268,7 @@ fn managed(nonce: &str, claim: bool) -> Managed {
     Managed {
         nonce: nonce.to_owned(),
         claim,
+        reclaim: None,
     }
 }
 

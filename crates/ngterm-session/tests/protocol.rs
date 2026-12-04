@@ -211,6 +211,7 @@ fn every_attach_client_message_round_trips() {
             managed: Some(Managed {
                 nonce: "0123456789abcdef0123456789abcdef".into(),
                 claim: true,
+                reclaim: None,
             }),
             metadata: metadata(),
         }),

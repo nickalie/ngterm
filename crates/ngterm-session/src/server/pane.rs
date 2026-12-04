@@ -114,7 +114,11 @@ pub const SESSION_VARIABLE: &str = "NGTERM_LIVE_SESSION";
 pub const DIRECTORY_VARIABLE: &str = "NGTERM_LIVE_DIR";
 /// The explicit-leadership variables of the attach that created the session: a nested attach run from inside it must
 /// not opt in on the outer terminal's behalf or learn its nonce, so its program never sees them.
-pub const MANAGED_VARIABLES: [&str; 2] = ["NGTERM_LIVE_MANAGED", "NGTERM_LIVE_MANAGED_CLAIM"];
+pub const MANAGED_VARIABLES: [&str; 3] = [
+    "NGTERM_LIVE_MANAGED",
+    "NGTERM_LIVE_MANAGED_CLAIM",
+    "NGTERM_LIVE_MANAGED_RECLAIM",
+];
 /// `TERM` for a program whose environment has none, or `dumb` (zmx's rule).
 pub const FALLBACK_TERM: &str = "xterm-256color";
 
@@ -918,6 +922,7 @@ impl Pane {
         let Some(bytes) = bytes else {
             return Ok(false);
         };
+        state.lead.pasted(id);
         // registered before the program can read the paste and ask through its bridge
         state.register_paste_bridge(id, epoch, paste.bridge.as_ref(), &bytes);
         let grants = state.terminal.clipboard_grants();
@@ -2004,6 +2009,7 @@ mod tests {
             ("TERM", "xterm-ghostty"),
             ("NGTERM_LIVE_MANAGED", "nonce"),
             ("NGTERM_LIVE_MANAGED_CLAIM", "1"),
+            ("NGTERM_LIVE_MANAGED_RECLAIM", "dropped"),
             ("NGTERM_LIVE_SESSION", "outer"),
             ("PATH", "/usr/bin"),
         ]);

@@ -9,6 +9,9 @@
 //!   in `.upstream/agterm`: the daemon's `handleManage`, `setLeader`, `roleOf`, `notifyRoles`, and the leadership parts
 //!   of `handleInit`, `handleInput`, `handleResize` and `closeClient`), which `ngterm-core`'s lead policy and the
 //!   conformance suite pin, and its client's role title (`role.zig`) under the attach contract's name;
+//! - taking back a lead lost with the link is upstream's `0008-reclaim-dropped-lead.patch` (the daemon's
+//!   `handleIdentity`, `yieldsTo` and `leader_idle`, and `isLeaderUse` in `src/util.zig`), with the reclaimed token on
+//!   the attach request ([`Managed::reclaim`]) where the patch sends it in a message of its own;
 //! - [`is_user_input`] is zmx's `isUserInput` with its `parseKittyCsiU` (`src/util.zig` at `8bab1f0`, the zmx
 //!   ngterm's live sessions ran on; MIT, NOTICE), over the states of Ghostty's VT parser it runs
 //!   (`src/terminal/parse_table.zig` and `src/terminal/Parser.zig` at `LIBGHOSTTY_VT_REV`), mirrored here for the
@@ -24,6 +27,9 @@
 //! # The rules
 //!
 //! - An attaching client leads when no client leads, or when it is managed and claims the lead; otherwise it follows.
+//! - A managed attach that names the token of an attach whose link dropped ([`Managed::reclaim`]) also leads while
+//!   the leader is the attach of that token, or one that filled a vacancy without a claim or a reclaim and has sent no
+//!   key, paste or mouse press since ([`is_leader_use`]).
 //! - The leader's input goes to the program. A follower's is dropped, except that an unmanaged follower's typing
 //!   ([`is_user_input`]: keys, not its terminal's reports) takes the lead and goes to the program. A managed client
 //!   leads only by claiming: what it sends while following is its terminal answering queries, or a person typing at a
@@ -115,6 +121,8 @@ pub struct Input {
 struct Member {
     id: ClientId,
     managed: bool,
+    /// Its nonce, when it is managed.
+    token: Option<String>,
     /// Its last reported grid.
     size: GridSize,
     /// The role it was last told; `None` before its first report and for an unmanaged client.
@@ -125,6 +133,9 @@ struct Member {
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct Lead {
     leader: Option<ClientId>,
+    /// The leader filled the vacancy without a claim or a reclaim and was not used since, so a reclaiming attach may
+    /// take its lead.
+    leader_idle: bool,
     generation: u32,
     members: Vec<Member>,
 }
@@ -165,29 +176,50 @@ impl Lead {
         self.member(id).map(|member| self.role_of(member.id))
     }
 
-    /// The client `id` attaches with the grid `size`: it leads when no client does, or when it is managed and claims.
-    /// `managed` with a nonce that [`is_nonce`] refuses counts as unmanaged.
+    /// The client `id` attaches with the grid `size`: it leads when no client does, when it is managed and claims, or
+    /// when it takes back a lead its reclaim names (module docs). `managed` with a nonce that [`is_nonce`] refuses
+    /// counts as unmanaged, and a reclaim it refuses as none.
     pub fn attach(&mut self, id: ClientId, size: GridSize, managed: Option<&Managed>) -> Change {
         let managed = managed.filter(|managed| is_nonce(&managed.nonce));
+        let claim = managed.is_some_and(|managed| managed.claim);
+        let reclaim = managed
+            .and_then(|managed| managed.reclaim.as_deref())
+            .filter(|token| is_nonce(token));
+        let yields = reclaim.is_some_and(|token| self.yields_to(token));
         self.members.retain(|member| member.id != id);
         self.members.push(Member {
             id,
             managed: managed.is_some(),
+            token: managed.map(|managed| managed.nonce.clone()),
             size,
             told: None,
         });
         let mut change = Change::default();
-        if self.leader.is_none() || managed.is_some_and(|managed| managed.claim) {
+        let vacant = self.leader.is_none();
+        if vacant || claim || yields {
             self.set_leader(id, &mut change);
+            self.leader_idle = vacant && !claim && reclaim.is_none();
         }
         self.notify(&mut change);
         change
+    }
+
+    /// Whether an attach taking back the lead of the attach `token` may have it now: that attach still leads, or the
+    /// leader only filled the vacancy and was not used since.
+    fn yields_to(&self, token: &str) -> bool {
+        let Some(leader) = self.leader.and_then(|leader| self.member(leader)) else {
+            return false;
+        };
+        self.leader_idle || leader.token.as_deref() == Some(token)
     }
 
     /// The client `id` sent `data` for the program.
     pub fn input(&mut self, id: ClientId, data: &[u8]) -> Input {
         let mut change = Change::default();
         if self.leader == Some(id) {
+            if self.leader_idle && is_leader_use(data) {
+                self.leader_idle = false;
+            }
             return Input { forward: true, change };
         }
         let Some(member) = self.member(id) else {
@@ -199,6 +231,13 @@ impl Lead {
         self.set_leader(id, &mut change);
         self.notify(&mut change);
         Input { forward: true, change }
+    }
+
+    /// The client `id` pasted through the clipboard path, not as input: a use of its lead, as [`Lead::input`] counts.
+    pub fn pasted(&mut self, id: ClientId) {
+        if self.leader == Some(id) {
+            self.leader_idle = false;
+        }
     }
 
     /// The client `id`'s grid is now `size`: held as its size, applied while it leads.
@@ -241,6 +280,7 @@ impl Lead {
     /// `id` leads from now on, with its last reported size.
     fn set_leader(&mut self, id: ClientId, change: &mut Change) {
         self.leader = Some(id);
+        self.leader_idle = false;
         self.generation = self.generation.wrapping_add(1);
         change.resize = self.member(id).map(|member| member.size);
     }
@@ -305,6 +345,105 @@ pub fn is_user_input(data: &[u8]) -> bool {
         at += 1;
     }
     false
+}
+
+/// Whether `data` holds input a person at the leading terminal produced: a key (Esc and control keys included), a
+/// paste (a Kitty paste event too), or a mouse press or wheel step. A terminal's replies (device attributes, mode and
+/// cursor reports, focus, OSC and DCS answers, the Kitty keyboard flags) and mouse motion or release are not. A
+/// sequence cut off at the end counts, so an unreadable tail never hands the lead away.
+#[must_use]
+pub fn is_leader_use(data: &[u8]) -> bool {
+    let mut at = 0;
+    while at < data.len() {
+        if data[at] != 0x1b || at + 1 == data.len() {
+            return true;
+        }
+        let body = &data[at + 2..];
+        match data[at + 1] {
+            b'[' => {
+                if let Some(kitty) = kitty_csi_u(body) {
+                    if kitty.event != KITTY_RELEASE {
+                        return true;
+                    }
+                    at += 2 + kitty.consumed;
+                    continue;
+                }
+                match csi_use(body) {
+                    Some(CsiUse { used: false, consumed }) => at += 2 + consumed,
+                    _ => return true,
+                }
+            }
+            b']' if body.starts_with(KITTY_PASTE) => return true,
+            b']' | b'P' | b'_' | b'^' | b'X' => match string_end(data, at + 2) {
+                Some(end) => at = end,
+                None => return true,
+            },
+            // SS3 keys, Alt-modified keys, Esc pressed twice
+            _ => return true,
+        }
+    }
+    false
+}
+
+/// The start of a Kitty paste event's OSC (mode 5522), sent in place of the pasted text.
+const KITTY_PASTE: &[u8] = b"5522;";
+
+/// One CSI read by [`csi_use`].
+struct CsiUse {
+    used: bool,
+    /// The bytes after `CSI` it takes, its final byte included.
+    consumed: usize,
+}
+
+/// The CSI whose body (the bytes after `ESC [`) `body` starts with; `None` when it is cut off.
+fn csi_use(body: &[u8]) -> Option<CsiUse> {
+    if body.first() == Some(&b'M') {
+        let &cb = body.get(1..4)?.first()?;
+        let cb = cb.wrapping_sub(32);
+        return Some(CsiUse {
+            used: cb & 32 == 0 && cb & 3 != 3,
+            consumed: 4,
+        });
+    }
+    let end = body.iter().position(|byte| !(0x20..=0x3f).contains(byte))?;
+    let intermediate = body[..end].iter().any(|byte| *byte <= 0x2f);
+    let final_byte = body[end];
+    if !(0x40..=0x7e).contains(&final_byte) {
+        return None;
+    }
+    let consumed = end + 1;
+    if end > 0 && body[0] == b'<' {
+        let mut at = 1;
+        let button = decimal(body, &mut at).unwrap_or(32);
+        return Some(CsiUse {
+            used: final_byte == b'M' && button & 32 == 0,
+            consumed,
+        });
+    }
+    // a private marker or an intermediate byte only appears in replies; a bare R is a cursor report
+    if intermediate || (end > 0 && body[0] >= 0x3c) {
+        return Some(CsiUse { used: false, consumed });
+    }
+    // u is a Kitty key with no modifier field, a release always carrying one
+    Some(CsiUse {
+        used: b"ABCDEFHPQSZu~".contains(&final_byte),
+        consumed,
+    })
+}
+
+/// The index after the BEL or ST that closes the string sequence whose body starts at `from`.
+fn string_end(data: &[u8], from: usize) -> Option<usize> {
+    let mut at = from;
+    while at < data.len() {
+        if data[at] == 0x07 {
+            return Some(at + 1);
+        }
+        if data[at] == 0x1b && data.get(at + 1) == Some(&b'\\') {
+            return Some(at + 2);
+        }
+        at += 1;
+    }
+    None
 }
 
 /// The Kitty keyboard protocol's event type of a key release.
@@ -575,6 +714,118 @@ mod tests {
         Managed {
             nonce: "n1".to_owned(),
             claim,
+            reclaim: None,
+        }
+    }
+
+    /// A managed attach under `identity`: its nonce, then a newline and the nonce it takes the lead back from.
+    fn identified(claim: bool, identity: &str) -> Managed {
+        let (nonce, reclaim) = identity
+            .split_once('\n')
+            .map_or((identity, None), |(nonce, reclaim)| (nonce, Some(reclaim)));
+        Managed {
+            nonce: nonce.to_owned(),
+            claim,
+            reclaim: reclaim.map(str::to_owned),
+        }
+    }
+
+    // upstream's 0008-reclaim-dropped-lead.patch daemon tests
+
+    #[test]
+    fn a_reconnect_takes_back_a_lead_its_own_dropped_attach_still_holds_and_no_other() {
+        let mut lead = Lead::new();
+        let _ = lead.attach(1, WIDE, Some(&identified(false, "o1")));
+        let _ = lead.attach(2, WIDE, Some(&identified(true, "v1")));
+        assert_eq!(lead.leader(), Some(2));
+
+        // naming another attach's token takes nothing from a leader that claimed
+        let stranger = lead.attach(3, WIDE, Some(&identified(false, "v3\nv9")));
+        assert_eq!(lead.leader(), Some(2));
+        assert_eq!(stranger.notices, [notice(3, LeadRole::Follower, 2)]);
+
+        let back = lead.attach(4, TALL, Some(&identified(false, "v2\nv1")));
+        assert_eq!(lead.leader(), Some(4));
+        assert_eq!(back.resize, Some(TALL));
+        assert_eq!(
+            back.notices,
+            [notice(2, LeadRole::Follower, 3), notice(4, LeadRole::Leader, 3)]
+        );
+        assert_eq!(lead.role(1), Some(LeadRole::Follower));
+    }
+
+    #[test]
+    fn a_reconnect_takes_back_a_lead_a_vacant_attach_filled_until_that_attach_is_used() {
+        let mut lead = Lead::new();
+        // the origin attached again without a claim after the viewer's attach went away
+        let _ = lead.attach(1, WIDE, Some(&identified(false, "o2")));
+        assert!(lead.leader_idle);
+
+        // focus reports, motion and a terminal's answers leave it idle
+        assert!(lead.input(1, b"\x1b[I\x1b[<35;4;4M\x1b[12;1R").forward);
+        assert!(lead.leader_idle);
+
+        let _ = lead.attach(2, WIDE, Some(&identified(false, "v2\nv1")));
+        assert_eq!(lead.leader(), Some(2));
+        assert!(!lead.leader_idle, "a reclaim is no vacant fill");
+        let _ = lead.detach(2);
+
+        // used once it typed or clicked, so the next reconnect follows
+        let _ = lead.attach(3, WIDE, Some(&identified(false, "o3")));
+        assert!(lead.leader_idle);
+        let _ = lead.input(3, b"\x1b[<0;4;4M");
+        assert!(!lead.leader_idle);
+        let late = lead.attach(4, WIDE, Some(&identified(false, "v3\nv2")));
+        assert_eq!(lead.leader(), Some(3));
+        assert_eq!(late.notices, [notice(4, LeadRole::Follower, 4)]);
+    }
+
+    #[test]
+    fn a_paste_uses_a_vacant_fill_lead_but_not_a_followers_paste() {
+        let mut lead = Lead::new();
+        let _ = lead.attach(1, WIDE, Some(&identified(false, "o1")));
+        let _ = lead.attach(2, WIDE, Some(&identified(false, "f1")));
+        lead.pasted(2);
+        assert!(lead.leader_idle, "a follower's paste is not the leader's use");
+        lead.pasted(1);
+        let _ = lead.attach(3, WIDE, Some(&identified(false, "v2\nv1")));
+        assert_eq!(lead.leader(), Some(1));
+    }
+
+    #[test]
+    fn only_a_vacant_fill_without_a_claim_or_a_reclaim_is_idle() {
+        let mut lead = Lead::new();
+        let _ = lead.attach(1, WIDE, Some(&identified(true, "c1")));
+        assert!(!lead.leader_idle, "a claim on a vacant session");
+        let _ = lead.detach(1);
+        let _ = lead.attach(2, WIDE, Some(&identified(false, "r1\nc1")));
+        assert!(!lead.leader_idle, "a reclaim on a vacant session");
+        let _ = lead.detach(2);
+        let _ = lead.attach(3, WIDE, None);
+        assert!(lead.leader_idle, "an unmanaged vacant fill");
+        // an unmanaged follower that types takes the lead as used
+        let _ = lead.attach(4, WIDE, None);
+        let _ = lead.input(4, b"x");
+        assert_eq!(lead.leader(), Some(4));
+        assert!(!lead.leader_idle);
+    }
+
+    #[test]
+    fn a_reclaim_needs_a_managed_attach_a_token_and_a_leader() {
+        let mut lead = Lead::new();
+        // nobody leads: the reconnect fills the vacancy as any attach does
+        let _ = lead.attach(1, WIDE, Some(&identified(false, "v2\nv1")));
+        assert_eq!(lead.leader(), Some(1));
+        let _ = lead.detach(1);
+        let _ = lead.attach(2, WIDE, Some(&identified(false, "o1")));
+        for refused in [
+            identified(false, "v3\na;b"),
+            identified(false, "v3\n"),
+            identified(false, "x;y\no1"),
+        ] {
+            let _ = lead.attach(3, WIDE, Some(&refused));
+            assert_eq!(lead.leader(), Some(2), "{refused:?}");
+            let _ = lead.detach(3);
         }
     }
 
@@ -707,6 +958,7 @@ mod tests {
         let forged = Managed {
             nonce: "a;b".to_owned(),
             claim: true,
+            reclaim: None,
         };
         let change = lead.attach(2, SMALL, Some(&forged));
         assert_eq!(change, Change::default(), "neither claims nor is told");
@@ -877,6 +1129,74 @@ mod tests {
             "\u{e9}",
         ] {
             assert!(!is_user_input(report.as_bytes()), "{report:?}");
+        }
+    }
+
+    // upstream's isLeaderUse test (0008-reclaim-dropped-lead.patch, src/util.zig)
+
+    #[test]
+    fn keys_pastes_and_presses_are_leader_use() {
+        for used in [
+            "a",
+            "\x03",
+            "\x04",
+            "\x7f",
+            "\x1b",
+            "\x1bx",
+            "\x1b\x1b",
+            "\x1b[A",
+            "\x1bOA",
+            "\x1b[H",
+            "\x1b[F",
+            "\x1b[Z",
+            "\x1b[3~",
+            "\x1b[1;5P",
+            "\x1b[99;5u",
+            "\x1b[200~x",
+            "\x1b[<0;10;5M",
+            "\x1b[<64;1;1M",
+            "\x1b[M !!",
+            "\x1b[I\x03",
+            "\x1b[?1u\x1b[A",
+            "\x1b]11;rgb:0/0/0\x07q",
+            "\x1b[12",
+            "\x1b[102;1:1u",
+            "\x1b[27u",
+            "\x1b[97u",
+            "\x1b[13u",
+            "\x1b]",
+            "\x1bP",
+            "\x1b]5522;type=read:status=OK\x1b\\",
+            "\x1b[M",
+        ] {
+            assert!(is_leader_use(used.as_bytes()), "{used:?}");
+        }
+    }
+
+    #[test]
+    fn a_terminals_replies_motion_and_release_are_no_leader_use() {
+        for reply in [
+            "",
+            "\x1b[?62;22c",
+            "\x1b[>1;10;0c",
+            "\x1b[12;40R",
+            "\x1b[0n",
+            "\x1b[?1u",
+            "\x1b[?2004;2$y",
+            "\x1b[I",
+            "\x1b[O",
+            "\x1b[8;24;80t",
+            "\x1b]11;rgb:0/0/0\x07",
+            "\x1b]10;rgb:f/f/f\x1b\\",
+            "\x1bP>|ghostty\x1b\\",
+            "\x1b[<0;10;5m",
+            "\x1b[<35;10;5M",
+            "\x1b[MC!!",
+            "\x1b[M#!!",
+            "\x1b[102;1:3u",
+            "\x1b[?997;1n",
+        ] {
+            assert!(!is_leader_use(reply.as_bytes()), "{reply:?}");
         }
     }
 

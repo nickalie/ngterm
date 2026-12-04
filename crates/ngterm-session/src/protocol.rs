@@ -73,8 +73,9 @@ pub const MAGIC: [u8; 4] = *b"AGLS";
 /// [`AttachClientMessage::KittyComplete`], the colour scheme in [`ReplyMetadata`], the list-only clipboard read;
 /// 3: [`AttachClientMessage::ConfigReload`] reports even unchanged colour schemes after a config reload;
 /// 4: binary MIME clipboard requests, native-write completions, and authoritative clipboard pastes;
-/// 5: lazy attach paste bridges and opaque native-terminal password aliases).
-pub const PROTOCOL_VERSION: u32 = 5;
+/// 5: lazy attach paste bridges and opaque native-terminal password aliases;
+/// 6: [`Managed::reclaim`]).
+pub const PROTOCOL_VERSION: u32 = 6;
 
 /// The size of a frame's header: magic, protocol, kind, length.
 pub const HEADER_LEN: usize = 16;
@@ -1042,12 +1043,15 @@ pub struct SessionSpec {
     pub tracked_env: Vec<String>,
 }
 
-/// An attach under explicit leadership: the client's token, echoed in its role reports, and whether it claims the
-/// lead.
+/// An attach under explicit leadership: the client's token, echoed in its role reports, whether it claims the lead,
+/// and the token of an earlier attach whose lead it takes back after that attach's link dropped.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Managed {
     pub nonce: String,
     pub claim: bool,
+    /// The attach takes the lead at its start while the leader is the attach of this token, or one that filled a
+    /// vacancy without a claim and was not used since ([`crate::server::lead`]).
+    pub reclaim: Option<String>,
 }
 
 /// A terminal grid.

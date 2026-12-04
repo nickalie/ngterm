@@ -673,6 +673,11 @@ impl Reader {
                 Claim::AsAsked => managed.claim,
                 Claim::IfLed(role) => role == Some(LeadRole::Leader),
             },
+            // a lead lost with the link is taken back once, at the first attach
+            reclaim: match claim {
+                Claim::AsAsked => managed.reclaim.clone(),
+                Claim::IfLed(_) => None,
+            },
         });
         AttachRequest {
             name: session.name.clone(),

@@ -386,6 +386,35 @@ fn a_managed_attach_writes_its_role_title_on_every_lead_change() -> TestResult {
     Ok(())
 }
 
+/// Unix only, as the role title test above.
+#[cfg(unix)]
+#[test]
+fn a_reconnect_attach_takes_back_the_lead_its_reclaim_names() -> TestResult {
+    let namespace = Namespace::new()?;
+    let dropped = namespace.attach(
+        &with_shell("reclaimed"),
+        &[("NGTERM_LIVE_MANAGED", "na"), ("NGTERM_LIVE_MANAGED_CLAIM", "1")],
+        &Answers::basic(),
+    )?;
+    dropped.expect_bytes(b"ngterm-live-role;na:leader:");
+    let stranger = namespace.attach(
+        &["reclaimed"],
+        &[("NGTERM_LIVE_MANAGED", "nb"), ("NGTERM_LIVE_MANAGED_RECLAIM", "nz")],
+        &Answers::basic(),
+    )?;
+    stranger.expect_bytes(b"ngterm-live-role;nb:follower:");
+    let back = namespace.attach(
+        &["reclaimed"],
+        &[("NGTERM_LIVE_MANAGED", "nc"), ("NGTERM_LIVE_MANAGED_RECLAIM", "na")],
+        &Answers::basic(),
+    )?;
+    back.expect_bytes(b"ngterm-live-role;nc:leader:");
+    dropped.expect_bytes(b"ngterm-live-role;na:follower:");
+    back.type_line(&tagged("back"))?;
+    back.expect("got:back");
+    Ok(())
+}
+
 /// The reply owner's tests: the session's program writes queries, prints what comes back as `REPLY<n>:<hex>` lines,
 /// and is run by `/bin/sh` with its terminal raw and reads timed (`stty min 0 time 30`, `dd`, `od`).
 #[cfg(unix)]

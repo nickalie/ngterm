@@ -26,7 +26,9 @@
 //! - `NGTERM_LIVE_MANAGED`: explicit leadership under that nonce (1 to 64 ASCII letters, digits and dashes; another
 //!   value leaves the attach unmanaged): the client leads only by claiming and writes its role as the title
 //!   `OSC 2;ngterm-live-role;<nonce>:<role>:<generation>` (`server::lead`). `NGTERM_LIVE_MANAGED_CLAIM` with it
-//!   claims the lead at the attach. A Windows pseudoconsole between the client and its terminal passes on only the
+//!   claims the lead at the attach. `NGTERM_LIVE_MANAGED_RECLAIM` with it names (as a valid nonce) the attach that led
+//!   when its link dropped: this attach takes the lead back at its start while that attach still leads, or while the
+//!   leader only filled the vacancy and was not used since (`server::lead`). A Windows pseudoconsole between the client and its terminal passes on only the
 //!   latest title it holds when it paints, so there a role title the program's own title follows at once is lost; a
 //!   Windows client under the attach bridge also sends each report as a bridge envelope, which it passes as written.
 //!
@@ -67,6 +69,8 @@ pub const NO_DETACH_KEY_VARIABLE: &str = "NGTERM_LIVE_NO_DETACH_KEY";
 pub const MANAGED_VARIABLE: &str = MANAGED_VARIABLES[0];
 /// Set with [`MANAGED_VARIABLE`], the attach claims the lead.
 pub const CLAIM_VARIABLE: &str = MANAGED_VARIABLES[1];
+/// Set with [`MANAGED_VARIABLE`], the nonce of the attach whose lead this one takes back.
+pub const RECLAIM_VARIABLE: &str = MANAGED_VARIABLES[2];
 
 /// A command's success.
 pub const EXIT_OK: u8 = 0;
@@ -97,7 +101,8 @@ pub struct Contract {
     pub prefix: String,
     /// Ctrl+\ detaches (no `NGTERM_LIVE_NO_DETACH_KEY`).
     pub detach_key: bool,
-    /// `NGTERM_LIVE_MANAGED` (a valid nonce) and `NGTERM_LIVE_MANAGED_CLAIM`.
+    /// `NGTERM_LIVE_MANAGED` (a valid nonce), `NGTERM_LIVE_MANAGED_CLAIM` and `NGTERM_LIVE_MANAGED_RECLAIM` (a valid
+    /// nonce, else unset).
     pub managed: Option<Managed>,
 }
 
@@ -111,6 +116,7 @@ impl Contract {
             .map(|nonce| Managed {
                 nonce,
                 claim: value(CLAIM_VARIABLE).is_some(),
+                reclaim: text(RECLAIM_VARIABLE).filter(|nonce| is_nonce(nonce)),
             });
         Self {
             directory: value(DIRECTORY_VARIABLE).map(PathBuf::from),

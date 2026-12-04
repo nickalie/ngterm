@@ -478,6 +478,7 @@ fn assert_owner_pruned_at_dispatch(write: &[u8], next: &[u8]) {
             Some(&Managed {
                 nonce: "other".into(),
                 claim: false,
+                reclaim: None,
             }),
         );
         let subscription = state.clients.attach(999);
@@ -783,6 +784,7 @@ fn clipboard_grants_and_native_aliases_survive_owner_switch_and_aliases_rotate_o
             Some(&Managed {
                 nonce: "other".into(),
                 claim: true,
+                reclaim: None,
             }),
         );
         let subscription = state.clients.attach(999);
@@ -853,6 +855,7 @@ fn claim(core: &Arc<Core>, attached: &Attached) {
         Some(&Managed {
             nonce: "new-owner".into(),
             claim: true,
+            reclaim: None,
         }),
     );
     state.tell(&change.notices);

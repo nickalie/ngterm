@@ -1,7 +1,7 @@
 //! Leadership on a real pane, on every OS: which attached client owns the session's size, as the program sees it,
 //! and what each managed client is told of its role. The lead passing between two managed clients by claiming, a
-//! follower's resize held and not applied, an unmanaged client taking the lead by typing, and the lead leaving with
-//! its client, detached or dropped.
+//! follower's resize held and not applied, an unmanaged client taking the lead by typing, the lead leaving with its
+//! client, detached or dropped, and a reconnect taking back a lead lost with its link.
 
 #[expect(dead_code, reason = "the helpers serve the pane and the lead tests alike")]
 mod support;
@@ -18,6 +18,15 @@ fn managed(nonce: &str, claim: bool) -> Managed {
     Managed {
         nonce: nonce.to_owned(),
         claim,
+        reclaim: None,
+    }
+}
+
+/// A managed attach without the claim that takes back the lead of the attach `from`.
+fn reclaiming(nonce: &str, from: &str) -> Managed {
+    Managed {
+        reclaim: Some(from.to_owned()),
+        ..managed(nonce, false)
     }
 }
 
@@ -194,5 +203,73 @@ fn the_lead_leaves_with_its_client() -> TestResult {
     );
     quit(&pane)?;
     viewer.finish();
+    Ok(())
+}
+
+#[test]
+fn a_reconnect_takes_back_the_lead_its_dropped_attach_still_holds() -> TestResult {
+    let dir = tempfile::tempdir()?;
+    let (pane, mut origin) = spawn("reclaim-own", &dir, Some(managed("origin", false)))?;
+    // the viewer's attach claimed the lead, then its link dropped: the far side keeps that connection attached
+    let mut dropped = Client::join(&pane, WIDE, Some(&managed("viewer-1", true)))?;
+    assert_claimed(&pane, &mut dropped, &mut origin, WIDE, 2)?;
+
+    // an attach naming another token follows
+    let mut stranger = Client::join(&pane, TALL, Some(&reclaiming("stranger", "viewer-9")))?;
+    stranger.drain();
+    assert_eq!(stranger.roles(), [(LeadRole::Follower, 2)]);
+    assert!(
+        !input(&pane, &stranger, "echo dropped")?,
+        "a follower's input is dropped"
+    );
+
+    // the reconnect names the dropped attach and takes its lead back without a claim
+    let mut back = Client::join(&pane, TALL, Some(&reclaiming("viewer-2", "viewer-1")))?;
+    assert_claimed(&pane, &mut back, &mut dropped, TALL, 3)?;
+    origin.drain();
+    assert_eq!(origin.roles().last(), Some(&(LeadRole::Follower, 2)));
+
+    quit(&pane)?;
+    back.finish();
+    Ok(())
+}
+
+#[test]
+fn a_reconnect_takes_back_a_lead_a_vacant_fill_left_unused_and_follows_a_used_one() -> TestResult {
+    let dir = tempfile::tempdir()?;
+    let (pane, viewer) = spawn("reclaim-idle", &dir, Some(managed("viewer-1", true)))?;
+    // the viewer's attach went away; the origin's window attached again and took the free pane without a claim
+    assert!(pane.detach(viewer.id()));
+    let mut origin = Client::join(&pane, WIDE, Some(&managed("origin-1", false)))?;
+    origin.drain();
+    assert_eq!(origin.roles(), [(LeadRole::Leader, 3)]);
+    // its terminal's focus report, mouse motion and cursor report are no use of the lead
+    assert!(pane.input(origin.id(), b"\x1b[I\x1b[<35;4;4M\x1b[12;1R")?);
+
+    let mut back = Client::join(&pane, TALL, Some(&reclaiming("viewer-2", "viewer-1")))?;
+    back.drain();
+    origin.drain();
+    assert_eq!(back.roles(), [(LeadRole::Leader, 4)]);
+    assert_eq!(origin.roles().last(), Some(&(LeadRole::Follower, 4)));
+    assert_eq!(pane.leader(), Some(back.id()));
+    assert_eq!(pane.size(), TALL);
+    // Enter ends the shell's line of those reports first
+    assert!(input(&pane, &back, "")?);
+    assert!(input(&pane, &back, &size_line())?);
+    back.expect(&seen(TALL));
+
+    // the reconnect's own attach goes; the origin fills the vacancy again and someone types there
+    assert!(pane.detach(back.id()));
+    let mut used = Client::join(&pane, WIDE, Some(&managed("origin-2", false)))?;
+    assert!(input(&pane, &used, &size_line())?);
+    used.expect(&seen(WIDE));
+    let mut late = Client::join(&pane, TALL, Some(&reclaiming("viewer-3", "viewer-2")))?;
+    late.drain();
+    assert_eq!(late.roles(), [(LeadRole::Follower, 6)]);
+    assert_eq!(pane.leader(), Some(used.id()));
+    assert_eq!(pane.size(), WIDE);
+
+    quit(&pane)?;
+    used.finish();
     Ok(())
 }

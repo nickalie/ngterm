@@ -572,6 +572,7 @@ fn a_session_is_created_typed_into_resized_and_reattached_through_the_library() 
     let managed = Managed {
         nonce: "nonce".to_owned(),
         claim: true,
+        reclaim: None,
     };
     let mut first = client.attach(AttachRequest {
         managed: Some(managed),

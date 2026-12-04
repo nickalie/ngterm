@@ -635,6 +635,7 @@ impl<'a> Loop<'a> {
                 managed: self.session.managed.as_ref().map(|managed| Managed {
                     nonce: managed.nonce.clone(),
                     claim: self.role == Some(LeadRole::Leader),
+                    reclaim: None,
                 }),
                 metadata: self.relay.attach_metadata(),
             })

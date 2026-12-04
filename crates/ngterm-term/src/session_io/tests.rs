@@ -106,6 +106,7 @@ fn the_in_process_attach_is_the_one_its_shell_line_runs() {
             Some(Managed {
                 nonce: "n1".to_owned(),
                 claim: true,
+                reclaim: None,
             })
         );
         let expected = if line_argv.is_empty() {
