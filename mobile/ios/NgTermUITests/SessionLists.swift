@@ -65,7 +65,7 @@ internal enum SessionLists {
     @MainActor
     internal static func showColumn(in app: XCUIApplication) {
         let add = app.buttons["add-machine"]
-        for _ in 0..<tries where ScreenRead.now({ ScreenRead.isShown(add) }) != .holds {
+        for _ in 0..<tries where ScreenRead.now({ ScreenRead.isShown(add) }) == .doesNotHold {
             app.navigationBars.buttons.element(boundBy: 0).tap()
         }
         FakeApp.expect(add, "the machines")
@@ -119,7 +119,7 @@ internal enum SessionLists {
         return inList(fields, column: column, "the search field", in: app)
     }
 
-    /// The match of `query` in the column (`column`) or on the machine's sessions, from reads that all completed.
+    /// The match of `query` in the column (`column`) or on the machine's sessions, from completed reads of each match.
     ///
     /// A phone shows one list at a time. An iPad shows both, each with its own search field: the machine's sessions
     /// start at the leading edge of the trailing field. `what` names the match in a failure.
@@ -151,18 +151,21 @@ internal enum SessionLists {
         return pick ?? query.firstMatch
     }
 
-    /// What `query` matches, each with its frame; it throws when a read of one did not complete.
+    /// What `query` matches, each with its frame, read one by one until a read finds no match.
+    ///
+    /// It throws when a read did not complete: a failed read of the whole list (`allElementsBoundByIndex`) would show
+    /// no match.
     @MainActor
     private static func frames(of query: XCUIElementQuery) throws -> [(element: XCUIElement, frame: CGRect)] {
         var found: [(element: XCUIElement, frame: CGRect)] = []
-        for element in query.allElementsBoundByIndex {
+        while true {
+            let element = query.element(boundBy: found.count)
             do {
                 found.append((element, try element.snapshot().frame))
             } catch let error where ScreenRead.reading(after: error) == .absent {
-                continue
+                return found
             }
         }
-        return found
     }
 
     /// Types `text` into the list's search field, after it clears what the field held.
