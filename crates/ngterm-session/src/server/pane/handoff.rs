@@ -166,6 +166,10 @@ impl Pane {
             return false;
         }
         state.hold.frozen = true;
+        // the gate's write end stays in this server, so a held program runs before its pane moves
+        if let Some(held) = state.held.take() {
+            held.release(&self.name);
+        }
         while state.hold.helper_busy {
             state = self
                 .core
@@ -659,6 +663,7 @@ mod tests {
                 .collect(),
             cwd: None,
             tracked_env: Vec::new(),
+            hold: None,
         }
     }
 

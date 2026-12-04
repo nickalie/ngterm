@@ -9,6 +9,10 @@
 //!   On Linux and macOS a PowerShell finds .NET's named-mutex directories made first, so PowerShell processes
 //!   started at once do not race to make them (`unix::dotnet`); [`prepare_typed_powershell`] makes them for a
 //!   PowerShell that a caller types into the shell after it starts.
+//! - [`spawn_gated`] starts the child held before its program runs, until its [`Gate`] is released: on Windows its
+//!   main thread stays suspended; on Unix it inherits the read end of a pipe, named by [`GATE_VARIABLE`], and the
+//!   program it runs waits on it ([`pass_gate`]) before it runs the one it holds. A gate dropped unreleased never lets
+//!   it run.
 //! - [`Child::killer`]'s [`Killer`] ends the child's tree: on Windows by terminating the job, at any time; on Unix
 //!   by signalling the process group, which is never signalled once the child is reaped (its id may be reused by
 //!   then), so a caller kills the tree before it waits for the child, or the group's survivors live on. On Windows
@@ -54,7 +58,9 @@ pub use portable_pty::ExitStatus;
 pub use portable_pty::win::conpty::ConPtyHandoff;
 #[cfg(windows)]
 pub use sys::JobView;
-pub use sys::{Child, Killer, Master};
+pub use sys::{Child, Gate, Killer, Master};
+#[cfg(unix)]
+pub use sys::{GATE_VARIABLE, pass_gate};
 
 /// What a PTY runs, and how.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -224,6 +230,15 @@ pub struct Spawned {
 /// The PTY could not be opened (or, on Windows, the child's job created), or the program could not be started.
 pub fn spawn(command: &Command, size: Size) -> io::Result<Spawned> {
     sys::spawn(command.builder(), size)
+}
+
+/// Start `command` on a new PTY of `size`, held before it runs until the [`Gate`] is released (module docs).
+///
+/// # Errors
+///
+/// As [`spawn`]; on Unix, also the gate's pipe could not be made.
+pub fn spawn_gated(command: &Command, size: Size) -> io::Result<(Spawned, Gate)> {
+    sys::spawn_gated(command.builder(), size)
 }
 
 /// Make .NET's named-mutex directories in `command`'s environment, as [`spawn`] does for a PowerShell it starts, when

@@ -23,6 +23,10 @@ fn main() -> ExitCode {
     let args: Vec<OsString> = std::env::args_os().skip(1).collect();
     match args.as_slice() {
         [command, rest @ ..] if command == "server" && is_server_line(rest) => server::command(rest),
+        #[cfg(unix)]
+        [command, separator, program @ ..] if command == server::held::COMMAND && separator == "--" => {
+            server::held::run(program)
+        }
         _ => cli::run(&args),
     }
 }

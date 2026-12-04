@@ -448,6 +448,34 @@ pub(crate) fn spawn(builder: CommandBuilder, size: Size) -> io::Result<Spawned> 
     spawn_with(builder, size, create)
 }
 
+pub(crate) fn spawn_gated(builder: CommandBuilder, size: Size) -> io::Result<(Spawned, Gate)> {
+    let (spawned, thread) = spawn_held(builder, size, create, true)?;
+    let thread = thread.ok_or_else(|| io::Error::other("a held child has no main thread"))?;
+    Ok((spawned, Gate { thread }))
+}
+
+/// What lets a held child run ([`crate::spawn_gated`]): its main thread, left suspended. Dropped unreleased, it leaves
+/// the child suspended until its job ends it.
+#[derive(Debug)]
+pub struct Gate {
+    thread: OwnedHandle,
+}
+
+impl Gate {
+    /// Resume the child's main thread.
+    ///
+    /// # Errors
+    ///
+    /// The thread could not be resumed.
+    pub fn release(self) -> io::Result<()> {
+        // SAFETY: resumes the main thread of a child started suspended, whose handle `thread` owns.
+        if unsafe { ResumeThread(self.thread.as_raw_handle()) } == u32::MAX {
+            return Err(io::Error::last_os_error());
+        }
+        Ok(())
+    }
+}
+
 /// A pseudoconsole, the child started suspended on it, and the child's main thread.
 type Created = (
     Box<ConPtyMasterPty>,
@@ -467,20 +495,35 @@ fn spawn_with(
     size: Size,
     create: impl FnOnce(CommandBuilder, Size) -> io::Result<Created>,
 ) -> io::Result<Spawned> {
+    spawn_held(builder, size, create, false).map(|(spawned, _)| spawned)
+}
+
+/// [`spawn_with`], the child's main thread left suspended and returned when `held`.
+fn spawn_held(
+    builder: CommandBuilder,
+    size: Size,
+    create: impl FnOnce(CommandBuilder, Size) -> io::Result<Created>,
+    held: bool,
+) -> io::Result<(Spawned, Option<OwnedHandle>)> {
     let_children_take_ctrl_c();
     let job = kill_on_close_job()?;
     let (conpty, child, thread) = create(builder, size)?;
-    let child = join_and_resume(child, &thread, &job)?;
+    let (child, thread) = if held {
+        (join_then(child, &job, || true)?, Some(thread))
+    } else {
+        (join_and_resume(child, &thread, &job)?, None)
+    };
     let pid = child
         .process_id()
         .ok_or_else(|| io::Error::other("the PTY child has no process id"))?;
     // on an error from here the job's close ends the child
     let job = Job::holding(job);
     let master = Master::new(conpty)?;
-    Ok(Spawned {
+    let spawned = Spawned {
         master,
         child: Child { inner: child, pid, job },
-    })
+    };
+    Ok((spawned, thread))
 }
 
 /// Start `builder` suspended on a new pseudoconsole of `size`.
@@ -509,12 +552,26 @@ fn join_and_resume(
     thread: &OwnedHandle,
     job: &OwnedHandle,
 ) -> io::Result<Box<dyn portable_pty::Child + Send + Sync>> {
+    // SAFETY: resumes the main thread of a child started suspended, whose handle `thread` owns.
+    join_then(
+        child,
+        job,
+        || unsafe { ResumeThread(thread.as_raw_handle()) } != u32::MAX,
+    )
+}
+
+/// Assign a child started suspended to `job`, then run `then`; a child that cannot join, or whose `then` fails, is
+/// terminated.
+fn join_then(
+    child: Box<dyn portable_pty::Child + Send + Sync>,
+    job: &OwnedHandle,
+    then: impl FnOnce() -> bool,
+) -> io::Result<Box<dyn portable_pty::Child + Send + Sync>> {
     // SAFETY: both handles are open, the process one in `child`; a missing one joins nothing.
     let joined = child
         .as_raw_handle()
         .is_some_and(|process| unsafe { AssignProcessToJobObject(job.as_raw_handle(), process) } != 0);
-    // SAFETY: resumes the main thread of a child started suspended, whose handle `thread` owns.
-    if joined && unsafe { ResumeThread(thread.as_raw_handle()) } != u32::MAX {
+    if joined && then() {
         return Ok(child);
     }
     let err = io::Error::last_os_error();

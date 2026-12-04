@@ -1,0 +1,104 @@
+A child started with `CommandBuilder::inherit_fd` keeps that one descriptor open across the close of every other
+descriptor above stderr, under its number and without close-on-exec. ngterm-pty passes a held child the read end of its
+gate pipe this way: the session server's held program waits on it before it runs (`crates/ngterm-pty/src/unix/mod.rs`).
+
+ngterm's own. Its test: ngterm-pty's `a_gated_child_runs_only_once_released`.
+
+diff -ruN a/src/cmdbuilder.rs b/src/cmdbuilder.rs
+--- a/src/cmdbuilder.rs
++++ b/src/cmdbuilder.rs
+@@ -243,6 +243,8 @@
+     cwd: Option<OsString>,
+     #[cfg(unix)]
+     pub(crate) umask: Option<libc::mode_t>,
++    #[cfg(unix)]
++    pub(crate) inherited_fd: Option<std::os::unix::io::RawFd>,
+     controlling_tty: bool,
+ }
+ 
+@@ -258,6 +260,8 @@
+             cwd: None,
+             #[cfg(unix)]
+             umask: None,
++            #[cfg(unix)]
++            inherited_fd: None,
+             controlling_tty: true,
+         }
+     }
+@@ -272,6 +276,8 @@
+             cwd: None,
+             #[cfg(unix)]
+             umask: None,
++            #[cfg(unix)]
++            inherited_fd: None,
+             controlling_tty: true,
+         }
+     }
+@@ -301,6 +307,8 @@
+             cwd: None,
+             #[cfg(unix)]
+             umask: None,
++            #[cfg(unix)]
++            inherited_fd: None,
+             controlling_tty: true,
+         }
+     }
+@@ -461,6 +469,12 @@
+         self.umask = mask;
+     }
+ 
++    /// Keep `fd` open in the child, under the same number and without close-on-exec, when the other descriptors
++    /// above stderr are closed.
++    pub fn inherit_fd(&mut self, fd: Option<std::os::unix::io::RawFd>) {
++        self.inherited_fd = fd;
++    }
++
+     fn resolve_path(&self) -> Option<&OsStr> {
+         self.get_env("PATH")
+     }
+diff -ruN a/src/unix.rs b/src/unix.rs
+--- a/src/unix.rs
++++ b/src/unix.rs
+@@ -150,6 +150,11 @@
+ /// to provide the list of open fds.  Any errors in enumerating or closing
+ /// the fds are silently ignored.
+ pub fn close_random_fds() {
++    close_random_fds_except(None);
++}
++
++/// [`close_random_fds`], keeping `keep` open.
++pub fn close_random_fds_except(keep: Option<RawFd>) {
+     // FreeBSD, macOS and presumably other BSDish systems have /dev/fd as
+     // a directory listing the current fd numbers for the process.
+     //
+@@ -163,7 +168,7 @@
+                 .and_then(|s| s.into_string().ok())
+                 .and_then(|n| n.parse::<libc::c_int>().ok())
+             {
+-                if num > 2 {
++                if num > 2 && Some(num) != keep {
+                     fds.push(num);
+                 }
+             }
+@@ -230,6 +235,7 @@
+ 
+         let mut cmd = builder.as_command()?;
+         let controlling_tty = builder.get_controlling_tty();
++        let inherited_fd = builder.inherited_fd;
+ 
+         unsafe {
+             cmd.stdin(self.as_stdio()?)
+@@ -273,7 +279,12 @@
+                         }
+                     }
+ 
+-                    close_random_fds();
++                    close_random_fds_except(inherited_fd);
++                    if let Some(fd) = inherited_fd {
++                        if libc::fcntl(fd, libc::F_SETFD, 0) == -1 {
++                            return Err(io::Error::last_os_error());
++                        }
++                    }
+ 
+                     if let Some(mask) = configured_umask {
+                         libc::umask(mask);

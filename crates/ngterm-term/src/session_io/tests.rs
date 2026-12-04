@@ -677,6 +677,7 @@ impl DroppingServer {
                 env: Vec::new(),
                 cwd: None,
                 tracked_env: Vec::new(),
+                hold: None,
             },
             managed: None,
             detach_key: false,

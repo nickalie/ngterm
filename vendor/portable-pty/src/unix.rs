@@ -150,6 +150,11 @@ fn tty_name(fd: RawFd) -> Option<PathBuf> {
 /// to provide the list of open fds.  Any errors in enumerating or closing
 /// the fds are silently ignored.
 pub fn close_random_fds() {
+    close_random_fds_except(None);
+}
+
+/// [`close_random_fds`], keeping `keep` open.
+pub fn close_random_fds_except(keep: Option<RawFd>) {
     // FreeBSD, macOS and presumably other BSDish systems have /dev/fd as
     // a directory listing the current fd numbers for the process.
     //
@@ -163,7 +168,7 @@ pub fn close_random_fds() {
                 .and_then(|s| s.into_string().ok())
                 .and_then(|n| n.parse::<libc::c_int>().ok())
             {
-                if num > 2 {
+                if num > 2 && Some(num) != keep {
                     fds.push(num);
                 }
             }
@@ -230,6 +235,7 @@ impl PtyFd {
 
         let mut cmd = builder.as_command()?;
         let controlling_tty = builder.get_controlling_tty();
+        let inherited_fd = builder.inherited_fd;
 
         unsafe {
             cmd.stdin(self.as_stdio()?)
@@ -273,7 +279,12 @@ impl PtyFd {
                         }
                     }
 
-                    close_random_fds();
+                    close_random_fds_except(inherited_fd);
+                    if let Some(fd) = inherited_fd {
+                        if libc::fcntl(fd, libc::F_SETFD, 0) == -1 {
+                            return Err(io::Error::last_os_error());
+                        }
+                    }
 
                     if let Some(mask) = configured_umask {
                         libc::umask(mask);

@@ -51,6 +51,7 @@ pub mod api;
 mod attach;
 pub mod clients;
 pub mod handoff;
+pub mod held;
 pub mod lead;
 pub mod lifecycle;
 pub mod pane;

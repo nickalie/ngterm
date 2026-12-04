@@ -224,6 +224,7 @@ pub fn prepare(contract: &Contract, name: &str, argv: Vec<String>, origin: Origi
             env,
             cwd: cwd.map(|cwd| cwd.to_string_lossy().into_owned()),
             tracked_env: Vec::new(),
+            hold: None,
         },
         managed: contract.managed.clone(),
         detach_key: contract.detach_key,

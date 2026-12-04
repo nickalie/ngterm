@@ -46,6 +46,7 @@ fn request(create: bool) -> AttachRequest {
             env: Vec::new(),
             cwd: None,
             tracked_env: Vec::new(),
+            hold: None,
         }),
         size: SIZE,
         managed: None,

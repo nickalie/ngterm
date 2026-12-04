@@ -74,8 +74,9 @@ pub const MAGIC: [u8; 4] = *b"AGLS";
 /// 3: [`AttachClientMessage::ConfigReload`] reports even unchanged colour schemes after a config reload;
 /// 4: binary MIME clipboard requests, native-write completions, and authoritative clipboard pastes;
 /// 5: lazy attach paste bridges and opaque native-terminal password aliases;
-/// 6: [`Managed::reclaim`]).
-pub const PROTOCOL_VERSION: u32 = 6;
+/// 6: [`Managed::reclaim`];
+/// 7: [`SessionSpec::hold`], a created session's program held until another client leads).
+pub const PROTOCOL_VERSION: u32 = 7;
 
 /// The size of a frame's header: magic, protocol, kind, length.
 pub const HEADER_LEN: usize = 16;
@@ -1041,6 +1042,9 @@ pub struct SessionSpec {
     pub cwd: Option<String>,
     /// Names of variables the server records from the session's environment.
     pub tracked_env: Vec<String>,
+    /// Hold the program before it runs until a client other than the creating one leads the session, its size applied,
+    /// so the program's first queries reach that client's terminal; or for at most this long. `None` runs it at once.
+    pub hold: Option<std::time::Duration>,
 }
 
 /// An attach under explicit leadership: the client's token, echoed in its role reports, whether it claims the lead,

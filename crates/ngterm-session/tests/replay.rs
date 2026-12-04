@@ -199,6 +199,7 @@ fn session(shell: &Shell, script: String, dir: &Path) -> TestResult<SessionSpec>
         env: environment.into_iter().collect(),
         cwd: Some(dir.display().to_string()),
         tracked_env: Vec::new(),
+        hold: None,
     })
 }
 

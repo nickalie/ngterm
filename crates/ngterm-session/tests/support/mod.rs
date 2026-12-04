@@ -96,6 +96,7 @@ pub fn spec(argv: &[&str]) -> SessionSpec {
         env: environment(),
         cwd: None,
         tracked_env: Vec::new(),
+        hold: None,
     }
 }
 

@@ -97,7 +97,9 @@ use std::sync::{Arc, Condvar, Mutex, MutexGuard, PoisonError, Weak};
 use std::time::{Duration, Instant, SystemTime};
 
 use ngterm_ghostty_vt as vt;
-use ngterm_pty::{Actor, ActorConfig, ActorHandle, Child, ExitReason, Killer, ReadPause, Size, Spawned, WriteError};
+use ngterm_pty::{
+    Actor, ActorConfig, ActorHandle, Child, ExitReason, Gate, Killer, ReadPause, Size, Spawned, WriteError,
+};
 
 use super::clients::{ClientId, Clients, DEFAULT_QUEUE_LIMIT, ResyncBudget, Subscription};
 use super::lead::{Change, Lead, RoleNotice};
@@ -189,6 +191,9 @@ pub struct PaneConfig {
     pub delegation_wait: Duration,
     /// How long a Kitty barrier waits for the reply owner's completion ([`KITTY_WAIT`]).
     pub kitty_wait: Duration,
+    /// What runs a held program on Unix ([`SessionSpec::hold`]): `<runner> held -- <program> <argument>...` waits on
+    /// its gate and then runs the program in its place ([`super::held`]). This executable, the session server.
+    pub held_runner: PathBuf,
 }
 
 impl PaneConfig {
@@ -207,6 +212,7 @@ impl PaneConfig {
             metadata: ReplyMetadata::default(),
             delegation_wait: DELEGATION_WAIT,
             kitty_wait: KITTY_WAIT,
+            held_runner: std::env::current_exe().unwrap_or_else(|_| PathBuf::from("ngterm-session")),
         }
     }
 }
@@ -340,6 +346,23 @@ pub(super) struct State {
     hold: Hold,
     /// Each clipboard's latest write, which a client that fell behind gets back ([`super::recovery`]).
     pub(super) recovery: Recovery,
+    /// The program held before it runs ([`SessionSpec::hold`]) until another client than its creator leads.
+    held: Option<Held>,
+}
+
+/// A program held before it runs, and the client whose lead does not let it run: its creator.
+#[derive(Debug)]
+struct Held {
+    gate: Gate,
+    creator: ClientId,
+}
+
+impl Held {
+    fn release(self, name: &str) {
+        if let Err(err) = self.gate.release() {
+            tracing::warn!(session = name, %err, "a held live program could not be let run");
+        }
+    }
 }
 
 /// An update handoff's hold on a pane ([`handoff`]).
@@ -358,6 +381,13 @@ struct Hold {
 }
 
 impl State {
+    /// The hold, taken once a client other than the program's creator leads (its size already applied).
+    fn take_led_hold(&mut self) -> Option<Held> {
+        let creator = self.held.as_ref()?.creator;
+        self.lead.leader().filter(|leader| *leader != creator)?;
+        self.held.take()
+    }
+
     /// After a change of the lead: queue each notice for its client, then the change of the reply owner it makes.
     fn tell(&mut self, notices: &[RoleNotice]) {
         for notice in notices {
@@ -541,6 +571,7 @@ impl Core {
         state.clients.exit(&status);
         state.lead = Lead::new();
         state.exit = Some(status);
+        state.held = None;
         let on_end = std::mem::take(&mut state.on_end);
         drop(state);
         self.changed.notify_all();
@@ -593,7 +624,20 @@ impl Pane {
         let command = command(&config.spec, &env)?;
         let term = lookup(&env, "TERM").map(str::to_owned);
         let (core, creator) = new_core(&config, size, term.as_deref())?;
-        let Spawned { master, child } = ngterm_pty::spawn(&command, Size::cells(size.rows, size.cols))?;
+        let pty_size = Size::cells(size.rows, size.cols);
+        let (Spawned { master, child }, gate) = match config.spec.hold {
+            Some(_) => {
+                let (spawned, gate) = ngterm_pty::spawn_gated(&held(command, &config.held_runner), pty_size)?;
+                (spawned, Some(gate))
+            }
+            None => (ngterm_pty::spawn(&command, pty_size)?, None),
+        };
+        if let Some(gate) = gate {
+            core.lock().held = Some(Held {
+                gate,
+                creator: creator.subscription.id(),
+            });
+        }
         let id = NEXT_PANE.fetch_add(1, Ordering::Relaxed);
         let killer = child.killer();
         let pid = child.pid();
@@ -606,6 +650,9 @@ impl Pane {
             }
         };
         let actor = start_threads(id, master, child, &core)?;
+        if let Some(bound) = config.spec.hold {
+            start_hold_bound(id, &config.name, &core, bound);
+        }
         tracing::debug!(session = %config.name, pid, "live session started");
         let pane = Self {
             id,
@@ -1020,9 +1067,13 @@ impl Pane {
     /// program asked for, in-band resize notifications, a clipboard read answered, a reply owner's Kitty answers), in
     /// order with every other reply; and read the PTY again once the output held behind a clipboard read went
     /// through.
-    fn release(&self, state: MutexGuard<'_, State>) {
+    fn release(&self, mut state: MutexGuard<'_, State>) {
         let wake = self.core.unpause(&state);
+        let due = state.take_led_hold();
         drop(state);
+        if let Some(held) = due {
+            held.release(&self.name);
+        }
         self.core.changed.notify_all();
         self.core.wake_helper();
         if wake {
@@ -1332,6 +1383,56 @@ fn command(spec: &SessionSpec, env: &[(String, String)]) -> io::Result<ngterm_pt
     Ok(command)
 }
 
+/// `command` run by the held runner `runner` on Unix (`<runner> held -- <program> <argument>...`, [`super::held`]),
+/// which waits on its gate first; on Windows the program itself, whose main thread the gate holds.
+fn held(command: ngterm_pty::Command, runner: &Path) -> ngterm_pty::Command {
+    if cfg!(windows) {
+        return command;
+    }
+    let ngterm_pty::Command {
+        program,
+        args,
+        raw_args,
+        ..
+    } = command.clone();
+    ngterm_pty::Command {
+        program: runner.into(),
+        args: [super::held::COMMAND.into(), "--".into(), program]
+            .into_iter()
+            .chain(args)
+            .chain(raw_args)
+            .collect(),
+        raw_args: Vec::new(),
+        ..command
+    }
+}
+
+/// Let a held program run at its `bound` when no other client led by then.
+fn start_hold_bound(id: u64, name: &str, core: &Arc<Core>, bound: Duration) {
+    let waiting = Arc::clone(core);
+    let fallback = name.to_owned();
+    let name = name.to_owned();
+    let started = std::thread::Builder::new()
+        .name(format!("live-{id}-hold"))
+        .spawn(move || {
+            let (mut state, _) = waiting.wait_until(bound, |state| state.held.is_none());
+            let due = state.held.take();
+            drop(state);
+            if let Some(held) = due {
+                tracing::debug!(session = %name, "a held live program runs at its bound");
+                held.release(&name);
+            }
+        });
+    if let Err(err) = started {
+        // no bound to wait for: the program runs now
+        tracing::warn!(%err, "a held live program's bound could not be kept");
+        let due = core.lock().held.take();
+        if let Some(held) = due {
+            held.release(&fallback);
+        }
+    }
+}
+
 /// The home directory of the environment `env`: `HOME`, or `USERPROFILE` on Windows.
 fn home(env: &[(String, String)]) -> Option<PathBuf> {
     let name = if cfg!(windows) { "USERPROFILE" } else { "HOME" };
@@ -1425,6 +1526,7 @@ fn assemble(parts: Parts, timer: Arc<Condvar>, outlet: Arc<Outlet>) -> Arc<Core>
                 ..Hold::default()
             },
             recovery: Recovery::default(),
+            held: None,
         }),
         changed: Condvar::new(),
         timer,
@@ -1838,6 +1940,7 @@ mod tests {
             env: Vec::new(),
             cwd: None,
             tracked_env: Vec::new(),
+            hold: None,
         };
         let mut config = PaneConfig::new("unit", "unit", spec, GridSize { cols: 80, rows: 24 });
         config.metadata = metadata;
@@ -2064,6 +2167,7 @@ mod tests {
             env: Vec::new(),
             cwd: cwd.map(str::to_owned),
             tracked_env: Vec::new(),
+            hold: None,
         };
         let given = command(&spec(Some("/work")), &env).unwrap();
         assert_eq!(given.cwd.as_deref(), Some(Path::new("/work")));
@@ -2084,6 +2188,7 @@ mod tests {
             env: Vec::new(),
             cwd: None,
             tracked_env: Vec::new(),
+            hold: None,
         };
         let command = command(&spec, &[]).unwrap();
         if cfg!(windows) {
@@ -2102,6 +2207,7 @@ mod tests {
             env: Vec::new(),
             cwd: None,
             tracked_env: Vec::new(),
+            hold: None,
         };
         let err = command(&spec, &[]).unwrap_err();
         assert_eq!(err.kind(), io::ErrorKind::InvalidInput);
@@ -2141,6 +2247,7 @@ mod tests {
             env: std::env::vars().filter(|(key, _)| key == "PATH").collect(),
             cwd: None,
             tracked_env: Vec::new(),
+            hold: None,
         };
         let config = PaneConfig::new("drain", dir.path(), spec, GridSize { cols: 80, rows: 24 });
         let (pane, creator) = Pane::spawn(config).unwrap();

@@ -206,6 +206,7 @@ fn every_attach_client_message_round_trips() {
                 ],
                 cwd: Some("/home/user".into()),
                 tracked_env: vec!["PATH".into()],
+                hold: None,
             }),
             size: size(),
             managed: Some(Managed {

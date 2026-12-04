@@ -394,5 +394,6 @@ pub fn spec(argv: Vec<String>) -> SessionSpec {
         env: support::environment(),
         cwd: None,
         tracked_env: Vec::new(),
+        hold: None,
     }
 }

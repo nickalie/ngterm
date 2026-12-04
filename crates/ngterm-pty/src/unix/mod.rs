@@ -9,6 +9,7 @@
 mod actor;
 mod dotnet;
 mod fd;
+mod gate;
 
 use std::io;
 use std::os::fd::{AsFd, BorrowedFd, OwnedFd};
@@ -18,6 +19,8 @@ use portable_pty::{CommandBuilder, ExitStatus, native_pty_system};
 
 pub(crate) use actor::{Control, spawn_actor};
 pub(crate) use dotnet::prepare_typed;
+pub(crate) use gate::spawn_gated;
+pub use gate::{GATE_VARIABLE, Gate, pass_gate};
 
 use crate::actor::lock;
 use crate::{Size, Spawned, pty_error};

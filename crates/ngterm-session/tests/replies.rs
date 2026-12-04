@@ -297,6 +297,7 @@ fn probe(queries: &[&[u8]], extra: &[(&str, String)]) -> SessionSpec {
         env,
         cwd: None,
         tracked_env: Vec::new(),
+        hold: None,
     }
 }
 
@@ -597,6 +598,34 @@ const THEME: &[u8] = b"\x1b]10;?\x07\x1b]11;?\x07\x1b[14t\x1b[?996n";
 const THEME: &[u8] = b"\x1b[14t\x1b[?996n";
 const DARK_REPORT: &[u8] = b"\x1b[?997;1n";
 const LIGHT_REPORT: &[u8] = b"\x1b[?997;2n";
+
+/// A program held until a viewer leads ([`SessionSpec::hold`]) asks for the background at its start, and the viewer's
+/// colour answers, not the creator's defaults: upstream's codex composer band, which a query answered before the viewer
+/// attached left without its background.
+#[cfg(unix)]
+#[test]
+fn a_held_programs_first_query_is_answered_with_the_leading_viewers_facts() -> TestResult {
+    let dir = tempfile::tempdir()?;
+    let mut spec = probe(&[BACKGROUND], &[]);
+    spec.hold = Some(Duration::from_secs(30));
+    let mut config = pane_config("held", dir.path(), spec);
+    config.held_runner = PathBuf::from(support::exe());
+    let (pane, _creator) = Pane::spawn(config)?;
+    std::thread::sleep(Duration::from_millis(300));
+    assert!(
+        !server_text(&pane).contains("PROBE-READY"),
+        "the probe ran before a viewer led"
+    );
+    let _viewer = pane.attach_with(SIZE, Some(&managed("viewer", true)), metadata())?;
+    let got = replies(&server_expects(&pane, "PROBE-DONE"));
+    assert_eq!(got[0], reference(&Facts::of(Some(&metadata())), BACKGROUND)?);
+    assert!(
+        shown(&got[0]).contains("\x1b]11;rgb:fefe/dcdc/baba\x07"),
+        "{:?}",
+        shown(&got[0])
+    );
+    Ok(())
+}
 
 #[test]
 fn theme_colours_cell_size_and_appearance_come_from_the_owner_else_the_defaults() -> TestResult {

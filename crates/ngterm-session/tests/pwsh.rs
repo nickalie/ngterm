@@ -132,6 +132,7 @@ fn session(argv: Vec<String>, environment: &BTreeMap<String, String>, cwd: &Path
         env: environment.clone().into_iter().collect(),
         cwd: Some(cwd.display().to_string()),
         tracked_env: Vec::new(),
+        hold: None,
     }
 }
 

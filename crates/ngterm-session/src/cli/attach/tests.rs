@@ -478,6 +478,7 @@ fn an_attach_creates_its_session_with_the_origins_environment_directory_and_shel
                 env: origin().env,
                 cwd: Some("/work".to_owned()),
                 tracked_env: Vec::new(),
+                hold: None,
             },
             managed: None,
             detach_key: false,

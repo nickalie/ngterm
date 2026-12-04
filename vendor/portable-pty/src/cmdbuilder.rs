@@ -243,6 +243,8 @@ pub struct CommandBuilder {
     cwd: Option<OsString>,
     #[cfg(unix)]
     pub(crate) umask: Option<libc::mode_t>,
+    #[cfg(unix)]
+    pub(crate) inherited_fd: Option<std::os::unix::io::RawFd>,
     controlling_tty: bool,
 }
 
@@ -258,6 +260,8 @@ impl CommandBuilder {
             cwd: None,
             #[cfg(unix)]
             umask: None,
+            #[cfg(unix)]
+            inherited_fd: None,
             controlling_tty: true,
         }
     }
@@ -272,6 +276,8 @@ impl CommandBuilder {
             cwd: None,
             #[cfg(unix)]
             umask: None,
+            #[cfg(unix)]
+            inherited_fd: None,
             controlling_tty: true,
         }
     }
@@ -301,6 +307,8 @@ impl CommandBuilder {
             cwd: None,
             #[cfg(unix)]
             umask: None,
+            #[cfg(unix)]
+            inherited_fd: None,
             controlling_tty: true,
         }
     }
@@ -459,6 +467,12 @@ impl CommandBuilder {
 impl CommandBuilder {
     pub fn umask(&mut self, mask: Option<libc::mode_t>) {
         self.umask = mask;
+    }
+
+    /// Keep `fd` open in the child, under the same number and without close-on-exec, when the other descriptors
+    /// above stderr are closed.
+    pub fn inherit_fd(&mut self, fd: Option<std::os::unix::io::RawFd>) {
+        self.inherited_fd = fd;
     }
 
     fn resolve_path(&self) -> Option<&OsStr> {

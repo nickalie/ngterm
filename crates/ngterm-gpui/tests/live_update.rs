@@ -137,6 +137,7 @@ fn orphan(dir: &str, executable: &Path, name: &str) -> TestResult {
                 env: vec![("PATH".to_owned(), "/usr/bin:/bin".to_owned())],
                 cwd: None,
                 tracked_env: Vec::new(),
+                hold: None,
             }),
             size: GridSize { cols: 80, rows: 24 },
             managed: None,

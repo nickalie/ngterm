@@ -601,6 +601,7 @@ mod tests {
                 env: Vec::new(),
                 cwd: None,
                 tracked_env: Vec::new(),
+                hold: None,
             },
             GridSize { cols: 20, rows: 4 },
         );
