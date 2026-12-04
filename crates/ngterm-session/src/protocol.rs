@@ -1050,7 +1050,7 @@ pub struct Managed {
     pub nonce: String,
     pub claim: bool,
     /// The attach takes the lead at its start while the leader is the attach of this token, or one that filled a
-    /// vacancy without a claim and was not used since ([`crate::server::lead`]).
+    /// vacancy without a claim or a reclaim and was not used since ([`crate::server::lead`]).
     pub reclaim: Option<String>,
 }
 

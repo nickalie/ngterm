@@ -856,7 +856,7 @@ def test_a_reconnect_takes_back_a_lead_the_pane_filled_without_use(live):
         stranger_nonce = uuid.uuid4().hex
         with attach(nonce=stranger_nonce, claim=False, reclaim=uuid.uuid4().hex) as stranger:
             _told(stranger, stranger_nonce, "follower")
-        _told(viewer, dropped, "leader")
+            assert f"role;{dropped}:follower:" not in viewer.output()
     _left_lead(live, sid, "leader")
 
     back_nonce = uuid.uuid4().hex

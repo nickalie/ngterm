@@ -273,3 +273,37 @@ fn a_reconnect_takes_back_a_lead_a_vacant_fill_left_unused_and_follows_a_used_on
     used.finish();
     Ok(())
 }
+
+#[test]
+fn a_clipboard_paste_uses_a_vacant_fill_lead_so_a_reconnect_follows() -> TestResult {
+    use ngterm_session::protocol::{ClipboardPaste, ClipboardRepresentation};
+    let dir = tempfile::tempdir()?;
+    let (pane, viewer) = spawn("reclaim-pasted", &dir, Some(managed("viewer-1", true)))?;
+    assert!(pane.detach(viewer.id()));
+    let mut origin = Client::join(&pane, WIDE, Some(&managed("origin-1", false)))?;
+    origin.drain();
+    assert_eq!(origin.roles(), [(LeadRole::Leader, 3)]);
+    let paste = ClipboardPaste {
+        bridge: None,
+        contents: vec![ClipboardRepresentation {
+            mime: "text/plain".into(),
+            data: b"pasted".to_vec(),
+        }],
+        text_source: true,
+        selection: "c".into(),
+        allow_unsafe: false,
+    };
+    assert!(pane.clipboard_paste(origin.id(), origin.epoch, &paste)?);
+
+    let mut back = Client::join(&pane, TALL, Some(&reclaiming("viewer-2", "viewer-1")))?;
+    back.drain();
+    assert_eq!(back.roles(), [(LeadRole::Follower, 3)]);
+    assert_eq!(pane.leader(), Some(origin.id()));
+    assert_eq!(pane.size(), WIDE);
+
+    // Enter ends the shell's line of the paste first
+    assert!(input(&pane, &origin, "")?);
+    quit(&pane)?;
+    origin.finish();
+    Ok(())
+}
