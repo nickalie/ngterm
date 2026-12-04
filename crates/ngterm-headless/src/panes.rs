@@ -42,7 +42,7 @@ use ngterm_core::model::{AppStore, Session, StatusPane};
 use ngterm_core::pane_env::{self, SessionPane};
 use ngterm_core::restore::spawn_plan::LaunchSeed;
 use ngterm_core::{Core, PaneReplacement, PaneReport, PaneSpawn};
-use ngterm_host::{Surface, TextScope};
+use ngterm_host::{PasteOutcome, Surface, TextScope};
 use ngterm_term::{
     ClipboardAnswer, CursorDefaults, ExitStatus, GridSize, Host, KeyInput, Launch, Pane, PaneConfig, PaneEvent,
     SelectionText, TextRegion, ThemeColors, Wake,
@@ -203,6 +203,15 @@ impl Surface for HeadlessSurface {
             Err(error) => tracing::warn!(action, ?error, "unknown binding action"),
         }
         true
+    }
+
+    // the core refuses `session.paste` on a headless origin before dispatch, as upstream's server does
+    fn paste_clipboard(&mut self) -> Option<u64> {
+        None
+    }
+
+    fn paste_outcome(&mut self, _ticket: u64) -> PasteOutcome {
+        PasteOutcome::Refused("session not realized".to_owned())
     }
 
     fn foreground_pid(&self) -> Option<u32> {

@@ -2419,6 +2419,23 @@ def test_a_headless_origin_refuses_what_drives_a_window(remote_origin):
         )
 
 
+@pytest.mark.since("0.42.0")
+@pytest.mark.requires("live-any-shell", reason="ngterm-headless runs every session Live, in any login shell")
+@pytest.mark.parametrize("remote_origin", ["headless"], indirect=True)
+@pytest.mark.covers("session.copy", "session.paste", "session.selectall")
+def test_a_headless_origin_refuses_a_panes_clipboard_commands(remote_origin):
+    """Upstream's `ServerCommandPolicy` leaves them out of what the server serves: each is refused by name, before it
+    runs, also for a session whose pane is up. It needs no ssh, so it runs on Windows too."""
+    origin = Ctl(remote_origin.instance)
+    sid = assert_ok(origin.request("session.new"))["id"]
+    origin.wait_mounted(sid, "left")
+    try:
+        for command in ("session.copy", "session.paste", "session.selectall"):
+            assert_error(origin.request(command, sid), f"{command} is not available on ngterm-headless")
+    finally:
+        assert_ok(origin.request("session.close", sid))
+
+
 @headless_origin
 @pytest.mark.covers("session.new", "session.companion.new", "ask.open", "pick.open")
 def test_a_headless_origin_refuses_a_wait_and_an_ask_or_pick_with_nowhere_to_show(remote_origin):

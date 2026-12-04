@@ -116,17 +116,11 @@ pub trait Surface {
 
     /// Pastes the standard clipboard as Ctrl+V does (`session.paste`): the ticket whose end
     /// [`Surface::paste_outcome`] reports, `None` when the terminal is not realized, so nothing ran.
-    fn paste_clipboard(&mut self) -> Option<u64> {
-        self.binding_action("paste_from_clipboard").then_some(0)
-    }
+    fn paste_clipboard(&mut self) -> Option<u64>;
 
-    /// How the paste of `ticket` stands; a frontend whose paste ends at once reports [`PasteOutcome::Pasted`]. A
-    /// frontend whose paste can run on answers `Refused("session not realized")` for a ticket this surface never
-    /// issued: a replaced pane keeps its token, so its new surface gets the old surface's ticket.
-    fn paste_outcome(&mut self, ticket: u64) -> PasteOutcome {
-        let _ = ticket;
-        PasteOutcome::Pasted
-    }
+    /// How the paste of `ticket` stands; `Refused("session not realized")` for a ticket this surface never issued: a
+    /// replaced pane keeps its token, so its new surface gets the old surface's ticket.
+    fn paste_outcome(&mut self, ticket: u64) -> PasteOutcome;
 
     /// The pid of the terminal's foreground process; `None` when not realized or unknown.
     fn foreground_pid(&self) -> Option<u32>;

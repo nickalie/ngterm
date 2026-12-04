@@ -346,6 +346,24 @@ fn text_refuses_as_upstream() {
 // MARK: - selection
 
 #[test]
+fn a_headless_origin_refuses_a_panes_clipboard_commands_by_name_and_runs_none() {
+    let (mut fixture, id, probe) = fixture_with_terminal();
+    fixture.core.set_presenter_only();
+    let target = wire(id);
+    probe.set_lines(["one"]);
+    for cmd in [SessionCmd::Copy, SessionCmd::Paste, SessionCmd::SelectAll] {
+        assert_eq!(
+            fixture.session(cmd, Some(&target), args(|_| {})),
+            failure(&format!(
+                "{} is not available on ngterm-headless",
+                Command::Session(cmd)
+            ))
+        );
+    }
+    assert!(probe.actions().is_empty(), "{:?}", probe.actions());
+}
+
+#[test]
 fn selectall_then_copy_reads_the_selection_back_and_paste_runs_on_the_pane() {
     let (mut fixture, id, probe) = fixture_with_terminal();
     let target = wire(id);

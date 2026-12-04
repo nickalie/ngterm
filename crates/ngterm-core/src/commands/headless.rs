@@ -1,5 +1,6 @@
 //! What a headless origin (`ngterm-headless`) refuses before dispatch, as upstream's agterm-server does: the commands
-//! that drive a window on the machine showing it (upstream's `HeadlessCommandPolicy`, `CatalogRoot.swift`), a
+//! that drive a window on the machine showing it (upstream's `HeadlessCommandPolicy`, `CatalogRoot.swift`), the
+//! clipboard commands of a pane it does not serve (`ServerCommandPolicy.swift`), a
 //! `--wait` it could never end (`ServerActions+Sessions.swift`), and a GUI ask or a pick with no session to bind it to
 //! (`ServerActions+Ask.swift`, `ServerActions+Pick.swift`). Upstream's strings name `ngterm-headless` here
 //! (conformance/docs/rust-build.md > Other strings of the build's own); "a window on the Mac" reads "a window on the machine".
@@ -52,6 +53,14 @@ pub(crate) const PHYSICAL_WINDOW_COMMANDS: [Command; 35] = [
     Command::Browser(BrowserCmd::Links),
 ];
 
+/// The clipboard commands of a pane, which upstream's server leaves out of `ServerCommandPolicy.served`: its panes have
+/// no clipboard to copy to or paste from.
+pub(crate) const UNSERVED_COMMANDS: [Command; 3] = [
+    Command::Session(SessionCmd::Copy),
+    Command::Session(SessionCmd::Paste),
+    Command::Session(SessionCmd::SelectAll),
+];
+
 /// A GUI ask with no `--target` on a headless origin (upstream's `openAsk`).
 pub(crate) const ASK_NEEDS_TARGET: &str =
     "ask.open needs --target on ngterm-headless, which has no window to show it in";
@@ -59,15 +68,21 @@ pub(crate) const ASK_NEEDS_TARGET: &str =
 pub(crate) const PICK_NEEDS_SESSION: &str =
     "pick.open needs --session on ngterm-headless, which has no window to show it in";
 
-/// The refusal of a command that drives a window, on a headless origin; `None` for any other or on an app with windows.
-/// Checked before dispatch, as upstream's server refuses it before its store sees it.
-pub(crate) fn window_refusal(core: &Core, request: &Request) -> Option<ControlError> {
+/// The refusal of a command a headless origin does not serve, a window's by its reason; `None` for any other or on an
+/// app with windows. Checked before dispatch, as upstream's server refuses it before its store sees it.
+pub(crate) fn refusal(core: &Core, request: &Request) -> Option<ControlError> {
     let cmd = request.cmd;
-    (core.presenter_only() && PHYSICAL_WINDOW_COMMANDS.contains(&cmd)).then(|| {
-        ControlError::rejected(format!(
+    if !core.presenter_only() {
+        return None;
+    }
+    if PHYSICAL_WINDOW_COMMANDS.contains(&cmd) {
+        return Some(ControlError::rejected(format!(
             "{cmd} is not available on ngterm-headless: it drives a window on the machine showing it"
-        ))
-    })
+        )));
+    }
+    UNSERVED_COMMANDS
+        .contains(&cmd)
+        .then(|| ControlError::rejected(format!("{cmd} is not available on ngterm-headless")))
 }
 
 /// A split or a companion of a session marked ended (upstream's `splitSession`, `createCompanion`).

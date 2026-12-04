@@ -812,7 +812,7 @@ impl Core {
 
     /// Answers one request, or starts a command that waits on the frontend and hands back its next step.
     pub fn begin(&mut self, request: &Request) -> Dispatched {
-        if let Some(refusal) = commands::headless::window_refusal(self, request) {
+        if let Some(refusal) = commands::headless::refusal(self, request) {
             return Dispatched::Done(refusal.into());
         }
         // an operation from a window mirroring one of this app's runs in that window, never on a remote route
