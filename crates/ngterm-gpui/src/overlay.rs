@@ -641,6 +641,24 @@ fn launch(session: &Session, program: &Program, hud: &HudContext<'_>) -> ngterm_
     }
 }
 
+/// The spec of the overlay terminal of `pane`'s slot at `generation`: the session's font size, and the origin as the
+/// host a paste copies to when the overlay runs an origin job.
+fn terminal_spec(
+    session: &Session,
+    origin: &OriginOverlays,
+    pane: Option<OverlayPane>,
+    generation: u64,
+) -> TerminalSpec {
+    #[expect(clippy::cast_possible_truncation, reason = "a point size fits an f32")]
+    let font_size = session.font_size.map(|size| size as f32);
+    TerminalSpec {
+        remote_host: origin.host(pane, generation),
+        token: String::new(),
+        live: false,
+        font_size,
+    }
+}
+
 /// The overlay terminal of the session-wide slot (`pane` `None`) or of `pane`'s slot, at the session's font size, on
 /// the overlay's own background, its life routed to the model.
 fn spawn(
@@ -655,14 +673,7 @@ fn spawn(
     let launch = launch(session, &program, mount.hud);
     let overlay = config_overlay(program.background.as_deref(), crate::chrome::translucency(cx).opacity);
     let config = env.config_for(Some(&overlay));
-    #[expect(clippy::cast_possible_truncation, reason = "a point size fits an f32")]
-    let font_size = session.font_size.map(|size| size as f32);
-    let spec = TerminalSpec {
-        remote_host: mount.origin.host(pane, generation),
-        token: String::new(),
-        live: false,
-        font_size,
-    };
+    let spec = terminal_spec(session, mount.origin, pane, generation);
     let spawn = (env.launcher)(&launch);
     let terminal = cx.new(|cx| Terminal::new(spec, config, spawn, cx));
     let shared = Rc::clone(terminal.read(cx).shared());
@@ -717,7 +728,8 @@ struct Route {
 impl Route {
     /// The program ending closes the overlay it belongs to (by generation, so a replacement or a moved pane overlay
     /// is found); a held end (`--wait`) reports the hold and closes on the next key, as libghostty's prompt did. Typing
-    /// is user activity for auto-follow; a clicked link goes through the link policy as a program overlay's.
+    /// is user activity for auto-follow; a clicked link goes through the link policy as a program overlay's. A paste's
+    /// copy and failure show over the session's row, as a pane's do.
     fn event(&self, event: &TerminalEvent) {
         let (session, generation, pane) = (self.session, self.generation, self.pane);
         match event {
@@ -740,6 +752,14 @@ impl Route {
                 post(&self.poster, move |state: &mut AppState| {
                     let runs_on_origin = state.core.overlay_runs_on_origin(session, pane, generation);
                     state.follow_overlay_link(&url, session, runs_on_origin, intent);
+                });
+            }
+            TerminalEvent::Paste(notice) => {
+                let notice = notice.clone();
+                post(&self.poster, move |state: &mut AppState| {
+                    if state.core.paste_notice(session, &notice) {
+                        state.settle();
+                    }
                 });
             }
             _ => {}

@@ -295,6 +295,34 @@ fn a_replacement_of_the_scratch_keeps_its_token_and_directory_and_runs_no_comman
     assert_eq!(spec.cwd, "/scratch");
     assert_eq!(spec.command, None);
     assert_eq!(spec.remote_host, None);
+
+    let workspace = store.workspaces()[0].id();
+    let remote = store
+        .add_session(
+            workspace,
+            NewSession {
+                remote_host: Some("box".to_owned()),
+                ..NewSession::at_cwd("/srv")
+            },
+        )
+        .unwrap();
+    store
+        .session_mut(remote)
+        .unwrap()
+        .scratch_surface
+        .replace(Box::new(ngterm_host::fakes::FakeSurface::new(&token)));
+    let local = PaneSpec::of_token(window, store, remote, &token).expect("the scratch's spec");
+    assert_eq!(local.remote_host, None, "a remote row's own scratch runs here");
+    store.session_mut(remote).unwrap().catalog_scratch = Some(ngterm_core::model::CatalogScratchMark {
+        identity: Uuid::new_v4(),
+        shown: true,
+    });
+    let origin = PaneSpec::of_token(window, store, remote, &token).expect("the scratch's spec");
+    assert_eq!(
+        origin.remote_host.as_deref(),
+        Some("box"),
+        "an origin scratch attached again"
+    );
 }
 
 #[test]

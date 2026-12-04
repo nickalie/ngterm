@@ -31,7 +31,8 @@ impl PasteUrl {
     }
 }
 
-/// How the pane's shell reads an inserted path: a POSIX shell's backslash escapes, or Windows' double quotes.
+/// How the pane's shell reads an inserted path: a POSIX shell's backslash escapes, or Windows' double quotes
+/// (PowerShell's single quotes for a path it would expand).
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
 pub enum PathDialect {
     #[default]
@@ -88,6 +89,7 @@ fn windows_escape(path: &str) -> String {
             || POWERSHELL_EXPANDING.contains(ch)
             || POWERSHELL_SINGLE_QUOTES.contains(ch)
             || ch.is_control()
+            || ch.is_whitespace()
     };
     if !path.chars().any(quoted) {
         return path.to_owned();

@@ -89,6 +89,17 @@ fn a_windows_path_powershell_would_expand_gets_its_literal_single_quotes() {
     assert_eq!(dialect.escape("C:\\d\\\u{2018}q.txt"), "\"C:\\d\\\u{2018}q.txt\"");
 }
 
+/// PowerShell splits a word at Unicode spaces too, such as the narrow no-break space in a macOS screenshot's time.
+#[test]
+fn a_windows_path_with_only_unicode_spaces_gets_double_quotes() {
+    let dialect = PathDialect::Windows;
+    assert_eq!(
+        dialect.escape("C:\\d\\10.00\u{202f}AM.png"),
+        "\"C:\\d\\10.00\u{202f}AM.png\""
+    );
+    assert_eq!(dialect.escape("C:\\d\\a\u{a0}b.txt"), "\"C:\\d\\a\u{a0}b.txt\"");
+}
+
 #[test]
 fn as_is_text_joins_the_urls_or_keeps_the_text() {
     assert_eq!(

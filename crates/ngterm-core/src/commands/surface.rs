@@ -375,12 +375,7 @@ pub(crate) fn begin_paste(core: &mut Core, request: &Request) -> Dispatched {
                 .ok_or_else(not_realized)?;
             let ticket = surface.paste_clipboard().ok_or_else(not_realized)?;
             let token = surface.pane_token().to_owned();
-            Ok(PasteWait {
-                id,
-                pane,
-                token,
-                ticket,
-            })
+            Ok(PasteWait { id, token, ticket })
         });
     match started {
         Ok(wait) => wait.poll(core),
@@ -391,19 +386,19 @@ pub(crate) fn begin_paste(core: &mut Core, request: &Request) -> Dispatched {
 /// A `session.paste` waiting for its paste to end on the surface carrying `token`.
 struct PasteWait {
     id: Uuid,
-    pane: StatusPane,
     token: String,
     ticket: u64,
 }
 
 impl PasteWait {
     fn poll(self, core: &mut Core) -> Dispatched {
-        // a slot that got another surface (a swap, a replacement) holds none of this paste
+        // a swap moves the paste's surface to the other slot; a replacement keeps the token, and its new surface
+        // refuses the ticket it never issued
         let outcome = session_of(core, self.id).ok().and_then(|session| {
+            let pane = session.pane_role_for_token(&self.token)?;
             session
-                .pane_slot_mut(self.pane)
+                .pane_slot_mut(pane)
                 .get_mut()
-                .filter(|surface| surface.pane_token() == self.token)
                 .map(|surface| surface.paste_outcome(self.ticket))
         });
         match outcome {

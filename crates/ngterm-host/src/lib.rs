@@ -120,7 +120,9 @@ pub trait Surface {
         self.binding_action("paste_from_clipboard").then_some(0)
     }
 
-    /// How the paste of `ticket` stands; a frontend whose paste ends at once reports [`PasteOutcome::Pasted`].
+    /// How the paste of `ticket` stands; a frontend whose paste ends at once reports [`PasteOutcome::Pasted`]. A
+    /// frontend whose paste can run on answers `Refused("session not realized")` for a ticket this surface never
+    /// issued: a replaced pane keeps its token, so its new surface gets the old surface's ticket.
     fn paste_outcome(&mut self, ticket: u64) -> PasteOutcome {
         let _ = ticket;
         PasteOutcome::Pasted

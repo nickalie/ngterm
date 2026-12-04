@@ -1072,8 +1072,8 @@ fn paste_whose_terminal_went_away_answers_not_realized() {
     );
 }
 
-/// A pane that got another terminal while its paste copied (a swap, a replacement) answers as never realized, and the
-/// new terminal is never asked for the old paste's end.
+/// A pane that got a terminal with another token while its paste copied answers as never realized, and the new
+/// terminal is never asked for the old paste's end. A replacement keeps the token: its new terminal refuses the ticket.
 #[test]
 fn paste_whose_pane_got_another_terminal_answers_not_realized() {
     use ngterm_host::PasteOutcome;
@@ -1092,5 +1092,32 @@ fn paste_whose_pane_got_another_terminal_answers_not_realized() {
     assert_eq!(
         resume(&mut fixture.core).finish_now(&mut fixture.core),
         failure("session not realized")
+    );
+}
+
+/// A swap while the paste copies moves its terminal to the other slot: the wait follows it and answers its end.
+#[test]
+fn paste_follows_its_terminal_through_a_swap() {
+    use ngterm_host::PasteOutcome;
+    let (mut fixture, id, probe) = fixture_with_terminal();
+    probe.set_paste_outcomes([PasteOutcome::Running, PasteOutcome::Pasted]);
+    let store = fixture.store_mut().unwrap();
+    store.set_split_visibility(id, true, None);
+    let right = FakeSurface::new("TOKEN-R");
+    let right_probe = right.probe();
+    right_probe.set_paste_outcomes([PasteOutcome::Refused("not this paste".to_owned())]);
+    store.session_mut(id).unwrap().split_surface.replace(Box::new(right));
+    let request = Request {
+        cmd: Command::Session(SessionCmd::Paste),
+        target: Some(wire(id)),
+        args: None,
+    };
+    let Dispatched::Pending { resume, .. } = fixture.core.begin(&request) else {
+        panic!("the paste answered before its copy ended");
+    };
+    fixture.store_mut().unwrap().swap_panes(id).unwrap();
+    assert_eq!(
+        result(&resume(&mut fixture.core).finish_now(&mut fixture.core)),
+        json!({"id": wire(id)})
     );
 }
