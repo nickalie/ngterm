@@ -8,6 +8,7 @@ import shutil
 from pathlib import Path
 
 import pytest
+from agterm_conformance.ported_ahead import ported_ahead
 
 
 def _bundle(adapter, *entries):
@@ -71,3 +72,14 @@ def test_a_bundle_it_cannot_place_safely_prints_the_reason_and_stages_nothing(cl
 def test_another_format_is_refused(cli):
     result = cli.local("paste", "receive", input="some-other-paste 1\n")
     assert (result.returncode, result.stdout, result.stderr) == (1, '{"error":"unsupported paste format"}\n', "")
+
+
+# -- ported ahead of the level: `paste receive` below 0.44.0 (ported_ahead)
+
+test_a_bundle_is_staged_one_folder_per_item_and_its_paths_printed_below_the_level = ported_ahead(
+    test_a_bundle_is_staged_one_folder_per_item_and_its_paths_printed
+)
+test_a_bundle_it_cannot_place_safely_prints_the_reason_and_stages_nothing_below_the_level = ported_ahead(
+    test_a_bundle_it_cannot_place_safely_prints_the_reason_and_stages_nothing
+)
+test_another_format_is_refused_below_the_level = ported_ahead(test_another_format_is_refused)

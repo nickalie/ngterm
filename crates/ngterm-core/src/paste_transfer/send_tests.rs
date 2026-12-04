@@ -2,7 +2,7 @@
 //! (`PasteStagingTests.aReceiveRunReadsAsPathsOrTheReasonThereAreNone`).
 
 use std::io::Read as _;
-use std::path::{Path, PathBuf};
+use std::path::PathBuf;
 use std::sync::Mutex;
 
 use super::super::PasteUrl;
@@ -79,7 +79,7 @@ fn pasted_files_are_staged_on_the_origin_and_their_paths_inserted_in_offer_order
     assert!(words[0].starts_with(origin.root.to_str().unwrap()) && words[0].ends_with("my\\"));
     assert_eq!(words[1], "report.txt");
     assert_eq!(words[2], "https://example.com");
-    let staged = Path::new(words[3]);
+    let staged = std::path::Path::new(words[3]);
     assert_eq!(std::fs::read_to_string(staged.join("x.png")).unwrap(), "png");
     let ran = origin.ran.lock().unwrap();
     assert_eq!(ran.len(), 1);
