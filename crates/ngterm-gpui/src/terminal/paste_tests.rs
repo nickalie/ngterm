@@ -33,29 +33,39 @@ fn files_win_over_text_and_text_over_an_image() {
     item.entries.push(ClipboardEntry::ExternalPaths(ExternalPaths(
         vec![PathBuf::from("/a b")].into(),
     )));
-    let offer = clipboard_offer(Some(&item), None);
+    let offer = clipboard_offer(Some(&item), None, None);
     assert_eq!(offer.as_is_text(PathDialect::Posix).as_deref(), Some("/a\\ b"));
     assert_eq!(offer.route(false), PasteRoute::AsIs);
 
     let text = ClipboardItem::new_string("echo hi".to_owned());
     assert_eq!(
-        clipboard_offer(Some(&text), None).action(),
+        clipboard_offer(Some(&text), None, None).action(),
         Some(PasteAction::Text("echo hi"))
     );
 
     let image = ClipboardItem::new_image(&gpui_kit::Image::from_bytes(gpui_kit::ImageFormat::Png, PNG.to_vec()));
-    let offer = clipboard_offer(Some(&image), None);
+    let offer = clipboard_offer(Some(&image), None, None);
     assert_eq!(offer.action(), Some(PasteAction::Image(PNG)));
     assert_eq!(offer.route(false), PasteRoute::StageHere);
     assert_eq!(offer.route(true), PasteRoute::SendToOrigin);
 
-    assert_eq!(clipboard_offer(None, None).action(), None);
+    assert_eq!(clipboard_offer(None, None, None).action(), None);
+    assert_eq!(
+        clipboard_offer(None, None, Some(PNG)).action(),
+        Some(PasteAction::Image(PNG)),
+        "an image read per MIME"
+    );
+    let words = ClipboardItem::new_string("words".to_owned());
+    assert_eq!(
+        clipboard_offer(Some(&words), None, Some(PNG)).action(),
+        Some(PasteAction::Text("words"))
+    );
 }
 
 #[test]
 fn linuxs_uri_list_names_the_copied_files() {
     let text = ClipboardItem::new_string("my file.txt".to_owned());
-    let offer = clipboard_offer(Some(&text), Some("file:///home/me/my%20file.txt\r\n"));
+    let offer = clipboard_offer(Some(&text), Some("file:///home/me/my%20file.txt\r\n"), None);
     let expected = if cfg!(windows) {
         "\"file:///home/me/my%20file.txt\""
     } else {
@@ -68,13 +78,13 @@ fn linuxs_uri_list_names_the_copied_files() {
 fn a_clipboard_bitmap_becomes_a_png_and_an_undecodable_image_is_dropped() {
     let (pixels, bmp) = bmp();
     let item = ClipboardItem::new_image(&gpui_kit::Image::from_bytes(gpui_kit::ImageFormat::Bmp, bmp));
-    let offer = clipboard_offer(Some(&item), None);
+    let offer = clipboard_offer(Some(&item), None, None);
     let png = offer.image().unwrap();
     let decoded = image::load_from_memory_with_format(png, image::ImageFormat::Png).unwrap();
     assert_eq!(decoded.to_rgb8(), pixels);
 
     let broken = ClipboardItem::new_image(&gpui_kit::Image::from_bytes(gpui_kit::ImageFormat::Bmp, b"BM".to_vec()));
-    assert_eq!(clipboard_offer(Some(&broken), None).action(), None);
+    assert_eq!(clipboard_offer(Some(&broken), None, None).action(), None);
 }
 
 #[test]
@@ -307,13 +317,127 @@ fn a_copys_answer_reaches_only_the_pane_it_was_made_for(cx: &mut TestAppContext)
     shared.set_readonly(true);
     assert_eq!(finish(&shared, &pane, Ok("/read-only".to_owned())), None);
     shared.set_readonly(false);
-    shared.hold_keys(Some(Rc::new(|| {})));
+    shared.set_lead_covered(true);
     assert_eq!(
         finish(&shared, &pane, Ok("/covered".to_owned())),
         Some(COVERED.to_owned())
     );
+    shared.set_lead_covered(false);
+    // a held exit or a finished overlay holds the keys, as upstream's surface, which still takes the insert
+    shared.hold_keys(Some(Rc::new(|| {})));
+    assert_eq!(finish(&shared, &pane, Ok("/held/a.png".to_owned())), None);
     shared.hold_keys(None);
     assert_eq!(finish(&shared, &pane, Ok("/staged/a.png".to_owned())), None);
     wait_buffer(&mut f, "/staged/a.png");
+    assert!(buffer(&f).contains("/held/a.png"));
     assert!(!buffer(&f).contains("/read-only") && !buffer(&f).contains("/covered"));
+}
+
+/// The fixture's terminal as the core reaches it.
+fn surface(fixture: &Fixture) -> super::super::surface::TerminalSurface {
+    fixture.terminal.read_with(fixture.cx, |terminal, _| terminal.surface())
+}
+
+fn outcome(fixture: &Fixture, ticket: u64) -> PasteOutcome {
+    ngterm_host::Surface::paste_outcome(&mut surface(fixture), ticket)
+}
+
+/// `session.paste` ends once the copy answered (upstream's `pasteSession` awaiting the copy): running meanwhile, then
+/// pasted, each end reported once.
+#[gpui_kit::test]
+#[cfg_attr(windows, ignore = "drives its pane with a POSIX sh script")]
+fn a_control_paste_runs_until_its_image_reached_the_origin(cx: &mut TestAppContext) {
+    let origin_dir = tempfile::tempdir().unwrap();
+    let runner = Arc::new(Origin::new(origin_dir.path().join("paste")));
+    let spec = TerminalSpec {
+        remote_host: Some("me@box".to_owned()),
+        ..TerminalSpec::default()
+    };
+    let mut f = Fixture::with_spec(cx, spec, ECHO, "");
+    f.cx.update(|_, cx| {
+        cx.set_global(PasteTransfer {
+            staging_root: origin_dir.path().join("unused"),
+            runner: runner.clone(),
+        });
+        let image = gpui_kit::Image::from_bytes(gpui_kit::ImageFormat::Png, PNG.to_vec());
+        cx.write_to_clipboard(ClipboardItem::new_image(&image));
+    });
+    let ticket = ngterm_host::Surface::paste_clipboard(&mut surface(&f)).unwrap();
+    assert_eq!(outcome(&f, ticket), PasteOutcome::Running);
+    f.settle(|f| notices(f).contains(&PasteNotice::Done));
+    assert_eq!(outcome(&f, ticket), PasteOutcome::Pasted);
+    assert_eq!(outcome(&f, ticket), PasteOutcome::Running, "an end is reported once");
+    wait_buffer(&mut f, ".png");
+    assert_eq!(walk(&runner.root).len(), 1);
+}
+
+/// A refused `session.paste` replies with the reason and shows no panel; a user's refused paste shows it over the row.
+#[gpui_kit::test]
+#[cfg_attr(windows, ignore = "drives its pane with a POSIX sh script")]
+fn a_refused_control_paste_replies_and_a_users_shows_its_reason(cx: &mut TestAppContext) {
+    let mut f = Fixture::new(cx, ECHO, "");
+    f.cx.update(|_, cx| cx.write_to_clipboard(ClipboardItem::new_string("never typed".to_owned())));
+    f.shared().paste_copying.set(true);
+    let ticket = ngterm_host::Surface::paste_clipboard(&mut surface(&f)).unwrap();
+    f.settle(|f| outcome_peek(f, ticket));
+    assert_eq!(outcome(&f, ticket), PasteOutcome::Refused(STILL_COPYING.to_owned()));
+    assert!(notices(&f).is_empty());
+
+    f.shared().paste_copying.set(false);
+    f.shared().set_lead_covered(true);
+    assert!(f.perform("paste_from_clipboard"));
+    f.settle(|f| !notices(f).is_empty());
+    assert_eq!(notices(&f), [PasteNotice::Failed(COVERED.to_owned())]);
+    let ticket = ngterm_host::Surface::paste_clipboard(&mut surface(&f)).unwrap();
+    f.settle(|f| outcome_peek(f, ticket));
+    assert_eq!(outcome(&f, ticket), PasteOutcome::Refused(COVERED.to_owned()));
+
+    f.shared().set_lead_covered(false);
+    let ticket = ngterm_host::Surface::paste_clipboard(&mut surface(&f)).unwrap();
+    f.settle(|f| outcome_peek(f, ticket));
+    assert_eq!(outcome(&f, ticket), PasteOutcome::Pasted);
+    wait_buffer(&mut f, "never typed");
+}
+
+/// Whether the paste of `ticket` ended, without taking its end.
+fn outcome_peek(fixture: &Fixture, ticket: u64) -> bool {
+    fixture.shared().paste_tickets.borrow().ended.contains_key(&ticket)
+}
+
+/// A torn-down terminal never runs its queued paste, so its ticket ends as never realized.
+#[gpui_kit::test]
+#[cfg_attr(windows, ignore = "drives its pane with a POSIX sh script")]
+fn a_torn_down_terminals_paste_ends_not_realized(cx: &mut TestAppContext) {
+    let f = Fixture::new(cx, ECHO, "");
+    let ticket = open_ticket(&f.shared());
+    f.shared().teardown();
+    assert_eq!(outcome(&f, ticket), PasteOutcome::Refused(NOT_REALIZED.to_owned()));
+    assert_eq!(ngterm_host::Surface::paste_clipboard(&mut surface(&f)), None);
+}
+
+/// A program's per-MIME write of an image alone (the Kitty clipboard protocol), which GPUI's item does not carry,
+/// pastes as a staged PNG on Linux.
+#[cfg(target_os = "linux")]
+#[gpui_kit::test]
+fn an_image_written_per_mime_pastes_as_a_staged_png(cx: &mut TestAppContext) {
+    use super::super::selection_clipboard::fake::Fake;
+    let staging = tempfile::tempdir().unwrap();
+    let root = staging.path().join("paste");
+    let mut f = Fixture::new(cx, ECHO, "");
+    f.cx.update(|_, cx| {
+        cx.set_global(PasteTransfer {
+            staging_root: root.clone(),
+            runner: Arc::new(ProcessRemoteRunner),
+        });
+    });
+    Fake::System.write(vec![ngterm_term::ClipboardContent {
+        mime: PNG_MIME.to_owned(),
+        data: PNG.to_vec(),
+    }]);
+    assert!(f.perform("paste_from_clipboard"));
+    wait_buffer(&mut f, ".png");
+    let staged = walk(&root);
+    assert_eq!(staged.len(), 1, "{staged:?}");
+    assert_eq!(std::fs::read(&staged[0]).unwrap(), PNG);
+    Fake::System.write(Vec::new());
 }

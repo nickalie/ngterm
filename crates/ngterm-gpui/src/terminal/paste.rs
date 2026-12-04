@@ -10,6 +10,7 @@
 //! `CF_HDROP`) and its image (PNG/TIFF, `CF_DIB`/PNG, converted to PNG here); Linux's file list is the clipboard's
 //! `text/uri-list`, read beside GPUI's item, on Wayland and X11 alike. A drop's offer is GPUI's external paths.
 
+use std::collections::HashMap;
 use std::path::PathBuf;
 use std::rc::Rc;
 use std::sync::Arc;
@@ -21,6 +22,7 @@ use ngterm_core::paste_transfer::staging::{PasteStaging, default_root};
 use ngterm_core::paste_transfer::{PasteAction, PasteNotice, PasteOffer, PasteRoute, PasteUrl, PathDialect};
 use ngterm_core::paths::ProcessEnv;
 use ngterm_core::remote::tree::ProcessRemoteRunner;
+use ngterm_host::PasteOutcome;
 use ngterm_term::{ClipboardLocation, PasteSource};
 
 use super::{Shared, Terminal, TerminalEvent};
@@ -29,10 +31,11 @@ use super::{Shared, Terminal, TerminalEvent};
 pub const STILL_COPYING: &str = "a paste is still copying";
 /// The refusal of a paste whose terminal is gone or replaced before its copy answered.
 pub const NOT_REALIZED: &str = "session not realized";
-/// The refusal of an insert into a pane that holds its keys (another machine leads it) once the copy answered.
+/// The refusal of a paste into a pane another machine leads (upstream's `PaneLead.coveredRefusal`).
 pub const COVERED: &str = "pane is covered while another Mac leads it; take the lead first (session lead)";
 
 const URI_LIST: &str = "text/uri-list";
+const PNG_MIME: &str = "image/png";
 
 /// Where pastes are staged and how files reach an origin; the app's defaults unless a test sets its own.
 pub struct PasteTransfer {
@@ -61,9 +64,9 @@ fn transfer(cx: &App) -> (PathBuf, Arc<dyn InputRunner>) {
     )
 }
 
-/// What the clipboard `item` offers, with Linux's `uri_list` beside it.
+/// What the clipboard `item` offers, with Linux's `uri_list` and `png` read per MIME beside it.
 #[must_use]
-pub fn clipboard_offer(item: Option<&ClipboardItem>, uri_list: Option<&str>) -> PasteOffer {
+pub fn clipboard_offer(item: Option<&ClipboardItem>, uri_list: Option<&str>, png: Option<&[u8]>) -> PasteOffer {
     let mut urls: Vec<PasteUrl> = uri_list.map(PasteUrl::from_uri_list).unwrap_or_default();
     let mut image = None;
     for entry in item.map(ClipboardItem::entries).unwrap_or_default() {
@@ -75,7 +78,11 @@ pub fn clipboard_offer(item: Option<&ClipboardItem>, uri_list: Option<&str>) -> 
             _ => {}
         }
     }
-    PasteOffer::new(urls, item.and_then(ClipboardItem::text), image)
+    PasteOffer::new(
+        urls,
+        item.and_then(ClipboardItem::text),
+        image.or_else(|| png.map(<[u8]>::to_vec)),
+    )
 }
 
 /// What a drop of `paths` offers.
@@ -98,18 +105,23 @@ fn png_of(image: &gpui_kit::Image) -> Option<Vec<u8>> {
     Some(png)
 }
 
-/// The standard clipboard's offer: GPUI's item, and on Linux its `text/uri-list` beside it.
+/// The standard clipboard's offer: GPUI's item, and on Linux its `text/uri-list` and `image/png` beside it, as GPUI's
+/// item there carries neither a file list nor an image a program wrote per MIME.
 pub(super) fn read_clipboard(cx: &App) -> PasteOffer {
     let item = super::selection_clipboard::read(ClipboardLocation::Standard, cx);
-    let uri_list = if cfg!(target_os = "linux") {
-        super::selection_clipboard::read_mimes(ClipboardLocation::Standard, &[URI_LIST.to_owned()], cx)
-            .ok()
-            .and_then(|contents| contents.into_iter().next())
-            .map(|content| String::from_utf8_lossy(&content.data).into_owned())
+    let contents = if cfg!(target_os = "linux") {
+        let wanted = [URI_LIST.to_owned(), PNG_MIME.to_owned()];
+        super::selection_clipboard::read_mimes(ClipboardLocation::Standard, &wanted, cx).unwrap_or_default()
     } else {
-        None
+        Vec::new()
     };
-    clipboard_offer(item.as_ref(), uri_list.as_deref())
+    let find = |mime: &str| contents.iter().find(|content| content.mime == mime);
+    let uri_list = find(URI_LIST).map(|content| String::from_utf8_lossy(&content.data).into_owned());
+    clipboard_offer(
+        item.as_ref(),
+        uri_list.as_deref(),
+        find(PNG_MIME).map(|content| content.data.as_slice()),
+    )
 }
 
 /// The dialect of the paths the pane's program reads: its origin's for a remote pane, else this machine's.
@@ -121,20 +133,86 @@ fn dialect(shared: &Shared) -> PathDialect {
         .map_or_else(PathDialect::local, origin_dialect)
 }
 
-/// Pastes `offer` into the terminal (a `drop`, or a paste from the clipboard): at once when it needs no copy, else
-/// once its copy answered.
-pub(super) fn paste(shared: &Shared, offer: &PasteOffer, drop: bool, cx: &mut Context<Terminal>) {
-    if shared.is_readonly() {
+/// How each `session.paste` of a terminal stands, by ticket.
+#[derive(Debug, Default)]
+pub(super) struct Tickets {
+    last: u64,
+    ended: HashMap<u64, PasteOutcome>,
+}
+
+/// A new `session.paste` ticket of the terminal.
+pub(super) fn open_ticket(shared: &Shared) -> u64 {
+    let mut tickets = shared.paste_tickets.borrow_mut();
+    tickets.last += 1;
+    tickets.last
+}
+
+/// How the paste of `ticket` stands; an ended one is reported once.
+pub(super) fn ticket_outcome(shared: &Shared, ticket: u64) -> PasteOutcome {
+    if let Some(outcome) = shared.paste_tickets.borrow_mut().ended.remove(&ticket) {
+        return outcome;
+    }
+    // a torn-down terminal never runs its queued paste
+    if shared.is_torn_down() {
+        return PasteOutcome::Refused(NOT_REALIZED.to_owned());
+    }
+    PasteOutcome::Running
+}
+
+/// Ends the paste of `ticket`, if a `session.paste` started it: pasted, or why nothing was.
+fn end(shared: &Shared, ticket: Option<u64>, reason: Option<String>) {
+    if let Some(ticket) = ticket {
+        let outcome = reason.map_or(PasteOutcome::Pasted, PasteOutcome::Refused);
+        shared.paste_tickets.borrow_mut().ended.insert(ticket, outcome);
+    }
+}
+
+/// Ends a paste that inserted nothing: `session.paste` replies with the reason, a user's paste shows it over the row.
+fn refuse(shared: &Shared, ticket: Option<u64>, reason: String, cx: &mut Context<Terminal>) {
+    if ticket.is_some() {
+        end(shared, ticket, Some(reason));
+    } else {
+        cx.emit(TerminalEvent::Paste(PasteNotice::Failed(reason)));
+    }
+}
+
+/// Why the terminal takes no paste now (upstream's `pasteRefusal`): another machine leads it, or an earlier paste is
+/// still copying.
+fn refusal(shared: &Shared) -> Option<String> {
+    if shared.lead_covered() {
+        return Some(COVERED.to_owned());
+    }
+    shared.paste_copying.get().then(|| STILL_COPYING.to_owned())
+}
+
+/// Pastes the standard clipboard for a user or for `session.paste`'s `ticket`, refused before the clipboard is read
+/// while [`refusal`] holds, so a newer clipboard is never read under a running copy (upstream's `pasteClipboard`).
+pub(super) fn paste_clipboard(shared: &Shared, ticket: Option<u64>, cx: &mut Context<Terminal>) {
+    if let Some(reason) = refusal(shared) {
+        refuse(shared, ticket, reason, cx);
         return;
     }
-    if shared.paste_copying.get() {
-        cx.emit(TerminalEvent::Paste(PasteNotice::Failed(STILL_COPYING.to_owned())));
+    let offer = read_clipboard(cx);
+    paste(shared, &offer, false, ticket, cx);
+}
+
+/// Pastes `offer` into the terminal (a `drop`, or a paste from the clipboard): at once when it needs no copy, else
+/// once its copy answered; `ticket` is the `session.paste` waiting for its end.
+pub(super) fn paste(shared: &Shared, offer: &PasteOffer, drop: bool, ticket: Option<u64>, cx: &mut Context<Terminal>) {
+    if let Some(reason) = refusal(shared) {
+        refuse(shared, ticket, reason, cx);
+        return;
+    }
+    // libghostty drops a read-only terminal's paste without a word
+    if shared.is_readonly() {
+        end(shared, ticket, None);
         return;
     }
     let host = shared.spec.remote_host.clone();
     match offer.route(host.is_some()) {
         PasteRoute::AsIs => {
             let Some(text) = offer.as_is_text(dialect(shared)) else {
+                end(shared, ticket, None);
                 return;
             };
             // only the clipboard's own text may go as a Kitty paste event, which has the program read the clipboard
@@ -142,26 +220,36 @@ pub(super) fn paste(shared: &Shared, offer: &PasteOffer, drop: bool, cx: &mut Co
                 Some(PasteAction::Text(_)) if !drop => PasteSource::Clipboard,
                 _ => PasteSource::Text,
             };
-            if let Some(error) = insert(shared, &text, source) {
-                tracing::warn!(target: "ngterm::surface", key = shared.key, %error, "paste failed");
+            match insert(shared, &text, source) {
+                Inserted::NoPane => refuse(shared, ticket, NOT_REALIZED.to_owned(), cx),
+                Inserted::Done => end(shared, ticket, None),
             }
         }
-        PasteRoute::StageHere | PasteRoute::SendToOrigin => copy(shared, offer.clone(), host, cx),
+        PasteRoute::StageHere | PasteRoute::SendToOrigin => copy(shared, offer.clone(), host, ticket, cx),
     }
 }
 
+/// How an insert went.
+enum Inserted {
+    Done,
+    NoPane,
+}
+
 /// Inserts `text` as a confirmed paste, as upstream and the GTK build complete libghostty's unsafe-paste confirmation.
-fn insert(shared: &Shared, text: &str, source: PasteSource) -> Option<String> {
-    let pane = shared.pane()?;
-    pane.paste(text, source, ClipboardLocation::Standard, true)
-        .err()
-        .map(|error| error.to_string())
+fn insert(shared: &Shared, text: &str, source: PasteSource) -> Inserted {
+    let Some(pane) = shared.pane() else {
+        return Inserted::NoPane;
+    };
+    if let Err(error) = pane.paste(text, source, ClipboardLocation::Standard, true) {
+        tracing::warn!(target: "ngterm::surface", key = shared.key, %error, "paste failed");
+    }
+    Inserted::Done
 }
 
 /// Copies `offer` to where the pane's program runs (`host`, else here), then inserts the path text.
-fn copy(shared: &Shared, offer: PasteOffer, host: Option<String>, cx: &mut Context<Terminal>) {
+fn copy(shared: &Shared, offer: PasteOffer, host: Option<String>, ticket: Option<u64>, cx: &mut Context<Terminal>) {
     let Some(pane) = shared.pane() else {
-        cx.emit(TerminalEvent::Paste(PasteNotice::Failed(NOT_REALIZED.to_owned())));
+        refuse(shared, ticket, NOT_REALIZED.to_owned(), cx);
         return;
     };
     shared.paste_copying.set(true);
@@ -189,10 +277,9 @@ fn copy(shared: &Shared, offer: PasteOffer, host: Option<String>, cx: &mut Conte
         let _ = this.update(cx, |this, cx| {
             let shared = Rc::clone(this.shared());
             shared.paste_copying.set(false);
-            let notice = match finish(&shared, &original, copied) {
-                None => PasteNotice::Done,
-                Some(reason) => PasteNotice::Failed(reason),
-            };
+            let reason = finish(&shared, &original, copied);
+            end(&shared, ticket, reason.clone());
+            let notice = reason.map_or(PasteNotice::Done, PasteNotice::Failed);
             cx.emit(TerminalEvent::Paste(notice));
         });
     })
@@ -220,10 +307,13 @@ fn finish(
         return None;
     }
     // a lead another machine took during the copy would drop the insert unseen
-    if shared.holds_keys() {
+    if shared.lead_covered() {
         return Some(COVERED.to_owned());
     }
-    insert(shared, &text, PasteSource::Text)
+    match insert(shared, &text, PasteSource::Text) {
+        Inserted::Done => None,
+        Inserted::NoPane => Some(NOT_REALIZED.to_owned()),
+    }
 }
 
 #[cfg(test)]

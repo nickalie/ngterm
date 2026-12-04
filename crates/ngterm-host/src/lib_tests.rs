@@ -115,3 +115,55 @@ fn optional_job_defaults_report_no_job_and_do_not_signal_processes() {
     assert!(host.0.job_running(&job));
     assert!(host.0.kills().is_empty());
 }
+
+/// A surface that keeps only the required methods: its paste is the `paste_from_clipboard` binding, ended at once.
+struct BindingOnly(Vec<String>, bool);
+
+impl Surface for BindingOnly {
+    fn pane_token(&self) -> &'static str {
+        ""
+    }
+    fn is_realized(&self) -> bool {
+        self.1
+    }
+    fn is_live_session(&self) -> bool {
+        false
+    }
+    fn promote_to_primary(&mut self) {}
+    fn type_text(&mut self, _: &str) -> bool {
+        false
+    }
+    fn read_text(&self, _: TextScope) -> Option<String> {
+        None
+    }
+    fn read_selection(&self) -> Option<String> {
+        None
+    }
+    fn cursor_column(&self) -> Option<u32> {
+        None
+    }
+    fn binding_action(&mut self, action: &str) -> bool {
+        self.0.push(action.to_owned());
+        self.1
+    }
+    fn foreground_pid(&self) -> Option<u32> {
+        None
+    }
+    fn font_size(&self) -> Option<f64> {
+        None
+    }
+    fn cell_size(&self) -> Option<(f64, f64)> {
+        None
+    }
+    fn teardown(self: Box<Self>) {}
+}
+
+#[test]
+fn a_surfaces_default_paste_is_its_binding_and_ends_at_once() {
+    let mut surface = BindingOnly(Vec::new(), true);
+    let ticket = surface.paste_clipboard().unwrap();
+    assert_eq!(surface.paste_outcome(ticket), PasteOutcome::Pasted);
+    assert_eq!(surface.0, ["paste_from_clipboard"]);
+    surface.1 = false;
+    assert_eq!(surface.paste_clipboard(), None);
+}

@@ -31,6 +31,8 @@ fn a_copy_shows_its_progress_over_the_row_and_closes_once_pasted() {
     let shown = panel(&fixture).expect("the copy's panel");
     assert_eq!(shown.message, "Paste: copying to me@box");
     assert!(shown.spinner.is_some());
+    // upstream's `remoteAttachProgressSeconds`: a soft-closed session drops the panel
+    assert_eq!(shown.hide_after, Some(30.0));
 
     assert!(fixture.core.paste_notice(session, &PasteNotice::Done));
     assert_eq!(panel(&fixture), None);

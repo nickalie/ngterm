@@ -542,7 +542,8 @@ exemptions:
   behavior:live.present.respawn-reattach: the viewer's reattach of a held pane its origin respawned needs live.attach over
     ssh, excluded by the suite's no-network constraints; the origin's pane.respawn is tested through live.present
   session.paste: a successful paste reads the desktop's own clipboard, which an isolated GUI instance shares with the user's
-    session and which no test may seed without overwriting the user's; its refusals are still tested
+    session and which no test may seed without overwriting the user's; its refusals are still tested, and a build whose
+    clipboard is its own (private-clipboard) pastes an image-only clipboard
   session.overlay.copy: no protocol command makes a selection inside an overlay terminal (session.selectall acts on the panes
     underneath); its refusals are still tested
   live.reset: a confirmed reset quits the app and relaunches it through `open -n` outside the harness (LiveResetRelauncher),

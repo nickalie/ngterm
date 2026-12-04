@@ -1824,8 +1824,10 @@ fn take_lead(state: &mut AppState, session: Uuid, token: &str) {
 /// the core to take the pane over or retry), or its program's exit held (a key press closes the pane).
 fn hold_keys(page: &Page, poster: &Poster) {
     for pane in &page.panes {
-        let holds = page.cover(pane.token()).is_some_and(|cover| cover.holds_keys);
-        pane.cover_holds.set(holds);
+        let cover = page.cover(pane.token());
+        pane.cover_holds.set(cover.is_some_and(|cover| cover.holds_keys));
+        pane.shared
+            .set_lead_covered(cover.is_some_and(|cover| cover.cover.is_some()));
         refresh_hold(pane, poster, page.session);
     }
 }

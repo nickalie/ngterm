@@ -4,14 +4,12 @@
 
 use uuid::Uuid;
 
-use super::attach::{ActionPanel, ERROR_SECONDS};
+use super::attach::{ActionPanel, ERROR_SECONDS, PROGRESS_SECONDS};
 use crate::dispatch::Core;
 use crate::paste_transfer::PasteNotice;
 
 /// What heads the panel and the banner.
 const ACTION: &str = "Paste";
-/// How long the copy's panel may stay up: past the longest copy's deadline, and closed when the copy ends.
-const COPY_SECONDS: f64 = 3600.0;
 
 impl Core {
     /// Shows `notice` of a paste into a pane of `session`; whether the model changed.
@@ -27,7 +25,7 @@ impl Core {
         match notice {
             PasteNotice::Copying { host } => {
                 let text = format!("copying to {host}");
-                match self.open_action_hud(&panel, &text, COPY_SECONDS, true) {
+                match self.open_action_hud(&panel, &text, PROGRESS_SECONDS, true) {
                     Some(owned) => self.remote.paste_huds.insert(session, owned),
                     None => self.remote.paste_huds.remove(&session),
                 };

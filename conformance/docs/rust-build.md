@@ -136,6 +136,7 @@ share is asserted directly, with no capability.
 | `untitled-panes` | yes | a pane has no title until a program sets one; Windows' console host titles each pane with its program's path |
 | `osc-answers` | yes | a pane's program reads the terminal's OSC answers; Windows' pseudoconsole lets DCS and CSI answers through to it and drops OSC and APC ones |
 | `private-primary` |  | a program's write to the primary selection lands in a clipboard of the instance's own, which Ghostty's `paste_from_selection` pastes: the primary selection of its own display on Linux, ngterm's app-wide selection buffer on Windows; macOS sends it to the system pasteboard, as upstream's OSC 52 `p` |
+| `private-clipboard` |  | a program's write to the clipboard lands in a clipboard of the instance's own, which a paste (`session.paste`) reads: the clipboard of its own display on Linux; macOS and Windows share the desktop's with the user's session |
 | `windows-shells` |  | Rust-only, Windows: a pane runs PowerShell or `cmd.exe` as its shell (the config's `command`), and a rerun restore types a captured program's replay, and a pinned line, as that shell reads them |
 | `ui-string-values` | yes | an element's string accessibility value is readable: a button's state (`split-toggle`'s `none`), an image's tint, a row's name beside its label (AX's AXValue, UIA's ValuePattern); AT-SPI carries none for them (AccessKit exposes Text on labels and text fields only, Value only as a number), so the Linux build's tests read that state back through the protocol |
 
@@ -153,6 +154,8 @@ never ahead of it. It claims (`CAPABILITIES` in `ngterm-gpui`'s `app.rs`, plus t
   program (`ngterm-session`'s `server::replies` > Windows records what it lets through);
 - `private-primary`: on Linux and Windows; not on macOS, where a program's primary-selection write goes to the system
   pasteboard;
+- `private-clipboard`: on Linux, whose clipboard is its own display's; not on macOS or Windows, where a program's
+  clipboard write goes to the clipboard the desktop shares with the user's session;
 - `cmd-command-line`: on Windows, where a command line (an overlay's program, a scratch pane's command, a hook, a
   custom command) is `cmd`'s (below);
 - `windows-shells`: on Windows, where a pane's shell may be PowerShell or `cmd.exe` and a rerun restore types its

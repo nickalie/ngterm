@@ -64,6 +64,17 @@ pub enum TextScope {
     All,
 }
 
+/// How a paste started by [`Surface::paste_clipboard`] stands (upstream's `PasteOutcome`).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum PasteOutcome {
+    /// Not ended: the paste waits for the frontend, or files or an image are still copying.
+    Running,
+    /// The paste inserted its text, or nothing when the clipboard held nothing usable.
+    Pasted,
+    /// The paste inserted nothing, for this reason.
+    Refused(String),
+}
+
 /// One live terminal: a libghostty surface with its shell, owned by a session pane on the main thread (upstream's
 /// `TerminalSurface` plus the `GhosttySurfaceView` I/O the control commands reach).
 pub trait Surface {
@@ -102,6 +113,18 @@ pub trait Surface {
     /// `search:<needle>`, `navigate_search:next`, `end_search`, `increase_font_size:1`, ...). False when the terminal
     /// is not realized, so nothing ran.
     fn binding_action(&mut self, action: &str) -> bool;
+
+    /// Pastes the standard clipboard as Ctrl+V does (`session.paste`): the ticket whose end
+    /// [`Surface::paste_outcome`] reports, `None` when the terminal is not realized, so nothing ran.
+    fn paste_clipboard(&mut self) -> Option<u64> {
+        self.binding_action("paste_from_clipboard").then_some(0)
+    }
+
+    /// How the paste of `ticket` stands; a frontend whose paste ends at once reports [`PasteOutcome::Pasted`].
+    fn paste_outcome(&mut self, ticket: u64) -> PasteOutcome {
+        let _ = ticket;
+        PasteOutcome::Pasted
+    }
 
     /// The pid of the terminal's foreground process; `None` when not realized or unknown.
     fn foreground_pid(&self) -> Option<u32>;

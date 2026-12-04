@@ -14,7 +14,7 @@ use ngterm_core::ghostty_config::binds::{
     self, Action, CopyFormat, Direction, Mods, Performer, PhysicalKey, WriteAction, WriteFormat, WriteScreen,
 };
 use ngterm_core::keystrokes::{self, KeystrokeSegment, SUBMIT_GAP};
-use ngterm_host::{Surface, TextScope};
+use ngterm_host::{PasteOutcome, Surface, TextScope};
 use ngterm_term::{
     ClipboardLocation, FormatRegion, KeyInput, Pane, Scroll, SearchStep, SelectionAdjust, SelectionText, TextFormat,
     TextRegion,
@@ -154,6 +154,19 @@ impl Surface for TerminalSurface {
             Err(err) => tracing::warn!(target: "ngterm::surface", action, ?err, "unknown binding action"),
         }
         true
+    }
+
+    fn paste_clipboard(&mut self) -> Option<u64> {
+        if !self.shared.is_realized() {
+            return None;
+        }
+        let ticket = super::paste::open_ticket(&self.shared);
+        self.shared.queue(Effect::ControlPaste(ticket));
+        Some(ticket)
+    }
+
+    fn paste_outcome(&mut self, ticket: u64) -> PasteOutcome {
+        super::paste::ticket_outcome(&self.shared, ticket)
     }
 
     fn foreground_pid(&self) -> Option<u32> {

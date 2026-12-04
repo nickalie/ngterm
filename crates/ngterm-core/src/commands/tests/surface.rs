@@ -1018,3 +1018,56 @@ fn a_search_end_without_an_open_search_does_not_refocus_the_pane() {
     fixture.core.report_search(id, TOKEN, SearchReport::Ended);
     assert!(fixture.core.pane_focus_requested(id));
 }
+
+/// `session.paste` answers once its paste ended: after a copy, with why it inserted nothing (upstream's `pasteSession`
+/// awaiting `pasteClipboard().reason`).
+#[test]
+fn paste_answers_once_the_copy_ended_with_its_reason() {
+    use ngterm_host::PasteOutcome;
+    let (mut fixture, id, probe) = fixture_with_terminal();
+    let request = Request {
+        cmd: Command::Session(SessionCmd::Paste),
+        target: Some(wire(id)),
+        args: None,
+    };
+    probe.set_paste_outcomes([PasteOutcome::Running, PasteOutcome::Running]);
+    let mut dispatched = fixture.core.begin(&request);
+    let mut polls = 0;
+    let response = loop {
+        match dispatched {
+            Dispatched::Done(response) => break response,
+            Dispatched::Pending { resume, .. } => {
+                polls += 1;
+                dispatched = resume(&mut fixture.core);
+            }
+        }
+    };
+    assert_eq!((polls, result(&response)), (2, json!({"id": wire(id)})));
+
+    let refusal = "the origin's ngterm is too old to receive pasted files";
+    probe.set_paste_outcomes([PasteOutcome::Running, PasteOutcome::Refused(refusal.to_owned())]);
+    assert_eq!(fixture.core.dispatch(&request), failure(refusal));
+    assert_eq!(probe.actions(), ["paste_from_clipboard", "paste_from_clipboard"]);
+}
+
+/// A pane whose terminal went away while its paste copied answers as never realized.
+#[test]
+fn paste_whose_terminal_went_away_answers_not_realized() {
+    use ngterm_host::PasteOutcome;
+    let (mut fixture, id, probe) = fixture_with_terminal();
+    probe.set_paste_outcomes([PasteOutcome::Running]);
+    let request = Request {
+        cmd: Command::Session(SessionCmd::Paste),
+        target: Some(wire(id)),
+        args: None,
+    };
+    let Dispatched::Pending { resume, .. } = fixture.core.begin(&request) else {
+        panic!("the paste answered before its copy ended");
+    };
+    let session = fixture.store_mut().and_then(|store| store.session_mut(id)).unwrap();
+    drop(session.surface.take());
+    assert_eq!(
+        resume(&mut fixture.core).finish_now(&mut fixture.core),
+        failure("session not realized")
+    );
+}

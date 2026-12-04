@@ -1,11 +1,11 @@
 //! Terminal I/O on a session's panes: `session.text`, `copy`, `paste` and `selectall` here, `session.type` in
 //! [`super::typing`], `session.search` in [`super::search`], `surface.cursor` and `surface.zoom` in
 //! [`super::surface_target`]. Validation follows upstream's `ControlDispatcher.swift`; the effects follow
-//! `agterm/Control/ControlServer+SurfaceIO.swift` (`readSessionText`, `copySelection`, `surfaceBindingAction`).
+//! `agterm/Control/ControlServer+SurfaceIO.swift` (`readSessionText`, `copySelection`, `surfaceBindingAction`, `pasteSession`).
 
 use std::time::Duration;
 
-use ngterm_host::TextScope;
+use ngterm_host::{PasteOutcome, TextScope};
 use ngterm_proto::command::{BrowserCmd, ConfigCmd, LiveCmd, QuickCmd, SessionCmd, WindowCmd};
 use ngterm_proto::{Args, Command, ControlResult, Request};
 use uuid::Uuid;
@@ -137,6 +137,7 @@ pub(crate) fn deferred(core: &mut Core, request: &Request) -> Option<Dispatched>
     }
     match request.cmd {
         Command::Session(SessionCmd::Type) => Some(super::typing::begin(core, request)),
+        Command::Session(SessionCmd::Paste) => Some(begin_paste(core, request)),
         Command::Session(SessionCmd::Search) => Some(super::search::begin(core, request)),
         Command::Session(SessionCmd::OverlaySearch) => Some(super::overlay_text::begin_search(core, request)),
         Command::Session(SessionCmd::OverlayChanges) => Some(super::overlay_text::begin_changes(core, request)),
@@ -164,12 +165,8 @@ pub(crate) fn dispatch_session(core: &mut Core, cmd: SessionCmd, request: &Reque
     match cmd {
         SessionCmd::Text => text(core, target, args),
         SessionCmd::Copy => copy(core, target, window),
-        SessionCmd::Paste => {
-            let pane = parse_pane(args.pane.as_deref())?;
-            binding_action(core, target, window, pane, "paste_from_clipboard")
-        }
-        SessionCmd::SelectAll => binding_action(core, target, window, None, "select_all"),
-        // `session.type` and `session.search` start through `deferred`
+        SessionCmd::SelectAll => binding_action(core, target, window, "select_all"),
+        // `session.type`, `session.paste` and `session.search` start through `deferred`
         other => Err(ControlError::NotSupported(Command::Session(other))),
     }
 }
@@ -317,15 +314,24 @@ fn copy(core: &mut Core, target: Option<&str>, window: Option<&str>) -> Outcome 
     Ok(ControlResult::text(text))
 }
 
-/// `session.paste` and `session.selectall`: a libghostty binding action on one pane, the main one unless `pane`
-/// names another (upstream's `surfaceBindingAction`).
-fn binding_action(
+/// `session.selectall`: a libghostty binding action on the main pane (upstream's `surfaceBindingAction`).
+fn binding_action(core: &mut Core, target: Option<&str>, window: Option<&str>, action: &str) -> Outcome {
+    let (id, pane) = binding_pane(core, target, window, None)?;
+    let session = session_of(core, id)?;
+    if !run_binding(session, pane, action) {
+        return Err(not_realized());
+    }
+    Ok(with_id(id))
+}
+
+/// The session and pane a binding action or a paste acts on, the main one unless `pane` names another; refused for a
+/// covered pane, and a dormant one is woken.
+fn binding_pane(
     core: &mut Core,
     target: Option<&str>,
     window: Option<&str>,
     pane: Option<StatusPane>,
-    action: &str,
-) -> Outcome {
+) -> Result<(Uuid, StatusPane), ControlError> {
     let (store, id) = session_store(core, target, window)?;
     let session = store.session_mut(id).ok_or_else(not_realized)?;
     let pane = match pane {
@@ -346,15 +352,62 @@ fn binding_action(
     }
     // a dormant pane spawns now, though this call still finds it unrealized (upstream's `expediteSpawn`)
     core.wake_session(id);
-    let session = core
-        .library_mut()
+    Ok((id, pane))
+}
+
+fn session_of(core: &mut Core, id: Uuid) -> Result<&mut Session, ControlError> {
+    core.library_mut()
         .store_for_session_mut(id)
         .and_then(|store| store.session_mut(id))
-        .ok_or_else(not_realized)?;
-    if !run_binding(session, pane, action) {
-        return Err(not_realized());
+        .ok_or_else(not_realized)
+}
+
+/// `session.paste`: the Ctrl+V paste on one pane, answered once it ended, so the reply waits for files or an image to
+/// be copied where the pane's program runs and carries why the paste inserted nothing (upstream's `pasteSession`).
+pub(crate) fn begin_paste(core: &mut Core, request: &Request) -> Dispatched {
+    let args = args_of(request);
+    let started = parse_pane(args.pane.as_deref())
+        .and_then(|pane| binding_pane(core, request.target.as_deref(), args.window.as_deref(), pane))
+        .and_then(|(id, pane)| {
+            let ticket = session_of(core, id)?
+                .pane_slot_mut(pane)
+                .get_mut()
+                .and_then(ngterm_host::Surface::paste_clipboard)
+                .ok_or_else(not_realized)?;
+            Ok(PasteWait { id, pane, ticket })
+        });
+    match started {
+        Ok(wait) => wait.poll(core),
+        Err(error) => Dispatched::done(Err(error)),
     }
-    Ok(with_id(id))
+}
+
+/// A `session.paste` waiting for its paste to end.
+#[derive(Clone, Copy)]
+struct PasteWait {
+    id: Uuid,
+    pane: StatusPane,
+    ticket: u64,
+}
+
+impl PasteWait {
+    fn poll(self, core: &mut Core) -> Dispatched {
+        let outcome = session_of(core, self.id).ok().and_then(|session| {
+            session
+                .pane_slot_mut(self.pane)
+                .get_mut()
+                .map(|surface| surface.paste_outcome(self.ticket))
+        });
+        match outcome {
+            Some(PasteOutcome::Running) => Dispatched::Pending {
+                after: POLL_INTERVAL,
+                resume: Box::new(move |core| self.poll(core)),
+            },
+            Some(PasteOutcome::Pasted) => Dispatched::done(Ok(with_id(self.id))),
+            Some(PasteOutcome::Refused(reason)) => Dispatched::done(Err(ControlError::rejected(reason))),
+            None => Dispatched::done(Err(not_realized())),
+        }
+    }
 }
 
 #[cfg(test)]

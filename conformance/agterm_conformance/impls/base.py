@@ -233,6 +233,9 @@ CAPABILITIES: Mapping[str, str] = {
     "private-primary": "a program's write to the primary selection lands in a clipboard of the instance's own, which "
     "Ghostty's `paste_from_selection` pastes: the primary selection of its own display on Linux, ngterm's app-wide "
     "selection buffer on Windows; macOS sends it to the system pasteboard, as upstream's OSC 52 `p`",
+    "private-clipboard": "a program's write to the clipboard lands in a clipboard of the instance's own, which a paste "
+    "(`session.paste`) reads: the clipboard of its own display on Linux; macOS and Windows share the desktop's with the "
+    "user's session",
     "windows-shells": "Rust-only, Windows: a pane runs PowerShell or `cmd.exe` as its shell (the config's `command`), "
     "and a rerun restore types a captured program's replay, and a pinned line, as that shell reads them",
     "ui-string-values": "an element's string accessibility value is readable: a button's state (`split-toggle`'s "

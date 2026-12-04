@@ -17,7 +17,7 @@ use std::time::Duration;
 
 use crate::{
     ExitHandler, HostError, KillOutcome, LaunchSpec, LaunchedProcess, LiveScreen, LiveSessionRecord, MainLoop,
-    MainLoopClosed, MainTask, ProcessExit, ProcessLauncher, SessionHost, Surface, TextScope,
+    MainLoopClosed, MainTask, PasteOutcome, ProcessExit, ProcessLauncher, SessionHost, Surface, TextScope,
 };
 
 /// A fake never leaves a lock poisoned on purpose; a panicking test thread must not cascade into every other one.
@@ -146,6 +146,7 @@ struct SurfaceState {
     cell_size: Option<(f64, f64)>,
     typed: Vec<String>,
     actions: Vec<String>,
+    pastes: std::collections::VecDeque<PasteOutcome>,
     promotions: u32,
     teardowns: u32,
 }
@@ -211,6 +212,11 @@ impl FakeSurface {
 }
 
 impl FakeSurfaceProbe {
+    /// Sets what the polls of the next paste report, one entry a poll; past the last, [`PasteOutcome::Pasted`].
+    pub fn set_paste_outcomes(&self, outcomes: impl IntoIterator<Item = PasteOutcome>) {
+        self.state.borrow_mut().pastes = outcomes.into_iter().collect();
+    }
+
     /// Replaces the terminal's text, scrollback first, one entry per line.
     pub fn set_lines<I: IntoIterator<Item = S>, S: Into<String>>(&self, lines: I) {
         self.state.borrow_mut().lines = lines.into_iter().map(Into::into).collect();
@@ -328,6 +334,19 @@ impl Surface for FakeSurface {
         }
         state.actions.push(action.to_owned());
         true
+    }
+
+    /// Recorded as the `paste_from_clipboard` action.
+    fn paste_clipboard(&mut self) -> Option<u64> {
+        self.binding_action("paste_from_clipboard").then_some(0)
+    }
+
+    fn paste_outcome(&mut self, _ticket: u64) -> PasteOutcome {
+        self.state
+            .borrow_mut()
+            .pastes
+            .pop_front()
+            .unwrap_or(PasteOutcome::Pasted)
     }
 
     fn foreground_pid(&self) -> Option<u32> {
@@ -1035,6 +1054,21 @@ mod tests {
         assert!(!surface.type_text("x"));
         assert!(!surface.binding_action("select_all"));
         assert_eq!(surface.cursor_column(), None);
+    }
+
+    #[test]
+    fn a_paste_reports_its_scripted_polls_then_pasted() {
+        let surface = FakeSurface::new("");
+        let probe = surface.probe();
+        let mut surface: Box<dyn Surface> = Box::new(surface);
+        probe.set_paste_outcomes([PasteOutcome::Running, PasteOutcome::Refused("no".to_owned())]);
+        let ticket = surface.paste_clipboard().unwrap();
+        assert_eq!(surface.paste_outcome(ticket), PasteOutcome::Running);
+        assert_eq!(surface.paste_outcome(ticket), PasteOutcome::Refused("no".to_owned()));
+        assert_eq!(surface.paste_outcome(ticket), PasteOutcome::Pasted);
+        assert_eq!(probe.actions(), ["paste_from_clipboard"]);
+        probe.set_realized(false);
+        assert_eq!(surface.paste_clipboard(), None);
     }
 
     #[test]

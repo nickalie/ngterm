@@ -73,6 +73,11 @@ def write_transaction(text: str, location: str | None = None) -> str:
     )
 
 
+def image_write_transaction() -> str:
+    """One write to the system clipboard of the image alone, ended by the empty `wdata`."""
+    return _osc("type=write") + _osc(f"type=wdata:mime={_b64('image/png')};{PNG}") + _osc("type=wdata")
+
+
 def read_request(*mimes: str, location: str | None = None) -> str:
     """A read of `mimes`; `.` asks for the listing of what the clipboard holds. `location` as in `write_transaction`."""
     return _osc("type=read" + (f":loc={location}" if location else "") + f";{_b64(' '.join(mimes))}")

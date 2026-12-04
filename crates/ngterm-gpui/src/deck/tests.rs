@@ -965,7 +965,7 @@ fn a_key_press_on_a_covered_pane_takes_it_over_in_a_fresh_terminal(cx: &mut Test
         .read_with(h.cx, |deck, _| deck.page(session).unwrap().cover(&token).cloned());
     let cover = cover.expect("the pane has a cover");
     assert_eq!(cover.cover.map(|lead| lead.title), Some("In use from another machine"));
-    assert!(cover.holds_keys && shared.holds_keys());
+    assert!(cover.holds_keys && shared.holds_keys() && shared.lead_covered());
     assert!(h.focused(session, &token));
 
     // a key press takes the pane over: the core asks for a fresh attach with the claim, which replaces the terminal
@@ -1027,6 +1027,10 @@ fn a_held_exit_closes_its_pane_on_the_next_key(cx: &mut TestAppContext) {
         deck.terminal_event(session, &token, &event, window, cx);
     });
     assert!(shared.holds_keys(), "a held exit waits for a key");
+    assert!(
+        !shared.lead_covered(),
+        "a held exit takes a paste, as upstream's surface"
+    );
     h.turn();
     assert!(h.state.core.library().store(window).unwrap().session(session).is_some());
     h.cx.simulate_keystrokes("x");

@@ -262,6 +262,8 @@ pub enum TerminalEvent {
 #[derive(Debug, Clone, PartialEq, Eq)]
 enum Effect {
     Paste(ClipboardLocation),
+    /// `session.paste`'s paste of the standard clipboard, whose end is kept under its ticket.
+    ControlPaste(u64),
     Copy(String, ClipboardLocation),
     /// A copy with an HTML representation (`copy_to_clipboard:html` alone, `:mixed` with its plain text).
     CopyHtml {
@@ -355,6 +357,10 @@ pub struct Shared {
     key_hold: RefCell<Option<KeyHold>>,
     /// A paste's files or image are being copied: another paste is refused meanwhile.
     paste_copying: Cell<bool>,
+    /// How each `session.paste` of this terminal stands.
+    paste_tickets: RefCell<paste::Tickets>,
+    /// Another machine leads the pane's live session, so its daemon drops what this terminal sends.
+    lead_covered: Cell<bool>,
     /// The dashboard's transient font size while the terminal sits in a grid cell: its size reports are not the
     /// pane's meanwhile.
     font_override: Cell<Option<f32>>,
@@ -648,6 +654,17 @@ impl Shared {
         *self.key_hold.borrow_mut() = hold;
     }
 
+    /// Marks the pane covered while another machine leads its live session, or not.
+    pub fn set_lead_covered(&self, covered: bool) {
+        self.lead_covered.set(covered);
+    }
+
+    /// Whether another machine leads the pane's live session.
+    #[must_use]
+    pub fn lead_covered(&self) -> bool {
+        self.lead_covered.get()
+    }
+
     /// Whether the terminal holds its keys.
     #[must_use]
     pub fn holds_keys(&self) -> bool {
@@ -906,6 +923,8 @@ impl Terminal {
             live: Cell::new(live),
             key_hold: RefCell::new(None),
             paste_copying: Cell::new(false),
+            paste_tickets: RefCell::new(paste::Tickets::default()),
+            lead_covered: Cell::new(false),
             font_override: Cell::new(None),
             font_underneath: Cell::new(points),
             pending_font_restore: Cell::new(None),
@@ -1017,10 +1036,8 @@ fn run_effect(shared: &Shared, effect: Effect, cx: &mut Context<Terminal>) {
         Effect::CopyHtml { text, html } => copy_html(text, html, cx),
         // each location's store per OS (`selection_clipboard.rs`)
         Effect::Copy(text, location) => selection_clipboard::write(location, ClipboardItem::new_string(text), cx),
-        Effect::Paste(ClipboardLocation::Standard) => {
-            let offer = paste::read_clipboard(cx);
-            paste::paste(shared, &offer, false, cx);
-        }
+        Effect::Paste(ClipboardLocation::Standard) => paste::paste_clipboard(shared, None, cx),
+        Effect::ControlPaste(ticket) => paste::paste_clipboard(shared, Some(ticket), cx),
         Effect::Paste(location) => {
             if shared.is_readonly() {
                 return;
@@ -1302,7 +1319,7 @@ impl TerminalView {
         }
         self.terminal.update(cx, |terminal, cx| {
             let shared = Rc::clone(terminal.shared());
-            paste::paste(&shared, &offer, true, cx);
+            paste::paste(&shared, &offer, true, None, cx);
         });
     }
 }

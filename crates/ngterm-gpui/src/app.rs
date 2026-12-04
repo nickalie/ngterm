@@ -48,7 +48,8 @@ use crate::windows::{ConfigHost, Windows};
 /// session that runs nothing, `live-attach-no-select`, `live attach --no-select`, `split-focus-survives-relaunch`,
 /// a split's focused pane kept across a relaunch, and `live-attach-one-row`, a second `live attach` of a shown
 /// session answering with its row. Linux alone claims `web-worker-faults`: its pages' engine runs in the `ngterm-web` worker, which a launch can
-/// make misbehave.
+/// make misbehave, and `private-clipboard`: its clipboard is its own display's, which macOS and Windows share with the
+/// desktop.
 #[cfg(not(any(windows, target_os = "macos")))]
 pub const CAPABILITIES: &[&str] = &[
     "posix-shell",
@@ -68,6 +69,7 @@ pub const CAPABILITIES: &[&str] = &[
     "split-focus-survives-relaunch",
     "live-attach-one-row",
     "web-worker-faults",
+    "private-clipboard",
 ];
 /// The capabilities of the Rust target profile this build implements on macOS (see Linux's above).
 #[cfg(target_os = "macos")]
