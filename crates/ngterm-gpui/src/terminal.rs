@@ -195,7 +195,8 @@ impl Default for TerminalConfig {
 /// Who a terminal is (GTK's `SurfaceSpec` identity part).
 #[derive(Debug, Clone, Default, PartialEq)]
 pub struct TerminalSpec {
-    /// The ssh destination of a remote pane's origin, where its pasted files and images are copied.
+    /// The ssh destination of the host running the pane's program: its pasted files and images are copied there, and
+    /// Ctrl+V on the pane pastes rather than sending ^V.
     pub remote_host: Option<String>,
     /// Baked into the shell as `NGTERM_PANE_ID`; empty for a terminal with no pane identity.
     pub token: String,

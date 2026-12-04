@@ -2055,8 +2055,9 @@ fn an_origin_scratch_carries_the_rows_own_key() {
     let launch = ScratchLaunch {
         command: Some("attach".to_owned()),
         live: None,
+        home: "/local/home".to_owned(),
     };
-    let (spec, seed) = launch.spec(Uuid::new_v4(), Uuid::new_v4(), &mut session, "/local/home");
+    let (spec, seed) = launch.spec(Uuid::new_v4(), Uuid::new_v4(), &mut session);
     assert_eq!(spec.token, uuid_string(client));
     assert!(seed.is_none());
     assert_eq!(session.scratch_cwd, None);

@@ -21,3 +21,23 @@ fn overlay_focus_keys_are_told_from_pane_tokens() {
     assert!(!is_overlay_key("6f9619ff-8b86-d011-b42d-00c04fc964ff"));
     assert!(!is_overlay_key("ask:1"));
 }
+
+#[test]
+fn only_an_overlay_running_an_origin_job_names_the_origin() {
+    let remote = Session::new(ngterm_core::model::SessionSeed {
+        remote_host: Some("box".to_owned()),
+        ..ngterm_core::model::SessionSeed::default()
+    });
+    let generation = remote.overlay.generation;
+    let origin = OriginOverlays::of(&remote, |pane, at| pane.is_none() && at == generation);
+    assert_eq!(origin.host(None, generation).as_deref(), Some("box"));
+    assert_eq!(origin.host(None, generation + 1), None, "a later overlay runs here");
+    assert_eq!(origin.host(Some(OverlayPane::Left), generation), None);
+    assert_eq!(OriginOverlays::of(&remote, |_, _| false).host(None, generation), None);
+
+    let local = Session::new(ngterm_core::model::SessionSeed::default());
+    assert_eq!(
+        OriginOverlays::of(&local, |_, _| true).host(None, local.overlay.generation),
+        None
+    );
+}

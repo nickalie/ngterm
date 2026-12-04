@@ -120,8 +120,8 @@ impl PasteStaging {
     }
 }
 
-/// Makes `root` and accepts it only as a private directory of this user, so a planted symlink or a shared folder is
-/// never written into.
+/// Makes `root` and accepts it only as a directory [`is_private_directory`] accepts, so a planted symlink, or on Unix
+/// a shared folder, is never written into.
 fn prepare_root(root: &Path) -> Result<(), PasteError> {
     if let Some(parent) = root.parent() {
         fs::create_dir_all(parent).map_err(|error| system(parent, &error))?;
@@ -137,7 +137,8 @@ fn prepare_root(root: &Path) -> Result<(), PasteError> {
     }
 }
 
-/// Whether `path` itself, not a symlink to it, is a directory of this user that only this user may open (`0700`).
+/// Whether `path` itself, not a symlink to it, is a directory: on Unix one of this user that only this user may open
+/// (`0700`); Windows checks no owner or access list.
 fn is_private_directory(path: &Path) -> bool {
     let Ok(metadata) = fs::symlink_metadata(path) else {
         return false;

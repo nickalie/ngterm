@@ -894,6 +894,10 @@ mod tests {
             ),
             ["session", "overlay", "page-serve", "tok"]
         );
+        assert_eq!(
+            words(paste_receive_command(host, RemotePeer::Ngterm).unwrap().last().unwrap()),
+            ["paste", "receive"]
+        );
         assert_eq!(probe_command(host).unwrap().last().unwrap(), "exit 0");
         let plan = super::super::page_tunnel::TunnelPlan::new("http://127.0.0.1:8000/", 9000).unwrap();
         assert_eq!(

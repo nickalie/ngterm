@@ -1071,3 +1071,26 @@ fn paste_whose_terminal_went_away_answers_not_realized() {
         failure("session not realized")
     );
 }
+
+/// A pane that got another terminal while its paste copied (a swap, a replacement) answers as never realized, and the
+/// new terminal is never asked for the old paste's end.
+#[test]
+fn paste_whose_pane_got_another_terminal_answers_not_realized() {
+    use ngterm_host::PasteOutcome;
+    let (mut fixture, id, probe) = fixture_with_terminal();
+    probe.set_paste_outcomes([PasteOutcome::Running]);
+    let request = Request {
+        cmd: Command::Session(SessionCmd::Paste),
+        target: Some(wire(id)),
+        args: None,
+    };
+    let Dispatched::Pending { resume, .. } = fixture.core.begin(&request) else {
+        panic!("the paste answered before its copy ended");
+    };
+    let other = install(&mut fixture, id, FakeSurface::new("another-terminal"));
+    other.set_paste_outcomes([PasteOutcome::Running, PasteOutcome::Running]);
+    assert_eq!(
+        resume(&mut fixture.core).finish_now(&mut fixture.core),
+        failure("session not realized")
+    );
+}

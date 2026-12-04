@@ -187,3 +187,23 @@ fn an_io_failure_reads_as_its_os_text_and_the_standard_limits_are_the_default() 
     assert!(!super::super::PasteError::from(error).to_string().contains("os error"));
     assert_eq!(Limits::default(), Limits::STANDARD);
 }
+
+#[test]
+fn a_windows_origin_gets_its_receive_line_and_its_paths_in_its_quotes() {
+    let host = "paste-windows.example";
+    crate::remote::origin::learn(host, crate::remote::origin::OriginShell::Windows);
+    let fixture = Fixture::new();
+    let offer = PasteOffer::new(vec![], None, Some(vec![1]));
+    let mut origin = Origin::new(fixture.root().join("paste"));
+    origin.answer = Some(result(
+        0,
+        "{\"paths\":[\"C:\\\\Users\\\\me\\\\paste\\\\0\\\\my shot.png\"]}\n",
+        "",
+    ));
+    assert_eq!(
+        send(&origin, host, &offer, "my shot.png").as_deref(),
+        Ok(r#""C:\Users\me\paste\0\my shot.png""#)
+    );
+    let ran = origin.ran.lock().unwrap();
+    assert!(!ran[0].0.last().unwrap().contains("exec "), "{:?}", ran[0].0);
+}

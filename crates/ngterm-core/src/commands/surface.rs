@@ -369,12 +369,18 @@ pub(crate) fn begin_paste(core: &mut Core, request: &Request) -> Dispatched {
     let started = parse_pane(args.pane.as_deref())
         .and_then(|pane| binding_pane(core, request.target.as_deref(), args.window.as_deref(), pane))
         .and_then(|(id, pane)| {
-            let ticket = session_of(core, id)?
+            let surface = session_of(core, id)?
                 .pane_slot_mut(pane)
                 .get_mut()
-                .and_then(ngterm_host::Surface::paste_clipboard)
                 .ok_or_else(not_realized)?;
-            Ok(PasteWait { id, pane, ticket })
+            let ticket = surface.paste_clipboard().ok_or_else(not_realized)?;
+            let token = surface.pane_token().to_owned();
+            Ok(PasteWait {
+                id,
+                pane,
+                token,
+                ticket,
+            })
         });
     match started {
         Ok(wait) => wait.poll(core),
@@ -382,20 +388,22 @@ pub(crate) fn begin_paste(core: &mut Core, request: &Request) -> Dispatched {
     }
 }
 
-/// A `session.paste` waiting for its paste to end.
-#[derive(Clone, Copy)]
+/// A `session.paste` waiting for its paste to end on the surface carrying `token`.
 struct PasteWait {
     id: Uuid,
     pane: StatusPane,
+    token: String,
     ticket: u64,
 }
 
 impl PasteWait {
     fn poll(self, core: &mut Core) -> Dispatched {
+        // a slot that got another surface (a swap, a replacement) holds none of this paste
         let outcome = session_of(core, self.id).ok().and_then(|session| {
             session
                 .pane_slot_mut(self.pane)
                 .get_mut()
+                .filter(|surface| surface.pane_token() == self.token)
                 .map(|surface| surface.paste_outcome(self.ticket))
         });
         match outcome {

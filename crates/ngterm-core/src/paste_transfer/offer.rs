@@ -48,8 +48,14 @@ impl PathDialect {
 
     /// `path` as one argument of this dialect's shell (upstream's `ShellEscape.path`): unchanged when it holds no
     /// character the shell reads, so a plain path stays clean for an agent reading its prompt. A POSIX shell gets a
-    /// backslash before each such character, a newline included, so a dropped name never inserts a Return; a Windows
-    /// shell gets the path in double quotes, as a backslash is its separator.
+    /// backslash before each such character, a newline included, so a dropped name never inserts a Return.
+    ///
+    /// A Windows shell gets the path in double quotes, as a backslash is its separator, and PowerShell and `cmd.exe`
+    /// both read that form. PowerShell, the Windows pane's shell, still expands `$` and a backtick and ends the string
+    /// at a typographic double quote there, so a path holding one gets PowerShell's literal single quotes instead,
+    /// each single quote of it (typographic ones too) doubled. Control characters and `"`, which no Windows file name
+    /// holds, are dropped. Limit: `cmd.exe` reads no single quotes, and it expands a `%NAME%` of a defined variable
+    /// in either form.
     #[must_use]
     pub fn escape(self, path: &str) -> String {
         match self {
@@ -63,21 +69,43 @@ impl PathDialect {
                 }
                 escaped
             }
-            Self::Windows
-                if path
-                    .chars()
-                    .any(|ch| WINDOWS_SIGNIFICANT.contains(ch) || ch.is_control()) =>
-            {
-                let clean: String = path.chars().filter(|&ch| ch != '"' && !ch.is_control()).collect();
-                format!("\"{clean}\"")
-            }
-            Self::Windows => path.to_owned(),
+            Self::Windows => windows_escape(path),
         }
     }
 }
 
 const POSIX_SIGNIFICANT: &str = "\\ ()[]{}<>\"'`!#$&;|*?\t\n\r";
 const WINDOWS_SIGNIFICANT: &str = " &()[]{}^=;!'+,`~$#@%\"<>|";
+/// What PowerShell expands, or reads as the end of a string, inside double quotes.
+const POWERSHELL_EXPANDING: &str = "$`\u{201c}\u{201d}\u{201e}";
+/// What PowerShell reads as a single quote.
+const POWERSHELL_SINGLE_QUOTES: &str = "'\u{2018}\u{2019}\u{201a}\u{201b}";
+
+/// [`PathDialect::escape`] for a Windows shell.
+fn windows_escape(path: &str) -> String {
+    let quoted = |ch: char| {
+        WINDOWS_SIGNIFICANT.contains(ch)
+            || POWERSHELL_EXPANDING.contains(ch)
+            || POWERSHELL_SINGLE_QUOTES.contains(ch)
+            || ch.is_control()
+    };
+    if !path.chars().any(quoted) {
+        return path.to_owned();
+    }
+    let clean = path.chars().filter(|&ch| ch != '"' && !ch.is_control());
+    if !path.chars().any(|ch| POWERSHELL_EXPANDING.contains(ch)) {
+        return format!("\"{}\"", clean.collect::<String>());
+    }
+    let mut quoted = String::from("'");
+    for ch in clean {
+        if POWERSHELL_SINGLE_QUOTES.contains(ch) {
+            quoted.push(ch);
+        }
+        quoted.push(ch);
+    }
+    quoted.push('\'');
+    quoted
+}
 
 /// The one thing a paste inserts or transfers.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]

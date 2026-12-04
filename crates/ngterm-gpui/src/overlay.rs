@@ -348,6 +348,53 @@ impl OverlayLayer {
 pub struct Mount<'a, 'w> {
     pub hud: &'a HudContext<'a>,
     pub window: &'w mut Window,
+    pub origin: &'a OriginOverlays,
+}
+
+impl<'a, 'w> Mount<'a, 'w> {
+    pub fn new(hud: &'a HudContext<'a>, window: &'w mut Window, origin: &'a OriginOverlays) -> Self {
+        Self { hud, window, origin }
+    }
+}
+
+/// The session's overlays that run a job of its origin (upstream's `overlayRunsOnOrigin`), so a paste into one
+/// copies its files to that host.
+#[derive(Debug, Default)]
+pub struct OriginOverlays {
+    host: Option<String>,
+    slots: Vec<(Option<OverlayPane>, u64)>,
+}
+
+impl OriginOverlays {
+    /// The overlays of `session` for which `runs_on_origin` holds, by slot (`None` the session-wide one) and generation.
+    pub fn of(session: &Session, runs_on_origin: impl Fn(Option<OverlayPane>, u64) -> bool) -> Self {
+        let Some(host) = session.remote_host() else {
+            return Self::default();
+        };
+        let session_wide = Some((None, session.overlay.generation));
+        let panes = [OverlayPane::Left, OverlayPane::Right].into_iter().filter_map(|pane| {
+            session
+                .pane_overlay(pane)
+                .map(|overlay| (Some(pane), overlay.generation))
+        });
+        Self {
+            host: Some(host.to_owned()),
+            slots: session_wide
+                .into_iter()
+                .chain(panes)
+                .filter(|&(pane, generation)| runs_on_origin(pane, generation))
+                .collect(),
+        }
+    }
+
+    /// The origin the overlay at `generation` of slot `pane` runs on; `None` for one running on this machine.
+    #[must_use]
+    pub fn host(&self, pane: Option<OverlayPane>, generation: u64) -> Option<String> {
+        self.slots
+            .contains(&(pane, generation))
+            .then(|| self.host.clone())
+            .flatten()
+    }
 }
 
 /// Brings the page's overlays in line with `session`: a closed or replaced program's terminal goes, an open program
@@ -611,7 +658,7 @@ fn spawn(
     #[expect(clippy::cast_possible_truncation, reason = "a point size fits an f32")]
     let font_size = session.font_size.map(|size| size as f32);
     let spec = TerminalSpec {
-        remote_host: None,
+        remote_host: mount.origin.host(pane, generation),
         token: String::new(),
         live: false,
         font_size,

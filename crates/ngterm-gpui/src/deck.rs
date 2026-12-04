@@ -858,7 +858,6 @@ impl Deck {
     /// Brings page `id` in line with its session: the terminals the model dropped go, the panes it lays out and has
     /// no terminal for are created and installed in their slots, and the layout follows the session and the zoom.
     fn sync_page(&mut self, core: &mut Core, sync: &PageSync, id: Uuid, window: &mut Window, cx: &mut Context<Self>) {
-        let home = core.library().home().to_owned();
         let shown = sync.shown == Some(id);
         let covers: Vec<(String, PaneCover)> = self
             .pages
@@ -875,6 +874,7 @@ impl Deck {
             .contains_key(&id)
             .then(|| scratch_launch(core, sync, id))
             .flatten();
+        let origin = origin_overlays(core, sync.window, id);
         let Some(store) = core.library_mut().store_mut(sync.window) else {
             return;
         };
@@ -909,7 +909,7 @@ impl Deck {
             mount_into(&self.env, page, session, &spec, window, cx);
         }
         if let Some(launch) = scratch {
-            let scratch = launch.spec(sync.window, workspace, session, &home);
+            let scratch = launch.spec(sync.window, workspace, session);
             mount_scratch_into(&self.env, page, session, scratch, window, cx);
         }
         // the first layout of a shown split seeds an even ratio, so a shown split always reports one (upstream's
@@ -930,7 +930,7 @@ impl Deck {
             env: &self.env,
         };
         hud::sync_page(&mut page.hud, session, &context, Some(&layout), shown, cx);
-        let mut mount = overlay::Mount { hud: &context, window };
+        let mut mount = overlay::Mount::new(&context, window, &origin);
         overlay::sync_page(&mut page.overlays, session, &mut mount, &layout, shown, cx);
         let ask_shown = shown && sync.zoom.is_none();
         page.plan = Some(layout);
@@ -1585,20 +1585,35 @@ fn mount_into(
     install(session, spec, Box::new(surface));
 }
 
-/// What a scratch about to mount starts with: its run-once command, and a Live scratch's identity and seed.
+/// The overlays of session `id` in `window` that run a job of its origin.
+fn origin_overlays(core: &Core, window: Uuid, id: Uuid) -> overlay::OriginOverlays {
+    core.library()
+        .store(window)
+        .and_then(|store| store.session(id))
+        .map(|session| {
+            overlay::OriginOverlays::of(session, |pane, generation| {
+                core.overlay_runs_on_origin(id, pane, generation)
+            })
+        })
+        .unwrap_or_default()
+}
+
+/// What a scratch about to mount starts with: its run-once command, a Live scratch's identity and seed, and the home
+/// it starts in when its directory is only on the remote host.
 struct ScratchLaunch {
     command: Option<String>,
     live: Option<(Uuid, LaunchSeed)>,
+    home: String,
 }
 
 impl ScratchLaunch {
     /// The scratch's spec in `session`, and the seed a Live scratch starts from. An attached row's scratch of its
     /// origin carries the row's own key for that attach.
-    fn spec(self, window: Uuid, workspace: Uuid, session: &mut Session, home: &str) -> (PaneSpec, Option<LaunchSeed>) {
+    fn spec(self, window: Uuid, workspace: Uuid, session: &mut Session) -> (PaneSpec, Option<LaunchSeed>) {
         let (identity, seed) = self.live.unzip();
         let token = identity.or(session.origin_scratch_client);
         (
-            PaneSpec::scratch(window, workspace, session, home, self.command, token),
+            PaneSpec::scratch(window, workspace, session, &self.home, self.command, token),
             seed,
         )
     }
@@ -1607,6 +1622,7 @@ impl ScratchLaunch {
 /// The [`ScratchLaunch`] of session `id`'s scratch when its page lays one out and has no terminal for it; the command is
 /// spent on it, and in Live sessions mode the core names the live session it attaches ([`Core::live_scratch_launch`]).
 fn scratch_launch(core: &mut Core, sync: &PageSync, id: Uuid) -> Option<ScratchLaunch> {
+    let home = core.library().home().to_owned();
     let store = core.library_mut().store_mut(sync.window)?;
     store.workspace_for_session(id)?;
     let session = store.session_mut(id)?;
@@ -1615,7 +1631,7 @@ fn scratch_launch(core: &mut Core, sync: &PageSync, id: Uuid) -> Option<ScratchL
     }
     let command = session.scratch_command.take();
     let live = core.live_scratch_launch(id, command.as_deref());
-    Some(ScratchLaunch { command, live })
+    Some(ScratchLaunch { command, live, home })
 }
 
 /// [`mount_into`] for the scratch: a Live scratch starts from its `seed`, any other from its spec.

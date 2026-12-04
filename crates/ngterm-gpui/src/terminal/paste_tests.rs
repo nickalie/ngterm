@@ -366,7 +366,11 @@ fn a_control_paste_runs_until_its_image_reached_the_origin(cx: &mut TestAppConte
     assert_eq!(outcome(&f, ticket), PasteOutcome::Running);
     f.settle(|f| notices(f).contains(&PasteNotice::Done));
     assert_eq!(outcome(&f, ticket), PasteOutcome::Pasted);
-    assert_eq!(outcome(&f, ticket), PasteOutcome::Running, "an end is reported once");
+    assert_eq!(
+        outcome(&f, ticket),
+        PasteOutcome::Refused(NOT_REALIZED.to_owned()),
+        "an end is reported once"
+    );
     wait_buffer(&mut f, ".png");
     assert_eq!(walk(&runner.root).len(), 1);
 }
@@ -479,4 +483,16 @@ fn a_paste_into_a_torn_down_terminal_ends_not_realized(cx: &mut TestAppContext) 
         assert_eq!(outcome(&f, ticket), PasteOutcome::Refused(NOT_REALIZED.to_owned()));
     }
     assert!(!shared.paste_copying.get());
+}
+
+/// A ticket another terminal issued (its pane got a new terminal while the wait ran) ends as never realized here, and
+/// this terminal's own ticket keeps running.
+#[gpui_kit::test]
+#[cfg_attr(windows, ignore = "drives its pane with a POSIX sh script")]
+fn a_ticket_of_another_terminal_ends_not_realized(cx: &mut TestAppContext) {
+    let f = Fixture::new(cx, ECHO, "");
+    let ours = open_ticket(&f.shared());
+    let theirs = LAST_TICKET.load(Ordering::Relaxed) + 1;
+    assert_eq!(outcome(&f, theirs), PasteOutcome::Refused(NOT_REALIZED.to_owned()));
+    assert_eq!(outcome(&f, ours), PasteOutcome::Running);
 }

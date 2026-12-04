@@ -72,6 +72,24 @@ fn a_windows_shell_gets_a_path_in_quotes_only_when_it_needs_them() {
 }
 
 #[test]
+fn a_windows_path_powershell_would_expand_gets_its_literal_single_quotes() {
+    let dialect = PathDialect::Windows;
+    assert_eq!(dialect.escape(r"C:\d\report$(calc).txt"), r"'C:\d\report$(calc).txt'");
+    assert_eq!(dialect.escape(r"C:\d\price $total.txt"), r"'C:\d\price $total.txt'");
+    assert_eq!(dialect.escape("C:\\d\\a`b.txt"), "'C:\\d\\a`b.txt'");
+    assert_eq!(
+        dialect.escape("C:\\d\\it's $x\u{2019}.txt"),
+        "'C:\\d\\it''s $x\u{2019}\u{2019}.txt'"
+    );
+    assert_eq!(
+        dialect.escape("C:\\d\\\u{201c}q\u{201d}.txt"),
+        "'C:\\d\\\u{201c}q\u{201d}.txt'"
+    );
+    assert_eq!(dialect.escape(r"C:\d\%PATH%.txt"), r#""C:\d\%PATH%.txt""#);
+    assert_eq!(dialect.escape("C:\\d\\\u{2018}q.txt"), "\"C:\\d\\\u{2018}q.txt\"");
+}
+
+#[test]
 fn as_is_text_joins_the_urls_or_keeps_the_text() {
     assert_eq!(
         offer(vec![], Some("echo $HOME"), None)

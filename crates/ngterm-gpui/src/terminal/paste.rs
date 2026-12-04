@@ -10,10 +10,11 @@
 //! `CF_HDROP`) and its image (PNG/TIFF, `CF_DIB`/PNG, converted to PNG here); Linux's file list is the clipboard's
 //! `text/uri-list`, read beside GPUI's item, on Wayland and X11 alike. A drop's offer is GPUI's external paths.
 
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::path::PathBuf;
 use std::rc::Rc;
 use std::sync::Arc;
+use std::sync::atomic::{AtomicU64, Ordering};
 use std::time::{SystemTime, UNIX_EPOCH};
 
 use gpui_kit::{App, ClipboardEntry, ClipboardItem, Context, ExternalPaths, Global};
@@ -131,24 +132,31 @@ fn dialect(shared: &Shared) -> PathDialect {
 /// How each `session.paste` of a terminal stands, by ticket.
 #[derive(Debug, Default)]
 pub(super) struct Tickets {
-    last: u64,
+    running: HashSet<u64>,
     ended: HashMap<u64, PasteOutcome>,
 }
 
+/// The last `session.paste` ticket of any terminal: unique in the process, so a wait that polls another terminal
+/// never takes that terminal's outcome.
+static LAST_TICKET: AtomicU64 = AtomicU64::new(0);
+
 /// A new `session.paste` ticket of the terminal.
 pub(super) fn open_ticket(shared: &Shared) -> u64 {
-    let mut tickets = shared.paste_tickets.borrow_mut();
-    tickets.last += 1;
-    tickets.last
+    let ticket = LAST_TICKET.fetch_add(1, Ordering::Relaxed) + 1;
+    shared.paste_tickets.borrow_mut().running.insert(ticket);
+    ticket
 }
 
-/// How the paste of `ticket` stands; an ended one is reported once.
+/// How the paste of `ticket` stands; an ended one is reported once, and one this terminal never issued (its pane
+/// got another terminal) ends as never realized.
 pub(super) fn ticket_outcome(shared: &Shared, ticket: u64) -> PasteOutcome {
-    if let Some(outcome) = shared.paste_tickets.borrow_mut().ended.remove(&ticket) {
+    let mut tickets = shared.paste_tickets.borrow_mut();
+    if let Some(outcome) = tickets.ended.remove(&ticket) {
         return outcome;
     }
     // a torn-down terminal never runs its queued paste
-    if shared.is_torn_down() {
+    if !tickets.running.contains(&ticket) || shared.is_torn_down() {
+        tickets.running.remove(&ticket);
         return PasteOutcome::Refused(NOT_REALIZED.to_owned());
     }
     PasteOutcome::Running
@@ -158,7 +166,10 @@ pub(super) fn ticket_outcome(shared: &Shared, ticket: u64) -> PasteOutcome {
 fn end(shared: &Shared, ticket: Option<u64>, reason: Option<String>) {
     if let Some(ticket) = ticket {
         let outcome = reason.map_or(PasteOutcome::Pasted, PasteOutcome::Refused);
-        shared.paste_tickets.borrow_mut().ended.insert(ticket, outcome);
+        let mut tickets = shared.paste_tickets.borrow_mut();
+        if tickets.running.remove(&ticket) {
+            tickets.ended.insert(ticket, outcome);
+        }
     }
 }
 

@@ -43,7 +43,8 @@ pub struct PaneSpec {
     pub wait: bool,
     /// The point size the terminal starts at: the session's persisted size, `None` for the configured one.
     pub font_size: Option<f64>,
-    /// The SSH destination of an attached remote pane.
+    /// The SSH destination of the host running the pane's program: an attached remote pane's origin, or a remote
+    /// window's origin scratch's.
     pub remote_host: Option<String>,
 }
 
@@ -116,7 +117,7 @@ impl PaneSpec {
             command,
             wait: false,
             font_size: session.font_size,
-            remote_host: None,
+            remote_host: session.remote_host_for(StatusPane::Scratch).map(str::to_owned),
         }
     }
 
@@ -140,7 +141,7 @@ impl PaneSpec {
                 command: None,
                 wait: false,
                 font_size: found.font_size,
-                remote_host: None,
+                remote_host: found.remote_host_for(StatusPane::Scratch).map(str::to_owned),
             }),
         }
     }
@@ -193,7 +194,7 @@ impl PaneSpec {
             live: None,
             painter: None,
             status_file: None,
-            remote: self.remote_host.is_some() && self.command.is_some(),
+            remote: self.pane != StatusPane::Scratch && self.remote_host.is_some() && self.command.is_some(),
             legacy_keys: false,
             shell_profile: None,
         }

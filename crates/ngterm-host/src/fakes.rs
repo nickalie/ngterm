@@ -336,11 +336,6 @@ impl Surface for FakeSurface {
         true
     }
 
-    /// Recorded as the `paste_from_clipboard` action.
-    fn paste_clipboard(&mut self) -> Option<u64> {
-        self.binding_action("paste_from_clipboard").then_some(0)
-    }
-
     fn paste_outcome(&mut self, _ticket: u64) -> PasteOutcome {
         self.state
             .borrow_mut()

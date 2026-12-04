@@ -85,6 +85,28 @@ fn a_remote_windows_server_scratch_takes_no_local_start_directory() {
     assert_eq!(session.scratch_cwd, None);
 }
 
+#[test]
+fn only_a_scratch_on_the_origin_pastes_to_the_origin() {
+    let mut session = Session::new(ngterm_core::model::SessionSeed {
+        initial_cwd: "/srv".to_owned(),
+        remote_host: Some("box".to_owned()),
+        ..ngterm_core::model::SessionSeed::default()
+    });
+    let (window, workspace) = (Uuid::new_v4(), Uuid::new_v4());
+    let local = PaneSpec::scratch(window, workspace, &mut session, "/home/u", Some("top".to_owned()), None);
+    assert_eq!(local.terminal_spec().remote_host, None);
+    session.catalog_scratch = Some(ngterm_core::model::CatalogScratchMark {
+        identity: Uuid::new_v4(),
+        shown: true,
+    });
+    let origin = PaneSpec::scratch(window, workspace, &mut session, "/home/u", Some("top".to_owned()), None);
+    assert_eq!(origin.terminal_spec().remote_host.as_deref(), Some("box"));
+    assert!(
+        !origin.launch(&context()).remote,
+        "a scratch's command is no remote attach"
+    );
+}
+
 /// A window of one workspace holding three sessions, the first selected.
 pub(crate) fn three_sessions() -> (WindowLibrary, Uuid, Vec<Uuid>) {
     let mut library = WindowLibrary::seeded("/home/u");
