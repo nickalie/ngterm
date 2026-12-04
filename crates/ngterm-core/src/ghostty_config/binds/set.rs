@@ -133,6 +133,23 @@ pub struct Leaf {
     pub flags: BindFlags,
 }
 
+impl Leaf {
+    /// Whether firing the binding can send its key on to the encoder: a `performable:` binding whose actions do not
+    /// perform, or one that does not consume its key and neither ignores it nor closes.
+    #[must_use]
+    pub fn may_encode(&self) -> bool {
+        if self.flags.intersects(BindFlags::ALL | BindFlags::GLOBAL) {
+            return false;
+        }
+        self.flags.contains(BindFlags::PERFORMABLE)
+            || !self.flags.contains(BindFlags::CONSUMED)
+                && !self
+                    .actions
+                    .iter()
+                    .any(|action| *action == Action::Ignore || action.closes())
+    }
+}
+
 /// A set of bindings (`Binding.Set`): the root set, a key table, or a sequence's next keys.
 #[derive(Debug, Clone, Default)]
 pub struct BindSet {

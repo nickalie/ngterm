@@ -1048,6 +1048,36 @@ fn a_binding_is_read_without_firing_it() {
 }
 
 #[test]
+fn a_release_reads_no_binding() {
+    let binds = with_lines(&[]);
+    let paste = latin('v', Mods::CTRL | Mods::SHIFT);
+    assert!(Keyboard::default().binding(&binds, &paste).is_some());
+    assert_eq!(Keyboard::default().binding(&binds, &release(&paste)), None);
+}
+
+/// A binding that can send its key on to the encoder, the same that [`Keyboard::handle`] answers `Encode` for after
+/// it fires.
+#[test]
+fn a_binding_may_encode_its_key_when_it_does_not_consume_it_or_performs_nothing() {
+    let cases = [
+        ("ctrl+v=text:x", false),
+        ("unconsumed:ctrl+v=text:x", true),
+        ("performable:ctrl+v=copy_to_clipboard", true),
+        ("unconsumed:ctrl+v=ignore", false),
+        ("unconsumed:ctrl+v=close_surface", false),
+        ("all:unconsumed:ctrl+v=text:x", false),
+        ("global:performable:ctrl+v=text:x", false),
+    ];
+    for (line, encodes) in cases {
+        let binds = with_lines(&[line]);
+        let Some(Entry::Leaf(leaf)) = Keyboard::default().binding(&binds, &latin('v', Mods::CTRL)) else {
+            panic!("{line}: no binding");
+        };
+        assert_eq!(leaf.may_encode(), encodes, "{line}");
+    }
+}
+
+#[test]
 fn an_all_binding_applies_key_tables_to_this_keyboard_and_hands_them_on() {
     let binds = with_lines(&["vim/j=text:down", "all:ctrl+t=activate_key_table:vim"]);
     let mut keyboard = Keyboard::default();

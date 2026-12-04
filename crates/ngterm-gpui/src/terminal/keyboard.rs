@@ -281,8 +281,8 @@ impl TerminalView {
         true
     }
 
-    /// Whether `stroke` pastes the clipboard: a binding to `paste_from_clipboard`, or an unbound Ctrl+V on a remote
-    /// pane.
+    /// Whether `stroke` pastes the clipboard: a binding to `paste_from_clipboard`, or a Ctrl+V on a remote pane that
+    /// no binding takes or whose binding can send it on to the encoder.
     fn pastes(&self, stroke: &KeyStroke) -> bool {
         let config = self.shared.config();
         match self
@@ -290,7 +290,10 @@ impl TerminalView {
             .keyboard
             .binding(&config.keybinds, &stroke.input().binds_event())
         {
-            Some(Entry::Leaf(leaf)) => leaf.actions.contains(&Action::PasteFromClipboard),
+            Some(Entry::Leaf(leaf)) => {
+                leaf.actions.contains(&Action::PasteFromClipboard)
+                    || leaf.may_encode() && remote_ctrl_v(&self.shared, stroke)
+            }
             Some(Entry::Leader(_)) => false,
             None => !self.keys.keyboard.in_sequence() && remote_ctrl_v(&self.shared, stroke),
         }

@@ -124,6 +124,14 @@ struct Sequence {
     path: Vec<Trigger>,
 }
 
+/// Where [`Keyboard::lookup`] found a key: the active table (with whether it is a `_once` table at the top of the
+/// stack) or the root set (`None`), and the binding.
+struct Lookup<'s, 'b> {
+    table: Option<(&'s String, bool)>,
+    trigger: &'b Trigger,
+    entry: &'b Entry,
+}
+
 /// The binding a key event found, and the sequence it continues (an empty one at the start).
 struct Found {
     trigger: Trigger,
@@ -143,19 +151,38 @@ impl Keyboard {
         self.tables.iter().map(|(name, _)| name.as_str())
     }
 
-    /// The binding `event` would fire, without firing it: the active key tables innermost first, then the root set;
-    /// `None` while a sequence is half typed or when nothing binds the key.
+    /// The binding the press `event` would fire, without firing it: the active key tables innermost first, then the
+    /// root set; `None` for a release, while a sequence is half typed or when nothing binds the key.
     #[must_use]
     pub fn binding<'b>(&self, binds: &'b Keybinds, event: &KeyEvent<'_>) -> Option<&'b Entry> {
-        if self.sequence.is_some() {
+        if event.action == KeyAction::Release || self.sequence.is_some() {
             return None;
         }
+        self.lookup(binds, event).map(|found| found.entry)
+    }
+
+    /// The entry of `event` in the active tables, innermost first, then the root set.
+    fn lookup<'s, 'b>(&'s self, binds: &'b Keybinds, event: &KeyEvent<'_>) -> Option<Lookup<'s, 'b>> {
         self.tables
             .iter()
             .rev()
-            .find_map(|(name, _)| binds.table(name)?.lookup(event))
-            .or_else(|| binds.set.lookup(event))
-            .map(|(_, entry)| entry)
+            .enumerate()
+            .find_map(|(depth, (name, once))| {
+                let (trigger, entry) = binds.table(name)?.lookup(event)?;
+                Some(Lookup {
+                    table: Some((name, *once && depth == 0)),
+                    trigger,
+                    entry,
+                })
+            })
+            .or_else(|| {
+                let (trigger, entry) = binds.set.lookup(event)?;
+                Some(Lookup {
+                    table: None,
+                    trigger,
+                    entry,
+                })
+            })
     }
 
     /// Routes a key: `keymap` first (ngterm's keymap; `Some` when it takes the key), then [`Keyboard::handle`].
@@ -251,29 +278,20 @@ impl Keyboard {
         event: &KeyEvent<'_>,
         performer: &mut dyn Performer,
     ) -> Option<Found> {
-        for (depth, (name, once)) in self.tables.iter().rev().enumerate() {
-            let Some((trigger, entry)) = binds.table(name).and_then(|set| set.lookup(event)) else {
-                continue;
-            };
-            let found = Found {
-                trigger: *trigger,
-                entry: entry.clone(),
-                sequence: Sequence {
-                    table: Some(name.clone()),
-                    path: Vec::new(),
-                },
-            };
-            if *once && depth == 0 {
-                self.perform(binds, &Action::DeactivateKeyTable, performer);
-            }
-            return Some(found);
+        let found = self.lookup(binds, event)?;
+        let ends_once = found.table.is_some_and(|(_, ends)| ends);
+        let found = Found {
+            trigger: *found.trigger,
+            entry: found.entry.clone(),
+            sequence: Sequence {
+                table: found.table.map(|(name, _)| name.clone()),
+                path: Vec::new(),
+            },
+        };
+        if ends_once {
+            self.perform(binds, &Action::DeactivateKeyTable, performer);
         }
-        let (trigger, entry) = binds.set.lookup(event)?;
-        Some(Found {
-            trigger: *trigger,
-            entry: entry.clone(),
-            sequence: Sequence::default(),
-        })
+        Some(found)
     }
 
     /// Fires a binding's actions and decides where the key goes.

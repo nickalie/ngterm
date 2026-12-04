@@ -723,6 +723,42 @@ fn a_paste_chord_on_a_covered_pane_refuses_and_keeps_the_lead(cx: &mut TestAppCo
     assert!(!f.painted().contains("never-pasted"));
 }
 
+/// A Ctrl+V binding that lets its key through still pastes on a remote pane, so a covered one refuses it too; a
+/// binding that consumes it takes the pane over.
+#[gpui_kit::test]
+#[cfg_attr(windows, ignore = "drives its pane with a POSIX sh script")]
+fn a_ctrl_v_binding_that_lets_the_key_through_refuses_on_a_covered_remote_pane(cx: &mut TestAppContext) {
+    let script = "stty raw -echo; printf 'ready\\r\\n'; exec cat -v";
+    let mut f = fixture_host(cx, script, config(""), Some("remote".to_owned()));
+    f.cx.write_to_clipboard(ClipboardItem::new_string("never-pasted".into()));
+    f.focus();
+    let shared = f.view.read_with(f.cx, |view, _| Rc::clone(view.shared()));
+    let takeovers = Rc::new(std::cell::Cell::new(0));
+    let counted = Rc::clone(&takeovers);
+    shared.set_lead_covered(true);
+    shared.hold_keys(Some(Rc::new(move || counted.set(counted.get() + 1))));
+    for (bind, refuses) in [
+        ("unconsumed:ctrl+v=text:x", true),
+        ("performable:ctrl+v=copy_to_clipboard", true),
+        ("ctrl+v=text:x", false),
+    ] {
+        f.terminal.update(f.cx, |terminal, cx| {
+            terminal.set_config(config(&format!("keybind = {bind}\n")), cx);
+        });
+        f.events.borrow_mut().clear();
+        let before = takeovers.get();
+        f.type_keys("ctrl-v");
+        run_queued(&f.terminal, f.cx);
+        let refused = f.events.borrow().iter().any(|event| {
+            matches!(event, TerminalEvent::Paste { notice: ngterm_core::paste_transfer::PasteNotice::Failed(reason), .. }
+                if reason == super::paste::COVERED)
+        });
+        assert_eq!(refused, refuses, "{bind}: {:?}", f.events.borrow());
+        assert_eq!(takeovers.get() - before, usize::from(!refuses), "{bind}");
+    }
+    assert!(!f.painted().contains("never-pasted"));
+}
+
 /// Ctrl+V on a remote pane copies an image-only clipboard to the origin and pastes the staged path as bracketed text,
 /// even with Kitty paste events on, so the program never asks this machine's clipboard for it; a read-only terminal
 /// sends nothing.

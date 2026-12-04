@@ -660,7 +660,8 @@ impl Shared {
         self.status.get() == Status::Waiting
     }
 
-    /// While `hold` is set a key press runs it instead of reaching the program; `None` gives the keys back.
+    /// While `hold` is set a key press runs it instead of reaching the program; `None` gives the keys back. On a
+    /// lead-covered pane a paste chord does not run it: the pane refuses the paste (`TerminalView::key_down`).
     pub fn hold_keys(&self, hold: Option<KeyHold>) {
         *self.key_hold.borrow_mut() = hold;
     }
@@ -971,7 +972,7 @@ impl Terminal {
     pub fn drop_paths(&mut self, paths: &ExternalPaths, cx: &mut Context<Self>) {
         let offer = paste::drop_offer(paths);
         if offer.action().is_some() {
-            paste::paste(&Rc::clone(&self.shared), &offer, true, None, cx);
+            paste::paste(&self.shared, &offer, true, None, cx);
         }
     }
 
