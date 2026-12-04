@@ -28,13 +28,6 @@ internal final class SessionSearchTests: XCTestCase {
     }
 
     @MainActor
-    private static func expectLabel(of element: XCUIElement, _ label: String) {
-        ScreenRead.expect("no \(label)", lasting: 0) {
-            ScreenRead.shows(element, matching: NSPredicate(format: "label == %@", label))
-        }
-    }
-
-    @MainActor
     internal func testASearchKeepsAMatchUnderItsParentAndSaysWhenNoneMatch() {
         let app = FakeApp.launch(withKey: true, arguments: Self.arguments, for: self)
         Self.openSplit(in: app)
@@ -52,12 +45,11 @@ internal final class SessionSearchTests: XCTestCase {
     internal func testCollapsingASessionHidesItsCompanionsUntilItIsExpanded() {
         let app = FakeApp.launch(withKey: true, arguments: Self.arguments, for: self)
         Self.openSplit(in: app)
-        let toggle = SessionLists.companionsToggle(of: "work", column: false, in: app)
-        Self.expectLabel(of: toggle, "Hide the companions of work")
-        toggle.tap()
+        SessionLists.expectToggle("Hide the companions of work", of: "work", column: false, in: app)
+        SessionLists.companionsToggle(of: "work", column: false, in: app).tap()
         FakeApp.expectGone(Self.row("review", in: app), "the collapsed companion")
         FakeApp.expect(FakeApp.element(containing: "1 companion", in: app), "the hidden companions' count")
-        Self.expectLabel(of: toggle, "Show the 1 companion of work")
+        SessionLists.expectToggle("Show the 1 companion of work", of: "work", column: false, in: app)
 
         // a match inside the collapsed family opens it while the search holds
         SessionLists.search("review", column: false, in: app)

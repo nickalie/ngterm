@@ -1,4 +1,5 @@
-import XCTest
+import UIKit
+import XCUIAutomation
 
 /// The steps of ``SessionSearchTests`` and ``SessionSearchOnAMachineTests`` on the session lists: a machine's sessions
 /// and the machines' column, their search fields and their companions' controls.
@@ -15,6 +16,8 @@ internal enum SessionLists {
     // where a drag starts in its row: the middle, or near the top
     private static let middle: CGFloat = 0.5
     private static let nearTop: CGFloat = 0.1
+    // an iPad shows the column's search field and the machine's sessions' field
+    private static let padFields = 2
     /// The machine's sessions pulled down from a row until the listing gives qa-jobs its status.
     ///
     /// A pull from the window's top edge would move an iPad's window instead.
@@ -86,22 +89,22 @@ internal enum SessionLists {
     }
 
     /// The control over the companions of `name` in the column or on the machine's sessions.
-    ///
-    /// An iPad shows both lists, the column at the leading side.
     @MainActor
     internal static func companionsToggle(of name: String, column: Bool, in app: XCUIApplication) -> XCUIElement {
-        leading(app.buttons.matching(identifier: "companions-\(name)"), first: column, "the companions of \(name)")
+        let toggles = app.buttons.matching(identifier: "companions-\(name)")
+        return inList(toggles, column: column, "the companions of \(name)", in: app)
     }
 
-    /// Checks that the control over the companions of `name` in the column or on the machine's sessions says `label`.
+    /// Waits until the control over the companions of `name` in the column or on the machine's sessions says `label`.
     @MainActor
     internal static func expectToggle(_ label: String, of name: String, column: Bool, in app: XCUIApplication) {
-        XCTAssertEqual(companionsToggle(of: name, column: column, in: app).label, label)
+        let toggle = companionsToggle(of: name, column: column, in: app)
+        ScreenRead.expect("no \(label)", lasting: 0) {
+            ScreenRead.shows(toggle, matching: NSPredicate(format: "label == %@", label))
+        }
     }
 
     /// The search field of the column (`column`) or of the machine's sessions, brought up when it is hidden.
-    ///
-    /// An iPad shows both lists, each with its own field, the column's at the leading side.
     @MainActor
     internal static func searchField(column: Bool, in app: XCUIApplication) -> XCUIElement {
         let fields = app.searchFields
@@ -113,21 +116,53 @@ internal enum SessionLists {
         if ScreenRead.now({ ScreenRead.isShown(fields.firstMatch) }) == .doesNotHold {
             open.tap()
         }
-        return leading(fields, first: column, "the search field")
+        return inList(fields, column: column, "the search field", in: app)
     }
 
-    /// The leading match of `query` when `first`, else the trailing one.
+    /// The match of `query` in the column (`column`) or on the machine's sessions, from reads that all completed.
     ///
-    /// `what` names it in a failure.
+    /// A phone shows one list at a time. An iPad shows both, each with its own search field: the machine's sessions
+    /// start at the leading edge of the trailing field. `what` names the match in a failure.
     @MainActor
-    internal static func leading(_ query: XCUIElementQuery, first: Bool, _ what: String) -> XCUIElement {
-        FakeApp.expect(query.firstMatch, what)
-        let all = query.allElementsBoundByIndex.filter(\.exists)
-        let sorted = all.sorted { $0.frame.minX < $1.frame.minX }
-        guard let pick = first ? sorted.first : sorted.last else {
-            return query.firstMatch
+    internal static func inList(
+        _ query: XCUIElementQuery,
+        column: Bool,
+        _ what: String,
+        in app: XCUIApplication
+    ) -> XCUIElement {
+        var pick: XCUIElement?
+        ScreenRead.expect("no \(what) in its list", lasting: 0) {
+            guard let found = try? frames(of: query) else {
+                return .failed
+            }
+            guard UIDevice.current.userInterfaceIdiom == .pad else {
+                pick = found.first?.element
+                return ScreenRead.Answer(pick != nil)
+            }
+            guard let fields = try? frames(of: app.searchFields) else {
+                return .failed
+            }
+            guard fields.count == padFields, let edge = fields.map(\.frame.minX).max() else {
+                return .doesNotHold
+            }
+            pick = found.first { ($0.frame.midX < edge) == column }?.element
+            return ScreenRead.Answer(pick != nil)
         }
-        return pick
+        return pick ?? query.firstMatch
+    }
+
+    /// What `query` matches, each with its frame; it throws when a read of one did not complete.
+    @MainActor
+    private static func frames(of query: XCUIElementQuery) throws -> [(element: XCUIElement, frame: CGRect)] {
+        var found: [(element: XCUIElement, frame: CGRect)] = []
+        for element in query.allElementsBoundByIndex {
+            do {
+                found.append((element, try element.snapshot().frame))
+            } catch let error where ScreenRead.reading(after: error) == .absent {
+                continue
+            }
+        }
+        return found
     }
 
     /// Types `text` into the list's search field, after it clears what the field held.
@@ -135,9 +170,7 @@ internal enum SessionLists {
     internal static func search(_ text: String, column: Bool, in app: XCUIApplication) {
         let field = searchField(column: column, in: app)
         field.tap()
-        let clear = field.buttons["Clear text"]
-        if clear.exists {
-            clear.tap()
+        if clearIfFilled(field) {
             // an iPad's field gives up the keyboard when it is cleared
             field.tap()
         }
@@ -147,15 +180,24 @@ internal enum SessionLists {
     /// Clears the search and closes it.
     @MainActor
     internal static func endSearch(column: Bool, in app: XCUIApplication) {
-        let field = searchField(column: column, in: app)
-        let clear = field.buttons["Clear text"]
-        if clear.exists {
-            clear.tap()
-        }
+        clearIfFilled(searchField(column: column, in: app))
         let cancel = app.buttons["Cancel"]
-        if cancel.exists {
+        if ScreenRead.now({ ScreenRead.isShown(cancel) }) == .holds {
             cancel.tap()
         }
+    }
+
+    /// Clears `field` with its own button when it holds text, and tells whether it did.
+    @MainActor
+    @discardableResult
+    private static func clearIfFilled(_ field: XCUIElement) -> Bool {
+        let clear = field.buttons["Clear text"]
+        guard ScreenRead.now({ ScreenRead.isShown(clear) }) == .holds else {
+            return false
+        }
+        clear.tap()
+        FakeApp.expectGone(clear, "the text of the search field")
+        return true
     }
 
     /// Opens the session `name` from the machine's sessions, which attaches it, and goes back to the list.

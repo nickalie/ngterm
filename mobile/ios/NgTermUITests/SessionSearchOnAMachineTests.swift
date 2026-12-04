@@ -78,9 +78,8 @@ internal final class SessionSearchOnAMachineTests: XCTestCase {
         FakeApp.expect(CatalogDriving.row("qa-notes", in: app), "every session again")
 
         // the chevron collapses the companions and says how many it hides
-        let toggle = SessionLists.companionsToggle(of: parent, column: false, in: app)
-        XCTAssertEqual(toggle.label, "Hide the companions of \(parent)")
-        toggle.tap()
+        SessionLists.expectToggle("Hide the companions of \(parent)", of: parent, column: false, in: app)
+        SessionLists.companionsToggle(of: parent, column: false, in: app).tap()
         for name in companions {
             FakeApp.expectGone(CatalogDriving.row(name, in: app), "\(name), collapsed")
         }
@@ -145,9 +144,8 @@ internal final class SessionSearchOnAMachineTests: XCTestCase {
         shot("11-column")
 
         // a collapse in the column shows on the machine's sessions too
-        let toggle = SessionLists.companionsToggle(of: parent, column: true, in: app)
-        XCTAssertEqual(toggle.label, "Hide the companions of \(parent)")
-        toggle.tap()
+        SessionLists.expectToggle("Hide the companions of \(parent)", of: parent, column: true, in: app)
+        SessionLists.companionsToggle(of: parent, column: true, in: app).tap()
         FakeApp.expectGone(SessionLists.sidebarRow("qa-col-db", in: app), "the collapsed companion in the column")
         FakeApp.expect(SessionLists.sidebarRow("qa-col-notes", in: app), "another family")
         SessionLists.expectToggle("Show the 1 companion of \(parent)", of: parent, column: true, in: app)
