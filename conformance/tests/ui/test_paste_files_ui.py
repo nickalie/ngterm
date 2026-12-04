@@ -13,19 +13,20 @@ The clipboard and the drag come from agterm_conformance/x11_transfer.py on the i
 layer), so nothing reaches the desktop's clipboard or windows. A slow copy is the origin's `paste receive` stopped with
 SIGSTOP while the test reads the panel and the refusal."""
 
+import base64
 import os
 import re
 import signal
 import sys
 
 import pytest
-from agterm_conformance import clock
+from agterm_conformance import clock, kitty_clipboard
 from agterm_conformance.impls.base import processes
 from agterm_conformance.match import assert_error, assert_ok, find_session, sessions
 from agterm_conformance.plugin import Cli, Ctl
 from agterm_conformance.remote_origin import ssh_bound_request
 from agterm_conformance.wait import wait_until
-from agterm_conformance.x11_transfer import TEXT, URI_LIST, ClipboardOwner, drop_files, uri_list
+from agterm_conformance.x11_transfer import PNG, TEXT, URI_LIST, ClipboardOwner, drop_files, uri_list
 
 pytestmark = [
     pytest.mark.since("0.44.0"),
@@ -132,6 +133,53 @@ def test_a_pane_holding_its_exit_takes_a_paste(launch, tmp_path):
     ctl.wait_text(held, r"Process exited\. Press any key")
     with _clipboard(ctl, tmp_path, {URI_LIST: uri_list([spaced])}):
         assert_ok(ctl.request("session.paste", held))
+
+
+@pytest.mark.covers("session.paste", "session.overlay.open")
+@pytest.mark.requires(
+    "private-clipboard",
+    reason="the test's clipboard owner would replace the clipboard the desktop shares with the user's session",
+)
+def test_a_pane_under_a_finished_overlay_takes_a_paste(launch, tmp_path):
+    """Upstream's pasteRefusal holds only while another machine leads the pane: a finished overlay takes the paste."""
+    ctl = launch()
+    spaced, _ = _files(tmp_path)
+    sid = _shell(ctl)
+    assert_ok(ctl.request("session.overlay.open", sid, command="echo overlay-done"))
+    ctl.wait_response(
+        "session.overlay.result", sid, lambda response: response.ok and response.result.get("exitCode") == 0
+    )
+    with _clipboard(ctl, tmp_path, {URI_LIST: uri_list([spaced])}):
+        assert_ok(ctl.request("session.paste", sid))
+        ctl.wait_text(sid, re.escape(_escaped(spaced)))
+
+
+def _staged_pngs(ctl):
+    return sorted((ctl.instance.state_dir / "paste").rglob("clipboard-*.png"))
+
+
+@pytest.mark.covers("session.paste")
+@pytest.mark.requires(
+    "private-clipboard",
+    reason="the test's clipboard owner would replace the clipboard the desktop shares with the user's session",
+)
+def test_an_image_an_image_viewer_copied_pastes_the_path_of_a_staged_png(launch, ui_for, tmp_path):
+    """An image viewer offers only image/png: the paste stages it as a PNG before the reply and inserts its path."""
+    ctl = launch()
+    ui = ui_for(ctl)
+    image = base64.b64decode(kitty_clipboard.PNG)
+    sid = _shell(ctl)
+    with _clipboard(ctl, tmp_path, {PNG: image}):
+        assert_ok(ctl.request("session.paste", sid))
+        staged = _staged_pngs(ctl)
+        assert len(staged) == 1, f"the reply came before the PNG was staged: {staged}"
+        assert staged[0].read_bytes() == image
+        ctl.wait_text(sid, re.escape(staged[0].name))
+        ui.press("ctrl+u")
+        ui.press("ctrl+shift+v")
+        second = wait_until(lambda: [p for p in _staged_pngs(ctl) if p not in staged] or None)
+        assert second[0].read_bytes() == image
+        ctl.wait_text(sid, re.escape(second[0].name))
 
 
 # -- into a pane attached from another machine
