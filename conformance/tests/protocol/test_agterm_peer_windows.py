@@ -2,9 +2,10 @@
 viewer-run`, with no `/bin/sh` and no zmx on this machine, and hand the Mac the same attach line a Unix viewer does.
 
 Windows runs no unprivileged sshd, so the far side is an `ssh.exe` stand-in first on the instance's PATH (distlib's
-script launcher over Python, as `tests/cli/test_cli_only.py`'s): it records each argv and answers as agterm v0.42.3's
-Mac does over ssh: the listing under its marker line (`fake_agterm`'s shape), a presentation stream that waits for the
-viewer to hang up, and an attach that prints the daemon it reached and waits for input.
+script launcher over Python, as `tests/cli/test_cli_only.py`'s): it records each argv and answers as the Mac of agterm
+v0.44.0 or later (the first with top-level sessions) does over ssh: the listing under its marker line (`fake_agterm`'s
+shape), a presentation stream that waits for the viewer to hang up, and an attach that prints the daemon it reached and
+waits for input.
 
 A user's default shell profile (`shell-profiles`) is no part of a remote pane. With CMD as the default, which would run
 a pane's command itself, the attach still runs through viewer-run and ssh.exe sees none of the profile's variables:
