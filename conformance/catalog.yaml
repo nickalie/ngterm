@@ -539,12 +539,6 @@ exemptions:
   field:result.remoteGroup: a group attach receipt requires successful parent attachment over ssh, excluded with live.attach;
     request validation is covered without networking and receipt behavior is tested with Rust fake runners in Task 5
   behavior:live.tree.remote-host: remote discovery runs ssh, excluded by the suite's no-network constraints
-  behavior:companion.remote-create: a companion of a row attached from another machine is created on that machine over ssh
-    and attached here, which needs live.attach over ssh, excluded by the suite's no-network constraints; the origin side is
-    tested through the companion commands and live.tree
-  behavior:companion.remote-page: the viewer side of a remote page companion (session.companion.page.attach over ssh and its
-    page channel) needs live.attach over ssh, excluded by the suite's no-network constraints; the origin's listing of the
-    page row is tested through live.tree
   behavior:live.present.respawn-reattach: the viewer's reattach of a held pane its origin respawned needs live.attach over
     ssh, excluded by the suite's no-network constraints; the origin's pane.respawn is tested through live.present
   session.paste: a successful paste reads the desktop's own clipboard, which an isolated GUI instance shares with the user's
