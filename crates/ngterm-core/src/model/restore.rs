@@ -40,7 +40,7 @@ impl Session {
         match pane {
             StatusPane::Left => std::mem::take(&mut self.attach_hold),
             StatusPane::Right => std::mem::take(&mut self.split_attach_hold),
-            StatusPane::Scratch => false,
+            StatusPane::Scratch => std::mem::take(&mut self.scratch_attach_hold),
         }
     }
 

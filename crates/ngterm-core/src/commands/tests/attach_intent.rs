@@ -176,13 +176,10 @@ fn stat(pid: i32, parent: i32, pgrp: i32, session: i32) -> ngterm_host::ProcessS
 fn a_session_made_with_the_intent_holds_no_split_opened_later() {
     let mut live = headless();
     let session = created(&mut live, SessionCmd::New, None, Some("codex"), true);
-    let found = live
-        .fixture
-        .core
-        .library()
-        .store_for_session(session)
-        .and_then(|store| store.session(session))
-        .unwrap();
-    assert!(found.attach_hold);
-    assert!(!found.split_attach_hold);
+    let store = live.fixture.core.library_mut().store_for_session_mut(session).unwrap();
+    store.set_split_visibility(session, true, None);
+    // A program, because a login shell is never held.
+    store.session_mut(session).unwrap().split_launch.command = Some("codex".to_owned());
+    assert!(!pane_seed_holds(&mut live, session, StatusPane::Right));
+    assert!(seed_holds(&mut live, session));
 }

@@ -909,7 +909,7 @@ fn scratch_start(core: &mut Core, slot: &ScratchSlot) -> Option<(Uuid, Option<St
         .map(|session| {
             (
                 session.scratch_command.take(),
-                std::mem::take(&mut session.scratch_attach_hold),
+                session.take_attach_hold(StatusPane::Scratch),
             )
         })
         .unwrap_or_default();
