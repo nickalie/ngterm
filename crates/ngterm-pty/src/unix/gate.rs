@@ -165,10 +165,8 @@ mod tests {
 
     #[test]
     fn a_closed_descriptor_is_no_gate() {
-        let (read, _write) = pipe().unwrap();
-        let fd = read.into_raw_fd();
-        // SAFETY: closes the descriptor this test owns
-        unsafe { libc::close(fd) };
-        assert!(pass(fd).is_err());
+        // a number no process can have open, so no parallel test's descriptor is taken
+        let err = pass(RawFd::MAX).unwrap_err();
+        assert_eq!(err.raw_os_error(), Some(libc::EBADF), "{err}");
     }
 }

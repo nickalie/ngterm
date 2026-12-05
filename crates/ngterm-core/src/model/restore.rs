@@ -35,6 +35,15 @@ impl Session {
         }
     }
 
+    /// Takes pane `pane`'s mark that its next live seed holds its program ([`Session::attach_hold`]).
+    pub fn take_attach_hold(&mut self, pane: StatusPane) -> bool {
+        match pane {
+            StatusPane::Left => std::mem::take(&mut self.attach_hold),
+            StatusPane::Right => std::mem::take(&mut self.split_attach_hold),
+            StatusPane::Scratch => false,
+        }
+    }
+
     /// Takes the captured argv a launch restore armed for pane `pane`: the relaunch consumes it once.
     pub fn take_pending_foreground(&mut self, pane: StatusPane) -> Option<Vec<String>> {
         self.pane_restore_mut(pane)?.pending_foreground.take()

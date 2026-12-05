@@ -4,7 +4,8 @@
 //! viewer's terminal. A desktop ngterm ignores it: its own panes create their live sessions.
 //!
 //! The request runs as any other; the sessions it made and the scratches it asked to start a command are marked
-//! after it ([`Session::attach_hold`], [`Session::scratch_attach_hold`]), and a restart reads the intent from its
+//! after it ([`Session::attach_hold`], [`Session::split_attach_hold`] for a pane it split,
+//! [`Session::scratch_attach_hold`]), and a restart reads the intent from its
 //! request into its job ([`Core::attach_intent`]). The seed that starts the pane takes the mark and holds only a
 //! program, never a plain login shell.
 
@@ -78,6 +79,7 @@ impl Core {
                 };
                 if !before.sessions.contains(&id) {
                     session.attach_hold = true;
+                    session.split_attach_hold = session.split.exists;
                 }
                 if session.scratch_command.is_some() && !before.scratches.contains(&id) {
                     session.scratch_attach_hold = true;

@@ -272,6 +272,8 @@ pub struct Session {
     /// The program the next live seed of the primary pane starts waits for a viewer's attach (`ngterm-headless`'s
     /// attach intent on the request that made the session); taken by that seed. Ephemeral.
     pub attach_hold: bool,
+    /// [`Session::attach_hold`] for the split pane's next live seed. Ephemeral.
+    pub split_attach_hold: bool,
     /// The session's background; `None` is none. Persisted.
     pub background_watermark: Option<BackgroundWatermark>,
     /// Per-pane overrides of the background; the scratch's is never persisted.
@@ -411,6 +413,7 @@ impl Session {
             scratch_command: None,
             scratch_attach_hold: false,
             attach_hold: false,
+            split_attach_hold: false,
             shell_profile: None,
             split_shell_profile: None,
             background_watermark: None,

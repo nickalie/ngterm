@@ -12,7 +12,8 @@
 //! # The cut
 //!
 //! 1. [`Pane::freeze`]: the replies' helper finishes the batch it took and then neither writes nor ends anything; the
-//!    child's waiter, should the program end now, publishes nothing until a thaw (a pane already ending is left out).
+//!    child's waiter, should the program end now, publishes nothing until a thaw (a pane already ending is left out);
+//!    a program held for its attach (`--attach-pending`) runs, as its gate's write end stays in this server.
 //! 2. [`Pane::quiesce`]: the PTY actor writes what it queued and stops; output a Windows actor read meanwhile goes
 //!    into the terminal first, so the actor holds nothing.
 //! 3. [`Pane::cut`]: a waiting clipboard read is denied and the Kitty barriers end, then the terminal's state, the
@@ -24,8 +25,8 @@
 //! reattaching viewers still lose images even when the server retained them through a binary handoff. Neither
 //! encoding carries glyph glossary registrations at this pin.
 //!
-//! A rollback ([`Pane::resume`]) undoes the first two, the replies still queued; a commit ([`Pane::hand_over`])
-//! releases the PTY and leaves the pane frozen, ending nothing when dropped.
+//! A rollback ([`Pane::resume`]) undoes the first two, the replies still queued, but does not hold a released program
+//! again; a commit ([`Pane::hand_over`]) releases the PTY and leaves the pane frozen, ending nothing when dropped.
 //!
 //! # The import
 //!
@@ -158,8 +159,8 @@ impl Origin {
 }
 
 impl Pane {
-    /// Step 1 of the cut (module docs): hold the replies' helper and the child's waiter. `false`, holding nothing, when
-    /// the program ended or is ending: the pane is left out of the handoff.
+    /// Step 1 of the cut (module docs): hold the replies' helper and the child's waiter, and let a held program run.
+    /// `false`, holding nothing, when the program ended or is ending: the pane is left out of the handoff.
     pub(crate) fn freeze(&self) -> bool {
         let mut state = self.core.lock();
         if state.exit.is_some() || state.hold.ending {

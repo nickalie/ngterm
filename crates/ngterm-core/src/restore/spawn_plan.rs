@@ -236,7 +236,7 @@ pub fn resolve_live_seed(
         None
     };
     let denylist: Vec<&str> = policy.denylist.iter().map(String::as_str).collect();
-    let hold = pane == StatusPane::Left && std::mem::take(&mut session.attach_hold);
+    let hold = session.take_attach_hold(pane);
     let attach = live_attach(
         configuration,
         replay.as_deref(),
