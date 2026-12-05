@@ -12,7 +12,7 @@ use ngterm_proto::Args;
 use uuid::Uuid;
 
 use super::attached::{AttachedForward, AttachedOrigin};
-use super::attached_route::FollowUp;
+use super::attached_route::{FollowUp, HeldClaim};
 use super::reconnect::Wait;
 use super::ssh::attach_pane_command;
 use crate::Core;
@@ -90,7 +90,12 @@ impl Core {
         row.catalog_scratch = Some(CatalogScratchMark { identity, shown });
         let client = *row.origin_scratch_client.get_or_insert_with(Uuid::new_v4);
         if shown && !row.scratch_surface.is_present() && row.scratch_command.is_none() {
-            let command = self.origin_scratch_attach(&origin, identity, client, None);
+            let lead = if self.remote.viewer.held_claims.remove(&HeldClaim::Scratch(id)) {
+                LeadAttachment::new(true)
+            } else {
+                LeadAttachment::reclaiming(None)
+            };
+            let command = self.origin_scratch_attach(&origin, identity, client, lead);
             if let Some(row) = self.row_mut(id) {
                 row.scratch_command = Some(command);
             }
@@ -127,17 +132,17 @@ impl Core {
         }
     }
 
-    /// The attach of the origin's scratch `identity` under this row's key `client`, which never claims the lead, as the
-    /// origin's own scratch client does not, but takes back the lead of the attach `reclaim` names after a dropped link
-    /// (upstream's `scratchAttach`).
+    /// The attach of the origin's scratch `identity` under this row's key `client` with `lead` (upstream's
+    /// `scratchAttach`). It claims the lead only for a scratch this machine asked the origin to hold the program of,
+    /// whose own terminal leads it there; otherwise it takes back only the lead of an attach whose link dropped, as
+    /// the origin's own scratch client does.
     fn origin_scratch_attach(
         &mut self,
         origin: &AttachedOrigin,
         identity: Uuid,
         client: Uuid,
-        reclaim: Option<String>,
+        lead: LeadAttachment,
     ) -> String {
-        let lead = LeadAttachment::reclaiming(reclaim);
         let daemon = origin.scratch_daemon(identity);
         match attach_pane_command(&origin.host, &origin.endpoint, &daemon, Some(&lead)) {
             Ok(command) => {
@@ -251,7 +256,7 @@ impl Core {
         if listed != Some(mark.identity) || !row.scratch_surface.is_present() {
             return false;
         }
-        let command = self.origin_scratch_attach(&origin, mark.identity, client, reclaim);
+        let command = self.origin_scratch_attach(&origin, mark.identity, client, LeadAttachment::reclaiming(reclaim));
         let Some(store) = self.library_mut().store_for_session_mut(session) else {
             return false;
         };

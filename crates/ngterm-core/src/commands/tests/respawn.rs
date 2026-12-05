@@ -7,12 +7,19 @@ use std::time::{Duration, Instant};
 use serde_json::json;
 use uuid::Uuid;
 
+use ngterm_proto::Command;
+use ngterm_proto::command::SessionCmd;
+
+use super::attached_forward::{ORIGIN_SESSION, attached, printed, send};
 use super::live::{live, spawn_live};
 use super::remote::{OLDER_KINDS, subscribe_listing};
 use super::viewer::{Viewer, viewer_built};
 use super::wire;
 use crate::live::daemon_name;
 use crate::model::{CompanionOptions, StatusPane};
+use crate::pane_env::uuid_string;
+use crate::remote::attached_route::RESTART_RESPAWN_KIND;
+use crate::remote::viewer_run::readable;
 use ngterm_host::fakes::FakeSurface;
 
 fn viewer() -> Viewer {
@@ -124,6 +131,40 @@ fn a_held_viewer_pane_reattaches_only_after_the_origin_respawned_it() {
     viewer.respawn(1);
 
     assert_eq!(viewer.reattaches(), 1);
+}
+
+/// A restart from here asks the origin to hold its program for this machine's attach, and the origin's own terminal
+/// leads the new pane there: the attach after the respawn claims the lead, which lets the program run. After a restart
+/// the origin refused, the next respawn's attach claims nothing.
+#[test]
+fn a_restart_held_for_this_machine_reattaches_claiming_the_lead() {
+    let done = |viewer: &Viewer| {
+        printed(&json!({"ok": true, "result": {"id": ORIGIN_SESSION,
+            "restart": {"paneID": uuid_string(viewer.origin.0), "oldPid": 10, "newPid": 11}}}))
+    };
+    for claims in [true, false] {
+        let viewer = viewer();
+        let reply = if claims {
+            done(&viewer)
+        } else {
+            printed(&json!({"ok": false, "error": "no such pane"}))
+        };
+        let (mut viewer, script) = attached(viewer, &["layout", RESTART_RESPAWN_KIND], vec![reply]);
+        let response = send(&mut viewer, Command::Session(SessionCmd::Restart), |a| {
+            a.pane = Some("left".to_owned());
+            a.command = Some("htop".to_owned());
+        });
+        assert_eq!(response.ok, claims, "{response:?}");
+        assert!(script.lines()[0].contains("--attach-pending"), "{:?}", script.lines());
+        viewer.held();
+        viewer.respawn(1);
+        let replacements = viewer.fixture.core.take_pane_replacements();
+        let [replacement] = replacements.as_slice() else {
+            panic!("one reattach: {replacements:?}");
+        };
+        let attach = readable(&replacement.command);
+        assert_eq!(attach.contains("NGTERM_LIVE_MANAGED_CLAIM"), claims, "{attach}");
+    }
 }
 
 #[test]

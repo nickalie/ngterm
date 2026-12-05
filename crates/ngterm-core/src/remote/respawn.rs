@@ -17,6 +17,7 @@ use std::time::{Duration, Instant};
 
 use uuid::Uuid;
 
+use super::attached_route::HeldClaim;
 use super::frames::{Body, PresentationRespawns};
 use crate::Core;
 use crate::live::daemon_name;
@@ -368,9 +369,10 @@ impl Core {
     }
 
     /// Attaches the respawned `pane` again, attach-only; the new attach records its own attempt. One that could not
-    /// even start leaves the exit prompt.
+    /// even start leaves the exit prompt. A restart from here that asked the origin to hold its program claims the lead.
     fn reattach_respawned(&mut self, session: Uuid, pane: Uuid) {
-        self.reattach_remote_pane(session, pane, LeadAttachment::new(false), true);
+        let claim = self.remote.viewer.held_claims.remove(&HeldClaim::Pane(pane));
+        self.reattach_remote_pane(session, pane, LeadAttachment::new(claim), true);
     }
 }
 

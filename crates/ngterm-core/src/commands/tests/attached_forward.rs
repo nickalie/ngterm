@@ -1163,6 +1163,35 @@ fn the_scratch_runs_on_the_origin_or_says_why_not() {
     assert!(!old.session().scratch_active && !down.session().scratch_active);
 }
 
+/// A shown scratch with a command waits on the origin for this machine's attach, and the origin's own terminal leads
+/// it there: the attach claims the lead, which lets the program run. A scratch shown with no command, or one the origin
+/// refused, attaches claiming nothing.
+#[test]
+fn a_scratch_held_for_this_machine_attaches_claiming_the_lead() {
+    let done = || printed(&json!({"ok": true, "result": {"id": ORIGIN_SESSION}}));
+    let refused = || printed(&json!({"ok": false, "error": "no scratch here"}));
+    for (command, reply, claims) in [
+        (Some("htop"), done(), true),
+        (None, done(), false),
+        (Some("htop"), refused(), false),
+    ] {
+        let (mut viewer, script) = scratch_of(headless_viewer_built(false), None, Some(false));
+        script.replies.lock().unwrap().push_back(reply);
+        send(&mut viewer, Command::Session(SessionCmd::Scratch), |a| {
+            a.mode = Some("on".to_owned());
+            a.command = command.map(str::to_owned);
+        });
+        let shown = scratch_layout(&viewer, Some(Uuid::new_v4()), Some(true));
+        viewer.frame(json!({"kind": "layout", "layout": shown}));
+        let attach = readable(viewer.session().scratch_command.as_deref().expect("the attach"));
+        assert_eq!(
+            attach.contains("NGTERM_LIVE_MANAGED_CLAIM"),
+            claims,
+            "{command:?} {attach}"
+        );
+    }
+}
+
 /// Upstream's `originScratchStopped`: an attach that ends while the layout still lists the scratch keeps its screen and
 /// waits to attach again.
 #[test]

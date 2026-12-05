@@ -58,6 +58,16 @@ enum PaneToken {
     Ignored,
 }
 
+/// A pane whose program this machine asked its origin to hold: its next attach here claims the lead, since only a
+/// leader other than the origin's own terminal releases the hold there.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub(crate) enum HeldClaim {
+    /// The local pane a restart rebuilds.
+    Pane(Uuid),
+    /// The origin's scratch of the row.
+    Scratch(Uuid),
+}
+
 /// What this machine does once the origin answered ok (upstream's `AttachedFollowUp`).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(super) enum FollowUp {
@@ -143,8 +153,8 @@ pub(crate) fn begin(core: &mut Core, request: &Request) -> Option<Dispatched> {
         Ok(forward) => forward,
         Err(refusal) => return Some(Dispatched::done(Err(ControlError::rejected(refusal)))),
     };
-    let attaches = plan.attaches_pane() && restarted_pane_is_mounted(&plan, row);
-    Some(run_forward(core, plan, origin, resolved.session, then, attaches))
+    let held = held_claim(&plan, row);
+    Some(run_forward(core, plan, origin, resolved.session, then, held))
 }
 
 /// The dispatcher's own argument checks, which answer before any host is asked.
@@ -196,7 +206,7 @@ fn companion_move(core: &mut Core, args: &Args, window: Uuid, row: Uuid, origin:
         parent,
         index: movement.index,
     };
-    Some(run_forward(core, forward, origin, row, then, false))
+    Some(run_forward(core, forward, origin, row, then, None))
 }
 
 /// A promotion of attached row `row` (upstream's `companionPromoteRoute`): checked here, then asked of its origin only
@@ -234,7 +244,7 @@ fn companion_promote(
         origin,
         row,
         FollowUp::PromoteHere(promotion),
-        false,
+        None,
     ))
 }
 
@@ -411,20 +421,23 @@ fn origin_pane(
         })
 }
 
-/// Whether a restart's pane is laid out here: with none, no terminal here would attach to release a hold.
-fn restarted_pane_is_mounted(forward: &AttachedForward, row: &Session) -> bool {
+/// The pane `forward` asks the origin to hold the program of, for its attach here; `None` when it starts none here.
+/// A restart's pane must be laid out here: with none, no terminal here would attach to release the hold.
+fn held_claim(forward: &AttachedForward, row: &Session) -> Option<HeldClaim> {
+    if !forward.attaches_pane() {
+        return None;
+    }
     let AttachedForward::Restart { pane_id, .. } = forward else {
-        return true;
+        return Some(HeldClaim::Scratch(row.id()));
     };
     let local = Uuid::try_parse(pane_id)
         .ok()
         .and_then(|remote| row.remote_presentation()?.binding.local_pane(remote));
-    let pane = if local == row.split_pane_identity && local.is_some() {
-        OverlayPane::Right
-    } else {
-        OverlayPane::Left
+    let (pane, identity) = match local {
+        Some(local) if Some(local) == row.split_pane_identity => (OverlayPane::Right, local),
+        _ => (OverlayPane::Left, row.pane_identity),
     };
-    row.renders_overlay_pane(pane)
+    row.renders_overlay_pane(pane).then_some(HeldClaim::Pane(identity))
 }
 
 /// The role the origin's pane `token` holds there, which a swap here alone does not change.
@@ -498,25 +511,30 @@ struct ForwardRun {
     row: Uuid,
     then: FollowUp,
     answer: Answer,
+    held: Option<HeldClaim>,
 }
 
+/// Runs `forward` on its origin, asking it to hold the program of `held`, whose next attach here then claims the lead;
+/// a refusal drops that claim.
 fn run_forward(
     core: &mut Core,
     forward: AttachedForward,
     origin: AttachedOrigin,
     row: Uuid,
     then: FollowUp,
-    attaches: bool,
+    held: Option<HeldClaim>,
 ) -> Dispatched {
-    let Some(answer) = ask(core, &origin, &forward, attaches) else {
+    let Some(answer) = ask(core, &origin, &forward, held.is_some()) else {
         return Dispatched::done(Err(ControlError::rejected("invalid host")));
     };
+    core.remote.viewer.held_claims.extend(held);
     drive_forward(ForwardRun {
         forward,
         origin,
         row,
         then,
         answer,
+        held,
     })
 }
 
@@ -530,7 +548,12 @@ fn drive_forward(run: ForwardRun) -> Dispatched {
             let outcome = run.forward.outcome(&result, &run.origin.host);
             let reply = match failure(outcome) {
                 Ok(reply) => reply,
-                Err(reason) => return Dispatched::done(Err(ControlError::rejected(reason))),
+                Err(reason) => {
+                    if let Some(held) = run.held {
+                        core.remote.viewer.held_claims.remove(&held);
+                    }
+                    return Dispatched::done(Err(ControlError::rejected(reason)));
+                }
             };
             match run.then {
                 FollowUp::Reply => Dispatched::done(Ok(core.local_result(reply.result, run.row))),
@@ -543,7 +566,7 @@ fn drive_forward(run: ForwardRun) -> Dispatched {
                 FollowUp::CloseSplit => {
                     let session = run.origin.session.clone();
                     let close = AttachedForward::CloseSplit { session };
-                    run_forward(core, close, run.origin, run.row, FollowUp::Reply, false)
+                    run_forward(core, close, run.origin, run.row, FollowUp::Reply, None)
                 }
                 FollowUp::MoveUnder { parent, index } => {
                     Dispatched::done(core.move_under_here(run.row, parent, index, &run.origin.host))
