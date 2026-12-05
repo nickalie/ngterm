@@ -667,6 +667,18 @@ def test_relaunch_keeps_the_compositor(roots: list[Path], fake_bin: Path) -> Non
     assert first.compositor.returncode is not None and first.session_bus.returncode is not None
 
 
+def test_relaunch_runs_between_after_the_old_process_and_before_the_new(roots: list[Path], fake_bin: Path) -> None:
+    adapter = UpstreamVocabularyAdapter(fake_bin)
+    first = adapter.launch()
+    seen: list[int | None] = []
+    second = adapter.relaunch(first, between=lambda: seen.append(first.process.poll()))
+    try:
+        assert len(seen) == 1 and seen[0] is not None, "the old process had exited"
+        assert second.process is not first.process
+    finally:
+        adapter.stop(second)
+
+
 def test_failed_relaunch_stops_the_compositor(
     roots: list[Path], fake_bin: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:

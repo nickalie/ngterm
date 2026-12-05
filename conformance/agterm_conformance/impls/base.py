@@ -25,7 +25,7 @@ import sys
 import tempfile
 import threading
 import uuid
-from collections.abc import Iterable, Mapping, Sequence
+from collections.abc import Callable, Iterable, Mapping, Sequence
 from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any, ClassVar
@@ -813,12 +813,15 @@ class Adapter:
         """Wait until a `first_run` launch answers on its socket; a failure stops it and keeps its root."""
         return self._serving(instance, timeout)
 
-    def relaunch(self, instance: Instance, timeout: float = LAUNCH_TIMEOUT) -> Instance:
+    def relaunch(
+        self, instance: Instance, timeout: float = LAUNCH_TIMEOUT, between: Callable[[], None] | None = None
+    ) -> Instance:
         """Quit `instance` with SIGTERM, then start the binary again on the same root, env and state directory.
 
         Nothing is reaped and no leftover is checked in between: a Live daemon outliving the quit is what the next
-        launch adopts. A relaunch failing before the new process exists reports what the old one left instead.
-        The returned instance replaces `instance`; stop that one, never the old.
+        launch adopts. `between` runs once the old process is gone and before the new one starts, for what a test
+        does while no app runs. A relaunch failing before the new process exists reports what the old one left
+        instead. The returned instance replaces `instance`; stop that one, never the old.
         """
         command = self.instance_executable(instance.root)
         problem = _terminate_app(instance)
@@ -826,6 +829,8 @@ class Adapter:
         try:
             if problem is not None:
                 raise StopError(problem)
+            if between is not None:
+                between()
             check_launch_env(
                 instance.env,
                 instance.root,

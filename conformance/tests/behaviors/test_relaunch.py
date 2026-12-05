@@ -608,9 +608,9 @@ def _told(client, nonce, role, after=0):
 @pytest.mark.since("0.44.1")
 @pytest.mark.covers("behavior:restore.live-session-survives-relaunch")
 def test_a_live_pane_takes_back_after_a_relaunch_a_lead_another_attach_filled_without_use(launch):
-    """#1082: a pane that led saves its lead at quit. Another attach of its live session that did not claim fills the
-    lead the quit left free; the relaunched pane names the attach it led with and takes the lead back, since nobody
-    typed, pasted or clicked through that attach meanwhile."""
+    """#1082: a pane that led saves its lead at quit. While no app runs, an attach of its live session that does not
+    claim fills the lead the quit left free; the relaunched pane names the attach it led with and takes the lead back,
+    since nobody typed, pasted or clicked through that attach meanwhile."""
     ctl = launch(settings={"restoreMode": "live"})
     sid = _new(ctl)
     vocabulary = ctl.vocabulary
@@ -621,9 +621,22 @@ def test_a_live_pane_takes_back_after_a_relaunch_a_lead_another_attach_filled_wi
     nonce = uuid.uuid4().hex
     with vocabulary.leading_client(ctl.instance, endpoint, daemon, nonce=nonce, claim=False) as other:
         followed = _told(other, nonce, "follower")
-        ctl = launch.relaunch(ctl)
-        filled = _told(other, nonce, "leader", followed)
-        ctl.wait_mounted(sid, "left")
-        _left_lead(ctl, sid, "leader")
-        _told(other, nonce, "follower", filled)
+        filler = uuid.uuid4().hex
+        attached = []
+
+        def fill():
+            # the quit left the lead free: an attach without a claim fills it, as a session server fills a vacancy
+            # only at attach, and then sends nothing
+            _told(other, nonce, "unowned", followed)
+            attached.append(vocabulary.leading_client(ctl.instance, endpoint, daemon, nonce=filler, claim=False))
+            _told(attached[0], filler, "leader")
+
+        try:
+            ctl = launch.relaunch(ctl, between=fill)
+            ctl.wait_mounted(sid, "left")
+            _left_lead(ctl, sid, "leader")
+            _told(attached[0], filler, "follower")
+        finally:
+            for client in attached:
+                client.stop()
     assert_ok(ctl.request("session.close", sid))
