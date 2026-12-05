@@ -28,7 +28,7 @@ import uuid
 from collections.abc import Callable, Iterable, Mapping, Sequence
 from dataclasses import dataclass, field
 from pathlib import Path
-from typing import Any, ClassVar
+from typing import Any, ClassVar, NoReturn
 
 from agterm_conformance import clock, llvm_profiles, winproc
 from agterm_conformance.client import (
@@ -820,17 +820,22 @@ class Adapter:
 
         Nothing is reaped and no leftover is checked in between: a Live daemon outliving the quit is what the next
         launch adopts. `between` runs once the old process is gone and before the new one starts, for what a test
-        does while no app runs. A relaunch failing before the new process exists reports what the old one left
-        instead. The returned instance replaces `instance`; stop that one, never the old.
+        does while no app runs; when it raises, the new app still starts so that its own server reaps the live
+        sessions, is stopped, and the error of `between` is raised. A relaunch failing before the new process exists
+        reports what the old one left instead. The returned instance replaces `instance`; stop that one, never the old.
         """
         command = self.instance_executable(instance.root)
         problem = _terminate_app(instance)
         _release_app_id(instance.app_id)
+        failed: Exception | None = None
         try:
             if problem is not None:
                 raise StopError(problem)
             if between is not None:
-                between()
+                try:
+                    between()
+                except Exception as error:  # noqa: BLE001 - reaped through the next app, then raised
+                    failed = error
             check_launch_env(
                 instance.env,
                 instance.root,
@@ -852,6 +857,8 @@ class Adapter:
                 _assign(instance.job, process)
         except BaseException as error:
             _note_headless_stop(error, instance.compositor, instance.session_bus, instance.root, instance.ui)
+            if failed is not None:
+                error.add_note(f"`between` had failed first: {failed!r}")
             if (leftovers := _leftovers_error(instance.live_dir, vocabulary=instance.vocabulary)) is not None:
                 raise leftovers from error
             raise
@@ -874,7 +881,18 @@ class Adapter:
             launched=[*instance.launched, (process, winproc.creation_time(process.pid) if WINDOWS else None)],
             job=instance.job,
         )
+        if failed is not None:
+            self._reap_after_between(relaunched, failed, timeout)
         return self._serving(relaunched, timeout)
+
+    def _reap_after_between(self, instance: Instance, failed: Exception, timeout: float) -> NoReturn:
+        """Stops the app a relaunch started after its `between` raised `failed`, reaping the live sessions through
+        that app's own server, then raises `failed`; what the stop reports goes into its notes."""
+        try:
+            self.stop(self._serving(instance, timeout), cleanup=False)
+        except Exception as error:  # noqa: BLE001 - the error of `between` is the cause; the stop's goes with it
+            failed.add_note(f"stopping the relaunched app: {error}")
+        raise failed
 
     def launch_beside(self, instance: Instance, timeout: float = LAUNCH_TIMEOUT) -> Beside:
         """Run the binary once more on `instance`'s root and state directory, with an app id and a control socket of

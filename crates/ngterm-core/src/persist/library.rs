@@ -320,9 +320,9 @@ impl LibraryPersistence {
 
     // MARK: - Loading
 
-    /// Opens a closed window at runtime (upstream's `loadStore` from a window select or reveal): nothing armed, a
-    /// stale capture scrubbed from the file, and every session announced. False for an id with no window; true for
-    /// one already open. Commit afterwards.
+    /// Opens a closed window at runtime (upstream's `loadStore` from a window select or reveal): nothing executable
+    /// armed (its saved leads are, as at launch), a stale capture scrubbed from the file, and every session announced.
+    /// False for an id with no window; true for one already open. Commit afterwards.
     pub fn load_window(&mut self, library: &mut WindowLibrary, id: Uuid) -> bool {
         self.load_store(library, id, false)
     }

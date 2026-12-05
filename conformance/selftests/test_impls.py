@@ -667,16 +667,50 @@ def test_relaunch_keeps_the_compositor(roots: list[Path], fake_bin: Path) -> Non
     assert first.compositor.returncode is not None and first.session_bus.returncode is not None
 
 
-def test_relaunch_runs_between_after_the_old_process_and_before_the_new(roots: list[Path], fake_bin: Path) -> None:
+def test_relaunch_runs_between_after_the_old_process_and_before_the_new(
+    roots: list[Path], fake_bin: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
     adapter = UpstreamVocabularyAdapter(fake_bin)
     first = adapter.launch()
-    seen: list[int | None] = []
-    second = adapter.relaunch(first, between=lambda: seen.append(first.process.poll()))
+    events: list[str] = []
+    spawn = base._spawn
+
+    def recording(*args: Any) -> subprocess.Popen[bytes]:
+        events.append("spawn")
+        return spawn(*args)
+
+    def between() -> None:
+        events.append(f"between, old exited: {first.process.poll() is not None}")
+
+    monkeypatch.setattr(base, "_spawn", recording)
+    second = adapter.relaunch(first, between=between)
     try:
-        assert len(seen) == 1 and seen[0] is not None, "the old process had exited"
+        assert events == ["between, old exited: True", "spawn"]
         assert second.process is not first.process
     finally:
         adapter.stop(second)
+
+
+def test_a_failing_between_stops_the_relaunched_app_and_raises_its_own_error(
+    roots: list[Path], fake_bin: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    adapter = UpstreamVocabularyAdapter(fake_bin)
+    first = adapter.launch()
+    spawned: list[subprocess.Popen[bytes]] = []
+    spawn = base._spawn
+
+    def recording(*args: Any) -> subprocess.Popen[bytes]:
+        spawned.append(spawn(*args))
+        return spawned[-1]
+
+    def between() -> None:
+        raise AssertionError("the attach never led")
+
+    monkeypatch.setattr(base, "_spawn", recording)
+    with pytest.raises(AssertionError, match="the attach never led") as raised:
+        adapter.relaunch(first, between=between)
+    assert not getattr(raised.value, "__notes__", None), "the relaunched app stopped cleanly"
+    assert len(spawned) == 1 and spawned[0].returncode is not None
 
 
 def test_failed_relaunch_stops_the_compositor(

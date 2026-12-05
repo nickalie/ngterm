@@ -207,8 +207,9 @@ fn an_upstream_window_round_trips_through_the_model_losslessly() {
     let snapshot = PersistenceStore::new(&path).load_checked().unwrap();
     let mut store = ngterm_core::model::AppStore::new();
     store.restore(&snapshot, false);
-    assert_eq!(store.snapshot(), snapshot);
-    let resaved = json::to_foundation_pretty(&store.snapshot()).unwrap();
+    let saved = store.snapshot_with_leads(&std::collections::HashMap::new());
+    assert_eq!(saved, snapshot);
+    let resaved = json::to_foundation_pretty(&saved).unwrap();
     assert_eq!(resaved, fs::read(&path).unwrap());
 }
 

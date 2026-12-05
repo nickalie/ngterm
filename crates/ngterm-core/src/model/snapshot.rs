@@ -4,7 +4,8 @@
 //!
 //! `launch_restore` marks an app-bootstrap restore, the only path that arms anything executable: the captured
 //! foreground commands and the sticky `session.restore` override go to each pane's transient pending slots, which a
-//! snapshot never serializes. Every other rebuild (reopening a closed window mid-run) arms nothing.
+//! snapshot never serializes. Every other rebuild (reopening a closed window mid-run) arms nothing executable; its saved
+//! leads are armed as at launch.
 
 use std::collections::{BTreeMap, HashMap, HashSet};
 
@@ -26,6 +27,7 @@ impl AppStore {
     /// to attach again ([`super::saved_remote_rows`]), the focus set in tree order (both focus keys
     /// omitted while nothing is marked), the recency list and the flagged order (omitted while nothing is flagged)
     /// without the sessions left out.
+    #[cfg(test)]
     #[must_use]
     pub fn snapshot(&self) -> Snapshot {
         self.snapshot_with_leads(&HashMap::new())
@@ -232,19 +234,22 @@ pub fn workspace_snapshot(workspace: &Workspace) -> WorkspaceSnapshot {
 
 /// [`workspace_snapshot`] with each local session's [`SessionSnapshot::leads`] taken from `leads`.
 fn workspace_snapshot_with_leads(workspace: &Workspace, leads: &HashMap<Uuid, String>) -> WorkspaceSnapshot {
-    let mut snapshot = workspace_snapshot(workspace);
-    for (saved, session) in snapshot
-        .sessions
-        .iter_mut()
-        .zip(workspace.sessions.iter().filter(|session| session.is_persistable()))
-    {
-        saved.leads = session
-            .locally_managed_pane_identities()
-            .into_iter()
-            .filter_map(|pane| Some((pane, leads.get(&pane)?.clone())))
-            .collect();
+    WorkspaceSnapshot {
+        sessions: workspace
+            .sessions
+            .iter()
+            .filter(|session| session.is_persistable())
+            .map(|session| SessionSnapshot {
+                leads: session
+                    .locally_managed_pane_identities()
+                    .into_iter()
+                    .filter_map(|pane| Some((pane, leads.get(&pane)?.clone())))
+                    .collect(),
+                ..session_snapshot(session)
+            })
+            .collect(),
+        ..workspace_snapshot(workspace)
     }
-    snapshot
 }
 
 /// One session as persisted. The pending restore slots are never written; for a terminal session `isSplit` and

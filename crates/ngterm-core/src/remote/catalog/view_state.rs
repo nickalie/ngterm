@@ -143,6 +143,7 @@ impl RemoteWindowViewState {
 
     /// The view state of `store`'s rows (upstream's `capture`), keeping the views of the rows and workspaces its detach
     /// hides; a shown row whose view is the default is left out, and a hidden row keeps its view, defaults included.
+    #[cfg(test)]
     #[must_use]
     pub fn capture(store: &AppStore) -> Self {
         Self::capture_with_leads(store, &HashMap::new())
