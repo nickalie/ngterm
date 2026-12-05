@@ -25,7 +25,7 @@ use ngterm_core::{Core, LeadCover, PaneNotice};
 use crate::mute::color;
 use crate::split::Slot;
 
-/// What the cover asks for under its title while no takeover is on its way.
+/// What the cover asks for under its title while no takeover is on its way and the pane does not wait to reconnect.
 pub const TAKEOVER_HINT: &str = "Press any key or click to use it here";
 
 /// What one pane needs over its terminal now.
@@ -139,7 +139,8 @@ pub fn element(
     Some(root.into_any_element())
 }
 
-/// The hint under the cover's title: on a cover that takes clicks and keys, unless a takeover is on its way.
+/// The hint under the cover's title: on a cover that takes clicks and keys, unless a takeover is on its way or the
+/// pane waits to reconnect.
 fn hint(lead: &LeadCover, interactive: bool) -> Option<&'static str> {
     (interactive && lead.offers_takeover).then_some(TAKEOVER_HINT)
 }

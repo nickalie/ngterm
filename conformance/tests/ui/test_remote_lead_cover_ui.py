@@ -17,13 +17,14 @@ A slow link holds the reattach open while the test acts: the viewer's ssh holds 
 import os
 import re
 import shlex
+import time
 from contextlib import contextmanager
 
 import pytest
 from agterm_conformance.match import assert_ok, find_session, session_ids
 from agterm_conformance.plugin import Cli, Ctl
 from agterm_conformance.remote_origin import ssh_bound_request
-from agterm_conformance.wait import WaitTimeout, wait_until
+from agterm_conformance.wait import wait_until
 
 pytestmark = [
     pytest.mark.since("0.45.0"),
@@ -59,6 +60,17 @@ def _reconnect(viewer, local):
 def _words(ui, cover):
     """The cover's own words, its title and hint, without the reconnect panel under it."""
     return ui.find(cover).name or ""
+
+
+def _holds_reconnecting(ui, cover, duration):
+    """Fail at once when the cover goes away or stops reading Reconnecting within `duration`."""
+    deadline = time.monotonic() + duration
+    while time.monotonic() < deadline:
+        covers = ui.all(cover)
+        assert covers, "the cover went away during the reattach"
+        words = covers[0].name or ""
+        assert RECONNECTING in words, words
+        time.sleep(0.1)
 
 
 def _attach(remote_origin, viewer, name):
@@ -150,8 +162,7 @@ def test_a_reconnect_reads_reconnecting_and_a_take_during_it_leads_at_the_first_
                 assert "Taking over" not in words and HINT in words, words
                 _take(how, ui, cover, cli, local)
                 # the take waits for the first report of the attach under way: no claiming reattach ("Taking over…")
-                with pytest.raises(WaitTimeout):
-                    wait_until(lambda: RECONNECTING not in _words(ui, cover), timeout=TAKE_WINDOW)
+                _holds_reconnecting(ui, cover, TAKE_WINDOW)
 
             if how == "nothing":
                 remote_viewer.wait_tree(lambda tree: _lead(tree, local) == "follower", timeout=PROBE_TIMEOUT)
