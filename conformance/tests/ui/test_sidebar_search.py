@@ -264,9 +264,15 @@ def test_the_search_keeps_grouped_matches_opens_folds_and_narrows_the_other_filt
         for sid in flagged:
             assert_ok(ctl.request("session.flag", sid, mode="on"))
         assert_ok(ctl.request("sidebar.mode", mode="flagged"))
-        wait_until(lambda: any("ui-grp-kid-two" in row for row in _rows(ui)))
+
+        # the search already showed ui-grp-kid-two, so only the unflagged match leaving marks the flagged view
+        def flagged_view():
+            assert any("ui-grp-kid-two" in row for row in _rows(ui)), "a flagged match shows"
+            assert not kid_shown(), "an unflagged match stays out of the flagged view"
+            return True
+
+        wait_until(flagged_view)
         assert not any("ui-grp-other" in row for row in _rows(ui)), "the search narrows the flagged view"
-        assert not kid_shown(), "an unflagged match stays out of the flagged view"
     finally:
         ctl.request("sidebar.mode", mode="tree")
         ctl.request("session.flag", mode="clear")
