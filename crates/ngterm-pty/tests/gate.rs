@@ -5,7 +5,7 @@
 use std::path::Path;
 use std::time::{Duration, Instant};
 
-use ngterm_pty::{Command, Size, Spawned};
+use ngterm_pty::{Actor, ActorConfig, ActorHandle, Command, Master, Size, Spawned};
 
 type TestResult<T = ()> = Result<T, Box<dyn std::error::Error>>;
 
@@ -46,17 +46,31 @@ fn wait_for(marker: &Path) -> Option<String> {
     None
 }
 
+/// An actor that reads the terminal's output away, answering the cursor query a pseudoconsole asks before its child
+/// runs (`PSEUDOCONSOLE_INHERIT_CURSOR`).
+fn serve(master: Master) -> std::io::Result<ActorHandle> {
+    let on_read = Box::new(|bytes: &[u8]| {
+        if bytes.windows(4).any(|window| window == b"\x1b[6n") {
+            vec![b"\x1b[1;1R".to_vec()]
+        } else {
+            Vec::new()
+        }
+    });
+    Actor::spawn(ActorConfig::new("gate", master, on_read))
+}
+
 #[test]
 fn a_gated_child_runs_only_once_released() -> TestResult {
     let dir = tempfile::tempdir()?;
     let marker = dir.path().join("marker");
     let (Spawned { master, mut child }, gate) = ngterm_pty::spawn_gated(&marking(&marker), Size::cells(24, 80))?;
+    let terminal = serve(master)?;
     std::thread::sleep(HELD);
     assert!(!marker.exists(), "the child ran before its gate was released");
     gate.release()?;
     assert_eq!(wait_for(&marker).as_deref(), Some("ran"));
     child.wait()?;
-    drop(master);
+    terminal.child_exited();
     Ok(())
 }
 
