@@ -200,7 +200,7 @@ fn headless_tree_answer(origin: (Uuid, Uuid), split: bool) -> String {
 
 /// [`viewer_built`] attached from `host`, whose listing is `answer`.
 fn viewer_answered(host: &str, split: bool, setup: impl FnOnce(&mut Fixture), answer: TreeAnswer) -> Viewer {
-    viewer_placed(split, setup, answer, |fixture| {
+    viewer_placed(split, setup, answer, |fixture, _| {
         let response = attach(&mut fixture.core, Some(host), Some(ORIGIN_SESSION));
         super::answered_id(&response).unwrap_or_else(|| panic!("{response:?}"))
     })
@@ -208,12 +208,19 @@ fn viewer_answered(host: &str, split: bool, setup: impl FnOnce(&mut Fixture), an
 
 /// A viewer whose row is saved row `saved` of the fixture's workspace, attached again by the relaunch.
 pub(super) fn viewer_reattached(saved: impl FnOnce(Uuid) -> crate::persist::RemoteSessionSnapshot) -> Viewer {
+    viewer_reattached_from(|workspace, _| saved(workspace))
+}
+
+/// [`viewer_reattached`], `saved` also given the origin's pane identities, left and right.
+pub(super) fn viewer_reattached_from(
+    saved: impl FnOnce(Uuid, (Uuid, Uuid)) -> crate::persist::RemoteSessionSnapshot,
+) -> Viewer {
     viewer_placed(
         false,
         |_| {},
         tree_answer,
-        |fixture| {
-            let row = saved(fixture.workspace);
+        |fixture, origin| {
+            let row = saved(fixture.workspace, origin);
             let store = fixture.store_mut().unwrap();
             store.restore_saved_remote_rows(Some(std::slice::from_ref(&row)));
             fixture.core.reattach_saved_remotes();
@@ -240,7 +247,7 @@ fn viewer_placed(
     split: bool,
     setup: impl FnOnce(&mut Fixture),
     answer: TreeAnswer,
-    place: impl FnOnce(&mut Fixture) -> Uuid,
+    place: impl FnOnce(&mut Fixture, (Uuid, Uuid)) -> Uuid,
 ) -> Viewer {
     let mut fixture = Fixture::new(0);
     setup(&mut fixture);
@@ -260,7 +267,7 @@ fn viewer_placed(
     fixture.core.set_remote_runner(runner.clone());
     let transport = Rc::new(Transport::default());
     fixture.core.set_presentation_transport(transport.clone());
-    let session = place(&mut fixture);
+    let session = place(&mut fixture, origin);
     // the frontend mounts the replicas' terminals, each carrying its pane identity as its token
     let store = fixture.store_mut().unwrap();
     let found = store.session_mut(session).unwrap();

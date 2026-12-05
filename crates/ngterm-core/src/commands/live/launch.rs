@@ -114,11 +114,12 @@ impl Core {
 
     /// The disposition pane `identity` of a session spawns under (upstream's `ZmxLaunch.disposition` over
     /// `wrapsLocally` and `configuration`): ordinary outside a live request, wrapped when this launch runs live and the
-    /// pane is local and its configuration builds, else the fallback. A wrapped pane attaches without the claim: one
-    /// relaunched while another client leads its daemon comes back covered.
+    /// pane is local and its configuration builds, else the fallback. A wrapped pane attaches without the claim, so a
+    /// lead another client took and used stays theirs, but names the attach its restore saved, which the session server
+    /// lets it take back from a leader that only filled the vacancy. A fallback keeps that lead for the next Live attach.
     pub(crate) fn pane_disposition(&self, identity: Option<Uuid>, local: bool) -> Disposed {
         let decision = &self.restore.decision;
-        let attachment = LeadAttachment::new(false);
+        let attachment = LeadAttachment::reclaiming(identity.and_then(|pane| self.live.leads.pending_reclaim(pane)));
         let configuration = (decision.active == RestoreMode::Live && local)
             .then(|| self.wrap_configuration(identity?, Some(attachment.clone())))
             .flatten();

@@ -339,6 +339,16 @@ impl CatalogRun {
         self.actions.stop();
     }
 
+    /// The leads the window's view saved for its panes, by pane identity, while its first snapshot is reconciled; none
+    /// after it.
+    fn first_snapshot_reclaims(&self) -> HashMap<Uuid, String> {
+        let saved = self.view.sessions.values().flat_map(|session| &session.leads);
+        saved
+            .filter(|_| !self.window_view_applied)
+            .map(|(pane, lead)| (*pane, lead.clone()))
+            .collect()
+    }
+
     /// Ends the stream and every retry, and the window's shared connections with them: the window closed.
     fn close(&mut self, runner: &Arc<dyn RemoteCommandRunner>) {
         self.stop();
@@ -353,6 +363,9 @@ impl CatalogRun {
 struct RowCommands<'a> {
     host: &'a str,
     leads: Vec<(Uuid, LeadAttachment)>,
+    /// The leads the window saved, by pane identity, which an attach without the claim takes back: on the window's
+    /// first snapshot only, so a resnapshot or a reattached row never takes back a lead saved before the open.
+    reclaims: HashMap<Uuid, String>,
     /// `(pane, row)` of each running pane to take the lead of.
     running_claims: Vec<(Uuid, Uuid)>,
     pool: Option<&'a SshConnectionPool>,
@@ -369,7 +382,11 @@ impl CatalogRowCommands for RowCommands<'_> {
     /// Claims the lead only when the window owes it ([`LeadClaims`]): a remote window attaches again on every
     /// reconnect, and a claim each time would take the pane from another machine at every network blip.
     fn attach(&mut self, pane: &CatalogPane, claim: bool) -> String {
-        let lead = LeadAttachment::new(claim);
+        let lead = if claim {
+            LeadAttachment::new(true)
+        } else {
+            LeadAttachment::reclaiming(self.reclaims.get(&pane.identity).cloned())
+        };
         let path = self.channel(pane);
         let attach =
             ssh::pooled_attach_pane_command(self.host, &pane.endpoint, &pane.daemon, Some(&lead), path.as_deref());
@@ -626,6 +643,7 @@ impl Core {
         let desktop = run.stream.desktop_origin();
         let mut view = run.view.clone();
         view.collapsed_workspaces.extend(run.pending_collapse.iter().copied());
+        let reclaims = run.first_snapshot_reclaims();
         let Some(store) = self.library.store_mut(window) else {
             return;
         };
@@ -658,6 +676,7 @@ impl Core {
         let mut commands = RowCommands {
             host: &host,
             leads: Vec::new(),
+            reclaims,
             running_claims: Vec::new(),
             pool: pool.as_ref(),
         };
@@ -714,6 +733,7 @@ impl Core {
         let mut commands = RowCommands {
             host: &host,
             leads: Vec::new(),
+            reclaims: HashMap::new(),
             running_claims: Vec::new(),
             pool: pool.as_ref(),
         };
@@ -820,6 +840,7 @@ impl Core {
         let mut commands = RowCommands {
             host: &host,
             leads: Vec::new(),
+            reclaims: HashMap::new(),
             running_claims: Vec::new(),
             pool: pool.as_ref(),
         };

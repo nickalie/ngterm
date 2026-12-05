@@ -58,7 +58,7 @@ impl Core {
             return None;
         }
         let identity = saved.unwrap_or_else(Uuid::new_v4);
-        let attachment = LeadAttachment::new(false);
+        let attachment = LeadAttachment::reclaiming(self.live.leads.pending_reclaim(identity));
         let configuration = self.wrap_configuration(identity, Some(attachment.clone()))?;
         self.library.store_mut(window)?.record_live_scratch(session, identity);
         self.live.leads.begin(identity, attachment, false);

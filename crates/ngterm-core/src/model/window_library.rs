@@ -107,6 +107,8 @@ pub struct WindowLibrary {
     pub(super) remote_duplicates: HashMap<Uuid, Uuid>,
     /// Remote windows the user just opened, whose first rows take the lead.
     pub(super) remote_open_claims: std::collections::HashSet<Uuid>,
+    /// The lead each pane's save keeps, by pane identity, as the core last set them ([`WindowLibrary::set_saved_leads`]).
+    saved_leads: HashMap<Uuid, String>,
 }
 
 impl WindowLibrary {
@@ -167,6 +169,25 @@ impl WindowLibrary {
             store.default_shell_profile.clone_from(&profile);
         }
         self.default_shell_profile = profile;
+    }
+
+    /// Sets the leads the next saves keep: the core's view of every pane's lead, which a store does not hold.
+    pub(crate) fn set_saved_leads(&mut self, leads: HashMap<Uuid, String>) {
+        self.saved_leads = leads;
+    }
+
+    /// The leads the saves keep, by pane identity.
+    #[must_use]
+    pub(crate) fn saved_leads(&self) -> &HashMap<Uuid, String> {
+        &self.saved_leads
+    }
+
+    /// Takes the leads the open windows' restores read, for the core to arm.
+    pub(crate) fn take_restored_leads(&mut self) -> Vec<(Uuid, String)> {
+        self.stores
+            .values_mut()
+            .flat_map(|store| std::mem::take(&mut store.restored_leads))
+            .collect()
     }
 
     /// An empty library: no windows. A new window's first session starts in `home`.

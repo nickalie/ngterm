@@ -277,7 +277,12 @@ fn a_companion_promoted_on_its_origin_starts_from_an_empty_baseline() {
     let response = promote_attached(&mut rows, |_| {});
     assert!(response.ok, "{response:?}");
     assert_eq!(state(&rows), (true, 0));
-    let saved = rows.viewer.fixture.store().remote_sessions_snapshot().unwrap();
+    let saved = rows
+        .viewer
+        .fixture
+        .store()
+        .remote_sessions_snapshot(&std::collections::HashMap::new())
+        .unwrap();
     let row = saved.iter().find(|row| row.session_id == COMPANION_SESSION).unwrap();
     assert_eq!(
         row.companions_baselined,

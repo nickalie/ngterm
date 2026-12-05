@@ -44,6 +44,7 @@ fn core() -> (Core, Uuid, Uuid) {
 
 fn saved(host: &str, name: &str, workspace: Uuid) -> RemoteSessionSnapshot {
     RemoteSessionSnapshot {
+        leads: None,
         host: host.to_owned(),
         session_id: uuid::Uuid::new_v4().to_string(),
         name: name.to_owned(),
@@ -220,6 +221,7 @@ fn each_apps_saved_rows_are_listed_from_that_app_alone() {
     core.set_remote_runner(runner.clone());
     let ngterm = saved("studio", "one", workspace);
     let agterm = RemoteSessionSnapshot {
+        leads: None,
         peer: Some(RemotePeer::Agterm),
         ..saved("studio", "two", workspace)
     };
@@ -267,6 +269,7 @@ fn each_apps_dropped_rows_get_a_banner_of_their_own() {
     let (mut core, window, workspace) = core();
     let ngterm = saved("studio", "one", workspace);
     let agterm = RemoteSessionSnapshot {
+        leads: None,
         peer: Some(RemotePeer::Agterm),
         ..saved("studio", "two", workspace)
     };

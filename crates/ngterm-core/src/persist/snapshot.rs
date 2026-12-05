@@ -9,6 +9,7 @@
 //!
 //! The window index is decoded strictly, as upstream's synthesized `Codable`: any defect makes it count as absent.
 
+use std::collections::BTreeMap;
 use std::io;
 use std::path::{Path, PathBuf};
 
@@ -218,6 +219,10 @@ pub struct RemoteSessionSnapshot {
     /// (upstream's `AttachedSessionSnapshot.origin.endpoint`); absent in older snapshots, which then take no mark.
     #[serde(default, deserialize_with = "lossy", skip_serializing_if = "Option::is_none")]
     pub endpoint: Option<ngterm_proto::ControlLiveEndpoint>,
+    /// The nonce each pane's attach after a relaunch takes the lead back from, by the origin's live session name
+    /// (upstream's `AttachedOriginSnapshot.Pane.lead`); a pane that followed has none.
+    #[serde(default, deserialize_with = "lossy", skip_serializing_if = "Option::is_none")]
+    pub leads: Option<BTreeMap<String, String>>,
 }
 
 impl RemoteSessionSnapshot {
@@ -348,6 +353,15 @@ pub struct SessionSnapshot {
     #[serde(default, deserialize_with = "lossy", serialize_with = "upper::option")]
     #[serde(skip_serializing_if = "Option::is_none")]
     pub scratch_pane_identity: Option<Uuid>,
+    /// The nonce each Live pane's first attach after a restore takes the lead back from, by pane identity, written as
+    /// Swift writes a `[UUID: String]`; a pane that followed has none.
+    #[serde(
+        default,
+        skip_serializing_if = "BTreeMap::is_empty",
+        serialize_with = "super::pairs::serialize",
+        deserialize_with = "super::pairs::lossy"
+    )]
+    pub leads: BTreeMap<Uuid, String>,
 }
 
 /// A persisted session's content beside a terminal.
@@ -698,6 +712,7 @@ mod tests {
         assert_eq!(
             rows,
             [RemoteSessionSnapshot {
+                leads: None,
                 host: "studio".to_owned(),
                 session_id: "B1".to_owned(),
                 name: "build".to_owned(),
@@ -1021,6 +1036,30 @@ mod tests {
             serde_json::from_str(&format!(r#"{{"id":"{SESSION}","cwd":"/tmp","isSplit":true}}"#)).unwrap();
         assert!(legacy.has_any_split());
         assert_eq!((legacy.pane_identity, legacy.split_axis), (None, None));
+    }
+
+    /// Upstream's `SnapshotRoundTripTests` leads case: written as Swift writes a `[UUID: String]`, one array of
+    /// alternating ids and nonces, absent while no pane led; a value that does not decode drops the leads alone.
+    #[test]
+    fn a_sessions_leads_round_trip_as_swift_writes_them_and_decode_lossily() {
+        let pane = Uuid::parse_str("6F1C0D2E-0000-4000-8000-000000000001").unwrap();
+        let mut saved = SessionSnapshot::new(session(), "/a");
+        let bare = serde_json::to_value(&saved).unwrap();
+        assert!(bare.get("leads").is_none(), "{bare}");
+        saved.leads = std::collections::BTreeMap::from([(pane, "n1".to_owned())]);
+        let value = serde_json::to_value(&saved).unwrap();
+        assert_eq!(
+            value["leads"],
+            serde_json::json!(["6F1C0D2E-0000-4000-8000-000000000001", "n1"])
+        );
+        let again: SessionSnapshot = serde_json::from_str(&value.to_string()).unwrap();
+        assert_eq!(again.leads, saved.leads);
+
+        let mut broken = value;
+        broken["leads"] = serde_json::json!(["not an id", "n1"]);
+        let again: SessionSnapshot = serde_json::from_str(&broken.to_string()).unwrap();
+        assert!(again.leads.is_empty());
+        assert_eq!(again.cwd, "/a", "the rest decodes");
     }
 
     #[test]

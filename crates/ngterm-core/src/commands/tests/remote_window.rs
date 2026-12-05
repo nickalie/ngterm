@@ -1358,6 +1358,9 @@ mod detach;
 #[path = "remote_window_history.rs"]
 mod history;
 
+#[path = "remote_window_leads.rs"]
+mod leads;
+
 #[path = "remote_window_menu.rs"]
 mod menu;
 

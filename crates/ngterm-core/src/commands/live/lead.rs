@@ -21,19 +21,51 @@ pub(crate) struct LeadBook {
     states: HashMap<Uuid, LeadState>,
     /// Panes whose attach started without the claim this machine owes them; the first role report takes it.
     claims: HashSet<Uuid>,
+    /// The saved leads a restore armed, by pane identity, until that pane's next attach begins (upstream's
+    /// `pendingReclaims`).
+    pending_reclaims: HashMap<Uuid, String>,
 }
 
 impl LeadBook {
     /// Starts a new attachment of `pane`, forgetting what the previous one reported; `reattaching` covers it until its
     /// first report.
     pub(crate) fn begin(&mut self, pane: Uuid, attachment: LeadAttachment, reattaching: bool) {
+        self.pending_reclaims.remove(&pane);
         self.states.insert(pane, LeadState::new(attachment, reattaching));
     }
 
-    /// Forgets `pane`'s state; whether it had any.
+    /// Forgets `pane`'s state and armed lead; whether it had a state.
     pub(crate) fn forget(&mut self, pane: Uuid) -> bool {
         self.claims.remove(&pane);
+        self.pending_reclaims.remove(&pane);
         self.states.remove(&pane).is_some()
+    }
+
+    /// Stages saved leads, by pane identity, for each pane's first attach after a restore.
+    pub(crate) fn arm(&mut self, leads: impl IntoIterator<Item = (Uuid, String)>) {
+        self.pending_reclaims.extend(leads);
+    }
+
+    /// The saved lead `pane`'s next attach takes back; that attach's [`LeadBook::begin`] drops it.
+    #[must_use]
+    pub(crate) fn pending_reclaim(&self, pane: Uuid) -> Option<String> {
+        self.pending_reclaims.get(&pane).cloned()
+    }
+
+    /// What a save keeps for `pane` (upstream's `savedLead`): its attachment's [`LeadState::reclaim_after_drop`], else
+    /// the armed lead of a pane not attached since the restore, else `parked`, the lead a pane waiting to reconnect
+    /// takes back.
+    #[must_use]
+    pub(crate) fn saved_lead(&self, pane: Uuid, parked: Option<&str>) -> Option<String> {
+        if let Some(state) = self.states.get(&pane) {
+            return state.reclaim_after_drop();
+        }
+        self.pending_reclaim(pane).or_else(|| parked.map(str::to_owned))
+    }
+
+    /// Every pane this book knows a state or an armed lead of.
+    pub(crate) fn panes(&self) -> impl Iterator<Item = Uuid> + '_ {
+        self.states.keys().chain(self.pending_reclaims.keys()).copied()
     }
 
     /// Makes `pane`'s next role report take the lead unless it already leads (upstream's `claimOnReport`).
@@ -398,5 +430,41 @@ mod tests {
         book.forget(pane);
         assert_eq!(book.role(pane), None);
         assert_eq!(book.apply(pane, &notice(&second.nonce, LeadRole::Follower, 3)), None);
+    }
+
+    // upstream's ZmxLeadTests savedLead, arm and pendingReclaim cases
+
+    #[test]
+    fn a_saved_lead_is_the_attachments_then_the_armed_one_then_the_parked_one() {
+        let (attached, armed, parked) = (Uuid::new_v4(), Uuid::new_v4(), Uuid::new_v4());
+        let mut book = LeadBook::default();
+        let led = LeadAttachment::new(false);
+        book.begin(attached, led.clone(), false);
+        book.arm([(attached, "old".to_owned()), (armed, "n1".to_owned())]);
+        book.apply(attached, &notice(&led.nonce, LeadRole::Leader, 1));
+        assert_eq!(book.saved_lead(attached, Some("p")), Some(led.nonce.clone()));
+        book.apply(attached, &notice(&led.nonce, LeadRole::Follower, 2));
+        assert_eq!(
+            book.saved_lead(attached, Some("p")),
+            None,
+            "a follower saves nothing, whatever is armed"
+        );
+
+        assert_eq!(book.saved_lead(armed, Some("p")).as_deref(), Some("n1"));
+        assert_eq!(book.saved_lead(parked, Some("p")).as_deref(), Some("p"));
+        assert_eq!(book.saved_lead(parked, None), None);
+    }
+
+    #[test]
+    fn an_armed_lead_lasts_until_the_panes_next_attach_or_its_end() {
+        let (pane, ended) = (Uuid::new_v4(), Uuid::new_v4());
+        let mut book = LeadBook::default();
+        book.arm([(pane, "n1".to_owned()), (ended, "n2".to_owned())]);
+        assert_eq!(book.pending_reclaim(pane).as_deref(), Some("n1"));
+        book.begin(pane, LeadAttachment::reclaiming(book.pending_reclaim(pane)), false);
+        assert_eq!(book.pending_reclaim(pane), None);
+        assert_eq!(book.saved_lead(pane, None).as_deref(), Some("n1"), "taking it back");
+        book.forget(ended);
+        assert_eq!(book.pending_reclaim(ended), None);
     }
 }

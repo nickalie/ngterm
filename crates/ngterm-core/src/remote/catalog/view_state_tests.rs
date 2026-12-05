@@ -282,3 +282,30 @@ fn an_older_view_state_file_decodes_with_no_focus_filter_or_flagged_order() {
     let written = serde_json::to_value(&state).unwrap();
     assert_eq!(written["workspaceFilter"], serde_json::json!(false));
 }
+
+/// Upstream's `RemoteWindowViewState` leads case: a shown row keeps the lead its primary and its split pane hold, as
+/// Swift writes a `[UUID: String]`, and a row whose only view is a lead is still saved.
+#[test]
+fn a_rows_view_keeps_the_leads_its_panes_hold() {
+    let (store, id) = split_store();
+    let session = store.session(id).unwrap();
+    let (primary, split) = (session.pane_identity, session.split_pane_identity.unwrap());
+    let leads = std::collections::HashMap::from([(primary, "n1".to_owned()), (Uuid::new_v4(), "other".to_owned())]);
+    let state = RemoteWindowViewState::capture_with_leads(&store, &leads);
+    let view = state.sessions.get(&id).expect("a view holding only a lead");
+    assert_eq!(view.leads, [(primary, "n1".to_owned())].into());
+    let written = serde_json::to_value(view).unwrap();
+    assert_eq!(
+        written["leads"],
+        serde_json::json!([primary.to_string().to_uppercase(), "n1"])
+    );
+    let both = std::collections::HashMap::from([(primary, "n1".to_owned()), (split, "n2".to_owned())]);
+    let state = RemoteWindowViewState::capture_with_leads(&store, &both);
+    assert_eq!(state.sessions[&id].leads.len(), 2);
+    assert!(
+        RemoteWindowViewState::capture(&store)
+            .sessions
+            .get(&id)
+            .is_none_or(|view| view.leads.is_empty())
+    );
+}

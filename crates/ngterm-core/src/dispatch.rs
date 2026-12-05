@@ -294,6 +294,7 @@ impl Core {
             catalog: crate::catalog::CatalogRuntime::default(),
             pending_close_journal: None,
         };
+        core.arm_restored_leads();
         core.sync_session_naming();
         core.sync_store_settings();
         core.seed_fresh_shell_profiles();
@@ -481,6 +482,7 @@ impl Core {
             store.ensure_root();
             self.library.open_window(id, store);
         }
+        self.arm_restored_leads();
         // the rows it held that were attached from other machines
         self.reattach_saved_remotes();
     }
@@ -491,6 +493,7 @@ impl Core {
     pub fn close_window(&mut self, id: Uuid) {
         self.captures_on_window_close(id);
         self.settle_dropped_operations();
+        self.refresh_saved_leads();
         match self.persistence.as_mut() {
             Some(persistence) => persistence.close_window(&mut self.library, id),
             None => self.library.close_window(id),
@@ -505,6 +508,7 @@ impl Core {
     /// kept in memory only, with nothing to write.
     pub(crate) fn save_window_checked(&mut self, id: Uuid) -> bool {
         self.settle_dropped_operations();
+        self.refresh_saved_leads();
         match self.persistence.as_mut() {
             Some(persistence) => persistence.save_window(&self.library, id),
             None => true,
@@ -682,6 +686,7 @@ impl Core {
         self.end_presentations();
         self.settle_palette();
         let pane_focused = self.observe_pane_focus();
+        self.refresh_saved_leads();
         let (events, debounced, pending_closes, finalized) = if let Some(persistence) = self.persistence.as_mut() {
             let commit = persistence.commit(&mut self.library);
             (
@@ -700,6 +705,7 @@ impl Core {
             )
         };
         self.finalize_panes(finalized);
+        self.end_released_waits();
         self.sync_agent_records();
         let rows = crate::remote::row_changes(&events);
         let tree_changed = self.events.record(events);
@@ -776,6 +782,7 @@ impl Core {
     /// A debounced save's quiet window elapsed: write it unless a later save superseded it.
     pub fn fire_debounced(&mut self, save: DebouncedSave) {
         self.settle_dropped_operations();
+        self.refresh_saved_leads();
         if let Some(persistence) = self.persistence.as_mut() {
             persistence.fire_debounced(&self.library, save);
         }

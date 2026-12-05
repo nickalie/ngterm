@@ -254,7 +254,7 @@ impl Core {
         (window, destination): (Uuid, &Destination),
         select: bool,
     ) -> Outcome {
-        let prepared = match self.prepare_attach(remote, remote_tree, host, select, true)? {
+        let prepared = match self.prepare_attach(remote, remote_tree, host, select, RowLead::Claim)? {
             Prepared::Shown(result) => return Ok(*result),
             Prepared::New(prepared) => prepared,
         };
@@ -329,20 +329,19 @@ impl Core {
         host: &str,
         placement: Placement,
     ) -> Outcome {
-        self.attach_remote_session_with(remote, remote_tree, host, placement, true)
+        self.attach_remote_session_with(remote, remote_tree, host, placement, RowLead::Claim)
     }
 
-    /// [`Core::attach_remote_session`]; `claim_lead` is the user asking for the session here, while a row its origin's
-    /// membership brought in takes no lead.
+    /// [`Core::attach_remote_session`] taking the lead as `lead` says.
     pub(crate) fn attach_remote_session_with(
         &mut self,
         remote: &ControlRemoteSession,
         remote_tree: &ControlRemoteTree,
         host: &str,
         placement: Placement,
-        claim_lead: bool,
+        lead: RowLead<'_>,
     ) -> Outcome {
-        match self.prepare_attach(remote, remote_tree, host, placement.select, claim_lead)? {
+        match self.prepare_attach(remote, remote_tree, host, placement.select, lead)? {
             Prepared::Shown(result) => Ok(*result),
             Prepared::New(prepared) => self.create_attached_row(remote, remote_tree, host, *prepared, placement),
         }
@@ -356,14 +355,17 @@ impl Core {
         remote_tree: &ControlRemoteTree,
         host: &str,
         select: bool,
-        claim_lead: bool,
+        lead: RowLead<'_>,
     ) -> Result<Prepared, ControlError> {
         if let Some(&row) = self.rows_attached_from(host, &remote_tree.endpoint).get(&remote.id) {
             return Ok(Prepared::Shown(Box::new(self.reuse_attached_row(row, select))));
         }
         let (left, right) = panes_by_role(remote)
             .ok_or_else(|| ControlError::rejected(format!("{host} reported panes ngterm cannot address")))?;
-        let leads = (LeadAttachment::new(claim_lead), LeadAttachment::new(claim_lead));
+        let leads = (
+            lead.attachment(&left),
+            lead.attachment(right.as_deref().unwrap_or_default()),
+        );
         let command =
             |daemon: &str, lead: &LeadAttachment| attach_pane_command(host, &remote_tree.endpoint, daemon, Some(lead));
         let unaddressable = || ControlError::rejected(format!("{host} reported a session ngterm cannot address"));
@@ -533,6 +535,26 @@ fn install_panes(
 }
 
 // MARK: - File ▸ Attach Remote
+
+/// How an attached row's panes take the lead.
+#[derive(Debug, Clone, Copy)]
+pub(crate) enum RowLead<'a> {
+    /// The user asked for the session here: its panes claim the lead.
+    Claim,
+    /// No claim (a row its origin's membership brought in, or one a relaunch attaches again), each pane taking back
+    /// the lead saved for its origin's live session, by name, from a leader that only filled the vacancy.
+    Reclaim(Option<&'a std::collections::BTreeMap<String, String>>),
+}
+
+impl RowLead<'_> {
+    /// The attachment of the pane on the origin's live session `daemon`.
+    fn attachment(self, daemon: &str) -> LeadAttachment {
+        match self {
+            Self::Claim => LeadAttachment::new(true),
+            Self::Reclaim(saved) => LeadAttachment::reclaiming(saved.and_then(|saved| saved.get(daemon)).cloned()),
+        }
+    }
+}
 
 /// Where one Attach Remote is.
 #[derive(Debug)]

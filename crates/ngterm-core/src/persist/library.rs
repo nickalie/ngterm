@@ -538,7 +538,8 @@ impl LibraryPersistence {
             if !store.catalog_mirrored {
                 return Some(true);
             }
-            let saved = RemoteWindowViewState::capture(store).save(&self.remote_view_path(id));
+            let saved = RemoteWindowViewState::capture_with_leads(store, library.saved_leads())
+                .save(&self.remote_view_path(id));
             if let Err(error) = &saved {
                 tracing::warn!(%error, window = %id, "saving a remote window's view state failed");
             } else if self.index_unsaved {
@@ -546,7 +547,10 @@ impl LibraryPersistence {
             }
             return Some(saved.is_ok());
         }
-        match self.window_store(id).save(&store.snapshot()) {
+        match self
+            .window_store(id)
+            .save(&store.snapshot_with_leads(library.saved_leads()))
+        {
             Ok(()) => {
                 if self.index_unsaved {
                     self.save_index(library);
@@ -789,6 +793,7 @@ mod tests {
         let live = endpoint("/tmp/ngterm-live-a");
         let row = |host: &str, at: Option<ngterm_proto::ControlLiveEndpoint>, followed: Option<Vec<String>>| {
             super::super::snapshot::RemoteSessionSnapshot {
+                leads: None,
                 host: host.to_owned(),
                 session_id: "0a0b0c0d-0000-0000-0000-00000000000a".to_owned(),
                 name: "build".to_owned(),

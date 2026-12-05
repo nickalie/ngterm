@@ -19,7 +19,7 @@ use std::time::Instant;
 use ngterm_proto::{ControlLiveEndpoint, ControlRemoteTree};
 use uuid::Uuid;
 
-use super::attach::Placement;
+use super::attach::{Placement, RowLead};
 use super::companions::{PageAttach, PageHandover, PageSpot};
 use super::frames::{self, CompanionMemberKind, PresentationCompanionMember, PresentationCompanions};
 use super::origin_replies::{PAUSE, READY_BUDGET, read_peer_tree};
@@ -630,7 +630,9 @@ impl Core {
         let Some(placement) = self.follow_placement(row, attempt) else {
             return FollowOutcome::Dropped;
         };
-        if let Err(error) = self.attach_remote_session_with(remote, tree, &attempt.key.host, placement, false) {
+        if let Err(error) =
+            self.attach_remote_session_with(remote, tree, &attempt.key.host, placement, RowLead::Reclaim(None))
+        {
             tracing::warn!(child = attempt.child, host = attempt.key.host, %error, "a followed companion was not attached");
         }
         FollowOutcome::Handled

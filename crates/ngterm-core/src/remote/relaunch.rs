@@ -15,7 +15,7 @@ use std::time::Instant;
 use ngterm_proto::ControlRemoteTree;
 use uuid::Uuid;
 
-use super::attach::Placement;
+use super::attach::{Placement, RowLead};
 use super::frames;
 use super::origin_replies::read_peer_tree;
 use super::peer::RemotePeer;
@@ -272,7 +272,9 @@ impl Core {
         let Some(remote) = remote else {
             return Reattached::Gone;
         };
-        let result = match self.attach_remote_session(remote, tree, &row.host, placement) {
+        // without a claim, so a lead someone used while this machine was away stays theirs
+        let lead = RowLead::Reclaim(row.leads.as_ref());
+        let result = match self.attach_remote_session_with(remote, tree, &row.host, placement, lead) {
             Ok(result) => result,
             Err(error) => return Reattached::Failed(format!("{}: {error}", row.name)),
         };

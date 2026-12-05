@@ -2046,6 +2046,7 @@ fn saved_row(
     order: usize,
 ) -> crate::persist::RemoteSessionSnapshot {
     crate::persist::RemoteSessionSnapshot {
+        leads: None,
         host: host.to_owned(),
         session_id: Uuid::from_u128(number).to_string().to_uppercase(),
         name: name.to_owned(),

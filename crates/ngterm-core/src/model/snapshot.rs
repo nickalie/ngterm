@@ -6,7 +6,7 @@
 //! foreground commands and the sticky `session.restore` override go to each pane's transient pending slots, which a
 //! snapshot never serializes. Every other rebuild (reopening a closed window mid-run) arms nothing.
 
-use std::collections::HashSet;
+use std::collections::{BTreeMap, HashMap, HashSet};
 
 use uuid::Uuid;
 
@@ -28,7 +28,18 @@ impl AppStore {
     /// without the sessions left out.
     #[must_use]
     pub fn snapshot(&self) -> Snapshot {
-        let workspaces: Vec<WorkspaceSnapshot> = self.workspaces.iter().map(workspace_snapshot).collect();
+        self.snapshot_with_leads(&HashMap::new())
+    }
+
+    /// [`AppStore::snapshot`] keeping the lead each pane holds, by pane identity (upstream's `savedLeads`): a local
+    /// session's Live panes under its `leads`, an attached row's under its origin's live session names.
+    #[must_use]
+    pub fn snapshot_with_leads(&self, leads: &HashMap<Uuid, String>) -> Snapshot {
+        let workspaces: Vec<WorkspaceSnapshot> = self
+            .workspaces
+            .iter()
+            .map(|workspace| workspace_snapshot_with_leads(workspace, leads))
+            .collect();
         let focus_ids: Vec<Uuid> = self
             .workspaces
             .iter()
@@ -61,7 +72,7 @@ impl AppStore {
             focus_enabled: self.focus.enabled.then_some(true),
             session_recency: Some(recency),
             flagged_order: (!flagged_order.is_empty()).then_some(flagged_order),
-            remote_sessions: self.remote_sessions_snapshot(),
+            remote_sessions: self.remote_sessions_snapshot(leads),
             ..Snapshot::default()
         }
     }
@@ -101,6 +112,13 @@ impl AppStore {
             session.teardown_surfaces();
         }
         self.workspaces = restored_workspaces(snapshot, launch_restore, &self.home);
+        // here and not in `session_from_snapshot`, which also rebuilds Recent Closed rows whose daemons were ended
+        self.restored_leads = snapshot
+            .workspaces
+            .iter()
+            .flat_map(|workspace| &workspace.sessions)
+            .flat_map(|session| session.leads.iter().map(|(pane, lead)| (*pane, lead.clone())))
+            .collect();
         self.restore_saved_remote_rows(snapshot.remote_sessions.as_deref());
         self.sidebar.width = clamp_sidebar_width(snapshot.sidebar_width.unwrap_or(SIDEBAR_WIDTH_DEFAULT));
         self.sidebar.visible = snapshot.sidebar_visible.unwrap_or(true);
@@ -212,6 +230,23 @@ pub fn workspace_snapshot(workspace: &Workspace) -> WorkspaceSnapshot {
     }
 }
 
+/// [`workspace_snapshot`] with each local session's [`SessionSnapshot::leads`] taken from `leads`.
+fn workspace_snapshot_with_leads(workspace: &Workspace, leads: &HashMap<Uuid, String>) -> WorkspaceSnapshot {
+    let mut snapshot = workspace_snapshot(workspace);
+    for (saved, session) in snapshot
+        .sessions
+        .iter_mut()
+        .zip(workspace.sessions.iter().filter(|session| session.is_persistable()))
+    {
+        saved.leads = session
+            .locally_managed_pane_identities()
+            .into_iter()
+            .filter_map(|pane| Some((pane, leads.get(&pane)?.clone())))
+            .collect();
+    }
+    snapshot
+}
+
 /// One session as persisted. The pending restore slots are never written; for a terminal session `isSplit` and
 /// `flagged` always are, the split fields only while a split exists, the hold flags only when set. A page session
 /// writes its row fields and its page and no pane fields ([`page_session_snapshot`]).
@@ -258,6 +293,7 @@ pub fn session_snapshot(session: &Session) -> SessionSnapshot {
         content: None,
         ended: session.ended.then_some(true),
         scratch_pane_identity: session.live_scratch_identity,
+        leads: BTreeMap::new(),
     }
 }
 

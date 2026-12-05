@@ -216,7 +216,11 @@ fn a_member_closed_here_stays_closed_and_the_handled_set_is_saved_with_the_row()
         rows_showing(&viewer, CHILD).is_empty(),
         "a closed member is not attached again"
     );
-    let saved = viewer.fixture.store().remote_sessions_snapshot().unwrap();
+    let saved = viewer
+        .fixture
+        .store()
+        .remote_sessions_snapshot(&std::collections::HashMap::new())
+        .unwrap();
     let row = saved.iter().find(|row| row.session_id == ORIGIN_SESSION).unwrap();
     assert_eq!(row.companions_baselined, Some(true));
     assert!(
@@ -432,6 +436,7 @@ fn a_followed_member_is_marked_in_a_closed_windows_file_for_the_same_origin_only
     let mut elsewhere = live.clone();
     elsewhere.socket_directory = "/tmp/ngterm-live-other".to_owned();
     let row = |endpoint| crate::persist::RemoteSessionSnapshot {
+        leads: None,
         host: "origin".to_owned(),
         session_id: ORIGIN_SESSION.to_lowercase(),
         name: "build".to_owned(),
@@ -612,6 +617,7 @@ fn origin_endpoint() -> ngterm_proto::ControlLiveEndpoint {
 #[test]
 fn a_reattached_row_keeps_its_handled_set_and_follows_a_member_new_since() {
     let mut viewer = super::viewer::viewer_reattached(|workspace| crate::persist::RemoteSessionSnapshot {
+        leads: None,
         host: "origin".to_owned(),
         session_id: ORIGIN_SESSION.to_owned(),
         name: "build".to_owned(),
@@ -653,6 +659,7 @@ fn a_mark_reaches_a_copy_held_by_an_undoable_close_and_a_saved_row_of_an_open_wi
     let mut viewer = following(&[]);
     let workspace = viewer.fixture.workspace;
     let saved = |session: &str| crate::persist::RemoteSessionSnapshot {
+        leads: None,
         host: "origin".to_owned(),
         session_id: session.to_owned(),
         name: "build".to_owned(),

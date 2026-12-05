@@ -85,6 +85,76 @@ pub(crate) mod upper {
     }
 }
 
+/// A map by id as Swift's `JSONEncoder` writes a `[UUID: Value]`: one `[id, value, id, value, …]` array. An object keyed
+/// by id reads too, as earlier builds wrote a remote window's views.
+pub(crate) mod pairs {
+    use std::collections::BTreeMap;
+
+    use serde::de::Error as _;
+    use serde::ser::SerializeSeq;
+    use serde::{Deserialize, Deserializer, Serializer};
+    use serde_json::Value;
+    use uuid::Uuid;
+
+    use serde::Serialize;
+    use serde::de::DeserializeOwned;
+
+    use crate::pane_env::uuid_string;
+
+    pub(crate) fn serialize<S: Serializer, V: Serialize>(
+        map: &BTreeMap<Uuid, V>,
+        serializer: S,
+    ) -> Result<S::Ok, S::Error> {
+        let mut seq = serializer.serialize_seq(Some(map.len() * 2))?;
+        for (id, value) in map {
+            seq.serialize_element(&uuid_string(*id))?;
+            seq.serialize_element(value)?;
+        }
+        seq.end()
+    }
+
+    #[derive(Deserialize)]
+    #[serde(untagged)]
+    enum Shape {
+        Pairs(Vec<Value>),
+        Keyed(BTreeMap<Uuid, Value>),
+    }
+
+    pub(crate) fn deserialize<'de, D: Deserializer<'de>, V: DeserializeOwned>(
+        deserializer: D,
+    ) -> Result<BTreeMap<Uuid, V>, D::Error> {
+        let items = match Shape::deserialize(deserializer)? {
+            Shape::Keyed(map) => {
+                return map
+                    .into_iter()
+                    .map(|(id, value)| V::deserialize(value).map(|value| (id, value)).map_err(D::Error::custom))
+                    .collect();
+            }
+            Shape::Pairs(items) => items,
+        };
+        if items.len() % 2 != 0 {
+            return Err(D::Error::custom("an id without a value"));
+        }
+        items
+            .chunks(2)
+            .map(|pair| {
+                let id = Uuid::deserialize(&pair[0]).map_err(D::Error::custom)?;
+                let value = V::deserialize(&pair[1]).map_err(D::Error::custom)?;
+                Ok((id, value))
+            })
+            .collect()
+    }
+
+    /// [`deserialize`] LOSSILY, as [`super::lossy`]: a value that does not decode reads as empty.
+    pub(crate) fn lossy<'de, D: Deserializer<'de>, V: DeserializeOwned>(
+        deserializer: D,
+    ) -> Result<BTreeMap<Uuid, V>, D::Error> {
+        let raw = Box::<serde_json::value::RawValue>::deserialize(deserializer)?;
+        let mut decoder = serde_json::Deserializer::from_str(raw.get());
+        Ok(deserialize(&mut decoder).unwrap_or_default())
+    }
+}
+
 /// Parses a window file's stem as `UUID(uuidString:)` does: the 36-character hyphenated form, either case.
 #[must_use]
 pub fn parse_uuid_string(text: &str) -> Option<uuid::Uuid> {

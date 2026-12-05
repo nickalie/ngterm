@@ -208,6 +208,7 @@ impl Core {
     /// Writes every open window and the index; whether all landed. A full write that landed ends each table's wait
     /// for its windows.
     pub(crate) fn save_windows(&mut self) -> bool {
+        self.refresh_saved_leads();
         let windows = self
             .persistence
             .as_mut()

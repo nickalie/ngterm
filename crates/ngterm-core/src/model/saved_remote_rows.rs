@@ -7,7 +7,7 @@
 //! the remote rows after that one: an index would count rows a restore never brings back (pages, other remote rows)
 //! and shift whenever another saved row is dropped.
 
-use std::collections::{HashMap, HashSet};
+use std::collections::{BTreeMap, HashMap, HashSet};
 
 use uuid::Uuid;
 
@@ -26,11 +26,11 @@ impl AppStore {
     /// What the snapshot writes: the attached terminal rows in tree order, then the saved rows still waiting whose
     /// workspace is still here and that no attached row shows. `None` when there is neither, so a window with no
     /// remote row writes what it did before.
-    pub(crate) fn remote_sessions_snapshot(&self) -> Option<Vec<RemoteSessionSnapshot>> {
+    pub(crate) fn remote_sessions_snapshot(&self, leads: &HashMap<Uuid, String>) -> Option<Vec<RemoteSessionSnapshot>> {
         let mut rows: Vec<RemoteSessionSnapshot> = self
             .workspaces
             .iter()
-            .flat_map(|workspace| self.attached_rows(workspace))
+            .flat_map(|workspace| self.attached_rows(workspace, leads))
             .collect();
         let attached: HashSet<(String, String)> = rows.iter().map(saved_key).collect();
         rows.extend(
@@ -127,7 +127,7 @@ impl AppStore {
     /// `workspace`'s attached terminal rows that can be attached again, as saved rows: a page row is its origin's to
     /// show and comes back with it, and a row without its origin cannot be attached again. A row attached again from
     /// a saved one keeps its saved order while it still follows the same local row.
-    fn attached_rows(&self, workspace: &Workspace) -> Vec<RemoteSessionSnapshot> {
+    fn attached_rows(&self, workspace: &Workspace, leads: &HashMap<Uuid, String>) -> Vec<RemoteSessionSnapshot> {
         let parents: HashMap<Uuid, &str> = workspace
             .sessions
             .iter()
@@ -177,10 +177,23 @@ impl AppStore {
                     .is_some_and(|state| state.companions_baselined)
                     .then_some(true),
                 endpoint: Some(origin.endpoint.clone()),
+                leads: attached_leads(row, leads),
             });
         }
         rows
     }
+}
+
+/// The leads `leads` holds for `row`'s panes, by the origin's live session behind each; `None` for none.
+fn attached_leads(row: &Session, leads: &HashMap<Uuid, String>) -> Option<BTreeMap<String, String>> {
+    let saved: BTreeMap<String, String> = row
+        .remote_presentation()?
+        .binding
+        .daemons_by_pane()
+        .iter()
+        .filter_map(|(pane, daemon)| Some((daemon.clone(), leads.get(pane)?.clone())))
+        .collect();
+    (!saved.is_empty()).then_some(saved)
 }
 
 /// A terminal row's origin and the origin's id of its session; `None` for a local row, a page or a row bound without
@@ -208,6 +221,7 @@ mod tests {
 
     fn saved(session: &str, workspace: Uuid, after: Option<Uuid>, order: usize) -> RemoteSessionSnapshot {
         RemoteSessionSnapshot {
+            leads: None,
             host: "studio".to_owned(),
             session_id: session.to_owned(),
             name: session.to_lowercase(),
@@ -245,7 +259,10 @@ mod tests {
         ]));
         assert_eq!(saved_ids(store.saved_remote_rows()), ["A", "B", "C"]);
         assert_eq!(
-            store.remote_sessions_snapshot().as_deref().map(saved_ids),
+            store
+                .remote_sessions_snapshot(&std::collections::HashMap::new())
+                .as_deref()
+                .map(saved_ids),
             Some(vec!["A", "B"]),
             "a row whose workspace is gone is not written"
         );
@@ -254,7 +271,7 @@ mod tests {
         assert!(!store.forget_saved_remote_row("other", "B"));
         store.forget_saved_remote_row("studio", "B");
         store.forget_saved_remote_row("studio", "C");
-        assert_eq!(store.remote_sessions_snapshot(), None);
+        assert_eq!(store.remote_sessions_snapshot(&std::collections::HashMap::new()), None);
     }
 
     #[test]

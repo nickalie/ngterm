@@ -91,7 +91,9 @@ Linux build unless it names another OS.
 - Another extension beyond upstream: attached rows come back after a relaunch. Each window's file lists them, and the
   next launch lists each machine once and attaches every row it still offers where it stood; a machine that does not
   answer is listed again on the reconnect schedule for up to a week, a session gone there is dropped silently, and
-  one that cannot be attached is named in a banner (`crates/ngterm-core/src/remote/relaunch.rs`).
+  one that cannot be attached is named in a banner (`crates/ngterm-core/src/remote/relaunch.rs`). A row attaches
+  again without the lead claim, and each pane names the lead it saved, by the origin's live session, so it takes back
+  a lead that another attach filled and did not use, as upstream's attached rows do (#1082).
 - Another extension beyond upstream, which forgets it: a split's focused pane survives a relaunch (`splitFocused` in
   the session snapshot), so a hidden split shows the same pane after a relaunch. A hidden split's focused pane gets
   its terminal at once and shows, also on a `session.focus` to a pane that has no terminal yet, where upstream keeps

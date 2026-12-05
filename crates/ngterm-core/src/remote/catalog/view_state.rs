@@ -5,7 +5,7 @@
 //! The sessions themselves are the server's and are never saved here, nor is the info line, which is runtime-only
 //! everywhere; the state is saved per window, in `remote/<id>.view.json` under the state directory.
 
-use std::collections::{BTreeMap, HashSet};
+use std::collections::{BTreeMap, HashMap, HashSet};
 use std::path::Path;
 
 use serde::{Deserialize, Serialize};
@@ -29,7 +29,7 @@ pub struct SessionView {
     pub background: Option<BackgroundWatermark>,
     /// The left and right overrides by pane identity, so each follows its terminal through a swap or a promotion on
     /// the server; the scratch's is never kept, as on a local row.
-    #[serde(default, skip_serializing_if = "BTreeMap::is_empty", with = "pairs")]
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty", with = "crate::persist::pairs")]
     pub pane_backgrounds: BTreeMap<Uuid, BackgroundWatermark>,
     /// Set when the row folds its companions.
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -37,6 +37,9 @@ pub struct SessionView {
     /// This machine's own context, never the one mirrored from the server.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub context: Option<String>,
+    /// The nonce the window's first attach of each pane takes the lead back from, by pane identity.
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty", with = "crate::persist::pairs")]
+    pub leads: BTreeMap<Uuid, String>,
 }
 
 impl SessionView {
@@ -60,6 +63,7 @@ impl SessionView {
                 .collect(),
             collapsed: (!session.companion.expanded).then_some(true),
             context: session.context.clone(),
+            leads: BTreeMap::new(),
         }
     }
 
@@ -102,7 +106,7 @@ pub struct RemoteWindowViewState {
     #[serde(default, serialize_with = "upper::slice")]
     pub collapsed_workspaces: Vec<Uuid>,
     /// Written as Swift's `JSONEncoder` writes a `[UUID: SessionView]`: one array of alternating ids and views.
-    #[serde(default, with = "pairs")]
+    #[serde(default, with = "crate::persist::pairs")]
     pub sessions: BTreeMap<Uuid, SessionView>,
     /// Hidden here and left running on the server.
     #[serde(default, serialize_with = "upper::slice")]
@@ -141,6 +145,13 @@ impl RemoteWindowViewState {
     /// hides; a shown row whose view is the default is left out, and a hidden row keeps its view, defaults included.
     #[must_use]
     pub fn capture(store: &AppStore) -> Self {
+        Self::capture_with_leads(store, &HashMap::new())
+    }
+
+    /// [`RemoteWindowViewState::capture`] keeping the lead each shown row's primary and split pane holds, from `leads`
+    /// by pane identity.
+    #[must_use]
+    pub fn capture_with_leads(store: &AppStore, leads: &HashMap<Uuid, String>) -> Self {
         let mut hidden_collapsed: Vec<Uuid> = store
             .catalog_hidden_collapsed
             .iter()
@@ -171,7 +182,12 @@ impl RemoteWindowViewState {
             flagged_order: store.flagged_order().to_vec(),
         };
         for session in store.sessions() {
-            let view = SessionView::of(session);
+            let mut view = SessionView::of(session);
+            let split = session.split_pane_identity.filter(|_| session.split.exists);
+            view.leads = std::iter::once(session.pane_identity)
+                .chain(split)
+                .filter_map(|pane| Some((pane, leads.get(&pane)?.clone())))
+                .collect();
             if !view.is_empty() {
                 state.sessions.insert(session.id(), view);
             }
@@ -199,67 +215,6 @@ impl RemoteWindowViewState {
             .collect();
         store.restore_flagged_order(Some(&self.flagged_order), parked);
         store.reselect_if_selection_hidden();
-    }
-}
-
-/// The alternating `[id, view, id, view, …]` array of upstream's file; an object keyed by id reads too, as earlier
-/// builds wrote it.
-mod pairs {
-    use std::collections::BTreeMap;
-
-    use serde::de::Error as _;
-    use serde::ser::SerializeSeq;
-    use serde::{Deserialize, Deserializer, Serializer};
-    use serde_json::Value;
-    use uuid::Uuid;
-
-    use serde::Serialize;
-    use serde::de::DeserializeOwned;
-
-    use crate::pane_env::uuid_string;
-
-    pub(super) fn serialize<S: Serializer, V: Serialize>(
-        map: &BTreeMap<Uuid, V>,
-        serializer: S,
-    ) -> Result<S::Ok, S::Error> {
-        let mut seq = serializer.serialize_seq(Some(map.len() * 2))?;
-        for (id, view) in map {
-            seq.serialize_element(&uuid_string(*id))?;
-            seq.serialize_element(view)?;
-        }
-        seq.end()
-    }
-
-    #[derive(Deserialize)]
-    #[serde(untagged)]
-    enum Shape {
-        Pairs(Vec<Value>),
-        Keyed(BTreeMap<Uuid, Value>),
-    }
-
-    pub(super) fn deserialize<'de, D: Deserializer<'de>, V: DeserializeOwned>(
-        deserializer: D,
-    ) -> Result<BTreeMap<Uuid, V>, D::Error> {
-        let items = match Shape::deserialize(deserializer)? {
-            Shape::Keyed(map) => {
-                return map
-                    .into_iter()
-                    .map(|(id, value)| V::deserialize(value).map(|view| (id, view)).map_err(D::Error::custom))
-                    .collect();
-            }
-            Shape::Pairs(items) => items,
-        };
-        if items.len() % 2 != 0 {
-            return Err(D::Error::custom("an id without a view"));
-        }
-        items
-            .chunks(2)
-            .map(|pair| {
-                let id = Uuid::deserialize(&pair[0]).map_err(D::Error::custom)?;
-                let view = V::deserialize(&pair[1]).map_err(D::Error::custom)?;
-                Ok((id, view))
-            })
-            .collect()
     }
 }
 

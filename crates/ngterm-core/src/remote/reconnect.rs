@@ -232,6 +232,24 @@ impl ReconnectBook {
         self.entries.remove(&pane);
         self.resumed.remove(&pane);
     }
+
+    /// Ends the wait of every pane of a session `ended` holds.
+    pub fn cancel_sessions(&mut self, ended: impl Fn(Uuid) -> bool) {
+        let panes: Vec<Uuid> = self
+            .entries
+            .iter()
+            .filter(|(_, entry)| ended(entry.session))
+            .map(|(pane, _)| *pane)
+            .collect();
+        for pane in panes {
+            self.cancel(pane);
+        }
+    }
+
+    /// Every waiting pane.
+    pub fn panes(&self) -> impl Iterator<Item = Uuid> + '_ {
+        self.entries.keys().copied()
+    }
 }
 
 /// Decides when a network report retries the remote links (upstream's `RemoteLinkObserver.pathChanged`): the first
