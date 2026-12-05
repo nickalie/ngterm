@@ -234,6 +234,15 @@ fn a_respawned_primary_keeps_its_token_but_needs_a_fresh_terminal() {
     assert_eq!(role(&core, session, &split), None);
 }
 
+// the core refuses `session.paste` on a headless origin, so no surface of it ever starts one
+fn assert_runs_no_paste(surface: &mut HeadlessSurface) {
+    assert_eq!(surface.paste_clipboard(), None);
+    assert_eq!(
+        surface.paste_outcome(0),
+        PasteOutcome::Refused("session not realized".to_owned())
+    );
+}
+
 #[test]
 fn an_unstarted_surface_refuses_io_and_reports_no_terminal_geometry() {
     let panes = Panes::new(environment(), Arc::new(|_, _| {}));
@@ -251,6 +260,7 @@ fn an_unstarted_surface_refuses_io_and_reports_no_terminal_geometry() {
     assert_eq!(surface.foreground_pid(), None);
     assert_eq!(surface.font_size(), None);
     assert_eq!(surface.cell_size(), None);
+    assert_runs_no_paste(&mut surface);
     surface.promote_to_primary();
     Box::new(surface).teardown();
 }
@@ -339,6 +349,7 @@ fn a_real_terminal_accepts_keys_bindings_and_reads_the_programs_output() {
     wait_surface(&surface, "GOT:gamma", &wake);
     assert!(surface.binding_action("copy_to_clipboard"));
     assert!(surface.binding_action("invalid-coverage-action"));
+    assert_runs_no_paste(&mut surface);
     assert!(surface.read_text(TextScope::Screen).unwrap().contains("GOT:gamma"));
     Box::new(surface).teardown();
     assert!(cell.pane.borrow().is_none());

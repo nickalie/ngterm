@@ -258,6 +258,7 @@ def test_the_search_keeps_grouped_matches_opens_folds_and_narrows_the_other_filt
         assert "ui-grp-ws-one" not in workspaces(), "the focus filter still hides the workspace it leaves out"
         assert_ok(ctl.request("workspace.filter", mode="off"))
         assert_ok(ctl.request("workspace.focus", two, mode="off"))
+        wait_until(kid_shown)
 
         flagged = [s["id"] for s in ctl.tree()["tree"]["workspaces"] for s in s.get("sessions", [])
                    if s["name"] in ("ui-grp-other", "ui-grp-kid-two")]
@@ -265,7 +266,7 @@ def test_the_search_keeps_grouped_matches_opens_folds_and_narrows_the_other_filt
             assert_ok(ctl.request("session.flag", sid, mode="on"))
         assert_ok(ctl.request("sidebar.mode", mode="flagged"))
 
-        # the search already showed ui-grp-kid-two, so only the unflagged match leaving marks the flagged view
+        # the unfiltered search shows both matches, so only the unflagged match leaving marks the flagged view
         def flagged_view():
             assert any("ui-grp-kid-two" in row for row in _rows(ui)), "a flagged match shows"
             assert not kid_shown(), "an unflagged match stays out of the flagged view"

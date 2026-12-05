@@ -832,7 +832,7 @@ impl Core {
         self.begin_plain(request)
     }
 
-    /// [`Core::begin`] past the window refusal and the operation receipts.
+    /// [`Core::begin`] past the headless refusal and the operation receipts.
     pub(crate) fn begin_plain(&mut self, request: &Request) -> Dispatched {
         // a page companion refuses the terminal commands before any of them runs
         if let Some(refusal) = commands::companion_page::refusal(self, request) {

@@ -346,12 +346,19 @@ fn text_refuses_as_upstream() {
 // MARK: - selection
 
 #[test]
-fn a_headless_origin_refuses_a_panes_clipboard_commands_by_name_and_runs_none() {
+fn a_headless_origin_refuses_a_panes_selection_and_clipboard_commands_by_name_and_runs_none() {
     let (mut fixture, id, probe) = fixture_with_terminal();
     fixture.core.set_presenter_only();
     let target = wire(id);
     probe.set_lines(["one"]);
-    for cmd in [SessionCmd::Copy, SessionCmd::Paste, SessionCmd::SelectAll] {
+    for cmd in [
+        SessionCmd::Copy,
+        SessionCmd::Paste,
+        SessionCmd::SelectAll,
+        SessionCmd::Search,
+        SessionCmd::OverlayCopy,
+        SessionCmd::OverlayText,
+    ] {
         assert_eq!(
             fixture.session(cmd, Some(&target), args(|_| {})),
             failure(&format!(
