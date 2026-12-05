@@ -9,6 +9,7 @@ import sys
 
 import pytest
 from agterm_conformance.ghostty_config import configured
+from agterm_conformance.kitty_clipboard import PASTE_CHORD, PASTE_SELECTION
 from agterm_conformance.match import assert_ok, find_session
 from agterm_conformance.plugin import Ctl
 from agterm_conformance.remote_origin import ssh_bound_request
@@ -39,7 +40,6 @@ os.write(1, b"\x1b[?1000h\x1b[?1006h" + b"reporting\r\n")
 while data := os.read(0, 4096):
     os.write(1, repr(data).encode() + b"\r\n")
 """
-PASTE_CHORD = "ctrl+shift+k"
 USES = [
     "keys",
     pytest.param(
@@ -130,7 +130,7 @@ def _use_on_the_origin(ui, origin, sid, pane, how, tmp_path):
         ui.press("return")
         origin.wait_text(sid, "used-on-the-origin", **target)
     elif how == "paste":
-        with configured(origin, f"clipboard-write = allow\nkeybind = {PASTE_CHORD}=paste_from_selection\n"):
+        with configured(origin, "clipboard-write = allow\n" + PASTE_SELECTION):
             writer = _program(tmp_path, "selection_writer.py", SELECTION_WRITER)
             assert_ok(origin.request("session.type", sid, text=writer, **target))
             origin.wait_text(sid, "written", **target)
