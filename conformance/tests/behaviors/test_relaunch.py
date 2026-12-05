@@ -18,7 +18,7 @@ from agterm_conformance.match import (
     session_ids,
     workspaces,
 )
-from agterm_conformance.wait import MOUNTED_FIELD
+from agterm_conformance.wait import MOUNTED_FIELD, wait_until
 
 WINDOWS = sys.platform == "win32"
 WINDOWS_SHELLS = pytest.mark.requires(
@@ -584,3 +584,46 @@ def test_a_hidden_split_shows_the_same_pane_after_a_relaunch_and_a_restart(launc
     assert_ok(ctl.request("session.restart", sid, paneID=pane_id, command=RESTART_COMMAND))
     ctl.wait_tree(lambda tree: program_argv(find_session(tree, sid).get("foreground")) == RESTART_ARGV)
     assert _shown_panes(ctl, sid) == before
+
+
+def _left_lead(ctl, sid, role):
+    def leads(tree):
+        left = next(s for s in find_session(tree, sid)["surfaces"] if s["kind"] == "left")
+        assert left.get("lead") == role, f"lead {left.get('lead')!r}"
+        return True
+
+    leads.__qualname__ = f"left pane of {sid} reading lead {role}"
+    ctl.wait_tree(leads)
+
+
+def _told(client, nonce, role, after=0):
+    """`client`, attached under `nonce`, wrote the role title reporting `role` past offset `after` of its output; the
+    offset past that report."""
+    report = f"role;{nonce}:{role}:"
+    wait_until(lambda: report in client.output()[after:], timeout=20)
+    return client.output().index(report, after) + len(report)
+
+
+@LIVE_IN_ANY_SHELL
+@pytest.mark.since("0.44.1")
+@pytest.mark.covers("behavior:restore.live-session-survives-relaunch")
+def test_a_live_pane_takes_back_after_a_relaunch_a_lead_another_attach_filled_without_use(launch):
+    """#1082: a pane that led saves its lead at quit. Another attach of its live session that did not claim fills the
+    lead the quit left free; the relaunched pane names the attach it led with and takes the lead back, since nobody
+    typed, pasted or clicked through that attach meanwhile."""
+    ctl = launch(settings={"restoreMode": "live"})
+    sid = _new(ctl)
+    vocabulary = ctl.vocabulary
+    ctl.wait_tree(lambda tree: find_session(tree, sid).get(vocabulary.backed_key) is True)
+    _left_lead(ctl, sid, "leader")
+    endpoint = assert_ok(ctl.request(vocabulary.command("live.tree")))["remote"]["endpoint"]
+    daemon = _live_rows(ctl, sid)["left"]["daemon"]
+    nonce = uuid.uuid4().hex
+    with vocabulary.leading_client(ctl.instance, endpoint, daemon, nonce=nonce, claim=False) as other:
+        followed = _told(other, nonce, "follower")
+        ctl = launch.relaunch(ctl)
+        filled = _told(other, nonce, "leader", followed)
+        ctl.wait_mounted(sid, "left")
+        _left_lead(ctl, sid, "leader")
+        _told(other, nonce, "follower", filled)
+    assert_ok(ctl.request("session.close", sid))
