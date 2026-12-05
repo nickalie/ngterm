@@ -1080,7 +1080,7 @@ fn a_live_pane_typed_into_after_filling_a_free_lead_keeps_it_from_a_reconnect() 
     let origin = live.pane(&live.configuration_for(identity, lead("n2", false, None))?)?;
     wait_events(&origin, |events| reported(events, "n2", "leader"));
     wait_frame(&origin, prompt_painted);
-    assert!(origin.type_text("echo used-on-origin\n")?);
+    assert!(origin.type_text("echo used-on-origin\r")?);
     wait_frame(&origin, |frame| {
         frame.lines().iter().any(|line| line.trim_end() == "used-on-origin")
     });
