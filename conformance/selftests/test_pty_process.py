@@ -37,3 +37,11 @@ def test_pty_process_stop_kills_a_program_that_ignores_sigterm(tmp_path: Path) -
     process.stop(timeout=0.5)
     assert process.process.returncode == -9
     process.stop()
+
+
+def test_pty_process_sends_what_a_person_types_to_the_program(tmp_path: Path) -> None:
+    program = _script(tmp_path, "stty -echo; echo ready; read line; echo \"read $line\"; exec cat\n")
+    with PtyProcess([str(program)], {"PATH": "/usr/bin:/bin"}) as process:
+        _printed(process, "ready")
+        process.send(b"typed\r")
+        _printed(process, "read typed")

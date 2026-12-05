@@ -40,6 +40,12 @@ class PipedProcess:
         with self._lock:
             return self._output.decode(errors="replace")
 
+    def send(self, data: bytes) -> None:
+        """Writes `data` to the program's input."""
+        assert self.process.stdin is not None
+        self.process.stdin.write(data)
+        self.process.stdin.flush()
+
     def stop(self, timeout: float = STOP_TIMEOUT) -> None:
         """Closes the program's input and waits for it to exit; ends it if it does not."""
         if self.process.stdin is not None and not self.process.stdin.closed:

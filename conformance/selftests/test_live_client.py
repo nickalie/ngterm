@@ -74,9 +74,7 @@ def test_leading_client_refuses_a_relative_executable(instance: SimpleNamespace)
 
 def test_piped_process_echoes_its_input_and_exits_on_its_own_when_stopped() -> None:
     process = PipedProcess(["cat"], {"PATH": os.environ["PATH"]})
-    assert process.process.stdin is not None
-    process.process.stdin.write(b"hello pipe\n")
-    process.process.stdin.flush()
+    process.send(b"hello pipe\n")
     _printed(process, "hello pipe")
     process.stop()
     assert process.process.returncode == 0

@@ -54,6 +54,11 @@ class PtyProcess:
         with self._lock:
             return self._output.decode(errors="replace")
 
+    def send(self, data: bytes) -> None:
+        """Writes `data` to the program's terminal, as a person typing at it does."""
+        assert self._master is not None, "the process has stopped"
+        os.write(self._master, data)
+
     def stop(self, timeout: float = STOP_TIMEOUT) -> None:
         """SIGTERM this program's own pid, SIGKILL it if it ignores that, then close the pty."""
         if self.process.poll() is None:

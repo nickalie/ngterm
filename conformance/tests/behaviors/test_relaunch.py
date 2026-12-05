@@ -6,9 +6,11 @@ import os
 import re
 import shutil
 import sys
+import time
 import uuid
 
 import pytest
+from agterm_conformance import clock
 from agterm_conformance.match import (
     assert_absent,
     assert_error,
@@ -586,14 +588,17 @@ def test_a_hidden_split_shows_the_same_pane_after_a_relaunch_and_a_restart(launc
     assert _shown_panes(ctl, sid) == before
 
 
-def _left_lead(ctl, sid, role):
+def _pane_lead(ctl, sid, pane, role, window=None):
     def leads(tree):
-        left = next(s for s in find_session(tree, sid)["surfaces"] if s["kind"] == "left")
-        assert left.get("lead") == role, f"lead {left.get('lead')!r}"
+        surface = next(s for s in find_session(tree, sid)["surfaces"] if s["kind"] == pane)
+        assert surface.get("lead") == role, f"lead {surface.get('lead')!r}"
         return True
 
-    leads.__qualname__ = f"left pane of {sid} reading lead {role}"
-    ctl.wait_tree(leads)
+    leads.__qualname__ = f"{pane} pane of {sid} reading lead {role}"
+    if window is None:
+        ctl.wait_tree(leads)
+    else:
+        wait_until(lambda: leads(assert_ok(ctl.request("tree", window=window))))
 
 
 def _told(client, nonce, role, after=0):
@@ -604,39 +609,192 @@ def _told(client, nonce, role, after=0):
     return client.output().index(report, after) + len(report)
 
 
+def _last_role(client, nonce):
+    output = client.output()
+    return max(("leader", "follower", "unowned"), key=lambda role: output.rfind(f"role;{nonce}:{role}:"))
+
+
+# A program that turns on mouse reports (SGR) and prints each input it reads raw, so a key, a paste or a mouse press
+# shows as it was sent.
+INPUT_PROBE = r"""
+import os, tty
+tty.setraw(0)
+os.write(1, b"\x1b[?1000h\x1b[?1006h" + b"reporting\r\n")
+while data := os.read(0, 4096):
+    os.write(1, repr(data).encode() + b"\r\n")
+"""
+# What a person at the other attach sends, and what the probe prints for it.
+USES = {
+    "keys": (b"k", "b'k'"),
+    "paste": (b"\x1b[200~pasted\x1b[201~", "200~pasted"),
+    "click": (b"\x1b[<0;3;3M", "[<0;3;3M"),
+}
+PANES = pytest.mark.parametrize("pane", ["left", "right", "scratch"])
+POSIX_PROBE = pytest.mark.requires("posix-command-line", reason="the input probe runs on a POSIX terminal")
+
+
+def _pane_args(pane):
+    return {} if pane == "left" else {"pane": pane}
+
+
+def _led(ctl, pane, tmp_path=None):
+    """A Live session whose `pane` (shown: a hidden split or scratch builds no terminal) leads; with `tmp_path` the
+    pane runs the input probe."""
+    sid = _new(ctl)
+    if pane == "right":
+        assert_ok(ctl.request("session.split", sid, mode="on"))
+    elif pane == "scratch":
+        assert_ok(ctl.request("session.scratch", sid, mode="on"))
+    ctl.wait_mounted(sid, pane)
+    wait_until(lambda: pane in _live_rows(ctl, sid))
+    _pane_lead(ctl, sid, pane, "leader")
+    if tmp_path is not None:
+        probe = tmp_path / "input_probe.py"
+        probe.write_text(INPUT_PROBE, encoding="utf-8")
+        assert_ok(ctl.request("session.type", sid, text=f"{sys.executable} -I {probe}\n", **_pane_args(pane)))
+        ctl.wait_text(sid, "reporting", **_pane_args(pane))
+    return sid
+
+
+class _Filler:
+    """Another attach of `pane`'s live session watching it from the start; `fill` waits until the pane's own client
+    left the lead free, attaches one more client without a claim, which fills it, and sends what `use` names."""
+
+    def __init__(self, ctl, sid, pane):
+        self.vocabulary, self.instance = ctl.vocabulary, ctl.instance
+        self.endpoint = assert_ok(ctl.request(ctl.vocabulary.command("live.tree")))["remote"]["endpoint"]
+        self.daemon = _live_rows(ctl, sid)[pane]["daemon"]
+        self.nonce = uuid.uuid4().hex
+        self.watcher = self._attach(self.nonce)
+        self.followed = _told(self.watcher, self.nonce, "follower")
+        self.filler = None
+        self.filler_nonce = uuid.uuid4().hex
+
+    def _attach(self, nonce):
+        return self.vocabulary.leading_client(self.instance, self.endpoint, self.daemon, nonce=nonce, claim=False)
+
+    def fill(self, use=None):
+        _told(self.watcher, self.nonce, "unowned", self.followed)
+        self.filler = self._attach(self.filler_nonce)
+        _told(self.filler, self.filler_nonce, "leader")
+        if use is not None:
+            data, shown = USES[use]
+            self.filler.send(data)
+            wait_until(lambda: shown in self.filler.output(), timeout=20)
+
+    def stop(self):
+        for client in (self.filler, self.watcher):
+            if client is not None:
+                client.stop()
+
+
+def _shown(ctl, sid, pane, window=None):
+    """A relaunch brings a scratch back hidden: show it again."""
+    if pane == "scratch":
+        assert_ok(ctl.request("session.scratch", sid, mode="on", **({"window": window} if window else {})))
+    if window is None:
+        ctl.wait_mounted(sid, pane)
+
+
+def _stays_follower(ctl, sid, pane, window=None):
+    """The pane follows, and stays so. A reopened window's pane shows the lead it held before the close until its
+    attach reports, so the wait is for the follower role, not for the first role read."""
+
+    def role():
+        tree = assert_ok(ctl.request("tree", window=window)) if window else ctl.tree()
+        surface = next(s for s in find_session(tree, sid)["surfaces"] if s["kind"] == pane)
+        return surface.get("lead") if surface.get("lead") in ("leader", "follower") else None
+
+    wait_until(lambda: role() == "follower", timeout=30)
+    deadline = clock.monotonic() + SETTLE
+    while clock.monotonic() < deadline:
+        assert role() in ("follower", None), "the pane took the lead"
+        time.sleep(0.25)
+
+
+# How long a lead that must not move is watched.
+SETTLE = 5.0
+
+
 @LIVE_IN_ANY_SHELL
+@PANES
 @pytest.mark.since("0.44.1")
-@pytest.mark.covers("behavior:restore.live-session-survives-relaunch")
-def test_a_live_pane_takes_back_after_a_relaunch_a_lead_another_attach_filled_without_use(launch):
+@pytest.mark.covers("behavior:restore.live-session-survives-relaunch", "session.split", "session.scratch")
+def test_a_live_pane_takes_back_after_a_relaunch_a_lead_another_attach_filled_without_use(launch, pane):
     """#1082: a pane that led saves its lead at quit. While no app runs, an attach of its live session that does not
     claim fills the lead the quit left free; the relaunched pane names the attach it led with and takes the lead back,
     since nobody typed, pasted or clicked through that attach meanwhile."""
     ctl = launch(settings={"restoreMode": "live"})
-    sid = _new(ctl)
-    vocabulary = ctl.vocabulary
-    ctl.wait_tree(lambda tree: find_session(tree, sid).get(vocabulary.backed_key) is True)
-    _left_lead(ctl, sid, "leader")
-    endpoint = assert_ok(ctl.request(vocabulary.command("live.tree")))["remote"]["endpoint"]
-    daemon = _live_rows(ctl, sid)["left"]["daemon"]
-    nonce = uuid.uuid4().hex
-    with vocabulary.leading_client(ctl.instance, endpoint, daemon, nonce=nonce, claim=False) as other:
-        followed = _told(other, nonce, "follower")
-        filler = uuid.uuid4().hex
-        attached = []
-
-        def fill():
-            # the quit left the lead free: an attach without a claim fills it, as a session server fills a vacancy
-            # only at attach, and then sends nothing
-            _told(other, nonce, "unowned", followed)
-            attached.append(vocabulary.leading_client(ctl.instance, endpoint, daemon, nonce=filler, claim=False))
-            _told(attached[0], filler, "leader")
-
-        try:
-            ctl = launch.relaunch(ctl, between=fill)
-            ctl.wait_mounted(sid, "left")
-            _left_lead(ctl, sid, "leader")
-            _told(attached[0], filler, "follower")
-        finally:
-            for client in attached:
-                client.stop()
+    sid = _led(ctl, pane)
+    other = _Filler(ctl, sid, pane)
+    try:
+        # the quit left the lead free: an attach without a claim fills it, as a session server fills a vacancy only at
+        # attach, and then sends nothing
+        ctl = launch.relaunch(ctl, between=other.fill)
+        _shown(ctl, sid, pane)
+        _pane_lead(ctl, sid, pane, "leader")
+        _told(other.filler, other.filler_nonce, "follower")
+    finally:
+        other.stop()
     assert_ok(ctl.request("session.close", sid))
+
+
+@LIVE_IN_ANY_SHELL
+@POSIX_PROBE
+@PANES
+@pytest.mark.parametrize("use", list(USES))
+@pytest.mark.since("0.44.1")
+@pytest.mark.covers("behavior:restore.live-session-survives-relaunch", "session.split", "session.scratch")
+def test_a_live_pane_stays_covered_after_a_relaunch_when_the_attach_that_filled_its_lead_was_used(
+    launch, pane, use, tmp_path
+):
+    """#1082: a key, a paste or a mouse press through the attach that filled the lead keeps the lead there; the
+    relaunched pane follows."""
+    ctl = launch(settings={"restoreMode": "live"})
+    sid = _led(ctl, pane, tmp_path)
+    other = _Filler(ctl, sid, pane)
+    try:
+        ctl = launch.relaunch(ctl, between=lambda: other.fill(use))
+        _shown(ctl, sid, pane)
+        _stays_follower(ctl, sid, pane)
+        assert _last_role(other.filler, other.filler_nonce) == "leader"
+    finally:
+        other.stop()
+    assert_ok(ctl.request("session.close", sid))
+
+
+def _window_open(ctl, window):
+    return next(w for w in assert_ok(ctl.request("window.list"))["windows"] if w["id"] == window)["open"]
+
+
+@LIVE_IN_ANY_SHELL
+@POSIX_PROBE
+@PANES
+@pytest.mark.parametrize("use", [None, "keys"])
+@pytest.mark.since("0.44.1")
+@pytest.mark.covers("behavior:restore.live-session-survives-relaunch", "window.close", "window.select")
+def test_a_live_pane_in_a_reopened_window_takes_back_its_lead_unless_the_filling_attach_was_used(
+    launch, pane, use, tmp_path
+):
+    """#1082: a closed window saves each pane's lead as a quit does, and its reopen takes it back from an attach that
+    filled it unused; one used keeps it."""
+    ctl = launch(settings={"restoreMode": "live"})
+    first = assert_ok(ctl.request("window.list"))["windows"][0]["id"]
+    sid = _led(ctl, pane, tmp_path)
+    other = _Filler(ctl, sid, pane)
+    try:
+        assert_ok(ctl.request("window.new", name="kept open"))
+        assert_ok(ctl.request("window.close", first))
+        wait_until(lambda: not _window_open(ctl, first))
+        other.fill(use)
+        assert_ok(ctl.request("window.select", first))
+        wait_until(lambda: _window_open(ctl, first))
+        _shown(ctl, sid, pane, window=first)
+        if use is None:
+            _pane_lead(ctl, sid, pane, "leader", window=first)
+            _told(other.filler, other.filler_nonce, "follower")
+        else:
+            _stays_follower(ctl, sid, pane, window=first)
+            assert _last_role(other.filler, other.filler_nonce) == "leader"
+    finally:
+        other.stop()
