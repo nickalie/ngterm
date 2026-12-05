@@ -1997,15 +1997,18 @@ mod tests {
             hold: Some(bound),
         };
         let mut config = PaneConfig::new("held", dir, spec, GridSize { cols: 80, rows: 24 });
-        // `/bin/sh held -- <program>...` reads the script `held` from the working directory: no executable written,
-        // which another test's fork could keep busy
-        config.held_runner = Some(PathBuf::from("/bin/sh"));
         config.spec.cwd = Some(dir.display().to_string());
-        let runner = format!(
-            "shift\nx=$(head -c1 <&\"${gate}\" | od -An -c | tr -d ' \\n')\n[ -n \"$x\" ] || exit 1\nexec \"$@\"\n",
-            gate = ngterm_pty::GATE_VARIABLE,
-        );
-        std::fs::write(dir.join(crate::server::held::COMMAND), runner).unwrap();
+        #[cfg(unix)]
+        {
+            // `/bin/sh held -- <program>...` reads the script `held` from the working directory: no executable
+            // written, which another test's fork could keep busy
+            config.held_runner = Some(PathBuf::from("/bin/sh"));
+            let runner = format!(
+                "shift\nx=$(head -c1 <&\"${gate}\" | od -An -c | tr -d ' \\n')\n[ -n \"$x\" ] || exit 1\nexec \"$@\"\n",
+                gate = ngterm_pty::GATE_VARIABLE,
+            );
+            std::fs::write(dir.join(crate::server::held::COMMAND), runner).unwrap();
+        }
         let (pane, creator) = Pane::spawn(config).unwrap();
         (pane, creator, marker)
     }
