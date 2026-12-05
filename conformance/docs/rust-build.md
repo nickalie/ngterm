@@ -662,7 +662,9 @@ terminal attaches, 5 s for a local pane and 30 s on agterm-server, so that a pro
 - The hold is an option of `ngterm-session`'s create (`SessionSpec.hold`, protocol 7). `ngterm-headless` sets it to
   30 s for the panes created with `--attach-pending`. The program runs when a client other than its creator leads the
   session, after that client's size is applied, or at the bound. A kill or an end while held never runs it. An update
-  handoff lets it run before its pane moves to the replacement server. A plain login shell is never held.
+  handoff releases it before its pane moves to the replacement server; on Windows the program then starts once its
+  cursor query is answered, after a rollback or in the replacement server, as the handoff carries the reply. A plain
+  login shell is never held.
 - On macOS and Linux the program starts as `ngterm-session held -- <program> <argument>...`, which waits on its gate
   and then runs the program in its own place; the tree, restore capture, restart and Duplicate as Companion read that
   process as no foreground, as upstream reads its held daemon.

@@ -13,7 +13,7 @@ use ngterm_session::server::pane::{Pane, PaneConfig};
 use support::{Client, TestResult, config, script};
 
 const HELD: Duration = Duration::from_millis(500);
-const LONG_HOLD: Duration = Duration::from_secs(60);
+const LONG_HOLD: Duration = Duration::from_secs(3600);
 
 fn held(name: &str, namespace: &Path, mut spec: SessionSpec, bound: Duration) -> PaneConfig {
     spec.hold = Some(bound);

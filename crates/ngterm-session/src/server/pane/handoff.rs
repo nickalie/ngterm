@@ -13,7 +13,9 @@
 //!
 //! 1. [`Pane::freeze`]: the replies' helper finishes the batch it took and then neither writes nor ends anything; the
 //!    child's waiter, should the program end now, publishes nothing until a thaw (a pane already ending is left out);
-//!    a program held for its attach (`--attach-pending`) runs, as its gate's write end stays in this server.
+//!    a program held for its attach (`--attach-pending`) runs, as its gate's write end stays in this server (on
+//!    Windows it is released, but starts only once its cursor query is answered: after a rollback's resume or the
+//!    new server's activate, as the cut carries the reply).
 //! 2. [`Pane::quiesce`]: the PTY actor writes what it queued and stops; output a Windows actor read meanwhile goes
 //!    into the terminal first, so the actor holds nothing.
 //! 3. [`Pane::cut`]: a waiting clipboard read is denied and the Kitty barriers end, then the terminal's state, the
@@ -167,7 +169,7 @@ impl Pane {
             return false;
         }
         state.hold.frozen = true;
-        // the gate's write end stays in this server, so a held program runs before its pane moves
+        // the gate's write end stays in this server; on Windows the program then waits for its held cursor reply
         if let Some(held) = state.held.take() {
             held.release(&self.name);
         }
@@ -949,7 +951,8 @@ mod tests {
         assert!(pane.kill(true).unwrap());
     }
 
-    /// The gate of a held program stays in this server: a freeze lets the program run before its pane moves.
+    /// The gate of a held program stays in this server: a freeze releases the program before its pane moves (on
+    /// Windows it starts once its cursor query is answered, after the thaw).
     #[test]
     fn a_frozen_pane_lets_its_held_program_run() {
         let dir = tempfile::tempdir().unwrap();

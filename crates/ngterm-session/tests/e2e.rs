@@ -453,7 +453,7 @@ fn a_held_sessions_program_runs_only_once_a_viewer_leads_it() -> TestResult {
         format!("echo ran > '{}'", marker.display())
     };
     let mut held = script(&line);
-    held.hold = Some(Duration::from_secs(60));
+    held.hold = Some(Duration::from_secs(3600));
     namespace.create("held", held)?;
     std::thread::sleep(Duration::from_millis(500));
     assert!(!marker.exists(), "the program ran before a viewer led");
