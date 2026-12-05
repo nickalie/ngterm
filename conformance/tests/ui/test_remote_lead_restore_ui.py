@@ -1,8 +1,9 @@
 """A row attached from another machine (`live attach`) and a remote window's row that led come back leading after a
-quit and relaunch, or a reopened remote window, when the origin's own pane filled the lead and nobody used it there; one
-a person used at the origin's window stays covered. A relaunched row that followed does not claim the lead. Closing a
-remote window or a session ends its panes' waits to reconnect (#1082: upstream's `AppStore+AttachedRestore`,
-`RemoteCatalogMirror`, `WindowLibrary+Remote` and `ZmxLead`)."""
+quit and relaunch when the origin's own pane filled the lead and nobody used it there; one a person used at the
+origin's window stays covered. A remote window the user opens again claims its rows' lead, used or not ("A remote
+window's claim wins"). A relaunched row that followed does not claim the lead. Closing a remote window or a session ends
+its panes' waits to reconnect (#1082: upstream's `AppStore+AttachedRestore`, `RemoteCatalogMirror`,
+`WindowLibrary+Remote` and `ZmxLead`)."""
 
 import time
 import uuid
@@ -199,9 +200,11 @@ def test_a_remote_window_row_that_led_takes_back_its_lead_after_a_relaunch_unles
 @pytest.mark.parametrize("reopen", ["open-again", "select"])
 @pytest.mark.parametrize("used", [False, True], ids=["unused", "used"])
 @pytest.mark.covers("window.remote.open", "window.close", "window.select")
-def test_a_remote_window_row_that_led_takes_back_its_lead_in_the_reopened_window_unless_the_origin_used_it(
+def test_a_remote_window_the_user_opens_again_claims_its_rows_lead_even_when_the_origin_used_it(
     remote_origin, launch, ui_for, used, reopen
 ):
+    """Upstream's `WindowLibrary.loadStore` arms the open claim for a reopen that is not a launch restore, and the
+    mirror's claim wins over the lead the window saved."""
     origin = Ctl(remote_origin.instance)
     sid = _origin_session(origin)
     viewer = launch(path_prefix=remote_origin.viewer_path, settings=LIVE_VIEWER)
@@ -217,7 +220,7 @@ def test_a_remote_window_row_that_led_takes_back_its_lead_in_the_reopened_window
             again = assert_ok(ssh_bound_request(viewer, "window.remote.open", host=remote_origin.host))["id"]
             assert again == window
         wait_until(lambda: _window_row(viewer, window, sid), timeout=CONNECT)
-        _expect(viewer, origin, sid, sid, leads=not used, window=window)
+        _expect(viewer, origin, sid, sid, leads=True, window=window)
     finally:
         origin.request("session.close", sid)
 

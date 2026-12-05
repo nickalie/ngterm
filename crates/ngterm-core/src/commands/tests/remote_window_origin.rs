@@ -258,6 +258,55 @@ fn a_reopened_window_takes_the_lead_again_and_a_server_window_never_does() {
     assert!(!server.primary_claims(c.id()), "a headless origin's rows never claim");
 }
 
+/// Upstream's #1082 rule "A remote window's claim wins": a window the user opens again claims its rows' lead even
+/// over a lead its view saved, so a person who used the pane at the origin meanwhile loses it.
+#[test]
+fn a_reopened_desktop_window_claims_over_a_saved_lead_through_open_or_select() {
+    for select in [false, true] {
+        let dir = tempfile::tempdir().unwrap();
+        let (a, w) = (session("a"), Uuid::new_v4());
+        let mut remote = Remote::desktop(&[(BUILD, "build")]);
+        remote.fixture.core.persistence = Some(LibraryPersistence::new(dir.path()));
+        remote.window = answered_id(&remote.open("box")).unwrap();
+        remote.settle();
+        remote.snapshot(snapshot(vec![workspace(w, "w", vec![a.clone()])]));
+        let window = remote.window;
+        remote.fixture.core.close_window(window);
+        remote.fixture.core.commit();
+        let view_path = remote
+            .fixture
+            .core
+            .persistence
+            .as_ref()
+            .unwrap()
+            .remote_view_path(window);
+        let mut view = RemoteWindowViewState::load(&view_path);
+        view.sessions.entry(a.id()).or_default().leads = [(a.panes[0].identity, "n1".to_owned())].into();
+        view.save(&view_path).unwrap();
+
+        if select {
+            let response =
+                remote
+                    .fixture
+                    .send(Command::Window(WindowCmd::Select), Some(&wire(window)), Args::default());
+            assert!(response.ok, "{response:?}");
+        } else {
+            assert_eq!(answered_id(&remote.open("box")), Some(window));
+        }
+        remote.settle();
+        remote.snapshot(snapshot(vec![workspace(w, "w", vec![a.clone()])]));
+        let command = readable(remote.row(a.id()).launch.command.as_deref().expect("an attach"));
+        assert!(
+            command.contains("NGTERM_LIVE_MANAGED_CLAIM=1"),
+            "select {select}: {command}"
+        );
+        assert!(
+            !command.contains("NGTERM_LIVE_MANAGED_RECLAIM"),
+            "select {select}: {command}"
+        );
+    }
+}
+
 #[test]
 fn a_row_this_machine_created_takes_the_lead_once_the_catalog_brings_it() {
     let (a, w) = (session("a"), Uuid::new_v4());
