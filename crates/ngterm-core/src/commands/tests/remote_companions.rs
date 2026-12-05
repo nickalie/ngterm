@@ -364,6 +364,63 @@ fn a_companion_the_hook_attached_outside_the_group_is_refused() {
     assert_eq!(remote.fixture.store().session(hooked).unwrap().tint, None);
 }
 
+/// A companion with a command starts its program in a pane this machine attaches, so the origin holds the program for
+/// that attach (`--attach-pending`); a plain shell needs no hold.
+#[test]
+fn a_companion_create_with_a_command_asks_the_origin_to_hold_it_and_a_shell_asks_no_hold() {
+    let mut remote = Remote::new(vec![origin(), reply(CREATED), tree(&[session(CREATED)])]);
+    let held = remote.new_companion(|a| a.command = Some("codex".to_owned()));
+    assert!(held.ok, "{held:?}");
+    assert!(
+        remote.runner.line(1).contains("--attach-pending"),
+        "{}",
+        remote.runner.line(1)
+    );
+
+    remote.script(vec![origin(), reply(PAGE_ID), tree(&[session(PAGE_ID)])]);
+    let plain = remote.new_companion(|_| {});
+    assert!(plain.ok, "{plain:?}");
+    assert!(
+        !remote.runner.line(4).contains("--attach-pending"),
+        "{}",
+        remote.runner.line(4)
+    );
+}
+
+/// A far CLI too old for `--attach-pending` refuses it before it sends anything: the create runs once more without it,
+/// and a refusal of that plain line too is still an origin too old for companions.
+#[test]
+fn an_origin_cli_too_old_for_the_intent_creates_the_companion_once_without_it() {
+    let refused = result(64, "", "Error: Unknown option '--attach-pending'");
+    let mut remote = Remote::new(vec![
+        origin(),
+        refused.clone(),
+        reply(CREATED),
+        tree(&[session(CREATED)]),
+    ]);
+
+    let response = remote.new_companion(|a| a.command = Some("codex".to_owned()));
+
+    assert!(response.ok, "{response:?}");
+    let (held, plain) = (remote.runner.line(1), remote.runner.line(2));
+    assert!(held.contains("--attach-pending"), "{held}");
+    assert!(
+        !plain.contains("--attach-pending") && plain.contains("--command"),
+        "{plain}"
+    );
+    assert_eq!(remote.companions().len(), 1);
+
+    remote.script(vec![origin(), refused.clone(), refused]);
+    let old = remote.new_companion(|a| a.command = Some("codex".to_owned()));
+    assert_eq!(error(&old), "the ngterm on buildbox is too old for companions");
+    assert_eq!(
+        remote.runner.calls().len(),
+        7,
+        "asked once with the hold and once without"
+    );
+    assert_eq!(remote.companions().len(), 1);
+}
+
 #[test]
 fn duplicate_as_companion_on_a_remote_row_asks_the_origin_to_duplicate() {
     let mut remote = Remote::new(vec![origin(), reply(CREATED), tree(&[session(CREATED)])]);
@@ -372,7 +429,14 @@ fn duplicate_as_companion_on_a_remote_row_asks_the_origin_to_duplicate() {
 
     assert!(response.ok, "{response:?}");
     let create = remote.runner.line(1);
-    for word in ["duplicate", "--companion", "--target", ORIGIN, "--no-select"] {
+    for word in [
+        "duplicate",
+        "--companion",
+        "--target",
+        ORIGIN,
+        "--no-select",
+        "--attach-pending",
+    ] {
         assert!(create.contains(word), "{word}: {create}");
     }
     assert_eq!(remote.companions().len(), 1);
@@ -718,6 +782,10 @@ fn a_page_companion_of_a_remote_row_is_created_there_and_shown_here_through_its_
     ] {
         assert!(create.contains(word), "{word}: {create}");
     }
+    assert!(
+        !create.contains("--attach-pending"),
+        "a page creates no pane to hold: {create}"
+    );
     assert!(remote.runner.line(2).contains("page-attach"));
     let serve = remote.launcher.0.borrow().last().unwrap().0.last().cloned().unwrap();
     assert!(

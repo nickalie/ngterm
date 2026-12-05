@@ -1,8 +1,8 @@
 //! Companions of a remote row (upstream's `ControlServer+RemoteCompanions.swift` and the remote half of
 //! `AppActions+Companions.swift`): New Companion, Duplicate as Companion and a page companion on a row attached from
-//! another machine are that machine's to create. Its `ngtermctl` is run once over ssh ([`super::ssh::control_command`],
-//! never retried, never done here), the origin is polled until the new session is attachable, and it is attached here
-//! under the row's group. A companion created there but not attached here is named with the line that attaches it.
+//! another machine are that machine's to create. Its `ngtermctl` is run once over ssh ([`super::origin_line`], never
+//! retried, never done here; a far CLI too old for `--attach-pending` gets the line once more without it), the origin
+//! is polled until the new session is attachable, and it is attached here under the row's group. A companion created there but not attached here is named with the line that attaches it.
 //!
 //! A page companion stays the other machine's: the row here shows one attachment of it (`session.companion.page.attach`
 //! there), over its own page channel, and closes when the page ends there, its outcome copied in first. `live attach`
@@ -30,6 +30,7 @@ use super::attach::{ActionPanel, AttachRequest, PanelKind, Placement};
 use super::attach_workspace::Destination;
 use super::connect_timeout::after_connect;
 use super::frames::{self, PresentationCompanion, PresentationPage};
+use super::origin_line::OriginLine;
 use super::origin_replies::{
     COMPANION_DEADLINE, NOT_ATTACHABLE, PAUSE, READY_BUDGET, option_argument, origin_created, read_peer_tree, reply_of,
     unattached,
@@ -81,6 +82,16 @@ impl RemoteCompanionRequest {
         match self {
             Self::Terminal(options) => options.tint,
             Self::Duplicate | Self::Page(_) => None,
+        }
+    }
+
+    /// Whether the companion can start a program in a pane this machine attaches: a duplicate replays the parent's
+    /// programs, a terminal only one with a command, and a page has no pane.
+    fn attaches_pane(&self) -> bool {
+        match self {
+            Self::Terminal(options) => options.command.is_some(),
+            Self::Duplicate => true,
+            Self::Page(_) => false,
         }
     }
 
@@ -186,7 +197,7 @@ enum Stage {
     Checking {
         answer: Answer,
         listed: String,
-        create: Vec<String>,
+        create: OriginLine,
     },
     Creating(Answer),
     /// The origin is listed until the created session is attachable.
@@ -491,7 +502,14 @@ impl Core {
             .map_or_else(|| origin.clone(), |state| state.binding.remote_session_id.clone());
         let (host, parent) = (host.to_owned(), parent.id());
         let peer = self.remote_row_peer(row, &host);
-        let create = control_command(&host, peer, &request.arguments(&origin)).map_err(|_| INVALID_HOST.to_owned())?;
+        let create = OriginLine::new(
+            &host,
+            peer,
+            &request.arguments(&origin),
+            &[] as &[&str],
+            request.attaches_pane(),
+        )
+        .map_err(|_| INVALID_HOST.to_owned())?;
         let answer = super::attach::start_peer_tree_read_within(self, &host, peer, tree_deadline(&host))
             .map_err(|error| error.to_string())?;
         Ok(CompanionFlow {
@@ -573,7 +591,7 @@ impl Core {
         mut flow: CompanionFlow,
         result: &RemoteCommandResult,
         listed: &str,
-        create: Vec<String>,
+        create: OriginLine,
     ) -> Step<CompanionFlow> {
         let host = flow.host.clone();
         let tree = match read_peer_tree(result, &host) {

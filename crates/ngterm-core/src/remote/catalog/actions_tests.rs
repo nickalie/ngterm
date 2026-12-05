@@ -9,6 +9,7 @@ use std::time::Duration;
 use ngterm_proto::{CatalogReceipt, ControlRemoteOperation, ControlResult, Response};
 use uuid::Uuid;
 
+use super::super::operation::RemoteShellOptions;
 use super::*;
 use crate::catalog::fixture::{pane, pane_with, session_with, snapshot, workspace};
 use crate::catalog::frames::{CatalogPane, CatalogScratch, CatalogSession};
@@ -27,6 +28,8 @@ struct Script {
     held: AtomicBool,
     /// The exit status every command (not a lookup) answers with.
     command_status: std::sync::atomic::AtomicI32,
+    /// The exit statuses the next commands answer with, before [`Script::command_status`].
+    command_statuses: Mutex<VecDeque<i32>>,
 }
 
 impl Script {
@@ -88,7 +91,8 @@ impl RemoteCommandRunner for Script {
             status: if lookup {
                 0
             } else {
-                self.command_status.load(Ordering::SeqCst)
+                let next = self.command_statuses.lock().unwrap().pop_front();
+                next.unwrap_or_else(|| self.command_status.load(Ordering::SeqCst))
             },
             stdout: reply.map_or_else(String::new, |reply| reply(&op_id)),
             stderr: String::new(),
@@ -833,6 +837,129 @@ fn companion_move(h: &Harness, index: Option<usize>) -> RemoteOperation {
         parent: Uuid::new_v4(),
         index,
     }
+}
+
+fn program() -> RemoteShellOptions {
+    RemoteShellOptions {
+        command: Some("codex".to_owned()),
+        ..RemoteShellOptions::default()
+    }
+}
+
+/// Upstream's `everyOperationThatStartsAProgramThisMacAttachesAsksTheServerToHoldIt`, over the operations a remote
+/// window here sends.
+#[test]
+fn every_operation_that_starts_a_program_this_machine_attaches_asks_the_server_to_hold_it() {
+    let h = Harness::new();
+    let (workspace, session) = (h.workspace, h.session);
+    let named = |shell| RemoteOperation::NewSessionInNamedWorkspace {
+        name: "w".to_owned(),
+        create: true,
+        shell,
+    };
+    let scratch = |shown, command: Option<&str>| RemoteOperation::SetScratch {
+        session,
+        shown,
+        command: command.map(str::to_owned),
+    };
+    let held = [
+        RemoteOperation::NewSession {
+            workspace,
+            anchor: None,
+            shell: program(),
+        },
+        named(program()),
+        RemoteOperation::NewCompanion {
+            parent: session,
+            shell: program(),
+        },
+        scratch(true, Some("top")),
+    ];
+    let plain = [
+        RemoteOperation::new_session(workspace),
+        named(RemoteShellOptions::default()),
+        RemoteOperation::NewCompanion {
+            parent: session,
+            shell: RemoteShellOptions::default(),
+        },
+        RemoteOperation::SetSplit {
+            session,
+            shown: true,
+            axis: None,
+        },
+        scratch(true, None),
+        RemoteOperation::ReopenRecent(None),
+        RemoteOperation::SetSplit {
+            session,
+            shown: false,
+            axis: None,
+        },
+        scratch(false, Some("top")),
+        RemoteOperation::close(session),
+        h.rename(),
+    ];
+    assert!(held.iter().all(RemoteOperation::attaches_pane), "{held:?}");
+    assert!(!plain.iter().any(RemoteOperation::attaches_pane), "{plain:?}");
+}
+
+#[test]
+fn an_operation_that_attaches_its_pane_sends_the_intent_with_its_operation_id() {
+    let mut h = Harness::new();
+    h.queue(reply("applied", "e1", Some(1), Some(&uuid_string(Uuid::new_v4()))));
+    let operation = RemoteOperation::NewSession {
+        workspace: h.workspace,
+        anchor: None,
+        shell: program(),
+    };
+
+    let response = h.send(operation);
+
+    assert!(response.ok, "{response:?}");
+    let calls = h.script.command_calls();
+    assert_eq!(calls.len(), 1, "{calls:?}");
+    assert!(
+        calls[0].contains("--op-id") && calls[0].contains("--attach-pending"),
+        "{}",
+        calls[0]
+    );
+}
+
+/// Upstream's `aRemoteCliThatRefusesTheIntentRunsTheOperationOnceWithoutIt`: the refusal came before anything was sent,
+/// so the plain rerun keeps the same operation id.
+#[test]
+fn a_remote_cli_that_refuses_the_intent_runs_the_operation_once_without_it() {
+    let mut h = Harness::new();
+    let created = uuid_string(Uuid::new_v4());
+    h.script.command_statuses.lock().unwrap().extend([64, 0]);
+    h.queue(Box::new(|_| String::new()));
+    h.queue(reply("applied", "e1", Some(1), Some(&created)));
+    let operation = RemoteOperation::NewSession {
+        workspace: h.workspace,
+        anchor: None,
+        shell: program(),
+    };
+
+    let response = h.send(operation);
+
+    assert!(response.ok, "{response:?}");
+    assert_eq!(response.result.as_ref().unwrap()["id"], serde_json::json!(created));
+    let calls = h.script.command_calls();
+    assert_eq!(calls.len(), 2, "{calls:?}");
+    assert!(calls[0].contains("--attach-pending"), "{}", calls[0]);
+    assert!(!calls[1].contains("--attach-pending"), "{}", calls[1]);
+    assert_eq!(Script::op_id(&calls[0]), Script::op_id(&calls[1]));
+}
+
+#[test]
+fn an_operation_without_the_intent_is_never_retried() {
+    let mut h = Harness::new();
+    h.script.command_status.store(64, Ordering::SeqCst);
+
+    let response = h.send(h.rename());
+    h.settle_lookups();
+
+    assert!(!response.ok, "{response:?}");
+    assert_eq!(h.script.command_calls().len(), 1);
 }
 
 const TOO_OLD: &str = "the ngterm-headless on box is too old for companion moves";

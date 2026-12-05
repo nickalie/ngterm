@@ -514,6 +514,30 @@ fn a_split_runs_on_the_origin_and_changes_nothing_here_until_its_layout_comes() 
         lines[0]
     );
     assert!(!viewer.session().split.exists, "the origin's layout adds the pane");
+    assert!(
+        !lines[0].contains("--attach-pending"),
+        "a split starts a plain shell: {}",
+        lines[0]
+    );
+}
+
+/// A duplicate starts a fresh shell and a hidden split starts nothing, so neither asks the origin to hold a program.
+#[test]
+fn a_plain_duplicate_and_a_hidden_split_ask_the_origin_no_hold() {
+    let (mut viewer, script) = row(vec![ok(&json!({"id": CREATED})), listing(CREATED), ok(&json!({}))]);
+    let duplicate = send(&mut viewer, Command::Session(SessionCmd::Duplicate), |_| {});
+    assert!(duplicate.ok, "{duplicate:?}");
+    let hide = send(&mut viewer, Command::Session(SessionCmd::Split), |args| {
+        args.mode = Some("off".to_owned());
+    });
+    assert!(hide.ok, "{hide:?}");
+    let lines = script.lines();
+    assert!(carries(&lines[0], &["session", "new", "--after"]), "{lines:?}");
+    assert!(
+        carries(&lines[2], &["session", "split", "visibility", "off"]),
+        "{lines:?}"
+    );
+    assert!(lines.iter().all(|line| !line.contains("--attach-pending")), "{lines:?}");
 }
 
 #[test]

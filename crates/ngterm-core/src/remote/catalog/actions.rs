@@ -23,9 +23,9 @@ use crate::catalog::frames::CatalogSnapshot;
 use crate::catalog::operations::{CatalogPosition, outcome};
 use crate::model::PENDING_CLOSE_GRACE;
 use crate::pane_env::uuid_string;
+use crate::remote::origin_line::OriginLine;
 use crate::remote::origin_replies::COMPANION_DEADLINE;
 use crate::remote::peer;
-use crate::remote::ssh;
 use crate::remote::tree::{RemoteCommandResult, RemoteCommandRunner};
 use crate::remote::viewer::{Answer, take_answer};
 
@@ -260,7 +260,7 @@ impl RemoteActions {
     /// Sends `words`, a command that changes no catalog row, with no operation id: repeating it after a lost reply is
     /// harmless (upstream's `request`). `None` when it cannot go out.
     pub(crate) fn request(&self, host: &str, runner: &Arc<dyn RemoteCommandRunner>, words: &[&str]) -> Option<Answer> {
-        self.command(host, words, &[] as &[String])
+        self.command(host, words, &[] as &[String], false)
             .and_then(|argv| run_pooled_off_thread(self.pool.as_ref(), &[], runner, argv, COMPANION_DEADLINE))
     }
 
@@ -418,9 +418,10 @@ impl RemoteActions {
             RemoteOperation::UndoClose(undo_id) => self.undo_rows.get(undo_id).cloned().unwrap_or_default(),
             _ => Vec::new(),
         };
+        // a far CLI too old for the intent refuses it before it sends anything, so the rerun reuses the operation id
         let answer = self
-            .command(link.host, &words, &operation.operands())
-            .and_then(|argv| run_pooled_off_thread(self.pool.as_ref(), &[], runner, argv, COMPANION_DEADLINE))
+            .command(link.host, &words, &operation.operands(), operation.attaches_pane())
+            .and_then(|line| run_pooled_off_thread(self.pool.as_ref(), &[], runner, line, COMPANION_DEADLINE))
             .ok_or_else(|| format!("no connection to {}", link.host))?;
         self.next_order += 1;
         self.entries.insert(
@@ -746,7 +747,7 @@ impl RemoteActions {
                 rev.as_str(),
             ];
             let answer = self
-                .command(link.host, &words, &[] as &[String])
+                .command(link.host, &words, &[] as &[String], false)
                 .and_then(|argv| run_pooled_off_thread(self.pool.as_ref(), &[], runner, argv, COMPANION_DEADLINE));
             if let Some(answer) = answer {
                 self.lookup = Some((op_id, answer));
@@ -804,13 +805,20 @@ fn typed_result(reply: &Response) -> Option<ControlResult> {
 impl RemoteActions {
     /// The ssh line that runs `ngtermctl WORDS -- OPERANDS` on `host`'s `ngterm-headless`, or `agtermctl` on an
     /// agterm-server the host pins; a desktop window's command names that window, so it runs there.
-    fn command<S: AsRef<str>, O: AsRef<str>>(&self, host: &str, words: &[S], operands: &[O]) -> Option<Vec<String>> {
+    /// With `attaching`, the line asks the server to hold the program of the pane this machine attaches next.
+    fn command<S: AsRef<str>, O: AsRef<str>>(
+        &self,
+        host: &str,
+        words: &[S],
+        operands: &[O],
+        attaching: bool,
+    ) -> Option<OriginLine> {
         let mut words: Vec<&str> = words.iter().map(AsRef::as_ref).collect();
         let window = self.origin_window.map(uuid_string);
         if let Some(window) = &window {
             words.extend(["--window", window.as_str()]);
         }
-        ssh::control_command_with_operands(host, peer::window_peer(host), &words, operands).ok()
+        OriginLine::new(host, peer::window_peer(host), &words, operands, attaching).ok()
     }
 }
 

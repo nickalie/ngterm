@@ -5,7 +5,7 @@ use std::time::Duration;
 use ngterm_mobile::{MachineState, PaneRole};
 
 use crate::agterm::AgtermMac;
-use crate::machine::World;
+use crate::machine::{World, quoted};
 use crate::phone::{Client, GRID, MACHINE_ID, PRINTED, WAIT, block_on, enter, nanos, poll};
 use crate::sshd::Proxy;
 
@@ -228,6 +228,62 @@ fn restart_and_follow(world: &World, client: &mut Client, session: &str, command
             .position(Option::is_none)
             .is_some_and(|at| fresh[at..].iter().any(Option::is_some))
     });
+}
+
+/// What the held program prints once it runs, which its command line doesn't hold.
+const HELD_PRINTED: &str = "held-ran";
+/// How long the held program must stay unrun with no terminal attached: well inside `ngterm-headless`'s 30 s bound.
+const HELD_FOR: Duration = Duration::from_secs(3);
+
+/// A session made on the machine with a command and `--attach-pending`, as a viewer that attaches it makes it: its
+/// program waits until a terminal attaches, and the phone's attach through `ngterm-session attach` releases it, so
+/// the program's first output reaches the phone's pane.
+pub(crate) fn a_held_program_runs_once_the_phone_attaches(world: &World, client: &mut Client) {
+    let marker = world.work.join("held-ran");
+    let command = format!(
+        "touch {}; printf 'held-%s\\n' ran; cat",
+        quoted(&marker.to_string_lossy())
+    );
+    let output = world
+        .headless
+        .ctl(&[
+            "session",
+            "new",
+            "--no-select",
+            "--name=e2e-held",
+            "--command",
+            &command,
+            "--attach-pending",
+        ])
+        .expect("create the held session");
+    let session = output.trim().to_owned();
+    poll("the held session listed over ssh", || {
+        client
+            .list()
+            .iter()
+            .any(|(id, _)| id.eq_ignore_ascii_case(&session))
+            .then_some(())
+    });
+    std::thread::sleep(HELD_FOR);
+    assert!(!marker.exists(), "the held program ran with no terminal attached");
+
+    client.drain();
+    let attached = client.seen.attached;
+    // the layout seen last is the first session's
+    client.seen.layout = None;
+    block_on(client.core.attach_session(MACHINE_ID.to_owned(), session.clone())).expect("attach the held session");
+    let layout = client.wait_layout();
+    let pane = block_on(
+        client
+            .core
+            .show_pane(MACHINE_ID.to_owned(), session, layout.primary.clone(), GRID),
+    )
+    .expect("show the held pane");
+    client.pane = Some(layout.primary);
+    client.terminal = Some(pane);
+    client.wait("the held pane attached", |seen| seen.attached > attached);
+    client.wait_screen(HELD_PRINTED);
+    assert!(marker.exists(), "the program printed but left no mark");
 }
 
 /// Takes control of the pane when the machine's own attach leads it, then types `line` and Enter.

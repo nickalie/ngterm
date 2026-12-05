@@ -19,6 +19,7 @@ use uuid::Uuid;
 
 use crate::pane_env::uuid_string;
 use crate::remote::client::{LinkKey, PresentationLink, PresentationTransport};
+use crate::remote::origin_line::OriginLine;
 use crate::remote::ssh;
 use crate::remote::tree::{RemoteCommandResult, RemoteCommandRunner, validate};
 use crate::remote::viewer::{Answer, run_off_thread};
@@ -313,18 +314,19 @@ impl PresentationTransport for PooledTransport<'_> {
 /// The status of a pooled command that was never sent: its master did not come up. No process exits with it.
 pub(crate) const NOT_SENT: i32 = i32::MIN;
 
-/// Runs `argv`, an ssh invocation built on [`ssh_arguments`](crate::remote::tree::ssh_arguments), through `runner` on a
+/// Runs `line`, ssh invocations built on [`ssh_arguments`](crate::remote::tree::ssh_arguments), through `runner` on a
 /// thread of its own; the slot fills when it is done. With `pool`, it rides a channel of its own once the masters at
 /// `first` and its own answer, and without them it is never sent ([`NOT_SENT`]). `None` when no thread starts.
 pub(crate) fn run_pooled_off_thread(
     pool: Option<&SshConnectionPool>,
     first: &[String],
     runner: &Arc<dyn RemoteCommandRunner>,
-    argv: Vec<String>,
+    line: impl Into<OriginLine>,
     deadline: Duration,
 ) -> Option<Answer> {
+    let line = line.into();
     let Some(pool) = pool else {
-        return run_off_thread(runner, argv, deadline);
+        return run_off_thread(runner, line, deadline);
     };
     let (user, path) = pool.lease_once();
     let answer: Answer = Arc::new(Mutex::new(None));
@@ -334,7 +336,8 @@ pub(crate) fn run_pooled_off_thread(
         .spawn(move || {
             let ready = first.iter().all(|path| pool.ready(path)) && pool.ready(&path);
             let result = if ready {
-                runner.run(&ssh::pooled(argv, &path), deadline)
+                line.map(|argv| ssh::pooled(argv, &path))
+                    .run(|argv| runner.run(argv, deadline))
             } else {
                 RemoteCommandResult {
                     status: NOT_SENT,

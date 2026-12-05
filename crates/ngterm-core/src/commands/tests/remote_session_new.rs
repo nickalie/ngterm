@@ -375,6 +375,38 @@ fn a_server_gets_no_window_and_refuses_a_named_one() {
     assert_eq!(named.runner.lines().len(), 1);
 }
 
+/// A command starts in the pane this machine attaches, so the origin holds it for that attach (`--attach-pending`); a
+/// far CLI too old for the option refuses it before it sends anything, and the create runs once more without it.
+#[test]
+fn the_create_asks_the_origin_to_hold_its_command_and_an_older_cli_creates_without_it() {
+    let refused = result(64, "", "Error: Unknown option '--attach-pending'");
+    let mut viewer = Viewer::new(vec![server(), refused, reply(CREATED), tree(&[session(CREATED)])]);
+
+    let response = viewer.send(|a| {
+        a.host = Some("srv".to_owned());
+        a.command = Some("codex".to_owned());
+    });
+
+    assert!(response.ok, "{response:?}");
+    let sent = viewer.runner.creates();
+    assert_eq!(sent.len(), 2, "{sent:?}");
+    assert!(sent[0].contains("--attach-pending"), "{}", sent[0]);
+    assert!(!sent[1].contains("--attach-pending"), "{}", sent[1]);
+    assert!(sent[1].contains("--command=codex"), "{}", sent[1]);
+}
+
+#[test]
+fn a_create_without_a_command_asks_the_origin_no_hold() {
+    let mut viewer = Viewer::new(vec![server(), reply(CREATED), tree(&[session(CREATED)])]);
+
+    let response = viewer.send(new_remote("srv"));
+
+    assert!(response.ok, "{response:?}");
+    let sent = viewer.runner.creates();
+    assert_eq!(sent.len(), 1, "{sent:?}");
+    assert!(!sent[0].contains("--attach-pending"), "{}", sent[0]);
+}
+
 #[test]
 fn a_host_that_is_neither_a_live_desktop_nor_a_server_gets_nothing_created() {
     let cases = [

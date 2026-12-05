@@ -1,6 +1,7 @@
 //! `session.remote.new` and File ▸ New Remote Session… (upstream's `ControlServer+RemoteSessionNew.swift` and
 //! `AppActions+RemoteAttach.swift` `newRemoteSession`): the host is asked what it is, a desktop origin's window is
-//! chosen, the origin's `ngtermctl session new` runs once over ssh (never retried, never done here), the origin is
+//! chosen, the origin's `ngtermctl session new` runs once over ssh (never retried, never done here; a far CLI too old
+//! for a command's `--attach-pending` gets the line once more without it, [`super::origin_line`]), the origin is
 //! listed until the session is attachable, and it attaches selected into the workspace that was current when the
 //! request or the action started, never retargeted. A created session that cannot be attached is named with its
 //! `live attach` recovery.
@@ -16,6 +17,7 @@ use uuid::Uuid;
 use super::attach::{AttachFlow, Step as AttachStep};
 use super::companions::{Answered, Step};
 use super::connect_timeout::after_connect;
+use super::origin_line::OriginLine;
 use super::origin_replies::{COMPANION_DEADLINE, ListingWait, SESSION_NOUN, origin_created, reply_of};
 use super::origin_sessions::Waiting;
 use super::peer::{self, RemotePeer};
@@ -288,7 +290,11 @@ impl Core {
             .clone()
             .or_else(|| run.destination.name.clone());
         let arguments = run.request.arguments(origin, name.as_deref());
-        let Some(answer) = self.ask_host(&host, run.peer, &arguments, COMPANION_DEADLINE) else {
+        let attaching = run.request.command.is_some();
+        let answer = OriginLine::new(&host, run.peer, &arguments, &[] as &[&str], attaching)
+            .ok()
+            .and_then(|line| run_off_thread(&self.remote.runner, line, after_connect(&host, COMPANION_DEADLINE)));
+        let Some(answer) = answer else {
             return done(Err("invalid host".to_owned()));
         };
         run.progress = Some(format!("creating a session on {host}…"));

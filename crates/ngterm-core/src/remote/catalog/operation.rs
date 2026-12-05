@@ -353,6 +353,18 @@ impl RemoteOperation {
         matches!(self, Self::SetScratch { shown: true, command: Some(command), .. } if !command.is_empty())
     }
 
+    /// Whether the operation can start a program in a pane this machine attaches, so the server holds it for that
+    /// attach (upstream's `attachesPane`); one that starts only a plain shell needs no hold.
+    pub(crate) const fn attaches_pane(&self) -> bool {
+        match self {
+            Self::NewSession { shell, .. }
+            | Self::NewSessionInNamedWorkspace { shell, .. }
+            | Self::NewCompanion { shell, .. } => shell.command.is_some(),
+            Self::SetScratch { shown, command, .. } => *shown && command.is_some(),
+            _ => false,
+        }
+    }
+
     /// Whether the server must find the session's panes as the window saw them.
     pub(crate) const fn pins_panes(&self) -> bool {
         matches!(self, Self::SetSplit { .. } | Self::CloseSplit(_) | Self::Swap(_))

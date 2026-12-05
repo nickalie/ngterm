@@ -25,8 +25,8 @@ use uuid::Uuid;
 use super::attached::{AttachedForward, AttachedOrigin, AttachedOutcome, RestorePin};
 use super::attached_recent::AttachedUndo;
 use super::connect_timeout::after_connect;
+use super::origin_line::OriginLine;
 use super::origin_replies::COMPANION_DEADLINE;
-use super::ssh::control_command_with_operands;
 use super::viewer::{Answer, run_off_thread, take_answer};
 use crate::Core;
 use crate::commands::args_of;
@@ -478,14 +478,15 @@ fn terminate_plan(core: &Core, request: &Request) -> Option<TerminatePlan> {
     })
 }
 
-/// Runs `forward`'s words on `origin.host` off the main thread; `None` for a host ssh may not take.
-fn ask(core: &Core, origin: &AttachedOrigin, forward: &AttachedForward) -> Option<Answer> {
+/// Runs `forward`'s words on `origin.host` off the main thread, asking it to hold the program of the pane this machine
+/// attaches when `attaches`; `None` for a host ssh may not take.
+fn ask(core: &Core, origin: &AttachedOrigin, forward: &AttachedForward, attaches: bool) -> Option<Answer> {
     // the endpoint names the app even after the row closed here
     let peer = origin.endpoint.peer();
-    let argv = control_command_with_operands(&origin.host, peer, &forward.words(), &forward.operands()).ok()?;
+    let line = OriginLine::new(&origin.host, peer, &forward.words(), &forward.operands(), attaches).ok()?;
     run_off_thread(
         &core.remote.runner,
-        argv,
+        line,
         after_connect(&origin.host, COMPANION_DEADLINE),
     )
 }
@@ -507,9 +508,7 @@ fn run_forward(
     then: FollowUp,
     attaches: bool,
 ) -> Dispatched {
-    // the hold on a pane this machine attaches comes with the session server's hold (a later port)
-    let _ = attaches;
-    let Some(answer) = ask(core, &origin, &forward) else {
+    let Some(answer) = ask(core, &origin, &forward, attaches) else {
         return Dispatched::done(Err(ControlError::rejected("invalid host")));
     };
     drive_forward(ForwardRun {
@@ -730,7 +729,7 @@ fn step_terminate(core: &mut Core, mut run: TerminateRun) -> Dispatched {
             return Dispatched::Done(terminate_reply(&run));
         };
         let forward = terminate_forward(&run, group.sessions.clone());
-        match ask(core, &group.origin, &forward) {
+        match ask(core, &group.origin, &forward, false) {
             Some(answer) => {
                 run.held = core.hold_terminating(&group.origin);
                 run.current = Some(OriginClose {

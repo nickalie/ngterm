@@ -21,6 +21,7 @@ use super::frames::{
     Body, PresentationAsk, PresentationAskAnswer, PresentationAskRef, PresentationHud, PresentationNotify,
     PresentationOverlay, PresentationOverlayChange, PresentationPageChange, PresentationPickRef, PresentationSound,
 };
+use super::origin_line::OriginLine;
 use super::reconnect::{ReconnectBook, RemoteLinkNotice, Wait};
 use super::tree::{RemoteCommandResult, RemoteCommandRunner};
 use crate::Core;
@@ -71,14 +72,19 @@ pub(crate) fn refuse_threads(refuse: Option<Refuse>) {
     REFUSED.with(|refused| refused.set(refuse));
 }
 
-/// Runs `argv` on a thread of its own through `runner`; the slot fills when it is done. `None` when no thread starts.
+/// Runs `line` on a thread of its own through `runner` ([`OriginLine::run`]); the slot fills when it is done. `None`
+/// when no thread starts.
 pub(crate) fn run_off_thread(
     runner: &Arc<dyn RemoteCommandRunner>,
-    argv: Vec<String>,
+    line: impl Into<OriginLine>,
     deadline: Duration,
 ) -> Option<Answer> {
+    let line = line.into();
     #[cfg(test)]
-    if REFUSED.with(std::cell::Cell::get).is_some_and(|refuse| refuse(&argv)) {
+    if REFUSED
+        .with(std::cell::Cell::get)
+        .is_some_and(|refuse| refuse(line.first()))
+    {
         return None;
     }
     let answer: Answer = Arc::new(Mutex::new(None));
@@ -86,7 +92,7 @@ pub(crate) fn run_off_thread(
     std::thread::Builder::new()
         .name("ngterm.remote-command".to_owned())
         .spawn(move || {
-            let result = runner.run(&argv, deadline);
+            let result = line.run(|argv| runner.run(argv, deadline));
             *slot.lock().unwrap_or_else(PoisonError::into_inner) = Some(result);
         })
         .ok()?;

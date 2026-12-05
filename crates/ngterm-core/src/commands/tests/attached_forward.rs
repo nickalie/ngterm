@@ -130,6 +130,81 @@ fn a_restart_runs_on_the_origin_with_its_pane_token_and_answers_with_this_machin
     );
 }
 
+fn restarted(pane_id: &str) -> RemoteCommandResult {
+    printed(&json!({"ok": true, "result": {"id": ORIGIN_SESSION,
+        "restart": {"paneID": pane_id, "oldPid": 10, "newPid": 11}}}))
+}
+
+/// A restart's program starts in a pane this machine attaches, so the origin holds it (`--attach-pending`); a far CLI
+/// too old for the option refuses it before it sends anything, and the restart runs once more without it.
+#[test]
+fn an_origin_cli_too_old_for_the_intent_runs_the_restart_once_without_it() {
+    let refused = RemoteCommandResult {
+        status: 64,
+        stdout: String::new(),
+        stderr: "Error: Unknown option '--attach-pending'".to_owned(),
+    };
+    let (mut viewer, script) = restartable(Vec::new());
+    let origin_left_pane = uuid_string(viewer.origin.0);
+    script
+        .replies
+        .lock()
+        .unwrap()
+        .extend([refused, restarted(&origin_left_pane)]);
+
+    let response = send(&mut viewer, Command::Session(SessionCmd::Restart), |a| {
+        a.pane = Some("left".to_owned());
+        a.command = Some("codex".to_owned());
+    });
+
+    assert!(response.ok, "{response:?}");
+    let lines = script.lines();
+    assert_eq!(lines.len(), 2, "{lines:?}");
+    assert!(lines[0].contains("--attach-pending"), "{}", lines[0]);
+    assert!(!lines[1].contains("--attach-pending"), "{}", lines[1]);
+    assert!(
+        carries(&lines[1], &["session", "restart", "--target", ORIGIN_SESSION]),
+        "{}",
+        lines[1]
+    );
+}
+
+/// A restart of a pane the collapsed split does not lay out asks no hold: no terminal here would attach to release it.
+#[test]
+fn a_restart_of_a_pane_the_collapsed_split_does_not_show_asks_the_origin_no_hold() {
+    let (mut viewer, script) = restartable(Vec::new());
+    let (left, right) = (uuid_string(viewer.origin.0), uuid_string(viewer.origin.1));
+    script
+        .replies
+        .lock()
+        .unwrap()
+        .extend([restarted(&right), restarted(&left), restarted(&left), restarted(&right)]);
+    let id = viewer.session;
+    let restart = |viewer: &mut Viewer, focused: bool, pane: &str| {
+        let session = viewer.fixture.store_mut().unwrap().session_mut(id).unwrap();
+        session.split.shown = false;
+        session.split.focused = focused;
+        viewer.fixture.core.commit();
+        let response = send(viewer, Command::Session(SessionCmd::Restart), |a| {
+            a.pane = Some(pane.to_owned());
+            a.command = Some("codex".to_owned());
+        });
+        assert!(response.ok, "{response:?}");
+    };
+
+    restart(&mut viewer, false, "right");
+    restart(&mut viewer, false, "left");
+    restart(&mut viewer, true, "left");
+    restart(&mut viewer, true, "right");
+
+    let held: Vec<bool> = script
+        .lines()
+        .iter()
+        .map(|line| line.contains("--attach-pending"))
+        .collect();
+    assert_eq!(held, [false, true, false, true]);
+}
+
 #[test]
 fn a_restart_needs_an_origin_that_publishes_the_respawn_and_sends_nothing_otherwise() {
     let (mut viewer, script) = attached(viewer_with(true), &["layout"], Vec::new());
@@ -1054,9 +1129,17 @@ fn the_scratch_runs_on_the_origin_or_says_why_not() {
     assert!(
         carries(
             &lines[0],
-            &["session", "scratch", "on", "--target", ORIGIN_SESSION, "--command=htop"]
+            &[
+                "session",
+                "scratch",
+                "on",
+                "--target",
+                ORIGIN_SESSION,
+                "--command=htop",
+                "--attach-pending"
+            ]
         ),
-        "{lines:?}"
+        "a scratch with a command is held for its attach here: {lines:?}"
     );
     let bad = send(&mut viewer, Command::Session(SessionCmd::Scratch), |a| {
         a.mode = Some("sideways".to_owned());

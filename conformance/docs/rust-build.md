@@ -665,6 +665,12 @@ terminal attaches, 5 s for a local pane and 30 s on agterm-server, so that a pro
   handoff releases it before its pane moves to the replacement server; on Windows the program then starts once its
   cursor query is answered, after a rollback or in the replacement server, as the handoff carries the reply. A plain
   login shell is never held.
+- A viewer adds `--attach-pending` when it asks another machine for a pane that it attaches and that starts a
+  program, as upstream's Mac does (`ngterm-core`'s `remote/origin_line.rs`): New Remote Session, New Companion and a
+  remote window's New Session with a command, Duplicate as Companion, a shown scratch with a command, and a restart of
+  a pane that the window lays out. A far CLI that is too old for the option refuses it before it sends anything, so
+  the viewer sends the same line again once, without the option and with the same operation id. A desktop origin
+  ignores the option.
 - On macOS and Linux the program starts as `ngterm-session held -- <program> <argument>...`, which waits on its gate
   and then runs the program in its own place; the tree, restore capture, restart and Duplicate as Companion read that
   process as no foreground, as upstream reads its held daemon.
