@@ -959,6 +959,10 @@ mod tests {
             "ran while held"
         );
         assert!(pane.freeze());
+        // a pseudoconsole starts its program only once its cursor query is answered, a reply the freeze holds
+        if cfg!(windows) {
+            pane.thaw();
+        }
         assert!(super::super::tests::held_ran(&marker, PATIENCE), "never ran");
         pane.thaw();
         assert!(pane.kill(true).unwrap());
