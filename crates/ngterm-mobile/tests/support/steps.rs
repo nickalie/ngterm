@@ -1,7 +1,8 @@
 //! The e2e test's steps, in the order the test runs them.
 
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
+use ngterm_core::live::support::ATTACH_HOLD;
 use ngterm_mobile::{MachineState, PaneRole};
 
 use crate::agterm::AgtermMac;
@@ -232,13 +233,15 @@ fn restart_and_follow(world: &World, client: &mut Client, session: &str, command
 
 /// What the held program prints once it runs, which its command line doesn't hold.
 const HELD_PRINTED: &str = "held-ran";
-/// How long the held program must stay unrun with no terminal attached: well inside `ngterm-headless`'s 30 s bound.
+/// How long the held program must stay unrun with no terminal attached: well inside [`ATTACH_HOLD`].
 const HELD_FOR: Duration = Duration::from_secs(3);
+/// How long before the hold's bound the phone's lead must have released the program.
+const HELD_MARGIN: Duration = Duration::from_secs(5);
 
 /// A session made on the machine with a command and `--attach-pending`, as a viewer that attaches it makes it: its
-/// program waits until a terminal attaches, and the phone's attach through `ngterm-session attach` releases it, so
-/// the program's first output reaches the phone's pane.
-pub(crate) fn a_held_program_runs_once_the_phone_attaches(world: &World, client: &mut Client) {
+/// program waits until a viewer leads it. The phone's plain attach follows the machine's own and leaves it held; the
+/// phone's lead releases it well before [`ATTACH_HOLD`], and the program's first output reaches the phone's pane.
+pub(crate) fn a_held_program_runs_once_the_phone_leads(world: &World, client: &mut Client) {
     let marker = world.work.join("held-ran");
     let command = format!(
         "touch {}; printf 'held-%s\\n' ran; cat",
@@ -256,6 +259,7 @@ pub(crate) fn a_held_program_runs_once_the_phone_attaches(world: &World, client:
             "--attach-pending",
         ])
         .expect("create the held session");
+    let created = Instant::now();
     let session = output.trim().to_owned();
     poll("the held session listed over ssh", || {
         client
@@ -276,13 +280,25 @@ pub(crate) fn a_held_program_runs_once_the_phone_attaches(world: &World, client:
     let pane = block_on(
         client
             .core
-            .show_pane(MACHINE_ID.to_owned(), session, layout.primary.clone(), GRID),
+            .show_pane(MACHINE_ID.to_owned(), session.clone(), layout.primary.clone(), GRID),
     )
     .expect("show the held pane");
     client.pane = Some(layout.primary);
     client.terminal = Some(pane);
     client.wait("the held pane attached", |seen| seen.attached > attached);
-    client.wait_screen(HELD_PRINTED);
+    // the machine's own attach made the session and leads it, so the phone's plain attach follows
+    client.settle(HELD_FOR);
+    assert!(!marker.exists(), "the held program ran for a follower's attach");
+
+    let shown = client.pane.clone().expect("a shown pane");
+    client.take_lead(&session, &shown);
+    // past the hold's own bound, the program runs whether the lead released it or not
+    let release_bound = ATTACH_HOLD
+        .saturating_sub(HELD_MARGIN)
+        .saturating_sub(created.elapsed());
+    if let Err(screen) = client.screen_shows(HELD_PRINTED, release_bound) {
+        panic!("the phone's lead did not release the held program before its {ATTACH_HOLD:?} bound:\n{screen}");
+    }
     assert!(marker.exists(), "the program printed but left no mark");
 }
 

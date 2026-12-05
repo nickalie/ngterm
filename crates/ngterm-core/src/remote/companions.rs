@@ -2,7 +2,8 @@
 //! `AppActions+Companions.swift`): New Companion, Duplicate as Companion and a page companion on a row attached from
 //! another machine are that machine's to create. Its `ngtermctl` is run once over ssh ([`super::origin_line`], never
 //! retried, never done here; a far CLI too old for `--attach-pending` gets the line once more without it), the origin
-//! is polled until the new session is attachable, and it is attached here under the row's group. A companion created there but not attached here is named with the line that attaches it.
+//! is polled until the new session is attachable, and it is attached here under the row's group. A companion created
+//! there but not attached here is named with the line that attaches it.
 //!
 //! A page companion stays the other machine's: the row here shows one attachment of it (`session.companion.page.attach`
 //! there), over its own page channel, and closes when the page ends there, its outcome copied in first. `live attach`
