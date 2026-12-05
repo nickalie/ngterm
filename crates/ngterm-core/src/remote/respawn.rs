@@ -369,7 +369,8 @@ impl Core {
     }
 
     /// Attaches the respawned `pane` again, attach-only; the new attach records its own attempt. One that could not
-    /// even start leaves the exit prompt. A restart from here that asked the origin to hold its program claims the lead.
+    /// even start leaves the exit prompt. A restart from here that asked an `ngterm-headless` origin to hold its
+    /// program claims the lead.
     fn reattach_respawned(&mut self, session: Uuid, pane: Uuid) {
         let claim = self.remote.viewer.held_claims.remove(&HeldClaim::Pane(pane));
         self.reattach_remote_pane(session, pane, LeadAttachment::new(claim), true);
