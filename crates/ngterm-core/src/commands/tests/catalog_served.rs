@@ -3,6 +3,7 @@
 //! changes every commit publishes on it.
 
 use std::cell::{Cell, RefCell};
+use std::collections::HashMap;
 use std::rc::Rc;
 
 use ngterm_proto::command::{CatalogCmd, SessionCmd, WorkspaceCmd};
@@ -595,17 +596,38 @@ fn the_preparer_runs_before_the_catalog_lists_a_new_session() {
 }
 
 /// A held operation's session carries its hold before the preparer runs: `ngterm-headless` starts the new pane's
-/// terminal there, and a mark set after that start would hold nothing.
+/// terminal there, and a mark set after that start would hold nothing. The start takes the mark, and the request's last
+/// pass does not set it again, so a later start of that pane is not held.
 #[test]
 fn a_held_operations_session_is_marked_before_the_preparer_starts_it() {
     let mut fixture = served(0);
     fixture.core.set_presenter_only();
     let _viewer = subscribed(&mut fixture, false);
-    let seen: Rc<RefCell<std::collections::HashMap<Uuid, bool>>> = Rc::default();
+    let seen: Rc<RefCell<HashMap<(Uuid, bool), bool>>> = Rc::default();
     let record = Rc::clone(&seen);
     fixture.core.set_catalog_preparer(Box::new(move |core| {
-        for session in core.library().all_open_sessions() {
-            record.borrow_mut().entry(session.id()).or_insert(session.attach_hold);
+        let ids: Vec<Uuid> = core.library().all_open_sessions().iter().map(|s| s.id()).collect();
+        for id in ids {
+            let session = core
+                .library_mut()
+                .store_for_session_mut(id)
+                .and_then(|store| store.session_mut(id));
+            let session = session.expect("the open session");
+            let mut seen = record.borrow_mut();
+            let starts = [
+                (false, crate::model::StatusPane::Left, true),
+                (
+                    true,
+                    crate::model::StatusPane::Scratch,
+                    session.scratch_command.is_some(),
+                ),
+            ];
+            // as the headless seed: each pane starts once, and only its start takes the mark
+            for (scratch, pane, runs) in starts {
+                if runs && !seen.contains_key(&(id, scratch)) {
+                    seen.insert((id, scratch), session.take_attach_hold(pane));
+                }
+            }
         }
     }));
     let held = args(|a| {
@@ -614,7 +636,34 @@ fn a_held_operations_session_is_marked_before_the_preparer_starts_it() {
     });
     let response = super::catalog_receipts::serve(&mut fixture, Command::Session(SessionCmd::New), None, held, "held");
     let created = answered_id(&response).unwrap_or_else(|| panic!("{response:?}"));
-    assert_eq!(seen.borrow().get(&created), Some(&true), "{:?}", seen.borrow());
+    assert_eq!(seen.borrow().get(&(created, false)), Some(&true), "{:?}", seen.borrow());
+    assert!(!session_of(&fixture, created).attach_hold);
+
+    let scratch = args(|a| {
+        a.mode = Some("on".to_owned());
+        a.command = Some("htop".to_owned());
+        a.attach_pending = Some(true);
+    });
+    let target = wire(created);
+    let response = super::catalog_receipts::serve(
+        &mut fixture,
+        Command::Session(SessionCmd::Scratch),
+        Some(&target),
+        scratch,
+        "held-scratch",
+    );
+    assert!(response.ok, "{response:?}");
+    assert_eq!(seen.borrow().get(&(created, true)), Some(&true), "{:?}", seen.borrow());
+    assert!(!session_of(&fixture, created).scratch_attach_hold);
+}
+
+fn session_of(fixture: &Fixture, id: Uuid) -> &crate::model::Session {
+    let store = fixture
+        .core
+        .library()
+        .store_for_session(id)
+        .expect("the session's window");
+    store.session(id).expect("the session")
 }
 
 /// Upstream's `theServerCatalogCarriesPendingCounts` (#996): each pane and the scratch list their unacked mail, omitted

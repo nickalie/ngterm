@@ -428,7 +428,9 @@ fn held_claim(forward: &AttachedForward, row: &Session) -> Option<HeldClaim> {
         return None;
     }
     let AttachedForward::Restart { pane_id, .. } = forward else {
-        return Some(HeldClaim::Scratch(row.id()));
+        // a toggle of a shown scratch hides it and starts nothing
+        let hides = matches!(forward, AttachedForward::Scratch { mode, .. } if mode != "on") && row.scratch_active;
+        return (!hides).then_some(HeldClaim::Scratch(row.id()));
     };
     let local = Uuid::try_parse(pane_id)
         .ok()
@@ -514,8 +516,8 @@ struct ForwardRun {
     held: Option<HeldClaim>,
 }
 
-/// Runs `forward` on its origin, asking it to hold the program of `held`, whose next attach here then claims the lead;
-/// a refusal drops that claim.
+/// Runs `forward` on its origin, asking it to hold the program of `held`, whose next attach here then claims the lead
+/// on `ngterm-headless`, where the origin's own terminal leads the new pane; a refusal drops that claim.
 fn run_forward(
     core: &mut Core,
     forward: AttachedForward,
@@ -527,6 +529,8 @@ fn run_forward(
     let Some(answer) = ask(core, &origin, &forward, held.is_some()) else {
         return Dispatched::done(Err(ControlError::rejected("invalid host")));
     };
+    // a desktop origin holds nothing, and a claim there would take the lead from its own terminal
+    let held = held.filter(|_| origin.headless);
     core.remote.viewer.held_claims.extend(held);
     drive_forward(ForwardRun {
         forward,

@@ -1163,33 +1163,65 @@ fn the_scratch_runs_on_the_origin_or_says_why_not() {
     assert!(!old.session().scratch_active && !down.session().scratch_active);
 }
 
-/// A shown scratch with a command waits on the origin for this machine's attach, and the origin's own terminal leads
-/// it there: the attach claims the lead, which lets the program run. A scratch shown with no command, or one the origin
-/// refused, attaches claiming nothing.
+/// A shown scratch with a command waits on `ngterm-headless` for this machine's attach, and the origin's own terminal
+/// leads it there: the attach claims the lead, which lets the program run. A scratch shown with no command, one the
+/// origin refused, or one on a desktop origin, which holds nothing, attaches claiming nothing.
 #[test]
 fn a_scratch_held_for_this_machine_attaches_claiming_the_lead() {
     let done = || printed(&json!({"ok": true, "result": {"id": ORIGIN_SESSION}}));
     let refused = || printed(&json!({"ok": false, "error": "no scratch here"}));
-    for (command, reply, claims) in [
-        (Some("htop"), done(), true),
-        (None, done(), false),
-        (Some("htop"), refused(), false),
+    for (headless, command, reply, claims) in [
+        (true, Some("htop"), done(), true),
+        (true, None, done(), false),
+        (true, Some("htop"), refused(), false),
+        (false, Some("htop"), done(), false),
     ] {
-        let (mut viewer, script) = scratch_of(headless_viewer_built(false), None, Some(false));
+        let built = if headless {
+            headless_viewer_built(false)
+        } else {
+            viewer_with(false)
+        };
+        let (mut viewer, script) = scratch_of(built, None, Some(false));
         script.replies.lock().unwrap().push_back(reply);
         send(&mut viewer, Command::Session(SessionCmd::Scratch), |a| {
             a.mode = Some("on".to_owned());
             a.command = command.map(str::to_owned);
         });
+        if command.is_some() {
+            assert!(script.lines()[0].contains("--attach-pending"), "{:?}", script.lines());
+        }
         let shown = scratch_layout(&viewer, Some(Uuid::new_v4()), Some(true));
         viewer.frame(json!({"kind": "layout", "layout": shown}));
         let attach = readable(viewer.session().scratch_command.as_deref().expect("the attach"));
         assert_eq!(
             attach.contains("NGTERM_LIVE_MANAGED_CLAIM"),
             claims,
-            "{command:?} {attach}"
+            "{headless} {command:?} {attach}"
         );
     }
+}
+
+/// A toggle with a command of a shown scratch hides it on the origin, which starts nothing to hold: the scratch's next
+/// attach claims nothing.
+#[test]
+fn a_toggle_that_hides_the_scratch_holds_nothing() {
+    let (mut viewer, script) = scratch_of(headless_viewer_built(false), Some(Uuid::new_v4()), Some(true));
+    script
+        .replies
+        .lock()
+        .unwrap()
+        .push_back(printed(&json!({"ok": true, "result": {"id": ORIGIN_SESSION}})));
+    let response = send(&mut viewer, Command::Session(SessionCmd::Scratch), |a| {
+        a.command = Some("htop".to_owned());
+    });
+    assert!(response.ok, "{response:?}");
+    assert!(!script.lines()[0].contains("--attach-pending"), "{:?}", script.lines());
+    let hidden = scratch_layout(&viewer, Some(Uuid::new_v4()), Some(false));
+    viewer.frame(json!({"kind": "layout", "layout": hidden}));
+    let shown = scratch_layout(&viewer, Some(Uuid::new_v4()), Some(true));
+    viewer.frame(json!({"kind": "layout", "layout": shown}));
+    let attach = readable(viewer.session().scratch_command.as_deref().expect("the attach"));
+    assert!(!attach.contains("NGTERM_LIVE_MANAGED_CLAIM"), "{attach}");
 }
 
 /// Upstream's `originScratchStopped`: an attach that ends while the layout still lists the scratch keeps its screen and
