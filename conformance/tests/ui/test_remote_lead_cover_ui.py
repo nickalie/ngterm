@@ -2,7 +2,7 @@
 #1100), on a POSIX origin (`remote_origin`, the staged `ngterm-headless`).
 
 A client on the origin claims the lead, so the viewer's pane follows and shows the cover. The test then ends the
-viewer's ssh client of the attach, as a dropped link does:
+viewer's ssh connections, as a dropped link does:
 
 - The reattach of the reconnect claims nothing: its cover reads "Reconnecting…", not "Taking over…", and offers the
   takeover. A key, a click on the cover or `ngtermctl session lead` during the reattach takes the lead at its first
@@ -11,20 +11,19 @@ viewer's ssh client of the attach, as a dropped link does:
   retry at once and claim nothing.
 - A dashboard cell's cover offers no takeover and lets a click through to the cell.
 
-A slow link holds the reattach open while the test acts: the viewer's ssh holds an attach until the block ends."""
+A slow link holds the reattach open while the test acts: the viewer's ssh holds the reattach's first call (its
+`ssh -G` probe) until the block ends."""
 
 import os
 import re
 import shlex
-import signal
 from contextlib import contextmanager
 
 import pytest
-from agterm_conformance.impls.base import processes
 from agterm_conformance.match import assert_ok, find_session, session_ids
 from agterm_conformance.plugin import Cli, Ctl
 from agterm_conformance.remote_origin import ssh_bound_request
-from agterm_conformance.wait import wait_until
+from agterm_conformance.wait import WaitTimeout, wait_until
 
 pytestmark = [
     pytest.mark.since("0.45.0"),
@@ -41,6 +40,8 @@ RECONNECTING = "Reconnecting…"
 # A probe of an origin whose sshd does not answer fails at the viewer's ConnectTimeout (10 s); with room for a loaded
 # host.
 PROBE_TIMEOUT = 60.0
+# Time for a take to show on the cover: a claiming reattach changes it within a frame or two.
+TAKE_WINDOW = 2.0
 
 
 def _left(tree, sid):
@@ -85,39 +86,30 @@ def _origin_leads(origin, sid):
         yield client
 
 
-def _attach_ssh(remote_origin) -> list[int]:
-    """The viewer's ssh clients of a pane's attach: the ssh that reads the viewer's private config and runs an attach
-    on the origin."""
-    config = os.fspath(remote_origin.client.config)
-    return [
-        pid
-        for pid, _, _, words in processes()
-        if config in words and any("attach" in word for word in words[words.index(config) + 1 :])
-    ]
+def _replace(wrapper, text):
+    # a new inode: a held shell still reads the script it started with, and a new ssh never reads a partial one
+    temporary = wrapper.with_name(f".{wrapper.name}.tmp")
+    temporary.write_text(text)
+    temporary.chmod(0o755)
+    os.replace(temporary, wrapper)
 
 
 @contextmanager
 def _slow_link(remote_origin):
-    """Inside the block the viewer's ssh holds every new attach before it connects, as a slow link does."""
+    """Inside the block the viewer's ssh holds the first call of a new attach, its `ssh -G` probe, as a slow link
+    does."""
     wrapper = remote_origin.client.bin / "ssh"
     gate = remote_origin.client.directory / "slow-link"
     original = wrapper.read_text()
     shebang, rest = original.split("\n", 1)
     hold = f'case "$*" in *attach*) while [ -e {shlex.quote(os.fspath(gate))} ]; do sleep 0.1; done ;; esac\n'
     gate.touch()
-    wrapper.write_text(f"{shebang}\n{hold}{rest}")
+    _replace(wrapper, f"{shebang}\n{hold}{rest}")
     try:
         yield
     finally:
         gate.unlink(missing_ok=True)
-        wrapper.write_text(original)
-
-
-def _drop_the_link(remote_origin):
-    pids = _attach_ssh(remote_origin)
-    assert pids, "no ssh client of the attach on the viewer"
-    for pid in pids:
-        os.kill(pid, signal.SIGTERM)
+        _replace(wrapper, original)
 
 
 def _close(origin, viewer, sid, local):
@@ -152,13 +144,14 @@ def test_a_reconnect_reads_reconnecting_and_a_take_during_it_leads_at_the_first_
             assert FOLLOWING in words and HINT in words, words
 
             with _slow_link(remote_origin):
-                _drop_the_link(remote_origin)
+                remote_origin.sever()
                 wait_until(lambda: RECONNECTING in _words(ui, cover), timeout=PROBE_TIMEOUT)
                 words = _words(ui, cover)
                 assert "Taking over" not in words and HINT in words, words
                 _take(how, ui, cover, cli, local)
-                # the attach under way still holds: the take waits for its first report
-                assert RECONNECTING in _words(ui, cover)
+                # the take waits for the first report of the attach under way: no claiming reattach ("Taking over…")
+                with pytest.raises(WaitTimeout):
+                    wait_until(lambda: RECONNECTING not in _words(ui, cover), timeout=TAKE_WINDOW)
 
             if how == "nothing":
                 remote_viewer.wait_tree(lambda tree: _lead(tree, local) == "follower", timeout=PROBE_TIMEOUT)
@@ -180,7 +173,7 @@ def test_a_click_on_a_pane_waiting_to_reconnect_retries_and_claims_nothing(remot
         with _origin_leads(origin, sid):
             remote_viewer.wait_tree(lambda tree: _lead(tree, local) == "follower", timeout=30)
             with remote_origin.machine.unanswered():
-                _drop_the_link(remote_origin)
+                remote_origin.sever()
                 wait_until(lambda: _reconnect(remote_viewer, local).get("failures", 0) >= 1, timeout=PROBE_TIMEOUT)
                 ui.find(notice, role="group", name=re.compile(r"^Connection to .+ lost, Reconnecting…"))
                 assert HINT not in _words(ui, cover)
@@ -210,6 +203,9 @@ def test_a_dashboard_cells_cover_offers_no_takeover_and_lets_a_click_through(rem
             remote_viewer.wait_tree(lambda tree: _lead(tree, local) == "follower", timeout=30)
             assert_ok(remote_viewer.request("dashboard", targets=[local]))
             remote_viewer.wait_tree(lambda tree: tree["tree"].get("dashboardMembers"))
+            ui.find("dashboard")
+            # the deck's cover, with its hint, stays in the tree until the dashboard's first frame
+            wait_until(lambda: HINT not in _words(ui, cover))
             words = _words(ui, cover)
             assert FOLLOWING in words and HINT not in words, words
 
