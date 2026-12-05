@@ -6,7 +6,8 @@
 //! attached client, the client's input reaches `screen`; `print` reaches an attached client; a binary of another
 //! build hands the server over on its attach, keeping the screen, the printed text on it; `list`, `kill` (a program
 //! that ignores the hangup outlives it, on Unix) and `kill --force` end it all, and the server stops by itself. On
-//! Linux and macOS, a session whose script names PowerShell finds .NET's named-mutex directories made first.
+//! Linux and macOS, a session whose script names PowerShell finds .NET's named-mutex directories made first. A
+//! session created with a hold runs its program only once a viewer leads it, on Unix through the binary's held runner.
 //!
 //! Each test has a private namespace that only `NGTERM_LIVE_DIR` names, every child the test's environment without the
 //! live ngterm's `NGTERM_*` and `AGTERM_*` variables (`binary::Namespace`); its sessions are killed at its
@@ -22,13 +23,14 @@ mod support;
 mod binary;
 
 use std::path::Path;
+use std::time::Duration;
 
 use binary::{Answers, COLS, Namespace, ROWS, spec, stderr, stdout, with_shell};
 use ngterm_ghostty_vt::Terminal;
 use ngterm_session::client::{AttachEvent, AttachReader, Attachment, Client};
-use ngterm_session::protocol::{AttachRequest, GridSize, ReplyMetadata, Screen, Welcome};
+use ngterm_session::protocol::{AttachRequest, GridSize, Managed, ReplyMetadata, Screen, Welcome};
 use ngterm_session::server::api::read_screen;
-use support::{TestResult, shown, stage, tagged, wait_for_exit};
+use support::{TestResult, script, shown, stage, tagged, wait_for_exit};
 
 /// The session the round trip keeps alive.
 const NAME: &str = "e2e";
@@ -437,5 +439,41 @@ fn a_session_that_runs_powershell_finds_the_dotnet_mutex_directories_made_first(
     start("plain", ": bash", Some(&plain), &unused_home)?;
     assert_eq!(fs::read_dir(&plain)?.count(), 0);
     assert!(!unused_home.exists());
+    Ok(())
+}
+
+#[test]
+fn a_held_sessions_program_runs_only_once_a_viewer_leads_it() -> TestResult {
+    let namespace = Namespace::new()?;
+    let dir = tempfile::tempdir()?;
+    let marker = dir.path().join("ran");
+    let line = if cfg!(windows) {
+        format!("echo ran> \"{}\"", marker.display())
+    } else {
+        format!("echo ran > '{}'", marker.display())
+    };
+    let mut held = script(&line);
+    held.hold = Some(Duration::from_secs(60));
+    namespace.create("held", held)?;
+    std::thread::sleep(Duration::from_millis(500));
+    assert!(!marker.exists(), "the program ran before a viewer led");
+
+    let viewer = Client::new(&namespace.directory).attach(AttachRequest {
+        name: "held".to_owned(),
+        create: None,
+        size: GridSize { cols: COLS, rows: ROWS },
+        managed: Some(Managed {
+            nonce: "viewer".to_owned(),
+            claim: true,
+            reclaim: None,
+        }),
+        metadata: ReplyMetadata::default(),
+    })?;
+    support::wait_for(
+        "the held program's marker",
+        || std::fs::read_to_string(&marker).unwrap_or_default(),
+        |text| text.trim_end() == "ran",
+    );
+    drop(viewer);
     Ok(())
 }
