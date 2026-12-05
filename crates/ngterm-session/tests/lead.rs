@@ -10,10 +10,12 @@ mod support;
 use ngterm_session::protocol::{GridSize, LeadRole, Managed};
 use ngterm_session::server::clients::ClientEvent;
 use ngterm_session::server::pane::Pane;
-use support::{Client, SIZE, TestResult, config, quit, shell, size_line};
+use support::{Client, SIZE, TestResult, config, quit, shell, size_line, wait_for};
 
 const WIDE: GridSize = GridSize { cols: 100, rows: 40 };
 const TALL: GridSize = GridSize { cols: 90, rows: 50 };
+/// cmd's prompt in these sessions.
+const PROMPT: &str = "lead-ready>";
 
 fn managed(nonce: &str, claim: bool) -> Managed {
     Managed {
@@ -31,12 +33,28 @@ fn reclaiming(nonce: &str, from: &str) -> Managed {
     }
 }
 
-/// A session of [`shell`] at [`SIZE`] whose creator attached as `creator`.
+/// A session of [`shell`] at [`SIZE`] whose creator attached as `creator`, its shell reading its first line. On
+/// Windows a cursor report typed before cmd reads reaches it as F3, which recalls cmd's first command onto the prompt
+/// after it, so the line typed there runs that command twice.
 fn spawn(name: &str, dir: &tempfile::TempDir, creator: Option<Managed>) -> TestResult<(Pane, Client)> {
-    let mut config = config(name, dir.path(), shell());
+    let mut spec = shell();
+    spec.env.retain(|(key, _)| !key.eq_ignore_ascii_case("PROMPT"));
+    spec.env.push(("PROMPT".to_owned(), PROMPT.replace('>', "$G")));
+    let mut config = config(name, dir.path(), spec);
     config.managed = creator;
     let (pane, attached) = Pane::spawn(config)?;
+    if cfg!(windows) {
+        wait_for("cmd's first prompt", || screen(&pane), |text| text.contains(PROMPT));
+    }
     Ok((pane, Client::new(attached)))
+}
+
+/// The pane's screen as text.
+fn screen(pane: &Pane) -> String {
+    pane.observe(|terminal, revision| ngterm_session::server::api::read_screen(terminal, revision, false))
+        .and_then(Result::ok)
+        .map(|screen| screen.text)
+        .unwrap_or_default()
 }
 
 /// The line `client` types, as its input: queued or dropped.
