@@ -692,25 +692,39 @@ def test_relaunch_runs_between_after_the_old_process_and_before_the_new(
 
 
 def test_a_failing_between_stops_the_relaunched_app_and_raises_its_own_error(
-    roots: list[Path], fake_bin: Path, monkeypatch: pytest.MonkeyPatch
+    roots: list[Path],
+    fake_bin: Path,
+    tmp_path: Path,
+    daemons: list[subprocess.Popen[bytes]],
+    monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     adapter = UpstreamVocabularyAdapter(fake_bin)
     first = adapter.launch()
+    pid = spawn_daemon(tmp_path, "zmx", first.live_dir, daemons)
     spawned: list[subprocess.Popen[bytes]] = []
-    spawn = base._spawn
+    spawn, serving = base._spawn, adapter._serving
 
     def recording(*args: Any) -> subprocess.Popen[bytes]:
         spawned.append(spawn(*args))
         return spawned[-1]
 
+    def adopting(instance: Instance, timeout: float) -> Instance:
+        served = serving(instance, timeout)
+        assert served.request("fake.adopt", pid=pid).ok
+        return served
+
     def between() -> None:
         raise AssertionError("the attach never led")
 
     monkeypatch.setattr(base, "_spawn", recording)
+    monkeypatch.setattr(adapter, "_serving", adopting)
     with pytest.raises(AssertionError, match="the attach never led") as raised:
         adapter.relaunch(first, between=between)
     assert not getattr(raised.value, "__notes__", None), "the relaunched app stopped cleanly"
     assert len(spawned) == 1 and spawned[0].returncode is not None
+    requests = [json.loads(line) for line in (first.state_dir / "fake-requests.jsonl").read_text().splitlines()]
+    assert {"cmd": "zmx.kill", "target": f"s{pid}", "args": {"pane": "left", "force": True, "window": "w1"}} in requests
+    assert find_leftovers(first.live_dir, UPSTREAM) == []
 
 
 def test_failed_relaunch_stops_the_compositor(

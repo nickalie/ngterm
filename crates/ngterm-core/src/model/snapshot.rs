@@ -23,18 +23,19 @@ use super::workspace::{SidebarMode, Workspace};
 use crate::persist::{SessionContentSnapshot, SessionSnapshot, Snapshot, WorkspaceSnapshot};
 
 impl AppStore {
-    /// The window's tree as persisted: remote sessions are left out of the tree and listed apart for the next launch
-    /// to attach again ([`super::saved_remote_rows`]), the focus set in tree order (both focus keys
-    /// omitted while nothing is marked), the recency list and the flagged order (omitted while nothing is flagged)
-    /// without the sessions left out.
+    /// The snapshot with no leads, for tests.
     #[cfg(test)]
     #[must_use]
     pub fn snapshot(&self) -> Snapshot {
         self.snapshot_with_leads(&HashMap::new())
     }
 
-    /// [`AppStore::snapshot`] keeping the lead each pane holds, by pane identity (upstream's `savedLeads`): a local
-    /// session's Live panes under its `leads`, an attached row's under its origin's live session names.
+    /// The window's tree as persisted: remote sessions are left out of the tree and listed apart for the next launch
+    /// to attach again ([`super::saved_remote_rows`]), the focus set in tree order (both focus keys
+    /// omitted while nothing is marked), the recency list and the flagged order (omitted while nothing is flagged)
+    /// without the sessions left out. Each pane keeps the lead it holds in `leads`, by pane identity (upstream's
+    /// `savedLeads`): a local session's Live panes under its `leads`, an attached row's under its origin's live
+    /// session names.
     #[must_use]
     pub fn snapshot_with_leads(&self, leads: &HashMap<Uuid, String>) -> Snapshot {
         let workspaces: Vec<WorkspaceSnapshot> = self
@@ -217,24 +218,14 @@ pub(crate) fn workspace_from_snapshot(snapshot: &WorkspaceSnapshot, home: &str) 
 /// tree writes what a legacy snapshot held.
 #[must_use]
 pub fn workspace_snapshot(workspace: &Workspace) -> WorkspaceSnapshot {
-    WorkspaceSnapshot {
-        id: workspace.id(),
-        name: workspace.name.clone(),
-        sessions: workspace
-            .sessions
-            .iter()
-            .filter(|session| session.is_persistable())
-            .map(session_snapshot)
-            .collect(),
-        collapsed: (!workspace.is_expanded).then_some(true),
-        tint: workspace.tint,
-        root: workspace.is_root().then_some(true),
-    }
+    workspace_snapshot_with_leads(workspace, &HashMap::new())
 }
 
 /// [`workspace_snapshot`] with each local session's [`SessionSnapshot::leads`] taken from `leads`.
 fn workspace_snapshot_with_leads(workspace: &Workspace, leads: &HashMap<Uuid, String>) -> WorkspaceSnapshot {
     WorkspaceSnapshot {
+        id: workspace.id(),
+        name: workspace.name.clone(),
         sessions: workspace
             .sessions
             .iter()
@@ -248,7 +239,9 @@ fn workspace_snapshot_with_leads(workspace: &Workspace, leads: &HashMap<Uuid, St
                 ..session_snapshot(session)
             })
             .collect(),
-        ..workspace_snapshot(workspace)
+        collapsed: (!workspace.is_expanded).then_some(true),
+        tint: workspace.tint,
+        root: workspace.is_root().then_some(true),
     }
 }
 

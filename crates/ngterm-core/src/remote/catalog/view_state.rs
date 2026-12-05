@@ -141,16 +141,16 @@ impl RemoteWindowViewState {
         crate::persist::json::save_json(path, self)
     }
 
-    /// The view state of `store`'s rows (upstream's `capture`), keeping the views of the rows and workspaces its detach
-    /// hides; a shown row whose view is the default is left out, and a hidden row keeps its view, defaults included.
+    /// The view state with no leads, for tests.
     #[cfg(test)]
     #[must_use]
     pub fn capture(store: &AppStore) -> Self {
         Self::capture_with_leads(store, &HashMap::new())
     }
 
-    /// [`RemoteWindowViewState::capture`] keeping the lead each shown row's primary and split pane holds, from `leads`
-    /// by pane identity.
+    /// The view state of `store`'s rows (upstream's `capture`), keeping the views of the rows and workspaces its detach
+    /// hides; a shown row whose view is the default is left out, and a hidden row keeps its view, defaults included.
+    /// Each shown row's primary and split pane keep the lead they hold in `leads`, by pane identity.
     #[must_use]
     pub fn capture_with_leads(store: &AppStore, leads: &HashMap<Uuid, String>) -> Self {
         let mut hidden_collapsed: Vec<Uuid> = store
