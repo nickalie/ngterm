@@ -3,7 +3,9 @@
 //! but the rows of a window the user just opened, and the rows this machine created, reopened or brought back by undo,
 //! take the lead, as does a split this machine added. A claim waits for what the catalog has not brought yet: a row
 //! not listed, a split still starting, a pane its origin does not run yet. A new stream forgets every waiting claim.
-//! `ngterm-headless`'s rows never claim: their sessions run on no screen.
+//! `ngterm-headless`'s rows claim only what an operation from here asked it to hold the program of (a session or
+//! companion with a command, a scratch shown with one): the server's own terminal leads a pane it creates, and only
+//! another leader releases the hold. Its other rows never claim: their sessions run on no screen.
 
 use std::collections::{HashMap, HashSet};
 
@@ -25,6 +27,9 @@ pub(crate) struct LeadClaims {
     splits: HashSet<Uuid>,
     /// The panes of rows this machine claimed that could not attach yet, by row, until each can.
     panes: HashMap<Uuid, HashSet<Uuid>>,
+    /// Rows whose scratch an operation from here asked a headless server to hold the program of: its first attach
+    /// claims. A new stream keeps them, as the server still holds the program.
+    held_scratches: HashSet<Uuid>,
 }
 
 impl LeadClaims {
@@ -56,9 +61,25 @@ impl LeadClaims {
 
     /// Whether a row the reconcile creates takes the lead, and whether it was owed, so its unstarted panes wait for
     /// their claim: only a row this machine acted on does; one present at open leaves a stopped pane to its origin.
+    /// On a headless server, only a held operation's row was made to wait ([`LeadClaims::wait_for_row`]).
     pub(crate) fn inserting(&mut self, row: Uuid, desktop: bool) -> (bool, bool) {
-        let owed = desktop && self.rows.remove(&row);
+        let owed = self.rows.remove(&row);
         (owed || (desktop && self.claiming_all), owed)
+    }
+
+    /// Row `row`'s scratch is held on the server for this machine's attach, which claims.
+    pub(crate) fn hold_scratch(&mut self, row: Uuid) {
+        self.held_scratches.insert(row);
+    }
+
+    /// Row `row`'s scratch is no longer owed a claim: its attach claimed, or the server refused the operation.
+    pub(crate) fn scratch_claimed(&mut self, row: Uuid) {
+        self.held_scratches.remove(&row);
+    }
+
+    /// The rows whose scratch attach claims.
+    pub(crate) fn held_scratches(&self) -> &HashSet<Uuid> {
+        &self.held_scratches
     }
 
     /// Row `row` this machine acted on is not shown yet: it claims once the catalog brings it.
@@ -136,12 +157,24 @@ mod tests {
     }
 
     #[test]
-    fn a_headless_origins_rows_never_claim() {
+    fn a_headless_origins_rows_claim_only_what_a_held_operation_made_wait() {
         let mut claims = LeadClaims::new(true);
         claims.snapshot(false);
+        assert_eq!(claims.inserting(Uuid::new_v4(), false), (false, false));
+        let held = Uuid::new_v4();
+        claims.wait_for_row(held);
+        assert_eq!(claims.inserting(held, false), (true, true));
+    }
+
+    #[test]
+    fn a_held_scratch_is_owed_until_claimed_and_outlives_a_new_stream() {
+        let mut claims = LeadClaims::new(false);
         let row = Uuid::new_v4();
-        claims.wait_for_row(row);
-        assert_eq!(claims.inserting(row, false), (false, false));
+        claims.hold_scratch(row);
+        claims.subscribing();
+        assert!(claims.held_scratches().contains(&row));
+        claims.scratch_claimed(row);
+        assert!(claims.held_scratches().is_empty());
     }
 
     #[test]

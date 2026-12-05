@@ -369,12 +369,30 @@ struct RowCommands<'a> {
     /// `(pane, row)` of each running pane to take the lead of.
     running_claims: Vec<(Uuid, Uuid)>,
     pool: Option<&'a SshConnectionPool>,
+    /// Rows whose scratch attach claims ([`LeadClaims::held_scratches`]).
+    held_scratches: HashSet<Uuid>,
+    /// The rows of those whose scratch attach was made.
+    claimed_scratches: Vec<Uuid>,
 }
 
 impl RowCommands<'_> {
     /// The control path pane `pane`'s attach rides (its lease kept while the catalog lists it).
     fn channel(&self, pane: &CatalogPane) -> Option<String> {
         self.pool.map(|pool| pool.lease(&pane_user(pane.identity)))
+    }
+}
+
+impl<'a> RowCommands<'a> {
+    fn new(host: &'a str, pool: Option<&'a SshConnectionPool>) -> Self {
+        Self {
+            host,
+            leads: Vec::new(),
+            reclaims: HashMap::new(),
+            running_claims: Vec::new(),
+            pool,
+            held_scratches: HashSet::new(),
+            claimed_scratches: Vec::new(),
+        }
     }
 }
 
@@ -402,10 +420,24 @@ impl CatalogRowCommands for RowCommands<'_> {
         self.running_claims.push((pane, session));
     }
 
-    fn scratch(&mut self, pane: &CatalogPane) -> String {
+    /// Unmanaged, unless the server holds the scratch's program for this attach, which then claims the lead.
+    fn scratch(&mut self, pane: &CatalogPane, session: Uuid) -> String {
         let path = self.channel(pane);
-        ssh::pooled_attach_pane_command(self.host, &pane.endpoint, &pane.daemon, None, path.as_deref())
-            .unwrap_or_else(|_| unaddressable(&format!("ngterm: {} listed a scratch ngterm cannot address", self.host)))
+        let lead = self
+            .held_scratches
+            .contains(&session)
+            .then(|| LeadAttachment::new(true));
+        let attach =
+            ssh::pooled_attach_pane_command(self.host, &pane.endpoint, &pane.daemon, lead.as_ref(), path.as_deref());
+        let Ok(command) = attach else {
+            return unaddressable(&format!("ngterm: {} listed a scratch ngterm cannot address", self.host));
+        };
+        if let Some(lead) = lead {
+            self.held_scratches.remove(&session);
+            self.claimed_scratches.push(session);
+            self.leads.push((pane.identity, lead));
+        }
+        command
     }
 
     fn ended(&mut self) -> String {
@@ -644,6 +676,7 @@ impl Core {
         let mut view = run.view.clone();
         view.collapsed_workspaces.extend(run.pending_collapse.iter().copied());
         let reclaims = run.first_snapshot_reclaims();
+        let held_scratches = run.claims.held_scratches().clone();
         let Some(store) = self.library.store_mut(window) else {
             return;
         };
@@ -674,11 +707,9 @@ impl Core {
             .get(&window)
             .and_then(|run| run.pool.clone());
         let mut commands = RowCommands {
-            host: &host,
-            leads: Vec::new(),
             reclaims,
-            running_claims: Vec::new(),
-            pool: pool.as_ref(),
+            held_scratches,
+            ..RowCommands::new(&host, pool.as_ref())
         };
         let filtering = store.focus.enabled;
         let Some(claims) = self.remote.viewer.catalogs.get_mut(&window).map(|run| &mut run.claims) else {
@@ -716,31 +747,28 @@ impl Core {
 
     /// Takes the lead of what an operation this machine sent brought into desktop window `window` (upstream's
     /// `claimLead`): `rows` it created, reopened or undid now or once the catalog brings them, and the split it added
-    /// to `new_split` once that runs. A headless origin's window claims nothing.
-    pub(crate) fn claim_catalog_rows(&mut self, window: Uuid, rows: &[Uuid], new_split: Option<Uuid>) {
+    /// to `new_split` once that runs. A headless origin's window claims only the rows of an operation that asked it to
+    /// hold their program (`held`): its own terminal leads them there, and only another leader lets the program run.
+    pub(crate) fn claim_catalog_rows(&mut self, window: Uuid, rows: &[Uuid], new_split: Option<Uuid>, held: bool) {
         let Some(run) = self.remote.viewer.catalogs.get_mut(&window) else {
             return;
         };
-        if !run.stream.desktop_origin() {
+        let desktop = run.stream.desktop_origin();
+        if !desktop && !held {
             return;
         }
+        let new_split = new_split.filter(|_| desktop);
         let host = run.stream.host().to_owned();
         let pool = run.pool.clone();
         let catalog = run.stream.catalog().cloned();
         let Some(store) = self.library.store_mut(window) else {
             return;
         };
-        let mut commands = RowCommands {
-            host: &host,
-            leads: Vec::new(),
-            reclaims: HashMap::new(),
-            running_claims: Vec::new(),
-            pool: pool.as_ref(),
-        };
+        let mut commands = RowCommands::new(&host, pool.as_ref());
         let mut context = CatalogRowContext {
             host: &host,
             protocol: catalog.as_ref().map_or(0, |catalog| catalog.versions.protocol),
-            headless: false,
+            headless: !desktop,
             commands: &mut commands,
         };
         let claims = &mut run.claims;
@@ -774,7 +802,15 @@ impl Core {
             }
         }
         let (leads, running) = (commands.leads, commands.running_claims);
-        self.begin_catalog_leads(leads, &running);
+        if desktop {
+            self.begin_catalog_leads(leads, &running);
+            return;
+        }
+        // the held program waits for this claim: a running attach is replaced at once, not on a report to come
+        self.begin_catalog_leads(leads, &[]);
+        for (pane, session) in running {
+            self.reattach_pane(session, &uuid_string(pane), true);
+        }
     }
 
     /// Registers the leads of the attaches a reconcile or a claim set, and takes the lead of the running panes it
@@ -837,14 +873,8 @@ impl Core {
         if !attached {
             return false;
         }
-        let mut commands = RowCommands {
-            host: &host,
-            leads: Vec::new(),
-            reclaims: HashMap::new(),
-            running_claims: Vec::new(),
-            pool: pool.as_ref(),
-        };
-        store.replace_scratch_surface(session, commands.scratch(&listed));
+        let mut commands = RowCommands::new(&host, pool.as_ref());
+        store.replace_scratch_surface(session, commands.scratch(&listed, session));
         true
     }
 
@@ -1048,6 +1078,10 @@ fn mirror_rows(store: &mut AppStore, rows: &Rows<'_>, commands: &mut RowCommands
         .flat_map(|workspace| workspace.sessions.iter().map(CatalogSession::id))
         .collect();
     claims.reconciled(&listed);
+    commands
+        .claimed_scratches
+        .iter()
+        .for_each(|row| claims.scratch_claimed(*row));
     store.finish_catalog_workspaces(rows.shown);
     store.catalog_mirrored = true;
     let selected = store.selected_session_id().filter(|id| store.session(*id).is_some());

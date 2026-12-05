@@ -87,6 +87,10 @@ impl Core {
                 .map(|_| *session),
             _ => None,
         };
+        let held_scratch = match operation {
+            RemoteOperation::SetScratch { session, .. } if operation.attaches_pane() => Some(session),
+            _ => None,
+        };
         let host = self.remote_host(window);
         let Some(run) = self.remote.viewer.catalogs.get_mut(&window) else {
             return Err(super::actions::not_connected(&host));
@@ -95,6 +99,10 @@ impl Core {
         let mut prepared = run.actions.prepare(link, operation, selection)?;
         prepared.new_split = new_split;
         let sent = run.actions.send(link, &self.remote.runner, prepared, asker, select);
+        // a desktop server runs its scratch on its own screen and ignores the hold
+        if let Some(row) = held_scratch.filter(|_| sent.is_ok() && !run.stream.desktop_origin()) {
+            run.claims.hold_scratch(row);
+        }
         self.remote_actions_changed(window);
         sent
     }
@@ -163,7 +171,13 @@ impl Core {
             self.collapse_when_shown(window, made);
         }
         if !done.claimed.is_empty() || done.new_split.is_some() {
-            self.claim_catalog_rows(window, &done.claimed, done.new_split);
+            self.claim_catalog_rows(window, &done.claimed, done.new_split, done.operation.attaches_pane());
+        }
+        if !done.response.ok
+            && let RemoteOperation::SetScratch { session, .. } = done.operation
+            && let Some(run) = self.remote.viewer.catalogs.get_mut(&window)
+        {
+            run.claims.scratch_claimed(session);
         }
         if done.asker == Asker::Gui && !done.response.ok {
             let error = done

@@ -29,8 +29,8 @@ pub trait CatalogRowCommands {
     fn attach(&mut self, pane: &CatalogPane, claim: bool) -> String;
     /// Takes the lead of pane `pane` of row `session`, whose attach already started (upstream's `catalogClaimLead`).
     fn claim_running(&mut self, pane: Uuid, session: Uuid);
-    /// The attach of a row's server scratch `pane`.
-    fn scratch(&mut self, pane: &CatalogPane) -> String;
+    /// The attach of row `session`'s server scratch `pane`.
+    fn scratch(&mut self, pane: &CatalogPane, session: Uuid) -> String;
     /// What a row whose session ended runs in place of an attach.
     fn ended(&mut self) -> String;
 }
@@ -561,7 +561,7 @@ impl AppStore {
             return;
         };
         if scratch.shown && !session.scratch_surface.is_present() && session.scratch_command.is_none() {
-            let command = context.commands.scratch(&scratch.pane);
+            let command = context.commands.scratch(&scratch.pane, id);
             if let Some(session) = self.session_mut(id) {
                 session.scratch_command = Some(command);
             }

@@ -1597,3 +1597,134 @@ fn the_focus_editor_heads_a_rootless_servers_rows_with_an_inert_top_level_sessio
     );
     assert!(rooted.fixture.core.palette_entry_enabled(window, &rows[0].action));
 }
+
+// MARK: - a program held for this machine's attach
+
+fn claims(command: Option<&str>) -> bool {
+    readable(command.expect("an attach")).contains("NGTERM_LIVE_MANAGED_CLAIM=1")
+}
+
+/// A session made with a command in a remote window onto `ngterm-headless` waits there for this machine's attach, and
+/// the server's own terminal leads it: its row attaches claiming the lead, which lets the program run. A plain
+/// session, and the rows this machine did not make, claim nothing.
+#[test]
+fn a_headless_windows_session_made_with_a_command_attaches_claiming_the_lead() {
+    for command in [Some("htop"), None] {
+        let (a, w) = (session("a"), Uuid::new_v4());
+        let mut remote = Remote::showing(w, vec![a.clone()]);
+        let created = session("new");
+        *remote.runner.created.lock().unwrap() = Some(created.id());
+        let window = wire(remote.window);
+        let response = remote.fixture.send(
+            session_cmd(SessionCmd::New),
+            None,
+            args(|args| {
+                args.window = Some(window);
+                args.command = command.map(str::to_owned);
+            }),
+        );
+        assert_eq!(answered_id(&response), Some(created.id()), "{response:?}");
+        assert_eq!(
+            remote.runner.operations()[0].contains("--attach-pending"),
+            command.is_some()
+        );
+        remote.delta(
+            1,
+            CatalogChange::SessionAdded {
+                session: created.clone(),
+                workspace: w,
+                index: 1,
+            },
+        );
+        assert_eq!(
+            claims(remote.row(created.id()).launch.command.as_deref()),
+            command.is_some(),
+            "{command:?}"
+        );
+        assert!(!claims(remote.row(a.id()).launch.command.as_deref()));
+    }
+}
+
+/// A scratch shown with a command in a remote window onto `ngterm-headless` waits there for this machine's attach:
+/// that attach claims the lead. A scratch shown with no command, or one the server refused, attaches unmanaged.
+#[test]
+fn a_headless_windows_scratch_shown_with_a_command_attaches_claiming_the_lead() {
+    for (command, refused, claimed) in [
+        (Some("htop"), false, true),
+        (None, false, false),
+        (Some("htop"), true, false),
+    ] {
+        let (a, w) = (session("a"), Uuid::new_v4());
+        let mut remote = Remote::showing(w, vec![a.clone()]);
+        if refused {
+            *remote.runner.refuse.lock().unwrap() = Some("no scratch here".to_owned());
+        }
+        let window = wire(remote.window);
+        let response = remote.fixture.send(
+            session_cmd(SessionCmd::Scratch),
+            Some(&wire(a.id())),
+            args(|args| {
+                args.window = Some(window);
+                args.mode = Some("on".to_owned());
+                args.command = command.map(str::to_owned);
+            }),
+        );
+        assert_eq!(response.ok, !refused, "{response:?}");
+        remote.settle_actions();
+        let mut shown = a.fields.clone();
+        shown.scratch = Some(CatalogScratch {
+            pane: pane(),
+            shown: true,
+        });
+        remote.delta(1, CatalogChange::SessionChanged(shown));
+        assert_eq!(
+            claims(remote.row(a.id()).scratch_command.as_deref()),
+            claimed,
+            "{command:?} refused {refused}"
+        );
+    }
+}
+
+/// The catalog can list a held session before the reply names it: its attach already runs then and has no role to
+/// report while the program waits, so it is replaced at once by an attach that claims the lead.
+#[test]
+fn a_headless_windows_held_session_listed_before_its_reply_attaches_again_claiming_the_lead() {
+    let (a, w) = (session("a"), Uuid::new_v4());
+    let mut remote = Remote::showing(w, vec![a.clone()]);
+    let created = session("new");
+    *remote.runner.created.lock().unwrap() = Some(created.id());
+    remote.delta(
+        1,
+        CatalogChange::SessionAdded {
+            session: created.clone(),
+            workspace: w,
+            index: 1,
+        },
+    );
+    let token = wire(created.panes[0].identity);
+    remote
+        .fixture
+        .core
+        .library_mut()
+        .store_mut(remote.window)
+        .and_then(|store| store.session_mut(created.id()))
+        .unwrap()
+        .surface
+        .replace(Box::new(ngterm_host::fakes::FakeSurface::new(token.clone())));
+    let window = wire(remote.window);
+    let response = remote.fixture.send(
+        session_cmd(SessionCmd::New),
+        None,
+        args(|args| {
+            args.window = Some(window);
+            args.command = Some("htop".to_owned());
+        }),
+    );
+    assert_eq!(answered_id(&response), Some(created.id()), "{response:?}");
+    let replacements = remote.fixture.core.take_pane_replacements();
+    let [replacement] = replacements.as_slice() else {
+        panic!("one attach again: {replacements:?}");
+    };
+    assert_eq!(replacement.token, token);
+    assert!(claims(Some(&replacement.command)), "{}", replacement.command);
+}

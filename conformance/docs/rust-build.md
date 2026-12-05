@@ -671,9 +671,14 @@ terminal attaches, 5 s for a local pane and 30 s on agterm-server, so that a pro
   a pane that the window lays out. A far CLI that is too old for the option refuses it before it sends anything, so
   the viewer sends the same line again once, without the option and with the same operation id. A desktop origin
   ignores the option.
-- On an attached row, the viewer's attach of a held scratch or of a restarted pane claims the lead. Upstream's
-  server pane has no client, so the Mac's attach fills the vacancy and leads. On `ngterm-headless`, the origin's own
-  terminal leads the new pane, so an attach that does not claim follows and the program waits for the bound.
+- The viewer's attach of a held pane claims the lead: on an attached row a held scratch or a restarted pane, and in
+  a remote window onto `ngterm-headless` the rows of a held New Session or New Companion and a held scratch (that
+  window claims nothing else). Upstream's server pane has no client, so the Mac's attach fills the vacancy and leads.
+  On `ngterm-headless`, the origin's own terminal leads the new pane, so an attach that does not claim follows and
+  the program waits for the bound. A held row that the catalog lists before the reply already has an attach that
+  follows; the window replaces that attach at once with one that claims.
+- `ngterm-headless` marks the hold before its catalog's preparer starts the new pane, so a remote window's operation
+  (sent with `--op-id`) holds its program as a plain request does.
 - On macOS and Linux the program starts as `ngterm-session held -- <program> <argument>...`, which waits on its gate
   and then runs the program in its own place; the tree, restore capture, restart and Duplicate as Companion read that
   process as no foreground, as upstream reads its held daemon.

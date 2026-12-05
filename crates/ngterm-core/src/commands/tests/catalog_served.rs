@@ -594,6 +594,29 @@ fn the_preparer_runs_before_the_catalog_lists_a_new_session() {
     );
 }
 
+/// A held operation's session carries its hold before the preparer runs: `ngterm-headless` starts the new pane's
+/// terminal there, and a mark set after that start would hold nothing.
+#[test]
+fn a_held_operations_session_is_marked_before_the_preparer_starts_it() {
+    let mut fixture = served(0);
+    fixture.core.set_presenter_only();
+    let _viewer = subscribed(&mut fixture, false);
+    let seen: Rc<RefCell<std::collections::HashMap<Uuid, bool>>> = Rc::default();
+    let record = Rc::clone(&seen);
+    fixture.core.set_catalog_preparer(Box::new(move |core| {
+        for session in core.library().all_open_sessions() {
+            record.borrow_mut().entry(session.id()).or_insert(session.attach_hold);
+        }
+    }));
+    let held = args(|a| {
+        a.command = Some("codex".to_owned());
+        a.attach_pending = Some(true);
+    });
+    let response = super::catalog_receipts::serve(&mut fixture, Command::Session(SessionCmd::New), None, held, "held");
+    let created = answered_id(&response).unwrap_or_else(|| panic!("{response:?}"));
+    assert_eq!(seen.borrow().get(&created), Some(&true), "{:?}", seen.borrow());
+}
+
 /// Upstream's `theServerCatalogCarriesPendingCounts` (#996): each pane and the scratch list their unacked mail, omitted
 /// at none, and a count change is a delta.
 #[test]

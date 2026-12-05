@@ -193,6 +193,8 @@ pub struct Core {
     pub(crate) catalog: crate::catalog::CatalogRuntime,
     /// `ngterm-headless`'s record of its undoable closes ([`Core::keep_pending_close_journal`]).
     pub(crate) pending_close_journal: Option<crate::persist::pending_closes::PendingCloseJournal>,
+    /// The attach intent of the request running now ([`commands::attach_intent`]).
+    pub(crate) attach_intent_run: Option<commands::attach_intent::IntentRun>,
 }
 
 /// The `tree` result: `{"tree": {...}}`.
@@ -293,6 +295,7 @@ impl Core {
             tint_placement: crate::model::TintParts::ICON,
             catalog: crate::catalog::CatalogRuntime::default(),
             pending_close_journal: None,
+            attach_intent_run: None,
         };
         core.arm_restored_leads();
         core.sync_session_naming();

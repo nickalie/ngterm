@@ -1,8 +1,9 @@
 """A viewer that asks an `ngterm-headless` origin for a pane it attaches and that starts a program asks the origin to hold
 that program (`--attach-pending`, upstream #1083), so the program's startup queries reach the viewer's terminal: New
 Remote Session with a command, New Companion with a command on an attached row, Duplicate as Companion, a shown
-scratch with a command and a restart of a pane the viewer shows. A restart of a pane that a collapsed split hides asks
-no hold, so its program starts at once. The origin runs behind the harness's own sshd (`remote_origin`)."""
+scratch with a command and a restart of a pane the viewer shows, and in a remote window onto the origin New Session,
+New Companion and Show Scratch with a command. A restart of a pane that a collapsed split hides asks no hold, so its
+program starts at once. The origin runs behind the harness's own sshd (`remote_origin`)."""
 
 import sys
 from pathlib import Path
@@ -10,9 +11,9 @@ from pathlib import Path
 import pytest
 from agterm_conformance import clock
 from agterm_conformance.ghostty_config import configured
-from agterm_conformance.match import assert_ok, find_session
+from agterm_conformance.match import assert_ok, find_session, session_ids
 from agterm_conformance.plugin import Cli, Ctl
-from agterm_conformance.remote_origin import SSH_BOUND_REPLY, ssh_bound_request
+from agterm_conformance.remote_origin import ORIGIN_HOST, SSH_BOUND_REPLY, ssh_bound_request
 from agterm_conformance.wait import wait_until
 
 pytestmark = [
@@ -28,6 +29,8 @@ VIEWER_ANSWER = b"rgb:1212/3434/5656"
 # upstream's `ServerPanes.attachHoldSeconds` is 30 s: a program held with no terminal starts only after it
 UNHELD_START = 15.0
 REPLY_WAIT = 60.0
+# A remote window's first snapshot comes after an ssh `version` probe and an ssh catalog stream.
+CONNECT = 60.0
 
 PROBE = r"""
 import os, select, sys, termios, time, tty
@@ -203,3 +206,69 @@ def test_a_restart_of_a_pane_a_collapsed_split_hides_asks_no_hold(remote_origin,
     assert clock.monotonic() - began < UNHELD_START
     replies = probe.answered()
     assert VIEWER_ANSWER not in replies[0], replies
+
+
+@pytest.fixture(scope="module")
+def window(viewer):
+    """The viewer's remote window onto the origin, connected."""
+    opened = assert_ok(ssh_bound_request(viewer, "window.remote.open", host=ORIGIN_HOST))["id"]
+
+    def connected():
+        for node in assert_ok(viewer.request("window.list"))["windows"]:
+            if node["id"] == opened:
+                return (node.get("remote") or {}).get("state") == "connected"
+        return False
+
+    wait_until(connected, timeout=CONNECT)
+    return opened
+
+
+@pytest.fixture
+def made(remote_origin):
+    """The origin's sessions a remote window case made, closed on the origin after it."""
+    sessions: list[str] = []
+    yield sessions
+    origin = Ctl(remote_origin.instance)
+    for sid in reversed(sessions):
+        origin.request("session.close", sid)
+
+
+def _in_window(viewer, window, made, *, command=None):
+    """A session made in the remote window, its row shown there."""
+    args = {"command": command} if command else {}
+    sid = assert_ok(ssh_bound_request(viewer, "session.new", window=window, **args))["id"]
+    made.append(sid)
+    wait_until(lambda: sid in session_ids(assert_ok(viewer.request("tree", window=window))), timeout=CONNECT)
+    return sid
+
+
+@pytest.mark.covers("session.new", "window.remote.open")
+def test_a_remote_windows_new_session_with_a_command_holds_it_for_the_viewers_terminal(
+    viewer, window, made, tmp_path
+):
+    probe = Probe(tmp_path / "probe")
+    _in_window(viewer, window, made, command=probe.command)
+    _the_viewers(probe.answered())
+
+
+@pytest.mark.covers("session.companion.new", "window.remote.open")
+def test_a_remote_windows_new_companion_with_a_command_holds_it_for_the_viewers_terminal(
+    viewer, window, made, tmp_path
+):
+    probe = Probe(tmp_path / "probe")
+    parent = _in_window(viewer, window, made)
+    created = assert_ok(
+        ssh_bound_request(viewer, "session.companion.new", parent, window=window, command=probe.command)
+    )
+    made.append(created["id"])
+    _the_viewers(probe.answered())
+
+
+@pytest.mark.covers("session.scratch", "window.remote.open")
+def test_a_remote_windows_scratch_shown_with_a_command_holds_it_for_the_viewers_terminal(
+    viewer, window, made, tmp_path
+):
+    probe = Probe(tmp_path / "probe")
+    sid = _in_window(viewer, window, made)
+    assert_ok(ssh_bound_request(viewer, "session.scratch", sid, window=window, mode="on", command=probe.command))
+    _the_viewers(probe.answered())

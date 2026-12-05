@@ -28,7 +28,7 @@ impl CatalogRowCommands for Commands {
         self.running.push((pane, session));
     }
 
-    fn scratch(&mut self, pane: &CatalogPane) -> String {
+    fn scratch(&mut self, pane: &CatalogPane, _session: Uuid) -> String {
         format!("scratch {}", pane.daemon)
     }
 

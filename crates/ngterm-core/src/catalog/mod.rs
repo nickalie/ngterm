@@ -404,6 +404,8 @@ impl Core {
 
     /// Runs the frontend's preparer ([`Core::set_catalog_preparer`]), if it has one.
     fn prepare_catalog(&mut self) {
+        // the preparer starts the new panes: a held operation's marks must be on them first
+        self.apply_attach_intent();
         if let Some(mut prepare) = self.catalog.prepare.take() {
             prepare(self);
             self.catalog.prepare.get_or_insert(prepare);

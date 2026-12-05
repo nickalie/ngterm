@@ -183,3 +183,41 @@ fn a_session_made_with_the_intent_holds_no_split_opened_later() {
     assert!(!pane_seed_holds(&mut live, session, StatusPane::Right));
     assert!(seed_holds(&mut live, session));
 }
+
+/// A remote window's operation carries the intent with its operation id: the session or the scratch it starts holds
+/// its program as the plain request's does.
+#[test]
+fn a_catalog_operation_sent_with_the_intent_holds_its_program() {
+    let mut live = headless();
+    live.fixture.core.serve_catalog(crate::catalog::fixture::CATALOG, None);
+    let epoch = live.fixture.core.remote.respawns.epoch().to_owned();
+    let operation = |op: &str, edit: &dyn Fn(&mut ngterm_proto::Args)| {
+        let mut sent = intended(Some("codex"), true);
+        sent.op_id = Some(op.to_owned());
+        sent.epoch = Some(epoch.clone());
+        edit(&mut sent);
+        sent
+    };
+    let response = live
+        .fixture
+        .send(Command::Session(SessionCmd::New), None, operation("held-new", &|_| {}));
+    let held = answered_id(&response).unwrap_or_else(|| panic!("{response:?}"));
+    assert!(seed_holds(&mut live, held));
+
+    let target = wire(live.session);
+    let response = live.fixture.send(
+        Command::Session(SessionCmd::Scratch),
+        Some(&target),
+        operation("held-scratch", &|a| a.mode = Some("on".to_owned())),
+    );
+    assert!(response.ok, "{response:?}");
+    let session = live.session;
+    let found = live
+        .fixture
+        .core
+        .library()
+        .store_for_session(session)
+        .and_then(|store| store.session(session))
+        .unwrap();
+    assert!(found.scratch_attach_hold);
+}

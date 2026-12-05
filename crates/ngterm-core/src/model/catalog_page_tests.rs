@@ -18,7 +18,7 @@ impl CatalogRowCommands for Commands {
 
     fn claim_running(&mut self, _pane: Uuid, _session: Uuid) {}
 
-    fn scratch(&mut self, pane: &CatalogPane) -> String {
+    fn scratch(&mut self, pane: &CatalogPane, _session: Uuid) -> String {
         format!("scratch {}", pane.daemon)
     }
 
