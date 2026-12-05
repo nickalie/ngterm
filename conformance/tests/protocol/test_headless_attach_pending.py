@@ -70,8 +70,9 @@ class Probe:
         return [p.read_bytes() for p in sorted(self.root.glob("reply.*")) if not p.name.endswith(".tmp")]
 
     def assert_held(self, count: int = 0, seconds: float = HELD_FOR) -> None:
-        deadline = clock.monotonic() + seconds
-        while clock.monotonic() < deadline:
+        # the server's bound counts a stop of this process, the harness clock does not
+        deadline, wall = clock.monotonic() + seconds, time.monotonic() + seconds
+        while clock.monotonic() < deadline and time.monotonic() < wall:
             assert len(self.starts()) == count, f"the held program ran: {self.starts()}"
             time.sleep(0.2)
 
@@ -191,11 +192,12 @@ def test_a_new_session_holds_its_program_until_a_terminal_leads_it(origin, ctl_c
 
 def test_a_held_program_runs_after_the_bound_with_no_terminal(origin, ctl_cli, tmp_path):
     probe = Probe(tmp_path / "probe")
-    began = clock.monotonic()
+    began, wall = clock.monotonic(), time.monotonic()
     sid = _new(ctl_cli, "--command", probe.command, "--attach-pending")
     wait_until(probe.starts, timeout=BOUND + 15)
-    waited = clock.monotonic() - began
-    assert BOUND - 5 <= waited <= BOUND + 15, waited
+    # the bound counts a stop of this process, so the floor is on the wall clock and the ceiling on the harness clock
+    assert time.monotonic() - wall >= BOUND - 5, time.monotonic() - wall
+    assert clock.monotonic() - began <= BOUND + 15, clock.monotonic() - began
     assert_ok(origin.request("session.close", sid))
 
 
@@ -271,6 +273,7 @@ def test_a_restart_holds_its_program_and_confirms_once_it_runs(origin, ctl_cli, 
     probe = Probe(tmp_path / "probe")
     sid = _new(ctl_cli)
     _daemon(origin, sid)
+    shell = wait_until(lambda: _rows(origin, sid).get("left", {}).get("leaderPID"))
     result = {}
 
     def restart():
@@ -284,6 +287,7 @@ def test_a_restart_holds_its_program_and_confirms_once_it_runs(origin, ctl_cli, 
     thread.start()
     probe.assert_held()
     assert "done" not in result, "the restart confirmed before its held program ran"
+    wait_until(lambda: _rows(origin, sid).get("left", {}).get("leaderPID") not in (None, shell), timeout=20)
     daemon = _daemon(origin, sid)
     attached = clock.monotonic()
     viewer = Viewer(origin, daemon)
