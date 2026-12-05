@@ -1,8 +1,14 @@
 """A remote pane this machine led when its ssh link dropped comes back leading, with no lead cover, when nobody used it
-on the origin during the drop; one used there comes back behind the cover (#1072). Upstream's `ZmxLead.reclaimAfterDrop`
-and `RemoteReconnect` for the row's pane, `scratchAttach`'s reclaim for its origin scratch."""
+on the origin during the drop; one used there (a key, a paste or a mouse press at the origin's window) comes back
+behind the cover (#1072). Upstream's `ZmxLead.reclaimAfterDrop` and `RemoteReconnect` for the row's pane,
+`scratchAttach`'s reclaim for its origin scratch."""
+
+import os
+import re
+import sys
 
 import pytest
+from agterm_conformance.ghostty_config import configured
 from agterm_conformance.match import assert_ok, find_session
 from agterm_conformance.plugin import Ctl
 from agterm_conformance.remote_origin import ssh_bound_request
@@ -19,6 +25,31 @@ pytestmark = [
 OVER_SSH = 30.0
 # a reconnect that failed a few times while the origin did not answer waits up to 8 s before its next try
 BACK = 3 * OVER_SSH
+PASTED = "pasted-on-the-origin"
+# A program that writes `PASTED` to the primary selection (OSC 52), as a program run during the drop may.
+SELECTION_WRITER = f"""
+import base64, os
+os.write(1, b"\\x1b]52;p;" + base64.b64encode(b"echo {PASTED}") + b"\\x07written\\r\\n")
+"""
+# A program that turns on mouse reports (SGR) and prints each input it reads.
+MOUSE_PROBE = r"""
+import os, tty
+tty.setraw(0)
+os.write(1, b"\x1b[?1000h\x1b[?1006h" + b"reporting\r\n")
+while data := os.read(0, 4096):
+    os.write(1, repr(data).encode() + b"\r\n")
+"""
+PASTE_CHORD = "ctrl+shift+k"
+USES = [
+    "keys",
+    pytest.param(
+        "paste",
+        marks=pytest.mark.requires(
+            "private-primary", reason="the program's selection write would reach the system pasteboard on macOS"
+        ),
+    ),
+    "click",
+]
 
 
 def _surface(tree, sid, pane):
@@ -75,18 +106,42 @@ def _drop(remote_origin, remote_viewer, origin, sid, local, pane):
     origin.wait_tree(lambda tree: _lead(tree, sid, pane) == "leader", timeout=OVER_SSH)
 
 
-def _type_on_the_origin(ui, origin, sid, pane, text):
-    """A person at the origin's window types `text` into its `pane` with the keyboard. Not `session.type`: that goes
-    through the daemon's automation path, which upstream's zmx (`handleType`) does not count as a use of the lead."""
+def _program(tmp_path, name, source):
+    """The command line that runs `source` with the harness's Python: its words alone, so any pane shell runs it."""
+    path = tmp_path / name
+    path.write_text(source, encoding="utf-8")
+    words = [sys.executable, "-I", os.fspath(path)]
+    assert all(" " not in word for word in words)
+    return " ".join(words) + "\n"
+
+
+def _use_on_the_origin(ui, origin, sid, pane, how, tmp_path):
+    """A person at the origin's window uses its `pane`: types with the keyboard, pastes the selection, or clicks into a
+    program that reports the mouse. Not `session.type`: that goes through the daemon's automation path, which
+    upstream's zmx (`handleType`) does not count as a use of the lead, so the programs start through it."""
     assert_ok(origin.request("session.select", sid))
     target = {}
     if pane == "scratch":
         # keys go to a scratch that is up
         assert_ok(origin.request("session.scratch", sid, mode="on"))
         target = {"pane": pane}
-    ui.type_text(f"echo {text}")
-    ui.press("return")
-    origin.wait_text(sid, text, **target)
+    if how == "keys":
+        ui.type_text("echo used-on-the-origin")
+        ui.press("return")
+        origin.wait_text(sid, "used-on-the-origin", **target)
+    elif how == "paste":
+        with configured(origin, f"clipboard-write = allow\nkeybind = {PASTE_CHORD}=paste_from_selection\n"):
+            writer = _program(tmp_path, "selection_writer.py", SELECTION_WRITER)
+            assert_ok(origin.request("session.type", sid, text=writer, **target))
+            origin.wait_text(sid, "written", **target)
+            ui.press(PASTE_CHORD)
+            origin.wait_text(sid, PASTED, **target)
+    else:
+        probe = _program(tmp_path, "mouse_probe.py", MOUSE_PROBE)
+        assert_ok(origin.request("session.type", sid, text=probe, **target))
+        origin.wait_text(sid, "reporting", **target)
+        ui.mouse_click(ui.window(), offset=(0.6, 0.5))
+        origin.wait_text(sid, re.escape("\\x1b[<0;"), **target)
 
 
 def _back(remote_viewer, local, pane):
@@ -121,10 +176,11 @@ def test_a_pane_led_here_comes_back_leading_when_nobody_used_it_during_the_drop(
         origin.request("session.close", sid)
 
 
+@pytest.mark.parametrize("how", USES)
 @pytest.mark.parametrize("pane", ["left", "scratch"])
 @pytest.mark.covers("session.scratch", "ui:pane-lead-cover-{pane}")
-def test_a_pane_typed_in_on_the_origin_during_the_drop_comes_back_behind_the_cover(
-    remote_origin, remote_viewer, ui_for, pane
+def test_a_pane_used_on_the_origin_during_the_drop_comes_back_behind_the_cover(
+    remote_origin, remote_viewer, ui_for, pane, how, tmp_path
 ):
     origin = Ctl(remote_origin.instance)
     sid, local = _attached(origin, remote_origin, remote_viewer, pane)
@@ -133,7 +189,7 @@ def test_a_pane_typed_in_on_the_origin_during_the_drop_comes_back_behind_the_cov
         _lead_here(ui, remote_viewer, local, pane)
         with remote_origin.machine.unanswered():
             _drop(remote_origin, remote_viewer, origin, sid, local, pane)
-            _type_on_the_origin(ui_for(remote_origin.instance), origin, sid, pane, "used-on-the-origin")
+            _use_on_the_origin(ui_for(remote_origin.instance), origin, sid, pane, how, tmp_path)
         assert _back(remote_viewer, local, pane) == "follower"
         ui.find(_cover(ui, pane))
         assert _lead(origin.tree(), sid, pane) == "leader"
