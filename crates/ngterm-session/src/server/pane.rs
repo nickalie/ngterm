@@ -2004,11 +2004,14 @@ mod tests {
             // written, which another test's fork could keep busy
             config.held_runner = Some(PathBuf::from("/bin/sh"));
             let runner = format!(
-                "shift\nx=$(head -c1 <&\"${gate}\" | od -An -c | tr -d ' \\n')\n[ -n \"$x\" ] || exit 1\nexec \"$@\"\n",
+                "shift\nx=$(head -c1 \"/dev/fd/${gate}\" | od -An -c | tr -d ' \\n')\n[ -n \"$x\" ] || exit 1\nexec \"$@\"\n",
                 gate = ngterm_pty::GATE_VARIABLE,
             );
             std::fs::write(dir.join(crate::server::held::COMMAND), runner).unwrap();
         }
+        // a busy server's gate is past descriptor 9, which dash's `<&` refuses
+        #[cfg(unix)]
+        let _low_descriptors: Vec<_> = (0..10).map(|_| std::fs::File::open("/dev/null").unwrap()).collect();
         let (pane, creator) = Pane::spawn(config).unwrap();
         (pane, creator, marker)
     }
