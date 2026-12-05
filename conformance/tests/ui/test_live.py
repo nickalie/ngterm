@@ -7,8 +7,12 @@ from agterm_conformance.match import assert_ok, find_session
 from agterm_conformance.plugin import Ctl, launch_options
 from agterm_conformance.ported_ahead import ported_ahead
 
+# no case types a line of a particular shell: they hold in any login shell Live wraps (`live-any-shell`)
 LIVE = pytest.mark.requires(
-    "live-sessions", reason="needs panes in live sessions, which upstream creates only for a zsh or fish login shell"
+    "live-sessions",
+    "live-any-shell",
+    any=True,
+    reason="needs panes in live sessions, which upstream creates only for a zsh or fish login shell",
 )
 
 

@@ -42,6 +42,7 @@ from agterm_conformance.match import (
     session_ids,
 )
 from agterm_conformance.plugin import Ctl
+from agterm_conformance.ported_ahead import ported_ahead
 from agterm_conformance.vocabulary import foundation_resolved
 from agterm_conformance.wait import frames_before_context, wait_frame, wait_until
 
@@ -2656,3 +2657,32 @@ def test_a_presenters_typing_clears_the_origins_status_by_the_origins_status_res
         assert_ok(live.request("session.close", sid))
     finally:
         adapter.stop(instance)
+
+
+# -- ported ahead of the level: the live scratch, the pinned kill, the lead reclaim and the presenter cases below
+# 0.43.0 and 0.44.0 (ported_ahead), which reach the core on Windows too
+
+test_a_live_scratch_runs_in_a_claimed_daemon_of_its_own_below_the_level = ported_ahead(
+    test_a_live_scratch_runs_in_a_claimed_daemon_of_its_own
+)
+test_an_exit_in_a_live_scratch_ends_its_live_session_and_keeps_the_session_below_the_level = ported_ahead(
+    test_an_exit_in_a_live_scratch_ends_its_live_session_and_keeps_the_session
+)
+test_a_second_client_takes_a_live_scratchs_lead_and_session_lead_takes_it_back_below_the_level = ported_ahead(
+    test_a_second_client_takes_a_live_scratchs_lead_and_session_lead_takes_it_back
+)
+test_a_pinned_kill_ends_only_the_pane_its_token_still_names_below_the_level = ported_ahead(
+    test_a_pinned_kill_ends_only_the_pane_its_token_still_names
+)
+test_a_reconnect_takes_back_a_lead_the_pane_filled_without_use_below_the_level = ported_ahead(
+    test_a_reconnect_takes_back_a_lead_the_pane_filled_without_use
+)
+test_the_origin_applies_its_presenters_status_clear_and_seen_below_the_level = ported_ahead(
+    test_the_origin_applies_its_presenters_status_clear_and_seen
+)
+test_the_presenter_leaving_tells_the_mirrors_that_list_it_the_role_is_vacant_below_the_level = ported_ahead(
+    test_the_presenter_leaving_tells_the_mirrors_that_list_it_the_role_is_vacant
+)
+test_a_presenters_typing_clears_the_origins_status_by_the_origins_status_reset_below_the_level = ported_ahead(
+    test_a_presenters_typing_clears_the_origins_status_by_the_origins_status_reset
+)
