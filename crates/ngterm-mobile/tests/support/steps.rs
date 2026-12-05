@@ -233,7 +233,8 @@ fn restart_and_follow(world: &World, client: &mut Client, session: &str, command
 
 /// What the held program prints once it runs, which its command line doesn't hold.
 const HELD_PRINTED: &str = "held-ran";
-/// How long the held program must stay unrun with no terminal attached: well inside [`ATTACH_HOLD`].
+/// How long the held program must stay unrun with no viewer leading it, first with none attached and then with the
+/// phone following: both waits come out of [`ATTACH_HOLD`] before the phone leads.
 const HELD_FOR: Duration = Duration::from_secs(3);
 /// How long before the hold's bound the phone's lead must have released the program.
 const HELD_MARGIN: Duration = Duration::from_secs(5);
@@ -293,9 +294,13 @@ pub(crate) fn a_held_program_runs_once_the_phone_leads(world: &World, client: &m
     let shown = client.pane.clone().expect("a shown pane");
     client.take_lead(&session, &shown);
     // past the hold's own bound, the program runs whether the lead released it or not
-    let release_bound = ATTACH_HOLD
-        .saturating_sub(HELD_MARGIN)
-        .saturating_sub(created.elapsed());
+    let window = ATTACH_HOLD.saturating_sub(HELD_MARGIN);
+    let setup = created.elapsed();
+    assert!(
+        setup < window,
+        "the setup took {setup:?}, past the {window:?} the lead has to release the held program in"
+    );
+    let release_bound = window.saturating_sub(setup);
     if let Err(screen) = client.screen_shows(HELD_PRINTED, release_bound) {
         panic!("the phone's lead did not release the held program before its {ATTACH_HOLD:?} bound:\n{screen}");
     }
