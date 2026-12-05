@@ -941,7 +941,7 @@ class Cli:
         self,
         *args: str,
         env: Mapping[str, str] | None = None,
-        input: str | None = None,
+        input: str | bytes | None = None,
         timeout: float = CLI_TIMEOUT,
         default_socket: Path | None = None,
     ) -> CliResult:
@@ -969,12 +969,14 @@ class Cli:
         trace.remember(self.instance)
         return CliProcess(self.argv(*args), self.instance.env, self.instance.home, input, interactive, self.program)
 
-    def _run(self, argv: list[str], env: Mapping[str, str], input: str | None, timeout: float) -> CliResult:
+    def _run(self, argv: list[str], env: Mapping[str, str], input: str | bytes | None, timeout: float) -> CliResult:
+        """`input` as bytes reaches stdin as is: text mode writes each newline as CRLF on Windows."""
         trace.remember(self.instance)
+        raw = isinstance(input, bytes)
         try:
             completed = clock.run(
                 argv, timeout, env=llvm_profiles.with_profile(env), cwd=self.instance.home, input=input,
-                capture_output=True, text=True,
+                capture_output=True, text=not raw,
             )
         except subprocess.TimeoutExpired as error:
             # clock.run killed it
@@ -987,9 +989,16 @@ class Cli:
         except Exception as error:
             trace.event("cli", argv=argv, error=f"{type(error).__name__}: {error}")
             raise
-        trace.event("cli", argv=argv, returncode=completed.returncode,
-                    stdout=completed.stdout, stderr=completed.stderr)
-        return CliResult(argv, completed.returncode, completed.stdout, completed.stderr, self.program)
+        stdout, stderr = completed.stdout, completed.stderr
+        if raw:
+            stdout, stderr = _universal_text(stdout), _universal_text(stderr)
+        trace.event("cli", argv=argv, returncode=completed.returncode, stdout=stdout, stderr=stderr)
+        return CliResult(argv, completed.returncode, stdout, stderr, self.program)
+
+
+def _universal_text(output: bytes) -> str:
+    """What text mode reads: UTF-8 with universal newlines."""
+    return output.decode("utf-8", errors="replace").replace("\r\n", "\n").replace("\r", "\n")
 
 
 class CliProcess:

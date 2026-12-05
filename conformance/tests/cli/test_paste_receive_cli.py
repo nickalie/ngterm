@@ -20,7 +20,7 @@ def _bundle(adapter, *entries):
 
 
 def _receive(cli, bundle):
-    result = cli.local("paste", "receive", input=bundle)
+    result = cli.local("paste", "receive", input=bundle.encode())
     assert result.stderr == "", result.stderr
     assert result.stdout.endswith("\n") and result.stdout.count("\n") == 1, result.stdout
     return result.returncode, json.loads(result.stdout)
@@ -70,7 +70,7 @@ def test_a_bundle_it_cannot_place_safely_prints_the_reason_and_stages_nothing(cl
 @pytest.mark.since("0.44.0")
 @pytest.mark.covers("cli:paste receive")
 def test_another_format_is_refused(cli):
-    result = cli.local("paste", "receive", input="some-other-paste 1\n")
+    result = cli.local("paste", "receive", input=b"some-other-paste 1\n")
     assert (result.returncode, result.stdout, result.stderr) == (1, '{"error":"unsupported paste format"}\n', "")
 
 
