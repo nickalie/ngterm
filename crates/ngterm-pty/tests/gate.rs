@@ -18,7 +18,7 @@ fn marking(marker: &Path) -> Command {
     let marker = marker.display().to_string();
     #[cfg(unix)]
     let command = Command::new("/bin/sh").arg("-c").arg(format!(
-        "x=$(head -c1 <&\"${gate}\" | od -An -c | tr -d ' \\n'); if [ -n \"$x\" ]; then echo ran > '{marker}'; else \
+        "x=$(head -c1 \"/dev/fd/${gate}\" | od -An -c | tr -d ' \\n'); if [ -n \"$x\" ]; then echo ran > '{marker}'; else \
          echo closed > '{marker}'; fi",
         gate = ngterm_pty::GATE_VARIABLE,
     ));
@@ -31,6 +31,16 @@ fn marking(marker: &Path) -> Command {
         .map(|(key, _)| key)
         .filter(|key| key.to_str().is_some_and(|key| key.starts_with("NGTERM_")))
         .fold(command, Command::env_remove)
+}
+
+/// [`ngterm_pty::spawn_gated`] with ten more descriptors open, so that on Unix the gate is past descriptor 9, which
+/// dash's `<&` refuses.
+fn spawn_marking(marker: &Path) -> std::io::Result<(Spawned, ngterm_pty::Gate)> {
+    #[cfg(unix)]
+    let _low_descriptors = (0..10)
+        .map(|_| std::fs::File::open("/dev/null"))
+        .collect::<std::io::Result<Vec<_>>>()?;
+    ngterm_pty::spawn_gated(&marking(marker), Size::cells(24, 80))
 }
 
 fn wait_for(marker: &Path) -> Option<String> {
@@ -63,7 +73,7 @@ fn serve(master: Master) -> std::io::Result<ActorHandle> {
 fn a_gated_child_runs_only_once_released() -> TestResult {
     let dir = tempfile::tempdir()?;
     let marker = dir.path().join("marker");
-    let (Spawned { master, mut child }, gate) = ngterm_pty::spawn_gated(&marking(&marker), Size::cells(24, 80))?;
+    let (Spawned { master, mut child }, gate) = spawn_marking(&marker)?;
     let terminal = serve(master)?;
     std::thread::sleep(HELD);
     assert!(!marker.exists(), "the child ran before its gate was released");
@@ -79,7 +89,7 @@ fn a_gated_child_runs_only_once_released() -> TestResult {
 fn a_gate_dropped_unreleased_never_lets_the_child_run() -> TestResult {
     let dir = tempfile::tempdir()?;
     let marker = dir.path().join("marker");
-    let (Spawned { master, mut child }, gate) = ngterm_pty::spawn_gated(&marking(&marker), Size::cells(24, 80))?;
+    let (Spawned { master, mut child }, gate) = spawn_marking(&marker)?;
     drop(gate);
     assert_eq!(wait_for(&marker).as_deref(), Some("closed"));
     child.wait()?;
