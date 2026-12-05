@@ -666,7 +666,11 @@ class _Filler:
         self.daemon = _live_rows(ctl, sid)[pane]["daemon"]
         self.nonce = uuid.uuid4().hex
         self.watcher = self._attach(self.nonce)
-        self.followed = _told(self.watcher, self.nonce, "follower")
+        try:
+            self.followed = _told(self.watcher, self.nonce, "follower")
+        except BaseException:
+            self.watcher.stop()
+            raise
         self.filler = None
         self.filler_nonce = uuid.uuid4().hex
 
