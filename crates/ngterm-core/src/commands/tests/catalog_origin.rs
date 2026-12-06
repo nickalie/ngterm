@@ -531,8 +531,7 @@ fn a_restarting_pane_stays_running_and_a_confirmed_one_is_listed_at_once() {
     let window = live.fixture.window;
     let daemon = daemon_name(live.left);
     let _ = ngterm_host::SessionHost::kill(&*live.host, &daemon, true);
-    let token = wire(live.left);
-    live.fixture.core.live.restarting.lock().unwrap().insert(token.clone());
+    let restart = live.fixture.core.live.restart_holds.hold(live.left);
     live.fixture.core.request_origin_read();
     let held = |live: &mut Live| {
         let snapshot = live.fixture.core.origin_source(window).unwrap();
@@ -540,7 +539,7 @@ fn a_restarting_pane_stays_running_and_a_confirmed_one_is_listed_at_once() {
     };
     assert_eq!(held(&mut live), None, "the restart holds the pane running");
 
-    live.fixture.core.live.restarting.lock().unwrap().remove(&token);
+    drop(restart);
     live.fixture.core.request_origin_read();
     assert_eq!(held(&mut live), Some(true));
     live.fixture.core.publish_respawn(live.session, daemon);
@@ -994,7 +993,8 @@ fn a_listed_rows_lost_last_pane_is_held() {
     assert_eq!(entry(&snapshot, live.session).panes[0].held, Some(true));
 }
 
-/// Upstream's `releaseOriginRestart`: a restart's end rereads the panes, so a pane that stopped meanwhile is held.
+/// Upstream's `releaseOriginRestart`: the end of a restart and its follow rereads the panes, so a pane that stopped
+/// meanwhile is held.
 #[test]
 fn the_end_of_a_restart_rereads_the_panes() {
     let mut live = origin(0);
@@ -1009,9 +1009,18 @@ fn the_end_of_a_restart_rereads_the_panes() {
             (a.pane, a.command) = (Some("left".to_owned()), Some("cat".to_owned()));
         })),
     };
-    // no process table: the restart fails once it holds the pane
+    let short = std::time::Duration::from_millis(50);
+    live.fixture.core.live.restart_waits = crate::commands::restart_follow::RestartWaits {
+        shell: short,
+        follow: short,
+    };
+    // no new shell shows up: the restart fails once it holds the pane, and so does its follow
     let restart = live.fixture.core.begin(&request).finish_now(&mut live.fixture.core);
     assert!(!restart.ok, "{restart:?}");
+    while live.fixture.core.restart_follows_waiting() {
+        live.fixture.core.remote_tick(std::time::Instant::now());
+        std::thread::sleep(std::time::Duration::from_millis(10));
+    }
     let _ = ngterm_host::SessionHost::kill(&*live.host, &daemon, true);
     let _ = live.fixture.core.commit();
     let snapshot = live.fixture.core.origin_source(live.fixture.window).unwrap();

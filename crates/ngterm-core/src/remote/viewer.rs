@@ -366,6 +366,7 @@ impl Core {
         self.prune_respawn_book();
         self.prune_pane_ends();
         self.tick_respawn_watches();
+        self.tick_restart_follows();
         self.tick_reconnects(now);
         self.advance_attach_flows();
         self.advance_catalog_picks();
@@ -402,6 +403,7 @@ impl Core {
             || !viewer.attached_recent.is_idle()
             || !viewer.follows.is_idle()
             || self.remote.respawns.waiting()
+            || self.restart_follows_waiting()
             || self.relaunch_pending() == Some(true)
         {
             return Some(POLL);

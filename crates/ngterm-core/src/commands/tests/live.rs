@@ -103,7 +103,7 @@ impl Live {
         self.fixture.send(Command::Live(cmd), target, args(edit))
     }
 
-    fn core(&mut self) -> &mut Core {
+    pub(super) fn core(&mut self) -> &mut Core {
         &mut self.fixture.core
     }
 
@@ -1174,7 +1174,11 @@ fn a_held_live_pane_reads_its_own_terminal_once_its_daemon_ended() {
 // MARK: - session.restart
 
 /// Runs `dispatched` step by step, calling `between` before each pending step.
-fn drive(core: &mut Core, mut dispatched: Dispatched, mut between: impl FnMut(&mut Core, usize)) -> Response {
+pub(super) fn drive(
+    core: &mut Core,
+    mut dispatched: Dispatched,
+    mut between: impl FnMut(&mut Core, usize),
+) -> Response {
     let mut step = 0;
     loop {
         match dispatched {
@@ -1337,11 +1341,12 @@ fn a_held_restart_whose_program_never_ran_is_not_verified() {
         std::thread::sleep(std::time::Duration::from_millis(5));
     });
     assert!(held_seen, "{response:?}");
-    assert_eq!(
-        response.error.as_deref(),
-        Some("the old shell ended (pid 100) and the replacement was requested but could not be verified in time")
-    );
+    assert_eq!(response.error.as_deref(), Some(UNVERIFIED));
 }
+
+/// Upstream's reply for a replacement not seen running in time (`b374388f`).
+pub(super) const UNVERIFIED: &str =
+    "the old shell ended (pid 100) and the replacement was requested but could not be verified in time";
 
 fn listed(core: &Core, daemon: &str) -> Option<i32> {
     core.live
@@ -1826,7 +1831,7 @@ fn a_pane_that_cannot_be_rebuilt_after_the_kill_is_closed() {
 }
 
 /// The frontend installs each replacement and its new leader, while pending worker results arrive independently.
-fn finish_restart_as(live: &mut Live, dispatched: Dispatched, leader: i32) -> Response {
+pub(super) fn finish_restart_as(live: &mut Live, dispatched: Dispatched, leader: i32) -> Response {
     let host = Arc::clone(&live.host);
     let daemon = daemon_name(live.left);
     let deadline = std::time::Instant::now() + std::time::Duration::from_secs(5);
@@ -1990,7 +1995,7 @@ fn a_failed_restart_kill_releases_its_exit_claim_and_keeps_the_pane() {
 }
 
 /// Starts a restart of the live pane with `--command exit`, whose old shell (leader 100) has no job.
-fn begin_restart(live: &mut Live) -> Dispatched {
+pub(super) fn begin_restart(live: &mut Live) -> Dispatched {
     live.host.set_record(&daemon_name(live.left), Some(1), Some(100), None);
     let request = Request {
         cmd: Command::Session(SessionCmd::Restart),
@@ -2024,10 +2029,7 @@ fn a_replacement_whose_attach_exits_closes_the_pane_and_ends_the_restart() {
             );
         }
     });
-    assert_eq!(
-        response,
-        failure("the old shell ended (pid 100) and no new one was observed")
-    );
+    assert_eq!(response, failure(UNVERIFIED));
     assert!(
         started.elapsed() < std::time::Duration::from_secs(5),
         "waited out the restart"
@@ -2053,10 +2055,7 @@ fn an_installed_replacement_s_exit_closes_the_pane_before_the_first_probe() {
             );
         }
     });
-    assert_eq!(
-        response,
-        failure("the old shell ended (pid 100) and no new one was observed")
-    );
+    assert_eq!(response, failure(UNVERIFIED));
     assert!(live.fixture.store().session(session).is_none());
 }
 
@@ -2074,10 +2073,7 @@ fn a_dropped_restart_replacement_closes_the_ended_pane() {
             assert!(core.replacement_dropped(&replacement));
         }
     });
-    assert_eq!(
-        response,
-        failure("the old shell ended (pid 100) and no new one was observed")
-    );
+    assert_eq!(response, failure(UNVERIFIED));
     live.core().commit();
     assert!(live.fixture.store().session(session).is_none());
     assert!(live.core().live.claimed_exits.is_empty());

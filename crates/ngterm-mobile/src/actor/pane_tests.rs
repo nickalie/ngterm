@@ -466,6 +466,64 @@ fn an_exit_is_reported_and_attaches_again_only_after_the_origin_respawned_the_pa
     assert_eq!(fixture.lead(), (None, true));
 }
 
+/// Upstream's #1057: an origin whose restart reply timed out publishes the respawn once the new shell shows up, and
+/// a later snapshot carries that count; the exited pane attaches again on the frame, and only once.
+#[test]
+fn a_restart_respawn_published_after_its_reply_attaches_the_exited_pane_once() {
+    let mut fixture = Fixture::connected();
+    block_on(fixture.core.attach_session(MACHINE.to_owned(), SESSION.to_owned())).unwrap();
+    let stream = fixture.opened(|opened| {
+        opened.command == present_tail(ngterm_core::remote::origin::OriginShell::Posix, SESSION).unwrap()
+    });
+    let counts = |generation: i64| PresentationRespawns {
+        epoch: "e1".to_owned(),
+        generations: std::collections::BTreeMap::from([(daemon(), generation)]),
+    };
+    let snapshot = |generation: i64| {
+        Body::Snapshot(PresentationSnapshot {
+            respawns: Some(counts(generation)),
+            ..PresentationSnapshot::default()
+        })
+    };
+    let hello = Body::Hello(PresentationHello {
+        version: frames::VERSION,
+        kinds: Vec::new(),
+        mode: PresentationMode::Mirror,
+    });
+    let frame = |rev: i64, body: Body| {
+        frames::encode(&PresentationFrame {
+            generation: 1,
+            rev,
+            body,
+        })
+        .unwrap()
+    };
+    send(&stream.peer, &frame(1, hello));
+    send(&stream.peer, &frame(2, snapshot(0)));
+    fixture.show();
+    let first = fixture.attach();
+    end(
+        first.peer,
+        ChannelEnd::Exit {
+            code: Some(0),
+            signal: None,
+        },
+    );
+    assert!(matches!(fixture.ended(), PaneEnd::Exited { .. }));
+    assert!(!fixture.attaches_soon(), "the restart's reply published nothing");
+
+    send(&stream.peer, &frame(3, Body::Respawn(counts(1))));
+    let again = fixture.attach();
+    assert!(!lead_of(&again.command).claim, "attach-only");
+    fixture.attached();
+    send(&stream.peer, &frame(4, snapshot(1)));
+
+    assert!(
+        !fixture.attaches_soon(),
+        "the snapshot's count is the respawn it attached to"
+    );
+}
+
 #[test]
 fn an_empty_grid_is_refused_and_a_pane_shown_at_one_attaches_as_soon_as_the_view_sizes_it() {
     let mut fixture = Fixture::connected();

@@ -70,14 +70,7 @@ impl Core {
     /// A read landed: which panes run now, a restart's pane running through the gap (upstream's `restartHolds`); a
     /// request made meanwhile starts the next read, the hellos it answers are served and every window republished.
     pub(crate) fn origin_read_landed(&mut self, records: Result<Vec<LiveSessionRecord>, HostError>) {
-        let restarting: Vec<Uuid> = self
-            .live
-            .restarting
-            .lock()
-            .unwrap_or_else(std::sync::PoisonError::into_inner)
-            .iter()
-            .filter_map(|token| crate::persist::parse_uuid_string(token))
-            .collect();
+        let restarting = self.live.restart_holds.held();
         let Some(origin) = self.catalog.origin.as_mut() else {
             return;
         };

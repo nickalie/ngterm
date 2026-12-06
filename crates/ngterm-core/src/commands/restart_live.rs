@@ -9,7 +9,8 @@
 //! killed, and only once it is gone does the new terminal start, so it cannot meet a held port or lock. The pane's exit
 //! is claimed from the kill on, so the dying client cannot close the pane the restart rebuilds. Once the new leader is
 //! listed, the restart publishes it as a respawn (`Core::publish_respawn`), so each viewer whose attach the kill ended
-//! attaches again; a restart that observes no new leader publishes nothing.
+//! attaches again. A new leader not listed within the reply's wait answers unverified, and a follow
+//! ([`super::restart_follow`]) publishes it if it shows up later.
 
 use std::collections::HashSet;
 use std::path::Path;
@@ -22,6 +23,7 @@ use ngterm_proto::{ControlRestartReceipt, ControlResult, Response};
 use uuid::Uuid;
 
 use super::live::launch::live_foreground_group;
+use super::restart_follow::{FollowStart, RestartHold};
 use crate::Core;
 use crate::command_restore::shell_quoted_line;
 use crate::dispatch::Dispatched;
@@ -35,8 +37,6 @@ use crate::restore::capture::ForegroundReader;
 
 /// How long the old shell may take to show up in the listing.
 const SHELL_WAIT: Duration = Duration::from_secs(5);
-/// How long the new shell may take to show up.
-const RESTART_WAIT: Duration = Duration::from_secs(10);
 /// How long the old program has to act on the hangup before it is killed, and then to die of that.
 const HANGUP_GRACE: Duration = Duration::from_secs(1);
 const KILL_GRACE: Duration = Duration::from_millis(500);
@@ -103,7 +103,7 @@ fn find_old_shell(core: &mut Core, job: Job, deadline: Instant) -> Dispatched {
     };
     match old {
         Some(old) => {
-            let guard = RestartGuard::new(core, job.token.clone());
+            let guard = RestartGuard::new(core, job.token.clone(), job.identity);
             let ending = end_old_shell(core, job, old);
             hold_restart(core, ending, guard)
         }
@@ -112,20 +112,27 @@ fn find_old_shell(core: &mut Core, job: Job, deadline: Instant) -> Dispatched {
     }
 }
 
-/// Owns the serialization through every pending phase; even a dropped callback releases it.
+/// Owns the serialization and the pane's restart hold through every pending phase; even a dropped callback releases
+/// them.
 struct RestartGuard {
     token: String,
     active: Arc<Mutex<HashSet<String>>>,
+    _hold: RestartHold,
 }
 
 impl RestartGuard {
-    fn new(core: &Core, token: String) -> Self {
+    fn new(core: &Core, token: String, identity: Uuid) -> Self {
         let active = Arc::clone(&core.live.restarting);
         active
             .lock()
             .unwrap_or_else(PoisonError::into_inner)
             .insert(token.clone());
-        Self { token, active }
+        let hold = core.live.restart_holds.hold(identity);
+        Self {
+            token,
+            active,
+            _hold: hold,
+        }
     }
 }
 
@@ -246,6 +253,7 @@ fn poll_kill(
         }
         return failure(error);
     }
+    core.end_restart_follow(job.identity);
     core.live.leaders.borrow_mut().note_lifecycle_change();
     ending.deadline = Instant::now() + HANGUP_GRACE;
     await_program_end(core, job, ending)
@@ -339,8 +347,8 @@ fn rebuild(core: &mut Core, mut job: Job, ending: &Ending) -> Dispatched {
         legacy_keys: false,
     });
     let replayed = ending.replay.as_ref().map(|launch| launch.argv.clone());
-    let deadline = Instant::now() + RESTART_WAIT;
-    later(move |core| await_new_shell(core, job, old, replayed, deadline))
+    let launched = Instant::now();
+    later(move |core| await_new_shell(core, job, old, replayed, launched))
 }
 
 fn await_new_shell(
@@ -348,18 +356,30 @@ fn await_new_shell(
     job: Job,
     old: i32,
     replayed: Option<Vec<String>>,
-    deadline: Instant,
+    launched: Instant,
 ) -> Dispatched {
     // the claim covered the old terminal from the kill until the frontend installed the replacement
     // (`Core::pane_replaced` ends it, the frontend claiming the old terminal's exit itself) or dropped it; this only
     // makes sure no claim outlives the rebuild
     core.live.claimed_exits.remove(&job.token);
+    let deadline = launched + core.live.restart_waits.shell;
     let Some(new) = listed_shell(core, &job.daemon, Some(old)) else {
         // a replacement whose attach already exited closed the pane: no new shell will show up
-        if Instant::now() < deadline && pane_unchanged(core, &job) {
-            return later(move |core| await_new_shell(core, job, old, replayed, deadline));
+        if !pane_held(core, &job) {
+            return unverified(old);
         }
-        return failure(format!("the old shell ended (pid {old}) and no new one was observed"));
+        if Instant::now() < deadline {
+            return later(move |core| await_new_shell(core, job, old, replayed, launched));
+        }
+        core.follow_restart(&FollowStart {
+            session: job.session,
+            identity: job.identity,
+            token: &job.token,
+            daemon: &job.daemon,
+            old,
+            launched,
+        });
+        return unverified(old);
     };
     core.live.leaders.borrow_mut().note_lifecycle_change();
     // the kill ended every viewer's attach on its exit prompt: the respawn attaches them to the new shell, and a held
@@ -385,10 +405,23 @@ fn await_held_shell(
         ShellState::Held if Instant::now() < deadline && pane_unchanged(core, &job) => {
             later(move |core| await_held_shell(core, job, old, new, replayed, deadline))
         }
-        ShellState::Held | ShellState::Gone => failure(format!(
-            "the old shell ended (pid {old}) and the replacement was requested but could not be verified in time"
-        )),
+        ShellState::Held | ShellState::Gone => unverified(old),
     }
+}
+
+/// The reply of a restart whose new shell was not seen running in time; it may still start.
+fn unverified(old: i32) -> Dispatched {
+    failure(format!(
+        "the old shell ended (pid {old}) and the replacement was requested but could not be verified in time"
+    ))
+}
+
+/// Whether the pane is still in the session, which an open window holds in its tree or in its undo window.
+fn pane_held(core: &Core, job: &Job) -> bool {
+    core.library()
+        .held_session(job.session)
+        .and_then(|session| session.pane_role_for_token(&job.token))
+        .is_some()
 }
 
 /// Where a held restart's new shell stands.
@@ -521,7 +554,7 @@ mod tests {
             },
             CoreState::default(),
         );
-        let guard = RestartGuard::new(&core, job().token);
+        let guard = RestartGuard::new(&core, job().token, job().identity);
         let expired = Instant::now();
         let waiter = find_old_shell(&mut core, job(), expired);
         assert!(!waiter.finish_now(&mut core).ok);

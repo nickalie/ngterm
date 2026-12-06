@@ -85,6 +85,7 @@ mod remote_window;
 mod replica_page;
 mod respawn;
 mod restart;
+mod restart_follow;
 mod restore;
 mod root;
 mod session;

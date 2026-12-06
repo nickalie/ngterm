@@ -114,6 +114,12 @@ pub(crate) struct LiveRuntime {
     pub(crate) pending_kill_exits: HashMap<String, Option<(Uuid, Instant)>>,
     /// Restarts holding a pane until their final reply, independently of the old terminal's exit claim.
     pub(crate) restarting: Arc<Mutex<HashSet<String>>>,
+    /// Each pane's restart holds, which list it running in the origin catalog while its shell is replaced.
+    pub(crate) restart_holds: super::restart_follow::RestartHolds,
+    /// Each pane's restart still looking for its new shell past the reply.
+    pub(crate) restart_follows: HashMap<Uuid, super::restart_follow::Follow>,
+    /// How long a restart waits for its new shell before the reply and before giving up.
+    pub(crate) restart_waits: super::restart_follow::RestartWaits,
     /// Pane terminals commands asked the frontend to replace, in order.
     replacements: Vec<PaneReplacement>,
     /// The lead state each pane in a replacement had before it, by pane token, until the frontend reports the
