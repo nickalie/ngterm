@@ -3,7 +3,7 @@ running (upstream #1091, #1092): it takes mail and lists its pane id, takes the 
 shell exits, and the commands that need its terminal refuse it as not realized."""
 
 import pytest
-from agterm_conformance.match import assert_error, assert_ok, find_session
+from agterm_conformance.match import assert_error, assert_ok, find_session, session_ids
 from agterm_conformance.wait import MOUNTED_FIELD, wait_until
 
 pytestmark = [
@@ -63,6 +63,9 @@ def test_a_split_hidden_across_a_relaunch_is_not_realized(launch):
     assert_error(ctl.request("font.inc", sid, pane="right"), refused)
     assert_error(ctl.request("session.lead", sid, pane="right"), refused)
     assert not find_session(ctl.tree(), sid).get(MOUNTED_FIELD["right"]), "nothing started the split"
+    address = f"{sid}:{split}"
+    receipt = assert_ok(ctl.request("msg.send", body="still here", recipients=[address]))
+    assert receipt["delivered"] == [address], "the refused restart killed nothing"
     plain = assert_ok(ctl.request("session.new"))["id"]
     ctl.wait_mounted(plain, "left")
     assert_error(ctl.request("session.text", plain, pane="right"), "session has no split pane")
@@ -109,3 +112,39 @@ def test_a_scratch_hidden_across_a_relaunch_takes_mail(launch):
     wait_until(lambda: find_session(ctl.tree(), sid).get("scratchPendingMessages") == 1)
     assert len(assert_ok(ctl.request("msg.read", identity=f"{sid}:{scratch}"))["messages"]) == 1
     assert_ok(ctl.request("session.close", sid))
+
+
+def _closed(ctl, sid):
+    ctl.wait_tree(lambda tree: sid not in session_ids(tree))
+
+
+@pytest.mark.covers("live.kill", "msg.send", "msg.read")
+def test_killing_a_split_hidden_across_a_relaunch_drops_its_mail_and_the_primary_exit_closes(launch):
+    ctl, sid, split = _relaunched_with_hidden_split(launch)
+    address = f"{sid}:{split}"
+    assert assert_ok(ctl.request("msg.send", body="dropped", recipients=[address]))["delivered"] == [address]
+    assert _surface(ctl.tree(), sid, "right")["pendingMessages"] == 1
+    assert_ok(ctl.request("live.kill", sid, pane="right", force=True))
+    wait_until(lambda: not _surface(ctl.tree(), sid, "right").get("pendingMessages"))
+    assert_error(ctl.request("msg.read", identity=address), f"pane {split} is not a live pane of session {sid}")
+    assert_ok(ctl.request("session.type", sid, text="exit\n"))
+    _closed(ctl, sid)
+
+
+@pytest.mark.covers("session.type", "field:tree.session.hasSplit")
+def test_outside_live_an_exited_primary_closes_a_session_whose_split_was_hidden_across_a_relaunch(launch):
+    ctl = launch(settings={"restoreMode": "none"})
+    sid = assert_ok(ctl.request("session.new"))["id"]
+    ctl.wait_mounted(sid, "left")
+    assert_ok(ctl.request("session.split", sid, mode="on"))
+    ctl.wait_mounted(sid, "right")
+    assert_ok(ctl.request("session.focus", sid, pane="left"))
+    assert_ok(ctl.request("session.split", sid, mode="off"))
+    ctl.wait_tree(lambda tree: find_session(tree, sid)["split"] is False)
+
+    ctl = launch.relaunch(ctl)
+    ctl.wait_mounted(sid, "left")
+    node = find_session(ctl.tree(), sid)
+    assert node.get("hasSplit") and not node.get(MOUNTED_FIELD["right"]), "the split comes back with no terminal"
+    assert_ok(ctl.request("session.type", sid, text="exit\n"))
+    _closed(ctl, sid)
