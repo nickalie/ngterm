@@ -272,7 +272,13 @@ def test_each_window_that_holds_a_session_shows_the_same_shells(launch):
     wait_until(lambda: _clients(shared.ctl, shown) == {daemon: 2 for daemon in shown})
 
     assert_ok(shared.ctl.request("session.close", shared.sid, window=shared.first))
-    wait_until(lambda: _clients(shared.ctl, shown) == {daemon: 1 for daemon in shown})
+    one = {daemon: 1 for daemon in shown}
+    wait_until(lambda: _clients(shared.ctl, shown) == one)
+    # the other window's reseat can pass through one client: it must settle there, not leak or drop the attach
+    deadline = time.monotonic() + SETTLE
+    while time.monotonic() < deadline:
+        assert _clients(shared.ctl, shown) == one
+        time.sleep(0.25)
     assert_ok(shared.ctl.request("session.close", shared.sid, window=shared.second))
     _end(shared.ctl, shared.daemons.values())
 
