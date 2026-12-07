@@ -803,3 +803,140 @@ fn a_real_shells_foreground_job_is_read_waited_for_and_ended() -> TestResult {
     assert_eq!(server.stopped()?, StopReason::Idle);
     Ok(())
 }
+
+/// The interactive shell whose typed jobs each get a process group of their own, as a pane's programs do.
+#[cfg(unix)]
+fn job_control_shell() -> SessionSpec {
+    spec(&["/bin/sh", "-i"])
+}
+
+/// The non-empty foreground job of `shell`, once it started.
+#[cfg(unix)]
+fn running_job(host: &ServerHost, shell: i32) -> Vec<ProcessRecord> {
+    let deadline = Instant::now() + PATIENCE;
+    loop {
+        match host.foreground_job(shell) {
+            Some(job) if !job.is_empty() => return job,
+            _ => {}
+        }
+        assert!(Instant::now() < deadline, "the job of {shell} never started");
+        thread::sleep(Duration::from_millis(50));
+    }
+}
+
+/// Sends `signal` to `pid`.
+#[cfg(unix)]
+fn signal(pid: i32, signal: i32) {
+    // SAFETY: the signal targets only a process of this test's private namespace.
+    assert_eq!(unsafe { libc::kill(pid, signal) }, 0, "signal {signal} to {pid}");
+}
+
+/// Upstream #1043 and #1101: a stopped daemon made `zmx list` time out, and every read of a pane leader with it.
+/// Here the server keeps each session's child itself, so a stopped session leaves the reads of the others whole: the
+/// quit capture's bounded listing, the foreground job a tree, restart or Duplicate as Companion reads, and the
+/// hangup a kill sends to the foreground job.
+#[cfg(unix)]
+#[test]
+fn a_stopped_session_leaves_the_others_leaders_and_jobs_readable() -> TestResult {
+    let server = Server::start()?;
+    let host = host(server.directory())?;
+    create_detached(&server, "ngterm-stopped", job_control_shell())?;
+    create_detached(&server, "ngterm-running", job_control_shell())?;
+    let stopped = listed(&host, "ngterm-stopped")?.leader_pid.ok_or("no stopped shell")?;
+    let running = listed(&host, "ngterm-running")?.leader_pid.ok_or("no running shell")?;
+    host.type_input("ngterm-running", long_job().as_bytes())?;
+    let job = running_job(&host, running);
+    signal(stopped, libc::SIGSTOP);
+    // typed input piles up in the stopped shell's terminal; the call answers either way
+    let _ = host.type_input("ngterm-stopped", &vec![b'x'; 64 * 1024]);
+
+    let started = Instant::now();
+    let leaders = leaders_by_name(&host.list_within(ngterm_core::EXIT_LISTING_TIMEOUT)?);
+    assert!(
+        started.elapsed() < ngterm_core::EXIT_LISTING_TIMEOUT,
+        "the quit capture's listing took {:?}",
+        started.elapsed()
+    );
+    assert_eq!(
+        leaders,
+        [
+            ("ngterm-running".to_owned(), running),
+            ("ngterm-stopped".to_owned(), stopped)
+        ]
+        .into(),
+    );
+    assert_eq!(running_job(&host, running), job, "the running shell's job");
+    assert_eq!(
+        host.foreground_job(stopped),
+        Some(Vec::new()),
+        "a stopped shell holding its terminal reads as no job"
+    );
+
+    assert_eq!(host.kill("ngterm-running", false), KillOutcome::Killed);
+    let deadline = Instant::now() + PATIENCE;
+    while host.job_running(&job) {
+        assert!(Instant::now() < deadline, "the kill's hangup never ended the job");
+        thread::sleep(Duration::from_millis(50));
+    }
+    assert_eq!(host.kill("ngterm-stopped", true), KillOutcome::Killed);
+    unlisted(&host, "ngterm-stopped")?;
+    drop(host);
+    assert_eq!(server.stopped()?, StopReason::Idle);
+    Ok(())
+}
+
+#[cfg(unix)]
+fn leaders_by_name(records: &[LiveSessionRecord]) -> std::collections::BTreeMap<String, i32> {
+    records
+        .iter()
+        .filter_map(|record| Some((record.name.clone(), record.leader_pid?)))
+        .collect()
+}
+
+/// The kernel keeps 15 bytes of a program's name in `/proc/<pid>/stat`, even when that cuts a UTF-8 character: a job
+/// so named is still read as the shell's foreground job.
+#[cfg(target_os = "linux")]
+#[test]
+fn a_job_whose_name_the_kernel_cut_inside_a_character_is_still_read() -> TestResult {
+    let root = tempfile::tempdir()?;
+    // fourteen ASCII bytes, then an `é` the kernel cuts after its first byte
+    let program = root.path().join("abcdefghijklmn\u{e9}-sh");
+    ngterm_host::fakes::copy_executable(std::path::Path::new("/bin/sh"), &program)?;
+    let pid_file = root.path().join("job.pid");
+    let server = Server::start()?;
+    let host = host(server.directory())?;
+    create_detached(&server, "ngterm-cut", job_control_shell())?;
+    let shell = listed(&host, "ngterm-cut")?.leader_pid.ok_or("no shell")?;
+    let line = format!(
+        "'{}' -c 'echo $$ > {}; sleep 600; :'\r",
+        program.display(),
+        pid_file.display()
+    );
+    host.type_input("ngterm-cut", line.as_bytes())?;
+    let job = running_job(&host, shell);
+    let deadline = Instant::now() + PATIENCE;
+    let pid: i32 = loop {
+        if let Some(pid) = std::fs::read_to_string(&pid_file)
+            .ok()
+            .and_then(|text| text.trim().parse().ok())
+        {
+            break pid;
+        }
+        assert!(Instant::now() < deadline, "the job never wrote its pid");
+        thread::sleep(Duration::from_millis(20));
+    };
+    let stat = std::fs::read(format!("/proc/{pid}/stat"))?;
+    assert!(
+        stat.windows(16).any(|name| name == b"(abcdefghijklmn\xc3"),
+        "the kernel did not cut the name: {}",
+        String::from_utf8_lossy(&stat)
+    );
+    assert!(
+        job.iter().any(|process| process.pid == pid && process.group == pid),
+        "the cut-name job leads the foreground job: {job:?}"
+    );
+    assert_eq!(host.kill("ngterm-cut", true), KillOutcome::Killed);
+    drop(host);
+    assert_eq!(server.stopped()?, StopReason::Idle);
+    Ok(())
+}

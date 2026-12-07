@@ -1,0 +1,362 @@
+//! Live panes of a headless instance on a real `ngterm-session`, the one built beside `ngterm-headless` (cargo's own
+//! build, or the one `E2E_BIN_DIR` names), each run in its own home, state, control socket and live-session namespace:
+//!
+//! - upstream #1025: closing a session hangs up the program its `--command` runs in a process group of its own, which
+//!   a hangup of the shell's own group does not reach;
+//! - upstream #1043 and #1101: with another session's shell stopped (SIGSTOP), the tree's foreground, Duplicate as
+//!   Companion, a restart, a close's hangup and the quit capture still read a session's program, since the session
+//!   server keeps each pane's child itself and no listing waits on a stopped one.
+//!
+//! Unix only: Windows has no process groups or SIGSTOP, and a pane's console ends with its job object.
+
+#![cfg(unix)]
+
+use std::io::{BufRead, BufReader, Write};
+use std::path::{Path, PathBuf};
+use std::process::{Child, Command, Stdio};
+use std::time::{Duration, Instant};
+
+use ngterm_server::endpoint;
+use serde_json::{Value, json};
+
+mod support;
+
+type TestResult<T = ()> = Result<T, Box<dyn std::error::Error>>;
+
+const PATIENCE: Duration = Duration::from_secs(30);
+
+struct Fixture {
+    root: tempfile::TempDir,
+    server: Option<Child>,
+}
+
+impl Fixture {
+    /// A headless instance serving its private socket, its live panes on the `ngterm-session` beside it.
+    fn start() -> TestResult<Self> {
+        let session = support::binary().with_file_name("ngterm-session");
+        assert!(
+            session.is_file(),
+            "no {} beside ngterm-headless (build it with `cargo build -p ngterm-session`, or test with the workspace)",
+            session.display()
+        );
+        let root = tempfile::tempdir()?;
+        let integration = root.path().join("ghostty/shell-integration");
+        for file in [
+            "bash/ghostty.bash",
+            "zsh/.zshenv",
+            "fish/vendor_conf.d/ghostty-shell-integration.fish",
+        ] {
+            let path = integration.join(file);
+            std::fs::create_dir_all(path.parent().ok_or("no parent")?)?;
+            std::fs::write(path, "")?;
+        }
+        let home = root.path().join("home");
+        std::fs::create_dir_all(&home)?;
+        let mut command = Command::new(support::binary());
+        command
+            .arg("--skip-agent-setup")
+            .env_clear()
+            .env("HOME", &home)
+            .env("XDG_CONFIG_HOME", home.join(".config"))
+            .env("NGTERM_STATE_DIR", root.path().join("state"))
+            .env("NGTERM_CONTROL_SOCKET", root.path().join("control.sock"))
+            .env("GHOSTTY_RESOURCES_DIR", root.path().join("ghostty"))
+            .env("PATH", "/usr/bin:/bin")
+            .env("SHELL", "/bin/sh")
+            .stdout(Stdio::null())
+            .stderr(Stdio::null());
+        // child profiles belong to the same measurement as this test's profile
+        command.envs(std::env::var_os("LLVM_PROFILE_FILE").map(|profile| ("LLVM_PROFILE_FILE", profile)));
+        let server = command.spawn()?;
+        let mut fixture = Self {
+            root,
+            server: Some(server),
+        };
+        let deadline = Instant::now() + PATIENCE;
+        while endpoint::connect(&fixture.socket()).is_err() {
+            let exited = fixture.server.as_mut().map(Child::try_wait).transpose()?.flatten();
+            assert!(exited.is_none(), "headless exited before serving: {}", fixture.log());
+            assert!(
+                Instant::now() < deadline,
+                "the control socket never opened: {}",
+                fixture.log()
+            );
+            std::thread::sleep(Duration::from_millis(20));
+        }
+        Ok(fixture)
+    }
+
+    fn socket(&self) -> PathBuf {
+        self.root.path().join("control.sock")
+    }
+
+    fn log(&self) -> String {
+        std::fs::read_to_string(self.root.path().join("state/ngterm.log")).unwrap_or_default()
+    }
+
+    fn namespace(&self) -> PathBuf {
+        PathBuf::from(ngterm_core::live::socket_directory(&self.root.path().join("state")))
+    }
+
+    fn control(&self, request: &Value) -> TestResult<Value> {
+        let mut stream = endpoint::connect(&self.socket())?;
+        stream.set_read_timeout(Some(PATIENCE))?;
+        let mut bytes = serde_json::to_vec(request)?;
+        bytes.push(b'\n');
+        stream.write_all(&bytes)?;
+        let mut line = String::new();
+        BufReader::new(stream).read_line(&mut line)?;
+        Ok(serde_json::from_str(&line)?)
+    }
+
+    /// `request`'s result; a refusal fails the test.
+    fn ok(&self, request: &Value) -> TestResult<Value> {
+        let response = self.control(request)?;
+        assert_eq!(response["ok"], true, "{request}: {response}");
+        Ok(response["result"].clone())
+    }
+
+    /// A session whose `--command` is a script that writes its pid to a file, then becomes `sleep <seconds>`: its id
+    /// and that pid.
+    fn job_session(&self, name: &str, seconds: u32) -> TestResult<(String, i32)> {
+        self.job_session_with(name, seconds, "")
+    }
+
+    /// [`Fixture::job_session`], the script running `prelude` first.
+    fn job_session_with(&self, name: &str, seconds: u32, prelude: &str) -> TestResult<(String, i32)> {
+        let pid_file = self.root.path().join(format!("{name}.pid"));
+        let script = self.root.path().join(format!("{name}.sh"));
+        std::fs::write(
+            &script,
+            format!(
+                "#!/bin/sh\n{prelude}\necho $$ > '{}'\nexec sleep {seconds}\n",
+                pid_file.display()
+            ),
+        )?;
+        std::fs::set_permissions(&script, std::os::unix::fs::PermissionsExt::from_mode(0o755))?;
+        let created = self.ok(&json!({"cmd": "session.new",
+                                       "args": {"name": name, "command": script.to_string_lossy()}}))?;
+        let id = created["id"].as_str().ok_or("no session id")?.to_owned();
+        let pid = eventually("the job's pid", || {
+            std::fs::read_to_string(&pid_file)
+                .ok()
+                .and_then(|text| text.trim().parse().ok())
+        });
+        Ok((id, pid))
+    }
+
+    /// The session `id`'s foreground argv in the tree, once there is one.
+    fn foreground(&self, id: &str) -> Vec<String> {
+        eventually(&format!("a foreground for {id}"), || {
+            let tree = self.ok(&json!({"cmd": "tree"})).ok()?;
+            let session = sessions(&tree).into_iter().find(|session| session["id"] == id)?;
+            serde_json::from_value(session["foreground"].clone()).ok()
+        })
+    }
+
+    /// SIGTERM, as the system ends it, and the wait for its exit.
+    fn quit(&mut self) -> TestResult {
+        let mut server = self.server.take().ok_or("already quit")?;
+        signal(i32::try_from(server.id())?, libc::SIGTERM);
+        let deadline = Instant::now() + PATIENCE;
+        while server.try_wait()?.is_none() {
+            assert!(Instant::now() < deadline, "headless never quit");
+            std::thread::sleep(Duration::from_millis(20));
+        }
+        Ok(())
+    }
+
+    /// The sessions the state directory saved, from every window.
+    fn saved_sessions(&self) -> TestResult<Vec<Value>> {
+        let mut saved = Vec::new();
+        for entry in std::fs::read_dir(self.root.path().join("state/windows"))? {
+            let file = entry?.path();
+            if file.extension().is_some_and(|extension| extension == "json") {
+                let window: Value = serde_json::from_str(&std::fs::read_to_string(file)?)?;
+                saved.extend(sessions(&window));
+            }
+        }
+        Ok(saved)
+    }
+}
+
+impl Drop for Fixture {
+    /// Ends the server and every live session of the namespace through that namespace's own server, then removes it.
+    fn drop(&mut self) {
+        if let Some(mut server) = self.server.take() {
+            let _ = server.kill();
+            let _ = server.wait();
+        }
+        let namespace = self.namespace();
+        let client = ngterm_session::client::Client::new(&namespace);
+        if let Ok(Some(mut api)) = client.api()
+            && let Ok(records) = api.list()
+        {
+            let names: Vec<String> = records.into_iter().map(|record| record.name).collect();
+            let _ = api.kill(&names, true);
+        }
+        remove_once_free(&namespace);
+    }
+}
+
+/// Removes the namespace once its server, which stops by itself within its idle grace after its last session went,
+/// let go of its lock: a lock file removed under a listening server would let a second one bind.
+fn remove_once_free(namespace: &Path) {
+    let deadline = Instant::now() + ngterm_session::server::lifecycle::IDLE_GRACE + PATIENCE;
+    let lock = namespace.join(ngterm_session::endpoint::LOCK_FILE_NAME);
+    loop {
+        let free = match std::fs::File::open(&lock) {
+            Ok(file) => file.try_lock().is_ok(),
+            Err(error) => error.kind() == std::io::ErrorKind::NotFound,
+        };
+        if free {
+            let _ = std::fs::remove_dir_all(namespace);
+            return;
+        }
+        if Instant::now() >= deadline {
+            return;
+        }
+        std::thread::sleep(Duration::from_millis(50));
+    }
+}
+
+/// Every object with an `id` and a `cwd` under `value`: the sessions of a tree or of a saved window.
+fn sessions(value: &Value) -> Vec<Value> {
+    match value {
+        Value::Object(map) if map.contains_key("id") && map.contains_key("cwd") => vec![value.clone()],
+        Value::Object(map) => map.values().flat_map(sessions).collect(),
+        Value::Array(items) => items.iter().flat_map(sessions).collect(),
+        _ => Vec::new(),
+    }
+}
+
+fn eventually<T>(what: &str, mut read: impl FnMut() -> Option<T>) -> T {
+    let deadline = Instant::now() + PATIENCE;
+    loop {
+        if let Some(value) = read() {
+            return value;
+        }
+        assert!(Instant::now() < deadline, "never came: {what}");
+        std::thread::sleep(Duration::from_millis(50));
+    }
+}
+
+fn signal(pid: i32, signal: i32) {
+    // SAFETY: the signal targets only a process this test started.
+    assert_eq!(unsafe { libc::kill(pid, signal) }, 0, "signal {signal} to {pid}");
+}
+
+/// Whether `pid` still runs: a zombie, which waits only for its parent's wait, has ended.
+fn runs(pid: i32) -> bool {
+    // SAFETY: a signal 0 only checks the pid.
+    if unsafe { libc::kill(pid, 0) } != 0 {
+        return false;
+    }
+    #[cfg(target_os = "linux")]
+    if let Ok(stat) = std::fs::read(format!("/proc/{pid}/stat"))
+        && let Some(close) = stat.iter().rposition(|byte| *byte == b')')
+    {
+        return stat.get(close + 2) != Some(&b'Z');
+    }
+    true
+}
+
+fn ended(pid: i32) {
+    eventually(&format!("the end of {pid}"), || (!runs(pid)).then_some(()));
+}
+
+fn group_of(pid: i32) -> i32 {
+    // SAFETY: getpgid only reads the process table.
+    unsafe { libc::getpgid(pid) }
+}
+
+/// The pid of the live session `token`'s shell, from the namespace's own server.
+fn shell_of(fixture: &Fixture, token: &str) -> TestResult<i32> {
+    let name = ngterm_core::live::daemon_name(uuid::Uuid::parse_str(token)?);
+    let mut api = ngterm_session::client::Client::new(fixture.namespace())
+        .api()?
+        .ok_or("no live session server")?;
+    let record = api
+        .list()?
+        .into_iter()
+        .find(|record| record.name == name)
+        .ok_or("the session is not listed")?;
+    Ok(record.leader_pid.ok_or("no shell")?)
+}
+
+fn pane_token(fixture: &Fixture, id: &str) -> TestResult<String> {
+    let tree = fixture.ok(&json!({"cmd": "tree"}))?;
+    let session = sessions(&tree)
+        .into_iter()
+        .find(|session| session["id"] == id)
+        .ok_or("no such session")?;
+    Ok(session["surfaces"][0]["paneID"].as_str().ok_or("no pane")?.to_owned())
+}
+
+#[test]
+fn closing_a_session_hangs_up_the_command_program_in_its_own_group() -> TestResult {
+    let fixture = Fixture::start()?;
+    let (id, job) = fixture.job_session("closing", 6101)?;
+    let shell = shell_of(&fixture, &pane_token(&fixture, &id)?)?;
+    assert_ne!(group_of(job), group_of(shell), "the program runs in a group of its own");
+    fixture.ok(&json!({"cmd": "session.close", "target": id}))?;
+    ended(job);
+    Ok(())
+}
+
+/// An ngterm extension: a close also ends a program that ignores the hangup, as it does the rest of the shell's session.
+#[test]
+fn closing_a_session_ends_a_command_program_that_ignores_the_hangup() -> TestResult {
+    let fixture = Fixture::start()?;
+    let (id, job) = fixture.job_session_with("ignoring", 6102, "trap '' HUP")?;
+    fixture.ok(&json!({"cmd": "session.close", "target": id}))?;
+    ended(job);
+    Ok(())
+}
+
+#[test]
+fn a_stopped_session_leaves_another_sessions_program_readable() -> TestResult {
+    let mut fixture = Fixture::start()?;
+    let (stopped, _) = fixture.job_session("stopped", 6201)?;
+    let stopped_shell = shell_of(&fixture, &pane_token(&fixture, &stopped)?)?;
+    let (running, job) = fixture.job_session("running", 6202)?;
+    let program = vec!["sleep".to_owned(), "6202".to_owned()];
+    signal(stopped_shell, libc::SIGSTOP);
+
+    assert_eq!(fixture.foreground(&running), program, "the tree's foreground");
+
+    let copy = fixture.ok(&json!({"cmd": "session.companion.duplicate", "target": running}))?;
+    let copy = copy["id"].as_str().ok_or("no companion id")?.to_owned();
+    // the copy runs the program by its resolved path
+    let mut copied = fixture.foreground(&copy);
+    if let Some(name) = copied
+        .first_mut()
+        .and_then(|path| Path::new(path).file_name()?.to_str().map(str::to_owned))
+    {
+        copied[0] = name;
+    }
+    assert_eq!(copied, program, "the companion runs a copy");
+    fixture.ok(&json!({"cmd": "session.close", "target": copy}))?;
+
+    let restarted = fixture.ok(&json!({"cmd": "session.restart", "target": running, "args": {"pane": "left"}}))?;
+    assert_eq!(restarted["restart"]["replayedArgv"], json!(program), "{restarted}");
+    ended(job);
+    assert_eq!(
+        fixture.foreground(&running),
+        program,
+        "the restart runs the program again"
+    );
+
+    fixture.quit()?;
+    let saved = fixture.saved_sessions()?;
+    let saved = saved
+        .iter()
+        .find(|session| {
+            session["id"]
+                .as_str()
+                .is_some_and(|id| id.eq_ignore_ascii_case(&running))
+        })
+        .ok_or("the running session was not saved")?;
+    assert_eq!(saved["foregroundCommand"], json!(program), "the quit capture: {saved}");
+    Ok(())
+}

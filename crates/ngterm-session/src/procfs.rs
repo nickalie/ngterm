@@ -213,6 +213,15 @@ mod tests {
             Some(stat(20, 1, 20, 20))
         );
         assert_eq!(parse_stat(b"21 (\xff\xfe) S 1 21 9 0"), Some(stat(21, 1, 21, 9)));
+        let cut = b"20 (abcdefghijklmn\xc3) S 1 20 20 34817 20 4194560 0 0 0 0 1 2 0 0 20 0 1 0 77 0 0";
+        let record = ProcessRecord {
+            pid: 20,
+            started: 77,
+            group: 20,
+            foreground: 20,
+        };
+        assert_eq!(parse_record(cut), Some(record));
+        assert_eq!(parse_entry(cut), Some(ProcessEntry { record, parent: 1 }));
     }
 
     #[test]
