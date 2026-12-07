@@ -5,16 +5,17 @@
 use std::time::{Duration, Instant};
 
 use ngterm_host::KillOutcome;
+use ngterm_host::fakes::FakeSurface;
 use ngterm_proto::command::{Command, SessionCmd};
 use ngterm_proto::{Request, Response};
 use serde_json::json;
 
-use super::live::{Live, UNVERIFIED, begin_restart, drive, finish_restart_as, live};
+use super::live::{Live, UNVERIFIED, begin_restart, block_kills, drive, finish_restart_as, live};
 use super::remote::{OLDER_KINDS, Viewer, subscribe_listing};
 use super::{args, wire};
 use crate::commands::restart_follow::RestartWaits;
 use crate::live::daemon_name;
-use crate::model::{CompanionOptions, PrimaryPaneExit};
+use crate::model::{CompanionOptions, PrimaryPaneExit, StatusPane};
 
 const SHORT: Duration = Duration::from_millis(50);
 
@@ -191,10 +192,80 @@ fn a_parent_respawn_during_the_follow_publishes_nothing_for_the_restart() {
     let store = live.fixture.store_mut().unwrap();
     store.add_companion(session, options, "/home/u").unwrap();
     assert_eq!(store.close_primary_pane(session), PrimaryPaneExit::Respawned);
+    // the frontend mounts the respawned terminal under the pane's token, so only the respawn count tells it apart
+    store
+        .session_mut(session)
+        .unwrap()
+        .pane_slot_mut(StatusPane::Left)
+        .replace(Box::new(FakeSurface::new(wire(live.left)).with_live_session(true)));
 
     new_shell(&live, 200);
     settle(&mut live);
 
     assert!(respawns(&viewer).is_empty(), "{:?}", viewer.kinds());
+    assert_eq!(holds(&mut live), 0);
+}
+
+#[test]
+fn a_session_parked_in_undo_during_the_reply_wait_keeps_its_follow() {
+    let mut live = live();
+    live.core().live.restart_waits = RestartWaits {
+        shell: Duration::from_millis(200),
+        follow: Duration::from_secs(60),
+    };
+    let session = live.session;
+    let (_, viewer) = subscribe_listing(live.core(), session, "mirror", &OLDER_KINDS);
+    let dispatched = begin_restart(&mut live);
+    let mut parked = false;
+    let response = drive(live.core(), dispatched, |core, _| {
+        if !core.take_pane_replacements().is_empty() {
+            let store = core.library_mut().store_for_session_mut(session).unwrap();
+            parked = store.soft_close_session(session);
+        }
+        std::thread::sleep(Duration::from_millis(5));
+    });
+    assert!(parked);
+    assert_eq!(response.error.as_deref(), Some(UNVERIFIED));
+    assert!(
+        live.core().restart_follows_waiting(),
+        "the parked pane's shell is still awaited"
+    );
+
+    new_shell(&live, 200);
+    settle(&mut live);
+
+    let daemon = daemon_name(live.left);
+    assert_eq!(respawns(&viewer), [json!({daemon: 1})]);
+    assert_eq!(holds(&mut live), 0);
+}
+
+#[test]
+fn a_shell_found_while_a_later_restart_kills_it_is_not_published() {
+    let (mut live, viewer) = unverified(Duration::from_secs(60));
+    let (entered, release) = block_kills(&mut live);
+    new_shell(&live, 200);
+
+    let request = restart_request(&live);
+    let second = live.core().begin(&request);
+    entered.recv_timeout(Duration::from_secs(5)).unwrap();
+    let until = Instant::now() + Duration::from_millis(500);
+    while Instant::now() < until {
+        live.core().remote_tick(Instant::now());
+        std::thread::sleep(Duration::from_millis(10));
+    }
+    live.core().commit();
+    assert!(
+        respawns(&viewer).is_empty(),
+        "published a shell under a kill: {:?}",
+        viewer.kinds()
+    );
+
+    release.send(()).unwrap();
+    let response = finish_restart_as(&mut live, second, 300);
+    assert_eq!(response.result.unwrap()["restart"]["newPid"], 300);
+    settle(&mut live);
+
+    let daemon = daemon_name(live.left);
+    assert_eq!(respawns(&viewer), [json!({daemon: 1})]);
     assert_eq!(holds(&mut live), 0);
 }

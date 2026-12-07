@@ -1300,6 +1300,57 @@ fn a_held_restart_confirms_only_once_its_program_ran() {
     assert_eq!(result(&response)["restart"]["newPid"], json!(200));
 }
 
+/// Upstream's `watch` keeps a held restart's wait while its session is parked in undo and confirms it there.
+#[test]
+fn a_held_restart_whose_session_is_parked_in_undo_still_confirms() {
+    let mut live = live();
+    live.core().set_presenter_only();
+    let daemon = daemon_name(live.left);
+    let session = live.session;
+    live.host.set_record(&daemon, Some(1), Some(100), None);
+    let request = Request {
+        cmd: Command::Session(SessionCmd::Restart),
+        target: Some(wire(session)),
+        args: Some(args(|a| {
+            (a.pane, a.command) = (Some("left".to_owned()), Some("cat".to_owned()));
+            a.attach_pending = Some(true);
+        })),
+    };
+    let dispatched = live.core().begin(&request);
+    let host = Arc::clone(&live.host);
+    let table = |argv: &[&str]| {
+        let table = FakeProcessTable::default();
+        table.insert(
+            ProcessStat {
+                pid: 200,
+                ppid: 1,
+                pgrp: 200,
+                session: 200,
+            },
+            Some(argv),
+        );
+        Box::new(table)
+    };
+    let (mut held_steps, mut parked) = (0, false);
+    let response = drive(live.core(), dispatched, |core, _| {
+        if !core.take_pane_replacements().is_empty() {
+            host.set_record(&daemon, Some(1), Some(200), None);
+            core.set_process_table(table(&["/opt/ngterm-session", "held", "--", "/bin/zsh"]), None);
+        } else if listed(core, &daemon) == Some(200) {
+            held_steps += 1;
+            if held_steps == 1 {
+                let store = core.library_mut().store_for_session_mut(session).unwrap();
+                parked = store.soft_close_session(session);
+            } else if held_steps == 3 {
+                core.set_process_table(table(&["/bin/zsh", "-il"]), None);
+            }
+        }
+        std::thread::sleep(std::time::Duration::from_millis(5));
+    });
+    assert!(parked);
+    assert_eq!(result(&response)["restart"]["newPid"], json!(200), "{response:?}");
+}
+
 /// Upstream's `aHeldReplacementIsAnnouncedAtOnceAndConfirmedOnlyOnceItRuns`, the failing side: a held program that
 /// ends before it ran fails the restart with upstream's string for a replacement it could not verify.
 #[test]
@@ -1436,7 +1487,7 @@ impl SessionHost for BlockedKillHost {
     }
 }
 
-fn block_kills(live: &mut Live) -> (mpsc::Receiver<()>, mpsc::SyncSender<()>) {
+pub(super) fn block_kills(live: &mut Live) -> (mpsc::Receiver<()>, mpsc::SyncSender<()>) {
     let (entered, wait) = mpsc::sync_channel(1);
     let (release, released) = mpsc::sync_channel(1);
     let blocked = Arc::new(BlockedKillHost {

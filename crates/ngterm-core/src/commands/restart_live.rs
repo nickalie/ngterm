@@ -346,66 +346,75 @@ fn rebuild(core: &mut Core, mut job: Job, ending: &Ending) -> Dispatched {
         remote: false,
         legacy_keys: false,
     });
-    let replayed = ending.replay.as_ref().map(|launch| launch.argv.clone());
-    let launched = Instant::now();
-    later(move |core| await_new_shell(core, job, old, replayed, launched))
+    let launched = Launched {
+        old,
+        replayed: ending.replay.as_ref().map(|launch| launch.argv.clone()),
+        at: Instant::now(),
+        respawns: core
+            .library()
+            .held_session(job.session)
+            .map(crate::model::Session::primary_respawns),
+    };
+    later(move |core| await_new_shell(core, job, launched))
 }
 
-fn await_new_shell(
-    core: &mut Core,
-    job: Job,
+/// The replacement a restart requested, which its new shell must show up for.
+struct Launched {
     old: i32,
     replayed: Option<Vec<String>>,
-    launched: Instant,
-) -> Dispatched {
+    at: Instant,
+    /// The pane's parent respawns at the launch: another one replaced the shell the restart started.
+    respawns: Option<u64>,
+}
+
+fn await_new_shell(core: &mut Core, job: Job, launched: Launched) -> Dispatched {
     // the claim covered the old terminal from the kill until the frontend installed the replacement
     // (`Core::pane_replaced` ends it, the frontend claiming the old terminal's exit itself) or dropped it; this only
     // makes sure no claim outlives the rebuild
     core.live.claimed_exits.remove(&job.token);
-    let deadline = launched + core.live.restart_waits.shell;
-    let Some(new) = listed_shell(core, &job.daemon, Some(old)) else {
+    let deadline = launched.at + core.live.restart_waits.shell;
+    let Some(new) = listed_shell(core, &job.daemon, Some(launched.old)) else {
         // a replacement whose attach already exited closed the pane: no new shell will show up
-        if !pane_held(core, &job) {
-            return unverified(old);
+        if !pane_held(core, &job, &launched) {
+            return unverified(launched.old);
         }
         if Instant::now() < deadline {
-            return later(move |core| await_new_shell(core, job, old, replayed, launched));
+            return later(move |core| await_new_shell(core, job, launched));
         }
-        core.follow_restart(&FollowStart {
-            session: job.session,
-            identity: job.identity,
-            token: &job.token,
-            daemon: &job.daemon,
-            old,
-            launched,
-        });
-        return unverified(old);
+        if let Some(respawns) = launched.respawns {
+            core.follow_restart(&FollowStart {
+                session: job.session,
+                identity: job.identity,
+                token: &job.token,
+                daemon: &job.daemon,
+                old: launched.old,
+                launched: launched.at,
+                respawns,
+            });
+        }
+        return unverified(launched.old);
     };
+    if !pane_held(core, &job, &launched) {
+        return unverified(launched.old);
+    }
     core.live.leaders.borrow_mut().note_lifecycle_change();
     // the kill ended every viewer's attach on its exit prompt: the respawn attaches them to the new shell, and a held
     // program waits for that attach, so it is announced before the program runs
     core.publish_respawn(job.session, job.daemon.clone());
     if job.hold {
-        return await_held_shell(core, job, old, new, replayed, deadline);
+        return await_held_shell(core, job, launched, new, deadline);
     }
-    confirmed(job, old, new, replayed)
+    confirmed(job, launched.old, new, launched.replayed)
 }
 
 /// A held restart's new shell `new`, announced already, confirmed once it ran its program (upstream's `watch`).
-fn await_held_shell(
-    core: &mut Core,
-    job: Job,
-    old: i32,
-    new: i32,
-    replayed: Option<Vec<String>>,
-    deadline: Instant,
-) -> Dispatched {
+fn await_held_shell(core: &mut Core, job: Job, launched: Launched, new: i32, deadline: Instant) -> Dispatched {
     match shell_state(core, &job.daemon, new) {
-        ShellState::Ran => confirmed(job, old, new, replayed),
-        ShellState::Held if Instant::now() < deadline && pane_unchanged(core, &job) => {
-            later(move |core| await_held_shell(core, job, old, new, replayed, deadline))
+        ShellState::Ran => confirmed(job, launched.old, new, launched.replayed),
+        ShellState::Held if Instant::now() < deadline && pane_held(core, &job, &launched) => {
+            later(move |core| await_held_shell(core, job, launched, new, deadline))
         }
-        ShellState::Held | ShellState::Gone => unverified(old),
+        ShellState::Held | ShellState::Gone => unverified(launched.old),
     }
 }
 
@@ -416,12 +425,11 @@ fn unverified(old: i32) -> Dispatched {
     ))
 }
 
-/// Whether the pane is still in the session, which an open window holds in its tree or in its undo window.
-fn pane_held(core: &Core, job: &Job) -> bool {
-    core.library()
-        .held_session(job.session)
-        .and_then(|session| session.pane_role_for_token(&job.token))
-        .is_some()
+/// Whether the pane still holds the shell the restart started, in an open window's tree or its undo window.
+fn pane_held(core: &Core, job: &Job, launched: &Launched) -> bool {
+    launched
+        .respawns
+        .is_some_and(|respawns| core.restart_pane_kept(job.session, &job.token, respawns))
 }
 
 /// Where a held restart's new shell stands.
@@ -559,7 +567,13 @@ mod tests {
         let waiter = find_old_shell(&mut core, job(), expired);
         assert!(!waiter.finish_now(&mut core).ok);
         assert!(core.live.restarting.lock().unwrap().contains(&job().token));
-        let observed = await_new_shell(&mut core, job(), 100, None, expired);
+        let launched = Launched {
+            old: 100,
+            replayed: None,
+            at: expired,
+            respawns: None,
+        };
+        let observed = await_new_shell(&mut core, job(), launched);
         let observed = hold_restart(&mut core, observed, guard);
         assert!(!observed.finish_now(&mut core).ok);
         assert!(core.live.restarting.lock().unwrap().is_empty());

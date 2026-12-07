@@ -122,17 +122,15 @@ pub(crate) struct FollowStart<'a> {
     pub(crate) daemon: &'a str,
     pub(crate) old: i32,
     pub(crate) launched: Instant,
+    /// The pane's parent respawns at the launch.
+    pub(crate) respawns: u64,
 }
 
 impl Core {
     /// Keeps looking for the restarted pane's new shell past the reply, holding the pane, until the follow window
     /// after the launch ends.
     pub(crate) fn follow_restart(&mut self, start: &FollowStart<'_>) {
-        let respawns = self
-            .library()
-            .held_session(start.session)
-            .map(crate::model::Session::primary_respawns);
-        let (Some(host), Some(respawns)) = (self.live.host().cloned(), respawns) else {
+        let Some(host) = self.live.host().cloned() else {
             return;
         };
         let deadline = start.launched + self.live.restart_waits.follow;
@@ -176,7 +174,7 @@ impl Core {
             session: start.session,
             token: start.token.to_owned(),
             daemon: start.daemon.to_owned(),
-            respawns,
+            respawns: start.respawns,
             answer,
             stop,
             _hold: self.live.restart_holds.hold(start.identity),
@@ -197,7 +195,9 @@ impl Core {
         for (pane, follow) in follows {
             let kept = self.follow_kept(&follow);
             let end = *follow.answer.lock().unwrap_or_else(PoisonError::into_inner);
-            if kept && end.is_none() {
+            // a later restart may be killing the shell found: its confirmed kill ends this follow, a refused one
+            // lets it publish
+            if kept && (end.is_none() || self.restart_in_flight(&follow.token)) {
                 self.live.restart_follows.insert(pane, follow);
                 continue;
             }
@@ -216,9 +216,23 @@ impl Core {
 
     /// Whether `follow`'s pane still holds the shell the restart started, in an open window or its undo window.
     fn follow_kept(&self, follow: &Follow) -> bool {
-        self.library().held_session(follow.session).is_some_and(|session| {
-            session.pane_role_for_token(&follow.token).is_some() && session.primary_respawns() == follow.respawns
+        self.restart_pane_kept(follow.session, &follow.token, follow.respawns)
+    }
+
+    /// Whether the pane `token` of `session` is still in an open window's tree or its undo window, and no parent
+    /// respawn past `respawns` replaced its shell.
+    pub(crate) fn restart_pane_kept(&self, session: Uuid, token: &str, respawns: u64) -> bool {
+        self.library().held_session(session).is_some_and(|session| {
+            session.pane_role_for_token(token).is_some() && session.primary_respawns() == respawns
         })
+    }
+
+    fn restart_in_flight(&self, token: &str) -> bool {
+        self.live
+            .restarting
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .contains(token)
     }
 
     pub(crate) fn restart_follows_waiting(&self) -> bool {
