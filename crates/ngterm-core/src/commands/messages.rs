@@ -162,25 +162,28 @@ fn recipients(
 
 impl Core {
     /// Gives the tree's surface with no terminal token the identity of a pane mail reaches (upstream's daemon-based
-    /// `paneID` fallback): a split or scratch hidden since a Live relaunch, while its live session runs.
+    /// `paneID` fallback): a split or scratch hidden since a Live relaunch, while its live session runs. The counts are
+    /// read after the probe, as it can drop the mail of a live session that ended or was replaced (upstream's
+    /// `livePanes(of:)` before its counts).
     pub(crate) fn project_mail_panes(&self, store: &AppStore, tree: &mut ControlTree) {
         let probes = self.daemon_probes();
         let nodes = tree.workspaces.iter_mut().flat_map(|workspace| &mut workspace.sessions);
-        for (session, surfaces) in nodes.filter_map(|node| {
-            let session = store.session(parse_uuid_string(&node.id)?)?;
-            Some((session, node.surfaces.as_mut()?))
-        }) {
+        for node in nodes {
+            let Some(session) = parse_uuid_string(&node.id).and_then(|id| store.session(id)) else {
+                continue;
+            };
             let mail = store.mail_panes(session, &probes);
-            for surface in surfaces.iter_mut().filter(|surface| surface.pane_id.is_none()) {
-                let Some(pane) = crate::projection::surface_pane_identity(session, &surface.kind)
-                    .filter(|pane| mail.iter().any(|(_, mail)| mail == pane))
-                else {
-                    continue;
-                };
-                let token = uuid_string(pane);
-                surface.pending_messages = store.pending_messages(session, Some(pane), Some(&token));
-                surface.pane_id = Some(token);
+            for surface in node.surfaces.iter_mut().flatten() {
+                let pane = crate::projection::surface_pane_identity(session, &surface.kind);
+                if surface.pane_id.is_none()
+                    && let Some(pane) = pane.filter(|pane| mail.iter().any(|(_, mail)| mail == pane))
+                {
+                    surface.pane_id = Some(uuid_string(pane));
+                }
+                surface.pending_messages = store.pending_messages(session, pane, surface.pane_id.as_deref());
             }
+            let (_, scratch_pending) = store.scratch_mail(session);
+            node.scratch_pending_messages = scratch_pending.and_then(|count| i64::try_from(count).ok());
         }
     }
 }

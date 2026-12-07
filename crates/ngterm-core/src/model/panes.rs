@@ -240,7 +240,7 @@ impl AppStore {
     }
 
     /// [`AppStore::close_primary_pane_at`] where a split hidden since a Live launch, which has no terminal, survives
-    /// unless `probes` find its live session gone: an inconclusive probe never closes the row.
+    /// when `probes` answer for its live session and do not find it gone; with no answer (no Live launch) it closes.
     pub(crate) fn close_primary_pane_probed(
         &mut self,
         id: Uuid,
@@ -643,7 +643,8 @@ fn other_pane(pane: StatusPane) -> StatusPane {
     }
 }
 
-/// Whether `session`'s split has no terminal yet a live session of this instance's that `probes` do not find gone.
+/// Whether `session`'s split has no terminal yet a live session of this instance's that `probes` answer for and do
+/// not find gone.
 fn hidden_split_runs(session: &Session, probes: &DaemonProbes) -> bool {
     session.split.exists
         && session.remote_presentation.is_none()

@@ -204,11 +204,8 @@ fn the_queued_event_leaves_the_delivered_mail_alone() {
     let mut live = live();
     let split = hidden_split(&mut live, Some(LEADER));
     let session = live.session;
+    assert!(delivered(&mut live, split), "the delivery records the first leader");
     let recipient = MessageRecipient::new(session, split);
-    let messages = live.core().library.messages.clone();
-    messages
-        .send("hi", None, std::slice::from_ref(&recipient), 1.0)
-        .unwrap();
     live.host.set_record(&daemon_name(split), Some(0), Some(200), None);
     let held =
         live.fixture
@@ -217,6 +214,40 @@ fn the_queued_event_leaves_the_delivered_mail_alone() {
             .emit_message_queued("00000000-0000-0000-0000-000000000001", None, &recipient);
     assert_eq!(held, Some(session));
     assert_eq!(pending(&mut live, split), 1);
+}
+
+#[test]
+fn the_tree_counts_no_mail_that_its_own_probe_drops() {
+    let mut live = live();
+    let session = live.session;
+    let split = hidden_split(&mut live, Some(LEADER));
+    let scratch = Uuid::new_v4();
+    live.fixture
+        .store_mut()
+        .unwrap()
+        .session_mut(session)
+        .unwrap()
+        .live_scratch_identity = Some(scratch);
+    live.host.set_record(&daemon_name(scratch), Some(0), Some(LEADER), None);
+    assert!(delivered(&mut live, split));
+    assert!(delivered(&mut live, scratch));
+    mount_split(&mut live, split, true);
+    for pane in [split, scratch] {
+        live.host.set_record(&daemon_name(pane), Some(0), Some(200), None);
+    }
+    let tree = live.core().tree(None).unwrap();
+    let node = &tree.workspaces[0].sessions[0];
+    let right = node
+        .surfaces
+        .iter()
+        .flatten()
+        .find(|surface| surface.kind == "right")
+        .unwrap();
+    assert_eq!(right.pane_id, Some(wire(split)));
+    assert_eq!(right.pending_messages, None);
+    assert_eq!(node.scratch_pane_id, Some(wire(scratch)));
+    assert_eq!(node.scratch_pending_messages, None);
+    assert_eq!((pending(&mut live, split), pending(&mut live, scratch)), (0, 0));
 }
 
 #[test]
