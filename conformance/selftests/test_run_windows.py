@@ -4,6 +4,7 @@ pytest, not the Windows app."""
 import json
 import os
 import shutil
+import signal
 import subprocess
 import sys
 from pathlib import Path
@@ -77,13 +78,20 @@ def git_bash(tmp_path: Path) -> Path:
 
 
 def run(
-    tmp_path: Path, git_bash: Path, layers: Path, *args: str, cwd: Path = REPO, runner_temp: Path | None = None
+    tmp_path: Path,
+    git_bash: Path,
+    layers: Path,
+    *args: str,
+    cwd: Path = REPO,
+    runner_temp: Path | None = None,
+    **extra: str,
 ) -> tuple[subprocess.CompletedProcess[str], str, list[str]]:
-    """Runs with the red OTHER_ID listed, on a hosted runner when `runner_temp` is given. The tests take no app, but
-    its --bin names the rootdir, as on Windows."""
+    """Runs with the red OTHER_ID listed, on a hosted runner when `runner_temp` is given, with `extra` in the
+    environment. The tests take no app, but its --bin names the rootdir, as on Windows; it carries the profile
+    runtime's marker, as a coverage build has."""
     stage = tmp_path / "stage"
     (stage / "bin").mkdir(parents=True, exist_ok=True)
-    (stage / "bin" / "ngterm.exe").write_text("#!/bin/sh\nexit 1\n")
+    (stage / "bin" / "ngterm.exe").write_text("#!/bin/sh\nexit 1\n# LLVM Profile Error\n")
     (stage / "bin" / "ngterm.exe").chmod(0o755)
     listed = tmp_path / "rust-passing-windows.txt"
     listed.write_text(f"# ids the build passes\n{OTHER_ID}\n{PROBE_ID}\n")
@@ -100,6 +108,7 @@ def run(
         PYTHON=str(git_bash / "python"),
         TEMP=str(tmp_path / "temp"),
         CYGPATH_DRIVE=str(tmp_path),
+        **extra,
     )
     completed = subprocess.run(
         [str(SCRIPT), "--stage", str(stage), "--tests", str(layers), "--ratchet", str(listed), "--out", str(out), *args],
@@ -211,3 +220,80 @@ def test_the_instance_roots_parent_is_on_the_runners_work_disk_else_in_temp(
     parent = Path(recorded.read_text())
     assert parent.parent == (work if hosted else tmp_path / "temp")
     assert parent.name.startswith("agt-run-")
+
+
+# A test that leaves a process of the build running past the suite, as the live sessions' server or a quit still
+# saving can: a real program under the server's name, instrumented, its pid in LEFT_PID.
+WRITER_LEAVING_TEST = """
+import os, subprocess
+
+def test_probe():
+    writer = subprocess.Popen(
+        [os.environ["LEFT_WRITER"], os.environ["LEFT_SECONDS"]],
+        stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, start_new_session=True,
+    )
+    open(os.environ["LEFT_PID"], "w").write(str(writer.pid))
+"""
+
+
+def leave_a_writer(tmp_path: Path, layers: Path, seconds: int) -> dict[str, str]:
+    """The environment of a coverage run whose probe leaves the stage's instrumented `ngterm-session.exe` for
+    `seconds`."""
+    writer = tmp_path / "stage" / "bin" / "ngterm-session.exe"
+    writer.parent.mkdir(parents=True)
+    shutil.copy2(shutil.which("sleep") or "/bin/sleep", writer)
+    with open(writer, "ab") as sink:
+        sink.write(b"\n# LLVM Profile Error\n")
+    (layers / "protocol" / "test_probe.py").write_text(WRITER_LEAVING_TEST)
+    return {
+        "LEFT_WRITER": str(writer),
+        "LEFT_SECONDS": str(seconds),
+        "LEFT_PID": str(tmp_path / "left.pid"),
+        "CARGO_TARGET_DIR": str(tmp_path / "target"),
+    }
+
+
+def end_the_writer(tmp_path: Path) -> bool:
+    """Ends the left writer; whether it was still running."""
+    pid = int((tmp_path / "left.pid").read_text())
+    try:
+        os.kill(pid, signal.SIGKILL)
+    except ProcessLookupError:
+        return False
+    return True
+
+
+@pytest.mark.skipif(not Path("/proc/self/exe").exists(), reason="the writer is an ELF copy, read in /proc")
+def test_a_coverage_report_is_not_read_while_a_process_of_the_build_still_runs(
+    tmp_path: Path, git_bash: Path, layers: Path
+) -> None:
+    extra = leave_a_writer(tmp_path, layers, 60)
+    try:
+        completed, report, _ = run(
+            tmp_path, git_bash, layers, "--coverage", "--", PROBE_ID, CONFORMANCE_WRITER_WAIT="1", **extra
+        )
+        pid = int((tmp_path / "left.pid").read_text())
+        assert completed.returncode == 2, completed.stdout + completed.stderr
+        assert "processes of the build still run after 1s and would write into the profile pool" in completed.stderr
+        assert f"  {pid} {extra['LEFT_WRITER']}" in completed.stderr.splitlines()
+        assert "no report: processes of the build still run after 1s" in report
+        assert not (tmp_path / "report" / "coverage").exists()
+    finally:
+        assert end_the_writer(tmp_path), "the writer ended before the run named it"
+
+
+@pytest.mark.skipif(not Path("/proc/self/exe").exists(), reason="the writer is an ELF copy, read in /proc")
+def test_a_coverage_report_waits_until_the_last_process_of_the_build_ends(
+    tmp_path: Path, git_bash: Path, layers: Path
+) -> None:
+    extra = leave_a_writer(tmp_path, layers, 4)
+    try:
+        completed, report, _ = run(
+            tmp_path, git_bash, layers, "--coverage", "--", PROBE_ID, CONFORMANCE_WRITER_WAIT="60", **extra
+        )
+    finally:
+        running_after = end_the_writer(tmp_path)
+    assert not running_after, "the report was read while the writer still ran"
+    # the report was read once the writer ended: here it finds no profile, as the probe's writer writes none
+    assert "would write into the profile pool" not in completed.stderr
+    assert "no report: no profiles in" in report, completed.stdout + completed.stderr

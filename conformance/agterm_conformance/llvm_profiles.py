@@ -13,7 +13,15 @@ harness ends that way is recorded in `lost-profiles.txt` in the profile director
 coverage drop can be told from lost data. Only the build's own programs are recorded (`INSTRUMENTED_PROGRAMS`):
 nothing else writes a profile.
 
-`python -m agterm_conformance.llvm_profiles BIN_DIR` exits 2 when a staged `bin/` holds no instrumented app.
+The pool is read only once nothing writes it: a profile read in the middle of an online merge is corrupt, and so is
+the whole report (`llvm-profdata merge`). A process of the build can outlive the test that started it (the live
+sessions' server, a quit still saving), so the runner waits until no process of an instrumented program of the build
+runs from the run's own roots: the stage and the parent of its instance roots, where an instance's own install
+copies the stage. Another run's processes on the same host are not this run's writers.
+
+`python -m agterm_conformance.llvm_profiles BIN_DIR` exits 2 when a staged `bin/` holds no instrumented app;
+`python -m agterm_conformance.llvm_profiles --wait-writers SECONDS ROOT...` exits 2, naming them, when such processes
+still run from under a ROOT after SECONDS.
 """
 
 from __future__ import annotations
@@ -23,7 +31,8 @@ import os
 import subprocess
 import sys
 import threading
-from collections.abc import Iterable, Mapping, MutableMapping
+import time
+from collections.abc import Callable, Iterable, Iterator, Mapping, MutableMapping
 from pathlib import Path
 from typing import Any
 
@@ -39,6 +48,8 @@ INSTRUMENTED_PROGRAMS = frozenset({"ngterm", "ngtermctl", "ngterm-session", "ngt
 APP_PROGRAM = "ngterm"
 # compiler-rt's profile runtime's message prefix (`PROF_ERR`), in every binary linked with `-C instrument-coverage`.
 RUNTIME_MARKER = b"LLVM Profile Error"
+# How often the wait for the pool's writers looks again.
+WRITER_POLL_SECONDS = 0.2
 
 _lost_lock = threading.Lock()
 
@@ -141,9 +152,135 @@ def stage_binaries(bin_dir: Path) -> list[Path]:
     )
 
 
+def _linux_images() -> Iterator[tuple[int, str]]:
+    for entry in Path("/proc").iterdir():
+        if entry.name.isdigit():
+            try:
+                yield int(entry.name), os.readlink(entry / "exe")
+            except OSError:
+                continue
+
+
+def _windows_images() -> Iterator[tuple[int, str]]:
+    import ctypes
+    from ctypes import wintypes
+
+    kernel32 = ctypes.WinDLL("kernel32", use_last_error=True)
+    kernel32.OpenProcess.restype = wintypes.HANDLE
+    kernel32.OpenProcess.argtypes = (wintypes.DWORD, wintypes.BOOL, wintypes.DWORD)
+    kernel32.CloseHandle.argtypes = (wintypes.HANDLE,)
+    kernel32.GetExitCodeProcess.argtypes = (wintypes.HANDLE, ctypes.POINTER(wintypes.DWORD))
+    kernel32.QueryFullProcessImageNameW.argtypes = (
+        wintypes.HANDLE, wintypes.DWORD, wintypes.LPWSTR, ctypes.POINTER(wintypes.DWORD)
+    )
+    query_limited_information = 0x1000
+    still_active = 259
+    size = 1024
+    while True:
+        pids = (wintypes.DWORD * size)()
+        filled = wintypes.DWORD()
+        if not kernel32.K32EnumProcesses(pids, ctypes.sizeof(pids), ctypes.byref(filled)):
+            raise ctypes.WinError(ctypes.get_last_error())
+        count = filled.value // ctypes.sizeof(wintypes.DWORD)
+        if count < size:
+            break
+        size *= 2
+    for pid in pids[:count]:
+        handle = kernel32.OpenProcess(query_limited_information, False, pid)
+        if not handle:
+            continue
+        try:
+            code = wintypes.DWORD()
+            # a process another handle keeps after its exit has written its profile
+            if not kernel32.GetExitCodeProcess(handle, ctypes.byref(code)) or code.value != still_active:
+                continue
+            path = ctypes.create_unicode_buffer(32768)
+            length = wintypes.DWORD(len(path))
+            if kernel32.QueryFullProcessImageNameW(handle, 0, path, ctypes.byref(length)):
+                yield pid, path.value
+        finally:
+            kernel32.CloseHandle(handle)
+
+
+def running_images() -> list[tuple[int, str]]:
+    """Every running process this user can see, with the path of its executable."""
+    if sys.platform == "win32":
+        return list(_windows_images())
+    if Path("/proc/self/exe").exists():
+        return list(_linux_images())
+    raise OSError(f"no process table reader for {sys.platform}")
+
+
+def _normal(path: str | os.PathLike[str]) -> str:
+    return os.path.normcase(os.path.realpath(path))
+
+
+def profile_writers(
+    images: Iterable[tuple[int, str]],
+    roots: Iterable[str | os.PathLike[str]],
+    instrumented: Callable[[Path], bool] = is_instrumented,
+) -> list[tuple[int, str]]:
+    """The processes among `images` that can write into the pool: the build's programs under one of `roots` that carry
+    the profile runtime. One whose executable cannot be read counts as one: the report must not guess."""
+    prefixes = tuple(os.path.join(_normal(root), "") for root in roots)
+    known: dict[str, bool] = {}
+    writers = []
+    for pid, image in images:
+        if program_name(image) not in INSTRUMENTED_PROGRAMS or not _normal(image).startswith(prefixes):
+            continue
+        if image not in known:
+            try:
+                known[image] = instrumented(Path(image))
+            except OSError:
+                known[image] = True
+        if known[image]:
+            writers.append((pid, image))
+    return writers
+
+
+def wait_for_writers(
+    seconds: float,
+    roots: Iterable[str | os.PathLike[str]],
+    images: Callable[[], Iterable[tuple[int, str]]] = running_images,
+    clock: Callable[[], float] = time.monotonic,
+    sleep: Callable[[float], None] = time.sleep,
+) -> list[tuple[int, str]]:
+    """Waits up to `seconds` until no process can write into the pool; the ones still running then (none: the pool
+    is whole)."""
+    roots = list(roots)
+    deadline = clock() + seconds
+    while (writers := profile_writers(images(), roots)) and clock() < deadline:
+        sleep(WRITER_POLL_SECONDS)
+    return writers
+
+
+def _wait_main(seconds: str, roots: list[str]) -> int:
+    try:
+        writers = wait_for_writers(float(seconds), roots)
+    except (ValueError, OSError) as error:
+        print(f"code coverage: cannot wait for the profile pool's writers: {error}", file=sys.stderr)
+        return 2
+    if not writers:
+        return 0
+    lines = [f"  {pid} {image}" for pid, image in writers]
+    print(
+        f"code coverage: processes of the build still run after {seconds}s and would write into the profile pool; "
+        "no report is read from it:",
+        *lines,
+        sep="\n",
+        file=sys.stderr,
+    )
+    return 2
+
+
 def main(argv: list[str]) -> int:
+    if len(argv) >= 3 and argv[0] == "--wait-writers":
+        return _wait_main(argv[1], argv[2:])
     if len(argv) != 1:
-        print("usage: python -m agterm_conformance.llvm_profiles BIN_DIR", file=sys.stderr)
+        print(
+            "usage: python -m agterm_conformance.llvm_profiles BIN_DIR | --wait-writers SECONDS ROOT...",
+            file=sys.stderr,
+        )
         return 2
     try:
         check_instrumented(stage_binaries(Path(argv[0])))

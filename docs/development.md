@@ -1720,8 +1720,9 @@ python -m venv .venv && .venv/Scripts/python.exe -m pip install -e conformance
 .venv/Scripts/python.exe -m pytest conformance/selftests/test_transport.py conformance/selftests/test_client.py \
   conformance/selftests/test_windows_launch.py conformance/selftests/test_uia.py \
   conformance/selftests/test_read_written.py conformance/selftests/test_ssh_stand_in.py \
-  conformance/selftests/test_clock.py
-  # pipe, launch, UIA mappings, renamed-file reads, the ssh.exe stand-in, the deadline clock
+  conformance/selftests/test_clock.py conformance/selftests/test_llvm_profiles.py
+  # pipe, launch, UIA mappings, renamed-file reads, the ssh.exe stand-in, the deadline clock, the process table that
+  # the coverage report's wait for the profile writers reads
 conformance/tools/run-windows.sh [--ratchet-only] [--stage DIR] [--coverage] [-- PYTEST_ARGS...]
 ```
 

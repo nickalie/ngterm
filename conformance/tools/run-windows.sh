@@ -23,7 +23,8 @@
 # (scripts/fetch-fonts.sh); its HTML overlays need the WebView2 runtime. The panes run Git for Windows' sh.exe (the
 # harness's CONFORMANCE_POSIX_SHELL, else the one beside git). Reports go to conformance/reports/rust-windows by
 # default. Exits with check_ratchet.py's status (0 holds, 1 broken, 2 no usable report), 1 when a run left an
-# instance root behind, or 2 when --coverage yields no code coverage report. No lock: one suite per machine, as a
+# instance root behind, or 2 when --coverage yields no code coverage report (a process of the build that still runs
+# after the suite and CONFORMANCE_WRITER_WAIT seconds, default 60, included). No lock: one suite per machine, as a
 # runner or a VM runs it.
 set -euo pipefail
 
@@ -212,6 +213,14 @@ left="$(find "$parent" -mindepth 1 -maxdepth 1 | sort)"
 if [[ -n "$left" && $status -eq 0 ]]; then
     status=1
 fi
+# --coverage: the pool is read only once no process of the build that runs from the stage or this run's instance
+# roots can still write it (llvm_profiles.py), up to CONFORMANCE_WRITER_WAIT seconds (default 60); one still running
+# then is named and no report is made.
+coverage_error=""
+if [[ -n "$coverage" ]]; then
+    coverage_error="$("$python" -m agterm_conformance.llvm_profiles --wait-writers \
+        "${CONFORMANCE_WRITER_WAIT:-60}" "$(win "$stage")" "$(win "$parent")" 2>&1)" || status=2
+fi
 profiles=0
 lost=0
 if [[ -n "$coverage" ]]; then
@@ -225,34 +234,37 @@ fi
 # --coverage: the desktop app's e2e report of this run's profiles against the instrumented build
 # (agterm_conformance/code_coverage.py e2e) into DIR/coverage; no profiles or a stage that is not that build exits 2
 # with the reason.
-coverage_error=""
 if [[ -n "$coverage" ]]; then
     rm -rf "$out/coverage"
-    stage_bin="$(win "$(cygpath -ua "$stage/bin")")"
-    coverage_out="$(win "$(cygpath -ua "$out/coverage")")"
-    # a --stage from another machine comes without the build's target dir (and needs no cargo-llvm-cov here): the
-    # staged programs' own maps are read, with the toolchain's llvm-tools. They name the sources by the builder's
-    # checkout path: with this checkout elsewhere the report finds no app code and the run exits 2
-    release_dir="$cov_target/release"
-    foreign_stage=""
-    if [[ ! -d "$release_dir" ]]; then
-        release_dir="$(cygpath -ua "$stage/bin")"
-        foreign_stage=1
-    fi
-    if ! coverage_error="$(
-        cd "$repo" || exit 2
-        export CARGO_TARGET_DIR="$(win "$cov_target")"
-        if [[ -z "$foreign_stage" ]]; then
-            llvm_cov_env="$(cargo llvm-cov show-env --sh 2>/dev/null)" \
-                || { echo "code coverage: cargo llvm-cov show-env failed"; exit 2; }
-            eval "$llvm_cov_env"
-        fi
-        "$python" -m agterm_conformance.code_coverage e2e --app desktop --platform windows \
-            --profiles "$(win "$cov_target")" --stage-bin "$stage_bin" --release-dir "$(win "$release_dir")" \
-            --repo "$(win "$repo")" --out "$coverage_out" 2>&1 >/dev/null
-    )"; then
-        status=2
+    if [[ -n "$coverage_error" ]]; then
         echo "$coverage_error" >&2
+    else
+        stage_bin="$(win "$(cygpath -ua "$stage/bin")")"
+        coverage_out="$(win "$(cygpath -ua "$out/coverage")")"
+        # a --stage from another machine comes without the build's target dir (and needs no cargo-llvm-cov here): the
+        # staged programs' own maps are read, with the toolchain's llvm-tools. They name the sources by the builder's
+        # checkout path: with this checkout elsewhere the report finds no app code and the run exits 2
+        release_dir="$cov_target/release"
+        foreign_stage=""
+        if [[ ! -d "$release_dir" ]]; then
+            release_dir="$(cygpath -ua "$stage/bin")"
+            foreign_stage=1
+        fi
+        if ! coverage_error="$(
+            cd "$repo" || exit 2
+            export CARGO_TARGET_DIR="$(win "$cov_target")"
+            if [[ -z "$foreign_stage" ]]; then
+                llvm_cov_env="$(cargo llvm-cov show-env --sh 2>/dev/null)" \
+                    || { echo "code coverage: cargo llvm-cov show-env failed"; exit 2; }
+                eval "$llvm_cov_env"
+            fi
+            "$python" -m agterm_conformance.code_coverage e2e --app desktop --platform windows \
+                --profiles "$(win "$cov_target")" --stage-bin "$stage_bin" --release-dir "$(win "$release_dir")" \
+                --repo "$(win "$repo")" --out "$coverage_out" 2>&1 >/dev/null
+        )"; then
+            status=2
+            echo "$coverage_error" >&2
+        fi
     fi
 fi
 # The ui ids a passing test of this run exercised (agterm_conformance/coverage.py), counted against the catalog
