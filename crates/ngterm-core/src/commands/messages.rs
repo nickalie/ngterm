@@ -4,12 +4,15 @@ use std::collections::HashSet;
 use std::time::SystemTime;
 
 use ngterm_proto::command::MsgCmd;
-use ngterm_proto::{Args, ControlResult, MessageRejection, MessageRejectionReason, Request};
+use ngterm_proto::{Args, ControlResult, ControlTree, MessageRejection, MessageRejectionReason, Request};
 
 use super::{Outcome, args_of};
 use crate::Core;
 use crate::error::ControlError;
+use crate::live::probe::DaemonProbes;
 use crate::messages::{MAX_BATCH, MessageAddress, MessagePaneError, MessageRecipient, validate_body};
+use crate::model::AppStore;
+use crate::pane_env::uuid_string;
 use crate::persist::parse_uuid_string;
 use crate::resolve::Resolver;
 
@@ -45,15 +48,19 @@ pub(crate) fn dispatch(core: &mut Core, command: MsgCmd, request: &Request) -> O
     }
 }
 
-fn resolve(core: &Core, text: &str, identity: bool) -> Result<MessageRecipient, ControlError> {
-    Ok(resolve_pane(core, &MessageAddress::parse(text, identity)?)?)
+fn resolve(core: &Core, text: &str, identity: bool, probes: &DaemonProbes) -> Result<MessageRecipient, ControlError> {
+    Ok(resolve_pane(core, &MessageAddress::parse(text, identity)?, probes)?)
 }
 
 /// The recipient `address` names; a failure to find its session is the resolver's error, with no detail.
-fn resolve_pane(core: &Core, address: &MessageAddress<'_>) -> Result<MessageRecipient, MessagePaneError> {
+fn resolve_pane(
+    core: &Core,
+    address: &MessageAddress<'_>,
+    probes: &DaemonProbes,
+) -> Result<MessageRecipient, MessagePaneError> {
     let target = Resolver::new(core.library()).session(Some(address.session), None)?;
     match core.library().store(target.window) {
-        Some(store) => store.message_pane(target.session, address.pane),
+        Some(store) => store.message_pane(target.session, address.pane, probes),
         None => Err(MessagePaneError::not_live(target.session, address.pane)),
     }
 }
@@ -63,7 +70,7 @@ fn require_identity(core: &Core, args: &Args, command: &str) -> Result<MessageRe
         .identity
         .as_deref()
         .ok_or_else(|| ControlError::rejected(format!("{command} requires an identity: --as SESSION:PANE-ID")))?;
-    resolve(core, text, true)
+    resolve(core, text, true, &core.daemon_probes())
 }
 
 fn send(core: &mut Core, args: &Args) -> Outcome {
@@ -83,12 +90,13 @@ fn send(core: &mut Core, args: &Args) -> Outcome {
         return Err(ControlError::rejected("msg.send: --workspace narrows --all only"));
     }
     validate_body(body)?;
+    let probes = core.daemon_probes();
     let sender = args
         .identity
         .as_deref()
-        .map(|identity| resolve(core, identity, true))
+        .map(|identity| resolve(core, identity, true, &probes))
         .transpose()?;
-    let (mut targets, mut rejected) = recipients(core, args, all)?;
+    let (mut targets, mut rejected) = recipients(core, args, all, &probes)?;
     let mut seen = HashSet::new();
     targets.retain(|target| {
         (!all || sender.as_ref().is_none_or(|sender| target.pane != sender.pane)) && seen.insert(target.pane)
@@ -104,7 +112,7 @@ fn send(core: &mut Core, args: &Args) -> Outcome {
         let held = core.library.open_ids().into_iter().find_map(|window| {
             core.library
                 .store_mut(window)
-                .and_then(|store| store.emit_message_queued(id, from, target.pane))
+                .and_then(|store| store.emit_message_queued(id, from, target))
         });
         if let (Some(session), Some(message)) = (held, parse_uuid_string(id)) {
             core.publish_message_queued(session, target.pane, from, message);
@@ -117,20 +125,21 @@ fn recipients(
     core: &Core,
     args: &Args,
     all: bool,
+    probes: &DaemonProbes,
 ) -> Result<(Vec<MessageRecipient>, Vec<MessageRejection>), ControlError> {
     if all {
         let targets = if let Some(workspace) = &args.workspace {
             let target = Resolver::new(core.library()).workspace(Some(workspace), args.window.as_deref())?;
             core.library()
                 .store(target.window)
-                .map(|store| store.message_recipients(Some(target.workspace)))
+                .map(|store| store.message_recipients(Some(target.workspace), probes))
                 .unwrap_or_default()
         } else {
             core.library()
                 .open_ids()
                 .into_iter()
                 .filter_map(|window| core.library().store(window))
-                .flat_map(|store| store.message_recipients(None))
+                .flat_map(|store| store.message_recipients(None, probes))
                 .collect()
         };
         return Ok((targets, Vec::new()));
@@ -139,7 +148,7 @@ fn recipients(
     let mut rejected = Vec::new();
     for text in args.recipients.as_deref().unwrap_or_default() {
         let address = MessageAddress::parse(text, false)?;
-        match resolve_pane(core, &address) {
+        match resolve_pane(core, &address, probes) {
             Ok(recipient) => targets.push(recipient),
             Err(error) => rejected.push(MessageRejection {
                 address: text.clone(),
@@ -149,4 +158,29 @@ fn recipients(
         }
     }
     Ok((targets, rejected))
+}
+
+impl Core {
+    /// Gives the tree's surface with no terminal token the identity of a pane mail reaches (upstream's daemon-based
+    /// `paneID` fallback): a split or scratch hidden since a Live relaunch, while its live session runs.
+    pub(crate) fn project_mail_panes(&self, store: &AppStore, tree: &mut ControlTree) {
+        let probes = self.daemon_probes();
+        let nodes = tree.workspaces.iter_mut().flat_map(|workspace| &mut workspace.sessions);
+        for (session, surfaces) in nodes.filter_map(|node| {
+            let session = store.session(parse_uuid_string(&node.id)?)?;
+            Some((session, node.surfaces.as_mut()?))
+        }) {
+            let mail = store.mail_panes(session, &probes);
+            for surface in surfaces.iter_mut().filter(|surface| surface.pane_id.is_none()) {
+                let Some(pane) = crate::projection::surface_pane_identity(session, &surface.kind)
+                    .filter(|pane| mail.iter().any(|(_, mail)| mail == pane))
+                else {
+                    continue;
+                };
+                let token = uuid_string(pane);
+                surface.pending_messages = store.pending_messages(session, Some(pane), Some(&token));
+                surface.pane_id = Some(token);
+            }
+        }
+    }
 }

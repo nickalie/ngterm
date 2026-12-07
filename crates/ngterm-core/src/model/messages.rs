@@ -7,24 +7,36 @@ use uuid::Uuid;
 
 use super::{AppStore, Session, SessionContent, StatusPane};
 use crate::catalog::frames::CatalogSession;
+use crate::live::probe::{DaemonProbe, DaemonProbes};
 use crate::messages::{MessagePane, MessagePaneError, MessageRecipient};
 use crate::pane_env::uuid_string;
+use crate::persist::parse_uuid_string;
 use crate::remote::frames::{PresentationMail, PresentationMessage};
 
 impl AppStore {
     /// [`AppStore::message_recipient`] with the reason it fails. A remote row is refused by name: its panes live in
     /// another host's bus, which no message from this one reaches.
-    pub(crate) fn message_pane(&self, session: Uuid, pane: MessagePane) -> Result<MessageRecipient, MessagePaneError> {
+    pub(crate) fn message_pane(
+        &self,
+        session: Uuid,
+        pane: MessagePane,
+        probes: &DaemonProbes,
+    ) -> Result<MessageRecipient, MessagePaneError> {
         if self.session(session).is_some_and(|found| found.remote_host().is_some()) {
             return Err(MessagePaneError::remote(session));
         }
-        self.message_recipient(session, pane)
+        self.message_recipient(session, pane, probes)
             .ok_or_else(|| MessagePaneError::not_live(session, pane))
     }
 
-    pub(crate) fn message_recipient(&self, session: Uuid, pane: MessagePane) -> Option<MessageRecipient> {
+    pub(crate) fn message_recipient(
+        &self,
+        session: Uuid,
+        pane: MessagePane,
+        probes: &DaemonProbes,
+    ) -> Option<MessageRecipient> {
         let session = self.session(session)?;
-        live_panes(session).into_iter().find_map(|(role, id)| {
+        self.mail_panes(session, probes).into_iter().find_map(|(role, id)| {
             let found = match pane {
                 MessagePane::Id(pane) => pane == id,
                 MessagePane::Role(pane) => pane == role,
@@ -33,13 +45,13 @@ impl AppStore {
         })
     }
 
-    pub(crate) fn message_recipients(&self, workspace: Option<Uuid>) -> Vec<MessageRecipient> {
+    pub(crate) fn message_recipients(&self, workspace: Option<Uuid>, probes: &DaemonProbes) -> Vec<MessageRecipient> {
         self.workspaces()
             .iter()
             .filter(|item| workspace.is_none_or(|id| id == item.id()))
             .flat_map(|workspace| {
                 workspace.sessions.iter().flat_map(|session| {
-                    live_panes(session)
+                    self.mail_panes(session, probes)
                         .into_iter()
                         .map(|(_, pane)| MessageRecipient::new(session.id(), pane))
                 })
@@ -49,13 +61,90 @@ impl AppStore {
 
     /// Emits the `message` event when this store holds the recipient's pane; the session holding it, so the caller
     /// hands the message to its viewers.
-    pub(crate) fn emit_message_queued(&mut self, id: &str, from: Option<&str>, pane: Uuid) -> Option<Uuid> {
-        let session = self
-            .sessions()
-            .find(|session| live_panes(session).iter().any(|(_, id)| *id == pane))?
-            .id();
-        self.emit_message_event(session, pane, from, id);
+    pub(crate) fn emit_message_queued(
+        &mut self,
+        id: &str,
+        from: Option<&str>,
+        recipient: &MessageRecipient,
+    ) -> Option<Uuid> {
+        let session = self.session_holding(recipient)?;
+        self.emit_message_event(session, recipient.pane, from, id);
         Some(session)
+    }
+
+    // read from the address the recipient was resolved with, never by probing again: the mail is already queued, and
+    // a generation check here could drop the message it reports
+    fn session_holding(&self, recipient: &MessageRecipient) -> Option<Uuid> {
+        let id = recipient.address.split(':').next().and_then(parse_uuid_string)?;
+        let session = self.session(id)?;
+        let tokens = [StatusPane::Left, StatusPane::Right, StatusPane::Scratch]
+            .into_iter()
+            .filter_map(|role| Uuid::parse_str(session.pane_slot(role).get()?.pane_token()).ok());
+        let holds = session
+            .locally_managed_pane_identities()
+            .into_iter()
+            .chain(tokens)
+            .any(|pane| pane == recipient.pane);
+        holds.then_some(id)
+    }
+
+    /// Drops the mail of a pane whose live session a confirmed kill ended while no terminal showed it (upstream's
+    /// `daemonKilled`); a pane with a terminal loses its mail through that terminal's exit.
+    pub(crate) fn daemon_killed(&self, pane: Uuid) {
+        self.messages.dispose(pane);
+    }
+
+    /// The session's panes a message can reach (upstream's `livePanes`): a realized terminal carrying a pane token, or
+    /// a pane this instance's live sessions own with no realized terminal while its live session runs. Such a pane's
+    /// leader is recorded, and checked on every later access, a realized terminal's included, since its attach can
+    /// still replace the live session under the same identity.
+    pub(crate) fn mail_panes(&self, session: &Session, probes: &DaemonProbes) -> Vec<(StatusPane, Uuid)> {
+        if session.remote_host().is_some() {
+            return Vec::new();
+        }
+        let owned = session.locally_managed_pane_identities();
+        let slots = [
+            (StatusPane::Left, Some(session.pane_identity)),
+            (StatusPane::Right, session.split_pane_identity),
+            (StatusPane::Scratch, session.live_scratch_identity),
+        ];
+        slots
+            .into_iter()
+            .filter_map(|(role, daemon)| {
+                let surface = session.pane_slot(role).get();
+                let realized = surface
+                    .filter(|surface| surface.is_realized())
+                    .and_then(|surface| Uuid::parse_str(surface.pane_token()).ok());
+                let Some(daemon) = daemon.filter(|daemon| {
+                    owned.contains(daemon) && (realized.is_none() || self.messages.generation(*daemon).is_some())
+                }) else {
+                    return realized.map(|pane| (role, pane));
+                };
+                if realized.is_some() && surface.is_some_and(|surface| !surface.is_live_session()) {
+                    self.messages.dispose(daemon);
+                    return realized.map(|pane| (role, pane));
+                }
+                self.daemon_runs(daemon, probes).then_some((role, daemon))
+            })
+            .collect()
+    }
+
+    // an absent live session took its mail with it, but the record stays so a realized terminal keeps being probed;
+    // an unknown one refuses mail and drops none
+    fn daemon_runs(&self, pane: Uuid, probes: &DaemonProbes) -> bool {
+        let probe = probes.probe(pane);
+        let recorded = self.messages.generation(pane);
+        if probe == Some(DaemonProbe::Absent) && recorded.is_some() {
+            self.messages.drop_mail(pane);
+        }
+        let Some(DaemonProbe::Running { leader }) = probe else {
+            return false;
+        };
+        if recorded.is_some_and(|recorded| recorded != leader) {
+            self.messages.drop_mail(pane);
+        }
+        self.messages.record_generation(pane, leader);
+        true
     }
 
     /// Emits the `message` event for mail the row's origin queued (upstream's `emitRemoteMessage`); the pane is the
@@ -181,27 +270,11 @@ impl AppStore {
             let pane = match role {
                 StatusPane::Left => Some(session.pane_identity),
                 StatusPane::Right => session.split_pane_identity,
-                StatusPane::Scratch => session.scratch_identity,
+                StatusPane::Scratch => session.scratch_identity.or(session.live_scratch_identity),
             };
             if let Some(pane) = pane {
                 self.messages.dispose(pane);
             }
         }
     }
-}
-
-fn live_panes(session: &Session) -> Vec<(StatusPane, Uuid)> {
-    if session.remote_host().is_some() {
-        return Vec::new();
-    }
-    [StatusPane::Left, StatusPane::Right, StatusPane::Scratch]
-        .into_iter()
-        .filter_map(|role| {
-            let surface = session.pane_slot(role).get()?;
-            if !surface.is_realized() {
-                return None;
-            }
-            Some((role, Uuid::parse_str(surface.pane_token()).ok()?))
-        })
-        .collect()
 }

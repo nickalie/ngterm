@@ -312,6 +312,8 @@ pub struct Page {
     ask: Option<PageAsk>,
     /// The session's primary respawns this page has a terminal for ([`Session::primary_respawns`]).
     primary_respawns: u64,
+    /// The primary pane identity this page has a terminal for; a promoted split with no terminal changes it.
+    primary_identity: Option<Uuid>,
 }
 
 impl Page {
@@ -319,6 +321,7 @@ impl Page {
         Self {
             session,
             primary_respawns: 0,
+            primary_identity: None,
             panes: Vec::new(),
             plan: None,
             covers: Vec::new(),
@@ -850,6 +853,7 @@ impl Deck {
             .and_then(|store| store.session_mut(spec.session));
         if let Some(session) = session {
             page.primary_respawns = session.primary_respawns();
+            page.primary_identity = Some(session.pane_identity);
             install(session, spec, Box::new(surface));
         }
         self.pages.insert(spec.session, page);
@@ -1550,9 +1554,10 @@ fn sync_ask(
 }
 
 /// Mounts a fresh primary terminal on `page` when `session`'s primary respawned since the page last mounted one (a
-/// parent's exited shell restarting while it has companions): the respawn emptied the primary slot, and nothing else
-/// fills it. The pane keeps its token, so the gated terminal asks the core for its seed as a first mount does. `place`
-/// is the window and workspace.
+/// parent's exited shell restarting while it has companions), or a split with no terminal yet (hidden since a Live
+/// relaunch) took the primary's place: either emptied the primary slot, and nothing else fills it. The gated terminal
+/// asks the core for its seed as a first mount does, a promoted split's attaching to its live session. `place` is the
+/// window and workspace.
 fn remount_respawned_primary(
     env: &Rc<DeckEnv>,
     page: &mut Page,
@@ -1561,7 +1566,11 @@ fn remount_respawned_primary(
     window: &mut Window,
     cx: &mut Context<Deck>,
 ) {
-    if page.primary_respawns == session.primary_respawns() {
+    let promoted = page
+        .primary_identity
+        .replace(session.pane_identity)
+        .is_some_and(|identity| identity != session.pane_identity);
+    if page.primary_respawns == session.primary_respawns() && !promoted {
         return;
     }
     page.primary_respawns = session.primary_respawns();

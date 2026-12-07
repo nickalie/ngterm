@@ -92,7 +92,7 @@ fn cursor(
         let (store, session) = session_store(core, Some(target), window)?;
         let pane = store
             .session(session)
-            .and_then(|node| node.pane_role_for_token(pane_id))
+            .and_then(|node| node.pane_role_for_pane_id(pane_id))
             .ok_or_else(|| unknown_pane_id(pane_id))?;
         let id = SurfaceId {
             session,

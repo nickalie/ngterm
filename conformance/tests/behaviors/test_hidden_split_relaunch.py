@@ -1,0 +1,111 @@
+"""A split or scratch hidden across a Live relaunch has no terminal until it is shown, though its live session keeps
+running (upstream #1091, #1092): it takes mail and lists its pane id, takes the primary's place when the primary's
+shell exits, and the commands that need its terminal refuse it as not realized."""
+
+import pytest
+from agterm_conformance.match import assert_error, assert_ok, find_session
+from agterm_conformance.wait import MOUNTED_FIELD, wait_until
+
+pytestmark = [
+    pytest.mark.since("0.45.0"),
+    pytest.mark.requires(
+        "live-sessions",
+        "live-any-shell",
+        any=True,
+        reason="needs panes in live sessions, which upstream creates only for a zsh or fish login shell",
+    ),
+]
+
+
+def _surface(tree, sid, kind):
+    return next(s for s in find_session(tree, sid)["surfaces"] if s["kind"] == kind)
+
+
+def _relaunched_with_hidden_split(launch):
+    """A Live session whose split, hidden behind a focused left pane, comes back from a relaunch with no terminal; the
+    control client, the session and the split's pane id."""
+    ctl = launch(settings={"restoreMode": "live"})
+    sid = assert_ok(ctl.request("session.new"))["id"]
+    ctl.wait_mounted(sid, "left")
+    assert_ok(ctl.request("session.split", sid, mode="on"))
+    split = _surface(ctl.wait_mounted(sid, "right"), sid, "right")["paneID"]
+    assert_ok(ctl.request("session.focus", sid, pane="left"))
+    assert_ok(ctl.request("session.split", sid, mode="off"))
+    ctl.wait_tree(lambda tree: find_session(tree, sid)["split"] is False)
+
+    ctl = launch.relaunch(ctl)
+    ctl.wait_mounted(sid, "left")
+    ctl.wait_tree(lambda tree: _surface(tree, sid, "right").get("paneID") == split)
+    assert not find_session(ctl.tree(), sid).get(MOUNTED_FIELD["right"]), "the hidden split has no terminal"
+    return ctl, sid, split
+
+
+@pytest.mark.covers("msg.send", "behavior:restore.live-session-survives-relaunch")
+def test_a_split_hidden_across_a_relaunch_takes_mail(launch):
+    ctl, sid, split = _relaunched_with_hidden_split(launch)
+    address = f"{sid}:{split}"
+    assert assert_ok(ctl.request("msg.send", body="by id", recipients=[address]))["delivered"] == [address]
+    by_role = assert_ok(ctl.request("msg.send", body="by role", recipients=[f"{sid}:right"]))
+    assert by_role["delivered"] == [address], "a role resolves to the hidden split's pane"
+    assert _surface(ctl.tree(), sid, "right")["pendingMessages"] == 2
+    assert len(assert_ok(ctl.request("msg.read", identity=address))["messages"]) == 2
+    assert_ok(ctl.request("session.close", sid))
+
+
+@pytest.mark.covers("session.text", "session.type", "session.restart", "font.inc", "session.lead")
+def test_a_split_hidden_across_a_relaunch_is_not_realized(launch):
+    ctl, sid, split = _relaunched_with_hidden_split(launch)
+    refused = "session not realized"
+    assert_error(ctl.request("session.text", sid, paneID=split), refused)
+    assert_error(ctl.request("session.text", sid, pane="right"), refused)
+    assert_error(ctl.request("session.type", sid, text="x", paneID=split), refused)
+    assert_error(ctl.request("session.restart", sid, paneID=split, command="cat"), refused)
+    assert_error(ctl.request("font.inc", sid, pane="right"), refused)
+    assert_error(ctl.request("session.lead", sid, pane="right"), refused)
+    assert not find_session(ctl.tree(), sid).get(MOUNTED_FIELD["right"]), "nothing started the split"
+    plain = assert_ok(ctl.request("session.new"))["id"]
+    ctl.wait_mounted(plain, "left")
+    assert_error(ctl.request("session.text", plain, pane="right"), "session has no split pane")
+    assert_ok(ctl.request("session.close", sid))
+    assert_ok(ctl.request("session.close", plain))
+
+
+@pytest.mark.covers("behavior:restore.live-session-survives-relaunch", "field:tree.session.hasSplit")
+def test_a_split_hidden_across_a_relaunch_takes_the_place_of_an_exited_primary(launch):
+    ctl, sid, split = _relaunched_with_hidden_split(launch)
+    address = f"{sid}:{split}"
+    assert assert_ok(ctl.request("msg.send", body="kept", recipients=[address]))["delivered"] == [address]
+    assert_ok(ctl.request("session.type", sid, text="exit\n"))
+
+    def promoted(tree):
+        node = find_session(tree, sid)
+        return node is not None and not node.get("hasSplit") and _surface(tree, sid, "left").get("paneID") == split
+
+    ctl.wait_tree(promoted)
+    ctl.wait_mounted(sid, "left")
+    assert _surface(ctl.tree(), sid, "left")["pendingMessages"] == 1, "its mail follows it"
+    marker = "promoted-split-runs"
+    assert_ok(ctl.request("session.type", sid, text=f"echo {marker}\n"))
+    ctl.wait_text(sid, marker)
+    assert_ok(ctl.request("session.close", sid))
+
+
+@pytest.mark.covers("field:tree.session.scratchPaneID", "field:tree.session.scratchPendingMessages")
+def test_a_scratch_hidden_across_a_relaunch_takes_mail(launch):
+    ctl = launch(settings={"restoreMode": "live"})
+    sid = assert_ok(ctl.request("session.new"))["id"]
+    ctl.wait_mounted(sid, "left")
+    assert_ok(ctl.request("session.scratch", sid, mode="on"))
+    ctl.wait_mounted(sid, "scratch")
+    assert_ok(ctl.request("session.scratch", sid, mode="off"))
+
+    ctl = launch.relaunch(ctl)
+    ctl.wait_mounted(sid, "left")
+    tree = ctl.wait_tree(lambda tree: find_session(tree, sid).get("scratchPaneID"))
+    scratch = find_session(tree, sid)["scratchPaneID"]
+    assert not find_session(ctl.tree(), sid).get(MOUNTED_FIELD["scratch"])
+    receipt = assert_ok(ctl.request("msg.send", body="hidden", recipients=[f"{sid}:scratch"]))
+    assert receipt["delivered"] == [f"{sid}:{scratch}"]
+    wait_until(lambda: find_session(ctl.tree(), sid).get("scratchPendingMessages") == 1)
+    assert len(assert_ok(ctl.request("msg.read", identity=f"{sid}:{scratch}"))["messages"]) == 1
+    assert_ok(ctl.request("session.close", sid))

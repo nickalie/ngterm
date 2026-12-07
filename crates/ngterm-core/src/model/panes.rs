@@ -17,6 +17,7 @@ use super::pane::{PaneLaunch, PaneRestore, SplitAxis, SplitLayout, StatusPane, c
 use super::session::{AgentIndicator, AgentStatus, Session};
 use super::store::AppStore;
 use super::workspace::Workspace;
+use crate::live::probe::{DaemonProbe, DaemonProbes};
 
 /// Why [`AppStore::swap_panes`] could not exchange a session's panes (upstream's `SwapRefusal`).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -235,9 +236,20 @@ impl AppStore {
 
     /// [`AppStore::close_primary_pane`] at `now`.
     pub fn close_primary_pane_at(&mut self, id: Uuid, now: Instant) -> PrimaryPaneExit {
+        self.close_primary_pane_probed(id, now, &DaemonProbes::new(None))
+    }
+
+    /// [`AppStore::close_primary_pane_at`] where a split hidden since a Live launch, which has no terminal, survives
+    /// unless `probes` find its live session gone: an inconclusive probe never closes the row.
+    pub(crate) fn close_primary_pane_probed(
+        &mut self,
+        id: Uuid,
+        now: Instant,
+        probes: &DaemonProbes,
+    ) -> PrimaryPaneExit {
         let has_survivor = self
             .session(id)
-            .is_some_and(|session| session.split_surface.is_present());
+            .is_some_and(|session| session.split_surface.is_present() || hidden_split_runs(session, probes));
         if !has_survivor {
             if self.respawns_on_last_pane_exit(id, now) {
                 self.respawn_primary_pane(id, now);
@@ -629,6 +641,16 @@ fn other_pane(pane: StatusPane) -> StatusPane {
         StatusPane::Right => StatusPane::Left,
         StatusPane::Scratch => StatusPane::Scratch,
     }
+}
+
+/// Whether `session`'s split has no terminal yet a live session of this instance's that `probes` do not find gone.
+fn hidden_split_runs(session: &Session, probes: &DaemonProbes) -> bool {
+    session.split.exists
+        && session.remote_presentation.is_none()
+        && session.split_pane_identity.is_some_and(|split| {
+            session.locally_managed_pane_identities().contains(&split)
+                && probes.probe(split).is_some_and(|probe| probe != DaemonProbe::Absent)
+        })
 }
 
 /// The model side of [`AppStore::close_primary_pane`] with a survivor in the split slot.

@@ -149,3 +149,47 @@ fn a_restored_hidden_split_shows_its_focused_pane_through_a_restart(cx: &mut Tes
     assert_eq!(layout(&mut h, session), before);
     assert!(h.focused(session, &split));
 }
+
+/// A split hidden since a Live relaunch has no terminal; when the primary's shell exits while the split's live session
+/// runs, the split takes the primary slot and the page mounts it there, attached to that live session.
+#[gpui_kit::test]
+fn a_hidden_split_promoted_on_the_primarys_exit_gets_a_primary_terminal(cx: &mut TestAppContext) {
+    let resources = live_resources();
+    let host = Arc::new(FakeSessionHost::new());
+    let mut library = WindowLibrary::seeded("/home/u");
+    let window = library.active_window_id().unwrap();
+    let store = library.store_mut(window).unwrap();
+    let session = store.sessions().next().unwrap().id();
+    let split = Uuid::new_v4();
+    let found = store.session_mut(session).unwrap();
+    found.split.exists = true;
+    found.split_pane_identity = Some(split);
+    host.set_record(&daemon_name(split), Some(0), Some(100), None);
+    let core = live_core_on(library, resources.path(), Arc::clone(&host) as Arc<dyn SessionHost>);
+    let mut h = harness(cx, core, window);
+    h.until("the main pane to start", |h| h.realized(session, StatusPane::Left));
+    assert!(!h.session(session).split_surface.is_present(), "the hidden split waits");
+    let primary = h.token(session, StatusPane::Left);
+    let exited = ngterm_term::ExitStatus {
+        code: 0,
+        signal: None,
+        held: false,
+    };
+    h.deck.update_in(h.cx, |deck, window, cx| {
+        let event = TerminalEvent::Pane(ngterm_term::PaneEvent::Exited(exited));
+        deck.terminal_event(session, &primary, &event, window, cx);
+    });
+    h.until("the promoted split to start in the primary slot", |h| {
+        h.realized(session, StatusPane::Left) && h.token(session, StatusPane::Left) == uuid_string(split)
+    });
+    assert_eq!(h.session(session).pane_identity, split);
+    let token = uuid_string(split);
+    assert!(h.shown(session, &token));
+    h.deck.read_with(h.cx, |deck, _| {
+        assert!(
+            deck.terminal(session, &primary).is_none(),
+            "the exited primary is dropped"
+        );
+    });
+    assert!(host.kills().is_empty(), "the split's live session keeps running");
+}

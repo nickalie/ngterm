@@ -16,7 +16,7 @@ use ngterm_proto::command::SessionCmd;
 use ngterm_proto::{Args, Command, ControlResult, Request, Response};
 use uuid::Uuid;
 
-use super::surface::{POLL_INTERVAL, no_split_pane, not_realized};
+use super::surface::{POLL_INTERVAL, missing_split, no_split_pane, not_realized};
 use super::typing::ATTEMPTS;
 use super::{Outcome, ToggleMode, args_of, not_found, parse_surface_pane, session_store, with_id};
 use crate::Core;
@@ -120,12 +120,13 @@ impl Core {
             .filter(|found| found.surface.get().is_some_and(ngterm_host::Surface::is_live_session))
             .map(|found| found.pane_identity);
         let prior = live.and_then(|identity| self.prior_leader(identity));
+        let probes = self.daemon_probes();
         let Some(store) = self.library_mut().store_for_session_mut(session) else {
             return;
         };
         let before = store.session(session).map(Session::primary_respawns);
         if role == StatusPane::Left {
-            let _ = store.close_primary_pane_at(session, now);
+            let _ = store.close_primary_pane_probed(session, now, &probes);
         } else {
             store.close_split_pane_at(session, now);
         }
@@ -334,7 +335,7 @@ fn lead(core: &mut Core, target: Option<&str>, args: &Args) -> Outcome {
     let session = store.session(id).ok_or_else(not_realized)?;
     let right = pane == Some(StatusPane::Right);
     if right && !session.split_surface.is_present() {
-        return Err(no_split_pane());
+        return Err(missing_split(session));
     }
     // only a Live scratch runs in a live session another machine can lead
     let scratch = pane == Some(StatusPane::Scratch);

@@ -323,7 +323,8 @@ impl Core {
     /// identity is kept out of the finalizer. A requested-live fallback pane runs a plain shell that never attached;
     /// a dormant pane counts by the daemon it would attach to (`Core::pane_backed`), or its wake would start the killed
     /// program again. A pane with no terminal mounted (a split hidden since the launch) holds no client to close, as
-    /// upstream's missing view does not, though the tree reports it by its sibling's backing.
+    /// upstream's missing view does not, though the tree reports it by its sibling's backing; its mail ends with the
+    /// daemon.
     pub(crate) fn apply_killed_pane_exit(&mut self, session: uuid::Uuid, identity: uuid::Uuid, pane: PaneRole) {
         let role = match pane {
             PaneRole::Left => StatusPane::Left,
@@ -331,11 +332,17 @@ impl Core {
             // `live.kill` addresses only the left and right panes
             PaneRole::Scratch => return,
         };
-        let backed = self
+        let Some((store, found)) = self
             .library()
             .store_for_session(session)
-            .and_then(|store| store.session(session))
-            .is_some_and(|found| found.pane_slot(role).is_present() && self.pane_backed(found, role));
+            .and_then(|store| Some((store, store.session(session)?)))
+        else {
+            return;
+        };
+        if !found.pane_slot(role).is_present() {
+            store.daemon_killed(identity);
+        }
+        let backed = found.pane_slot(role).is_present() && self.pane_backed(found, role);
         if !backed {
             return;
         }

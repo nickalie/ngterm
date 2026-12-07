@@ -137,7 +137,7 @@ fn workspace_node(
 
 /// The pane identity behind a surface of `kind` (upstream's `paneIdentity(for:)`): the main and split panes', and the
 /// server scratch's; `None` for an overlay.
-fn surface_pane_identity(session: &Session, kind: &str) -> Option<Uuid> {
+pub(crate) fn surface_pane_identity(session: &Session, kind: &str) -> Option<Uuid> {
     match kind {
         "left" => Some(session.pane_identity),
         "right" => session.split_pane_identity,

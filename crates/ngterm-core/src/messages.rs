@@ -130,7 +130,14 @@ impl MessageRecipient {
 
 /// One main-thread bus shared by the library's open stores. It never persists or enters snapshots.
 #[derive(Debug, Clone, Default)]
-pub(crate) struct MessageBus(Rc<RefCell<HashMap<Uuid, VecDeque<BusMessage>>>>);
+pub(crate) struct MessageBus(Rc<RefCell<Mailboxes>>);
+
+#[derive(Debug, Default)]
+struct Mailboxes {
+    boxes: HashMap<Uuid, VecDeque<BusMessage>>,
+    /// The leader pid of the live session a pane's mail was queued for (upstream's `daemonGenerations`).
+    generations: HashMap<Uuid, i32>,
+}
 
 impl MessageBus {
     pub(crate) fn send(
@@ -144,7 +151,8 @@ impl MessageBus {
         let id = uuid_string(Uuid::new_v4());
         let mut delivered = Vec::new();
         let mut rejected = Vec::new();
-        let mut boxes = self.0.borrow_mut();
+        let mut mailboxes = self.0.borrow_mut();
+        let boxes = &mut mailboxes.boxes;
         for recipient in recipients {
             let mailbox = boxes.entry(recipient.pane).or_default();
             let bytes: usize = mailbox.iter().map(|message| message.body.len()).sum();
@@ -174,7 +182,8 @@ impl MessageBus {
     }
 
     pub(crate) fn read(&self, pane: Uuid, limit: usize, ack: bool) -> ControlResult {
-        let mut boxes = self.0.borrow_mut();
+        let mut mailboxes = self.0.borrow_mut();
+        let boxes = &mut mailboxes.boxes;
         let mailbox = boxes.entry(pane).or_default();
         let messages: Vec<BusMessage> = mailbox.iter().take(limit.min(MAX_BATCH)).cloned().collect();
         let remaining = mailbox.len() - messages.len();
@@ -192,7 +201,8 @@ impl MessageBus {
 
     pub(crate) fn ack(&self, pane: Uuid, ids: &[Uuid]) -> Vec<String> {
         let wanted: HashSet<Uuid> = ids.iter().copied().collect();
-        let mut boxes = self.0.borrow_mut();
+        let mut mailboxes = self.0.borrow_mut();
+        let boxes = &mut mailboxes.boxes;
         let Some(mailbox) = boxes.get_mut(&pane) else {
             return Vec::new();
         };
@@ -208,11 +218,27 @@ impl MessageBus {
     }
 
     pub(crate) fn pending(&self, pane: Uuid) -> usize {
-        self.0.borrow().get(&pane).map_or(0, VecDeque::len)
+        self.0.borrow().boxes.get(&pane).map_or(0, VecDeque::len)
     }
 
+    /// Drops the pane's mailbox with the live-session generation it was kept for.
     pub(crate) fn dispose(&self, pane: Uuid) {
-        self.0.borrow_mut().remove(&pane);
+        let mut mailboxes = self.0.borrow_mut();
+        mailboxes.boxes.remove(&pane);
+        mailboxes.generations.remove(&pane);
+    }
+
+    /// Drops the pane's mail and keeps its generation record, so the pane goes on being probed.
+    pub(crate) fn drop_mail(&self, pane: Uuid) {
+        self.0.borrow_mut().boxes.remove(&pane);
+    }
+
+    pub(crate) fn generation(&self, pane: Uuid) -> Option<i32> {
+        self.0.borrow().generations.get(&pane).copied()
+    }
+
+    pub(crate) fn record_generation(&self, pane: Uuid, leader: i32) {
+        self.0.borrow_mut().generations.insert(pane, leader);
     }
 }
 

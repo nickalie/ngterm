@@ -11,7 +11,7 @@ use ngterm_proto::{ControlResult, Request, Response};
 use uuid::Uuid;
 
 use super::live::PaneSource;
-use super::surface::{POLL_INTERVAL, no_scratch, no_split_pane, not_realized};
+use super::surface::{POLL_INTERVAL, missing_split, no_scratch, not_realized};
 use super::{Outcome, args_of, parse_surface_pane, session_store, unknown_pane_id, with_id};
 use crate::Core;
 use crate::dispatch::Dispatched;
@@ -57,15 +57,12 @@ fn start(core: &mut Core, request: &Request) -> Result<Dispatched, ControlError>
     let token = args
         .pane_id
         .clone()
-        .filter(|token| session.pane_role_for_token(token).is_some());
+        .filter(|token| session.pane_role_for_pane_id(token).is_some());
     match pane {
         Some(pane @ (StatusPane::Right | StatusPane::Scratch)) => {
-            if !store
-                .session(id)
-                .is_some_and(|session| session.pane_slot(pane).is_present())
-            {
+            if !session.pane_slot(pane).is_present() {
                 return Err(if pane == StatusPane::Right {
-                    no_split_pane()
+                    missing_split(session)
                 } else {
                     no_scratch()
                 });
@@ -207,7 +204,7 @@ fn try_type(core: &mut Core, job: &TypeJob) -> Option<Outcome> {
     let store = core.library_mut().store_for_session_mut(job.session)?;
     let session = store.session(job.session)?;
     let pane = match &job.token {
-        Some(token) => match session.pane_role_for_token(token) {
+        Some(token) => match session.pane_role_for_pane_id(token) {
             Some(pane) => pane,
             None => return Some(Err(unknown_pane_id(token))),
         },

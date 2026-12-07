@@ -12,6 +12,7 @@
 //! - [`reset`]: Reset Live Sessions: selection, the one-shot marker, next-launch narrowing and the outcome;
 //! - [`build_record`]: when this state directory first launched the bundled session server build;
 //! - [`lead`]: which client of a daemon leads its grid, from the role reports in terminal titles;
+//! - [`probe`]: what the session host shows of a pane's daemon: running with its leader, absent or unknown;
 //! - [`screen`]: the last lines of a session's screen read;
 //! - [`sweep`]: the foreground job a killed daemon's shell leaves behind.
 
@@ -19,6 +20,7 @@ pub mod build_record;
 pub mod inventory;
 pub mod lead;
 pub mod lifecycle;
+pub(crate) mod probe;
 pub mod replay;
 pub mod reset;
 pub mod screen;

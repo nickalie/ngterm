@@ -174,6 +174,12 @@ impl Core {
         self.live.outdated_before = install.outdated_before;
     }
 
+    /// The probes of this launch's Live sessions, for one command; none in a launch that runs none.
+    pub(crate) fn daemon_probes(&self) -> crate::live::probe::DaemonProbes {
+        let live = self.restore_launch().active == crate::persist::RestoreMode::Live;
+        crate::live::probe::DaemonProbes::new(self.live.host().filter(|_| live).cloned())
+    }
+
     /// The pane terminals commands asked to replace since the last take, in order.
     pub fn take_pane_replacements(&mut self) -> Vec<PaneReplacement> {
         std::mem::take(&mut self.live.replacements)

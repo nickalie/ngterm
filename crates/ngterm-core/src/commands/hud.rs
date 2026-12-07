@@ -286,7 +286,7 @@ pub(crate) fn resolve_pane_placement(
 ) -> Result<Option<(Uuid, OverlayPane)>, ControlError> {
     let mut pane = fallback;
     if let Some(token) = pane_id.filter(|token| !token.is_empty()) {
-        match session.pane_role_for_token(token) {
+        match session.pane_role_for_pane_id(token) {
             Some(crate::model::StatusPane::Scratch) => return Err(ControlError::rejected(invalid_pane)),
             Some(crate::model::StatusPane::Left) => pane = Some(OverlayPane::Left),
             Some(crate::model::StatusPane::Right) => pane = Some(OverlayPane::Right),

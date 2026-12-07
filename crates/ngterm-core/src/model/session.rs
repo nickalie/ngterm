@@ -20,6 +20,7 @@ use super::search::SearchState;
 use super::status::{StatusKeystroke, StatusReset, StatusShape};
 use super::tint::SidebarTint;
 use crate::hud::HudPaneFrames;
+use crate::pane_env::uuid_string;
 
 /// A session's agent status, set over the control channel (`session.status`); the sidebar row's glyph reacts.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Hash)]
@@ -745,13 +746,37 @@ impl Session {
         }
     }
 
+    /// The role of the pane a `--pane-id` names (upstream's `paneRole(forToken:)`): the terminal carrying `token`, else
+    /// a slot with no terminal whose pane identity it is, so an id the tree lists names its pane before the terminal
+    /// exists and a command needing one refuses it rather than answering `unknown pane id`.
+    #[must_use]
+    pub fn pane_role_for_pane_id(&self, token: &str) -> Option<StatusPane> {
+        if let Some(role) = self.pane_role_for_token(token) {
+            return Some(role);
+        }
+        let names = |identity: Option<Uuid>| identity.is_some_and(|identity| uuid_string(identity) == token);
+        let scratch = self
+            .origin_scratch_client
+            .or(self.live_scratch_identity)
+            .or(self.scratch_identity);
+        if !self.surface.is_present() && names(Some(self.pane_identity)) {
+            Some(StatusPane::Left)
+        } else if !self.split_surface.is_present() && names(self.split_pane_identity) {
+            Some(StatusPane::Right)
+        } else if !self.scratch_surface.is_present() && names(scratch) {
+            Some(StatusPane::Scratch)
+        } else {
+            None
+        }
+    }
+
     /// Resolves a `--pane-id`/`--pane` pair (upstream's `paneAddress(token:pane:)`): a live token wins over the role
     /// named beside it, an unknown token falls back to that role, and an unknown token alone is refused.
     #[must_use]
     pub fn pane_address(&self, token: Option<&str>, pane: Option<StatusPane>) -> PaneAddress {
         match token.filter(|token| !token.is_empty()) {
             None => PaneAddress::Pane(pane),
-            Some(token) => match self.pane_role_for_token(token).or(pane) {
+            Some(token) => match self.pane_role_for_pane_id(token).or(pane) {
                 Some(resolved) => PaneAddress::Pane(Some(resolved)),
                 None => PaneAddress::UnknownToken(token.to_owned()),
             },

@@ -10,7 +10,7 @@ use ngterm_proto::{Request, Response};
 use uuid::Uuid;
 
 use super::restart_live::{self, Job};
-use super::surface::{no_split_pane, not_realized, pane_surface};
+use super::surface::{missing_split, not_realized, pane_surface};
 use super::{args_of, not_found, parse_pane, session_store, unknown_pane_id};
 use crate::Core;
 use crate::command_restore::has_control_character;
@@ -128,7 +128,7 @@ fn resolve_pane(session: &Session, options: &RestartOptions<'_>) -> Result<Statu
         )));
     }
     if let Some(token) = options.pane_id
-        && session.pane_role_for_token(token).is_none()
+        && session.pane_role_for_pane_id(token).is_none()
     {
         return Err(unknown_pane_id(token));
     }
@@ -138,7 +138,7 @@ fn resolve_pane(session: &Session, options: &RestartOptions<'_>) -> Result<Statu
         PaneAddress::Pane(Some(pane)) => pane,
     };
     if pane == StatusPane::Right && !session.split_surface.is_present() {
-        return Err(no_split_pane());
+        return Err(missing_split(session));
     }
     if pane_surface(session, pane).is_none() {
         return Err(not_realized());

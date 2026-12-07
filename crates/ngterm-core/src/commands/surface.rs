@@ -181,6 +181,16 @@ pub(crate) fn no_split_pane() -> ControlError {
     ControlError::rejected("session has no split pane")
 }
 
+/// The refusal for a right pane with no terminal: a split hidden since a Live relaunch exists before its terminal does,
+/// which is not a session without a split.
+pub(crate) fn missing_split(session: &Session) -> ControlError {
+    if session.split.exists {
+        not_realized()
+    } else {
+        no_split_pane()
+    }
+}
+
 pub(crate) fn no_scratch() -> ControlError {
     ControlError::rejected("session has no scratch terminal")
 }
@@ -208,7 +218,7 @@ pub(crate) fn existing_pane(session: &Session, pane: StatusPane) -> Result<Statu
     match pane {
         StatusPane::Left => Ok(StatusPane::Left),
         StatusPane::Right if session.split_surface.is_present() => Ok(StatusPane::Right),
-        StatusPane::Right => Err(no_split_pane()),
+        StatusPane::Right => Err(missing_split(session)),
         StatusPane::Scratch if session.scratch_surface.is_present() => Ok(StatusPane::Scratch),
         StatusPane::Scratch => Err(no_scratch()),
     }

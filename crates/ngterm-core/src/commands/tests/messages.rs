@@ -8,6 +8,7 @@ use serde_json::json;
 use uuid::Uuid;
 
 use super::{Fixture, wire};
+use crate::live::probe::DaemonProbes;
 use crate::messages::{MAX_BODY_BYTES, MessagePane};
 use crate::model::{CompanionOptions, NewSession, StatusPane};
 
@@ -482,18 +483,18 @@ fn only_realized_local_panes_qualify_including_hidden_splits_and_scratch() {
     );
     assert!(
         f.store()
-            .message_recipient(id, MessagePane::Id(stranger_pane))
+            .message_recipient(id, MessagePane::Id(stranger_pane), &DaemonProbes::new(None))
             .is_none()
     );
     assert!(
         f.store()
-            .message_recipient(stranger, MessagePane::Role(StatusPane::Left))
+            .message_recipient(stranger, MessagePane::Role(StatusPane::Left), &DaemonProbes::new(None))
             .is_none()
     );
     let (remote, _) = mounted_remote(&mut f);
     assert!(
         f.store()
-            .message_recipient(remote, MessagePane::Role(StatusPane::Left))
+            .message_recipient(remote, MessagePane::Role(StatusPane::Left), &DaemonProbes::new(None))
             .is_none()
     );
     assert_eq!(pending(&f, panes), [0, 1, 1]);
@@ -551,7 +552,7 @@ fn swaps_hide_and_promotion_preserve_surviving_pane_mail() {
     f.store_mut().unwrap().swap_panes(id).unwrap();
     assert_eq!(
         f.store()
-            .message_recipient(id, MessagePane::Role(StatusPane::Right))
+            .message_recipient(id, MessagePane::Role(StatusPane::Right), &DaemonProbes::new(None))
             .unwrap()
             .pane,
         panes[0]

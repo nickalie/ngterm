@@ -35,6 +35,7 @@ mod font;
 mod forwarded_clicks;
 mod headless;
 mod held_interactions;
+mod hidden_splits;
 mod hooks;
 mod hud;
 mod keymap;

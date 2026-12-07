@@ -135,7 +135,7 @@ fn status(core: &mut Core, target: Option<&str>, args: &Args) -> Outcome {
     // a live pane token wins over the role named beside it; an unknown one falls back to that role
     let status_pane = update
         .pane_id
-        .and_then(|token| session.pane_role_for_token(token))
+        .and_then(|token| session.pane_role_for_pane_id(token))
         .or(update.pane);
     let writer = super::agent::status_writer(session, status_pane);
     let indicator = AgentIndicator {

@@ -246,7 +246,7 @@ impl Core {
             .library()
             .store(window)
             .and_then(|store| store.session(session))
-            .and_then(|found| found.pane_role_for_token(token))
+            .and_then(|found| found.pane_role_for_pane_id(token))
         {
             Some(StatusPane::Right) => PaneRole::Split,
             _ => PaneRole::Main,

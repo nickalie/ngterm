@@ -924,6 +924,7 @@ impl Core {
             quick_visible: commands::quick::visible(self),
         };
         let mut tree = control_tree(store, &context);
+        self.project_mail_panes(store, &mut tree);
         self.project_live(store, &mut tree);
         self.project_foreground(store, &mut tree);
         self.project_presenters(&mut tree);
