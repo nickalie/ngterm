@@ -175,20 +175,20 @@ def short_form(path: Path) -> Path:
 
 
 @pytest.mark.skipif(sys.platform != "win32", reason="the Windows process table and its image paths")
-@pytest.mark.parametrize("form", ["long", "short"])
+@pytest.mark.parametrize(("root_form", "writer_form"), [("long", "long"), ("short", "long"), ("long", "short")])
 def test_a_running_build_program_under_a_windows_root_is_waited_for_until_it_ends(
-    form: str, tmp_path: Path, started: list[subprocess.Popen[bytes]]
+    root_form: str, writer_form: str, tmp_path: Path, started: list[subprocess.Popen[bytes]]
 ) -> None:
-    """A real console program as ngtermctl.exe under the run's root, which can be given in 8.3 form, as %TEMP% is
-    under a user name longer than eight characters (`RUNNER~1`)."""
-    if form == "short":
-        root = short_form(tmp_path)
-        if root == tmp_path:
-            pytest.skip("this volume makes no 8.3 names")
-    else:
-        root = tmp_path
+    """A real console program as ngtermctl.exe under the run's root. The root and the writer's path can each be in
+    8.3 form, as %TEMP% is under a user name longer than eight characters (`RUNNER~1`), while the instances' roots
+    are resolved to the long form."""
+    short = short_form(tmp_path)
+    if short == tmp_path and "short" in (root_form, writer_form):
+        pytest.skip("this volume makes no 8.3 names")
+    forms = {"long": tmp_path, "short": short}
+    root = forms[root_form]
     base = Path(sys.base_prefix)
-    install = root / "install"
+    install = forms[writer_form] / "install"
     install.mkdir()
     writer = install / "ngtermctl.exe"
     shutil.copy2(base / "python.exe", writer)
