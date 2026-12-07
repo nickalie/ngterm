@@ -404,7 +404,7 @@ impl Drop for Stopped {
     }
 }
 
-fn signal(name: &str, pid: u32) {
+pub(crate) fn signal(name: &str, pid: u32) {
     let sent = Command::new("kill").args([name, &pid.to_string()]).status();
     assert!(
         sent.as_ref().is_ok_and(std::process::ExitStatus::success),

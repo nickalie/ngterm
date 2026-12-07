@@ -28,8 +28,8 @@ pytestmark = [
 UNVERIFIED = re.compile(
     r"^error: the old shell ended \(pid \d+\) and the replacement was requested but could not be verified in time$"
 )
-# past the reply's 10 s shell wait and the follow's 60 s, counted from the restart
-FOLLOW_ENDS = 66
+# the follow's 60 s from the launch (about the stop), one 3 s listing still in flight, and a margin
+FOLLOW_ENDS = 60 + 3 + 5
 
 
 def _children(pid):
@@ -48,24 +48,27 @@ def _parent(pid):
 
 
 class Stall(threading.Thread):
-    """Stops `server` as soon as it starts a process it did not run before, and continues it once `release` holds."""
+    """Stops `server` as soon as it starts a process it did not run before, and continues it once `release(stopped)`
+    holds for the time of the stop, or at once after `cut`."""
 
     def __init__(self, server, release):
         super().__init__(daemon=True)
         self.server, self.release = server, release
         self.before = _children(server)
         self.stopped = False
+        self.cut = threading.Event()
 
     def run(self):
         deadline = clock.monotonic() + 30
         while not _children(self.server) - self.before:
-            if clock.monotonic() > deadline:
+            if clock.monotonic() > deadline or self.cut.is_set():
                 return
             time.sleep(0.001)
         os.kill(self.server, signal.SIGSTOP)
+        stopped = clock.monotonic()
         self.stopped = True
         try:
-            wait_until(self.release, timeout=120)
+            wait_until(lambda: self.cut.is_set() or self.release(stopped), timeout=120)
         finally:
             os.kill(self.server, signal.SIGCONT)
 
@@ -95,23 +98,31 @@ def _session(remote_origin, remote_viewer, tmp_path, name):
     return origin, sid, _parent(shell), local
 
 
-def _restart(adapter, remote_origin, sid, server, release, line):
-    stall = Stall(server, release)
+def _restart(adapter, remote_origin, sid, server, line, stalled=None):
+    """Restarts the origin's left pane with its server stopped from the new shell on: until the reply, or `stalled`
+    seconds from the stop. A failed call continues the server at once."""
+    replied = threading.Event()
+    stall = Stall(
+        server, lambda stopped: replied.is_set() and (stalled is None or clock.monotonic() > stopped + stalled)
+    )
     stall.start()
     cli = Cli(adapter.ctl_path, remote_origin.instance, adapter.ctl_name)
-    restarted = cli("session", "restart", "--target", sid, "--pane", "left", "--command", line, timeout=60)
-    return stall, restarted
+    try:
+        restarted = cli("session", "restart", "--target", sid, "--pane", "left", "--command", line, timeout=60)
+        replied.set()
+    finally:
+        if not replied.is_set():
+            stall.cut.set()
+        stall.join()
+    assert stall.stopped, "the session server started no new shell"
+    return restarted
 
 
 @pytest.mark.parametrize("remote_origin", ["instance", "headless"], indirect=True)
 @pytest.mark.covers("session.restart", "live.attach", "session.lead", "session.type")
 def test_a_shell_that_starts_past_the_reply_is_still_followed(adapter, remote_origin, remote_viewer, tmp_path):
     origin, sid, server, local = _session(remote_origin, remote_viewer, tmp_path, "late-shell")
-    replied = threading.Event()
-    stall, restarted = _restart(adapter, remote_origin, sid, server, replied.is_set, "printf 'late-%s\\n' shell")
-    replied.set()
-    stall.join()
-    assert stall.stopped, "the session server started no new shell"
+    restarted = _restart(adapter, remote_origin, sid, server, "printf 'late-%s\\n' shell")
     assert (restarted.returncode, restarted.stdout) == (1, ""), restarted
     assert UNVERIFIED.match(restarted.stderr.strip()), restarted
 
@@ -130,13 +141,8 @@ def test_a_shell_that_starts_past_the_reply_is_still_followed(adapter, remote_or
 @pytest.mark.covers("session.restart", "live.attach")
 def test_a_shell_that_starts_past_the_follow_is_not_published(adapter, remote_origin, remote_viewer, tmp_path):
     origin, sid, server, local = _session(remote_origin, remote_viewer, tmp_path, "never-shell")
-    started = clock.monotonic()
-    stall, restarted = _restart(
-        adapter, remote_origin, sid, server, lambda: clock.monotonic() > started + FOLLOW_ENDS, "true"
-    )
+    restarted = _restart(adapter, remote_origin, sid, server, "true", stalled=FOLLOW_ENDS)
     assert UNVERIFIED.match(restarted.stderr.strip()), restarted
-    stall.join()
-    assert stall.stopped, "the session server started no new shell"
     leads = []
     deadline = clock.monotonic() + 10
     while clock.monotonic() < deadline:

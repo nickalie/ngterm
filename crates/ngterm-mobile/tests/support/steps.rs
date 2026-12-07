@@ -9,6 +9,7 @@ use ngterm_core::live::support::ATTACH_HOLD;
 use ngterm_mobile::{MachineState, PaneRole};
 
 use crate::agterm::AgtermMac;
+use crate::catalog::signal;
 use crate::machine::{World, quoted};
 use crate::phone::{Client, GRID, MACHINE_ID, PRINTED, WAIT, block_on, enter, nanos, poll};
 use crate::sshd::Proxy;
@@ -289,7 +290,7 @@ fn children(pid: u32) -> HashSet<u32> {
         .collect()
 }
 
-/// Stops `server` as soon as it starts a process, and continues it a second after `replied`; whether it stopped it.
+/// Stops `server` as soon as it starts a process, and continues it once `replied`; whether it stopped it.
 fn stall_on_new_child(server: u32, replied: Arc<AtomicBool>) -> std::thread::JoinHandle<bool> {
     let before = children(server);
     std::thread::spawn(move || {
@@ -300,22 +301,13 @@ fn stall_on_new_child(server: u32, replied: Arc<AtomicBool>) -> std::thread::Joi
             }
             std::thread::sleep(Duration::from_millis(1));
         }
-        signal(server, "-STOP");
+        signal("-STOP", server);
         while !replied.load(Ordering::SeqCst) && Instant::now() < deadline {
-            std::thread::sleep(Duration::from_millis(50));
+            std::thread::sleep(Duration::from_millis(10));
         }
-        std::thread::sleep(Duration::from_secs(1));
-        signal(server, "-CONT");
+        signal("-CONT", server);
         true
     })
-}
-
-fn signal(pid: u32, which: &str) {
-    let sent = std::process::Command::new("kill")
-        .args([which, &pid.to_string()])
-        .status()
-        .expect("run kill");
-    assert!(sent.success(), "kill {which} {pid}");
 }
 
 /// Restarts the session's left pane (`command`, or the pane's program again) and waits for the phone to see the old
