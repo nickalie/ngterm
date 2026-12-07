@@ -5,12 +5,14 @@
 use std::collections::HashSet;
 use std::sync::Arc;
 
-use ngterm_host::fakes::FakeSessionHost;
+use ngterm_host::fakes::{FakeSessionHost, FakeSurface};
 use ngterm_proto::AppIdentity;
+use ngterm_proto::Command;
+use ngterm_proto::command::SessionCmd;
 use uuid::Uuid;
 
 use super::live::{install, live, report, resources, spawn_live};
-use super::wire;
+use super::{args, send, wire};
 use crate::live::daemon_name;
 use crate::messages::MessageRecipient;
 use crate::model::{NewSession, Session, WindowLibrary};
@@ -346,5 +348,28 @@ fn a_removed_window_whose_file_stays_holds_nothing() {
         let ended: HashSet<String> = Shared::daemons(&own_panes).difference(&other_holds).cloned().collect();
         assert!(!ended.is_empty());
         assert_eq!(shared.killed(), ended, "closed first: {closed_first}");
+    }
+}
+
+#[test]
+fn text_reads_the_terminal_of_the_window_it_names() {
+    let mut shared = Shared::new();
+    let session = shared.session;
+    for (window, line) in [(shared.window, "first screen"), (shared.other, "second screen")] {
+        let surface = FakeSurface::new(format!("token-{line}"));
+        surface.probe().set_lines([line]);
+        let found = shared.store(window).session_mut(session).unwrap();
+        found.surface.replace(Box::new(surface));
+    }
+
+    for (window, line) in [(shared.window, "first screen"), (shared.other, "second screen")] {
+        let response = send(
+            &mut shared.core,
+            Command::Session(SessionCmd::Text),
+            Some(&wire(session)),
+            args(|a| a.window = Some(wire(window))),
+        );
+        assert!(response.ok, "{response:?}");
+        assert_eq!(response.result.unwrap()["text"], line);
     }
 }

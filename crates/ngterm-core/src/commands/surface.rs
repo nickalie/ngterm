@@ -11,7 +11,9 @@ use ngterm_proto::{Args, Command, ControlResult, Request};
 use uuid::Uuid;
 
 use super::live::PaneSource;
-use super::{Outcome, args_of, parse_pane, parse_surface_pane, session_store, unknown_pane_id, with_id};
+use super::{
+    Outcome, args_of, parse_pane, parse_surface_pane, session_store, session_store_ref, unknown_pane_id, with_id,
+};
 use crate::Core;
 use crate::dispatch::Dispatched;
 use crate::error::ControlError;
@@ -243,19 +245,14 @@ pub(crate) fn buffer_extent(args: &Args) -> Result<(bool, Option<usize>), Contro
 fn text(core: &mut Core, target: Option<&str>, args: &Args) -> Outcome {
     let (all, lines) = buffer_extent(args)?;
     let pane = parse_surface_pane(args.pane.as_deref())?;
-    let (store, id) = session_store(core, target, args.window.as_deref())?;
+    let core: &Core = core;
+    let (store, id) = session_store_ref(core, target, args.window.as_deref())?;
     let session = store.session(id).ok_or_else(not_realized)?;
     let pane = match session.pane_address(args.pane_id.as_deref(), pane) {
         PaneAddress::UnknownToken(token) => return Err(unknown_pane_id(&token)),
         PaneAddress::Pane(Some(pane)) => existing_pane(session, pane)?,
         PaneAddress::Pane(None) => session.on_screen_pane(),
     };
-    let core: &Core = core;
-    let session = core
-        .library()
-        .store_for_session(id)
-        .and_then(|store| store.session(id))
-        .ok_or_else(not_realized)?;
     let surface = pane_surface(session, pane)
         .filter(|surface| surface.is_realized())
         .ok_or_else(not_realized)?;

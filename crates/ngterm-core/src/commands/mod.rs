@@ -114,6 +114,21 @@ fn session_store<'a>(
     Ok((store, resolved.session))
 }
 
+/// [`session_store`] read-only: the store of the window the target resolves in, not the first window that holds the
+/// session.
+fn session_store_ref<'a>(
+    core: &'a Core,
+    target: Option<&str>,
+    window: Option<&str>,
+) -> Result<(&'a AppStore, Uuid), ControlError> {
+    let resolved = Resolver::new(core.library()).session(target, window)?;
+    let store = core
+        .library()
+        .store(resolved.window)
+        .ok_or_else(|| not_found(Noun::Session, target.unwrap_or(ACTIVE)))?;
+    Ok((store, resolved.session))
+}
+
 /// The workspace target (default `active`, the current workspace) and the store owning it.
 fn workspace_store<'a>(
     core: &'a mut Core,
