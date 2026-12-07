@@ -838,17 +838,30 @@ fn signal(pid: i32, signal: i32) {
 #[cfg(unix)]
 #[test]
 fn a_stopped_session_leaves_the_others_leaders_and_jobs_readable() -> TestResult {
+    let root = tempfile::tempdir()?;
+    let raw = root.path().join("raw");
     let server = Server::start()?;
     let host = host(server.directory())?;
     create_detached(&server, "ngterm-stopped", job_control_shell())?;
     create_detached(&server, "ngterm-running", job_control_shell())?;
     let stopped = listed(&host, "ngterm-stopped")?.leader_pid.ok_or("no stopped shell")?;
     let running = listed(&host, "ngterm-running")?.leader_pid.ok_or("no running shell")?;
+    // a canonical terminal on Linux drops what a line cannot hold, a raw one keeps it
+    let line = format!("stty raw -echo; : > '{}'\r", raw.display());
+    host.type_input("ngterm-stopped", line.as_bytes())?;
+    let deadline = Instant::now() + PATIENCE;
+    while !raw.exists() {
+        assert!(
+            Instant::now() < deadline,
+            "the stopped shell never set its terminal raw"
+        );
+        thread::sleep(Duration::from_millis(50));
+    }
     host.type_input("ngterm-running", long_job().as_bytes())?;
     let job = running_job(&host, running);
     signal(stopped, libc::SIGSTOP);
-    // typed input piles up in the stopped shell's terminal; the call answers either way
-    let _ = host.type_input("ngterm-stopped", &vec![b'x'; 64 * 1024]);
+    // a raw terminal holds a few KiB; less than the session's input queue (1 MiB), so the rest stays queued
+    host.type_input("ngterm-stopped", &vec![b'x'; 256 * 1024])?;
 
     let started = Instant::now();
     let leaders = leaders_by_name(&host.list_within(ngterm_core::EXIT_LISTING_TIMEOUT)?);

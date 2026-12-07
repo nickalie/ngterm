@@ -3,9 +3,9 @@
 //!
 //! - upstream #1025: closing a session hangs up the program its `--command` runs in a process group of its own, which
 //!   a hangup of the shell's own group does not reach;
-//! - upstream #1043 and #1101: with another session's shell stopped (SIGSTOP), the tree's foreground, Duplicate as
-//!   Companion, a restart, a close's hangup and the quit capture still read a session's program, since the session
-//!   server keeps each pane's child itself and no listing waits on a stopped one.
+//! - upstream #1043 and #1101: with another session's shell and program stopped (SIGSTOP), the tree's foreground,
+//!   Duplicate as Companion, a restart, a close's hangup and the quit capture still read a session's program, since
+//!   the session server keeps each pane's child itself and no listing waits on a stopped one.
 //!
 //! Unix only: Windows has no process groups or SIGSTOP, and a pane's console ends with its job object.
 
@@ -337,13 +337,15 @@ fn closing_a_session_ends_a_command_program_that_ignores_the_hangup() -> TestRes
 fn a_stopped_session_leaves_another_sessions_program_readable() -> TestResult {
     let mut fixture = Fixture::start()?;
     // a raw terminal that no process reads keeps all typed input, as a canonical one does not on Linux
-    let (stopped, _) = fixture.job_session_with("stopped", 6201, "stty raw -echo")?;
+    let (stopped, stopped_job) = fixture.job_session_with("stopped", 6201, "stty raw -echo")?;
     let stopped_shell = shell_of(&fixture, &pane_token(&fixture, &stopped)?)?;
     let (running, job) = fixture.job_session("running", 6202)?;
     let program = vec!["sleep".to_owned(), "6202".to_owned()];
+    // the shell first, so it cannot see its job stop and set the terminal back to canonical
     signal(stopped_shell, libc::SIGSTOP);
-    // more than a Linux pty holds (640 KiB) and less than the session's input queue (1 MiB): the rest stays queued
-    fixture.ok(&json!({"cmd": "session.type", "target": stopped, "args": {"text": "x".repeat(768 * 1024)}}))?;
+    signal(stopped_job, libc::SIGSTOP);
+    // a raw terminal holds a few KiB; less than the session's input queue (1 MiB), so the rest stays queued
+    fixture.ok(&json!({"cmd": "session.type", "target": stopped, "args": {"text": "x".repeat(256 * 1024)}}))?;
 
     fixture.await_foreground(&running, &program, "the tree's foreground");
 
