@@ -112,15 +112,7 @@ fn workspace_node(
             .iter()
             .map(|session| {
                 let mut node = session_node(session, selected == Some(session.id()));
-                if let Some(surfaces) = &mut node.surfaces {
-                    for surface in surfaces {
-                        let pane = surface_pane_identity(session, &surface.kind);
-                        surface.pending_messages = store.pending_messages(session, pane, surface.pane_id.as_deref());
-                    }
-                }
-                let (scratch_pane_id, scratch_pending) = store.scratch_mail(session);
-                node.scratch_pane_id = scratch_pane_id;
-                node.scratch_pending_messages = scratch_pending.and_then(|count| i64::try_from(count).ok());
+                node.scratch_pane_id = store.scratch_mail(session).0;
                 // a page companion has no shell of its own: it reports where its parent stands
                 if session.content() == SessionContent::Page
                     && let Some(parent) = store.parent_of(session)
