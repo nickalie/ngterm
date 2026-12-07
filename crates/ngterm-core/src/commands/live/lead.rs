@@ -335,8 +335,8 @@ impl Core {
         true
     }
 
-    /// The pane carrying `token` is left with a lead mirror's terminal only, in the window now holding `session`: it
-    /// attaches again there without the claim, under an attachment this core reads the reports of. Whether a
+    /// The pane's terminal under the core's attachment is gone, and the lead mirror carrying `token` is in the window
+    /// now holding `session` (the first open window that holds it): it attaches again there without the claim, under an attachment this core reads the reports of. Whether a
     /// replacement was asked for.
     pub fn reseat_lead_mirror(&mut self, session: Uuid, token: &str) -> bool {
         self.reattach_pane(session, token, false)

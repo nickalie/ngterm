@@ -703,7 +703,8 @@ impl Shared {
         self.lead_mirror.set(mirror);
     }
 
-    /// Whether the terminal is a lead mirror, which attaches again once its window holds the session alone.
+    /// Whether the terminal is a lead mirror, which attaches again once its window is the one holding the session
+    /// (the first open window that holds it).
     #[must_use]
     pub fn is_lead_mirror(&self) -> bool {
         self.lead_mirror.get()
