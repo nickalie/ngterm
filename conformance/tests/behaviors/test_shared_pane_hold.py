@@ -251,6 +251,32 @@ def test_closing_a_split_keeps_its_mail_for_another_window_that_holds_it(launch)
     _end(shared.ctl, shared.daemons.values())
 
 
+def _clients(ctl: Ctl, daemons) -> dict[str, int | None]:
+    rows = assert_ok(ctl.request(ctl.vocabulary.command("live.list")))[ctl.vocabulary.result_key]["entries"]
+    return {row["daemon"]: row.get("clients") for row in rows if row["daemon"] in set(daemons)}
+
+
+@pytest.mark.since("0.45.0")
+@pytest.mark.covers("live.list", "session.text", "field:tree.session.realized")
+def test_each_window_that_holds_a_session_shows_the_same_shells(launch):
+    shared = Shared(launch)
+    shown = [shared.daemons["left"], shared.daemons["right"]]
+
+    for window in (shared.first, shared.second):
+        node = find_session(_window_tree(shared.ctl, window), shared.sid)
+        assert node.get("realized") and node.get("backedByLive"), (window, node)
+        for pane in ("left", "right"):
+            text = assert_ok(shared.ctl.request("session.text", shared.sid, window=window, pane=pane))["text"]
+            assert text.strip(), f"{window} {pane}: the shell's screen"
+    # one terminal per window on each of the saved shells
+    wait_until(lambda: _clients(shared.ctl, shown) == {daemon: 2 for daemon in shown})
+
+    assert_ok(shared.ctl.request("session.close", shared.sid, window=shared.first))
+    wait_until(lambda: _clients(shared.ctl, shown) == {daemon: 1 for daemon in shown})
+    assert_ok(shared.ctl.request("session.close", shared.sid, window=shared.second))
+    _end(shared.ctl, shared.daemons.values())
+
+
 @pytest.mark.since("0.45.0")
 @pytest.mark.covers("session.close", "session.text", "field:tree.session.realized")
 def test_the_other_window_shows_the_shell_after_one_window_closes_the_session(launch):
@@ -318,6 +344,9 @@ test_closing_a_split_leaves_its_shell_to_another_window_that_holds_it_below_the_
 )
 test_closing_a_split_keeps_its_mail_for_another_window_that_holds_it_below_the_level = ported_ahead(
     test_closing_a_split_keeps_its_mail_for_another_window_that_holds_it
+)
+test_each_window_that_holds_a_session_shows_the_same_shells_below_the_level = ported_ahead(
+    test_each_window_that_holds_a_session_shows_the_same_shells
 )
 test_the_other_window_shows_the_shell_after_one_window_closes_the_session_below_the_level = ported_ahead(
     test_the_other_window_shows_the_shell_after_one_window_closes_the_session
