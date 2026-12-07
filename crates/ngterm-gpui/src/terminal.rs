@@ -642,7 +642,7 @@ impl Shared {
     /// tick), else at its first layout. Ignored once the terminal started, failed or was torn down, and for a second
     /// launch. `live`: the launch attaches to a live-session daemon.
     pub fn launch_with(&self, spawn: Spawn, live: bool) {
-        if !matches!(self.status.get(), Status::Pending | Status::Waiting) || self.spawn.borrow().is_some() {
+        if !self.takes_launch() {
             return;
         }
         self.live.set(live);
@@ -652,6 +652,13 @@ impl Shared {
             self.status.set(Status::Spawning);
             self.queue(Effect::Spawn);
         }
+    }
+
+    /// Whether [`Shared::launch_with`] would take a launch: the terminal has not started, failed or been torn down, and
+    /// holds no launch yet.
+    #[must_use]
+    pub fn takes_launch(&self) -> bool {
+        matches!(self.status.get(), Status::Pending | Status::Waiting) && self.spawn.borrow().is_none()
     }
 
     /// Whether the terminal waits for its launch (gated, laid out, not handed one yet).

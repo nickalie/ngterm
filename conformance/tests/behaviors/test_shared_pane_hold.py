@@ -124,9 +124,9 @@ class Shared:
         self.ctl = launch.relaunch(ctl, between=_copy_into(ctl.instance.state_dir, self.first, self.second, self.sid))
         for window in (self.first, self.second):
             self.ctl.wait_response("tree", None, lambda r: find_session(assert_ok(r), self.sid), window=window)
-        # one copy's terminals come up (realized, its split's font read); the other copy's stay down
+        # each window's copy brings its terminals up (realized, its split's font read), clients of the same shells
         wait_until(
-            lambda: any(
+            lambda: all(
                 find_session(_window_tree(self.ctl, window), self.sid).get("splitFontSize")
                 for window in (self.first, self.second)
             )
@@ -201,16 +201,8 @@ def test_a_viewer_stays_connected_until_the_last_window_holding_the_session_clos
 
 
 def _deliver(shared: Shared, address: str) -> None:
-    """Queues mail for `address`. An address names the first open window holding the session, and only a realized
-    pane takes mail; only one of the two copies realizes, so the other window steps aside while it is sent."""
-    tree = _window_tree(shared.ctl, shared.first)
-    aside = not find_session(tree, shared.sid).get("splitFontSize")
-    if aside:
-        assert_ok(shared.ctl.request("window.close", shared.first))
     receipt = assert_ok(shared.ctl.request("msg.send", body="queued", recipients=[address]))
     assert receipt["delivered"] == [address], receipt
-    if aside:
-        assert_ok(shared.ctl.request("window.select", shared.first))
 
 
 @pytest.mark.since("0.45.0")
@@ -260,6 +252,24 @@ def test_closing_a_split_keeps_its_mail_for_another_window_that_holds_it(launch)
 
 
 @pytest.mark.since("0.45.0")
+@pytest.mark.covers("session.close", "session.text", "field:tree.session.realized")
+def test_the_other_window_shows_the_shell_after_one_window_closes_the_session(launch):
+    shared = Shared(launch)
+
+    assert_ok(shared.ctl.request("session.close", shared.sid, window=shared.first))
+    assert_ok(shared.ctl.request("session.select", shared.sid, window=shared.second))
+
+    node = find_session(_window_tree(shared.ctl, shared.second), shared.sid)
+    assert node.get("realized") and node.get("backedByLive"), node
+    for pane in ("left", "right"):
+        text = assert_ok(shared.ctl.request("session.text", shared.sid, window=shared.second, pane=pane))["text"]
+        assert text.strip(), f"{pane}: the shell's screen"
+    _stay(shared.ctl, shared.daemons.values())
+    assert_ok(shared.ctl.request("session.close", shared.sid, window=shared.second))
+    _end(shared.ctl, shared.daemons.values())
+
+
+@pytest.mark.since("0.45.0")
 @pytest.mark.parametrize("holder", HOLDERS)
 @pytest.mark.covers("session.scratch", "window.close")
 def test_replacing_a_live_scratch_leaves_the_old_one_to_another_window_that_holds_it(launch, holder):
@@ -303,6 +313,9 @@ test_closing_a_split_leaves_its_shell_to_another_window_that_holds_it_below_the_
 )
 test_closing_a_split_keeps_its_mail_for_another_window_that_holds_it_below_the_level = ported_ahead(
     test_closing_a_split_keeps_its_mail_for_another_window_that_holds_it
+)
+test_the_other_window_shows_the_shell_after_one_window_closes_the_session_below_the_level = ported_ahead(
+    test_the_other_window_shows_the_shell_after_one_window_closes_the_session
 )
 test_replacing_a_live_scratch_leaves_the_old_one_to_another_window_that_holds_it_below_the_level = ported_ahead(
     test_replacing_a_live_scratch_leaves_the_old_one_to_another_window_that_holds_it

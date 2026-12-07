@@ -492,6 +492,40 @@ fn a_restored_session_starts_only_once_it_is_shown(cx: &mut TestAppContext) {
     assert_eq!(h.launches.lock().unwrap().len(), 3);
 }
 
+/// One session in two windows has a terminal in each, with the same pane token, and each terminal asks for its own
+/// launch: a deck whose terminal already runs leaves the grant to the window whose terminal still waits for one.
+#[gpui_kit::test]
+fn a_grant_passes_a_running_terminal_by_for_one_that_waits(cx: &mut TestAppContext) {
+    let (mut library, window, ids) = three_sessions();
+    let store = library.store_mut(window).unwrap();
+    for id in &ids {
+        store.session_mut(*id).unwrap().was_restored = true;
+    }
+    let mut core = core_of(library);
+    core.wake_shown_sessions();
+    let mut h = harness(cx, core, window);
+    h.until("the selected pane to start", |h| h.realized(ids[0], StatusPane::Left));
+    let grant = |h: &Harness<'_>, id: Uuid| PaneSpawn {
+        session: id,
+        token: h.token(id, StatusPane::Left),
+        seed: LaunchSeed::default(),
+    };
+
+    let running = grant(&h, ids[0]);
+    assert!(
+        !h.deck.read_with(h.cx, |deck, _| deck.launch(&running)),
+        "a running terminal takes no second launch"
+    );
+    let waiting = grant(&h, ids[1]);
+    assert!(h.deck.read_with(h.cx, |deck, _| deck.launch(&waiting)));
+    h.until("the granted pane to start", |h| h.realized(ids[1], StatusPane::Left));
+    assert!(
+        !h.deck.read_with(h.cx, |deck, _| deck.launch(&waiting)),
+        "a started terminal takes no second launch"
+    );
+    assert_eq!(h.launches.lock().unwrap().len(), 2);
+}
+
 #[gpui_kit::test]
 fn a_shown_split_lays_both_panes_out_at_the_ratio_and_focus_follows_the_model(cx: &mut TestAppContext) {
     let (library, window, ids) = three_sessions();

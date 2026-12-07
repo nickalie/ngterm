@@ -311,11 +311,16 @@ impl Windows {
         }
     }
 
-    /// Hands the panes the core granted their seeds.
+    /// Hands the panes the core granted their seeds. A session in two windows has a terminal of the pane in each, each
+    /// a client of its live session, and the core grants the pane once: every terminal of it that waits takes the seed.
     fn launch(&self, state: &mut AppState, cx: &App) {
         for grant in state.take_spawns() {
-            if !self.shown.values().any(|ui| ui.deck.read(cx).launch(&grant)) {
-                tracing::debug!(session = %grant.session, token = grant.token, "a granted pane has no terminal");
+            let mut taken = false;
+            for ui in self.shown.values() {
+                taken |= ui.deck.read(cx).launch(&grant);
+            }
+            if !taken {
+                tracing::debug!(session = %grant.session, token = grant.token, "no window has a terminal that waits for the granted pane");
             }
         }
     }
@@ -520,9 +525,19 @@ mod tests {
 
     /// A windows registry whose terminals never start (no process runs in this test).
     fn registry(state_dir: &std::path::Path, poster: crate::state::Poster) -> Windows {
-        let launcher: crate::pane::Launcher = Rc::new(|_: &ngterm_term::Launch| -> crate::terminal::Spawn {
-            Box::new(|_| Err(ngterm_term::PaneError::Closed))
-        });
+        registry_with(state_dir, poster, Rc::new(|_: &ngterm_term::Launch| unstarted()))
+    }
+
+    fn unstarted() -> crate::terminal::Spawn {
+        Box::new(|_| Err(ngterm_term::PaneError::Closed))
+    }
+
+    /// [`registry`] with its terminals launched by `launcher`.
+    fn registry_with(
+        state_dir: &std::path::Path,
+        poster: crate::state::Poster,
+        launcher: crate::pane::Launcher,
+    ) -> Windows {
         let env = Rc::new(DeckEnv::new(
             crate::pane::PaneContext {
                 socket: "/tmp/ngterm-test.sock".to_owned(),
@@ -543,6 +558,48 @@ mod tests {
         let mut ids: Vec<Uuid> = windows.iter().map(|(id, _)| *id).collect();
         ids.sort_unstable();
         ids
+    }
+
+    /// A session in two windows, as an older build saved it: the core grants its pane once, and the terminal of it in
+    /// each window takes that one grant, whichever window holds the session first.
+    #[gpui_kit::test]
+    fn one_grant_launches_the_pane_in_every_window_that_shows_it(cx: &mut gpui_kit::TestAppContext) {
+        cx.update(|cx| {
+            gpui_kit::init(cx);
+            cx.set_global(crate::status_glyph::Motion::default());
+        });
+        let dir = tempfile::tempdir().unwrap();
+        let mut library = ngterm_core::model::WindowLibrary::seeded("/home/u");
+        let first = library.active_window_id().unwrap();
+        let snapshot = library
+            .store(first)
+            .unwrap()
+            .snapshot_with_leads(&std::collections::HashMap::new());
+        let second = library.new_window(Some("second"));
+        library.store_mut(second).unwrap().restore(&snapshot, false);
+        let session = library.store(first).unwrap().selected_session_id().unwrap();
+        let token =
+            ngterm_core::pane_env::uuid_string(library.store(first).unwrap().session(session).unwrap().pane_identity);
+        let mut state = AppState::new(core_over(library));
+        let launches = Rc::new(std::cell::Cell::new(0));
+        let counted = Rc::clone(&launches);
+        let counting: crate::pane::Launcher = Rc::new(move |_: &ngterm_term::Launch| {
+            counted.set(counted.get() + 1);
+            unstarted()
+        });
+        let mut windows = registry_with(dir.path(), crate::state::detached_poster(), counting);
+        cx.update(|cx| {
+            let _ = windows.sync(&mut state, cx);
+        });
+        cx.run_until_parked();
+        assert_eq!(launches.get(), 0, "a session pane waits for its grant");
+
+        state.pane_spawn_ready(session, &token);
+        cx.update(|cx| {
+            let _ = windows.sync(&mut state, cx);
+        });
+        assert_eq!(launches.get(), 2, "each window's terminal of the pane started");
+        cx.update(|cx| windows.teardown_all(cx));
     }
 
     /// A flip with a plain theme reloads nothing, yet the terminals created after it start on the new side.

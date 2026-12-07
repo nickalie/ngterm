@@ -1042,10 +1042,14 @@ impl Deck {
     }
 
     /// Hands a granted pane its seed: it starts once laid out, or at once when it waits already. Whether this deck
-    /// holds the pane.
-    #[must_use = "a grant no deck holds is lost"]
+    /// took the grant: it holds the pane and the pane's terminal has no launch yet. Another window's copy of a shared
+    /// session holds the same pane, so a deck whose terminal already runs leaves the grant to it.
+    #[must_use = "a grant no deck takes is lost"]
     pub fn launch(&self, grant: &PaneSpawn) -> bool {
-        let Some(pane) = self.terminal(grant.session, &grant.token) else {
+        let Some(pane) = self
+            .terminal(grant.session, &grant.token)
+            .filter(|pane| pane.shared.takes_launch())
+        else {
             return false;
         };
         launch_seeded(&self.env, pane, &grant.seed);
