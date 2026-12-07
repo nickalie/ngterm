@@ -14,7 +14,7 @@ use std::hash::BuildHasher;
 use std::rc::Rc;
 
 use gpui_kit::{App, Entity, WindowHandle};
-use ngterm_core::{Core, WindowRequest};
+use ngterm_core::{Core, PaneSpawn, WindowRequest};
 use ngterm_proto::ControlKeymapMenuItem;
 use ngterm_term::Host;
 use uuid::Uuid;
@@ -311,14 +311,28 @@ impl Windows {
         }
     }
 
-    /// Hands the panes the core granted their seeds. A session in two windows has a terminal of the pane in each, each
-    /// a client of its live session, and the core grants the pane once: every terminal of it that waits takes the seed.
+    /// Hands the panes the core granted their seeds. A session that an older build saved in two windows has a terminal
+    /// of the pane in each. Each grant goes to the first terminal that waits for it; a terminal still waiting then
+    /// takes a granted seed unmanaged, since a dormant session's pane is granted once. A live pane's terminals are all
+    /// clients of its daemon, and only the attachment the core began reports the pane's role; another pane's terminals
+    /// each start their own shell from the seed.
     fn launch(&self, state: &mut AppState, cx: &App) {
-        for grant in state.take_spawns() {
-            let mut taken = false;
-            for ui in self.shown.values() {
-                taken |= ui.deck.read(cx).launch(&grant);
+        let grants = state.take_spawns();
+        let decks: Vec<_> = self.shown.values().map(|ui| ui.deck.read(cx)).collect();
+        let mut taken = vec![false; grants.len()];
+        for (grant, taken) in grants.iter().zip(&mut taken) {
+            *taken = decks.iter().any(|deck| deck.launch(grant));
+        }
+        for (grant, taken) in grants.iter().zip(&mut taken) {
+            let extra = PaneSpawn {
+                seed: grant.seed.unmanaged(),
+                ..grant.clone()
+            };
+            for deck in &decks {
+                *taken |= deck.launch(&extra);
             }
+        }
+        for (grant, taken) in grants.iter().zip(taken) {
             if !taken {
                 tracing::debug!(session = %grant.session, token = grant.token, "no window has a terminal that waits for the granted pane");
             }
@@ -560,10 +574,20 @@ mod tests {
         ids
     }
 
-    /// A session in two windows, as an older build saved it: the core grants its pane once, and the terminal of it in
-    /// each window takes that one grant, whichever window holds the session first.
-    #[gpui_kit::test]
-    fn one_grant_launches_the_pane_in_every_window_that_shows_it(cx: &mut gpui_kit::TestAppContext) {
+    type Variables = Vec<(String, String)>;
+
+    /// A session in two windows, as an older build saved it, its terminals waiting for their grants: the state, the
+    /// windows, the session, its pane's token and the variables of each launch.
+    struct SharedPane {
+        state: AppState,
+        windows: Windows,
+        session: Uuid,
+        token: String,
+        launches: Rc<RefCell<Vec<Variables>>>,
+        _dir: tempfile::TempDir,
+    }
+
+    fn shared_pane(cx: &mut gpui_kit::TestAppContext) -> SharedPane {
         cx.update(|cx| {
             gpui_kit::init(cx);
             cx.set_global(crate::status_glyph::Motion::default());
@@ -581,25 +605,103 @@ mod tests {
         let token =
             ngterm_core::pane_env::uuid_string(library.store(first).unwrap().session(session).unwrap().pane_identity);
         let mut state = AppState::new(core_over(library));
-        let launches = Rc::new(std::cell::Cell::new(0));
-        let counted = Rc::clone(&launches);
-        let counting: crate::pane::Launcher = Rc::new(move |_: &ngterm_term::Launch| {
-            counted.set(counted.get() + 1);
+        let launches = Rc::new(RefCell::new(Vec::new()));
+        let recorded = Rc::clone(&launches);
+        let recording: crate::pane::Launcher = Rc::new(move |launch: &ngterm_term::Launch| {
+            recorded.borrow_mut().push(launch.env.clone());
             unstarted()
         });
-        let mut windows = registry_with(dir.path(), crate::state::detached_poster(), counting);
+        let mut windows = registry_with(dir.path(), crate::state::detached_poster(), recording);
         cx.update(|cx| {
             let _ = windows.sync(&mut state, cx);
         });
         cx.run_until_parked();
-        assert_eq!(launches.get(), 0, "a session pane waits for its grant");
+        assert!(launches.borrow().is_empty(), "a session pane waits for its grant");
+        SharedPane {
+            state,
+            windows,
+            session,
+            token,
+            launches,
+            _dir: dir,
+        }
+    }
 
-        state.pane_spawn_ready(session, &token);
+    fn live_grant(pane: &SharedPane, nonce: &str) -> ngterm_core::PaneSpawn {
+        ngterm_core::PaneSpawn {
+            session: pane.session,
+            token: pane.token.clone(),
+            seed: ngterm_core::restore::spawn_plan::LaunchSeed {
+                env: vec![
+                    (ngterm_core::live::lead::NONCE_VARIABLE.to_owned(), nonce.to_owned()),
+                    (ngterm_core::live::lead::CLAIM_VARIABLE.to_owned(), "1".to_owned()),
+                ],
+                live: true,
+                ..ngterm_core::restore::spawn_plan::LaunchSeed::default()
+            },
+        }
+    }
+
+    /// The lead nonce each launch ran with, sorted; `None` for an unmanaged one.
+    fn nonces(pane: &SharedPane) -> Vec<Option<String>> {
+        let mut nonces: Vec<_> = pane
+            .launches
+            .borrow()
+            .iter()
+            .map(|env| {
+                env.iter()
+                    .find(|(key, _)| key == ngterm_core::live::lead::NONCE_VARIABLE)
+                    .map(|(_, nonce)| nonce.clone())
+            })
+            .collect();
+        nonces.sort();
+        nonces
+    }
+
+    /// The core grants a dormant session's pane once: the terminal of it in each window starts, whichever window
+    /// holds the session first.
+    #[gpui_kit::test]
+    fn one_grant_launches_the_pane_in_every_window_that_shows_it(cx: &mut gpui_kit::TestAppContext) {
+        let mut pane = shared_pane(cx);
+        pane.state.pane_spawn_ready(pane.session, &pane.token);
         cx.update(|cx| {
-            let _ = windows.sync(&mut state, cx);
+            let _ = pane.windows.sync(&mut pane.state, cx);
         });
-        assert_eq!(launches.get(), 2, "each window's terminal of the pane started");
-        cx.update(|cx| windows.teardown_all(cx));
+        assert_eq!(
+            pane.launches.borrow().len(),
+            2,
+            "each window's terminal of the pane started"
+        );
+        cx.update(|cx| pane.windows.teardown_all(cx));
+    }
+
+    /// Only one terminal of a live pane runs under the attachment the core began, so its role reports are the only
+    /// ones under that nonce; the other attaches unmanaged.
+    #[gpui_kit::test]
+    fn one_live_grant_leaves_one_managed_attach(cx: &mut gpui_kit::TestAppContext) {
+        let mut pane = shared_pane(cx);
+        let grant = live_grant(&pane, "n1");
+        pane.state.queue_spawn(grant);
+        cx.update(|cx| {
+            let _ = pane.windows.sync(&mut pane.state, cx);
+        });
+        assert_eq!(nonces(&pane), [None, Some("n1".to_owned())]);
+        cx.update(|cx| pane.windows.teardown_all(cx));
+    }
+
+    /// A grant for each terminal of a pane: each terminal runs one of them as granted.
+    #[gpui_kit::test]
+    fn a_grant_each_goes_to_one_terminal_each(cx: &mut gpui_kit::TestAppContext) {
+        let mut pane = shared_pane(cx);
+        for nonce in ["n1", "n2"] {
+            let grant = live_grant(&pane, nonce);
+            pane.state.queue_spawn(grant);
+        }
+        cx.update(|cx| {
+            let _ = pane.windows.sync(&mut pane.state, cx);
+        });
+        assert_eq!(nonces(&pane), [Some("n1".to_owned()), Some("n2".to_owned())]);
+        cx.update(|cx| pane.windows.teardown_all(cx));
     }
 
     /// A flip with a plain theme reloads nothing, yet the terminals created after it start on the new side.

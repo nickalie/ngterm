@@ -19,6 +19,7 @@
 use std::collections::{BTreeSet, HashSet};
 
 use crate::command_restore::{PaneInput, RestoreInputs, restore_plan, should_restore_in_program};
+use crate::live::lead::{CLAIM_VARIABLE, NONCE_VARIABLE, RECLAIM_VARIABLE};
 use crate::live::support::{Configuration, Creation, LiveAttach, attach_line, live_attach, settled};
 use crate::model::{PaneLaunch, Session, StatusPane};
 use crate::shell_dialect::ShellDialect;
@@ -86,6 +87,18 @@ pub struct LaunchSeed {
     /// Keys always take their legacy encodings: `command` attaches to a Windows origin, whose pseudoconsole drops the
     /// others ([`crate::remote::origin::needs_legacy_keys`]).
     pub legacy_keys: bool,
+}
+
+impl LaunchSeed {
+    /// This seed for one more terminal of its pane: a live pane's attach drops the lead variables, so it attaches
+    /// unmanaged and only the attachment the core began reports the pane's role.
+    #[must_use]
+    pub fn unmanaged(&self) -> Self {
+        let lead = [NONCE_VARIABLE, CLAIM_VARIABLE, RECLAIM_VARIABLE];
+        let mut seed = self.clone();
+        seed.env.retain(|(key, _)| !lead.contains(&key.as_str()));
+        seed
+    }
 }
 
 /// The launch-wide inputs a seed is decided against (upstream's `LaunchSeedPolicy`).
@@ -738,5 +751,30 @@ mod tests {
         let seed = resolve_seed_in(&mut restored, StatusPane::Left, &policy(true, &[]), ShellDialect::Cmd);
         assert_eq!(seed.initial_input, Some(PaneInput::Replay(argv(&["vim"]))));
         assert_eq!(seed.command, None);
+    }
+
+    #[test]
+    fn an_unmanaged_seed_drops_only_the_lead_variables() {
+        let pair = |key: &str, value: &str| (key.to_owned(), value.to_owned());
+        let seed = LaunchSeed {
+            env: vec![
+                pair("SHELL", "/bin/sh"),
+                pair(NONCE_VARIABLE, "n1"),
+                pair(CLAIM_VARIABLE, "1"),
+                pair(RECLAIM_VARIABLE, "n0"),
+            ],
+            live: true,
+            command: Some("attach".to_owned()),
+            ..LaunchSeed::default()
+        };
+        let unmanaged = seed.unmanaged();
+        assert_eq!(unmanaged.env, vec![pair("SHELL", "/bin/sh")]);
+        assert_eq!(
+            LaunchSeed {
+                env: unmanaged.env.clone(),
+                ..seed
+            },
+            unmanaged
+        );
     }
 }

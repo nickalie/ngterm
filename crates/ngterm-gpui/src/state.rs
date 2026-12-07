@@ -478,6 +478,12 @@ impl AppState {
         self.settle();
     }
 
+    /// Queues `spawn` as if the core had seeded it, for a test of how the frontend hands grants out.
+    #[cfg(test)]
+    pub(crate) fn queue_spawn(&mut self, spawn: PaneSpawn) {
+        self.seeded.push(spawn);
+    }
+
     /// The panes to spawn now (the GTK build's `spawn_paced_panes`): those seeded at their ask, then the grants of every
     /// dormant session now on screen ([`Core::wake_shown_sessions`]) or woken by a command.
     pub fn take_spawns(&mut self) -> Vec<PaneSpawn> {
