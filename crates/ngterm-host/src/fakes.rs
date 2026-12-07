@@ -917,32 +917,35 @@ pub fn copy_executable(from: &Path, to: &Path) -> io::Result<()> {
     std::fs::copy(from, to).map(drop)
 }
 
-/// Set in the copy of a test binary that [`run_alone`] starts.
+/// Names the test that the copy of a test binary that [`run_alone`] starts runs the body of.
 const RUN_ALONE_ENV: &str = "NGTERM_HOST_RUN_ALONE";
 
 /// Runs `body` in a process of its own: a copy of the running test binary that runs only the calling test, on one
 /// thread. A test that checks when a lock held through a descriptor is released needs it: a fork on a parallel test's
 /// thread copies every descriptor of this process, and its child holds the copy (and a `flock` on its open file
-/// description) until its own exec.
+/// description) until its own exec. A test that installs a process-wide state once (a global subscriber) needs it too.
+///
+/// Returns the exit status, stdout and stderr of the copy, for a test that checks what the body wrote there; `None` in the copy.
 ///
 /// # Panics
 ///
 /// When the copy cannot start, or does not run the calling test (named by its thread, as libtest names it) to a pass.
-pub fn run_alone(body: impl FnOnce()) {
-    if std::env::var_os(RUN_ALONE_ENV).is_some() {
-        body();
-        return;
-    }
+pub fn run_alone(body: impl FnOnce()) -> Option<String> {
     let test = thread::current().name().unwrap_or_default().to_owned();
+    if std::env::var_os(RUN_ALONE_ENV).is_some_and(|marked| marked == test.as_str()) {
+        body();
+        return None;
+    }
     let run = std::env::current_exe().and_then(|binary| {
         Command::new(binary)
             .args([test.as_str(), "--exact", "--test-threads=1", "--nocapture"])
-            .env(RUN_ALONE_ENV, "1")
+            .env(RUN_ALONE_ENV, &test)
             .output()
     });
     let (passed, report) = match run {
         Ok(output) => {
             let stdout = String::from_utf8_lossy(&output.stdout);
+            // libtest passes a filter that matches no test
             let passed = output.status.success() && stdout.contains("test result: ok. 1 passed");
             let stderr = String::from_utf8_lossy(&output.stderr);
             (passed, format!("{}\n{stdout}{stderr}", output.status))
@@ -950,6 +953,7 @@ pub fn run_alone(body: impl FnOnce()) {
         Err(error) => (false, format!("cannot start a copy of the test binary: {error}")),
     };
     assert!(passed, "{test} alone: {report}");
+    Some(report)
 }
 
 #[cfg(test)]
@@ -1178,7 +1182,25 @@ mod tests {
 
     #[test]
     fn a_test_run_alone_runs_its_body_only_in_a_process_of_its_own() {
-        run_alone(|| assert!(std::env::var_os(RUN_ALONE_ENV).is_some()));
+        let output = run_alone(|| {
+            assert!(std::env::var_os(RUN_ALONE_ENV).is_some());
+            println!("the body ran in the copy");
+        });
+        if let Some(output) = output {
+            assert!(output.contains("the body ran in the copy"), "{output}");
+        }
+    }
+
+    #[test]
+    #[should_panic(expected = "no_such_test alone")]
+    fn a_test_run_alone_fails_when_the_copy_runs_no_test() {
+        let caller = thread::Builder::new()
+            .name("no_such_test".into())
+            .spawn(|| run_alone(|| ()))
+            .unwrap();
+        if let Err(panic) = caller.join() {
+            std::panic::resume_unwind(panic);
+        }
     }
 
     #[test]

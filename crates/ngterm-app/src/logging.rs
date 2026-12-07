@@ -406,47 +406,12 @@ mod tests {
         assert_eq!(fs::read_to_string(&rotated).unwrap(), "previous run, past the limit\n");
     }
 
-    /// Names the test a re-run copy of the test binary runs in place of re-running it: see [`in_a_fresh_process`].
-    const FRESH_PROCESS_ENV: &str = "NGTERM_APP_TEST_FRESH_PROCESS";
-
-    /// Runs `body` alone in a fresh copy of the test binary: in the copy [`FRESH_PROCESS_ENV`] names `test` to (its
-    /// full path, `module::tests::name`), it runs `body`; anywhere else it re-runs `test` alone in such a copy and
-    /// asserts the copy passed. A test that needs a lock gone the moment its last handle drops runs this way: the lock
-    /// belongs to the open file description, and a child that another test of this multi-threaded binary spawns holds
-    /// a duplicate of every descriptor from its fork until its exec, so in the shared harness the lock can outlive the
-    /// handles for a moment. In the copy no other test runs, so nothing forks.
-    /// Returns the copy's stdout and stderr, for a test that checks what the body logged there; `None` in the copy.
-    fn in_a_fresh_process(test: &str, body: impl FnOnce()) -> Option<String> {
-        if std::env::var(FRESH_PROCESS_ENV).is_ok_and(|probed| probed == test) {
-            body();
-            return None;
-        }
-        let output = std::process::Command::new(std::env::current_exe().unwrap())
-            .args([test, "--exact", "--test-threads=1", "--nocapture"])
-            .env(FRESH_PROCESS_ENV, test)
-            .output()
-            .unwrap();
-        let stdout = String::from_utf8_lossy(&output.stdout);
-        assert!(
-            output.status.success(),
-            "{test} in a fresh process: {:?}\n{stdout}{}",
-            output.status,
-            String::from_utf8_lossy(&output.stderr)
-        );
-        // the filter matched the test: a mistyped name would pass with no test run
-        assert!(stdout.contains("1 passed"), "{test} did not run:\n{stdout}");
-        Some(format!("{stdout}{}", String::from_utf8_lossy(&output.stderr)))
-    }
-
     /// A second launch, forwarded to the running instance, must not rotate the log that instance is writing, even
     /// once it has grown past the bound; the rotating launch's fresh file is held the same way. In a fresh process, as
     /// the rotation once no instance is left needs the lock released when the last handle drops.
     #[test]
     fn a_log_held_by_a_running_instance_is_never_rotated() {
-        in_a_fresh_process(
-            "logging::tests::a_log_held_by_a_running_instance_is_never_rotated",
-            the_running_instance_keeps_its_log,
-        );
+        ngterm_host::fakes::run_alone(the_running_instance_keeps_its_log);
     }
 
     fn the_running_instance_keeps_its_log() {
@@ -484,10 +449,7 @@ mod tests {
     /// lock released when its handle drops.
     #[test]
     fn a_launch_whose_log_was_rotated_away_leaves_the_fresh_one_in_place() {
-        in_a_fresh_process(
-            "logging::tests::a_launch_whose_log_was_rotated_away_leaves_the_fresh_one_in_place",
-            the_stalled_launch_keeps_off_the_fresh_log,
-        );
+        ngterm_host::fakes::run_alone(the_stalled_launch_keeps_off_the_fresh_log);
     }
 
     fn the_stalled_launch_keeps_off_the_fresh_log() {
@@ -593,10 +555,7 @@ mod tests {
     /// process, as the global subscriber is installed once per process.
     #[test]
     fn init_logs_to_the_state_dirs_file() {
-        in_a_fresh_process(
-            "logging::tests::init_logs_to_the_state_dirs_file",
-            the_installed_subscriber_writes_the_file,
-        );
+        ngterm_host::fakes::run_alone(the_installed_subscriber_writes_the_file);
     }
 
     fn the_installed_subscriber_writes_the_file() {
@@ -620,10 +579,7 @@ mod tests {
     /// `init_logs_to_the_state_dirs_file`.
     #[test]
     fn init_without_a_log_file_logs_to_stderr_and_warns() {
-        let Some(output) = in_a_fresh_process(
-            "logging::tests::init_without_a_log_file_logs_to_stderr_and_warns",
-            the_installed_subscriber_falls_back_to_stderr,
-        ) else {
+        let Some(output) = ngterm_host::fakes::run_alone(the_installed_subscriber_falls_back_to_stderr) else {
             return;
         };
         assert!(
