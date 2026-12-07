@@ -1,5 +1,8 @@
 //! The e2e test's steps, in the order the test runs them.
 
+use std::collections::HashSet;
+use std::sync::Arc;
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::{Duration, Instant};
 
 use ngterm_core::live::support::ATTACH_HOLD;
@@ -23,6 +26,9 @@ const AFTER_RESTART_PRINTED: &str = "after-restart";
 /// The program the pane runs when it is restarted with no command, which the restart runs again.
 const REPLAYED: &str = "cat";
 const REPLAYED_ECHO: &str = "replayed-cat-line";
+/// The line a late restart's new shell runs, and what it prints.
+const LATE: &str = "printf 'late-%s\\n' shell";
+const LATE_PRINTED: &str = "late-shell";
 
 /// How long a client listens for events a step should not have caused.
 const SETTLE: Duration = Duration::from_millis(500);
@@ -204,6 +210,112 @@ pub(crate) fn restart(world: &World, client: &mut Client, session: &str, pane: &
         "a restart moved the session's stream: {:?}",
         &client.seen.connections[connections..]
     );
+}
+
+/// A restart whose new shell starts past the reply's wait (upstream's #1057): the machine's live session server stalls as
+/// the new shell appears, as an overloaded machine's would. The reply says the replacement could not be verified, and
+/// the phone still attaches the new shell by itself once the server answers again, and types into it.
+pub(crate) fn restart_late(world: &World, client: &mut Client, session: &str, pane: &str) {
+    let pidfile = world.work.join("late-restart-shell.pid");
+    type_after_restart(
+        client,
+        session,
+        pane,
+        &format!("sh -c 'echo $PPID > {}'", pidfile.display()),
+    );
+    let shell: u32 = poll("the pane's shell pid", || {
+        std::fs::read_to_string(&pidfile).ok()?.trim().parse().ok()
+    });
+    let server = parent(shell);
+    client.drain();
+    let (exited, attached) = (client.seen.exited, client.seen.attached);
+    let replied = Arc::new(AtomicBool::new(false));
+    let stall = stall_on_new_child(server, Arc::clone(&replied));
+    let reply = world.headless.ctl(&[
+        "session",
+        "restart",
+        "--target",
+        session,
+        "--pane",
+        "left",
+        "--command",
+        LATE,
+    ]);
+    replied.store(true, Ordering::SeqCst);
+    assert!(
+        stall.join().expect("the stall thread"),
+        "the session server started no new shell"
+    );
+    let error = reply.expect_err("a restart past the reply's wait succeeded");
+    assert!(
+        error.trim().starts_with("error: the old shell ended (pid ")
+            && error
+                .trim()
+                .ends_with(") and the replacement was requested but could not be verified in time"),
+        "{error}"
+    );
+    client.wait("the old shell's exit", |seen| seen.exited > exited);
+    client.wait("the pane attached to the late shell", |seen| seen.attached > attached);
+    client.wait_screen(LATE_PRINTED);
+    type_after_restart(client, session, pane, AFTER_RESTART);
+    machine_reads(world, session, AFTER_RESTART_PRINTED, 1);
+}
+
+/// The parent of process `pid`.
+fn parent(pid: u32) -> u32 {
+    let stat = std::fs::read_to_string(format!("/proc/{pid}/stat")).expect("the shell's stat");
+    let after_name = stat.rsplit_once(')').expect("a stat line").1;
+    after_name
+        .split_whitespace()
+        .nth(1)
+        .expect("a parent pid")
+        .parse()
+        .expect("a pid")
+}
+
+/// The children of process `pid`, over all its threads.
+fn children(pid: u32) -> HashSet<u32> {
+    let Ok(tasks) = std::fs::read_dir(format!("/proc/{pid}/task")) else {
+        return HashSet::new();
+    };
+    tasks
+        .flatten()
+        .filter_map(|task| std::fs::read_to_string(task.path().join("children")).ok())
+        .flat_map(|list| {
+            list.split_whitespace()
+                .filter_map(|child| child.parse().ok())
+                .collect::<Vec<u32>>()
+        })
+        .collect()
+}
+
+/// Stops `server` as soon as it starts a process, and continues it a second after `replied`; whether it stopped it.
+fn stall_on_new_child(server: u32, replied: Arc<AtomicBool>) -> std::thread::JoinHandle<bool> {
+    let before = children(server);
+    std::thread::spawn(move || {
+        let deadline = Instant::now() + WAIT;
+        while children(server).is_subset(&before) {
+            if Instant::now() > deadline {
+                return false;
+            }
+            std::thread::sleep(Duration::from_millis(1));
+        }
+        signal(server, "-STOP");
+        while !replied.load(Ordering::SeqCst) && Instant::now() < deadline {
+            std::thread::sleep(Duration::from_millis(50));
+        }
+        std::thread::sleep(Duration::from_secs(1));
+        signal(server, "-CONT");
+        true
+    })
+}
+
+fn signal(pid: u32, which: &str) {
+    let sent = std::process::Command::new("kill")
+        .args([which, &pid.to_string()])
+        .status()
+        .expect("run kill");
+    assert!(sent.success(), "kill {which} {pid}");
 }
 
 /// Restarts the session's left pane (`command`, or the pane's program again) and waits for the phone to see the old
