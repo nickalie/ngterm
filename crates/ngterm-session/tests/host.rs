@@ -913,7 +913,6 @@ fn a_job_whose_name_the_kernel_cut_inside_a_character_is_still_read() -> TestRes
         pid_file.display()
     );
     host.type_input("ngterm-cut", line.as_bytes())?;
-    let job = running_job(&host, shell);
     let deadline = Instant::now() + PATIENCE;
     let pid: i32 = loop {
         if let Some(pid) = std::fs::read_to_string(&pid_file)
@@ -925,6 +924,8 @@ fn a_job_whose_name_the_kernel_cut_inside_a_character_is_still_read() -> TestRes
         assert!(Instant::now() < deadline, "the job never wrote its pid");
         thread::sleep(Duration::from_millis(20));
     };
+    // the job writes its pid after its exec, so its name is already cut
+    let job = running_job(&host, shell);
     let stat = std::fs::read(format!("/proc/{pid}/stat"))?;
     assert!(
         stat.windows(16).any(|name| name == b"(abcdefghijklmn\xc3"),

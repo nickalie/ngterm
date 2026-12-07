@@ -170,50 +170,28 @@ fn an_exit_capture_without_a_live_pane_lists_nothing() {
 #[test]
 fn an_exit_capture_lists_every_process_once_for_all_its_live_panes() {
     let host = Arc::new(SlowListHost::new(Duration::ZERO));
-    let mut fixture = Fixture::new(2);
-    let resources = resources();
-    install(&mut fixture.core, &host, resources.path(), RestoreMode::Live);
-    fixture.core.force_restore_mode(RestoreMode::Live);
-    let table = FakeProcessTable::default();
-    let sessions = fixture.sessions.clone();
-    for (shell, session) in [1000, 2000, 3000].into_iter().zip(&sessions) {
-        let left = fixture.store().session(*session).unwrap().pane_identity;
-        host.inner.set_record(&daemon_name(left), Some(1), Some(shell), None);
-        let member = |pid, ppid| ProcessStat {
-            pid,
-            ppid,
-            pgrp: pid,
-            session: shell,
-        };
-        table.insert(member(shell, 1), Some(&["-zsh"]));
-        table.insert(member(shell + 1, shell), Some(&["claude", "41"]));
-        table.set_terminal_foreground(shell, shell + 1);
-        fixture
-            .store_mut()
-            .and_then(|store| store.session_mut(*session))
-            .unwrap()
-            .pane_slot_mut(StatusPane::Left)
-            .replace(Box::new(FakeSurface::new(uuid_string(left)).with_live_session(true)));
-    }
-    let listings = table.listings();
-    fixture.core.set_process_table(Box::new(table), None);
-    fixture.core.capture_on_exit();
-    for session in &sessions {
-        assert_eq!(captured(&fixture, *session), Some(claude()));
+    let mut panes = three_live_panes(&host, RestoreMode::Live, None);
+    panes.fixture.core.capture_on_exit();
+    for session in &panes.sessions {
+        assert_eq!(captured(&panes.fixture, *session), Some(claude()));
     }
     assert_eq!(
-        listings.get(),
+        panes.listings.get(),
         1,
         "process listings for one capture of three live panes"
     );
 }
 
-/// Three live panes, each running `claude 41` under its daemon's shell; the second's daemon is missing from the
-/// listing, as a lookup miss leaves it.
-fn three_panes_one_unlisted(
-    host: &Arc<SlowListHost>,
-    configured: RestoreMode,
-) -> (Fixture, Vec<Uuid>, tempfile::TempDir) {
+struct LivePanes {
+    fixture: Fixture,
+    sessions: Vec<Uuid>,
+    listings: std::rc::Rc<std::cell::Cell<usize>>,
+    _resources: tempfile::TempDir,
+}
+
+/// Three live panes, each running `claude 41` under its daemon's shell; the `unlisted` one's daemon is missing from
+/// the listing, as a lookup miss leaves it.
+fn three_live_panes(host: &Arc<SlowListHost>, configured: RestoreMode, unlisted: Option<usize>) -> LivePanes {
     let mut fixture = Fixture::new(2);
     let resources = resources();
     install(&mut fixture.core, host, resources.path(), RestoreMode::Live);
@@ -222,7 +200,7 @@ fn three_panes_one_unlisted(
     let sessions = fixture.sessions.clone();
     for (index, (shell, session)) in [1000, 2000, 3000].into_iter().zip(&sessions).enumerate() {
         let left = fixture.store().session(*session).unwrap().pane_identity;
-        if index != 1 {
+        if unlisted != Some(index) {
             host.inner.set_record(&daemon_name(left), Some(1), Some(shell), None);
         }
         let member = |pid, ppid| ProcessStat {
@@ -241,31 +219,45 @@ fn three_panes_one_unlisted(
             .pane_slot_mut(StatusPane::Left)
             .replace(Box::new(FakeSurface::new(uuid_string(left)).with_live_session(true)));
     }
+    let listings = table.listings();
     fixture.core.set_process_table(Box::new(table), None);
-    (fixture, sessions, resources)
+    LivePanes {
+        fixture,
+        sessions,
+        listings,
+        _resources: resources,
+    }
 }
 
 // upstream #1043: one daemon the capture could not read cost every wrapped pane its command
 #[test]
 fn a_live_pane_the_listing_misses_skips_only_its_own_quit_capture() {
     let host = Arc::new(SlowListHost::new(Duration::ZERO));
-    let (mut fixture, sessions, _resources) = three_panes_one_unlisted(&host, RestoreMode::Live);
-    fixture.core.capture_on_exit();
-    let captures: Vec<_> = sessions.iter().map(|session| captured(&fixture, *session)).collect();
+    let mut panes = three_live_panes(&host, RestoreMode::Live, Some(1));
+    panes.fixture.core.capture_on_exit();
+    let captures: Vec<_> = panes
+        .sessions
+        .iter()
+        .map(|session| captured(&panes.fixture, *session))
+        .collect();
     assert_eq!(captures, [Some(claude()), None, Some(claude())]);
 }
 
 #[test]
 fn a_live_pane_the_listing_misses_skips_only_its_own_restore_capture() {
     let host = Arc::new(SlowListHost::new(Duration::ZERO));
-    let (mut fixture, sessions, _resources) = three_panes_one_unlisted(&host, RestoreMode::Rerun);
-    let response = fixture.send(
+    let mut panes = three_live_panes(&host, RestoreMode::Rerun, Some(1));
+    let response = panes.fixture.send(
         ngterm_proto::Command::Restore(ngterm_proto::command::RestoreCmd::Capture),
         None,
         ngterm_proto::Args::default(),
     );
     assert!(response.ok, "{response:?}");
     assert_eq!(response.result.unwrap()["text"], "captured 2 panes");
-    let captures: Vec<_> = sessions.iter().map(|session| captured(&fixture, *session)).collect();
+    let captures: Vec<_> = panes
+        .sessions
+        .iter()
+        .map(|session| captured(&panes.fixture, *session))
+        .collect();
     assert_eq!(captures, [Some(claude()), None, Some(claude())]);
 }

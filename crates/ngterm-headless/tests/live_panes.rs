@@ -109,6 +109,15 @@ impl Fixture {
         Ok(serde_json::from_str(&line)?)
     }
 
+    /// Sends `request` without a wait for its reply; the stream stays open while the caller holds it.
+    fn send(&self, request: &Value) -> TestResult<endpoint::Connection> {
+        let mut stream = endpoint::connect(&self.socket())?;
+        let mut bytes = serde_json::to_vec(request)?;
+        bytes.push(b'\n');
+        stream.write_all(&bytes)?;
+        Ok(stream)
+    }
+
     /// `request`'s result; a refusal fails the test.
     fn ok(&self, request: &Value) -> TestResult<Value> {
         let response = self.control(request)?;
@@ -145,13 +154,32 @@ impl Fixture {
         Ok((id, pid))
     }
 
-    /// The session `id`'s foreground argv in the tree, once there is one.
-    fn foreground(&self, id: &str) -> Vec<String> {
-        eventually(&format!("a foreground for {id}"), || {
-            let tree = self.ok(&json!({"cmd": "tree"})).ok()?;
-            let session = sessions(&tree).into_iter().find(|session| session["id"] == id)?;
-            serde_json::from_value(session["foreground"].clone()).ok()
-        })
+    /// Waits until the session `id`'s foreground argv in the tree is `expected`.
+    fn await_foreground(&self, id: &str, expected: &[String], what: &str) {
+        self.await_foreground_as(id, expected, what, |argv| argv);
+    }
+
+    /// [`Fixture::await_foreground`], each read passed through `shape` first.
+    fn await_foreground_as(
+        &self,
+        id: &str,
+        expected: &[String],
+        what: &str,
+        shape: impl Fn(Vec<String>) -> Vec<String>,
+    ) {
+        let deadline = Instant::now() + PATIENCE;
+        loop {
+            let read = self.ok(&json!({"cmd": "tree"})).ok().and_then(|tree| {
+                let session = sessions(&tree).into_iter().find(|session| session["id"] == id)?;
+                serde_json::from_value::<Vec<String>>(session["foreground"].clone()).ok()
+            });
+            let read = read.map(&shape);
+            if read.as_deref() == Some(expected) {
+                return;
+            }
+            assert!(Instant::now() < deadline, "{what}: the last read was {read:?}");
+            std::thread::sleep(Duration::from_millis(50));
+        }
     }
 
     /// SIGTERM, as the system ends it, and the wait for its exit.
@@ -317,35 +345,43 @@ fn closing_a_session_ends_a_command_program_that_ignores_the_hangup() -> TestRes
 #[test]
 fn a_stopped_session_leaves_another_sessions_program_readable() -> TestResult {
     let mut fixture = Fixture::start()?;
-    let (stopped, _) = fixture.job_session("stopped", 6201)?;
-    let stopped_shell = shell_of(&fixture, &pane_token(&fixture, &stopped)?)?;
+    let created = fixture.ok(&json!({"cmd": "session.new", "args": {"name": "stopped"}}))?;
+    let stopped = created["id"].as_str().ok_or("no session id")?.to_owned();
+    let stopped_shell = eventually("the stopped session's shell", || {
+        shell_of(&fixture, &pane_token(&fixture, &stopped).ok()?).ok()
+    });
     let (running, job) = fixture.job_session("running", 6202)?;
     let program = vec!["sleep".to_owned(), "6202".to_owned()];
     signal(stopped_shell, libc::SIGSTOP);
+    // typed input fills the stopped shell's terminal; its reply may never come
+    let _typing = fixture.send(&json!({"cmd": "session.type", "target": stopped,
+                                       "args": {"text": "x".repeat(64 * 1024)}}))?;
 
-    assert_eq!(fixture.foreground(&running), program, "the tree's foreground");
+    fixture.await_foreground(&running, &program, "the tree's foreground");
 
     let copy = fixture.ok(&json!({"cmd": "session.companion.duplicate", "target": running}))?;
     let copy = copy["id"].as_str().ok_or("no companion id")?.to_owned();
     // the copy runs the program by its resolved path
-    let mut copied = fixture.foreground(&copy);
-    if let Some(name) = copied
-        .first_mut()
-        .and_then(|path| Path::new(path).file_name()?.to_str().map(str::to_owned))
-    {
-        copied[0] = name;
-    }
-    assert_eq!(copied, program, "the companion runs a copy");
+    let by_name = |mut argv: Vec<String>| {
+        if let Some(name) = argv
+            .first()
+            .and_then(|path| Path::new(path).file_name()?.to_str().map(str::to_owned))
+        {
+            argv[0] = name;
+        }
+        argv
+    };
+    fixture.await_foreground_as(&copy, &program, "the companion runs a copy", by_name);
     fixture.ok(&json!({"cmd": "session.close", "target": copy}))?;
+
+    let (closing, closing_job) = fixture.job_session("closing", 6203)?;
+    fixture.ok(&json!({"cmd": "session.close", "target": closing}))?;
+    ended(closing_job);
 
     let restarted = fixture.ok(&json!({"cmd": "session.restart", "target": running, "args": {"pane": "left"}}))?;
     assert_eq!(restarted["restart"]["replayedArgv"], json!(program), "{restarted}");
     ended(job);
-    assert_eq!(
-        fixture.foreground(&running),
-        program,
-        "the restart runs the program again"
-    );
+    fixture.await_foreground(&running, &program, "the restart runs the program again");
 
     fixture.quit()?;
     let saved = fixture.saved_sessions()?;
