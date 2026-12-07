@@ -8,7 +8,6 @@ use std::cell::RefCell;
 use std::collections::BTreeMap;
 use std::io;
 use std::path::Path;
-#[cfg(unix)]
 use std::process::Command;
 use std::rc::Rc;
 use std::sync::atomic::{AtomicU32, Ordering};
@@ -1200,6 +1199,33 @@ mod tests {
             .unwrap();
         if let Err(panic) = caller.join() {
             std::panic::resume_unwind(panic);
+        }
+    }
+
+    #[test]
+    fn a_test_run_alone_starts_a_copy_under_the_marker_of_another_test() {
+        const OTHER: &str = "another_test";
+        let marker = std::env::var_os(RUN_ALONE_ENV);
+        if marker.is_none() {
+            let test = thread::current().name().unwrap().to_owned();
+            let output = Command::new(std::env::current_exe().unwrap())
+                .args([test.as_str(), "--exact", "--test-threads=1", "--nocapture"])
+                .env(RUN_ALONE_ENV, OTHER)
+                .output()
+                .unwrap();
+            let stdout = String::from_utf8_lossy(&output.stdout);
+            assert!(
+                output.status.success() && stdout.contains("test result: ok. 1 passed"),
+                "{}\n{stdout}{}",
+                output.status,
+                String::from_utf8_lossy(&output.stderr)
+            );
+            return;
+        }
+        let output = run_alone(|| println!("the body ran in the copy"));
+        if marker.is_some_and(|marked| marked == OTHER) {
+            let output = output.expect("the body ran in the process of another test's marker");
+            assert!(output.contains("the body ran in the copy"), "{output}");
         }
     }
 
