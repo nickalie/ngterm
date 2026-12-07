@@ -20,6 +20,7 @@ needs_process_table = pytest.mark.skipif(
     sys.platform != "win32" and not Path("/proc/self/exe").exists(),
     reason="the process table is read on Windows and from /proc only",
 )
+posix_sleeper = pytest.mark.skipif(sys.platform == "win32", reason="the sleeper stands in for a POSIX program")
 
 
 def mark_instrumented(program: Path) -> None:
@@ -157,13 +158,37 @@ def test_the_cli_refuses_a_limit_that_is_not_a_number(capsys: pytest.CaptureFixt
     assert "cannot wait for the profile pool's writers" in capsys.readouterr().err
 
 
-@pytest.mark.skipif(sys.platform != "win32", reason="the Windows process table, its image paths and short names")
+def short_form(path: Path) -> Path:
+    import ctypes
+    from ctypes import wintypes
+
+    kernel32 = ctypes.WinDLL("kernel32", use_last_error=True)
+    kernel32.GetShortPathNameW.argtypes = (wintypes.LPCWSTR, wintypes.LPWSTR, wintypes.DWORD)
+    kernel32.GetShortPathNameW.restype = wintypes.DWORD
+    size = kernel32.GetShortPathNameW(str(path), None, 0)
+    if not size:
+        raise ctypes.WinError(ctypes.get_last_error())
+    short = ctypes.create_unicode_buffer(size)
+    if not kernel32.GetShortPathNameW(str(path), short, size):
+        raise ctypes.WinError(ctypes.get_last_error())
+    return Path(short.value)
+
+
+@pytest.mark.skipif(sys.platform != "win32", reason="the Windows process table and its image paths")
+@pytest.mark.parametrize("form", ["long", "short"])
 def test_a_running_build_program_under_a_windows_root_is_waited_for_until_it_ends(
-    tmp_path: Path, started: list[subprocess.Popen[bytes]]
+    form: str, tmp_path: Path, started: list[subprocess.Popen[bytes]]
 ) -> None:
-    """A real console program as ngtermctl.exe under the run's root, which on a runner is in %TEMP% (`RUNNER~1`)."""
+    """A real console program as ngtermctl.exe under the run's root, which can be given in 8.3 form, as %TEMP% is
+    under a user name longer than eight characters (`RUNNER~1`)."""
+    if form == "short":
+        root = short_form(tmp_path)
+        if root == tmp_path:
+            pytest.skip("this volume makes no 8.3 names")
+    else:
+        root = tmp_path
     base = Path(sys.base_prefix)
-    install = tmp_path / "install"
+    install = root / "install"
     install.mkdir()
     writer = install / "ngtermctl.exe"
     shutil.copy2(base / "python.exe", writer)
@@ -177,15 +202,16 @@ def test_a_running_build_program_under_a_windows_root_is_waited_for_until_it_end
             env={**os.environ, "PYTHONHOME": str(base)},
         )
     )
-    left = llvm_profiles.wait_for_writers(0.5, [tmp_path])
+    left = llvm_profiles.wait_for_writers(0.5, [root])
     assert started[0].poll() is None, "the writer did not start"
     assert [pid for pid, _ in left] == [started[0].pid], left
     assert Path(left[0][1]).samefile(writer)
     started[0].kill()
     started[0].wait()
-    assert llvm_profiles.wait_for_writers(10, [tmp_path]) == []
+    assert llvm_profiles.wait_for_writers(10, [root]) == []
 
 
+@posix_sleeper
 def test_the_sleeper_falls_back_to_the_interpreter(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.setattr(shutil, "which", lambda name: None)
     command = install_sleeper(tmp_path / "ngtermctl")
@@ -193,6 +219,7 @@ def test_the_sleeper_falls_back_to_the_interpreter(tmp_path: Path, monkeypatch: 
     assert subprocess.run([*command, "0"], capture_output=True, check=False).returncode == 0
 
 
+@posix_sleeper
 def test_the_sleeper_refuses_a_box_where_nothing_sleeps_under_its_name(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
