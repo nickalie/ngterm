@@ -1,6 +1,7 @@
 //! In-memory fakes of the host traits, for tests that run the core or the control server without a window, a
 //! terminal or a daemon. Each records what was asked of it so a test can assert on it afterwards. Beside them,
-//! [`write_executable`] writes a script a test runs and [`copy_executable`] copies a binary it runs.
+//! [`write_executable`] writes a script a test runs, [`copy_executable`] copies a binary it runs and [`run_alone`] runs a
+//! test's body in a process of its own.
 
 use std::any::Any;
 use std::cell::RefCell;
@@ -916,6 +917,41 @@ pub fn copy_executable(from: &Path, to: &Path) -> io::Result<()> {
     std::fs::copy(from, to).map(drop)
 }
 
+/// Set in the copy of a test binary that [`run_alone`] starts.
+const RUN_ALONE_ENV: &str = "NGTERM_HOST_RUN_ALONE";
+
+/// Runs `body` in a process of its own: a copy of the running test binary that runs only the calling test, on one
+/// thread. A test that checks when a lock held through a descriptor is released needs it: a fork on a parallel test's
+/// thread copies every descriptor of this process, and its child holds the copy (and a `flock` on its open file
+/// description) until its own exec.
+///
+/// # Panics
+///
+/// When the copy cannot start, or does not run the calling test (named by its thread, as libtest names it) to a pass.
+pub fn run_alone(body: impl FnOnce()) {
+    if std::env::var_os(RUN_ALONE_ENV).is_some() {
+        body();
+        return;
+    }
+    let test = thread::current().name().unwrap_or_default().to_owned();
+    let run = std::env::current_exe().and_then(|binary| {
+        Command::new(binary)
+            .args([test.as_str(), "--exact", "--test-threads=1", "--nocapture"])
+            .env(RUN_ALONE_ENV, "1")
+            .output()
+    });
+    let (passed, report) = match run {
+        Ok(output) => {
+            let stdout = String::from_utf8_lossy(&output.stdout);
+            let passed = output.status.success() && stdout.contains("test result: ok. 1 passed");
+            let stderr = String::from_utf8_lossy(&output.stderr);
+            (passed, format!("{}\n{stdout}{stderr}", output.status))
+        }
+        Err(error) => (false, format!("cannot start a copy of the test binary: {error}")),
+    };
+    assert!(passed, "{test} alone: {report}");
+}
+
 #[cfg(test)]
 mod tests {
     use std::sync::Arc;
@@ -1138,6 +1174,17 @@ mod tests {
         assert!(!launcher.finish(pid, exit));
         assert_eq!(rx.try_recv(), Ok(3));
         assert!(launcher.running().is_empty());
+    }
+
+    #[test]
+    fn a_test_run_alone_runs_its_body_only_in_a_process_of_its_own() {
+        run_alone(|| assert!(std::env::var_os(RUN_ALONE_ENV).is_some()));
+    }
+
+    #[test]
+    #[should_panic(expected = "a_test_run_alone_fails_when_its_body_fails alone")]
+    fn a_test_run_alone_fails_when_its_body_fails() {
+        run_alone(|| panic!("the body failed"));
     }
 
     #[cfg(unix)]

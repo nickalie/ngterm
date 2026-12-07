@@ -191,6 +191,10 @@ mod tests {
 
     #[test]
     fn runtime_lock_is_read_only_and_stops_at_the_workers_exec_boundary() {
+        ngterm_host::fakes::run_alone(launch_a_worker_with_the_runtime_lock);
+    }
+
+    fn launch_a_worker_with_the_runtime_lock() {
         use std::os::unix::process::CommandExt as _;
         let root = tempfile::tempdir().unwrap();
         let path = root.path().join(".in-use");

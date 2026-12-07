@@ -1191,21 +1191,24 @@ mod tests {
 
     #[test]
     fn runtime_worker_launch_holds_the_shared_lock_until_the_child_exits() {
-        let root = tempfile::tempdir().unwrap();
-        let path = root.path().join(".in-use");
-        std::fs::File::create_new(&path).unwrap();
-        let image = open_worker(std::path::Path::new("/bin/sleep")).unwrap();
-        let mut command =
-            locked_worker_command(image.as_raw_fd(), &crate::EngineSource::Runtime(root.path().to_owned())).unwrap();
-        command.arg("30");
-        let (mut child, socket) = spawn(command, Some(image.as_raw_fd())).unwrap();
-        let other = std::fs::File::open(path).unwrap();
-        let busy = other.try_lock().is_err();
-        child.kill().unwrap();
-        child.wait().unwrap();
-        drop(socket);
-        assert!(busy, "the command used by Client::start must lock the runtime");
-        assert!(other.try_lock().is_ok());
+        ngterm_host::fakes::run_alone(|| {
+            let root = tempfile::tempdir().unwrap();
+            let path = root.path().join(".in-use");
+            std::fs::File::create_new(&path).unwrap();
+            let image = open_worker(std::path::Path::new("/bin/sleep")).unwrap();
+            let mut command =
+                locked_worker_command(image.as_raw_fd(), &crate::EngineSource::Runtime(root.path().to_owned()))
+                    .unwrap();
+            command.arg("30");
+            let (mut child, socket) = spawn(command, Some(image.as_raw_fd())).unwrap();
+            let other = std::fs::File::open(path).unwrap();
+            let busy = other.try_lock().is_err();
+            child.kill().unwrap();
+            child.wait().unwrap();
+            drop(socket);
+            assert!(busy, "the command used by Client::start must lock the runtime");
+            assert!(other.try_lock().is_ok());
+        });
     }
 
     #[test]

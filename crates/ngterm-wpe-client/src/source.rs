@@ -90,22 +90,24 @@ mod lock_tests {
 
     #[test]
     fn worker_inherits_shared_lock_until_it_exits() {
-        let root = tempfile::tempdir().unwrap();
-        let path = root.path().join(".in-use");
-        File::create_new(&path).unwrap();
-        let mut command = Command::new("/bin/cat");
-        command.env_clear().stdin(Stdio::piped()).stdout(Stdio::null());
-        EngineSource::Runtime(root.path().to_owned())
-            .lock_runtime(&mut command)
-            .unwrap();
-        let mut child = command.spawn().unwrap();
-        drop(command); // the parent no longer owns any handle of the shared lock
-        let other = File::options().read(true).write(true).open(path).unwrap();
-        let busy = other.try_lock().is_err();
-        drop(child.stdin.take());
-        assert!(child.wait().unwrap().success());
-        assert!(busy, "the exec'd worker must hold the runtime's shared flock");
-        assert!(other.try_lock().is_ok());
+        ngterm_host::fakes::run_alone(|| {
+            let root = tempfile::tempdir().unwrap();
+            let path = root.path().join(".in-use");
+            File::create_new(&path).unwrap();
+            let mut command = Command::new("/bin/cat");
+            command.env_clear().stdin(Stdio::piped()).stdout(Stdio::null());
+            EngineSource::Runtime(root.path().to_owned())
+                .lock_runtime(&mut command)
+                .unwrap();
+            let mut child = command.spawn().unwrap();
+            drop(command); // the parent no longer owns any handle of the shared lock
+            let other = File::options().read(true).write(true).open(path).unwrap();
+            let busy = other.try_lock().is_err();
+            drop(child.stdin.take());
+            assert!(child.wait().unwrap().success());
+            assert!(busy, "the exec'd worker must hold the runtime's shared flock");
+            assert!(other.try_lock().is_ok());
+        });
     }
 
     #[test]

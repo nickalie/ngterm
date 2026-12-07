@@ -453,22 +453,24 @@ mod tests {
 
     #[test]
     fn sending_excess_descriptors_and_using_a_closed_peer_return_errors() {
-        let (ours, theirs) = pair();
-        let packet = Packet {
-            fds: (0..=MAX_BODY_FDS)
-                .map(|_| OwnedFd::from(tempfile::tempfile().unwrap()))
-                .collect(),
-            ..Packet::default()
-        };
-        assert_eq!(
-            send(ours.as_fd(), &packet).unwrap_err().to_string(),
-            "a broken packet: 5 descriptors in one body"
-        );
-        drop(theirs);
-        let WireError::Io(error) = send(ours.as_fd(), &Packet::default()).unwrap_err() else {
-            panic!("socket error")
-        };
-        assert_eq!(error.kind(), std::io::ErrorKind::BrokenPipe);
+        ngterm_host::fakes::run_alone(|| {
+            let (ours, theirs) = pair();
+            let packet = Packet {
+                fds: (0..=MAX_BODY_FDS)
+                    .map(|_| OwnedFd::from(tempfile::tempfile().unwrap()))
+                    .collect(),
+                ..Packet::default()
+            };
+            assert_eq!(
+                send(ours.as_fd(), &packet).unwrap_err().to_string(),
+                "a broken packet: 5 descriptors in one body"
+            );
+            drop(theirs);
+            let WireError::Io(error) = send(ours.as_fd(), &Packet::default()).unwrap_err() else {
+                panic!("socket error")
+            };
+            assert_eq!(error.kind(), std::io::ErrorKind::BrokenPipe);
+        });
     }
 
     #[test]
