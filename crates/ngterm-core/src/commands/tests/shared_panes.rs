@@ -300,3 +300,51 @@ fn a_hard_close_keeps_the_lead_of_a_pane_another_window_still_holds() {
     assert_eq!(live.core().pane_lead(&token), lead);
     assert!(live.host.kills().is_empty());
 }
+
+#[test]
+fn a_finalize_mark_lasts_one_commit_even_for_a_held_pane() {
+    let mut shared = Shared::new();
+    let (window, other, session, pane) = (shared.window, shared.other, shared.session, shared.panes[0]);
+    shared.core.note_already_finalized(pane);
+    shared.store(window).close_session(session);
+    let _ = shared.core.commit();
+
+    shared.store(other).close_session(session);
+    let _ = shared.core.commit();
+
+    assert_eq!(shared.killed(), Shared::daemons(&shared.panes));
+}
+
+#[test]
+fn a_removed_window_whose_file_stays_holds_nothing() {
+    for closed_first in [false, true] {
+        let mut shared = Shared::new();
+        let window = shared.window;
+        let own_panes: Vec<Uuid> = shared
+            .core
+            .library()
+            .store(window)
+            .unwrap()
+            .sessions()
+            .flat_map(Session::locally_managed_pane_identities)
+            .collect();
+        if closed_first {
+            shared.core.close_window(window);
+            let _ = shared.core.commit();
+        }
+        let path = shared.core.persistence.as_ref().unwrap().window_path(window);
+        if !closed_first {
+            assert!(shared.core.save_window_checked(window));
+        }
+        let saved = std::fs::read(&path).unwrap();
+
+        shared.core.remove_window(window);
+        std::fs::write(&path, saved).unwrap();
+        let _ = shared.core.commit();
+
+        let other_holds = Shared::daemons(&shared.panes);
+        let ended: HashSet<String> = Shared::daemons(&own_panes).difference(&other_holds).cloned().collect();
+        assert!(!ended.is_empty());
+        assert_eq!(shared.killed(), ended, "closed first: {closed_first}");
+    }
+}

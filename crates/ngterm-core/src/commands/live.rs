@@ -245,6 +245,11 @@ impl Core {
         if panes.is_empty() {
             return;
         }
+        let finalized: HashSet<Uuid> = panes
+            .iter()
+            .copied()
+            .filter(|pane| self.live.already_finalized.remove(pane))
+            .collect();
         let held = self.held_panes();
         panes.retain(|pane| !held.panes.contains(pane));
         if panes.is_empty() {
@@ -256,7 +261,7 @@ impl Core {
         }
         let names: Vec<String> = panes
             .into_iter()
-            .filter(|pane| !self.live.already_finalized.remove(pane))
+            .filter(|pane| !finalized.contains(pane))
             .map(daemon_name)
             .collect();
         self.live.leaders.borrow_mut().note_lifecycle_change();

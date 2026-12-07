@@ -79,6 +79,8 @@ pub struct LibraryPersistence {
     /// The windows whose only launch write is the rewrite after a failed capture strip, which upstream does not make
     /// (it just disarms), so it marks nothing; empty outside [`Self::bootstrap`].
     launch_unchecked: HashSet<Uuid>,
+    /// The windows removed for good: a file whose best-effort delete failed is not a stray that still holds panes.
+    removed: HashSet<Uuid>,
     /// The live debounced write of each window, by token.
     pending: HashMap<Uuid, u64>,
     next_token: u64,
@@ -95,6 +97,7 @@ impl LibraryPersistence {
             index_unsaved: false,
             snapshot_unsaved: HashSet::new(),
             launch_unchecked: HashSet::new(),
+            removed: HashSet::new(),
             pending: HashMap::new(),
             next_token: 0,
             #[cfg(test)]
@@ -165,7 +168,7 @@ impl LibraryPersistence {
 
     /// The window files on disk the index does not list, sorted by id: a stale index hides a surviving window's file,
     /// whose panes would otherwise read as unclaimed. `None` when the directory itself cannot be read, which is not
-    /// the answer "none". A missing directory holds none.
+    /// the answer "none". A missing directory holds none, and a removed window's leftover file is none.
     #[must_use]
     pub fn stray_window_ids(&self, indexed: &std::collections::HashSet<Uuid>) -> Option<Vec<Uuid>> {
         let entries = match fs::read_dir(self.windows_directory()) {
@@ -182,7 +185,7 @@ impl LibraryPersistence {
                 }
                 parse_uuid_string(path.file_stem()?.to_str()?)
             })
-            .filter(|id| !indexed.contains(id))
+            .filter(|id| !indexed.contains(id) && !self.removed.contains(id))
             .collect();
         strays.sort_by_key(|id| uuid_string(*id));
         Some(strays)
@@ -651,6 +654,7 @@ impl LibraryPersistence {
             }
         }
         library.remove_window(id);
+        self.removed.insert(id);
         // best effort: a window that never wrote its file has nothing to remove
         let _ = fs::remove_file(self.window_path(id));
         let _ = fs::remove_file(self.remote_view_path(id));
