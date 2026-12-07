@@ -101,7 +101,7 @@ pub(crate) struct Follow {
     session: Uuid,
     token: String,
     daemon: String,
-    /// The pane's parent respawns when the follow began: another one replaced the shell the restart started.
+    /// The pane's parent respawns at the restart's launch: another one replaced the shell the restart started.
     respawns: u64,
     answer: Arc<Mutex<Option<FollowEnd>>>,
     stop: Arc<AtomicBool>,
