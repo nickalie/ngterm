@@ -55,6 +55,8 @@ def test_a_split_hidden_across_a_relaunch_takes_mail(launch):
 @pytest.mark.covers("session.text", "session.type", "session.restart", "font.inc", "session.lead")
 def test_a_split_hidden_across_a_relaunch_is_not_realized(launch):
     ctl, sid, split = _relaunched_with_hidden_split(launch)
+    address = f"{sid}:{split}"
+    assert assert_ok(ctl.request("msg.send", body="still here", recipients=[address]))["delivered"] == [address]
     refused = "session not realized"
     assert_error(ctl.request("session.text", sid, paneID=split), refused)
     assert_error(ctl.request("session.text", sid, pane="right"), refused)
@@ -63,9 +65,8 @@ def test_a_split_hidden_across_a_relaunch_is_not_realized(launch):
     assert_error(ctl.request("font.inc", sid, pane="right"), refused)
     assert_error(ctl.request("session.lead", sid, pane="right"), refused)
     assert not find_session(ctl.tree(), sid).get(MOUNTED_FIELD["right"]), "nothing started the split"
-    address = f"{sid}:{split}"
-    receipt = assert_ok(ctl.request("msg.send", body="still here", recipients=[address]))
-    assert receipt["delivered"] == [address], "the refused restart killed nothing"
+    assert _surface(ctl.tree(), sid, "right")["pendingMessages"] == 1, "the refused restart replaced nothing"
+    assert len(assert_ok(ctl.request("msg.read", identity=address))["messages"]) == 1
     plain = assert_ok(ctl.request("session.new"))["id"]
     ctl.wait_mounted(plain, "left")
     assert_error(ctl.request("session.text", plain, pane="right"), "session has no split pane")
@@ -124,7 +125,7 @@ def test_killing_a_split_hidden_across_a_relaunch_drops_its_mail_and_the_primary
     address = f"{sid}:{split}"
     assert assert_ok(ctl.request("msg.send", body="dropped", recipients=[address]))["delivered"] == [address]
     assert _surface(ctl.tree(), sid, "right")["pendingMessages"] == 1
-    assert_ok(ctl.request("live.kill", sid, pane="right", force=True))
+    assert_ok(ctl.request(ctl.vocabulary.command("live.kill"), sid, pane="right", force=True))
     wait_until(lambda: not _surface(ctl.tree(), sid, "right").get("pendingMessages"))
     assert_error(ctl.request("msg.read", identity=address), f"pane {split} is not a live pane of session {sid}")
     assert_ok(ctl.request("session.type", sid, text="exit\n"))
