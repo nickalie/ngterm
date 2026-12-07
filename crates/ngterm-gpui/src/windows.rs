@@ -317,8 +317,8 @@ impl Windows {
     /// restarts replace the terminal there; another window's terminal still waiting takes the grant as a lead mirror
     /// ([`LaunchSeed::mirrored`](ngterm_core::restore::spawn_plan::LaunchSeed::mirrored)): a live pane's terminals
     /// are all clients of its daemon, and only the one under the core's attachment reports the pane's role, which
-    /// covers the mirror too. A terminal of the pane that runs already in another window is a mirror from then on, so it
-    /// attaches again when the window that took the grant goes. Of two grants of one pane the later holds the attachment
+    /// covers the mirror too. Every other terminal of the pane, the taker's too when it is not the holder's, is a mirror
+    /// from then on ([`mark_mirrors`]), so the holder's attaches again under the core's attachment. Of two grants of one pane the later holds the attachment
     /// the core began last, so the earlier is dropped.
     fn launch(&self, state: &mut AppState, cx: &App) {
         let mut grants = state.take_spawns();
@@ -345,7 +345,7 @@ impl Windows {
                 continue;
             };
             if mirror.seed.mirror {
-                mark_mirrors(&decks, taker, &grant);
+                mark_mirrors(&decks, taker, holder, &grant);
             }
         }
     }
@@ -389,13 +389,18 @@ impl Windows {
         }
     }
 
-    /// A lead mirror in the window that now holds its session (the holder's terminal went with its window or its
-    /// session there; [`WindowLibrary::window_holding_session`](ngterm_core::model::WindowLibrary::window_holding_session)) attaches again under an attachment the core begins, so the pane's role reaches the core again.
+    /// A lead mirror in the window that now holds its session in its tree (the holder's terminal went with its window or
+    /// its session there, or took no grant;
+    /// [`WindowLibrary::window_holding_session`](ngterm_core::model::WindowLibrary::window_holding_session)) attaches
+    /// again under an attachment the core begins, so the pane's role reaches the core again. A holder whose session is
+    /// in a pending close waits, as the replacement could reach no page there.
     fn reseat_mirrors(&self, core: &mut Core, cx: &App) {
         for (id, ui) in &self.shown {
             for (session, pane) in ui.deck.read(cx).lead_mirrors() {
                 // a refused reseat stays a mirror, tried again on the next sync
-                if core.library().window_holding_session(session) == Some(*id)
+                let library = core.library();
+                if library.window_holding_session(session) == Some(*id)
+                    && library.window_id_for_session(session) == Some(*id)
                     && core.reseat_lead_mirror(session, pane.token())
                 {
                     pane.shared().set_lead_mirror(false);
@@ -508,10 +513,12 @@ impl Windows {
     }
 }
 
-/// Marks `grant`'s pane a lead mirror in every deck but `taker`'s: a terminal of it that ran already (one reseated while
-/// the holder was closed) left the core's attachment.
-fn mark_mirrors(decks: &[(Uuid, &Deck)], taker: Uuid, grant: &PaneSpawn) {
-    for (_, deck) in decks.iter().filter(|(id, _)| *id != taker) {
+/// Marks `grant`'s pane a lead mirror in every deck but the holder's when the holder took the grant: a terminal of it
+/// that ran already left the core's attachment. A taker that is not the holder is a mirror too, as the holder's terminal
+/// that runs already attaches again under the core's attachment, and the taker then holds a nonce the core does not read.
+fn mark_mirrors(decks: &[(Uuid, &Deck)], taker: Uuid, holder: Option<Uuid>, grant: &PaneSpawn) {
+    let reads = |id: Uuid| id == taker && holder == Some(taker);
+    for (_, deck) in decks.iter().filter(|(id, _)| !reads(*id)) {
         if let Some(pane) = deck.terminal(grant.session, &grant.token) {
             pane.shared().set_lead_mirror(true);
         }
@@ -996,6 +1003,98 @@ mod tests {
         assert_eq!(nonces.len(), 5, "the mirror attached again: {nonces:?}");
         assert!(nonces[4].is_some() && !claims(&pane)[4]);
         assert_eq!(mirrors(&pane, cx), [false]);
+        cx.update(|cx| pane.windows.teardown_all(cx));
+    }
+
+    /// The open window that holds the pane's session, and a snapshot of its store.
+    fn holder_snapshot(pane: &SharedPane) -> (Uuid, ngterm_core::persist::Snapshot) {
+        let holder = pane.state.core.library().window_holding_session(pane.session).unwrap();
+        let store = pane.state.core.library().store(holder).unwrap();
+        (holder, store.snapshot_with_leads(&std::collections::HashMap::new()))
+    }
+
+    /// Whether the core reads the role the launch `nonce` ran under reports.
+    fn reads(pane: &mut SharedPane, nonce: &str) -> bool {
+        let report = ngterm_core::PaneReport::Title(format!("ngterm-live-role;{nonce}:follower:1"));
+        pane.state.core.report_pane(pane.session, &pane.token, &report)
+    }
+
+    /// A window after the holder's opens again while the holder's terminal runs, and takes the pane's next grant: the
+    /// holder's terminal attaches again under the core's attachment, the reopened one is a lead mirror, and it attaches
+    /// again once the holder's window closes.
+    #[gpui_kit::test]
+    fn a_window_reopened_after_the_holder_mirrors_the_holder_s_terminal(cx: &mut gpui_kit::TestAppContext) {
+        let (mut pane, _resources) = running_live_pane(cx);
+        let (holder, snapshot) = holder_snapshot(&pane);
+        let other = *pane.windows.shown.keys().find(|id| **id != holder).unwrap();
+        pane.state.core.close_window(other);
+        sync_parked(&mut pane, cx);
+        let mut store = pane.state.core.library().blank_store();
+        store.restore(&snapshot, false);
+        pane.state.core.library_mut().open_window(other, store);
+        sync_parked(&mut pane, cx);
+        assert_eq!(
+            pane.state.core.library().window_holding_session(pane.session),
+            Some(holder)
+        );
+
+        pane.state.pane_spawn_ready(pane.session, &pane.token);
+        sync_parked(&mut pane, cx);
+        sync_parked(&mut pane, cx);
+        let nonces = nonces(&pane);
+        assert_eq!(nonces.len(), 4, "the holder's terminal attached again: {nonces:?}");
+        assert!(!claims(&pane)[3]);
+        assert_eq!(mirrors(&pane, cx), [false, true]);
+        let (taken, reseated) = (nonces[2].clone().unwrap(), nonces[3].clone().unwrap());
+        assert!(!reads(&mut pane, &taken), "the reopened window's grant is not read");
+        assert!(reads(&mut pane, &reseated));
+
+        pane.state.core.close_window(holder);
+        sync_parked(&mut pane, cx);
+        let nonces = self::nonces(&pane);
+        assert_eq!(
+            nonces.len(),
+            5,
+            "the reopened window's mirror attached again: {nonces:?}"
+        );
+        assert!(reads(&mut pane, nonces[4].as_deref().unwrap()));
+        assert_eq!(mirrors(&pane, cx), [false]);
+        cx.update(|cx| pane.windows.teardown_all(cx));
+    }
+
+    /// Of three windows that show the pane, the second holds the session only in a pending close once the holder's
+    /// window closes, while the third has it in its tree: the second's mirror waits for the undo, and then attaches
+    /// again there.
+    #[gpui_kit::test]
+    fn a_mirror_in_a_pending_close_waits_while_a_later_window_shows_the_session(cx: &mut gpui_kit::TestAppContext) {
+        let (mut pane, _resources) = running_live_pane(cx);
+        let (holder, snapshot) = holder_snapshot(&pane);
+        let other = *pane.windows.shown.keys().find(|id| **id != holder).unwrap();
+        let third = pane.state.core.library_mut().new_window(Some("third"));
+        store(&mut pane, third).restore(&snapshot, false);
+        sync_parked(&mut pane, cx);
+        pane.state.pane_spawn_ready(pane.session, &pane.token);
+        sync_parked(&mut pane, cx);
+        sync_parked(&mut pane, cx);
+        assert_eq!(mirrors(&pane, cx), [false, true, true]);
+        let session = pane.session;
+        assert!(store(&mut pane, other).soft_close_session(session));
+
+        pane.state.core.close_window(holder);
+        sync_parked(&mut pane, cx);
+        assert_eq!(pane.state.core.library().window_holding_session(session), Some(other));
+        let before = nonces(&pane).len();
+
+        assert!(store(&mut pane, other).undo_pending_close(None));
+        sync_parked(&mut pane, cx);
+        let nonces = nonces(&pane);
+        assert_eq!(
+            nonces.len(),
+            before + 1,
+            "the mirror attached again after the undo: {nonces:?}"
+        );
+        assert!(reads(&mut pane, nonces[before].as_deref().unwrap()));
+        assert_eq!(mirrors(&pane, cx), [false, true]);
         cx.update(|cx| pane.windows.teardown_all(cx));
     }
 
