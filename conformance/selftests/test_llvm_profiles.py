@@ -10,19 +10,30 @@ from pathlib import Path
 
 import pytest
 
+import sleeper
+from sleeper import install_sleeper
+
 from agterm_conformance import llvm_profiles
 
 needs_proc = pytest.mark.skipif(not Path("/proc/self/exe").exists(), reason="the writer is an ELF copy, read in /proc")
+needs_process_table = pytest.mark.skipif(
+    sys.platform != "win32" and not Path("/proc/self/exe").exists(),
+    reason="the process table is read on Windows and from /proc only",
+)
 
 
-def instrumented_copy(directory: Path, name: str) -> Path:
-    """A real program (`sleep`) under one of the build's names, with the profile runtime's marker after its code."""
-    directory.mkdir(parents=True, exist_ok=True)
-    copy = directory / name
-    shutil.copy2(shutil.which("sleep") or "/bin/sleep", copy)
-    with open(copy, "ab") as sink:
+def mark_instrumented(program: Path) -> None:
+    with open(program, "ab") as sink:
         sink.write(b"\n" + llvm_profiles.RUNTIME_MARKER + b"\n")
-    return copy
+
+
+def instrumented_copy(directory: Path, name: str) -> list[str]:
+    """The command of a real program that sleeps under one of the build's names, with the profile runtime's marker
+    after its code; the seconds come last."""
+    directory.mkdir(parents=True, exist_ok=True)
+    command = install_sleeper(directory / name)
+    mark_instrumented(directory / name)
+    return command
 
 
 @pytest.fixture
@@ -34,6 +45,7 @@ def started() -> Iterator[list[subprocess.Popen[bytes]]]:
         process.wait()
 
 
+@needs_process_table
 def test_the_process_table_holds_this_process_with_its_executable() -> None:
     images = dict(llvm_profiles.running_images())
     assert Path(images[os.getpid()]).name.lower().startswith("python"), images.get(os.getpid())
@@ -62,8 +74,7 @@ def test_a_writer_whose_executable_cannot_be_read_counts_as_one() -> None:
     assert llvm_profiles.profile_writers(gone, ["/gone"], instrumented=unreadable) == gone
 
 
-def test_the_wait_returns_once_the_last_writer_ends(monkeypatch: pytest.MonkeyPatch) -> None:
-    monkeypatch.setattr(llvm_profiles, "is_instrumented", lambda path: True)
+def test_the_wait_returns_once_the_last_writer_ends() -> None:
     tables = [[(5, "/stage/ngterm")], [(5, "/stage/ngterm")], []]
     now = [0.0]
     slept: list[float] = []
@@ -73,21 +84,30 @@ def test_the_wait_returns_once_the_last_writer_ends(monkeypatch: pytest.MonkeyPa
         now[0] += seconds
 
     left = llvm_profiles.wait_for_writers(
-        60, ["/stage"], images=lambda: tables.pop(0), clock=lambda: now[0], sleep=sleep
+        60,
+        ["/stage"],
+        images=lambda: tables.pop(0),
+        instrumented=lambda path: True,
+        clock=lambda: now[0],
+        sleep=sleep,
     )
     assert left == []
     assert slept == [llvm_profiles.WRITER_POLL_SECONDS] * 2
 
 
-def test_the_wait_names_the_writers_still_running_at_its_limit(monkeypatch: pytest.MonkeyPatch) -> None:
-    monkeypatch.setattr(llvm_profiles, "is_instrumented", lambda path: True)
+def test_the_wait_names_the_writers_still_running_at_its_limit() -> None:
     now = [0.0]
 
     def sleep(seconds: float) -> None:
         now[0] += seconds
 
     left = llvm_profiles.wait_for_writers(
-        1, ["/stage"], images=lambda: [(9, "/stage/ngtermctl")], clock=lambda: now[0], sleep=sleep
+        1,
+        ["/stage"],
+        images=lambda: [(9, "/stage/ngtermctl")],
+        instrumented=lambda path: True,
+        clock=lambda: now[0],
+        sleep=sleep,
     )
     assert left == [(9, "/stage/ngtermctl")]
     assert now[0] >= 1
@@ -100,17 +120,16 @@ def test_a_running_instrumented_copy_is_waited_for_and_a_plain_one_is_not(
     writer = instrumented_copy(tmp_path / "install", "ngterm-session")
     plain = tmp_path / "release" / "ngtermctl"
     plain.parent.mkdir()
-    shutil.copy2(shutil.which("sleep") or "/bin/sleep", plain)
-    started.append(subprocess.Popen([writer, "30"]))
-    started.append(subprocess.Popen([plain, "30"]))
+    started.append(subprocess.Popen([*writer, "30"]))
+    started.append(subprocess.Popen([*install_sleeper(plain), "30"]))
     left = llvm_profiles.wait_for_writers(0.5, [tmp_path])
-    assert [(pid, Path(image)) for pid, image in left] == [(started[0].pid, writer)]
+    assert [(pid, image) for pid, image in left] == [(started[0].pid, writer[0])]
 
 
 @needs_proc
 def test_the_wait_ends_when_the_writer_exits(tmp_path: Path, started: list[subprocess.Popen[bytes]]) -> None:
     writer = instrumented_copy(tmp_path / "install", "ngtermctl")
-    started.append(subprocess.Popen([writer, "1"]))
+    started.append(subprocess.Popen([*writer, "1"]))
     assert llvm_profiles.wait_for_writers(30, [tmp_path]) == []
     # the wait itself reaps nothing: the writer ended by itself, with its own exit
     assert started[0].wait(timeout=5) == 0
@@ -119,7 +138,7 @@ def test_the_wait_ends_when_the_writer_exits(tmp_path: Path, started: list[subpr
 @needs_proc
 def test_the_cli_fails_naming_a_writer_still_running(tmp_path: Path, started: list[subprocess.Popen[bytes]]) -> None:
     writer = instrumented_copy(tmp_path / "install", "ngtermctl")
-    started.append(subprocess.Popen([writer, "30"]))
+    started.append(subprocess.Popen([*writer, "30"]))
     stuck = subprocess.run(
         [sys.executable, "-m", "agterm_conformance.llvm_profiles", "--wait-writers", "0.5", str(tmp_path)],
         capture_output=True, text=True, timeout=60, check=False,
@@ -130,9 +149,57 @@ def test_the_cli_fails_naming_a_writer_still_running(tmp_path: Path, started: li
         "code coverage: processes of the build still run after 0.5s and would write into the profile pool; no report "
         "is read from it:"
     )
-    assert lines[1:] == [f"  {started[0].pid} {writer}"]
+    assert lines[1:] == [f"  {started[0].pid} {writer[0]}"]
 
 
 def test_the_cli_refuses_a_limit_that_is_not_a_number(capsys: pytest.CaptureFixture[str]) -> None:
     assert llvm_profiles.main(["--wait-writers", "soon", "/stage"]) == 2
     assert "cannot wait for the profile pool's writers" in capsys.readouterr().err
+
+
+@pytest.mark.skipif(sys.platform != "win32", reason="the Windows process table, its image paths and short names")
+def test_a_running_build_program_under_a_windows_root_is_waited_for_until_it_ends(
+    tmp_path: Path, started: list[subprocess.Popen[bytes]]
+) -> None:
+    """A real console program as ngtermctl.exe under the run's root, which on a runner is in %TEMP% (`RUNNER~1`)."""
+    base = Path(sys.base_prefix)
+    install = tmp_path / "install"
+    install.mkdir()
+    writer = install / "ngtermctl.exe"
+    shutil.copy2(base / "python.exe", writer)
+    for library in base.glob("*.dll"):
+        shutil.copy2(library, install)
+    mark_instrumented(writer)
+    started.append(
+        subprocess.Popen(
+            [writer, "-c", "import time; time.sleep(60)"],
+            stdin=subprocess.DEVNULL,
+            env={**os.environ, "PYTHONHOME": str(base)},
+        )
+    )
+    left = llvm_profiles.wait_for_writers(0.5, [tmp_path])
+    assert started[0].poll() is None, "the writer did not start"
+    assert [pid for pid, _ in left] == [started[0].pid], left
+    assert Path(left[0][1]).samefile(writer)
+    started[0].kill()
+    started[0].wait()
+    assert llvm_profiles.wait_for_writers(10, [tmp_path]) == []
+
+
+def test_the_sleeper_falls_back_to_the_interpreter(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setattr(shutil, "which", lambda name: None)
+    command = install_sleeper(tmp_path / "ngtermctl")
+    assert command[1:] == ["-c", sleeper.SLEEP_IN_PYTHON]
+    assert subprocess.run([*command, "0"], capture_output=True, check=False).returncode == 0
+
+
+def test_the_sleeper_refuses_a_box_where_nothing_sleeps_under_its_name(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    refusing = tmp_path / "refusing"
+    refusing.write_text("#!/bin/sh\nexit 127\n")
+    refusing.chmod(0o755)
+    monkeypatch.setattr(shutil, "which", lambda name: str(refusing))
+    monkeypatch.setattr(sys, "executable", str(refusing))
+    with pytest.raises(RuntimeError, match="no program here sleeps under the name ngtermctl"):
+        install_sleeper(tmp_path / "ngtermctl")

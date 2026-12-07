@@ -59,7 +59,7 @@ while (($#)); do
         --coverage) coverage=1; shift ;;
         --build-only) build_only=1; shift ;;
         --shard) shard="$2"; shift 2 ;;
-        -h|--help) sed -n '2,27s/^# \{0,1\}//p' "${BASH_SOURCE[0]}"; exit 0 ;;
+        -h|--help) sed -n '2,/^[^#]/{/^#/s/^# \{0,1\}//p}' "${BASH_SOURCE[0]}"; exit 0 ;;
         *) echo "unknown argument: $1" >&2; exit 2 ;;
     esac
 done

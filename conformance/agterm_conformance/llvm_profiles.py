@@ -242,6 +242,7 @@ def wait_for_writers(
     seconds: float,
     roots: Iterable[str | os.PathLike[str]],
     images: Callable[[], Iterable[tuple[int, str]]] = running_images,
+    instrumented: Callable[[Path], bool] = is_instrumented,
     clock: Callable[[], float] = time.monotonic,
     sleep: Callable[[float], None] = time.sleep,
 ) -> list[tuple[int, str]]:
@@ -249,7 +250,7 @@ def wait_for_writers(
     is whole)."""
     roots = list(roots)
     deadline = clock() + seconds
-    while (writers := profile_writers(images(), roots)) and clock() < deadline:
+    while (writers := profile_writers(images(), roots, instrumented)) and clock() < deadline:
         sleep(WRITER_POLL_SECONDS)
     return writers
 

@@ -10,6 +10,7 @@ import sys
 from pathlib import Path
 
 import pytest
+from sleeper import install_sleeper
 
 pytestmark = pytest.mark.skipif(sys.platform == "win32", reason="the stand-ins are POSIX shell scripts")
 
@@ -225,11 +226,11 @@ def test_the_instance_roots_parent_is_on_the_runners_work_disk_else_in_temp(
 # A test that leaves a process of the build running past the suite, as the live sessions' server or a quit still
 # saving can: a real program under the server's name, instrumented, its pid in LEFT_PID.
 WRITER_LEAVING_TEST = """
-import os, subprocess
+import json, os, subprocess
 
 def test_probe():
     writer = subprocess.Popen(
-        [os.environ["LEFT_WRITER"], os.environ["LEFT_SECONDS"]],
+        json.loads(os.environ["LEFT_COMMAND"]),
         stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, start_new_session=True,
     )
     open(os.environ["LEFT_PID"], "w").write(str(writer.pid))
@@ -241,13 +242,13 @@ def leave_a_writer(tmp_path: Path, layers: Path, seconds: int) -> dict[str, str]
     `seconds`."""
     writer = tmp_path / "stage" / "bin" / "ngterm-session.exe"
     writer.parent.mkdir(parents=True)
-    shutil.copy2(shutil.which("sleep") or "/bin/sleep", writer)
+    command = install_sleeper(writer)
     with open(writer, "ab") as sink:
         sink.write(b"\n# LLVM Profile Error\n")
     (layers / "protocol" / "test_probe.py").write_text(WRITER_LEAVING_TEST)
     return {
         "LEFT_WRITER": str(writer),
-        "LEFT_SECONDS": str(seconds),
+        "LEFT_COMMAND": json.dumps([*command, str(seconds)]),
         "LEFT_PID": str(tmp_path / "left.pid"),
         "CARGO_TARGET_DIR": str(tmp_path / "target"),
     }
@@ -297,3 +298,12 @@ def test_a_coverage_report_waits_until_the_last_process_of_the_build_ends(
     # the report was read once the writer ended: here it finds no profile, as the probe's writer writes none
     assert "would write into the profile pool" not in completed.stderr
     assert "no report: no profiles in" in report, completed.stdout + completed.stderr
+
+
+def test_help_prints_the_whole_header(git_bash: Path) -> None:
+    env = {**os.environ, "PATH": f"{git_bash}{os.pathsep}{os.environ['PATH']}"}
+    help_text = subprocess.run([str(SCRIPT), "--help"], capture_output=True, text=True, check=True, env=env).stdout
+    lines = help_text.splitlines()
+    assert lines[0].startswith("The Windows counterpart of run-linux.sh")
+    assert lines[-1] == "runner or a VM runs it."
+    assert "set -euo pipefail" not in help_text
