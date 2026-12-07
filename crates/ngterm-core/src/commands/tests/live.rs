@@ -1048,7 +1048,7 @@ fn an_unowned_report_reattaches_without_the_claim() {
 }
 
 /// A lead mirror left in the window holding its session attaches again without the claim, under an attachment whose
-/// reports the core reads in place of the one that went with the old holder.
+/// reports the core reads in place of the one that went with the old holder, taking back the lead of the attach it ran.
 #[test]
 fn a_reseated_lead_mirror_attaches_again_under_a_fresh_attachment_without_the_claim() {
     let mut live = live();
@@ -1056,10 +1056,16 @@ fn a_reseated_lead_mirror_attaches_again_under_a_fresh_attachment_without_the_cl
     let nonce = spawn_live(&mut live);
     assert!(report(&mut live, &token, &nonce, "leader", 1));
     let session = live.session;
-    assert!(live.core().reseat_lead_mirror(session, &token));
+    assert!(live.core().reseat_lead_mirror(session, &token, Some(&nonce)));
     let replacements = live.core().take_pane_replacements();
     assert_eq!(replacements.len(), 1);
     assert!(!claims(&replacements[0]));
+    assert!(
+        replacements[0]
+            .env
+            .iter()
+            .any(|(key, value)| key == "NGTERM_LIVE_MANAGED_RECLAIM" && *value == nonce)
+    );
     let pane = live.left;
     let fresh = live.core().live.leads.nonce(pane).unwrap().to_owned();
     assert_ne!(fresh, nonce);

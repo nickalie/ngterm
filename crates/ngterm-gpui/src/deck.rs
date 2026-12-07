@@ -257,6 +257,8 @@ pub struct PaneTerminal {
     /// Set once a grant hands the terminal its launch: an ask it posted before is not run then, so it starts no second
     /// lead attachment that would leave this terminal's reports unread.
     seeded: Arc<AtomicBool>,
+    /// The lead nonce of the live attach the terminal ran, which its reseat takes the lead back from.
+    lead_nonce: RefCell<Option<String>>,
     /// The terminal's own config overlay (its background), loaded over the app's config.
     overlay: RefCell<Option<String>>,
     text_image: RefCell<Option<Rc<watermark::TextImage>>>,
@@ -291,6 +293,12 @@ impl PaneTerminal {
     #[must_use]
     pub fn shared(&self) -> &Rc<Shared> {
         &self.shared
+    }
+
+    /// The lead nonce the terminal's live attach ran under; `None` before its launch, or for an unmanaged one.
+    #[must_use]
+    pub fn lead_nonce(&self) -> Option<String> {
+        self.lead_nonce.borrow().clone()
     }
 }
 
@@ -1711,8 +1719,10 @@ fn mount_with(
         ..spec.terminal_spec()
     };
     let seeded = Arc::new(AtomicBool::new(false));
+    let lead_nonce = RefCell::new(None);
     let terminal = if let Some((launch, _)) = launch {
         ran.set(Ran::of(&launch));
+        *lead_nonce.borrow_mut() = lead_nonce_of(&launch);
         let spawn = (env.launcher)(&launch);
         cx.new(|cx| Terminal::new(terminal_spec, config, spawn, cx))
     } else {
@@ -1757,6 +1767,7 @@ fn mount_with(
         exit_held: Rc::new(Cell::new(false)),
         exit_claim: ExitClaim::default(),
         seeded,
+        lead_nonce,
         overlay: RefCell::new(None),
         text_image: RefCell::new(None),
         osc_background: RefCell::new(None),
@@ -1764,10 +1775,19 @@ fn mount_with(
     }
 }
 
+fn lead_nonce_of(launch: &ngterm_term::Launch) -> Option<String> {
+    launch
+        .env
+        .iter()
+        .find(|(key, _)| key == ngterm_core::live::lead::NONCE_VARIABLE)
+        .map(|(_, nonce)| nonce.clone())
+}
+
 /// Hands `pane` its seed's launch.
 fn launch_seeded(env: &DeckEnv, pane: &PaneTerminal, seed: &LaunchSeed) {
     let launch = pane.spec.seeded(seed, &env.context);
     pane.ran.set(Ran::of(&launch));
+    *pane.lead_nonce.borrow_mut() = lead_nonce_of(&launch);
     let spawn = (env.launcher)(&launch);
     pane.seeded.store(true, Ordering::Relaxed);
     pane.shared.set_lead_mirror(seed.mirror);

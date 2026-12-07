@@ -337,9 +337,11 @@ impl Core {
 
     /// The pane's terminal under the core's attachment is gone or in another window, and the lead mirror carrying
     /// `token` is in the window now holding `session` (the first open window that holds it): it attaches again there
-    /// without the claim, under an attachment this core reads the reports of. Whether a replacement was asked for.
-    pub fn reseat_lead_mirror(&mut self, session: Uuid, token: &str) -> bool {
-        self.reattach_pane(session, token, false)
+    /// without the claim, under an attachment this core reads the reports of. It takes back the lead of the attach
+    /// `reclaim` names, the one the mirror ran, so a lead it held stays with the pane's terminal there. Whether a
+    /// replacement was asked for.
+    pub fn reseat_lead_mirror(&mut self, session: Uuid, token: &str, reclaim: Option<&str>) -> bool {
+        self.reattach_pane_under(session, token, LeadAttachment::reclaiming(reclaim.map(str::to_owned)))
     }
 
     /// Replaces the live pane carrying `token` with a fresh attach to its daemon (upstream's `reattachPane` and
@@ -352,11 +354,16 @@ impl Core {
     /// to replace a terminal in (upstream's `replacePane` resolves the session's store first), so it keeps its
     /// attachment and is not left covered.
     pub(crate) fn reattach_pane(&mut self, session: Uuid, token: &str, claim: bool) -> bool {
+        self.reattach_pane_under(session, token, LeadAttachment::new(claim))
+    }
+
+    /// [`Core::reattach_pane`] under `attachment`.
+    fn reattach_pane_under(&mut self, session: Uuid, token: &str, attachment: LeadAttachment) -> bool {
         let Ok(identity) = Uuid::parse_str(token) else {
             return false;
         };
         if self.is_origin_scratch(session, identity) {
-            return self.reattach_origin_scratch(session, token, LeadAttachment::new(claim));
+            return self.reattach_origin_scratch(session, token, attachment);
         }
         let live = self
             .library()
@@ -367,9 +374,8 @@ impl Core {
             .is_some_and(Surface::is_live_session);
         if !live {
             // a remote replica is attached again over ssh, covered until its first report
-            return self.reattach_remote_pane(session, identity, LeadAttachment::new(claim), true);
+            return self.reattach_remote_pane(session, identity, attachment, true);
         }
-        let attachment = LeadAttachment::new(claim);
         let Some(configuration) = self.wrap_configuration(identity, Some(attachment.clone())) else {
             return false;
         };
