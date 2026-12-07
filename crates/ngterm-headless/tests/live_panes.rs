@@ -109,15 +109,6 @@ impl Fixture {
         Ok(serde_json::from_str(&line)?)
     }
 
-    /// Sends `request` without a wait for its reply; the stream stays open while the caller holds it.
-    fn send(&self, request: &Value) -> TestResult<endpoint::Connection> {
-        let mut stream = endpoint::connect(&self.socket())?;
-        let mut bytes = serde_json::to_vec(request)?;
-        bytes.push(b'\n');
-        stream.write_all(&bytes)?;
-        Ok(stream)
-    }
-
     /// `request`'s result; a refusal fails the test.
     fn ok(&self, request: &Value) -> TestResult<Value> {
         let response = self.control(request)?;
@@ -345,17 +336,14 @@ fn closing_a_session_ends_a_command_program_that_ignores_the_hangup() -> TestRes
 #[test]
 fn a_stopped_session_leaves_another_sessions_program_readable() -> TestResult {
     let mut fixture = Fixture::start()?;
-    let created = fixture.ok(&json!({"cmd": "session.new", "args": {"name": "stopped"}}))?;
-    let stopped = created["id"].as_str().ok_or("no session id")?.to_owned();
-    let stopped_shell = eventually("the stopped session's shell", || {
-        shell_of(&fixture, &pane_token(&fixture, &stopped).ok()?).ok()
-    });
+    // a raw terminal that no process reads keeps all typed input, as a canonical one does not on Linux
+    let (stopped, _) = fixture.job_session_with("stopped", 6201, "stty raw -echo")?;
+    let stopped_shell = shell_of(&fixture, &pane_token(&fixture, &stopped)?)?;
     let (running, job) = fixture.job_session("running", 6202)?;
     let program = vec!["sleep".to_owned(), "6202".to_owned()];
     signal(stopped_shell, libc::SIGSTOP);
-    // typed input fills the stopped shell's terminal; its reply may never come
-    let _typing = fixture.send(&json!({"cmd": "session.type", "target": stopped,
-                                       "args": {"text": "x".repeat(64 * 1024)}}))?;
+    // more than a Linux pty holds (640 KiB) and less than the session's input queue (1 MiB): the rest stays queued
+    fixture.ok(&json!({"cmd": "session.type", "target": stopped, "args": {"text": "x".repeat(768 * 1024)}}))?;
 
     fixture.await_foreground(&running, &program, "the tree's foreground");
 
