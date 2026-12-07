@@ -259,11 +259,16 @@ def test_the_other_window_shows_the_shell_after_one_window_closes_the_session(la
     assert_ok(shared.ctl.request("session.close", shared.sid, window=shared.first))
     assert_ok(shared.ctl.request("session.select", shared.sid, window=shared.second))
 
-    node = find_session(_window_tree(shared.ctl, shared.second), shared.sid)
-    assert node.get("realized") and node.get("backedByLive"), node
-    for pane in ("left", "right"):
-        text = assert_ok(shared.ctl.request("session.text", shared.sid, window=shared.second, pane=pane))["text"]
-        assert text.strip(), f"{pane}: the shell's screen"
+    # the window left holding the session attaches its panes again, as the reports of their role went with the other
+    def shown() -> bool:
+        node = find_session(_window_tree(shared.ctl, shared.second), shared.sid)
+        assert node.get("realized") and node.get("backedByLive"), node
+        for pane in ("left", "right"):
+            text = assert_ok(shared.ctl.request("session.text", shared.sid, window=shared.second, pane=pane))["text"]
+            assert text.strip(), f"{pane}: the shell's screen"
+        return True
+
+    wait_until(shown)
     _stay(shared.ctl, shared.daemons.values())
     assert_ok(shared.ctl.request("session.close", shared.sid, window=shared.second))
     _end(shared.ctl, shared.daemons.values())
