@@ -91,6 +91,10 @@ impl Surface for TerminalSurface {
         self.shared.is_live() && self.shared.is_realized()
     }
 
+    fn is_lead_mirror(&self) -> bool {
+        self.shared.is_lead_mirror()
+    }
+
     /// As in the GTK build: the reports of every pane already reach the session.
     fn promote_to_primary(&mut self) {}
 

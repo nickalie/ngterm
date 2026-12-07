@@ -87,16 +87,20 @@ pub struct LaunchSeed {
     /// Keys always take their legacy encodings: `command` attaches to a Windows origin, whose pseudoconsole drops the
     /// others ([`crate::remote::origin::needs_legacy_keys`]).
     pub legacy_keys: bool,
+    /// One more terminal of a pane another terminal of this app runs under the seed the core gave
+    /// ([`LaunchSeed::unmanaged`]).
+    pub mirror: bool,
 }
 
 impl LaunchSeed {
-    /// This seed for one more terminal of its pane: a live pane's attach drops the lead variables, so it attaches
-    /// unmanaged and only the attachment the core began reports the pane's role.
+    /// This seed for one more terminal of its pane (its copy in a second window): a live pane's attach drops the lead
+    /// variables, so it attaches unmanaged, and only the attachment the core began reports the pane's role.
     #[must_use]
     pub fn unmanaged(&self) -> Self {
         let lead = [NONCE_VARIABLE, CLAIM_VARIABLE, RECLAIM_VARIABLE];
         let mut seed = self.clone();
         seed.env.retain(|(key, _)| !lead.contains(&key.as_str()));
+        seed.mirror = true;
         seed
     }
 }
@@ -267,6 +271,7 @@ pub fn resolve_live_seed(
         attach: configuration.in_process(attach),
         remote: false,
         legacy_keys: false,
+        mirror: false,
     }
 }
 
@@ -754,7 +759,7 @@ mod tests {
     }
 
     #[test]
-    fn an_unmanaged_seed_drops_only_the_lead_variables() {
+    fn an_unmanaged_seed_drops_only_the_lead_variables_and_marks_a_mirror() {
         let pair = |key: &str, value: &str| (key.to_owned(), value.to_owned());
         let seed = LaunchSeed {
             env: vec![
@@ -769,9 +774,11 @@ mod tests {
         };
         let unmanaged = seed.unmanaged();
         assert_eq!(unmanaged.env, vec![pair("SHELL", "/bin/sh")]);
+        assert!(!seed.mirror);
         assert_eq!(
             LaunchSeed {
                 env: unmanaged.env.clone(),
+                mirror: true,
                 ..seed
             },
             unmanaged

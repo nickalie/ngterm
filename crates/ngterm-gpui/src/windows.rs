@@ -312,27 +312,30 @@ impl Windows {
     }
 
     /// Hands the panes the core granted their seeds. A session that an older build saved in two windows has a terminal
-    /// of the pane in each. Each grant goes to the first terminal that waits for it; a terminal still waiting then
-    /// takes a granted seed unmanaged, since a dormant session's pane is granted once. A live pane's terminals are all
-    /// clients of its daemon, and only the attachment the core began reports the pane's role; another pane's terminals
-    /// each start their own shell from the seed.
+    /// of the pane in each. The window the core holds the session in takes the grant first, as its lead takeovers and
+    /// restarts replace the terminal there; another window's terminal still waiting takes the grant as a lead mirror
+    /// ([`LaunchSeed::unmanaged`](ngterm_core::restore::spawn_plan::LaunchSeed::unmanaged)): a live pane's terminals
+    /// are all clients of its daemon, and only the one under the core's attachment reports the pane's role. Of two
+    /// grants of one pane the later holds the attachment the core began last, so the earlier is dropped.
     fn launch(&self, state: &mut AppState, cx: &App) {
-        let grants = state.take_spawns();
-        let decks: Vec<_> = self.shown.values().map(|ui| ui.deck.read(cx)).collect();
-        let mut taken = vec![false; grants.len()];
-        for (grant, taken) in grants.iter().zip(&mut taken) {
-            *taken = decks.iter().any(|deck| deck.launch(grant));
-        }
-        for (grant, taken) in grants.iter().zip(&mut taken) {
-            let extra = PaneSpawn {
+        let mut grants = state.take_spawns();
+        let mut seen = HashSet::new();
+        grants.reverse();
+        grants.retain(|grant| seen.insert((grant.session, grant.token.clone())));
+        grants.reverse();
+        for grant in grants {
+            let holder = state.core.library().window_holding_session(grant.session);
+            let mut decks: Vec<_> = self.shown.iter().map(|(id, ui)| (*id, ui.deck.read(cx))).collect();
+            decks.sort_by_key(|(id, _)| Some(*id) != holder);
+            let mirror = PaneSpawn {
                 seed: grant.seed.unmanaged(),
                 ..grant.clone()
             };
-            for deck in &decks {
-                *taken |= deck.launch(&extra);
+            let mut taken = false;
+            for (_, deck) in &decks {
+                let launched = deck.launch(if taken { &mirror } else { &grant });
+                taken |= launched;
             }
-        }
-        for (grant, taken) in grants.iter().zip(taken) {
             if !taken {
                 tracing::debug!(session = %grant.session, token = grant.token, "no window has a terminal that waits for the granted pane");
             }
@@ -675,24 +678,61 @@ mod tests {
         cx.update(|cx| pane.windows.teardown_all(cx));
     }
 
+    /// Whether each window's terminal of the pane is a lead mirror, the holder's first.
+    fn mirrors(pane: &SharedPane, cx: &mut gpui_kit::TestAppContext) -> Vec<bool> {
+        let holder = pane.state.core.library().window_holding_session(pane.session).unwrap();
+        let mut mirrors: Vec<_> = pane
+            .windows
+            .shown
+            .iter()
+            .map(|(id, ui)| {
+                let mirror = ui.deck.read_with(cx, |deck, _| {
+                    deck.terminal(pane.session, &pane.token)
+                        .unwrap()
+                        .shared()
+                        .is_lead_mirror()
+                });
+                (*id != holder, mirror)
+            })
+            .collect();
+        mirrors.sort_unstable();
+        mirrors.into_iter().map(|(_, mirror)| mirror).collect()
+    }
+
+    /// [`shared_pane`] whose windows the registry walks the holder's last, so a grant that went to the first window
+    /// walked would miss it.
+    fn shared_pane_holder_last(cx: &mut gpui_kit::TestAppContext) -> SharedPane {
+        loop {
+            let pane = shared_pane(cx);
+            let holder = pane.state.core.library().window_holding_session(pane.session);
+            if pane.windows.shown.keys().last().copied() == holder {
+                return pane;
+            }
+            cx.update(|cx| pane.windows.teardown_all(cx));
+        }
+    }
+
     /// Only one terminal of a live pane runs under the attachment the core began, so its role reports are the only
-    /// ones under that nonce; the other attaches unmanaged.
+    /// ones under that nonce: the terminal of the window the core holds the session in, where a lead takeover replaces
+    /// it. The other attaches unmanaged, a lead mirror.
     #[gpui_kit::test]
-    fn one_live_grant_leaves_one_managed_attach(cx: &mut gpui_kit::TestAppContext) {
-        let mut pane = shared_pane(cx);
+    fn one_live_grant_runs_managed_in_the_holder_and_mirrored_elsewhere(cx: &mut gpui_kit::TestAppContext) {
+        let mut pane = shared_pane_holder_last(cx);
         let grant = live_grant(&pane, "n1");
         pane.state.queue_spawn(grant);
         cx.update(|cx| {
             let _ = pane.windows.sync(&mut pane.state, cx);
         });
         assert_eq!(nonces(&pane), [None, Some("n1".to_owned())]);
+        assert_eq!(mirrors(&pane, cx), [false, true]);
         cx.update(|cx| pane.windows.teardown_all(cx));
     }
 
-    /// A grant for each terminal of a pane: each terminal runs one of them as granted.
+    /// Two grants of one pane in one batch: the later holds the attachment the core began last, so it runs in the
+    /// holder and the other window mirrors it.
     #[gpui_kit::test]
-    fn a_grant_each_goes_to_one_terminal_each(cx: &mut gpui_kit::TestAppContext) {
-        let mut pane = shared_pane(cx);
+    fn the_later_grant_of_a_pane_runs_managed(cx: &mut gpui_kit::TestAppContext) {
+        let mut pane = shared_pane_holder_last(cx);
         for nonce in ["n1", "n2"] {
             let grant = live_grant(&pane, nonce);
             pane.state.queue_spawn(grant);
@@ -700,7 +740,8 @@ mod tests {
         cx.update(|cx| {
             let _ = pane.windows.sync(&mut pane.state, cx);
         });
-        assert_eq!(nonces(&pane), [Some("n1".to_owned()), Some("n2".to_owned())]);
+        assert_eq!(nonces(&pane), [None, Some("n2".to_owned())]);
+        assert_eq!(mirrors(&pane, cx), [false, true]);
         cx.update(|cx| pane.windows.teardown_all(cx));
     }
 

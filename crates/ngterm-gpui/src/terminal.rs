@@ -372,6 +372,9 @@ pub struct Shared {
     paste_sink: RefCell<Option<PasteSink>>,
     /// Another machine leads the pane's live session, so its daemon drops what this terminal sends.
     lead_covered: Cell<bool>,
+    /// The terminal attached unmanaged to a live pane another window's terminal leads for this app
+    /// (`LaunchSeed::mirror`).
+    lead_mirror: Cell<bool>,
     /// The dashboard's transient font size while the terminal sits in a grid cell: its size reports are not the
     /// pane's meanwhile.
     font_override: Cell<Option<f32>>,
@@ -694,6 +697,18 @@ impl Shared {
         self.lead_covered.get()
     }
 
+    /// Marks the terminal a lead mirror: the unmanaged copy of a live pane another window's terminal attaches under the
+    /// core's lead.
+    pub fn set_lead_mirror(&self, mirror: bool) {
+        self.lead_mirror.set(mirror);
+    }
+
+    /// Whether the terminal is a lead mirror, which the core's lead state never covers.
+    #[must_use]
+    pub fn is_lead_mirror(&self) -> bool {
+        self.lead_mirror.get()
+    }
+
     /// Whether the terminal holds its keys.
     #[must_use]
     pub fn holds_keys(&self) -> bool {
@@ -955,6 +970,7 @@ impl Terminal {
             paste_tickets: RefCell::new(paste::Tickets::default()),
             paste_sink: RefCell::new(None),
             lead_covered: Cell::new(false),
+            lead_mirror: Cell::new(false),
             font_override: Cell::new(None),
             font_underneath: Cell::new(points),
             pending_font_restore: Cell::new(None),

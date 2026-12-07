@@ -526,6 +526,36 @@ fn a_grant_passes_a_running_terminal_by_for_one_that_waits(cx: &mut TestAppConte
     assert_eq!(h.launches.lock().unwrap().len(), 2);
 }
 
+/// A terminal that asked for its launch and took another window's grant before the ask ran asks the core for nothing:
+/// a second seed of a live pane would start a lead attachment no running terminal reports under.
+#[gpui_kit::test]
+fn a_terminal_a_grant_started_drops_its_queued_ask(cx: &mut TestAppContext) {
+    let (mut library, window, ids) = three_sessions();
+    let store = library.store_mut(window).unwrap();
+    for id in &ids {
+        store.session_mut(*id).unwrap().was_restored = true;
+    }
+    let mut core = core_of(library);
+    core.wake_shown_sessions();
+    let mut h = harness(cx, core, window);
+    h.turn();
+    assert!(
+        !h.posted.0.lock().unwrap().is_empty(),
+        "the shown pane asked for its launch"
+    );
+    let grant = PaneSpawn {
+        session: ids[0],
+        token: h.token(ids[0], StatusPane::Left),
+        seed: LaunchSeed::default(),
+    };
+    assert!(h.deck.read_with(h.cx, |deck, _| deck.launch(&grant)));
+    let tasks = std::mem::take(&mut *h.posted.0.lock().unwrap());
+    for task in tasks {
+        task(&mut h.state);
+    }
+    assert_eq!(h.state.take_spawns(), Vec::new(), "the ask seeded nothing");
+}
+
 #[gpui_kit::test]
 fn a_shown_split_lays_both_panes_out_at_the_ratio_and_focus_follows_the_model(cx: &mut TestAppContext) {
     let (library, window, ids) = three_sessions();
@@ -1061,6 +1091,27 @@ fn a_key_press_on_a_covered_pane_takes_it_over_in_a_fresh_terminal(cx: &mut Test
     );
     // a click on the cover asks for what a key asks for: nothing more while a takeover is on its way
     click_asks_nothing(&mut h, &clicks.take);
+}
+
+/// A lead mirror (the pane's unmanaged copy in a second window) shows no cover and holds no key when the core's lead
+/// state covers the pane: its own attach takes the lead when typed into, so a key takes nothing over.
+#[gpui_kit::test]
+fn a_lead_mirror_of_a_covered_pane_shows_no_cover(cx: &mut TestAppContext) {
+    let resources = live_resources();
+    let (mut h, session, token, shared) = covered_live_pane(cx, resources.path());
+    shared.set_lead_mirror(true);
+    h.turn();
+    let cover = h
+        .deck
+        .read_with(h.cx, |deck, _| deck.page(session).unwrap().cover(&token).cloned());
+    assert_eq!(cover.and_then(|cover| cover.cover), None);
+    assert!(!shared.holds_keys() && !shared.lead_covered());
+    h.cx.simulate_keystrokes("a");
+    h.turn();
+    assert!(
+        h.state.core.take_pane_replacements().is_empty(),
+        "a key takes nothing over"
+    );
 }
 
 /// Runs a cover click and asserts it asked the core for no fresh attach.

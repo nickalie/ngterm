@@ -180,11 +180,14 @@ pub struct LeadCover {
 impl Core {
     /// Where a pane carrying `token` reads and types: the daemon once its attach reported a role, the surface for the
     /// viewport of a pane that leads (`viewport`: a plain `session.text`, the one read whose meaning is the pane's own
-    /// scrolled view).
+    /// scrolled view). A lead mirror's attach reports nothing and takes the lead when typed into, so it is the surface.
     pub(crate) fn pane_source(&self, surface: &dyn Surface, viewport: bool) -> PaneSource {
         let Ok(identity) = Uuid::parse_str(surface.pane_token()) else {
             return PaneSource::Surface;
         };
+        if surface.is_lead_mirror() {
+            return PaneSource::Surface;
+        }
         let covered = self.live.leads.covered(identity);
         if !covered && self.live.leads.role(identity).is_none() {
             return PaneSource::Surface;
@@ -207,8 +210,12 @@ impl Core {
     }
 
     /// The refusal of a command acting on a covered pane's own surface (`session.paste`, `.selectall`, `.copy`, an
-    /// opening search): that surface holds another grid's output and the daemon drops what it sends.
+    /// opening search): that surface holds another grid's output and the daemon drops what it sends. A lead mirror is
+    /// never covered.
     pub(crate) fn covered_refusal(&self, surface: &dyn Surface) -> Option<&'static str> {
+        if surface.is_lead_mirror() {
+            return None;
+        }
         let identity = Uuid::parse_str(surface.pane_token()).ok()?;
         self.live
             .leads

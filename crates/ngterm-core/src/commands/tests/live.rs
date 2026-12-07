@@ -2617,6 +2617,45 @@ fn a_leading_pane_s_cursor_is_its_daemon_s() {
     );
 }
 
+/// The copy of a live pane in a second window attaches unmanaged, so the core's lead state is the other window's
+/// terminal's: a follower report covers that terminal, never the mirror, which types into its own terminal (where a
+/// key takes the lead) and answers from it.
+#[test]
+fn a_lead_mirror_of_a_covered_pane_is_not_refused() {
+    let mut live = live();
+    let token = uuid_string(live.left);
+    let nonce = spawn_live(&mut live);
+    assert!(report(&mut live, &token, &nonce, "follower", 1));
+    let session = live.session;
+    let mirror = FakeSurface::new(token.clone())
+        .with_live_session(true)
+        .with_lead_mirror(true);
+    let probe = mirror.probe();
+    probe.set_lines(["from the mirror"]);
+    live.fixture
+        .store_mut()
+        .and_then(|store| store.session_mut(session))
+        .unwrap()
+        .pane_slot_mut(StatusPane::Left)
+        .replace(Box::new(mirror));
+    let sid = wire(session);
+    assert!(
+        live.fixture
+            .session(SessionCmd::SelectAll, Some(&sid), Args::default())
+            .ok
+    );
+    assert!(
+        live.fixture
+            .session(SessionCmd::Type, Some(&sid), args(|a| a.text = Some("ls".to_owned())))
+            .ok
+    );
+    assert_eq!(probe.typed(), ["ls"]);
+    let full = live
+        .fixture
+        .session(SessionCmd::Text, Some(&sid), args(|a| a.all = Some(true)));
+    assert_eq!(result(&full)["text"], json!("from the mirror"));
+}
+
 /// A search refuses a pane that another machine's lead covers at whichever wait it learns of the cover: before the
 /// search opens, before the needle goes out, and before the count is answered.
 #[test]

@@ -254,6 +254,9 @@ pub struct PaneTerminal {
     exit_held: Rc<Cell<bool>>,
     /// Taken when a replacement takes the pane: the exits this terminal posted are not the pane's any more.
     exit_claim: ExitClaim,
+    /// Set once a grant hands the terminal its launch: an ask it posted before is not run then, so it starts no second
+    /// lead attachment that would leave this terminal's reports unread.
+    seeded: Arc<AtomicBool>,
     /// The terminal's own config overlay (its background), loaded over the app's config.
     overlay: RefCell<Option<String>>,
     text_image: RefCell<Option<Rc<watermark::TextImage>>>,
@@ -860,20 +863,27 @@ impl Deck {
         self.order.push(spec.session);
     }
 
-    /// Brings page `id` in line with its session: the terminals the model dropped go, the panes it lays out and has
-    /// no terminal for are created and installed in their slots, and the layout follows the session and the zoom.
-    fn sync_page(&mut self, core: &mut Core, sync: &PageSync, id: Uuid, window: &mut Window, cx: &mut Context<Self>) {
-        let shown = sync.shown == Some(id);
-        let covers: Vec<(String, PaneCover)> = self
-            .pages
+    /// What each pane terminal of page `id` needs over it now; a lead mirror takes no lead cover.
+    fn page_covers(&self, core: &Core, id: Uuid) -> Vec<(String, PaneCover)> {
+        self.pages
             .get(&id)
             .map(|page| {
                 page.panes
                     .iter()
-                    .map(|pane| (pane.token().to_owned(), pane_lead::cover(core, pane.token())))
+                    .map(|pane| {
+                        let cover = pane_lead::cover(core, pane.token(), pane.shared.is_lead_mirror());
+                        (pane.token().to_owned(), cover)
+                    })
                     .collect()
             })
-            .unwrap_or_default();
+            .unwrap_or_default()
+    }
+
+    /// Brings page `id` in line with its session: the terminals the model dropped go, the panes it lays out and has
+    /// no terminal for are created and installed in their slots, and the layout follows the session and the zoom.
+    fn sync_page(&mut self, core: &mut Core, sync: &PageSync, id: Uuid, window: &mut Window, cx: &mut Context<Self>) {
+        let shown = sync.shown == Some(id);
+        let covers = self.page_covers(core, id);
         let scratch = self
             .pages
             .contains_key(&id)
@@ -1697,15 +1707,19 @@ fn mount_with(
         live: launch.as_ref().is_some_and(|(_, live)| *live),
         ..spec.terminal_spec()
     };
+    let seeded = Arc::new(AtomicBool::new(false));
     let terminal = if let Some((launch, _)) = launch {
         ran.set(Ran::of(&launch));
         let spawn = (env.launcher)(&launch);
         cx.new(|cx| Terminal::new(terminal_spec, config, spawn, cx))
     } else {
         let (poster, session, token) = (env.poster.clone(), spec.session, spec.token.clone());
+        let asked = Arc::clone(&seeded);
         let ask = Box::new(move || {
             post(&poster, move |state: &mut AppState| {
-                state.pane_spawn_ready(session, &token);
+                if !asked.load(Ordering::Relaxed) {
+                    state.pane_spawn_ready(session, &token);
+                }
             });
         });
         cx.new(|cx| Terminal::gated(terminal_spec, config, ask, cx))
@@ -1739,6 +1753,7 @@ fn mount_with(
         cover_holds: Rc::new(Cell::new(false)),
         exit_held: Rc::new(Cell::new(false)),
         exit_claim: ExitClaim::default(),
+        seeded,
         overlay: RefCell::new(None),
         text_image: RefCell::new(None),
         osc_background: RefCell::new(None),
@@ -1751,6 +1766,8 @@ fn launch_seeded(env: &DeckEnv, pane: &PaneTerminal, seed: &LaunchSeed) {
     let launch = pane.spec.seeded(seed, &env.context);
     pane.ran.set(Ran::of(&launch));
     let spawn = (env.launcher)(&launch);
+    pane.seeded.store(true, Ordering::Relaxed);
+    pane.shared.set_lead_mirror(seed.mirror);
     pane.shared.launch_with(spawn, seed.live);
 }
 

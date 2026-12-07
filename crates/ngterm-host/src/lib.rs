@@ -89,6 +89,12 @@ pub trait Surface {
     /// Whether the pane is attached through a [`SessionHost`] daemon rather than owning its shell.
     fn is_live_session(&self) -> bool;
 
+    /// Whether this terminal attached unmanaged to a live pane whose lead another terminal of this app holds (the
+    /// pane's copy in a second window): the core's lead state is that terminal's, so it never covers this one.
+    fn is_lead_mirror(&self) -> bool {
+        false
+    }
+
     /// Reassigns a split survivor to the primary role, so its pwd and title reports reach the session's main fields.
     fn promote_to_primary(&mut self);
 
