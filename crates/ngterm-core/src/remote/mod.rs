@@ -517,12 +517,22 @@ impl Core {
         self.library().held_session(id)
     }
 
-    /// Records the sessions removed for good since the last commit (upstream's `PresentationEnds.record`); their
-    /// streams stay up until [`Core::end_presentations`].
+    /// Records the sessions removed for good since the last commit (upstream's `PresentationEnds.record`), but one
+    /// another window still holds; their streams stay up until [`Core::end_presentations`].
     fn record_ended_sessions(&mut self) {
-        let ended = self.library_mut().take_ended_sessions();
+        let mut ended = self.library_mut().take_ended_sessions();
+        if !ended.is_empty() {
+            let held = self.held_panes();
+            ended.retain(|session| !held.sessions.contains(session));
+        }
         self.remote.ended.extend(ended.iter().copied());
         self.remote.ending.extend(ended);
+    }
+
+    /// Whether session `id` was recorded as removed for good, so its viewers hear `ended`.
+    #[cfg(test)]
+    pub(crate) fn presentation_ended(&self, id: Uuid) -> bool {
+        self.remote.ended.contains(&id)
     }
 
     /// Ends the streams of the sessions this commit removed for good with `ended` (upstream's `endPresentations`),

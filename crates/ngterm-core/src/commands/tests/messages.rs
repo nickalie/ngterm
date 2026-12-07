@@ -569,6 +569,8 @@ fn each_pane_close_disposes_only_its_own_mail() {
     let (mut f, id, panes) = fixture();
     send(&mut f, panes.map(|p| address(id, p)).to_vec());
     f.store_mut().unwrap().close_split(id);
+    // the split's mail goes with its daemon, at the commit that lands the close
+    let _ = f.core.commit();
     assert_eq!(pending(&f, panes), [1, 0, 1]);
     f.store_mut().unwrap().close_scratch(id, true);
     assert_eq!(pending(&f, panes), [1, 0, 0]);

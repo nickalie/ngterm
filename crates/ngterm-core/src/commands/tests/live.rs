@@ -2863,8 +2863,9 @@ fn finalized_panes_are_forgotten_even_when_the_daemon_kill_fails() {
     live.host.insert(&daemon, "");
     live.host
         .set_kill_outcome(&daemon, Some(KillOutcome::Failed("kill refused".to_owned())));
-    let left = live.left;
-    live.core().finalize_panes(vec![left]);
+    let sid = wire(live.session);
+    assert!(live.fixture.session(SessionCmd::Close, Some(&sid), Args::default()).ok);
+    let _ = live.core().commit();
     assert_eq!(live.core().pane_lead(&token), None);
     assert_eq!(live.host.kills(), [(daemon.clone(), true)]);
     assert!(live.host.session(&daemon).is_some());

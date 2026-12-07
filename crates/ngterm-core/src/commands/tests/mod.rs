@@ -92,6 +92,7 @@ mod root;
 mod session;
 mod session_info;
 mod session_picks;
+mod shared_panes;
 mod sidebar;
 mod status_clears;
 mod surface;

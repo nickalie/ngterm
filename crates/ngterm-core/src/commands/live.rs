@@ -239,13 +239,20 @@ impl Core {
     }
 
     /// Ends the daemons of pane identities the model removed for good (upstream's `paneFinalizer`), with their lead
-    /// state; a pane a command already finalized is skipped once. Runs on every commit.
-    pub(crate) fn finalize_panes(&mut self, panes: Vec<Uuid>) {
+    /// state and mailbox; a pane a command already finalized is skipped once, and one another window still holds is
+    /// left whole. Runs on every commit.
+    pub(crate) fn finalize_panes(&mut self, mut panes: Vec<Uuid>) {
+        if panes.is_empty() {
+            return;
+        }
+        let held = self.held_panes();
+        panes.retain(|pane| !held.panes.contains(pane));
         if panes.is_empty() {
             return;
         }
         for pane in &panes {
             self.live.leads.forget(*pane);
+            self.library.messages.dispose(*pane);
         }
         let names: Vec<String> = panes
             .into_iter()

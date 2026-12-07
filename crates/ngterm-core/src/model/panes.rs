@@ -192,8 +192,12 @@ impl AppStore {
     /// restore state, its local live-session daemon finalized. Whether the split was shown; `None` for an unknown
     /// session. Neither emits nor saves.
     fn discard_split_pane(&mut self, id: Uuid) -> Option<bool> {
-        self.dispose_pane_mailbox(id, StatusPane::Right);
         let split_identity = self.session(id).and_then(|session| session.split_pane_identity);
+        let local = self.session(id).is_some_and(|session| session.remote_host().is_none());
+        // a local split's mail goes with its daemon at the commit, unless another window still holds the pane
+        if !local || split_identity.is_none() {
+            self.dispose_pane_mailbox(id, StatusPane::Right);
+        }
         self.close_hud_owned_by(id, split_identity);
         self.cancel_ask_owned_by(id, split_identity);
         self.drop_remote_overlay(id, OverlayPane::Right);
@@ -201,7 +205,7 @@ impl AppStore {
         let was_shown = session.split.shown;
         // the split pane is gone for good, and its live-session daemon with it; a remote split's daemon is another
         // machine's
-        let finalized = split_identity.filter(|_| session.remote_host().is_none());
+        let finalized = split_identity.filter(|_| local);
         session.split = SplitLayout::default();
         session.split_surface.teardown();
         // the right pane is gone: its overlay has nothing left to cover and nobody left to read its status

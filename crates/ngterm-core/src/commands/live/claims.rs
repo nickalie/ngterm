@@ -12,6 +12,15 @@ use crate::live::inventory::{ClaimWalk, OwnerWindowState, PaneClaim, PaneRole};
 use crate::model::Session;
 use crate::persist::Snapshot;
 
+/// What the windows still hold, open or closed, live or pending undo (upstream's `HeldElsewhere`). An older build could
+/// persist one session, pane identities included, in two windows, and one daemon and one presentation serve both, so a
+/// teardown leaves them to the last holder.
+#[derive(Debug, Default)]
+pub(crate) struct HeldPanes {
+    pub(crate) panes: HashSet<Uuid>,
+    pub(crate) sessions: HashSet<Uuid>,
+}
+
 /// Which window a claim came from.
 struct Origin {
     id: Uuid,
@@ -92,6 +101,17 @@ impl Core {
             self.persisted_claims(&origin, &mut walk);
         }
         walk
+    }
+
+    /// What every window holds now. A teardown has taken its panes out of its own window by the commit that reads
+    /// this, so what is left is what another window holds.
+    pub(crate) fn held_panes(&self) -> HeldPanes {
+        let mut held = HeldPanes::default();
+        for claim in self.pane_claims().claims {
+            held.panes.insert(claim.pane_identity);
+            held.sessions.insert(claim.session_id);
+        }
+        held
     }
 
     fn live_claims(&self, origin: &Origin, walk: &mut ClaimWalk) {
