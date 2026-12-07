@@ -61,11 +61,10 @@ impl PaneCover {
     }
 }
 
-/// What the pane carrying `token` needs now, from the core's lead, reconnect and end books. A lead `mirror` (the
-/// pane's unmanaged copy in a second window) takes no lead cover: the core's lead state is the other copy's.
+/// What the pane carrying `token` needs now, from the core's lead, reconnect and end books.
 #[must_use]
-pub fn cover(core: &Core, token: &str, mirror: bool) -> PaneCover {
-    let cover = core.pane_lead_cover(token).filter(|_| !mirror);
+pub fn cover(core: &Core, token: &str) -> PaneCover {
+    let cover = core.pane_lead_cover(token);
     let holds_keys = cover.is_some() || core.reconnect_waiting(token);
     let notice = core.pane_notice(token, std::time::Instant::now());
     PaneCover {

@@ -154,6 +154,7 @@ impl Windows {
         crate::html_overlay::settle(&mut state.core, cx);
         // a dashboard follows the model before anything renders it
         state.core.reconcile_dashboards();
+        self.reseat_mirrors(&mut state.core, cx);
         let mut resettle = self.replace_panes(&mut state.core, cx);
         let built = self.open_and_close(&mut state.core, cx);
         for ui in self.shown.values() {
@@ -314,9 +315,10 @@ impl Windows {
     /// Hands the panes the core granted their seeds. A session that an older build saved in two windows has a terminal
     /// of the pane in each. The window the core holds the session in takes the grant first, as its lead takeovers and
     /// restarts replace the terminal there; another window's terminal still waiting takes the grant as a lead mirror
-    /// ([`LaunchSeed::unmanaged`](ngterm_core::restore::spawn_plan::LaunchSeed::unmanaged)): a live pane's terminals
-    /// are all clients of its daemon, and only the one under the core's attachment reports the pane's role. Of two
-    /// grants of one pane the later holds the attachment the core began last, so the earlier is dropped.
+    /// ([`LaunchSeed::mirrored`](ngterm_core::restore::spawn_plan::LaunchSeed::mirrored)): a live pane's terminals
+    /// are all clients of its daemon, and only the one under the core's attachment reports the pane's role, which
+    /// covers the mirror too. Of two grants of one pane the later holds the attachment the core began last, so the
+    /// earlier is dropped.
     fn launch(&self, state: &mut AppState, cx: &App) {
         let mut grants = state.take_spawns();
         let mut seen = HashSet::new();
@@ -328,7 +330,7 @@ impl Windows {
             let mut decks: Vec<_> = self.shown.iter().map(|(id, ui)| (*id, ui.deck.read(cx))).collect();
             decks.sort_by_key(|(id, _)| Some(*id) != holder);
             let mirror = PaneSpawn {
-                seed: grant.seed.unmanaged(),
+                seed: grant.seed.mirrored(),
                 ..grant.clone()
             };
             let mut taken = false;
@@ -377,6 +379,19 @@ impl Windows {
                 .update(cx, |view, window, cx| view.apply(request, frontmost_takes, window, cx));
             if applied.is_err() {
                 tracing::debug!("a window request found its window gone");
+            }
+        }
+    }
+
+    /// A lead mirror in the window that now holds its session (the holder's terminal went with its window or its
+    /// session there) attaches again under an attachment the core begins, so the pane's role reaches the core again.
+    fn reseat_mirrors(&self, core: &mut Core, cx: &App) {
+        for (id, ui) in &self.shown {
+            for (session, pane) in ui.deck.read(cx).lead_mirrors() {
+                if core.library().window_holding_session(session) == Some(*id) {
+                    pane.shared().set_lead_mirror(false);
+                    core.reseat_lead_mirror(session, pane.token());
+                }
             }
         }
     }
@@ -591,6 +606,15 @@ mod tests {
     }
 
     fn shared_pane(cx: &mut gpui_kit::TestAppContext) -> SharedPane {
+        shared_pane_on(cx, core_over, unstarted)
+    }
+
+    /// [`shared_pane`] over the core `core` makes of the library, its terminals spawned by `spawn`.
+    fn shared_pane_on(
+        cx: &mut gpui_kit::TestAppContext,
+        core: impl FnOnce(ngterm_core::model::WindowLibrary) -> Core,
+        spawn: fn() -> crate::terminal::Spawn,
+    ) -> SharedPane {
         cx.update(|cx| {
             gpui_kit::init(cx);
             cx.set_global(crate::status_glyph::Motion::default());
@@ -607,12 +631,12 @@ mod tests {
         let session = library.store(first).unwrap().selected_session_id().unwrap();
         let token =
             ngterm_core::pane_env::uuid_string(library.store(first).unwrap().session(session).unwrap().pane_identity);
-        let mut state = AppState::new(core_over(library));
+        let mut state = AppState::new(core(library));
         let launches = Rc::new(RefCell::new(Vec::new()));
         let recorded = Rc::clone(&launches);
         let recording: crate::pane::Launcher = Rc::new(move |launch: &ngterm_term::Launch| {
             recorded.borrow_mut().push(launch.env.clone());
-            unstarted()
+            spawn()
         });
         let mut windows = registry_with(dir.path(), crate::state::detached_poster(), recording);
         cx.update(|cx| {
@@ -645,10 +669,9 @@ mod tests {
         }
     }
 
-    /// The lead nonce each launch ran with, sorted; `None` for an unmanaged one.
+    /// The lead nonce each launch ran with, in order; `None` for an unmanaged one.
     fn nonces(pane: &SharedPane) -> Vec<Option<String>> {
-        let mut nonces: Vec<_> = pane
-            .launches
+        pane.launches
             .borrow()
             .iter()
             .map(|env| {
@@ -656,9 +679,30 @@ mod tests {
                     .find(|(key, _)| key == ngterm_core::live::lead::NONCE_VARIABLE)
                     .map(|(_, nonce)| nonce.clone())
             })
-            .collect();
-        nonces.sort();
-        nonces
+            .collect()
+    }
+
+    /// Whether each launch claims the lead or takes one back, in order.
+    fn claims(pane: &SharedPane) -> Vec<bool> {
+        let lead = [
+            ngterm_core::live::lead::CLAIM_VARIABLE,
+            ngterm_core::live::lead::RECLAIM_VARIABLE,
+        ];
+        pane.launches
+            .borrow()
+            .iter()
+            .map(|env| env.iter().any(|(key, _)| lead.contains(&key.as_str())))
+            .collect()
+    }
+
+    /// The launches ran the grant `nonce` once, and each other one managed under a nonce of its own without a claim.
+    fn assert_granted_once(pane: &SharedPane, nonce: &str) {
+        let nonces = nonces(pane);
+        assert_eq!(nonces.len(), 2, "{nonces:?}");
+        let granted = nonces.iter().position(|n| n.as_deref() == Some(nonce)).unwrap();
+        let mirror = nonces[1 - granted].clone().expect("the mirror attaches managed");
+        assert_ne!(mirror, nonce);
+        assert!(!claims(pane)[1 - granted], "the mirror claims nothing");
     }
 
     /// The core grants a dormant session's pane once: the terminal of it in each window starts, whichever window
@@ -702,8 +746,16 @@ mod tests {
     /// [`shared_pane`] whose windows the registry walks the holder's last, so a grant that went to the first window
     /// walked would miss it.
     fn shared_pane_holder_last(cx: &mut gpui_kit::TestAppContext) -> SharedPane {
+        holder_last(cx, shared_pane)
+    }
+
+    /// The pane `make` builds, again until the registry walks the holder's window last.
+    fn holder_last(
+        cx: &mut gpui_kit::TestAppContext,
+        mut make: impl FnMut(&mut gpui_kit::TestAppContext) -> SharedPane,
+    ) -> SharedPane {
         loop {
-            let pane = shared_pane(cx);
+            let pane = make(cx);
             let holder = pane.state.core.library().window_holding_session(pane.session);
             if pane.windows.shown.keys().last().copied() == holder {
                 return pane;
@@ -714,7 +766,8 @@ mod tests {
 
     /// Only one terminal of a live pane runs under the attachment the core began, so its role reports are the only
     /// ones under that nonce: the terminal of the window the core holds the session in, where a lead takeover replaces
-    /// it. The other attaches unmanaged, a lead mirror.
+    /// it. The other attaches under its own nonce without the claim, a lead mirror the daemon never gives a lead for a
+    /// key.
     #[gpui_kit::test]
     fn one_live_grant_runs_managed_in_the_holder_and_mirrored_elsewhere(cx: &mut gpui_kit::TestAppContext) {
         let mut pane = shared_pane_holder_last(cx);
@@ -723,7 +776,7 @@ mod tests {
         cx.update(|cx| {
             let _ = pane.windows.sync(&mut pane.state, cx);
         });
-        assert_eq!(nonces(&pane), [None, Some("n1".to_owned())]);
+        assert_granted_once(&pane, "n1");
         assert_eq!(mirrors(&pane, cx), [false, true]);
         cx.update(|cx| pane.windows.teardown_all(cx));
     }
@@ -740,8 +793,110 @@ mod tests {
         cx.update(|cx| {
             let _ = pane.windows.sync(&mut pane.state, cx);
         });
-        assert_eq!(nonces(&pane), [None, Some("n2".to_owned())]);
+        assert_granted_once(&pane, "n2");
         assert_eq!(mirrors(&pane, cx), [false, true]);
+        cx.update(|cx| pane.windows.teardown_all(cx));
+    }
+
+    /// A live core over `library` whose wrap runs from `resources`, over a fake session host.
+    fn live_core_over(library: ngterm_core::model::WindowLibrary, resources: &std::path::Path) -> Core {
+        let mut core = core_over(library);
+        core.set_restore_launch(ngterm_core::restore::mode::RestoreLaunchDecision::new(
+            ngterm_core::persist::RestoreMode::Live,
+            None,
+        ));
+        core.install_live_sessions(ngterm_core::LiveInstall {
+            host: std::sync::Arc::new(ngterm_host::fakes::FakeSessionHost::new()),
+            endpoint: ngterm_proto::ControlLiveEndpoint {
+                peer: None,
+                attach_bridge: None,
+                executable: "/opt/ngterm/bin/ngterm-session".to_owned(),
+                socket_directory: "/tmp/ngterm-live-test".to_owned(),
+            },
+            wrap: ngterm_core::live::support::Inputs {
+                executable: if cfg!(windows) {
+                    std::env::current_exe().unwrap()
+                } else {
+                    "/bin/sh".into()
+                },
+                login_shell: Some("/bin/zsh".to_owned()),
+                resources_dir: Some(resources.to_path_buf()),
+                state_dir: resources.join("state"),
+                ..ngterm_core::live::support::Inputs::default()
+            },
+            state_dir: resources.to_path_buf(),
+            outdated_before: None,
+        });
+        core
+    }
+
+    fn idle() -> crate::terminal::Spawn {
+        let command = crate::pane::tests::idle_command();
+        Box::new(move |config: ngterm_term::PaneConfig| ngterm_term::Pane::spawn(&command, &config))
+    }
+
+    /// Syncs until each window's terminal of the pane runs.
+    fn until_realized(pane: &mut SharedPane, cx: &mut gpui_kit::TestAppContext) {
+        let deadline = std::time::Instant::now() + std::time::Duration::from_secs(10);
+        loop {
+            cx.update(|cx| {
+                let _ = pane.windows.sync(&mut pane.state, cx);
+            });
+            cx.run_until_parked();
+            let realized = pane.windows.shown.values().all(|ui| {
+                ui.deck.read_with(cx, |deck, _| {
+                    deck.terminal(pane.session, &pane.token)
+                        .is_some_and(|terminal| terminal.shared().is_realized())
+                })
+            });
+            if realized {
+                return;
+            }
+            assert!(std::time::Instant::now() < deadline, "the terminals never ran");
+            std::thread::sleep(std::time::Duration::from_millis(20));
+        }
+    }
+
+    /// The holder's window closes: the other window's lead mirror attaches again there under an attachment the core
+    /// began, so the role it reports reaches the core, and the old mirror's reports do not.
+    #[gpui_kit::test]
+    fn a_mirror_the_holder_left_attaches_again_under_the_core_s_attachment(cx: &mut gpui_kit::TestAppContext) {
+        let resources = tempfile::tempdir().unwrap();
+        let integration = resources.path().join("shell-integration/zsh");
+        std::fs::create_dir_all(&integration).unwrap();
+        std::fs::write(integration.join(".zshenv"), "").unwrap();
+        let path = resources.path().to_path_buf();
+        cx.executor().allow_parking();
+        let mut pane = holder_last(cx, |cx| {
+            shared_pane_on(cx, |library| live_core_over(library, &path), idle)
+        });
+        pane.state.pane_spawn_ready(pane.session, &pane.token);
+        until_realized(&mut pane, cx);
+        assert_eq!(mirrors(&pane, cx), [false, true]);
+        let before = nonces(&pane);
+        assert_eq!(before.len(), 2);
+
+        let holder = pane.state.core.library().window_holding_session(pane.session).unwrap();
+        pane.state.core.close_window(holder);
+        cx.update(|cx| {
+            let _ = pane.windows.sync(&mut pane.state, cx);
+        });
+        cx.run_until_parked();
+
+        let nonces = nonces(&pane);
+        assert_eq!(nonces.len(), 3, "the mirror attached again: {nonces:?}");
+        let fresh = nonces[2].clone().expect("a managed attach");
+        assert!(!before.contains(&Some(fresh.clone())));
+        assert!(!claims(&pane)[2], "the new attach claims nothing");
+        assert_eq!(mirrors(&pane, cx), [false]);
+        let report = |nonce: &str| ngterm_core::PaneReport::Title(format!("ngterm-live-role;{nonce}:follower:1"));
+        for old in before.iter().flatten() {
+            assert!(
+                !pane.state.core.report_pane(pane.session, &pane.token, &report(old)),
+                "{old} is not read"
+            );
+        }
+        assert!(pane.state.core.report_pane(pane.session, &pane.token, &report(&fresh)));
         cx.update(|cx| pane.windows.teardown_all(cx));
     }
 

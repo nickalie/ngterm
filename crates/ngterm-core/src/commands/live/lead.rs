@@ -180,14 +180,11 @@ pub struct LeadCover {
 impl Core {
     /// Where a pane carrying `token` reads and types: the daemon once its attach reported a role, the surface for the
     /// viewport of a pane that leads (`viewport`: a plain `session.text`, the one read whose meaning is the pane's own
-    /// scrolled view). A lead mirror's attach reports nothing and takes the lead when typed into, so it is the surface.
+    /// scrolled view).
     pub(crate) fn pane_source(&self, surface: &dyn Surface, viewport: bool) -> PaneSource {
         let Ok(identity) = Uuid::parse_str(surface.pane_token()) else {
             return PaneSource::Surface;
         };
-        if surface.is_lead_mirror() {
-            return PaneSource::Surface;
-        }
         let covered = self.live.leads.covered(identity);
         if !covered && self.live.leads.role(identity).is_none() {
             return PaneSource::Surface;
@@ -210,12 +207,8 @@ impl Core {
     }
 
     /// The refusal of a command acting on a covered pane's own surface (`session.paste`, `.selectall`, `.copy`, an
-    /// opening search): that surface holds another grid's output and the daemon drops what it sends. A lead mirror is
-    /// never covered.
+    /// opening search): that surface holds another grid's output and the daemon drops what it sends.
     pub(crate) fn covered_refusal(&self, surface: &dyn Surface) -> Option<&'static str> {
-        if surface.is_lead_mirror() {
-            return None;
-        }
         let identity = Uuid::parse_str(surface.pane_token()).ok()?;
         self.live
             .leads
@@ -340,6 +333,13 @@ impl Core {
         }
         self.retry_reconnect(identity, std::time::Instant::now());
         true
+    }
+
+    /// The pane carrying `token` is left with a lead mirror's terminal only, in the window now holding `session`: it
+    /// attaches again there without the claim, under an attachment this core reads the reports of. Whether a
+    /// replacement was asked for.
+    pub fn reseat_lead_mirror(&mut self, session: Uuid, token: &str) -> bool {
+        self.reattach_pane(session, token, false)
     }
 
     /// Replaces the live pane carrying `token` with a fresh attach to its daemon (upstream's `reattachPane` and

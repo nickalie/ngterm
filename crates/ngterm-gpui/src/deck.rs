@@ -623,6 +623,16 @@ impl Deck {
         self.pages.values().flat_map(|page| page.panes.iter())
     }
 
+    /// The lead mirrors among the terminals, each with its session ([`crate::terminal::Shared::is_lead_mirror`]).
+    pub fn lead_mirrors(&self) -> impl Iterator<Item = (Uuid, &PaneTerminal)> {
+        self.pages.iter().flat_map(|(session, page)| {
+            page.panes
+                .iter()
+                .filter(|pane| pane.shared.is_lead_mirror())
+                .map(|pane| (*session, pane))
+        })
+    }
+
     /// The terminal of `session`'s pane carrying `token`.
     #[must_use]
     pub fn terminal(&self, session: Uuid, token: &str) -> Option<&PaneTerminal> {
@@ -863,27 +873,20 @@ impl Deck {
         self.order.push(spec.session);
     }
 
-    /// What each pane terminal of page `id` needs over it now; a lead mirror takes no lead cover.
-    fn page_covers(&self, core: &Core, id: Uuid) -> Vec<(String, PaneCover)> {
-        self.pages
-            .get(&id)
-            .map(|page| {
-                page.panes
-                    .iter()
-                    .map(|pane| {
-                        let cover = pane_lead::cover(core, pane.token(), pane.shared.is_lead_mirror());
-                        (pane.token().to_owned(), cover)
-                    })
-                    .collect()
-            })
-            .unwrap_or_default()
-    }
-
     /// Brings page `id` in line with its session: the terminals the model dropped go, the panes it lays out and has
     /// no terminal for are created and installed in their slots, and the layout follows the session and the zoom.
     fn sync_page(&mut self, core: &mut Core, sync: &PageSync, id: Uuid, window: &mut Window, cx: &mut Context<Self>) {
         let shown = sync.shown == Some(id);
-        let covers = self.page_covers(core, id);
+        let covers: Vec<(String, PaneCover)> = self
+            .pages
+            .get(&id)
+            .map(|page| {
+                page.panes
+                    .iter()
+                    .map(|pane| (pane.token().to_owned(), pane_lead::cover(core, pane.token())))
+                    .collect()
+            })
+            .unwrap_or_default();
         let scratch = self
             .pages
             .contains_key(&id)

@@ -1093,10 +1093,10 @@ fn a_key_press_on_a_covered_pane_takes_it_over_in_a_fresh_terminal(cx: &mut Test
     click_asks_nothing(&mut h, &clicks.take);
 }
 
-/// A lead mirror (the pane's unmanaged copy in a second window) shows no cover and holds no key when the core's lead
-/// state covers the pane: its own attach takes the lead when typed into, so a key takes nothing over.
+/// A lead mirror (the pane's copy in a second window) shares the pane's cover: the core cannot tell which client leads,
+/// so it holds its keys, and a key takes the pane over as on the pane's other terminal.
 #[gpui_kit::test]
-fn a_lead_mirror_of_a_covered_pane_shows_no_cover(cx: &mut TestAppContext) {
+fn a_lead_mirror_of_a_covered_pane_shares_its_cover(cx: &mut TestAppContext) {
     let resources = live_resources();
     let (mut h, session, token, shared) = covered_live_pane(cx, resources.path());
     shared.set_lead_mirror(true);
@@ -1104,14 +1104,15 @@ fn a_lead_mirror_of_a_covered_pane_shows_no_cover(cx: &mut TestAppContext) {
     let cover = h
         .deck
         .read_with(h.cx, |deck, _| deck.page(session).unwrap().cover(&token).cloned());
-    assert_eq!(cover.and_then(|cover| cover.cover), None);
-    assert!(!shared.holds_keys() && !shared.lead_covered());
+    assert_eq!(
+        cover.and_then(|cover| cover.cover).map(|lead| lead.title),
+        Some("In use from another machine")
+    );
+    assert!(shared.holds_keys() && shared.lead_covered());
     h.cx.simulate_keystrokes("a");
     h.turn();
-    assert!(
-        h.state.core.take_pane_replacements().is_empty(),
-        "a key takes nothing over"
-    );
+    let replacements = h.state.core.take_pane_replacements();
+    assert_eq!(replacements.len(), 1, "a key takes the pane over");
 }
 
 /// Runs a cover click and asserts it asked the core for no fresh attach.

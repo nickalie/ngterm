@@ -157,7 +157,6 @@ struct SurfaceState {
 pub struct FakeSurface {
     token: String,
     live_session: bool,
-    lead_mirror: bool,
     rows: usize,
     state: Rc<RefCell<SurfaceState>>,
 }
@@ -181,7 +180,6 @@ impl FakeSurface {
         Self {
             token: token.into(),
             live_session: false,
-            lead_mirror: false,
             rows: Self::ROWS,
             state: Rc::new(RefCell::new(SurfaceState {
                 realized: true,
@@ -201,13 +199,6 @@ impl FakeSurface {
     #[must_use]
     pub fn with_live_session(mut self, live_session: bool) -> Self {
         self.live_session = live_session;
-        self
-    }
-
-    /// Sets whether the terminal attached as a second, unmanaged terminal of a live pane ([`Surface::is_lead_mirror`]).
-    #[must_use]
-    pub fn with_lead_mirror(mut self, lead_mirror: bool) -> Self {
-        self.lead_mirror = lead_mirror;
         self
     }
 
@@ -292,10 +283,6 @@ impl Surface for FakeSurface {
 
     fn is_live_session(&self) -> bool {
         self.live_session
-    }
-
-    fn is_lead_mirror(&self) -> bool {
-        self.lead_mirror
     }
 
     fn promote_to_primary(&mut self) {

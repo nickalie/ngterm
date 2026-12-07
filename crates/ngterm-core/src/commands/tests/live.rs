@@ -1047,6 +1047,27 @@ fn an_unowned_report_reattaches_without_the_claim() {
     );
 }
 
+/// A lead mirror left in the window holding its session attaches again without the claim, under an attachment whose
+/// reports the core reads in place of the one that went with the old holder.
+#[test]
+fn a_reseated_lead_mirror_attaches_again_under_a_fresh_attachment_without_the_claim() {
+    let mut live = live();
+    let token = uuid_string(live.left);
+    let nonce = spawn_live(&mut live);
+    assert!(report(&mut live, &token, &nonce, "leader", 1));
+    let session = live.session;
+    assert!(live.core().reseat_lead_mirror(session, &token));
+    let replacements = live.core().take_pane_replacements();
+    assert_eq!(replacements.len(), 1);
+    assert!(!claims(&replacements[0]));
+    let pane = live.left;
+    let fresh = live.core().live.leads.nonce(pane).unwrap().to_owned();
+    assert_ne!(fresh, nonce);
+    assert!(!report(&mut live, &token, &nonce, "follower", 2));
+    assert!(report(&mut live, &token, &fresh, "follower", 2));
+    assert!(live.core().pane_lead_cover(&token).is_some());
+}
+
 /// The fresh attach an unowned report started, which claims nothing: its nonce.
 fn unowned_retry(live: &mut Live, token: &str, nonce: &str) -> String {
     assert!(report(live, token, nonce, "unowned", 1));
@@ -2615,45 +2636,6 @@ fn a_leading_pane_s_cursor_is_its_daemon_s() {
         cursor(&mut live),
         failure("pane is in use on the Mac it runs on; take the lead to drive it from here")
     );
-}
-
-/// The copy of a live pane in a second window attaches unmanaged, so the core's lead state is the other window's
-/// terminal's: a follower report covers that terminal, never the mirror, which types into its own terminal (where a
-/// key takes the lead) and answers from it.
-#[test]
-fn a_lead_mirror_of_a_covered_pane_is_not_refused() {
-    let mut live = live();
-    let token = uuid_string(live.left);
-    let nonce = spawn_live(&mut live);
-    assert!(report(&mut live, &token, &nonce, "follower", 1));
-    let session = live.session;
-    let mirror = FakeSurface::new(token.clone())
-        .with_live_session(true)
-        .with_lead_mirror(true);
-    let probe = mirror.probe();
-    probe.set_lines(["from the mirror"]);
-    live.fixture
-        .store_mut()
-        .and_then(|store| store.session_mut(session))
-        .unwrap()
-        .pane_slot_mut(StatusPane::Left)
-        .replace(Box::new(mirror));
-    let sid = wire(session);
-    assert!(
-        live.fixture
-            .session(SessionCmd::SelectAll, Some(&sid), Args::default())
-            .ok
-    );
-    assert!(
-        live.fixture
-            .session(SessionCmd::Type, Some(&sid), args(|a| a.text = Some("ls".to_owned())))
-            .ok
-    );
-    assert_eq!(probe.typed(), ["ls"]);
-    let full = live
-        .fixture
-        .session(SessionCmd::Text, Some(&sid), args(|a| a.all = Some(true)));
-    assert_eq!(result(&full)["text"], json!("from the mirror"));
 }
 
 /// A search refuses a pane that another machine's lead covers at whichever wait it learns of the cover: before the

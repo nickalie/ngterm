@@ -19,7 +19,7 @@
 use std::collections::{BTreeSet, HashSet};
 
 use crate::command_restore::{PaneInput, RestoreInputs, restore_plan, should_restore_in_program};
-use crate::live::lead::{CLAIM_VARIABLE, NONCE_VARIABLE, RECLAIM_VARIABLE};
+use crate::live::lead::{CLAIM_VARIABLE, LeadAttachment, NONCE_VARIABLE, RECLAIM_VARIABLE};
 use crate::live::support::{Configuration, Creation, LiveAttach, attach_line, live_attach, settled};
 use crate::model::{PaneLaunch, Session, StatusPane};
 use crate::shell_dialect::ShellDialect;
@@ -87,19 +87,25 @@ pub struct LaunchSeed {
     /// Keys always take their legacy encodings: `command` attaches to a Windows origin, whose pseudoconsole drops the
     /// others ([`crate::remote::origin::needs_legacy_keys`]).
     pub legacy_keys: bool,
-    /// One more terminal of a pane another terminal of this app runs under the seed the core gave
-    /// ([`LaunchSeed::unmanaged`]).
+    /// One more terminal of a live pane, which another terminal of this app runs under the attachment the core began
+    /// ([`LaunchSeed::mirrored`]).
     pub mirror: bool,
 }
 
 impl LaunchSeed {
-    /// This seed for one more terminal of its pane (its copy in a second window): a live pane's attach drops the lead
-    /// variables, so it attaches unmanaged, and only the attachment the core began reports the pane's role.
+    /// This seed for one more terminal of its pane (its copy in a second window). A live pane's mirror attaches
+    /// managed under a fresh nonce of its own, without the claim or a reclaim, as each of upstream's views does: the
+    /// daemon never gives it the lead for a key, and the core reads only the reports of the attachment it began. A
+    /// seed without lead variables stays as it is.
     #[must_use]
-    pub fn unmanaged(&self) -> Self {
-        let lead = [NONCE_VARIABLE, CLAIM_VARIABLE, RECLAIM_VARIABLE];
+    pub fn mirrored(&self) -> Self {
         let mut seed = self.clone();
+        if !seed.env.iter().any(|(key, _)| key == NONCE_VARIABLE) {
+            return seed;
+        }
+        let lead = [NONCE_VARIABLE, CLAIM_VARIABLE, RECLAIM_VARIABLE];
         seed.env.retain(|(key, _)| !lead.contains(&key.as_str()));
+        seed.env.extend(LeadAttachment::new(false).environment());
         seed.mirror = true;
         seed
     }
@@ -759,7 +765,7 @@ mod tests {
     }
 
     #[test]
-    fn an_unmanaged_seed_drops_only_the_lead_variables_and_marks_a_mirror() {
+    fn a_mirrored_seed_attaches_managed_under_its_own_nonce_without_the_claim() {
         let pair = |key: &str, value: &str| (key.to_owned(), value.to_owned());
         let seed = LaunchSeed {
             env: vec![
@@ -772,16 +778,39 @@ mod tests {
             command: Some("attach".to_owned()),
             ..LaunchSeed::default()
         };
-        let unmanaged = seed.unmanaged();
-        assert_eq!(unmanaged.env, vec![pair("SHELL", "/bin/sh")]);
+        let mirrored = seed.mirrored();
+        let nonce = mirrored
+            .env
+            .iter()
+            .find(|(key, _)| key == NONCE_VARIABLE)
+            .map(|(_, nonce)| nonce.clone())
+            .unwrap();
+        assert_ne!(nonce, "n1");
+        assert!(
+            nonce.len() == 32 && nonce.chars().all(|c| c.is_ascii_hexdigit()),
+            "{nonce}"
+        );
+        assert_eq!(
+            mirrored.env,
+            vec![pair("SHELL", "/bin/sh"), pair(NONCE_VARIABLE, &nonce)]
+        );
         assert!(!seed.mirror);
         assert_eq!(
             LaunchSeed {
-                env: unmanaged.env.clone(),
+                env: mirrored.env.clone(),
                 mirror: true,
                 ..seed
             },
-            unmanaged
+            mirrored
         );
+    }
+
+    #[test]
+    fn a_seed_without_lead_variables_mirrors_as_it_is() {
+        let seed = LaunchSeed {
+            env: vec![("SHELL".to_owned(), "/bin/sh".to_owned())],
+            ..LaunchSeed::default()
+        };
+        assert_eq!(seed.mirrored(), seed);
     }
 }

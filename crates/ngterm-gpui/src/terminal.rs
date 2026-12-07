@@ -372,8 +372,8 @@ pub struct Shared {
     paste_sink: RefCell<Option<PasteSink>>,
     /// Another machine leads the pane's live session, so its daemon drops what this terminal sends.
     lead_covered: Cell<bool>,
-    /// The terminal attached unmanaged to a live pane another window's terminal leads for this app
-    /// (`LaunchSeed::mirror`).
+    /// The terminal attached to a live pane under its own nonce, while another window's terminal runs the attachment
+    /// the core began (`LaunchSeed::mirror`).
     lead_mirror: Cell<bool>,
     /// The dashboard's transient font size while the terminal sits in a grid cell: its size reports are not the
     /// pane's meanwhile.
@@ -697,13 +697,13 @@ impl Shared {
         self.lead_covered.get()
     }
 
-    /// Marks the terminal a lead mirror: the unmanaged copy of a live pane another window's terminal attaches under the
-    /// core's lead.
+    /// Marks the terminal a lead mirror: the copy of a live pane whose attachment the core does not read, while another
+    /// window's terminal runs the one it began.
     pub fn set_lead_mirror(&self, mirror: bool) {
         self.lead_mirror.set(mirror);
     }
 
-    /// Whether the terminal is a lead mirror, which the core's lead state never covers.
+    /// Whether the terminal is a lead mirror, which attaches again once its window holds the session alone.
     #[must_use]
     pub fn is_lead_mirror(&self) -> bool {
         self.lead_mirror.get()
