@@ -521,8 +521,10 @@ impl Windows {
     }
 }
 
-/// Whether the holder's terminal of `grant`'s pane runs already, so it keeps the lead it holds and attaches again
-/// under the core's attachment, and no other window's terminal takes the grant's claim or reclaim from it.
+/// Whether the holder's terminal of `grant`'s pane takes no launch, so no other window's terminal takes the grant's
+/// claim or reclaim from it. A terminal that runs keeps the lead it holds and attaches again under the core's
+/// attachment. A terminal that failed or was torn down counts too: a taker in another window is a mirror all the same
+/// ([`mark_mirrors`]), so the grant's claim there would cover the pane and no terminal would report its role.
 fn holder_runs(decks: &[(Uuid, &Deck)], holder: Option<Uuid>, grant: &PaneSpawn) -> bool {
     decks
         .iter()
