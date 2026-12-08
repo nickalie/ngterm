@@ -462,7 +462,13 @@ fn each_source_gets_the_web_view_its_page_needs(cx: &mut TestAppContext) {
             overlay(HtmlSource::Image {
                 path: "a.png".to_owned(),
             }),
-            |spec: &Spec| assert!(spec.theme.is_none(), "an image wears no theme"),
+            |spec: &Spec| {
+                assert!(spec.theme.is_none(), "an image wears no theme");
+                assert!(
+                    spec.replica.is_some(),
+                    "an image's picture reads through the replica protocol"
+                );
+            },
         ),
         (
             overlay(HtmlSource::File {
@@ -890,7 +896,11 @@ fn a_document_read_on_a_worker_lands_on_the_page(cx: &mut TestAppContext) {
         probe.take(),
         [Call::Load(super::super::scheme::text_address(page.id()))]
     );
-    document_loaded(Uuid::new_v4(), 0, Ok(String::new()));
+    document_loaded(
+        Uuid::new_v4(),
+        0,
+        Ok(super::super::super::documents::Built::Html(String::new())),
+    );
 }
 
 #[gpui_kit::test]

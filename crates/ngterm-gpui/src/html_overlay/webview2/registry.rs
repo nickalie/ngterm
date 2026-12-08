@@ -52,7 +52,7 @@ pub enum Job {
     Sync(Uuid),
     /// A web view's report about page `id`.
     Report(Uuid, Report),
-    DocumentLoaded(Uuid, u64, Result<String, String>),
+    DocumentLoaded(Uuid, u64, Result<super::super::documents::Built, String>),
     /// A held link's read from the machine that opened page `page` (`Page::link_read`).
     LinkRead {
         page: Uuid,
@@ -388,19 +388,19 @@ pub(super) fn read_document(id: Uuid, generation: u64, source: HtmlSource) {
         return;
     };
     std::thread::spawn(move || {
-        let result = super::super::documents::read(&source);
+        let result = super::super::documents::read_page(&source);
         let _ = jobs.try_send(Job::DocumentLoaded(id, generation, result));
     });
 }
 
-/// Builds content replica `id`'s document on a worker (`documents::build_replica`), its origin's files read through the
+/// Builds content replica `id`'s document on a worker (`documents::build_replica_page`), its origin's files read through the
 /// core's page channel on the main loop, each read waited for there; the document lands as a local page's does.
 pub(super) fn read_replica_document(id: Uuid, generation: u64, path: String, content: ReplicaContent) {
     let (Some(jobs), Some(poster)) = with(|registry| (registry.jobs.clone(), registry.poster.clone())) else {
         return;
     };
     std::thread::spawn(move || {
-        let result = super::super::documents::build_replica(&path, content, &mut origin_reader(id, &poster));
+        let result = super::super::documents::build_replica_page(&path, content, &mut origin_reader(id, &poster));
         let _ = jobs.try_send(Job::DocumentLoaded(id, generation, result));
     });
 }
@@ -444,7 +444,7 @@ fn origin_reader(
     }
 }
 
-pub(super) fn document_loaded(id: Uuid, generation: u64, result: Result<String, String>) {
+pub(super) fn document_loaded(id: Uuid, generation: u64, result: Result<super::super::documents::Built, String>) {
     if let Some(page) = page(id) {
         page.document_loaded(generation, result);
     }
@@ -520,14 +520,16 @@ fn spec(page: &Rc<Page>) -> Result<Spec, String> {
     let id = page.id();
     let weak = Rc::downgrade(page);
     let reports = jobs.clone();
-    // a replica built here from its fetched bytes loads nothing through the replica protocol, a link page its files
+    // a replica built here from its fetched bytes loads nothing through the replica protocol but its picture, a link
+    // page its files
     let html_replica = matches!(
         overlay.source,
         HtmlSource::Replica {
             content: ReplicaContent::Html,
             ..
         }
-    ) || overlay.markdown_links.is_some();
+    ) || overlay.markdown_links.is_some()
+        || super::super::documents::serves_picture(&overlay.source);
     let replica = html_replica.then(|| {
         let jobs = jobs.clone();
         Arc::new(move |uri: String, reply: wry::RequestAsyncResponder| {
@@ -858,8 +860,12 @@ pub fn relay(page: Uuid, body: String, reply: u64) {
 /// address names as its host, from the file of that path on the machine that opened it; a read naming another page,
 /// or from a page that is no replica, fails without reaching that machine. A Markdown link page's read is served from
 /// this machine's file through its link grant instead ([`serve_linked`]), which judges the file again, and one shown for
-/// another machine from that machine's file ([`serve_replica_linked`]), which that machine judges.
+/// another machine from that machine's file ([`serve_replica_linked`]), which that machine judges. An image page's
+/// picture, local or another machine's, is served once from what its load staged (`Page::serve_picture`).
 fn replica_read(page_id: Uuid, uri: &str, reply: ReadReply) {
+    if let Some(page) = page(page_id).filter(|page| page.serves_picture()) {
+        return respond(reply, page.serve_picture(uri));
+    }
     if let Some(overlay) = page(page_id).map(|page| page.overlay())
         && let Some(grant) = overlay.markdown_links
     {

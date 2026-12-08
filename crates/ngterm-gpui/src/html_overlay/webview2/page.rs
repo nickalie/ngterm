@@ -28,6 +28,7 @@ use uuid::Uuid;
 #[cfg(windows)]
 use webview2_com::Microsoft::Web::WebView2::Win32::COREWEBVIEW2_WEB_ERROR_STATUS_OPERATION_CANCELED;
 
+use super::super::documents::Built;
 use super::super::panel::{PanelColors, TerminalColors};
 use super::super::policy::{self, LoadEvent, LoadOutcome, LoadTracker, ThemeChange};
 use super::super::text_page::{self, PageChannel, TextPage};
@@ -324,6 +325,11 @@ pub struct Page {
     /// A file page reloads once its replaced theme script is in place.
     reload_after_theme: Cell<bool>,
     document_generation: super::super::documents::Generation,
+    /// The generation of the built document the page asked its web view to load last, until that load ends: a load a
+    /// newer generation overtook reports nothing (upstream's `builtNavigations`).
+    built_load: Cell<Option<u64>>,
+    /// An image page's picture, served once through the replica protocol.
+    picture: RefCell<super::super::documents::PictureStage>,
     /// A text page's bridge: the renderer's reports and a log page's follower.
     text_bridge: Option<Rc<TextPage>>,
     me: Weak<Page>,
@@ -386,6 +392,8 @@ impl Page {
             script_keys: Cell::new(false),
             reload_after_theme: Cell::new(false),
             document_generation: super::super::documents::Generation::default(),
+            built_load: Cell::new(None),
+            picture: RefCell::default(),
             text_bridge: TextPage::new(overlay, me.clone() as Weak<dyn PageChannel>, poster),
             me: me.clone(),
         })
@@ -837,6 +845,9 @@ impl Page {
 
     /// One of the web view's reports.
     pub fn report(&self, report: Report, cx: &mut App) {
+        if self.overtaken(&report) {
+            return;
+        }
         match report {
             #[cfg(target_os = "macos")]
             Report::Started => {
@@ -1331,6 +1342,7 @@ impl Page {
     }
 
     pub fn fail(&self, message: String) {
+        self.picture.borrow_mut().clear();
         let outcome = self.state.borrow_mut().load.fail(message);
         self.report_outcome(outcome);
     }
@@ -1510,14 +1522,64 @@ impl Page {
         native.load_url(&scheme::text_address(self.id));
     }
 
-    pub(super) fn document_loaded(&self, generation: u64, result: Result<String, String>) {
+    pub(super) fn document_loaded(&self, generation: u64, result: Result<Built, String>) {
         if !self.active() || !self.document_generation.current(generation) {
             return;
         }
-        match result {
-            Ok(html) => self.show(html),
-            Err(failure) => self.fail(failure),
+        let html = match result {
+            Ok(Built::Html(html)) => html,
+            Ok(Built::Picture(picture)) => {
+                let src = self
+                    .picture
+                    .borrow_mut()
+                    .stage(self.id, generation, picture)
+                    .and_then(|url| scheme::picture_address(&url))
+                    .and_then(|address| Url::parse(&address).ok());
+                match src {
+                    Some(src) => ngterm_core::html::image_page::html_at(&src),
+                    None => return self.fail(errors::REMOTE_FILE.to_owned()),
+                }
+            }
+            Err(failure) => return self.fail(failure),
+        };
+        self.built_load.set(Some(generation));
+        self.show(html);
+    }
+
+    /// Whether `report` is about the load of a built document a newer generation overtook, which changes nothing: its
+    /// end forgets it.
+    fn overtaken(&self, report: &Report) -> bool {
+        if matches!(report, Report::ProcessFailed { .. }) {
+            self.built_load.set(None);
+            return false;
         }
+        let ends = ends_load(report);
+        if !ends && !moves_load(report) {
+            return false;
+        }
+        let Some(built) = self.built_load.get() else {
+            return false;
+        };
+        if ends {
+            self.built_load.set(None);
+        }
+        !self.document_generation.current(built)
+    }
+
+    /// The answer to the replica protocol's read of `uri`, a page-scheme address as the app spells it: the picture
+    /// staged there, once.
+    pub(super) fn serve_picture(&self, uri: &str) -> Result<(String, Vec<u8>), String> {
+        self.picture
+            .borrow_mut()
+            .serve(self.id, uri)
+            .map(|picture| (picture.mime_type, picture.bytes))
+            .ok_or_else(|| policy::NOT_THIS_PAGE.to_owned())
+    }
+
+    /// Whether the page shows a picture its replica protocol serves: a local image page's, or one another machine
+    /// opened.
+    pub(super) fn serves_picture(&self) -> bool {
+        super::super::documents::serves_picture(&self.state.borrow().overlay.source)
     }
 
     /// Loads a built document through the text protocol, once the network filter it waits for is in place.
@@ -1707,6 +1769,7 @@ impl Page {
         self.end_prompt(cx);
         self.state.borrow_mut().life = Life::Released;
         self.document_generation.next();
+        self.picture.borrow_mut().clear();
         if let Some(page) = &self.text_bridge {
             page.stop();
         }
@@ -1740,6 +1803,24 @@ impl PageChannel for Page {
     fn call(&self, expression: String) -> Option<async_channel::Receiver<text_page::Answer>> {
         Some(self.native()?.call_renderer(&expression))
     }
+}
+
+/// Whether `report` ends a main-frame load.
+fn ends_load(report: &Report) -> bool {
+    #[cfg(target_os = "macos")]
+    if matches!(report, Report::Failed { .. } | Report::Interrupted { .. }) {
+        return true;
+    }
+    matches!(report, Report::Completed { .. })
+}
+
+/// Whether `report` starts or commits a main-frame load.
+fn moves_load(report: &Report) -> bool {
+    #[cfg(target_os = "macos")]
+    if matches!(report, Report::Started) {
+        return true;
+    }
+    matches!(report, Report::Navigation { allowed: true, .. } | Report::Committed)
 }
 
 /// `#rrggbb` as its channels.

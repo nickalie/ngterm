@@ -133,7 +133,7 @@ fn document_overlay() -> HtmlOverlay {
 /// Another document's bytes, delivered as the current read's.
 fn read_finishes(page: &Page, result: Result<String, String>) {
     let generation = page.document_generation.next();
-    page.document_loaded(generation, result);
+    page.document_loaded(generation, result.map(Built::Html));
 }
 
 // MARK: - making the page
@@ -298,9 +298,9 @@ fn a_built_document_shows_through_the_text_protocol_only_when_it_is_the_latest_r
     let page = Rc::clone(&driven.page);
     let stale = page.document_generation.next();
     let current = page.document_generation.next();
-    page.document_loaded(stale, Ok("<p>stale</p>".to_owned()));
+    page.document_loaded(stale, Ok(Built::Html("<p>stale</p>".to_owned())));
     assert!(driven.view.take().is_empty(), "a superseded read is dropped");
-    page.document_loaded(current, Ok("<p>page</p>".to_owned()));
+    page.document_loaded(current, Ok(Built::Html("<p>page</p>".to_owned())));
     assert_eq!(driven.view.take(), [Call::Load(scheme::text_address(page.id()))]);
     assert_eq!(page.text().lock().unwrap().as_deref(), Some("<p>page</p>"));
     read_finishes(&page, Err("the file went away".to_owned()));
@@ -308,6 +308,108 @@ fn a_built_document_shows_through_the_text_protocol_only_when_it_is_the_latest_r
         driven.load(),
         (HtmlLoadState::Failed, Some("the file went away".to_owned()))
     );
+}
+
+fn picture(byte: u8) -> Built {
+    Built::Picture(super::super::super::documents::Picture {
+        mime_type: "image/png".to_owned(),
+        bytes: vec![byte],
+    })
+}
+
+/// Upstream's `testAnImagePageLoadsItsPictureThroughThePageScheme` at the page: the document names the picture at its
+/// load's address under the replica protocol, never as base64, and that address serves the bytes once, to this page
+/// alone.
+#[test]
+fn an_image_pages_picture_is_served_once_through_the_replica_protocol() {
+    let source = overlay(HtmlSource::Image {
+        path: "image.png".to_owned(),
+    });
+    let driven = driven(&source);
+    let page = Rc::clone(&driven.page);
+    assert!(page.serves_picture());
+    let generation = page.document_generation.next();
+    page.document_loaded(generation, Ok(picture(9)));
+    assert_eq!(driven.view.take(), [Call::Load(scheme::text_address(page.id()))]);
+    let html = page.text().lock().unwrap().clone().unwrap();
+    let path = format!("/image/{generation}");
+    let app = ngterm_core::html::replica_url(page.id(), &path).unwrap();
+    let engine = scheme::picture_address(&app).unwrap();
+    assert!(html.contains(&format!("src=\"{engine}\"")), "{html}");
+    assert!(!html.contains("base64"), "{html}");
+
+    let other = ngterm_core::html::replica_url(Uuid::from_u128(1), &path).unwrap();
+    assert_eq!(
+        page.serve_picture(other.as_str()),
+        Err(policy::NOT_THIS_PAGE.to_owned())
+    );
+    assert_eq!(page.serve_picture(app.as_str()), Ok(("image/png".to_owned(), vec![9])));
+    assert_eq!(
+        page.serve_picture(app.as_str()),
+        Err(policy::NOT_THIS_PAGE.to_owned()),
+        "an address serves its load once"
+    );
+    assert!(!driven(&url_overlay()).page.serves_picture());
+}
+
+/// Upstream's `testAFailedReloadStaysFailedWhenTheEarlierLoadReportsLate`: a reload whose read failed stays failed when
+/// the earlier document's load starts and ends late, and its picture is no longer served.
+#[gpui_kit::test]
+fn a_failed_reload_stays_failed_when_the_earlier_load_reports_late(cx: &mut TestAppContext) {
+    let source = overlay(HtmlSource::Image {
+        path: "image.png".to_owned(),
+    });
+    let mut driven = driven(&source);
+    let page = Rc::clone(&driven.page);
+    let earlier = page.document_generation.next();
+    page.document_loaded(earlier, Ok(picture(1)));
+    read_finishes(&page, Err("not a png, jpg, gif or webp image: /a".to_owned()));
+    let late = [
+        Report::Navigation {
+            navigation: navigation(&scheme::text_address(page.id()), true, false, false, 7),
+            allowed: true,
+        },
+        Report::Committed,
+        Report::Completed {
+            id: 7,
+            success: true,
+            status: 0,
+            http: 200,
+        },
+    ];
+    for report in late {
+        driven.report(report, cx);
+    }
+    assert_eq!(
+        driven.load(),
+        (
+            HtmlLoadState::Failed,
+            Some("not a png, jpg, gif or webp image: /a".to_owned())
+        )
+    );
+    let app = ngterm_core::html::replica_url(page.id(), &format!("/image/{earlier}")).unwrap();
+    assert!(page.serve_picture(app.as_str()).is_err());
+
+    // the earlier load ended, so the next one reports again
+    read_finishes(&page, Ok("<p>next</p>".to_owned()));
+    driven.report(
+        Report::Navigation {
+            navigation: navigation(&scheme::text_address(page.id()), true, false, false, 8),
+            allowed: true,
+        },
+        cx,
+    );
+    driven.report(Report::Committed, cx);
+    driven.report(
+        Report::Completed {
+            id: 8,
+            success: true,
+            status: 0,
+            http: 200,
+        },
+        cx,
+    );
+    assert_eq!(driven.load().0, HtmlLoadState::Loaded);
 }
 
 #[gpui_kit::test]

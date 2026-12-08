@@ -139,8 +139,8 @@ pub(super) struct Picture {
 }
 
 impl Built {
-    /// The document alone, a picture embedded as a data URI: the native pages serve no picture through their scheme.
-    #[cfg(any(test, target_os = "macos", windows))]
+    /// The document alone, a picture embedded as a data URI (the tests' view of a read).
+    #[cfg(test)]
     pub(super) fn into_html(self) -> String {
         match self {
             Self::Html(html) => html,
@@ -178,7 +178,7 @@ pub(super) fn read_page(source: &HtmlSource) -> Result<Built, String> {
 }
 
 /// [`read_page`]'s document, a picture embedded in it.
-#[cfg(any(test, target_os = "macos", windows))]
+#[cfg(test)]
 pub(super) fn read(source: &HtmlSource) -> Result<String, String> {
     read_page(source).map(Built::into_html)
 }
@@ -236,7 +236,7 @@ pub(super) fn build_replica_page(
 }
 
 /// [`build_replica_page`]'s document, a picture embedded in it.
-#[cfg(any(test, target_os = "macos", windows))]
+#[cfg(test)]
 pub(super) fn build_replica(path: &str, content: ReplicaContent, read: &mut OriginRead<'_>) -> Result<String, String> {
     build_replica_page(path, content, read).map(Built::into_html)
 }
@@ -262,11 +262,9 @@ fn replica_markdown(bytes: Vec<u8>, path: &str, read: &mut OriginRead<'_>, links
 
 /// An image page's picture, staged for the one read of its load's address (upstream's `ImagePageSource`): only the
 /// newest load stages bytes, and each address answers once.
-#[cfg(target_os = "linux")]
 #[derive(Debug, Default)]
 pub(super) struct PictureStage(Option<(String, Picture)>);
 
-#[cfg(target_os = "linux")]
 impl PictureStage {
     /// Holds `picture` for load `generation` of page `page` in place of anything staged before, and gives the address
     /// the page reads it from.
@@ -285,6 +283,27 @@ impl PictureStage {
     pub(super) fn clear(&mut self) {
         self.0 = None;
     }
+
+    /// The picture a read of `uri`, a page-scheme address as the app spells it, takes: only an address of page `page`
+    /// reaches it.
+    pub(super) fn serve(&mut self, page: uuid::Uuid, uri: &str) -> Option<Picture> {
+        let url = url::Url::parse(uri).ok()?;
+        ngterm_core::html::replica_url_of(&url, page)
+            .then(|| self.take(url.path()))
+            .flatten()
+    }
+}
+
+/// Whether `source` shows a picture its page scheme serves: a local image page's, or one another machine opened.
+pub(super) fn serves_picture(source: &HtmlSource) -> bool {
+    matches!(
+        source,
+        HtmlSource::Image { .. }
+            | HtmlSource::Replica {
+                content: ReplicaContent::Image { .. },
+                ..
+            }
+    )
 }
 
 /// A completion from an older load or from a released page must never reach its engine.
@@ -340,7 +359,6 @@ mod tests {
 
     /// Upstream's `ImagePageSourceTests`: a staged picture is served once at its load's address, a newer load's
     /// replaces it, a clear drops it, and no other address gets anything.
-    #[cfg(target_os = "linux")]
     #[test]
     fn a_staged_picture_is_served_once_at_its_loads_address() {
         let page = uuid::Uuid::from_u128(7);
@@ -364,6 +382,31 @@ mod tests {
         let dropped = stage.stage(page, 5, picture(3, "image/png")).unwrap();
         stage.clear();
         assert_eq!(stage.take(dropped.path()), None);
+
+        let served = stage.stage(page, 6, picture(4, "image/png")).unwrap();
+        let other = ngterm_core::html::replica_url(uuid::Uuid::from_u128(8), served.path()).unwrap();
+        assert_eq!(stage.serve(page, other.as_str()), None, "another page's address");
+        assert_eq!(stage.serve(page, "not an address"), None);
+        assert_eq!(stage.serve(page, served.as_str()), Some(picture(4, "image/png")));
+        assert_eq!(stage.serve(page, served.as_str()), None);
+    }
+
+    #[test]
+    fn only_image_pages_serve_a_picture() {
+        assert!(serves_picture(&HtmlSource::Image {
+            path: "/a.png".to_owned()
+        }));
+        assert!(serves_picture(&HtmlSource::Replica {
+            path: "/a.png".to_owned(),
+            content: ReplicaContent::Image { width: 1, height: 1 },
+        }));
+        assert!(!serves_picture(&HtmlSource::Replica {
+            path: "/a.html".to_owned(),
+            content: ReplicaContent::Html,
+        }));
+        assert!(!serves_picture(&HtmlSource::Markdown {
+            path: "/a.md".to_owned()
+        }));
     }
 
     /// A picture read for a page is its checked bytes; the native pages embed it in their document.

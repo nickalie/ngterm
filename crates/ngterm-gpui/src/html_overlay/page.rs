@@ -914,11 +914,7 @@ impl Page {
 
     /// Answers the page scheme's read of `uri` with the picture staged at its address, once.
     pub(super) fn serve_picture(&self, uri: &str) -> SchemeResponse {
-        let picture = Url::parse(uri)
-            .ok()
-            .filter(|url| ngterm_core::html::replica_url_of(url, self.id))
-            .and_then(|url| self.picture.borrow_mut().take(url.path()));
-        match picture {
+        match self.picture.borrow_mut().serve(self.id, uri) {
             Some(picture) => SchemeResponse::Bytes {
                 data: picture.bytes,
                 mime: picture.mime_type,
@@ -932,14 +928,7 @@ impl Page {
 
     /// Whether the page shows a picture its page scheme serves: a local image page's, or one another machine opened.
     pub(super) fn serves_picture(&self) -> bool {
-        matches!(
-            self.state.borrow().overlay.source,
-            HtmlSource::Image { .. }
-                | HtmlSource::Replica {
-                    content: ReplicaContent::Image { .. },
-                    ..
-                }
-        )
+        super::documents::serves_picture(&self.state.borrow().overlay.source)
     }
 
     pub(super) fn set_zoom(&self, zoom: f64) {

@@ -24,6 +24,10 @@ pub fn replica_address(page: Uuid, path: &str) -> Option<String> {
 pub fn markdown_address(page: Uuid, path: &str) -> Option<String> {
     ngterm_core::html::markdown_link_url(page, path).map(|url| url.to_string())
 }
+/// The address an image page's picture loads from: its page-scheme address `url` as it is.
+pub fn picture_address(url: &url::Url) -> Option<String> {
+    Some(url.to_string())
+}
 pub fn app_uri(engine: &str) -> String {
     if let Some(rest) = engine.strip_prefix("ngterm-file://localhost") {
         return format!("file://{rest}");
