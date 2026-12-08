@@ -510,7 +510,7 @@ and how this build does it where the OS matters:
 - Antigravity CLI (agy) status hooks (v0.45): when `~/.gemini/config` exists, the installer merges the named hook
   `ngterm-status` into its `hooks.json` (upstream's name is `agterm-status`; an `agterm-status` block is not ngterm's
   and stays). On Windows the hooks start `ngterm-agy-status.ps1` through `powershell.exe` with the 10 s timeout of
-  the PowerShell form; both PowerShell adapters share the ancestor walk in `agent-owner.ps1`, which counts `agy`
+  the PowerShell form; the PowerShell adapters share the ancestor walk in `agent-owner.ps1`, which counts `agy`
   (`build/patches/agent-status/0015-agy-windows.patch`). `NGTERM_AGY_IGNORE_BACKGROUND=1` completes a turn that
   background work would keep active. agy has no hook for an approval prompt or for its exit, so an approval shows
   as active, and an agy that quits while background work holds the session leaves it active until Esc, Ctrl-C or
@@ -521,7 +521,7 @@ and how this build does it where the OS matters:
   each hook in it runs the adapter with one action. An unchanged copy of the cookbook recipe's
   `hooks/copilot-status-hooks.json` that calls ngterm's status wrapper moves to `.bak`; a changed one stays and is
   reported. On Windows the file's commands are `powershell` ones that start `ngterm-copilot-status.ps1` with the 10 s
-  timeout of the PowerShell form, and `agent-owner.ps1` counts `copilot`
+  timeout of the PowerShell form, and that adapter shares the ancestor walk in `agent-owner.ps1`
   (`build/patches/agent-status/0016-copilot-windows.patch`). As upstream, a Copilot question (`elicitation_dialog`)
   is not mapped, so it shows as active.
 

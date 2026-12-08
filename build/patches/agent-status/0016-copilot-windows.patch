@@ -1,14 +1,14 @@
 The Windows form of the Copilot CLI adapter, which upstream (macOS only) has no need of: ngterm-copilot-status.ps1
 does what ngterm-copilot-status.sh does under Windows PowerShell 5.1 and PowerShell 7, and the installer's Copilot
-hooks file runs it from its `powershell` commands on Windows. copilot joins the agent list of agent-owner.ps1, as
-upstream's agent-owner.sh has it.
+hooks file runs it from its `powershell` commands on Windows. The header of agent-owner.ps1 names the new adapter;
+0015-agy-windows.patch already puts copilot in its agent list, as upstream's agent-owner.sh has it.
 Applied after 0015-agy-windows.patch.
 
 diff --git a/agent-owner.ps1 b/agent-owner.ps1
-index a37fbd2c5..21227d6a5 100644
+index 01c0f671c..21227d6a5 100644
 --- a/agent-owner.ps1
 +++ b/agent-owner.ps1
-@@ -1,14 +1,14 @@
+@@ -1,9 +1,9 @@
 -# The ancestor walk the Windows status adapters share (ngterm-claude-status.ps1, ngterm-agy-status.ps1), dot-sourced
 -# by each: the Windows form of agent-owner.sh. A worker agent spawned from inside a session inherits the spawner's
 -# NGTERM_* environment, so its own hooks would repaint the SPAWNER's row. The hook is a descendant of the agent that
@@ -24,12 +24,6 @@ index a37fbd2c5..21227d6a5 100644
  
  # exact names, not a pattern: the union of the hook-driven agents and the shell integration's NGTERM_AGENT_RE
  # default, as in the POSIX form; keep the lists in sync. An overridden NGTERM_AGENT_RE extends the set, matched
- # against the same image name; an expression .NET cannot compile lands on "not an agent", keeping the walk fail-open.
--$agentNames = @('claude', 'codex', 'agy', 'kimi', 'opencode', 'pi', 'omp', 'gemini', 'cursor-agent', 'aider', 'crush', 'goose')
-+$agentNames = @('claude', 'codex', 'agy', 'copilot', 'kimi', 'opencode', 'pi', 'omp', 'gemini', 'cursor-agent', 'aider', 'crush', 'goose')
- 
- function Test-Agent([string] $name) {
-   if ($agentNames -contains $name) { return $true }
 diff --git b/ngterm-copilot-status.ps1 b/ngterm-copilot-status.ps1
 new file mode 100644
 index 000000000..30d91f58e

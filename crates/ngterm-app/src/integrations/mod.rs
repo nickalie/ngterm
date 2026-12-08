@@ -27,7 +27,7 @@
 //!   and gives that entry upstream's 5 s status hook timeout too;
 //! - the agy adapter (`ngterm-agy-status.sh`) ships under this build's name, and its named hook in
 //!   `~/.gemini/config/hooks.json` is `ngterm-status`; on Windows the hook starts its PowerShell form,
-//!   `ngterm-agy-status.ps1`, and both PowerShell adapters share the walk in `agent-owner.ps1`, which counts `agy`
+//!   `ngterm-agy-status.ps1`, and the PowerShell adapters share the walk in `agent-owner.ps1`, which counts `agy`
 //!   (`build/patches/agent-status/0015-agy-windows.patch`);
 //! - the Copilot adapter (`ngterm-copilot-status.sh`) ships under this build's name, and the hooks file the installer
 //!   owns in `$COPILOT_HOME/hooks` (default `~/.copilot`) is `ngterm-status.json`; the cookbook recipe file it moves

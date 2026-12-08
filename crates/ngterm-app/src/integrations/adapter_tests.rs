@@ -1463,6 +1463,17 @@ fn an_agy_hook_under_a_second_agent_is_a_workers_and_stays_silent() {
     assert_eq!(under(&["codex", "agy"]), None, "a worker Codex started");
 }
 
+/// The Copilot adapter makes the same walk through `agent-owner.ps1`: a worker Copilot stays silent.
+#[cfg(windows)]
+#[test]
+fn a_copilot_hook_under_a_second_agent_is_a_workers_and_stays_silent() {
+    let walk = AgentChain::new();
+    let under = |agents: &[&str]| walk.post("ngterm-copilot-status.ps1", "ask", agents);
+    assert_eq!(under(&["copilot"]).as_deref(), Some("blocked"), "the pane's agent");
+    assert_eq!(under(&["claude", "copilot"]), None, "a worker Claude Code started");
+    assert_eq!(under(&["codex", "copilot"]), None, "a worker Codex started");
+}
+
 /// The Windows walk counts the same agents as the POSIX one, so a worker is silent on every OS.
 #[test]
 fn the_windows_and_posix_walks_count_the_same_agents() {
