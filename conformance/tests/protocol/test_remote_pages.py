@@ -16,6 +16,7 @@ import pytest
 from agterm_conformance.loopback import serve
 from agterm_conformance.match import assert_absent, assert_error, assert_ok, assert_subset, find_session, session_ids
 from agterm_conformance.plugin import Ctl
+from agterm_conformance.ported_ahead import ported_ahead
 from agterm_conformance.remote_origin import ssh_bound_request
 
 # the loopback machine's sshd is POSIX only
@@ -435,6 +436,45 @@ def test_a_diff_page_on_the_presenting_machine_jumps_between_its_files_for_the_o
         _origin_text(origin, sid, {"files": {"count": 2, "current": 2, "path": "b.go"}})
 
 
+RECORDS = '{"a":1,"b":[1,2]}\nnot json\n{"c":{}}\n'
+
+
+@pytest.mark.since("0.43.0")
+@POSIX_SSHD
+@pytest.mark.requires("live-sessions", reason="the origin's session must be Live to attach from another machine")
+@pytest.mark.covers("session.overlay.expand", "live.attach", "field:tree.session.htmlOverlays")
+def test_an_origins_json_lines_page_expands_on_the_presenter_and_keeps_it_when_offered_again(
+    remote_origin, remote_viewer
+):
+    """`session.overlay.expand` on the origin lays out the records of the JSON Lines page another machine presents and
+    answers with that machine's state. The presenter can expand its replica as a page of its own. The page offered
+    again to the presenter that attaches the session after its last one left keeps its expand (#1028)."""
+    origin = Ctl(remote_origin.instance)
+    viewer = remote_viewer
+    with _presented(origin, viewer, remote_origin.host) as (sid, rows):
+        records = origin.instance.root / "remote-events.jsonl"
+        records.write_text(RECORDS)
+        assert_ok(origin.request("session.overlay.open", sid, textFile=str(records)))
+        page = _replica(viewer, rows[0], {"file": str(records)})
+        assert page["text"]["language"] == "jsonl" and "expand" not in page["text"], page
+
+        reply = assert_ok(_until_loaded(origin, "session.overlay.expand", sid, mode="on"))
+        assert reply == {"id": sid, "text": "expanded"}
+        assert find_session(origin.tree(), sid)["htmlOverlays"][0]["text"]["expand"] is True
+        _replica(viewer, rows[0], {"expand": True})
+
+        assert assert_ok(viewer.request("session.overlay.expand", rows[0])) == {"id": rows[0], "text": "collapsed"}
+        _origin_text(origin, sid, {"expand": None})
+        assert assert_ok(origin.request("session.overlay.expand", sid, mode="toggle")) == {
+            "id": sid,
+            "text": "expanded",
+        }
+
+        assert_ok(viewer.request("session.close", rows.pop()))
+        again = _attach(viewer, remote_origin.host, sid, rows)
+        _replica(viewer, again, {"file": str(records), "expand": True})
+
+
 @pytest.mark.since("0.42.1")
 @POSIX_SSHD
 @pytest.mark.requires("live-sessions", reason="the origin's session must be Live to attach from another machine")
@@ -496,3 +536,10 @@ def test_a_log_page_offered_again_to_a_presenter_keeps_its_following_query_and_w
         again = _attach(viewer, remote_origin.host, sid, rows)
         page = _replica(viewer, again, {"following": False, "wrap": True})
         assert page["text"]["search"]["query"] == "two", page
+
+
+# -- ported ahead of the level: `session.overlay.expand` below 0.43.0 (ported_ahead)
+
+test_an_origins_json_lines_page_expands_on_the_presenter_and_keeps_it_when_offered_again_below_the_level = ported_ahead(
+    test_an_origins_json_lines_page_expands_on_the_presenter_and_keeps_it_when_offered_again
+)
