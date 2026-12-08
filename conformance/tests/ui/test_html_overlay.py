@@ -457,7 +457,7 @@ def _list_took_ctrl_p(ui):
 
 @pytest.mark.since("0.43.0")
 @pytest.mark.covers("ui:htmlOverlay.page", "session.overlay.files", "field:tree.session.htmlOverlays")
-def test_the_file_list_of_a_diff_page_filters_moves_and_jumps_from_the_keyboard(adapter, ctl, ui):
+def test_the_file_list_of_a_diff_page_filters_moves_and_jumps_from_the_keyboard(ctl, ui):
     # Upstream's #997: `f` opens the page's file list on the file in view, typing filters it, the arrows, Ctrl-N and
     # Ctrl-P move (wrapping; the app keymap's Ctrl-P waits while the list is open), Enter jumps and makes the file's
     # first change current, and Escape closes it; while it is open, keys go to its filter, not to the page.
@@ -485,7 +485,7 @@ def test_the_file_list_of_a_diff_page_filters_moves_and_jumps_from_the_keyboard(
         _in_view(ctl, sid, 1, 1)
         ui.press("f", "ctrl+n", "return")
         _in_view(ctl, sid, 2, 2)
-        # Ctrl-P moves up in the open list, though the app keymap binds it (the session palette on Linux and Windows).
+        # Ctrl-P moves up in the open list, though the app keymap binds it to the session palette.
         # The engine gives the page the press of the first click about half a second late, and a late press on the
         # text closes the list, so the step starts well after the click.
         time.sleep(max(0.0, clicked + 1.5 - time.monotonic()))
@@ -498,11 +498,10 @@ def test_the_file_list_of_a_diff_page_filters_moves_and_jumps_from_the_keyboard(
         ui.press("f", "]", "escape")
         ui.press("]")
         _in_view(ctl, sid, 2, 3)
-        if adapter.name == "rust":
-            # with the list closed again, the page gives Ctrl-P back to the app keymap (not checked on the reference)
-            ui.press("ctrl+p")
-            ui.find("command-palette")
-            ui.press("escape")
-            ui.absent("command-palette")
+        # with the list closed again, the page gives Ctrl-P back to the app keymap
+        ui.press("ctrl+p")
+        ui.find("command-palette")
+        ui.press("escape")
+        ui.absent("command-palette")
     finally:
         ctl.request("session.close", sid)

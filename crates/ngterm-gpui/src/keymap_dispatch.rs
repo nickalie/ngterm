@@ -16,7 +16,7 @@
 //! field (an element in an `Input` key context), an open prompt, an alert (`crate::modal`) or the Settings popup
 //! (`crate::settings`) keeps every key, as the GTK build's text fields and dialogs did. A diff page whose file list
 //! holds the keyboard keeps Ctrl-N and Ctrl-P for the list (`html_overlay::file_list_holds_keyboard`), though the app
-//! keymap binds Ctrl-P on Linux and Windows. The exception is a key that a
+//! keymap binds Ctrl-P to the session palette. The exception is a key that a
 //! Windows page's script stopped and the keymap took ([`dispatch_stopped_key`]): it goes to the keymap alone, not to
 //! the window's own keys, a field or a dialog.
 //!
@@ -659,8 +659,8 @@ fn is_switcher(chord: &Chord) -> bool {
     chord.key == "tab" && chord.mods.contains(ngterm_core::keymap::Modifiers::CONTROL)
 }
 
-/// Whether `chord` is Ctrl-N or Ctrl-P alone, which a diff page's open file list takes ahead of the keymap (upstream's
-/// list keys, where the app's palette is on Cmd and never clashes).
+/// Whether `chord` is Ctrl-N or Ctrl-P alone, which a diff page's open file list takes ahead of the keymap's session
+/// palette, as upstream's page keeps them from its menu.
 fn is_file_list_key(chord: &Chord) -> bool {
     chord.mods == ngterm_core::keymap::Modifiers::CONTROL && matches!(chord.key.as_str(), "n" | "p")
 }
