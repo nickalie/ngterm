@@ -103,7 +103,7 @@ impl HookForm {
         }
     }
 
-    /// The seconds Claude Code gives one generated status hook of this form.
+    /// The seconds the agent (Claude Code, agy) gives one generated status hook of this form.
     #[must_use]
     pub const fn status_hook_timeout(self) -> u64 {
         match self {
@@ -219,8 +219,9 @@ const CLAUDE_MAIL_HOOKS: [(&str, &str, bool); 3] = [
 /// `Stop`; until then mail waits for the agent's next tool or turn end.
 const MAIL_WAIT_TIMEOUT_SECONDS: u64 = 86_400;
 
-/// The seconds Claude Code's POSIX form and Codex give one generated status hook before they cancel it (upstream's
-/// `statusHookTimeout`); the agent's step goes ahead either way. Without it both wait 600 s on a stalled control socket.
+/// The seconds the agent (Claude Code's and agy's POSIX forms, Codex) gives one generated status hook before it cancels
+/// it (upstream's `statusHookTimeout`); the agent's step goes ahead either way. Without it Claude Code and Codex wait
+/// 600 s on a stalled control socket.
 pub const STATUS_HOOK_TIMEOUT_SECONDS: u64 = 5;
 
 /// The status hook bound for the PowerShell form: a cold `powershell.exe` needs 3 to 4 s of it before the script

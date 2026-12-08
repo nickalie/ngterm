@@ -1326,7 +1326,7 @@ fn other_states_and_events_forward_verbatim() {
 }
 
 /// The ancestor walk on Windows, through the process table: copies of `cmd.exe` named as agents stand between a
-/// launcher and the adapter, each running the next with `/c`. One agent, or a run of one name, is the pane's agent and
+/// launcher and an adapter, each running the next with `/c`. One agent, or a run of one name, is the pane's agent and
 /// reports; a second, different agent above the first makes the hook a worker's, which stays silent, unless the
 /// pane's origin (the app, a headless origin, the session server) stands between the two. The launcher
 /// starts the first agent with `start /b` and exits, so the walk ends there, never reaching an agent that may be
@@ -1335,59 +1335,72 @@ fn other_states_and_events_forward_verbatim() {
 /// refuses it), so a shared `done` could stand from the last chain before this one ran. The paths go unquoted, since
 /// `cmd /c` strips the quotes of a command line that starts with one: the test's directories hold no space.
 #[cfg(windows)]
-#[test]
-fn a_hook_under_a_second_agent_is_a_workers_and_stays_silent() {
-    use std::os::windows::process::CommandExt as _;
-    use std::time::{Duration, Instant};
+struct AgentChain {
+    dir: tempfile::TempDir,
+    stub: PathBuf,
+}
 
-    let dir = tempfile::tempdir().unwrap();
-    let system = std::env::var("SystemRoot").unwrap_or_else(|_| r"C:\Windows".to_owned());
-    for agent in [
-        "claude",
-        "codex",
-        "omp",
-        "agy",
-        "ngterm",
-        "ngterm-headless",
-        "ngterm-session",
-    ] {
-        let copy = dir.path().join(format!("{agent}.exe"));
-        fs::copy(Path::new(&system).join(r"System32\cmd.exe"), copy).unwrap();
+#[cfg(windows)]
+impl AgentChain {
+    fn new() -> Self {
+        let dir = tempfile::tempdir().unwrap();
+        let system = std::env::var("SystemRoot").unwrap_or_else(|_| r"C:\Windows".to_owned());
+        for agent in [
+            "claude",
+            "codex",
+            "omp",
+            "agy",
+            "ngterm",
+            "ngterm-headless",
+            "ngterm-session",
+        ] {
+            let copy = dir.path().join(format!("{agent}.exe"));
+            fs::copy(Path::new(&system).join(r"System32\cmd.exe"), copy).unwrap();
+        }
+        let stub = dir.path().join("wrapper.ps1");
+        fs::write(
+            &stub,
+            "Set-Content -LiteralPath $env:OUT -Value ($args -join ' ') -NoNewline\r\n",
+        )
+        .unwrap();
+        Self { dir, stub }
     }
-    let stub = dir.path().join("wrapper.ps1");
-    fs::write(
-        &stub,
-        "Set-Content -LiteralPath $env:OUT -Value ($args -join ' ') -NoNewline\r\n",
-    )
-    .unwrap();
-    let adapter = resources().join("ngterm-claude-status.ps1");
-    for path in [dir.path(), adapter.as_path()] {
-        assert!(
-            !path.display().to_string().contains(' '),
-            "a space in {}",
-            path.display()
+
+    /// What `adapter` run with `action` under `agents` (outermost first) posts, or `None` when it stays silent.
+    fn post(&self, adapter: &str, action: &str, agents: &[&str]) -> Option<String> {
+        use std::os::windows::process::CommandExt as _;
+        use std::time::{Duration, Instant};
+
+        let adapter = resources().join(adapter);
+        for path in [self.dir.path(), adapter.as_path()] {
+            assert!(
+                !path.display().to_string().contains(' '),
+                "a space in {}",
+                path.display()
+            );
+        }
+        let hook = format!(
+            "powershell -NoProfile -NonInteractive -ExecutionPolicy Bypass -File {} {action}",
+            adapter.display()
         );
-    }
-    let hook = format!(
-        "powershell -NoProfile -NonInteractive -ExecutionPolicy Bypass -File {} blocked",
-        adapter.display()
-    );
-    let exe = |name: &str| dir.path().join(format!("{name}.exe")).display().to_string();
-    let under = |agents: &[&str]| {
-        let chain = agents.join("-");
+        let chain = format!(
+            "{}-{}",
+            adapter.file_stem().unwrap().to_string_lossy(),
+            agents.join("-")
+        );
         let (out, done) = (
-            dir.path().join(format!("{chain}.argv")),
-            dir.path().join(format!("{chain}.done")),
+            self.dir.path().join(format!("{chain}.argv")),
+            self.dir.path().join(format!("{chain}.done")),
         );
-        let line = agents
-            .iter()
-            .rev()
-            .fold(hook.clone(), |inner, name| format!("{} /d /c {inner}", exe(name)));
+        let line = agents.iter().rev().fold(hook, |inner, name| {
+            let exe = self.dir.path().join(format!("{name}.exe"));
+            format!("{} /d /c {inner}", exe.display())
+        });
         // `^&` and `^>` reach the first agent, which runs the chain and then touches `done`
         let status = Command::new("cmd")
             .raw_arg(format!("/d /c start \"\" /b {line} ^& type nul ^> {}", done.display()))
             .env("OUT", &out)
-            .env("NGTERM_STATUS_WRAPPER", &stub)
+            .env("NGTERM_STATUS_WRAPPER", &self.stub)
             .env("NGTERM_SESSION_ID", "S")
             .env_remove("NGTERM_AGENT_RE")
             .env_remove("CLAUDE_CODE_ENTRYPOINT")
@@ -1400,7 +1413,14 @@ fn a_hook_under_a_second_agent_is_a_workers_and_stays_silent() {
             std::thread::sleep(Duration::from_millis(50));
         }
         fs::read_to_string(&out).ok()
-    };
+    }
+}
+
+#[cfg(windows)]
+#[test]
+fn a_hook_under_a_second_agent_is_a_workers_and_stays_silent() {
+    let walk = AgentChain::new();
+    let under = |agents: &[&str]| walk.post("ngterm-claude-status.ps1", "blocked", agents);
     assert_eq!(under(&["claude"]).as_deref(), Some("blocked"), "the pane's agent");
     assert_eq!(
         under(&["claude", "claude"]).as_deref(),
@@ -1427,6 +1447,41 @@ fn a_hook_under_a_second_agent_is_a_workers_and_stays_silent() {
         "a Claude worker must not reset the OMP pane"
     );
     assert_eq!(under(&["agy", "claude"]), None, "nor one agy started");
+}
+
+/// The agy adapter makes the same walk through `agent-owner.ps1`: a worker agy stays silent.
+#[cfg(windows)]
+#[test]
+fn an_agy_hook_under_a_second_agent_is_a_workers_and_stays_silent() {
+    let walk = AgentChain::new();
+    let under = |agents: &[&str]| walk.post("ngterm-agy-status.ps1", "ask", agents);
+    assert_eq!(under(&["agy"]).as_deref(), Some("blocked"), "the pane's agent");
+    assert_eq!(under(&["claude", "agy"]), None, "a worker Claude Code started");
+    assert_eq!(under(&["codex", "agy"]), None, "a worker Codex started");
+}
+
+/// The Windows walk counts the same agents as the POSIX one, so a worker is silent on every OS.
+#[test]
+fn the_windows_and_posix_walks_count_the_same_agents() {
+    let posix = fs::read_to_string(resources().join("agent-owner.sh")).unwrap();
+    let windows = fs::read_to_string(resources().join("agent-owner.ps1")).unwrap();
+    let posix: Vec<&str> = posix
+        .lines()
+        .find_map(|line| line.trim().strip_prefix("case \"$1\" in "))
+        .and_then(|rest| rest.split(')').next())
+        .unwrap()
+        .split('|')
+        .map(str::trim)
+        .collect();
+    let windows: Vec<&str> = windows
+        .lines()
+        .find_map(|line| line.strip_prefix("$agentNames = @("))
+        .and_then(|rest| rest.strip_suffix(')'))
+        .unwrap()
+        .split(',')
+        .map(|name| name.trim().trim_matches('\''))
+        .collect();
+    assert_eq!(windows, posix);
 }
 
 #[test]
