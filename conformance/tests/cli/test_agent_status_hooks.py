@@ -6,6 +6,13 @@ background shell keeps the pane's session active, unless the shell that starts C
 `NGTERM_CLAUDE_IGNORE_SHELLS=1`; a running subagent keeps it active either way. A `claude -p` that agy or copilot
 starts in a pane leaves the pane's status alone.
 
+Where `~/.copilot` (or the directory `COPILOT_HOME` names) exists, the install writes Copilot's
+`hooks/ngterm-status.json`, moves the cookbook recipe's file under ngterm's names aside as `.bak` and leaves one with
+agterm's paths alone; a hooks file of the user's or invalid JSON stays with a warning, and a file at the root is a
+failed write. Copilot's prompt or tool makes the pane active, its permission prompt blocked, the end of its turn
+completed and its exit idle; a subagent's tool changes only an idle row and its stop completes nothing. A copilot that
+Claude Code or Codex starts posts nothing.
+
 Where `~/.gemini/config` is a directory, the install merges its "ngterm-status" hook into agy's `hooks.json`, keeps
 the other named hooks and the old file as `hooks.json.bak`, and leaves a foreign "ngterm-status" block or invalid JSON
 untouched with a warning. agy's model call makes the pane active, its question or permission prompt blocked and the end
@@ -89,13 +96,90 @@ AGY_PAYLOADS = {
     "agy-busy": {**AGY_STOP, "fullyIdle": False},
 }
 
+COPILOT_SCRIPT = "ngterm-copilot-status.sh"
+COPILOT_FILE = "hooks/ngterm-status.json"
+COPILOT_COOKBOOK = "hooks/copilot-status-hooks.json"
+COPILOT_INSTALLED = "Copilot CLI hooks installed to {root}/hooks/ngterm-status.json. Restart Copilot to load them."
+COPILOT_CURRENT = "Copilot CLI hooks are already present in {root}/hooks/ngterm-status.json."
+COPILOT_ABSENT = "No ~/.copilot found, so Copilot CLI hooks were skipped. Start Copilot once, then run this again."
+COPILOT_HOME_ABSENT = (
+    "No {root} found (your COPILOT_HOME), so Copilot CLI hooks were skipped. Create it or fix COPILOT_HOME, then run "
+    "this again."
+)
+COPILOT_REPLACED = (
+    "Copilot CLI hooks are set up in {root}/hooks/ngterm-status.json, and the cookbook recipe's "
+    "{root}/hooks/copilot-status-hooks.json was moved to .bak. Restart Copilot to load them."
+)
+COPILOT_KEPT = (
+    "Copilot CLI hooks are set up in {root}/hooks/ngterm-status.json, but {root}/hooks/copilot-status-hooks.json was "
+    "left in place because it differs from the published recipe or could not be read or moved; remove ngterm's hooks "
+    "from it, then restart Copilot."
+)
+COPILOT_USER_OWNED = "{root}/hooks/ngterm-status.json holds hooks ngterm did not write, so ngterm left it untouched."
+COPILOT_INVALID = (
+    "Your {root}/hooks/ngterm-status.json isn't valid JSON, so ngterm left it untouched. Fix or remove it and run this "
+    "again."
+)
+COPILOT_WRITE_FAILED = (
+    "Copilot CLI hooks couldn't be written to {root}/hooks/ (check its permissions, or its link's target), so they "
+    "were skipped."
+)
+COPILOT_EVENTS = {
+    "userPromptSubmitted": "work",
+    "postToolUse": "work",
+    "postToolUseFailure": "work",
+    "notification": "ask",
+    "agentStop": "stop",
+    "sessionEnd": "end",
+}
+# Copilot runs a handler's `bash` line with the payload on standard input and parses its standard output as JSON. The
+# line waits for the test's seed: the keystroke that typed it clears a seeded completed or blocked badge.
+COPILOT_HOOK_RUN = """: >"$DONE.ready"
+while [ ! -e "$DONE.go" ]; do sleep 0.05; done
+bash -c "$(cat "$NAMES/copilot-$ACTION.cmd")" <"$NAMES/$PAYLOAD.json" >"$DONE.reply" 2>/dev/null
+: >"$DONE"
+"""
+COPILOT_PAYLOADS = {
+    "copilot-prompt": {"timestamp": 1, "cwd": "/", "prompt": "hello"},
+    "copilot-tool": {"timestamp": 1, "cwd": "/", "toolName": "bash", "toolArgs": "{}"},
+    "copilot-subagent-tool": {"timestamp": 1, "cwd": "/", "toolName": "bash", "agentId": "sub-1"},
+    "copilot-permission": {"timestamp": 1, "cwd": "/", "notificationType": "permission_prompt"},
+    "copilot-stop": {"timestamp": 1, "cwd": "/", "stopReason": "end_turn"},
+    "copilot-subagent-stop": {"timestamp": 1, "cwd": "/", "agentId": "sub-1"},
+    "copilot-exit": {"timestamp": 1, "cwd": "/", "reason": "user_exit"},
+    "copilot-prompt-run-end": {"timestamp": 1, "cwd": "/", "reason": "complete"},
+}
+
+
+def _cookbook_recipe(directory: str, script: str) -> dict:
+    """The cookbook's `copilot-status-hooks.json` as published, under the names of `directory` and `script`."""
+
+    def handler(arguments: str) -> list[dict]:
+        return [{"type": "command", "bash": f"$HOME/.config/{directory}/agent-status/{script} {arguments}",
+                 "timeoutSec": 5}]
+
+    return {
+        "version": 1,
+        "hooks": {
+            "userPromptSubmitted": handler("active --blink"),
+            "postToolUse": handler("active --blink"),
+            "agentStop": handler("completed --auto-reset"),
+            "notification": [{"matcher": "permission_prompt", **handler("blocked")[0]}],
+        },
+    }
+
+
+NGTERM_COOKBOOK = _cookbook_recipe("ngterm", "ngterm-agent-status.sh")
+AGTERM_COOKBOOK = _cookbook_recipe("agterm", "agterm-agent-status.sh")
+
 
 class Install:
     """The build's agent hooks in a home under the test's directory; `prepare` sets the home up before the install."""
 
-    def __init__(self, cli, home: Path, prepare=None) -> None:
+    def __init__(self, cli, home: Path, prepare=None, copilot_home: str | None = None) -> None:
         self.cli = cli
         self.home = home
+        self.copilot_home = copilot_home
         (home / ".claude").mkdir(parents=True)
         (home / ".codex").mkdir()
         self.codex.write_text(USER_MODEL, encoding="utf-8")
@@ -117,6 +201,9 @@ class Install:
         assert installer.is_file(), f"the stage holds no {installer.name} beside {ctl.name}"
         env = dict(self.cli.instance.env, HOME=str(self.home), XDG_CONFIG_HOME=str(self.home / ".config"))
         env.pop("CODEX_HOME", None)
+        env.pop("COPILOT_HOME", None)
+        if self.copilot_home is not None:
+            env["COPILOT_HOME"] = self.copilot_home
         process = CliProcess([str(installer), "--install-agent-hooks"], env, self.cli.instance.home, None, False,
                              self.cli.program)
         try:
@@ -139,6 +226,10 @@ class Install:
     @property
     def agy_adapter(self) -> Path:
         return self.home / ".config" / "ngterm" / "agent-status" / AGY_SCRIPT
+
+    @property
+    def copilot_adapter(self) -> Path:
+        return self.home / ".config" / "ngterm" / "agent-status" / COPILOT_SCRIPT
 
 
 def _commands(hooks: dict, event: str) -> list[dict]:
@@ -229,10 +320,13 @@ def names(install, tmp_path):
     return names
 
 
-def _run_in_a_pane(ctl, names: Path, chain: str, payload: str, seed: str, exports: str = "", replies=None) -> dict:
+def _run_in_a_pane(
+    ctl, names: Path, chain: str, payload: str, seed: str, exports: str = "", replies=None, gated: bool = False
+) -> dict:
     """Runs `chain` in a new pane's shell, its hook given `payload`, over the status `seed`; the session's node.
 
-    An agy hook's reply on standard output goes into `replies`."""
+    An agy or Copilot hook's reply on standard output goes into `replies`. A `gated` chain waits for the seed, which
+    comes after the keystrokes that typed it."""
     sid = assert_ok(ctl.request("session.new"))["id"]
     try:
         ctl.wait_mounted(sid, "left")
@@ -244,6 +338,10 @@ def _run_in_a_pane(ctl, names: Path, chain: str, payload: str, seed: str, export
             f"env -u CLAUDE_JOB_DIR '{names / agent}' {' '.join(words)}\n"
         )
         assert_ok(ctl.request("session.type", sid, text=line))
+        if gated:
+            wait_until(Path(f"{done}.ready").exists, timeout=HOOK_TIMEOUT)
+            assert_ok(ctl.request("session.status", sid, status=seed))
+            Path(f"{done}.go").touch()
         wait_until(done.exists, timeout=HOOK_TIMEOUT)
         if replies is not None:
             replies.append(Path(f"{done}.reply").read_text(encoding="utf-8"))
@@ -421,3 +519,212 @@ def test_an_agy_another_agent_started_posts_nothing(ctl, agy_names, spawner, act
     node = _run_in_a_pane(ctl, agy_names, f"{spawner} under agy agy-hook", payload, "idle", f"ACTION={action}", replies)
     assert node.get("status") in (None, "idle"), node
     assert replies[0].strip(), "agy got no reply"
+
+
+def _copilot_file(adapter: Path) -> dict:
+    def handler(action: str, matcher: str | None = None) -> list[dict]:
+        entry = {"type": "command", "bash": f"'{adapter}' {action}", "timeoutSec": STATUS_TIMEOUT}
+        if matcher:
+            entry["matcher"] = matcher
+        return [entry]
+
+    hooks = {event: handler(action) for event, action in COPILOT_EVENTS.items()}
+    hooks["notification"] = handler("ask", "permission_prompt")
+    return {"version": 1, "hooks": hooks}
+
+
+def _with_copilot(root: str = ".copilot", cookbook: dict | None = None, hooks: str | None = None):
+    def prepare(home: Path) -> None:
+        directory = home / root
+        directory.mkdir(parents=True)
+        if cookbook is not None or hooks is not None:
+            (directory / "hooks").mkdir()
+        if cookbook is not None:
+            (directory / COPILOT_COOKBOOK).write_text(json.dumps(cookbook, indent=2), encoding="utf-8")
+        if hooks is not None:
+            (directory / COPILOT_FILE).write_text(hooks, encoding="utf-8")
+
+    return prepare
+
+
+@pytest.fixture
+def copilot_install(cli, tmp_path):
+    # a home of its own: the stand-ins' `names` fixture installs into "home" for Claude Code's Stop hook
+    return Install(cli, tmp_path / "copilot-home", _with_copilot())
+
+
+def test_the_copilot_install_writes_its_hooks_file_and_a_rerun_keeps_it(copilot_install):
+    root = copilot_install.home / ".copilot"
+    assert COPILOT_INSTALLED.format(root="~/.copilot") in copilot_install.report, copilot_install.report
+    assert WARNING_TITLE not in copilot_install.report, copilot_install.report
+    written = (root / COPILOT_FILE).read_text(encoding="utf-8")
+    assert json.loads(written) == _copilot_file(copilot_install.copilot_adapter), written
+    assert copilot_install.copilot_adapter.is_file()
+    assert sorted(path.name for path in (root / "hooks").iterdir()) == ["ngterm-status.json"]
+
+    rerun = copilot_install.run()
+
+    assert COPILOT_CURRENT.format(root="~/.copilot") in rerun, rerun
+    assert COPILOT_INSTALLED.format(root="~/.copilot") not in rerun, rerun
+    assert (root / COPILOT_FILE).read_text(encoding="utf-8") == written
+
+
+def test_without_a_copilot_directory_the_copilot_hooks_are_skipped(install):
+    assert COPILOT_ABSENT in install.report and WARNING_TITLE not in install.report, install.report
+    assert not (install.home / ".copilot").exists()
+
+
+def test_copilot_home_selects_the_root_and_the_alert_names_it(cli, tmp_path):
+    home = tmp_path / "home"
+    custom = tmp_path / "copilot root"
+
+    def prepare(home: Path) -> None:
+        _with_copilot()(home)
+        custom.mkdir()
+
+    install = Install(cli, home, prepare, copilot_home=str(custom))
+    assert COPILOT_INSTALLED.format(root=custom) in install.report, install.report
+    assert json.loads((custom / COPILOT_FILE).read_text(encoding="utf-8")) == _copilot_file(install.copilot_adapter)
+    assert list((home / ".copilot").iterdir()) == []
+
+
+def test_a_missing_copilot_home_skips_with_no_fallback_to_the_default_root(cli, tmp_path):
+    home = tmp_path / "home"
+    custom = tmp_path / "no such root"
+    install = Install(cli, home, _with_copilot(), copilot_home=str(custom))
+    assert COPILOT_HOME_ABSENT.format(root=custom) in install.report, install.report
+    assert WARNING_TITLE not in install.report, install.report
+    assert not custom.exists()
+    assert list((home / ".copilot").iterdir()) == []
+
+
+def test_the_cookbook_recipe_under_ngterms_names_moves_to_a_backup(cli, tmp_path):
+    install = Install(cli, tmp_path / "home", _with_copilot(cookbook=NGTERM_COOKBOOK))
+    root = install.home / ".copilot"
+    assert COPILOT_REPLACED.format(root="~/.copilot") in install.report, install.report
+    assert WARNING_TITLE not in install.report, install.report
+    assert not (root / COPILOT_COOKBOOK).exists()
+    backup = root / f"{COPILOT_COOKBOOK}.bak"
+    assert json.loads(backup.read_text(encoding="utf-8")) == NGTERM_COOKBOOK
+    assert json.loads((root / COPILOT_FILE).read_text(encoding="utf-8")) == _copilot_file(install.copilot_adapter)
+
+
+def test_a_changed_cookbook_recipe_stays_with_a_warning(cli, tmp_path):
+    changed = json.loads(json.dumps(NGTERM_COOKBOOK))
+    changed["hooks"]["agentStop"][0]["timeoutSec"] = 10
+    install = Install(cli, tmp_path / "home", _with_copilot(cookbook=changed))
+    root = install.home / ".copilot"
+    assert COPILOT_KEPT.format(root="~/.copilot") in install.report, install.report
+    assert WARNING_TITLE in install.report, install.report
+    assert json.loads((root / COPILOT_COOKBOOK).read_text(encoding="utf-8")) == changed
+    assert not (root / f"{COPILOT_COOKBOOK}.bak").exists()
+    assert json.loads((root / COPILOT_FILE).read_text(encoding="utf-8")) == _copilot_file(install.copilot_adapter)
+
+
+def test_the_cookbook_recipe_with_agterm_paths_is_left_alone(cli, tmp_path):
+    install = Install(cli, tmp_path / "home", _with_copilot(cookbook=AGTERM_COOKBOOK))
+    root = install.home / ".copilot"
+    assert COPILOT_INSTALLED.format(root="~/.copilot") in install.report, install.report
+    assert WARNING_TITLE not in install.report, install.report
+    assert json.loads((root / COPILOT_COOKBOOK).read_text(encoding="utf-8")) == AGTERM_COOKBOOK
+    assert not (root / f"{COPILOT_COOKBOOK}.bak").exists()
+
+
+@pytest.mark.parametrize("selected", [False, True], ids=["default-root", "copilot-home"])
+def test_a_copilot_root_that_is_a_file_warns_that_the_write_failed(cli, tmp_path, selected):
+    home = tmp_path / "home"
+    root = tmp_path / "copilot-file" if selected else home / ".copilot"
+
+    def prepare(home: Path) -> None:
+        root.write_text("not a directory\n", encoding="utf-8")
+
+    install = Install(cli, home, prepare, copilot_home=str(root) if selected else None)
+    shown = root if selected else "~/.copilot"
+    assert COPILOT_WRITE_FAILED.format(root=shown) in install.report, install.report
+    assert WARNING_TITLE in install.report, install.report
+    assert root.read_text(encoding="utf-8") == "not a directory\n"
+
+
+@pytest.mark.parametrize(
+    ("text", "line"),
+    [
+        pytest.param('{"version": 1, "hooks": {"agentStop": [{"type": "command", "bash": "notify-send done"}]}}',
+                     COPILOT_USER_OWNED, id="a-user-hook"),
+        pytest.param('{"version": 1, "hooks": {"agentStop": [{"type": "command", "bash": "ADAPTER stop", '
+                     '"env": {"A": "1"}}]}}', COPILOT_USER_OWNED, id="a-shape-ngterm-does-not-write"),
+        pytest.param('{"version": 1, "hooks": {', COPILOT_INVALID, id="invalid-json"),
+    ],
+)
+def test_the_copilot_install_leaves_a_users_hooks_file_untouched_with_a_warning(cli, tmp_path, text, line):
+    home = tmp_path / "home"
+    adapter = home / ".config" / "ngterm" / "agent-status" / COPILOT_SCRIPT
+    text = text.replace("ADAPTER", f"'{adapter}'")
+    install = Install(cli, home, _with_copilot(hooks=text))
+    assert WARNING_TITLE in install.report, install.report
+    assert line.format(root="~/.copilot") in install.report, install.report
+    assert (home / ".copilot" / COPILOT_FILE).read_text(encoding="utf-8") == text
+
+
+def test_an_older_copilot_hooks_file_of_ngterms_is_rewritten(cli, tmp_path):
+    home = tmp_path / "home"
+    adapter = home / ".config" / "ngterm" / "agent-status" / COPILOT_SCRIPT
+    older = json.dumps({"version": 1, "hooks": {"agentStop": [{"type": "command", "bash": f"'{adapter}' stop"}]}})
+    install = Install(cli, home, _with_copilot(hooks=older))
+    assert COPILOT_INSTALLED.format(root="~/.copilot") in install.report, install.report
+    assert WARNING_TITLE not in install.report, install.report
+    assert json.loads((home / ".copilot" / COPILOT_FILE).read_text(encoding="utf-8")) == _copilot_file(adapter)
+
+
+@pytest.fixture
+def copilot_names(copilot_install, names):
+    hooks = json.loads((copilot_install.home / ".copilot" / COPILOT_FILE).read_text(encoding="utf-8"))["hooks"]
+    for event in COPILOT_EVENTS:
+        (names / f"copilot-{event}.cmd").write_text(hooks[event][0]["bash"], encoding="utf-8")
+    (names / "copilot-hook").write_text(COPILOT_HOOK_RUN, encoding="utf-8")
+    for label, payload in COPILOT_PAYLOADS.items():
+        (names / f"{label}.json").write_text(json.dumps(payload), encoding="utf-8")
+    return names
+
+
+@pytest.mark.parametrize(
+    ("event", "payload", "seed", "status", "blink"),
+    [
+        pytest.param("userPromptSubmitted", "copilot-prompt", "idle", "active", True, id="a-prompt-is-active"),
+        pytest.param("postToolUse", "copilot-tool", "blocked", "active", True, id="a-tool-is-active"),
+        pytest.param("postToolUseFailure", "copilot-tool", "completed", "active", True, id="a-failed-tool-is-active"),
+        pytest.param("notification", "copilot-permission", "active", "blocked", False,
+                     id="a-permission-prompt-is-blocked"),
+        pytest.param("agentStop", "copilot-stop", "active", "completed", False, id="the-end-of-a-turn-completes"),
+        pytest.param("sessionEnd", "copilot-exit", "completed", None, False, id="an-exit-is-idle"),
+        pytest.param("sessionEnd", "copilot-prompt-run-end", "completed", "completed", False,
+                     id="a-prompt-run-keeps-its-completed-status"),
+        pytest.param("postToolUse", "copilot-subagent-tool", "blocked", "blocked", False,
+                     id="a-subagents-tool-keeps-a-permission-prompt"),
+        pytest.param("postToolUse", "copilot-subagent-tool", "idle", "active", True,
+                     id="a-subagents-tool-makes-an-idle-row-active"),
+        pytest.param("agentStop", "copilot-subagent-stop", "active", "active", False,
+                     id="a-subagents-stop-does-not-complete-the-turn"),
+    ],
+)
+def test_a_copilot_hook_posts_the_panes_status(ctl, copilot_names, event, payload, seed, status, blink):
+    replies = []
+    node = _run_in_a_pane(ctl, copilot_names, "copilot copilot-hook", payload, seed, f"ACTION={event}", replies,
+                          gated=True)
+    assert node.get("status") in ((None, "idle") if status is None else (status,)), node
+    assert bool(node.get("statusBlink")) == blink, node
+    assert replies[0] == "", replies
+
+
+@pytest.mark.parametrize("spawner", ["claude", "codex"])
+@pytest.mark.parametrize(
+    ("event", "payload"),
+    [
+        pytest.param("userPromptSubmitted", "copilot-prompt", id="prompt"),
+        pytest.param("notification", "copilot-permission", id="permission"),
+        pytest.param("agentStop", "copilot-stop", id="end-of-turn"),
+    ],
+)
+def test_a_copilot_another_agent_started_posts_nothing(ctl, copilot_names, spawner, event, payload):
+    node = _run_in_a_pane(ctl, copilot_names, f"{spawner} under copilot copilot-hook", payload, "idle",
+                          f"ACTION={event}", gated=True)
+    assert node.get("status") in (None, "idle"), node

@@ -1,4 +1,7 @@
-"""The Linux installers and payload hooks use private homes and the real app."""
+"""The Linux installers and payload hooks use private homes and the real app.
+
+Both installers (Help > Install Agent Status Hooks… and `ngterm-headless --install-agent-hooks`) write Copilot's hooks
+file under `~/.copilot` or the `COPILOT_HOME` the login shell exports, and skip a missing root with no fallback."""
 
 import json
 import os
@@ -25,6 +28,16 @@ AGY_LINES = (
     "agy hooks are already present in ~/.gemini/config/hooks.json.",
 )
 AGY_ABSENT = "No ~/.gemini/config found, so agy hooks were skipped. Start agy once, then run this again."
+COPILOT_LINES = (
+    "Copilot CLI hooks installed to {root}/hooks/ngterm-status.json. Restart Copilot to load them.",
+    "Copilot CLI hooks are already present in {root}/hooks/ngterm-status.json.",
+)
+COPILOT_ABSENT = "No ~/.copilot found, so Copilot CLI hooks were skipped. Start Copilot once, then run this again."
+COPILOT_HOME_ABSENT = (
+    "No {root} found (your COPILOT_HOME), so Copilot CLI hooks were skipped. Create it or fix COPILOT_HOME, then run "
+    "this again."
+)
+COPILOT_EVENTS = ("userPromptSubmitted", "postToolUse", "postToolUseFailure", "notification", "agentStop", "sessionEnd")
 
 
 def _run(cli, argv, env, cwd, input=None):
@@ -52,6 +65,7 @@ def _prepare(env, case):
     home = Path(env["HOME"])
     home.mkdir(parents=True, exist_ok=True)
     env.pop("CODEX_HOME", None)
+    env.pop("COPILOT_HOME", None)
     env["SHELL"] = "/bin/bash"
     (home / ".claude").mkdir(exist_ok=True)
     custom = home / "custom codex"
@@ -66,7 +80,11 @@ def _prepare(env, case):
         if case == "relative":
             env["CODEX_HOME"] = "custom codex"
         elif case == "login":
-            (home / ".bash_profile").write_text('export CODEX_HOME="$HOME/custom codex"\n', encoding="utf-8")
+            (home / ".bash_profile").write_text(
+                'export CODEX_HOME="$HOME/custom codex"\nexport COPILOT_HOME="$HOME/custom copilot"\n',
+                encoding="utf-8",
+            )
+            (home / "custom copilot").mkdir()
         else:
             env["CODEX_HOME"] = str(custom)
     if case != "missing":
@@ -77,6 +95,10 @@ def _prepare(env, case):
         path.parent.mkdir(parents=True, exist_ok=True)
         path.write_text("# user config\n", encoding="utf-8")
         path.chmod(0o600)
+    if case == "missing":
+        env["COPILOT_HOME"] = str(home / "missing copilot")
+    if case in ("custom", "missing"):
+        (home / ".copilot").mkdir()
     if case == "custom":
         agy = home / ".gemini/config"
         agy.mkdir(parents=True)
@@ -175,6 +197,22 @@ def test_agent_installers_keep_the_selected_root_and_file_modes(adapter, monkeyp
         else:
             assert AGY_ABSENT in report, report
             assert not (home / ".gemini").exists()
+        copilot = {"custom": home / ".copilot", "login": home / "custom copilot"}.get(case)
+        if copilot:
+            shown = "~/.copilot" if case == "custom" else str(copilot)
+            assert COPILOT_LINES[repeat].format(root=shown) in report, report
+            hooks = json.loads((copilot / "hooks/ngterm-status.json").read_text(encoding="utf-8"))["hooks"]
+            assert set(hooks) == set(COPILOT_EVENTS), hooks
+            commands = [handler["bash"] for handlers in hooks.values() for handler in handlers]
+            assert all("ngterm-copilot-status.sh" in command for command in commands), commands
+        elif case == "missing":
+            assert COPILOT_HOME_ABSENT.format(root=home / "missing copilot") in report, report
+            assert not (home / "missing copilot").exists()
+        else:
+            assert COPILOT_ABSENT in report, report
+            assert not (home / ".copilot").exists()
+        if case != "custom" and (home / ".copilot").exists():
+            assert list((home / ".copilot").iterdir()) == []
         settings = json.loads((home / ".claude/settings.json").read_text(encoding="utf-8"))["hooks"]
         status_hooks = [hook for groups in settings.values() for group in groups for hook in group["hooks"]
                         if "ngterm-claude-status.sh" in hook["command"]]
