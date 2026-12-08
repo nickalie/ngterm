@@ -33,16 +33,17 @@ pub(super) fn script() -> String {
 /// The text page renderer (upstream's `textScript`): highlight.js and `text.js`, with no Markdown parser. Until the
 /// page has a host channel, `text.js`'s posts to the host fail inside its own `try`, and are dropped.
 ///
-/// A log document carries its build generation (`data-load`), which `text.js` does not report: the wrapper reads it before `text.js` takes the source element away, and once `text.js` ran and posted its
-/// own `{ready}`, posts `{ready, load}`, the report a log page's follower takes, so an older document's late report
-/// cannot release a newer build (a fix over upstream).
+/// A log document carries its build generation (`data-load`), which `text.js` does not report: the wrapper reads it
+/// before `text.js` takes the source element away, and once `text.js` ran and posted its own `{ready}`, posts `{ready,
+/// load}`, the report a log page's follower takes, so an older document's late report cannot release a newer build (a
+/// fix over upstream).
 ///
-/// ngterm's `text-split.js` runs before `text.js`: it splits each text of the code element into text nodes of at most 64
-/// lines, since `WebKit` checks each search highlight on each line of a painted text node (a fix over upstream).
+/// ngterm's `text-split.js` runs before `text.js`: it splits each text of the code element into text nodes of at most
+/// 64 lines, since `WebKit` checks each search highlight on each line of a painted text node (a fix over upstream).
 /// ngterm's `text-repaint.js` runs before `text.js` too: `WebKit` leaves a strip of an earlier search match in the line
 /// gap when the text is in many text nodes, and the script repaints the text block after each highlight change (a fix
-/// over upstream). ngterm's `text-file-list.js` posts `{fileList}` when a diff page's file
-/// list gets the keyboard or loses it, so the app keymap leaves Ctrl-N and Ctrl-P to the list (`keymap_dispatch`).
+/// over upstream). ngterm's `text-file-list.js` posts `{fileList}` when a diff page's file list gets the keyboard or
+/// loses it, so the app keymap leaves Ctrl-N and Ctrl-P to the list (`keymap_dispatch`).
 pub(super) fn text_script() -> String {
     let handler = super::text_page::HANDLER;
     format!(

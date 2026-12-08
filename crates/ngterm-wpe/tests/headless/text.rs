@@ -669,16 +669,18 @@ pub fn static_search_marks(h: &Harness, _: &Context) -> Outcome {
 }
 
 /// A followed log page whose search finds 3000 matches counts an append within [`COUNTED_IN`], its text plain, a
-/// run after a colored line or all in one color. On one text node of the whole text, `WebKit` checked each highlight
+/// run after a colored line, all in one color or in one highlight.js comment, and holds no text node of more than 64
+/// lines. On one text node of the whole text, `WebKit` checked each highlight
 /// on each of its lines in every paint (lines times matches): the web process then stayed busy for seconds after each
 /// change, and the count fell behind the log (a fix over upstream).
 pub fn many_matches(h: &Harness, _: &Context) -> Outcome {
     const LINES: usize = 3000;
     const COUNTED_IN: Duration = Duration::from_secs(5);
-    for (name, head) in [
-        ("plain", ""),
-        ("a run", "\u{1b}[31mx\u{1b}[0m\n"),
-        ("a colored run", "\u{1b}[31m"),
+    for (name, head, language) in [
+        ("plain", "", None),
+        ("a run", "\u{1b}[31mx\u{1b}[0m\n", None),
+        ("a colored run", "\u{1b}[31m", None),
+        ("a highlighted comment", "/*\n", Some("c")),
     ] {
         let handler = MessageHandler {
             name: HANDLER.to_owned(),
@@ -691,9 +693,10 @@ pub fn many_matches(h: &Harness, _: &Context) -> Outcome {
         let mut text = head.to_owned();
         (0..LINES).for_each(|n| record(&mut text, n));
         let search = " data-revision=\"1\" data-query=\"a\" data-current=\"0\"";
+        let highlight = language.map_or(String::new(), |language| format!(" data-language=\"{language}\""));
         h.host.load(
             view,
-            document_with(&text, &format!(" data-log data-following=\"true\"{search}")),
+            document_with(&text, &format!(" data-log data-following=\"true\"{search}{highlight}")),
         );
         let first = matches_reported(h, view)?;
         ensure(first == LINES, || format!("{name}: the first count: {first}"))?;
@@ -702,8 +705,9 @@ pub fn many_matches(h: &Harness, _: &Context) -> Outcome {
         h.evaluate(
             view,
             &format!(
-                "ngtermTextUpdate({}, false, false, false, null, {{dropped: 0, cut: false, replaced: false}}); null",
-                json(&text)?
+                "ngtermTextUpdate({}, false, false, false, {}, {{dropped: 0, cut: false, replaced: false}}); null",
+                json(&text)?,
+                serde_json::to_string(&language).map_err(|error| error.to_string())?
             ),
             Some(WORLD),
         )?;
@@ -712,14 +716,19 @@ pub fn many_matches(h: &Harness, _: &Context) -> Outcome {
         ensure(next == LINES + 1 && took < COUNTED_IN, || {
             format!("{name}: the count after the append: {next} after {took:?}")
         })?;
-        let colored = reading(
+        let shown = reading(
             h,
             view,
-            "JSON.stringify(document.querySelectorAll('pre code span').length > 0)",
+            "const walker = document.createTreeWalker(document.querySelector('pre code'), NodeFilter.SHOW_TEXT);
+             let longest = 0;
+             for (let node = walker.nextNode(); node; node = walker.nextNode()) {
+               longest = Math.max(longest, node.data.split('\\n').length - 1);
+             }
+             JSON.stringify([document.querySelectorAll('pre code span').length > 0, longest])",
             None,
         )?;
-        ensure(colored == (!head.is_empty()).to_string(), || {
-            format!("{name}: colored spans shown: {colored}")
+        ensure(shown == format!("[{},64]", !head.is_empty()), || {
+            format!("{name}: colored spans shown and the most lines in one text node: {shown}")
         })?;
         h.host.close_view(view);
         h.forget(view);
