@@ -281,6 +281,12 @@ pub struct Open {
 
 /// A well-formed `--url` whose host is not one of the exact loopback hosts (upstream checks the host only for a URL
 /// `HtmlSource.webURL` accepts, leaving a malformed one for the server to name).
+/// Whether `path` is a whole `/dev/fd/<n>` path, as a shell's process substitution passes it.
+fn is_descriptor_path(path: &str) -> bool {
+    path.strip_prefix("/dev/fd/")
+        .is_some_and(|number| !number.is_empty() && number.bytes().all(|byte| byte.is_ascii_digit()))
+}
+
 fn names_another_host(url: &str) -> bool {
     html::web_url(url).is_some() && !html::is_loopback(url)
 }
@@ -297,12 +303,10 @@ impl Open {
         }
     }
 
-    /// Exactly one of COMMAND, `--html`, `--url`, `--image`, `--markdown` or `--text`, `--line` with a `--text` only,
-    /// and that source's allowed options.
-    fn validate_content(&self) -> Result<(), &'static str> {
-        let program = self.command.is_some();
+    /// Exactly one of COMMAND, `--html`, `--url`, `--image`, `--markdown` or `--text`.
+    fn validate_source(&self) -> Result<(), &'static str> {
         let sources = [
-            program,
+            self.command.is_some(),
             self.html.is_some(),
             self.url.is_some(),
             self.image.is_some(),
@@ -312,6 +316,37 @@ impl Open {
         if sources.iter().filter(|given| **given).count() != 1 {
             return Err("provide exactly one of COMMAND, --html, --url, --image, --markdown or --text");
         }
+        Ok(())
+    }
+
+    /// A page file given as a `/dev/fd/<n>` path (upstream's `validateNoDescriptorPath`): the app reads it in its own
+    /// process, where the number names another descriptor. Matched as typed, so parsing reads no file.
+    fn validate_no_descriptor_path(&self) -> Result<(), String> {
+        let pages = [
+            ("--html", &self.html),
+            ("--image", &self.image),
+            ("--markdown", &self.markdown),
+            ("--text", &self.text),
+        ];
+        for (flag, path) in pages {
+            let Some(path) = path.as_deref().filter(|path| is_descriptor_path(path)) else {
+                continue;
+            };
+            let hint = if flag == "--html" {
+                ", or use zsh =(...) with --block for self-contained HTML"
+            } else {
+                ""
+            };
+            return Err(format!(
+                "{flag} {path} names a process-local file descriptor. Pass a named file{hint}."
+            ));
+        }
+        Ok(())
+    }
+
+    /// `--line` with a `--text` only, and the source's allowed options.
+    fn validate_content(&self) -> Result<(), &'static str> {
+        let program = self.command.is_some();
         if self.line.is_some() && self.text.is_none() {
             return Err("--line requires --text");
         }
@@ -490,6 +525,8 @@ impl RequestCommand for Open {
         if self.block && self.wait {
             return Err("--block cannot be combined with --wait".to_owned());
         }
+        self.validate_source().map_err(str::to_owned)?;
+        self.validate_no_descriptor_path()?;
         self.validate_content().map_err(str::to_owned)?;
         if self
             .background_color
@@ -1413,6 +1450,43 @@ mod tests {
         ];
         for (argv, message) in cases {
             assert_eq!(refusal(argv), message, "{argv:?}");
+        }
+    }
+
+    /// Upstream's `aShellDescriptorPathIsRefusedWithAHint`: a whole `/dev/fd/<n>` page file is refused, `--html`'s with
+    /// the hint at zsh's `=(...)`.
+    #[test]
+    fn a_shell_descriptor_path_is_refused_with_a_hint() {
+        for (flag, hint) in [
+            ("--html", true),
+            ("--image", false),
+            ("--markdown", false),
+            ("--text", false),
+        ] {
+            let message = refusal(&["open", flag, "/dev/fd/63"]);
+            assert!(message.contains(&format!("{flag} /dev/fd/63")), "{message}");
+            assert_eq!(message.contains("=(...) with --block"), hint, "{message}");
+        }
+        assert_eq!(
+            refusal(&["open", "--html", "/dev/fd/63"]),
+            "--html /dev/fd/63 names a process-local file descriptor. Pass a named file, or use zsh =(...) with \
+             --block for self-contained HTML."
+        );
+        assert_eq!(
+            refusal(&["open", "revdiff", "--text", "/dev/fd/63"]),
+            "provide exactly one of COMMAND, --html, --url, --image, --markdown or --text"
+        );
+        assert_eq!(
+            refusal(&["open", "--text", "/dev/fd/3", "--line", "0"]),
+            "--text /dev/fd/3 names a process-local file descriptor. Pass a named file."
+        );
+    }
+
+    /// Upstream's `aPathOnlyResemblingADescriptorIsSent`.
+    #[test]
+    fn a_path_only_resembling_a_descriptor_is_sent() {
+        for path in ["/dev/fd/x", "/dev/fdx/1", "/tmp/dev/fd/3"] {
+            assert_eq!(args(&["open", "--html", path])["html"], native(path), "{path}");
         }
     }
 

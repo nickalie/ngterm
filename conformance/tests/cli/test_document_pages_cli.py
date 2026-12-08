@@ -7,6 +7,7 @@ import uuid
 
 import pytest
 from agterm_conformance.match import assert_ok, find_session
+from agterm_conformance.ported_ahead import ported_ahead
 from agterm_conformance.vocabulary import foundation_resolved
 
 pytestmark = pytest.mark.since("0.40.0")
@@ -91,6 +92,40 @@ def test_cli_document_sources_reject_incompatible_flags_before_connecting(cli, s
     _usage(cli("session", "overlay", "open", "--text", "a.go", "--line", "0"), "--line must be 1 or more")
     _usage(cli("session", "overlay", "open", "revdiff", "--line", "3"), "--line requires --text")
     _usage(cli("session", "overlay", "open", "--line", "3", "--markdown", "r.md"), "--line requires --text")
+
+
+@pytest.mark.since("0.44.0")
+@pytest.mark.covers("cli:session overlay open")
+@pytest.mark.parametrize("source", ["--html", "--image", "--markdown", "--text"])
+def test_cli_page_sources_refuse_a_shell_descriptor_path_before_connecting(cli, source):
+    hint = ", or use zsh =(...) with --block for self-contained HTML" if source == "--html" else ""
+    _usage(cli("session", "overlay", "open", source, "/dev/fd/63"),
+           f"{source} /dev/fd/63 names a process-local file descriptor. Pass a named file{hint}.")
+
+
+@pytest.mark.since("0.44.0")
+@pytest.mark.covers("cli:session overlay open", "session.overlay.open")
+def test_cli_a_path_only_resembling_a_descriptor_is_sent(cli, ctl):
+    sid = assert_ok(ctl.request("session.new"))["id"]
+    ctl.wait_mounted(sid, "left")
+    try:
+        for path in ["/dev/fd/x", "/dev/fdx/1", "/tmp/dev/fd/3"]:
+            result = cli("session", "overlay", "open", "--text", path, "--target", sid)
+            assert (result.returncode, result.stdout) == (1, ""), result
+            assert result.stderr.startswith("error: session.overlay.open: "), result.stderr
+            assert "process-local file descriptor" not in result.stderr, result.stderr
+    finally:
+        assert_ok(ctl.request("session.close", sid))
+
+
+# -- ported ahead of the level: the `/dev/fd` refusal below 0.44.0 (ported_ahead)
+
+test_cli_page_sources_refuse_a_shell_descriptor_path_before_connecting_below_the_level = ported_ahead(
+    test_cli_page_sources_refuse_a_shell_descriptor_path_before_connecting
+)
+test_cli_a_path_only_resembling_a_descriptor_is_sent_below_the_level = ported_ahead(
+    test_cli_a_path_only_resembling_a_descriptor_is_sent
+)
 
 
 @pytest.mark.since("0.41.0")

@@ -3,7 +3,7 @@
 //! world on `WebView2`), with the page's own JavaScript off, and the stylesheets they wear. A clicked HTML file runs no
 //! renderer: its own markup is the page, behind its policy (`document_page`).
 
-use ngterm_core::html::{HtmlPageKind, HtmlSource, ReplicaContent, document_page, errors, image_page, markdown_page};
+use ngterm_core::html::{HtmlPageKind, HtmlSource, ReplicaContent, document_page, errors, markdown_page};
 use ngterm_core::remote::replica_page::ContentFailures;
 
 pub(super) const WORLD: &str = "ngterm-markdown";
@@ -124,24 +124,63 @@ pub(super) fn document_start_script(source: &HtmlSource) -> Option<String> {
     })
 }
 
+/// What a page read on a worker shows: its document, or a picture its page serves through the page scheme.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(super) enum Built {
+    Html(String),
+    Picture(Picture),
+}
+
+/// A picture checked as an image page's file is: its bytes and the type sniffed from them.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(super) struct Picture {
+    pub mime_type: String,
+    pub bytes: Vec<u8>,
+}
+
+impl Built {
+    /// The document alone, a picture embedded as a data URI: the native pages serve no picture through their scheme.
+    #[cfg(any(test, target_os = "macos", windows))]
+    pub(super) fn into_html(self) -> String {
+        match self {
+            Self::Html(html) => html,
+            Self::Picture(picture) => ngterm_core::html::image_page::html(&picture.bytes, &picture.mime_type),
+        }
+    }
+}
+
 /// Reads an image, Markdown or clicked HTML page's document on a worker, never through the web engine's file or network
-/// permissions.
-pub(super) fn read(source: &HtmlSource) -> Result<String, String> {
+/// permissions; an image page's picture comes back as its checked bytes.
+pub(super) fn read_page(source: &HtmlSource) -> Result<Built, String> {
     match source {
         HtmlSource::Image { path } => {
             let image = ngterm_app::documents::probe_image(std::path::Path::new(path))?;
-            Ok(image_page::html(&image.bytes, &image.mime_type))
+            Ok(Built::Picture(Picture {
+                mime_type: image.mime_type,
+                bytes: image.bytes,
+            }))
         }
         HtmlSource::Markdown { path } => {
             let document = ngterm_app::documents::probe_markdown(std::path::Path::new(path))?;
-            Ok(markdown_page::html(&document.markdown, &document.images, STYLE, false))
+            Ok(Built::Html(markdown_page::html(
+                &document.markdown,
+                &document.images,
+                STYLE,
+                false,
+            )))
         }
         HtmlSource::Document { path } => {
-            ngterm_app::documents::load_document(std::path::Path::new(path), document_page_builder())
+            ngterm_app::documents::load_document(std::path::Path::new(path), document_page_builder()).map(Built::Html)
         }
         // a text page's documents are its bridge's (`text_page`), which carry the model's search
         _ => unreachable!("only image, markdown and document sources are read through bounded probes"),
     }
+}
+
+/// [`read_page`]'s document, a picture embedded in it.
+#[cfg(any(test, target_os = "macos", windows))]
+pub(super) fn read(source: &HtmlSource) -> Result<String, String> {
+    read_page(source).map(Built::into_html)
 }
 
 /// Why a link page's source refuses a read: the file is not Markdown inside the page's folder once its symlinks are
@@ -165,8 +204,13 @@ pub(super) type OriginRead<'a> = dyn FnMut(&str, usize, ContentFailures) -> Resu
 /// are worded, and blocks until the origin answered. The bytes are judged again here as a local file's would be, since
 /// a file can change between the origin's check and this read; a Markdown page's pictures are read the same way under
 /// the page's shared budget. An HTML page loads through its scheme and a text page through its bridge (`text_page`),
-/// so neither is built here.
-pub(super) fn build_replica(path: &str, content: ReplicaContent, read: &mut OriginRead<'_>) -> Result<String, String> {
+/// so neither is built here. An image replica's picture comes back as its checked bytes, which its page serves through
+/// the page scheme.
+pub(super) fn build_replica_page(
+    path: &str,
+    content: ReplicaContent,
+    read: &mut OriginRead<'_>,
+) -> Result<Built, String> {
     let readable = !matches!(content, ReplicaContent::Text { .. });
     let Some((limit, failures)) = ngterm_app::documents::replica_read(content, path).filter(|_| readable) else {
         return Err(errors::REMOTE_FILE.to_owned());
@@ -176,13 +220,25 @@ pub(super) fn build_replica(path: &str, content: ReplicaContent, read: &mut Orig
         ReplicaContent::Html | ReplicaContent::Text { .. } => {
             unreachable!("an HTML or text replica is refused before its read")
         }
+        // the origin judged the file already, but its channel checks no pixel count
         ReplicaContent::Image { .. } => {
             let image = ngterm_app::documents::image_from_bytes(bytes, path)?;
-            Ok(image_page::html(&image.bytes, &image.mime_type))
+            Ok(Built::Picture(Picture {
+                mime_type: image.mime_type,
+                bytes: image.bytes,
+            }))
         }
-        ReplicaContent::Markdown => replica_markdown(bytes, path, read, false),
-        ReplicaContent::Document => ngterm_app::documents::document_from_bytes(bytes, path, document_page_builder()),
+        ReplicaContent::Markdown => replica_markdown(bytes, path, read, false).map(Built::Html),
+        ReplicaContent::Document => {
+            ngterm_app::documents::document_from_bytes(bytes, path, document_page_builder()).map(Built::Html)
+        }
     }
+}
+
+/// [`build_replica_page`]'s document, a picture embedded in it.
+#[cfg(any(test, target_os = "macos", windows))]
+pub(super) fn build_replica(path: &str, content: ReplicaContent, read: &mut OriginRead<'_>) -> Result<String, String> {
+    build_replica_page(path, content, read).map(Built::into_html)
 }
 
 /// The document a Markdown link page shown here for another machine shows for `requested`, a file there its page scheme
@@ -202,6 +258,33 @@ fn replica_markdown(bytes: Vec<u8>, path: &str, read: &mut OriginRead<'_>, links
     let fetch = |picture: &str, room: usize| read(picture, room, ContentFailures::default()).ok();
     let document = ngterm_app::documents::markdown_from_bytes(bytes, path, fetch)?;
     Ok(markdown_page::html(&document.markdown, &document.images, STYLE, links))
+}
+
+/// An image page's picture, staged for the one read of its load's address (upstream's `ImagePageSource`): only the
+/// newest load stages bytes, and each address answers once.
+#[cfg(target_os = "linux")]
+#[derive(Debug, Default)]
+pub(super) struct PictureStage(Option<(String, Picture)>);
+
+#[cfg(target_os = "linux")]
+impl PictureStage {
+    /// Holds `picture` for load `generation` of page `page` in place of anything staged before, and gives the address
+    /// the page reads it from.
+    pub(super) fn stage(&mut self, page: uuid::Uuid, generation: u64, picture: Picture) -> Option<url::Url> {
+        let url = ngterm_core::html::replica_url(page, &format!("/image/{generation}"))?;
+        self.0 = Some((url.path().to_owned(), picture));
+        Some(url)
+    }
+
+    /// The picture staged at `path`, once.
+    pub(super) fn take(&mut self, path: &str) -> Option<Picture> {
+        self.0.take_if(|(staged, _)| staged == path).map(|(_, picture)| picture)
+    }
+
+    /// Drops a picture no read took, for a page that failed or closed.
+    pub(super) fn clear(&mut self) {
+        self.0 = None;
+    }
 }
 
 /// A completion from an older load or from a released page must never reach its engine.
@@ -246,6 +329,67 @@ mod tests {
         assert!(script.contains(TEXT_FILE_LIST), "the file list's report");
         let style = text_style();
         assert!(style.contains(STYLE) && style.contains(TEXT_STYLE) && style.ends_with(TEXT_NARROW_STYLE));
+    }
+
+    fn picture(byte: u8, mime_type: &str) -> Picture {
+        Picture {
+            mime_type: mime_type.to_owned(),
+            bytes: vec![byte],
+        }
+    }
+
+    /// Upstream's `ImagePageSourceTests`: a staged picture is served once at its load's address, a newer load's
+    /// replaces it, a clear drops it, and no other address gets anything.
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn a_staged_picture_is_served_once_at_its_loads_address() {
+        let page = uuid::Uuid::from_u128(7);
+        let mut stage = PictureStage::default();
+        let url = stage.stage(page, 2, picture(1, "image/png")).unwrap();
+        assert_eq!(
+            url.as_str(),
+            format!("{}://{page}/image/2", ngterm_core::html::REPLICA_SCHEME)
+        );
+        assert!(ngterm_core::html::replica_url_of(&url, page));
+        assert_eq!(stage.take("/image/3"), None);
+        assert_eq!(stage.take("/style.css"), None);
+        assert_eq!(stage.take(url.path()), Some(picture(1, "image/png")));
+        assert_eq!(stage.take(url.path()), None);
+
+        let older = stage.stage(page, 3, picture(1, "image/png")).unwrap();
+        let newer = stage.stage(page, 4, picture(2, "image/gif")).unwrap();
+        assert_eq!(stage.take(older.path()), None);
+        assert_eq!(stage.take(newer.path()), Some(picture(2, "image/gif")));
+
+        let dropped = stage.stage(page, 5, picture(3, "image/png")).unwrap();
+        stage.clear();
+        assert_eq!(stage.take(dropped.path()), None);
+    }
+
+    /// A picture read for a page is its checked bytes; the native pages embed it in their document.
+    #[test]
+    fn an_image_source_reads_its_picture_and_embeds_it_only_on_request() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("a.png");
+        std::fs::write(&path, png(2)).unwrap();
+        let source = HtmlSource::Image {
+            path: path.to_string_lossy().into_owned(),
+        };
+        let Ok(Built::Picture(checked)) = read_page(&source) else {
+            panic!("not a picture")
+        };
+        assert_eq!(
+            (checked.mime_type.as_str(), checked.bytes.clone()),
+            ("image/png", png(2))
+        );
+        let embedded = Built::Picture(checked).into_html();
+        assert!(embedded.contains("src=\"data:image/png;base64,"), "{embedded}");
+        assert!(read(&source).unwrap().contains("data:image/png;base64,"));
+        std::fs::write(&path, b"not a picture").unwrap();
+        assert_eq!(
+            read_page(&source).unwrap_err(),
+            format!("not a png, jpg, gif or webp image: {}", path.display())
+        );
     }
 
     fn png(width: u32) -> Vec<u8> {
@@ -373,6 +517,20 @@ mod tests {
             image.contains("<img") && image.contains("data:image/png;base64,"),
             "{image}"
         );
+        let mut asked = Vec::new();
+        let picture = build_replica_page(
+            &path,
+            ReplicaContent::Image { width: 3, height: 1 },
+            &mut origin(vec![(path.clone(), png(3))], &mut asked),
+        );
+        assert_eq!(
+            picture,
+            Ok(Built::Picture(Picture {
+                mime_type: "image/png".to_owned(),
+                bytes: png(3)
+            }))
+        );
+        assert_eq!(asked, [(path.clone(), ngterm_core::html::image_page::MAX_BYTES)]);
         assert_eq!(
             build(ReplicaContent::Image { width: 1, height: 1 }, b"<svg/>".to_vec()).unwrap_err(),
             format!("not a png, jpg, gif or webp image: {path}")

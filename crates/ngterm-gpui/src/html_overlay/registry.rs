@@ -179,7 +179,7 @@ fn page(id: Uuid) -> Option<Rc<Page>> {
     with(|registry| registry.pages.get(&id).cloned())
 }
 
-type DocumentLoad = (Uuid, u64, Result<String, String>);
+type DocumentLoad = (Uuid, u64, Result<super::documents::Built, String>);
 
 /// A bounded read a content replica's worker asks the main thread for: the page, the file's path on its origin, the
 /// read's cap and failures, and where the answer goes back to the worker.
@@ -196,7 +196,7 @@ pub(super) fn read_document(id: Uuid, generation: u64, source: HtmlSource) {
         return;
     };
     std::thread::spawn(move || {
-        let result = super::documents::read(&source);
+        let result = super::documents::read_page(&source);
         let _ = sender.send_blocking((id, generation, result));
     });
 }
@@ -209,7 +209,7 @@ pub(super) fn read_replica_document(id: Uuid, generation: u64, path: String, con
         return;
     };
     std::thread::spawn(move || {
-        let result = super::documents::build_replica(&path, content, &mut origin_reader(id, &reads));
+        let result = super::documents::build_replica_page(&path, content, &mut origin_reader(id, &reads));
         let _ = documents.send_blocking((id, generation, result));
     });
 }
@@ -249,7 +249,7 @@ fn replica_read((page, path, limit, failures, answer): ReplicaRead) {
     );
 }
 
-pub(super) fn document_loaded(id: Uuid, generation: u64, result: Result<String, String>) {
+pub(super) fn document_loaded(id: Uuid, generation: u64, result: Result<super::documents::Built, String>) {
     if let Some(page) = page(id) {
         page.document_loaded(generation, result);
     }
@@ -1210,9 +1210,14 @@ pub fn answer_resource(token: SchemeToken, result: Result<PageResource, String>)
 /// address names as its host, from the file of that path on the machine that opened it; a read naming another page,
 /// or from a page that is no replica, fails without reaching that machine. A Markdown link page's read is served
 /// from this machine's file through its link grant instead ([`serve_linked`]), which judges the file again, and one
-/// shown for another machine from that machine's file ([`serve_replica_linked`]), which that machine judges.
+/// shown for another machine from that machine's file ([`serve_replica_linked`]), which that machine judges. An image
+/// page's picture, local or another machine's, is served once from what its load staged (`Page::serve_picture`).
 fn serve_replica(request: &SchemeRequest) {
     let page = request.view.and_then(page_of_view);
+    if let Some(page) = page.as_ref().filter(|page| page.serves_picture()) {
+        let response = page.serve_picture(&request.uri);
+        return answer_with(|web| web.finish_scheme_request(request.token, response));
+    }
     if let Some((page, grant)) = page
         .as_ref()
         .and_then(|page| Some((page, page.overlay().markdown_links?)))

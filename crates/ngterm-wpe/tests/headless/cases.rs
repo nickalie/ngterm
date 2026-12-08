@@ -88,6 +88,14 @@ pub const CASES: &[(&str, Case)] = &[
         crate::text::log_mid_escape,
     ),
     (
+        "text_page_search_marks_are_static_ranges_that_survive_a_log_update",
+        crate::text::static_search_marks,
+    ),
+    (
+        "image_page_shows_a_picture_its_page_scheme_serves_once",
+        crate::image::served_picture,
+    ),
+    (
         "text_page_file_list_moves_by_keys_filters_and_jumps_to_a_files_header",
         crate::text_files::file_list,
     ),

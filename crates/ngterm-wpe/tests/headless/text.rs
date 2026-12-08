@@ -631,3 +631,38 @@ pub fn log_mid_escape(h: &Harness, _: &Context) -> Outcome {
     h.forget(view);
     Ok(())
 }
+
+/// Upstream's `testAHighlightedCRLFLogKeepsSearchingAndFollowingThroughAnAppend` marks (b7193b10): a followed log
+/// page's search paints its matches as static ranges, whose nodes an update's replace remaps, so after an append every
+/// mark is a `StaticRange` on text still in the page.
+pub fn static_search_marks(h: &Harness, _: &Context) -> Outcome {
+    const MARKS: &str = "[...CSS.highlights.get('ngterm-match'), ...CSS.highlights.get('ngterm-current')]
+        .map(r => r.constructor.name + ':' + (r.startContainer.isConnected && r.endContainer.isConnected)).join(',')";
+    const COUNT: &str = "document.querySelector('.ngterm-count').textContent";
+    let view = view(h, Vec::new());
+    h.load(
+        view,
+        document_with("{\"a\": 1}\n{\"a\": 2}\n", " data-log data-following=\"true\""),
+    )?;
+    h.evaluate(view, "ngtermTextSearchSet('a', 1, false); null", Some(WORLD))?;
+    let before = reading(h, view, COUNT, None)?;
+    ensure(before.ends_with(" of 2"), || {
+        format!("the count before the append: {before:?}")
+    })?;
+    let update = json("{\"a\": 1}\n{\"a\": 2}\n{\"a\": 3}\n")?;
+    h.evaluate(
+        view,
+        &format!("ngtermTextUpdate({update}, false, false, false, null, null); null"),
+        Some(WORLD),
+    )?;
+    let after = reading(h, view, COUNT, None)?;
+    ensure(after.ends_with(" of 3"), || {
+        format!("the count after the append: {after:?}")
+    })?;
+    let marks = reading(h, view, MARKS, Some(WORLD))?;
+    let expected = ["StaticRange:true"; 4].join(",");
+    ensure(marks == expected, || format!("the painted marks: {marks:?}"))?;
+    h.host.close_view(view);
+    h.forget(view);
+    Ok(())
+}

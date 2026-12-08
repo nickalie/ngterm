@@ -153,13 +153,28 @@ pub fn data_uri(bytes: &[u8], mime_type: &str) -> String {
 /// A transparent, self-contained raster page. Neither authored script nor a file grant is needed.
 #[must_use]
 pub fn html(bytes: &[u8], mime_type: &str) -> String {
+    page("data:", &data_uri(bytes, mime_type))
+}
+
+/// The same page for a picture its page serves itself at `src` (upstream's `ImagePage.html(src:)`), so the bytes never
+/// become base64: its policy loads images from `src`'s origin alone.
+#[must_use]
+pub fn html_at(src: &url::Url) -> String {
+    let origin = format!("{}://{}", src.scheme(), src.host_str().unwrap_or_default());
+    page(
+        &super::markdown_page::escaped(&origin),
+        &super::markdown_page::escaped(src.as_str()),
+    )
+}
+
+// a data URI's base64 needs no escaping, so its payload skips the scalar walk
+fn page(images: &str, escaped_src: &str) -> String {
     format!(
         "<!doctype html><html><head><meta charset=\"utf-8\"><meta http-equiv=\"Content-Security-Policy\" \
-         content=\"default-src 'none'; img-src data:; style-src 'unsafe-inline'\"><style>\
+         content=\"default-src 'none'; img-src {images}; style-src 'unsafe-inline'\"><style>\
          html,body{{margin:0;height:100%;background:transparent;overflow:hidden}}\
          img{{display:block;width:100%;height:100%;object-fit:contain}}\
-         </style></head><body><img alt=\"\" src=\"{}\"></body></html>",
-        data_uri(bytes, mime_type)
+         </style></head><body><img alt=\"\" src=\"{escaped_src}\"></body></html>"
     )
 }
 

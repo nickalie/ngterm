@@ -23,6 +23,7 @@
 mod cases;
 mod dmabuf;
 mod document;
+mod image;
 mod interaction;
 mod markdown;
 mod support;

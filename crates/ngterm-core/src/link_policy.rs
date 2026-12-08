@@ -1403,6 +1403,26 @@ mod tests {
         );
     }
 
+    /// Upstream's `aFoundTsxLocationOpensAsTextAtItsLine`: a found `.tsx` location opens as a text page at its line, not
+    /// in the file manager.
+    #[test]
+    fn a_found_tsx_location_opens_as_text_at_its_line() {
+        let session = Uuid::new_v4();
+        let origin = ClickOrigin::Pane(session);
+        let file = crate::html::os_path("/x/a.tsx");
+        let typed = format!("{file}:109");
+        let candidates = locations(&typed, origin, None);
+        assert_eq!(
+            resolved_route(&typed, &candidates, LinkOpenMode::Overlay, origin, |path| path == file),
+            Route::Text {
+                path: PathBuf::from(&file),
+                line: Some(109),
+                session,
+                size_percent: LinkOpenMode::Overlay.overlay_size_percent()
+            }
+        );
+    }
+
     /// Upstream's `aResolvedRouteTakesTheFirstExistingCandidateElseTheTypedRoute`: the first candidate found wins, at its line; with none found the link routes
     /// as typed, and a link with no candidates never probes.
     #[test]

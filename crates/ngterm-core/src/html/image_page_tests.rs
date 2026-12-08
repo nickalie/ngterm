@@ -86,6 +86,21 @@ fn image_html_embeds_data_with_aspect_fill_and_no_remote_loading() {
     assert!(!document.contains("<script"));
 }
 
+/// Upstream's `htmlEscapesTheSourceItIsGiven`: a served picture's address is escaped, and the policy loads images from
+/// its origin alone.
+#[test]
+fn image_html_at_escapes_its_source_and_loads_images_from_its_origin_alone() {
+    let src = url::Url::parse("ngterm-page://0c6f/image/1?a=\"b\"&c").unwrap();
+    let document = html_at(&src);
+    assert!(
+        document.contains("src=\"ngterm-page://0c6f/image/1?a=%22b%22&amp;c\""),
+        "{document}"
+    );
+    assert!(document.contains("default-src 'none'; img-src ngterm-page://0c6f; style-src 'unsafe-inline'"));
+    assert!(document.contains("width:100%;height:100%;object-fit:contain"));
+    assert!(!document.contains("data:") && !document.contains("<script"));
+}
+
 #[test]
 fn image_data_exposes_the_probed_bytes_and_oriented_size() {
     let image = ImageData {

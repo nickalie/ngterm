@@ -19,11 +19,12 @@ use ngterm_core::html::{
 };
 use ngterm_wpe_client::{
     Event, Geometry, InjectionTime, Load, MessageHandler, NavigationType, PageState as EngineState, PolicyKind,
-    PolicyRequest, Rgba, ScriptMessage, SessionId, Settings, UserScript, ViewId, ViewSpec,
+    PolicyRequest, Rgba, SchemeError, SchemeResponse, ScriptMessage, SessionId, Settings, UserScript, ViewId, ViewSpec,
 };
 use url::Url;
 use uuid::Uuid;
 
+use super::documents::Built;
 use super::engine::Web;
 use super::panel::PanelColors;
 use super::policy::{self, DecisionTarget, LoadEvent, LoadOutcome, LoadTracker, ThemeChange};
@@ -137,6 +138,11 @@ pub(super) struct Page {
     /// began.
     preedit: RefCell<Option<(String, u32)>>,
     document_generation: super::documents::Generation,
+    /// The generation of the built document the page asked its engine to load last, until that load ends: a load a newer
+    /// generation overtook reports nothing (upstream's `builtNavigations`).
+    built_load: Cell<Option<u64>>,
+    /// An image page's picture, served once through the page scheme.
+    picture: RefCell<super::documents::PictureStage>,
     /// A text page's bridge: the renderer's reports and a log page's follower.
     text_bridge: Option<Rc<TextPage>>,
     me: Weak<Page>,
@@ -189,6 +195,8 @@ impl Page {
             focused: Cell::new(false),
             preedit: RefCell::new(None),
             document_generation: super::documents::Generation::default(),
+            built_load: Cell::new(None),
+            picture: RefCell::default(),
             text_bridge: TextPage::new(overlay, me.clone() as Weak<dyn PageChannel>, poster),
             me: me.clone(),
         })
@@ -523,6 +531,9 @@ impl Page {
 
     /// One of the engine's events about this page.
     pub(super) fn event(&self, event: &Event, cx: &mut App) {
+        if self.overtaken(event) {
+            return;
+        }
         match event {
             Event::Load { event, .. } => match event {
                 ngterm_wpe_client::LoadEvent::Started => self.load_event(&LoadEvent::Started),
@@ -666,6 +677,7 @@ impl Page {
     }
 
     fn fail(&self, message: String) {
+        self.picture.borrow_mut().clear();
         let outcome = self.state.borrow_mut().load.fail(message);
         self.report_outcome(outcome);
     }
@@ -860,18 +872,74 @@ impl Page {
         }
     }
 
-    pub(super) fn document_loaded(&self, generation: u64, result: Result<String, String>) {
+    pub(super) fn document_loaded(&self, generation: u64, result: Result<Built, String>) {
         if !self.active() || !self.document_generation.current(generation) {
             return;
         }
-        match result {
-            Ok(html) => {
-                if let (Some(web), Some(view)) = (self.web(), self.view.get()) {
-                    web.load(view, Load::Html { html, base_uri: None });
-                }
-            }
-            Err(failure) => self.fail(failure),
+        let html = match result {
+            Ok(Built::Html(html)) => html,
+            Ok(Built::Picture(picture)) => match self.picture.borrow_mut().stage(self.id, generation, picture) {
+                Some(src) => ngterm_core::html::image_page::html_at(&src),
+                None => return self.fail(errors::REMOTE_FILE.to_owned()),
+            },
+            Err(failure) => return self.fail(failure),
+        };
+        if let (Some(web), Some(view)) = (self.web(), self.view.get()) {
+            self.built_load.set(Some(generation));
+            web.load(view, Load::Html { html, base_uri: None });
         }
+    }
+
+    /// Whether `event` reports the load of a built document a newer generation overtook, which changes nothing: its
+    /// end forgets it. The engine names no navigation, so a load the page started itself over such a document is taken
+    /// for it until that document's load ends.
+    fn overtaken(&self, event: &Event) -> bool {
+        let ends = match event {
+            Event::Load { event, .. } => *event == ngterm_wpe_client::LoadEvent::Finished,
+            Event::LoadFailed { .. } => true,
+            Event::WebProcessTerminated { .. } => {
+                self.built_load.set(None);
+                return false;
+            }
+            _ => return false,
+        };
+        let Some(built) = self.built_load.get() else {
+            return false;
+        };
+        if ends {
+            self.built_load.set(None);
+        }
+        !self.document_generation.current(built)
+    }
+
+    /// Answers the page scheme's read of `uri` with the picture staged at its address, once.
+    pub(super) fn serve_picture(&self, uri: &str) -> SchemeResponse {
+        let picture = Url::parse(uri)
+            .ok()
+            .filter(|url| ngterm_core::html::replica_url_of(url, self.id))
+            .and_then(|url| self.picture.borrow_mut().take(url.path()));
+        match picture {
+            Some(picture) => SchemeResponse::Bytes {
+                data: picture.bytes,
+                mime: picture.mime_type,
+            },
+            None => SchemeResponse::Error {
+                kind: SchemeError::NotFound,
+                message: policy::NOT_THIS_PAGE.to_owned(),
+            },
+        }
+    }
+
+    /// Whether the page shows a picture its page scheme serves: a local image page's, or one another machine opened.
+    pub(super) fn serves_picture(&self) -> bool {
+        matches!(
+            self.state.borrow().overlay.source,
+            HtmlSource::Image { .. }
+                | HtmlSource::Replica {
+                    content: ReplicaContent::Image { .. },
+                    ..
+                }
+        )
     }
 
     pub(super) fn set_zoom(&self, zoom: f64) {
@@ -1159,6 +1227,7 @@ impl Page {
         self.end_prompt(cx);
         self.state.borrow_mut().life = Life::Released;
         self.document_generation.next();
+        self.picture.borrow_mut().clear();
         if let Some(page) = &self.text_bridge {
             page.stop();
         }
@@ -2122,10 +2191,105 @@ mod tests {
         model.drain();
         assert_eq!(model.overlay().load_error.as_deref(), Some("image data is corrupt"));
     }
+
+    fn picture(byte: u8) -> Built {
+        Built::Picture(super::super::documents::Picture {
+            mime_type: "image/png".to_owned(),
+            bytes: vec![byte],
+        })
+    }
+
+    fn loaded_html(calls: &[Call]) -> String {
+        match calls {
+            [Call::Load(Load::Html { html, base_uri: None })] => html.clone(),
+            other => panic!("not one document load: {other:?}"),
+        }
+    }
+
+    /// Upstream's `testAnImagePageLoadsItsPictureThroughThePageScheme` at the page: the document names the picture at
+    /// its load's page-scheme address, never as base64, and that address serves the bytes once, to this page alone.
+    #[gpui_kit::test]
+    fn an_image_pages_picture_is_served_once_through_the_page_scheme(_cx: &mut TestAppContext) {
+        let source = overlay(HtmlSource::Image {
+            path: "/not-read.png".to_owned(),
+        });
+        let (page, web, _model) = model_page(&source);
+        assert!(page.serves_picture());
+        let generation = page.document_generation.next();
+        page.document_loaded(generation, Ok(picture(9)));
+        let html = loaded_html(&web.recorder.take());
+        let src = format!("{REPLICA_SCHEME}://{}/image/{generation}", page.id());
+        assert!(html.contains(&format!("src=\"{src}\"")), "{html}");
+        assert!(!html.contains("base64"), "{html}");
+
+        let other = format!("{REPLICA_SCHEME}://{}/image/{generation}", Uuid::from_u128(1));
+        let refused = SchemeResponse::Error {
+            kind: SchemeError::NotFound,
+            message: policy::NOT_THIS_PAGE.to_owned(),
+        };
+        assert_eq!(page.serve_picture(&other), refused);
+        assert_eq!(
+            page.serve_picture(&src),
+            SchemeResponse::Bytes {
+                data: vec![9],
+                mime: "image/png".to_owned()
+            }
+        );
+        assert_eq!(page.serve_picture(&src), refused, "an address serves its load once");
+
+        let replica = overlay(HtmlSource::Replica {
+            path: "/o/a.png".to_owned(),
+            content: ReplicaContent::Image { width: 1, height: 1 },
+        });
+        assert!(model_page(&replica).0.serves_picture());
+        assert!(!model_page(&url_overlay()).0.serves_picture());
+    }
+
+    /// Upstream's `testAFailedReloadStaysFailedWhenTheEarlierLoadReportsLate`: a reload whose read failed stays failed
+    /// when the earlier document's load starts and finishes late, and its picture is no longer served.
+    #[gpui_kit::test]
+    fn a_failed_reload_stays_failed_when_the_earlier_load_reports_late(cx: &mut TestAppContext) {
+        let source = overlay(HtmlSource::Image {
+            path: "/not-read.png".to_owned(),
+        });
+        let (page, web, mut model) = model_page(&source);
+        let earlier = page.document_generation.next();
+        page.document_loaded(earlier, Ok(picture(1)));
+        web.recorder.take();
+        page.load_original();
+        page.document_loaded(
+            earlier.wrapping_add(1),
+            Err("not a png, jpg, gif or webp image: /a".to_owned()),
+        );
+        cx.update(|cx| {
+            progress(&page, ngterm_wpe_client::LoadEvent::Started, cx);
+            progress(&page, ngterm_wpe_client::LoadEvent::Committed, cx);
+            progress(&page, ngterm_wpe_client::LoadEvent::Finished, cx);
+        });
+        model.drain();
+        assert_eq!(model.overlay().load_state, HtmlLoadState::Failed);
+        assert_eq!(
+            model.overlay().load_error.as_deref(),
+            Some("not a png, jpg, gif or webp image: /a")
+        );
+        let src = format!("{REPLICA_SCHEME}://{}/image/{earlier}", page.id());
+        assert!(matches!(page.serve_picture(&src), SchemeResponse::Error { .. }));
+
+        // the earlier load ended, so the next one reports again
+        let next = page.document_generation.next();
+        page.document_loaded(next, Ok(picture(2)));
+        cx.update(|cx| {
+            progress(&page, ngterm_wpe_client::LoadEvent::Started, cx);
+            progress(&page, ngterm_wpe_client::LoadEvent::Finished, cx);
+        });
+        model.drain();
+        assert_eq!(model.overlay().load_state, HtmlLoadState::Loaded);
+    }
 }
 
 #[cfg(test)]
 mod document_tests {
+    use super::Built;
     use super::{Life, Page, Storage, THEME_WORLD};
     use crate::html_overlay::{
         engine::Web,
@@ -2616,9 +2780,9 @@ mod document_tests {
         recorder.take();
         let stale = page.document_generation.next();
         let latest = page.document_generation.next();
-        page.document_loaded(stale, Ok("old".to_owned()));
+        page.document_loaded(stale, Ok(Built::Html("old".to_owned())));
         assert!(recorder.take().is_empty());
-        page.document_loaded(latest, Ok("new".to_owned()));
+        page.document_loaded(latest, Ok(Built::Html("new".to_owned())));
         assert_eq!(
             recorder.take(),
             vec![Call::Load(Load::Html {
@@ -2627,7 +2791,7 @@ mod document_tests {
             })]
         );
         page.state.borrow_mut().life = Life::Released;
-        page.document_loaded(latest, Ok("after close".to_owned()));
+        page.document_loaded(latest, Ok(Built::Html("after close".to_owned())));
         assert!(recorder.take().is_empty());
     }
 }
