@@ -74,6 +74,14 @@ def _is_socket(path):
         return False
 
 
+def _master_ended(proxy, path):
+    """Whether the master at `path` has ended: its connection closes before its socket goes, and the close's `ssh -O
+    exit` does not wait for either, as upstream's does not."""
+    assert proxy.connections() == 0, f"the master's connection is open: {proxy.connections()}"
+    assert not _is_socket(path), f"the master socket {path} outlived its window"
+    return True
+
+
 def _cli(adapter, viewer):
     return Cli(adapter.ctl_path, viewer.instance, adapter.ctl_name)
 
@@ -144,8 +152,7 @@ def test_actions_and_pane_attaches_share_one_master_and_the_close_ends_it(
         assert remote_origin.proxy.connections() == 1, "every channel rides the one master's connection"
 
         assert_ok(viewer.request("window.close", opened))
-        wait_until(lambda: remote_origin.proxy.connections() == 0, timeout=CLOSED)
-        assert not _is_socket(path), f"the master socket {path} outlived its window"
+        wait_until(lambda: _master_ended(remote_origin.proxy, path), timeout=CLOSED)
         assert {anchor, made} <= set(session_ids(origin.tree())), "closing the window ends nothing on the server"
     finally:
         _close_on_origin(origin, made)
