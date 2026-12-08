@@ -1124,7 +1124,8 @@ fn an_open_file_list_takes_ctrl_n_and_ctrl_p_from_the_keymap(cx: &mut TestAppCon
             crate::keymap_dispatch::KeyOrigin::Window(uuid::Uuid::new_v4()),
         );
     });
-    let (keymap, _) = ngterm_core::keymap::parse_keymap("", &ngterm_core::keymap::linux_defaults());
+    let (keymap, _) =
+        ngterm_core::keymap::parse_keymap("command \"next\" ctrl+n true\n", &ngterm_core::keymap::linux_defaults());
     crate::keymap_dispatch::load_keymap(&keymap);
     let press = |chord: &'static str, cx: &mut VisualTestContext| {
         let keystroke = gpui_kit::Keystroke::parse(chord).unwrap();
@@ -1159,6 +1160,15 @@ fn an_open_file_list_takes_ctrl_n_and_ctrl_p_from_the_keymap(cx: &mut TestAppCon
     let palette = vec![crate::keymap_dispatch::Fired::Builtin(
         ngterm_core::keymap::BuiltinAction::SessionPalette,
     )];
+    let fired_names = || -> Vec<String> {
+        crate::keymap_dispatch::take_fired()
+            .into_iter()
+            .map(|fired| match fired {
+                crate::keymap_dispatch::Fired::Command(command) => command.name,
+                crate::keymap_dispatch::Fired::Builtin(action) => format!("{action:?}"),
+            })
+            .collect()
+    };
     list(true, cx);
     press("ctrl-p", cx);
     assert_eq!(
@@ -1166,6 +1176,8 @@ fn an_open_file_list_takes_ctrl_n_and_ctrl_p_from_the_keymap(cx: &mut TestAppCon
         palette,
         "the list's page does not hold the keyboard"
     );
+    press("ctrl-n", cx);
+    assert_eq!(fired_names(), ["next"], "the list's page does not hold the keyboard");
     harness.focus_page(cx);
     list(true, cx);
     harness.web.take();
@@ -1180,6 +1192,8 @@ fn an_open_file_list_takes_ctrl_n_and_ctrl_p_from_the_keymap(cx: &mut TestAppCon
         palette,
         "a closed list leaves Ctrl-P to the keymap"
     );
+    press("ctrl-n", cx);
+    assert_eq!(fired_names(), ["next"], "a closed list leaves Ctrl-N to the keymap");
     assert_eq!(page_keys(&harness), 0);
 }
 

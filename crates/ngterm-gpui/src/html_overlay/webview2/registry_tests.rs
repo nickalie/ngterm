@@ -974,7 +974,8 @@ fn an_open_file_list_keeps_ctrl_n_and_ctrl_p_from_the_keymap(cx: &mut TestAppCon
     let model = Model::new(&source);
     let (page, probe) = realized(&source, &model);
     settle_until(cx, || probe.take().iter().any(|call| matches!(call, Call::Load(_))));
-    let (keymap, _) = ngterm_core::keymap::parse_keymap("", &ngterm_core::keymap::linux_defaults());
+    let (keymap, _) =
+        ngterm_core::keymap::parse_keymap("command \"next\" ctrl+n true\n", &ngterm_core::keymap::linux_defaults());
     crate::keymap_dispatch::load_keymap(&keymap);
     let app_takes = |text: &str| {
         let taken = takes_page_key(text);
@@ -986,6 +987,7 @@ fn an_open_file_list_keeps_ctrl_n_and_ctrl_p_from_the_keymap(cx: &mut TestAppCon
     cx.update(|cx| page.report(Report::TextPage(r#"{"ready":true}"#.to_owned()), cx));
     cx.update(|cx| page.report(Report::Focus(true), cx));
     assert!(app_takes("ctrl-p"), "a closed list leaves Ctrl-P to the keymap");
+    assert!(app_takes("ctrl-n"), "a closed list leaves Ctrl-N to the keymap");
     cx.update(|cx| page.report(Report::TextPage(r#"{"fileList":true}"#.to_owned()), cx));
     assert!(!app_takes("ctrl-p"), "the open list keeps Ctrl-P");
     assert!(!app_takes("ctrl-n"), "the open list keeps Ctrl-N");
@@ -995,6 +997,7 @@ fn an_open_file_list_keeps_ctrl_n_and_ctrl_p_from_the_keymap(cx: &mut TestAppCon
     cx.update(|cx| page.report(Report::Focus(true), cx));
     cx.update(|cx| page.report(Report::TextPage(r#"{"fileList":false}"#.to_owned()), cx));
     assert!(app_takes("ctrl-p"), "the closed list leaves Ctrl-P to the keymap again");
+    assert!(app_takes("ctrl-n"), "the closed list leaves Ctrl-N to the keymap again");
 }
 
 /// Upstream's `TextPageBridge.wrapped` and `apply`, on this engine's page: the renderer's own toggle reaches the model,

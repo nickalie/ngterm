@@ -438,6 +438,23 @@ def _stepped_by_key(ctl, ui, sid):
         return False
 
 
+def _list_took_ctrl_p(ui):
+    """Opens the file list and presses Ctrl-P: the page tells the app that its list is open a moment after `f`, and a
+    Ctrl-P before that opens the session palette, which this closes before the keyboard goes back to the page."""
+    ui.press("f")
+    time.sleep(0.3)
+    ui.press("ctrl+p")
+    try:
+        wait_until(lambda: ui.all("command-palette"), 1)
+    except WaitTimeout:
+        return True
+    ui.press("escape")
+    ui.absent("command-palette")
+    ui.mouse_click("htmlOverlay.page", offset=(0.5, 0.8))
+    time.sleep(1.5)
+    return False
+
+
 @pytest.mark.since("0.43.0")
 @pytest.mark.covers("ui:htmlOverlay.page", "session.overlay.files", "field:tree.session.htmlOverlays")
 def test_the_file_list_of_a_diff_page_filters_moves_and_jumps_from_the_keyboard(ctl, ui):
@@ -469,13 +486,11 @@ def test_the_file_list_of_a_diff_page_filters_moves_and_jumps_from_the_keyboard(
         ui.press("f", "ctrl+n", "return")
         _in_view(ctl, sid, 2, 2)
         # Ctrl-P moves up in the open list, though the app keymap binds it (the session palette on Linux and Windows).
-        # The page tells the app that its list is open a moment after `f`, so the test waits for that first. The
-        # engine gives the page the press of the first click about half a second late, and a late press on the text
-        # closes the list, so the step starts well after the click.
+        # The engine gives the page the press of the first click about half a second late, and a late press on the
+        # text closes the list, so the step starts well after the click.
         time.sleep(max(0.0, clicked + 1.5 - time.monotonic()))
-        ui.press("f")
-        time.sleep(0.3)
-        ui.press("ctrl+p", "return")
+        wait_until(lambda: _list_took_ctrl_p(ui), 30)
+        ui.press("return")
         _in_view(ctl, sid, 1, 1)
         ui.press("f", "ctrl+n", "return")
         _in_view(ctl, sid, 2, 2)
