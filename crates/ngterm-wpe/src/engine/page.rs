@@ -17,7 +17,7 @@ use glib::translate::ToGlibPtr;
 use super::platform::{Display, Link, View};
 use super::webkit::{
     JscValue, NavigationPolicyDecision, NetworkSession, PolicyDecision, ResponsePolicyDecision, ScriptReply, Settings,
-    UserContentFilter, UserContentManager, WebView, enum_arg, error_is, handled, object_arg, pointer_arg,
+    UserContentFilter, UserContentManager, WebContext, WebView, enum_arg, error_is, handled, object_arg, pointer_arg,
 };
 use crate::event::{
     Event, LoadError, LoadErrorKind, LoadEvent, NavigationType, PageState, PolicyKind, ScriptMessage, Termination,
@@ -63,11 +63,12 @@ pub(crate) struct Page {
 }
 
 impl Page {
-    /// Builds page `id` from `spec` on `display` and `session`.
+    /// Builds page `id` from `spec` on `display`, `web_context` and `session`.
     pub(crate) fn new(
         id: ViewId,
         spec: &ViewSpec,
         display: &Display,
+        web_context: &WebContext,
         session: &NetworkSession,
         events: &Sender<Event>,
     ) -> Result<Rc<Self>, String> {
@@ -81,6 +82,7 @@ impl Page {
         }
         let web_view: WebView = glib::Object::builder()
             .property("display", display)
+            .property("web-context", web_context)
             .property("network-session", session)
             .property("settings", &settings)
             .property("user-content-manager", &content)
@@ -303,14 +305,15 @@ impl Page {
     }
 
     /// Ends the web process of the closed page at once, as upstream's `WKWebView` ends a closed page's web content.
-    /// Each page has a web process of its own (no page is a related view of another), so no open page loses its
-    /// process. Left to `WebKit`, a page-less web process only has its connection closed, which a main thread that
-    /// spins in a script never sees: it ran on at full CPU until the app quit. When the UI process goes, that path
-    /// does not end cleanly either: `WebKit`'s `GLib` ports stop the web process's main loop there for a normal exit,
-    /// a main thread that never gets back to it has the process abort with a core dump 10 s on
-    /// (`crashAfter10Seconds` in `Source/WebKit/WebProcess/WebProcess.cpp` at `wpewebkit-2.54.1`), long after the app
-    /// is gone, and now and then even an idle page's process aborts on a release assertion of its own on the way
-    /// (`WTF::releaseAssertIsCurrent`, `Source/WTF/wtf/RunLoop.h`). Ended through `WebKit`
+    /// Each page has a web process of its own, so no open page loses its process: no page is a related view of another,
+    /// and with no back/forward cache (`Settings::new`) and no process cache (`WebContext::without_process_cache`)
+    /// `WebKit` gives no page's process to another page. Left to `WebKit`, a page-less web process only has its
+    /// connection closed, which a main thread that spins in a script never sees: it ran on at full CPU until the app
+    /// quit. When the UI process goes, that path does not end cleanly either: `WebKit`'s `GLib` ports stop the web
+    /// process's main loop there for a normal exit, a main thread that never gets back to it has the process abort with
+    /// a core dump 10 s on (`crashAfter10Seconds` in `Source/WebKit/WebProcess/WebProcess.cpp` at `wpewebkit-2.54.1`),
+    /// long after the app is gone, and now and then even an idle page's process aborts on a release assertion of its
+    /// own on the way (`WTF::releaseAssertIsCurrent`, `Source/WTF/wtf/RunLoop.h`). Ended through `WebKit`
     /// (`webkit_web_view_terminate_web_process`, a `SIGKILL` from its process launcher), it goes at once and dumps
     /// nothing; what it held that lasts (cookies, storage) lives in the network process, which ends on its own. macOS's
     /// `WebKit` ends its web processes as abruptly when the UI process goes (`callExit`, an `_exit` off the main

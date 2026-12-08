@@ -95,7 +95,15 @@ fn native_page() {
         background: Some(Rgba::TRANSPARENT),
         ..spec()
     };
-    let page = Page::new(ViewId::from_raw(5), &appearance, &display, &session, &events).unwrap();
+    let page = Page::new(
+        ViewId::from_raw(5),
+        &appearance,
+        &display,
+        &WebContext::default().unwrap(),
+        &session,
+        &events,
+    )
+    .unwrap();
     native_appearance(&page);
     native_input(&page);
     native_permission(&page);
@@ -278,7 +286,15 @@ fn load_signals() {
     let display = Display::connect(None).unwrap();
     let session = NetworkSession::ephemeral();
     let (events, received) = async_channel::unbounded();
-    let page = Page::new(ViewId::from_raw(8), &spec(), &display, &session, &events).unwrap();
+    let page = Page::new(
+        ViewId::from_raw(8),
+        &spec(),
+        &display,
+        &WebContext::default().unwrap(),
+        &session,
+        &events,
+    )
+    .unwrap();
     // SAFETY: registers the native enum type.
     let load_type = unsafe { webkit::webkit_load_event_get_type() };
     // SAFETY: the type was registered above.
@@ -502,4 +518,78 @@ fn live_web_processes() -> Vec<u32> {
             })
         })
         .collect()
+}
+
+/// `WebKit` can give the web process a page navigated away from (kept in its back/forward cache or its process cache)
+/// to a new page of that site, and a go back then puts the first page in that process too; the close of one page must
+/// not end the process of the other.
+#[test]
+fn closing_a_page_keeps_the_web_process_of_a_page_that_went_back_to_its_site() {
+    crate::tests::isolated(
+        "engine::page::tests::closing_a_page_keeps_the_web_process_of_a_page_that_went_back_to_its_site",
+        page_back_on_a_closed_pages_site,
+    );
+}
+
+fn page_back_on_a_closed_pages_site() {
+    let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+    let port = listener.local_addr().unwrap().port();
+    std::thread::spawn(move || {
+        for mut stream in listener.incoming().flatten() {
+            use std::io::{BufRead, Write};
+            let mut reader = std::io::BufReader::new(stream.try_clone().unwrap());
+            let mut line = String::new();
+            while reader.read_line(&mut line).is_ok_and(|read| read > 2) {
+                line.clear();
+            }
+            let body = "<script>document.title = location.hostname;</script>";
+            let _ = write!(
+                stream,
+                "HTTP/1.1 200 OK\r\nContent-Type: text/html\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}",
+                body.len()
+            );
+        }
+    });
+    let (host, events) = crate::Host::start(crate::HostConfig {
+        frames: crate::FrameMode::Shm,
+        schemes: Vec::new(),
+    })
+    .unwrap();
+    let session = host.create_session(crate::SessionSpec::Ephemeral);
+    let first_site = format!("http://127.0.0.1:{port}/");
+    let back = host.create_view(ViewSpec { session, ..spec() });
+    uri_page(&host, &events, back, &first_site, "127.0.0.1");
+    uri_page(&host, &events, back, &format!("http://localhost:{port}/"), "localhost");
+    let closed = host.create_view(ViewSpec { session, ..spec() });
+    uri_page(&host, &events, closed, &first_site, "127.0.0.1");
+    host.go_back(back);
+    wait_event(&host, &events, |event| match event {
+        Event::Load {
+            view,
+            event: LoadEvent::Finished,
+        } if view == back => Some(()),
+        _ => None,
+    });
+    host.close_view(closed);
+    std::thread::sleep(std::time::Duration::from_secs(1));
+    while let Ok(event) = events.try_recv() {
+        assert!(
+            !matches!(event, Event::WebProcessTerminated { view, .. } if view == back),
+            "the page that went back lost its web process: {event:?}"
+        );
+    }
+    let answer = host
+        .evaluate(back, "document.title".to_owned(), None)
+        .recv_blocking()
+        .unwrap();
+    assert_eq!(answer.unwrap().as_deref(), Some("\"127.0.0.1\""));
+    host.shutdown();
+}
+
+fn uri_page(host: &crate::Host, events: &async_channel::Receiver<Event>, view: ViewId, uri: &str, title: &str) {
+    host.load(view, Load::Uri(uri.to_owned()));
+    wait_event(host, events, |event| match event {
+        Event::Page { view: id, page } if id == view && page.title.as_deref() == Some(title) => Some(()),
+        _ => None,
+    });
 }

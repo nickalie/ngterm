@@ -342,6 +342,9 @@ impl Settings {
                 on(SettingsFlags::MEDIA_REQUIRES_USER_GESTURE),
             );
         };
+        // A page in the back/forward cache keeps its web process, which `WebKit` hands to the next page of its site.
+        // SAFETY: as above.
+        unsafe { webkit::webkit_settings_set_enable_page_cache(raw, glib::ffi::GFALSE) };
         settings
     }
 
@@ -819,6 +822,26 @@ impl WebContext {
         let raw = unsafe { webkit::webkit_web_context_get_default() };
         // SAFETY: `raw` comes straight from that call, owned as its documentation says.
         unsafe { from_glib_none(raw) }
+    }
+
+    /// A context of the engine's own, whose `WebKit` keeps no process cache: that cache hands the web process a page
+    /// swapped away from to the next page of its site, and a go back then takes the first page into it too. The cache
+    /// model of a document browser has no process cache but keeps memory and disk caches, and a context reads it only
+    /// once it is built (`WebProcessCache::updateCapacity` at `wpewebkit-2.54.1`), so the model, which is global, goes
+    /// first, through the default context.
+    pub(crate) fn without_process_cache() -> Option<Self> {
+        let default = Self::default()?;
+        // SAFETY: a live context.
+        unsafe {
+            webkit::webkit_web_context_set_cache_model(
+                default.to_glib_none().0,
+                webkit::WEBKIT_CACHE_MODEL_DOCUMENT_BROWSER,
+            );
+        };
+        // SAFETY: a constructor returning a new reference.
+        let raw = unsafe { webkit::webkit_web_context_new() };
+        // SAFETY: `raw` comes straight from that call, owned as its documentation says.
+        Some(unsafe { from_glib_full(raw) })
     }
 
     /// Serves `scheme`: the context hands every request to [`super::scheme_requested`] until the process ends.

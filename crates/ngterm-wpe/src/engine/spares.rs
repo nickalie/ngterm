@@ -1,9 +1,9 @@
 //! The web processes `WebKit` keeps with no page of the engine's, ended with the engine: a spare it prewarmed for the
-//! next page (it turns prewarming on by itself once a page swapped processes on a cross-site navigation) and one it
-//! parked in its process cache once a page swapped away from it (`WebKitWebContext` enables the cache; a closed
-//! page's own process ends with the page). No API names them, so they are found among this process's descendants
-//! (`WebKit`'s UI process is this one, the app's or the worker's) by the name of `WebKit`'s web process. Left to notice
-//! the UI process go, they would take the exit that does not end cleanly for a page's web process
+//! next page (it turns prewarming on by itself once a page swapped processes on a cross-site navigation) and one a page
+//! swapped away from that spins in a script, so it never sees its connection close (the engine keeps no process cache,
+//! and a closed page's own process ends with the page). No API names them, so they are found among this process's
+//! descendants (`WebKit`'s UI process is this one, the app's or the worker's) by the name of `WebKit`'s web process.
+//! Left to notice the UI process go, they would take the exit that does not end cleanly for a page's web process
 //! ([`super::page::Page::end_web_process`]). The network process is not one of them: it ends on its own, flushing the
 //! stores first.
 

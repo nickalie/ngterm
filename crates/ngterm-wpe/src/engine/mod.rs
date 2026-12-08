@@ -42,6 +42,7 @@ struct Parked {
 
 struct Engine {
     display: Display,
+    web_context: WebContext,
     events: Sender<Event>,
     sessions: HashMap<SessionId, NetworkSession>,
     pages: HashMap<ViewId, Rc<Page>>,
@@ -115,8 +116,8 @@ pub(crate) fn run(
 ) {
     let context = glib::MainContext::new();
     let ran = context.with_thread_default(|| {
-        let display = match start(config) {
-            Ok(display) => display,
+        let (display, web_context) = match start(config) {
+            Ok(started) => started,
             Err(message) => {
                 let _ = ready.send(Err(message));
                 return;
@@ -126,6 +127,7 @@ pub(crate) fn run(
         ENGINE.with(|engine| {
             engine.replace(Some(Engine {
                 display,
+                web_context,
                 events,
                 sessions: HashMap::new(),
                 pages: HashMap::new(),
@@ -148,18 +150,18 @@ pub(crate) fn run(
     }
 }
 
-/// The display, connected, and the consumer's schemes registered.
-fn start(config: &HostConfig) -> Result<Display, String> {
+/// The display, connected, and the web context, with the consumer's schemes registered.
+fn start(config: &HostConfig) -> Result<(Display, WebContext), String> {
     let target = match &config.frames {
         FrameMode::DmaBuf(target) => Some(target.clone()),
         FrameMode::Shm => None,
     };
     let display = Display::connect(target)?;
-    let context = WebContext::default().ok_or("WebKit has no default web context")?;
+    let context = WebContext::without_process_cache().ok_or("WebKit has no web context")?;
     for scheme in &config.schemes {
         context.register_uri_scheme(scheme);
     }
-    Ok(display)
+    Ok((display, context))
 }
 
 /// Runs commands as they come, until [`Command::Quit`] or the host is gone; then stops the engine.
@@ -277,9 +279,10 @@ fn page_of(engine: &Engine, web_view: Option<&WebView>) -> Option<ViewId> {
 }
 
 fn create_view(id: ViewId, spec: &ViewSpec) {
-    let Some((display, session, events)) = with(|engine| {
+    let Some((display, web_context, session, events)) = with(|engine| {
         (
             engine.display.clone(),
+            engine.web_context.clone(),
             engine.sessions.get(&spec.session).cloned(),
             engine.events.clone(),
         )
@@ -288,7 +291,7 @@ fn create_view(id: ViewId, spec: &ViewSpec) {
     };
     let built = session
         .ok_or_else(|| "no such browser store".to_owned())
-        .and_then(|session| Page::new(id, spec, &display, &session, &events));
+        .and_then(|session| Page::new(id, spec, &display, &web_context, &session, &events));
     match built {
         Ok(page) => {
             let waits = page.awaits_network_filter();
