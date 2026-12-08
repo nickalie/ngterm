@@ -15,29 +15,13 @@
   const pre = document.createElement('pre');
   const code = document.createElement('code');
   const escape = (s) => s.replace(/[&<>]/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;' }[c]));
-  // WebKit checks each search highlight on each line of a painted text node, so long nodes make searches quadratic
-  const linesPerNode = 64;
-  const appendText = (parent, value) => {
-    let from = 0;
-    let lines = 0;
-    for (let at = value.indexOf('\n'); at >= 0; at = value.indexOf('\n', at + 1)) {
-      lines += 1;
-      if (lines < linesPerNode) continue;
-      parent.append(value.slice(from, at + 1));
-      from = at + 1;
-      lines = 0;
-    }
-    if (from < value.length) parent.append(value.slice(from));
-  };
   // text with escape sequences shows its SGR colors instead of the language's, since they are the writer's
   const render = (parsed, lang) => {
     if (parsed.runs) {
       paintRuns(parsed.runs);
       return;
     }
-    const fragment = document.createDocumentFragment();
-    appendText(fragment, parsed.plain);
-    code.replaceChildren(fragment);
+    code.textContent = parsed.plain;
     // highlight.js escapes the text it returns; it and renderDiff's escaped rows are the page's only markup sinks
     if (lang && typeof hljs !== 'undefined' && hljs.getLanguage(lang)) {
       try { code.innerHTML = hljs.highlight(parsed.plain, { language: lang, ignoreIllegals: true }).value; } catch (_) { code.textContent = parsed.plain; }
@@ -251,14 +235,14 @@
     const fragment = document.createDocumentFragment();
     for (const { text: part, style } of runs) {
       if (!style.fg && !style.bg && !style.bold) {
-        appendText(fragment, part);
+        fragment.append(part);
         continue;
       }
       const span = document.createElement('span');
       if (style.fg) span.style.color = style.fg;
       if (style.bg) span.style.backgroundColor = style.bg;
       if (style.bold) span.style.fontWeight = 'bold';
-      appendText(span, part);
+      span.textContent = part;
       fragment.append(span);
     }
     code.replaceChildren(fragment);

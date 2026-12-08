@@ -18,6 +18,9 @@ const TEXT_NARROW_STYLE: &str = include_str!("../../../../resources/html/text-na
 /// ngterm's repaint of the text block after a search highlight changes (a fix over upstream, kept out of the vendored
 /// copy).
 const TEXT_REPAINT: &str = include_str!("../../../../resources/html/text-repaint.js");
+/// ngterm's split of the text into short text nodes, which keeps a search with thousands of matches fast (a fix over
+/// upstream, kept out of the vendored copy).
+const TEXT_SPLIT: &str = include_str!("../../../../resources/html/text-split.js");
 /// ngterm's report of a diff page's file list holding the keyboard (an addition over upstream, kept out of the vendored
 /// copy).
 const TEXT_FILE_LIST: &str = include_str!("../../../../resources/html/text-file-list.js");
@@ -30,19 +33,20 @@ pub(super) fn script() -> String {
 /// The text page renderer (upstream's `textScript`): highlight.js and `text.js`, with no Markdown parser. Until the
 /// page has a host channel, `text.js`'s posts to the host fail inside its own `try`, and are dropped.
 ///
-/// A log document carries its build generation (`data-load`), which `text.js` (vendored as upstream ships it) does not
-/// report: the wrapper reads it before `text.js` takes the source element away, and once `text.js` ran and posted its
+/// A log document carries its build generation (`data-load`), which `text.js` does not report: the wrapper reads it before `text.js` takes the source element away, and once `text.js` ran and posted its
 /// own `{ready}`, posts `{ready, load}`, the report a log page's follower takes, so an older document's late report
 /// cannot release a newer build (a fix over upstream).
 ///
-/// ngterm's `text-repaint.js` runs before `text.js`: `WebKit` leaves a strip of an earlier search match in the line gap
-/// when escape sequences split the text into many text nodes, and the script repaints the text block after each
-/// highlight change (a fix over upstream). ngterm's `text-file-list.js` posts `{fileList}` when a diff page's file
+/// ngterm's `text-split.js` runs before `text.js`: it splits each text of the code element into text nodes of at most 64
+/// lines, since `WebKit` checks each search highlight on each line of a painted text node (a fix over upstream).
+/// ngterm's `text-repaint.js` runs before `text.js` too: `WebKit` leaves a strip of an earlier search match in the line
+/// gap when the text is in many text nodes, and the script repaints the text block after each highlight change (a fix
+/// over upstream). ngterm's `text-file-list.js` posts `{fileList}` when a diff page's file
 /// list gets the keyboard or loses it, so the app keymap leaves Ctrl-N and Ctrl-P to the list (`keymap_dispatch`).
 pub(super) fn text_script() -> String {
     let handler = super::text_page::HANDLER;
     format!(
-        "{HIGHLIGHT};\n{TEXT_REPAINT};\n{TEXT_FILE_LIST};\n\
+        "{HIGHLIGHT};\n{TEXT_SPLIT};\n{TEXT_REPAINT};\n{TEXT_FILE_LIST};\n\
          (() => {{ const load = Number(document.getElementById('ngterm-text')?.dataset.load);\n{TEXT};\n\
          if (Number.isSafeInteger(load)) {{ try {{ window.webkit.messageHandlers.{handler}.postMessage({{ ready: true, \
          load }}); }} catch (_) {{}} }} }})();"
@@ -317,10 +321,13 @@ mod tests {
         assert_eq!(browser_refusal(&unreadable), Some(errors::UNREADABLE_PAGE));
         assert_eq!(renderer(&source), Some(text_script()));
         let script = text_script();
+        let text = script.find(TEXT).expect("text.js");
         let repaint = script.find(TEXT_REPAINT).expect("the repaint fix");
+        assert!(repaint < text, "the fix patches Highlight before text.js runs");
+        let split = script.find(TEXT_SPLIT).expect("the split fix");
         assert!(
-            repaint < script.find(TEXT).expect("text.js"),
-            "the fix patches Highlight before text.js runs"
+            split < text,
+            "the fix patches the code element's writes before text.js runs"
         );
         assert!(script.contains(TEXT_FILE_LIST), "the file list's report");
         let style = text_style();

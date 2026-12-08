@@ -1,7 +1,7 @@
 // ngterm's own fix over upstream's text.js, which runs after it in the same world. WebKit paints a ::highlight from
-// the bottom of the line above, but when a highlight changes, it repaints only the text boxes in its ranges. When
-// escape sequences split the text into many text nodes, the line gap above an old match keeps its color. A changed,
-// transparent background on the text block repaints all of the block once after each clear.
+// the bottom of the line above, but when a highlight changes, it repaints only the text boxes in its ranges. When the
+// text is in many text nodes (escape sequences or text-split.js split it), the line gap above an old match keeps its
+// color. A changed, transparent background on the text block repaints all of the block once after each clear.
 (() => {
   if (typeof Highlight !== 'function') return;
   const clear = Highlight.prototype.clear;
