@@ -1567,6 +1567,15 @@ mod tests {
         );
         page.message("not json");
         assert_eq!(model.pending(), 0, "an unknown report posts nothing");
+        page.load_document(false);
+        model.drain();
+        assert!(
+            model.overlay().text_files.is_some(),
+            "a rebuild from the same text keeps the file in view"
+        );
+        page.load_document(true);
+        model.drain();
+        assert_eq!(model.overlay().text_files, None, "a fresh read clears the file in view");
     }
 
     /// Upstream's `navigation`: the place a rebuild reopens at, which needs a scroll offset.
