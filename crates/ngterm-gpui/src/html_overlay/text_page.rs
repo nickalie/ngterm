@@ -1532,6 +1532,43 @@ mod tests {
         assert_eq!(file_go_call("say \"hi\""), r#"ngtermTextFileGo("say \"hi\"")"#);
     }
 
+    /// Upstream's `filesReport`: the model takes the file in view only after the new renderer's own ready report, so
+    /// the page being replaced cannot report its file over the new one.
+    #[test]
+    fn a_files_report_reaches_the_model_only_from_the_new_renderer() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("two.diff");
+        std::fs::write(&path, FILES_DIFF).unwrap();
+        let overlay = HtmlOverlay::new(
+            HtmlSource::Text {
+                path: path.to_string_lossy().into_owned(),
+                line: None,
+            },
+            ngterm_core::html::HtmlPageFlags::default(),
+        );
+        let mut model = crate::html_overlay::registry::tests::Model::new(&overlay);
+        let channel = Rc::new(Channel::default());
+        let engine: Rc<dyn PageChannel> = channel.clone();
+        let page = TextPage::new(&overlay, Rc::downgrade(&engine), &model.poster()).unwrap();
+        page.load_document(true);
+        page.message(r#"{"files":{"count":2,"current":1,"path":"a.go"}}"#);
+        model.drain();
+        assert_eq!(model.overlay().text_files, None, "the old page's report is dropped");
+        page.message(r#"{"ready":true}"#);
+        page.message(r#"{"files":{"count":2,"current":2,"path":"b.go"}}"#);
+        model.drain();
+        assert_eq!(
+            model.overlay().text_files,
+            Some(TextFiles {
+                count: 2,
+                current: 2,
+                path: "b.go".to_owned(),
+            })
+        );
+        page.message("not json");
+        assert_eq!(model.pending(), 0, "an unknown report posts nothing");
+    }
+
     /// Upstream's `navigation`: the place a rebuild reopens at, which needs a scroll offset.
     #[test]
     fn a_place_needs_its_scroll_offset() {

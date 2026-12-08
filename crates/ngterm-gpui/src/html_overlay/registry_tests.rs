@@ -178,6 +178,15 @@ fn display_scale_rejects_nonpositive_and_nonfinite_updates() {
     assert_eq!(PageHost.page_zoom().to_bits(), 1.25_f64.to_bits());
 }
 
+/// A text step or a file jump to a page with no text page shown is not taken: the core refuses it.
+#[test]
+fn a_page_with_no_text_page_takes_no_text_step_or_file_jump() {
+    reset();
+    let id = Uuid::new_v4();
+    assert!(PageHost.step_text_changes(id, true).is_none());
+    assert!(PageHost.go_text_file(id, "1").is_none());
+}
+
 #[test]
 fn saved_storage_is_never_replaced_by_a_temporary_store() {
     reset();

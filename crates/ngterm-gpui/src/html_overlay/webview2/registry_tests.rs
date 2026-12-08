@@ -149,6 +149,7 @@ fn searches_and_navigations_on_an_unknown_page_are_refused() {
     };
     assert!(PageHost.step_text_search(id, step).is_none());
     assert!(PageHost.step_text_changes(id, true).is_none());
+    assert!(PageHost.go_text_file(id, "1").is_none());
     assert_eq!(
         PageHost.navigate(id, HtmlNavigation::Back),
         Err(errors::NOT_REALIZED.to_owned())
