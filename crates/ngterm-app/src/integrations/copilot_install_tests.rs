@@ -463,6 +463,18 @@ fn copilot_hooks_leave_a_foreign_unparseable_or_unreadable_file_untouched() {
     assert!(outcome.is_warning());
 }
 
+#[test]
+fn a_copilot_root_that_is_a_file_is_a_failed_write() {
+    let home = Home::new();
+    home.write(".copilot", "not a directory\n");
+
+    let outcome = home.install_hooks(&no_opencode(&home), None);
+
+    assert_eq!(outcome.copilot, CopilotResult::WriteFailed);
+    assert!(outcome.is_warning());
+    assert_eq!(home.read(".copilot"), "not a directory\n");
+}
+
 #[cfg(unix)]
 #[test]
 fn a_copilot_write_failure_leaves_the_rest_of_the_install() {

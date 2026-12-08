@@ -977,7 +977,8 @@ fn plan_agy(home: &Path, script_dir: &str) -> AgyPlan {
 
 /// Only an existing Copilot root is touched, and a missing `COPILOT_HOME` gets no fallback to `~/.copilot`.
 fn plan_copilot(root: &Path, script_dir: &str) -> CopilotPlan {
-    if !root.is_dir() {
+    // upstream checks only that the entry exists, so a file there ends in a failed write, not a skip
+    if !root.exists() {
         return CopilotPlan::NoCopilot;
     }
     let hooks = root.join("hooks");
