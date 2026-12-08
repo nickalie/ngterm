@@ -5,6 +5,7 @@ import os
 import shutil
 import stat
 import sys
+import tomllib
 from pathlib import Path
 
 import pytest
@@ -44,6 +45,7 @@ def _prepare(env, case):
     home.mkdir(parents=True, exist_ok=True)
     env.pop("CODEX_HOME", None)
     env["SHELL"] = "/bin/bash"
+    (home / ".claude").mkdir(exist_ok=True)
     custom = home / "custom codex"
     default = home / ".codex"
     default.mkdir(exist_ok=True)
@@ -140,12 +142,19 @@ def test_agent_installers_keep_the_selected_root_and_file_modes(adapter, monkeyp
         else:
             config = (root / "config.toml").read_text(encoding="utf-8")
             assert 'model = "user-model"' in config and "ngterm-codex-status.sh" in config
+            codex_hooks = [hook for groups in tomllib.loads(config)["hooks"].values() if isinstance(groups, list)
+                           for group in groups for hook in group["hooks"]]
+            assert len(codex_hooks) == 6 and all(hook.get("timeout") == 5 for hook in codex_hooks), codex_hooks
             assert (root / "config.toml.bak").read_text(encoding="utf-8") == 'model = "user-model"\n'
             skill = (root / "skills/ngterm/SKILL.md").read_text(encoding="utf-8")
             if case == "user-skill":
                 assert skill == "user skill\n"
             else:
                 assert "<!-- ngterm-skill -->" in skill
+        settings = json.loads((home / ".claude/settings.json").read_text(encoding="utf-8"))["hooks"]
+        status_hooks = [hook for groups in settings.values() for group in groups for hook in group["hooks"]
+                        if "ngterm-claude-status.sh" in hook["command"]]
+        assert len(status_hooks) == 6 and all(hook.get("timeout") == 5 for hook in status_hooks), status_hooks
         if case != "empty":
             assert (home / ".codex/config.toml").read_text(encoding="utf-8") == 'model = "user-default"\n'
             assert not (home / ".codex/config.toml.bak").exists()
@@ -167,7 +176,6 @@ def test_agent_payloads_reach_the_tree_and_sidebar(cli, ctl, ui, tmp_path, parse
     home = tmp_path / "home"
     env = dict(cli.instance.env, HOME=str(home), XDG_CONFIG_HOME=str(home / ".config"), CODEX_HOME="")
     _prepare(env, "empty")
-    (home / ".claude").mkdir(parents=True)
     installer = Path(cli.ctl_path).with_name("ngterm-headless")
     _run(cli, [str(installer), "--install-agent-hooks", "--opencode-version", "v2"], env, home)
     tools = tmp_path / "bin"
