@@ -453,15 +453,15 @@ fn expand(core: &mut Core, session: Uuid, pane: Option<OverlayPane>, mode: Toggl
             _ => TextExpandFailure::NotJsonLines,
         })
     })?;
-    let (HtmlSource::Text { path, .. }
-    | HtmlSource::Replica {
-        path,
-        content: ReplicaContent::Text { .. },
-    }) = &shown.source
-    else {
-        return Err(refused(TextExpandFailure::NotJsonLines));
-    };
-    if text_page::language(path) != Some(text_page::RECORDS_LANGUAGE) {
+    let records = matches!(
+        &shown.source,
+        HtmlSource::Text { path, .. }
+        | HtmlSource::Replica {
+            path,
+            content: ReplicaContent::Text { .. },
+        } if text_page::language(path) == Some(text_page::RECORDS_LANGUAGE)
+    );
+    if !records {
         return Err(refused(TextExpandFailure::NotJsonLines));
     }
     if shown.text_log.is_some() {

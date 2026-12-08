@@ -2532,6 +2532,7 @@ fn each_text_action_is_named_by_its_own_control_command() {
     let named = [
         json!({"action": "follow", "toggle": "on"}),
         json!({"action": "wrap", "toggle": "on"}),
+        json!({"action": "expand", "toggle": "on"}),
         json!({"action": "search", "query": "x"}),
         json!({"action": "changes", "step": "next"}),
     ]
@@ -2549,6 +2550,7 @@ fn each_text_action_is_named_by_its_own_control_command() {
         [
             "session.overlay.follow",
             "session.overlay.wrap",
+            "session.overlay.expand",
             "session.overlay.search",
             "session.overlay.changes"
         ]
