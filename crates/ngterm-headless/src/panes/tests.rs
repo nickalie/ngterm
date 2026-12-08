@@ -234,13 +234,14 @@ fn a_respawned_primary_keeps_its_token_but_needs_a_fresh_terminal() {
     assert_eq!(role(&core, session, &split), None);
 }
 
-// the core refuses `session.paste` on a headless origin, so no surface of it ever starts one
+// the core refuses `session.paste` and `session.paste.text` on a headless origin, so no surface of it ever starts one
 fn assert_runs_no_paste(surface: &mut HeadlessSurface) {
     assert_eq!(surface.paste_clipboard(), None);
     assert_eq!(
         surface.paste_outcome(0),
         PasteOutcome::Refused("session not realized".to_owned())
     );
+    assert_eq!(surface.paste_text("x"), Err("session not realized".to_owned()));
 }
 
 #[test]
