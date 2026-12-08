@@ -55,6 +55,8 @@ pub(crate) struct Seen {
     pub(crate) chat_states: Vec<ChatState>,
     /// Every session status, in order: `idle`, `active`, `completed` or `blocked`, `None` when cleared.
     pub(crate) statuses: Vec<Option<String>>,
+    /// The pane of each of [`Seen::statuses`], in the same order.
+    pub(crate) status_panes: Vec<Option<String>>,
     /// Every listing's hint, in order ([`MobileEvent::Tree`]).
     pub(crate) hints: Vec<Option<String>>,
     /// Every listing's rows, in order ([`MobileEvent::Tree`]).
@@ -91,6 +93,7 @@ impl std::fmt::Debug for Seen {
             .field("chat_recent", &recent)
             .field("chat_states", &self.chat_states)
             .field("statuses", &self.statuses)
+            .field("status_panes", &self.status_panes)
             .field("hints", &self.hints)
             .field("trees", &self.trees.len())
             .field("last_tree", &self.trees.last())
@@ -131,7 +134,11 @@ impl Seen {
             } => self.agents.push((pane_id, agent, conversation_id)),
             MobileEvent::Chat { events, .. } => self.chat.extend(events),
             MobileEvent::ChatState { state, .. } => self.chat_states.push(state),
-            MobileEvent::SessionStatus { status, .. } => self.statuses.push(status.map(|status| status.status)),
+            MobileEvent::SessionStatus { status, .. } => {
+                self.status_panes
+                    .push(status.as_ref().and_then(|status| status.pane.clone()));
+                self.statuses.push(status.map(|status| status.status));
+            }
             MobileEvent::Tree { hint, sessions, .. } => {
                 self.hints.push(hint);
                 self.trees.push(sessions);

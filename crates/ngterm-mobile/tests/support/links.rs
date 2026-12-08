@@ -1,5 +1,6 @@
-//! A session link tapped in a pane, the app's appearance reported to the program in it, and the origin's unseen badge
-//! cleared by what the phone types: each as a user meets it in a pane the phone leads.
+//! A session link tapped in a pane, the app's appearance reported to the program in it, the origin's unseen badge
+//! cleared by what the phone types, and a split row that stays active while either pane's agent works: each as a user
+//! meets it in a pane the phone leads.
 
 use base64::Engine as _;
 use base64::engine::general_purpose::STANDARD;
@@ -58,7 +59,8 @@ pub(crate) fn typing_clears_the_origins_badge(world: &World, client: &mut Client
 }
 
 /// A key the phone types into the session's split pane clears the badge too: the origin splits the session, the
-/// phone shows the split's other pane, and Enter there clears what a notification raised.
+/// phone shows the split's other pane, and Enter there clears what a notification raised. While the split is on, the
+/// phone's row stays active while the agent of either pane works.
 pub(crate) fn typing_in_the_split_pane_clears_the_origins_badge(world: &World, client: &mut Client, session: &str) {
     let main = client.pane.clone().expect("the main pane's id");
     world
@@ -108,7 +110,7 @@ pub(crate) fn typing_in_the_split_pane_clears_the_origins_badge(world: &World, c
     poll("the badge cleared by the phone's key in the split pane", || {
         (unseen(world, session) == 0).then_some(())
     });
-    the_row_stays_active_while_either_pane_works(world, client, session);
+    the_row_stays_active_while_either_pane_works(world, client, session, &main);
 
     client
         .core
@@ -209,7 +211,7 @@ fn unseen(world: &World, session: &str) -> u64 {
 
 /// Two agents in the origin's split session (upstream #1016): when one pane's agent completes, the phone's row keeps the
 /// origin's `active` while the other pane works, and shows `completed` only when the last one ends.
-fn the_row_stays_active_while_either_pane_works(world: &World, client: &mut Client, session: &str) {
+fn the_row_stays_active_while_either_pane_works(world: &World, client: &mut Client, session: &str, main: &str) {
     let status = |state: &str, pane: &str| {
         world
             .headless
@@ -224,18 +226,23 @@ fn the_row_stays_active_while_either_pane_works(world: &World, client: &mut Clie
     client.drain();
     let statuses = client.seen.statuses.len();
     status("completed", "right");
+    client.wait("the row on the left pane's work", |seen| {
+        let pane = seen.status_panes.last().cloned().flatten();
+        seen.statuses.last() == Some(&Some("completed".to_owned()))
+            || (seen.statuses.last() == Some(&Some("active".to_owned()))
+                && pane.is_some_and(|pane| pane.eq_ignore_ascii_case(main)))
+    });
+    assert!(
+        client.seen.statuses[statuses..]
+            .iter()
+            .all(|status| *status == Some("active".to_owned())),
+        "the row left active while the left pane still worked: {:?}",
+        &client.seen.statuses[statuses..]
+    );
     status("completed", "left");
     client.wait("the session completed", |seen| {
         seen.statuses.last() == Some(&Some("completed".to_owned()))
     });
-    let (last, before) = client.seen.statuses[statuses..]
-        .split_last()
-        .expect("the completed status");
-    assert_eq!(*last, Some("completed".to_owned()));
-    assert!(
-        before.iter().all(|status| *status == Some("active".to_owned())),
-        "the row left active while the left pane still worked: {before:?}"
-    );
     status("idle", "left");
     client.wait("the session idle", |seen| {
         matches!(seen.statuses.last(), Some(None)) || seen.statuses.last() == Some(&Some("idle".to_owned()))
