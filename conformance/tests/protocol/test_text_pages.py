@@ -7,6 +7,7 @@ import time
 
 import pytest
 from agterm_conformance.match import assert_absent, assert_error, assert_ok, find_session
+from agterm_conformance.wait import WaitTimeout
 
 UNKNOWN = "missing"
 NOT_LOADED = "page not loaded"
@@ -506,6 +507,50 @@ def test_overlay_files_refusals(ctl):
     finally:
         ctl.request("session.close", sid)
 
+
+
+
+def _rebuilding(ctl, sid):
+    """Waits briefly for a theme change to start rebuilding the page; a rebuild done between two reads goes unseen."""
+    try:
+        ctl.wait_tree(lambda tree: find_session(tree, sid)["htmlOverlays"][0]["state"] != "loaded", 5)
+    except WaitTimeout:
+        pass
+
+
+@pytest.mark.since("0.43.0")
+@pytest.mark.covers("session.overlay.files", "session.overlay.changes", "session.overlay.reload", "theme.set",
+                    "field:tree.session.htmlOverlays")
+def test_a_theme_change_and_a_reload_keep_the_file_in_view(ctl):
+    # a theme change rebuilds the page from the text it shows and keeps the jump's file and its change; a reload reads
+    # the file again and keeps where the page was scrolled, so the same file stays in view (#997)
+    path = _file(ctl, "kept.diff", FILES_DIFF)
+    found = assert_ok(ctl.request("theme.list"))
+    sid = _new(ctl)
+    try:
+        _open_text(ctl, sid, path)
+        _text(ctl, sid, lambda text: "files" in text)
+        jump = assert_ok(_once_loaded(ctl, "session.overlay.files", sid, to="b.go"))
+        assert jump == {"id": sid, "text": "2 of 3: b.go"}
+        other = next(name for name in found["themes"] if name != found.get("theme"))
+        assert_ok(ctl.request("theme.set", name=other, dark="none"))
+        _rebuilding(ctl, sid)
+        # the rebuilt page goes on from the jump's change, not from the top
+        reply = assert_ok(_once_loaded(ctl, "session.overlay.changes", sid, to="next"))
+        assert reply == {"id": sid, "text": "3 of 4"}
+        assert _text(ctl, sid)["files"] == {"count": 3, "current": 2, "path": "b.go"}
+        assert_ok(ctl.request("session.overlay.reload", sid))
+        # the fresh read starts the steps over and keeps where the page was scrolled
+        text = _text(ctl, sid, lambda text: "files" in text and text.get("changes", {}).get("current") == 0)
+        assert text["files"] == {"count": 3, "current": 2, "path": "b.go"}, text
+    finally:
+        ctl.request("session.close", sid)
+        if found.get("sync"):
+            ctl.request("theme.set", light=found["light"], dark=found["dark"])
+        elif found.get("theme"):
+            ctl.request("theme.set", name=found["theme"], dark="none")
+        else:
+            ctl.request("theme.set")
 
 def _git_colored(patch):
     """`patch` as `git diff --color=always` writes it: headers bold, hunk headers cyan, removed rows red, added rows

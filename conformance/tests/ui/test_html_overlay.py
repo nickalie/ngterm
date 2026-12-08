@@ -397,3 +397,78 @@ def test_a_page_shows_over_the_window_and_settings_covers_it(adapter, launch, ui
     ui.press("escape")
     wait_until(lambda: not ui.all("settings-scroll-speed"))
     _red_reads(ui, lambda count: count >= shown * 0.95, f"at least {int(shown * 0.95)} again")
+
+
+def _diff_section(name, lines, changes):
+    """One file of a git patch with `lines` lines, `changes` naming the lines changed."""
+    rows = [f"diff --git a/{name} b/{name}", f"--- a/{name}", f"+++ b/{name}", f"@@ -1,{lines} +1,{lines} @@"]
+    for i in range(lines):
+        rows += [f"-old {i}", f"+new {i}"] if i in changes else [f" line {i}"]
+    return rows
+
+
+def _diff_text(ctl, sid):
+    (page,) = find_session(ctl.tree(), sid)["htmlOverlays"]
+    return page.get("text", {})
+
+
+def _in_view(ctl, sid, current, change):
+    """Waits until the diff page shows file `current` of 3 and its current change is `change` of 4."""
+    paths = {1: "a.go", 2: "b.go", 3: "c.go"}
+
+    def reached(tree):
+        (page,) = find_session(tree, sid)["htmlOverlays"]
+        text = page.get("text", {})
+        assert text.get("files") == {"count": 3, "current": current, "path": paths[current]}, text
+        assert text.get("changes") == {"count": 4, "current": change}, text
+        return True
+
+    ctl.wait_tree(reached)
+
+
+def _stepped_by_key(ctl, ui, sid):
+    """Presses `]` until the page steps to a change: the keyboard reaches the page a frame after the click, which a key
+    sent at once can beat."""
+    ui.press("]")
+    try:
+        wait_until(lambda: _diff_text(ctl, sid).get("changes", {}).get("current"), 2)
+        return True
+    except WaitTimeout:
+        return False
+
+
+@pytest.mark.since("0.43.0")
+@pytest.mark.covers("ui:htmlOverlay.page", "session.overlay.files", "field:tree.session.htmlOverlays")
+def test_the_file_list_of_a_diff_page_filters_moves_and_jumps_from_the_keyboard(ctl, ui):
+    # Upstream's #997: `f` opens the page's file list on the file in view, typing filters it, the arrows and Ctrl-N
+    # move (wrapping), Enter jumps and makes the file's first change current, and Escape closes it; while it is open,
+    # keys go to its filter, not to the page.
+    sid = _new(ctl)
+    patch = ctl.instance.root / "files.diff"
+    rows = _diff_section("a.go", 60, [2]) + _diff_section("b.go", 60, [20, 40]) + _diff_section("c.go", 60, [3])
+    patch.write_text("\n".join(rows) + "\n", encoding="utf-8")
+    try:
+        assert_ok(ctl.request("session.overlay.open", sid, textFile=str(patch), sizePercent=60))
+        _state(ctl, sid, "loaded")
+        ctl.wait_tree(lambda tree: find_session(tree, sid)["htmlOverlays"][0].get("text", {}).get("files"))
+        # a click on the text puts the keyboard on the page
+        ui.mouse_click("htmlOverlay.page", offset=(0.5, 0.8))
+        wait_until(lambda: _stepped_by_key(ctl, ui, sid), 20)
+        assert assert_ok(ctl.request("session.overlay.files", sid, to="1")) == {"id": sid, "text": "1 of 3: a.go"}
+        _in_view(ctl, sid, 1, 1)
+        ui.press("f")
+        ui.type_text("c.g")
+        ui.press("return")
+        _in_view(ctl, sid, 3, 4)
+        ui.press("f", "up", "return")
+        _in_view(ctl, sid, 2, 2)
+        ui.press("f", "down", "down", "return")
+        _in_view(ctl, sid, 1, 1)
+        ui.press("f", "ctrl+n", "return")
+        _in_view(ctl, sid, 2, 2)
+        # `]` typed into the open list filters it; Escape closes the list and the page takes `]` again
+        ui.press("f", "]", "escape")
+        ui.press("]")
+        _in_view(ctl, sid, 2, 3)
+    finally:
+        ctl.request("session.close", sid)

@@ -386,6 +386,55 @@ def test_a_diff_page_on_the_presenting_machine_steps_between_its_changes_for_the
         assert assert_ok(origin.request("session.overlay.changes", sid, to="prev")) == {"id": sid, "text": "1 of 2"}
 
 
+FILES_DIFF = """\
+diff --git a/a.go b/a.go
+--- a/a.go
++++ b/a.go
+@@ -1 +1 @@
+-a
++b
+diff --git a/b.go b/b.go
+--- a/b.go
++++ b/b.go
+@@ -1 +1 @@
+-c
++d
+"""
+
+
+@pytest.mark.since("0.43.0")
+@POSIX_SSHD
+@pytest.mark.requires("live-sessions", reason="the origin's session must be Live to attach from another machine")
+@pytest.mark.covers("session.overlay.open", "session.overlay.files", "field:tree.session.htmlOverlays")
+def test_a_diff_page_on_the_presenting_machine_jumps_between_its_files_for_the_origin(remote_origin, remote_viewer):
+    """`session.overlay.files` on the origin jumps the diff page another machine presents, by number or path, answers
+    with that machine's file and refuses a file the page does not hold; the origin's tree and the presenter's replica
+    show the file reached (#997)."""
+    origin = Ctl(remote_origin.instance)
+    with _presented(origin, remote_viewer, remote_origin.host) as (sid, rows):
+        local = rows[0]
+        diff = origin.instance.root / "remote-files.diff"
+        diff.write_text(FILES_DIFF)
+        assert_ok(origin.request("session.overlay.open", sid, textFile=str(diff)))
+        _replica(remote_viewer, local, {"files": {"count": 2, "current": 1, "path": "a.go"}})
+        jump = assert_ok(_until_loaded(origin, "session.overlay.files", sid, to="b.go"))
+        assert jump == {"id": sid, "text": "2 of 2: b.go"}
+        assert find_session(origin.tree(), sid)["htmlOverlays"][0]["text"]["files"] == {
+            "count": 2,
+            "current": 2,
+            "path": "b.go",
+        }
+        _replica(remote_viewer, local, {"files": {"count": 2, "current": 2, "path": "b.go"}})
+        assert assert_ok(origin.request("session.overlay.files", sid, to="1")) == {"id": sid, "text": "1 of 2: a.go"}
+        assert_error(origin.request("session.overlay.files", sid, to="3"), "no file 3")
+        # the presenter jumps its replica as a page of its own, and the origin reads the file it reached
+        assert assert_ok(remote_viewer.request("session.overlay.files", local, to="2")) == {
+            "id": local,
+            "text": "2 of 2: b.go",
+        }
+        _origin_text(origin, sid, {"files": {"count": 2, "current": 2, "path": "b.go"}})
+
+
 @pytest.mark.since("0.42.1")
 @POSIX_SSHD
 @pytest.mark.requires("live-sessions", reason="the origin's session must be Live to attach from another machine")
