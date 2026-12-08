@@ -20,10 +20,10 @@ of its turn completed; a Stop while background work runs keeps it active unless 
 that Claude Code or Codex starts posts nothing.
 
 The hooks are the installed ones: the staged `ngterm-headless --install-agent-hooks` installs them into a home of the
-test's own. Each runs in a real pane, by the command line its `settings.json` or `hooks.json` entry holds, the
-payload on standard input, so its ancestor walk meets the instance's own processes at the pane's boundary. The agents
-are stand-ins: `claude`, `codex`, `agy` and `copilot` are bash under those names (the walk reads each ancestor's
-argv[0])."""
+test's own. Each runs in a real pane, by the command line its `settings.json`, `hooks.json` or `ngterm-status.json`
+entry holds, the payload on standard input, so its ancestor walk meets the instance's own processes at the pane's
+boundary. The agents are stand-ins: `claude`, `codex`, `agy` and `copilot` are bash under those names (the walk reads
+each ancestor's argv[0])."""
 
 import json
 import re
@@ -533,9 +533,9 @@ def _copilot_file(adapter: Path) -> dict:
     return {"version": 1, "hooks": hooks}
 
 
-def _with_copilot(root: str = ".copilot", cookbook: dict | None = None, hooks: str | None = None):
+def _with_copilot(cookbook: dict | None = None, hooks: str | None = None):
     def prepare(home: Path) -> None:
-        directory = home / root
+        directory = home / ".copilot"
         directory.mkdir(parents=True)
         if cookbook is not None or hooks is not None:
             (directory / "hooks").mkdir()
