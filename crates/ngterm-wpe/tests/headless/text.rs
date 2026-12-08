@@ -666,3 +666,75 @@ pub fn static_search_marks(h: &Harness, _: &Context) -> Outcome {
     h.forget(view);
     Ok(())
 }
+
+/// A followed log page whose search finds 3000 matches counts an append within [`COUNTED_IN`], its text plain, a
+/// run after a colored line or all in one color. On one text node of the whole text, `WebKit` checked each highlight
+/// on each of its lines in every paint (lines times matches): the web process then stayed busy for seconds after each
+/// change, and the count fell behind the log (a fix over upstream).
+pub fn many_matches(h: &Harness, _: &Context) -> Outcome {
+    const LINES: usize = 3000;
+    const COUNTED_IN: Duration = Duration::from_secs(5);
+    for (name, head) in [
+        ("plain", ""),
+        ("a run", "\u{1b}[31mx\u{1b}[0m\n"),
+        ("a colored run", "\u{1b}[31m"),
+    ] {
+        let handler = MessageHandler {
+            name: HANDLER.to_owned(),
+            world: Some(WORLD.to_owned()),
+        };
+        let view = view_of(h, 320, Vec::new(), vec![handler]);
+        let record = |text: &mut String, n: usize| {
+            let _ = writeln!(text, "{{\"a\": {n}}}");
+        };
+        let mut text = head.to_owned();
+        (0..LINES).for_each(|n| record(&mut text, n));
+        let search = " data-revision=\"1\" data-query=\"a\" data-current=\"0\"";
+        h.host.load(
+            view,
+            document_with(&text, &format!(" data-log data-following=\"true\"{search}")),
+        );
+        let first = matches_reported(h, view)?;
+        ensure(first == LINES, || format!("{name}: the first count: {first}"))?;
+        let started = std::time::Instant::now();
+        record(&mut text, LINES);
+        h.evaluate(
+            view,
+            &format!(
+                "ngtermTextUpdate({}, false, false, false, null, {{dropped: 0, cut: false, replaced: false}}); null",
+                json(&text)?
+            ),
+            Some(WORLD),
+        )?;
+        let next = matches_reported(h, view)?;
+        let took = started.elapsed();
+        ensure(next == LINES + 1 && took < COUNTED_IN, || {
+            format!("{name}: the count after the append: {next} after {took:?}")
+        })?;
+        let colored = reading(
+            h,
+            view,
+            "JSON.stringify(document.querySelectorAll('pre code span').length > 0)",
+            None,
+        )?;
+        ensure(colored == (!head.is_empty()).to_string(), || {
+            format!("{name}: colored spans shown: {colored}")
+        })?;
+        h.host.close_view(view);
+        h.forget(view);
+    }
+    Ok(())
+}
+
+/// The match count of the page's next search report, every message before it answered.
+fn matches_reported(h: &Harness, view: ViewId) -> Result<usize, String> {
+    loop {
+        let message = h.script_message(view)?;
+        h.host.reply_script_message(message.token, Ok("null".to_owned()));
+        let body: serde_json::Value =
+            serde_json::from_str(message.body.as_deref().unwrap_or("null")).map_err(|error| error.to_string())?;
+        if let Some(matches) = body.pointer("/report/matches").and_then(serde_json::Value::as_u64) {
+            return usize::try_from(matches).map_err(|error| error.to_string());
+        }
+    }
+}

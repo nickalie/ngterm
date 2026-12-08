@@ -96,6 +96,10 @@ pub const CASES: &[(&str, Case)] = &[
         crate::image::served_picture,
     ),
     (
+        "text_page_followed_log_counts_an_append_soon_with_thousands_of_matches",
+        crate::text::many_matches,
+    ),
+    (
         "text_page_file_list_moves_by_keys_filters_and_jumps_to_a_files_header",
         crate::text_files::file_list,
     ),
