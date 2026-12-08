@@ -1559,7 +1559,7 @@ mod tests {
             },
             ngterm_core::html::HtmlPageFlags::default(),
         );
-        let model = crate::html_overlay::registry::tests::Model::new(&overlay);
+        let model = crate::html_overlay::test_model::Model::new(&overlay);
         let channel = Rc::new(Channel::default());
         let engine: Rc<dyn PageChannel> = channel.clone();
         let page = TextPage::new(&overlay, Rc::downgrade(&engine), &model.poster()).unwrap();
@@ -1595,7 +1595,7 @@ mod tests {
             },
             ngterm_core::html::HtmlPageFlags::default(),
         );
-        let mut model = crate::html_overlay::registry::tests::Model::new(&overlay);
+        let mut model = crate::html_overlay::test_model::Model::new(&overlay);
         let channel = Rc::new(Channel::default());
         let engine: Rc<dyn PageChannel> = channel.clone();
         let page = TextPage::new(&overlay, Rc::downgrade(&engine), &model.poster()).unwrap();

@@ -57,6 +57,9 @@ mod policy;
 mod registry;
 #[cfg(all(feature = "html", target_os = "linux"))]
 mod sandbox;
+#[cfg(all(feature = "html", any(target_os = "linux", target_os = "macos", windows)))]
+#[cfg(test)]
+mod test_model;
 #[cfg(all(test, feature = "html", target_os = "linux"))]
 pub(crate) mod testing;
 #[cfg(all(feature = "html", any(target_os = "linux", target_os = "macos", windows)))]
