@@ -865,8 +865,14 @@ fn an_engine_the_system_ends_fails_every_page_and_logs_no_error(cx: &mut TestApp
     assert!(page.failure().is_some_and(|failure| failure.contains("restart ngterm")));
 }
 
+/// Runs alone: while its subscriber is the one scoped subscriber, a parallel test that ends the engine with no
+/// subscriber can hit the error's callsite first and disable it.
 #[gpui_kit::test]
 fn an_engine_that_ends_while_the_app_runs_fails_every_page_for_good(cx: &mut TestAppContext) {
+    ngterm_host::fakes::run_alone(|| an_engine_that_ends_while_the_app_runs_fails_every_page_for_good_alone(cx));
+}
+
+fn an_engine_that_ends_while_the_app_runs_fails_every_page_for_good_alone(cx: &mut TestAppContext) {
     let (harness, cx) = harness(cx);
     let page = harness.element.read_with(cx, |element, _| Rc::clone(element.page()));
     assert_eq!(page.failure(), None);
