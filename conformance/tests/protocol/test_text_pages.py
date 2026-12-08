@@ -383,6 +383,39 @@ test_a_followed_highlighted_log_keeps_its_search_through_appends_below_the_level
 )
 
 
+MANY_MATCHES = 3000
+MANY_MATCHES_SHOWN_WITHIN = 6.0
+
+
+@pytest.mark.since("0.41.0")
+@pytest.mark.covers("session.overlay.search", "session.overlay.open", "field:tree.session.htmlOverlays")
+@pytest.mark.parametrize("color", ["", "\x1b[32m"], ids=["plain", "one-color"])
+def test_a_followed_log_counts_each_append_soon_with_thousands_of_matches(ctl, color):
+    # a search that marks thousands of matches on a plain or one-color log must leave the page free to take the
+    # next append: the count shows each one within a few seconds, as the log grows
+    lines = "".join(f'{{"a": {n}}}\n' for n in range(MANY_MATCHES))
+    path = _file(ctl, "matches.log", color + lines)
+    sid = _new(ctl)
+    try:
+        _open_text(ctl, sid, path, tail=5000, followFile=True)
+        _lines(ctl, sid, MANY_MATCHES, following=True)
+        assert_ok(ctl.request("session.overlay.search", sid, text="a"))
+        _text(ctl, sid, lambda text: text.get("search", {}).get("matches") == MANY_MATCHES)
+        for appended in range(1, 4):
+            count = MANY_MATCHES + appended
+            with path.open("a", encoding="utf-8") as log:
+                log.write(f'{{"a": {count}}}\n')
+
+            def shown(tree, count=count):
+                text = find_session(tree, sid)["htmlOverlays"][0]["text"]
+                assert text["lines"] == count and text.get("search", {}).get("matches") == count, text
+                return True
+
+            ctl.wait_tree(shown, timeout=MANY_MATCHES_SHOWN_WITHIN)
+    finally:
+        ctl.request("session.close", sid)
+
+
 # SGR colors, another CSI, a charset switch, an APC, tmux passthrough (with a color and a hyperlink inside) and a DCS
 # cut off at the end, as upstream's testColorEscapesBecomeStyledTextAndSearchReadsTheShownText writes them; the page
 # shows "bugs+impl started\nfail red plain\ngreen\nok still xy\nend"
