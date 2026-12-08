@@ -290,8 +290,8 @@ fn another_panes_block_stays_shown_and_the_write_still_plays() {
     assert_eq!(status_of(&fixture, id), AgentStatus::Idle);
 }
 
-/// Upstream's `testASkippedIfIdleStatusAnswersOkAndPlaysNothing`: the no-op answers the id and is checked before
-/// pane precedence, so a busy row is never a refusal.
+/// Upstream's `testASkippedIfIdleStatusAnswersOkAndPlaysNothing`: the no-op answers the id and is checked before the
+/// panes are weighed.
 #[test]
 fn a_skipped_if_idle_status_answers_ok_and_plays_nothing() {
     let mut fixture = Fixture::new(0);

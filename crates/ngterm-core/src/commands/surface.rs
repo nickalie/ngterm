@@ -100,9 +100,10 @@ impl Core {
         clears
     }
 
-    /// If this pane owns the status, a keystroke or committed text clears it to idle under the live Status reset setting.
+    /// A keystroke or committed text in this pane clears the status it owns under the live Status reset setting, and
+    /// the row then shows the work another pane still runs; an interrupt also ends this pane's work.
     /// The pane is the current role for `token`, so a promoted survivor clears as the left pane.
-    /// Returns true if it cleared the status. If it cleared the status, commit afterwards.
+    /// Returns true if the status or this pane's work changed; then commit afterwards.
     /// Upstream: `keyDown` → `onUserInputClearsStatus` → `wireStatusClear`.
     pub fn clear_status_on_keystroke(&mut self, session: Uuid, token: &str, keystroke: StatusKeystroke) -> bool {
         let reset = self.settings().effective_status_reset();

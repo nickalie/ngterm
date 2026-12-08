@@ -348,13 +348,18 @@ impl Session {
     }
 
     /// An unspecified owner is the origin's primary, which it sends as an identity, so `None` here is session-wide;
-    /// the origin's scratch has no counterpart at all (upstream's `localStatusPane`). The pane, and whether it
-    /// resolved.
+    /// the origin's scratch is this row's scratch once it is attached here (upstream's `localStatusPane`). The pane,
+    /// and whether it resolved.
     fn local_status_pane(&self, pane: Option<&PresentationPane>) -> (Option<StatusPane>, bool) {
-        if pane.is_none() {
+        let Some(pane) = pane else {
             return (None, true);
+        };
+        if let Some(scratch) = self.catalog_scratch
+            && (*pane == PresentationPane::Scratch || *pane == PresentationPane::Identity(scratch.identity))
+        {
+            return (Some(StatusPane::Scratch), true);
         }
-        match self.local_pane(pane) {
+        match self.local_pane(Some(pane)) {
             Some(OverlayPane::Left) => (Some(StatusPane::Left), true),
             Some(OverlayPane::Right) => (Some(StatusPane::Right), true),
             None => (None, false),

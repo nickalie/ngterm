@@ -506,3 +506,23 @@ fn a_local_report_under_the_block_of_an_origin_that_lists_no_panes_reads_back_no
     assert_eq!(shown(&store, id).status, Blocked);
     assert_eq!(working(&store, id), None);
 }
+
+#[test]
+fn the_origins_working_scratch_reads_back_once_attached_here() {
+    let (mut store, id, remote) = attached_split();
+    let scratch = Uuid::new_v4();
+    let mut status = origin(Active, remote.0, None);
+    status.active_panes = Some(vec![PresentationPane::Scratch, PresentationPane::Identity(remote.0)]);
+    store.apply_remote_status(Some(&status), id);
+    assert_eq!(working(&store, id), Some(vec![Left]));
+    store.session_mut(id).unwrap().catalog_scratch = Some(crate::model::CatalogScratchMark {
+        identity: scratch,
+        shown: false,
+    });
+    assert_eq!(working(&store, id), Some(vec![Left, Scratch]));
+    status.active_panes = Some(vec![PresentationPane::Identity(scratch)]);
+    status.pane = Some(PresentationPane::Identity(scratch));
+    store.apply_remote_status(Some(&status), id);
+    assert_eq!(working(&store, id), Some(vec![Scratch]));
+    assert_eq!(shown(&store, id).status_pane, Some(Scratch));
+}

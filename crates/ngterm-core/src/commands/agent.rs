@@ -277,9 +277,9 @@ fn interrupted(core: &mut Core, request: &Request) -> Outcome {
     let pane = addressed(core, request)?;
     let reset = core.settings().effective_status_reset();
     if let Some(store) = core.library_mut().store_for_session_mut(pane.session)
-        && store
-            .session(pane.session)
-            .is_some_and(|session| session.agent_indicator.status == AgentStatus::Active)
+        && store.session(pane.session).is_some_and(|session| {
+            session.agent_indicator.status == AgentStatus::Active || session.pane_activity.contains(pane.role)
+        })
     {
         store.clear_status_on_input(pane.session, pane.role, crate::model::StatusKeystroke::Interrupt, reset);
     }
@@ -310,18 +310,15 @@ fn answered(core: &mut Core, request: &Request) -> Outcome {
         .and_then(|record| record.live_approval(blocked))
         .is_some_and(|candidate| prompt_id(epoch_seconds(candidate.since)) == approval);
     if live {
-        // as the hooks' `active` and a keystroke's clear leave it
-        let indicator = match status {
-            AgentStatus::Active => AgentIndicator {
-                status,
-                blink: true,
-                status_pane: Some(pane.role),
-                ..AgentIndicator::default()
-            },
-            _ => AgentIndicator::default(),
+        // as the hooks' write from this pane leaves it, the other pane's work kept
+        let indicator = AgentIndicator {
+            status,
+            blink: status == AgentStatus::Active,
+            status_pane: Some(pane.role),
+            ..AgentIndicator::default()
         };
         if let Some(store) = core.library_mut().store_for_session_mut(pane.session) {
-            store.set_agent_indicator(indicator, pane.session);
+            store.apply_control_status(indicator, pane.session, false);
         }
         core.note_agent_status_write(Some(pane.identity), status);
     }
@@ -537,7 +534,7 @@ impl Core {
             });
     }
 
-    /// A `session.status` write of `status` from the pane `writer` names ([`status_writer`]), applied or refused: one
+    /// A `session.status` write of `status` from the pane `writer` names ([`status_writer`]), shown or not: one
     /// that is not `blocked` ends that pane's candidate (the module docs).
     pub(crate) fn note_agent_status_write(&mut self, writer: Option<Uuid>, status: AgentStatus) {
         if let Some(record) = writer.and_then(|identity| self.agents.by_pane.get_mut(&identity)) {

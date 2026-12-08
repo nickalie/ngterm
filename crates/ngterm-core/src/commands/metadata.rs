@@ -111,8 +111,8 @@ impl<'a> StatusUpdate<'a> {
 }
 
 /// `session.status`: a fresh indicator per call, so an override the call leaves out is gone. An unknown sound is
-/// refused before the target resolves and leaves the status unchanged; a write another pane's block refuses, or an
-/// `ifIdle` write a non-idle row skips, plays nothing. A sound plays on apply: the per-call one, else the configured blocked sound on a transition INTO
+/// refused before the target resolves and leaves the status unchanged; only an `ifIdle` write a non-idle row skips
+/// plays nothing, and a write another pane's block keeps off the row still plays. A sound plays on apply: the per-call one, else the configured blocked sound on a transition INTO
 /// `blocked`. While the status pane follows remotely, either goes instead to the viewer that leads that pane, else to
 /// the presenter: the per-call name, or on a transition into `blocked` the marker that viewer plays as its own blocked
 /// sound, sent even when this instance has none configured.

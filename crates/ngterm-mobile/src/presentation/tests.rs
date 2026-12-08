@@ -1411,9 +1411,9 @@ fn a_checkmark_status_reaches_the_app_as_its_wire_name() {
     });
 }
 
-// the origin keeps a split row active while one pane still works after the other pane's turn ends
+// the origin lists its working panes in a status frame; the app reads the frame and shows the pane it names
 #[test]
-fn a_split_row_stays_active_while_one_pane_still_works() {
+fn a_status_that_lists_the_working_panes_reaches_the_app_with_its_pane() {
     local(async {
         let mut harness = Harness::attached(Some(1)).await;
         harness
@@ -1446,6 +1446,7 @@ fn a_split_row_stays_active_while_one_pane_still_works() {
                 _ => None,
             })
             .collect();
+        assert_eq!(statuses.len(), 2, "{statuses:?}");
         let last = statuses.last().expect("the row has a status");
         assert_eq!((last.status.as_str(), last.pane.as_deref()), ("active", Some(PANE)));
     });

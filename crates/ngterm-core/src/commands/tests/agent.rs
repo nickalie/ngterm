@@ -982,3 +982,67 @@ fn a_locate_is_checked_and_another_agents_record_is_not_its_conversation() {
         failure("no pane holds this conversation")
     );
 }
+
+/// The panes whose work the session keeps.
+fn working_panes(fixture: &Fixture, session: Uuid) -> Vec<StatusPane> {
+    fixture
+        .store()
+        .session(session)
+        .expect("the session")
+        .pane_activity
+        .panes()
+        .collect()
+}
+
+#[test]
+fn an_answer_that_gives_the_prompt_back_leaves_the_other_panes_work_shown() {
+    let (mut fixture, session, token) = one_pane();
+    let left = || pane_args(&token, "left");
+    let _ = split(&mut fixture, session);
+    status(&mut fixture, session, "active", "right");
+    let id = asked(&mut fixture, session, &left, "rm -rf build");
+    assert_eq!(status_of(&fixture, session).0, AgentStatus::Blocked);
+    assert!(answered(&mut fixture, session, left(), &id, "idle").ok);
+    let indicator = &fixture.store().session(session).expect("the session").agent_indicator;
+    assert_eq!(
+        (indicator.status, indicator.status_pane),
+        (AgentStatus::Active, Some(StatusPane::Right))
+    );
+    assert_eq!(working_panes(&fixture, session), [StatusPane::Right]);
+}
+
+#[test]
+fn an_answer_that_runs_on_keeps_the_pane_working_after_the_other_pane_ends() {
+    let (mut fixture, session, token) = one_pane();
+    let left = || pane_args(&token, "left");
+    let _ = split(&mut fixture, session);
+    status(&mut fixture, session, "active", "right");
+    let id = asked(&mut fixture, session, &left, "sleep 90");
+    assert!(answered(&mut fixture, session, left(), &id, "active").ok);
+    assert_eq!(working_panes(&fixture, session), [StatusPane::Left, StatusPane::Right]);
+    status(&mut fixture, session, "completed", "right");
+    let indicator = &fixture.store().session(session).expect("the session").agent_indicator;
+    assert_eq!(
+        (indicator.status, indicator.status_pane),
+        (AgentStatus::Active, Some(StatusPane::Left))
+    );
+}
+
+#[test]
+fn chat_stop_ends_the_pane_work_another_panes_block_keeps_off_the_row() {
+    let (mut fixture, session, _) = one_pane();
+    let _ = split(&mut fixture, session);
+    status(&mut fixture, session, "blocked", "left");
+    status(&mut fixture, session, "active", "right");
+    assert_eq!(status_of(&fixture, session).0, AgentStatus::Blocked);
+    let args = args(|a| a.pane = Some("right".to_owned()));
+    assert!(
+        fixture
+            .send(Command::Agent(AgentCmd::Interrupted), Some(&wire(session)), args)
+            .ok
+    );
+    assert_eq!(status_of(&fixture, session).0, AgentStatus::Blocked);
+    assert_eq!(working_panes(&fixture, session), []);
+    status(&mut fixture, session, "completed", "left");
+    assert_eq!(status_of(&fixture, session).0, AgentStatus::Completed);
+}
