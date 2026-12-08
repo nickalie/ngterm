@@ -71,17 +71,22 @@ AGY_FOREIGN = '~/.gemini/config/hooks.json has its own "ngterm-status" hook, so 
 AGY_INVALID = (
     "Your ~/.gemini/config/hooks.json isn't valid JSON, so ngterm left it untouched. Fix it and run this again."
 )
+AGY_WRITE_FAILED = (
+    "agy hooks couldn't be written to ~/.gemini/config/hooks.json (check its permissions, or its link's target), so "
+    "they were skipped."
+)
 WARNING_TITLE = "Agent Status Hooks Installed — with a warning"
 # agy runs a hook with its payload on standard input and reads one JSON object from its standard output.
 AGY_HOOK_RUN = """sh -c "$(cat "$NAMES/agy-$ACTION.cmd")" <"$NAMES/$PAYLOAD.json" >"$DONE.reply" 2>/dev/null
 : >"$DONE"
 """
+AGY_STOP = {"hookEventName": "Stop", "lastUserInput": "done", "terminationReason": "NO_TOOL_CALL"}
 AGY_PAYLOADS = {
-    "agy-invocation": {"hook_event_name": "PreInvocation"},
-    "agy-ask-question": {"hook_event_name": "PreToolUse", "tool_name": "ask_question", "tool_input": {}},
-    "agy-ask-permission": {"hook_event_name": "PreToolUse", "tool_name": "ask_permission", "tool_input": {}},
-    "agy-idle": {"hook_event_name": "Stop", "fullyIdle": True},
-    "agy-busy": {"hook_event_name": "Stop", "fullyIdle": False},
+    "agy-invocation": {"hookEventName": "PreInvocation"},
+    "agy-ask-question": {"hookEventName": "PreToolUse", "toolCall": {"name": "ask_question"}},
+    "agy-ask-permission": {"hookEventName": "PreToolUse", "toolCall": {"name": "ask_permission"}},
+    "agy-idle": {**AGY_STOP, "fullyIdle": True},
+    "agy-busy": {**AGY_STOP, "fullyIdle": False},
 }
 
 
@@ -327,19 +332,20 @@ def test_an_empty_agy_config_gets_the_hooks_file_with_no_backup(cli, tmp_path):
     assert not install.agy.with_name("hooks.json.bak").exists()
 
 
-@pytest.mark.parametrize("gemini", ["absent", "a-file"])
-def test_without_an_agy_config_directory_the_agy_hooks_are_skipped(cli, tmp_path, gemini):
+def test_without_an_agy_config_directory_the_agy_hooks_are_skipped(cli, tmp_path):
+    install = Install(cli, tmp_path / "home")
+    assert AGY_ABSENT in install.report and WARNING_TITLE not in install.report, install.report
+    assert not (install.home / ".gemini").exists()
+
+
+def test_an_agy_config_that_is_a_file_warns_that_the_write_failed(cli, tmp_path):
     def prepare(home: Path) -> None:
-        if gemini == "a-file":
-            (home / ".gemini").mkdir()
-            (home / ".gemini" / "config").write_text("not a directory\n", encoding="utf-8")
+        (home / ".gemini").mkdir()
+        (home / ".gemini" / "config").write_text("not a directory\n", encoding="utf-8")
 
     install = Install(cli, tmp_path / "home", prepare)
-    assert AGY_ABSENT in install.report and WARNING_TITLE not in install.report, install.report
-    if gemini == "absent":
-        assert not (install.home / ".gemini").exists()
-    else:
-        assert (install.home / ".gemini" / "config").read_text(encoding="utf-8") == "not a directory\n"
+    assert AGY_WRITE_FAILED in install.report and WARNING_TITLE in install.report, install.report
+    assert (install.home / ".gemini" / "config").read_text(encoding="utf-8") == "not a directory\n"
 
 
 @pytest.mark.parametrize(

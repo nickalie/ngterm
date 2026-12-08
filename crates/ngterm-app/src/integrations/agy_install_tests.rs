@@ -261,6 +261,19 @@ fn agy_hooks_are_written_through_a_linked_hooks_file() {
     assert_eq!(home.read("dotfiles/hooks.json"), written);
 }
 
+#[test]
+fn an_agy_config_that_is_a_file_is_a_failed_write() {
+    let home = Home::new();
+    home.write(".gemini/config", "not a directory\n");
+
+    let outcome = home.install_hooks(&no_opencode(&home), None);
+
+    assert_eq!(outcome.agy, AgyResult::WriteFailed);
+    assert!(outcome.is_warning());
+    assert!(outcome.text().contains(hooks::agy_text(AgyResult::WriteFailed)));
+    assert_eq!(home.read(".gemini/config"), "not a directory\n");
+}
+
 #[cfg(unix)]
 #[test]
 fn an_agy_write_failure_leaves_the_rest_of_the_install() {

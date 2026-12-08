@@ -849,7 +849,8 @@ fn plan_pi(home: &Path, package: &Path) -> Result<PiPlan, InstallError> {
 /// Only an existing agy config directory is touched, so a home without agy gets no `~/.gemini` tree.
 fn plan_agy(home: &Path, script_dir: &str) -> AgyPlan {
     let config = config::agy_config_dir(home);
-    if !config.is_dir() {
+    // upstream checks only that the entry exists, so a file there ends in a failed write, not a skip
+    if !config.exists() {
         return AgyPlan::NoAgy;
     }
     let path = config.join("hooks.json");
