@@ -110,6 +110,16 @@ fn mapped_files_get_their_language() {
         ("/x/.editorconfig", "ini"),
         ("/x/MAIN.GO", "go"),
         ("/x/y/Lib.Swift", "swift"),
+    ];
+    for (path, expected) in cases {
+        assert_eq!(language(path), Some(expected), "{path}");
+        assert!(is_eligible(path), "{path}");
+    }
+}
+
+#[test]
+fn the_extensions_upstream_added_get_their_language() {
+    let cases = [
         ("a.jsx", "javascript"),
         ("a.tsx", "typescript"),
         ("a.mts", "typescript"),
