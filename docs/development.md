@@ -59,10 +59,11 @@ Linux build unless it names another OS.
   python3 and the ngswap profile recipe; Windows retains the ordinary pin form.
 - Another extension beyond upstream: the Codex status hook reports only for the pane's own interactive Codex. A
   Codex another agent started inside the pane inherits the pane's `NGTERM_*`, so the hook stays silent with a second
-  agent above its Codex (the Claude adapter's walk, ending at the same pane boundary) and for a run without the TUI
-  (`codex exec`, `codex review`); `resources/agent-status/ngterm-codex-status.sh` holds the details. On Windows, where
+  agent above its Codex (the walk of `resources/agent-status/agent-owner.sh`, which upstream also runs for Codex since
+  v0.45.0, ending at ngterm's pane boundary) and, beyond upstream, for a run without the TUI (`codex exec`, `codex
+  review`); `resources/agent-status/ngterm-codex-status.sh` holds the details. On Windows, where
   the hook runs under Git Bash with no process table, only the `codex exec` rule applies. The shared status wrapper
-  makes the same walk for what reports through it alone (the Pi and Oh My Pi extensions, the OpenCode plugins), in its
+  runs the same walk for what reports through it alone (the Pi and Oh My Pi extensions, the OpenCode plugins), in its
   POSIX form only.
 - Another extension beyond upstream: a viewer makes and ends another machine's sessions, where upstream's only attaches
   and detaches. Attach Remote's picker offers New Session, also when the machine has nothing to attach, and
@@ -499,6 +500,12 @@ and how this build does it where the OS matters:
   ([A server without a display](#a-server-without-a-display)), and `ngtermctl server install HOST`, which installs
   that server on a Linux host.
 - Selecting text stays off the system clipboard ([The selection clipboard](#the-selection-clipboard)).
+- Agent status hooks (v0.45): a Claude Code background shell (`run_in_background`) keeps the session active, as a
+  background subagent or workflow does; `NGTERM_CLAUDE_IGNORE_SHELLS=1`, exported in the shell that starts Claude
+  Code, leaves shells out (both forms of the Claude adapter). Claude Code and Codex give each status hook the
+  installer generates 5 s (they otherwise wait 600 s on a stalled control socket); a reinstall adds the timeout to the
+  Claude Code entries it generated, byte for byte, keeps a timeout the user set, and rewrites the Codex block. On
+  Linux the adapters read hook payloads with python3, else jq, never a GNUstep `plutil`.
 
 ## Prerequisites
 

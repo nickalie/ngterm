@@ -1,7 +1,7 @@
-Apply the Claude payload rules to the PowerShell adapter. Keep ngterm's background shell status and chat hooks.
+Apply the Claude payload rules to the PowerShell adapter. Keep ngterm's background shell status (NGTERM_CLAUDE_IGNORE_SHELLS=1 leaves shells out, as upstream's POSIX form does) and chat hooks.
 
 diff --git a/ngterm-claude-status.ps1 b/ngterm-claude-status.ps1
-index e126a4b..5dfa054 100644
+index e126a4b..d4b992a 100644
 --- a/ngterm-claude-status.ps1
 +++ b/ngterm-claude-status.ps1
 @@ -12,16 +12,18 @@
@@ -21,7 +21,7 @@ index e126a4b..5dfa054 100644
 +# - A subagent's `active` (the payload has an `agent_id`) gets `--if-idle`, so it does not repaint a `blocked` row.
 +# - A Stop whose `background_tasks` lists a `running` subagent, workflow or shell task posts `active --blink` instead
 +#   of `completed`, so the row keeps pulsing until a Stop with nothing in flight, or the SessionEnd hook the installer
-+#   adds.
++#   adds. NGTERM_CLAUDE_IGNORE_SHELLS=1 leaves shell tasks out, as in the POSIX form.
  #
  # ngterm's chat view (an ngterm extension, as in the POSIX form): `UserPromptSubmit` and `PermissionRequest` also
  # report to the pane's agent record, piping the payload to `ngtermctl agent hook claude <event>` ahead of the status.
@@ -30,10 +30,10 @@ index e126a4b..5dfa054 100644
  # `hook_event_name`; a subagent's prompt (`agent_id`) is left out, its permission prompt is not. The payload is read
  # and handed on as UTF-8 whatever the console's code page, so a path or a prompt arrives as the agent wrote it.
  #
-@@ -156,28 +158,27 @@ function Send-AgentHook([string] $hookEvent, [string] $payload) {
+@@ -156,28 +158,28 @@ function Send-AgentHook([string] $hookEvent, [string] $payload) {
    } catch { }
  }
-
+ 
 +$payload = ''
 +if ([Console]::IsInputRedirected) { $payload = Read-Payload 2000 }
 +$data = $null
@@ -53,7 +53,7 @@ index e126a4b..5dfa054 100644
 +    Send-AgentHook $data.hook_event_name $payload
    }
  }
-
+ 
 -if ($args.Count -gt 0 -and $args[0] -ceq 'completed' -and [Console]::IsInputRedirected) {
 -  $payload = ''
 -  try {
@@ -69,10 +69,11 @@ index e126a4b..5dfa054 100644
 +  if ($args.Count -gt 0 -and $args[0] -ceq 'active') { $args = @($args) + @('--if-idle') }
 +} elseif ($args.Count -gt 0 -and $args[0] -ceq 'completed' -and $data.hook_event_name -ceq 'Stop') {
 +  foreach ($task in $data.background_tasks) {
-+    if ($task.status -ceq 'running' -and @('subagent', 'workflow', 'shell') -ccontains $task.type) {
++    $kinds = if ($env:NGTERM_CLAUDE_IGNORE_SHELLS -ceq '1') { @('subagent', 'workflow') } else { @('subagent', 'workflow', 'shell') }
++    if ($task.status -ceq 'running' -and $kinds -ccontains $task.type) {
 +      $args = @('active', '--blink')
 +      break
 +    }
    }
  }
-
+ 

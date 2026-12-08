@@ -197,6 +197,10 @@ const CLAUDE_MAIL_HOOKS: [(&str, &str, bool); 3] = [
 /// `Stop`; until then mail waits for the agent's next tool or turn end.
 const MAIL_WAIT_TIMEOUT_SECONDS: u64 = 86_400;
 
+/// The seconds Claude Code and Codex give one generated status hook before they cancel it (upstream's
+/// `statusHookTimeout`); the agent's step goes ahead either way. Without it both wait 600 s on a stalled control socket.
+pub const STATUS_HOOK_TIMEOUT_SECONDS: u64 = 5;
+
 /// Whether an earlier installer (this build's before `SessionEnd`, upstream's) wrote `event`: only those
 /// entries are its own to migrate, so a `SessionEnd` entry naming a wrapper is always the user's.
 fn written_by_earlier_installs(event: &str) -> bool {
@@ -278,6 +282,7 @@ pub fn merge_claude_settings_in(
     let mut changed = migrate_claude_entries_from_legacy_dirs(&mut hooks, form, script_dir, legacy_dirs);
     changed |= migrate_claude_entries_to_adapter(&mut hooks, form, script_dir);
     let command = form.command(&form.claude_adapter(script_dir));
+    changed |= add_claude_hook_timeouts(&mut hooks, &command);
     for (event, matcher, state) in CLAUDE_HOOKS {
         let entries = hooks.entry(event).or_insert_with(|| Value::Array(Vec::new()));
         let Value::Array(entries) = entries else {
@@ -286,7 +291,11 @@ pub fn merge_claude_settings_in(
         if entries.iter().any(|entry| entry_uses_wrapper(entry, form, script_dir)) {
             continue;
         }
-        entries.push(hook_entry(&command, state, matcher));
+        let mut entry = hook_entry(&command, state, matcher);
+        if let Some(hook) = entry.pointer_mut("/hooks/0").and_then(Value::as_object_mut) {
+            hook.insert("timeout".to_owned(), Value::from(STATUS_HOOK_TIMEOUT_SECONDS));
+        }
+        entries.push(entry);
         changed = true;
     }
     changed |= merge_claude_restore_hooks(&mut hooks, form, script_dir);
@@ -296,6 +305,31 @@ pub fn merge_claude_settings_in(
     }
     root.insert("hooks".to_owned(), Value::Object(hooks));
     Ok((serialize(&Value::Object(root)), true))
+}
+
+/// Adds the status hook timeout to each status hook this installer generated without one (`command` and the event's
+/// state, byte for byte), returning whether any was added. A timeout the user set and the user's own hooks stay.
+fn add_claude_hook_timeouts(hooks: &mut Map<String, Value>, command: &str) -> bool {
+    let mut changed = false;
+    for (event, _, state) in CLAUDE_HOOKS {
+        let Some(Value::Array(entries)) = hooks.get_mut(event) else {
+            continue;
+        };
+        let generated = format!("{command}{state}");
+        let slots = entries
+            .iter_mut()
+            .filter_map(|entry| entry.get_mut("hooks").and_then(Value::as_array_mut))
+            .flatten()
+            .filter_map(Value::as_object_mut);
+        for hook in slots {
+            if hook.get("command").and_then(Value::as_str) == Some(generated.as_str()) && !hook.contains_key("timeout")
+            {
+                hook.insert("timeout".to_owned(), Value::from(STATUS_HOOK_TIMEOUT_SECONDS));
+                changed = true;
+            }
+        }
+    }
+    changed
 }
 
 /// Adds the restore adapter's entry to each of its events that has none calling it, returning whether any was added.
@@ -496,8 +530,9 @@ pub fn backup_path(path: &str) -> String {
 pub const WINDOWS_BASH: &str = r"%ProgramFiles%\Git\bin\bash.exe";
 
 /// The `[[hooks.*]]` block the Codex merge writes, one table pair per lifecycle event, the adapter's path
-/// shell-quoted inside a TOML basic string (upstream's `codexHooksBlock`). On Windows each hook also gets its
-/// `command_windows`: the adapter run by [`WINDOWS_BASH`], both double-quoted for `cmd.exe`.
+/// shell-quoted inside a TOML basic string, with the [`STATUS_HOOK_TIMEOUT_SECONDS`] bound (upstream's
+/// `codexHooksBlock`). On Windows each hook also gets its `command_windows`: the adapter run by [`WINDOWS_BASH`], both
+/// double-quoted for `cmd.exe`.
 #[must_use]
 pub fn codex_hooks_block(script_dir: &str) -> String {
     let script = format!("{script_dir}/{CODEX_WRAPPER_NAME}");
@@ -509,12 +544,13 @@ pub fn codex_hooks_block(script_dir: &str) -> String {
                 "[[hooks.{event}]]\n[[hooks.{event}.hooks]]\ntype = \"command\"\ncommand = {}",
                 toml_basic_string(&format!("{wrapper} {action}"))
             );
-            if cfg!(windows) {
+            let table = if cfg!(windows) {
                 let command = format!("\"{WINDOWS_BASH}\" \"{script}\" {action}");
                 format!("{table}\ncommand_windows = {}", toml_basic_string(&command))
             } else {
                 table
-            }
+            };
+            format!("{table}\ntimeout = {STATUS_HOOK_TIMEOUT_SECONDS}")
         })
         .collect::<Vec<_>>()
         .join("\n\n")

@@ -1,8 +1,54 @@
 The agent-status package under this build's own identity (CLAUDE.md > Reference rule): its files are `ngterm-*`
-(the wrappers, the Pi extension, the OpenCode plugins), its markers `ngterm-*`, and every variable it reads or sets
+(the wrappers and adapters, the Pi extension, the OpenCode plugins), its markers `ngterm-*`, and every variable it reads or sets
 `NGTERM_*` (`NGTERM_SESSION_ID`, `NGTERM_SOCKET`, `NGTERM_PANE`, `NGTERMCTL`, `NGTERM_AGENT_RE`, ...). Applied after
 0001-linux-glue.patch; an upstream change that brings new agterm names is renamed here the same way.
 
+diff --git a/agent-owner.sh b/agent-owner.sh
+index 74af6b5..ec4a6c0 100644
+--- a/agent-owner.sh
++++ b/agent-owner.sh
+@@ -1,5 +1,5 @@
+ # A worker agent spawned from inside a session (headless `claude -p` from a tool call, a second CLI
+-# agent) inherits the spawner's AGTERM_* environment, so its own hooks would repaint the SPAWNER's
++# agent) inherits the spawner's NGTERM_* environment, so its own hooks would repaint the SPAWNER's
+ # row. Decide from process topology, not terminal state. The hook is a descendant of the agent that
+ # fired it, so exactly one agent between here and the pane means "I am the pane's agent"; a second
+ # one means another agent spawned mine, so stay silent. A consecutive run of one name counts once,
+@@ -15,12 +15,12 @@
+ # is a bug with no symptom.
+ 
+ # exact names, not a glob: `claude*` also matches wrapper scripts such as claude-opus-worker.
+-# The list is the union of the hook-driven agents and shell/integration.sh's AGTERM_AGENT_RE
++# The list is the union of the hook-driven agents and shell/integration.sh's NGTERM_AGENT_RE
+ # default — one agent set split by detection mechanism, and the walk must count all of it: an
+ # integration-driven agent (say gemini) that spawns `claude -p` is a spawner too, and missing it
+ # here would let the worker's reset repaint the gemini pane. Keep the two lists in sync.
+ #
+-# An overridden AGTERM_AGENT_RE (integration.sh documents the export) extends the set beyond the
++# An overridden NGTERM_AGENT_RE (integration.sh documents the export) extends the set beyond the
+ # literals, matched against the same argv[0] basename the literal list sees — not the typed command
+ # line the shell integration matched, so an override that inspects arguments won't extend the walk.
+ # The expression is evaluated as ERE; zsh under RE_MATCH_PCRE and fish read the same value as PCRE,
+@@ -28,8 +28,8 @@
+ # agent" and keeps the walk fail-open; the redirect swallows bash's complaint about the expression.
+ is_agent() {
+   case "$1" in claude | codex | agy | copilot | kimi | opencode | pi | gemini | cursor-agent | aider | crush | goose) return 0 ;; esac
+-  if [ -n "${AGTERM_AGENT_RE:-}" ]; then
+-    [[ $1 =~ $AGTERM_AGENT_RE ]] 2>/dev/null && return 0
++  if [ -n "${NGTERM_AGENT_RE:-}" ]; then
++    [[ $1 =~ $NGTERM_AGENT_RE ]] 2>/dev/null && return 0
+   fi
+   return 1
+ }
+@@ -65,7 +65,7 @@ spawned_by_agent() {
+       prev_agent=
+     fi
+     [ "$agents" -gt 1 ] && return 0              # a second agent above mine: I am a worker, not the pane's agent
+-    case "$base" in login | agterm) break ;; esac # reached the pane boundary
++    case "$base" in login | ngterm) break ;; esac # reached the pane boundary
+     p=$ppid
+   done
+   return 1
 diff --git a/agterm-agent-status.sh b/ngterm-agent-status.sh
 similarity index 61%
 rename from agterm-agent-status.sh
@@ -83,26 +129,55 @@ index 887bab8..24092db 100755
 +    --target "$NGTERM_SESSION_ID" "${pane_args[@]+"${pane_args[@]}"}" "$@" >/dev/null 2>&1 || true
  fi
  exit 0
+diff --git a/agterm-agy-status.sh b/ngterm-agy-status.sh
+similarity index 87%
+rename from agterm-agy-status.sh
+rename to ngterm-agy-status.sh
+index 2660d3d..8bc5085 100755
+--- a/agterm-agy-status.sh
++++ b/ngterm-agy-status.sh
+@@ -1,5 +1,5 @@
+ #!/usr/bin/env bash
+-# Antigravity CLI (agy) status adapter installed by agterm's Help ▸ Install Agent Status Hooks command.
++# Antigravity CLI (agy) status adapter installed by ngterm's Help ▸ Install Agent Status Hooks command.
+ # agy parses every hook's stdout as one JSON object and requires a decision from PreToolUse and Stop,
+ # so the reply is printed before anything can exit, and the status wrapper's output never reaches it.
+ # PreToolUse's "allow" leaves the tool to agy's own permission check (measured on 1.5.16). Only the two
+@@ -18,10 +18,10 @@ esac
+ payload=
+ [ -t 0 ] || IFS= read -r -d '' -t 2 payload || true
+ 
+-[ -n "${AGTERM_SESSION_ID:-}" ] || exit 0
++[ -n "${NGTERM_SESSION_ID:-}" ] || exit 0
+ 
+ script_dir=$(CDPATH= cd -- "$(dirname -- "$0")" 2>/dev/null && pwd)
+-status_wrapper=${AGTERM_STATUS_WRAPPER:-"$script_dir/agterm-agent-status.sh"}
++status_wrapper=${NGTERM_STATUS_WRAPPER:-"$script_dir/ngterm-agent-status.sh"}
+ 
+ . "$script_dir/agent-owner.sh"
+ spawned_by_agent && exit 0
+@@ -34,7 +34,7 @@ case "$action" in
+     # when it finishes, and that turn's Stop completes. A quote inside a JSON string is escaped, so the
+     # pattern cannot match text the user typed.
+     still_running='"fullyIdle"[[:space:]]*:[[:space:]]*false'
+-    if [[ $payload =~ $still_running ]] && [ "${AGTERM_AGY_IGNORE_BACKGROUND:-}" != 1 ]; then
++    if [[ $payload =~ $still_running ]] && [ "${NGTERM_AGY_IGNORE_BACKGROUND:-}" != 1 ]; then
+       set -- active --blink
+     else
+       set -- completed --auto-reset
 diff --git a/agterm-claude-status.sh b/ngterm-claude-status.sh
-similarity index 92%
+similarity index 91%
 rename from agterm-claude-status.sh
 rename to ngterm-claude-status.sh
-index 8f8fb8a..1c6fedc 100755
+index 65e160e..0ca4a2b 100755
 --- a/agterm-claude-status.sh
 +++ b/ngterm-claude-status.sh
-@@ -1,8 +1,8 @@
+@@ -1,13 +1,13 @@
  #!/usr/bin/env bash
 -# Claude Code status adapter installed by agterm's Help ▸ Install Agent Status Hooks command.
 +# Claude Code status adapter installed by ngterm's Help ▸ Install Agent Status Hooks command.
- #
- # A worker agent spawned from inside a session (headless `claude -p` from a tool call, a second CLI
--# agent) inherits the spawner's AGTERM_* environment, so its own hooks would repaint the SPAWNER's
-+# agent) inherits the spawner's NGTERM_* environment, so its own hooks would repaint the SPAWNER's
- # row. This adapter keeps that ownership question inside the installed hook package: decide from
- # process topology, not terminal state. The hook is a descendant of the agent that fired it, so
- # exactly one agent between here and the pane means "I am the pane's agent"; a second one means
-@@ -20,18 +20,18 @@
- # rewrites at the end.
+ # agent-owner.sh keeps a worker agent's hooks off the spawner's row. The argv reaches the shared
+ # wrapper unchanged except for the two payload rewrites at the end.
  set -u
  
 -[ -n "${AGTERM_SESSION_ID:-}" ] || exit 0
@@ -112,43 +187,22 @@ index 8f8fb8a..1c6fedc 100755
 -status_wrapper=${AGTERM_STATUS_WRAPPER:-"$script_dir/agterm-agent-status.sh"}
 +status_wrapper=${NGTERM_STATUS_WRAPPER:-"$script_dir/ngterm-agent-status.sh"}
  
- # exact names, not a glob: `claude*` also matches wrapper scripts such as claude-opus-worker.
--# The list is the union of the hook-driven agents and shell/integration.sh's AGTERM_AGENT_RE
-+# The list is the union of the hook-driven agents and shell/integration.sh's NGTERM_AGENT_RE
- # default — one agent set split by detection mechanism, and the walk must count all of it: an
- # integration-driven agent (say gemini) that spawns `claude -p` is a spawner too, and missing it
- # here would let the worker's reset repaint the gemini pane. Keep the two lists in sync.
- #
--# An overridden AGTERM_AGENT_RE (integration.sh documents the export) extends the set beyond the
-+# An overridden NGTERM_AGENT_RE (integration.sh documents the export) extends the set beyond the
- # literals, matched against the same argv[0] basename the literal list sees — not the typed command
- # line the shell integration matched, so an override that inspects arguments won't extend the walk.
- # The expression is evaluated as ERE; zsh under RE_MATCH_PCRE and fish read the same value as PCRE,
-@@ -39,8 +39,8 @@ status_wrapper=${AGTERM_STATUS_WRAPPER:-"$script_dir/agterm-agent-status.sh"}
- # agent" and keeps the walk fail-open; the redirect swallows bash's complaint about the expression.
- is_agent() {
-   case "$1" in claude | codex | kimi | opencode | pi | gemini | cursor-agent | aider | crush | goose) return 0 ;; esac
--  if [ -n "${AGTERM_AGENT_RE:-}" ]; then
--    [[ $1 =~ $AGTERM_AGENT_RE ]] 2>/dev/null && return 0
-+  if [ -n "${NGTERM_AGENT_RE:-}" ]; then
-+    [[ $1 =~ $NGTERM_AGENT_RE ]] 2>/dev/null && return 0
-   fi
-   return 1
- }
-@@ -77,7 +77,7 @@ for _ in 1 2 3 4 5 6 7 8; do
-     prev_agent=
-   fi
-   [ "$agents" -gt 1 ] && exit 0        # a second agent above mine: I am a worker, not the pane's agent
--  case "$base" in login | agterm) break ;; esac # reached the pane boundary
-+  case "$base" in login | ngterm) break ;; esac # reached the pane boundary
-   p=$ppid
- done
- 
+ . "$script_dir/agent-owner.sh"
+ spawned_by_agent && exit 0
+@@ -45,7 +45,7 @@ running_agent() {
+     if [ "$(field "background_tasks.$i.status")" = running ]; then
+       case "$(field "background_tasks.$i.type")" in
+         subagent | workflow) return 0 ;;
+-        shell) [ "${AGTERM_CLAUDE_IGNORE_SHELLS:-}" = 1 ] || return 0 ;;
++        shell) [ "${NGTERM_CLAUDE_IGNORE_SHELLS:-}" = 1 ] || return 0 ;;
+       esac
+     fi
+     i=$((i + 1))
 diff --git a/agterm-codex-status.sh b/ngterm-codex-status.sh
 similarity index 87%
 rename from agterm-codex-status.sh
 rename to ngterm-codex-status.sh
-index e5d2b03..8508911 100755
+index 8c39e0d..97c3e08 100755
 --- a/agterm-codex-status.sh
 +++ b/ngterm-codex-status.sh
 @@ -1,26 +1,26 @@
@@ -225,6 +279,33 @@ index e5d2b03..8508911 100755
    case "$max_checks" in ''|*[!0-9]*) max_checks=5400 ;; esac
  
    local checks=0 prompt_was_visible=0 current_token screen footer
+diff --git a/agterm-copilot-status.sh b/ngterm-copilot-status.sh
+similarity index 92%
+rename from agterm-copilot-status.sh
+rename to ngterm-copilot-status.sh
+index d582a1b..338cb58 100755
+--- a/agterm-copilot-status.sh
++++ b/ngterm-copilot-status.sh
+@@ -1,5 +1,5 @@
+ #!/usr/bin/env bash
+-# GitHub Copilot CLI status adapter installed by agterm's Help ▸ Install Agent Status Hooks command.
++# GitHub Copilot CLI status adapter installed by ngterm's Help ▸ Install Agent Status Hooks command.
+ # Copilot parses a hook's stdout as JSON (agentStop's "block" forces another turn), so this prints
+ # nothing and the wrapper's output never reaches it. A question (elicitation_dialog) is not mapped:
+ # Autopilot answers its own and reports it only after the answer (measured on 1.0.116), so it would
+@@ -13,10 +13,10 @@ action=${1:-}
+ payload=
+ [ -t 0 ] || IFS= read -r -d '' -t 2 payload || true
+ 
+-[ -n "${AGTERM_SESSION_ID:-}" ] || exit 0
++[ -n "${NGTERM_SESSION_ID:-}" ] || exit 0
+ 
+ script_dir=$(CDPATH= cd -- "$(dirname -- "$0")" 2>/dev/null && pwd)
+-status_wrapper=${AGTERM_STATUS_WRAPPER:-"$script_dir/agterm-agent-status.sh"}
++status_wrapper=${NGTERM_STATUS_WRAPPER:-"$script_dir/ngterm-agent-status.sh"}
+ 
+ . "$script_dir/agent-owner.sh"
+ spawned_by_agent && exit 0
 diff --git a/opencode/agterm-status.js b/opencode/ngterm-status.js
 similarity index 94%
 rename from opencode/agterm-status.js

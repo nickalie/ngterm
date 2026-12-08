@@ -1,5 +1,18 @@
-Add Oh My Pi's native lifecycle extension and recognize omp as a parent agent, so a Claude worker cannot reset its pane. Both forms. OMP uses agent_end.willContinue, not Pi's agent_settled event. The extension reports only for the top-level session (ctx.agent.kind), as OMP runs it again in each subagent. The wrapper calls run in order; on Windows each gets 10 s and the turn does not wait for it, as in the Pi extension. Applied after 0011-codex-windows-watcher.patch.
+Add Oh My Pi's native lifecycle extension and recognize omp as a parent agent, so a Claude worker cannot reset its pane. Both forms (agent-owner.sh for POSIX). OMP uses agent_end.willContinue, not Pi's agent_settled event. The extension reports only for the top-level session (ctx.agent.kind), as OMP runs it again in each subagent. The wrapper calls run in order; on Windows each gets 10 s and the turn does not wait for it, as in the Pi extension. Applied after 0011-codex-windows-watcher.patch.
 
+diff --git a/agent-owner.sh b/agent-owner.sh
+index 6bc9269..19962bd 100644
+--- a/agent-owner.sh
++++ b/agent-owner.sh
+@@ -27,7 +27,7 @@
+ # so an override can be valid there and invalid here. `[[` then returns 2, which lands on "not an
+ # agent" and keeps the walk fail-open; the redirect swallows bash's complaint about the expression.
+ is_agent() {
+-  case "$1" in claude | codex | agy | copilot | kimi | opencode | pi | gemini | cursor-agent | aider | crush | goose) return 0 ;; esac
++  case "$1" in claude | codex | agy | copilot | kimi | opencode | pi | omp | gemini | cursor-agent | aider | crush | goose) return 0 ;; esac
+   if [ -n "${NGTERM_AGENT_RE:-}" ]; then
+     [[ $1 =~ $NGTERM_AGENT_RE ]] 2>/dev/null && return 0
+   fi
 diff --git a/ngterm-claude-status.ps1 b/ngterm-claude-status.ps1
 index cccd891..e126a4b 100644
 --- a/ngterm-claude-status.ps1
@@ -13,19 +26,6 @@ index cccd891..e126a4b 100644
  
  function Test-Agent([string] $name) {
    if ($agentNames -contains $name) { return $true }
-diff --git a/ngterm-claude-status.sh b/ngterm-claude-status.sh
-index 53bdd07..d6d4498 100755
---- a/ngterm-claude-status.sh
-+++ b/ngterm-claude-status.sh
-@@ -49,7 +49,7 @@ status_wrapper=${NGTERM_STATUS_WRAPPER:-"$script_dir/ngterm-agent-status.sh"}
- # so an override can be valid there and invalid here. `[[` then returns 2, which lands on "not an
- # agent" and keeps the walk fail-open; the redirect swallows bash's complaint about the expression.
- is_agent() {
--  case "$1" in claude | codex | kimi | opencode | pi | gemini | cursor-agent | aider | crush | goose) return 0 ;; esac
-+  case "$1" in claude | codex | kimi | opencode | pi | omp | gemini | cursor-agent | aider | crush | goose) return 0 ;; esac
-   if [ -n "${NGTERM_AGENT_RE:-}" ]; then
-     [[ $1 =~ $NGTERM_AGENT_RE ]] 2>/dev/null && return 0
-   fi
 diff --git a/omp/ngterm-status.ts b/omp/ngterm-status.ts
 new file mode 100644
 index 0000000..e350abe

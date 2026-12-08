@@ -1,4 +1,4 @@
-Keep ngterm's CLI names, Python and jq payload readers, PATH tools, and background shell status on Linux.
+Keep ngterm's CLI names, Python and jq payload readers, and PATH tools on Linux.
 
 diff --git a/agterm-agent-status.sh b/agterm-agent-status.sh
 index e2f70c0..887bab8 100755
@@ -39,7 +39,7 @@ index e2f70c0..887bab8 100755
  pane_args=()
  [ -n "${AGTERM_PANE:-}" ] && pane_args+=(--pane "$AGTERM_PANE")
  [ -n "${AGTERM_PANE_ID:-}" ] && pane_args+=(--pane-id "$AGTERM_PANE_ID")
-
+ 
  if [ -n "${AGTERM_SOCKET:-}" ]; then
 -  "${AGTERMCTL:-agtermctl}" session status "$state" \
 +  "${AGTERMCTL:-ngtermctl}" session status "$state" \
@@ -52,15 +52,18 @@ index e2f70c0..887bab8 100755
  fi
  exit 0
 diff --git a/agterm-claude-status.sh b/agterm-claude-status.sh
-index 6e4782b..8f8fb8a 100755
+index f56d282..65e160e 100755
 --- a/agterm-claude-status.sh
 +++ b/agterm-claude-status.sh
-@@ -89,8 +89,15 @@ payload=
+@@ -19,10 +19,18 @@ spawned_by_agent && exit 0
+ payload=
  [ -t 0 ] || IFS= read -r -d '' -t 2 payload || true
-
+ 
+-# the platform picks the parser: a Linux /usr/bin/plutil may be GNUstep's, which has no `-extract raw`
++# the platform picks the parser: a Linux /usr/bin/plutil may be GNUstep's, which has no `-extract raw`, so Linux
++# reads the field with python3, else jq
  field() { # key path value, array length for an array, empty when absent or unparseable
--  if [ -x /usr/bin/plutil ]; then
-+  if [[ $OSTYPE == darwin* ]] && [ -x /usr/bin/plutil ]; then
+   if [[ $OSTYPE == darwin* ]]; then
      if v=$(printf '%s' "$payload" | /usr/bin/plutil -extract "$1" raw -o - - 2>/dev/null); then printf '%s' "$v"; fi
 +  elif command -v python3 >/dev/null 2>&1; then
 +    printf '%s' "$payload" | python3 -c 'import json, sys
@@ -72,23 +75,14 @@ index 6e4782b..8f8fb8a 100755
    elif command -v jq >/dev/null 2>&1; then
      printf '%s' "$payload" | jq -r --arg p "$1" \
        'getpath($p | split(".") | map(tonumber? // .)) | if type == "array" then length else . // empty end' 2>/dev/null
-@@ -103,7 +110,7 @@ running_agent() {
-   i=0
-   while [ "$i" -lt "$n" ]; do
-     if [ "$(field "background_tasks.$i.status")" = running ]; then
--      case "$(field "background_tasks.$i.type")" in subagent | workflow) return 0 ;; esac
-+      case "$(field "background_tasks.$i.type")" in subagent | workflow | shell) return 0 ;; esac
-     fi
-     i=$((i + 1))
-   done
 diff --git a/agterm-codex-status.sh b/agterm-codex-status.sh
-index 1cfade4..e5d2b03 100755
+index 17c8d2b..8c39e0d 100755
 --- a/agterm-codex-status.sh
 +++ b/agterm-codex-status.sh
 @@ -26,14 +26,22 @@ report_status() {
    "$status_wrapper" "$@" >/dev/null 2>&1 || true
  }
-
+ 
 -# macOS 14 ships plutil but no jq. A Linux plutil, swift-corelibs' port, has no -type, so the platform picks the
 -# tool, and the server installer requires jq there.
 +# macOS 14 ships plutil but no jq. A Linux plutil, swift-corelibs' port, has no -type, so Linux reads the field with
@@ -109,7 +103,7 @@ index 1cfade4..e5d2b03 100755
 +  fi
    jq -er --arg key "$1" '.[$key] | strings' 2>/dev/null
  }
-
+ 
 @@ -43,6 +51,13 @@ json_null() {
      [ "$(/usr/bin/plutil -type "$1" - 2>/dev/null)" = "(any)" ]
      return
@@ -123,7 +117,7 @@ index 1cfade4..e5d2b03 100755
 +  fi
    jq -e --arg key "$1" 'has($key) and .[$key] == null' >/dev/null 2>&1
  }
-
+ 
 @@ -53,15 +68,15 @@ assistant_message_contains_question() {
    quoted_mark=$'s/(^|[[:space:]])([“‘"\'([*_]+)\\?/\\1\\2/g'
    # a span becomes a word rather than nothing so "run `make test`?" keeps its ? attached
@@ -136,7 +130,7 @@ index 1cfade4..e5d2b03 100755
    question=$'[^[:space:]]\\?[]"\')*_!’”]*([[:space:]]|$)'
    [[ "$prose" =~ $question ]]
  }
-
+ 
  read_visible_screen() {
 -  "${AGTERMCTL:-agtermctl}" session text \
 +  "${AGTERMCTL:-ngtermctl}" session text \
@@ -151,14 +145,14 @@ index 1cfade4..e5d2b03 100755
 +  key=$(printf '%s-%s' "$AGTERM_SESSION_ID" "$pane_key" | tr -c 'A-Za-z0-9._-' '_')
    printf '%s/agterm-codex-watch-%s-%s' "${TMPDIR:-/tmp}" "${UID:-0}" "$key"
  }
-
+ 
 @@ -103,7 +118,7 @@ watch_for_blocker() {
      current_token=$(cat "$token_file" 2>/dev/null) || break
      [ "$current_token" = "$token" ] || break
      screen=$(read_visible_screen) || break
 -    footer=$(printf '%s\n' "$screen" | /usr/bin/tail -n 12 | /usr/bin/tr '[:upper:]' '[:lower:]')
 +    footer=$(printf '%s\n' "$screen" | tail -n 12 | tr '[:upper:]' '[:lower:]')
-
+ 
      case "$footer" in
        *"press enter to confirm"*|*"enter to submit answer"*|*"enter to submit all"*|*"allow command?"*)
 diff --git a/opencode/agterm-status.js b/opencode/agterm-status.js
@@ -167,15 +161,15 @@ index d46005e..47a9386 100644
 +++ b/opencode/agterm-status.js
 @@ -29,7 +29,7 @@ const ABORT_ERROR_NAMES = new Set(["MessageAbortedError", "AbortError"]);
  const OVERFLOW_ERROR_NAME = "ContextOverflowError";
-
+ 
  function defaultWrapperPath() {
 -  return join(homedir(), ".config", "agterm", "agent-status", "agterm-agent-status.sh");
 +  return join(homedir(), ".config", "ngterm", "agent-status", "agterm-agent-status.sh");
  }
-
+ 
  function errorName(error) {
 @@ -53,7 +53,7 @@ function createReportQueue(reportFn) {
-
+ 
  function spawnReport(wrapper, args) {
    // Bound wait with real process-group cancellation (detached + kill(-pid)), not the old 1s
 -  // abandonment that reordered reports under load while leaving agtermctl running.
@@ -189,12 +183,12 @@ index 1eee2e5..3cd1a88 100644
 +++ b/opencode/agterm-v2/tui.js
 @@ -15,7 +15,7 @@ const COMPLETED = ["completed", "--auto-reset"];
  const IDLE = ["idle"];
-
+ 
  function defaultWrapperPath() {
 -  return join(homedir(), ".config", "agterm", "agent-status", "agterm-agent-status.sh");
 +  return join(homedir(), ".config", "ngterm", "agent-status", "agterm-agent-status.sh");
  }
-
+ 
  /** Serialize reports so a slow spawn cannot reorder status; failures must never reject into OpenCode. */
 diff --git a/pi/agterm-status.ts b/pi/agterm-status.ts
 index b4da4e8..ba60277 100644
@@ -202,10 +196,10 @@ index b4da4e8..ba60277 100644
 +++ b/pi/agterm-status.ts
 @@ -9,7 +9,7 @@ import { join } from "node:path";
  import type { ExtensionAPI } from "@earendil-works/pi-coding-agent";
-
+ 
  export default function (pi: ExtensionAPI) {
 -  const wrapper = join(homedir(), ".config", "agterm", "agent-status", "agterm-agent-status.sh");
 +  const wrapper = join(homedir(), ".config", "ngterm", "agent-status", "agterm-agent-status.sh");
-
+ 
    async function report(args: string[]): Promise<void> {
      if (!process.env.AGTERM_SESSION_ID) return;

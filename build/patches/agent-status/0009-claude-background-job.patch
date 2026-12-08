@@ -150,11 +150,11 @@ index be141e9..b240357 100644
  
  $statusWrapper = $env:NGTERM_STATUS_WRAPPER
 diff --git a/ngterm-claude-status.sh b/ngterm-claude-status.sh
-index ff7cdf9..537a14d 100755
+index 06d80cd..7fc15e4 100755
 --- a/ngterm-claude-status.sh
 +++ b/ngterm-claude-status.sh
-@@ -20,6 +20,17 @@
- # rewrites at the end.
+@@ -4,6 +4,17 @@
+ # wrapper unchanged except for the two payload rewrites at the end.
  set -u
  
 +# A background job of Claude Code's daemon (CLAUDE_JOB_DIR is set: Claude Code moves a conversation there on

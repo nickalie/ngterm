@@ -60,9 +60,9 @@ esac
 # ngterm's spawner guard (an ngterm extension: upstream's hook has none). A Codex that another agent started inside a
 # pane inherits that pane's NGTERM_*, so its events would paint the spawner's row: the Stop of a reviewer's `codex
 # exec` under a Claude Code worker posted `blocked` there for a "?" in the review. Two rules keep such a run silent:
-# - a second agent above this hook's Codex and below the pane's origin makes it a worker's. This is the Claude
-#   adapter's walk (ngterm-claude-status.sh explains it), with the same agent names and the same pane boundary: keep
-#   the two in step;
+# - a second agent above this hook's Codex and below the pane's origin makes it a worker's. This is agent-owner.sh's
+#   walk, with its agent names and its pane boundary, made here again because it also finds the nearest Codex, whose
+#   argv the next rule reads: keep the two in step;
 # - a Codex that runs without its TUI (`codex exec`, `codex review`) has no user at its end, whoever started it. Its
 #   argv is read whole where /proc gives it (Linux). Elsewhere (macOS) only the words `ps` joined are there, and a
 #   value with a space splits in them, so they decide alone only where a split cannot mislead: no option before the
@@ -81,13 +81,8 @@ esac
 #   `ngtermctl agent mail` also refuses the servers (app-server, mcp-server): they report here, since a TUI on
 #   Codex's shared daemon fires its hooks from one.
 # Whatever cannot be read means reporting (fail open). The blocker watcher is this hook's own child and is not asked.
-is_agent() {
-  case "$1" in claude | codex | kimi | opencode | pi | omp | gemini | cursor-agent | aider | crush | goose) return 0 ;; esac
-  if [ -n "${NGTERM_AGENT_RE:-}" ]; then
-    [[ $1 =~ $NGTERM_AGENT_RE ]] 2>/dev/null && return 0
-  fi
-  return 1
-}
+# is_agent: the agent names the shared walk counts
+. "$script_dir/agent-owner.sh"
 
 # Reads the Codex argv "$@" into $codex_run. `headless`: it names a subcommand that runs without the TUI, its first
 # word that is not an option or an option's value, read as `ngtermctl agent mail` reads it (codex_process.rs has the

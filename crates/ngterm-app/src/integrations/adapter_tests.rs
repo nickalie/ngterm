@@ -424,7 +424,7 @@ fn a_hook_under_a_second_agent_makes_no_call_at_all() {
         .find(|path| path.is_file())
         .unwrap();
     let names = tempfile::tempdir().unwrap();
-    for agent in ["claude", "codex", "omp", "shell"] {
+    for agent in ["claude", "codex", "omp", "agy", "copilot", "shell"] {
         std::os::unix::fs::symlink(&bash, names.path().join(agent)).unwrap();
     }
     // the chain: <outer> chain.sh <adapter> <args>; chain.sh runs claude -c '<adapter>; :', then touches DONE
@@ -451,6 +451,8 @@ fn a_hook_under_a_second_agent_makes_no_call_at_all() {
     assert!(alone.agent.is_some(), "and reports its agent record");
     assert!(under("codex").is_none(), "a worker under another agent is silent");
     assert!(under("omp").is_none(), "a Claude worker must not reset the OMP pane");
+    assert!(under("agy").is_none(), "nor an agy pane");
+    assert!(under("copilot").is_none(), "nor a Copilot pane");
 }
 
 /// The walk ends at the pane's origin, whichever process that is: the app (`ngterm`), a headless origin
@@ -1494,6 +1496,39 @@ fn a_stop_with_a_running_agent_drops_completion_flags() {
         assert_eq!(
             forwarded(&["completed", "--auto-reset"], &payload("Stop", "done", tasks)),
             "completed --auto-reset"
+        );
+    }
+}
+
+/// Upstream's #1098: `NGTERM_CLAUDE_IGNORE_SHELLS=1` lets a Stop complete while only background shells run; a subagent or
+/// a workflow still keeps the row active, and any other value keeps the shells in.
+#[test]
+fn ignored_background_shells_let_a_stop_complete() {
+    let ignore = [("NGTERM_CLAUDE_IGNORE_SHELLS", "1")];
+    let shell = payload("Stop", "work continues", IN_FLIGHT);
+    assert_eq!(
+        claude(&["completed", "--auto-reset"], &shell, &ignore).forwarded,
+        "completed --auto-reset"
+    );
+    for kind in ["subagent", "workflow"] {
+        let tasks = format!(r#"[{{"type":"shell","status":"running"}},{{"type":"{kind}","status":"running"}}]"#);
+        let input = payload("Stop", "work continues", &tasks);
+        assert_eq!(
+            claude(&["completed", "--auto-reset"], &input, &ignore).forwarded,
+            "active --blink",
+            "{kind}"
+        );
+    }
+    for value in ["0", "true", ""] {
+        assert_eq!(
+            claude(
+                &["completed", "--auto-reset"],
+                &shell,
+                &[("NGTERM_CLAUDE_IGNORE_SHELLS", value)]
+            )
+            .forwarded,
+            "active --blink",
+            "{value:?}"
         );
     }
 }

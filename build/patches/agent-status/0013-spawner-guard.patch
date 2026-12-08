@@ -1,10 +1,10 @@
-Keep an agent that another agent started inside a pane from painting the spawner's row, an ngterm extension (upstream guards only the Claude adapter). The Codex hook stays silent with a second agent above its Codex inside the pane (the Claude adapter's ancestor walk, with its agent names, omp among them, and its pane boundary) and for a Codex that runs without its TUI (`codex exec`, `codex review`), told from its argv in /proc, else from the words `ps` joined where a value with a space, split in them, cannot mislead (no option before the first positional, `resume` or `fork` reports; `exec resume` with `--last` among its options or a session id as its first positional is silent, later words being the prompt's), and for other words or with no process table from the `source` of its rollout's session_meta (still wrong by the words, behind an option value with a space: a resume in either direction, and a `codex exec` whose split leaves `resume` or `fork` first; a `codex exec resume` of a TUI session by a thread name or with `--last` behind its prompt; and a TUI session whose prompt starts with `exec resume --last` or `exec resume <session id>`, which is silent): a reviewer's `codex exec` under a Claude Code worker inherited the worker's NGTERM_* and its Stop painted that session `blocked`. The shared wrapper's POSIX form makes the same walk for what reports through it alone (the Pi and Oh My Pi extensions, the OpenCode plugins), unless an adapter that has walked says so (NGTERM_STATUS_WALKED). Applied after 0012-oh-my-pi.patch.
+Keep an agent that another agent started inside a pane from painting the spawner's row, an ngterm extension (upstream guards the Claude and Codex adapters with agent-owner.sh's walk alone). The Codex hook stays silent with a second agent above its Codex inside the pane (agent-owner.sh's walk, with its agent names, omp among them, and its pane boundary, made in the adapter again because it also finds the nearest Codex; upstream's second call of the shared walk goes) and for a Codex that runs without its TUI (`codex exec`, `codex review`), told from its argv in /proc, else from the words `ps` joined where a value with a space, split in them, cannot mislead (no option before the first positional, `resume` or `fork` reports; `exec resume` with `--last` among its options or a session id as its first positional is silent, later words being the prompt's), and for other words or with no process table from the `source` of its rollout's session_meta (still wrong by the words, behind an option value with a space: a resume in either direction, and a `codex exec` whose split leaves `resume` or `fork` first; a `codex exec resume` of a TUI session by a thread name or with `--last` behind its prompt; and a TUI session whose prompt starts with `exec resume --last` or `exec resume <session id>`, which is silent): a reviewer's `codex exec` under a Claude Code worker inherited the worker's NGTERM_* and its Stop painted that session `blocked`. The shared wrapper's POSIX form runs agent-owner.sh's walk for what reports through it alone (the Pi and Oh My Pi extensions, the OpenCode plugins), unless an adapter that has walked says so (NGTERM_STATUS_WALKED). Applied after 0012-oh-my-pi.patch.
 
 diff --git a/ngterm-agent-status.sh b/ngterm-agent-status.sh
-index 24092db..5b45f24 100755
+index 24092db..66436ec 100755
 --- a/ngterm-agent-status.sh
 +++ b/ngterm-agent-status.sh
-@@ -27,6 +27,61 @@ set -u
+@@ -27,6 +27,21 @@ set -u
  
  [ -n "${NGTERM_SESSION_ID:-}" ] || exit 0   # not inside ngterm: nothing to do
  
@@ -12,65 +12,25 @@ index 24092db..5b45f24 100755
 +# inside a pane inherits that pane's NGTERM_*, so its reports would paint the spawner's row. The Claude and Codex
 +# adapters decide that themselves and say so (NGTERM_STATUS_WALKED); everything else that reports through this wrapper
 +# alone (the Pi and Oh My Pi extensions, the OpenCode plugins: a `pi -p`, an `omp` or an `opencode run` under another
-+# agent) is decided here, by the Claude adapter's ancestor walk (ngterm-claude-status.sh explains it), with the same
-+# agent names and the same pane boundary: keep them in step. A second agent above the caller and below the pane's
-+# origin makes the call a worker's, which is dropped; an unreadable chain reports (fail open). The PowerShell form has
-+# no such walk yet: the cost of a process-table read there, on each report, is not measured.
-+is_agent() {
-+  case "$1" in claude | codex | kimi | opencode | pi | omp | gemini | cursor-agent | aider | crush | goose) return 0 ;; esac
-+  if [ -n "${NGTERM_AGENT_RE:-}" ]; then
-+    [[ $1 =~ $NGTERM_AGENT_RE ]] 2>/dev/null && return 0
-+  fi
-+  return 1
-+}
-+
++# agent) is decided here, by the adapters' shared ancestor walk (agent-owner.sh). A second agent above the caller and
++# below the pane's origin makes the call a worker's, which is dropped; an unreadable chain reports (fail open). The
++# PowerShell form has no such walk yet: the cost of a process-table read there, on each report, is not measured.
 +if [ -z "${NGTERM_STATUS_WALKED:-}" ]; then
-+  agents=0
-+  prev_agent=
-+  p=$PPID
-+  for _ in 1 2 3 4 5 6 7 8; do
-+    [ -n "$p" ] && [ "$p" -gt 1 ] 2>/dev/null || break
-+    line=$(ps -o ppid=,command= -p "$p" 2>/dev/null) || break
-+    [ -n "$line" ] || break
-+    line=${line#"${line%%[![:space:]]*}"} # ltrim the ppid column's padding
-+    ppid=${line%% *}
-+    cmd=${line#* }
-+
-+    base=${cmd%% *}
-+    base=${base##*/} # argv[0] basename
-+    base=${base#-}   # login shells report -/bin/zsh
-+    base=${base#\(}
-+    base=${base%\)}  # macOS renders (name) when argv is unreadable
-+    case "$base" in # node/bun-hosted CLIs present as `node .../cli.js`, so test argv[1] too
-+      node | bun | deno | python3 | python)
-+        rest=${cmd#* }
-+        hosted=${rest%% *}
-+        hosted=${hosted##*/}
-+        is_agent "$hosted" && base=$hosted
-+        ;;
-+    esac
-+
-+    if is_agent "$base"; then
-+      [ "$base" = "$prev_agent" ] || agents=$((agents + 1))
-+      prev_agent=$base
-+    else
-+      prev_agent=
-+    fi
-+    [ "$agents" -gt 1 ] && exit 0 # a second agent above the caller's: a worker's report, not the pane's agent's
-+    # the pane boundary: the app, a headless origin, or the session server that holds a live session's shell
-+    case "$base" in login | ngterm | ngterm-headless | ngterm-session) break ;; esac
-+    p=$ppid
-+  done
++  owner=$(CDPATH= cd -- "$(dirname -- "$0")" 2>/dev/null && pwd)/agent-owner.sh
++  if [ -r "$owner" ]; then
++    . "$owner"
++    spawned_by_agent && exit 0
++  fi
 +fi
 +
  # --socket is a SUBCOMMAND option, so it must come AFTER `session status`, not before
  # it. Pass it only when NGTERM_SOCKET is set (the app injects it alongside the id).
  state=$1
 diff --git a/ngterm-claude-status.sh b/ngterm-claude-status.sh
-index d6d4498..bc067e3 100755
+index 7fc15e4..4381e70 100755
 --- a/ngterm-claude-status.sh
 +++ b/ngterm-claude-status.sh
-@@ -103,6 +103,8 @@ report_agent() {
+@@ -32,6 +32,8 @@ report_agent() {
    printf '%s' "$payload" | "${NGTERMCTL:-ngtermctl}" "${args[@]}" >/dev/null 2>&1 || true
  }
  
@@ -80,7 +40,7 @@ index d6d4498..bc067e3 100755
  # next visit while a background agent still runs. stdin is read only when it is not a terminal. Its first
  # 4096 characters wait 2 s at most, so an inherited open pipe that sends nothing never hangs a hook; a full
 diff --git a/ngterm-codex-status.sh b/ngterm-codex-status.sh
-index 9603413..a92ea10 100755
+index df78ef1..07bd384 100755
 --- a/ngterm-codex-status.sh
 +++ b/ngterm-codex-status.sh
 @@ -48,7 +48,8 @@ case "$action" in
@@ -93,16 +53,16 @@ index 9603413..a92ea10 100755
      if [ -n "${NGTERM_PANE_ID:-}" ]; then
        payload=$(cat)
        exec <<<"$payload"
-@@ -56,6 +57,219 @@ case "$action" in
+@@ -56,6 +57,214 @@ case "$action" in
      ;;
  esac
  
 +# ngterm's spawner guard (an ngterm extension: upstream's hook has none). A Codex that another agent started inside a
 +# pane inherits that pane's NGTERM_*, so its events would paint the spawner's row: the Stop of a reviewer's `codex
 +# exec` under a Claude Code worker posted `blocked` there for a "?" in the review. Two rules keep such a run silent:
-+# - a second agent above this hook's Codex and below the pane's origin makes it a worker's. This is the Claude
-+#   adapter's walk (ngterm-claude-status.sh explains it), with the same agent names and the same pane boundary: keep
-+#   the two in step;
++# - a second agent above this hook's Codex and below the pane's origin makes it a worker's. This is agent-owner.sh's
++#   walk, with its agent names and its pane boundary, made here again because it also finds the nearest Codex, whose
++#   argv the next rule reads: keep the two in step;
 +# - a Codex that runs without its TUI (`codex exec`, `codex review`) has no user at its end, whoever started it. Its
 +#   argv is read whole where /proc gives it (Linux). Elsewhere (macOS) only the words `ps` joined are there, and a
 +#   value with a space splits in them, so they decide alone only where a split cannot mislead: no option before the
@@ -121,13 +81,8 @@ index 9603413..a92ea10 100755
 +#   `ngtermctl agent mail` also refuses the servers (app-server, mcp-server): they report here, since a TUI on
 +#   Codex's shared daemon fires its hooks from one.
 +# Whatever cannot be read means reporting (fail open). The blocker watcher is this hook's own child and is not asked.
-+is_agent() {
-+  case "$1" in claude | codex | kimi | opencode | pi | omp | gemini | cursor-agent | aider | crush | goose) return 0 ;; esac
-+  if [ -n "${NGTERM_AGENT_RE:-}" ]; then
-+    [[ $1 =~ $NGTERM_AGENT_RE ]] 2>/dev/null && return 0
-+  fi
-+  return 1
-+}
++# is_agent: the agent names the shared walk counts
++. "$script_dir/agent-owner.sh"
 +
 +# Reads the Codex argv "$@" into $codex_run. `headless`: it names a subcommand that runs without the TUI, its first
 +# word that is not an option or an option's value, read as `ngtermctl agent mail` reads it (codex_process.rs has the
@@ -313,3 +268,13 @@ index 9603413..a92ea10 100755
  # Pipes the payload to `ngtermctl agent hook codex <event>`; a subagent's event other than a permission prompt is left
  # out, since its transcript is not the pane's conversation.
  report_agent() {
+@@ -209,9 +418,6 @@ if [ "$action" = "__watch-blocked" ]; then
+   exit 0
+ fi
+ 
+-. "$script_dir/agent-owner.sh"
+-spawned_by_agent && exit 0
+-
+ case "$action" in
+   session-start|user-prompt-submit|pre-tool-use|post-tool-use)
+     # codex's memory consolidation thread reaches these hooks but no user Stop handler, so its

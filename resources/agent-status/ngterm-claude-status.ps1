@@ -19,7 +19,7 @@
 # - A subagent's `active` (the payload has an `agent_id`) gets `--if-idle`, so it does not repaint a `blocked` row.
 # - A Stop whose `background_tasks` lists a `running` subagent, workflow or shell task posts `active --blink` instead
 #   of `completed`, so the row keeps pulsing until a Stop with nothing in flight, or the SessionEnd hook the installer
-#   adds.
+#   adds. NGTERM_CLAUDE_IGNORE_SHELLS=1 leaves shell tasks out, as in the POSIX form.
 #
 # ngterm's chat view (an ngterm extension, as in the POSIX form): `UserPromptSubmit` and `PermissionRequest` also
 # report to the pane's agent record, piping the payload to `ngtermctl agent hook claude <event>` ahead of the status.
@@ -175,7 +175,8 @@ if ($data.agent_id) {
   if ($args.Count -gt 0 -and $args[0] -ceq 'active') { $args = @($args) + @('--if-idle') }
 } elseif ($args.Count -gt 0 -and $args[0] -ceq 'completed' -and $data.hook_event_name -ceq 'Stop') {
   foreach ($task in $data.background_tasks) {
-    if ($task.status -ceq 'running' -and @('subagent', 'workflow', 'shell') -ccontains $task.type) {
+    $kinds = if ($env:NGTERM_CLAUDE_IGNORE_SHELLS -ceq '1') { @('subagent', 'workflow') } else { @('subagent', 'workflow', 'shell') }
+    if ($task.status -ceq 'running' -and $kinds -ccontains $task.type) {
       $args = @('active', '--blink')
       break
     }

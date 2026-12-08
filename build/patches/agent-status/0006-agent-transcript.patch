@@ -32,7 +32,7 @@ index 7ec08ad..6a7947b 100644
 @@ -48,28 +53,46 @@ function Get-SessionId {
    return $null
  }
-
+ 
 +function Get-Ngtermctl {
 +  if ($env:NGTERMCTL) { return $env:NGTERMCTL }
 +  $baked = Get-Variable -Name NgtermctlBaked -ValueOnly -ErrorAction SilentlyContinue
@@ -53,7 +53,7 @@ index 7ec08ad..6a7947b 100644
    if ($env:NGTERM_SOCKET) { $cli += @('--socket', $env:NGTERM_SOCKET) }
    try { $null | & $ngtermctl @cli *> $null } catch { }
  }
-
+ 
 +# Pipes the payload to `ngtermctl agent hook claude <event>`, the pane addressed as the status hooks address it.
 +function Send-AgentHook([string] $agentEvent) {
 +  $ngtermctl = Get-Ngtermctl
@@ -100,7 +100,7 @@ index 6407230..9827f7a 100755
 @@ -70,16 +74,27 @@ restore() {
    "${NGTERMCTL:-ngtermctl}" "${args[@]}" </dev/null || true
  }
-
+ 
 +# Pipes the payload to `ngtermctl agent hook claude <event>`, the pane addressed as the status hooks address it.
 +agent_hook() {
 +  local args=(agent hook claude "$1" --target "$NGTERM_SESSION_ID")
@@ -147,13 +147,13 @@ index f4fbea1..be141e9 100644
 +#
 +# ngtermctl resolution: $env:NGTERMCTL, else the path the installer bakes in ($NgtermctlBaked), else `ngtermctl` on
 +# PATH.
-
+ 
  if (-not $env:NGTERM_SESSION_ID) { exit 0 }
-
+ 
 @@ -91,6 +101,46 @@ function Test-Worker {
-
+ 
  if (Test-Worker) { exit 0 }
-
+ 
 +# The hook payload on stdin as UTF-8, or '' when none arrives within `$milliseconds`.
 +function Read-Payload([int] $milliseconds) {
 +  try {
@@ -198,13 +198,13 @@ index f4fbea1..be141e9 100644
    $payload = ''
    try {
 diff --git a/ngterm-claude-status.sh b/ngterm-claude-status.sh
-index 1c6fedc..ff7cdf9 100755
+index 0ca4a2b..06d80cd 100755
 --- a/ngterm-claude-status.sh
 +++ b/ngterm-claude-status.sh
-@@ -81,12 +81,39 @@ for _ in 1 2 3 4 5 6 7 8; do
-   p=$ppid
- done
-
+@@ -12,12 +12,39 @@ status_wrapper=${NGTERM_STATUS_WRAPPER:-"$script_dir/ngterm-agent-status.sh"}
+ . "$script_dir/agent-owner.sh"
+ spawned_by_agent && exit 0
+ 
 +# Pipes $payload to `ngtermctl agent hook claude <event>`, the pane addressed as the status wrapper addresses it.
 +report_agent() {
 +  local args=(agent hook claude "$1" --target "$NGTERM_SESSION_ID")
@@ -242,11 +242,11 @@ index 1c6fedc..ff7cdf9 100755
 +    payload=$payload$rest
 +  fi
 +fi
-
- field() { # key path value, array length for an array, empty when absent or unparseable
-   if [[ $OSTYPE == darwin* ]] && [ -x /usr/bin/plutil ]; then
+ 
+ # the platform picks the parser: a Linux /usr/bin/plutil may be GNUstep's, which has no `-extract raw`, so Linux
+ # reads the field with python3, else jq
 diff --git a/ngterm-codex-status.sh b/ngterm-codex-status.sh
-index 8508911..c8328a7 100755
+index 97c3e08..459c1cd 100755
 --- a/ngterm-codex-status.sh
 +++ b/ngterm-codex-status.sh
 @@ -5,6 +5,11 @@
@@ -259,12 +259,12 @@ index 8508911..c8328a7 100755
 +# front and hand it on to the readers below. A subagent's events fire here with its `agent_id` and its own transcript:
 +# only its permission prompt is reported, and `agent hook` keeps only the prompt of it.
  set -u
-
+ 
  [ -n "${NGTERM_SESSION_ID:-}" ] || exit 0
 @@ -26,6 +31,27 @@ report_status() {
    "$status_wrapper" "$@" >/dev/null 2>&1 || true
  }
-
+ 
 +payload=
 +case "$action" in
 +  session-start|user-prompt-submit|permission-request)
@@ -289,8 +289,8 @@ index 8508911..c8328a7 100755
  # macOS 14 ships plutil but no jq. A Linux plutil, swift-corelibs' port, has no -type, so Linux reads the field with
  # python3, else jq. With neither, the field is absent and the event is reported. awk, sed, tr and tail come from PATH,
  # because NixOS and Guix have no /usr/bin copies.
-@@ -163,10 +189,12 @@ esac
-
+@@ -166,10 +192,12 @@ esac
+ 
  case "$action" in
    session-start)
 +    report_agent SessionStart
@@ -302,7 +302,7 @@ index 8508911..c8328a7 100755
      report_status active --blink
      start_watcher
      ;;
-@@ -176,6 +204,7 @@ case "$action" in
+@@ -179,6 +207,7 @@ case "$action" in
    permission-request)
      # Candidate only: keep watching while Auto Review decides. The watcher reports blocked only if
      # Codex subsequently leaves a real approval prompt visible for the user.

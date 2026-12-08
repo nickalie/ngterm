@@ -626,13 +626,9 @@ fn codex_merge_refreshes_a_managed_block_and_keeps_the_trust_state() {
         assert!(contents.contains(&format!("'{hook}' {action}")), "{action}");
     }
     assert!(!contents.contains(&format!("'{legacy}' blocked")));
-    // the Stop hook's last line (its `command`, or on Windows its `command_windows`) runs into the kept trust state
+    // the Stop hook's last line, its timeout, runs into the kept trust state
     let (definitions, _) = contents.split_once("\n\n[hooks.state]\n").unwrap();
-    assert!(
-        definitions.ends_with("/home/me/.config/ngterm/agent-status/ngterm-codex-status.sh' stop\"")
-            || definitions.ends_with("/home/me/.config/ngterm/agent-status/ngterm-codex-status.sh\\\" stop\""),
-        "{definitions}"
-    );
+    assert!(definitions.ends_with("stop\"\ntimeout = 5"), "{definitions}");
     assert!(contents.contains("trusted_hash = \"sha256:stale-but-preserved\"\n# <<<"));
     assert_eq!(contents.matches(RC_MARKER_BEGIN).count(), 1);
     assert_eq!(merge_codex_config(&contents, SCRIPT_DIR), CodexMerge::Unchanged);
@@ -1073,4 +1069,143 @@ fn the_windows_form_calls_the_powershell_mail_adapter() {
         all_commands(&json, "PostToolUse").last(),
         Some(&format!("{WINDOWS_POWERSHELL_FILE} \"{script}\" claude"))
     );
+}
+
+/// The timeout of each status hook of `event`: the entries whose first command runs the Claude adapter.
+fn status_timeouts(json: &str, event: &str) -> Vec<Option<u64>> {
+    events(json)[event]
+        .as_array()
+        .unwrap()
+        .iter()
+        .filter(|entry| {
+            entry["hooks"][0]["command"].as_str().is_some_and(|command| {
+                command.contains(CLAUDE_WRAPPER_NAME) || command.contains(WINDOWS_CLAUDE_WRAPPER_NAME)
+            })
+        })
+        .map(|entry| entry["hooks"][0]["timeout"].as_u64())
+        .collect()
+}
+
+/// An adapter install from before the status hook timeout, its `Stop` hook carrying `stop_extra`.
+fn untimed_adapter_settings(stop_extra: &str) -> String {
+    let a = adapter();
+    format!(
+        r#"{{"hooks": {{
+          "UserPromptSubmit": [{{"hooks": [{{"type": "command", "command": "'{a}' active --blink"}}]}}],
+          "PostToolUse": [{{"hooks": [{{"type": "command", "command": "'{a}' active --blink"}}]}}],
+          "Stop": [{{"hooks": [{{"type": "command", "command": "'{a}' completed --auto-reset"{stop_extra}}}]}}],
+          "PermissionRequest": [{{"hooks": [{{"type": "command", "command": "'{a}' blocked"}}]}}],
+          "Notification": [{{"matcher": "permission_prompt", "hooks": [{{"type": "command", "command": "'{a}' blocked"}}]}}],
+          "SessionEnd": [{{"hooks": [{{"type": "command", "command": "'{a}' completed --auto-reset"}}]}}]
+        }}}}"#
+    )
+}
+
+const STATUS_EVENTS: [&str; 6] = [
+    "UserPromptSubmit",
+    "PostToolUse",
+    "Stop",
+    "PermissionRequest",
+    "Notification",
+    "SessionEnd",
+];
+
+/// Upstream's `mergeGivesEveryGeneratedEntryTheStatusHookTimeout`.
+#[test]
+fn a_fresh_merge_bounds_every_status_hook_at_five_seconds() {
+    assert_eq!(STATUS_HOOK_TIMEOUT_SECONDS, 5);
+    for form in [HookForm::Posix, HookForm::Windows] {
+        let (json, _) = merge_claude_settings_in(form, None, SCRIPT_DIR, &[]).unwrap();
+        for event in STATUS_EVENTS {
+            assert_eq!(status_timeouts(&json, event), [Some(5)], "{form:?} {event}");
+        }
+        let restore = &events(&json)["SessionStart"][0]["hooks"][0];
+        assert!(restore["command"].as_str().unwrap().contains("restore"));
+        assert_eq!(restore.get("timeout"), None, "only the status hooks are bounded");
+    }
+}
+
+/// Upstream's `mergeAddsTheTimeoutToAnInstallThatPredatesIt`.
+#[test]
+fn a_rerun_adds_the_timeout_to_the_status_hooks_it_generated_in_place() {
+    let (json, changed) = merge(Some(&untimed_adapter_settings("")));
+    assert!(changed);
+    for event in STATUS_EVENTS {
+        assert_eq!(
+            status_timeouts(&json, event),
+            [Some(5)],
+            "{event}: in place, not a second entry"
+        );
+    }
+    assert_eq!(events(&json)["Notification"][0]["matcher"], "permission_prompt");
+    let (again, changed) = merge(Some(&json));
+    assert!(!changed);
+    assert_eq!(again, json);
+}
+
+/// Upstream's `mergeKeepsATimeoutTheUserSet`.
+#[test]
+fn a_rerun_keeps_a_timeout_the_user_set() {
+    let (json, _) = merge(Some(&untimed_adapter_settings(r#", "timeout": 30"#)));
+    assert_eq!(status_timeouts(&json, "Stop"), [Some(30)]);
+    assert_eq!(status_timeouts(&json, "PostToolUse"), [Some(5)]);
+}
+
+/// Upstream's `mergeLeavesAUserHookWithoutATimeout`: a user's hook and a changed status command stay unbounded, the
+/// migrated entry is bounded.
+#[test]
+fn a_rerun_leaves_the_users_hooks_without_a_timeout() {
+    let (json, _) = merge(Some(&legacy_settings(Some("/usr/bin/other.sh"))));
+    let prompt = events(&json)["UserPromptSubmit"].as_array().unwrap().clone();
+    let user = prompt
+        .iter()
+        .find(|entry| entry["hooks"][0]["command"] == "/usr/bin/other.sh")
+        .unwrap();
+    assert_eq!(user["hooks"][0].get("timeout"), None);
+    assert_eq!(
+        status_timeouts(&json, "UserPromptSubmit"),
+        [Some(5)],
+        "the migrated entry"
+    );
+
+    let a = adapter();
+    let custom = format!(
+        r#"{{"hooks": {{"Stop": [{{"hooks": [{{"type": "command", "command": "'{a}' completed --auto-reset; echo x"}}]}}]}}}}"#
+    );
+    let (json, _) = merge(Some(&custom));
+    assert_eq!(
+        status_timeouts(&json, "Stop"),
+        [None],
+        "not byte for byte the generated command"
+    );
+}
+
+/// Upstream's `codexHooksBlockBoundsEveryHook`.
+#[test]
+fn the_codex_block_bounds_every_hook() {
+    let block = codex_hooks_block(SCRIPT_DIR);
+    let lines: Vec<&str> = block.lines().collect();
+    assert_eq!(
+        lines.iter().filter(|line| **line == "timeout = 5").count(),
+        CODEX_HOOKS.len()
+    );
+    assert_eq!(
+        lines.iter().filter(|line| line.starts_with("command = ")).count(),
+        CODEX_HOOKS.len()
+    );
+    let parsed: toml::Table = format!("{block}\n").parse().unwrap();
+    assert_eq!(parsed["hooks"]["Stop"][0]["hooks"][0]["timeout"].as_integer(), Some(5));
+}
+
+#[test]
+fn a_codex_rerun_adds_the_timeout_to_a_managed_block_and_keeps_the_trust_state() {
+    let current = merged(merge_codex_config("", SCRIPT_DIR));
+    let untimed = current.replace("\ntimeout = 5", "");
+    let existing = untimed.replace(
+        &format!("\n{RC_MARKER_END}"),
+        &format!("\n\n[hooks.state]\ntrusted_hash = \"kept\"\n{RC_MARKER_END}"),
+    );
+    let refreshed = merged(merge_codex_config(&existing, SCRIPT_DIR));
+    assert_eq!(refreshed.matches("\ntimeout = 5\n").count(), CODEX_HOOKS.len());
+    assert!(refreshed.contains("trusted_hash = \"kept\"\n# <<<"));
 }

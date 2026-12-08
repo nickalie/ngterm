@@ -12,17 +12,21 @@
 //! of the XDG Base Directory spec, instead of an admin-owned `/usr/local/bin`. The
 //! agents' own configs live where upstream puts them.
 //!
-//! The payloads under `resources/` are upstream v0.42.3's `agterm/Resources/agent-status` and v0.41.1's
+//! The payloads under `resources/` are upstream v0.45.0's `agterm/Resources/agent-status` and v0.41.1's
 //! `plugins/agterm/skills/agterm` (MIT, `resources/LICENSE.upstream`), at `resources/agent-status` and
 //! `resources/skills/ngterm` (the skill's directory renamed with the skill), with these deviations:
 //!
 //! - the Codex adapter reads the hook payload (the Stop's `last_assistant_message`, and the null `transcript_path` of
 //!   Codex's ephemeral memory-consolidation thread, whose events it ignores) with `python3` or `jq` where macOS has
-//!   `plutil`, and with none of the three reports such an event as any other;
-//! - the Claude adapter also keeps a `Stop` active for a background shell task. Upstream does this for subagents
-//!   and workflows only. It reads a payload longer than 4096 bytes to the end with `cat`, where upstream's one timed
-//!   `read` can cut it (`build/patches/agent-status/0006-agent-transcript.patch`). The installer adds `SessionEnd` →
-//!   `completed --auto-reset`, so the status ends with the agent ([`hooks_config`]);
+//!   `plutil`, and with none of the three reports such an event as any other; the Claude adapter reads its payload
+//!   with `python3` first too, where upstream's Linux form reads it with `jq` alone;
+//! - the Claude adapter reads a payload longer than 4096 bytes to the end with `cat`, where upstream's one timed
+//!   `read` can cut it (`build/patches/agent-status/0006-agent-transcript.patch`). Its PowerShell form keeps a `Stop`
+//!   active for a running background shell and reads `NGTERM_CLAUDE_IGNORE_SHELLS` as the POSIX one does. The
+//!   installer adds `SessionEnd` → `completed --auto-reset`, so the status ends with the agent ([`hooks_config`]),
+//!   and gives that entry upstream's 5 s status hook timeout too;
+//! - the agy and Copilot adapters (`ngterm-agy-status.sh`, `ngterm-copilot-status.sh`) ship under this build's names,
+//!   but no installer wires them yet;
 //! - the package adds a restore adapter, `ngterm-agent-restore.sh`, which upstream has no counterpart for (it ships the
 //!   idea as its `claude-session-resume` cookbook recipe and the `SessionStart`-pin pattern in its skill): the
 //!   installer wires it to Claude Code's `SessionStart` and `SessionEnd` only (Codex gets no restore hooks), and it
@@ -35,6 +39,10 @@
 //!   commands, using stable session/pane descriptor slots and retaining the existing pin when preparation fails;
 //!   this optional integration needs python3 and the ngswap profile recipe (Windows keeps the ordinary pin form,
 //!   since that recipe is POSIX-only): `build/patches/agent-status/0008-ngswap-restore.patch`;
+//! - the ancestor walk the adapters share (`agent-owner.sh`) also counts `omp` as an agent and ends at any ngterm
+//!   origin (`ngterm`, `ngterm-headless`, `ngterm-session`); the Codex adapter makes the walk itself, as it also finds
+//!   the nearest Codex, whose argv tells a `codex exec` run, and the shared wrapper runs it for what reports through
+//!   the wrapper alone (`build/patches/agent-status/0013-spawner-guard.patch`);
 //! - every script and plugin calls `ngtermctl` where upstream's calls `agtermctl` (the wrappers' default, their
 //!   comments and the shell integration's);
 //! - the agent-status package is under this build's names: its wrappers, Pi extension and `OpenCode` plugins are
