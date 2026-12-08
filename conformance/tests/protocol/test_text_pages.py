@@ -9,7 +9,7 @@ import time
 import pytest
 from agterm_conformance.match import assert_absent, assert_error, assert_ok, find_session
 from agterm_conformance.ported_ahead import ported_ahead
-from agterm_conformance.wait import WaitTimeout
+from agterm_conformance.wait import DEFAULT_TIMEOUT, WaitTimeout
 
 UNKNOWN = "missing"
 NOT_LOADED = "page not loaded"
@@ -27,7 +27,7 @@ def _file(ctl, name, text):
     return path
 
 
-def _text(ctl, sid, check=lambda text: True):
+def _text(ctl, sid, check=lambda text: True, timeout=DEFAULT_TIMEOUT):
     """The session-wide page's `text` node once the page has loaded and `check` holds for it."""
 
     def ready(tree):
@@ -37,7 +37,7 @@ def _text(ctl, sid, check=lambda text: True):
         assert text is not None and check(text), text
         return text
 
-    return ready(ctl.wait_tree(ready))
+    return ready(ctl.wait_tree(ready, timeout))
 
 
 def _once_loaded(ctl, cmd, sid, **args):
@@ -344,6 +344,43 @@ def test_a_search_step_pauses_a_following_log_page(ctl):
         assert assert_ok(ctl.request("session.overlay.follow", sid)) == {"id": sid, "text": "following"}
     finally:
         ctl.request("session.close", sid)
+
+
+# How many appends the followed log with a search gets, and how long the page has to show each one.
+APPENDS = 10
+APPEND_SHOWN_WITHIN = 5.0
+
+
+@pytest.mark.since("0.45.0")
+@pytest.mark.covers("session.overlay.open", "session.overlay.search", "field:tree.session.htmlOverlays")
+@pytest.mark.parametrize("lines", [2, 3000], ids=["short", "long"])
+def test_a_followed_highlighted_log_keeps_its_search_through_appends(ctl, lines):
+    # upstream's testAHighlightedCRLFLogKeepsSearchingAndFollowingThroughAnAppend (#1075): the search marks its
+    # matches as static ranges, so each append is shown at once with its match counted and the page still follows
+    path = ctl.instance.root / f"events-{lines}.json"
+    path.write_bytes(b"".join(b'{"a": %d}\r\n' % n for n in range(1, lines + 1)))
+    sid = _new(ctl)
+    try:
+        _open_text(ctl, sid, path, tail=100000, followFile=True)
+        _lines(ctl, sid, lines, following=True)
+        assert assert_ok(ctl.request("session.overlay.search", sid, text="a")) == {"id": sid}
+        _text(ctl, sid, lambda text: text.get("search") == {"query": "a", "matches": lines, "current": lines})
+        for shown in range(lines + 1, lines + 1 + APPENDS):
+            with path.open("ab") as log:
+                log.write(b'{"a": %d}\r\n' % shown)
+            expected = {"query": "a", "matches": shown, "current": lines}
+
+            def appended(text, shown=shown, expected=expected):
+                return text["lines"] == shown and text["following"] is True and text.get("search") == expected
+
+            _text(ctl, sid, appended, timeout=APPEND_SHOWN_WITHIN)
+    finally:
+        ctl.request("session.close", sid)
+
+
+test_a_followed_highlighted_log_keeps_its_search_through_appends_below_the_level = ported_ahead(
+    test_a_followed_highlighted_log_keeps_its_search_through_appends
+)
 
 
 # SGR colors, another CSI, a charset switch, an APC, tmux passthrough (with a color and a hyperlink inside) and a DCS
