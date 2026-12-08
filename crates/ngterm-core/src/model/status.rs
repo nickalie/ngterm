@@ -195,18 +195,81 @@ pub enum StatusKeystroke {
     Other,
 }
 
-/// The outcome of a control-channel status write (upstream's `StatusWriteResult`).
+/// The outcome of a control-channel status write (upstream's `StatusWriteResult`, less its retired `refused`).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum StatusWriteResult {
+    /// An accepted pane report, even when another pane's status keeps the row unchanged.
     Applied,
-    /// An `ifIdle` write that met a non-idle row, dropped whole as [`Self::Refused`] is, but not an error: the caller
-    /// asked for the write only on an idle row.
+    /// An `ifIdle` write that met a non-idle row, dropped whole: no change, stamp or event.
     Skipped,
-    /// Dropped whole: no status change, no restamp, no event, because `owner` holds a blocked status the writing
-    /// pane may not replace.
-    Refused {
-        owner: StatusPane,
-    },
+}
+
+/// The last `active` each pane reported and has not ended (upstream's `Session.paneActivity`), so one pane's turn end
+/// shows another pane's work instead of idling the row.
+#[derive(Debug, Clone, Default, PartialEq)]
+pub(crate) struct PaneActivity {
+    left: Option<AgentIndicator>,
+    right: Option<AgentIndicator>,
+    scratch: Option<AgentIndicator>,
+}
+
+impl PaneActivity {
+    fn slot(&mut self, pane: StatusPane) -> &mut Option<AgentIndicator> {
+        match pane {
+            StatusPane::Left => &mut self.left,
+            StatusPane::Right => &mut self.right,
+            StatusPane::Scratch => &mut self.scratch,
+        }
+    }
+
+    fn get(&self, pane: StatusPane) -> Option<&AgentIndicator> {
+        match pane {
+            StatusPane::Left => self.left.as_ref(),
+            StatusPane::Right => self.right.as_ref(),
+            StatusPane::Scratch => self.scratch.as_ref(),
+        }
+    }
+
+    pub(crate) fn set(&mut self, pane: StatusPane, activity: Option<AgentIndicator>) {
+        *self.slot(pane) = activity;
+    }
+
+    /// Ends `pane`'s work, returning whether it had any.
+    pub(crate) fn end(&mut self, pane: StatusPane) -> bool {
+        self.slot(pane).take().is_some()
+    }
+
+    pub(crate) fn clear(&mut self) {
+        *self = Self::default();
+    }
+
+    pub(crate) fn contains(&self, pane: StatusPane) -> bool {
+        self.get(pane).is_some()
+    }
+
+    /// The working panes in fallback order.
+    pub(crate) fn panes(&self) -> impl Iterator<Item = StatusPane> + '_ {
+        StatusPane::ALL.into_iter().filter(|pane| self.contains(*pane))
+    }
+
+    /// The first working pane's report, tagged with its pane: what the row shows when the pane it showed ends.
+    fn first(&self) -> Option<AgentIndicator> {
+        let pane = self.panes().next()?;
+        self.get(pane).map(|activity| AgentIndicator {
+            status_pane: Some(pane),
+            ..activity.clone()
+        })
+    }
+
+    /// The split's work moves to the primary slot, and the primary's goes with it into the split's on a swap.
+    pub(crate) fn swap_split(&mut self) {
+        std::mem::swap(&mut self.left, &mut self.right);
+    }
+
+    /// The survivor's work moves left on a promotion; the exited primary's ends.
+    pub(crate) fn promote_split(&mut self) {
+        self.left = self.right.take();
+    }
 }
 
 /// The standard sound names `session.status --sound` accepts besides `default` and `beep`, in the order the
@@ -260,35 +323,39 @@ impl AgentIndicator {
 }
 
 impl AppStore {
-    /// Applies a control-channel `session.status` write under the pane-precedence rule (upstream's
-    /// `applyControlStatus`): while a session is blocked, a write from a DIFFERENT pane is refused unless it is itself
-    /// `blocked`, so one agent's `active` or `completed` cannot erase the other pane's block. `idle` is not exempt, as
-    /// the bundled hooks emit it unprompted from their own pane. Panes compare after
-    /// [`AgentIndicator::normalized_pane`], an untagged write counting as the main pane. `if_idle` is checked before
-    /// pane precedence, so its no-op on a busy row is skipped, never refused, across panes.
+    /// Applies a control-channel `session.status` write (upstream's `applyControlStatus`). The writing pane's work is
+    /// recorded first, then the row shows what the panes say together: a block holds against another pane's writes
+    /// (`idle` too, which the bundled hooks emit unprompted from their own pane), and a pane's completed or idle shows
+    /// another pane's retained `active` while one still works. On an attached row a local pane's end leaves the
+    /// origin's `active` shown. Every write but an `if_idle` skip is accepted, so the caller plays its sound. Panes
+    /// compare after [`AgentIndicator::normalized_pane`], an untagged write counting as the main pane.
     pub fn apply_control_status(&mut self, indicator: AgentIndicator, id: Uuid, if_idle: bool) -> StatusWriteResult {
-        if if_idle
-            && self
-                .session(id)
-                .is_some_and(|session| session.agent_indicator.status != AgentStatus::Idle)
-        {
+        let Some(session) = self.session_mut(id) else {
+            return StatusWriteResult::Applied;
+        };
+        let shown = &session.agent_indicator;
+        if if_idle && shown.status != AgentStatus::Idle {
             return StatusWriteResult::Skipped;
         }
-        if let Some(session) = self.session(id)
-            && session.agent_indicator.status == AgentStatus::Blocked
-            && indicator.status != AgentStatus::Blocked
-        {
-            let has_split = session.split.exists;
-            let owner = session
-                .agent_indicator
-                .normalized_pane(has_split)
-                .unwrap_or(StatusPane::Left);
-            let writer = indicator.normalized_pane(has_split).unwrap_or(StatusPane::Left);
-            if owner != writer {
-                return StatusWriteResult::Refused { owner };
-            }
+        let has_split = session.split.exists;
+        let writer = indicator.normalized_pane(has_split).unwrap_or(StatusPane::Left);
+        let ending = matches!(indicator.status, AgentStatus::Completed | AgentStatus::Idle);
+        let bridged = session.remote_presentation().is_some_and(|state| state.status_bridged);
+        let origin_works = ending && shown.status == AgentStatus::Active && bridged;
+        let holds = (shown.status == AgentStatus::Blocked && indicator.status != AgentStatus::Blocked) || origin_works;
+        let other_owner = shown.normalized_pane(has_split).unwrap_or(StatusPane::Left) != writer;
+        let working = indicator.status == AgentStatus::Active;
+        session.pane_activity.set(writer, working.then(|| indicator.clone()));
+        if holds && other_owner {
+            session.note_mirrored_activity(working, writer);
+            return StatusWriteResult::Applied;
         }
-        self.set_agent_indicator(indicator, id);
+        let shown = if ending {
+            session.pane_activity.first().unwrap_or(indicator)
+        } else {
+            indicator
+        };
+        self.set_agent_indicator(shown, id);
         StatusWriteResult::Applied
     }
 
@@ -315,8 +382,9 @@ impl AppStore {
         marked
     }
 
-    /// A keystroke in `pane` of session `id` clears its status to idle when that pane owns the status and the
-    /// keystroke clears it under `reset` (upstream's `wireStatusClear` closure); returns whether it cleared.
+    /// A keystroke in `pane` of session `id` (upstream's `wireStatusClear` closure): nothing on an attached row whose
+    /// status stands for a pane this machine has no counterpart for, else [`AppStore::clear_status_by`]. Returns
+    /// whether the status or a pane's work changed.
     pub fn clear_status_on_input(
         &mut self,
         id: Uuid,
@@ -324,21 +392,57 @@ impl AppStore {
         keystroke: StatusKeystroke,
         reset: StatusReset,
     ) -> bool {
-        // a status mirrored from an origin pane this machine has no counterpart for is not this pane's to clear
-        let cleared = self.session(id).is_some_and(|session| {
+        let allowed = self.session(id).is_some_and(|session| {
             session
                 .remote_presentation()
                 .is_none_or(super::RemotePresentationState::allows_keystroke_status_clear)
-                && session.agent_indicator.cleared_by(pane, keystroke, reset)
         });
-        if cleared {
-            self.set_agent_indicator(AgentIndicator::default(), id);
-        }
-        cleared
+        allowed && self.clear_status_by(id, pane, keystroke, reset)
     }
 
-    /// Ends a session's status by hand or by selection (upstream's `clearStatus`). An attached row also asks its origin,
-    /// whose answer is the same, so the glyph does not come back with the next snapshot.
+    /// Applies typing in `pane` (upstream's `clearStatus(by:)`). An interrupt ends that pane's work whether or not the
+    /// row shows it, or a cancelled turn would come back when the shown pane finishes. The shown status clears when
+    /// `pane` owns it and `reset` allows, leaving what the other panes still run. Whether anything changed.
+    fn clear_status_by(&mut self, id: Uuid, pane: StatusPane, keystroke: StatusKeystroke, reset: StatusReset) -> bool {
+        let dropped = keystroke == StatusKeystroke::Interrupt
+            && self
+                .session_mut(id)
+                .is_some_and(|session| session.pane_activity.end(pane));
+        let cleared = self
+            .session(id)
+            .is_some_and(|session| session.agent_indicator.cleared_by(pane, keystroke, reset));
+        if cleared {
+            self.show_remaining_activity(id);
+        }
+        cleared || dropped
+    }
+
+    /// Ends what `pane` of session `id` reported when it goes away (upstream's `clearPaneStatus`): its work, and the
+    /// shown status when it owns that, leaving what the other panes still run. Without it a pane-tagged block would
+    /// outlive the only surface that could keystroke-clear it. An untagged status is the main pane's.
+    pub(crate) fn clear_pane_status(&mut self, id: Uuid, pane: StatusPane) {
+        let owned = self.session_mut(id).is_some_and(|session| {
+            session.pane_activity.end(pane);
+            let indicator = &session.agent_indicator;
+            indicator.status != AgentStatus::Idle && indicator.status_pane.unwrap_or(StatusPane::Left) == pane
+        });
+        if owned {
+            self.show_remaining_activity(id);
+        }
+    }
+
+    /// Shows the first pane still working, or idle when none is (upstream's `showRemainingActivity`).
+    pub(crate) fn show_remaining_activity(&mut self, id: Uuid) {
+        let remaining = self
+            .session(id)
+            .and_then(|session| session.pane_activity.first())
+            .unwrap_or_default();
+        self.set_agent_indicator(remaining, id);
+    }
+
+    /// Ends a session's status by hand or by selection (upstream's `clearStatus`). By hand ends every pane's work; a
+    /// selection ends only the shown pane's, so another pane still working stays on the row. An attached row also asks
+    /// its origin, whose answer is the same, so the glyph does not come back with the next snapshot.
     pub fn clear_status(&mut self, id: Uuid, reason: PresentationClearReason) {
         if self
             .session(id)
@@ -351,12 +455,25 @@ impl AppStore {
             };
             self.queue_origin_frame(id, Body::StatusClear(clear));
         }
-        self.set_agent_indicator(AgentIndicator::default(), id);
+        self.end_status(id, reason);
     }
 
-    /// The origin's side of `status.clear` (upstream's `applyPresenterClear`): a keystroke clears what its pane owns
-    /// under this origin's `reset`, a selection clears an auto-reset status, a manual clear always clears. A clear
-    /// naming no pane of the session, or a reason this build does not know, changes nothing.
+    fn end_status(&mut self, id: Uuid, reason: PresentationClearReason) {
+        let Some(session) = self.session_mut(id) else {
+            return;
+        };
+        if reason == PresentationClearReason::Select {
+            let shown = session.agent_indicator.status_pane.unwrap_or(StatusPane::Left);
+            session.pane_activity.end(shown);
+            self.show_remaining_activity(id);
+        } else {
+            self.set_agent_indicator(AgentIndicator::default(), id);
+        }
+    }
+
+    /// The origin's side of `status.clear` (upstream's `applyPresenterClear`): a keystroke applies in its pane under
+    /// this origin's `reset` ([`AppStore::clear_status_by`]), a selection ends an auto-reset status, a manual clear
+    /// always clears. A clear naming no pane of the session, or a reason this build does not know, changes nothing.
     pub fn apply_presenter_clear(&mut self, clear: PresentationStatusClear, id: Uuid, reset: StatusReset) {
         let Some(session) = self
             .session(id)
@@ -364,21 +481,20 @@ impl AppStore {
         else {
             return;
         };
-        let indicator = &session.agent_indicator;
-        let clears = match clear.reason {
-            None | Some(PresentationClearReason::Viewed) => false,
-            Some(PresentationClearReason::Manual) => true,
-            Some(PresentationClearReason::Select) => indicator.auto_reset,
-            Some(reason) => match (
-                reason.keystroke(),
-                clear.pane.and_then(|pane| session.status_pane_named(pane)),
-            ) {
-                (Some(keystroke), Some(pane)) => indicator.cleared_by(pane, keystroke, reset),
-                _ => false,
-            },
-        };
-        if clears {
-            self.set_agent_indicator(AgentIndicator::default(), id);
+        match clear.reason {
+            None | Some(PresentationClearReason::Viewed) => {}
+            Some(PresentationClearReason::Manual) => self.end_status(id, PresentationClearReason::Manual),
+            Some(PresentationClearReason::Select) => {
+                if session.agent_indicator.auto_reset {
+                    self.end_status(id, PresentationClearReason::Select);
+                }
+            }
+            Some(reason) => {
+                let pane = clear.pane.and_then(|pane| session.status_pane_named(pane));
+                if let (Some(keystroke), Some(pane)) = (reason.keystroke(), pane) {
+                    self.clear_status_by(id, pane, keystroke, reset);
+                }
+            }
         }
     }
 

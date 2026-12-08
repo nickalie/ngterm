@@ -224,7 +224,7 @@ impl AppStore {
         session.search.clear();
         self.outbox.removed_watermarks.extend(removal);
         self.outbox.finalized_panes.extend(finalized);
-        self.clear_indicator_owned_by(StatusPane::Right, id);
+        self.clear_pane_status(id, StatusPane::Right);
         if drops_overlay {
             self.schedule_tree_changed();
         }
@@ -374,7 +374,12 @@ impl AppStore {
         session.clear_pending_restore_overrides();
         session.osc_title = None;
         session.respawn.count = session.respawn.count.wrapping_add(1);
-        self.clear_indicator_owned_by(StatusPane::Left, id);
+        session.pane_activity.end(StatusPane::Left);
+        session.pane_activity.end(StatusPane::Right);
+        let indicator = &session.agent_indicator;
+        if indicator.status != AgentStatus::Idle && indicator.status_pane != Some(StatusPane::Scratch) {
+            self.show_remaining_activity(id);
+        }
         self.schedule_tree_changed();
         self.save();
     }
@@ -444,7 +449,7 @@ impl AppStore {
         if was_shown && emit {
             self.emit_pane_visibility(EventKind::PaneScratch, id, false);
         }
-        self.clear_indicator_owned_by(StatusPane::Scratch, id);
+        self.clear_pane_status(id, StatusPane::Scratch);
         if let Some(identity) = live {
             self.end_live_scratch(id, identity);
         }
@@ -464,7 +469,7 @@ impl AppStore {
             session.pane_backgrounds.scratch = None;
             session.scratch_cwd = None;
         }
-        self.clear_indicator_owned_by(StatusPane::Scratch, id);
+        self.clear_pane_status(id, StatusPane::Scratch);
         self.end_live_scratch(id, identity);
         true
     }
@@ -537,27 +542,17 @@ impl AppStore {
         self.close_pane_overlay(id, overlay);
         // one handed to a viewer lives in the remote slot only, and the pane's kill does not end its job
         self.close_remote_overlay(id, Some(overlay));
-        self.clear_indicator_owned_by(pane, id);
+        self.clear_pane_status(id, pane);
     }
 
-    /// Clears the status when the departing pane `owner` owned it (an untagged status is the main pane's), so no glyph
-    /// outlives every pane that could keystroke-clear it (upstream's `clearIndicatorOwnedByPane`).
-    fn clear_indicator_owned_by(&mut self, owner: StatusPane, id: Uuid) {
-        let departs = self.session(id).is_some_and(|session| {
-            let indicator = &session.agent_indicator;
-            indicator.status != AgentStatus::Idle && indicator.status_pane.unwrap_or(StatusPane::Left) == owner
-        });
-        if departs {
-            self.set_agent_indicator(AgentIndicator::default(), id);
-        }
-    }
-
-    /// After a promotion the exited primary's status (left or untagged) dies with it and the survivor's right tag
-    /// follows it as left; a scratch tag stays.
+    /// After a promotion the exited primary's status and work (left or untagged) die with it and the survivor's
+    /// follow it as left; a scratch tag stays.
     fn retag_promoted_indicator(&mut self, id: Uuid) {
-        let Some(indicator) = self.session(id).map(|session| session.agent_indicator.clone()) else {
+        let Some(session) = self.session_mut(id) else {
             return;
         };
+        session.pane_activity.promote_split();
+        let indicator = session.agent_indicator.clone();
         let owner_unknown = self
             .session(id)
             .and_then(Session::remote_presentation)
@@ -566,7 +561,7 @@ impl AppStore {
             return;
         }
         match indicator.status_pane.unwrap_or(StatusPane::Left) {
-            StatusPane::Left => self.set_agent_indicator(AgentIndicator::default(), id),
+            StatusPane::Left => self.show_remaining_activity(id),
             StatusPane::Right => {
                 let promoted = AgentIndicator {
                     status_pane: Some(StatusPane::Left),
@@ -609,6 +604,7 @@ fn swap_pane_fields(session: &mut Session) {
     let backgrounds = &mut session.pane_backgrounds;
     std::mem::swap(&mut backgrounds.left, &mut backgrounds.right);
     session.search.owner = session.search.owner.map(other_pane);
+    session.pane_activity.swap_split();
     let owner_unknown = session
         .remote_presentation
         .as_ref()

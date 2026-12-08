@@ -152,6 +152,9 @@ pub struct PresentationStatus {
     /// True for a status that selection ends; absent from an older origin, which never sent it.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub auto_reset: Option<bool>,
+    /// The panes still reporting work, empty when none; absent from an older origin.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub active_panes: Option<Vec<PresentationPane>>,
 }
 
 /// A HUD spec as it travels (upstream's `HudSpec` coding: every field optional on decode but the message).
@@ -1891,6 +1894,7 @@ mod tests {
             pane: Some(pane()),
             changed_at: Some(1_789_000_000.0),
             auto_reset: None,
+            active_panes: None,
         }
     }
 
@@ -1985,6 +1989,7 @@ mod tests {
                 pane: Some(PresentationPane::Scratch),
                 auto_reset: None,
                 changed_at: None,
+                active_panes: None,
             })),
             Body::Hud(Some(hud())),
             Body::Hud(None),
@@ -2472,6 +2477,34 @@ mod tests {
 
     /// Upstream's `aMailFrameAndSnapshotCarryCountsAsAnObjectKeyedByPane` and
     /// `aSnapshotFromAnOriginWithoutMailDecodesWithNone`.
+    #[test]
+    fn a_status_carries_its_working_panes_and_an_older_origins_has_none() {
+        let working = PresentationStatus {
+            active_panes: Some(vec![pane(), PresentationPane::Scratch]),
+            ..status()
+        };
+        let frame = PresentationFrame {
+            generation: 1,
+            rev: 2,
+            body: Body::Status(Some(working)),
+        };
+        let bytes = encode(&frame).unwrap();
+        let value: Value = serde_json::from_slice(&bytes).unwrap();
+        assert_eq!(
+            value["status"]["activePanes"].as_array().map(Vec::len),
+            Some(2),
+            "{value}"
+        );
+        assert_eq!(decode(&bytes[..bytes.len() - 1]).unwrap(), frame);
+        let older = PresentationFrame {
+            generation: 1,
+            rev: 2,
+            body: Body::Status(Some(status())),
+        };
+        let value: Value = serde_json::from_slice(&encode(&older).unwrap()).unwrap();
+        assert!(value["status"].get("activePanes").is_none(), "{value}");
+    }
+
     #[test]
     fn a_mail_frame_and_snapshot_carry_counts_keyed_by_pane_and_an_older_snapshot_has_none() {
         let (pane, quiet) = (Uuid::new_v4(), Uuid::new_v4());

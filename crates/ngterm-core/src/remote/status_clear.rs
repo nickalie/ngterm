@@ -200,7 +200,7 @@ impl Core {
         let Some((origin, key_sent)) = self
             .library()
             .store_for_session(session)
-            .and_then(|store| store.status_keystroke_target(session, pane))
+            .and_then(|store| store.status_keystroke_target(session, pane, keystroke))
         else {
             return false;
         };

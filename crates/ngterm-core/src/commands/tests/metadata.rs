@@ -253,8 +253,10 @@ fn status_records_the_pane_and_a_live_token_wins_over_the_role() {
     assert_eq!(fixture.store().session(id).unwrap().agent_indicator.status_pane, None);
 }
 
+/// Upstream's `testABlockSetDuringResolutionStaysShownAndTheWriteStillPlays`: a write from another pane under a block
+/// is accepted and plays, the block staying shown unstamped and with no event.
 #[test]
-fn another_panes_block_refuses_the_write_whole() {
+fn another_panes_block_stays_shown_and_the_write_still_plays() {
     let mut fixture = Fixture::with_settings(
         0,
         AppSettings {
@@ -272,23 +274,18 @@ fn another_panes_block_refuses_the_write_whole() {
             a.pane = Some("right".into());
             a.sound = Some("Ping".into());
         });
-        assert_eq!(
-            response,
-            failure("blocked status owned by pane left (write from that pane to change it)")
-        );
+        assert!(response.ok, "{status}");
+        assert_eq!(fixture.core.take_status_sounds(), ["Ping"], "{status}");
     }
     let session = fixture.store().session(id).unwrap();
     assert_eq!(session.agent_indicator.status, AgentStatus::Blocked);
-    assert_eq!(session.status_changed_at, stamp, "a refused write is not restamped");
-    assert_eq!(status_events(&fixture).len(), 1, "a refused write emits nothing");
-    assert!(fixture.core.take_status_sounds().is_empty(), "nor plays");
+    assert_eq!(session.status_changed_at, stamp, "a kept block is not restamped");
+    assert_eq!(status_events(&fixture).len(), 1, "a kept block emits nothing");
 
-    // the other pane's own block replaces it; an untagged write is the main pane's
+    // the other pane's own block replaces it; an untagged write is the main pane's and is kept off
     assert!(set_status(&mut fixture, id, "blocked", |a| a.pane = Some("right".into())).ok);
-    assert_eq!(
-        set_status(&mut fixture, id, "idle", |_| {}),
-        failure("blocked status owned by pane right (write from that pane to change it)")
-    );
+    assert!(set_status(&mut fixture, id, "idle", |_| {}).ok);
+    assert_eq!(status_of(&fixture, id), AgentStatus::Blocked);
     assert!(set_status(&mut fixture, id, "idle", |a| a.pane = Some("right".into())).ok);
     assert_eq!(status_of(&fixture, id), AgentStatus::Idle);
 }

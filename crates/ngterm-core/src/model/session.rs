@@ -222,6 +222,8 @@ pub struct Session {
     pub unseen_count: usize,
     /// The status glyph. Ephemeral.
     pub agent_indicator: AgentIndicator,
+    /// The last `active` each pane reported and has not ended, shown when the pane the row shows ends. Ephemeral.
+    pub(crate) pane_activity: super::status::PaneActivity,
     /// When the status was last set, repeats included; wall clock, since `tree` ships it as epoch seconds a client
     /// compares against event timestamps. Never persisted.
     pub status_changed_at: Option<SystemTime>,
@@ -386,6 +388,7 @@ impl Session {
             initial_split_cwd: None,
             unseen_count: 0,
             agent_indicator: AgentIndicator::default(),
+            pane_activity: super::status::PaneActivity::default(),
             status_changed_at: None,
             last_selected_at: None,
             auto_follow: FollowMark::Fresh,

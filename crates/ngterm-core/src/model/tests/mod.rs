@@ -23,6 +23,7 @@ mod overlay_points;
 mod overlay_visibility;
 mod page_session_restore;
 mod page_snapshot;
+mod pane_activity;
 mod panes;
 mod pending_close;
 mod recent_closed;

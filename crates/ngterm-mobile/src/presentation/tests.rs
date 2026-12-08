@@ -250,6 +250,7 @@ fn blocked() -> PresentationStatus {
         pane: None,
         changed_at: Some(12.5),
         auto_reset: None,
+        active_panes: None,
     }
 }
 
@@ -1407,6 +1408,46 @@ fn a_checkmark_status_reaches_the_app_as_its_wire_name() {
             _ => None,
         });
         assert_eq!(status.and_then(|status| status.shape).as_deref(), Some("checkmark"));
+    });
+}
+
+// the origin keeps a split row active while one pane still works after the other pane's turn ends
+#[test]
+fn a_split_row_stays_active_while_one_pane_still_works() {
+    local(async {
+        let mut harness = Harness::attached(Some(1)).await;
+        harness
+            .connect(PresentationMode::Mirror, PresentationSnapshot::default())
+            .await;
+        harness.take_events();
+
+        let left = frames::PresentationPane::Identity(Uuid::parse_str(PANE).unwrap());
+        let split = frames::PresentationPane::Identity(Uuid::new_v4());
+        let working = |pane: &frames::PresentationPane, panes: Vec<frames::PresentationPane>| PresentationStatus {
+            status: AgentStatus::Active,
+            blink: false,
+            color: None,
+            shape: None,
+            pane: Some(*pane),
+            changed_at: None,
+            auto_reset: None,
+            active_panes: Some(panes),
+        };
+        harness
+            .deliver(Body::Status(Some(working(&split, vec![left, split]))))
+            .await;
+        harness.deliver(Body::Status(Some(working(&left, vec![left])))).await;
+
+        let statuses: Vec<RemoteStatus> = harness
+            .take_events()
+            .into_iter()
+            .filter_map(|event| match event {
+                MobileEvent::SessionStatus { status, .. } => status,
+                _ => None,
+            })
+            .collect();
+        let last = statuses.last().expect("the row has a status");
+        assert_eq!((last.status.as_str(), last.pane.as_deref()), ("active", Some(PANE)));
     });
 }
 

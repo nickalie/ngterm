@@ -415,6 +415,13 @@ fn presentation_status(session: &Session) -> Option<PresentationStatus> {
         pane: Some(presentation_status_pane(indicator.status_pane, session)),
         changed_at: session.status_changed_at.map(crate::projection::epoch_seconds),
         auto_reset: indicator.auto_reset.then_some(true),
+        active_panes: Some(
+            session
+                .pane_activity
+                .panes()
+                .map(|pane| presentation_status_pane(Some(pane), session))
+                .collect(),
+        ),
     })
 }
 

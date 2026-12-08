@@ -1186,6 +1186,7 @@ mod tests {
             pane: None,
             changed_at: None,
             auto_reset: None,
+            active_panes: None,
         }
     }
 

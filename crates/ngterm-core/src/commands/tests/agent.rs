@@ -306,6 +306,11 @@ fn chat_stop_clears_only_the_working_status_its_pane_owns() {
         ("blocked", "left", "left", AgentStatus::Blocked),
         ("idle", "left", "left", AgentStatus::Idle),
     ] {
+        // each case starts on a row no pane works on, as a pane's work outlives another pane's status
+        fixture
+            .store_mut()
+            .unwrap()
+            .set_agent_indicator(crate::model::AgentIndicator::default(), session);
         status(&mut fixture, session, state, owner);
         let args = args(|a| a.pane = Some(stopping.to_owned()));
         assert!(
@@ -389,14 +394,14 @@ fn a_candidate_its_pane_moved_past_never_goes_live_on_a_later_block() {
 }
 
 #[test]
-fn a_write_another_panes_block_refuses_still_ends_the_writers_candidate() {
+fn a_write_another_panes_block_keeps_off_the_row_still_ends_the_writers_candidate() {
     let (mut fixture, session, left_token) = one_pane();
     let _ = split(&mut fixture, session);
     let left = || pane_args(&left_token, "left");
     assert!(send_report(&mut fixture, session, left(), start(CLAUDE_A, "aaaa")).ok);
     assert!(send_report(&mut fixture, session, left(), permission("Bash", "ls")).ok);
     status(&mut fixture, session, "blocked", "right");
-    let refused = fixture.session(
+    let kept = fixture.session(
         SessionCmd::Status,
         Some(&wire(session)),
         args(|a| {
@@ -404,7 +409,8 @@ fn a_write_another_panes_block_refuses_still_ends_the_writers_candidate() {
             a.pane = Some("left".to_owned());
         }),
     );
-    assert!(!refused.ok, "{refused:?}");
+    assert!(kept.ok, "{kept:?}");
+    assert_eq!(status_of(&fixture, session).0, AgentStatus::Blocked);
     status(&mut fixture, session, "idle", "right");
     status(&mut fixture, session, "blocked", "left");
     assert_eq!(agent_of(&get(&mut fixture, session, left())).get("approval"), None);

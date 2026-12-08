@@ -129,11 +129,16 @@ fn typing_in_the_split_that_owns_the_status_names_the_origins_split() {
     let (left, right) = local_tokens(&viewer);
     let pane = viewer.origin.1;
     bridge(&mut viewer, "blocked", pane, false);
-    type_status(&mut viewer, &left, Interrupt);
+    type_status(&mut viewer, &left, Submit);
     type_status(&mut viewer, &right, Interrupt);
+    // upstream's `anInterruptInAPaneTheGlyphDoesNotStandForGoesToTheOrigin`: it ends that pane's work there
+    type_status(&mut viewer, &left, Interrupt);
     assert_eq!(
         clears(&viewer),
-        [json!({"reason": "interrupt", "pane": wire(viewer.origin.1)})]
+        [
+            json!({"reason": "interrupt", "pane": wire(viewer.origin.1)}),
+            json!({"reason": "interrupt", "pane": wire(viewer.origin.0)})
+        ]
     );
 }
 

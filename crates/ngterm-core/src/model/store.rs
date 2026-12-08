@@ -671,7 +671,9 @@ impl AppStore {
             self.mark_seen(id);
         }
         self.clear_auto_reset_indicator(id);
-        self.clear_auto_reset_indicator(previous);
+        if previous != id {
+            self.clear_auto_reset_indicator(previous);
+        }
         self.record_recency();
         self.schedule_save();
         destination
@@ -738,7 +740,8 @@ impl AppStore {
     /// Sets a session's status glyph and stamps the change time, repeats and idle included; `status` fires only when
     /// the indicator changed, carrying the glyph's overrides and the status it replaced (upstream's
     /// `setAgentIndicator`). A transition into blocked is a new episode, which idle auto-follow may pull to again.
-    /// Control writes go through [`AppStore::apply_control_status`], which may refuse one.
+    /// Idle also ends every pane's work, so a direct clear leaves no cancelled turn to come back. Control writes go
+    /// through [`AppStore::apply_control_status`], which weighs the panes' reports.
     pub fn set_agent_indicator(&mut self, mut indicator: AgentIndicator, id: Uuid) {
         let workspace = self.workspace_for_session(id).map(Workspace::id);
         let Some(session) = self.session_mut(id) else { return };
@@ -749,6 +752,9 @@ impl AppStore {
         // gated on the split EXISTING, not on its surface: a scripted split followed at once by a `--pane right`
         // status lands before the frontend realized the split surface, where `right` is the correct tag
         indicator.status_pane = indicator.normalized_pane(session.split.exists);
+        if indicator.status == AgentStatus::Idle {
+            session.pane_activity.clear();
+        }
         let previous = std::mem::replace(&mut session.agent_indicator, indicator);
         session.status_changed_at = Some(SystemTime::now());
         if previous.status != AgentStatus::Blocked && session.agent_indicator.status == AgentStatus::Blocked {

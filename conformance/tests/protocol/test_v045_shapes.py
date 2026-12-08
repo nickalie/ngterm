@@ -424,6 +424,44 @@ def test_active_panes_name_the_panes_still_reporting_active(ctl):
         _close(ctl, sid)
 
 
+@pytest.mark.since("0.43.0")
+@pytest.mark.covers("session.status", "field:tree.session.activePanes")
+def test_a_split_session_stays_active_while_either_pane_works(ctl):
+    """One pane's turn end leaves the row on the other pane's work (#1016)."""
+    sid = _new(ctl)
+    try:
+        assert_ok(ctl.request("session.split", sid, mode="on"))
+        assert_ok(ctl.request("session.status", sid, status="active", pane="left"))
+        assert_ok(ctl.request("session.status", sid, status="active", pane="right"))
+        assert_ok(ctl.request("session.status", sid, status="completed", pane="right"))
+        node = find_session(ctl.tree(), sid)
+        assert_subset(node, {"status": "active", "statusPane": "left", "activePanes": ["left"]})
+        assert_ok(ctl.request("session.status", sid, status="completed", pane="left"))
+        node = find_session(ctl.tree(), sid)
+        assert_subset(node, {"status": "completed", "statusPane": "left", "activePanes": []})
+    finally:
+        _close(ctl, sid)
+
+
+@pytest.mark.since("0.43.0")
+@pytest.mark.covers("session.status", "field:tree.session.activePanes")
+def test_a_write_under_another_panes_block_is_accepted_and_keeps_the_block(ctl):
+    """The `blocked status owned by pane` refusal is gone: the other pane's write counts as its work (#1016)."""
+    sid = _new(ctl)
+    try:
+        assert_ok(ctl.request("session.split", sid, mode="on"))
+        assert_ok(ctl.request("session.status", sid, status="blocked", pane="left"))
+        changed = find_session(ctl.tree(), sid)["statusChangedAt"]
+        assert assert_ok(ctl.request("session.status", sid, status="active", pane="right"))["id"] == sid
+        node = find_session(ctl.tree(), sid)
+        assert_subset(node, {"status": "blocked", "statusPane": "left", "activePanes": ["right"]})
+        assert node["statusChangedAt"] == changed
+        assert_ok(ctl.request("session.status", sid, status="idle", pane="left"))
+        assert_subset(find_session(ctl.tree(), sid), {"status": "active", "statusPane": "right", "activePanes": ["right"]})
+    finally:
+        _close(ctl, sid)
+
+
 @pytest.mark.since("0.44.0")
 @pytest.mark.covers(
     "window.list",
@@ -477,4 +515,13 @@ test_a_promotion_refuses_a_top_level_target_and_its_own_anchor_below_the_level =
 )
 test_a_top_level_session_moves_under_another_with_its_companions_below_the_level = ported_ahead(
     test_a_top_level_session_moves_under_another_with_its_companions
+)
+test_active_panes_name_the_panes_still_reporting_active_below_the_level = ported_ahead(
+    test_active_panes_name_the_panes_still_reporting_active
+)
+test_a_split_session_stays_active_while_either_pane_works_below_the_level = ported_ahead(
+    test_a_split_session_stays_active_while_either_pane_works
+)
+test_a_write_under_another_panes_block_is_accepted_and_keeps_the_block_below_the_level = ported_ahead(
+    test_a_write_under_another_panes_block_is_accepted_and_keeps_the_block
 )

@@ -242,22 +242,25 @@ fn colors_and_sounds() {
     }
 }
 
-// MARK: - pane precedence over a blocked status
+// MARK: - a block held against another pane's writes
 
+/// Upstream's `aWriteFromTheOtherPaneKeepsTheLeftPanesBlockShown`.
 #[test]
-fn the_right_pane_cannot_replace_the_left_panes_block() {
+fn a_write_from_the_other_pane_keeps_the_left_panes_block_shown() {
     for replacement in [Active, Completed, Idle] {
         let (mut store, id) = blocked_left_split_session();
         let stamp = store.session(id).unwrap().status_changed_at;
         let result = store.apply_control_status(indicator(replacement, Some(StatusPane::Right)), id, false);
-        assert_eq!(
-            result,
-            StatusWriteResult::Refused {
-                owner: StatusPane::Left
-            }
-        );
+        assert_eq!(result, StatusWriteResult::Applied);
         assert_eq!(*status(&store, id), indicator(Blocked, Some(StatusPane::Left)));
         assert_eq!(store.session(id).unwrap().status_changed_at, stamp);
+        let working = store.session(id).unwrap().active_panes();
+        let expected = if replacement == Active {
+            vec![StatusPane::Right]
+        } else {
+            vec![]
+        };
+        assert_eq!(working, Some(expected), "{replacement:?}");
     }
 }
 
@@ -303,8 +306,9 @@ fn a_stale_right_tag_on_a_splitless_session_owns_the_block_it_set() {
     assert_eq!(status(&store, id).status, Active);
 }
 
+/// Upstream's `aWriteUnderTheOtherPanesBlockEmitsNoStatusEvent`.
 #[test]
-fn a_refused_write_emits_no_status_event() {
+fn a_write_under_the_other_panes_block_emits_no_status_event() {
     let (mut store, id) = blocked_left_split_session();
     let emitted = |store: &AppStore| {
         store
@@ -359,15 +363,16 @@ fn an_if_idle_write_leaves_a_busy_row_untouched() {
     }
 }
 
-/// Upstream's `anIfIdleWriteFromTheOtherPaneIsSkippedNotRefused`.
+/// Upstream's `anIfIdleWriteFromTheOtherPaneIsSkippedAndRecordsNoActivity`.
 #[test]
-fn an_if_idle_write_from_the_other_pane_is_skipped_not_refused() {
+fn an_if_idle_write_from_the_other_pane_is_skipped_and_records_no_work() {
     let (mut store, id) = blocked_left_split_session();
     assert_eq!(
         store.apply_control_status(indicator(Active, Some(StatusPane::Right)), id, true),
         StatusWriteResult::Skipped
     );
     assert_eq!(*status(&store, id), indicator(Blocked, Some(StatusPane::Left)));
+    assert_eq!(store.session(id).unwrap().active_panes(), Some(vec![]));
 }
 
 // MARK: - typed input

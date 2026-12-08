@@ -151,14 +151,8 @@ fn status(core: &mut Core, target: Option<&str>, args: &Args) -> Outcome {
     if written == StatusWriteResult::Skipped {
         return Ok(with_id(id));
     }
-    // the pane's agent moved on, even when another pane's block refuses its write
+    // the pane's agent moved on, even when another pane's block keeps the row
     core.note_agent_status_write(writer, update.status);
-    if let StatusWriteResult::Refused { owner } = written {
-        return Err(ControlError::rejected(format!(
-            "blocked status owned by pane {} (write from that pane to change it)",
-            owner.as_str()
-        )));
-    }
     let entered_blocked = update.status == AgentStatus::Blocked && !was_blocked;
     if (update.sound.is_some() || entered_blocked)
         && core.present_status_sound_remotely(

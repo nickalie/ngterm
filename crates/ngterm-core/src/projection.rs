@@ -181,6 +181,9 @@ pub fn session_node(session: &Session, active: bool) -> ControlSessionNode {
         .then(|| serde_json::to_value(&session.pane_backgrounds).ok())
         .flatten();
     node.status_changed_at = session.status_changed_at.map(epoch_seconds);
+    node.active_panes = session
+        .active_panes()
+        .map(|panes| panes.into_iter().map(|pane| pane.as_str().to_owned()).collect());
     node.last_selected_at = session.last_selected_at.map(epoch_seconds);
     node.tint = session.tint.map(|tint| tint.color().wire());
     node.tint_on = session.tint.map(|tint| tint.parts().wire_names());
@@ -543,7 +546,7 @@ mod tests {
             "workspaces": [{"id": id(workspace), "name": "workspace 1", "active": true, "sessions": [{
                 "id": id(session), "name": "u", "cwd": "/home/u", "active": true, "split": false,
                 "lastSelectedAt": 1_700_000_000.0,
-                "backedByLive": false, "overlay": false, "scratch": false, "flagged": false,
+                "backedByLive": false, "overlay": false, "scratch": false, "flagged": false, "activePanes": [],
                 "surfaces": [{"id": format!("surface:{}:left", id(session)), "kind": "left", "active": true,
                               "visible": true, "backedByLive": false}],
                 "realized": false,
@@ -617,7 +620,7 @@ mod tests {
         let expected = json!({
             "id": id(sid), "name": "sub", "cwd": "/repo", "splitCwd": "/repo/sub", "active": true, "split": true,
             "hasSplit": true, "backedByLive": false, "splitAxis": "horizontal", "splitRatio": 0.3,
-            "splitFocused": true, "overlay": false, "scratch": false, "flagged": false,
+            "splitFocused": true, "overlay": false, "scratch": false, "flagged": false, "activePanes": [],
             "fontSize": 13.0, "splitFontSize": 13.0, "lastSelectedAt": 2.0,
             "surfaces": [
                 {"id": surface("left"), "kind": "left", "active": false, "visible": true, "backedByLive": false,

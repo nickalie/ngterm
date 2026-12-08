@@ -164,6 +164,9 @@ pub struct RemotePresentationState {
     pub status_bridged: bool,
     /// False when the origin named a pane this machine has no counterpart for; the glyph then carries no local owner.
     pub status_owner_resolved: bool,
+    /// The origin's panes still reporting work, kept as origin panes so the list follows a swap or a promotion here;
+    /// `None` when the origin sends none. It describes the bridged glyph only.
+    pub(crate) active_panes: Option<Vec<PresentationPane>>,
     /// The overlay slot generation of the HUD the bridge opened. A panel this machine's own program opens afterwards
     /// has another generation, so it is never the bridge's to close.
     pub(crate) hud_generation: Option<u64>,
@@ -212,6 +215,7 @@ impl RemotePresentationState {
             origin_ended: false,
             status_bridged: false,
             status_owner_resolved: true,
+            active_panes: None,
             hud_generation: None,
             mail: None,
             typing: OriginTyping::default(),
@@ -372,19 +376,68 @@ impl Session {
                 .map(PresentationPane::Identity),
         }
     }
+
+    /// The `tree` read-back of the panes still working (upstream's `activePanes(of:)`): on a row showing its origin's
+    /// status, the origin's list mapped to this machine's panes, with this machine's own reports, which a pane with no
+    /// origin counterpart can only make here, and `None` when that origin sends no list; otherwise this machine's own.
+    pub(crate) fn active_panes(&self) -> Option<Vec<StatusPane>> {
+        let Some(state) = self.remote_presentation().filter(|state| state.status_bridged) else {
+            return Some(self.pane_activity.panes().collect());
+        };
+        let origin: Vec<StatusPane> = state
+            .active_panes
+            .as_ref()?
+            .iter()
+            .filter_map(|pane| self.local_status_pane(Some(pane)).0)
+            .collect();
+        Some(
+            StatusPane::ALL
+                .into_iter()
+                .filter(|pane| origin.contains(pane) || self.pane_activity.contains(*pane))
+                .collect(),
+        )
+    }
+
+    /// Puts a local report the origin's status keeps off the row into the origin's list (upstream's
+    /// `noteMirroredActivity`), so the read-back agrees with the work this machine accepted until the origin's next
+    /// status replaces it.
+    pub(crate) fn note_mirrored_activity(&mut self, working: bool, pane: StatusPane) {
+        let Some(origin) = self.origin_status_pane(pane) else {
+            return;
+        };
+        let Some(list) = self
+            .remote_presentation
+            .as_mut()
+            .filter(|state| state.status_bridged)
+            .and_then(|state| state.active_panes.as_mut())
+        else {
+            return;
+        };
+        list.retain(|listed| *listed != origin);
+        if working {
+            list.push(origin);
+        }
+    }
 }
 
 impl AppStore {
     /// The origin pane typing in `pane` of the attached row `id` clears the bridged status through (the model half of
     /// upstream's `forwardStatusKeystroke`), and whether plain typing already went for this status. `None` when the row
-    /// decides here: nothing bridged, a pane that does not own the status, which no origin rule clears, or a pane the
-    /// origin has no twin of.
+    /// decides here: nothing bridged, typing other than an interrupt in a pane that does not own the status, which no
+    /// origin rule clears, or a pane the origin has no twin of. An interrupt in any pane goes, since it also ends that
+    /// pane's work on the origin.
     #[must_use]
-    pub fn status_keystroke_target(&self, id: Uuid, pane: StatusPane) -> Option<(PresentationPane, bool)> {
+    pub fn status_keystroke_target(
+        &self,
+        id: Uuid,
+        pane: StatusPane,
+        keystroke: super::StatusKeystroke,
+    ) -> Option<(PresentationPane, bool)> {
         let session = self.session(id)?;
         let state = session.remote_presentation()?;
         let owns = session.agent_indicator.status_pane.unwrap_or(StatusPane::Left) == pane;
-        if !state.status_bridged || !state.status_owner_resolved || !owns {
+        let decides_there = keystroke == super::StatusKeystroke::Interrupt || (state.status_owner_resolved && owns);
+        if !state.status_bridged || !decides_there {
             return None;
         }
         Some((session.origin_status_pane(pane)?, state.typing.status_key_sent))
@@ -485,8 +538,9 @@ impl AppStore {
     }
 
     /// Applies the origin's status, `None` for idle (upstream's `applyRemoteStatus`). It bypasses
-    /// [`AppStore::apply_control_status`], which arbitrates between panes writing locally and would refuse a clear the
-    /// origin already accepted.
+    /// [`AppStore::apply_control_status`], which arbitrates between panes writing locally and would keep a block the
+    /// origin already cleared. The origin's word replaces this machine's pane work, which a later local clear would
+    /// otherwise bring back.
     pub fn apply_remote_status(&mut self, status: Option<&PresentationStatus>, id: Uuid) {
         let Some(session) = self.session(id).filter(|session| session.remote_presentation.is_some()) else {
             return;
@@ -509,10 +563,12 @@ impl AppStore {
         if let Some(stamp) = status.and_then(|status| status.changed_at) {
             session.status_changed_at = crate::projection::system_time(stamp);
         }
+        session.pane_activity.clear();
         if let Some(state) = session.remote_presentation.as_mut() {
             state.status_bridged = bridged;
             state.status_owner_resolved = owner.is_none_or(|(_, resolved)| resolved);
             state.typing.status_key_sent = false;
+            state.active_panes = status.map_or_else(|| Some(Vec::new()), |status| status.active_panes.clone());
         }
     }
 
@@ -568,7 +624,13 @@ impl AppStore {
             .and_then(Session::remote_presentation)
             .is_some_and(|state| state.status_bridged);
         if bridged {
-            self.set_agent_indicator(AgentIndicator::default(), id);
+            self.show_remaining_activity(id);
+        }
+        if let Some(state) = self
+            .session_mut(id)
+            .and_then(|session| session.remote_presentation.as_mut())
+        {
+            state.active_panes = None;
         }
         self.close_bridged_hud(id);
         if self
@@ -653,6 +715,7 @@ mod tests {
             pane,
             changed_at: Some(1_000.0),
             auto_reset: None,
+            active_panes: None,
         }
     }
 

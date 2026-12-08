@@ -24,6 +24,9 @@ pub enum StatusPane {
 }
 
 impl StatusPane {
+    /// Every pane, in the order a status falls back to the work they report: left, right, then scratch.
+    pub const ALL: [Self; 3] = [Self::Left, Self::Right, Self::Scratch];
+
     /// The stable spelling of read-back and `NGTERM_PANE`.
     #[must_use]
     pub fn as_str(self) -> &'static str {

@@ -1508,23 +1508,62 @@ fn entering_blocked_sends_the_marker_even_with_no_blocked_sound_here() {
     assert!(live.fixture.core.take_status_sounds().is_empty());
 }
 
-/// Upstream's `testARefusedStatusSendsNoSound`.
+/// Upstream's `testACompletionUnderAnotherPanesBlockSendsItsSoundOnce`.
 #[test]
-fn a_refused_status_sends_no_sound() {
+fn a_completion_under_another_panes_block_sends_its_sound_once() {
     let (mut live, viewers) = sound_origin(true, &SUPPORTED_KINDS, true);
     let (presenter, _) = viewers.unwrap();
     assert!(set_status(&mut live, "blocked", |a| a.pane = Some("right".to_owned())).ok);
     let sent = presenter.sounds().len();
-    let refused = set_status(&mut live, "completed", |a| {
+    let kept = set_status(&mut live, "completed", |a| {
         a.pane = Some("left".to_owned());
         a.sound = Some("Tink".to_owned());
     });
-    assert_eq!(
-        refused,
-        failure("blocked status owned by pane right (write from that pane to change it)")
-    );
-    assert_eq!(presenter.sounds().len(), sent);
+    assert!(kept.ok);
+    let indicator = &live
+        .fixture
+        .store()
+        .session(live.fixture.sessions[0])
+        .unwrap()
+        .agent_indicator;
+    assert_eq!(indicator.status, AgentStatus::Blocked);
+    assert_eq!(presenter.sounds()[sent..], [json!({"name": "Tink"})]);
     assert!(live.fixture.core.take_status_sounds().is_empty());
+}
+
+/// Upstream's `workUnderTheOtherPanesBlockReachesTheHubOnlyWhenItStartsOrEnds`: the block stays the viewers' status,
+/// and its working panes change when the other pane's work starts and when it ends.
+#[test]
+fn work_under_the_other_panes_block_reaches_the_viewers_only_when_it_starts_or_ends() {
+    let (mut live, viewers) = sound_origin(true, &SUPPORTED_KINDS, true);
+    let (presenter, _) = viewers.unwrap();
+    let split = live
+        .fixture
+        .store()
+        .session(live.session)
+        .and_then(|session| session.split_pane_identity)
+        .unwrap();
+    assert!(set_status(&mut live, "blocked", |a| a.pane = Some("left".to_owned())).ok);
+    live.fixture.core.commit();
+    let before = presenter.frames("status").len();
+    for _ in 0..2 {
+        assert!(set_status(&mut live, "active", |a| a.pane = Some("right".to_owned())).ok);
+        live.fixture.core.commit();
+    }
+    let statuses = presenter.frames("status");
+    assert_eq!(
+        statuses.len(),
+        before + 1,
+        "a repeated report changes nothing the viewers see"
+    );
+    let last = &statuses.last().unwrap()["status"];
+    assert_eq!(last["status"], "blocked");
+    assert_eq!(last["activePanes"], json!([split.to_string().to_uppercase()]));
+    assert!(set_status(&mut live, "completed", |a| a.pane = Some("right".to_owned())).ok);
+    live.fixture.core.commit();
+    let statuses = presenter.frames("status");
+    assert_eq!(statuses.len(), before + 2);
+    assert_eq!(statuses.last().unwrap()["status"]["activePanes"], json!([]));
 }
 
 /// Upstream's `testASkippedIfIdleStatusAnswersOkAndPlaysNothing` with its presenter, and `aSkippedWritePublishesNothing`:
