@@ -4,8 +4,10 @@
 //! One loop owns everything: the outer terminal's input and size changes and the server's stream come to it as events
 //! from threads of their own, and it alone writes to the outer terminal and to the server. Before it attaches, the loop
 //! gives the outer terminal's probe up to [`PROBE_WAIT`] to be answered, so the attach carries its facts; what the user
-//! typed meanwhile follows the attach. The server's output reaches the loop within a byte budget ([`OUTPUT_BUDGET`]),
-//! so a slow outer terminal holds the stream back and the server resyncs this client, as it would any slow one.
+//! typed meanwhile follows the attach. A viewer's bridge paste waits for the connection's snapshot, since the server
+//! takes a paste only in the snapshot's epoch; the keys typed after a waiting paste wait behind it. The server's output
+//! reaches the loop within a byte budget ([`OUTPUT_BUDGET`]), so a slow outer terminal holds the stream back and the
+//! server resyncs this client, as it would any slow one.
 //!
 //! A connection that ends without the session's exit (the server stopped, or handed its sessions to a new build and
 //! disconnected its clients) is attached again, without creating the session, for up to [`REATTACH_WAIT`]: the outer
@@ -17,6 +19,7 @@
 //! A first attach whose connection the server closes before its answer is tried again ([`attach_first`]): the server
 //! drops an attach whose request comes past its handshake timeout, as from a client stopped meanwhile.
 
+use std::collections::VecDeque;
 use std::path::{Path, PathBuf};
 use std::sync::mpsc::{self, Receiver, RecvTimeoutError, Sender};
 use std::sync::{Arc, Condvar, Mutex, PoisonError};
@@ -32,7 +35,9 @@ use crate::attach_tty::input::{Held, InputParser, Token};
 use crate::attach_tty::owner::{Effects, Outgoing, Relay};
 use crate::attach_tty::{Tty, TtyEvent, write_out};
 use crate::client::{AttachEvent, AttachReader, AttachWriter, Attachment, Client, ClientError};
-use crate::protocol::{AttachRefusal, AttachRequest, ExitStatus, FramingError, LeadRole, Managed, SessionSpec};
+use crate::protocol::{
+    AttachRefusal, AttachRequest, ClipboardPaste, ExitStatus, FramingError, LeadRole, Managed, SessionSpec,
+};
 use crate::server::spawn::StartOptions;
 use crate::server::{EXIT_FAILED, snapshot};
 
@@ -380,8 +385,8 @@ struct Loop<'a> {
     connection: u64,
     /// The first snapshot of the current connection is still to come.
     first_snapshot: bool,
-    /// What was typed before the attach.
-    typed: Vec<u8>,
+    /// What waits for the connection, in order (module docs).
+    waiting: VecDeque<Waiting>,
     /// The role the server last told this client.
     role: Option<LeadRole>,
 }
@@ -406,7 +411,7 @@ impl<'a> Loop<'a> {
             writer: None,
             connection: 0,
             first_snapshot: true,
-            typed: Vec::new(),
+            waiting: VecDeque::new(),
             role: None,
         }
     }
@@ -465,10 +470,7 @@ impl<'a> Loop<'a> {
             .map_err(|error| Outcome::failed(error.to_string()))?
             .ok_or_else(|| Outcome::failed("the first attach made no request".to_owned()))?;
         self.connect(attachment);
-        let typed = std::mem::take(&mut self.typed);
-        if !typed.is_empty() {
-            self.input(&typed);
-        }
+        self.send_waiting();
         Ok(())
     }
 
@@ -565,10 +567,33 @@ impl<'a> Loop<'a> {
 
     fn input(&mut self, bytes: &[u8]) {
         match &self.writer {
-            Some(writer) => {
+            Some(writer) if self.waiting.is_empty() => {
                 let _ = writer.input(bytes);
             }
-            None => self.typed.extend_from_slice(bytes),
+            _ => self.waiting.push_back(Waiting::Input(bytes.to_vec())),
+        }
+    }
+
+    fn paste(&mut self, paste: ClipboardPaste) {
+        self.waiting.push_back(Waiting::Paste(paste));
+        self.send_waiting();
+    }
+
+    /// Sends what waits, in order, up to the first that cannot go yet: input once attached, a paste once the
+    /// connection's snapshot began.
+    fn send_waiting(&mut self) {
+        let Some(writer) = &self.writer else {
+            return;
+        };
+        while let Some(next) = self.waiting.pop_front() {
+            let _ = match next {
+                Waiting::Paste(paste) if self.first_snapshot => {
+                    self.waiting.push_front(Waiting::Paste(paste));
+                    return;
+                }
+                Waiting::Paste(paste) => writer.clipboard_paste(paste),
+                Waiting::Input(bytes) => writer.input(&bytes),
+            };
         }
     }
 
@@ -595,6 +620,7 @@ impl<'a> Loop<'a> {
                         snapshot::RESYNC_RESET
                     };
                     self.relay.output(reset, &mut fx);
+                    self.send_waiting();
                 }
             }
             Ok(Some(AttachEvent::SnapshotChunk(data))) => self.relay.output(&data, &mut fx),
@@ -656,19 +682,27 @@ impl<'a> Loop<'a> {
             let _ = self.detach();
             return Err(Outcome::failed(format!("could not write to the terminal: {error}")));
         }
-        let Some(writer) = &self.writer else {
-            return Ok(());
-        };
         for outgoing in fx.outgoing {
+            let writer = self.writer.as_ref();
             let _ = match outgoing {
-                Outgoing::Answer(request, reply) => writer.answer(request, reply).map(drop),
-                Outgoing::Complete(barrier, data) => writer.complete(barrier, data).map(drop),
-                Outgoing::Metadata(metadata) => writer.metadata(metadata),
-                Outgoing::Paste(paste) => writer.clipboard_paste(paste),
+                Outgoing::Paste(paste) => {
+                    self.paste(paste);
+                    continue;
+                }
+                Outgoing::Answer(request, reply) => writer.map(|writer| writer.answer(request, reply).map(drop)),
+                Outgoing::Complete(barrier, data) => writer.map(|writer| writer.complete(barrier, data).map(drop)),
+                Outgoing::Metadata(metadata) => writer.map(|writer| writer.metadata(metadata)),
             };
         }
         Ok(())
     }
+}
+
+/// Input or a paste for the server that waits for the connection ([`Loop::send_waiting`]).
+#[derive(Debug)]
+enum Waiting {
+    Input(Vec<u8>),
+    Paste(ClipboardPaste),
 }
 
 /// One step of handling the outer terminal's tokens ([`steps`]).

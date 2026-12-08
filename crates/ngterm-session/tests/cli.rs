@@ -745,6 +745,128 @@ fn a_connection_that_ends_without_the_exit_is_attached_again_from_a_reset() -> T
     Ok(())
 }
 
+/// A viewer pastes through the bridge as soon as the attach client says hello, which can be before the client
+/// attached (its probe unanswered) or read its first snapshot: the server takes a paste only in the snapshot's epoch,
+/// so the client holds the paste until then, and the keys typed after it stay behind it.
+#[cfg(unix)]
+#[test]
+fn a_bridge_paste_before_the_first_snapshot_reaches_the_server_in_its_epoch() -> TestResult {
+    for answers in [
+        Answers::basic(),
+        Answers {
+            silent: true,
+            ..Answers::default()
+        },
+    ] {
+        let received = early_bridge_paste(&answers)?;
+        assert_eq!(
+            received,
+            [
+                Received::Paste {
+                    epoch: 1,
+                    text: "early-paste-text".to_owned()
+                },
+                Received::Input("after".to_owned()),
+            ],
+            "{answers:?}"
+        );
+    }
+    Ok(())
+}
+
+/// What the scripted server of [`early_bridge_paste`] read from its client.
+#[cfg(unix)]
+#[derive(Debug, PartialEq, Eq)]
+enum Received {
+    Paste { epoch: u64, text: String },
+    Input(String),
+}
+
+/// A bridge attach to a server that answers the attach and sends its snapshot a second later; the outer terminal,
+/// answering as `answers` says, pastes through the bridge once the client's hello reaches it, then types. What the
+/// server read once it read two messages.
+#[cfg(unix)]
+fn early_bridge_paste(answers: &Answers) -> TestResult<Vec<Received>> {
+    use ngterm_core::attach_bridge::{Envelope, Message, PREFIX, VERSION};
+    use ngterm_session::protocol::{
+        AttachClientMessage, AttachServerMessage, ClipboardPaste, ClipboardRepresentation, PROTOCOL_VERSION,
+        read_frame, write_message,
+    };
+
+    let received: Arc<Mutex<Vec<Received>>> = Arc::default();
+    let recorded = Arc::clone(&received);
+    let peer = Peer::start(move |mut stream, role| {
+        let read = |stream: &mut ngterm_session::endpoint::Stream| {
+            read_frame(stream).and_then(|frame| frame.message::<AttachClientMessage>(PROTOCOL_VERSION))
+        };
+        if role != Role::Attach || !matches!(read(&mut stream), Ok(AttachClientMessage::Attach(_))) {
+            return;
+        }
+        let owner = AttachServerMessage::ReplyOwner {
+            owner: true,
+            generation: 1,
+        };
+        if write_message(&mut stream, &owner).is_err() {
+            return;
+        }
+        // the attach is answered, its snapshot not yet sent: the window a viewer's early paste falls in
+        std::thread::sleep(Duration::from_secs(1));
+        send_snapshot(&mut stream, b"snap", b"");
+        while let Ok(message) = read(&mut stream) {
+            let entry = match message {
+                AttachClientMessage::ClipboardPaste { epoch, paste } => Received::Paste {
+                    epoch,
+                    text: paste
+                        .contents
+                        .iter()
+                        .map(|part| String::from_utf8_lossy(&part.data).into_owned())
+                        .collect(),
+                },
+                AttachClientMessage::Input { data } => Received::Input(String::from_utf8_lossy(&data).into_owned()),
+                _ => continue,
+            };
+            recorded.lock().unwrap_or_else(PoisonError::into_inner).push(entry);
+        }
+    })?;
+    let namespace = Namespace::of_peer(peer.directory());
+    let nonce = "early-paste";
+    let bridge = format!("{VERSION}:{nonce}");
+    let mut client = namespace.on_terminal(
+        &namespace.executable.to_string_lossy(),
+        &["attach-bridge", "early", "never-run"],
+        &[("NGTERM_ATTACH_BRIDGE", bridge.as_str())],
+        answers,
+    )?;
+    client.expect_bytes(PREFIX);
+    let paste = Envelope {
+        version: VERSION,
+        nonce: nonce.to_owned(),
+        message: Message::Paste(ClipboardPaste {
+            bridge: None,
+            contents: vec![ClipboardRepresentation {
+                mime: "text/plain".to_owned(),
+                data: b"early-paste-text".to_vec(),
+            }],
+            text_source: true,
+            selection: "c".to_owned(),
+            allow_unsafe: true,
+        }),
+    };
+    client.write(&paste.encode())?;
+    client.write(b"after")?;
+    support::wait_for(
+        "the paste and the keys after it at the server",
+        || received.lock().unwrap_or_else(PoisonError::into_inner).len(),
+        |count| *count >= 2,
+    );
+    // a detach, not a kill: the client's coverage profile is written only when it exits on its own
+    client.write(b"\x1c")?;
+    assert_eq!(client.wait()?, 0);
+    Ok(std::mem::take(
+        &mut *received.lock().unwrap_or_else(PoisonError::into_inner),
+    ))
+}
+
 #[test]
 fn a_reattach_to_a_gone_session_fails() -> TestResult {
     let (peer, _) = dropping_peer(|stream| {

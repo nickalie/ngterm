@@ -196,6 +196,8 @@ pub struct Answers {
     pub background: Option<&'static str>,
     /// An OSC 52 read's clipboard.
     pub clipboard: Option<&'static str>,
+    /// Answers nothing: the client's probe goes unanswered until it gives up.
+    pub silent: bool,
 }
 
 impl Answers {
@@ -207,6 +209,9 @@ impl Answers {
     /// The queries this outer terminal answers, and their answers.
     fn table(&self) -> Vec<(Vec<u8>, Vec<u8>)> {
         use base64::Engine as _;
+        if self.silent {
+            return Vec::new();
+        }
         let mut table = vec![
             // the pseudoconsole asks for the cursor before it runs the client (Windows); the client asks for none
             (b"\x1b[6n".to_vec(), b"\x1b[1;1R".to_vec()),
