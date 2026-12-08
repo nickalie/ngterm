@@ -25,6 +25,10 @@ pub fn markdown_address(page: Uuid, path: &str) -> Option<String> {
     ngterm_core::html::markdown_link_url(page, path).map(|url| url.to_string())
 }
 /// The address an image page's picture loads from: its page-scheme address `url` as it is.
+#[expect(
+    clippy::unnecessary_wraps,
+    reason = "the shared page code takes WebView2's fallible signature"
+)]
 pub fn picture_address(url: &url::Url) -> Option<String> {
     Some(url.to_string())
 }
@@ -100,6 +104,12 @@ mod tests {
             replica_address(Uuid::nil(), "a.html").unwrap(),
             format!("{page}/a.html")
         );
+    }
+
+    #[test]
+    fn a_picture_loads_from_its_page_scheme_address_as_it_is() {
+        let url = url::Url::parse("ngterm-page://00000000-0000-0000-0000-000000000000/image/3").unwrap();
+        assert_eq!(picture_address(&url).as_deref(), Some(url.as_str()));
     }
 
     #[test]
