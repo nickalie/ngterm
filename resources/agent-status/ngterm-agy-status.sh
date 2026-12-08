@@ -25,6 +25,7 @@ status_wrapper=${NGTERM_STATUS_WRAPPER:-"$script_dir/ngterm-agent-status.sh"}
 
 . "$script_dir/agent-owner.sh"
 spawned_by_agent && exit 0
+export NGTERM_STATUS_WALKED=1 # the status wrapper need not walk again
 
 case "$action" in
   invocation) set -- active --blink ;;

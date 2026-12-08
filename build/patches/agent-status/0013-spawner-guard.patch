@@ -1,15 +1,15 @@
-Keep an agent that another agent started inside a pane from painting the spawner's row, an ngterm extension (upstream guards the Claude and Codex adapters with agent-owner.sh's walk alone). The Codex hook stays silent with a second agent above its Codex inside the pane (agent-owner.sh's walk, with its agent names, omp among them, and its pane boundary, made in the adapter again because it also finds the nearest Codex; upstream's second call of the shared walk goes) and for a Codex that runs without its TUI (`codex exec`, `codex review`), told from its argv in /proc, else from the words `ps` joined where a value with a space, split in them, cannot mislead (no option before the first positional, `resume` or `fork` reports; `exec resume` with `--last` among its options or a session id as its first positional is silent, later words being the prompt's), and for other words or with no process table from the `source` of its rollout's session_meta (still wrong by the words, behind an option value with a space: a resume in either direction, and a `codex exec` whose split leaves `resume` or `fork` first; a `codex exec resume` of a TUI session by a thread name or with `--last` behind its prompt; and a TUI session whose prompt starts with `exec resume --last` or `exec resume <session id>`, which is silent): a reviewer's `codex exec` under a Claude Code worker inherited the worker's NGTERM_* and its Stop painted that session `blocked`. The shared wrapper's POSIX form runs agent-owner.sh's walk for what reports through it alone (the Pi and Oh My Pi extensions, the OpenCode plugins), unless an adapter that has walked says so (NGTERM_STATUS_WALKED). Applied after 0012-oh-my-pi.patch.
+Keep an agent that another agent started inside a pane from painting the spawner's row, an ngterm extension (upstream guards the Claude and Codex adapters with agent-owner.sh's walk alone). The Codex hook stays silent with a second agent above its Codex inside the pane (agent-owner.sh's walk, with its agent names, omp among them, and its pane boundary, made in the adapter again because it also finds the nearest Codex; upstream's second call of the shared walk goes) and for a Codex that runs without its TUI (`codex exec`, `codex review`), told from its argv in /proc, else from the words `ps` joined where a value with a space, split in them, cannot mislead (no option before the first positional, `resume` or `fork` reports; `exec resume` with `--last` among its options or a session id as its first positional is silent, later words being the prompt's), and for other words or with no process table from the `source` of its rollout's session_meta (still wrong by the words, behind an option value with a space: a resume in either direction, and a `codex exec` whose split leaves `resume` or `fork` first; a `codex exec resume` of a TUI session by a thread name or with `--last` behind its prompt; and a TUI session whose prompt starts with `exec resume --last` or `exec resume <session id>`, which is silent): a reviewer's `codex exec` under a Claude Code worker inherited the worker's NGTERM_* and its Stop painted that session `blocked`. The shared wrapper's POSIX form runs agent-owner.sh's walk for what reports through it alone (the Pi and Oh My Pi extensions, the OpenCode plugins), unless an adapter that has walked says so (NGTERM_STATUS_WALKED): the Claude, Codex, agy and Copilot adapters do. Applied after 0012-oh-my-pi.patch.
 
 diff --git a/ngterm-agent-status.sh b/ngterm-agent-status.sh
-index 24092db..66436ec 100755
+index 24092db..76192d1 100755
 --- a/ngterm-agent-status.sh
 +++ b/ngterm-agent-status.sh
 @@ -27,6 +27,21 @@ set -u
  
  [ -n "${NGTERM_SESSION_ID:-}" ] || exit 0   # not inside ngterm: nothing to do
  
-+# ngterm's spawner guard (an ngterm extension: upstream's wrapper has none). An agent that another agent started
-+# inside a pane inherits that pane's NGTERM_*, so its reports would paint the spawner's row. The Claude and Codex
++# ngterm's spawner guard (an ngterm extension: upstream's wrapper has none). An agent that another agent started inside
++# a pane inherits that pane's NGTERM_*, so its reports would paint the spawner's row. The Claude, Codex, agy and Copilot
 +# adapters decide that themselves and say so (NGTERM_STATUS_WALKED); everything else that reports through this wrapper
 +# alone (the Pi and Oh My Pi extensions, the OpenCode plugins: a `pi -p`, an `omp` or an `opencode run` under another
 +# agent) is decided here, by the adapters' shared ancestor walk (agent-owner.sh). A second agent above the caller and
@@ -26,6 +26,18 @@ index 24092db..66436ec 100755
  # --socket is a SUBCOMMAND option, so it must come AFTER `session status`, not before
  # it. Pass it only when NGTERM_SOCKET is set (the app injects it alongside the id).
  state=$1
+diff --git a/ngterm-agy-status.sh b/ngterm-agy-status.sh
+index 8bc5085..f47e076 100755
+--- a/ngterm-agy-status.sh
++++ b/ngterm-agy-status.sh
+@@ -25,6 +25,7 @@ status_wrapper=${NGTERM_STATUS_WRAPPER:-"$script_dir/ngterm-agent-status.sh"}
+ 
+ . "$script_dir/agent-owner.sh"
+ spawned_by_agent && exit 0
++export NGTERM_STATUS_WALKED=1 # the status wrapper need not walk again
+ 
+ case "$action" in
+   invocation) set -- active --blink ;;
 diff --git a/ngterm-claude-status.sh b/ngterm-claude-status.sh
 index 7fc15e4..4381e70 100755
 --- a/ngterm-claude-status.sh
@@ -40,7 +52,7 @@ index 7fc15e4..4381e70 100755
  # next visit while a background agent still runs. stdin is read only when it is not a terminal. Its first
  # 4096 characters wait 2 s at most, so an inherited open pipe that sends nothing never hangs a hook; a full
 diff --git a/ngterm-codex-status.sh b/ngterm-codex-status.sh
-index df78ef1..07bd384 100755
+index df78ef1..98f6e81 100755
 --- a/ngterm-codex-status.sh
 +++ b/ngterm-codex-status.sh
 @@ -48,7 +48,8 @@ case "$action" in
@@ -53,13 +65,14 @@ index df78ef1..07bd384 100755
      if [ -n "${NGTERM_PANE_ID:-}" ]; then
        payload=$(cat)
        exec <<<"$payload"
-@@ -56,6 +57,214 @@ case "$action" in
+@@ -56,6 +57,215 @@ case "$action" in
      ;;
  esac
  
-+# ngterm's spawner guard (an ngterm extension: upstream's hook has none). A Codex that another agent started inside a
-+# pane inherits that pane's NGTERM_*, so its events would paint the spawner's row: the Stop of a reviewer's `codex
-+# exec` under a Claude Code worker posted `blocked` there for a "?" in the review. Two rules keep such a run silent:
++# ngterm's spawner guard (upstream guards this hook with agent-owner.sh's walk alone; the headless-run rule is an ngterm
++# extension). A Codex that another agent started inside a pane inherits that pane's NGTERM_*, so its events would paint
++# the spawner's row: the Stop of a reviewer's `codex exec` under a Claude Code worker posted `blocked` there for a "?"
++# in the review. Two rules keep such a run silent:
 +# - a second agent above this hook's Codex and below the pane's origin makes it a worker's. This is agent-owner.sh's
 +#   walk, with its agent names and its pane boundary, made here again because it also finds the nearest Codex, whose
 +#   argv the next rule reads: keep the two in step;
@@ -268,7 +281,7 @@ index df78ef1..07bd384 100755
  # Pipes the payload to `ngtermctl agent hook codex <event>`; a subagent's event other than a permission prompt is left
  # out, since its transcript is not the pane's conversation.
  report_agent() {
-@@ -209,9 +418,6 @@ if [ "$action" = "__watch-blocked" ]; then
+@@ -209,9 +419,6 @@ if [ "$action" = "__watch-blocked" ]; then
    exit 0
  fi
  
@@ -278,3 +291,15 @@ index df78ef1..07bd384 100755
  case "$action" in
    session-start|user-prompt-submit|pre-tool-use|post-tool-use)
      # codex's memory consolidation thread reaches these hooks but no user Stop handler, so its
+diff --git a/ngterm-copilot-status.sh b/ngterm-copilot-status.sh
+index 329b273..044e62f 100755
+--- a/ngterm-copilot-status.sh
++++ b/ngterm-copilot-status.sh
+@@ -20,6 +20,7 @@ status_wrapper=${NGTERM_STATUS_WRAPPER:-"$script_dir/ngterm-agent-status.sh"}
+ 
+ . "$script_dir/agent-owner.sh"
+ spawned_by_agent && exit 0
++export NGTERM_STATUS_WALKED=1 # the status wrapper need not walk again
+ 
+ # the platform picks the parser: a Linux /usr/bin/plutil may be GNUstep's, which has no `-extract raw`, so Linux
+ # reads the field with python3, else jq

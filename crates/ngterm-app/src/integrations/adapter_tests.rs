@@ -1,10 +1,11 @@
-//! The Claude and Codex adapter scripts run for real: what the Claude adapter forwards to the shared wrapper for a
-//! hook's argv and payload, and which events of either pipe their payload to `ngtermctl agent hook` (the Android chat
-//! view's agent record). A stub wrapper records the forwarded argv and a stub `ngtermctl` (`NGTERMCTL`) its argv and
-//! stdin; the run's environment holds no `NGTERM_*`, `CLAUDE*` or `CODEX*` variable of the caller's, so nothing
-//! reaches an app. The Claude adapter's POSIX script runs on Unix, its PowerShell form (`ngterm-claude-status.ps1`) on
-//! Windows, under Windows PowerShell and, where it is installed, PowerShell 7. The Codex adapter is POSIX only: it runs
-//! under bash on Unix and under Git for Windows' bash on Windows, as Codex runs it there (`hooks_config::WINDOWS_BASH`).
+//! The Claude, Codex, agy and Copilot adapter scripts run for real: what the Claude adapter forwards to the shared
+//! wrapper for a hook's argv and payload, and which events of either pipe their payload to `ngtermctl agent hook` (the
+//! Android chat view's agent record). A stub wrapper records the forwarded argv and a stub `ngtermctl` (`NGTERMCTL`)
+//! its argv and stdin; the run's environment holds no `NGTERM_*`, `CLAUDE*` or `CODEX*` variable of the caller's, so
+//! nothing reaches an app. The Claude adapter's POSIX script runs on Unix, its PowerShell form
+//! (`ngterm-claude-status.ps1`) on Windows, under Windows PowerShell and, where it is installed, PowerShell 7. The
+//! Codex adapter is POSIX only: it runs under bash on Unix and under Git for Windows' bash on Windows, as Codex runs it
+//! there (`hooks_config::WINDOWS_BASH`).
 
 use std::fs;
 use std::path::{Path, PathBuf};
@@ -1579,5 +1580,72 @@ fn the_claude_payload_uses_python_or_jq_and_reports_without_a_parser() {
     assert_eq!(
         claude(&["completed", "--auto-reset"], &stop, &[("PATH", path)]).forwarded,
         "completed --auto-reset"
+    );
+}
+
+/// The agy or Copilot adapter `script` run for `action` with `payload` in a pane's shell, its wrapper a stub: each
+/// call as its argv and the `NGTERM_STATUS_WALKED` it saw. A `jq` that fails is first on `PATH`, so a field read only
+/// with jq comes back empty.
+#[cfg(unix)]
+fn status_adapter_under(script: &str, action: &str, payload: &str) -> String {
+    let stub = Stub::new();
+    let (calls, wrapper, bin) = (stub.path("calls"), stub.path("status-wrapper"), stub.path("bin"));
+    ngterm_host::fakes::write_executable(
+        &wrapper,
+        "#!/bin/sh\nprintf '%s|%s\\n' \"$*\" \"${NGTERM_STATUS_WALKED:-}\" >> \"$CALLS\"\n",
+    )
+    .unwrap();
+    fs::create_dir(&bin).unwrap();
+    ngterm_host::fakes::write_executable(&bin.join("jq"), "#!/bin/sh\nexit 1\n").unwrap();
+    let path =
+        std::env::join_paths(std::iter::once(bin).chain(std::env::split_paths(&std::env::var_os("PATH").unwrap())))
+            .unwrap();
+    let mut command = Command::new("sh");
+    scrub(&mut command);
+    command
+        .env("PATH", path)
+        .env("CALLS", &calls)
+        .env("NGTERM_STATUS_WRAPPER", &wrapper)
+        .env("NGTERM_SESSION_ID", "S");
+    run_under(
+        &stub,
+        command,
+        "ngterm-session shell",
+        &resources().join(script),
+        &[action],
+        payload,
+    );
+    fs::read_to_string(&calls).unwrap_or_default()
+}
+
+/// On Linux the Copilot adapter reads its payload with python3 before jq, as the Claude and Codex adapters do: a
+/// subagent's `agentStop` and a `copilot -p` run's end report nothing with no working jq.
+#[cfg(unix)]
+#[test]
+fn the_copilot_adapter_reads_its_payload_without_jq() {
+    let adapter = "ngterm-copilot-status.sh";
+    assert_eq!(status_adapter_under(adapter, "stop", r#"{"agentId":"a1"}"#), "");
+    assert_eq!(status_adapter_under(adapter, "end", r#"{"reason":"complete"}"#), "");
+    assert_eq!(
+        status_adapter_under(adapter, "work", r#"{"agentId":"a1"}"#),
+        "active --blink --if-idle|1\n"
+    );
+    assert_eq!(
+        status_adapter_under(adapter, "stop", "{}"),
+        "completed --auto-reset|1\n"
+    );
+}
+
+/// The agy and Copilot adapters walk the ancestors themselves and say so, so the status wrapper does not walk again.
+#[cfg(unix)]
+#[test]
+fn the_agy_and_copilot_adapters_tell_the_wrapper_that_they_walked() {
+    assert_eq!(
+        status_adapter_under("ngterm-agy-status.sh", "stop", "{}"),
+        "completed --auto-reset|1\n"
+    );
+    assert_eq!(
+        status_adapter_under("ngterm-copilot-status.sh", "ask", "{}"),
+        "blocked|1\n"
     );
 }

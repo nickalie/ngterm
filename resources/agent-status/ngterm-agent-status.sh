@@ -27,8 +27,8 @@ set -u
 
 [ -n "${NGTERM_SESSION_ID:-}" ] || exit 0   # not inside ngterm: nothing to do
 
-# ngterm's spawner guard (an ngterm extension: upstream's wrapper has none). An agent that another agent started
-# inside a pane inherits that pane's NGTERM_*, so its reports would paint the spawner's row. The Claude and Codex
+# ngterm's spawner guard (an ngterm extension: upstream's wrapper has none). An agent that another agent started inside
+# a pane inherits that pane's NGTERM_*, so its reports would paint the spawner's row. The Claude, Codex, agy and Copilot
 # adapters decide that themselves and say so (NGTERM_STATUS_WALKED); everything else that reports through this wrapper
 # alone (the Pi and Oh My Pi extensions, the OpenCode plugins: a `pi -p`, an `omp` or an `opencode run` under another
 # agent) is decided here, by the adapters' shared ancestor walk (agent-owner.sh). A second agent above the caller and

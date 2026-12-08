@@ -20,11 +20,19 @@ status_wrapper=${NGTERM_STATUS_WRAPPER:-"$script_dir/ngterm-agent-status.sh"}
 
 . "$script_dir/agent-owner.sh"
 spawned_by_agent && exit 0
+export NGTERM_STATUS_WALKED=1 # the status wrapper need not walk again
 
-# the platform picks the parser: a Linux /usr/bin/plutil may be GNUstep's, which has no `-extract raw`
+# the platform picks the parser: a Linux /usr/bin/plutil may be GNUstep's, which has no `-extract raw`, so Linux
+# reads the field with python3, else jq
 field() { # key path value, empty when absent or unparseable
   if [[ $OSTYPE == darwin* ]]; then
     if v=$(printf '%s' "$payload" | /usr/bin/plutil -extract "$1" raw -o - - 2>/dev/null); then printf '%s' "$v"; fi
+  elif command -v python3 >/dev/null 2>&1; then
+    printf '%s' "$payload" | python3 -c 'import json, sys
+value = json.load(sys.stdin)
+for key in sys.argv[1].split("."):
+    value = value[int(key)] if isinstance(value, list) else value[key]
+if isinstance(value, (str, int, float)) and not isinstance(value, bool): print(value, end="")' "$1" 2>/dev/null
   elif command -v jq >/dev/null 2>&1; then
     printf '%s' "$payload" | jq -r --arg p "$1" \
       'getpath($p | split(".") | map(tonumber? // .)) | . // empty' 2>/dev/null

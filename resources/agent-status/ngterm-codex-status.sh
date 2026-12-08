@@ -57,9 +57,10 @@ case "$action" in
     ;;
 esac
 
-# ngterm's spawner guard (an ngterm extension: upstream's hook has none). A Codex that another agent started inside a
-# pane inherits that pane's NGTERM_*, so its events would paint the spawner's row: the Stop of a reviewer's `codex
-# exec` under a Claude Code worker posted `blocked` there for a "?" in the review. Two rules keep such a run silent:
+# ngterm's spawner guard (upstream guards this hook with agent-owner.sh's walk alone; the headless-run rule is an ngterm
+# extension). A Codex that another agent started inside a pane inherits that pane's NGTERM_*, so its events would paint
+# the spawner's row: the Stop of a reviewer's `codex exec` under a Claude Code worker posted `blocked` there for a "?"
+# in the review. Two rules keep such a run silent:
 # - a second agent above this hook's Codex and below the pane's origin makes it a worker's. This is agent-owner.sh's
 #   walk, with its agent names and its pane boundary, made here again because it also finds the nearest Codex, whose
 #   argv the next rule reads: keep the two in step;

@@ -1112,12 +1112,11 @@ const STATUS_EVENTS: [&str; 6] = [
 
 /// Upstream's `mergeGivesEveryGeneratedEntryTheStatusHookTimeout`.
 #[test]
-fn a_fresh_merge_bounds_every_status_hook_at_five_seconds() {
-    assert_eq!(STATUS_HOOK_TIMEOUT_SECONDS, 5);
-    for form in [HookForm::Posix, HookForm::Windows] {
+fn a_fresh_merge_bounds_every_status_hook_at_five_seconds_and_powershell_at_ten() {
+    for (form, seconds) in [(HookForm::Posix, 5), (HookForm::Windows, 10)] {
         let (json, _) = merge_claude_settings_in(form, None, SCRIPT_DIR, &[]).unwrap();
         for event in STATUS_EVENTS {
-            assert_eq!(status_timeouts(&json, event), [Some(5)], "{form:?} {event}");
+            assert_eq!(status_timeouts(&json, event), [Some(seconds)], "{form:?} {event}");
         }
         let restore = &events(&json)["SessionStart"][0]["hooks"][0];
         assert!(restore["command"].as_str().unwrap().contains("restore"));
@@ -1141,6 +1140,25 @@ fn a_rerun_adds_the_timeout_to_the_status_hooks_it_generated_in_place() {
     let (again, changed) = merge(Some(&json));
     assert!(!changed);
     assert_eq!(again, json);
+}
+
+#[test]
+fn a_rerun_adds_the_powershell_bound_to_an_untimed_windows_install() {
+    let (fresh, _) = merge_windows(None);
+    let mut root: Value = serde_json::from_str(&fresh).unwrap();
+    for event in STATUS_EVENTS {
+        for entry in root["hooks"][event].as_array_mut().unwrap() {
+            let hook = entry["hooks"][0].as_object_mut().unwrap();
+            if hook["command"].as_str().unwrap().contains(WINDOWS_CLAUDE_WRAPPER_NAME) {
+                hook.remove("timeout");
+            }
+        }
+    }
+    let (json, changed) = merge_windows(Some(&root.to_string()));
+    assert!(changed);
+    for event in STATUS_EVENTS {
+        assert_eq!(status_timeouts(&json, event), [Some(10)], "{event}");
+    }
 }
 
 /// Upstream's `mergeKeepsATimeoutTheUserSet`.

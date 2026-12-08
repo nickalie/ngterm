@@ -90,6 +90,15 @@ impl HookForm {
         }
     }
 
+    /// The seconds Claude Code gives one generated status hook of this form.
+    #[must_use]
+    pub const fn status_hook_timeout(self) -> u64 {
+        match self {
+            Self::Posix => STATUS_HOOK_TIMEOUT_SECONDS,
+            Self::Windows => WINDOWS_STATUS_HOOK_TIMEOUT_SECONDS,
+        }
+    }
+
     /// The start of a hook command running `script`, up to its arguments (a trailing space included).
     #[must_use]
     pub fn command(self, script: &str) -> String {
@@ -201,6 +210,10 @@ const MAIL_WAIT_TIMEOUT_SECONDS: u64 = 86_400;
 /// `statusHookTimeout`); the agent's step goes ahead either way. Without it both wait 600 s on a stalled control socket.
 pub const STATUS_HOOK_TIMEOUT_SECONDS: u64 = 5;
 
+/// The status hook bound for the PowerShell form: a cold `powershell.exe` needs 3 to 4 s of it before the script
+/// starts, so it gets the 10 s that the Pi and OMP extensions give the same start.
+pub const WINDOWS_STATUS_HOOK_TIMEOUT_SECONDS: u64 = 10;
+
 /// Whether an earlier installer (this build's before `SessionEnd`, upstream's) wrote `event`: only those
 /// entries are its own to migrate, so a `SessionEnd` entry naming a wrapper is always the user's.
 fn written_by_earlier_installs(event: &str) -> bool {
@@ -282,7 +295,7 @@ pub fn merge_claude_settings_in(
     let mut changed = migrate_claude_entries_from_legacy_dirs(&mut hooks, form, script_dir, legacy_dirs);
     changed |= migrate_claude_entries_to_adapter(&mut hooks, form, script_dir);
     let command = form.command(&form.claude_adapter(script_dir));
-    changed |= add_claude_hook_timeouts(&mut hooks, &command);
+    changed |= add_claude_hook_timeouts(&mut hooks, &command, form.status_hook_timeout());
     for (event, matcher, state) in CLAUDE_HOOKS {
         let entries = hooks.entry(event).or_insert_with(|| Value::Array(Vec::new()));
         let Value::Array(entries) = entries else {
@@ -293,7 +306,7 @@ pub fn merge_claude_settings_in(
         }
         let mut entry = hook_entry(&command, state, matcher);
         if let Some(hook) = entry.pointer_mut("/hooks/0").and_then(Value::as_object_mut) {
-            hook.insert("timeout".to_owned(), Value::from(STATUS_HOOK_TIMEOUT_SECONDS));
+            hook.insert("timeout".to_owned(), Value::from(form.status_hook_timeout()));
         }
         entries.push(entry);
         changed = true;
@@ -307,9 +320,9 @@ pub fn merge_claude_settings_in(
     Ok((serialize(&Value::Object(root)), true))
 }
 
-/// Adds the status hook timeout to each status hook this installer generated without one (`command` and the event's
+/// Adds `timeout` to each status hook this installer generated without one (`command` and the event's
 /// state, byte for byte), returning whether any was added. A timeout the user set and the user's own hooks stay.
-fn add_claude_hook_timeouts(hooks: &mut Map<String, Value>, command: &str) -> bool {
+fn add_claude_hook_timeouts(hooks: &mut Map<String, Value>, command: &str, timeout: u64) -> bool {
     let mut changed = false;
     for (event, _, state) in CLAUDE_HOOKS {
         let Some(Value::Array(entries)) = hooks.get_mut(event) else {
@@ -324,7 +337,7 @@ fn add_claude_hook_timeouts(hooks: &mut Map<String, Value>, command: &str) -> bo
         for hook in slots {
             if hook.get("command").and_then(Value::as_str) == Some(generated.as_str()) && !hook.contains_key("timeout")
             {
-                hook.insert("timeout".to_owned(), Value::from(STATUS_HOOK_TIMEOUT_SECONDS));
+                hook.insert("timeout".to_owned(), Value::from(timeout));
                 changed = true;
             }
         }
@@ -640,12 +653,27 @@ fn migrate_claude_entries_to_adapter(hooks: &mut Map<String, Value>, form: HookF
             if written_by_earlier_installs(event) {
                 changed |= migrate_entry(entry, &generated, states, &target);
             }
-            if form == HookForm::Windows {
-                changed |= migrate_entry(entry, &posix_adapter, &[state], &target);
+            if form == HookForm::Windows && migrate_entry(entry, &posix_adapter, &[state], &target) {
+                raise_posix_status_timeout(entry, &target);
+                changed = true;
             }
         }
     }
     changed
+}
+
+/// Gives the hooks running `command` the PowerShell bound where they carry the POSIX installer's bound.
+fn raise_posix_status_timeout(entry: &mut Value, command: &str) {
+    let Some(Value::Array(hooks)) = entry.get_mut("hooks") else {
+        return;
+    };
+    for hook in hooks.iter_mut().filter_map(Value::as_object_mut) {
+        let generated = hook.get("command").and_then(Value::as_str) == Some(command)
+            && hook.get("timeout").and_then(Value::as_u64) == Some(STATUS_HOOK_TIMEOUT_SECONDS);
+        if generated {
+            hook.insert("timeout".to_owned(), Value::from(WINDOWS_STATUS_HOOK_TIMEOUT_SECONDS));
+        }
+    }
 }
 
 fn migrate_entry(entry: &mut Value, generated: &str, states: &[&str], replacement: &str) -> bool {

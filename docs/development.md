@@ -503,7 +503,8 @@ and how this build does it where the OS matters:
 - Agent status hooks (v0.45): a Claude Code background shell (`run_in_background`) keeps the session active, as a
   background subagent or workflow does; `NGTERM_CLAUDE_IGNORE_SHELLS=1`, exported in the shell that starts Claude
   Code, leaves shells out (both forms of the Claude adapter). Claude Code and Codex give each status hook the
-  installer generates 5 s (they otherwise wait 600 s on a stalled control socket); a reinstall adds the timeout to the
+  installer generates 5 s, and 10 s for the PowerShell form of the Claude adapter, whose cold `powershell.exe` start
+  takes 3 to 4 s (they otherwise wait 600 s on a stalled control socket); a reinstall adds the timeout to the
   Claude Code entries it generated, byte for byte, keeps a timeout the user set, and rewrites the Codex block. On
   Linux the adapters read hook payloads with python3, else jq, never a GNUstep `plutil`.
 
