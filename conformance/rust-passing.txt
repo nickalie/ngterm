@@ -347,6 +347,7 @@ tests/cli/test_socket_resolution.py::test_default_socket_without_a_state_dir
 tests/cli/test_socket_resolution.py::test_socket_option_wins_over_the_state_dir
 tests/cli/test_socket_resolution.py::test_state_dir_names_the_socket
 tests/cli/test_v045_cli.py::test_session_move_top_level_promotes_and_parent_nests_below_the_level
+tests/cli/test_v045_cli.py::test_session_paste_stdin_pastes_into_the_pane_its_token_names_below_the_level
 tests/protocol/test_addressing.py::test_a_request_runs_when_its_client_hangs_up_before_the_answer
 tests/protocol/test_addressing.py::test_active_and_omitted_targets_name_the_current_workspace
 tests/protocol/test_addressing.py::test_active_and_omitted_targets_name_the_selected_session
@@ -1241,6 +1242,14 @@ tests/protocol/test_session_info.py::test_info_validation[args6-session.info: in
 tests/protocol/test_session_info.py::test_info_validation[args7-session.info: info text must be one line]
 tests/protocol/test_session_info.py::test_info_validation[args8-session.info: info text contains a control character]
 tests/protocol/test_session_info.py::test_info_validation[args9-session.info: invalid info markdown; quote attribute values: ^[text](color: "green")]
+tests/protocol/test_session_paste_text.py::test_a_text_paste_is_framed_only_when_the_program_asked_and_cannot_close_the_frame_below_the_level[bracketed]
+tests/protocol/test_session_paste_text.py::test_a_text_paste_is_framed_only_when_the_program_asked_and_cannot_close_the_frame_below_the_level[plain]
+tests/protocol/test_session_paste_text.py::test_a_text_paste_reaches_the_split_and_the_scratch_by_pane_id_below_the_level
+tests/protocol/test_session_paste_text.py::test_a_text_paste_refuses_a_pane_it_cannot_reach_below_the_level[bad-pane]
+tests/protocol/test_session_paste_text.py::test_a_text_paste_refuses_a_pane_it_cannot_reach_below_the_level[no-scratch]
+tests/protocol/test_session_paste_text.py::test_a_text_paste_refuses_a_pane_it_cannot_reach_below_the_level[no-split]
+tests/protocol/test_session_paste_text.py::test_a_text_paste_refuses_a_pane_it_cannot_reach_below_the_level[nul]
+tests/protocol/test_session_paste_text.py::test_a_text_paste_refuses_an_unknown_session_below_the_level
 tests/protocol/test_session_text.py::test_a_missing_pane_is_refused[right-session has no split pane-session.text]
 tests/protocol/test_session_text.py::test_a_missing_pane_is_refused[right-session has no split pane-session.type]
 tests/protocol/test_session_text.py::test_a_missing_pane_is_refused[scratch-session has no scratch terminal-session.text]

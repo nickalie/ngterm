@@ -55,7 +55,8 @@ pub(crate) const PHYSICAL_WINDOW_COMMANDS: [Command; 35] = [
 
 /// The selection and clipboard commands of a pane, which upstream's server leaves out of `ServerCommandPolicy.served`
 /// (its "Mac selection and clipboard" group): they act on the selection and clipboard of the machine showing the pane.
-/// `session.paste.text` joins them as upstream's server refuses it too.
+/// `session.paste.text` is refused for another reason (upstream's "needs the daemon to report bracketed paste mode"):
+/// the server cannot tell whether to frame the paste.
 pub(crate) const UNSERVED_COMMANDS: [Command; 7] = [
     Command::Session(SessionCmd::Copy),
     Command::Session(SessionCmd::Paste),

@@ -521,6 +521,33 @@ fn paste_text_addresses_the_split_and_the_scratch_by_pane_id() {
     );
 }
 
+/// Upstream's `testAPrimaryIDWithNoPrimarySurfaceIsNotPastedIntoTheSplit`: the main pane's id refuses while its slot
+/// is empty, and a bare paste still goes into the promoted split.
+#[test]
+fn paste_text_by_the_primary_id_with_no_primary_terminal_is_not_pasted_into_the_split() {
+    let mut fixture = Fixture::new(1);
+    let id = fixture.sessions[0];
+    let target = wire(id);
+    let store = fixture.store_mut().unwrap();
+    store.set_split_visibility(id, true, None);
+    let right = FakeSurface::new("TOKEN-R");
+    let right_probe = right.probe();
+    let session = store.session_mut(id).unwrap();
+    session.split_surface.replace(Box::new(right));
+    let primary = wire(session.pane_identity);
+    assert_eq!(
+        fixture.session(
+            SessionCmd::PasteText,
+            Some(&target),
+            paste_text("by id", |a| a.pane_id = Some(primary))
+        ),
+        failure("session not realized")
+    );
+    let response = fixture.session(SessionCmd::PasteText, Some(&target), paste_text("bare", |_| {}));
+    assert_eq!(result(&response), json!({"id": target}));
+    assert_eq!(right_probe.pasted_text(), ["bare"]);
+}
+
 /// A pane with no terminal yet, a missing split or scratch, and a pane that takes no paste now each refuse, and
 /// nothing is pasted.
 #[test]

@@ -232,3 +232,9 @@ def test_session_move_top_level_promotes_and_parent_nests_a_top_level_session(cl
 test_session_move_top_level_promotes_and_parent_nests_below_the_level = ported_ahead(
     test_session_move_top_level_promotes_and_parent_nests_a_top_level_session
 )
+
+# -- ported ahead of the level: `session paste --stdin` below 0.45.0 (ported_ahead)
+
+test_session_paste_stdin_pastes_into_the_pane_its_token_names_below_the_level = ported_ahead(
+    test_session_paste_stdin_pastes_into_the_pane_its_token_names
+)

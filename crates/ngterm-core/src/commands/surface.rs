@@ -324,7 +324,7 @@ fn copy(core: &mut Core, target: Option<&str>, window: Option<&str>) -> Outcome 
 
 /// `session.selectall`: a libghostty binding action on the main pane (upstream's `surfaceBindingAction`).
 fn binding_action(core: &mut Core, target: Option<&str>, window: Option<&str>, action: &str) -> Outcome {
-    let (id, pane) = binding_pane(core, target, window, None)?;
+    let (id, pane) = binding_pane(core, target, window, None, false)?;
     let session = session_of(core, id)?;
     if !run_binding(session, pane, action) {
         return Err(not_realized());
@@ -333,16 +333,19 @@ fn binding_action(core: &mut Core, target: Option<&str>, window: Option<&str>, a
 }
 
 /// The session and pane a binding action or a paste acts on, the main one unless `pane` names another; refused for a
-/// covered pane, and a dormant one is woken.
+/// covered pane, and a dormant one is woken. A `--pane-id` that named the main pane keeps it even with no terminal
+/// (upstream's `matchedToken`), so the text never goes into a promoted split.
 fn binding_pane(
     core: &mut Core,
     target: Option<&str>,
     window: Option<&str>,
     pane: Option<StatusPane>,
+    matched_token: bool,
 ) -> Result<(Uuid, StatusPane), ControlError> {
     let (store, id) = session_store(core, target, window)?;
     let session = store.session_mut(id).ok_or_else(not_realized)?;
     let pane = match pane {
+        None | Some(StatusPane::Left) if matched_token => StatusPane::Left,
         None | Some(StatusPane::Left) => session.addressable_pane(),
         Some(pane) => existing_pane(session, pane)?,
     };
@@ -386,11 +389,13 @@ fn paste_text(core: &mut Core, target: Option<&str>, args: &Args) -> Outcome {
     let window = args.window.as_deref();
     let (store, id) = session_store(core, target, window)?;
     let session = store.session(id).ok_or_else(not_realized)?;
-    let pane = match session.pane_address(args.pane_id.as_deref(), pane) {
+    let pane_id = args.pane_id.as_deref();
+    let matched_token = pane_id.is_some_and(|token| session.pane_role_for_pane_id(token).is_some());
+    let pane = match session.pane_address(pane_id, pane) {
         PaneAddress::UnknownToken(token) => return Err(unknown_pane_id(&token)),
         PaneAddress::Pane(pane) => pane,
     };
-    let (id, pane) = binding_pane(core, target, window, pane)?;
+    let (id, pane) = binding_pane(core, target, window, pane, matched_token)?;
     session_of(core, id)?
         .pane_slot_mut(pane)
         .get_mut()
@@ -405,7 +410,7 @@ fn paste_text(core: &mut Core, target: Option<&str>, args: &Args) -> Outcome {
 pub(crate) fn begin_paste(core: &mut Core, request: &Request) -> Dispatched {
     let args = args_of(request);
     let started = parse_pane(args.pane.as_deref())
-        .and_then(|pane| binding_pane(core, request.target.as_deref(), args.window.as_deref(), pane))
+        .and_then(|pane| binding_pane(core, request.target.as_deref(), args.window.as_deref(), pane, false))
         .and_then(|(id, pane)| {
             let surface = session_of(core, id)?
                 .pane_slot_mut(pane)

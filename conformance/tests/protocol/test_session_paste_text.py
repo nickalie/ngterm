@@ -5,8 +5,7 @@ The module shares one instance; every test closes the sessions it opens."""
 
 import pytest
 from agterm_conformance.match import assert_error, assert_ok, find_session
-
-pytestmark = pytest.mark.since("0.45.0")
+from agterm_conformance.ported_ahead import ported_ahead
 
 # `stty raw -echo` keeps the pty from echoing or translating, and `cat -v` shows what the program read: ESC as `^[`,
 # CR as `^M`. The marker is split in the typed line, so only the program's output matches it.
@@ -35,6 +34,7 @@ def _pane_id(ctl, sid, kind):
     return surface["paneID"]
 
 
+@pytest.mark.since("0.45.0")
 @pytest.mark.requires("posix-shell", reason="the reader is /bin/sh input")
 @pytest.mark.covers("session.paste.text", "field:result.id")
 @pytest.mark.parametrize(
@@ -52,6 +52,7 @@ def test_a_text_paste_is_framed_only_when_the_program_asked_and_cannot_close_the
     ctl.wait_text(fresh, shown)
 
 
+@pytest.mark.since("0.45.0")
 @pytest.mark.covers("session.paste.text", "field:tree.session.surfaces")
 def test_a_text_paste_reaches_the_split_and_the_scratch_by_pane_id(ctl, fresh):
     assert_ok(ctl.request("session.split", fresh, mode="on"))
@@ -69,6 +70,7 @@ def test_a_text_paste_reaches_the_split_and_the_scratch_by_pane_id(ctl, fresh):
     ctl.wait_text(fresh, marker, pane="right")
 
 
+@pytest.mark.since("0.45.0")
 @pytest.mark.covers("session.paste.text")
 @pytest.mark.parametrize(
     ("args", "error"),
@@ -84,6 +86,23 @@ def test_a_text_paste_refuses_a_pane_it_cannot_reach(ctl, fresh, args, error):
     assert_error(ctl.request("session.paste.text", fresh, **args), error)
 
 
+@pytest.mark.since("0.45.0")
 @pytest.mark.covers("session.paste.text")
 def test_a_text_paste_refuses_an_unknown_session(ctl):
     assert_error(ctl.request("session.paste.text", "zzz", text="a"), "no such session: zzz")
+
+
+# -- ported ahead of the level: `session.paste.text` below 0.45.0 (ported_ahead)
+
+test_a_text_paste_is_framed_only_when_the_program_asked_and_cannot_close_the_frame_below_the_level = ported_ahead(
+    test_a_text_paste_is_framed_only_when_the_program_asked_and_cannot_close_the_frame
+)
+test_a_text_paste_reaches_the_split_and_the_scratch_by_pane_id_below_the_level = ported_ahead(
+    test_a_text_paste_reaches_the_split_and_the_scratch_by_pane_id
+)
+test_a_text_paste_refuses_a_pane_it_cannot_reach_below_the_level = ported_ahead(
+    test_a_text_paste_refuses_a_pane_it_cannot_reach
+)
+test_a_text_paste_refuses_an_unknown_session_below_the_level = ported_ahead(
+    test_a_text_paste_refuses_an_unknown_session
+)
