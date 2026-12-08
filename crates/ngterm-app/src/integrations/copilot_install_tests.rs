@@ -188,18 +188,22 @@ fn a_merge_refuses_a_file_that_is_not_a_json_object() {
 
 #[test]
 fn copilot_home_resolves_like_codex_home() {
-    let cases: [(Option<&str>, &str, Option<&str>); 5] = [
-        (None, "/w", None),
-        (Some(""), "/w", None),
-        (Some("/opt/copilot/"), "/w", Some("/opt/copilot")),
-        (Some("cfg/../copilot"), "/w", Some("/w/copilot")),
-        (Some("copilot"), "relative", None),
+    let cwd = std::env::current_dir().unwrap();
+    let root = cwd.join("opt").join("copilot");
+    let trailing = format!("{}{}", root.display(), std::path::MAIN_SEPARATOR);
+    let cases: [(Option<&str>, &Path, Option<PathBuf>); 5] = [
+        (None, &cwd, None),
+        (Some(""), &cwd, None),
+        (Some(&trailing), &cwd, Some(root.clone())),
+        (Some("cfg/../copilot"), &cwd, Some(cwd.join("copilot"))),
+        (Some("copilot"), Path::new("relative"), None),
     ];
     for (value, working_directory, expected) in cases {
         assert_eq!(
-            config::copilot_home(value, Some(Path::new(working_directory))),
-            expected.map(PathBuf::from),
-            "{value:?} in {working_directory}"
+            config::copilot_home(value, Some(working_directory)),
+            expected,
+            "{value:?} in {}",
+            working_directory.display()
         );
     }
 }
@@ -292,7 +296,10 @@ fn the_login_shell_copilot_home_reaches_the_hooks_file_and_the_alert() {
             assert_eq!(outcome.copilot, CopilotResult::Installed);
             assert!(
                 home.read("custom copilot/hooks/ngterm-status.json")
-                    .contains(config::COPILOT_WRAPPER_NAME)
+                    .contains(match HookForm::HOST {
+                        HookForm::Posix => config::COPILOT_WRAPPER_NAME,
+                        HookForm::Windows => config::WINDOWS_COPILOT_WRAPPER_NAME,
+                    })
             );
             assert!(outcome.text().contains(&format!(
                 "Copilot CLI hooks installed to {shown}/hooks/ngterm-status.json"
