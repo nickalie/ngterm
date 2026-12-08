@@ -238,3 +238,7 @@ test_session_move_top_level_promotes_and_parent_nests_below_the_level = ported_a
 test_session_paste_stdin_pastes_into_the_pane_its_token_names_below_the_level = ported_ahead(
     test_session_paste_stdin_pastes_into_the_pane_its_token_names
 )
+
+# -- ported ahead of the level: `session overlay files|expand` below 0.43.0 (ported_ahead)
+
+test_the_page_steps_refuse_before_sending_below_the_level = ported_ahead(test_the_page_steps_refuse_before_sending)

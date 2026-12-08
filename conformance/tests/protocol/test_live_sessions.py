@@ -2717,8 +2717,8 @@ def test_a_presenters_typing_clears_the_origins_status_by_the_origins_status_res
         adapter.stop(instance)
 
 
-# -- ported ahead of the level: the live scratch, the pinned kill, the lead reclaim and the presenter cases below
-# 0.43.0 and 0.44.0 (ported_ahead), which reach the core on Windows too
+# -- ported ahead of the level: the live scratch, the pinned kill, the lead reclaim, the presenter cases and the JSON
+# Lines click below 0.43.0 and 0.44.0 (ported_ahead), which reach the core on Windows too
 
 test_a_live_scratch_runs_in_a_claimed_daemon_of_its_own_below_the_level = ported_ahead(
     test_a_live_scratch_runs_in_a_claimed_daemon_of_its_own
@@ -2743,4 +2743,7 @@ test_the_presenter_leaving_tells_the_mirrors_that_list_it_the_role_is_vacant_bel
 )
 test_a_presenters_typing_clears_the_origins_status_by_the_origins_status_reset_below_the_level = ported_ahead(
     test_a_presenters_typing_clears_the_origins_status_by_the_origins_status_reset
+)
+test_a_forwarded_click_on_a_json_lines_file_opens_a_text_page_below_the_level = ported_ahead(
+    test_a_forwarded_click_on_a_json_lines_file_opens_a_text_page
 )

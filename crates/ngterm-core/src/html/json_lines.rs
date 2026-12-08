@@ -124,8 +124,8 @@ fn is_space(byte: u8) -> bool {
     matches!(byte, b' ' | b'\t' | b'\n' | b'\r')
 }
 
-/// Whether `bytes` hold exactly one JSON value, surrounded by whitespace at most. It walks with its own stack, so a
-/// record nested deeper than a recursive parser allows is still laid out, as upstream's `JSONSerialization` does.
+/// Whether `bytes` hold exactly one JSON value, surrounded by whitespace at most. It walks with its own stack and sets
+/// no depth limit, unlike upstream's `JSONSerialization`, which keeps a line nested past 512 levels as written.
 fn is_json(bytes: &[u8]) -> bool {
     json_end(bytes).is_some_and(|end| skip_space(bytes, end) == bytes.len())
 }
