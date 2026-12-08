@@ -1,10 +1,11 @@
 //! The web processes `WebKit` keeps with no page of the engine's, ended with the engine: a spare it prewarmed for the
 //! next page (it turns prewarming on by itself once a page swapped processes on a cross-site navigation) and one it
-//! parked in its process cache once that page closed (`WebKitWebContext` enables the cache). No API names them, so
-//! they are found among this process's descendants (`WebKit`'s UI process is this one, the app's or the worker's) by
-//! the name of `WebKit`'s web process. Left to notice the UI process go, they would take the exit that does not end
-//! cleanly for an open page's web process ([`super::page::Page::end_web_process`]). The network process is not one
-//! of them: it ends on its own, flushing the stores first.
+//! parked in its process cache once a page swapped away from it (`WebKitWebContext` enables the cache; a closed
+//! page's own process ends with the page). No API names them, so they are found among this process's descendants
+//! (`WebKit`'s UI process is this one, the app's or the worker's) by the name of `WebKit`'s web process. Left to notice
+//! the UI process go, they would take the exit that does not end cleanly for a page's web process
+//! ([`super::page::Page::end_web_process`]). The network process is not one of them: it ends on its own, flushing the
+//! stores first.
 
 use std::collections::HashMap;
 
@@ -21,7 +22,7 @@ pub(super) fn end() {
 }
 
 /// The processes named [`WEB_PROCESS`] among the descendants of `root`.
-fn web_processes_under(root: u32) -> Vec<u32> {
+pub(super) fn web_processes_under(root: u32) -> Vec<u32> {
     let processes = processes();
     processes
         .iter()

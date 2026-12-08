@@ -128,7 +128,6 @@ fn native_page() {
     page.terminated(Termination::TerminatedByApi);
     page.web_view.emit_by_name::<()>("close", &[]);
     assert!(received.is_empty());
-    page.end_web_process();
 }
 
 fn native_appearance(page: &Rc<Page>) {
@@ -404,4 +403,103 @@ fn native_permission(page: &Page) {
     assert_eq!(*request.imp().decisions.borrow(), ["deny"]);
     assert!(!later.get(), "a refused request goes no further");
     page.web_view.disconnect(spy);
+}
+
+/// Upstream's `WKWebView` ends a closed page's web content; `WebKit` alone would only close the connection of a busy
+/// page's web process, which a main thread that spins in a script never sees.
+#[test]
+fn a_closed_busy_page_ends_its_web_process_and_an_open_page_keeps_its_own() {
+    crate::tests::isolated(
+        "engine::page::tests::a_closed_busy_page_ends_its_web_process_and_an_open_page_keeps_its_own",
+        closed_busy_page,
+    );
+}
+
+fn closed_busy_page() {
+    let (host, events) = crate::Host::start(crate::HostConfig {
+        frames: crate::FrameMode::Shm,
+        schemes: Vec::new(),
+    })
+    .unwrap();
+    let session = host.create_session(crate::SessionSpec::Ephemeral);
+    let open = titled_page(
+        &host,
+        &events,
+        session,
+        "<script>document.title = 'open';</script>",
+        "open",
+    );
+    let open_processes = live_web_processes();
+    assert!(!open_processes.is_empty(), "the open page has no web process");
+    let busy = titled_page(
+        &host,
+        &events,
+        session,
+        "<script>document.title = 'busy'; setTimeout(() => { for (;;) {} }, 0);</script>",
+        "busy",
+    );
+    let busy_processes: Vec<u32> = live_web_processes()
+        .into_iter()
+        .filter(|pid| !open_processes.contains(pid))
+        .collect();
+    assert!(
+        !busy_processes.is_empty(),
+        "the busy page has no web process of its own"
+    );
+    host.close_view(busy);
+    let deadline = std::time::Instant::now() + std::time::Duration::from_secs(5);
+    while live_web_processes().iter().any(|pid| busy_processes.contains(pid)) {
+        assert!(
+            std::time::Instant::now() < deadline,
+            "the closed busy page's web process {busy_processes:?} still runs"
+        );
+        std::thread::sleep(std::time::Duration::from_millis(50));
+    }
+    let live = live_web_processes();
+    assert!(
+        open_processes.iter().all(|pid| live.contains(pid)),
+        "the open page lost its web process"
+    );
+    let answer = host
+        .evaluate(open, "document.title".to_owned(), None)
+        .recv_blocking()
+        .unwrap();
+    assert_eq!(answer.unwrap().as_deref(), Some("\"open\""));
+    host.shutdown();
+}
+
+fn titled_page(
+    host: &crate::Host,
+    events: &async_channel::Receiver<Event>,
+    session: crate::SessionId,
+    html: &str,
+    title: &str,
+) -> ViewId {
+    let view = host.create_view(ViewSpec { session, ..spec() });
+    host.load(
+        view,
+        Load::Html {
+            html: html.to_owned(),
+            base_uri: None,
+        },
+    );
+    wait_event(host, events, |event| match event {
+        Event::Page { view: id, page } if id == view && page.title.as_deref() == Some(title) => Some(()),
+        _ => None,
+    });
+    view
+}
+
+/// The web processes under this process that have not exited (a killed one may linger a moment as a zombie).
+fn live_web_processes() -> Vec<u32> {
+    super::super::spares::web_processes_under(std::process::id())
+        .into_iter()
+        .filter(|pid| {
+            std::fs::read_to_string(format!("/proc/{pid}/stat")).is_ok_and(|stat| {
+                stat.rfind(')')
+                    .and_then(|close| stat.get(close + 2..close + 3))
+                    .is_some_and(|state| state != "Z" && state != "X")
+            })
+        })
+        .collect()
 }

@@ -290,7 +290,8 @@ impl Page {
         });
     }
 
-    /// Ends the page: no more events, its handlers and load go, its view stops sending frames.
+    /// Ends the page: no more events, its handlers and load go, its view stops sending frames, and its web process
+    /// ends ([`Page::end_web_process`]).
     pub(crate) fn close(&self) {
         self.closed.set(true);
         for handler in &self.handlers {
@@ -298,12 +299,15 @@ impl Page {
         }
         self.web_view.stop_loading();
         self.view.detach();
+        self.end_web_process();
     }
 
-    /// Ends the web process of the closed page at once (the engine's stop), so it never outlives the engine's
-    /// process. Left to itself it would end only once its main thread saw the UI process go, and that path does not
-    /// end cleanly: `WebKit`'s `GLib` ports stop the web process's main loop there for a normal exit, a main thread
-    /// that never gets back to it (a page spinning in a script) has the process abort with a core dump 10 s on
+    /// Ends the web process of the closed page at once, as upstream's `WKWebView` ends a closed page's web content.
+    /// Each page has a web process of its own (no page is a related view of another), so no open page loses its
+    /// process. Left to `WebKit`, a page-less web process only has its connection closed, which a main thread that
+    /// spins in a script never sees: it ran on at full CPU until the app quit. When the UI process goes, that path
+    /// does not end cleanly either: `WebKit`'s `GLib` ports stop the web process's main loop there for a normal exit,
+    /// a main thread that never gets back to it has the process abort with a core dump 10 s on
     /// (`crashAfter10Seconds` in `Source/WebKit/WebProcess/WebProcess.cpp` at `wpewebkit-2.54.1`), long after the app
     /// is gone, and now and then even an idle page's process aborts on a release assertion of its own on the way
     /// (`WTF::releaseAssertIsCurrent`, `Source/WTF/wtf/RunLoop.h`). Ended through `WebKit`
@@ -311,7 +315,7 @@ impl Page {
     /// nothing; what it held that lasts (cookies, storage) lives in the network process, which ends on its own. macOS's
     /// `WebKit` ends its web processes as abruptly when the UI process goes (`callExit`, an `_exit` off the main
     /// thread).
-    pub(crate) fn end_web_process(&self) {
+    fn end_web_process(&self) {
         self.web_view.terminate_web_process();
     }
 
