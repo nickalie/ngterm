@@ -845,9 +845,13 @@ impl Page {
 
     /// One of the web view's reports.
     pub fn report(&self, report: Report, cx: &mut App) {
-        if self.overtaken(&report) {
-            return;
+        if !self.overtaken(&report) {
+            self.take_report(report, cx);
         }
+    }
+
+    /// A report no newer load overtook.
+    fn take_report(&self, report: Report, cx: &mut App) {
         match report {
             #[cfg(target_os = "macos")]
             Report::Started => {

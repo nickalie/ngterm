@@ -325,12 +325,12 @@ fn an_image_pages_picture_is_served_once_through_the_replica_protocol() {
     let source = overlay(HtmlSource::Image {
         path: "image.png".to_owned(),
     });
-    let driven = driven(&source);
-    let page = Rc::clone(&driven.page);
+    let image = driven(&source);
+    let page = Rc::clone(&image.page);
     assert!(page.serves_picture());
     let generation = page.document_generation.next();
     page.document_loaded(generation, Ok(picture(9)));
-    assert_eq!(driven.view.take(), [Call::Load(scheme::text_address(page.id()))]);
+    assert_eq!(image.view.take(), [Call::Load(scheme::text_address(page.id()))]);
     let html = page.text().lock().unwrap().clone().unwrap();
     let path = format!("/image/{generation}");
     let app = ngterm_core::html::replica_url(page.id(), &path).unwrap();
