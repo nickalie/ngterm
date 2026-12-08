@@ -138,17 +138,6 @@ pub(super) struct Picture {
     pub bytes: Vec<u8>,
 }
 
-impl Built {
-    /// The document alone, a picture embedded as a data URI (the tests' view of a read).
-    #[cfg(test)]
-    pub(super) fn into_html(self) -> String {
-        match self {
-            Self::Html(html) => html,
-            Self::Picture(picture) => ngterm_core::html::image_page::html(&picture.bytes, &picture.mime_type),
-        }
-    }
-}
-
 /// Reads an image, Markdown or clicked HTML page's document on a worker, never through the web engine's file or network
 /// permissions; an image page's picture comes back as its checked bytes.
 pub(super) fn read_page(source: &HtmlSource) -> Result<Built, String> {
@@ -175,12 +164,6 @@ pub(super) fn read_page(source: &HtmlSource) -> Result<Built, String> {
         // a text page's documents are its bridge's (`text_page`), which carry the model's search
         _ => unreachable!("only image, markdown and document sources are read through bounded probes"),
     }
-}
-
-/// [`read_page`]'s document, a picture embedded in it.
-#[cfg(test)]
-pub(super) fn read(source: &HtmlSource) -> Result<String, String> {
-    read_page(source).map(Built::into_html)
 }
 
 /// Why a link page's source refuses a read: the file is not Markdown inside the page's folder once its symlinks are
@@ -233,12 +216,6 @@ pub(super) fn build_replica_page(
             ngterm_app::documents::document_from_bytes(bytes, path, document_page_builder()).map(Built::Html)
         }
     }
-}
-
-/// [`build_replica_page`]'s document, a picture embedded in it.
-#[cfg(test)]
-pub(super) fn build_replica(path: &str, content: ReplicaContent, read: &mut OriginRead<'_>) -> Result<String, String> {
-    build_replica_page(path, content, read).map(Built::into_html)
 }
 
 /// The document a Markdown link page shown here for another machine shows for `requested`, a file there its page scheme
@@ -409,9 +386,9 @@ mod tests {
         }));
     }
 
-    /// A picture read for a page is its checked bytes; the native pages embed it in their document.
+    /// A picture read for a page is its checked bytes, which its page serves through the page scheme.
     #[test]
-    fn an_image_source_reads_its_picture_and_embeds_it_only_on_request() {
+    fn an_image_source_reads_its_picture_as_checked_bytes() {
         let dir = tempfile::tempdir().unwrap();
         let path = dir.path().join("a.png");
         std::fs::write(&path, png(2)).unwrap();
@@ -421,18 +398,19 @@ mod tests {
         let Ok(Built::Picture(checked)) = read_page(&source) else {
             panic!("not a picture")
         };
-        assert_eq!(
-            (checked.mime_type.as_str(), checked.bytes.clone()),
-            ("image/png", png(2))
-        );
-        let embedded = Built::Picture(checked).into_html();
-        assert!(embedded.contains("src=\"data:image/png;base64,"), "{embedded}");
-        assert!(read(&source).unwrap().contains("data:image/png;base64,"));
+        assert_eq!((checked.mime_type.as_str(), checked.bytes), ("image/png", png(2)));
         std::fs::write(&path, b"not a picture").unwrap();
         assert_eq!(
             read_page(&source).unwrap_err(),
             format!("not a png, jpg, gif or webp image: {}", path.display())
         );
+    }
+
+    fn document(built: Built) -> String {
+        let Built::Html(html) = built else {
+            panic!("a picture, not a document")
+        };
+        html
     }
 
     fn png(width: u32) -> Vec<u8> {
@@ -480,11 +458,12 @@ mod tests {
         let (doc, shot) = (os("/o/docs/doc.md"), os("/o/docs/shot.png"));
         let markdown = b"# Remote\n\n![s](shot.png) ![x](../outside.png)\n".to_vec();
         let mut asked = Vec::new();
-        let html = build_replica(
+        let html = build_replica_page(
             &doc,
             ReplicaContent::Markdown,
             &mut origin(vec![(doc.clone(), markdown), (shot.clone(), png(40))], &mut asked),
         )
+        .map(document)
         .unwrap();
         assert_eq!(
             asked,
@@ -536,11 +515,12 @@ mod tests {
             Err(format!("not a linked markdown file: {guide}"))
         );
         let mut plain_asked = Vec::new();
-        let plain = build_replica(
+        let plain = build_replica_page(
             &guide,
             ReplicaContent::Markdown,
             &mut origin(vec![(guide.clone(), b"[b](b.md)".to_vec())], &mut plain_asked),
         )
+        .map(document)
         .unwrap();
         assert!(!plain.contains("data-links"), "{plain}");
     }
@@ -553,13 +533,8 @@ mod tests {
         let path = os("/o/a");
         let build = |content, bytes: Vec<u8>| {
             let mut asked = Vec::new();
-            build_replica(&path, content, &mut origin(vec![(path.clone(), bytes)], &mut asked))
+            build_replica_page(&path, content, &mut origin(vec![(path.clone(), bytes)], &mut asked))
         };
-        let image = build(ReplicaContent::Image { width: 3, height: 1 }, png(3)).unwrap();
-        assert!(
-            image.contains("<img") && image.contains("data:image/png;base64,"),
-            "{image}"
-        );
         let mut asked = Vec::new();
         let picture = build_replica_page(
             &path,
@@ -578,12 +553,14 @@ mod tests {
             build(ReplicaContent::Image { width: 1, height: 1 }, b"<svg/>".to_vec()).unwrap_err(),
             format!("not a png, jpg, gif or webp image: {path}")
         );
-        let document = build(ReplicaContent::Document, b"<p>review</p>".to_vec()).unwrap();
-        assert!(document.contains(document_page::POLICY), "{document}");
+        let page = build(ReplicaContent::Document, b"<p>review</p>".to_vec())
+            .map(document)
+            .unwrap();
+        assert!(page.contains(document_page::POLICY), "{page}");
         let mut refused =
             |_: &str, _: usize, _: ContentFailures| Err("file is too large for the page: /o/a".to_owned());
         assert_eq!(
-            build_replica(&path, ReplicaContent::Document, &mut refused).unwrap_err(),
+            build_replica_page(&path, ReplicaContent::Document, &mut refused).unwrap_err(),
             "file is too large for the page: /o/a"
         );
         for content in [ReplicaContent::Html, ReplicaContent::Text { line: None }] {
@@ -610,7 +587,7 @@ mod tests {
         let source = HtmlSource::Document {
             path: path.to_string_lossy().into_owned(),
         };
-        let html = read(&source).unwrap();
+        let html = read_page(&source).map(document).unwrap();
         assert!(
             html.starts_with(&format!("<!doctype html>{}", document_page::POLICY)),
             "{html}"
@@ -622,7 +599,7 @@ mod tests {
             path: dir.path().join("missing.html").to_string_lossy().into_owned(),
         };
         assert_eq!(
-            read(&missing).unwrap_err(),
+            read_page(&missing).unwrap_err(),
             format!("unreadable html file: {}", dir.path().join("missing.html").display())
         );
     }
@@ -664,6 +641,6 @@ mod tests {
         }
         assert!(read_linked(&at("sub/missing.md"), &grant).is_err());
         let plain = HtmlSource::Markdown { path: readme };
-        assert!(!read(&plain).unwrap().contains("data-links"));
+        assert!(!read_page(&plain).map(document).unwrap().contains("data-links"));
     }
 }

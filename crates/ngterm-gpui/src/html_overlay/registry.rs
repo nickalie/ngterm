@@ -201,8 +201,8 @@ pub(super) fn read_document(id: Uuid, generation: u64, source: HtmlSource) {
     });
 }
 
-/// Builds content replica `id`'s document on a worker (`documents::build_replica`), its origin's files read through the
-/// replica link on the main thread, each read waited for there; the document lands as a local page's does.
+/// Builds content replica `id`'s document on a worker (`documents::build_replica_page`), its origin's files read
+/// through the replica link on the main thread, each read waited for there; the document lands as a local page's does.
 pub(super) fn read_replica_document(id: Uuid, generation: u64, path: String, content: ReplicaContent) {
     let (Some(documents), Some(reads)) = with(|registry| (registry.documents.clone(), registry.replica_reads.clone()))
     else {

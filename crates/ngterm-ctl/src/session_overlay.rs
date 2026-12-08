@@ -279,14 +279,14 @@ pub struct Open {
     options: ClientOptions,
 }
 
-/// A well-formed `--url` whose host is not one of the exact loopback hosts (upstream checks the host only for a URL
-/// `HtmlSource.webURL` accepts, leaving a malformed one for the server to name).
 /// Whether `path` is a whole `/dev/fd/<n>` path, as a shell's process substitution passes it.
 fn is_descriptor_path(path: &str) -> bool {
     path.strip_prefix("/dev/fd/")
         .is_some_and(|number| !number.is_empty() && number.bytes().all(|byte| byte.is_ascii_digit()))
 }
 
+/// A well-formed `--url` whose host is not one of the exact loopback hosts (upstream checks the host only for a URL
+/// `HtmlSource.webURL` accepts, leaving a malformed one for the server to name).
 fn names_another_host(url: &str) -> bool {
     html::web_url(url).is_some() && !html::is_loopback(url)
 }
