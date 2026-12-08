@@ -526,6 +526,19 @@ const RELATIVE: &str = concat!(
     r"printf '\033[3;3H\033[38;5;1;58;5;1m\364\216\273\256\314\215\314\205\364\216\273\256\033[0m'; exec sleep 5",
 );
 
+/// The viewport rows of the placeholder runs that draw image 1, the root of the chain.
+fn root_rows(kitty: &KittyView) -> Vec<i32> {
+    let mut rows: Vec<i32> = kitty
+        .placements
+        .iter()
+        .filter(|placement| placement.image.id == 1)
+        .map(|placement| placement.rect.row)
+        .collect();
+    rows.sort_unstable();
+    rows.dedup();
+    rows
+}
+
 #[gpui_kit::test]
 #[cfg_attr(windows, ignore = "drives its pane with a POSIX sh script")]
 fn relative_placements_chained_to_a_virtual_placement_land_at_its_cells(cx: &mut TestAppContext) {
@@ -534,7 +547,13 @@ fn relative_placements_chained_to_a_virtual_placement_land_at_its_cells(cx: &mut
     let (view, cx) = cx.add_window_view(|_, cx| TerminalView::new(&terminal, ViewRole::Owner, cx));
     cx.simulate_scale_factor_change(1.0);
     cx.simulate_resize(size(px(320.), px(200.)));
-    settle(cx, |cx| drawn(&view, cx).len() == 3);
+    // the root's origin moves left when its second run arrives, so the chain is final only once both runs are drawn
+    settle(cx, |cx| {
+        drawn(&view, cx).len() == 3
+            && view.read_with(cx, |view, _| {
+                view.painted().is_some_and(|frame| root_rows(&frame.kitty) == [1, 2])
+            })
+    });
     let shared = terminal.read_with(cx, |terminal, _| Rc::clone(terminal.shared()));
     let laid = shared.laid.get().expect("laid out");
     let (cell_width, cell_height) = (laid.grid.cell_width, laid.grid.cell_height);
