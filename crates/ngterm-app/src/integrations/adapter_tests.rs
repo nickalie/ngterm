@@ -1620,9 +1620,13 @@ fn status_adapter_under(script: &str, action: &str, payload: &str) -> String {
 
 /// On Linux the Copilot adapter reads its payload with python3 before jq, as the Claude and Codex adapters do: a
 /// subagent's `agentStop` and a `copilot -p` run's end report nothing with no working jq.
-#[cfg(unix)]
+#[cfg(target_os = "linux")]
 #[test]
 fn the_copilot_adapter_reads_its_payload_without_jq() {
+    if !std::env::split_paths(&std::env::var_os("PATH").unwrap()).any(|dir| dir.join("python3").is_file()) {
+        eprintln!("SKIPPED: python3 is not installed");
+        return;
+    }
     let adapter = "ngterm-copilot-status.sh";
     assert_eq!(status_adapter_under(adapter, "stop", r#"{"agentId":"a1"}"#), "");
     assert_eq!(status_adapter_under(adapter, "end", r#"{"reason":"complete"}"#), "");

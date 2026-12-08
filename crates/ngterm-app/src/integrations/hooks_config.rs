@@ -206,7 +206,7 @@ const CLAUDE_MAIL_HOOKS: [(&str, &str, bool); 3] = [
 /// `Stop`; until then mail waits for the agent's next tool or turn end.
 const MAIL_WAIT_TIMEOUT_SECONDS: u64 = 86_400;
 
-/// The seconds Claude Code and Codex give one generated status hook before they cancel it (upstream's
+/// The seconds Claude Code's POSIX form and Codex give one generated status hook before they cancel it (upstream's
 /// `statusHookTimeout`); the agent's step goes ahead either way. Without it both wait 600 s on a stalled control socket.
 pub const STATUS_HOOK_TIMEOUT_SECONDS: u64 = 5;
 
