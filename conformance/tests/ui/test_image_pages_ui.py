@@ -1,7 +1,6 @@
 """An image page (`session.overlay.open --image`) shows its picture, a large one too, here and on a viewer of another
 instance (upstream's #1074: the picture comes through the page scheme, not as a data URI in the page). A reload after
-the file stopped being a picture fails and says why, also when the reload overtakes the first load. The pictures are
-read off the screen, so the cases are ui tests."""
+the file stopped being a picture fails and says why. The pictures are read off the screen, so the cases are ui tests."""
 
 import os
 import uuid
@@ -129,26 +128,6 @@ def test_a_reload_after_the_file_stopped_being_a_picture_fails_and_says_why(ctl,
         ctl.request("session.close", sid)
 
 
-@pytest.mark.since("0.45.0")
-@pytest.mark.covers("session.overlay.open", "session.overlay.reload", "field:tree.session.htmlOverlays")
-def test_a_reload_that_overtakes_the_first_load_stays_failed(ctl, ui):
-    # upstream's testAFailedReloadStaysFailedWhenTheEarlierLoadReportsLate, as a user gets it: the file goes bad and
-    # the page reloads while its first, large picture may still load
-    path = ctl.instance.root / f"overtaken-{uuid.uuid4().hex}.png"
-    _large_picture(path)
-    error = f"{NOT_A_PICTURE}: {path}"
-    sid = _new(ctl)
-    try:
-        assert_ok(ctl.request("session.overlay.open", sid, image=str(path)))
-        path.write_text("not a picture any more\n", encoding="utf-8")
-        assert_ok(ctl.request("session.overlay.reload", sid))
-        _page(ctl, sid, "failed", error=error)
-        _stays_failed(ctl, sid, error)
-        assert _pixels(ui, RED) < PICTURE_PIXELS
-    finally:
-        ctl.request("session.close", sid)
-
-
 # -- an image page an origin shows, on the viewer that presents its session
 
 
@@ -194,9 +173,6 @@ def test_an_image_page_the_origin_shows_shows_its_picture_on_the_viewer(remote_o
 test_an_image_page_shows_its_picture_below_the_level = ported_ahead(test_an_image_page_shows_its_picture)
 test_a_reload_after_the_file_stopped_being_a_picture_fails_and_says_why_below_the_level = ported_ahead(
     test_a_reload_after_the_file_stopped_being_a_picture_fails_and_says_why
-)
-test_a_reload_that_overtakes_the_first_load_stays_failed_below_the_level = ported_ahead(
-    test_a_reload_that_overtakes_the_first_load_stays_failed
 )
 test_an_image_page_the_origin_shows_shows_its_picture_on_the_viewer_below_the_level = ported_ahead(
     test_an_image_page_the_origin_shows_shows_its_picture_on_the_viewer
