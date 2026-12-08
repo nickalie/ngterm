@@ -2019,6 +2019,7 @@ mod tests {
             }),
             remote: false,
             legacy_keys: false,
+            mirror: false,
         };
         let pane_env = vec![
             ("NGTERM_PANE_ID".to_owned(), "P".to_owned()),
