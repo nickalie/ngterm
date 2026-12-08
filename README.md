@@ -20,9 +20,9 @@ computer or your phone.
 
 ## What you get
 
-**See who needs you.** Claude Code, Codex, Pi, Oh My Pi, OpenCode and Antigravity CLI (`agy`) report whether they are working, blocked or
-done, right on their row in the sidebar. Jump straight to the one that needs you, or watch several sessions at once in
-the dashboard.
+**See who needs you.** Claude Code, Codex, Pi, Oh My Pi, OpenCode, Antigravity CLI (`agy`) and GitHub Copilot CLI
+report whether they are working, blocked or done, right on their row in the sidebar. Jump straight to the one that
+needs you, or watch several sessions at once in the dashboard.
 
 **Sessions that outlive the app.** With Live sessions on, you can quit, update or relaunch ngterm while your programs
 keep running, including an agent in the middle of a task. The next launch brings them back as they were. Works with
@@ -106,6 +106,8 @@ download, see [release signing](docs/release-signing.md).
    Its hook goes to `~/.omp/agent/extensions/ngterm-status.ts` and its skill to `~/.omp/agent/skills/ngterm`.
    **Antigravity CLI** (`agy`) is the same: start it once, so that `~/.gemini/config` exists, then install the hooks
    and restart it.
+   **GitHub Copilot CLI** (`copilot`) too: start it once, so that `~/.copilot` (or your `COPILOT_HOME`) exists, then
+   install the hooks and restart it.
 3. **Turn on Live sessions.** Set **Settings ▸ General ▸ Restore sessions** to **Live sessions**, then restart ngterm.
 4. **Want `ngtermctl` outside ngterm?** It already works in ngterm's own terminals, and Linux packages and the Windows
    installer put it on your `PATH`. Everywhere else, choose **Help ▸ Install Command Line Tool…**.

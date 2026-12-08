@@ -515,6 +515,15 @@ and how this build does it where the OS matters:
   background work would keep active. agy has no hook for an approval prompt or for its exit, so an approval shows
   as active, and an agy that quits while background work holds the session leaves it active until Esc, Ctrl-C or
   a status clear.
+- GitHub Copilot CLI status hooks (v0.45): when the Copilot root exists (`COPILOT_HOME`, from the process or the
+  login-shell probe, else `~/.copilot`; a missing `COPILOT_HOME` gets no fallback), the installer writes the hooks
+  file `hooks/ngterm-status.json` there (upstream's name is `agterm-status.json`). It rewrites that file only while
+  each hook in it runs the adapter with one action. An unchanged copy of the cookbook recipe's
+  `hooks/copilot-status-hooks.json` that calls ngterm's status wrapper moves to `.bak`; a changed one stays and is
+  reported. On Windows the file's commands are `powershell` ones that start `ngterm-copilot-status.ps1` with the 10 s
+  timeout of the PowerShell form, and `agent-owner.ps1` counts `copilot`
+  (`build/patches/agent-status/0016-copilot-windows.patch`). As upstream, a Copilot question (`elicitation_dialog`)
+  is not mapped, so it shows as active.
 
 ## Prerequisites
 

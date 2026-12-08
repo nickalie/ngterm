@@ -40,6 +40,10 @@ pub const WINDOWS_MAIL_WRAPPER_NAME: &str = "ngterm-agent-mail.ps1";
 pub const AGY_WRAPPER_NAME: &str = "ngterm-agy-status.sh";
 pub const WINDOWS_AGY_WRAPPER_NAME: &str = "ngterm-agy-status.ps1";
 
+/// The GitHub Copilot CLI adapter every generated Copilot hook command invokes, and its Windows form.
+pub const COPILOT_WRAPPER_NAME: &str = "ngterm-copilot-status.sh";
+pub const WINDOWS_COPILOT_WRAPPER_NAME: &str = "ngterm-copilot-status.ps1";
+
 /// How a Windows hook command starts a PowerShell script: Windows PowerShell by name, which Git Bash, PowerShell and
 /// `cmd.exe` all find on the system `PATH`, without the user's profile, never prompting, past the execution policy
 /// that blocks scripts on a stock Windows. The script's path follows, double-quoted (no Windows path holds a `"`).
@@ -100,6 +104,15 @@ impl HookForm {
         match self {
             Self::Posix => format!("{script_dir}/{AGY_WRAPPER_NAME}"),
             Self::Windows => format!("{script_dir}/{WINDOWS_AGY_WRAPPER_NAME}"),
+        }
+    }
+
+    /// The Copilot adapter in `script_dir`.
+    #[must_use]
+    pub fn copilot_adapter(self, script_dir: &str) -> String {
+        match self {
+            Self::Posix => format!("{script_dir}/{COPILOT_WRAPPER_NAME}"),
+            Self::Windows => format!("{script_dir}/{WINDOWS_COPILOT_WRAPPER_NAME}"),
         }
     }
 
@@ -650,6 +663,16 @@ pub fn merge_agy_hooks(existing: Option<&str>, form: HookForm, script_dir: &str)
 /// may lead with [`WINDOWS_POWERSHELL_FILE`]. A command with anything chained onto it is the user's.
 #[must_use]
 pub fn is_agy_adapter_command(command: &str) -> bool {
+    is_adapter_command(
+        command,
+        &[AGY_WRAPPER_NAME, WINDOWS_AGY_WRAPPER_NAME, AGY_COOKBOOK_ADAPTER_NAME],
+        &AGY_ACTIONS,
+    )
+}
+
+/// Whether `command` is only a path named in `names`, bare or in one pair of quotes, and one of `actions`, optionally
+/// after [`WINDOWS_POWERSHELL_FILE`] (upstream's `AgentHooksInstall.isAdapterCommand`).
+fn is_adapter_command(command: &str, names: &[&str], actions: &[&str]) -> bool {
     let command = command
         .strip_prefix(WINDOWS_POWERSHELL_FILE)
         .and_then(|rest| rest.strip_prefix(' '))
@@ -657,7 +680,7 @@ pub fn is_agy_adapter_command(command: &str) -> bool {
     let Some((path, action)) = command.rsplit_once(' ') else {
         return false;
     };
-    if !AGY_ACTIONS.contains(&action) {
+    if !actions.contains(&action) {
         return false;
     }
     // a quoted path may hold blanks; any quote or shell operator inside it makes it the user's
@@ -670,8 +693,7 @@ pub fn is_agy_adapter_command(command: &str) -> bool {
     if path.contains(|ch| rejected.contains(ch)) {
         return false;
     }
-    let name = path.rsplit('/').next();
-    name.is_some_and(|name| [AGY_WRAPPER_NAME, WINDOWS_AGY_WRAPPER_NAME, AGY_COOKBOOK_ADAPTER_NAME].contains(&name))
+    path.rsplit('/').next().is_some_and(|name| names.contains(&name))
 }
 
 /// Every handler's command in a named hook, flat events and matcher groups alike; `None` for any other shape or a
@@ -692,6 +714,175 @@ fn agy_handler_commands(block: &Map<String, Value>) -> Option<Vec<&str>> {
             for handler in handlers {
                 commands.push(handler.get("command")?.as_str()?);
             }
+        }
+    }
+    Some(commands)
+}
+
+/// The hooks file this installer owns among the `*.json` files Copilot loads from its `hooks` directory.
+pub const COPILOT_HOOKS_FILE_NAME: &str = "ngterm-status.json";
+
+/// The cookbook recipe's hooks file, which an install moves aside while it is the recipe as published.
+pub const COPILOT_COOKBOOK_FILE_NAME: &str = "copilot-status-hooks.json";
+
+/// The actions the Copilot adapter takes as its one argument.
+const COPILOT_ACTIONS: [&str; 4] = ["work", "ask", "stop", "end"];
+
+/// The keys a handler this installer would write may hold, and those of them that carry a command.
+const COPILOT_HANDLER_KEYS: [&str; 6] = ["type", "bash", "powershell", "command", "timeoutSec", "matcher"];
+const COPILOT_COMMAND_KEYS: [&str; 3] = ["bash", "powershell", "command"];
+
+/// Copilot's root under `home` when `COPILOT_HOME` names none.
+#[must_use]
+pub fn copilot_config_dir(home: &Path) -> PathBuf {
+    join_relative(home, ".copilot")
+}
+
+/// A nonempty `COPILOT_HOME`, resolved as [`codex_home`] resolves `CODEX_HOME`.
+#[must_use]
+pub fn copilot_home(value: Option<&str>, working_directory: Option<&Path>) -> Option<PathBuf> {
+    codex_home(value, working_directory)
+}
+
+/// The outcome of writing the Copilot hooks file over an existing one (upstream's `Copilot.MergeOutcome`).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum CopilotMerge {
+    Merged(String),
+    Unchanged,
+    /// The file holds a hook that is not the adapter's.
+    UserOwned,
+    Unparseable,
+}
+
+/// The hooks file: a prompt and each finished tool are work, a permission prompt blocked, the main agent's stop
+/// completed, and the session's end idle unless a `-p` run completed. Copilot runs `bash` on macOS and Linux and
+/// `powershell` on Windows.
+#[must_use]
+pub fn copilot_hooks_file(form: HookForm, script_dir: &str) -> Value {
+    let adapter = form.command(&form.copilot_adapter(script_dir));
+    let key = match form {
+        HookForm::Posix => "bash",
+        HookForm::Windows => "powershell",
+    };
+    let timeout = form.status_hook_timeout();
+    let handler = |action: &str, matcher: Option<&str>| {
+        let mut entry = Map::new();
+        entry.insert("type".to_owned(), "command".into());
+        entry.insert(key.to_owned(), format!("{adapter}{action}").into());
+        entry.insert("timeoutSec".to_owned(), timeout.into());
+        if let Some(matcher) = matcher {
+            entry.insert("matcher".to_owned(), matcher.into());
+        }
+        Value::Array(vec![Value::Object(entry)])
+    };
+    serde_json::json!({
+        "version": 1,
+        "hooks": {
+            "userPromptSubmitted": handler("work", None),
+            "postToolUse": handler("work", None),
+            "postToolUseFailure": handler("work", None),
+            "notification": handler("ask", Some("permission_prompt")),
+            "agentStop": handler("stop", None),
+            "sessionEnd": handler("end", None),
+        },
+    })
+}
+
+/// The hooks file to write over `existing` (absent or blank: no file yet), rewriting a file only while each hook in it
+/// runs the adapter with one action.
+#[must_use]
+pub fn merge_copilot_hooks(existing: Option<&str>, form: HookForm, script_dir: &str) -> CopilotMerge {
+    let file = copilot_hooks_file(form, script_dir);
+    if existing.is_none_or(|text| text.trim().is_empty()) {
+        return CopilotMerge::Merged(serialize(&file));
+    }
+    let Ok(root) = parsed_object(existing) else {
+        return CopilotMerge::Unparseable;
+    };
+    if Value::Object(root.clone()) == file {
+        return CopilotMerge::Unchanged;
+    }
+    let ours = |command: &&str| {
+        is_adapter_command(
+            command,
+            &[COPILOT_WRAPPER_NAME, WINDOWS_COPILOT_WRAPPER_NAME],
+            &COPILOT_ACTIONS,
+        )
+    };
+    match copilot_commands(&root) {
+        Some(commands) if !commands.is_empty() && commands.iter().all(ours) => CopilotMerge::Merged(serialize(&file)),
+        _ => CopilotMerge::UserOwned,
+    }
+}
+
+/// Whether `text` is this build's cookbook recipe file exactly as published, events, matcher and timeouts included, so
+/// a recipe the user adjusted is never moved aside.
+#[must_use]
+pub fn is_copilot_cookbook_file(text: &str) -> bool {
+    serde_json::from_str::<Value>(text).is_ok_and(|value| value == copilot_cookbook_recipe())
+}
+
+/// Whether `text` runs the status wrapper or the Copilot adapter anywhere, so a file that holds it would post each
+/// status a second time beside the installed hooks.
+#[must_use]
+pub fn copilot_calls_ngterm_wrapper(text: &str) -> bool {
+    [
+        WRAPPER_NAME,
+        WINDOWS_WRAPPER_NAME,
+        COPILOT_WRAPPER_NAME,
+        WINDOWS_COPILOT_WRAPPER_NAME,
+    ]
+    .iter()
+    .any(|name| text.contains(name))
+}
+
+/// The cookbook recipe's hooks file under this build's names: the status wrapper straight from each event.
+fn copilot_cookbook_recipe() -> Value {
+    let handler = |arguments: &str, matcher: Option<&str>| {
+        let mut entry = serde_json::json!({
+            "type": "command",
+            "bash": format!("$HOME/.config/ngterm/agent-status/{WRAPPER_NAME} {arguments}"),
+            "timeoutSec": 5,
+        });
+        if let Some(matcher) = matcher {
+            entry["matcher"] = matcher.into();
+        }
+        Value::Array(vec![entry])
+    };
+    serde_json::json!({
+        "version": 1,
+        "hooks": {
+            "userPromptSubmitted": handler("active --blink", None),
+            "postToolUse": handler("active --blink", None),
+            "agentStop": handler("completed --auto-reset", None),
+            "notification": handler("blocked", Some("permission_prompt")),
+        },
+    })
+}
+
+/// Each handler's command; `None` for any shape this installer would not write, such as a top-level `disableAllHooks`,
+/// an `env` or `cwd` on a handler, a handler without a command, or an event the user emptied to switch it off.
+fn copilot_commands(root: &Map<String, Value>) -> Option<Vec<&str>> {
+    if root.keys().any(|key| key != "version" && key != "hooks") {
+        return None;
+    }
+    let mut commands = Vec::new();
+    for value in root.get("hooks")?.as_object()?.values() {
+        let handlers = value.as_array().filter(|handlers| !handlers.is_empty())?;
+        for handler in handlers {
+            let handler = handler.as_object()?;
+            if handler.keys().any(|key| !COPILOT_HANDLER_KEYS.contains(&key.as_str())) {
+                return None;
+            }
+            let lines = COPILOT_COMMAND_KEYS
+                .iter()
+                .filter_map(|key| handler.get(*key))
+                .map(Value::as_str)
+                .collect::<Option<Vec<_>>>()?;
+            if lines.is_empty() {
+                return None;
+            }
+            commands.extend(lines);
         }
     }
     Some(commands)

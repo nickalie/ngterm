@@ -29,7 +29,11 @@
 //!   `~/.gemini/config/hooks.json` is `ngterm-status`; on Windows the hook starts its PowerShell form,
 //!   `ngterm-agy-status.ps1`, and both PowerShell adapters share the walk in `agent-owner.ps1`, which counts `agy`
 //!   (`build/patches/agent-status/0015-agy-windows.patch`);
-//! - the Copilot adapter (`ngterm-copilot-status.sh`) ships under this build's name, but no installer wires it yet;
+//! - the Copilot adapter (`ngterm-copilot-status.sh`) ships under this build's name, and the hooks file the installer
+//!   owns in `$COPILOT_HOME/hooks` (default `~/.copilot`) is `ngterm-status.json`; the cookbook recipe file it moves
+//!   aside is the recipe under this build's names. On Windows the file's `powershell` commands start the adapter's
+//!   PowerShell form, `ngterm-copilot-status.ps1`, which `agent-owner.ps1` walks for as it does the others
+//!   (`build/patches/agent-status/0016-copilot-windows.patch`);
 //! - the package adds a restore adapter, `ngterm-agent-restore.sh`, which upstream has no counterpart for (it ships the
 //!   idea as its `claude-session-resume` cookbook recipe and the `SessionStart`-pin pattern in its skill): the
 //!   installer wires it to Claude Code's `SessionStart` and `SessionEnd` only (Codex gets no restore hooks), and it
@@ -142,7 +146,7 @@ pub struct Environment {
     pub skill: Option<PathBuf>,
     /// The bundled `ngtermctl`, the binary's sibling.
     pub bundled_cli: Option<PathBuf>,
-    /// The process environment, for `CODEX_HOME`, the `OpenCode` probe and the `PATH` check.
+    /// The process environment, for `CODEX_HOME`, `COPILOT_HOME`, the `OpenCode` probe and the `PATH` check.
     pub vars: HashMap<String, String>,
 }
 
@@ -184,17 +188,34 @@ impl Environment {
     /// The custom Codex root from the process, or from the login-shell `probe` when the process has no `CODEX_HOME`.
     #[must_use]
     pub fn codex_home(&self, probe: Option<&opencode::Probe>) -> Option<PathBuf> {
-        let selected = self.vars.iter().find(|(key, _)| {
-            if cfg!(windows) {
-                key.eq_ignore_ascii_case("CODEX_HOME")
-            } else {
-                *key == "CODEX_HOME"
-            }
-        });
-        if let Some((_, value)) = selected {
-            return hooks_config::codex_home(Some(value), std::env::current_dir().ok().as_deref());
+        match self.var("CODEX_HOME") {
+            Some(value) => hooks_config::codex_home(Some(value), std::env::current_dir().ok().as_deref()),
+            None => probe.and_then(|probe| probe.codex_home.clone()),
         }
-        probe.and_then(|probe| probe.codex_home.clone())
+    }
+
+    /// The custom Copilot root from the process, or from the login-shell `probe` when the process has no
+    /// `COPILOT_HOME`.
+    #[must_use]
+    pub fn copilot_home(&self, probe: Option<&opencode::Probe>) -> Option<PathBuf> {
+        match self.var("COPILOT_HOME") {
+            Some(value) => hooks_config::copilot_home(Some(value), std::env::current_dir().ok().as_deref()),
+            None => probe.and_then(|probe| probe.copilot_home.clone()),
+        }
+    }
+
+    /// The process variable `name`, its name matched without case on Windows, as Windows does.
+    fn var(&self, name: &str) -> Option<&str> {
+        self.vars
+            .iter()
+            .find(|(key, _)| {
+                if cfg!(windows) {
+                    key.eq_ignore_ascii_case(name)
+                } else {
+                    *key == name
+                }
+            })
+            .map(|(_, value)| value.as_str())
     }
 
     /// The home as text, for the paths the transforms build.

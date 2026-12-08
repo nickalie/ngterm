@@ -674,6 +674,7 @@ fn run_under(stub: &Stub, mut command: Command, chain: &str, script: &Path, args
         "claude",
         "codex",
         "agy",
+        "copilot",
         "pi",
         "omp",
         "opencode",
@@ -1350,6 +1351,7 @@ impl AgentChain {
             "codex",
             "omp",
             "agy",
+            "copilot",
             "ngterm",
             "ngterm-headless",
             "ngterm-session",
@@ -1447,6 +1449,7 @@ fn a_hook_under_a_second_agent_is_a_workers_and_stays_silent() {
         "a Claude worker must not reset the OMP pane"
     );
     assert_eq!(under(&["agy", "claude"]), None, "nor one agy started");
+    assert_eq!(under(&["copilot", "claude"]), None, "nor one Copilot started");
 }
 
 /// The agy adapter makes the same walk through `agent-owner.ps1`: a worker agy stays silent.
@@ -1873,6 +1876,183 @@ fn the_agy_powershell_adapter_replies_to_agy_and_posts_each_state() {
     );
 }
 
+/// Whether the Copilot adapter can read a payload field here: `plutil` on macOS, python3 on Linux (the harness puts a
+/// failing jq first on `PATH`).
+#[cfg(unix)]
+fn copilot_reads_payloads() -> bool {
+    cfg!(target_os = "macos")
+        || std::env::split_paths(&std::env::var_os("PATH").unwrap()).any(|dir| dir.join("python3").is_file())
+}
+
+/// The Copilot adapter run for `action` with `payload` in a pane's Copilot: the status it posted, if any. It never
+/// writes to stdout, which Copilot parses as JSON.
+#[cfg(unix)]
+fn copilot(action: &str, payload: &str) -> Option<String> {
+    let (stdout, calls) = status_adapter_run(
+        "ngterm-copilot-status.sh",
+        "ngterm-session shell copilot",
+        action,
+        payload,
+        &[],
+    );
+    assert_eq!(stdout, "", "{action}");
+    let call = calls.strip_suffix("|1\n").map(str::to_owned);
+    assert!(call.is_some() || calls.is_empty(), "{calls}");
+    call
+}
+
+/// A Copilot tool payload as 1.0.116 writes it, from a subagent when it has `agent_id`.
+fn copilot_tool(agent_id: Option<&str>) -> String {
+    let agent = agent_id.map(|id| format!(r#","agentId":"{id}""#)).unwrap_or_default();
+    format!(r#"{{"sessionId":"s1","timestamp":1,"toolName":"view","toolArgs":{{"note":null}}{agent}}}"#)
+}
+
+/// A Copilot `sessionEnd` payload for `reason`.
+fn copilot_end(reason: &str) -> String {
+    format!(r#"{{"sessionId":"s1","timestamp":1,"reason":"{reason}"}}"#)
+}
+
+/// Upstream's `CopilotStatusHookTests`: each action posts its state; a subagent's tool posts only while the row is
+/// idle, and its stop and end post nothing; a `copilot -p` run keeps its completed status at its end.
+#[cfg(unix)]
+#[test]
+fn the_copilot_adapter_posts_each_state() {
+    let posted = |state: &str| Some(state.to_owned());
+    assert_eq!(
+        copilot("work", r#"{"sessionId":"s1","timestamp":1,"prompt":"hi"}"#),
+        posted("active --blink")
+    );
+    assert_eq!(
+        copilot(
+            "ask",
+            r#"{"sessionId":"s1","timestamp":1,"hook_event_name":"Notification","notification_type":"permission_prompt"}"#
+        ),
+        posted("blocked")
+    );
+    assert_eq!(
+        copilot("stop", r#"{"sessionId":"s1","timestamp":1,"stopReason":"end_turn"}"#),
+        posted("completed --auto-reset")
+    );
+    for reason in ["user_exit", "abort", "error", "timeout"] {
+        assert_eq!(copilot("end", &copilot_end(reason)), posted("idle"), "{reason}");
+    }
+    assert_eq!(copilot("session-start", ""), None);
+    if !copilot_reads_payloads() {
+        eprintln!("SKIPPED: the payload cases need python3");
+        return;
+    }
+    assert_eq!(
+        copilot("work", &copilot_tool(Some("a1"))),
+        posted("active --blink --if-idle")
+    );
+    for payload in [
+        r#"{"sessionId":"s1","timestamp":1,"prompt":"say \"agentId\": \"x\""}"#,
+        r#"{"sessionId":"s1","timestamp":1,"toolName":"start_agent","toolArgs":{"agentId":"x"}}"#,
+        r#"{"sessionId":"s1","timestamp":1,"toolName":"view","toolArgs":{},"agentId":""}"#,
+        r#"{"sessionId":"s1","timestamp":1,"toolName":"view","toolArgs":{},"agentId":null}"#,
+    ] {
+        assert_eq!(
+            copilot("work", payload),
+            posted("active --blink"),
+            "only a top-level agentId: {payload}"
+        );
+    }
+    let subagent = r#"{"sessionId":"a1","timestamp":1,"stopReason":"end_turn","reason":"user_exit","agentId":"a1"}"#;
+    assert_eq!(copilot("stop", subagent), None);
+    assert_eq!(copilot("end", subagent), None);
+    assert_eq!(copilot("end", &copilot_end("complete")), None);
+}
+
+/// Outside ngterm, or as a worker another agent started, the Copilot adapter posts nothing.
+#[cfg(unix)]
+#[test]
+fn the_copilot_adapter_posts_nothing_outside_ngterm_or_as_a_worker() {
+    let script = "ngterm-copilot-status.sh";
+    assert_eq!(
+        status_adapter_run(script, "ngterm-session claude shell copilot", "stop", "{}", &[]),
+        (String::new(), String::new())
+    );
+    assert_eq!(
+        status_adapter_run(script, "shell copilot", "work", "{}", &[("NGTERM_SESSION_ID", "")]),
+        (String::new(), String::new())
+    );
+}
+
+/// The Copilot adapter's PowerShell form, run as the test's child for `action` with `payload` under each PowerShell:
+/// what it wrote to stdout and the argv it posted, the same under both.
+#[cfg(windows)]
+fn copilot_powershell(action: &str, payload: &str, vars: &[(&str, &str)]) -> (String, Option<String>) {
+    let stub = Stub::new();
+    let wrapper = stub.path("wrapper.ps1");
+    fs::write(
+        &wrapper,
+        "Set-Content -LiteralPath $env:OUT -Value ($args -join ' ') -NoNewline\r\nWrite-Output noise\r\n",
+    )
+    .unwrap();
+    let (out, input) = (stub.path("argv"), stub.path("payload.json"));
+    fs::write(&input, payload).unwrap();
+    let mut seen = Vec::new();
+    for shell in powershells() {
+        let _ = fs::remove_file(&out);
+        let mut command = powershell_file(shell, &resources().join("ngterm-copilot-status.ps1"), &[action]);
+        scrub(&mut command);
+        let output = command
+            .stdin(fs::File::open(&input).unwrap())
+            .env("OUT", &out)
+            .env("NGTERM_STATUS_WRAPPER", &wrapper)
+            .env("NGTERM_SESSION_ID", "S")
+            .envs(vars.iter().copied())
+            .output()
+            .unwrap();
+        assert!(output.status.success(), "{shell}: {}", output.status);
+        seen.push((String::from_utf8(output.stdout).unwrap(), fs::read_to_string(&out).ok()));
+    }
+    seen.dedup();
+    assert_eq!(seen.len(), 1, "the PowerShell hosts differ: {seen:?}");
+    seen.remove(0)
+}
+
+/// The Copilot adapter's PowerShell form posts as the POSIX one does and prints nothing.
+#[cfg(windows)]
+#[test]
+fn the_copilot_powershell_adapter_posts_each_state() {
+    let posted = |state: &str| (String::new(), Some(state.to_owned()));
+    let silent = (String::new(), None);
+    assert_eq!(
+        copilot_powershell("work", r#"{"prompt":"hi"}"#, &[]),
+        posted("active --blink")
+    );
+    assert_eq!(
+        copilot_powershell("work", &copilot_tool(Some("a1")), &[]),
+        posted("active --blink --if-idle")
+    );
+    for payload in [
+        r#"{"prompt":"say \"agentId\": \"x\""}"#,
+        r#"{"toolArgs":{"agentId":"x"}}"#,
+        r#"{"agentId":""}"#,
+        r#"{"agentId":null}"#,
+        "",
+    ] {
+        assert_eq!(
+            copilot_powershell("work", payload, &[]),
+            posted("active --blink"),
+            "{payload}"
+        );
+    }
+    assert_eq!(copilot_powershell("ask", "{}", &[]), posted("blocked"));
+    assert_eq!(copilot_powershell("stop", "{}", &[]), posted("completed --auto-reset"));
+    let subagent = r#"{"reason":"user_exit","agentId":"a1"}"#;
+    assert_eq!(copilot_powershell("stop", subagent, &[]), silent);
+    assert_eq!(copilot_powershell("end", subagent, &[]), silent);
+    assert_eq!(copilot_powershell("end", &copilot_end("complete"), &[]), silent);
+    assert_eq!(
+        copilot_powershell("end", &copilot_end("user_exit"), &[]),
+        posted("idle")
+    );
+    assert_eq!(copilot_powershell("session-start", "", &[]), silent);
+    assert_eq!(copilot_powershell("work", "{}", &[("NGTERM_SESSION_ID", "")]), silent);
+}
+
 /// On Linux the Copilot adapter reads its payload with python3 before jq, as the Claude and Codex adapters do: a
 /// subagent's `agentStop` and a `copilot -p` run's end report nothing with no working jq.
 #[cfg(target_os = "linux")]
@@ -1893,6 +2073,47 @@ fn the_copilot_adapter_reads_its_payload_without_jq() {
         status_adapter_under(adapter, "stop", "{}"),
         "completed --auto-reset|1\n"
     );
+}
+
+/// Upstream's `linuxReadsThePayloadWithJq` and `withoutAParserSubagentsAreNotToldApart`: on Linux the Copilot adapter
+/// reads a subagent's `agentId` with python3 or jq, whichever is there, and with neither it reports the subagent's
+/// tool as the main agent's.
+#[cfg(target_os = "linux")]
+#[test]
+fn the_copilot_payload_uses_python_or_jq_and_reports_without_a_parser() {
+    let bin = tempfile::tempdir().unwrap();
+    let find = |name: &str| {
+        std::env::split_paths(&std::env::var_os("PATH").unwrap())
+            .map(|dir| dir.join(name))
+            .find(|path| path.is_file())
+    };
+    for tool in ["sh", "bash", "ps", "dirname", "cat"] {
+        std::os::unix::fs::symlink(find(tool).unwrap(), bin.path().join(tool)).unwrap();
+    }
+    let path = bin.path().to_str().unwrap();
+    let work = |payload: &str| {
+        status_adapter_run(
+            "ngterm-copilot-status.sh",
+            "ngterm-session shell copilot",
+            "work",
+            payload,
+            &[("PATH", path)],
+        )
+        .1
+    };
+    let subagent = copilot_tool(Some("a1"));
+    for parser in ["python3", "jq"] {
+        let Some(executable) = find(parser) else {
+            eprintln!("SKIPPED: {parser} is not installed");
+            continue;
+        };
+        let link = bin.path().join(parser);
+        std::os::unix::fs::symlink(executable, &link).unwrap();
+        assert_eq!(work(&subagent), "active --blink --if-idle|1\n", "{parser}");
+        assert_eq!(work(&copilot_tool(None)), "active --blink|1\n", "{parser}");
+        fs::remove_file(link).unwrap();
+    }
+    assert_eq!(work(&subagent), "active --blink|1\n", "no parser");
 }
 
 /// The agy and Copilot adapters walk the ancestors themselves and say so, so the status wrapper does not walk again.

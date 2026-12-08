@@ -618,6 +618,7 @@ fn opencode_v2(config: &Path) -> Probe {
         version: Some(Version::V2),
         v2_configuration_directory: Some(config.display().to_string()),
         codex_home: None,
+        copilot_home: None,
     }
 }
 
@@ -829,6 +830,7 @@ fn the_opencode_start_follows_the_probe_and_the_configs_present() {
         version,
         v2_configuration_directory: directory.map(|path| path.display().to_string()),
         codex_home: None,
+        copilot_home: None,
     };
     assert_eq!(
         hooks::opencode_start(&home.env.home, None),
@@ -873,6 +875,7 @@ fn opencode_v2_removes_the_managed_v1_plugin_and_keeps_a_users() {
         version: Some(Version::V2),
         v2_configuration_directory: Some(config.display().to_string()),
         codex_home: None,
+        copilot_home: None,
     };
     let legacy = config.join("plugins/ngterm-status.js");
     fs::create_dir_all(legacy.parent().unwrap()).unwrap();
@@ -1138,3 +1141,6 @@ mod codex_install_tests;
 
 #[path = "agy_install_tests.rs"]
 mod agy_install_tests;
+
+#[path = "copilot_install_tests.rs"]
+mod copilot_install_tests;

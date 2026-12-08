@@ -177,21 +177,22 @@ pub(super) fn normalize(path: &Path) -> PathBuf {
 }
 
 /// What the login-shell probe found: the major version `opencode --version` reported, the configuration directory
-/// `OpenCode` 2 reads there, and the custom Codex root that `CODEX_HOME` selects there.
+/// `OpenCode` 2 reads there, and the custom Codex and Copilot roots that `CODEX_HOME` and `COPILOT_HOME` select there.
 #[derive(Debug, Clone, PartialEq, Eq, Default)]
 pub struct Probe {
     pub version: Option<Version>,
     pub v2_configuration_directory: Option<String>,
     pub codex_home: Option<PathBuf>,
+    pub copilot_home: Option<PathBuf>,
 }
 
 /// How long the probe waits for the login shell.
 const PROBE_TIMEOUT: Duration = Duration::from_secs(3);
 
 /// Runs `opencode --version` in the user's interactive login shell (`$SHELL`, else `/bin/sh`), with
-/// `NGTERM_SESSION_ID` dropped, reading the exported `HOME`, `PWD`, `OPENCODE_CONFIG_DIR`, `XDG_CONFIG_HOME` and
-/// `CODEX_HOME` through a POSIX hop first, so a version that fails still reports where `OpenCode` 2 would look. `None`
-/// when the shell could not run or printed nothing past its startup noise (upstream's
+/// `NGTERM_SESSION_ID` dropped, reading the exported `HOME`, `PWD`, `OPENCODE_CONFIG_DIR`, `XDG_CONFIG_HOME`,
+/// `CODEX_HOME` and `COPILOT_HOME` through a POSIX hop first, so a version that fails still reports where `OpenCode` 2
+/// would look. `None` when the shell could not run or printed nothing past its startup noise (upstream's
 /// `OpenCodeEnvironmentProbe.detect`).
 #[must_use]
 pub fn detect<H: BuildHasher>(environment: &HashMap<String, String, H>, fallback_home: &str) -> Option<Probe> {
@@ -224,8 +225,9 @@ fn probe(environment: &HashMap<String, String>, fallback_home: &str, timeout: Du
     let marker = format!("ngterm-opencode-version-{}", uuid::Uuid::new_v4());
     // `printf` is the POSIX shell's builtin, not upstream's `/usr/bin/printf`, which NixOS and Guix do not have
     let command = format!(
-        "printf '\\n{marker}\\n%s\\000%s\\000%s\\000%s\\000%s\\000%s\\000' \"$HOME\" \"$PWD\" \
-         \"${{OPENCODE_CONFIG_DIR+x}}\" \"${{OPENCODE_CONFIG_DIR-}}\" \"${{XDG_CONFIG_HOME-}}\" \"${{CODEX_HOME-}}\"; \
+        "printf '\\n{marker}\\n%s\\000%s\\000%s\\000%s\\000%s\\000%s\\000%s\\000' \"$HOME\" \"$PWD\" \
+         \"${{OPENCODE_CONFIG_DIR+x}}\" \"${{OPENCODE_CONFIG_DIR-}}\" \"${{XDG_CONFIG_HOME-}}\" \"${{CODEX_HOME-}}\" \
+         \"${{COPILOT_HOME-}}\"; \
          exec /usr/bin/env opencode --version"
     );
     let hop = format!("exec /bin/sh -c {}", super::hooks_config::shell_quote(&command));
@@ -261,17 +263,18 @@ fn probe(environment: &HashMap<String, String>, fallback_home: &str, timeout: Du
             working_directory.as_deref(),
         ),
         codex_home: super::hooks_config::codex_home(var("CODEX_HOME"), current_dir.as_deref()),
+        copilot_home: super::hooks_config::copilot_home(var("COPILOT_HOME"), current_dir.as_deref()),
     })
 }
 
 /// The probe's fields past the marker: home, working directory, whether `OPENCODE_CONFIG_DIR` is set, its value,
-/// `XDG_CONFIG_HOME`, `CODEX_HOME`, then the version output. `status` is `None` when the shell timed out, which leaves
-/// out the Codex root, as upstream does.
+/// `XDG_CONFIG_HOME`, `CODEX_HOME`, `COPILOT_HOME`, then the version output. `status` is `None` when the shell timed
+/// out, which leaves out the Codex and Copilot roots, as upstream does.
 #[cfg(not(windows))]
 fn parse_probe(stdout: &str, marker: &str, status: Option<ExitStatus>, fallback_home: &str) -> Option<Probe> {
     let (_, after) = stdout.split_once(&format!("\n{marker}\n"))?;
-    let fields: Vec<&str> = after.splitn(7, '\0').collect();
-    let [home, pwd, config_set, config, xdg, codex_home, version] = fields.as_slice() else {
+    let fields: Vec<&str> = after.splitn(8, '\0').collect();
+    let [home, pwd, config_set, config, xdg, codex_home, copilot_home, version] = fields.as_slice() else {
         return None;
     };
     let home = if home.is_empty() { fallback_home } else { home };
@@ -287,6 +290,7 @@ fn parse_probe(stdout: &str, marker: &str, status: Option<ExitStatus>, fallback_
             Some(pwd),
         ),
         codex_home: status.and_then(|_| super::hooks_config::codex_home(Some(codex_home), Some(Path::new(pwd)))),
+        copilot_home: status.and_then(|_| super::hooks_config::copilot_home(Some(copilot_home), Some(Path::new(pwd)))),
     })
 }
 
@@ -497,8 +501,10 @@ mod tests {
             "@echo off\r\nif defined NGTERM_SESSION_ID exit /b 9\r\necho opencode v2.0.12\r\n",
         );
         env.insert("XDG_CONFIG_HOME".to_owned(), r"C:\xdg".to_owned());
+        env.insert("Copilot_Home".to_owned(), r"D:\copilot".to_owned());
         let probe = detect_fixture(&env, r"C:\fallback").unwrap();
         assert_eq!(probe.version, Some(Version::V2));
+        assert_eq!(probe.copilot_home, Some(PathBuf::from(r"D:\copilot")));
         assert_eq!(probe.v2_configuration_directory.as_deref(), Some(r"C:\xdg\opencode"));
 
         env.insert("OPENCODE_CONFIG_DIR".to_owned(), r"D:\chosen".to_owned());
@@ -614,21 +620,75 @@ mod tests {
         assert_eq!(probe.codex_home, Some(custom));
     }
 
-    /// A shell that timed out gives no Codex root, as upstream's probe; the `OpenCode` directory stays.
+    /// A shell that timed out gives no Codex or Copilot root, as upstream's probe; the `OpenCode` directory stays.
     #[cfg(unix)]
     #[test]
     fn a_timed_out_probe_drops_codex_home() {
         use std::os::unix::process::ExitStatusExt;
 
-        let stdout = "noise\nmark\n/home/u\0/work\0\0\0\0codex\0";
+        let stdout = "noise\nmark\n/home/u\0/work\0\0\0\0codex\0copilot\0";
         let finished = parse_probe(stdout, "mark", Some(ExitStatus::from_raw(1 << 8)), "/fallback").unwrap();
         assert_eq!(finished.codex_home, Some(PathBuf::from("/work/codex")));
+        assert_eq!(finished.copilot_home, Some(PathBuf::from("/work/copilot")));
         let timed_out = parse_probe(stdout, "mark", None, "/fallback").unwrap();
         assert_eq!(timed_out.codex_home, None);
+        assert_eq!(timed_out.copilot_home, None);
         assert_eq!(
             timed_out.v2_configuration_directory,
             finished.v2_configuration_directory
         );
+    }
+
+    /// Upstream's `testExportedCopilotHomeIsCapturedBesideCodexHome`: the login shell's `COPILOT_HOME` comes back
+    /// beside its `CODEX_HOME`, blanks kept, and an unset one is no root.
+    #[cfg(unix)]
+    #[test]
+    fn the_probe_reads_copilot_home_beside_codex_home() {
+        let dir = tempfile::tempdir().unwrap();
+        let env = fake_environment(dir.path(), "#!/bin/sh\nprintf '2.0.12\\n'\n");
+        write_executable(
+            &dir.path().join("shell"),
+            "#!/bin/sh\nexport CODEX_HOME='/custom/codex' COPILOT_HOME='/custom/copilot home'\nexec /bin/sh -c \"$2\"\n",
+        )
+        .unwrap();
+        let probe = detect_fixture(&env, "/fallback").unwrap();
+        assert_eq!(probe.copilot_home, Some(PathBuf::from("/custom/copilot home")));
+        assert_eq!(probe.codex_home, Some(PathBuf::from("/custom/codex")));
+        assert_eq!(probe.version, Some(Version::V2));
+
+        write_executable(
+            &dir.path().join("shell"),
+            "#!/bin/sh\nunset COPILOT_HOME\nexec /bin/sh -c \"$2\"\n",
+        )
+        .unwrap();
+        let unset = detect_fixture(&env, "/fallback").expect("the probe ran");
+        assert_eq!(unset.copilot_home, None);
+    }
+
+    /// Upstream's `testAgentHomesSurviveMissingFailingAndUnsupportedOpenCode`.
+    #[cfg(unix)]
+    #[test]
+    fn the_agent_homes_survive_a_missing_failing_or_unsupported_opencode() {
+        for script in [
+            None,
+            Some("#!/bin/sh\nexit 1\n"),
+            Some("#!/bin/sh\nprintf '3.0.0\\n'\n"),
+        ] {
+            let dir = tempfile::tempdir().unwrap();
+            let env = fake_environment(dir.path(), script.unwrap_or("#!/bin/sh\n"));
+            if script.is_none() {
+                fs::remove_file(dir.path().join("bin/opencode")).unwrap();
+            }
+            write_executable(
+                &dir.path().join("shell"),
+                "#!/bin/sh\nexport CODEX_HOME='/custom/codex' COPILOT_HOME='/custom/copilot'\nexec /bin/sh -c \"$2\"\n",
+            )
+            .unwrap();
+            let probe = detect_fixture(&env, "/fallback").unwrap();
+            assert_eq!(probe.codex_home, Some(PathBuf::from("/custom/codex")), "{script:?}");
+            assert_eq!(probe.copilot_home, Some(PathBuf::from("/custom/copilot")), "{script:?}");
+            assert_eq!(probe.version, None, "{script:?}");
+        }
     }
 
     #[cfg(unix)]

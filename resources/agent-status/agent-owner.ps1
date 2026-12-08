@@ -1,9 +1,9 @@
-# The ancestor walk the Windows status adapters share (ngterm-claude-status.ps1, ngterm-agy-status.ps1), dot-sourced
-# by each: the Windows form of agent-owner.sh. A worker agent spawned from inside a session inherits the spawner's
-# NGTERM_* environment, so its own hooks would repaint the SPAWNER's row. The hook is a descendant of the agent that
-# fired it, so exactly one agent between here and the pane means "I am the pane's agent"; a second one means another
-# agent spawned mine, so stay silent. Test-Worker reads the process table (Win32_Process) and fails OPEN: an
-# unreadable or severed chain is not a worker.
+# The ancestor walk the Windows status adapters share (ngterm-claude-status.ps1, ngterm-agy-status.ps1,
+# ngterm-copilot-status.ps1), dot-sourced by each: the Windows form of agent-owner.sh. A worker agent spawned from
+# inside a session inherits the spawner's NGTERM_* environment, so its own hooks would repaint the SPAWNER's row. The
+# hook is a descendant of the agent that fired it, so exactly one agent between here and the pane means "I am the
+# pane's agent"; a second one means another agent spawned mine, so stay silent. Test-Worker reads the process table
+# (Win32_Process) and fails OPEN: an unreadable or severed chain is not a worker.
 
 # exact names, not a pattern: the union of the hook-driven agents and the shell integration's NGTERM_AGENT_RE
 # default, as in the POSIX form; keep the lists in sync. An overridden NGTERM_AGENT_RE extends the set, matched

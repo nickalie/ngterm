@@ -2,12 +2,14 @@
 //! `~/.config/ngterm/agent-status` with the bundled `ngtermctl` baked into its wrappers, a marker-guarded `source` line
 //! in `~/.zshrc`, `~/.bashrc` and (when fish is set up) `config.fish`, the Claude Code hooks merged into
 //! `~/.claude/settings.json`, the Codex hooks into `$CODEX_HOME/config.toml` (default `~/.codex`), and Pi's extension
-//! where Pi is present, the agy hook in `~/.gemini/config/hooks.json` where agy is, plus `OpenCode`'s plugin. The Claude Code hooks include the restore adapter's (an ngterm extension:
-//! [`config::RESTORE_WRAPPER_NAME`]) and the mail adapter's ([`config::MAIL_WRAPPER_NAME`]); Codex gets neither (its
-//! mail goes through its lifecycle adapter). Claude, Codex and agy configs get a `.bak` first; every rewrite keeps
-//! a symlinked file's link and its target's mode. Idempotent: a second run refreshes the baked path and changes
-//! nothing else. An install over one in [`legacy_script_dir`] (this build's before it had its own) moves every
-//! reference onto the new directory instead of adding a second set.
+//! where Pi is present, the agy hook in `~/.gemini/config/hooks.json` where agy is, the Copilot hooks file in
+//! `$COPILOT_HOME/hooks` (default `~/.copilot`) where Copilot is, plus `OpenCode`'s plugin. The Claude Code hooks
+//! include the restore adapter's (an ngterm extension: [`config::RESTORE_WRAPPER_NAME`]) and the mail adapter's
+//! ([`config::MAIL_WRAPPER_NAME`]); Codex gets neither (its mail goes through its lifecycle adapter). Claude, Codex
+//! and agy configs get a `.bak` first (the Copilot hooks file is ngterm's alone and gets none); every rewrite keeps a
+//! symlinked file's link and its target's mode. Idempotent: a second run refreshes the baked path and changes nothing
+//! else. An install over one in [`legacy_script_dir`] (this build's before it had its own) moves every reference onto
+//! the new directory instead of adding a second set.
 //!
 //! [`plan`] reads the home and decides every step (what each agent has, what is current, what is the user's) without
 //! writing; [`apply`] carries the plan out and reports upstream's outcomes.
@@ -17,9 +19,11 @@
 //! to the same `.config\ngterm\agent-status` that the Pi extension and the `OpenCode` plugins name, paths written with
 //! forward slashes ([`shell_path`]). Claude Code runs a hook's command in Git Bash there, or in PowerShell without it,
 //! so its hooks call the package's PowerShell forms through `powershell.exe`, a command line both shells read alike
-//! ([`config::HookForm`]), and the agy hook calls the agy adapter's PowerShell form the same way; the Pi extension and the `OpenCode` plugins start the PowerShell wrapper the same way. Codex
-//! runs a hook through `cmd.exe`, so its block adds each hook's `command_windows`, the POSIX adapter under Git Bash
-//! ([`config::WINDOWS_BASH`]). Nothing is linked, and no mode is set or kept ([`files`]).
+//! ([`config::HookForm`]), and the agy hook calls the agy adapter's PowerShell form the same way, as the Copilot
+//! hooks file's `powershell` commands call the Copilot adapter's; the Pi extension and the `OpenCode` plugins start
+//! the PowerShell wrapper the same way. Codex runs a hook through `cmd.exe`, so its block adds each hook's
+//! `command_windows`, the POSIX adapter under Git Bash ([`config::WINDOWS_BASH`]). Nothing is linked, and no mode is
+//! set or kept ([`files`]).
 
 use std::fs;
 use std::path::{Path, PathBuf};
@@ -116,6 +120,30 @@ pub enum AgyPlan {
     NoAgy,
 }
 
+/// The Copilot step: the hooks file this installer owns under the Copilot root, and the cookbook recipe's file beside
+/// it.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum CopilotPlan {
+    /// The hooks file to write (it gets no backup: it is ngterm's alone), then the cookbook step.
+    Write(FileWrite, CopilotCookbook),
+    Current(CopilotCookbook),
+    UserOwned,
+    Unparseable,
+    Unreadable,
+    NoCopilot,
+}
+
+/// What an install does with the cookbook recipe's hooks file once the installed one is in place.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum CopilotCookbook {
+    /// No such file, or one that runs nothing of ngterm's.
+    None,
+    /// The recipe exactly as published: saved beside itself as `.bak`, which Copilot does not load, then removed.
+    Move { path: PathBuf, contents: String },
+    /// A file that runs ngterm's scripts but differs from the recipe, or could not be read: left in place.
+    Kept,
+}
+
 /// The `OpenCode` step: a decided outcome, or the plugin to install.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum OpenCodePlan {
@@ -147,6 +175,9 @@ pub struct HooksPlan {
     pub pi: PiPlan,
     pub omp: OmpPlan,
     pub agy: AgyPlan,
+    pub copilot: CopilotPlan,
+    /// The custom Copilot root, when `COPILOT_HOME` selects one.
+    pub copilot_home: Option<PathBuf>,
     pub opencode: OpenCodePlan,
     /// What an install from before the rename left that would still run beside the new files ([`Leftovers`]).
     pub stale: Leftovers,
@@ -252,6 +283,33 @@ impl AgyResult {
     }
 }
 
+/// Upstream's `CopilotResult`.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum CopilotResult {
+    Installed,
+    AlreadyConfigured,
+    /// The hooks file is in place, and the cookbook recipe's file moved to `.bak`.
+    ReplacedCookbook,
+    /// The hooks file is in place, but a cookbook file that runs ngterm's scripts stayed: it differs from the recipe,
+    /// or it could not be read, backed up or removed.
+    CookbookKept,
+    UserOwned,
+    Unparseable,
+    Unreadable,
+    WriteFailed,
+    NoCopilot,
+}
+
+impl CopilotResult {
+    #[must_use]
+    pub fn is_warning(self) -> bool {
+        matches!(
+            self,
+            Self::CookbookKept | Self::UserOwned | Self::Unparseable | Self::Unreadable | Self::WriteFailed
+        )
+    }
+}
+
 /// Upstream's `OpenCodeResult`; only the version-specific outcomes carry a version.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum OpenCodeResult {
@@ -291,6 +349,9 @@ pub struct HooksOutcome {
     pub pi: PiResult,
     pub omp: OmpResult,
     pub agy: AgyResult,
+    pub copilot: CopilotResult,
+    /// The custom Copilot root, when `COPILOT_HOME` selects one.
+    pub copilot_home: Option<PathBuf>,
     pub opencode: OpenCodeResult,
 }
 
@@ -303,6 +364,7 @@ impl HooksOutcome {
             || self.pi.is_warning()
             || self.omp.is_warning()
             || self.agy.is_warning()
+            || self.copilot.is_warning()
             || self.opencode.is_warning()
     }
 
@@ -341,13 +403,14 @@ impl HooksOutcome {
             "Claude Code hooks merged into ~/.claude/settings.json."
         };
         format!(
-            "Scripts installed to {}.\n{claude}\n{}\n{}\n{}\n{}\n{}\n{}\n\nOpen a new terminal for the shell integration to take \
+            "Scripts installed to {}.\n{claude}\n{}\n{}\n{}\n{}\n{}\n{}\n{}\n\nOpen a new terminal for the shell integration to take \
              effect.",
             self.script_dir.display(),
             codex_text(self.codex, self.codex_home.as_deref()),
             pi_text(self.pi),
             omp_text(self.omp),
             agy_text(self.agy),
+            copilot_text(self.copilot, self.copilot_home.as_deref()),
             opencode_text(&self.opencode),
             self.shell_text(),
         )
@@ -462,6 +525,43 @@ pub fn agy_text(agy: AgyResult) -> &'static str {
         }
         AgyResult::NoAgy => {
             "No ~/.gemini/config found, so agy hooks were skipped. Start agy once, then run this again."
+        }
+    }
+}
+
+/// The Copilot line of the alert, which names `copilot_home` when `COPILOT_HOME` selects it (upstream's
+/// `CopilotResult.text(copilotHome:)`); Copilot reads its hooks when it starts.
+#[must_use]
+pub fn copilot_text(copilot: CopilotResult, copilot_home: Option<&Path>) -> String {
+    let directory = copilot_home.map_or_else(|| "~/.copilot".to_owned(), shell_path);
+    let file = format!("{directory}/hooks/{}", config::COPILOT_HOOKS_FILE_NAME);
+    let cookbook = format!("{directory}/hooks/{}", config::COPILOT_COOKBOOK_FILE_NAME);
+    match copilot {
+        CopilotResult::Installed => format!("Copilot CLI hooks installed to {file}. Restart Copilot to load them."),
+        CopilotResult::AlreadyConfigured => format!("Copilot CLI hooks are already present in {file}."),
+        CopilotResult::ReplacedCookbook => format!(
+            "Copilot CLI hooks are set up in {file}, and the cookbook recipe's {cookbook} was moved to .bak. \
+             Restart Copilot to load them."
+        ),
+        CopilotResult::CookbookKept => format!(
+            "Copilot CLI hooks are set up in {file}, but {cookbook} was left in place because it differs from the \
+             published recipe or could not be read or moved; remove ngterm's hooks from it, then restart Copilot."
+        ),
+        CopilotResult::UserOwned => format!("{file} holds hooks ngterm did not write, so ngterm left it untouched."),
+        CopilotResult::Unparseable => {
+            format!("Your {file} isn't valid JSON, so ngterm left it untouched. Fix or remove it and run this again.")
+        }
+        CopilotResult::Unreadable => format!("Your {file} exists but couldn't be read, so ngterm left it untouched."),
+        CopilotResult::WriteFailed => format!(
+            "Copilot CLI hooks couldn't be written to {directory}/hooks/ (check its permissions, or its link's \
+             target), so they were skipped."
+        ),
+        CopilotResult::NoCopilot if copilot_home.is_some() => format!(
+            "No {directory} found (your COPILOT_HOME), so Copilot CLI hooks were skipped. \
+             Create it or fix COPILOT_HOME, then run this again."
+        ),
+        CopilotResult::NoCopilot => {
+            format!("No {directory} found, so Copilot CLI hooks were skipped. Start Copilot once, then run this again.")
         }
     }
 }
@@ -634,6 +734,10 @@ pub fn plan(env: &Environment, opencode: &OpenCodeStart, probe: Option<&Probe>) 
         .ok_or_else(|| InstallError("The agent-status scripts are not bundled in this build.".to_owned()))?;
     let codex_home = env.codex_home(probe);
     let codex_directory = codex_home.clone().unwrap_or_else(|| env.home.join(".codex"));
+    let copilot_home = env.copilot_home(probe);
+    let copilot_directory = copilot_home
+        .clone()
+        .unwrap_or_else(|| config::copilot_config_dir(&env.home));
     let script_dir = script_dir(&env.home);
     let dir = shell_path(&script_dir);
     let opencode = match opencode {
@@ -654,6 +758,8 @@ pub fn plan(env: &Environment, opencode: &OpenCodeStart, probe: Option<&Probe>) 
         pi,
         omp: plan_omp(&env.home, &package)?,
         agy: plan_agy(&env.home, &dir),
+        copilot: plan_copilot(&copilot_directory, &dir),
+        copilot_home,
         opencode,
         package,
         script_dir,
@@ -869,6 +975,48 @@ fn plan_agy(home: &Path, script_dir: &str) -> AgyPlan {
     }
 }
 
+/// Only an existing Copilot root is touched, and a missing `COPILOT_HOME` gets no fallback to `~/.copilot`.
+fn plan_copilot(root: &Path, script_dir: &str) -> CopilotPlan {
+    if !root.is_dir() {
+        return CopilotPlan::NoCopilot;
+    }
+    let hooks = root.join("hooks");
+    let path = hooks.join(config::COPILOT_HOOKS_FILE_NAME);
+    let Ok(existing) = files::read_existing(&path) else {
+        return CopilotPlan::Unreadable;
+    };
+    match config::merge_copilot_hooks(existing.as_deref(), config::HookForm::HOST, script_dir) {
+        config::CopilotMerge::Merged(contents) => CopilotPlan::Write(
+            FileWrite {
+                path,
+                contents,
+                backup: None,
+            },
+            plan_copilot_cookbook(&hooks),
+        ),
+        config::CopilotMerge::Unchanged => CopilotPlan::Current(plan_copilot_cookbook(&hooks)),
+        config::CopilotMerge::UserOwned => CopilotPlan::UserOwned,
+        config::CopilotMerge::Unparseable => CopilotPlan::Unparseable,
+    }
+}
+
+/// The recipe's file would post each status a second time, past the worker guard, so it goes while it is the recipe as
+/// published.
+fn plan_copilot_cookbook(hooks: &Path) -> CopilotCookbook {
+    let path = hooks.join(config::COPILOT_COOKBOOK_FILE_NAME);
+    match files::read_existing(&path) {
+        Err(_) => CopilotCookbook::Kept,
+        Ok(Some(text)) if config::copilot_calls_ngterm_wrapper(&text) => {
+            if config::is_copilot_cookbook_file(&text) {
+                CopilotCookbook::Move { path, contents: text }
+            } else {
+                CopilotCookbook::Kept
+            }
+        }
+        Ok(_) => CopilotCookbook::None,
+    }
+}
+
 fn plan_omp(home: &Path, package: &Path) -> Result<OmpPlan, InstallError> {
     if !join_relative(home, ".omp/agent").is_dir() {
         return Ok(OmpPlan::NoOmp);
@@ -918,6 +1066,7 @@ pub fn apply(plan: &HooksPlan) -> Result<HooksOutcome, InstallError> {
     let pi = apply_pi(&plan.pi);
     let omp = apply_omp(&plan.omp);
     let agy = apply_agy(&plan.agy);
+    let copilot = apply_copilot(&plan.copilot);
     let opencode = apply_opencode(&plan.opencode);
     // an old Pi extension or OpenCode plugin goes only once the current one is in place
     let pi_stale = matches!(pi, PiResult::Installed | PiResult::AlreadyConfigured).then_some(&plan.stale.pi);
@@ -939,6 +1088,8 @@ pub fn apply(plan: &HooksPlan) -> Result<HooksOutcome, InstallError> {
         opencode,
         omp,
         agy,
+        copilot,
+        copilot_home: plan.copilot_home.clone(),
     })
 }
 
@@ -1043,6 +1194,35 @@ fn apply_agy(agy: &AgyPlan) -> AgyResult {
         AgyPlan::Unparseable => AgyResult::Unparseable,
         AgyPlan::Unreadable => AgyResult::Unreadable,
         AgyPlan::NoAgy => AgyResult::NoAgy,
+    }
+}
+
+/// A failed write is a warning, as agy's: the install's later steps still run.
+fn apply_copilot(copilot: &CopilotPlan) -> CopilotResult {
+    let (done, cookbook) = match copilot {
+        CopilotPlan::Write(write, cookbook) => {
+            if write_with_backup(write, true).is_err() {
+                return CopilotResult::WriteFailed;
+            }
+            (CopilotResult::Installed, cookbook)
+        }
+        CopilotPlan::Current(cookbook) => (CopilotResult::AlreadyConfigured, cookbook),
+        CopilotPlan::UserOwned => return CopilotResult::UserOwned,
+        CopilotPlan::Unparseable => return CopilotResult::Unparseable,
+        CopilotPlan::Unreadable => return CopilotResult::Unreadable,
+        CopilotPlan::NoCopilot => return CopilotResult::NoCopilot,
+    };
+    match cookbook {
+        CopilotCookbook::None => done,
+        CopilotCookbook::Kept => CopilotResult::CookbookKept,
+        CopilotCookbook::Move { path, contents } => {
+            let mode = files::posix_mode(&files::write_target(path));
+            let backup = PathBuf::from(config::backup_path(&path.to_string_lossy()));
+            match files::write_file(contents, &backup, mode).and_then(|()| fs::remove_file(path)) {
+                Ok(()) => CopilotResult::ReplacedCookbook,
+                Err(_) => CopilotResult::CookbookKept,
+            }
+        }
     }
 }
 

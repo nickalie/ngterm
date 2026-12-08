@@ -308,6 +308,7 @@ fn the_process_installer_uses_private_home_and_bundle_paths() {
     }
     let home = Home::new();
     home.mkdir("custom codex");
+    home.mkdir("custom copilot");
     let exe = std::env::current_exe().unwrap();
     for case in ["dev", "staged"] {
         let stage = home.path(case);
@@ -336,6 +337,7 @@ fn the_process_installer_uses_private_home_and_bundle_paths() {
             .env("HOME", &home.env.home)
             .env("USERPROFILE", &home.env.home)
             .env("CODEX_HOME", "custom codex")
+            .env("COPILOT_HOME", "custom copilot")
             .current_dir(&home.env.home)
             .output()
             .unwrap();
@@ -357,6 +359,10 @@ fn assert_process_environment(case: &str) {
     assert_eq!(
         env.codex_home(None).unwrap().canonicalize().unwrap(),
         home.join("custom codex").canonicalize().unwrap()
+    );
+    assert_eq!(
+        env.copilot_home(None).unwrap().canonicalize().unwrap(),
+        home.join("custom copilot").canonicalize().unwrap()
     );
     assert!(!env.vars.keys().any(|key| key.starts_with("NGTERM_")));
     let staged = case == "staged";

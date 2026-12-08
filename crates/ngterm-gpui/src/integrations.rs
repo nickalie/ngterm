@@ -4,10 +4,10 @@
 //! what it finds on disk and applies off the main thread, then shows upstream's result alert over the window it started
 //! from; installers run one after another, each after the previous one's alert closed, as upstream's modal alerts
 //! queue. The skill and hooks installs of one start share one login-shell probe (`OpenCode`'s version and directory,
-//! and `CODEX_HOME`), and the hooks install asks for the `OpenCode` version (upstream's chooser) when the probe could
-//! not tell. A skill or hooks start while another runs waits for its turn, in the order of the starts, then probes
-//! for itself (upstream's `AgentInstallers.run`). A missing home, or a panic in the work, shows "Install Failed"
-//! rather than leaving the alert never to come.
+//! `CODEX_HOME` and `COPILOT_HOME`), and the hooks install asks for the `OpenCode` version (upstream's chooser) when
+//! the probe could not tell. A skill or hooks start while another runs waits for its turn, in the order of the
+//! starts, then probes for itself (upstream's `AgentInstallers.run`). A missing home, or a panic in the work, shows
+//! "Install Failed" rather than leaving the alert never to come.
 //!
 //! The installers read the process's own environment ([`Environment::process`]: `$HOME`, the staged resources, the
 //! bundled `ngtermctl`, the variables the `OpenCode` probe runs with) unless a [`Source`] was installed (the tests' temp
@@ -209,7 +209,8 @@ async fn install_cli(window: AnyWindowHandle, cx: &mut AsyncApp) {
     }
 }
 
-/// Probes `OpenCode` and `CODEX_HOME` in the login shell; `None` without a home, or when the probe found nothing.
+/// Probes `OpenCode`, `CODEX_HOME` and `COPILOT_HOME` in the login shell; `None` without a home, or when the probe
+/// found nothing.
 async fn login_shell_probe(cx: &AsyncApp) -> Option<Probe> {
     let env = install_off_main(cx, Ok).await.ok()?;
     let timeout = Source::of(cx).1;
