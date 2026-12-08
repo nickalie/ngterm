@@ -188,6 +188,7 @@ fn a_merge_refuses_a_file_that_is_not_a_json_object() {
 
 #[test]
 fn copilot_home_resolves_like_codex_home() {
+    // Path equality ignores a trailing separator, so the results are compared as text.
     let cwd = std::env::current_dir().unwrap();
     let root = cwd.join("opt").join("copilot");
     let trailing = format!("{}{}", root.display(), std::path::MAIN_SEPARATOR);
@@ -200,8 +201,8 @@ fn copilot_home_resolves_like_codex_home() {
     ];
     for (value, working_directory, expected) in cases {
         assert_eq!(
-            config::copilot_home(value, Some(working_directory)),
-            expected,
+            config::copilot_home(value, Some(working_directory)).map(PathBuf::into_os_string),
+            expected.map(PathBuf::into_os_string),
             "{value:?} in {}",
             working_directory.display()
         );
