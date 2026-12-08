@@ -391,9 +391,11 @@ MANY_MATCHES_SHOWN_WITHIN = 6.0
 @pytest.mark.covers("session.overlay.search", "session.overlay.open", "field:tree.session.htmlOverlays")
 @pytest.mark.upstream_bug(
     "text-search-many-matches-stalls",
-    reason="text.js puts a plain page or an ANSI run in one text node and paints each match through CSS.highlights, "
-    "and WebCore's MarkedText::collectForHighlights checks every highlight range on each line box of that node: "
-    "3000 matches over 3000 lines block WPE WebKit's web process for about 9 s after each change",
+    reason="upstream's Resources/markdown/text.js sets a plain page as one text node (code.textContent) and each ANSI "
+    "run as one span's text, then paints every match through CSS.highlights; WebCore's "
+    "MarkedText::collectForHighlights checks every highlight range on each line box of that node. Known from the "
+    "code, not yet seen in a reference-macos run; the stall was measured only on ngterm's WPE build before its "
+    "text-split fix",
 )
 @pytest.mark.parametrize("color", ["", "\x1b[32m"], ids=["plain", "one-color"])
 def test_a_followed_log_counts_each_append_soon_with_thousands_of_matches(ctl, color):
