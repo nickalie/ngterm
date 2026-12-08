@@ -1563,7 +1563,11 @@ mod tests {
         );
     }
 
-    /// The level and message of each event logged under it.
+    /// The level and message of each event logged under it. A test that reads it runs alone ([`run_alone`]): while one
+    /// scoped subscriber is registered, tracing caches the interest of a callsite from the default subscriber of the
+    /// thread that hits it first. A parallel test's thread has no subscriber, so its first hit disables the callsite.
+    ///
+    /// [`run_alone`]: ngterm_host::fakes::run_alone
     #[derive(Clone, Default)]
     struct Logged(Arc<Mutex<Vec<(tracing::Level, String)>>>);
 
@@ -1635,6 +1639,10 @@ mod tests {
 
     #[test]
     fn a_worker_that_ends_after_the_app_started_to_quit_logs_no_error() {
+        ngterm_host::fakes::run_alone(a_worker_that_ends_after_the_app_started_to_quit_logs_no_error_alone);
+    }
+
+    fn a_worker_that_ends_after_the_app_started_to_quit_logs_no_error_alone() {
         let (logged, end) = logged_at_worker_end(
             |ours, worker| Client::running(ours, worker, 0, Duration::from_millis(200), STALL_TIMEOUT),
             mark_app_quitting,
@@ -1653,6 +1661,10 @@ mod tests {
 
     #[test]
     fn a_worker_the_system_ends_before_the_app_logs_no_error() {
+        ngterm_host::fakes::run_alone(a_worker_the_system_ends_before_the_app_logs_no_error_alone);
+    }
+
+    fn a_worker_the_system_ends_before_the_app_logs_no_error_alone() {
         for signal in [libc::SIGTERM, libc::SIGHUP] {
             let (logged, end) = logged_at_worker_end(running_app, || {}, signal);
             assert_eq!(end, Some(WorkerEnd::System));
@@ -1669,6 +1681,10 @@ mod tests {
 
     #[test]
     fn a_worker_that_ends_while_the_app_runs_logs_an_error() {
+        ngterm_host::fakes::run_alone(a_worker_that_ends_while_the_app_runs_logs_an_error_alone);
+    }
+
+    fn a_worker_that_ends_while_the_app_runs_logs_an_error_alone() {
         let (logged, end) = logged_at_worker_end(running_app, || {}, libc::SIGKILL);
         assert_eq!(end, Some(WorkerEnd::Failed));
         assert_eq!(
@@ -1680,6 +1696,12 @@ mod tests {
 
     #[test]
     fn a_send_that_fails_as_the_system_ends_the_worker_leaves_its_end_to_the_reader() {
+        ngterm_host::fakes::run_alone(
+            a_send_that_fails_as_the_system_ends_the_worker_leaves_its_end_to_the_reader_alone,
+        );
+    }
+
+    fn a_send_that_fails_as_the_system_ends_the_worker_leaves_its_end_to_the_reader_alone() {
         use tracing_subscriber::layer::SubscriberExt as _;
         let logged = Logged::default();
         let subscriber = tracing_subscriber::registry().with(logged.clone());
