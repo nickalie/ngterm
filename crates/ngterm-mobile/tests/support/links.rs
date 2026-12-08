@@ -108,6 +108,7 @@ pub(crate) fn typing_in_the_split_pane_clears_the_origins_badge(world: &World, c
     poll("the badge cleared by the phone's key in the split pane", || {
         (unseen(world, session) == 0).then_some(())
     });
+    the_row_stays_active_while_either_pane_works(world, client, session);
 
     client
         .core
@@ -204,4 +205,39 @@ fn unseen(world: &World, session: &str) -> u64 {
         .find(|found| found["id"].as_str().is_some_and(|id| id.eq_ignore_ascii_case(session)))
         .and_then(|found| found["unseen"].as_u64())
         .unwrap_or(0)
+}
+
+/// Two agents in the origin's split session (upstream #1016): when one pane's agent completes, the phone's row keeps the
+/// origin's `active` while the other pane works, and shows `completed` only when the last one ends.
+fn the_row_stays_active_while_either_pane_works(world: &World, client: &mut Client, session: &str) {
+    let status = |state: &str, pane: &str| {
+        world
+            .headless
+            .ctl(&["session", "status", state, "--pane", pane, "--target", session])
+            .unwrap_or_else(|error| panic!("set {state} from the {pane} pane: {error}"));
+    };
+    status("active", "left");
+    status("active", "right");
+    client.wait("the session working", |seen| {
+        seen.statuses.last() == Some(&Some("active".to_owned()))
+    });
+    client.drain();
+    let statuses = client.seen.statuses.len();
+    status("completed", "right");
+    status("completed", "left");
+    client.wait("the session completed", |seen| {
+        seen.statuses.last() == Some(&Some("completed".to_owned()))
+    });
+    let (last, before) = client.seen.statuses[statuses..]
+        .split_last()
+        .expect("the completed status");
+    assert_eq!(*last, Some("completed".to_owned()));
+    assert!(
+        before.iter().all(|status| *status == Some("active".to_owned())),
+        "the row left active while the left pane still worked: {before:?}"
+    );
+    status("idle", "left");
+    client.wait("the session idle", |seen| {
+        matches!(seen.statuses.last(), Some(None)) || seen.statuses.last() == Some(&Some("idle".to_owned()))
+    });
 }
