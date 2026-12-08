@@ -28,7 +28,7 @@ def _file(ctl, name, text):
 
 
 def _text(ctl, sid, check=lambda text: True, timeout=DEFAULT_TIMEOUT):
-    """The session-wide page's `text` node once the page has loaded and `check` holds for it."""
+    """The session-wide page's `text` node once the page has loaded and `check` holds for it within `timeout`."""
 
     def ready(tree):
         pages = find_session(tree, sid).get("htmlOverlays", [])
@@ -389,6 +389,12 @@ MANY_MATCHES_SHOWN_WITHIN = 6.0
 
 @pytest.mark.since("0.41.0")
 @pytest.mark.covers("session.overlay.search", "session.overlay.open", "field:tree.session.htmlOverlays")
+@pytest.mark.upstream_bug(
+    "text-search-many-matches-stalls",
+    reason="text.js puts a plain page or an ANSI run in one text node and paints each match through CSS.highlights, "
+    "and WebCore's MarkedText::collectForHighlights checks every highlight range on each line box of that node: "
+    "3000 matches over 3000 lines block WPE WebKit's web process for about 9 s after each change",
+)
 @pytest.mark.parametrize("color", ["", "\x1b[32m"], ids=["plain", "one-color"])
 def test_a_followed_log_counts_each_append_soon_with_thousands_of_matches(ctl, color):
     # a search that marks thousands of matches on a plain or one-color log must leave the page free to take the
@@ -405,13 +411,12 @@ def test_a_followed_log_counts_each_append_soon_with_thousands_of_matches(ctl, c
             count = MANY_MATCHES + appended
             with path.open("a", encoding="utf-8") as log:
                 log.write(f'{{"a": {count}}}\n')
-
-            def shown(tree, count=count):
-                text = find_session(tree, sid)["htmlOverlays"][0]["text"]
-                assert text["lines"] == count and text.get("search", {}).get("matches") == count, text
-                return True
-
-            ctl.wait_tree(shown, timeout=MANY_MATCHES_SHOWN_WITHIN)
+            _text(
+                ctl,
+                sid,
+                lambda text, count=count: text["lines"] == count and text.get("search", {}).get("matches") == count,
+                timeout=MANY_MATCHES_SHOWN_WITHIN,
+            )
     finally:
         ctl.request("session.close", sid)
 
