@@ -354,13 +354,14 @@ fn a_headless_origin_refuses_a_panes_selection_and_clipboard_commands_by_name_an
     for cmd in [
         SessionCmd::Copy,
         SessionCmd::Paste,
+        SessionCmd::PasteText,
         SessionCmd::SelectAll,
         SessionCmd::Search,
         SessionCmd::OverlayCopy,
         SessionCmd::OverlayText,
     ] {
         assert_eq!(
-            fixture.session(cmd, Some(&target), args(|_| {})),
+            fixture.session(cmd, Some(&target), args(|a| a.text = Some("x".into()))),
             failure(&format!(
                 "{} is not available on ngterm-headless",
                 Command::Session(cmd)
@@ -368,6 +369,7 @@ fn a_headless_origin_refuses_a_panes_selection_and_clipboard_commands_by_name_an
         );
     }
     assert!(probe.actions().is_empty(), "{:?}", probe.actions());
+    assert!(probe.pasted_text().is_empty());
 }
 
 #[test]
@@ -420,6 +422,150 @@ fn selection_commands_refuse_as_upstream() {
             failure("session not realized")
         );
     }
+}
+
+// MARK: - session.paste.text
+
+fn paste_text(text: &str, edit: impl FnOnce(&mut ngterm_proto::Args)) -> ngterm_proto::Args {
+    args(|a| {
+        a.text = Some(text.into());
+        edit(a);
+    })
+}
+
+/// Upstream's `pasteSessionText`: the text goes to the main pane as a paste, never typed and never through the
+/// clipboard, and the reply names the session.
+#[test]
+fn paste_text_pastes_into_the_main_pane_without_the_clipboard() {
+    let (mut fixture, id, probe) = fixture_with_terminal();
+    let target = wire(id);
+    let response = fixture.session(SessionCmd::PasteText, Some(&target), paste_text("a\nb", |_| {}));
+    assert_eq!(result(&response), json!({"id": target}));
+    assert_eq!(probe.pasted_text(), ["a\nb"]);
+    assert!(probe.typed().is_empty() && probe.actions().is_empty());
+}
+
+/// Upstream's `sessionPasteTextRefusesWithoutCallingTheAction`: the text and the pane are checked before any pane is.
+#[test]
+fn paste_text_refuses_its_arguments_before_it_pastes() {
+    let (mut fixture, id, probe) = fixture_with_terminal();
+    let target = wire(id);
+    let cases: [(ngterm_proto::Args, &str); 4] = [
+        (args(|_| {}), "session.paste.text requires text"),
+        (paste_text("", |_| {}), "session.paste.text requires text"),
+        (paste_text("a\0b", |_| {}), "text must not contain a NUL byte"),
+        (
+            paste_text("a", |a| a.pane = Some("other".into())),
+            "--pane must be left, right, or scratch",
+        ),
+    ];
+    for (input, error) in cases {
+        assert_eq!(
+            fixture.session(SessionCmd::PasteText, Some(&target), input),
+            failure(error)
+        );
+    }
+    assert_eq!(
+        fixture.session(SessionCmd::PasteText, Some(UNKNOWN), paste_text("a", |_| {})),
+        failure("no such session: zzz")
+    );
+    assert!(probe.pasted_text().is_empty());
+}
+
+/// `--pane-id` reaches the split and the scratch, wins over `--pane`, and an unknown token refuses unless `--pane`
+/// names a fallback (upstream's `bindingSurface` through `Session.paneAddress`).
+#[test]
+fn paste_text_addresses_the_split_and_the_scratch_by_pane_id() {
+    let (mut fixture, id, left) = fixture_with_terminal();
+    let target = wire(id);
+    let store = fixture.store_mut().unwrap();
+    store.set_split_visibility(id, true, None);
+    let right = FakeSurface::new("TOKEN-R");
+    let right_probe = right.probe();
+    let scratch = FakeSurface::new("TOKEN-S");
+    let scratch_probe = scratch.probe();
+    let session = store.session_mut(id).unwrap();
+    session.split_surface.replace(Box::new(right));
+    session.scratch_surface.replace(Box::new(scratch));
+    let pane_id = |token: &'static str, pane: Option<&'static str>| {
+        paste_text(token, move |a| {
+            a.pane_id = Some(token.into());
+            a.pane = pane.map(Into::into);
+        })
+    };
+    for input in [
+        pane_id("TOKEN-R", Some("left")),
+        pane_id("TOKEN-S", None),
+        pane_id("TOKEN-L", Some("right")),
+    ] {
+        let response = fixture.session(SessionCmd::PasteText, Some(&target), input);
+        assert_eq!(result(&response), json!({"id": target}));
+    }
+    assert_eq!(
+        fixture.session(SessionCmd::PasteText, Some(&target), pane_id("nope", None)),
+        failure("unknown pane id: nope")
+    );
+    let response = fixture.session(SessionCmd::PasteText, Some(&target), pane_id("nope", Some("split")));
+    assert_eq!(result(&response), json!({"id": target}));
+    assert_eq!(
+        (
+            left.pasted_text(),
+            right_probe.pasted_text(),
+            scratch_probe.pasted_text()
+        ),
+        (
+            vec!["TOKEN-L".to_owned()],
+            vec!["TOKEN-R".to_owned(), "nope".to_owned()],
+            vec!["TOKEN-S".to_owned()]
+        )
+    );
+}
+
+/// A pane with no terminal yet, a missing split or scratch, and a pane that takes no paste now each refuse, and
+/// nothing is pasted.
+#[test]
+fn paste_text_refuses_a_pane_that_takes_no_paste() {
+    let (mut fixture, id, probe) = fixture_with_terminal();
+    let target = wire(id);
+    for (pane, error) in [
+        ("right", "session has no split pane"),
+        ("scratch", "session has no scratch terminal"),
+    ] {
+        assert_eq!(
+            fixture.session(
+                SessionCmd::PasteText,
+                Some(&target),
+                paste_text("x", |a| a.pane = Some(pane.into()))
+            ),
+            failure(error)
+        );
+    }
+    // a split hidden since a Live relaunch exists before its terminal does
+    fixture.store_mut().unwrap().set_split_visibility(id, true, None);
+    assert_eq!(
+        fixture.session(
+            SessionCmd::PasteText,
+            Some(&target),
+            paste_text("x", |a| a.pane = Some("right".into()))
+        ),
+        failure("session not realized")
+    );
+    probe.set_paste_refusal(Some("a paste is still copying"));
+    assert_eq!(
+        fixture.session(SessionCmd::PasteText, Some(&target), paste_text("x", |_| {})),
+        failure("a paste is still copying")
+    );
+    probe.set_realized(false);
+    assert_eq!(
+        fixture.session(SessionCmd::PasteText, Some(&target), paste_text("x", |_| {})),
+        failure("session not realized")
+    );
+    let other = wire(fixture.sessions[1]);
+    assert_eq!(
+        fixture.session(SessionCmd::PasteText, Some(&other), paste_text("x", |_| {})),
+        failure("session not realized")
+    );
+    assert!(probe.pasted_text().is_empty());
 }
 
 // MARK: - session.search

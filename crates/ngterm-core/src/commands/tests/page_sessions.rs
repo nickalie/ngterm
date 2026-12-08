@@ -191,6 +191,10 @@ fn a_page_session_refuses_terminal_commands() {
             Command::Session(SessionCmd::Type),
             args(|a| a.text = Some("ls\n".into())),
         ),
+        (
+            Command::Session(SessionCmd::PasteText),
+            args(|a| a.text = Some("ls\n".into())),
+        ),
         (Command::Session(SessionCmd::Split), Args::default()),
         (
             Command::Session(SessionCmd::OverlayOpen),

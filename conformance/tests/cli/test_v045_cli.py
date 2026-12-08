@@ -179,6 +179,26 @@ def test_session_paste_text_refuses_before_sending(cli):
     _usage(cli("session", "paste", "--stdin", input=""), "stdin is empty: nothing to paste")
 
 
+@pytest.mark.since("0.45.0")
+@pytest.mark.covers("cli:session paste", "session.paste.text")
+def test_session_paste_stdin_pastes_into_the_pane_its_token_names(cli, ctl):
+    """`session paste --stdin --pane-id` pastes its input into the split and prints `ok`."""
+    from agterm_conformance.match import assert_ok, find_session
+
+    sid = assert_ok(ctl.request("session.new"))["id"]
+    try:
+        ctl.wait_mounted(sid, "left")
+        assert_ok(ctl.request("session.split", sid, mode="on"))
+        tree = ctl.wait_mounted(sid, "right")
+        (split,) = [node["paneID"] for node in find_session(tree, sid)["surfaces"] if node["kind"] == "right"]
+        marker = "pasted-from-stdin"
+        result = cli("session", "paste", "--stdin", "--target", sid, "--pane-id", split, input=marker)
+        assert (result.returncode, result.stdout, result.stderr) == (0, "ok\n", ""), result.argv
+        ctl.wait_text(sid, marker, pane="right")
+    finally:
+        ctl.request("session.close", sid)
+
+
 @pytest.mark.since("0.44.0")
 @pytest.mark.covers("cli:session move", "session.companion.promote", "session.companion.move")
 def test_session_move_top_level_promotes_and_parent_nests_a_top_level_session(cli, ctl):

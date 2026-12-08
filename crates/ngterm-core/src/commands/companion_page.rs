@@ -71,11 +71,12 @@ const SESSION_ROW: PageRow = PageRow {
 
 /// The session commands a page session refuses (upstream's `PageSessionRefusal.refused`): they act on a terminal, or would
 /// cover or float the page.
-const PAGE_REFUSED: [SessionCmd; 18] = [
+const PAGE_REFUSED: [SessionCmd; 19] = [
     SessionCmd::Type,
     SessionCmd::Text,
     SessionCmd::Copy,
     SessionCmd::Paste,
+    SessionCmd::PasteText,
     SessionCmd::SelectAll,
     SessionCmd::Search,
     SessionCmd::Background,

@@ -247,6 +247,23 @@ pub(super) fn paste(shared: &Shared, offer: &PasteOffer, drop: bool, ticket: Opt
     }
 }
 
+/// Pastes `text` for `session.paste.text` (upstream's `insertPasted`): as text, never a Kitty paste event, so the
+/// program never reads the clipboard.
+pub(super) fn paste_text(shared: &Shared, text: &str) -> Result<(), String> {
+    let pane = shared
+        .pane()
+        .filter(|_| shared.is_realized())
+        .ok_or_else(|| NOT_REALIZED.to_owned())?;
+    if let Some(reason) = refusal(shared) {
+        return Err(reason);
+    }
+    // libghostty drops a read-only terminal's paste without a word
+    if !shared.is_readonly() {
+        insert(shared, &pane, text, PasteSource::Text);
+    }
+    Ok(())
+}
+
 /// Inserts `text` as a confirmed paste, as upstream and the GTK build complete libghostty's unsafe-paste confirmation.
 fn insert(shared: &Shared, pane: &ngterm_term::Pane, text: &str, source: PasteSource) {
     if let Err(error) = pane.paste(text, source, ClipboardLocation::Standard, true) {

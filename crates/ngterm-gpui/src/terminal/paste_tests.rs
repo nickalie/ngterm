@@ -562,3 +562,48 @@ fn a_copy_whose_terminal_went_away_ends_through_the_sink(cx: &mut TestAppContext
     );
     assert_eq!(walk(&runner.root).len(), 1, "the copy reached the origin");
 }
+
+/// Upstream's `testPastedTextIsFramedOnlyWhenTheProgramAskedAndCannotCloseTheFrame`: `session.paste.text` frames the
+/// text only when the program set bracketed paste, and an embedded terminator loses its ESC.
+#[gpui_kit::test]
+#[cfg_attr(windows, ignore = "drives its pane with a POSIX sh script")]
+fn a_text_paste_is_framed_only_when_the_program_asked_and_cannot_close_the_frame(cx: &mut TestAppContext) {
+    let dir = tempfile::tempdir().unwrap();
+    for (bracketed, expected) in [(true, "\x1b[200~a [201~b\nc\x1b[201~"), (false, "a [201~b\rc")] {
+        let capture = dir.path().join(format!("raw-{bracketed}"));
+        let mode = if bracketed { "printf '\\033[?2004h'; " } else { "" };
+        let script = format!(
+            "{mode}stty raw -echo; printf 'ready\\r\\n'; exec cat > '{}'",
+            capture.display()
+        );
+        let mut f = Fixture::new(&mut *cx, &script, "");
+        let pasted = ngterm_host::Surface::paste_text(&mut surface(&f), "a\x1b[201~b\nc");
+        assert_eq!(pasted, Ok(()));
+        f.settle(|_| std::fs::read_to_string(&capture).is_ok_and(|raw| raw == expected));
+    }
+}
+
+/// `session.paste.text` refuses while a copy runs or another machine leads the pane, and once the terminal is gone.
+#[gpui_kit::test]
+#[cfg_attr(windows, ignore = "drives its pane with a POSIX sh script")]
+fn a_text_paste_refuses_a_pane_that_takes_no_paste(cx: &mut TestAppContext) {
+    let mut f = Fixture::new(cx, ECHO, "");
+    let paste = |f: &Fixture| ngterm_host::Surface::paste_text(&mut surface(f), "never pasted");
+    f.shared().paste_copying.set(true);
+    assert_eq!(paste(&f), Err(STILL_COPYING.to_owned()));
+    f.shared().paste_copying.set(false);
+    f.shared().set_lead_covered(true);
+    assert_eq!(paste(&f), Err(COVERED.to_owned()));
+    f.shared().set_lead_covered(false);
+    f.shared().set_readonly(true);
+    assert_eq!(paste(&f), Ok(()), "a read-only terminal drops it as libghostty does");
+    f.shared().set_readonly(false);
+    assert_eq!(
+        ngterm_host::Surface::paste_text(&mut surface(&f), "pasted words"),
+        Ok(())
+    );
+    wait_buffer(&mut f, "pasted words");
+    assert!(!buffer(&f).contains("never pasted"));
+    f.shared().teardown();
+    assert_eq!(paste(&f), Err(NOT_REALIZED.to_owned()));
+}

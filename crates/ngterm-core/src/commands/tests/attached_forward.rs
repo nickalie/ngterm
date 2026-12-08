@@ -376,6 +376,26 @@ fn a_headless_origin_keeps_every_pane_running_so_a_restore_is_refused_here() {
     assert!(script.lines().is_empty());
 }
 
+/// Upstream's `ServerCommandPolicy` refuses `session.paste.text` on the server, and a viewer of its window pastes through
+/// its own terminal, by the split's token too, and never asks the origin.
+#[test]
+fn a_viewer_of_a_headless_origin_pastes_text_through_its_own_terminal() {
+    let (mut viewer, script) = attached(headless_viewer_built(true), &["layout"], Vec::new());
+    let (_, right) = local_panes(&viewer);
+    let surface = ngterm_host::fakes::FakeSurface::new(wire(right));
+    let probe = surface.probe();
+    let session = viewer.session;
+    let row = viewer.fixture.store_mut().unwrap().session_mut(session).unwrap();
+    row.split_surface.replace(Box::new(surface));
+    let response = send(&mut viewer, Command::Session(SessionCmd::PasteText), |a| {
+        a.text = Some("a\nb".to_owned());
+        a.pane_id = Some(wire(right));
+    });
+    assert_eq!(response.result, Some(json!({"id": wire(session)})), "{response:?}");
+    assert_eq!(probe.pasted_text(), ["a\nb"]);
+    assert!(script.lines().is_empty());
+}
+
 // MARK: - terminate
 
 #[test]

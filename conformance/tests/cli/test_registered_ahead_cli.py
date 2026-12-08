@@ -79,8 +79,6 @@ def test_help_lists_the_v045_subcommands_and_options(cli):
 @pytest.mark.parametrize(
     ("argv", "command", "stdin"),
     [
-        pytest.param(["session", "paste", "--stdin", "--target", "SESSION"], "session.paste.text", "hi",
-                     id="paste-text"),
         pytest.param(["session", "overlay", "files", "--go", "1", "--target", "SESSION"], "session.overlay.files",
                      None, id="overlay-files"),
         pytest.param(["session", "overlay", "expand", "on", "--target", "SESSION"], "session.overlay.expand", None,

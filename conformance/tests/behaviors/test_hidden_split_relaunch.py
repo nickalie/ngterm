@@ -74,6 +74,15 @@ def test_a_split_hidden_across_a_relaunch_is_not_realized(launch):
     assert_ok(ctl.request("session.close", plain))
 
 
+@pytest.mark.covers("session.paste.text")
+def test_a_text_paste_to_a_split_hidden_across_a_relaunch_is_not_realized(launch):
+    ctl, sid, split = _relaunched_with_hidden_split(launch)
+    refused = "session not realized"
+    assert_error(ctl.request("session.paste.text", sid, text="x", paneID=split), refused)
+    assert_error(ctl.request("session.paste.text", sid, text="x", pane="right"), refused)
+    assert_ok(ctl.request("session.close", sid))
+
+
 @pytest.mark.covers("behavior:restore.live-session-survives-relaunch", "field:tree.session.hasSplit")
 def test_a_split_hidden_across_a_relaunch_takes_the_place_of_an_exited_primary(launch):
     ctl, sid, split = _relaunched_with_hidden_split(launch)

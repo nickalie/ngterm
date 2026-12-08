@@ -1094,12 +1094,7 @@ mod tests {
     fn registered_v045_commands_refuse_by_name_until_their_feature_handlers_land() {
         let mut core = core();
         let before = core.dispatch(&Request::new(Command::Tree));
-        for name in [
-            "session.paste.text",
-            "session.overlay.files",
-            "session.overlay.expand",
-            "update.check",
-        ] {
+        for name in ["session.overlay.files", "session.overlay.expand", "update.check"] {
             let response = core.dispatch(&Request::new(name.parse().unwrap()));
             assert_eq!(
                 (response.ok, response.error.as_deref()),

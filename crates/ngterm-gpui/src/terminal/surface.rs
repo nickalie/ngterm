@@ -169,6 +169,10 @@ impl Surface for TerminalSurface {
         super::paste::ticket_outcome(&self.shared, ticket)
     }
 
+    fn paste_text(&mut self, text: &str) -> Result<(), String> {
+        super::paste::paste_text(&self.shared, text)
+    }
+
     fn foreground_pid(&self) -> Option<u32> {
         self.pane()?.foreground_pid()
     }

@@ -205,13 +205,18 @@ impl Surface for HeadlessSurface {
         true
     }
 
-    // the core refuses `session.paste` on a headless origin before dispatch, as upstream's server does
+    // the core refuses `session.paste` and `session.paste.text` on a headless origin before dispatch, as upstream's
+    // server does
     fn paste_clipboard(&mut self) -> Option<u64> {
         None
     }
 
     fn paste_outcome(&mut self, _ticket: u64) -> PasteOutcome {
         PasteOutcome::Refused("session not realized".to_owned())
+    }
+
+    fn paste_text(&mut self, _text: &str) -> Result<(), String> {
+        Err("session not realized".to_owned())
     }
 
     fn foreground_pid(&self) -> Option<u32> {

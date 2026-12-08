@@ -63,6 +63,7 @@ pub(crate) fn dispatch(core: &mut Core, cmd: SessionCmd, request: &Request) -> O
         | SessionCmd::Text
         | SessionCmd::Copy
         | SessionCmd::Paste
+        | SessionCmd::PasteText
         | SessionCmd::SelectAll
         | SessionCmd::Search => super::surface::dispatch_session(core, cmd, request),
         SessionCmd::Split

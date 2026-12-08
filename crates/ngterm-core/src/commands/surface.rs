@@ -1,4 +1,4 @@
-//! Terminal I/O on a session's panes: `session.text`, `copy`, `paste` and `selectall` here, `session.type` in
+//! Terminal I/O on a session's panes: `session.text`, `copy`, `paste`, `paste.text` and `selectall` here, `session.type` in
 //! [`super::typing`], `session.search` in [`super::search`], `surface.cursor` and `surface.zoom` in
 //! [`super::surface_target`]. Validation follows upstream's `ControlDispatcher.swift`; the effects follow
 //! `agterm/Control/ControlServer+SurfaceIO.swift` (`readSessionText`, `copySelection`, `surfaceBindingAction`, `pasteSession`).
@@ -168,6 +168,7 @@ pub(crate) fn dispatch_session(core: &mut Core, cmd: SessionCmd, request: &Reque
         SessionCmd::Text => text(core, target, args),
         SessionCmd::Copy => copy(core, target, window),
         SessionCmd::SelectAll => binding_action(core, target, window, "select_all"),
+        SessionCmd::PasteText => paste_text(core, target, args),
         // `session.type`, `session.paste` and `session.search` start through `deferred`
         other => Err(ControlError::NotSupported(Command::Session(other))),
     }
@@ -367,6 +368,36 @@ fn session_of(core: &mut Core, id: Uuid) -> Result<&mut Session, ControlError> {
         .store_for_session_mut(id)
         .and_then(|store| store.session_mut(id))
         .ok_or_else(not_realized)
+}
+
+/// `session.paste.text`: `text` goes in as a paste, not keystrokes, on the pane `--pane-id` or else `--pane` names,
+/// the main one by default, so a program with bracketed paste on gets it framed and unsubmitted (upstream's
+/// `pasteSessionText`).
+fn paste_text(core: &mut Core, target: Option<&str>, args: &Args) -> Outcome {
+    let text = args
+        .text
+        .as_deref()
+        .filter(|text| !text.is_empty())
+        .ok_or_else(|| ControlError::rejected("session.paste.text requires text"))?;
+    if text.contains('\0') {
+        return Err(ControlError::rejected("text must not contain a NUL byte"));
+    }
+    let pane = parse_pane(args.pane.as_deref())?;
+    let window = args.window.as_deref();
+    let (store, id) = session_store(core, target, window)?;
+    let session = store.session(id).ok_or_else(not_realized)?;
+    let pane = match session.pane_address(args.pane_id.as_deref(), pane) {
+        PaneAddress::UnknownToken(token) => return Err(unknown_pane_id(&token)),
+        PaneAddress::Pane(pane) => pane,
+    };
+    let (id, pane) = binding_pane(core, target, window, pane)?;
+    session_of(core, id)?
+        .pane_slot_mut(pane)
+        .get_mut()
+        .ok_or_else(not_realized)?
+        .paste_text(text)
+        .map_err(ControlError::rejected)?;
+    Ok(with_id(id))
 }
 
 /// `session.paste`: the Ctrl+V paste on one pane, answered once it ended, so the reply waits for files or an image to

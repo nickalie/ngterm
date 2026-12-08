@@ -122,6 +122,16 @@ pub trait Surface {
     /// replaced pane keeps its token, so its new surface gets the old surface's ticket.
     fn paste_outcome(&mut self, ticket: u64) -> PasteOutcome;
 
+    /// Pastes `text` as a paste and never reads the clipboard (`session.paste.text`, upstream's `insertPasted`): the
+    /// terminal's paste encoder frames it when the program set bracketed paste, and replaces ESC and the other
+    /// control bytes, so the text cannot end the frame early. `Err` with the reason when the pane takes no paste
+    /// now: `session not realized`, another machine leads it, or an earlier paste still copies.
+    ///
+    /// # Errors
+    ///
+    /// The reason the pane took no paste; nothing was written then.
+    fn paste_text(&mut self, text: &str) -> Result<(), String>;
+
     /// The pid of the terminal's foreground process; `None` when not realized or unknown.
     fn foreground_pid(&self) -> Option<u32>;
 

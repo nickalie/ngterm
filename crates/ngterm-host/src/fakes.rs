@@ -147,6 +147,8 @@ struct SurfaceState {
     typed: Vec<String>,
     actions: Vec<String>,
     pastes: std::collections::VecDeque<PasteOutcome>,
+    pasted_text: Vec<String>,
+    paste_refusal: Option<String>,
     promotions: u32,
     teardowns: u32,
 }
@@ -215,6 +217,17 @@ impl FakeSurfaceProbe {
     /// Sets what the polls of the next paste report, one entry a poll; past the last, [`PasteOutcome::Pasted`].
     pub fn set_paste_outcomes(&self, outcomes: impl IntoIterator<Item = PasteOutcome>) {
         self.state.borrow_mut().pastes = outcomes.into_iter().collect();
+    }
+
+    /// Sets why [`Surface::paste_text`] refuses while realized; `None` takes the text.
+    pub fn set_paste_refusal(&self, refusal: Option<&str>) {
+        self.state.borrow_mut().paste_refusal = refusal.map(str::to_owned);
+    }
+
+    /// Every text [`Surface::paste_text`] took, in order.
+    #[must_use]
+    pub fn pasted_text(&self) -> Vec<String> {
+        self.state.borrow().pasted_text.clone()
     }
 
     /// Replaces the terminal's text, scrollback first, one entry per line.
@@ -346,6 +359,18 @@ impl Surface for FakeSurface {
             .pastes
             .pop_front()
             .unwrap_or(PasteOutcome::Pasted)
+    }
+
+    fn paste_text(&mut self, text: &str) -> Result<(), String> {
+        let mut state = self.state.borrow_mut();
+        if !state.realized {
+            return Err("session not realized".to_owned());
+        }
+        if let Some(refusal) = state.paste_refusal.clone() {
+            return Err(refusal);
+        }
+        state.pasted_text.push(text.to_owned());
+        Ok(())
     }
 
     fn foreground_pid(&self) -> Option<u32> {
