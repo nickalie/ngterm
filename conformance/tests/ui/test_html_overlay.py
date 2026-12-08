@@ -2,6 +2,7 @@
 failure cover. Buttons that leave the app (browser, Finder, copy to the clipboard) are found, never pressed."""
 
 import socket
+import time
 from http.server import BaseHTTPRequestHandler
 from io import BytesIO
 
@@ -440,9 +441,9 @@ def _stepped_by_key(ctl, ui, sid):
 @pytest.mark.since("0.43.0")
 @pytest.mark.covers("ui:htmlOverlay.page", "session.overlay.files", "field:tree.session.htmlOverlays")
 def test_the_file_list_of_a_diff_page_filters_moves_and_jumps_from_the_keyboard(ctl, ui):
-    # Upstream's #997: `f` opens the page's file list on the file in view, typing filters it, the arrows and Ctrl-N
-    # move (wrapping), Enter jumps and makes the file's first change current, and Escape closes it; while it is open,
-    # keys go to its filter, not to the page.
+    # Upstream's #997: `f` opens the page's file list on the file in view, typing filters it, the arrows, Ctrl-N and
+    # Ctrl-P move (wrapping; the app keymap's Ctrl-P waits while the list is open), Enter jumps and makes the file's
+    # first change current, and Escape closes it; while it is open, keys go to its filter, not to the page.
     sid = _new(ctl)
     patch = ctl.instance.root / "files.diff"
     rows = _diff_section("a.go", 60, [2]) + _diff_section("b.go", 60, [20, 40]) + _diff_section("c.go", 60, [3])
@@ -453,6 +454,7 @@ def test_the_file_list_of_a_diff_page_filters_moves_and_jumps_from_the_keyboard(
         ctl.wait_tree(lambda tree: find_session(tree, sid)["htmlOverlays"][0].get("text", {}).get("files"))
         # a click on the text puts the keyboard on the page
         ui.mouse_click("htmlOverlay.page", offset=(0.5, 0.8))
+        clicked = time.monotonic()
         wait_until(lambda: _stepped_by_key(ctl, ui, sid), 20)
         assert assert_ok(ctl.request("session.overlay.files", sid, to="1")) == {"id": sid, "text": "1 of 3: a.go"}
         _in_view(ctl, sid, 1, 1)
@@ -463,6 +465,17 @@ def test_the_file_list_of_a_diff_page_filters_moves_and_jumps_from_the_keyboard(
         ui.press("f", "up", "return")
         _in_view(ctl, sid, 2, 2)
         ui.press("f", "down", "down", "return")
+        _in_view(ctl, sid, 1, 1)
+        ui.press("f", "ctrl+n", "return")
+        _in_view(ctl, sid, 2, 2)
+        # Ctrl-P moves up in the open list, though the app keymap binds it (the session palette on Linux and Windows).
+        # The page tells the app that its list is open a moment after `f`, so the test waits for that first. The
+        # engine gives the page the press of the first click about half a second late, and a late press on the text
+        # closes the list, so the step starts well after the click.
+        time.sleep(max(0.0, clicked + 1.5 - time.monotonic()))
+        ui.press("f")
+        time.sleep(0.3)
+        ui.press("ctrl+p", "return")
         _in_view(ctl, sid, 1, 1)
         ui.press("f", "ctrl+n", "return")
         _in_view(ctl, sid, 2, 2)

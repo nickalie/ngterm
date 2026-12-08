@@ -409,7 +409,9 @@ and how this build does it where the OS matters:
 - Diff pages (v0.41.1) step between changes (`session overlay changes --next|--prev`, tree `text.changes`) and color
   each file's code by its language over the row bands.
 - Diff page file jumps (v0.43): the bar's file button or `f` opens a filterable list of the diff's files, `session
-  overlay files --go N|PATH` jumps to one, and tree `text.files` reports the file in view.
+  overlay files --go N|PATH` jumps to one, and tree `text.files` reports the file in view. While the list is open,
+  Ctrl-N and Ctrl-P move in it, ahead of the keymap's Ctrl-P on Linux and Windows: the page tells the app when the
+  list gets the keyboard (`resources/html/text-file-list.js`).
 - Text, log and diff pages wrap long lines (v0.42): the bar's Wrap button, `w`, or `session overlay wrap
   on|off|toggle`; per page, off at open and never saved, read back as tree `text.wrap`.
 - On a session presented on another machine (v0.41), image, Markdown and text pages open on the presenter, its

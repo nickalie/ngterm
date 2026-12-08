@@ -958,6 +958,45 @@ fn a_text_page_rebuilds_for_a_new_theme_and_stops_with_its_page(cx: &mut TestApp
     settle_until(cx, || true);
 }
 
+/// Upstream's file list (#997) in a web view holding the native keyboard: while the diff page's list has it, Ctrl-N
+/// and Ctrl-P stay the page's, though the app keymap binds Ctrl-P; other chords, and Ctrl-P once the list closes, are
+/// the app's.
+#[gpui_kit::test]
+fn an_open_file_list_keeps_ctrl_n_and_ctrl_p_from_the_keymap(cx: &mut TestAppContext) {
+    pumped(cx);
+    let directory = TempDir::new().unwrap();
+    let path = directory.path().join("changes.diff");
+    std::fs::write(&path, "@@ -1 +1 @@\n-a\n+b\n").unwrap();
+    let source = overlay(HtmlSource::Text {
+        path: path.to_string_lossy().into_owned(),
+        line: None,
+    });
+    let model = Model::new(&source);
+    let (page, probe) = realized(&source, &model);
+    settle_until(cx, || probe.take().iter().any(|call| matches!(call, Call::Load(_))));
+    let (keymap, _) = ngterm_core::keymap::parse_keymap("", &ngterm_core::keymap::linux_defaults());
+    crate::keymap_dispatch::load_keymap(&keymap);
+    let app_takes = |text: &str| {
+        let taken = takes_page_key(text);
+        if taken {
+            crate::keymap_dispatch::page_report_dropped();
+        }
+        taken
+    };
+    cx.update(|cx| page.report(Report::TextPage(r#"{"ready":true}"#.to_owned()), cx));
+    cx.update(|cx| page.report(Report::Focus(true), cx));
+    assert!(app_takes("ctrl-p"), "a closed list leaves Ctrl-P to the keymap");
+    cx.update(|cx| page.report(Report::TextPage(r#"{"fileList":true}"#.to_owned()), cx));
+    assert!(!app_takes("ctrl-p"), "the open list keeps Ctrl-P");
+    assert!(!app_takes("ctrl-n"), "the open list keeps Ctrl-N");
+    assert!(app_takes("ctrl-shift-p"), "other chords stay the app's");
+    cx.update(|cx| page.report(Report::Focus(false), cx));
+    assert!(app_takes("ctrl-p"), "a page without the keyboard keeps nothing");
+    cx.update(|cx| page.report(Report::Focus(true), cx));
+    cx.update(|cx| page.report(Report::TextPage(r#"{"fileList":false}"#.to_owned()), cx));
+    assert!(app_takes("ctrl-p"), "the closed list leaves Ctrl-P to the keymap again");
+}
+
 /// Upstream's `TextPageBridge.wrapped` and `apply`, on this engine's page: the renderer's own toggle reaches the model,
 /// and a later control unwrap reaches the renderer in its world.
 #[gpui_kit::test]

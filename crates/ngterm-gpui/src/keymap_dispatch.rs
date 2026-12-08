@@ -14,7 +14,9 @@
 //! (`crate::html_overlay`). A key either takes stops there: GPUI's binding matcher and
 //! pending-keystroke buffering never see it, and the platform's input handler does not type it again. A focused text
 //! field (an element in an `Input` key context), an open prompt, an alert (`crate::modal`) or the Settings popup
-//! (`crate::settings`) keeps every key, as the GTK build's text fields and dialogs did. The exception is a key that a
+//! (`crate::settings`) keeps every key, as the GTK build's text fields and dialogs did. A diff page whose file list
+//! holds the keyboard keeps Ctrl-N and Ctrl-P for the list (`html_overlay::file_list_holds_keyboard`), though the app
+//! keymap binds Ctrl-P on Linux and Windows. The exception is a key that a
 //! Windows page's script stopped and the keymap took ([`dispatch_stopped_key`]): it goes to the keymap alone, not to
 //! the window's own keys, a field or a dialog.
 //!
@@ -615,6 +617,10 @@ fn intercept(event: &KeystrokeEvent, window: &mut Window, cx: &mut App) {
         ROUTER.with_borrow_mut(Router::reset_if_live);
         return;
     }
+    let file_list_key = !replay && file_list_takes(&stroke, window, cx);
+    if file_list_key {
+        ROUTER.with_borrow_mut(Router::reset_if_live);
+    }
     let origin = ROUTER.with_borrow(|router| {
         router
             .windows
@@ -622,7 +628,7 @@ fn intercept(event: &KeystrokeEvent, window: &mut Window, cx: &mut App) {
             .find(|(handle, _)| *handle == window.window_handle())
             .map(|(_, origin)| *origin)
     });
-    if let Some(origin) = origin {
+    if let Some(origin) = origin.filter(|_| !file_list_key) {
         let now = Instant::now();
         let page_keys = crate::html_overlay::page_holds_keyboard(window, cx);
         let fired = ROUTER.with_borrow_mut(|router| router.press(&stroke, now, page_keys));
@@ -651,6 +657,18 @@ fn intercept(event: &KeystrokeEvent, window: &mut Window, cx: &mut App) {
 #[cfg(all(feature = "html", any(windows, target_os = "macos")))]
 fn is_switcher(chord: &Chord) -> bool {
     chord.key == "tab" && chord.mods.contains(ngterm_core::keymap::Modifiers::CONTROL)
+}
+
+/// Whether `chord` is Ctrl-N or Ctrl-P alone, which a diff page's open file list takes ahead of the keymap (upstream's
+/// list keys, where the app's palette is on Cmd and never clashes).
+fn is_file_list_key(chord: &Chord) -> bool {
+    chord.mods == ngterm_core::keymap::Modifiers::CONTROL && matches!(chord.key.as_str(), "n" | "p")
+}
+
+/// Whether the press is a file list key and the page holding `window`'s keyboard has its file list open.
+fn file_list_takes(stroke: &KeyStroke, window: &Window, cx: &App) -> bool {
+    input::chord(stroke).is_some_and(|chord| is_file_list_key(&chord))
+        && crate::html_overlay::file_list_holds_keyboard(window, cx)
 }
 
 /// Whether `keystroke` is the one GPUI synthesizes when a lone modifier is released (`shift`, `control`, `alt`,
@@ -822,7 +840,8 @@ impl Router {
             if is_switcher(&chord) {
                 return true;
             }
-            self.page_press_taken(stroke, &chord)
+            !(is_file_list_key(&chord) && crate::html_overlay::file_list_holds_native_keyboard())
+                && self.page_press_taken(stroke, &chord)
         };
         if !taken {
             self.interrupt();

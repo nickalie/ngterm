@@ -1105,6 +1105,84 @@ fn the_undo_close_chord_goes_to_a_focused_page_and_undoes_the_close_otherwise(cx
     assert_eq!(keys, [true, false], "the page's engine gets the chord and its release");
 }
 
+/// Upstream's file list (#997): while a diff page's file list has the keyboard, Ctrl-N and Ctrl-P move in the list,
+/// though the app keymap binds Ctrl-P (the session palette); with the list closed, Ctrl-P opens the palette again.
+#[gpui_kit::test]
+fn an_open_file_list_takes_ctrl_n_and_ctrl_p_from_the_keymap(cx: &mut TestAppContext) {
+    let overlay = HtmlOverlay::new(
+        HtmlSource::Text {
+            path: "/nonexistent/changes.diff".to_owned(),
+            line: None,
+        },
+        HtmlPageFlags::default(),
+    );
+    let (harness, cx) = harness_of(overlay, cx);
+    cx.update(|window, cx| {
+        crate::keymap_dispatch::init(cx);
+        crate::keymap_dispatch::register_window(
+            window.window_handle(),
+            crate::keymap_dispatch::KeyOrigin::Window(uuid::Uuid::new_v4()),
+        );
+    });
+    let (keymap, _) = ngterm_core::keymap::parse_keymap("", &ngterm_core::keymap::linux_defaults());
+    crate::keymap_dispatch::load_keymap(&keymap);
+    let press = |chord: &'static str, cx: &mut VisualTestContext| {
+        let keystroke = gpui_kit::Keystroke::parse(chord).unwrap();
+        cx.update(|window, cx| window.dispatch_keystroke(keystroke.clone(), cx));
+        let up = gpui_kit::KeyUpEvent { keystroke };
+        cx.simulate_event(up.clone());
+        cx.update(|window, cx| crate::keymap_dispatch::key_up(&up, window, cx));
+        cx.run_until_parked();
+    };
+    let view = harness.view(cx);
+    let report = |body: String, cx: &mut VisualTestContext| {
+        Harness::dispatch(
+            &Event::ScriptMessage(ngterm_wpe_client::ScriptMessage {
+                token: ngterm_wpe_client::ReplyToken::from_raw(1),
+                view,
+                handler: "ngtermTextPage".to_owned(),
+                body: Some(body),
+            }),
+            cx,
+        );
+    };
+    let list = |open: bool, cx: &mut VisualTestContext| report(format!("{{\"fileList\":{open}}}"), cx);
+    report("{\"ready\":true}".to_owned(), cx);
+    let page_keys = |harness: &Harness| -> usize {
+        harness
+            .web
+            .take()
+            .iter()
+            .filter(|call| matches!(call, Call::Input(Input::Key(key)) if key.pressed))
+            .count()
+    };
+    let palette = vec![crate::keymap_dispatch::Fired::Builtin(
+        ngterm_core::keymap::BuiltinAction::SessionPalette,
+    )];
+    list(true, cx);
+    press("ctrl-p", cx);
+    assert_eq!(
+        crate::keymap_dispatch::take_fired(),
+        palette,
+        "the list's page does not hold the keyboard"
+    );
+    harness.focus_page(cx);
+    list(true, cx);
+    harness.web.take();
+    press("ctrl-p", cx);
+    press("ctrl-n", cx);
+    assert!(crate::keymap_dispatch::take_fired().is_empty(), "nothing fires");
+    assert_eq!(page_keys(&harness), 2, "the page's engine gets both keys");
+    list(false, cx);
+    press("ctrl-p", cx);
+    assert_eq!(
+        crate::keymap_dispatch::take_fired(),
+        palette,
+        "a closed list leaves Ctrl-P to the keymap"
+    );
+    assert_eq!(page_keys(&harness), 0);
+}
+
 #[gpui_kit::test]
 fn composition_ranges_use_utf16_and_the_candidate_window_follows_the_engine_caret(cx: &mut TestAppContext) {
     use gpui_kit::{Bounds, EntityInputHandler as _};

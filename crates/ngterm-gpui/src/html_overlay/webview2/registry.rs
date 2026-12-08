@@ -979,6 +979,24 @@ pub fn page_holds_keyboard(window: &Window, cx: &App) -> bool {
     focused_page(window, cx).is_some() || natively_focused_page(window)
 }
 
+/// Whether the page holding `window`'s keyboard is a diff page whose file list has it, which takes Ctrl-N and Ctrl-P
+/// ahead of the app keymap (`keymap_dispatch`).
+#[must_use]
+pub fn file_list_holds_keyboard(window: &Window, cx: &App) -> bool {
+    focused_page(window, cx).is_some_and(|page| super::super::text_page::file_list_open(page.id()))
+        || file_list_holds_native_keyboard()
+}
+
+/// Whether a page's web view holds the native keyboard with its diff page's file list open: a key pressed in the web
+/// view itself never reaches the window's interceptor, and `keys::app_key` asks this.
+#[must_use]
+pub fn file_list_holds_native_keyboard() -> bool {
+    let pages: Vec<Rc<Page>> = with(|registry| registry.pages.values().cloned().collect());
+    pages
+        .into_iter()
+        .any(|page| page.holds_native_keyboard() && super::super::text_page::file_list_open(page.id()))
+}
+
 /// Whether a mounted page of `window` has its web view holding the native keyboard.
 fn natively_focused_page(window: &Window) -> bool {
     let handle = window.window_handle();

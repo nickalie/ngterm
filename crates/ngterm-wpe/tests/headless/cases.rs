@@ -92,6 +92,10 @@ pub const CASES: &[(&str, Case)] = &[
         crate::text_files::file_list,
     ),
     (
+        "text_page_file_list_tells_the_app_while_it_holds_the_keyboard",
+        crate::text_files::file_list_report,
+    ),
+    (
         "text_page_file_jump_takes_a_number_or_a_path_and_sets_the_step_origin",
         crate::text_files::file_jump,
     ),

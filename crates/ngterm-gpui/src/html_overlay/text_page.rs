@@ -93,6 +93,8 @@ pub(super) enum Message {
     Changes(TextChanges),
     /// A diff page's count of files and the one in view.
     Files(TextFiles),
+    /// A diff page's file list got the keyboard or lost it (`text-file-list.js`).
+    FileList(bool),
     /// The page's own toggle wrapped its long lines or unwrapped them.
     Wrap(bool),
 }
@@ -117,6 +119,9 @@ impl Message {
         }
         if let Some(files) = body.get("files") {
             return files_of(files).map(Self::Files);
+        }
+        if let Some(open) = body.get("fileList").and_then(Value::as_bool) {
+            return Some(Self::FileList(open));
         }
         if let Some(wrap) = body.get("wrap").and_then(Value::as_bool) {
             return Some(Self::Wrap(wrap));
@@ -304,6 +309,11 @@ fn bridge(page: Uuid) -> Option<Rc<TextPage>> {
     BRIDGES.with_borrow(|bridges| bridges.get(&page).and_then(Weak::upgrade))
 }
 
+/// Whether diff page `page`'s file list has the keyboard, so Ctrl-N and Ctrl-P go to the list, not the app keymap.
+pub(super) fn file_list_open(page: Uuid) -> bool {
+    bridge(page).is_some_and(|bridge| bridge.file_list.get())
+}
+
 /// Steps text page `page`'s search once (the core's `HtmlHost::step_text_search`); `None` while its renderer is not
 /// up to take it.
 pub(super) fn step(page: Uuid, step: &SearchStep) -> Option<SearchAnswer> {
@@ -452,6 +462,8 @@ pub(super) struct TextPage {
     /// A follow change the user's scroll made, posted to the model and not yet back in an apply: until it is, an
     /// apply carries the model's older value, which must not undo the scroll (upstream's model takes it in place).
     posted_following: Cell<Option<bool>>,
+    /// The diff page's file list has the keyboard.
+    file_list: Cell<bool>,
     me: Weak<TextPage>,
 }
 
@@ -493,6 +505,7 @@ impl TextPage {
             typed: RefCell::new(BTreeSet::new()),
             ticks: RefCell::new(None),
             posted_following: Cell::new(None),
+            file_list: Cell::new(false),
             me: me.clone(),
         });
         BRIDGES.with_borrow_mut(|bridges| bridges.insert(overlay.id, Rc::downgrade(&page)));
@@ -509,6 +522,8 @@ impl TextPage {
     /// search and the wrap ride the document, so a rebuild keeps the query, the current match and the wrap (upstream's
     /// `loadDocument`).
     pub(super) fn load_document(&self, fresh: bool) {
+        // the new document's list starts closed, and the old one's field may never report losing the keyboard
+        self.file_list.set(false);
         let Some(follower) = &self.follower else {
             return self.load_static(fresh);
         };
@@ -671,6 +686,7 @@ impl TextPage {
             }
             Some(Message::Changes(changes)) => self.changes(changes),
             Some(Message::Files(files)) => self.files_report(files),
+            Some(Message::FileList(open)) => self.file_list.set(open && !self.page.replacing.get()),
             Some(Message::Wrap(wrap)) => self.wrapped(wrap),
             // `text.js`'s own ready report names no build: the wrapper's next one does
             Some(Message::Ready { load: None }) => self.page.replacing.set(false),
@@ -1530,6 +1546,39 @@ mod tests {
             assert_eq!(Message::parse(body), None, "{body}");
         }
         assert_eq!(file_go_call("say \"hi\""), r#"ngtermTextFileGo("say \"hi\"")"#);
+    }
+
+    /// `text-file-list.js`'s reports: the list holds the keyboard from its field's focus to its blur, never from the page
+    /// being replaced, and a rebuilt or closed page has none open.
+    #[test]
+    fn a_file_list_holds_the_keyboard_until_it_reports_losing_it_or_the_page_rebuilds() {
+        let overlay = HtmlOverlay::new(
+            HtmlSource::Text {
+                path: "/nonexistent/two.diff".to_owned(),
+                line: None,
+            },
+            ngterm_core::html::HtmlPageFlags::default(),
+        );
+        let model = crate::html_overlay::registry::tests::Model::new(&overlay);
+        let channel = Rc::new(Channel::default());
+        let engine: Rc<dyn PageChannel> = channel.clone();
+        let page = TextPage::new(&overlay, Rc::downgrade(&engine), &model.poster()).unwrap();
+        let open = || file_list_open(overlay.id);
+        page.load_document(true);
+        page.message(r#"{"fileList":true}"#);
+        assert!(!open(), "the page being replaced reports no open list");
+        page.message(r#"{"ready":true}"#);
+        page.message(r#"{"fileList":true}"#);
+        assert!(open());
+        page.message(r#"{"fileList":false}"#);
+        assert!(!open());
+        page.message(r#"{"fileList":true}"#);
+        page.load_document(false);
+        assert!(!open(), "a rebuilt page's list starts closed");
+        page.message(r#"{"ready":true}"#);
+        page.message(r#"{"fileList":true}"#);
+        drop(page);
+        assert!(!open(), "a closed page has no list");
     }
 
     /// Upstream's `filesReport`: the model takes the file in view only after the new renderer's own ready report, so

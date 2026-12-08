@@ -70,8 +70,8 @@ mod webview2;
 pub use panel::{TerminalColors, sync_hide_shown as sync_strip_hide};
 #[cfg(all(feature = "html", target_os = "linux"))]
 pub use registry::{
-    ReadAnswer, ReplicaLink, answer, answer_resource, answer_value, apply, init, install, key_down, mount,
-    page_holds_keyboard, refresh_themes, reject, set_replica_link, set_window_scale, settle, shutdown,
+    ReadAnswer, ReplicaLink, answer, answer_resource, answer_value, apply, file_list_holds_keyboard, init, install,
+    key_down, mount, page_holds_keyboard, refresh_themes, reject, set_replica_link, set_window_scale, settle, shutdown,
 };
 #[cfg(all(feature = "html", target_os = "linux"))]
 use registry::{copy_link, navigate};
@@ -79,8 +79,8 @@ use registry::{copy_link, navigate};
 pub use view::{FrameStats, PageView};
 #[cfg(all(feature = "html", windows))]
 pub use webview2::{
-    PageView, answer, apply, hide, init, install, key_down, mount, page_holds_keyboard, refresh_themes, reject,
-    set_covered, set_window_scale, settle, shutdown,
+    PageView, answer, apply, file_list_holds_keyboard, file_list_holds_native_keyboard, hide, init, install, key_down,
+    mount, page_holds_keyboard, refresh_themes, reject, set_covered, set_window_scale, settle, shutdown,
 };
 #[cfg(all(feature = "html", windows))]
 use webview2::{copy_link, navigate};
@@ -89,8 +89,8 @@ use webview2::{copy_link, navigate};
 mod wkwebview;
 #[cfg(all(feature = "html", target_os = "macos"))]
 pub use wkwebview::{
-    PageView, answer, apply, hide, init, install, key_down, mount, page_holds_keyboard, refresh_themes, reject,
-    set_covered, set_window_scale, settle, shutdown,
+    PageView, answer, apply, file_list_holds_keyboard, file_list_holds_native_keyboard, hide, init, install, key_down,
+    mount, page_holds_keyboard, refresh_themes, reject, set_covered, set_window_scale, settle, shutdown,
 };
 #[cfg(all(feature = "html", target_os = "macos"))]
 use wkwebview::{copy_link, navigate};
@@ -231,6 +231,12 @@ mod unavailable {
         false
     }
 
+    /// No page's file list holds the keyboard.
+    #[must_use]
+    pub fn file_list_holds_keyboard(_: &Window, _: &App) -> bool {
+        false
+    }
+
     pub fn answer(_: u64, _: &Response) {}
 
     pub fn reject(_: u64, _: &str) {}
@@ -250,8 +256,8 @@ mod unavailable {
 
 #[cfg(not(all(feature = "html", any(target_os = "linux", target_os = "macos", windows))))]
 pub use unavailable::{
-    PageView, TerminalColors, answer, apply, colors_of, hide, init, install, key_down, mount, page_holds_keyboard,
-    refresh_themes, reject, settle, shutdown, sync_strip_hide,
+    PageView, TerminalColors, answer, apply, colors_of, file_list_holds_keyboard, hide, init, install, key_down, mount,
+    page_holds_keyboard, refresh_themes, reject, settle, shutdown, sync_strip_hide,
 };
 
 /// A build without page support has no display-scale registry.

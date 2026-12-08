@@ -1336,6 +1336,13 @@ pub fn page_holds_keyboard(window: &Window, cx: &App) -> bool {
     focused_element(window, cx).is_some()
 }
 
+/// Whether the page holding `window`'s keyboard is a diff page whose file list has it, which takes Ctrl-N and Ctrl-P
+/// ahead of the app keymap (`keymap_dispatch`).
+#[must_use]
+pub fn file_list_holds_keyboard(window: &Window, cx: &App) -> bool {
+    focused_element(window, cx).is_some_and(|element| super::text_page::file_list_open(element.read(cx).page().id()))
+}
+
 /// The element of the page holding `window`'s keyboard.
 fn focused_element(window: &Window, cx: &App) -> Option<Entity<PageView>> {
     let elements: Vec<Entity<PageView>> =

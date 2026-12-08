@@ -18,6 +18,9 @@ const TEXT_NARROW_STYLE: &str = include_str!("../../../../resources/html/text-na
 /// ngterm's repaint of the text block after a search highlight changes (a fix over upstream, kept out of the vendored
 /// copy).
 const TEXT_REPAINT: &str = include_str!("../../../../resources/html/text-repaint.js");
+/// ngterm's report of a diff page's file list holding the keyboard (an addition over upstream, kept out of the vendored
+/// copy).
+const TEXT_FILE_LIST: &str = include_str!("../../../../resources/html/text-file-list.js");
 
 /// The Markdown renderer: markdown-it, highlight.js and `render.js`.
 pub(super) fn script() -> String {
@@ -34,11 +37,12 @@ pub(super) fn script() -> String {
 ///
 /// ngterm's `text-repaint.js` runs before `text.js`: `WebKit` leaves a strip of an earlier search match in the line gap
 /// when escape sequences split the text into many text nodes, and the script repaints the text block after each
-/// highlight change (a fix over upstream).
+/// highlight change (a fix over upstream). ngterm's `text-file-list.js` posts `{fileList}` when a diff page's file
+/// list gets the keyboard or loses it, so the app keymap leaves Ctrl-N and Ctrl-P to the list (`keymap_dispatch`).
 pub(super) fn text_script() -> String {
     let handler = super::text_page::HANDLER;
     format!(
-        "{HIGHLIGHT};\n{TEXT_REPAINT};\n\
+        "{HIGHLIGHT};\n{TEXT_REPAINT};\n{TEXT_FILE_LIST};\n\
          (() => {{ const load = Number(document.getElementById('ngterm-text')?.dataset.load);\n{TEXT};\n\
          if (Number.isSafeInteger(load)) {{ try {{ window.webkit.messageHandlers.{handler}.postMessage({{ ready: true, \
          load }}); }} catch (_) {{}} }} }})();"
@@ -239,6 +243,7 @@ mod tests {
             repaint < script.find(TEXT).expect("text.js"),
             "the fix patches Highlight before text.js runs"
         );
+        assert!(script.contains(TEXT_FILE_LIST), "the file list's report");
         let style = text_style();
         assert!(style.contains(STYLE) && style.contains(TEXT_STYLE) && style.ends_with(TEXT_NARROW_STYLE));
     }

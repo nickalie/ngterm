@@ -5,11 +5,11 @@
 use std::time::{Duration, Instant};
 
 use ngterm_core::html::text_page::{self, PageState};
-use ngterm_wpe::{Load, ViewId};
+use ngterm_wpe::{Load, MessageHandler, ViewId};
 
 use crate::cases::Context;
 use crate::support::{Harness, Outcome, ensure};
-use crate::text::{WORLD, style, view_of};
+use crate::text::{HANDLER, WORLD, style, view_of};
 
 /// One file of a patch with `lines` lines, `changes` naming the lines changed (upstream's `section`).
 fn section(name: &str, lines: usize, changes: &[usize]) -> Vec<String> {
@@ -214,6 +214,45 @@ pub fn file_list(h: &Harness, _: &Context) -> Outcome {
     wait_for(h, view, FILE_BUTTON, "d.go 4/4")?;
     run(h, view, "document.scrollingElement.scrollTop = 0")?;
     wait_for(h, view, FILE_BUTTON, "a.go 1/4")?;
+    close(h, view);
+    Ok(())
+}
+
+/// The next `{fileList}` report of `view`, the page's other reports answered and passed over.
+fn file_list_reported(h: &Harness, view: ViewId) -> Result<bool, String> {
+    loop {
+        let message = h.script_message(view)?;
+        h.host.reply_script_message(message.token, Ok("null".to_owned()));
+        let body: serde_json::Value =
+            serde_json::from_str(message.body.as_deref().unwrap_or("null")).map_err(|error| error.to_string())?;
+        if let Some(open) = body.get("fileList").and_then(serde_json::Value::as_bool) {
+            return Ok(open);
+        }
+    }
+}
+
+/// ngterm's `text-file-list.js`: the app keymap sees Ctrl-N and Ctrl-P before the page, so the page tells the app
+/// when its file list gets the keyboard and when it loses it, by Escape, a pick or a click elsewhere.
+pub fn file_list_report(h: &Harness, _: &Context) -> Outcome {
+    let handler = MessageHandler {
+        name: HANDLER.to_owned(),
+        world: Some(WORLD.to_owned()),
+    };
+    let view = view_of(h, 720, Vec::new(), vec![handler]);
+    h.load(view, diff_document(&four_files()))?;
+    wait_for(h, view, FILE_BUTTON, "a.go 1/4")?;
+    press(h, view, "f")?;
+    ensure(file_list_reported(h, view)?, || "`f` opens the list".to_owned())?;
+    file_key(h, view, "Escape", false)?;
+    ensure(!file_list_reported(h, view)?, || "Escape closes the list".to_owned())?;
+    press(h, view, "f")?;
+    ensure(file_list_reported(h, view)?, || "`f` opens the list again".to_owned())?;
+    file_key(h, view, "Enter", false)?;
+    ensure(!file_list_reported(h, view)?, || "a pick closes the list".to_owned())?;
+    press(h, view, "f")?;
+    ensure(file_list_reported(h, view)?, || "`f` opens it again".to_owned())?;
+    run(h, view, "document.activeElement.blur()")?;
+    ensure(!file_list_reported(h, view)?, || "a blur closes the list".to_owned())?;
     close(h, view);
     Ok(())
 }
