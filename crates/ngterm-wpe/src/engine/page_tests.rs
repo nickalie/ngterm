@@ -95,15 +95,8 @@ fn native_page() {
         background: Some(Rgba::TRANSPARENT),
         ..spec()
     };
-    let page = Page::new(
-        ViewId::from_raw(5),
-        &appearance,
-        &display,
-        &WebContext::default().unwrap(),
-        &session,
-        &events,
-    )
-    .unwrap();
+    let context = WebContext::default().unwrap();
+    let page = Page::new(ViewId::from_raw(5), &appearance, &display, &context, &session, &events).unwrap();
     native_appearance(&page);
     native_input(&page);
     native_permission(&page);
@@ -286,15 +279,8 @@ fn load_signals() {
     let display = Display::connect(None).unwrap();
     let session = NetworkSession::ephemeral();
     let (events, received) = async_channel::unbounded();
-    let page = Page::new(
-        ViewId::from_raw(8),
-        &spec(),
-        &display,
-        &WebContext::default().unwrap(),
-        &session,
-        &events,
-    )
-    .unwrap();
+    let context = WebContext::default().unwrap();
+    let page = Page::new(ViewId::from_raw(8), &spec(), &display, &context, &session, &events).unwrap();
     // SAFETY: registers the native enum type.
     let load_type = unsafe { webkit::webkit_load_event_get_type() };
     // SAFETY: the type was registered above.
@@ -492,18 +478,17 @@ fn titled_page(
     title: &str,
 ) -> ViewId {
     let view = host.create_view(ViewSpec { session, ..spec() });
-    host.load(
-        view,
-        Load::Html {
-            html: html.to_owned(),
-            base_uri: None,
-        },
-    );
+    let html = html.to_owned();
+    titled_load(host, events, view, Load::Html { html, base_uri: None }, title);
+    view
+}
+
+fn titled_load(host: &crate::Host, events: &async_channel::Receiver<Event>, view: ViewId, load: Load, title: &str) {
+    host.load(view, load);
     wait_event(host, events, |event| match event {
         Event::Page { view: id, page } if id == view && page.title.as_deref() == Some(title) => Some(()),
         _ => None,
     });
-    view
 }
 
 /// The web processes under this process that have not exited (a killed one may linger a moment as a zombie).
@@ -558,10 +543,16 @@ fn page_back_on_a_closed_pages_site() {
     let session = host.create_session(crate::SessionSpec::Ephemeral);
     let first_site = format!("http://127.0.0.1:{port}/");
     let back = host.create_view(ViewSpec { session, ..spec() });
-    uri_page(&host, &events, back, &first_site, "127.0.0.1");
-    uri_page(&host, &events, back, &format!("http://localhost:{port}/"), "localhost");
+    titled_load(&host, &events, back, Load::Uri(first_site.clone()), "127.0.0.1");
+    titled_load(
+        &host,
+        &events,
+        back,
+        Load::Uri(format!("http://localhost:{port}/")),
+        "localhost",
+    );
     let closed = host.create_view(ViewSpec { session, ..spec() });
-    uri_page(&host, &events, closed, &first_site, "127.0.0.1");
+    titled_load(&host, &events, closed, Load::Uri(first_site), "127.0.0.1");
     host.go_back(back);
     wait_event(&host, &events, |event| match event {
         Event::Load {
@@ -584,12 +575,4 @@ fn page_back_on_a_closed_pages_site() {
         .unwrap();
     assert_eq!(answer.unwrap().as_deref(), Some("\"127.0.0.1\""));
     host.shutdown();
-}
-
-fn uri_page(host: &crate::Host, events: &async_channel::Receiver<Event>, view: ViewId, uri: &str, title: &str) {
-    host.load(view, Load::Uri(uri.to_owned()));
-    wait_event(host, events, |event| match event {
-        Event::Page { view: id, page } if id == view && page.title.as_deref() == Some(title) => Some(()),
-        _ => None,
-    });
 }
