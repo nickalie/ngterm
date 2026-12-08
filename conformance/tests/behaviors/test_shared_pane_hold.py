@@ -11,7 +11,7 @@ import uuid
 
 import pytest
 from agterm_conformance.client import NoResponse
-from agterm_conformance.match import assert_ok, find_session
+from agterm_conformance.match import assert_error, assert_ok, find_session
 from agterm_conformance.plugin import Ctl
 from agterm_conformance.ported_ahead import ported_ahead
 from agterm_conformance.wait import wait_frame, wait_until
@@ -284,6 +284,22 @@ def test_each_window_that_holds_a_session_shows_the_same_shells(launch):
 
 
 @pytest.mark.since("0.45.0")
+@pytest.mark.covers("session.split.close", "session.text")
+def test_each_window_reads_its_own_split_after_one_window_closes_it(launch):
+    shared = Shared(launch)
+
+    assert_ok(shared.ctl.request("session.split.close", shared.sid, window=shared.first))
+
+    gone = shared.ctl.request("session.text", shared.sid, window=shared.first, pane="right")
+    assert_error(gone, "session has no split pane")
+    text = assert_ok(shared.ctl.request("session.text", shared.sid, window=shared.second, pane="right"))["text"]
+    assert text.strip(), "the other window's split: the shell's screen"
+    assert_ok(shared.ctl.request("session.close", shared.sid, window=shared.second))
+    assert_ok(shared.ctl.request("session.close", shared.sid, window=shared.first))
+    _end(shared.ctl, shared.daemons.values())
+
+
+@pytest.mark.since("0.45.0")
 @pytest.mark.covers("session.close", "session.text", "field:tree.session.realized")
 def test_the_other_window_shows_the_shell_after_one_window_closes_the_session(launch):
     shared = Shared(launch)
@@ -353,6 +369,9 @@ test_closing_a_split_keeps_its_mail_for_another_window_that_holds_it_below_the_l
 )
 test_each_window_that_holds_a_session_shows_the_same_shells_below_the_level = ported_ahead(
     test_each_window_that_holds_a_session_shows_the_same_shells
+)
+test_each_window_reads_its_own_split_after_one_window_closes_it_below_the_level = ported_ahead(
+    test_each_window_reads_its_own_split_after_one_window_closes_it
 )
 test_the_other_window_shows_the_shell_after_one_window_closes_the_session_below_the_level = ported_ahead(
     test_the_other_window_shows_the_shell_after_one_window_closes_the_session
