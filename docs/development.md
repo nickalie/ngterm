@@ -507,6 +507,14 @@ and how this build does it where the OS matters:
   takes 3 to 4 s (they otherwise wait 600 s on a stalled control socket); a reinstall adds the timeout to the
   Claude Code entries it generated, byte for byte, keeps a timeout the user set, and rewrites the Codex block. On
   Linux the adapters read hook payloads with python3, else jq, never a GNUstep `plutil`.
+- Antigravity CLI (agy) status hooks (v0.45): when `~/.gemini/config` exists, the installer merges the named hook
+  `ngterm-status` into its `hooks.json` (upstream's name is `agterm-status`; an `agterm-status` block is not ngterm's
+  and stays). On Windows the hooks start `ngterm-agy-status.ps1` through `powershell.exe` with the 10 s timeout of
+  the PowerShell form; both PowerShell adapters share the ancestor walk in `agent-owner.ps1`, which counts `agy`
+  (`build/patches/agent-status/0015-agy-windows.patch`). `NGTERM_AGY_IGNORE_BACKGROUND=1` completes a turn that
+  background work would keep active. agy has no hook for an approval prompt or for its exit, so an approval shows
+  as active, and an agy that quits while background work holds the session leaves it active until Esc, Ctrl-C or
+  a status clear.
 
 ## Prerequisites
 

@@ -2,8 +2,9 @@
 //! wrapper for a hook's argv and payload, and which events of either pipe their payload to `ngtermctl agent hook` (the
 //! Android chat view's agent record). A stub wrapper records the forwarded argv and a stub `ngtermctl` (`NGTERMCTL`)
 //! its argv and stdin; the run's environment holds no `NGTERM_*`, `CLAUDE*` or `CODEX*` variable of the caller's, so
-//! nothing reaches an app. The Claude adapter's POSIX script runs on Unix, its PowerShell form
-//! (`ngterm-claude-status.ps1`) on Windows, under Windows PowerShell and, where it is installed, PowerShell 7. The
+//! nothing reaches an app. The Claude and agy adapters' POSIX scripts run on Unix, their PowerShell forms
+//! (`ngterm-claude-status.ps1`, `ngterm-agy-status.ps1`) on Windows, under Windows PowerShell and, where it is
+//! installed, PowerShell 7. The
 //! Codex adapter is POSIX only: it runs under bash on Unix and under Git for Windows' bash on Windows, as Codex runs it
 //! there (`hooks_config::WINDOWS_BASH`).
 
@@ -672,6 +673,7 @@ fn run_under(stub: &Stub, mut command: Command, chain: &str, script: &Path, args
     for name in [
         "claude",
         "codex",
+        "agy",
         "pi",
         "omp",
         "opencode",
@@ -1340,7 +1342,15 @@ fn a_hook_under_a_second_agent_is_a_workers_and_stays_silent() {
 
     let dir = tempfile::tempdir().unwrap();
     let system = std::env::var("SystemRoot").unwrap_or_else(|_| r"C:\Windows".to_owned());
-    for agent in ["claude", "codex", "omp", "ngterm", "ngterm-headless", "ngterm-session"] {
+    for agent in [
+        "claude",
+        "codex",
+        "omp",
+        "agy",
+        "ngterm",
+        "ngterm-headless",
+        "ngterm-session",
+    ] {
         let copy = dir.path().join(format!("{agent}.exe"));
         fs::copy(Path::new(&system).join(r"System32\cmd.exe"), copy).unwrap();
     }
@@ -1416,6 +1426,7 @@ fn a_hook_under_a_second_agent_is_a_workers_and_stays_silent() {
         None,
         "a Claude worker must not reset the OMP pane"
     );
+    assert_eq!(under(&["agy", "claude"]), None, "nor one agy started");
 }
 
 #[test]
@@ -1588,11 +1599,23 @@ fn the_claude_payload_uses_python_or_jq_and_reports_without_a_parser() {
 /// with jq comes back empty.
 #[cfg(unix)]
 fn status_adapter_under(script: &str, action: &str, payload: &str) -> String {
+    status_adapter_run(script, "ngterm-session shell", action, payload, &[]).1
+}
+
+/// [`status_adapter_under`] under `chain` with `vars`: what the adapter wrote to stdout, and the wrapper's calls.
+#[cfg(unix)]
+fn status_adapter_run(
+    script: &str,
+    chain: &str,
+    action: &str,
+    payload: &str,
+    vars: &[(&str, &str)],
+) -> (String, String) {
     let stub = Stub::new();
     let (calls, wrapper, bin) = (stub.path("calls"), stub.path("status-wrapper"), stub.path("bin"));
     ngterm_host::fakes::write_executable(
         &wrapper,
-        "#!/bin/sh\nprintf '%s|%s\\n' \"$*\" \"${NGTERM_STATUS_WALKED:-}\" >> \"$CALLS\"\n",
+        "#!/bin/sh\nprintf '%s|%s\\n' \"$*\" \"${NGTERM_STATUS_WALKED:-}\" >> \"$CALLS\"\necho noise\n",
     )
     .unwrap();
     fs::create_dir(&bin).unwrap();
@@ -1606,16 +1629,193 @@ fn status_adapter_under(script: &str, action: &str, payload: &str) -> String {
         .env("PATH", path)
         .env("CALLS", &calls)
         .env("NGTERM_STATUS_WRAPPER", &wrapper)
-        .env("NGTERM_SESSION_ID", "S");
-    run_under(
-        &stub,
-        command,
-        "ngterm-session shell",
-        &resources().join(script),
-        &[action],
-        payload,
+        .env("NGTERM_SESSION_ID", "S")
+        .envs(vars.iter().copied());
+    let stdout = run_under(&stub, command, chain, &resources().join(script), &[action], payload);
+    (stdout, fs::read_to_string(&calls).unwrap_or_default())
+}
+
+/// An agy `Stop` payload as agy 1.5 writes it.
+fn agy_stop(fully_idle: bool, last_user_input: &str) -> String {
+    format!(
+        r#"{{"hookEventName":"Stop","lastUserInput":"{last_user_input}","terminationReason":"NO_TOOL_CALL","fullyIdle":{fully_idle}}}"#
+    )
+}
+
+/// Upstream's `AgyStatusHookTests`: agy reads the adapter's reply on stdout whatever the status does, and each action
+/// posts its state through the wrapper, whose own output never reaches agy.
+#[cfg(unix)]
+#[test]
+fn the_agy_adapter_replies_to_agy_and_posts_each_state() {
+    let agy = |action: &str, payload: &str, vars: &[(&str, &str)]| {
+        status_adapter_run(
+            "ngterm-agy-status.sh",
+            "ngterm-session shell agy",
+            action,
+            payload,
+            vars,
+        )
+    };
+    let posted = |state: &str| format!("{state}|1\n");
+    let reply = |text: &str| format!("{text}\n");
+    assert_eq!(
+        agy("invocation", r#"{"hookEventName":"PreInvocation"}"#, &[]),
+        (reply("{}"), posted("active --blink"))
     );
-    fs::read_to_string(&calls).unwrap_or_default()
+    for tool in ["ask_question", "ask_permission"] {
+        let payload = format!(r#"{{"hookEventName":"PreToolUse","toolCall":{{"name":"{tool}"}}}}"#);
+        assert_eq!(
+            agy("ask", &payload, &[]),
+            (reply(r#"{"decision":"allow"}"#), posted("blocked"))
+        );
+    }
+    let stop = reply(r#"{"decision":"stop"}"#);
+    assert_eq!(
+        agy("stop", &agy_stop(true, "done"), &[]),
+        (stop.clone(), posted("completed --auto-reset"))
+    );
+    assert_eq!(
+        agy("stop", &agy_stop(false, "done"), &[]),
+        (stop.clone(), posted("active --blink")),
+        "background work keeps the turn active"
+    );
+    assert_eq!(
+        agy(
+            "stop",
+            &agy_stop(false, "done"),
+            &[("NGTERM_AGY_IGNORE_BACKGROUND", "1")]
+        )
+        .1,
+        posted("completed --auto-reset")
+    );
+    for value in ["", "0", "yes"] {
+        assert_eq!(
+            agy(
+                "stop",
+                &agy_stop(false, "done"),
+                &[("NGTERM_AGY_IGNORE_BACKGROUND", value)]
+            )
+            .1,
+            posted("active --blink"),
+            "NGTERM_AGY_IGNORE_BACKGROUND={value}"
+        );
+    }
+    assert_eq!(
+        agy("stop", &agy_stop(true, r#"say \"fullyIdle\": false"#), &[]).1,
+        posted("completed --auto-reset"),
+        "a fullyIdle the user typed is not read"
+    );
+    assert_eq!(agy("stop", "", &[]), (stop.clone(), posted("completed --auto-reset")));
+    assert_eq!(agy("session-start", "", &[]), (reply("{}"), String::new()));
+}
+
+/// Outside ngterm, or as a worker another agent started, the agy adapter still replies to agy but posts nothing; a
+/// `claude -p` that agy started stays silent too.
+#[cfg(unix)]
+#[test]
+fn the_agy_adapter_replies_without_posting_outside_ngterm_or_as_a_worker() {
+    let script = "ngterm-agy-status.sh";
+    let stop = (r#"{"decision":"stop"}"#.to_owned() + "\n", String::new());
+    assert_eq!(
+        status_adapter_run(
+            script,
+            "ngterm-session shell claude shell agy",
+            "stop",
+            &agy_stop(true, "done"),
+            &[]
+        ),
+        stop
+    );
+    assert_eq!(
+        status_adapter_run(
+            script,
+            "ngterm-session shell codex agy",
+            "stop",
+            &agy_stop(true, "done"),
+            &[]
+        ),
+        stop
+    );
+    assert_eq!(
+        status_adapter_run(script, "shell agy", "ask", "", &[("NGTERM_SESSION_ID", "")]),
+        (r#"{"decision":"allow"}"#.to_owned() + "\n", String::new())
+    );
+}
+
+/// The agy adapter's PowerShell form, run as the test's child for `action` with `payload` under each PowerShell: what
+/// it wrote to stdout and the argv it posted, the same under both.
+#[cfg(windows)]
+fn agy_powershell(action: &str, payload: &str, vars: &[(&str, &str)]) -> (String, Option<String>) {
+    let stub = Stub::new();
+    let wrapper = stub.path("wrapper.ps1");
+    fs::write(
+        &wrapper,
+        "Set-Content -LiteralPath $env:OUT -Value ($args -join ' ') -NoNewline\r\nWrite-Output noise\r\n",
+    )
+    .unwrap();
+    let (out, input) = (stub.path("argv"), stub.path("payload.json"));
+    fs::write(&input, payload).unwrap();
+    let mut seen = Vec::new();
+    for shell in powershells() {
+        let _ = fs::remove_file(&out);
+        let mut command = powershell_file(shell, &resources().join("ngterm-agy-status.ps1"), &[action]);
+        scrub(&mut command);
+        let output = command
+            .stdin(fs::File::open(&input).unwrap())
+            .env("OUT", &out)
+            .env("NGTERM_STATUS_WRAPPER", &wrapper)
+            .env("NGTERM_SESSION_ID", "S")
+            .envs(vars.iter().copied())
+            .output()
+            .unwrap();
+        assert!(output.status.success(), "{shell}: {}", output.status);
+        seen.push((String::from_utf8(output.stdout).unwrap(), fs::read_to_string(&out).ok()));
+    }
+    seen.dedup();
+    assert_eq!(seen.len(), 1, "the PowerShell hosts differ: {seen:?}");
+    seen.remove(0)
+}
+
+/// The agy adapter's PowerShell form replies and posts as the POSIX one does.
+#[cfg(windows)]
+#[test]
+fn the_agy_powershell_adapter_replies_to_agy_and_posts_each_state() {
+    let posted = |state: &str| Some(state.to_owned());
+    assert_eq!(
+        agy_powershell("invocation", r#"{"hookEventName":"PreInvocation"}"#, &[]),
+        ("{}\n".to_owned(), posted("active --blink"))
+    );
+    assert_eq!(
+        agy_powershell("ask", r#"{"hookEventName":"PreToolUse"}"#, &[]),
+        ("{\"decision\":\"allow\"}\n".to_owned(), posted("blocked"))
+    );
+    let stop = "{\"decision\":\"stop\"}\n".to_owned();
+    assert_eq!(
+        agy_powershell("stop", &agy_stop(true, "done"), &[]),
+        (stop.clone(), posted("completed --auto-reset"))
+    );
+    assert_eq!(
+        agy_powershell("stop", &agy_stop(false, "done"), &[]),
+        (stop.clone(), posted("active --blink"))
+    );
+    assert_eq!(
+        agy_powershell(
+            "stop",
+            &agy_stop(false, "done"),
+            &[("NGTERM_AGY_IGNORE_BACKGROUND", "1")]
+        )
+        .1,
+        posted("completed --auto-reset")
+    );
+    assert_eq!(
+        agy_powershell("stop", &agy_stop(true, r#"say \"fullyIdle\": false"#), &[]).1,
+        posted("completed --auto-reset")
+    );
+    assert_eq!(agy_powershell("session-start", "", &[]), ("{}\n".to_owned(), None));
+    assert_eq!(
+        agy_powershell("ask", "", &[("NGTERM_SESSION_ID", "")]),
+        ("{\"decision\":\"allow\"}\n".to_owned(), None)
+    );
 }
 
 /// On Linux the Copilot adapter reads its payload with python3 before jq, as the Claude and Codex adapters do: a

@@ -1,0 +1,225 @@
+The Windows form of the agy adapter, which upstream (macOS only) has no need of: ngterm-agy-status.ps1 does what
+ngterm-agy-status.sh does under Windows PowerShell 5.1 and PowerShell 7, and the installer's agy hooks start it
+through powershell.exe on Windows. The ancestor walk of ngterm-claude-status.ps1 moves into agent-owner.ps1, which
+both PowerShell adapters dot-source, as agent-owner.sh is for the POSIX ones, and agy joins its agent list.
+Applied after 0014-claude-status-payload.patch.
+
+diff --git a/agent-owner.ps1 b/agent-owner.ps1
+new file mode 100644
+index 0000000..a37fbd2
+--- /dev/null
++++ b/agent-owner.ps1
+@@ -0,0 +1,74 @@
++# The ancestor walk the Windows status adapters share (ngterm-claude-status.ps1, ngterm-agy-status.ps1), dot-sourced
++# by each: the Windows form of agent-owner.sh. A worker agent spawned from inside a session inherits the spawner's
++# NGTERM_* environment, so its own hooks would repaint the SPAWNER's row. The hook is a descendant of the agent that
++# fired it, so exactly one agent between here and the pane means "I am the pane's agent"; a second one means another
++# agent spawned mine, so stay silent. Test-Worker reads the process table (Win32_Process) and fails OPEN: an
++# unreadable or severed chain is not a worker.
++
++# exact names, not a pattern: the union of the hook-driven agents and the shell integration's NGTERM_AGENT_RE
++# default, as in the POSIX form; keep the lists in sync. An overridden NGTERM_AGENT_RE extends the set, matched
++# against the same image name; an expression .NET cannot compile lands on "not an agent", keeping the walk fail-open.
++$agentNames = @('claude', 'codex', 'agy', 'kimi', 'opencode', 'pi', 'omp', 'gemini', 'cursor-agent', 'aider', 'crush', 'goose')
++
++function Test-Agent([string] $name) {
++  if ($agentNames -contains $name) { return $true }
++  if ($env:NGTERM_AGENT_RE) {
++    try { if ($name -cmatch $env:NGTERM_AGENT_RE) { return $true } } catch { }
++  }
++  return $false
++}
++
++# The file name of a path or command-line token without a trailing `.exe`.
++function Get-BaseName([string] $path) {
++  $leaf = ($path -split '[\\/]')[-1]
++  return ($leaf -replace '\.exe$', '')
++}
++
++# The argument after the program in a Windows command line (quoted or bare), or nothing.
++function Get-HostedScript([string] $commandLine) {
++  if ($commandLine -match '^\s*(?:"[^"]*"|\S+)\s+(?:"([^"]*)"|(\S+))') {
++    if ($Matches[1]) { return $Matches[1] }
++    return $Matches[2]
++  }
++  return ''
++}
++
++# Whether a second agent sits above this hook, between it and the pane: then it is a worker's.
++function Test-Worker {
++  try {
++    $table = @{}
++    $processes = Get-CimInstance -ClassName Win32_Process -Property ProcessId, ParentProcessId, Name, CommandLine, CreationDate -ErrorAction Stop
++    foreach ($process in $processes) { $table[[int] $process.ProcessId] = $process }
++  } catch {
++    return $false
++  }
++  $child = $table[[int] $PID]
++  if (-not $child) { return $false }
++  $agents = 0
++  $previous = ''
++  for ($step = 0; $step -lt 8; $step++) {
++    $parentId = [int] $child.ParentProcessId
++    if ($parentId -le 4) { break } # the idle and system processes: the top
++    $process = $table[$parentId]
++    if (-not $process) { break }
++    if ($process.CreationDate -and $child.CreationDate -and $process.CreationDate -gt $child.CreationDate) { break }
++    $base = Get-BaseName $process.Name
++    # node/bun-hosted CLIs present as `node ...\cli.js`, so test the script too
++    if (@('node', 'bun', 'deno', 'python3', 'python') -contains $base) {
++      $hosted = Get-BaseName (Get-HostedScript $process.CommandLine)
++      if (Test-Agent $hosted) { $base = $hosted }
++    }
++    if (Test-Agent $base) {
++      if ($base -ne $previous) { $agents++ }
++      $previous = $base
++    } else {
++      $previous = ''
++    }
++    if ($agents -gt 1) { return $true } # a second agent above mine: I am a worker, not the pane's agent
++    # the pane boundary: the app, a headless origin, or the session server that holds a live session's shell.
++    # Whatever is above started the origin and is not in the pane.
++    if (@('login', 'ngterm', 'ngterm-headless', 'ngterm-session') -contains $base) { break }
++    $child = $process
++  }
++  return $false
++}
+diff --git a/ngterm-agy-status.ps1 b/ngterm-agy-status.ps1
+new file mode 100644
+index 0000000..e43203a
+--- /dev/null
++++ b/ngterm-agy-status.ps1
+@@ -0,0 +1,54 @@
++# Antigravity CLI (agy) status adapter installed by ngterm's Help ▸ Install Agent Status Hooks command (Windows).
++#
++# The Windows form of ngterm-agy-status.sh, for Windows PowerShell 5.1 and PowerShell 7; that script's header holds
++# the reasoning. In short: agy parses every hook's stdout as one JSON object and requires a decision from PreToolUse
++# and Stop, so the reply is written first and the status wrapper's output never reaches agy. A Stop whose payload has
++# `"fullyIdle": false` posts active, since agy runs a follow-up turn when its background work ends;
++# NGTERM_AGY_IGNORE_BACKGROUND=1 completes the turn anyway. The owner walk (agent-owner.ps1) keeps a worker agy
++# silent. As a hook it always exits 0.
++
++$action = ''
++if ($args.Count -gt 0) { $action = [string] $args[0] }
++$reply = switch -CaseSensitive ($action) {
++  'ask' { '{"decision":"allow"}' }
++  'stop' { '{"decision":"stop"}' }
++  default { '{}' }
++}
++[Console]::Out.Write($reply + "`n")
++[Console]::Out.Flush()
++
++# drained on every action, so agy never writes into a closed pipe
++$payload = ''
++if ([Console]::IsInputRedirected) {
++  try {
++    $reader = New-Object System.IO.StreamReader([Console]::OpenStandardInput(), (New-Object System.Text.UTF8Encoding $false))
++    $read = $reader.ReadToEndAsync()
++    if ($read.Wait(2000)) { $payload = $read.Result }
++  } catch { }
++}
++
++if (-not $env:NGTERM_SESSION_ID) { exit 0 }
++
++$statusWrapper = $env:NGTERM_STATUS_WRAPPER
++if (-not $statusWrapper) { $statusWrapper = Join-Path $PSScriptRoot 'ngterm-agent-status.ps1' }
++
++. (Join-Path $PSScriptRoot 'agent-owner.ps1')
++
++if (Test-Worker) { exit 0 }
++
++switch -CaseSensitive ($action) {
++  'invocation' { $state = @('active', '--blink') }
++  'ask' { $state = @('blocked') }
++  'stop' {
++    # a quote inside a JSON string is escaped, so the pattern cannot match text the user typed
++    if ($payload -match '"fullyIdle"\s*:\s*false' -and $env:NGTERM_AGY_IGNORE_BACKGROUND -cne '1') {
++      $state = @('active', '--blink')
++    } else {
++      $state = @('completed', '--auto-reset')
++    }
++  }
++  default { exit 0 }
++}
++
++try { & $statusWrapper @state *> $null } catch { }
++exit 0
+diff --git a/ngterm-claude-status.ps1 b/ngterm-claude-status.ps1
+index d4b992a..ae11993 100644
+--- a/ngterm-claude-status.ps1
++++ b/ngterm-claude-status.ps1
+@@ -59,73 +59,7 @@ if (-not $env:NGTERM_SESSION_ID) { exit 0 }
+ $statusWrapper = $env:NGTERM_STATUS_WRAPPER
+ if (-not $statusWrapper) { $statusWrapper = Join-Path $PSScriptRoot 'ngterm-agent-status.ps1' }
+ 
+-# exact names, not a pattern: the union of the hook-driven agents and the shell integration's NGTERM_AGENT_RE
+-# default, as in the POSIX form; keep the lists in sync. An overridden NGTERM_AGENT_RE extends the set, matched
+-# against the same image name; an expression .NET cannot compile lands on "not an agent", keeping the walk fail-open.
+-$agentNames = @('claude', 'codex', 'kimi', 'opencode', 'pi', 'omp', 'gemini', 'cursor-agent', 'aider', 'crush', 'goose')
+-
+-function Test-Agent([string] $name) {
+-  if ($agentNames -contains $name) { return $true }
+-  if ($env:NGTERM_AGENT_RE) {
+-    try { if ($name -cmatch $env:NGTERM_AGENT_RE) { return $true } } catch { }
+-  }
+-  return $false
+-}
+-
+-# The file name of a path or command-line token without a trailing `.exe`.
+-function Get-BaseName([string] $path) {
+-  $leaf = ($path -split '[\\/]')[-1]
+-  return ($leaf -replace '\.exe$', '')
+-}
+-
+-# The argument after the program in a Windows command line (quoted or bare), or nothing.
+-function Get-HostedScript([string] $commandLine) {
+-  if ($commandLine -match '^\s*(?:"[^"]*"|\S+)\s+(?:"([^"]*)"|(\S+))') {
+-    if ($Matches[1]) { return $Matches[1] }
+-    return $Matches[2]
+-  }
+-  return ''
+-}
+-
+-# Whether a second agent sits above this hook, between it and the pane: then it is a worker's.
+-function Test-Worker {
+-  try {
+-    $table = @{}
+-    $processes = Get-CimInstance -ClassName Win32_Process -Property ProcessId, ParentProcessId, Name, CommandLine, CreationDate -ErrorAction Stop
+-    foreach ($process in $processes) { $table[[int] $process.ProcessId] = $process }
+-  } catch {
+-    return $false
+-  }
+-  $child = $table[[int] $PID]
+-  if (-not $child) { return $false }
+-  $agents = 0
+-  $previous = ''
+-  for ($step = 0; $step -lt 8; $step++) {
+-    $parentId = [int] $child.ParentProcessId
+-    if ($parentId -le 4) { break } # the idle and system processes: the top
+-    $process = $table[$parentId]
+-    if (-not $process) { break }
+-    if ($process.CreationDate -and $child.CreationDate -and $process.CreationDate -gt $child.CreationDate) { break }
+-    $base = Get-BaseName $process.Name
+-    # node/bun-hosted CLIs present as `node ...\cli.js`, so test the script too
+-    if (@('node', 'bun', 'deno', 'python3', 'python') -contains $base) {
+-      $hosted = Get-BaseName (Get-HostedScript $process.CommandLine)
+-      if (Test-Agent $hosted) { $base = $hosted }
+-    }
+-    if (Test-Agent $base) {
+-      if ($base -ne $previous) { $agents++ }
+-      $previous = $base
+-    } else {
+-      $previous = ''
+-    }
+-    if ($agents -gt 1) { return $true } # a second agent above mine: I am a worker, not the pane's agent
+-    # the pane boundary: the app, a headless origin, or the session server that holds a live session's shell.
+-    # Whatever is above started the origin and is not in the pane.
+-    if (@('login', 'ngterm', 'ngterm-headless', 'ngterm-session') -contains $base) { break }
+-    $child = $process
+-  }
+-  return $false
+-}
++. (Join-Path $PSScriptRoot 'agent-owner.ps1')
+ 
+ if (Test-Worker) { exit 0 }
+ 

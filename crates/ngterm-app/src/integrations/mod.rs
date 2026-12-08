@@ -25,8 +25,11 @@
 //!   active for a running background shell and reads `NGTERM_CLAUDE_IGNORE_SHELLS` as the POSIX one does. The
 //!   installer adds `SessionEnd` → `completed --auto-reset`, so the status ends with the agent ([`hooks_config`]),
 //!   and gives that entry upstream's 5 s status hook timeout too;
-//! - the agy and Copilot adapters (`ngterm-agy-status.sh`, `ngterm-copilot-status.sh`) ship under this build's names,
-//!   but no installer wires them yet;
+//! - the agy adapter (`ngterm-agy-status.sh`) ships under this build's name, and its named hook in
+//!   `~/.gemini/config/hooks.json` is `ngterm-status`; on Windows the hook starts its PowerShell form,
+//!   `ngterm-agy-status.ps1`, and both PowerShell adapters share the walk in `agent-owner.ps1`, which counts `agy`
+//!   (`build/patches/agent-status/0015-agy-windows.patch`);
+//! - the Copilot adapter (`ngterm-copilot-status.sh`) ships under this build's name, but no installer wires it yet;
 //! - the package adds a restore adapter, `ngterm-agent-restore.sh`, which upstream has no counterpart for (it ships the
 //!   idea as its `claude-session-resume` cookbook recipe and the `SessionStart`-pin pattern in its skill): the
 //!   installer wires it to Claude Code's `SessionStart` and `SessionEnd` only (Codex gets no restore hooks), and it

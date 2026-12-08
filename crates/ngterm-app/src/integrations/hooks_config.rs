@@ -36,6 +36,10 @@ pub const WINDOWS_CLAUDE_WRAPPER_NAME: &str = "ngterm-claude-status.ps1";
 pub const WINDOWS_RESTORE_WRAPPER_NAME: &str = "ngterm-agent-restore.ps1";
 pub const WINDOWS_MAIL_WRAPPER_NAME: &str = "ngterm-agent-mail.ps1";
 
+/// The Antigravity CLI (`agy`) adapter every generated agy hook command invokes, and its Windows form.
+pub const AGY_WRAPPER_NAME: &str = "ngterm-agy-status.sh";
+pub const WINDOWS_AGY_WRAPPER_NAME: &str = "ngterm-agy-status.ps1";
+
 /// How a Windows hook command starts a PowerShell script: Windows PowerShell by name, which Git Bash, PowerShell and
 /// `cmd.exe` all find on the system `PATH`, without the user's profile, never prompting, past the execution policy
 /// that blocks scripts on a stock Windows. The script's path follows, double-quoted (no Windows path holds a `"`).
@@ -87,6 +91,15 @@ impl HookForm {
         match self {
             Self::Posix => format!("{script_dir}/{MAIL_WRAPPER_NAME}"),
             Self::Windows => format!("{script_dir}/{WINDOWS_MAIL_WRAPPER_NAME}"),
+        }
+    }
+
+    /// The agy adapter in `script_dir`.
+    #[must_use]
+    pub fn agy_adapter(self, script_dir: &str) -> String {
+        match self {
+            Self::Posix => format!("{script_dir}/{AGY_WRAPPER_NAME}"),
+            Self::Windows => format!("{script_dir}/{WINDOWS_AGY_WRAPPER_NAME}"),
         }
     }
 
@@ -567,6 +580,120 @@ pub fn codex_hooks_block(script_dir: &str) -> String {
         })
         .collect::<Vec<_>>()
         .join("\n\n")
+}
+
+/// The named hook this installer owns in agy's `hooks.json`.
+pub const AGY_HOOK_NAME: &str = "ngterm-status";
+
+/// The cookbook recipe's adapter, whose block under [`AGY_HOOK_NAME`] an install replaces in place.
+const AGY_COOKBOOK_ADAPTER_NAME: &str = "agy-status-hook.sh";
+
+/// The actions the adapter, or the cookbook's, takes as its one argument.
+const AGY_ACTIONS: [&str; 4] = ["invocation", "ask", "tool-done", "stop"];
+
+/// The config directory agy reads, fixed beneath the home.
+const AGY_CONFIG: &str = ".gemini/config";
+
+/// agy's config directory under `home`.
+#[must_use]
+pub fn agy_config_dir(home: &Path) -> PathBuf {
+    join_relative(home, AGY_CONFIG)
+}
+
+/// The outcome of merging the named hook into agy's `hooks.json` (upstream's `Agy.MergeOutcome`).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum AgyMerge {
+    Merged(String),
+    Unchanged,
+    /// The named hook carries a handler that is neither ours nor the cookbook's.
+    UserOwned,
+    Unparseable,
+}
+
+/// The named hook's value: `PreInvocation` is the turn's work (and the answer after a question), `PreToolUse` on a
+/// prompt tool its prompt, `Stop` its end.
+#[must_use]
+pub fn agy_hook_block(form: HookForm, script_dir: &str) -> Value {
+    let adapter = form.command(&form.agy_adapter(script_dir));
+    let timeout = form.status_hook_timeout();
+    let handler = |action: &str| serde_json::json!({"type": "command", "command": format!("{adapter}{action}"), "timeout": timeout});
+    serde_json::json!({
+        "PreInvocation": [handler("invocation")],
+        "PreToolUse": [{"matcher": "ask_question|ask_permission", "hooks": [handler("ask")]}],
+        "Stop": [handler("stop")],
+    })
+}
+
+/// Merges the named hook into `existing` (absent or blank: no file yet), keeping every other named hook. An existing
+/// block is replaced only when every command it holds is the adapter's or the cookbook's.
+#[must_use]
+pub fn merge_agy_hooks(existing: Option<&str>, form: HookForm, script_dir: &str) -> AgyMerge {
+    let Ok(mut root) = parsed_object(existing) else {
+        return AgyMerge::Unparseable;
+    };
+    let block = agy_hook_block(form, script_dir);
+    if let Some(current) = root.get(AGY_HOOK_NAME) {
+        if *current == block {
+            return AgyMerge::Unchanged;
+        }
+        let commands = current.as_object().and_then(agy_handler_commands).unwrap_or_default();
+        if commands.is_empty() || !commands.into_iter().all(is_agy_adapter_command) {
+            return AgyMerge::UserOwned;
+        }
+    }
+    root.insert(AGY_HOOK_NAME.to_owned(), block);
+    AgyMerge::Merged(serialize(&Value::Object(root)))
+}
+
+/// Whether `command` is only an agy adapter's path, bare or in one pair of quotes, and one action; the Windows form
+/// may lead with [`WINDOWS_POWERSHELL_FILE`]. A command with anything chained onto it is the user's.
+#[must_use]
+pub fn is_agy_adapter_command(command: &str) -> bool {
+    let command = command
+        .strip_prefix(WINDOWS_POWERSHELL_FILE)
+        .and_then(|rest| rest.strip_prefix(' '))
+        .unwrap_or(command);
+    let Some((path, action)) = command.rsplit_once(' ') else {
+        return false;
+    };
+    if !AGY_ACTIONS.contains(&action) {
+        return false;
+    }
+    // a quoted path may hold blanks; any quote or shell operator inside it makes it the user's
+    let quoted = path.len() > 1 && (path.starts_with('\'') || path.starts_with('"')) && path.ends_with(&path[..1]);
+    let (path, rejected) = if quoted {
+        (&path[1..path.len() - 1], "'\";|&`<>()\n")
+    } else {
+        (path, "'\";|&`<>()\n \t")
+    };
+    if path.contains(|ch| rejected.contains(ch)) {
+        return false;
+    }
+    let name = path.rsplit('/').next();
+    name.is_some_and(|name| [AGY_WRAPPER_NAME, WINDOWS_AGY_WRAPPER_NAME, AGY_COOKBOOK_ADAPTER_NAME].contains(&name))
+}
+
+/// Every handler's command in a named hook, flat events and matcher groups alike; `None` for any other shape or a
+/// handler without a command (`"enabled": false` among them), so a block this installer did not write reads as foreign.
+fn agy_handler_commands(block: &Map<String, Value>) -> Option<Vec<&str>> {
+    let mut commands = Vec::new();
+    for value in block.values() {
+        for entry in value.as_array()? {
+            let entry = entry.as_object()?;
+            let handlers = match entry.get("hooks") {
+                Some(hooks) => hooks
+                    .as_array()?
+                    .iter()
+                    .map(Value::as_object)
+                    .collect::<Option<Vec<_>>>()?,
+                None => vec![entry],
+            };
+            for handler in handlers {
+                commands.push(handler.get("command")?.as_str()?);
+            }
+        }
+    }
+    Some(commands)
 }
 
 /// Single-quotes `value` for `/bin/sh`.

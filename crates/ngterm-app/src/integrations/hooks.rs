@@ -2,9 +2,9 @@
 //! `~/.config/ngterm/agent-status` with the bundled `ngtermctl` baked into its wrappers, a marker-guarded `source` line
 //! in `~/.zshrc`, `~/.bashrc` and (when fish is set up) `config.fish`, the Claude Code hooks merged into
 //! `~/.claude/settings.json`, the Codex hooks into `$CODEX_HOME/config.toml` (default `~/.codex`), and Pi's extension
-//! where Pi is present, plus `OpenCode`'s plugin. The Claude Code hooks include the restore adapter's (an ngterm extension:
+//! where Pi is present, the agy hook in `~/.gemini/config/hooks.json` where agy is, plus `OpenCode`'s plugin. The Claude Code hooks include the restore adapter's (an ngterm extension:
 //! [`config::RESTORE_WRAPPER_NAME`]) and the mail adapter's ([`config::MAIL_WRAPPER_NAME`]); Codex gets neither (its
-//! mail goes through its lifecycle adapter). Claude and Codex configs get a `.bak` first; every rewrite keeps
+//! mail goes through its lifecycle adapter). Claude, Codex and agy configs get a `.bak` first; every rewrite keeps
 //! a symlinked file's link and its target's mode. Idempotent: a second run refreshes the baked path and changes
 //! nothing else. An install over one in [`legacy_script_dir`] (this build's before it had its own) moves every
 //! reference onto the new directory instead of adding a second set.
@@ -17,7 +17,7 @@
 //! to the same `.config\ngterm\agent-status` that the Pi extension and the `OpenCode` plugins name, paths written with
 //! forward slashes ([`shell_path`]). Claude Code runs a hook's command in Git Bash there, or in PowerShell without it,
 //! so its hooks call the package's PowerShell forms through `powershell.exe`, a command line both shells read alike
-//! ([`config::HookForm`]); the Pi extension and the `OpenCode` plugins start the PowerShell wrapper the same way. Codex
+//! ([`config::HookForm`]), and the agy hook calls the agy adapter's PowerShell form the same way; the Pi extension and the `OpenCode` plugins start the PowerShell wrapper the same way. Codex
 //! runs a hook through `cmd.exe`, so its block adds each hook's `command_windows`, the POSIX adapter under Git Bash
 //! ([`config::WINDOWS_BASH`]). Nothing is linked, and no mode is set or kept ([`files`]).
 
@@ -105,6 +105,17 @@ pub enum OmpPlan {
     NoOmp,
 }
 
+/// The agy step: the named hook merged into `~/.gemini/config/hooks.json`.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum AgyPlan {
+    Merge(FileWrite),
+    Current,
+    UserOwned,
+    Unparseable,
+    Unreadable,
+    NoAgy,
+}
+
 /// The `OpenCode` step: a decided outcome, or the plugin to install.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum OpenCodePlan {
@@ -135,6 +146,7 @@ pub struct HooksPlan {
     pub codex_home: Option<PathBuf>,
     pub pi: PiPlan,
     pub omp: OmpPlan,
+    pub agy: AgyPlan,
     pub opencode: OpenCodePlan,
     /// What an install from before the rename left that would still run beside the new files ([`Leftovers`]).
     pub stale: Leftovers,
@@ -218,6 +230,28 @@ impl OmpResult {
     }
 }
 
+/// Upstream's `AgyResult`.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum AgyResult {
+    Merged,
+    AlreadyConfigured,
+    UserOwned,
+    Unparseable,
+    Unreadable,
+    WriteFailed,
+    NoAgy,
+}
+
+impl AgyResult {
+    #[must_use]
+    pub fn is_warning(self) -> bool {
+        matches!(
+            self,
+            Self::UserOwned | Self::Unparseable | Self::Unreadable | Self::WriteFailed
+        )
+    }
+}
+
 /// Upstream's `OpenCodeResult`; only the version-specific outcomes carry a version.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum OpenCodeResult {
@@ -256,6 +290,7 @@ pub struct HooksOutcome {
     pub codex_home: Option<PathBuf>,
     pub pi: PiResult,
     pub omp: OmpResult,
+    pub agy: AgyResult,
     pub opencode: OpenCodeResult,
 }
 
@@ -267,6 +302,7 @@ impl HooksOutcome {
             || self.codex.is_warning()
             || self.pi.is_warning()
             || self.omp.is_warning()
+            || self.agy.is_warning()
             || self.opencode.is_warning()
     }
 
@@ -305,12 +341,13 @@ impl HooksOutcome {
             "Claude Code hooks merged into ~/.claude/settings.json."
         };
         format!(
-            "Scripts installed to {}.\n{claude}\n{}\n{}\n{}\n{}\n{}\n\nOpen a new terminal for the shell integration to take \
+            "Scripts installed to {}.\n{claude}\n{}\n{}\n{}\n{}\n{}\n{}\n\nOpen a new terminal for the shell integration to take \
              effect.",
             self.script_dir.display(),
             codex_text(self.codex, self.codex_home.as_deref()),
             pi_text(self.pi),
             omp_text(self.omp),
+            agy_text(self.agy),
             opencode_text(&self.opencode),
             self.shell_text(),
         )
@@ -400,6 +437,31 @@ pub fn omp_text(omp: OmpResult) -> &'static str {
         }
         OmpResult::NoOmp => {
             "No ~/.omp/agent found, so OMP's lifecycle extension was skipped. Start OMP once, then run this again."
+        }
+    }
+}
+
+/// The agy line of the alert (upstream's `AgyResult.text`); agy reads `hooks.json` when it starts.
+#[must_use]
+pub fn agy_text(agy: AgyResult) -> &'static str {
+    match agy {
+        AgyResult::Merged => "agy hooks merged into ~/.gemini/config/hooks.json. Restart agy to load them.",
+        AgyResult::AlreadyConfigured => "agy hooks are already present in ~/.gemini/config/hooks.json.",
+        AgyResult::UserOwned => {
+            "~/.gemini/config/hooks.json has its own \"ngterm-status\" hook, so ngterm left it untouched."
+        }
+        AgyResult::Unparseable => {
+            "Your ~/.gemini/config/hooks.json isn't valid JSON, so ngterm left it untouched. Fix it and run this again."
+        }
+        AgyResult::Unreadable => {
+            "Your ~/.gemini/config/hooks.json exists but couldn't be read, so ngterm left it untouched."
+        }
+        AgyResult::WriteFailed => {
+            "agy hooks couldn't be written to ~/.gemini/config/hooks.json (check its permissions, or its link's \
+             target), so they were skipped."
+        }
+        AgyResult::NoAgy => {
+            "No ~/.gemini/config found, so agy hooks were skipped. Start agy once, then run this again."
         }
     }
 }
@@ -591,6 +653,7 @@ pub fn plan(env: &Environment, opencode: &OpenCodeStart, probe: Option<&Probe>) 
         codex_home,
         pi,
         omp: plan_omp(&env.home, &package)?,
+        agy: plan_agy(&env.home, &dir),
         opencode,
         package,
         script_dir,
@@ -783,6 +846,28 @@ fn plan_pi(home: &Path, package: &Path) -> Result<PiPlan, InstallError> {
     }))
 }
 
+/// Only an existing agy config directory is touched, so a home without agy gets no `~/.gemini` tree.
+fn plan_agy(home: &Path, script_dir: &str) -> AgyPlan {
+    let config = config::agy_config_dir(home);
+    if !config.is_dir() {
+        return AgyPlan::NoAgy;
+    }
+    let path = config.join("hooks.json");
+    let Ok(existing) = files::read_existing(&path) else {
+        return AgyPlan::Unreadable;
+    };
+    match config::merge_agy_hooks(existing.as_deref(), config::HookForm::HOST, script_dir) {
+        config::AgyMerge::Merged(contents) => AgyPlan::Merge(FileWrite {
+            path,
+            contents,
+            backup: existing.filter(|text| !text.is_empty()),
+        }),
+        config::AgyMerge::Unchanged => AgyPlan::Current,
+        config::AgyMerge::UserOwned => AgyPlan::UserOwned,
+        config::AgyMerge::Unparseable => AgyPlan::Unparseable,
+    }
+}
+
 fn plan_omp(home: &Path, package: &Path) -> Result<OmpPlan, InstallError> {
     if !join_relative(home, ".omp/agent").is_dir() {
         return Ok(OmpPlan::NoOmp);
@@ -831,6 +916,7 @@ pub fn apply(plan: &HooksPlan) -> Result<HooksOutcome, InstallError> {
     let codex = apply_codex(&plan.codex)?;
     let pi = apply_pi(&plan.pi);
     let omp = apply_omp(&plan.omp);
+    let agy = apply_agy(&plan.agy);
     let opencode = apply_opencode(&plan.opencode);
     // an old Pi extension or OpenCode plugin goes only once the current one is in place
     let pi_stale = matches!(pi, PiResult::Installed | PiResult::AlreadyConfigured).then_some(&plan.stale.pi);
@@ -851,6 +937,7 @@ pub fn apply(plan: &HooksPlan) -> Result<HooksOutcome, InstallError> {
         pi,
         opencode,
         omp,
+        agy,
     })
 }
 
@@ -940,6 +1027,21 @@ fn apply_omp(omp: &OmpPlan) -> OmpResult {
         OmpPlan::UserOwned => OmpResult::UserOwned,
         OmpPlan::Unreadable => OmpResult::Unreadable,
         OmpPlan::NoOmp => OmpResult::NoOmp,
+    }
+}
+
+/// A failed write is a warning, as Pi's: the install's later steps still run.
+fn apply_agy(agy: &AgyPlan) -> AgyResult {
+    match agy {
+        AgyPlan::Merge(write) => match write_with_backup(write, false) {
+            Ok(()) => AgyResult::Merged,
+            Err(_) => AgyResult::WriteFailed,
+        },
+        AgyPlan::Current => AgyResult::AlreadyConfigured,
+        AgyPlan::UserOwned => AgyResult::UserOwned,
+        AgyPlan::Unparseable => AgyResult::Unparseable,
+        AgyPlan::Unreadable => AgyResult::Unreadable,
+        AgyPlan::NoAgy => AgyResult::NoAgy,
     }
 }
 
