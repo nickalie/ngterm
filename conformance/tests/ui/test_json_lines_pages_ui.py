@@ -150,8 +150,9 @@ def test_a_theme_change_and_a_reload_keep_the_search_fields_focus_and_caret(ctl,
         other = next(name for name in found["themes"] if name != found.get("theme"))
         assert_ok(ctl.request("theme.set", name=other, dark="none"))
         _rebuilt(ctl, sid)
-        ui.press("x")
-        _search_query(ctl, sid, "xab", timeout=10)
+        # `e` is the page's expand shortcut: it reaches the field only while the field has the keyboard
+        ui.press("e")
+        _search_query(ctl, sid, "eab", timeout=10)
         _shot(ui, f"search-kept-after-theme-{'log' if log else 'static'}")
 
         if not log:
@@ -159,7 +160,7 @@ def test_a_theme_change_and_a_reload_keep_the_search_fields_focus_and_caret(ctl,
             assert_ok(ctl.request("session.overlay.reload", sid))
             _rebuilt(ctl, sid)
             ui.press("y")
-            _search_query(ctl, sid, "xyab", timeout=10)
+            _search_query(ctl, sid, "eyab", timeout=10)
         assert "expand" not in _text(ctl, sid)
     finally:
         ctl.request("session.close", sid)
