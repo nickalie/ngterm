@@ -27,7 +27,8 @@
 //! open: a call the guardian denies runs no tool, so a turn that ends at once with a question finds it still there.
 //!
 //! `agent.interrupted` clears the addressed pane's active status after chat Stop sent Escape through its live attach,
-//! as the origin's keyboard handler does. Another pane's status or a status the hooks advanced is left alone.
+//! as the origin's keyboard handler does. It ends the pane's retained work too, also while another pane's status is
+//! shown, so the stopped turn does not come back. Another pane's status or a status the hooks advanced stays on the row.
 //!
 //! `agent.answered` is a viewer's word that it answered the pane's dialog itself (the Android chat's approval card):
 //! Claude Code has no hook for an answered permission prompt, so the status would hold `blocked`, and the candidate

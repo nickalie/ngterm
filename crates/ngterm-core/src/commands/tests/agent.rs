@@ -463,7 +463,7 @@ fn another_panes_block_is_not_this_panes_approval() {
         get(&mut fixture, session, pane_args(&left_token, "left")),
         failure("no agent in this pane")
     );
-    // the split's own block: refused while the left pane holds its block, so free the left first
+    // the split's own block, once the left pane's is gone
     status(&mut fixture, session, "idle", "left");
     status(&mut fixture, session, "blocked", "right");
     let agent = agent_of(&get(&mut fixture, session, right()));
