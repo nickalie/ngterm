@@ -415,10 +415,16 @@ and how this build does it where the OS matters:
   list gets the keyboard (`resources/html/text-file-list.js`).
 - Text, log and diff pages wrap long lines (v0.42): the bar's Wrap button, `w`, or `session overlay wrap
   on|off|toggle`; per page, off at open and never saved, read back as tree `text.wrap`.
+- JSON Lines pages (v0.43): a `.jsonl` or `.ndjson` file opens as a text page highlighted as JSON. On a static page
+  the bar's Expand button, `e`, or `session overlay expand on|off|toggle` lays each record out over indented rows
+  (`ngterm-core` `html::json_lines`), the gutter still numbered by file line, and the page reopens at the file line
+  under its bar; per page, off at open and never saved, read back as tree `text.expand`. A log page shows its records
+  as written. A rebuild of a text or log page gives the search field back its focus and caret.
 - On a session presented on another machine (v0.41), image, Markdown and text pages open on the presenter, its
   viewer listing `page.content`. A log page (v0.42.1) opens there too when the viewer lists `page.text`, and follows
-  its file over the page's channel; the origin's `session overlay follow|wrap|search|changes|files` on such a page run
-  on the presenter; a file jump goes there only when the viewer also lists `page.files`. For a presenter that does not list `page.text`, a log page stays a local one.
+  its file over the page's channel; the origin's `session overlay follow|wrap|expand|search|changes|files` on such a
+  page run on the presenter; a file jump goes there only when the viewer also lists `page.files`, an expand only when
+  it lists `page.expand`. For a presenter that does not list `page.text`, a log page stays a local one.
 - Forwarded clicks (v0.42): a Ctrl/Super-click on a bare, relative or `file://` path in a pane attached from another
   machine goes to that machine as `link.click` while this one presents the session; the origin resolves it with the
   pane's directory and opens only a page, here. A refusal (`link.refused`, or a reason found here) shows a HUD that
