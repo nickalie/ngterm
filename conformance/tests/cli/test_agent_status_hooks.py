@@ -189,7 +189,7 @@ def _run_in_a_pane(ctl, names: Path, chain: str, payload: str, seed: str, export
         agent, *words = chain.split()
         line = (
             f"cd '{names}' && {exports} NAMES='{names}' PAYLOAD={payload} DONE='{done}' "
-            f"'{names / agent}' {' '.join(words)}\n"
+            f"env -u CLAUDE_JOB_DIR '{names / agent}' {' '.join(words)}\n"
         )
         assert_ok(ctl.request("session.type", sid, text=line))
         wait_until(done.exists, timeout=HOOK_TIMEOUT)
