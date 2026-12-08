@@ -1,7 +1,8 @@
 """Text pages (`session.overlay.open` with `textFile`) and what control does to them: a log page follows its file or
 pauses (`session.overlay.follow`), a text page searches (`session.overlay.search`), a diff page steps between its
-changes (`session.overlay.changes`) and jumps between its files (`session.overlay.files`), and any of them wraps its
-long lines (`session.overlay.wrap`). Each reads back under the page's `htmlOverlays[].text` node."""
+changes (`session.overlay.changes`) and jumps between its files (`session.overlay.files`), any of them wraps its
+long lines (`session.overlay.wrap`), and a JSON Lines page lays its records out (`session.overlay.expand`). Each reads
+back under the page's `htmlOverlays[].text` node."""
 
 import time
 
@@ -741,3 +742,117 @@ def test_a_diff_page_wraps_and_a_theme_change_keeps_it(ctl):
             ctl.request("theme.set", name=found["theme"], dark="none")
         else:
             ctl.request("theme.set")
+
+
+# -- session.overlay.expand
+
+RECORDS = '{"a":1,"b":[1,2]}\nnot json\n{"c":{}}\n'
+NOT_RECORDS = "no JSON Lines page"
+
+
+@pytest.mark.since("0.43.0")
+@pytest.mark.covers("session.overlay.expand", "session.overlay.open", "field:tree.session.htmlOverlays")
+@pytest.mark.parametrize("name", ["events.jsonl", "trace.NDJSON"])
+def test_expand_answers_the_state_it_left(ctl, name):
+    path = _file(ctl, name, RECORDS)
+    sid = _new(ctl)
+    try:
+        _open_text(ctl, sid, path)
+        # a JSON Lines page names its own language and opens as written, which reads back as no `expand` at all
+        text = _text(ctl, sid)
+        assert text["language"] == "jsonl", text
+        assert_absent(text, "expand")
+        # an absent mode toggles; on and off are idempotent
+        for mode, state in [("on", "expanded"), ("on", "expanded"), ("toggle", "collapsed"), (None, "expanded"),
+                            ("off", "collapsed"), ("off", "collapsed")]:
+            response = ctl.request("session.overlay.expand", sid, **({} if mode is None else {"mode": mode}))
+            assert assert_ok(response) == {"id": sid, "text": state}, mode
+            assert _text(ctl, sid).get("expand") is (True if state == "expanded" else None), mode
+    finally:
+        ctl.request("session.close", sid)
+
+
+@pytest.mark.since("0.43.0")
+@pytest.mark.covers("session.overlay.expand")
+def test_expand_refusals(ctl):
+    # the mode and the pane are checked before anything is looked up
+    assert_error(ctl.request("session.overlay.expand", UNKNOWN, mode="sideways"),
+                 "invalid overlay expand mode: sideways")
+    assert_error(ctl.request("session.overlay.expand", UNKNOWN, mode="on", pane="middle"),
+                 "session.overlay: --pane must be left or right")
+    records = _file(ctl, "refused.jsonl", RECORDS)
+    sid = _new(ctl)
+    try:
+        assert_error(ctl.request("session.overlay.expand", sid, mode="on"), "no overlay")
+        # a JSON file, a plain text page and a Markdown page are no JSON Lines page
+        for name, text in [("one.json", '{"a":1}\n'), ("notes.txt", RECORDS)]:
+            _open_text(ctl, sid, _file(ctl, name, text))
+            _text(ctl, sid)
+            assert_error(ctl.request("session.overlay.expand", sid, mode="on"), NOT_RECORDS)
+            assert_ok(ctl.request("session.overlay.close", sid))
+        markdown = _file(ctl, "notes.md", "# notes\n")
+        assert_ok(ctl.request("session.overlay.open", sid, markdownFile=str(markdown)))
+        assert_error(ctl.request("session.overlay.expand", sid, mode="on"), NOT_RECORDS)
+        assert_ok(ctl.request("session.overlay.close", sid))
+        # a log page of JSON Lines shows its records as written
+        _open_text(ctl, sid, records, followFile=True)
+        _text(ctl, sid, lambda text: text.get("following") is True)
+        assert_error(ctl.request("session.overlay.expand", sid, mode="on"), "log page: expand works on a static page")
+    finally:
+        ctl.request("session.close", sid)
+
+
+@pytest.mark.since("0.43.0")
+@pytest.mark.covers("session.overlay.expand", "session.overlay.reload", "session.overlay.search", "theme.set",
+                    "field:tree.session.htmlOverlays")
+def test_expand_lives_on_its_page_and_a_rebuild_keeps_it_and_the_search(ctl):
+    path = _file(ctl, "kept.jsonl", RECORDS)
+    found = assert_ok(ctl.request("theme.list"))
+    sid = _new(ctl)
+    try:
+        _open_text(ctl, sid, path)
+        _text(ctl, sid)
+        assert_ok(ctl.request("session.overlay.expand", sid, mode="on"))
+        # the page searches the text it shows: a key and its value are apart only once laid out
+        assert_ok(ctl.request("session.overlay.search", sid, text='": '))
+        _text(ctl, sid, lambda text: text.get("search", {}).get("matches") == 3)
+        # a theme change and a reload rebuild the page, laid out, with its search
+        other = next(name for name in found["themes"] if name != found.get("theme"))
+        assert_ok(ctl.request("theme.set", name=other, dark="none"))
+        _rebuilding(ctl, sid)
+        assert_ok(ctl.request("session.overlay.reload", sid))
+        text = _text(ctl, sid, lambda text: text.get("search", {}).get("matches") == 3)
+        assert text.get("expand") is True, text
+        assert_ok(ctl.request("session.overlay.close", sid))
+        # the expand is the page's: the file opened again shows its records as written
+        _open_text(ctl, sid, path)
+        assert_absent(_text(ctl, sid), "expand")
+    finally:
+        ctl.request("session.close", sid)
+        if found.get("sync"):
+            ctl.request("theme.set", light=found["light"], dark=found["dark"])
+        elif found.get("theme"):
+            ctl.request("theme.set", name=found["theme"], dark="none")
+        else:
+            ctl.request("theme.set")
+
+
+@pytest.mark.since("0.43.0")
+@pytest.mark.covers("session.overlay.expand", "session.overlay.open", "field:tree.session.htmlOverlays")
+def test_expand_reaches_a_pane_page_by_its_pane(ctl):
+    path = _file(ctl, "pane.jsonl", RECORDS)
+    sid = _new(ctl)
+    try:
+        assert_ok(ctl.request("session.split", sid, mode="on"))
+        ctl.wait_mounted(sid, "right")
+        _open_text(ctl, sid, path, pane="right")
+        _text(ctl, sid)
+        # the other pane and the session-wide slot hold no page
+        for args in ({"pane": "left"}, {}):
+            assert_error(ctl.request("session.overlay.expand", sid, mode="on", **args), "no overlay")
+        for mode, state in [("on", "expanded"), ("toggle", "collapsed")]:
+            response = ctl.request("session.overlay.expand", sid, mode=mode, pane="right")
+            assert assert_ok(response) == {"id": sid, "text": state}, mode
+            assert _text(ctl, sid).get("expand") is (True if state == "expanded" else None), mode
+    finally:
+        ctl.request("session.close", sid)

@@ -558,6 +558,9 @@ pub struct ControlTextOverlayNode {
     pub files: Option<ControlTextFilesNode>,
     #[serde(default)]
     pub wrap: Option<bool>,
+    /// True while a JSON Lines page lays its records out, omitted while it shows them as written.
+    #[serde(default)]
+    pub expand: Option<bool>,
 }
 
 /// One HTML page in an overlay slot.

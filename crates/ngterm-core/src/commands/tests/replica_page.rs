@@ -2192,8 +2192,31 @@ fn a_log_replica_opens_with_its_request_and_the_seed_before_its_first_report() {
         wrap: true,
         changes: None,
         files: None,
+        expand: None,
     };
     assert_eq!(replica.states().last().unwrap()["text"], text_state(expected));
+}
+
+/// Upstream's `aJSONLinesReplicaOpensExpandedFromItsSeedAndReportsTheToggle`: a JSON Lines page handed on expanded
+/// opens expanded, reports it, and leaves `expand` out of its report once collapsed.
+#[test]
+fn a_json_lines_replica_opens_expanded_from_its_seed_and_reports_the_toggle() {
+    let mut replica = Replica::new();
+    let mut page = text_page("/src/events.jsonl", None);
+    page["textSeed"] = json!({"revision": 0, "expand": true});
+    replica.request(page);
+    assert!(replica.session().overlay.page().unwrap().text_expand);
+    replica.origin_frame("page.command", json!({"page": ORIGIN, "seq": 1, "action": "hide"}));
+    assert_eq!(replica.states().last().unwrap()["text"]["expand"], json!(true));
+
+    let response = replica.viewer.fixture.session(
+        SessionCmd::OverlayExpand,
+        Some(&wire(replica.id())),
+        args(|a| a.mode = Some("off".to_owned())),
+    );
+    assert_eq!(response.result.unwrap()["text"], "collapsed");
+    replica.origin_frame("page.command", json!({"page": ORIGIN, "seq": 2, "action": "show"}));
+    assert!(replica.states().last().unwrap()["text"].get("expand").is_none());
 }
 
 /// A text page's seed reaches no other kind of page, and a page with no log request takes none.

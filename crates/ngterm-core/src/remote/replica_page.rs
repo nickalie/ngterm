@@ -1072,6 +1072,7 @@ impl Core {
             PresentationPageAction::Follow
             | PresentationPageAction::Search
             | PresentationPageAction::Wrap
+            | PresentationPageAction::Expand
             | PresentationPageAction::Changes
             | PresentationPageAction::Files => return,
         };
@@ -1568,6 +1569,7 @@ pub(crate) fn text_action_command(action: &TextPageAction) -> Command {
     Command::Session(match action {
         TextPageAction::Follow(_) => SessionCmd::OverlayFollow,
         TextPageAction::Wrap(_) => SessionCmd::OverlayWrap,
+        TextPageAction::Expand(_) => SessionCmd::OverlayExpand,
         TextPageAction::Search(_) => SessionCmd::OverlaySearch,
         TextPageAction::Changes { .. } => SessionCmd::OverlayChanges,
         TextPageAction::Files(_) => SessionCmd::OverlayFiles,

@@ -38,6 +38,8 @@ fn eligible_local_files_are_text_pages() {
         "file:///tmp/Makefile",
         "file://localhost/tmp/.zshrc",
         "~/a.swift",
+        "/tmp/events.jsonl",
+        "/tmp/EVENTS.NDJSON",
     ] {
         assert!(
             matches!(

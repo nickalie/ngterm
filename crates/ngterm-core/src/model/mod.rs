@@ -68,8 +68,8 @@ pub use duplicate::{CompanionCopy, PaneCopy};
 pub use flagged_order::FlaggedOrderPlacement;
 pub use focus::FocusMode;
 pub use html_overlay::{
-    HtmlOverlayCommandFailure, HtmlOverlayOpenFailure, HtmlPageSlot, TextChangesFailure, TextLogFollowFailure,
-    TextSearchFailure, TextWrapFailure,
+    HtmlOverlayCommandFailure, HtmlOverlayOpenFailure, HtmlPageSlot, TextChangesFailure, TextExpandFailure,
+    TextLogFollowFailure, TextSearchFailure, TextWrapFailure,
 };
 pub use navigation::{NewSessionPlacement, SessionNavigation, WorkspaceNavigation, stops_attention_navigation};
 pub(crate) use outbox::next_emission;

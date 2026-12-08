@@ -1,6 +1,7 @@
 //! Text page actions on a page the presenting machine shows, on the origin (upstream's `AppStoreRemotePageTests` text
-//! cases and `ControlServerRemotePageTests`' origin control, #978): `session.overlay.follow|search|wrap|changes|files`
-//! travel to a presenter listing `page.text` (and `page.files` for a file jump, #997) and answer with its result, whose
+//! cases and `ControlServerRemotePageTests`' origin control, #978):
+//! `session.overlay.follow|search|wrap|expand|changes|files` travel to a presenter listing `page.text` (and `page.files`
+//! for a file jump, #997, `page.expand` for an expand, #1028) and answer with its result, whose
 //! state the tree shows at once; an older presenter keeps the local refusals; the presenter's reports mirror the text
 //! state; a page handed on carries its seed.
 
@@ -18,7 +19,7 @@ use super::{args, failure, wire};
 use crate::Core;
 use crate::dispatch::Dispatched;
 use crate::remote::frames::PresentationPageResult;
-use crate::remote::hub::{PAGE_FILES_KIND, PAGE_TEXT_KIND, SUPPORTED_KINDS};
+use crate::remote::hub::{PAGE_EXPAND_KIND, PAGE_FILES_KIND, PAGE_TEXT_KIND, SUPPORTED_KINDS};
 
 const VIEWER_GONE: &str = "the viewer showing this overlay is gone";
 const SILENT: &str = "presenter did not answer";
@@ -385,9 +386,9 @@ fn a_presenter_without_file_jumps_is_sent_no_file_action() {
     assert_eq!(last_command(&origin)["action"], "changes");
 }
 
-/// Upstream's `aReportChangingOnlyCountsEmitsNothing` and `aFollowQueryOrWrapChangeEmitsOnce`.
+/// Upstream's `aReportChangingOnlyCountsEmitsNothing` and `aFollowQueryOrWrapChangeEmitsOnce`, with the expand (#1028).
 #[test]
-fn a_report_emits_only_on_a_follow_query_or_wrap_change() {
+fn a_report_emits_only_on_a_follow_query_wrap_or_expand_change() {
     let files = Files::new();
     let (mut origin, page) = log_origin(&files, "app.log", &SUPPORTED_KINDS);
     origin.tree_changes();
@@ -406,6 +407,7 @@ fn a_report_emits_only_on_a_follow_query_or_wrap_change() {
         ("following", json!(false)),
         ("query", json!("needle")),
         ("wrap", json!(true)),
+        ("expand", json!(true)),
     ] {
         let mut changed = base.clone();
         changed[key] = value;
@@ -442,7 +444,7 @@ fn a_page_handed_on_carries_its_text_seed() {
     origin.report(
         &json!({"kind": "page.state", "page": {"page": page, "load": "loaded", "canGoBack": false,
         "canGoForward": false, "hidden": false, "appliedSeq": 0,
-        "text": {"following": false, "query": "err", "revision": 2, "wrap": true}}}),
+        "text": {"following": false, "query": "err", "revision": 2, "wrap": true, "expand": true}}}),
     );
     origin.lose_presenter();
     origin.reattach(&SUPPORTED_KINDS);
@@ -454,6 +456,71 @@ fn a_page_handed_on_carries_its_text_seed() {
         (seed["following"].clone(), seed["query"].clone(), seed["wrap"].clone()),
         (json!(false), json!("err"), json!(true))
     );
+    assert_eq!(seed["expand"], json!(true));
+}
+
+/// Upstream's `testExpandOnARemotePage` path (#1028): the expand goes as a numbered page command with its toggle, and
+/// the tree read right after the presenter's answer shows the page expanded.
+#[test]
+fn an_expand_runs_on_the_presenter_and_the_tree_shows_it() {
+    let files = Files::new();
+    let (mut origin, page) = text_origin(&files, "events.jsonl", &SUPPORTED_KINDS);
+    origin.tree_changes();
+    let waiting = begin(&mut origin, SessionCmd::OverlayExpand, |a| {
+        a.mode = Some("on".to_owned());
+    });
+    let command = last_command(&origin);
+    assert_eq!(
+        (
+            command["page"].clone(),
+            command["action"].clone(),
+            command["toggle"].clone()
+        ),
+        (json!(page), json!("expand"), json!("on"))
+    );
+    let state = json!({"revision": 0, "wrap": false, "expand": true});
+    assert_eq!(
+        answer(
+            &mut origin,
+            &command,
+            &json!({"ok": true, "text": "expanded", "state": state})
+        ),
+        1,
+        "an expand change emits"
+    );
+    let response = answered(step(&mut origin.fixture().core, waiting));
+    assert_eq!(
+        response.result.unwrap(),
+        json!({"id": wire(origin.session()), "text": "expanded"})
+    );
+    assert_eq!(text_node(&mut origin)["expand"], json!(true));
+    let collapsed = json!({"kind": "page.state", "page": {"page": page, "load": "loaded", "canGoBack": false,
+        "canGoForward": false, "hidden": false, "appliedSeq": 0, "text": {"revision": 0, "wrap": false}}});
+    assert_eq!(
+        origin.report(&collapsed),
+        1,
+        "a presenter leaving expand out reads as off"
+    );
+    assert!(text_node(&mut origin).get("expand").is_none());
+}
+
+/// Upstream's `aPresenterWithoutExpandIsSentNoExpandAction`: a `page.text` presenter that does not list `page.expand`
+/// is sent no expand, which it could not decode, and the local refusal answers; its other text actions still go.
+#[test]
+fn a_presenter_without_expand_is_sent_no_expand_action() {
+    let files = Files::new();
+    let older: Vec<&str> = SUPPORTED_KINDS
+        .into_iter()
+        .filter(|kind| *kind != PAGE_EXPAND_KIND)
+        .collect();
+    let (mut origin, _) = text_origin(&files, "events.jsonl", &older);
+    assert_eq!(
+        origin.overlay(SessionCmd::OverlayExpand, |a| a.mode = Some("on".to_owned())),
+        failure("remote page: expand it on the Mac that shows it")
+    );
+    assert!(origin.presenter.last("page.command").is_none());
+    begin(&mut origin, SessionCmd::OverlayWrap, |a| a.mode = Some("on".to_owned()));
+    assert_eq!(last_command(&origin)["action"], "wrap");
 }
 
 /// Upstream's held log page: a parked log page waits for a presenter listing `page.text`.

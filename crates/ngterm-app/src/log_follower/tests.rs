@@ -510,6 +510,34 @@ fn highlighting_drops_past_the_cap() {
     assert_eq!(sink.updates.borrow().last().unwrap().language, Some("json"));
 }
 
+/// A JSON Lines log page highlights as JSON and shows its records as written (upstream's `grammar(forFile:)` in
+/// `LogFollower.push`, #1028).
+#[test]
+fn a_json_lines_log_highlights_as_json_and_stays_raw() {
+    let sink = Sink::default();
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("events.jsonl");
+    fs::write(&path, "{\"a\":1}\n").unwrap();
+    let mut follower = LogFollower::new(
+        path.to_string_lossy().into_owned(),
+        TextLog { tail: 50, follow: true },
+        true,
+        String::new(),
+    );
+    let read = follower.load_document(true, &sink).unwrap();
+    let result = read.run();
+    follower.finish(&read, result, &sink);
+    let html = sink.loads.borrow().last().unwrap().clone();
+    assert!(html.contains("data-language=\"json\""), "{html}");
+    assert!(!html.contains("data-jsonl"), "{html}");
+    assert!(html.contains("{&quot;a&quot;:1}\n</div>"), "{html}");
+
+    ready(&mut follower, &sink);
+    fs::write(&path, "{\"a\":1}\n{\"b\":2}\n").unwrap();
+    tick(&mut follower, &sink);
+    assert_eq!(sink.updates.borrow().last().unwrap().language, Some("json"));
+}
+
 fn stamp(identity: u64, size: u64) -> FileStamp {
     FileStamp {
         identity: (1, identity),
@@ -627,4 +655,40 @@ fn a_built_document_carries_its_wrap() {
     assert!(!loads[0].contains("data-wrap"));
     assert!(loads[1].contains(" data-wrap"));
     assert!(!loads[2].contains("data-wrap"));
+}
+
+/// A held build reads and pushes nothing until it goes on, and a newer build or a stop drops it (upstream's
+/// `loadDocument(prepare:)`, #1028).
+#[test]
+fn a_held_build_holds_ticks_until_it_goes_on_and_a_newer_one_drops_it() {
+    let (log, sink) = (Log::new(), Sink::default());
+    let mut follower = log.follower(true);
+    let read = follower.load_document(true, &sink).unwrap();
+    let result = read.run();
+    follower.finish(&read, result, &sink);
+    ready(&mut follower, &sink);
+    let loads = sink.loads.borrow().len();
+
+    let held = follower.hold_document();
+    assert!(follower.document_pending());
+    assert!(follower.tick(&sink).is_none(), "a held build reads nothing");
+    assert_eq!(sink.loads.borrow().len(), loads, "nothing is built while held");
+
+    assert!(follower.continue_document(held, false, &sink).is_none());
+    assert_eq!(sink.loads.borrow().len(), loads + 1, "the snapshot is rebuilt");
+
+    let overtaken = follower.hold_document();
+    let newer = follower.hold_document();
+    assert!(follower.continue_document(overtaken, false, &sink).is_none());
+    assert_eq!(
+        sink.loads.borrow().len(),
+        loads + 1,
+        "an overtaken build builds nothing"
+    );
+    follower.stop();
+    assert!(
+        follower.continue_document(newer, true, &sink).is_none(),
+        "a stop drops the held build"
+    );
+    assert_eq!(sink.loads.borrow().len(), loads + 1);
 }

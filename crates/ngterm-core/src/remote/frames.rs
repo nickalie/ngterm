@@ -806,7 +806,7 @@ pub struct PresentationPage {
     /// [`super::hub::PAGE_TEXT_KIND`], which an older one would show as a static page.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub text_log: Option<TextLog>,
-    /// The text state a page handed on resumes with (upstream's `textSeed`): following, query and wrap, applied before
+    /// The text state a page handed on resumes with (upstream's `textSeed`): following, query, wrap and expand, applied before
     /// its first render and report.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub text_seed: Option<PresentationTextState>,
@@ -843,8 +843,8 @@ impl PresentationPageChange {
 }
 
 /// What the origin asks of a handed-over page (upstream's `PresentationPageAction`). The text actions go only to a
-/// presenter listing [`super::hub::PAGE_TEXT_KIND`], and `files` only to one listing [`super::hub::PAGE_FILES_KIND`]:
-/// an older one cannot decode them and would end the stream.
+/// presenter listing [`super::hub::PAGE_TEXT_KIND`], `files` only to one listing [`super::hub::PAGE_FILES_KIND`] and
+/// `expand` only to one listing [`super::hub::PAGE_EXPAND_KIND`]: an older one cannot decode them and would end the stream.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub enum PresentationPageAction {
@@ -859,6 +859,7 @@ pub enum PresentationPageAction {
     Follow,
     Search,
     Wrap,
+    Expand,
     Changes,
     Files,
 }
@@ -869,7 +870,7 @@ impl PresentationPageAction {
     pub fn answers_with_result(self) -> bool {
         matches!(
             self,
-            Self::Follow | Self::Search | Self::Wrap | Self::Changes | Self::Files
+            Self::Follow | Self::Search | Self::Wrap | Self::Expand | Self::Changes | Self::Files
         )
     }
 }
@@ -993,7 +994,7 @@ impl PresentationPageState {
 }
 
 /// A text page's live state on the presenter (upstream's `PresentationTextState`): a log page's following and last
-/// read, the search query under the presenter's revision with its counts, the wrap, and a diff page's changes and file
+/// read, the search query under the presenter's revision with its counts, the wrap, the expand, and a diff page's changes and file
 /// in view.
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
@@ -1017,6 +1018,10 @@ pub struct PresentationTextState {
     /// A diff page's file in view; an origin predating [`super::hub::PAGE_FILES_KIND`] ignores the key.
     #[serde(default, skip_serializing_if = "Option::is_none", deserialize_with = "bounded_files")]
     pub files: Option<TextFiles>,
+    /// True while a JSON Lines page is laid out; `None` means off, and is all a presenter predating
+    /// [`super::hub::PAGE_EXPAND_KIND`] ever sends.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub expand: Option<bool>,
 }
 
 /// A received query, cut to [`text_page::MAX_QUERY`] as upstream's `init` cuts it.

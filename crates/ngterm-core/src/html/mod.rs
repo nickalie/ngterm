@@ -8,6 +8,7 @@
 pub mod bridge;
 pub mod document_page;
 pub mod image_page;
+mod json_lines;
 pub mod log_tail;
 pub mod markdown_page;
 pub mod navigation;
@@ -626,6 +627,9 @@ pub struct HtmlOverlay {
     /// Whether a text page wraps its long lines (upstream's `textWrap`): off at open, never in a snapshot; a page shown
     /// here for another machine keeps its own in the page.
     pub text_wrap: bool,
+    /// Whether a JSON Lines page lays each record out over indented rows (upstream's `textExpand`): off at open, never
+    /// in a snapshot.
+    pub text_expand: bool,
     /// What a Markdown page may follow links within (upstream's `markdownLinks`), set only with navigation; a
     /// snapshot never writes it, a restore judges the file again.
     pub markdown_links: Option<markdown_page::MarkdownLinkGrant>,
@@ -684,6 +688,7 @@ impl HtmlOverlay {
             text_changes: None,
             text_files: None,
             text_wrap: false,
+            text_expand: false,
             markdown_links,
         }
     }

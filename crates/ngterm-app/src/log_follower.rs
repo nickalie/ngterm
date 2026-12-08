@@ -247,8 +247,25 @@ impl LogFollower {
     /// failed after the open was accepted shows an empty page marked waiting or unreadable, which the next good read
     /// fills. The read it needs first, if any, comes back to run; else the document goes to `sink` now.
     pub fn load_document(&mut self, fresh: bool, sink: &dyn LogSink) -> Option<LogRead> {
+        let load = self.hold_document();
+        self.continue_document(load, fresh, sink)
+    }
+
+    /// Starts a document build without building it yet (upstream's `loadDocument` up to its `prepare` step): ticks
+    /// and pushes hold from here, so the frontend can read the old page before anything replaces it. The build's
+    /// generation, for [`Self::continue_document`].
+    pub fn hold_document(&mut self) -> u64 {
         self.document_load += 1;
         self.document_pending = true;
+        self.document_load
+    }
+
+    /// Goes on with the build [`Self::hold_document`] started as `load`, as [`Self::load_document`] does; nothing once a
+    /// newer build or [`Self::stop`] overtook it.
+    pub fn continue_document(&mut self, load: u64, fresh: bool, sink: &dyn LogSink) -> Option<LogRead> {
+        if load != self.document_load {
+            return None;
+        }
         if fresh || self.snapshot.is_none() {
             self.read_sequence += 1;
             return Some(self.read(
@@ -409,7 +426,7 @@ impl LogFollower {
     /// first document drops it.
     fn push(&mut self, sink: &dyn LogSink) {
         let text = self.snapshot.as_ref().map_or("", |shown| shown.text.as_str());
-        let language = text_page::language(&self.path).filter(|_| text.len() <= text_page::MAX_HIGHLIGHT_BYTES);
+        let language = text_page::grammar(&self.path).filter(|_| text.len() <= text_page::MAX_HIGHLIGHT_BYTES);
         let shift = Self::shift(
             self.page_snapshot.as_ref(),
             self.page_stamp.as_ref(),
@@ -450,6 +467,9 @@ impl LogFollower {
             entered: false,
             file: None,
             wrap: self.start.wrap,
+            // a log page shows its records as written
+            expand: false,
+            top: None,
         };
         let html = text_page::html(&shown.text, text_page::language(&self.path), None, &self.style, &state);
         self.page_snapshot.clone_from(&self.snapshot);

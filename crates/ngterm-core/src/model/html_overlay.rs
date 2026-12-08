@@ -156,6 +156,31 @@ impl TextWrapFailure {
     }
 }
 
+/// Why a `session.overlay.expand` request was refused (upstream's `TextExpandFailure`).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum TextExpandFailure {
+    Page(HtmlOverlayCommandFailure),
+    /// The slot holds no JSON Lines text page, here or shown here for another machine.
+    NotJsonLines,
+    /// The JSON Lines page is a log page, which shows its records as written.
+    Log,
+    /// The slot is the presenting machine's, which alone shows the page.
+    Remote,
+}
+
+impl TextExpandFailure {
+    /// The control error for this refusal (upstream's `message`).
+    #[must_use]
+    pub fn message(self) -> &'static str {
+        match self {
+            Self::Page(failure) => failure.message(),
+            Self::NotJsonLines => "no JSON Lines page",
+            Self::Log => "log page: expand works on a static page",
+            Self::Remote => "remote page: expand it on the Mac that shows it",
+        }
+    }
+}
+
 /// Where a page sits: its window, its session, and the pane slot holding it (`None` for the session-wide one).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct HtmlPageSlot {
@@ -663,6 +688,23 @@ impl WindowLibrary {
         self.update_html_overlay(id, |page| {
             if page.source.kind() == HtmlPageKind::Text && page.text_wrap != wrapped {
                 page.text_wrap = wrapped;
+                changed = true;
+            }
+        });
+        if changed && let Some(session) = self.session_holding_page(id) {
+            self.schedule_tree_changed_for(session);
+        }
+        changed
+    }
+
+    /// Records whether text page `id` lays its records out, from control or the page's own toggle, wherever its slot
+    /// now is (upstream's `setTextExpand(_:expanded:)`). A change emits `tree.changed`; any other page is left alone.
+    /// Whether it changed.
+    pub fn set_text_expand(&mut self, id: Uuid, expanded: bool) -> bool {
+        let mut changed = false;
+        self.update_html_overlay(id, |page| {
+            if page.source.kind() == HtmlPageKind::Text && page.text_expand != expanded {
+                page.text_expand = expanded;
                 changed = true;
             }
         });

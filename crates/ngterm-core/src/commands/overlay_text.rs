@@ -4,7 +4,9 @@
 //! `dispatchSessionOverlayChanges`, then `stepSessionOverlayChanges`); `session.overlay.wrap`: a text page's long lines
 //! wrapped or not (upstream's dispatcher arm, then `setSessionOverlayWrap`); `session.overlay.follow`: a log page's
 //! following set or toggled (upstream's dispatcher arm, then `setSessionOverlayFollow`); `session.overlay.files`: a
-//! diff page moved to one of its files (upstream's `dispatchSessionOverlayFiles`, then `goSessionOverlayFiles`).
+//! diff page moved to one of its files (upstream's `dispatchSessionOverlayFiles`, then `goSessionOverlayFiles`);
+//! `session.overlay.expand`: a JSON Lines page's records laid out or not (upstream's `dispatchSessionOverlayExpand`,
+//! then `setSessionOverlayExpand`).
 //!
 //! Each runs on the presenting machine when a presenter listing live text pages shows the page in the addressed slot
 //! (upstream's `textPageAction`, [`crate::remote::remote_text`]): it waits for that machine's answer there, which runs
@@ -16,7 +18,8 @@
 //! ([`crate::html::HtmlHost::step_text_search`], [`crate::html::HtmlHost::step_text_changes`],
 //! [`crate::html::HtmlHost::go_text_file`]), which answers once; the command waits for it a main-loop hop at a time.
 //! The wrap lives in the model too ([`crate::model::WindowLibrary::set_text_wrap`]), which the page's bridge pushes
-//! back on every change.
+//! back on every change, and so does the expand ([`crate::model::WindowLibrary::set_text_expand`]), which the bridge
+//! rebuilds the page for.
 
 use std::sync::mpsc::{Receiver, TryRecvError};
 use std::time::Duration;
@@ -32,7 +35,7 @@ use crate::dispatch::Dispatched;
 use crate::error::ControlError;
 use crate::html::text_page::{self, TextChanges, TextFiles};
 use crate::html::{HtmlOverlay, HtmlPageKind, HtmlSource, ReplicaContent, SearchCount, SearchStep};
-use crate::model::{OverlayPane, TextChangesFailure, TextSearchFailure, TextWrapFailure};
+use crate::model::{OverlayPane, TextChangesFailure, TextExpandFailure, TextSearchFailure, TextWrapFailure};
 use crate::pane_env::uuid_string;
 use crate::remote::remote_text::{RemoteTextOutcome, RemoteTextPoll, RemoteTextWait, SearchRequest, TextPageAction};
 use crate::resolve::Resolver;
@@ -110,6 +113,7 @@ pub(crate) fn local_text_action(
     match action {
         TextPageAction::Follow(mode) => Dispatched::done(follow(core, session, pane, mode)),
         TextPageAction::Wrap(mode) => Dispatched::done(wrap(core, session, pane, mode)),
+        TextPageAction::Expand(mode) => Dispatched::done(expand(core, session, pane, mode)),
         TextPageAction::Search(search) => match start(core, session, pane, search) {
             Ok(Started::Done(result)) => Dispatched::done(Ok(*result)),
             Ok(Started::Step { page, step, answer }) => wait(
@@ -401,7 +405,7 @@ pub(crate) fn begin_wrap(core: &mut Core, request: &Request) -> Dispatched {
     text_action(core, session, pane, TextPageAction::Wrap(mode))
 }
 
-/// A follow or wrap request's mode, an absent one toggling.
+/// A follow, wrap or expand request's mode, an absent one toggling.
 fn toggle_mode(args: &Args, command: &str) -> Result<ToggleMode, ControlError> {
     let raw = args.mode.as_deref();
     ToggleMode::parse(raw)
@@ -422,6 +426,51 @@ fn wrap(core: &mut Core, session: Uuid, pane: Option<OverlayPane>, mode: ToggleM
     core.library_mut().set_text_wrap(id, wrapped);
     Ok(ControlResult {
         text: Some((if wrapped { "wrapped" } else { "unwrapped" }).to_owned()),
+        ..with_id(session)
+    })
+}
+
+/// `session.overlay.expand [on|off|toggle]` (upstream's `dispatchSessionOverlayExpand`, then `setSessionOverlayExpand`):
+/// the mode, then the pane, before the session resolves; an absent mode toggles. Then the local JSON Lines page in the
+/// addressed slot. `result.text` names the state left, `expanded` or `collapsed`.
+pub(crate) fn begin_expand(core: &mut Core, request: &Request) -> Dispatched {
+    let addressed = toggle_mode(args_of(request), "expand").and_then(|mode| Ok((mode, addressed(core, request)?)));
+    let (mode, (session, pane)) = match addressed {
+        Ok(addressed) => addressed,
+        Err(error) => return Dispatched::done(Err(error)),
+    };
+    text_action(core, session, pane, TextPageAction::Expand(mode))
+}
+
+/// The local expand of the JSON Lines page in `pane`'s slot of `session` (upstream's `setTextExpand`), with the slot
+/// refusals of [`text_search_page`]; a log page stays as written.
+fn expand(core: &mut Core, session: Uuid, pane: Option<OverlayPane>, mode: ToggleMode) -> Outcome {
+    let refused = |failure: TextExpandFailure| ControlError::rejected(failure.message());
+    let shown = text_search_page(core, session, pane).map_err(|failure| {
+        refused(match failure {
+            TextSearchFailure::Page(failure) => TextExpandFailure::Page(failure),
+            TextSearchFailure::Remote => TextExpandFailure::Remote,
+            _ => TextExpandFailure::NotJsonLines,
+        })
+    })?;
+    let (HtmlSource::Text { path, .. }
+    | HtmlSource::Replica {
+        path,
+        content: ReplicaContent::Text { .. },
+    }) = &shown.source
+    else {
+        return Err(refused(TextExpandFailure::NotJsonLines));
+    };
+    if text_page::language(path) != Some(text_page::RECORDS_LANGUAGE) {
+        return Err(refused(TextExpandFailure::NotJsonLines));
+    }
+    if shown.text_log.is_some() {
+        return Err(refused(TextExpandFailure::Log));
+    }
+    let (id, expanded) = (shown.id, mode.desired_value(shown.text_expand));
+    core.library_mut().set_text_expand(id, expanded);
+    Ok(ControlResult {
+        text: Some((if expanded { "expanded" } else { "collapsed" }).to_owned()),
         ..with_id(session)
     })
 }

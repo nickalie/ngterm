@@ -85,6 +85,8 @@ fn mapped_files_get_their_language() {
         ("a.bash", "bash"),
         ("a.zsh", "bash"),
         ("a.json", "json"),
+        ("a.jsonl", "jsonl"),
+        ("/x/A.NDJSON", "jsonl"),
         ("a.yaml", "yaml"),
         ("a.yml", "yaml"),
         ("a.toml", "ini"),
@@ -647,4 +649,129 @@ fn a_files_path_is_cut_to_its_bound_in_characters() {
     let long = "é".repeat(TextFiles::MAX_PATH + 1);
     assert_eq!(files(long).bounded().path, "é".repeat(TextFiles::MAX_PATH));
     assert_eq!(files("a.go".to_owned()).bounded().path, "a.go");
+}
+
+/// Upstream's `grammarHighlightsJSONLinesAsJSON`.
+#[test]
+fn grammar_highlights_json_lines_as_json() {
+    for (path, expected) in [
+        ("a.jsonl", Some("json")),
+        ("/x/A.NDJSON", Some("json")),
+        ("a.json", Some("json")),
+        ("a.swift", Some("swift")),
+        ("a.txt", None),
+    ] {
+        assert_eq!(grammar(path), expected, "{path}");
+    }
+}
+
+/// Upstream's `aJSONLinesPageShowsTheFileAsWritten`.
+#[test]
+fn a_json_lines_page_shows_the_file_as_written() {
+    let html = html(
+        "{\"a\":\"<b>\"}\nraw\n",
+        Some("jsonl"),
+        Some(2),
+        "",
+        &PageState::default(),
+    );
+
+    assert!(html.contains(r#"<div id="ngterm-text" hidden data-jsonl data-language="json" data-line="2">"#));
+    assert!(html.contains("{&quot;a&quot;:&quot;&lt;b&gt;&quot;}\nraw\n</div>"));
+    assert!(!html.contains("data-records"));
+    assert!(!html.contains("data-expand"));
+}
+
+fn expanded() -> PageState<'static> {
+    PageState {
+        expand: true,
+        ..PageState::default()
+    }
+}
+
+/// Upstream's `anExpandedJSONLinesPageLaysItsRecordsOut`.
+#[test]
+fn an_expanded_json_lines_page_lays_its_records_out() {
+    let html = html("{\"a\":\"<b>\"}\nraw\n", Some("jsonl"), Some(2), "", &expanded());
+
+    assert!(html.contains(r#"hidden data-jsonl data-expand data-records="0,3,4" data-language="json" data-line="2">"#));
+    assert!(html.contains("{\n  &quot;a&quot;: &quot;&lt;b&gt;&quot;\n}\nraw\n</div>"));
+}
+
+/// Upstream's `anExpandedPageMeasuresTheLaidOutTextForHighlighting`.
+#[test]
+fn an_expanded_page_measures_the_laid_out_text_for_highlighting() {
+    let record = format!("{{\"k\":[{}]}}", vec!["1"; MAX_HIGHLIGHT_BYTES / 4].join(","));
+
+    let raw = html(&record, Some("jsonl"), None, "", &PageState::default());
+    let laid_out = html(&record, Some("jsonl"), None, "", &expanded());
+
+    assert!(record.len() < MAX_HIGHLIGHT_BYTES);
+    assert!(raw.contains(r#"data-language="json""#));
+    assert!(laid_out.contains("data-records="));
+    assert!(!laid_out.contains("data-language"));
+    assert!(laid_out.contains("[\n    1,\n    1,"));
+}
+
+/// Upstream's `aRawPageOverTheHighlightLimitKeepsItsMarker`.
+#[test]
+fn a_raw_page_over_the_highlight_limit_keeps_its_marker() {
+    let text = "{\"a\":1}\n".repeat(MAX_HIGHLIGHT_BYTES / 7);
+    let html = html(&text, Some("jsonl"), None, "", &PageState::default());
+
+    assert!(text.len() > MAX_HIGHLIGHT_BYTES);
+    assert!(html.contains("hidden data-jsonl>"));
+}
+
+/// Upstream's `aJSONLinesLogPageStaysRawAndHighlightsAsJSON`.
+#[test]
+fn a_json_lines_log_page_stays_raw_and_highlights_as_json() {
+    let log = TextLogState {
+        following: true,
+        report: TextLogReport {
+            lines: 1,
+            ..TextLogReport::default()
+        },
+    };
+    let state = PageState {
+        log: Some(&log),
+        expand: true,
+        top: Some(3),
+        ..PageState::default()
+    };
+    let html = html("{\"a\":1}", Some("jsonl"), None, "", &state);
+
+    assert!(!html.contains("data-jsonl"));
+    assert!(!html.contains("data-records"));
+    assert!(!html.contains("data-top"));
+    assert!(html.contains(r#"data-language="json""#));
+    assert!(html.contains("{&quot;a&quot;:1}</div>"));
+}
+
+/// Upstream's `aTopLineReplacesTheAnchorOnAJSONLinesPage`.
+#[test]
+fn a_top_line_replaces_the_anchor_on_a_json_lines_page() {
+    let state = |top| PageState {
+        anchor: Some(120.0),
+        top,
+        ..PageState::default()
+    };
+    let topped = html("{}", Some("jsonl"), None, "", &state(Some(7)));
+    let anchored = html("{}", Some("jsonl"), None, "", &state(None));
+    let other = html("x", Some("swift"), None, "", &state(Some(7)));
+
+    assert!(topped.contains(r#"data-top="7""#));
+    assert!(!topped.contains("data-anchor"));
+    assert!(anchored.contains(r#"data-anchor="120.0""#));
+    assert!(other.contains(r#"data-anchor="120.0""#));
+    assert!(!other.contains("data-top"));
+}
+
+/// Upstream's `aDiffHighlightsAJSONLinesFileAsJSON`.
+#[test]
+fn a_diff_highlights_a_json_lines_file_as_json() {
+    assert_eq!(
+        diff_languages("--- a/x.jsonl\n+++ b/x.ndjson\n"),
+        languages(&[("a/x.jsonl", "json"), ("b/x.ndjson", "json")])
+    );
 }

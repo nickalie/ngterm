@@ -16,9 +16,13 @@
 //! after a user scroll of a log page, `{search}` for a query typed into its field, `{report}` for the matches it
 //! counted, `{wrap}` when its own toggle changed the wrap, which goes to the model, and, on a diff page, `{changes}`
 //! with its count and current change, which a rebuild from the same text reopens on, and `{files}` with its file count
-//! and the file in view, which goes to the model (#997). A rebuild of a shown page reads the page's place first
-//! (`ngtermTextNavigation`): its scroll offset, and, kept only when the text is not read again, whether a picked
-//! change is still the step's origin and the file a pick or step keeps shown. The
+//! and the file in view, which goes to the model (#997), and `{expand}` when a JSON Lines page's own toggle asks for its
+//! records laid out or not, which goes to the model; a model expand that differs from the built one rebuilds the page,
+//! which reopens at the file line under its bar (#1028). A rebuild of a shown page reads the page's place first
+//! (`ngtermTextNavigation`): its scroll offset, the file line under its bar, the search field's selection while it has
+//! the keyboard, which the new document gets back once ready (`ngtermTextRestoreSearch`), and, kept only when the text
+//! is not read again, whether a picked change is still the step's origin and the file a pick or step keeps shown. A
+//! log page holds its ticks while it reads that place (upstream's `prepare`). The
 //! model's follow state reaches the follower on every apply ([`TextPage::apply`]), where a pause drops the reads in
 //! flight and a resume ticks at once; a moved search revision is pushed to the renderer, marked typed when the page's
 //! own field made it, so the echo never overwrites later typing; a model wrap that differs from the page's goes to the
@@ -59,6 +63,15 @@ const NAVIGATION: &str = "ngtermTextNavigation()";
 /// Moves the keyboard into the renderer's own search field.
 const FOCUS_SEARCH: &str = "ngtermTextFocusSearch()";
 
+/// The renderer's call that gives its search field back the keyboard and the selection a rebuild read (upstream's
+/// `agtermTextRestoreSearch`).
+fn restore_search_call(selection: Selection) -> String {
+    call_of(
+        "ngtermTextRestoreSearch",
+        &[json!(selection.start), json!(selection.end)],
+    )
+}
+
 /// What a call into the renderer's world answered: its value as JSON (`None` for `undefined`), or why it failed.
 pub(super) type Answer = Result<Option<String>, String>;
 
@@ -97,6 +110,8 @@ pub(super) enum Message {
     FileList(bool),
     /// The page's own toggle wrapped its long lines or unwrapped them.
     Wrap(bool),
+    /// A JSON Lines page's own toggle asked for its records laid out or shown as written.
+    Expand(bool),
 }
 
 impl Message {
@@ -125,6 +140,9 @@ impl Message {
         }
         if let Some(wrap) = body.get("wrap").and_then(Value::as_bool) {
             return Some(Self::Wrap(wrap));
+        }
+        if let Some(expand) = body.get("expand").and_then(Value::as_bool) {
+            return Some(Self::Expand(expand));
         }
         let following = body.get("following")?.as_bool()?;
         Some(Self::Following {
@@ -245,27 +263,50 @@ fn files_of(value: &Value) -> Option<TextFiles> {
     })
 }
 
+/// The search field's selection, in UTF-16 offsets as the field counts them.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+struct Selection {
+    start: u64,
+    end: u64,
+}
+
 /// Where a shown page was before its rebuild (upstream's `navigation`): its scroll offset, whether a picked change is
-/// still the step's origin there, and the file a pick or step keeps shown, from 1 and 0 for none.
+/// still the step's origin there, the file a pick or step keeps shown, from 1 and 0 for none, the file line under its
+/// bar, from 0, and the search field's selection while it has the keyboard.
 #[derive(Debug, Clone, Copy, Default, PartialEq)]
 struct Place {
     top: f64,
     entered: bool,
     file: usize,
+    line: usize,
+    search: Option<Selection>,
 }
 
 impl Place {
     /// The place `ngtermTextNavigation` answered; `None` without a scroll offset.
     fn of(answer: &str) -> Option<Self> {
         let value: Value = serde_json::from_str(answer).ok()?;
+        let count = |name: &str| {
+            value
+                .get(name)
+                .and_then(Value::as_u64)
+                .and_then(|count| usize::try_from(count).ok())
+                .unwrap_or(0)
+        };
+        let focused = value.get("focused").and_then(Value::as_bool) == Some(true);
+        let search = match (
+            value.get("start").and_then(Value::as_u64),
+            value.get("end").and_then(Value::as_u64),
+        ) {
+            (Some(start), Some(end)) if focused => Some(Selection { start, end }),
+            _ => None,
+        };
         Some(Self {
             top: value.get("top")?.as_f64()?,
             entered: value.get("entered").and_then(Value::as_bool).unwrap_or(false),
-            file: value
-                .get("file")
-                .and_then(Value::as_u64)
-                .and_then(|file| usize::try_from(file).ok())
-                .unwrap_or(0),
+            file: count("file"),
+            line: count("line"),
+            search,
         })
     }
 }
@@ -464,6 +505,12 @@ pub(super) struct TextPage {
     posted_following: Cell<Option<bool>>,
     /// The diff page's file list has the keyboard.
     file_list: Cell<bool>,
+    /// The model's expand of a JSON Lines page, and the one the latest document was built with: they differ until a
+    /// rebuild lays it out.
+    expand: Cell<bool>,
+    built_expand: Cell<bool>,
+    /// The search field's selection the latest document gets back once ready.
+    restore_search: Cell<Option<Selection>>,
     me: Weak<TextPage>,
 }
 
@@ -506,6 +553,9 @@ impl TextPage {
             ticks: RefCell::new(None),
             posted_following: Cell::new(None),
             file_list: Cell::new(false),
+            expand: Cell::new(overlay.text_expand),
+            built_expand: Cell::new(overlay.text_expand),
+            restore_search: Cell::new(None),
             me: me.clone(),
         });
         BRIDGES.with_borrow_mut(|bridges| bridges.insert(overlay.id, Rc::downgrade(&page)));
@@ -524,15 +574,43 @@ impl TextPage {
     pub(super) fn load_document(&self, fresh: bool) {
         // the new document's list starts closed, and the old one's field may never report losing the keyboard
         self.file_list.set(false);
+        self.restore_search.set(None);
         let Some(follower) = &self.follower else {
             return self.load_static(fresh);
         };
+        let load = follower.borrow_mut().hold_document();
+        // a first build has no page to read; a later one reads the old page's search field first, with the ticks held,
+        // so nothing replaces it before
+        let place = (load > 1)
+            .then(|| {
+                let app = app()?;
+                Some((app, self.channel.upgrade()?.call(NAVIGATION.to_owned())?))
+            })
+            .flatten();
+        let Some((app, answer)) = place else {
+            return self.build_log(load, fresh);
+        };
+        let me = self.me.clone();
+        app.spawn(async move |_: &mut AsyncApp| {
+            let place = answer.recv().await.ok().and_then(Result::ok).flatten();
+            if let Some(page) = me.upgrade() {
+                page.restore_search
+                    .set(place.as_deref().and_then(Place::of).and_then(|place| place.search));
+                page.build_log(load, fresh);
+            }
+        })
+        .detach();
+    }
+
+    /// Goes on with log build `load`, which the follower drops once a newer build or the page's close overtook it.
+    fn build_log(&self, load: u64, fresh: bool) {
+        let Some(follower) = &self.follower else { return };
         let read = {
             let mut follower = follower.borrow_mut();
             follower.set_search(self.search.borrow().clone());
             follower.set_wrap(self.wrap.get());
             self.built_wrap.set(self.wrap.get());
-            follower.load_document(fresh, &self.sink())
+            follower.continue_document(load, fresh, &self.sink())
         };
         if let Some(read) = read {
             self.run_read(read);
@@ -609,6 +687,12 @@ impl TextPage {
         let text = self.page.text.borrow();
         let Some(text) = text.as_deref() else { return };
         let search = self.search.borrow();
+        // the pixel offset belongs to the old layout, so a relayout reopens at the file line under the bar
+        let top = place
+            .filter(|_| self.expand.get() != self.built_expand.get())
+            .map(|place| place.line);
+        self.built_expand.set(self.expand.get());
+        self.restore_search.set(place.and_then(|place| place.search));
         let state = PageState {
             anchor: place.map(|place| place.top),
             load: Some(load),
@@ -617,6 +701,8 @@ impl TextPage {
             entered: place.is_some_and(|place| place.entered),
             file: place.map(|place| place.file),
             wrap: self.wrap.get(),
+            expand: self.expand.get(),
+            top,
             ..PageState::default()
         };
         self.built_wrap.set(state.wrap);
@@ -638,13 +724,19 @@ impl TextPage {
     }
 
     /// Takes the model's latest value and whether the page is on screen (upstream's `apply` and `onScreen`): a log
-    /// page's follow state, the wrap, and a search whose revision moved.
+    /// page's follow state, the wrap, the expand, which rebuilds the page, and a search whose revision moved.
     pub(super) fn apply(&self, overlay: &HtmlOverlay, on_screen: bool) {
         self.apply_following(overlay, on_screen);
         if self.wrap_posts.get() == 0 && overlay.text_wrap != self.wrap.get() {
             self.wrap.set(overlay.text_wrap);
             if !self.document_pending() {
                 self.run(wrap_call(overlay.text_wrap));
+            }
+        }
+        if overlay.text_expand != self.expand.get() {
+            self.expand.set(overlay.text_expand);
+            if !self.document_pending() {
+                self.load_document(false);
             }
         }
         let next = search_state(overlay);
@@ -688,6 +780,7 @@ impl TextPage {
             Some(Message::Files(files)) => self.files_report(files),
             Some(Message::FileList(open)) => self.file_list.set(open && !self.page.replacing.get()),
             Some(Message::Wrap(wrap)) => self.wrapped(wrap),
+            Some(Message::Expand(expand)) => self.expanded(expand),
             // `text.js`'s own ready report names no build: the wrapper's next one does
             Some(Message::Ready { load: None }) => self.page.replacing.set(false),
             None => {}
@@ -708,6 +801,7 @@ impl TextPage {
                 if released {
                     self.push_search();
                     self.push_wrap_changed_in_build();
+                    self.push_restore_search();
                 }
                 self.update_ticks();
             }
@@ -716,8 +810,20 @@ impl TextPage {
                     self.page.pending.set(false);
                     self.push_search();
                     self.push_wrap_changed_in_build();
+                    self.push_restore_search();
+                    // an expand that changed while this document was built still needs its own
+                    if self.expand.get() != self.built_expand.get() {
+                        self.load_document(false);
+                    }
                 }
             }
+        }
+    }
+
+    /// Gives the ready document's search field back the keyboard and the selection the old one had.
+    fn push_restore_search(&self) {
+        if let Some(selection) = self.restore_search.take() {
+            self.run(restore_search_call(selection));
         }
     }
 
@@ -769,6 +875,17 @@ impl TextPage {
                 page.wrap_posts.set(page.wrap_posts.get().saturating_sub(1));
             }
             if changed {
+                state.settle();
+            }
+        });
+    }
+
+    /// A JSON Lines page's own toggle asks the model for the expand; the page shows it only after the rebuild the
+    /// model's change starts through [`Self::apply`] (upstream's `expanded`).
+    fn expanded(&self, expand: bool) {
+        let id = self.id;
+        post(&self.poster, move |state: &mut AppState| {
+            if state.core.set_text_expand_from_page(id, expand) {
                 state.settle();
             }
         });
@@ -1071,6 +1188,8 @@ mod tests {
             Some(Message::Changes(TextChanges { count: 2, current: 1 }))
         );
         assert_eq!(Message::parse(r#"{"wrap":true}"#), Some(Message::Wrap(true)));
+        assert_eq!(Message::parse(r#"{"expand":true}"#), Some(Message::Expand(true)));
+        assert_eq!(Message::parse(r#"{"expand":false}"#), Some(Message::Expand(false)));
         assert_eq!(Message::parse(r#"{"wrap":false}"#), Some(Message::Wrap(false)));
         for other in [
             r#"{"wrap":1}"#,
@@ -1126,6 +1245,10 @@ mod tests {
         assert_eq!(step_call(&step), r#"ngtermTextSearchStep(false,"b",2)"#);
         assert_eq!(change_step_call(true), "ngtermTextChangeStep(true)");
         assert_eq!(wrap_call(true), "ngtermTextSetWrap(true)");
+        assert_eq!(
+            restore_search_call(Selection { start: 2, end: 7 }),
+            "ngtermTextRestoreSearch(2,7)"
+        );
     }
 
     /// A step answers the renderer's `{matches, current}`; anything else is no count.
@@ -1627,16 +1750,27 @@ mod tests {
         assert_eq!(model.overlay().text_files, None, "a fresh read clears the file in view");
     }
 
-    /// Upstream's `navigation`: the place a rebuild reopens at, which needs a scroll offset.
+    /// Upstream's `navigation`: the place a rebuild reopens at, which needs a scroll offset; the search field's
+    /// selection counts only while the field has the keyboard (#1028).
     #[test]
     fn a_place_needs_its_scroll_offset() {
         assert_eq!(
-            Place::of(r#"{"top":40.5,"entered":true,"file":2,"line":7}"#),
+            Place::of(r#"{"top":40.5,"entered":true,"file":2,"line":7,"focused":true,"start":1,"end":3}"#),
             Some(Place {
                 top: 40.5,
                 entered: true,
-                file: 2
+                file: 2,
+                line: 7,
+                search: Some(Selection { start: 1, end: 3 }),
             })
+        );
+        assert_eq!(
+            Place::of(r#"{"top":1,"focused":false,"start":1,"end":3}"#).map(|place| place.search),
+            Some(None)
+        );
+        assert_eq!(
+            Place::of(r#"{"top":1,"focused":true,"start":1}"#).map(|place| place.search),
+            Some(None)
         );
         assert_eq!(
             Place::of(r#"{"top":3}"#),
@@ -1726,5 +1860,184 @@ mod tests {
         );
         assert!(fresh.contains(" data-anchor=\"40.0\""), "{fresh}");
         assert_eq!(channel.take_calls(), [NAVIGATION, NAVIGATION]);
+    }
+
+    /// A static JSON Lines page over `text`, its bridge on `channel` and the model it posts to.
+    fn records_page(
+        dir: &tempfile::TempDir,
+        text: &str,
+    ) -> (
+        HtmlOverlay,
+        crate::html_overlay::test_model::Model,
+        Rc<Channel>,
+        Rc<TextPage>,
+    ) {
+        let path = dir.path().join("events.jsonl");
+        std::fs::write(&path, text).unwrap();
+        let overlay = HtmlOverlay::new(
+            HtmlSource::Text {
+                path: path.to_string_lossy().into_owned(),
+                line: None,
+            },
+            ngterm_core::html::HtmlPageFlags::default(),
+        );
+        let model = crate::html_overlay::test_model::Model::new(&overlay);
+        let channel = Rc::new(Channel::default());
+        let engine: Rc<dyn PageChannel> = channel.clone();
+        let page = TextPage::new(&overlay, Rc::downgrade(&engine), &model.poster()).unwrap();
+        (overlay, model, channel, page)
+    }
+
+    /// `overlay` with the model's expand at `expand`.
+    fn expanded(overlay: &HtmlOverlay, expand: bool) -> HtmlOverlay {
+        let mut overlay = overlay.clone();
+        overlay.text_expand = expand;
+        overlay
+    }
+
+    /// Upstream's `TextPageBridge.apply` with an expand (#1028): a model expand rebuilds the shown page from the text it
+    /// keeps, laid out and reopening at the file line under its bar instead of the old layout's offset, and the ready
+    /// document gets the search field's keyboard and selection back.
+    #[gpui_kit::test]
+    fn a_model_expand_rebuilds_the_page_at_its_file_line_and_keeps_the_search_caret(cx: &mut gpui_kit::TestAppContext) {
+        cx.update(|cx| init(cx));
+        let dir = tempfile::tempdir().unwrap();
+        let (overlay, _model, channel, page) = records_page(&dir, "{\"a\":1}\n{\"b\":2}\n");
+        page.load_document(true);
+        cx.run_until_parked();
+        let built = channel.last_document();
+        assert!(
+            built.contains(" hidden data-jsonl data-revision=\"0\" data-language=\"json\""),
+            "{built}"
+        );
+        page.message(&ready(&built));
+        channel.take_calls();
+
+        channel.answer.replace(Some(
+            r#"{"top":120,"entered":false,"file":0,"line":1,"focused":true,"start":2,"end":5}"#.to_owned(),
+        ));
+        page.apply(&expanded(&overlay, true), true);
+        cx.run_until_parked();
+        assert_eq!(channel.take_calls(), [NAVIGATION]);
+        let laid_out = channel.last_document();
+        assert!(
+            laid_out.contains(" data-jsonl data-expand data-records=\"0,3,6\" data-top=\"1\""),
+            "{laid_out}"
+        );
+        assert!(!laid_out.contains("data-anchor"), "{laid_out}");
+        assert!(laid_out.contains(">{\n  &quot;a&quot;: 1\n}\n"), "{laid_out}");
+        page.message(&ready(&laid_out));
+        assert!(
+            channel
+                .take_calls()
+                .contains(&"ngtermTextRestoreSearch(2,5)".to_owned()),
+            "the field gets its caret back"
+        );
+
+        channel.answer.replace(Some(
+            r#"{"top":80,"entered":false,"file":0,"line":1,"focused":false}"#.to_owned(),
+        ));
+        page.load_document(false);
+        cx.run_until_parked();
+        let themed = channel.last_document();
+        assert!(
+            themed.contains(" data-expand ") && themed.contains("data-anchor=\"80.0\"") && !themed.contains("data-top"),
+            "a rebuild with the same layout keeps its offset: {themed}"
+        );
+        page.message(&ready(&themed));
+        assert!(
+            !channel
+                .take_calls()
+                .iter()
+                .any(|call| call.starts_with("ngtermTextRestoreSearch")),
+            "an unfocused field is left alone"
+        );
+    }
+
+    /// Upstream's `TextPageBridge.expanded` and its ready report: the page's own toggle goes to the model, which the
+    /// page shows after the rebuild the model's change starts; a change during a build waits for that build's
+    /// renderer and then rebuilds once.
+    #[test]
+    fn the_pages_own_toggle_reaches_the_model_and_a_change_during_a_build_rebuilds_once_ready() {
+        let dir = tempfile::tempdir().unwrap();
+        let (overlay, mut model, channel, page) = records_page(&dir, "{\"a\":1}\n");
+        page.load_document(true);
+        let built = channel.last_document();
+
+        page.message(r#"{"expand":true}"#);
+        model.drain();
+        assert!(model.overlay().text_expand, "the toggle reached the model");
+        assert_eq!(
+            channel.documents.borrow().len(),
+            1,
+            "the page waits for the model's change"
+        );
+
+        page.apply(&expanded(&overlay, true), true);
+        assert_eq!(
+            channel.documents.borrow().len(),
+            1,
+            "a build in flight is not replaced before its renderer is ready"
+        );
+        page.message(&ready(&built));
+        let laid_out = channel.last_document();
+        assert!(laid_out.contains(" data-expand data-records=\"0,3\""), "{laid_out}");
+        page.message(&ready(&laid_out));
+        assert_eq!(channel.documents.borrow().len(), 2, "a built expand rebuilds no more");
+
+        page.apply(&expanded(&overlay, true), true);
+        assert_eq!(
+            channel.documents.borrow().len(),
+            2,
+            "an unchanged expand rebuilds nothing"
+        );
+        page.apply(&expanded(&overlay, false), true);
+        assert!(!channel.last_document().contains("data-expand"));
+    }
+
+    /// Upstream's `LogFollower.loadDocument(prepare:)` (#1028): a log page's rebuild reads the old page's search field
+    /// first, with its ticks held, and the ready document gets the field's caret back.
+    #[gpui_kit::test]
+    fn a_log_page_rebuild_keeps_the_search_caret(cx: &mut gpui_kit::TestAppContext) {
+        cx.update(|cx| init(cx));
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("app.log");
+        std::fs::write(&path, "one\n").unwrap();
+        let (overlay, _, _) = static_page(&path, "", 0);
+        let log = ngterm_core::html::text_page::TextLog {
+            tail: 100,
+            follow: false,
+        };
+        let overlay = overlay.with_text_log(Some(log));
+        let channel = Rc::new(Channel::default());
+        let engine: Rc<dyn PageChannel> = channel.clone();
+        let page = TextPage::new(&overlay, Rc::downgrade(&engine), &crate::state::detached_poster()).unwrap();
+        page.load_document(true);
+        cx.run_until_parked();
+        assert!(channel.take_calls().is_empty(), "a first build has no page to read");
+        page.message(&ready(&channel.last_document()));
+        channel.take_calls();
+
+        channel.answer.replace(Some(
+            r#"{"top":0,"entered":false,"file":0,"line":0,"focused":true,"start":3,"end":3}"#.to_owned(),
+        ));
+        let documents = channel.documents.borrow().len();
+        page.load_document(false);
+        assert_eq!(
+            channel.documents.borrow().len(),
+            documents,
+            "the old page is read first"
+        );
+        assert!(page.document_pending(), "the ticks hold while it is read");
+        cx.run_until_parked();
+        assert_eq!(channel.take_calls(), [NAVIGATION]);
+        let rebuilt = channel.last_document();
+        page.message(&ready(&rebuilt));
+        assert!(
+            channel
+                .take_calls()
+                .contains(&"ngtermTextRestoreSearch(3,3)".to_owned()),
+            "the field gets its caret back"
+        );
     }
 }

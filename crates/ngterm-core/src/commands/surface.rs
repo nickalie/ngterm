@@ -147,6 +147,7 @@ pub(crate) fn deferred(core: &mut Core, request: &Request) -> Option<Dispatched>
         Command::Session(SessionCmd::OverlayFiles) => Some(super::overlay_text::begin_files(core, request)),
         Command::Session(SessionCmd::OverlayFollow) => Some(super::overlay_text::begin_follow(core, request)),
         Command::Session(SessionCmd::OverlayWrap) => Some(super::overlay_text::begin_wrap(core, request)),
+        Command::Session(SessionCmd::OverlayExpand) => Some(super::overlay_text::begin_expand(core, request)),
         Command::Session(SessionCmd::Swap) => Some(super::panes::begin_swap(core, request)),
         Command::Session(SessionCmd::Restart) => Some(super::restart::begin(core, request)),
         Command::Quick(QuickCmd::Type | QuickCmd::Text) => Some(super::quick::begin(core, request)),

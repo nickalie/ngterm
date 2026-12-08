@@ -1131,6 +1131,13 @@ impl Core {
         self.library_mut().set_text_wrap(id, wrapped)
     }
 
+    /// Records JSON Lines page `id`'s expand as its own toggle asked for it (upstream's `setTextExpand` from
+    /// `TextPageBridge.expanded`): whether it changed. The page shows it after the rebuild its bridge starts on the
+    /// change. Settle afterwards.
+    pub fn set_text_expand_from_page(&mut self, id: Uuid, expanded: bool) -> bool {
+        self.library_mut().set_text_expand(id, expanded)
+    }
+
     /// Opens a clicked web link as a browsing overlay without selecting its session; false uses the browser. The page
     /// is marked clicked, and replaces a hidden page an earlier click opened once the saved store is known usable.
     pub fn open_link_overlay(&mut self, url: Url, session: Uuid, size_percent: Option<i64>) -> bool {

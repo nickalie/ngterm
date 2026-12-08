@@ -999,6 +999,7 @@ impl Core {
                 | SessionCmd::OverlaySearch
                 | SessionCmd::OverlayChanges
                 | SessionCmd::OverlayWrap
+                | SessionCmd::OverlayExpand
                 | SessionCmd::OverlayJobRun
                 | SessionCmd::OverlayPageServe),
             ) => result_of(&commands::overlay::dispatch(self, cmd, request)?),
@@ -1042,7 +1043,7 @@ impl Core {
 mod tests {
     use ngterm_proto::command::{
         BrowserCmd, CatalogCmd, ConfigCmd, EventsCmd, HooksCmd, KeymapCmd, LiveCmd, RecentCmd, RestoreCmd, SidebarCmd,
-        ThemeCmd, WindowCmd, WorkspaceCmd,
+        ThemeCmd, UpdateCmd, WindowCmd, WorkspaceCmd,
     };
     use serde_json::json;
 
@@ -1088,21 +1089,18 @@ mod tests {
         Command::Recent(RecentCmd::Clear),
     ];
 
-    /// The v0.43 to v0.45 commands are registered ahead of their handlers and refused by name, with nothing changed,
-    /// until those land.
+    /// The v0.43 to v0.45 commands registered ahead of their handlers are refused by name, with nothing changed, until
+    /// those land.
     #[test]
     fn registered_v045_commands_refuse_by_name_until_their_feature_handlers_land() {
         let mut core = core();
         let before = core.dispatch(&Request::new(Command::Tree));
-        for name in ["session.overlay.expand", "update.check"] {
-            let response = core.dispatch(&Request::new(name.parse().unwrap()));
-            assert_eq!(
-                (response.ok, response.error.as_deref()),
-                (false, Some(format!("{name} is not supported by this host").as_str())),
-                "{name}"
-            );
-            assert!(response.result.is_none(), "{name}");
-        }
+        let response = core.dispatch(&Request::new(Command::Update(UpdateCmd::Check)));
+        assert_eq!(
+            (response.ok, response.error.as_deref()),
+            (false, Some("update.check is not supported by this host"))
+        );
+        assert!(response.result.is_none());
         assert_eq!(core.dispatch(&Request::new(Command::Tree)), before);
     }
 

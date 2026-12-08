@@ -78,8 +78,6 @@ def test_help_lists_the_v045_subcommands_and_options(cli):
 @pytest.mark.parametrize(
     ("argv", "command", "stdin"),
     [
-        pytest.param(["session", "overlay", "expand", "on", "--target", "SESSION"], "session.overlay.expand", None,
-                     id="overlay-expand"),
         pytest.param(["update", "check"], "update.check", None, id="update-check"),
     ],
 )

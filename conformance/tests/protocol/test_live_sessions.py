@@ -1865,6 +1865,25 @@ def test_a_presenters_forwarded_click_opens_its_page_there_or_is_refused(live, t
 
 
 @LIVE_IN_ANY_SHELL
+@pytest.mark.since("0.43.0")
+@pytest.mark.covers("live.present", "field:tree.session.remoteOverlays", streams=("live.present",))
+def test_a_forwarded_click_on_a_json_lines_file_opens_a_text_page(live, tmp_path):
+    """A clicked `.jsonl` or `.ndjson` file, its extension in any case, opens as the presenter's text page (#1028)."""
+    folder, *_ = _content_files(tmp_path)
+    records = [folder / "events.jsonl", folder / "trace.NDJSON"]
+    for path in records:
+        path.write_text('{"a":1}\n')
+    with _page_presenter(live, LINK_CLICK_PRESENTER_KINDS) as (sid, presenter, gen):
+        pane = _pane_id(live, sid)
+        for rev, path in enumerate(records, start=2):
+            _forward_click(presenter, gen, rev, str(path), pane)
+            request = wait_frame(presenter.read, "page.request", presenter.send)["page"]
+            assert request["source"] == {"text": {"path": str(path)}}, path
+            assert_ok(live.request("session.overlay.close", sid))
+            wait_frame(presenter.read, "page.close", presenter.send)
+
+
+@LIVE_IN_ANY_SHELL
 @pytest.mark.since("0.42.0")
 @pytest.mark.covers("live.present", "field:tree.session.remoteOverlays", streams=("live.present",))
 def test_a_forwarded_relative_line_or_file_url_click_replaces_the_hidden_clicked_page(live, tmp_path):

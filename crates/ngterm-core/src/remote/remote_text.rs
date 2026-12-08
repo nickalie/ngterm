@@ -1,8 +1,9 @@
 //! Text page actions on a page the presenting machine shows, on the origin (upstream's `AppStore+RemoteTextPage.swift`
 //! and the `textPageAction` arm of `ControlServer+TextPage.swift`).
 //!
-//! `session.overlay.follow|search|wrap|changes|files` aimed at a slot whose page a presenter listing
-//! [`super::hub::PAGE_TEXT_KIND`] shows (and [`super::hub::PAGE_FILES_KIND`] for a file jump) travel there as a
+//! `session.overlay.follow|search|wrap|expand|changes|files` aimed at a slot whose page a presenter listing
+//! [`super::hub::PAGE_TEXT_KIND`] shows (and [`super::hub::PAGE_FILES_KIND`] for a file jump,
+//! [`super::hub::PAGE_EXPAND_KIND`] for an expand) travel there as a
 //! numbered `page.command` and wait for its `page.result`, at most [`PresentationPageResult::DEADLINE`]. The presenter
 //! runs each as the local command and answers with the page's text state, which is mirrored into the page's record here
 //! before the caller gets the reply, so a `tree` read right after it already shows the change. A presenter that does
@@ -10,7 +11,7 @@
 //! presenter while an action waits answers [`super::page::VIEWER_GONE`].
 //!
 //! The presenter's `page.state` reports carry the same text state ([`mirror`]): a change of a log's following, the
-//! search query or the wrap emits `tree.changed`, the counts alone never do.
+//! search query, the wrap or the expand emits `tree.changed`, the counts alone never do.
 
 use std::collections::HashMap;
 use std::time::Instant;
@@ -21,7 +22,7 @@ use super::frames::{
     Body, PresentationPageAction, PresentationPageCommand, PresentationPageResult, PresentationTextState,
     PresentationTextStep, PresentationToggle,
 };
-use super::hub::{PAGE_FILES_KIND, PAGE_TEXT_KIND};
+use super::hub::{PAGE_EXPAND_KIND, PAGE_FILES_KIND, PAGE_TEXT_KIND};
 use super::page::VIEWER_GONE;
 use crate::Core;
 use crate::commands::ToggleMode;
@@ -47,6 +48,8 @@ pub(crate) enum SearchRequest {
 pub(crate) enum TextPageAction {
     Follow(ToggleMode),
     Wrap(ToggleMode),
+    /// A JSON Lines page's records laid out or shown as written.
+    Expand(ToggleMode),
     Search(SearchRequest),
     Changes {
         forward: bool,
@@ -72,6 +75,7 @@ impl TextPageAction {
             match (command.action, command.toggle, command.query.as_ref(), command.step) {
                 (Action::Follow, Some(mode), None, None) => Self::Follow(toggle(mode)),
                 (Action::Wrap, Some(mode), None, None) => Self::Wrap(toggle(mode)),
+                (Action::Expand, Some(mode), None, None) => Self::Expand(toggle(mode)),
                 (Action::Search, None, Some(query), None) => Self::Search(SearchRequest::Query(query.clone())),
                 (Action::Search, None, None, Some(Step::Next)) => Self::Search(SearchRequest::Next),
                 (Action::Search, None, None, Some(Step::Prev)) => Self::Search(SearchRequest::Previous),
@@ -98,6 +102,7 @@ impl TextPageAction {
         let (action, toggle, query, step) = match self {
             Self::Follow(mode) => (PresentationPageAction::Follow, Some(toggle(*mode)), None, None),
             Self::Wrap(mode) => (PresentationPageAction::Wrap, Some(toggle(*mode)), None, None),
+            Self::Expand(mode) => (PresentationPageAction::Expand, Some(toggle(*mode)), None, None),
             Self::Search(SearchRequest::Query(query)) => (
                 PresentationPageAction::Search,
                 None,
@@ -199,6 +204,7 @@ pub(crate) fn text_state(page: &HtmlOverlay) -> Option<PresentationTextState> {
         wrap: page.text_wrap,
         changes: page.text_changes,
         files: page.text_files.clone().map(TextFiles::bounded),
+        expand: page.text_expand.then_some(true),
     })
 }
 
@@ -215,7 +221,7 @@ pub(crate) fn is_text(source: &HtmlSource) -> bool {
     )
 }
 
-/// Opens a text page handed on again with the following, query and wrap it had (upstream's `seeded`); a step is never
+/// Opens a text page handed on again with the following, query, wrap and expand it had (upstream's `seeded`); a step is never
 /// replayed, and any other page is left as it is.
 pub(crate) fn seed(page: &mut HtmlOverlay, seed: Option<&PresentationTextState>) {
     let Some(seed) = seed.filter(|_| is_text(&page.source)) else {
@@ -231,15 +237,17 @@ pub(crate) fn seed(page: &mut HtmlOverlay, seed: Option<&PresentationTextState>)
         .filter(|query| !query.is_empty())
         .map(TextSearch::new);
     page.text_wrap = seed.wrap;
+    page.text_expand = seed.expand.unwrap_or(false);
 }
 
 /// Takes the presenter's text state into `page`'s record (upstream's `HtmlOverlay.mirror`): true when a log's
-/// following, the search query or the wrap changed; the counts alone never count.
+/// following, the search query, the wrap or the expand changed; the counts alone never count.
 pub(crate) fn mirror(page: &mut HtmlOverlay, text: &PresentationTextState) -> bool {
     let before = (
         page.log_state.map(|state| state.following),
         page.text_search.as_ref().map(|search| search.query.clone()),
         page.text_wrap,
+        page.text_expand,
     );
     if let Some(state) = page.log_state.as_mut() {
         if let Some(following) = text.following {
@@ -260,6 +268,7 @@ pub(crate) fn mirror(page: &mut HtmlOverlay, text: &PresentationTextState) -> bo
             current: text.current.unwrap_or(0),
         });
     page.text_wrap = text.wrap;
+    page.text_expand = text.expand.unwrap_or(false);
     page.text_changes = text.changes;
     page.text_files.clone_from(&text.files);
     before
@@ -267,13 +276,14 @@ pub(crate) fn mirror(page: &mut HtmlOverlay, text: &PresentationTextState) -> bo
             page.log_state.map(|state| state.following),
             page.text_search.as_ref().map(|search| search.query.clone()),
             page.text_wrap,
+            page.text_expand,
         )
 }
 
 impl Core {
     /// Sends `action` to the presenter showing the page in `pane`'s slot of `session` (upstream's `remoteTextAction`).
-    /// A presenter that does not list [`PAGE_TEXT_KIND`], or [`PAGE_FILES_KIND`] for a file jump, is never sent one: it
-    /// cannot decode the action and would end the whole presentation.
+    /// A presenter that does not list [`PAGE_TEXT_KIND`], or [`PAGE_FILES_KIND`] for a file jump or [`PAGE_EXPAND_KIND`]
+    /// for an expand, is never sent one: it cannot decode the action and would end the whole presentation.
     pub(crate) fn remote_text_action(
         &mut self,
         session: Uuid,
@@ -293,6 +303,7 @@ impl Core {
         }
         if !self.remote.hub.supports(PAGE_TEXT_KIND, slot.owner)
             || (matches!(action, TextPageAction::Files(_)) && !self.remote.hub.supports(PAGE_FILES_KIND, slot.owner))
+            || (matches!(action, TextPageAction::Expand(_)) && !self.remote.hub.supports(PAGE_EXPAND_KIND, slot.owner))
         {
             return RemoteTextOutcome::Local;
         }
@@ -396,6 +407,8 @@ mod tests {
             TextPageAction::Follow(ToggleMode::On),
             TextPageAction::Follow(ToggleMode::Toggle),
             TextPageAction::Wrap(ToggleMode::Off),
+            TextPageAction::Expand(ToggleMode::On),
+            TextPageAction::Expand(ToggleMode::Toggle),
             TextPageAction::Search(SearchRequest::Query("main".to_owned())),
             TextPageAction::Search(SearchRequest::Next),
             TextPageAction::Search(SearchRequest::Previous),

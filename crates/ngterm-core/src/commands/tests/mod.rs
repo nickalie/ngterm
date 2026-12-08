@@ -97,6 +97,7 @@ mod sidebar;
 mod status_clears;
 mod surface;
 mod text_changes;
+mod text_expand;
 mod text_files;
 mod text_pages;
 mod text_search;

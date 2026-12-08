@@ -55,6 +55,7 @@ fn state() -> PresentationTextState {
             current: 2,
             path: "src/b.go".to_owned(),
         }),
+        expand: Some(true),
     }
 }
 
@@ -86,6 +87,14 @@ fn text_actions_carry_their_toggle_query_and_step() {
         ..command(PresentationPageAction::Wrap)
     }));
     assert_eq!(wrap["page"]["toggle"], "off");
+    let expand = PresentationPageCommand {
+        toggle: Some(PresentationToggle::On),
+        ..command(PresentationPageAction::Expand)
+    };
+    assert_eq!(
+        wire(&Body::PageCommand(expand))["page"],
+        json!({"page": "p1", "seq": 4, "action": "expand", "toggle": "on"})
+    );
     let files = PresentationPageCommand {
         file: Some("src/b.go".to_owned()),
         ..command(PresentationPageAction::Files)
@@ -102,6 +111,7 @@ fn text_actions_carry_their_toggle_query_and_step() {
             PresentationPageAction::Follow,
             PresentationPageAction::Search,
             PresentationPageAction::Wrap,
+            PresentationPageAction::Expand,
             PresentationPageAction::Changes,
             PresentationPageAction::Files
         ]
@@ -133,7 +143,7 @@ fn a_page_result_round_trips_and_cuts_its_text() {
         json!({"page": "p1", "seq": 4, "ok": true, "text": "following", "state": {"following": true,
             "log": {"lines": 3, "clipped": true, "waiting": false, "unreadable": false}, "query": "err",
             "revision": 2, "matches": 5, "current": 1, "wrap": true, "changes": {"count": 4, "current": 2},
-            "files": {"count": 4, "current": 2, "path": "src/b.go"}}})
+            "files": {"count": 4, "current": 2, "path": "src/b.go"}, "expand": true}})
     );
     let long = "e".repeat(PresentationPageResult::MAX_TEXT + 10);
     let refused = PresentationPageResult::new(&follow, Err(long), None);
@@ -189,4 +199,15 @@ fn a_page_state_and_request_carry_text_only_when_set() {
     );
     let seed = request.text_seed.unwrap();
     assert_eq!((seed.following, seed.wrap, seed.revision), (Some(false), true, 1));
+}
+
+/// Upstream's `aTextStateFromAPresenterWithoutExpandDecodesWithNone`.
+#[test]
+fn a_text_state_from_a_presenter_without_expand_decodes_with_none() {
+    let line = br#"{"kind":"page.result","gen":1,"rev":1,"page":{"page":"p1","seq":1,"ok":true,"state":{"revision":0,"wrap":true}}}"#;
+    let Body::PageResult(result) = decode(line).unwrap().body else {
+        panic!("not a result");
+    };
+    let state = result.state.unwrap();
+    assert_eq!((state.expand, state.wrap), (None, true));
 }

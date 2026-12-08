@@ -10,6 +10,7 @@ use std::fmt::Write as _;
 use serde::{Deserialize, Serialize};
 use unicode_segmentation::UnicodeSegmentation as _;
 
+use super::json_lines;
 use super::markdown_page::escaped;
 use crate::terminal_text::stripping_escapes;
 
@@ -49,6 +50,8 @@ pub fn cut_query(query: &str) -> String {
 const LOG_EXTENSIONS: &[&str] = &["log", "out"];
 /// The language a patch maps to, whose plain page steps between its changes.
 const DIFF_LANGUAGE: &str = "diff";
+/// The page language of JSON Lines, highlighted as JSON ([`grammar`]), whose plain page offers Expand.
+pub const RECORDS_LANGUAGE: &str = "jsonl";
 
 /// A text page's request to show only a log's last `tail` lines, following its end when `follow` is set (upstream's
 /// `TextLog`), as a page request carries it to a presenter listing `page.text`.
@@ -161,7 +164,9 @@ pub struct SearchState {
 /// older document cannot release a newer one's build (a fix over upstream, whose ready report names no document).
 /// `change` is the change a rebuilt diff page reopens on, from 1 (upstream's `change`); `wrap` opens the page with its
 /// long lines wrapped (upstream's `wrap`). `entered` keeps `change` as the step's origin, a file jump having entered
-/// it, and `file` is the file the page keeps shown, from 1 (upstream's `entered` and `file`).
+/// it, and `file` is the file the page keeps shown, from 1 (upstream's `entered` and `file`). `expand` lays a JSON
+/// Lines page's records out, and `top` is the file line a rebuilt JSON Lines page reopens under its bar (upstream's
+/// `expand` and `top`).
 #[derive(Debug, Clone, Copy, Default, PartialEq)]
 pub struct PageState<'a> {
     pub log: Option<&'a TextLogState>,
@@ -172,6 +177,8 @@ pub struct PageState<'a> {
     pub entered: bool,
     pub file: Option<usize>,
     pub wrap: bool,
+    pub expand: bool,
+    pub top: Option<usize>,
 }
 
 /// Lowercased extensions and the bundled highlight.js language each maps to.
@@ -211,6 +218,8 @@ const LANGUAGES: &[(&str, &str)] = &[
     ("bash", "bash"),
     ("zsh", "bash"),
     ("json", "json"),
+    ("jsonl", RECORDS_LANGUAGE),
+    ("ndjson", RECORDS_LANGUAGE),
     ("yaml", "yaml"),
     ("yml", "yaml"),
     ("toml", "ini"),
@@ -264,8 +273,9 @@ fn name_and_extension(path: &str) -> (String, String) {
     (name, extension)
 }
 
-/// The bundled highlight.js language for `path`, by lowercased extension and then by exact file name; `None` means
-/// the file shows as plain text, or is not a text page at all (upstream's `language(forFile:)`).
+/// The page language for `path`, by lowercased extension and then by exact file name: a bundled highlight.js language,
+/// or [`RECORDS_LANGUAGE`], which [`grammar`] highlights as JSON. `None` means the file shows as plain text, or is not
+/// a text page at all (upstream's `language(forFile:)`).
 #[must_use]
 pub fn language(path: &str) -> Option<&'static str> {
     let (name, extension) = name_and_extension(path);
@@ -274,6 +284,21 @@ pub fn language(path: &str) -> Option<&'static str> {
         .find(|(known, _)| *known == extension)
         .or_else(|| BASENAME_LANGUAGES.iter().find(|(known, _)| *known == name))
         .map(|(_, language)| *language)
+}
+
+/// The highlight.js grammar for `path`: its [`language`], with JSON Lines highlighted as JSON (upstream's
+/// `grammar(forFile:)`).
+#[must_use]
+pub fn grammar(path: &str) -> Option<&'static str> {
+    grammar_of(language(path))
+}
+
+fn grammar_of(language: Option<&str>) -> Option<&str> {
+    if language == Some(RECORDS_LANGUAGE) {
+        Some("json")
+    } else {
+        language
+    }
 }
 
 /// Whether a clicked or requested `path` opens as a text page (upstream's `isEligible`). Markdown, HTML and SVG are not
@@ -312,7 +337,7 @@ pub fn diff_languages(text: &str) -> BTreeMap<String, String> {
         } else {
             path
         };
-        if let Some(language) = language(file) {
+        if let Some(language) = grammar(file) {
             found.insert(path.to_owned(), language.to_owned());
         }
     }
@@ -540,9 +565,36 @@ pub fn validate(data: Vec<u8>) -> Option<String> {
 /// origin and the file it keeps shown, and its files ([`diff_sections`]) as JSON (`data-sections`) at any size; under
 /// the limit it also carries [`diff_languages`] as JSON (`data-files`), so each file's lines are highlighted in that
 /// file's language. A wrapped page is marked `data-wrap`.
+///
+/// A plain page of JSON Lines is marked `data-jsonl` whatever its size, so it can offer Expand; with `state.expand` it
+/// shows its records laid out ([`json_lines::format`]), `data-records` mapping each file line to its first shown line
+/// for the gutter. A log page stays raw, since its follow shift and search restore count file lines. `state.top`, the
+/// file line a rebuilt JSON Lines page reopens under its bar, replaces `state.anchor`, a pixel offset that belongs to the
+/// other layout.
 #[must_use]
 pub fn html(text: &str, language: Option<&str>, line: Option<i64>, style: &str, state: &PageState) -> String {
     let mut attributes = String::new();
+    let records = state.log.is_none() && language == Some(RECORDS_LANGUAGE);
+    let language = grammar_of(language);
+    let laid_out;
+    let text = if records {
+        attributes.push_str(" data-jsonl");
+        let text = if state.expand {
+            let formatted = json_lines::format(text, MAX_BYTES);
+            let starts: Vec<String> = formatted.starts.iter().map(usize::to_string).collect();
+            let _ = write!(attributes, " data-expand data-records=\"{}\"", starts.join(","));
+            laid_out = formatted.text;
+            laid_out.as_str()
+        } else {
+            text
+        };
+        if let Some(top) = state.top {
+            let _ = write!(attributes, " data-top=\"{top}\"");
+        }
+        text
+    } else {
+        text
+    };
     let highlighted = text.len() <= MAX_HIGHLIGHT_BYTES;
     if state.log.is_none() && language == Some(DIFF_LANGUAGE) {
         attributes.push_str(&diff_attributes(text, state, highlighted));
@@ -575,7 +627,10 @@ pub fn html(text: &str, language: Option<&str>, line: Option<i64>, style: &str, 
     } else if let Some(line) = line {
         let _ = write!(attributes, " data-line=\"{line}\"");
     }
-    if let Some(anchor) = state.anchor.filter(|anchor| anchor.is_finite()) {
+    if let Some(anchor) = state
+        .anchor
+        .filter(|anchor| anchor.is_finite() && !(records && state.top.is_some()))
+    {
         let _ = write!(attributes, " data-anchor=\"{}\"", swift_double(anchor));
     }
     if state.wrap {
