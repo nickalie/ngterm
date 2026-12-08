@@ -24,8 +24,8 @@ use super::frames::{
 };
 use super::hub::{
     AGENT_KIND, COMPANION_PAGE_KIND, HELD_KINDS, LEAD_REPORT_KIND, LINK_CLICK_KIND, NO_OVERLAYS_KIND, OFFER_ID_KIND,
-    OPT_IN_KINDS, PAGE_CONTENT_KIND, PAGE_DETACHED_KIND, PAGE_DOCUMENT_KIND, PAGE_KINDS, PAGE_LINKS_KIND,
-    PAGE_TEXT_KIND, PANE_INPUT_KIND, PICK_KINDS, SUPPORTED_KINDS,
+    OPT_IN_KINDS, PAGE_CONTENT_KIND, PAGE_DETACHED_KIND, PAGE_DOCUMENT_KIND, PAGE_FILES_KIND, PAGE_KINDS,
+    PAGE_LINKS_KIND, PAGE_TEXT_KIND, PANE_INPUT_KIND, PICK_KINDS, SUPPORTED_KINDS,
 };
 use super::peer::RemotePeer;
 use super::peer::agterm::PAGE_FORWARD_KIND;
@@ -43,16 +43,16 @@ pub const PAGES_UNSUPPORTED: &str = "pages are not shown on this Mac";
 /// ([`PAGE_CONTENT_KIND`], [`PAGE_DOCUMENT_KIND`]), the loopback forward ([`super::page_tunnel::TUNNEL_KIND`]), a
 /// headless origin's page companions ([`COMPANION_PAGE_KIND`]) and the page detach ([`PAGE_DETACHED_KIND`]), the last
 /// three extensions of this build, forwarded clicks ([`LINK_CLICK_KIND`]), whose pages come back as handed-over ones,
-/// and a Markdown page's links ([`PAGE_LINKS_KIND`]). Upstream's hello lists them all; an origin a viewer
-/// leaves them out for hands it no page and keeps its own refusal, rather than handing over a page that is refused at
-/// once. `status.shapes` ([`super::hub::STATUS_SHAPES_KIND`]) is always listed: desktop and both mobile apps draw
-/// every shape it names. `status.checkmark` ([`super::hub::STATUS_CHECKMARK_KIND`]) is always listed too: desktop
-/// and both mobile apps draw the checkmark. `presenter.vacant` is always listed: a refused viewer asks for the role
-/// again when the origin reports it vacant. Live text pages ([`PAGE_TEXT_KIND`]) go with the page kinds: such a viewer
-/// follows a log page and runs the origin's text actions. The pick kinds ([`PICK_KINDS`]) and the held kinds
-/// ([`HELD_KINDS`]) are left out: a viewer that shows handed-over picks or takes what a headless origin held adds them
-/// ([`PresentationClient::set_shows_picks`], [`PresentationClient::set_takes_held`]); so is `offer.id`
-/// ([`OFFER_ID_KIND`]), which a viewer that echoes offers adds ([`PresentationClient::set_echoes_offers`]).
+/// and a Markdown page's links ([`PAGE_LINKS_KIND`]). Upstream's hello lists them all; an origin a viewer leaves them
+/// out for hands it no page and keeps its own refusal, rather than handing over a page that is refused at once.
+/// `status.shapes` ([`super::hub::STATUS_SHAPES_KIND`]) is always listed: desktop and both mobile apps draw every shape
+/// it names. `status.checkmark` ([`super::hub::STATUS_CHECKMARK_KIND`]) is always listed too: desktop and both mobile
+/// apps draw the checkmark. `presenter.vacant` is always listed: a refused viewer asks for the role again when the
+/// origin reports it vacant. Live text pages ([`PAGE_TEXT_KIND`]) and the diff file jump ([`PAGE_FILES_KIND`]) go with
+/// the page kinds: such a viewer follows a log page and runs the origin's text actions. The pick kinds ([`PICK_KINDS`])
+/// and the held kinds ([`HELD_KINDS`]) are left out: a viewer that shows handed-over picks or takes what a headless
+/// origin held adds them ([`PresentationClient::set_shows_picks`], [`PresentationClient::set_takes_held`]); so is
+/// `offer.id` ([`OFFER_ID_KIND`]), which a viewer that echoes offers adds ([`PresentationClient::set_echoes_offers`]).
 #[must_use]
 pub fn viewer_kinds(pages: bool) -> Vec<String> {
     SUPPORTED_KINDS
@@ -70,6 +70,7 @@ pub fn viewer_kinds(pages: bool) -> Vec<String> {
                         LINK_CLICK_KIND,
                         PAGE_LINKS_KIND,
                         PAGE_TEXT_KIND,
+                        PAGE_FILES_KIND,
                     ]
                     .contains(kind))
         })
@@ -1101,6 +1102,11 @@ mod tests {
             [true, false],
             "a presenter that shows pages follows a log page and runs its origin's text actions"
         );
+        assert_eq!(
+            [true, false].map(|pages| viewer_kinds(pages).iter().any(|kind| kind == PAGE_FILES_KIND)),
+            [true, false],
+            "a presenter that shows pages runs its origin's diff file jumps; the phones show no pages"
+        );
         // desktop Attach Remote shows no agent chat, so it never asks for the agent kind; every viewer (desktop, both
         // mobile apps) draws the eleven status shapes `status.shapes` names, so each lists it
         for pages in [false, true] {
@@ -1289,6 +1295,7 @@ mod tests {
             toggle: None,
             query: None,
             step: None,
+            file: None,
         };
         let effects_before = harness.effects.len();
         harness.deliver(&line(Body::PageRequest(request.clone()), 7, 2));

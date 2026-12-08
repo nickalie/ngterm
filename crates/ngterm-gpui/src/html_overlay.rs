@@ -137,6 +137,15 @@ pub fn step_text_changes(page: uuid::Uuid, forward: bool) -> Option<ngterm_core:
     text_page::step_changes(page, forward)
 }
 
+/// Moves diff page `page` to its file `target`, a number from 1 or a path as the page lists it, once through its
+/// renderer (the core's `HtmlHost::go_text_file`, which each backend's page host answers with this); `None` while the
+/// renderer is not up to take it.
+#[cfg(all(feature = "html", any(target_os = "linux", target_os = "macos", windows)))]
+#[must_use]
+pub fn go_text_file(page: uuid::Uuid, target: &str) -> Option<ngterm_core::html::FilesAnswer> {
+    text_page::go_file(page, target)
+}
+
 /// Find over a text page on top: the keyboard goes into that page's own search field through its bridge (upstream's
 /// `focusSearch`), a page shown here for another machine's included; the deck gives the page's element the keyboard.
 pub fn focus_page_search(page: uuid::Uuid) {

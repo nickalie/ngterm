@@ -25,8 +25,8 @@ use ngterm_core::Core;
 use ngterm_core::html::bridge;
 use ngterm_core::html::profile::{self, BrowserProfile};
 use ngterm_core::html::{
-    ChangesAnswer, ClearProgress, HtmlHost, HtmlNavigation, HtmlOverlay, HtmlSource, REPLICA_SCHEME, ReplicaContent,
-    SearchAnswer, SearchStep, StoreClear, errors,
+    ChangesAnswer, ClearProgress, FilesAnswer, HtmlHost, HtmlNavigation, HtmlOverlay, HtmlSource, REPLICA_SCHEME,
+    ReplicaContent, SearchAnswer, SearchStep, StoreClear, errors,
 };
 use ngterm_core::pane_env::uuid_string;
 use ngterm_core::remote::replica_page::{ContentFailures, PageResource};
@@ -307,6 +307,10 @@ impl HtmlHost for PageHost {
 
     fn step_text_changes(&self, page: Uuid, forward: bool) -> Option<ChangesAnswer> {
         crate::html_overlay::step_text_changes(page, forward)
+    }
+
+    fn go_text_file(&self, page: Uuid, target: &str) -> Option<FilesAnswer> {
+        crate::html_overlay::go_text_file(page, target)
     }
 
     fn clear_saved_store(&self) -> Result<StoreClear, String> {

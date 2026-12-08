@@ -453,6 +453,7 @@ impl Core {
             toggle: None,
             query: None,
             step: None,
+            file: None,
         };
         self.remote.hub.send_to_owner(Body::PageCommand(command), owner)
     }
@@ -839,6 +840,7 @@ impl Core {
                 toggle: None,
                 query: None,
                 step: None,
+                file: None,
             };
             self.remote.hub.send_to_owner(Body::PageCommand(command), owner);
         }

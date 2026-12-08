@@ -458,3 +458,193 @@ fn a_query_is_cut_before_the_cluster_that_passes_the_byte_budget() {
     let wide = "\u{1F600}".repeat(MAX_QUERY);
     assert_eq!(cut_query(&wide).len(), MAX_QUERY_BYTES);
 }
+
+fn sections(pairs: &[(&str, usize)]) -> Vec<DiffSection> {
+    pairs
+        .iter()
+        .map(|(path, line)| DiffSection {
+            line: *line,
+            path: (*path).to_owned(),
+        })
+        .collect()
+}
+
+/// Upstream's `aGitDiffListsEveryFileSectionInPatchOrder`.
+#[test]
+fn a_git_diff_lists_every_file_section_in_patch_order() {
+    let text = "diff --git a/main.go b/main.go\nindex 1..2 100644\n--- a/main.go\n+++ b/main.go\n@@ -1 +1 @@\n-a\n+b\n\
+                diff --git a/new.py b/new.py\nnew file mode 100644\n--- /dev/null\n+++ b/new.py\n@@ -0,0 +1 @@\n+x\n\
+                diff --git a/gone.sql b/gone.sql\ndeleted file mode 100644\n--- a/gone.sql\n+++ /dev/null\n\
+                @@ -1 +0,0 @@\n-y\n\
+                diff --git a/old.txt b/moved.txt\nsimilarity index 100%\nrename from old.txt\nrename to moved.txt\n\
+                diff --git a/run.sh b/run.sh\nold mode 100644\nnew mode 100755\n\
+                diff --git a/logo.png b/logo.png\nBinary files a/logo.png and b/logo.png differ";
+    assert_eq!(
+        diff_sections(text),
+        sections(&[
+            ("main.go", 0),
+            ("new.py", 7),
+            ("gone.sql", 13),
+            ("moved.txt", 19),
+            ("run.sh", 23),
+            ("logo.png", 26)
+        ])
+    );
+}
+
+/// Upstream's `aChangedRowThatReadsLikeAHeaderIsNoSection`.
+#[test]
+fn a_changed_row_that_reads_like_a_header_is_no_section() {
+    let text = "--- a/x.md\n+++ b/x.md\n@@ -1,2 +1,2 @@\n keep\n--- old rule\n+++ new rule\ndiff --git a/y b/y\n\
+                --- a/y\n+++ b/y\n@@ -1 +1 @@\n-1\n+2";
+    assert_eq!(diff_sections(text), sections(&[("b/x.md", 0), ("y", 6)]));
+}
+
+/// Upstream's `aPlainUnifiedDiffKeepsItsPathsAndDropsTheTimestamps`.
+#[test]
+fn a_plain_unified_diff_keeps_its_paths_and_drops_the_timestamps() {
+    let text = "--- old/a.c\t2026-11-06 10:00:00\n+++ new/a.c\t2026-11-06 10:05:00\n@@ -1 +1 @@\n-a\n+b\n\
+                --- old/b.c\t2026-11-06 10:00:00\n+++ new/b.c\t2026-11-06 10:05:00\n@@ -1 +1 @@\n-c\n+d";
+    assert_eq!(diff_sections(text), sections(&[("new/a.c", 0), ("new/b.c", 5)]));
+}
+
+/// Upstream's `aDashedRowWithNoPlusRowAfterItOpensNoSection`.
+#[test]
+fn a_dashed_row_with_no_plus_row_after_it_opens_no_section() {
+    assert!(diff_sections("subject\n--- \nnot a header\n").is_empty());
+    assert!(diff_sections("--- a/x").is_empty());
+}
+
+/// Upstream's `aQuotedPathIsUnquoted`.
+#[test]
+fn a_quoted_path_is_unquoted() {
+    let text = "diff --git \"a/odd name.py\" \"b/odd name.py\"\n--- \"a/odd name.py\"\n+++ \"b/odd name.py\"\n\
+                diff --git \"a/caf\\303\\251.txt\" \"b/caf\\303\\251.txt\"\n--- \"a/caf\\303\\251.txt\"\n\
+                +++ \"b/caf\\303\\251.txt\"";
+    assert_eq!(diff_sections(text), sections(&[("odd name.py", 0), ("café.txt", 3)]));
+}
+
+/// Git's named escapes decode, an escaped quote or backslash is itself, and a path missing its closing quote keeps
+/// what it holds.
+#[test]
+fn a_quoted_path_decodes_named_escapes_and_survives_a_missing_quote() {
+    assert_eq!(unquoted("\"a\\tb\\n\\\"c\\\\\" rest"), ("a\tb\n\"c\\".to_owned(), 13));
+    assert_eq!(unquoted("\"x\\777y"), ("x7y".to_owned().replace('7', "777"), 7));
+    assert_eq!(unquoted("\"open"), ("open".to_owned(), 5));
+    assert_eq!(unquoted("\"end\\"), ("end\\".to_owned(), 5));
+}
+
+/// Upstream's `aNoPrefixGitDiffKeepsItsPaths`.
+#[test]
+fn a_no_prefix_git_diff_keeps_its_paths() {
+    let text =
+        "diff --git b/x.go b/x.go\n--- b/x.go\n+++ b/x.go\ndiff --git y.go y.go\nold mode 100644\nnew mode 100755\n";
+    assert_eq!(diff_sections(text), sections(&[("b/x.go", 0), ("y.go", 3)]));
+}
+
+/// Upstream's `aCRLFOrColoredDiffListsItsSections`.
+#[test]
+fn a_crlf_or_colored_diff_lists_its_sections() {
+    assert_eq!(
+        diff_sections("diff --git a/x.go b/x.go\r\n--- a/x.go\r\n+++ b/x.go\r\n"),
+        sections(&[("x.go", 0)])
+    );
+    let colored =
+        "\u{1B}[1mdiff --git a/x.go b/x.go\u{1B}[m\n\u{1B}[1m--- a/x.go\u{1B}[m\n\u{1B}[1m+++ b/x.go\u{1B}[m\n";
+    assert_eq!(diff_sections(colored), sections(&[("x.go", 0)]));
+}
+
+/// Upstream's `aLoneCarriageReturnStartsALineAsTheParsedPageDoes`: the page numbers lines after HTML turned every CR
+/// into a line break.
+#[test]
+fn a_lone_carriage_return_starts_a_line_as_the_parsed_page_does() {
+    let text = "--- a/x\n+++ b/x\n@@ -1,2 +1 @@\n-a\rb\n+c\ndiff --git a/y b/y\nold mode 100644\n";
+    assert_eq!(diff_sections(text), sections(&[("b/x", 0), ("y", 6)]));
+}
+
+/// Upstream's `anUnrenamedPathHoldingASpacedBPrefixKeepsItsWholeName`.
+#[test]
+fn an_unrenamed_path_holding_a_spaced_b_prefix_keeps_its_whole_name() {
+    let text = "diff --git a/docs b/run.sh b/docs b/run.sh\nold mode 100644\nnew mode 100755\n\
+                diff --git a/x b/y.bin b/x b/y.bin\nBinary files a/x b/y.bin and b/x b/y.bin differ\n";
+    assert_eq!(diff_sections(text), sections(&[("docs b/run.sh", 0), ("x b/y.bin", 3)]));
+}
+
+/// A renamed path with spaces splits at the last ` b/`, and a row with no space names one path twice.
+#[test]
+fn a_renamed_spaced_path_splits_at_the_last_b_prefix() {
+    let text = "diff --git a/my old.txt b/my new.txt\nrename from my old.txt\nrename to my new.txt\n\
+                diff --git lone\nold mode 100644\ndiff --git x.c y.c\nold mode 100644\n";
+    assert_eq!(
+        diff_sections(text),
+        sections(&[("my new.txt", 0), ("lone", 3), ("y.c", 5)])
+    );
+}
+
+/// Upstream's `aRenameWithOnlyItsDestinationQuotedIsUnquoted`.
+#[test]
+fn a_rename_with_only_its_destination_quoted_is_unquoted() {
+    let text = "diff --git a/old.txt \"b/caf\\303\\251.txt\"\nsimilarity index 100%\nrename from old.txt\n\
+                rename to \"caf\\303\\251.txt\"\n";
+    assert_eq!(diff_sections(text), sections(&[("café.txt", 0)]));
+}
+
+/// A `diff` row of another tool closes the open git section, a hunk's `\ No newline` row is no line of it, and a hunk
+/// header naming no counts covers one line each side.
+#[test]
+fn a_foreign_diff_row_closes_the_git_section_and_a_no_newline_row_is_skipped() {
+    let text = "diff --git a/x b/x\ndiff -r a b\n--- a/z\n+++ b/z\n@@ -1 +1 @@\n-1\n\\ No newline at end of file\n+2\n\
+                --- a/w\n+++ b/w\n@@ -1,99999999999999999999 +1 @@\n";
+    assert_eq!(diff_sections(text), sections(&[("x", 0), ("b/z", 2), ("b/w", 8)]));
+    assert_eq!(hunk_counts("@@ -1,0 +0,0 @@ fn"), Some((0, 0)));
+    assert_eq!(hunk_counts("@@ -x +1 @@"), None);
+    assert_eq!(hunk_counts("@@ -1, +1 @@"), None);
+    assert_eq!(hunk_counts("@@ -1 +1"), None);
+}
+
+/// Upstream's `aDiffCarriesItsSectionsPastTheHighlightCap`, with ngterm's JSON, which leaves `/` unescaped.
+#[test]
+fn a_diff_carries_its_sections_past_the_highlight_cap() {
+    let none = PageState::default();
+    let text = "--- a/x.go\n+++ b/x.go\n@@ -1 +1 @@\n-a\n+b\n";
+    let over_cap = format!("{text}{}", " x\n".repeat(MAX_HIGHLIGHT_BYTES / 3 + 1));
+    let sections = "data-sections=\"[{&quot;line&quot;:0,&quot;path&quot;:&quot;b/x.go&quot;}]\"";
+    assert!(html(text, Some("diff"), None, "", &none).contains(sections));
+    assert!(html(&over_cap, Some("diff"), None, "", &none).contains(sections));
+    assert!(!html(text, Some("go"), None, "", &none).contains("data-sections"));
+    assert!(!html("-a\n+b\n", Some("diff"), None, "", &none).contains("data-sections"));
+}
+
+/// Upstream's `entered` and `file`: a rebuilt diff page keeps the step's origin and the file it showed.
+#[test]
+fn a_rebuilt_diff_page_carries_the_entered_change_and_the_kept_file() {
+    let kept = PageState {
+        change: Some(3),
+        entered: true,
+        file: Some(2),
+        ..PageState::default()
+    };
+    assert!(
+        html("x", Some("diff"), None, "", &kept).contains("data-diff data-change=\"3\" data-entered data-file=\"2\"")
+    );
+    let unset = PageState {
+        file: Some(0),
+        ..PageState::default()
+    };
+    let built = html("x", Some("diff"), None, "", &unset);
+    assert!(!built.contains("data-entered") && !built.contains("data-file="));
+    assert!(!html("x", Some("go"), None, "", &kept).contains("data-file"));
+}
+
+/// Upstream's `TextFiles.maxPath`: a path between machines is cut by characters.
+#[test]
+fn a_files_path_is_cut_to_its_bound_in_characters() {
+    let files = |path: String| TextFiles {
+        count: 1,
+        current: 1,
+        path,
+    };
+    let long = "é".repeat(TextFiles::MAX_PATH + 1);
+    assert_eq!(files(long).bounded().path, "é".repeat(TextFiles::MAX_PATH));
+    assert_eq!(files("a.go".to_owned()).bounded().path, "a.go");
+}

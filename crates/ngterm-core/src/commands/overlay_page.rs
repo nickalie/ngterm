@@ -1119,6 +1119,12 @@ impl Core {
         self.library_mut().set_text_changes_report(id, changes);
     }
 
+    /// Diff page `id`'s file count and the file in view as its renderer reported them, `None` clearing them while a
+    /// fresh read is under way (upstream's `setTextFilesReport`): emitting nothing.
+    pub fn set_text_files_report(&mut self, id: Uuid, files: Option<crate::html::text_page::TextFiles>) {
+        self.library_mut().set_text_files_report(id, files);
+    }
+
     /// Records text page `id`'s wrap as its own toggle left it (upstream's `setTextWrap` from `TextPageBridge.wrapped`):
     /// whether it changed. Settle afterwards.
     pub fn set_text_wrap_from_page(&mut self, id: Uuid, wrapped: bool) -> bool {

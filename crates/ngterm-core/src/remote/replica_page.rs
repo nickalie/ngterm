@@ -1072,7 +1072,8 @@ impl Core {
             PresentationPageAction::Follow
             | PresentationPageAction::Search
             | PresentationPageAction::Wrap
-            | PresentationPageAction::Changes => return,
+            | PresentationPageAction::Changes
+            | PresentationPageAction::Files => return,
         };
         if let Some(refusal) = refusal {
             tracing::info!(action = ?command.action, %refusal, "an origin request was not applied");
@@ -1569,6 +1570,7 @@ pub(crate) fn text_action_command(action: &TextPageAction) -> Command {
         TextPageAction::Wrap(_) => SessionCmd::OverlayWrap,
         TextPageAction::Search(_) => SessionCmd::OverlaySearch,
         TextPageAction::Changes { .. } => SessionCmd::OverlayChanges,
+        TextPageAction::Files(_) => SessionCmd::OverlayFiles,
     })
 }
 

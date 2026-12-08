@@ -1,13 +1,13 @@
 //! Text page actions on a page the presenting machine shows, on the origin (upstream's `AppStore+RemoteTextPage.swift`
 //! and the `textPageAction` arm of `ControlServer+TextPage.swift`).
 //!
-//! `session.overlay.follow|search|wrap|changes` aimed at a slot whose page a presenter listing
-//! [`super::hub::PAGE_TEXT_KIND`] shows travel there as a numbered `page.command` and wait for its `page.result`, at
-//! most [`PresentationPageResult::DEADLINE`]. The presenter runs each as the local command and answers with the page's
-//! text state, which is mirrored into the page's record here before the caller gets the reply, so a `tree` read right
-//! after it already shows the change. A presenter that does not list the kind is sent nothing, and the local path's
-//! refusals answer. A page that ends, parks or goes to another presenter while an action waits answers
-//! [`super::page::VIEWER_GONE`].
+//! `session.overlay.follow|search|wrap|changes|files` aimed at a slot whose page a presenter listing
+//! [`super::hub::PAGE_TEXT_KIND`] shows (and [`super::hub::PAGE_FILES_KIND`] for a file jump) travel there as a
+//! numbered `page.command` and wait for its `page.result`, at most [`PresentationPageResult::DEADLINE`]. The presenter
+//! runs each as the local command and answers with the page's text state, which is mirrored into the page's record here
+//! before the caller gets the reply, so a `tree` read right after it already shows the change. A presenter that does
+//! not list the kind is sent nothing, and the local path's refusals answer. A page that ends, parks or goes to another
+//! presenter while an action waits answers [`super::page::VIEWER_GONE`].
 //!
 //! The presenter's `page.state` reports carry the same text state ([`mirror`]): a change of a log's following, the
 //! search query or the wrap emits `tree.changed`, the counts alone never do.
@@ -21,11 +21,11 @@ use super::frames::{
     Body, PresentationPageAction, PresentationPageCommand, PresentationPageResult, PresentationTextState,
     PresentationTextStep, PresentationToggle,
 };
-use super::hub::PAGE_TEXT_KIND;
+use super::hub::{PAGE_FILES_KIND, PAGE_TEXT_KIND};
 use super::page::VIEWER_GONE;
 use crate::Core;
 use crate::commands::ToggleMode;
-use crate::html::text_page::{self, TextSearch};
+use crate::html::text_page::{self, TextFiles, TextSearch};
 use crate::html::{HtmlOverlay, HtmlSource, ReplicaContent};
 use crate::model::OverlayPane;
 
@@ -48,7 +48,11 @@ pub(crate) enum TextPageAction {
     Follow(ToggleMode),
     Wrap(ToggleMode),
     Search(SearchRequest),
-    Changes { forward: bool },
+    Changes {
+        forward: bool,
+    },
+    /// A diff page file jump to a number from 1 or a path as the page shows it.
+    Files(String),
 }
 
 impl TextPageAction {
@@ -61,6 +65,9 @@ impl TextPageAction {
             PresentationToggle::Off => ToggleMode::Off,
             PresentationToggle::Toggle => ToggleMode::Toggle,
         };
+        if command.action == Action::Files {
+            return command.file.clone().filter(|file| !file.is_empty()).map(Self::Files);
+        }
         Some(
             match (command.action, command.toggle, command.query.as_ref(), command.step) {
                 (Action::Follow, Some(mode), None, None) => Self::Follow(toggle(mode)),
@@ -83,6 +90,10 @@ impl TextPageAction {
             ToggleMode::On => PresentationToggle::On,
             ToggleMode::Off => PresentationToggle::Off,
             ToggleMode::Toggle => PresentationToggle::Toggle,
+        };
+        let file = match self {
+            Self::Files(target) => Some(TextFiles::bounded_path(target)),
+            _ => None,
         };
         let (action, toggle, query, step) = match self {
             Self::Follow(mode) => (PresentationPageAction::Follow, Some(toggle(*mode)), None, None),
@@ -121,6 +132,7 @@ impl TextPageAction {
                     PresentationTextStep::Prev
                 }),
             ),
+            Self::Files(_) => (PresentationPageAction::Files, None, None, None),
         };
         PresentationPageCommand {
             page,
@@ -133,6 +145,7 @@ impl TextPageAction {
             toggle,
             query,
             step,
+            file,
         }
     }
 }
@@ -185,6 +198,7 @@ pub(crate) fn text_state(page: &HtmlOverlay) -> Option<PresentationTextState> {
         current: page.text_search.as_ref().map(|search| search.current),
         wrap: page.text_wrap,
         changes: page.text_changes,
+        files: page.text_files.clone().map(TextFiles::bounded),
     })
 }
 
@@ -247,6 +261,7 @@ pub(crate) fn mirror(page: &mut HtmlOverlay, text: &PresentationTextState) -> bo
         });
     page.text_wrap = text.wrap;
     page.text_changes = text.changes;
+    page.text_files.clone_from(&text.files);
     before
         != (
             page.log_state.map(|state| state.following),
@@ -257,8 +272,8 @@ pub(crate) fn mirror(page: &mut HtmlOverlay, text: &PresentationTextState) -> bo
 
 impl Core {
     /// Sends `action` to the presenter showing the page in `pane`'s slot of `session` (upstream's `remoteTextAction`).
-    /// A presenter that does not list [`PAGE_TEXT_KIND`] is never sent one: it cannot decode the action and would end
-    /// the whole presentation.
+    /// A presenter that does not list [`PAGE_TEXT_KIND`], or [`PAGE_FILES_KIND`] for a file jump, is never sent one: it
+    /// cannot decode the action and would end the whole presentation.
     pub(crate) fn remote_text_action(
         &mut self,
         session: Uuid,
@@ -276,7 +291,9 @@ impl Core {
         if !self.page_shown_by_owner(slot) {
             return RemoteTextOutcome::Failed(VIEWER_GONE);
         }
-        if !self.remote.hub.supports(PAGE_TEXT_KIND, slot.owner) {
+        if !self.remote.hub.supports(PAGE_TEXT_KIND, slot.owner)
+            || (matches!(action, TextPageAction::Files(_)) && !self.remote.hub.supports(PAGE_FILES_KIND, slot.owner))
+        {
             return RemoteTextOutcome::Local;
         }
         let job = slot.job.clone();
@@ -385,6 +402,8 @@ mod tests {
             TextPageAction::Search(SearchRequest::Close),
             TextPageAction::Changes { forward: true },
             TextPageAction::Changes { forward: false },
+            TextPageAction::Files("3".to_owned()),
+            TextPageAction::Files("src/b.go".to_owned()),
         ];
         for action in actions {
             let command = action.command("p".to_owned(), 3);
@@ -408,5 +427,17 @@ mod tests {
         assert_eq!(TextPageAction::of(&bare), None);
         bare.action = PresentationPageAction::Hide;
         assert_eq!(TextPageAction::of(&bare), None);
+        bare.action = PresentationPageAction::Files;
+        assert_eq!(TextPageAction::of(&bare), None, "a file jump needs its file");
+        bare.file = Some(String::new());
+        assert_eq!(TextPageAction::of(&bare), None);
+    }
+
+    /// Upstream's `String(file.prefix(TextFiles.maxPath))`: a hostile path is cut before it travels.
+    #[test]
+    fn a_file_jump_cuts_its_path_to_the_bound() {
+        let long = "é".repeat(TextFiles::MAX_PATH + 5);
+        let command = TextPageAction::Files(long).command("p".to_owned(), 1);
+        assert_eq!(command.file.map(|file| file.chars().count()), Some(TextFiles::MAX_PATH));
     }
 }

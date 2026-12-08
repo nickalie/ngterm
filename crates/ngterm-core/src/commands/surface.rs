@@ -144,6 +144,7 @@ pub(crate) fn deferred(core: &mut Core, request: &Request) -> Option<Dispatched>
         Command::Session(SessionCmd::Search) => Some(super::search::begin(core, request)),
         Command::Session(SessionCmd::OverlaySearch) => Some(super::overlay_text::begin_search(core, request)),
         Command::Session(SessionCmd::OverlayChanges) => Some(super::overlay_text::begin_changes(core, request)),
+        Command::Session(SessionCmd::OverlayFiles) => Some(super::overlay_text::begin_files(core, request)),
         Command::Session(SessionCmd::OverlayFollow) => Some(super::overlay_text::begin_follow(core, request)),
         Command::Session(SessionCmd::OverlayWrap) => Some(super::overlay_text::begin_wrap(core, request)),
         Command::Session(SessionCmd::Swap) => Some(super::panes::begin_swap(core, request)),

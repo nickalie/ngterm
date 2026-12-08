@@ -3,7 +3,8 @@
 //! `session.overlay.changes`: a diff page stepped to its next or previous change (upstream's
 //! `dispatchSessionOverlayChanges`, then `stepSessionOverlayChanges`); `session.overlay.wrap`: a text page's long lines
 //! wrapped or not (upstream's dispatcher arm, then `setSessionOverlayWrap`); `session.overlay.follow`: a log page's
-//! following set or toggled (upstream's dispatcher arm, then `setSessionOverlayFollow`).
+//! following set or toggled (upstream's dispatcher arm, then `setSessionOverlayFollow`); `session.overlay.files`: a
+//! diff page moved to one of its files (upstream's `dispatchSessionOverlayFiles`, then `goSessionOverlayFiles`).
 //!
 //! Each runs on the presenting machine when a presenter listing live text pages shows the page in the addressed slot
 //! (upstream's `textPageAction`, [`crate::remote::remote_text`]): it waits for that machine's answer there, which runs
@@ -11,10 +12,11 @@
 //!
 //! The query lives in the model ([`crate::model::WindowLibrary::set_text_search`]), which reaches the page whenever its
 //! renderer runs, so a query set before the page loads applies when it does. A step, of a search or between a diff's
-//! changes, is a one-shot request to the page's renderer through the frontend
-//! ([`crate::html::HtmlHost::step_text_search`], [`crate::html::HtmlHost::step_text_changes`]), which answers the count
-//! once; the command waits for it a main-loop hop at a time. The wrap lives in the model too
-//! ([`crate::model::WindowLibrary::set_text_wrap`]), which the page's bridge pushes back on every change.
+//! changes, and a file jump, is a one-shot request to the page's renderer through the frontend
+//! ([`crate::html::HtmlHost::step_text_search`], [`crate::html::HtmlHost::step_text_changes`],
+//! [`crate::html::HtmlHost::go_text_file`]), which answers once; the command waits for it a main-loop hop at a time.
+//! The wrap lives in the model too ([`crate::model::WindowLibrary::set_text_wrap`]), which the page's bridge pushes
+//! back on every change.
 
 use std::sync::mpsc::{Receiver, TryRecvError};
 use std::time::Duration;
@@ -28,7 +30,7 @@ use super::{Outcome, ToggleMode, args_of, with_id};
 use crate::Core;
 use crate::dispatch::Dispatched;
 use crate::error::ControlError;
-use crate::html::text_page::{self, TextChanges};
+use crate::html::text_page::{self, TextChanges, TextFiles};
 use crate::html::{HtmlOverlay, HtmlPageKind, HtmlSource, ReplicaContent, SearchCount, SearchStep};
 use crate::model::{OverlayPane, TextChangesFailure, TextSearchFailure, TextWrapFailure};
 use crate::pane_env::uuid_string;
@@ -42,6 +44,8 @@ const SEARCH_TEXT_WITH_STEP: &str = "session.overlay.search: text cannot be comb
 const SEARCH_EMPTY: &str = "session.overlay.search: text must not be empty";
 /// Upstream's dispatcher refusal of a `session.overlay.changes` with no `to`.
 const CHANGES_REQUEST: &str = "session.overlay.changes requires to next or prev";
+/// Upstream's dispatcher refusal of a `session.overlay.files` with no `to`.
+const FILES_REQUEST: &str = "session.overlay.files requires to, a file number or path";
 
 /// How long a step waits for the page's renderer before it counts the page as not loaded: upstream's call into the
 /// web view fails when the page goes, where a renderer here may never answer.
@@ -128,6 +132,22 @@ pub(crate) fn local_text_action(
                         core.library_mut().set_text_changes_report(stepped_page, Some(changes));
                     }
                     stepped(session, changes)
+                },
+                0,
+            ),
+            Err(error) => Dispatched::done(Err(error)),
+        },
+        TextPageAction::Files(target) => match start_files(core, session, pane, &target) {
+            Ok((jumped, answer)) => wait(
+                core,
+                answer,
+                move |core: &mut Core, files: Option<TextFiles>| {
+                    let files = files.ok_or_else(|| changes_refused(&TextChangesFailure::NoFile(target)))?;
+                    core.library_mut().set_text_files_report(jumped, Some(files.clone()));
+                    Ok(ControlResult {
+                        text: Some(format!("{} of {}: {}", files.current, files.count, files.path)),
+                        ..with_id(session)
+                    })
                 },
                 0,
             ),
@@ -275,7 +295,7 @@ pub(crate) fn begin_changes(core: &mut Core, request: &Request) -> Dispatched {
 /// A change step's answer: `N of M` for the change it reached, `no changes` when the page has none.
 fn stepped(session: Uuid, changes: TextChanges) -> Result<ControlResult, ControlError> {
     if changes.count == 0 {
-        return Err(changes_refused(TextChangesFailure::NoChanges));
+        return Err(changes_refused(&TextChangesFailure::NoChanges));
     }
     Ok(ControlResult {
         text: Some(format!("{} of {}", changes.current, changes.count)),
@@ -301,11 +321,45 @@ fn start_changes(
     pane: Option<OverlayPane>,
     forward: bool,
 ) -> Result<(Uuid, Receiver<TextChanges>), ControlError> {
-    let id = text_changes_page(core, session, pane).map_err(changes_refused)?.id;
+    let id = text_changes_page(core, session, pane)
+        .map_err(|failure| changes_refused(&failure))?
+        .id;
     let answer = core
         .html_host()
         .and_then(|host| host.step_text_changes(id, forward))
-        .ok_or_else(|| changes_refused(TextChangesFailure::NotLoaded))?;
+        .ok_or_else(|| changes_refused(&TextChangesFailure::NotLoaded))?;
+    Ok((id, answer))
+}
+
+/// `session.overlay.files` (upstream's `dispatchSessionOverlayFiles`, then `goSessionOverlayFiles`): a non-empty `to`,
+/// then the pane, before the session resolves; then the local plain diff page in the addressed slot, whose renderer
+/// jumps and answers `N of M: path`.
+pub(crate) fn begin_files(core: &mut Core, request: &Request) -> Dispatched {
+    let target = args_of(request)
+        .to
+        .clone()
+        .filter(|to| !to.is_empty())
+        .ok_or_else(|| ControlError::rejected(FILES_REQUEST));
+    let (target, (session, pane)) = match target.and_then(|target| Ok((target, addressed(core, request)?))) {
+        Ok(addressed) => addressed,
+        Err(error) => return Dispatched::done(Err(error)),
+    };
+    text_action(core, session, pane, TextPageAction::Files(target))
+}
+
+fn start_files(
+    core: &mut Core,
+    session: Uuid,
+    pane: Option<OverlayPane>,
+    target: &str,
+) -> Result<(Uuid, Receiver<Option<TextFiles>>), ControlError> {
+    let id = text_changes_page(core, session, pane)
+        .map_err(|failure| changes_refused(&failure))?
+        .id;
+    let answer = core
+        .html_host()
+        .and_then(|host| host.go_text_file(id, target))
+        .ok_or_else(|| changes_refused(&TextChangesFailure::NotLoaded))?;
     Ok((id, answer))
 }
 
@@ -331,7 +385,7 @@ fn text_changes_page(
     }
 }
 
-fn changes_refused(failure: TextChangesFailure) -> ControlError {
+fn changes_refused(failure: &TextChangesFailure) -> ControlError {
     ControlError::rejected(failure.message())
 }
 

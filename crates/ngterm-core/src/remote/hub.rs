@@ -274,6 +274,11 @@ pub const PAGE_LINKS_KIND: &str = "page.links";
 /// on the page channel. A log page and a text action go only to a presenter listing it.
 pub const PAGE_TEXT_KIND: &str = "page.text";
 
+/// The diff page file jump (upstream's `pageFilesKind`): a text page action
+/// ([`super::frames::PresentationPageAction::Files`]) an older [`PAGE_TEXT_KIND`] presenter cannot decode, and the file
+/// in view in the text state. A jump goes only to a presenter listing it.
+pub const PAGE_FILES_KIND: &str = "page.files";
+
 /// A viewer draws the [`EXPANDED`](crate::model::StatusShape::EXPANDED) shapes (upstream's `statusShapesKind`).
 /// Without this kind, the hub clears shapes outside [`ORIGINAL`](crate::model::StatusShape::ORIGINAL), except the
 /// checkmark if the viewer lists [`STATUS_CHECKMARK_KIND`]. The viewer draws its own settings shape instead.
@@ -322,7 +327,7 @@ pub const OFFER_ID_KIND: &str = "offer.id";
 /// viewer ([`PresentationHub::send_to_owner`]) is refused when its kind is listed here but missing from that viewer's
 /// hello, so an older viewer leaves that work on the origin. Published state ([`PresentationHub::publish`])
 /// goes to every viewer whatever its hello listed, as upstream's; this build's [`OPT_IN_KINDS`] are the exception.
-pub const SUPPORTED_KINDS: [&str; 42] = [
+pub const SUPPORTED_KINDS: [&str; 43] = [
     "status",
     "hud",
     "notify",
@@ -347,6 +352,7 @@ pub const SUPPORTED_KINDS: [&str; 42] = [
     COMPANION_PAGE_KIND,
     PAGE_DETACHED_KIND,
     PAGE_TEXT_KIND,
+    PAGE_FILES_KIND,
     super::status_clear::STATUS_CLEAR_KIND,
     super::attached_route::RESTART_RESPAWN_KIND,
     PANE_INPUT_KIND,
@@ -2046,6 +2052,7 @@ mod tests {
                 "companion.page",
                 "page.detached",
                 "page.text",
+                "page.files",
                 "status.clear",
                 "restart.respawn",
                 "pane.input",

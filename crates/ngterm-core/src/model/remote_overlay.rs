@@ -612,6 +612,7 @@ impl AppStore {
                 toggle: None,
                 query: None,
                 step: None,
+                file: None,
             };
             self.remote_overlay_changes
                 .push(RemoteOverlayChange::PageCommand { session, command });

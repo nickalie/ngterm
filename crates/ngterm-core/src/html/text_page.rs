@@ -115,6 +115,36 @@ pub struct TextChanges {
     pub current: usize,
 }
 
+/// A diff page's count of files and the one in view, from 1, with the path the page shows for it (upstream's
+/// `TextFiles`).
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct TextFiles {
+    pub count: usize,
+    pub current: usize,
+    pub path: String,
+}
+
+impl TextFiles {
+    /// The longest path sent between machines, in characters, which a hostile patch could make as long as the file
+    /// (upstream's `maxPath`).
+    pub const MAX_PATH: usize = 4096;
+
+    /// These files with the path cut to [`Self::MAX_PATH`] characters.
+    #[must_use]
+    pub fn bounded(self) -> Self {
+        Self {
+            path: Self::bounded_path(&self.path),
+            ..self
+        }
+    }
+
+    /// `path` cut to [`Self::MAX_PATH`] characters.
+    #[must_use]
+    pub fn bounded_path(path: &str) -> String {
+        path.chars().take(Self::MAX_PATH).collect()
+    }
+}
+
 /// The search a built page starts with (upstream's `TextPage.SearchState`): the model's query (empty with none) and its
 /// revision, and the match the page showed last, from 1 and 0 for none.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
@@ -130,7 +160,8 @@ pub struct SearchState {
 /// `load` is the document's build generation, which the renderer echoes in its ready report, so a ready report from an
 /// older document cannot release a newer one's build (a fix over upstream, whose ready report names no document).
 /// `change` is the change a rebuilt diff page reopens on, from 1 (upstream's `change`); `wrap` opens the page with its
-/// long lines wrapped (upstream's `wrap`).
+/// long lines wrapped (upstream's `wrap`). `entered` keeps `change` as the step's origin, a file jump having entered
+/// it, and `file` is the file the page keeps shown, from 1 (upstream's `entered` and `file`).
 #[derive(Debug, Clone, Copy, Default, PartialEq)]
 pub struct PageState<'a> {
     pub log: Option<&'a TextLogState>,
@@ -138,6 +169,8 @@ pub struct PageState<'a> {
     pub load: Option<u64>,
     pub search: Option<&'a SearchState>,
     pub change: Option<usize>,
+    pub entered: bool,
+    pub file: Option<usize>,
     pub wrap: bool,
 }
 
@@ -286,6 +319,199 @@ pub fn diff_languages(text: &str) -> BTreeMap<String, String> {
     found
 }
 
+/// One file of a patch (upstream's `DiffSection`): the 0-based line its header starts on and the path it shows. The
+/// fields are in sorted order, as upstream's encoder writes them.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+pub struct DiffSection {
+    pub line: usize,
+    pub path: String,
+}
+
+/// A patch's files in patch order, each at the line its header starts on (upstream's `diffSections`). A section opens
+/// at a `diff ` row, or at a `--- ` row directly followed by `+++ ` outside a `diff ` header, so rename, mode and
+/// binary sections count. Rows inside a hunk are never headers. A CR ends a line too, as the HTML parser makes it one.
+#[must_use]
+pub fn diff_sections(text: &str) -> Vec<DiffSection> {
+    let text = text.replace("\r\n", "\n").replace('\r', "\n");
+    let rows: Vec<_> = text.split('\n').map(stripping_escapes).collect();
+    let mut sections: Vec<DiffSection> = Vec::new();
+    // the `diff --git` section still waiting for its `---` row, and whether its paths carry `a/` and `b/`
+    let mut open: Option<(usize, bool)> = None;
+    let (mut old, mut added) = (0_i64, 0_i64);
+    let mut index = 0;
+    while index < rows.len() {
+        let row = &rows[index];
+        let line = index;
+        index += 1;
+        if old > 0 || added > 0 {
+            if row.starts_with('\\') {
+                continue;
+            }
+            if !row.starts_with('+') {
+                old -= 1;
+            }
+            if !row.starts_with('-') {
+                added -= 1;
+            }
+            if old <= 0 && added <= 0 {
+                (old, added) = (0, 0);
+            }
+            continue;
+        }
+        if let Some(rest) = row.strip_prefix("diff --git ") {
+            let (from, to) = git_paths(rest);
+            let prefixed = from.starts_with("a/") && to.starts_with("b/");
+            let path = if prefixed { to[2..].to_owned() } else { to };
+            sections.push(DiffSection { line, path });
+            open = Some((sections.len() - 1, prefixed));
+            continue;
+        }
+        if row.starts_with("diff ") {
+            open = None;
+            continue;
+        }
+        if row.starts_with("--- ") && rows.get(index).is_some_and(|next| next.starts_with("+++ ")) {
+            let (from, to) = (header_path(row), header_path(&rows[index]));
+            let mut path = if to == "/dev/null" { from } else { to };
+            match open {
+                Some((at, prefixed)) => {
+                    if prefixed && (path.starts_with("a/") || path.starts_with("b/")) {
+                        path.drain(..2);
+                    }
+                    sections[at].path = path;
+                }
+                None => sections.push(DiffSection { line, path }),
+            }
+            open = None;
+            index += 1;
+            continue;
+        }
+        if let Some(counts) = hunk_counts(row) {
+            (old, added) = counts;
+        }
+    }
+    sections
+}
+
+/// A hunk header's old and new line counts, each 1 when the header leaves it out (upstream's `hunkCounts`).
+fn hunk_counts(row: &str) -> Option<(i64, i64)> {
+    let rest = row.strip_prefix("@@ -")?;
+    let (old, rest) = range_count(rest)?;
+    let (added, rest) = range_count(rest.strip_prefix(" +")?)?;
+    rest.starts_with(" @@").then_some((old, added))
+}
+
+/// One `start[,count]` of a hunk header and what follows it; a count too large for `i64` reads as none, as Swift's
+/// `Int(_:)` does.
+fn range_count(text: &str) -> Option<(i64, &str)> {
+    let digits = |text: &str| text.find(|c: char| !c.is_ascii_digit()).unwrap_or(text.len());
+    let start = digits(text);
+    if start == 0 {
+        return None;
+    }
+    let rest = &text[start..];
+    let Some(counted) = rest.strip_prefix(',') else {
+        return Some((1, rest));
+    };
+    let end = digits(counted);
+    if end == 0 {
+        return None;
+    }
+    Some((counted[..end].parse().unwrap_or(1), &counted[end..]))
+}
+
+/// A `---` or `+++` row's path, unquoted, without the timestamp a plain `diff -u` adds after a tab (upstream's
+/// `headerPath`).
+fn header_path(row: &str) -> String {
+    let path = row[4..].split('\t').next().unwrap_or_default();
+    if path.starts_with('"') {
+        unquoted(path).0
+    } else {
+        path.to_owned()
+    }
+}
+
+/// A `diff --git` row's two paths, each quoted or not on its own (upstream's `gitPaths`). Unquoted paths may hold
+/// spaces, so an even split whose halves name the same file, `a/` and `b/` aside, wins, then the last ` b/`, then the
+/// first space.
+fn git_paths(rest: &str) -> (String, String) {
+    if rest.starts_with('"') {
+        let (from, end) = unquoted(rest);
+        let tail = rest[end..].trim_start_matches(' ');
+        let to = if tail.starts_with('"') {
+            unquoted(tail).0
+        } else {
+            tail.to_owned()
+        };
+        return (from, to);
+    }
+    if let Some(quote) = rest.rfind(" \"") {
+        return (rest[..quote].to_owned(), unquoted(&rest[quote + 1..]).0);
+    }
+    let chars: Vec<char> = rest.chars().collect();
+    let half = chars.len() / 2;
+    if chars.len() % 2 == 1 && chars[half] == ' ' {
+        let from: String = chars[..half].iter().collect();
+        let to: String = chars[half + 1..].iter().collect();
+        let prefixed = from.starts_with("a/") && to.starts_with("b/");
+        if from == to || (prefixed && from[2..] == to[2..]) {
+            return (from, to);
+        }
+    }
+    if rest.starts_with("a/")
+        && let Some(split) = rest.rfind(" b/")
+    {
+        return (rest[..split].to_owned(), rest[split + 1..].to_owned());
+    }
+    match rest.split_once(' ') {
+        Some((from, to)) => (from.to_owned(), to.to_owned()),
+        None => (rest.to_owned(), rest.to_owned()),
+    }
+}
+
+/// The C-style quoted path git writes for unusual names, whose octal escapes are UTF-8 bytes, decoded, and the byte
+/// offset where the closing quote ends (upstream's `unquoted`).
+fn unquoted(quoted: &str) -> (String, usize) {
+    let mut bytes: Vec<u8> = Vec::new();
+    let mut chars = quoted.char_indices().skip(1).peekable();
+    while let Some((at, char)) = chars.next() {
+        if char == '"' {
+            return (String::from_utf8_lossy(&bytes).into_owned(), at + 1);
+        }
+        let ('\\', Some(&(_, escaped))) = (char, chars.peek()) else {
+            bytes.extend_from_slice(char.encode_utf8(&mut [0; 4]).as_bytes());
+            continue;
+        };
+        chars.next();
+        let octal: String = std::iter::once(escaped)
+            .chain(chars.clone().take(2).map(|(_, digit)| digit))
+            .collect();
+        if octal.chars().count() == 3
+            && octal.chars().all(|digit| ('0'..='7').contains(&digit))
+            && let Ok(byte) = u8::from_str_radix(&octal, 8)
+        {
+            bytes.push(byte);
+            chars.nth(1);
+            continue;
+        }
+        let named = match escaped {
+            'n' => Some(0x0A),
+            't' => Some(0x09),
+            'r' => Some(0x0D),
+            'a' => Some(0x07),
+            'b' => Some(0x08),
+            'f' => Some(0x0C),
+            'v' => Some(0x0B),
+            _ => None,
+        };
+        match named {
+            Some(byte) => bytes.push(byte),
+            None => bytes.extend_from_slice(escaped.encode_utf8(&mut [0; 4]).as_bytes()),
+        }
+    }
+    (String::from_utf8_lossy(&bytes).into_owned(), quoted.len())
+}
+
 /// Whether a plain click on `path` opens it as a log page, following its end (upstream's `isLog`): a `.log` or `.out`
 /// file, in any case.
 #[must_use]
@@ -307,30 +533,19 @@ pub fn validate(data: Vec<u8>) -> Option<String> {
 /// [`MAX_HIGHLIGHT_BYTES`], so the renderer shows that text plain. The policy loads nothing at all. The holder is a
 /// `div`: the parser drops a newline right after `<pre>`, which would shift every line number. A log page (`state.log`
 /// set) carries its follow state and report flags instead of a line, and the renderer draws no gutter; a finite
-/// `state.anchor` is the scroll offset the rebuilt page reopens at, and `state.load` the build generation the renderer's
-/// ready report echoes. A search carries its revision, and with a query the escaped query and the match shown.
-/// A plain page of a diff is marked `data-diff` whatever its size, so change navigation outlives the highlighting
-/// limit, with `state.change` as the change it reopens on; under the limit it also carries [`diff_languages`] as JSON
-/// (`data-files`), so each file's lines are highlighted in that file's language. A wrapped page is marked `data-wrap`.
+/// `state.anchor` is the scroll offset the rebuilt page reopens at, and `state.load` the build generation the
+/// renderer's ready report echoes. A search carries its revision, and with a query the escaped query and the match
+/// shown. A plain page of a diff is marked `data-diff` whatever its size, so change navigation outlives the
+/// highlighting limit, with `state.change` as the change it reopens on, `state.entered` and `state.file` as the step's
+/// origin and the file it keeps shown, and its files ([`diff_sections`]) as JSON (`data-sections`) at any size; under
+/// the limit it also carries [`diff_languages`] as JSON (`data-files`), so each file's lines are highlighted in that
+/// file's language. A wrapped page is marked `data-wrap`.
 #[must_use]
 pub fn html(text: &str, language: Option<&str>, line: Option<i64>, style: &str, state: &PageState) -> String {
     let mut attributes = String::new();
     let highlighted = text.len() <= MAX_HIGHLIGHT_BYTES;
     if state.log.is_none() && language == Some(DIFF_LANGUAGE) {
-        attributes.push_str(" data-diff");
-        if let Some(change) = state.change.filter(|change| *change > 0) {
-            let _ = write!(attributes, " data-change=\"{change}\"");
-        }
-        let files = if highlighted {
-            diff_languages(text)
-        } else {
-            BTreeMap::new()
-        };
-        if !files.is_empty()
-            && let Ok(json) = serde_json::to_string(&files)
-        {
-            let _ = write!(attributes, " data-files=\"{}\"", escaped(&json));
-        }
+        attributes.push_str(&diff_attributes(text, state, highlighted));
     }
     if let Some(search) = state.search {
         let _ = write!(attributes, " data-revision=\"{}\"", search.revision);
@@ -377,6 +592,38 @@ pub fn html(text: &str, language: Option<&str>, line: Option<i64>, style: &str, 
          <main id=\"ngterm-page\"></main></body></html>",
         escaped(text)
     )
+}
+
+/// A plain diff page's marks: `data-diff`, the change it reopens on, the step's origin and kept file, its files'
+/// languages under the highlighting limit and its files at any size.
+fn diff_attributes(text: &str, state: &PageState, highlighted: bool) -> String {
+    let mut attributes = String::from(" data-diff");
+    if let Some(change) = state.change.filter(|change| *change > 0) {
+        let _ = write!(attributes, " data-change=\"{change}\"");
+    }
+    if state.entered {
+        attributes.push_str(" data-entered");
+    }
+    if let Some(file) = state.file.filter(|file| *file > 0) {
+        let _ = write!(attributes, " data-file=\"{file}\"");
+    }
+    let files = if highlighted {
+        diff_languages(text)
+    } else {
+        BTreeMap::new()
+    };
+    if !files.is_empty()
+        && let Ok(json) = serde_json::to_string(&files)
+    {
+        let _ = write!(attributes, " data-files=\"{}\"", escaped(&json));
+    }
+    let sections = diff_sections(text);
+    if !sections.is_empty()
+        && let Ok(json) = serde_json::to_string(&sections)
+    {
+        let _ = write!(attributes, " data-sections=\"{}\"", escaped(&json));
+    }
+    attributes
 }
 
 /// `anchor` as Swift's `Double` description spells it, which the renderer parses back: a whole number keeps its `.0`.

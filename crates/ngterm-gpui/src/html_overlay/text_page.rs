@@ -15,7 +15,10 @@
 //! held during that build: the search, the wrap, and a log page's follow state. `text.js` posts `{following, top}`
 //! after a user scroll of a log page, `{search}` for a query typed into its field, `{report}` for the matches it
 //! counted, `{wrap}` when its own toggle changed the wrap, which goes to the model, and, on a diff page, `{changes}`
-//! with its count and current change, which a rebuild from the same text reopens on. The
+//! with its count and current change, which a rebuild from the same text reopens on, and `{files}` with its file count
+//! and the file in view, which goes to the model (#997). A rebuild of a shown page reads the page's place first
+//! (`ngtermTextNavigation`): its scroll offset, and, kept only when the text is not read again, whether a picked
+//! change is still the step's origin and the file a pick or step keeps shown. The
 //! model's follow state reaches the follower on every apply ([`TextPage::apply`]), where a pause drops the reads in
 //! flight and a resume ticks at once; a moved search revision is pushed to the renderer, marked typed when the page's
 //! own field made it, so the echo never overwrites later typing; a model wrap that differs from the page's goes to the
@@ -35,9 +38,9 @@ use std::rc::{Rc, Weak};
 use gpui_kit::{App, AppContext as _, AsyncApp, Task};
 use ngterm_app::documents::FileStamp;
 use ngterm_app::log_follower::{LogFollower, LogRead, LogSink, ReadResult, Reader, Update};
-use ngterm_core::html::text_page::{self as core_text, PageState, SearchState, TextChanges, TextLogReport};
+use ngterm_core::html::text_page::{self as core_text, PageState, SearchState, TextChanges, TextFiles, TextLogReport};
 use ngterm_core::html::{
-    ChangesAnswer, HtmlOverlay, HtmlSource, ReplicaContent, SearchAnswer, SearchCount, SearchStep, errors,
+    ChangesAnswer, FilesAnswer, HtmlOverlay, HtmlSource, ReplicaContent, SearchAnswer, SearchCount, SearchStep, errors,
 };
 use ngterm_core::remote::page_channel::ChannelFailure;
 use serde_json::{Value, json};
@@ -49,8 +52,9 @@ use crate::state::{AppState, Poster, post};
 /// renderer's world.
 pub(super) const HANDLER: &str = "ngtermTextPage";
 
-/// Reads where a shown page is scrolled, so its rebuild reopens there.
-const SCROLL_TOP: &str = "document.scrollingElement.scrollTop";
+/// Reads where a shown page is scrolled, with a diff page's step origin and kept file, so its rebuild reopens there
+/// (upstream's `navigation`).
+const NAVIGATION: &str = "ngtermTextNavigation()";
 
 /// Moves the keyboard into the renderer's own search field.
 const FOCUS_SEARCH: &str = "ngtermTextFocusSearch()";
@@ -87,6 +91,8 @@ pub(super) enum Message {
     },
     /// A diff page's count of changes and the one it is on.
     Changes(TextChanges),
+    /// A diff page's count of files and the one in view.
+    Files(TextFiles),
     /// The page's own toggle wrapped its long lines or unwrapped them.
     Wrap(bool),
 }
@@ -108,6 +114,9 @@ impl Message {
         }
         if let Some(changes) = body.get("changes") {
             return changes_of(changes).map(Self::Changes);
+        }
+        if let Some(files) = body.get("files") {
+            return files_of(files).map(Self::Files);
         }
         if let Some(wrap) = body.get("wrap").and_then(Value::as_bool) {
             return Some(Self::Wrap(wrap));
@@ -211,6 +220,51 @@ fn changes_of(value: &Value) -> Option<TextChanges> {
     })
 }
 
+/// The renderer's file jump (upstream's `agtermTextFileGo`), which answers the file it reached.
+fn file_go_call(target: &str) -> String {
+    call_of("ngtermTextFileGo", &[json!(target)])
+}
+
+/// A diff page's `{count, current, path}`; `None` for a page with no files, which reports none (upstream's `files`).
+fn files_of(value: &Value) -> Option<TextFiles> {
+    let number = |name: &str| {
+        value
+            .get(name)
+            .and_then(Value::as_u64)
+            .and_then(|value| usize::try_from(value).ok())
+    };
+    Some(TextFiles {
+        count: number("count").filter(|count| *count > 0)?,
+        current: number("current")?,
+        path: value.get("path")?.as_str()?.to_owned(),
+    })
+}
+
+/// Where a shown page was before its rebuild (upstream's `navigation`): its scroll offset, whether a picked change is
+/// still the step's origin there, and the file a pick or step keeps shown, from 1 and 0 for none.
+#[derive(Debug, Clone, Copy, Default, PartialEq)]
+struct Place {
+    top: f64,
+    entered: bool,
+    file: usize,
+}
+
+impl Place {
+    /// The place `ngtermTextNavigation` answered; `None` without a scroll offset.
+    fn of(answer: &str) -> Option<Self> {
+        let value: Value = serde_json::from_str(answer).ok()?;
+        Some(Self {
+            top: value.get("top")?.as_f64()?,
+            entered: value.get("entered").and_then(Value::as_bool).unwrap_or(false),
+            file: value
+                .get("file")
+                .and_then(Value::as_u64)
+                .and_then(|file| usize::try_from(file).ok())
+                .unwrap_or(0),
+        })
+    }
+}
+
 /// `function(arguments…)`, each argument as JSON, so a text stays data.
 fn call_of(function: &str, arguments: &[Value]) -> String {
     let arguments: Vec<String> = arguments.iter().map(Value::to_string).collect();
@@ -260,6 +314,12 @@ pub(super) fn step(page: Uuid, step: &SearchStep) -> Option<SearchAnswer> {
 /// its renderer is not up to take it.
 pub(super) fn step_changes(page: Uuid, forward: bool) -> Option<ChangesAnswer> {
     bridge(page)?.step_changes(forward)
+}
+
+/// Moves diff page `page` to its file `target` once (the core's `HtmlHost::go_text_file`); `None` while its renderer is
+/// not up to take it.
+pub(super) fn go_file(page: Uuid, target: &str) -> Option<FilesAnswer> {
+    bridge(page)?.go_file(target)
 }
 
 /// Moves the keyboard into text page `page`'s own search field (upstream's `focusSearch`), one of this machine's own or
@@ -356,6 +416,9 @@ struct Static {
     load: Cell<u64>,
     /// From a build until its renderer reports ready; the ready report delivers the latest search and the wrap.
     pending: Cell<bool>,
+    /// From a build until `text.js` itself reports ready, ahead of the wrapper's report: the reports it held while it
+    /// set up follow that report at once, and the page being replaced can still report its scroll before it.
+    replacing: Cell<bool>,
     /// A diff page's current change as it last reported it, from 1 and 0 for none: a rebuild from the same text reopens
     /// on it, and a fresh read starts over.
     change: Cell<usize>,
@@ -467,6 +530,7 @@ impl TextPage {
         let load = self.page.load.get().wrapping_add(1);
         self.page.load.set(load);
         self.page.pending.set(true);
+        self.page.replacing.set(true);
         let shown = self.page.text.borrow().is_some();
         let read = (fresh || !shown).then(|| self.path.clone());
         if read.is_some() {
@@ -475,6 +539,7 @@ impl TextPage {
             let id = self.id;
             post(&self.poster, move |state: &mut AppState| {
                 state.core.set_text_changes_report(id, None);
+                state.core.set_text_files_report(id, None);
             });
         }
         let (id, reads) = (self.id, self.reads.clone());
@@ -483,15 +548,20 @@ impl TextPage {
             let read = read.map(|path| reads.text_in_place(id, &path));
             return self.build(load, read, None);
         };
-        let top = shown
-            .then(|| self.channel.upgrade()?.call(SCROLL_TOP.to_owned()))
+        let place = shown
+            .then(|| self.channel.upgrade()?.call(NAVIGATION.to_owned()))
             .flatten();
         let me = self.me.clone();
         app.spawn(async move |cx: &mut AsyncApp| {
-            let top = match top {
+            let place = match place {
                 Some(answer) => answer.recv().await.ok().and_then(Result::ok).flatten(),
                 None => None,
             };
+            let mut place = place.as_deref().and_then(Place::of);
+            if fresh && let Some(place) = place.as_mut() {
+                // a pick or step on other text means nothing to the new one
+                (place.entered, place.file) = (false, 0);
+            }
             let read = match read {
                 Some(path) => {
                     let reading = reads.clone();
@@ -501,14 +571,14 @@ impl TextPage {
                 None => None,
             };
             if let Some(page) = me.upgrade() {
-                page.build(load, read, top.and_then(|top| top.parse().ok()));
+                page.build(load, read, place);
             }
         })
         .detach();
     }
 
     /// Shows build `load`'s document, unless a newer build or the page's close overtook it.
-    fn build(&self, load: u64, read: Option<Result<String, String>>, anchor: Option<f64>) {
+    fn build(&self, load: u64, read: Option<Result<String, String>>, place: Option<Place>) {
         if load != self.page.load.get() {
             return;
         }
@@ -525,10 +595,12 @@ impl TextPage {
         let Some(text) = text.as_deref() else { return };
         let search = self.search.borrow();
         let state = PageState {
-            anchor,
+            anchor: place.map(|place| place.top),
             load: Some(load),
             search: Some(&search),
             change: Some(self.page.change.get()),
+            entered: place.is_some_and(|place| place.entered),
+            file: place.map(|place| place.file),
             wrap: self.wrap.get(),
             ..PageState::default()
         };
@@ -598,9 +670,11 @@ impl TextPage {
                 });
             }
             Some(Message::Changes(changes)) => self.changes(changes),
+            Some(Message::Files(files)) => self.files_report(files),
             Some(Message::Wrap(wrap)) => self.wrapped(wrap),
             // `text.js`'s own ready report names no build: the wrapper's next one does
-            Some(Message::Ready { load: None }) | None => {}
+            Some(Message::Ready { load: None }) => self.page.replacing.set(false),
+            None => {}
         }
     }
 
@@ -722,6 +796,41 @@ impl TextPage {
         post(&self.poster, move |state: &mut AppState| {
             state.core.set_text_changes_report(id, Some(changes));
         });
+    }
+
+    /// A diff page's file in view goes to the model; the page being replaced can still report its scroll, so a report
+    /// before the new renderer's own ready report is dropped (upstream's `filesReport`).
+    fn files_report(&self, files: TextFiles) {
+        if self.page.replacing.get() {
+            return;
+        }
+        let id = self.id;
+        post(&self.poster, move |state: &mut AppState| {
+            state.core.set_text_files_report(id, Some(files));
+        });
+    }
+
+    /// Moves a diff page to one of its files (upstream's `goFile`): the renderer answers the file it reached, `None`
+    /// for no such file; `None` while a document build waits for its renderer. The model takes the file before the
+    /// answer reaches the caller.
+    fn go_file(&self, target: &str) -> Option<FilesAnswer> {
+        if self.document_pending() {
+            return None;
+        }
+        let answer = self.channel.upgrade()?.call(file_go_call(target))?;
+        let app = app()?;
+        let (sender, reached) = std::sync::mpsc::channel();
+        app.spawn(async move |_: &mut AsyncApp| {
+            let value = answer.recv().await.ok().and_then(Result::ok).flatten();
+            let Some(value) = value.and_then(|value| serde_json::from_str::<Value>(&value).ok()) else {
+                return;
+            };
+            if value.is_object() {
+                let _ = sender.send(files_of(&value));
+            }
+        })
+        .detach();
+        Some(reached)
     }
 
     /// Steps a diff page to its next or previous change (upstream's `stepChange`): the renderer answers its count and
@@ -1293,10 +1402,12 @@ mod tests {
         assert_eq!(channel.take_calls(), [r#"ngtermTextSearchStep(true,"o",1)"#]);
 
         std::fs::remove_file(&path).unwrap();
-        channel.answer.replace(Some("120".to_owned()));
+        channel
+            .answer
+            .replace(Some(r#"{"top":120,"entered":false,"file":0}"#.to_owned()));
         page.load_document(false);
         cx.run_until_parked();
-        assert_eq!(channel.take_calls(), [SCROLL_TOP]);
+        assert_eq!(channel.take_calls(), [NAVIGATION]);
         let rebuilt = channel.last_document();
         assert!(
             rebuilt.contains(
@@ -1393,5 +1504,132 @@ mod tests {
         let unanswered = step_changes(overlay.id, true).expect("taken");
         cx.run_until_parked();
         assert!(unanswered.try_recv().is_err(), "no count, no answer");
+    }
+
+    // MARK: - a diff page's files
+
+    const FILES_DIFF: &str = "diff --git a/a.go b/a.go\n--- a/a.go\n+++ b/a.go\n@@ -1 +1 @@\n-a\n+b\n\
+                              diff --git a/b.go b/b.go\n--- a/b.go\n+++ b/b.go\n@@ -1 +1 @@\n-c\n+d\n";
+
+    /// Upstream's `PageHandler` files arm and `files`: a report names a count, the file in view and its path; a page
+    /// with no files reports none.
+    #[test]
+    fn a_files_report_carries_the_file_in_view() {
+        assert_eq!(
+            Message::parse(r#"{"files":{"count":4,"current":2,"path":"b.go"}}"#),
+            Some(Message::Files(TextFiles {
+                count: 4,
+                current: 2,
+                path: "b.go".to_owned(),
+            }))
+        );
+        for body in [
+            r#"{"files":{"count":0,"current":0,"path":""}}"#,
+            r#"{"files":{"count":2,"current":1}}"#,
+        ] {
+            assert_eq!(Message::parse(body), None, "{body}");
+        }
+        assert_eq!(file_go_call("say \"hi\""), r#"ngtermTextFileGo("say \"hi\"")"#);
+    }
+
+    /// Upstream's `navigation`: the place a rebuild reopens at, which needs a scroll offset.
+    #[test]
+    fn a_place_needs_its_scroll_offset() {
+        assert_eq!(
+            Place::of(r#"{"top":40.5,"entered":true,"file":2,"line":7}"#),
+            Some(Place {
+                top: 40.5,
+                entered: true,
+                file: 2
+            })
+        );
+        assert_eq!(
+            Place::of(r#"{"top":3}"#),
+            Some(Place {
+                top: 3.0,
+                ..Place::default()
+            })
+        );
+        for answer in ["120", r#"{"entered":true}"#, "null"] {
+            assert_eq!(Place::of(answer), None, "{answer}");
+        }
+    }
+
+    /// Upstream's `goFile`, on the app's executor: refused while a build waits; once the renderer is up, a jump answers
+    /// the file it reached, no file for a target the page lacks, and nothing when the page gives no answer.
+    #[gpui_kit::test]
+    fn a_file_jump_answers_the_file_reached(cx: &mut gpui_kit::TestAppContext) {
+        cx.update(|cx| init(cx));
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("two.diff");
+        std::fs::write(&path, FILES_DIFF).unwrap();
+        let (overlay, channel, page) = static_page(&path, "", 0);
+        page.load_document(true);
+        cx.run_until_parked();
+        assert!(
+            channel.last_document().contains(
+                "data-sections=\"[{&quot;line&quot;:0,&quot;path&quot;:&quot;a.go&quot;},\
+                 {&quot;line&quot;:6,&quot;path&quot;:&quot;b.go&quot;}]\""
+            ),
+            "{}",
+            channel.last_document()
+        );
+        assert!(go_file(overlay.id, "2").is_none(), "the build waits for its renderer");
+        page.message(&ready(&channel.last_document()));
+        channel.take_calls();
+        channel
+            .answer
+            .replace(Some(r#"{"count":2,"current":2,"path":"b.go"}"#.to_owned()));
+        let reached = go_file(overlay.id, "b.go").expect("a ready renderer takes the jump");
+        cx.run_until_parked();
+        assert_eq!(
+            reached.try_recv(),
+            Ok(Some(TextFiles {
+                count: 2,
+                current: 2,
+                path: "b.go".to_owned(),
+            }))
+        );
+        assert_eq!(channel.take_calls(), [r#"ngtermTextFileGo("b.go")"#]);
+        channel.answer.replace(Some(r#"{"count":0,"current":0}"#.to_owned()));
+        let missing = go_file(overlay.id, "9").expect("taken");
+        cx.run_until_parked();
+        assert_eq!(missing.try_recv(), Ok(None), "no such file");
+        channel.answer.replace(Some("null".to_owned()));
+        let unanswered = go_file(overlay.id, "1").expect("taken");
+        cx.run_until_parked();
+        assert!(unanswered.try_recv().is_err(), "no answer, the page is not loaded");
+    }
+
+    /// Upstream's `loadDocument` with `navigation`: a rebuild from the kept text keeps the step's origin and the file a
+    /// jump showed, and a fresh read keeps only the scroll offset, as a pick on other text means nothing to the new
+    /// one.
+    #[gpui_kit::test]
+    fn a_rebuild_keeps_the_file_shown_until_a_fresh_read(cx: &mut gpui_kit::TestAppContext) {
+        cx.update(|cx| init(cx));
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("two.patch");
+        std::fs::write(&path, FILES_DIFF).unwrap();
+        let (_, channel, page) = static_page(&path, "", 0);
+        page.load_document(true);
+        cx.run_until_parked();
+        assert!(!channel.last_document().contains("data-file="));
+        channel
+            .answer
+            .replace(Some(r#"{"top":40,"entered":true,"file":2}"#.to_owned()));
+        page.load_document(false);
+        cx.run_until_parked();
+        let kept = channel.last_document();
+        assert!(kept.contains(" data-diff data-entered data-file=\"2\""), "{kept}");
+        assert!(kept.contains(" data-anchor=\"40.0\""), "{kept}");
+        page.load_document(true);
+        cx.run_until_parked();
+        let fresh = channel.last_document();
+        assert!(
+            !fresh.contains("data-entered") && !fresh.contains("data-file="),
+            "{fresh}"
+        );
+        assert!(fresh.contains(" data-anchor=\"40.0\""), "{fresh}");
+        assert_eq!(channel.take_calls(), [NAVIGATION, NAVIGATION]);
     }
 }

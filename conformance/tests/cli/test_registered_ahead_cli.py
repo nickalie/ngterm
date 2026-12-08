@@ -14,7 +14,6 @@ LEVEL = "0.43.0"
 
 LEAVES = [
     "session undo",
-    "session overlay files",
     "session overlay expand",
     "update check",
     "paste receive",
@@ -79,8 +78,6 @@ def test_help_lists_the_v045_subcommands_and_options(cli):
 @pytest.mark.parametrize(
     ("argv", "command", "stdin"),
     [
-        pytest.param(["session", "overlay", "files", "--go", "1", "--target", "SESSION"], "session.overlay.files",
-                     None, id="overlay-files"),
         pytest.param(["session", "overlay", "expand", "on", "--target", "SESSION"], "session.overlay.expand", None,
                      id="overlay-expand"),
         pytest.param(["update", "check"], "update.check", None, id="update-check"),

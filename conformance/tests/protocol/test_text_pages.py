@@ -1,7 +1,7 @@
 """Text pages (`session.overlay.open` with `textFile`) and what control does to them: a log page follows its file or
-pauses (`session.overlay.follow`), a text page searches (`session.overlay.search`), and a diff page steps between its
-changes (`session.overlay.changes`), and any of them wraps its long lines (`session.overlay.wrap`). Each reads back
-under the page's `htmlOverlays[].text` node."""
+pauses (`session.overlay.follow`), a text page searches (`session.overlay.search`), a diff page steps between its
+changes (`session.overlay.changes`) and jumps between its files (`session.overlay.files`), and any of them wraps its
+long lines (`session.overlay.wrap`). Each reads back under the page's `htmlOverlays[].text` node."""
 
 import time
 
@@ -433,6 +433,76 @@ def test_overlay_changes_refusals(ctl):
         _open_text(ctl, sid, _file(ctl, "empty.diff", "nothing changed here\n"))
         _text(ctl, sid)
         assert_error(_once_loaded(ctl, "session.overlay.changes", sid, to="next"), "no changes")
+    finally:
+        ctl.request("session.close", sid)
+
+
+# -- session.overlay.files
+
+
+def _section(name, lines, changes):
+    """One file of a git patch with `lines` lines, `changes` naming the lines changed."""
+    rows = [f"diff --git a/{name} b/{name}", f"--- a/{name}", f"+++ b/{name}", f"@@ -1,{lines} +1,{lines} @@"]
+    for i in range(lines):
+        rows += [f"-old {i}", f"+new {i}"] if i in changes else [f" line {i}"]
+    return rows
+
+
+# three files, long enough that each header needs a scroll, holding four changes: one in a.go, two in b.go, one in c.go
+FILES_DIFF = "\n".join(_section("a.go", 60, [2]) + _section("b.go", 60, [20, 40]) + _section("c.go", 60, [3])) + "\n"
+
+
+@pytest.mark.since("0.43.0")
+@pytest.mark.covers("session.overlay.files", "session.overlay.changes", "field:tree.session.htmlOverlays")
+def test_a_diff_page_jumps_between_its_files(ctl):
+    path = _file(ctl, "files.diff", FILES_DIFF)
+    sid = _new(ctl)
+    try:
+        _open_text(ctl, sid, path)
+        # the page reports the file in view before any jump
+        assert _text(ctl, sid, lambda text: "files" in text)["files"] == {"count": 3, "current": 1, "path": "a.go"}
+        jump = assert_ok(_once_loaded(ctl, "session.overlay.files", sid, to="3"))
+        assert jump == {"id": sid, "text": "3 of 3: c.go"}
+        # the model takes the file before the answer
+        [page] = find_session(ctl.tree(), sid)["htmlOverlays"]
+        assert page["text"]["files"] == {"count": 3, "current": 3, "path": "c.go"}
+        # by its path; the jump makes the file's first change current, so a step goes on from there
+        jump = assert_ok(ctl.request("session.overlay.files", sid, to="b.go"))
+        assert jump == {"id": sid, "text": "2 of 3: b.go"}
+        _text(ctl, sid, lambda text: text.get("changes") == {"count": 4, "current": 2})
+        assert assert_ok(ctl.request("session.overlay.changes", sid, to="next")) == {"id": sid, "text": "3 of 4"}
+        assert assert_ok(ctl.request("session.overlay.changes", sid, to="next")) == {"id": sid, "text": "4 of 4"}
+        # a step shows the file holding the change it reached
+        _text(ctl, sid, lambda text: text["files"] == {"count": 3, "current": 3, "path": "c.go"})
+    finally:
+        ctl.request("session.close", sid)
+
+
+@pytest.mark.since("0.43.0")
+@pytest.mark.covers("session.overlay.files")
+def test_overlay_files_refusals(ctl):
+    # the file is checked before anything is looked up
+    for args in ({}, {"to": ""}):
+        assert_error(ctl.request("session.overlay.files", UNKNOWN, **args),
+                     "session.overlay.files requires to, a file number or path")
+    assert_error(ctl.request("session.overlay.files", UNKNOWN, to="1", pane="middle"),
+                 "session.overlay: --pane must be left or right")
+    sid = _new(ctl)
+    try:
+        assert_error(ctl.request("session.overlay.files", sid, to="1"), "no overlay")
+        _open_text(ctl, sid, _file(ctl, "plain.txt", FILES_DIFF))
+        _text(ctl, sid)
+        assert_error(ctl.request("session.overlay.files", sid, to="1"), "no diff page")
+        assert_ok(ctl.request("session.overlay.close", sid))
+        _open_text(ctl, sid, _file(ctl, "files.patch", FILES_DIFF))
+        _text(ctl, sid, lambda text: "files" in text)
+        for missing in ("4", "0", "x.go", "b/b.go"):
+            assert_error(_once_loaded(ctl, "session.overlay.files", sid, to=missing), f"no file {missing}")
+        assert_ok(ctl.request("session.overlay.close", sid))
+        # hunks with no file header name no file
+        _open_text(ctl, sid, _file(ctl, "bare.diff", DIFF.split("\n", 2)[2]))
+        assert_absent(_text(ctl, sid, lambda text: "changes" in text), "files")
+        assert_error(_once_loaded(ctl, "session.overlay.files", sid, to="1"), "no file 1")
     finally:
         ctl.request("session.close", sid)
 

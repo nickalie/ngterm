@@ -5,7 +5,7 @@
 use serde_json::{Value, json};
 
 use super::*;
-use crate::html::text_page::{MAX_QUERY, TextChanges, TextLog, TextLogReport};
+use crate::html::text_page::{MAX_QUERY, TextChanges, TextFiles, TextLog, TextLogReport};
 
 fn wire(body: &Body) -> Value {
     let mut line = encode(&PresentationFrame {
@@ -31,6 +31,7 @@ fn command(action: PresentationPageAction) -> PresentationPageCommand {
         toggle: None,
         query: None,
         step: None,
+        file: None,
     }
 }
 
@@ -49,6 +50,11 @@ fn state() -> PresentationTextState {
         current: Some(1),
         wrap: true,
         changes: Some(TextChanges { count: 4, current: 2 }),
+        files: Some(TextFiles {
+            count: 4,
+            current: 2,
+            path: "src/b.go".to_owned(),
+        }),
     }
 }
 
@@ -80,12 +86,24 @@ fn text_actions_carry_their_toggle_query_and_step() {
         ..command(PresentationPageAction::Wrap)
     }));
     assert_eq!(wrap["page"]["toggle"], "off");
+    let files = PresentationPageCommand {
+        file: Some("src/b.go".to_owned()),
+        ..command(PresentationPageAction::Files)
+    };
+    assert_eq!(
+        wire(&Body::PageCommand(files.clone()))["page"],
+        json!({"page": "p1", "seq": 4, "action": "files", "file": "src/b.go"})
+    );
+    let line =
+        br#"{"kind":"page.command","gen":1,"rev":62,"page":{"page":"p1","seq":4,"action":"files","file":"src/b.go"}}"#;
+    assert_eq!(decode(line).unwrap().body, Body::PageCommand(files));
     assert!(
         [
             PresentationPageAction::Follow,
             PresentationPageAction::Search,
             PresentationPageAction::Wrap,
-            PresentationPageAction::Changes
+            PresentationPageAction::Changes,
+            PresentationPageAction::Files
         ]
         .into_iter()
         .all(PresentationPageAction::answers_with_result)
@@ -114,7 +132,8 @@ fn a_page_result_round_trips_and_cuts_its_text() {
         frame["page"],
         json!({"page": "p1", "seq": 4, "ok": true, "text": "following", "state": {"following": true,
             "log": {"lines": 3, "clipped": true, "waiting": false, "unreadable": false}, "query": "err",
-            "revision": 2, "matches": 5, "current": 1, "wrap": true, "changes": {"count": 4, "current": 2}}})
+            "revision": 2, "matches": 5, "current": 1, "wrap": true, "changes": {"count": 4, "current": 2},
+            "files": {"count": 4, "current": 2, "path": "src/b.go"}}})
     );
     let long = "e".repeat(PresentationPageResult::MAX_TEXT + 10);
     let refused = PresentationPageResult::new(&follow, Err(long), None);
@@ -140,6 +159,14 @@ fn a_text_state_leaves_out_what_it_does_not_have_and_cuts_a_query() {
     let decoded: PresentationTextState = serde_json::from_value(json!({"query": long})).unwrap();
     assert_eq!(decoded.query.map(|query| query.chars().count()), Some(MAX_QUERY));
     assert_eq!(decoded.revision, 0, "an absent revision reads as none");
+    let path = "p".repeat(TextFiles::MAX_PATH + 5);
+    let decoded: PresentationTextState =
+        serde_json::from_value(json!({"files": {"count": 2, "current": 1, "path": path}})).unwrap();
+    let files = decoded.files.unwrap();
+    assert_eq!(
+        (files.count, files.current, files.path.len()),
+        (2, 1, TextFiles::MAX_PATH)
+    );
 }
 
 /// Upstream's `aPageStateWithoutTextDecodes` and `aPageRequestCarriesItsLogAndSeed`.

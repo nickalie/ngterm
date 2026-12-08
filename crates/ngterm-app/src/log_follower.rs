@@ -447,6 +447,8 @@ impl LogFollower {
             search: Some(&self.start.search),
             // a log page steps no changes
             change: None,
+            entered: false,
+            file: None,
             wrap: self.start.wrap,
         };
         let html = text_page::html(&shown.text, text_page::language(&self.path), None, &self.style, &state);

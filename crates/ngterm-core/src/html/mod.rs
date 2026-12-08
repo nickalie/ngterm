@@ -620,6 +620,9 @@ pub struct HtmlOverlay {
     /// A diff page's last report on its changes (upstream's `textChanges`), `None` until it reports and on any other
     /// page; never emitted, and a snapshot never writes it.
     pub text_changes: Option<text_page::TextChanges>,
+    /// A diff page's last report on the file in view (upstream's `textFiles`), `None` until it reports and on any other
+    /// page; never emitted, and a snapshot never writes it.
+    pub text_files: Option<text_page::TextFiles>,
     /// Whether a text page wraps its long lines (upstream's `textWrap`): off at open, never in a snapshot; a page shown
     /// here for another machine keeps its own in the page.
     pub text_wrap: bool,
@@ -679,6 +682,7 @@ impl HtmlOverlay {
             text_search: None,
             search_revision: 0,
             text_changes: None,
+            text_files: None,
             text_wrap: false,
             markdown_links,
         }
@@ -976,6 +980,14 @@ pub trait HtmlHost {
     fn step_text_changes(&self, _page: uuid::Uuid, _forward: bool) -> Option<ChangesAnswer> {
         None
     }
+
+    /// Shows diff page `page`'s file `target`, its number from 1 or its path as the page lists it (upstream's
+    /// `TextPageBridge.goFile`): its renderer jumps and answers the file it reached, `None` for no such file, once, on
+    /// the channel handed back. `None`, as a channel that closes unanswered, when the page's renderer is not up to take
+    /// it.
+    fn go_text_file(&self, _page: uuid::Uuid, _target: &str) -> Option<FilesAnswer> {
+        None
+    }
 }
 
 /// One step of a text page's search: the direction, and the model's query and its revision.
@@ -999,6 +1011,10 @@ pub type SearchAnswer = std::sync::mpsc::Receiver<SearchCount>;
 /// A diff page renderer's answer to a change step, once; a channel that closes unanswered means the page could not
 /// take it.
 pub type ChangesAnswer = std::sync::mpsc::Receiver<text_page::TextChanges>;
+
+/// A diff page renderer's answer to a file jump, once: the file it reached, `None` for no such file. A channel that
+/// closes unanswered means the page could not take it.
+pub type FilesAnswer = std::sync::mpsc::Receiver<Option<text_page::TextFiles>>;
 
 /// How a clear of the saved browser store is going.
 #[derive(Debug, Clone, PartialEq, Eq)]

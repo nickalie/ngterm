@@ -19,7 +19,7 @@ use super::pane_overlay::PaneOverlay;
 use super::session::Session;
 use super::store::AppStore;
 use super::window_library::WindowLibrary;
-use crate::html::text_page::{self, TextChanges, TextLogReport, TextSearch};
+use crate::html::text_page::{self, TextChanges, TextFiles, TextLogReport, TextSearch};
 use crate::html::{HtmlLoadState, HtmlOverlay, HtmlPageInfo, HtmlPageKind, HtmlReloadTarget, SearchCount, errors};
 use crate::persist::PageSnapshot;
 
@@ -102,8 +102,9 @@ impl TextSearchFailure {
     }
 }
 
-/// Why a `session.overlay.changes` step was refused (upstream's `TextChangesFailure`).
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+/// Why a `session.overlay.changes` step or a `session.overlay.files` jump was refused (upstream's
+/// `TextChangesFailure`).
+#[derive(Debug, Clone, PartialEq, Eq)]
 pub enum TextChangesFailure {
     Page(HtmlOverlayCommandFailure),
     /// The slot holds no plain diff page, here or shown here for another machine.
@@ -114,18 +115,21 @@ pub enum TextChangesFailure {
     NotLoaded,
     /// The page has no change to step to.
     NoChanges,
+    /// The page has no file by the number or path named.
+    NoFile(String),
 }
 
 impl TextChangesFailure {
     /// The control error for this refusal (upstream's `message`).
     #[must_use]
-    pub fn message(self) -> &'static str {
+    pub fn message(&self) -> String {
         match self {
-            Self::Page(failure) => failure.message(),
-            Self::NotDiff => "no diff page",
-            Self::Remote => "remote page: step it on the Mac that shows it",
-            Self::NotLoaded => "page not loaded",
-            Self::NoChanges => "no changes",
+            Self::Page(failure) => failure.message().to_owned(),
+            Self::NotDiff => "no diff page".to_owned(),
+            Self::Remote => "remote page: step it on the Mac that shows it".to_owned(),
+            Self::NotLoaded => "page not loaded".to_owned(),
+            Self::NoChanges => "no changes".to_owned(),
+            Self::NoFile(target) => format!("no file {target}"),
         }
     }
 }
@@ -637,6 +641,16 @@ impl WindowLibrary {
         self.update_html_overlay(id, |page| {
             if page.source.kind() == HtmlPageKind::Text {
                 page.text_changes = changes;
+            }
+        });
+    }
+
+    /// Records diff page `id`'s file count and the file in view, `None` clearing it while a fresh read is under way
+    /// (upstream's `setTextFilesReport`). Only a text page takes it; never emitted, since scrolling moves it.
+    pub fn set_text_files_report(&mut self, id: Uuid, files: Option<TextFiles>) {
+        self.update_html_overlay(id, |page| {
+            if page.source.kind() == HtmlPageKind::Text {
+                page.text_files = files;
             }
         });
     }

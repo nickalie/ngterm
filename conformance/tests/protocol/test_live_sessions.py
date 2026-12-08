@@ -2078,6 +2078,45 @@ def test_wrap_changes_and_search_on_a_presenters_log_page_answer_its_result_and_
         live.wait_tree(lambda tree: "remoteOverlays" not in find_session(tree, sid))
 
 
+# A presenter that runs a diff page's file jumps lists `page.files` beside `page.text` (#997).
+FILES_PRESENTER_KINDS = [*TEXT_PRESENTER_KINDS, "page.files"]
+
+
+@LIVE_IN_ANY_SHELL
+@pytest.mark.since("0.43.0")
+@pytest.mark.covers("live.present", "session.overlay.files", "session.overlay.changes", streams=("live.present",))
+def test_a_file_jump_goes_only_to_a_presenter_listing_page_files_and_answers_its_result(live, tmp_path):
+    """`session.overlay.files` aimed at a diff page a presenter shows runs there only when its hello lists `page.files`:
+    the jump travels with its file, the origin answers with the presenter's text, and the tree shows the file its state
+    carries at once. A `page.text` presenter without it is sent no jump, which it could not decode, and the local
+    refusal answers; its other text actions still go (#997)."""
+    patch = tmp_path / "change.diff"
+    patch.write_text("diff --git a/a.go b/a.go\n--- a/a.go\n+++ b/a.go\n@@ -1 +1 @@\n-a\n+b\n"
+                     "diff --git a/b.go b/b.go\n--- a/b.go\n+++ b/b.go\n@@ -1 +1 @@\n-c\n+d\n", encoding="utf-8")
+    with _page_presenter(live, FILES_PRESENTER_KINDS) as (sid, presenter, gen):
+        page_id, _ = _handed_over(live, sid, presenter, textFile=str(patch))
+        sent, reply = _text_action(live, presenter, sid, "session.overlay.files", {"to": "b.go"},
+                                   {"page": page_id, "action": "files", "file": "b.go"})
+        assert_absent(sent, "step")
+        state = {"revision": 0, "wrap": False, "files": {"count": 2, "current": 2, "path": "b.go"}}
+        _page_result(presenter, gen, 2, sent, ok=True, text="2 of 2: b.go", state=state)
+        assert assert_ok(clock.result(reply, 10)) == {"id": sid, "text": "2 of 2: b.go"}
+        [shown] = find_session(live.tree(), sid)["htmlOverlays"]
+        assert shown["text"]["files"] == {"count": 2, "current": 2, "path": "b.go"}
+
+        sent, reply = _text_action(live, presenter, sid, "session.overlay.files", {"to": "9"},
+                                   {"page": page_id, "action": "files", "file": "9"})
+        _page_result(presenter, gen, 3, sent, ok=False, error="no file 9", state=state)
+        assert_error(clock.result(reply, 10), "no file 9")
+    with _page_presenter(live, TEXT_PRESENTER_KINDS) as (sid, presenter, gen):
+        page_id, _ = _handed_over(live, sid, presenter, textFile=str(patch))
+        assert_error(live.request("session.overlay.files", sid, to="2"),
+                     "remote page: step it on the Mac that shows it")
+        # the next page command the presenter reads is the change step, not the jump
+        _text_action(live, presenter, sid, "session.overlay.changes", {"to": "next"},
+                     {"page": page_id, "action": "changes", "step": "next"})
+
+
 @LIVE_IN_ANY_SHELL
 @pytest.mark.since("0.42.1")
 @pytest.mark.covers("live.present", "field:tree.session.remoteOverlays", streams=("live.present",))

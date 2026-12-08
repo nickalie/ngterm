@@ -1,8 +1,8 @@
 //! Text page actions on a page the presenting machine shows, on the origin (upstream's `AppStoreRemotePageTests` text
-//! cases and `ControlServerRemotePageTests`' origin control, #978): `session.overlay.follow|search|wrap|changes` travel
-//! to a presenter listing `page.text` and answer with its result, whose state the tree shows at once; an older
-//! presenter keeps the local refusals; the presenter's reports mirror the text state; a page handed on carries its
-//! seed.
+//! cases and `ControlServerRemotePageTests`' origin control, #978): `session.overlay.follow|search|wrap|changes|files`
+//! travel to a presenter listing `page.text` (and `page.files` for a file jump, #997) and answer with its result, whose
+//! state the tree shows at once; an older presenter keeps the local refusals; the presenter's reports mirror the text
+//! state; a page handed on carries its seed.
 
 use std::cell::Cell;
 use std::rc::Rc;
@@ -18,7 +18,7 @@ use super::{args, failure, wire};
 use crate::Core;
 use crate::dispatch::Dispatched;
 use crate::remote::frames::PresentationPageResult;
-use crate::remote::hub::{PAGE_TEXT_KIND, SUPPORTED_KINDS};
+use crate::remote::hub::{PAGE_FILES_KIND, PAGE_TEXT_KIND, SUPPORTED_KINDS};
 
 const VIEWER_GONE: &str = "the viewer showing this overlay is gone";
 const SILENT: &str = "presenter did not answer";
@@ -319,6 +319,70 @@ fn an_older_presenter_is_sent_no_text_action() {
         failure(SEARCH_REMOTE)
     );
     assert!(origin.presenter.last("page.command").is_none());
+}
+
+/// Upstream's `ServerStreamsTests` file jump: the jump travels with its file, the reply is the presenter's, and the
+/// tree read right after it shows the file the presenter reached; a report of the file in view alone emits nothing.
+#[test]
+fn a_file_jump_runs_on_the_presenter_and_the_tree_shows_the_file_reached() {
+    let files = Files::new();
+    let (mut origin, page) = text_origin(&files, "change.diff", &SUPPORTED_KINDS);
+    origin.tree_changes();
+    let waiting = begin(&mut origin, SessionCmd::OverlayFiles, |a| {
+        a.to = Some("b.go".to_owned());
+    });
+    let command = last_command(&origin);
+    assert_eq!(
+        (command["action"].clone(), command["file"].clone()),
+        (json!("files"), json!("b.go"))
+    );
+    assert!(command.get("step").is_none() && command.get("query").is_none());
+    let state = json!({"revision": 0, "wrap": false, "files": {"count": 3, "current": 2, "path": "b.go"}});
+    assert_eq!(
+        answer(
+            &mut origin,
+            &command,
+            &json!({"ok": true, "text": "2 of 3: b.go", "state": state})
+        ),
+        0,
+        "the file in view alone emits nothing"
+    );
+    let response = answered(step(&mut origin.fixture().core, waiting));
+    assert_eq!(
+        response.result.unwrap(),
+        json!({"id": wire(origin.session()), "text": "2 of 3: b.go"})
+    );
+    assert_eq!(
+        text_node(&mut origin)["files"],
+        json!({"count": 3, "current": 2, "path": "b.go"})
+    );
+    let report = json!({"kind": "page.state", "page": {"page": page, "load": "loaded", "canGoBack": false,
+        "canGoForward": false, "hidden": false, "appliedSeq": 0,
+        "text": {"revision": 0, "wrap": false, "files": {"count": 3, "current": 3, "path": "c.go"}}}});
+    assert_eq!(origin.report(&report), 0);
+    assert_eq!(text_node(&mut origin)["files"]["path"], "c.go");
+}
+
+/// Upstream's `aPresenterWithoutFileNavigationIsSentNoFileAction`: a `page.text` presenter that does not list
+/// `page.files` is sent no jump, which it could not decode, and the local refusal answers; its other text actions
+/// still go.
+#[test]
+fn a_presenter_without_file_jumps_is_sent_no_file_action() {
+    let files = Files::new();
+    let older: Vec<&str> = SUPPORTED_KINDS
+        .into_iter()
+        .filter(|kind| *kind != PAGE_FILES_KIND)
+        .collect();
+    let (mut origin, _) = text_origin(&files, "change.diff", &older);
+    assert_eq!(
+        origin.overlay(SessionCmd::OverlayFiles, |a| a.to = Some("2".to_owned())),
+        failure("remote page: step it on the Mac that shows it")
+    );
+    assert!(origin.presenter.last("page.command").is_none());
+    begin(&mut origin, SessionCmd::OverlayChanges, |a| {
+        a.to = Some("next".to_owned());
+    });
+    assert_eq!(last_command(&origin)["action"], "changes");
 }
 
 /// Upstream's `aReportChangingOnlyCountsEmitsNothing` and `aFollowQueryOrWrapChangeEmitsOnce`.

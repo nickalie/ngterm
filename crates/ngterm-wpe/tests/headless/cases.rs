@@ -88,6 +88,22 @@ pub const CASES: &[(&str, Case)] = &[
         crate::text::log_mid_escape,
     ),
     (
+        "text_page_file_list_moves_by_keys_filters_and_jumps_to_a_files_header",
+        crate::text_files::file_list,
+    ),
+    (
+        "text_page_file_jump_takes_a_number_or_a_path_and_sets_the_step_origin",
+        crate::text_files::file_jump,
+    ),
+    (
+        "text_page_file_jump_lands_on_its_header_past_a_lone_carriage_return",
+        crate::text_files::file_jump_past_a_carriage_return,
+    ),
+    (
+        "text_page_file_button_leaves_the_search_controls_on_a_narrow_page",
+        crate::text_files::narrow_file_bar,
+    ),
+    (
         "a_clicked_document_loads_nothing_from_the_network_behind_its_filter",
         crate::document::silent,
     ),

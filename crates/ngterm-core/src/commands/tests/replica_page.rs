@@ -16,10 +16,10 @@ use uuid::Uuid;
 use super::viewer::{Viewer, viewer_built};
 use super::{Fixture, args, failure, wire};
 use crate::dispatch::Dispatched;
-use crate::html::text_page::TextChanges;
+use crate::html::text_page::{TextChanges, TextFiles};
 use crate::html::{
-    ChangesAnswer, HtmlHost, HtmlLoadState, HtmlNavigation, HtmlPageInfo, HtmlReloadTarget, HtmlSource, SearchAnswer,
-    SearchCount, SearchStep,
+    ChangesAnswer, FilesAnswer, HtmlHost, HtmlLoadState, HtmlNavigation, HtmlPageInfo, HtmlReloadTarget, HtmlSource,
+    SearchAnswer, SearchCount, SearchStep,
 };
 use crate::model::OverlayPane;
 use crate::remote::hub::{PAGE_DETACHED_KIND, SUPPORTED_KINDS};
@@ -41,6 +41,7 @@ struct HostState {
     /// The search and change steps the renderers were asked for, each answered when the test sends its count.
     search_steps: Vec<(Uuid, SearchStep, Sender<SearchCount>)>,
     change_steps: Vec<(Uuid, bool, Sender<TextChanges>)>,
+    file_jumps: Vec<(Uuid, String, Sender<Option<TextFiles>>)>,
 }
 
 #[derive(Clone, Default)]
@@ -69,6 +70,12 @@ impl HtmlHost for Host {
     fn step_text_changes(&self, page: Uuid, forward: bool) -> Option<ChangesAnswer> {
         let (sender, answer) = std::sync::mpsc::channel();
         self.0.borrow_mut().change_steps.push((page, forward, sender));
+        Some(answer)
+    }
+
+    fn go_text_file(&self, page: Uuid, target: &str) -> Option<FilesAnswer> {
+        let (sender, answer) = std::sync::mpsc::channel();
+        self.0.borrow_mut().file_jumps.push((page, target.to_owned(), sender));
         Some(answer)
     }
 }
@@ -2184,6 +2191,7 @@ fn a_log_replica_opens_with_its_request_and_the_seed_before_its_first_report() {
         current: Some(0),
         wrap: true,
         changes: None,
+        files: None,
     };
     assert_eq!(replica.states().last().unwrap()["text"], text_state(expected));
 }
@@ -2341,6 +2349,43 @@ fn an_origin_text_action_runs_as_the_local_command_and_answers_with_the_page_sta
         answered[2],
         json!({"page": ORIGIN, "seq": 3, "ok": false, "error": "no log page", "state": answered[1]["state"]})
     );
+}
+
+/// Upstream's `ServerStreamsTests` file jump on the presenter: the origin's jump runs as the local command on the page
+/// it names, and answers `N of M: path` with the file reached in the page's state; a target the page lacks answers
+/// upstream's refusal.
+#[test]
+fn an_origin_file_jump_runs_as_the_local_command_and_answers_with_the_file_reached() {
+    let mut replica = Replica::new();
+    replica.request(text_page("/src/a.diff", None));
+    let local = replica.local();
+    let reached = TextFiles {
+        count: 3,
+        current: 2,
+        path: "b.go".to_owned(),
+    };
+    for (seq, file, answer) in [(1, "b.go", Some(reached)), (2, "9", None)] {
+        text_command(&mut replica, seq, &json!({"action": "files", "file": file}));
+        let jumps: Vec<_> = std::mem::take(&mut replica.host.0.borrow_mut().file_jumps);
+        assert_eq!(
+            jumps
+                .iter()
+                .map(|(page, target, _)| (*page, target.as_str()))
+                .collect::<Vec<_>>(),
+            [(local, file)]
+        );
+        jumps[0].2.send(answer).unwrap();
+        run_text_steps(&mut replica);
+    }
+    let answered = results(&replica);
+    assert_eq!(answered[0]["text"], "2 of 3: b.go");
+    let files = json!({"count": 3, "current": 2, "path": "b.go"});
+    assert_eq!(answered[0]["state"]["files"], files);
+    assert_eq!(
+        answered[1],
+        json!({"page": ORIGIN, "seq": 2, "ok": false, "error": "no file 9", "state": answered[0]["state"]})
+    );
+    assert_eq!(replica.states().last().unwrap()["text"]["files"], files);
 }
 
 /// Upstream's `testATextActionOnAPageThatIsNotTextAnswersTheLocalRefusalAndAdvancesNoSequence`: the local refusal, an

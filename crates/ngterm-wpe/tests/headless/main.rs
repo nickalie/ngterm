@@ -27,6 +27,7 @@ mod interaction;
 mod markdown;
 mod support;
 mod text;
+mod text_files;
 
 use std::path::{Path, PathBuf};
 use std::process::{Command, ExitCode, Stdio};
