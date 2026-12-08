@@ -653,3 +653,44 @@ fn a_first_attach_is_tried_again_only_for_a_connection_the_server_closed() {
         message: String::new(),
     }));
 }
+
+fn waiting_paste(bridge: Option<&str>, text: &str) -> Waiting {
+    Waiting::Paste(ClipboardPaste {
+        bridge: bridge.map(|id| crate::protocol::ClipboardPasteBridge {
+            id: id.to_owned(),
+            available: vec!["text/plain".to_owned()],
+        }),
+        contents: if text.is_empty() {
+            Vec::new()
+        } else {
+            vec![crate::protocol::ClipboardRepresentation {
+                mime: "text/plain".to_owned(),
+                data: text.as_bytes().to_vec(),
+            }]
+        },
+        text_source: true,
+        selection: "c".to_owned(),
+        allow_unsafe: false,
+    })
+}
+
+/// A reattach invalidates the outer terminal's paste bridges: a lazy paste still waiting is dropped, and what carries
+/// its own data still goes, in its order.
+#[test]
+fn a_reattach_drops_only_the_waiting_pastes_that_have_no_data_of_their_own() {
+    let mut waiting = VecDeque::from([
+        Waiting::Input(b"before".to_vec()),
+        waiting_paste(Some("lazy"), ""),
+        waiting_paste(None, "viewer-paste"),
+        Waiting::Input(b"after".to_vec()),
+    ]);
+    drop_lazy_pastes(&mut waiting);
+    assert_eq!(
+        waiting,
+        [
+            Waiting::Input(b"before".to_vec()),
+            waiting_paste(None, "viewer-paste"),
+            Waiting::Input(b"after".to_vec()),
+        ]
+    );
+}

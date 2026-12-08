@@ -669,6 +669,7 @@ impl<'a> Loop<'a> {
         })?;
         if let Some(attachment) = attachment {
             self.relay.reattached();
+            drop_lazy_pastes(&mut self.waiting);
             self.connect(attachment);
         }
         Ok(())
@@ -699,10 +700,16 @@ impl<'a> Loop<'a> {
 }
 
 /// Input or a paste for the server that waits for the connection ([`Loop::send_waiting`]).
-#[derive(Debug)]
+#[derive(Debug, PartialEq, Eq)]
 enum Waiting {
     Input(Vec<u8>),
     Paste(ClipboardPaste),
+}
+
+/// Drops the waiting pastes whose data stays with the outer terminal: a reattach invalidates their bridges, so the
+/// server could fetch nothing for them.
+fn drop_lazy_pastes(waiting: &mut VecDeque<Waiting>) {
+    waiting.retain(|next| !matches!(next, Waiting::Paste(paste) if paste.bridge.is_some()));
 }
 
 /// One step of handling the outer terminal's tokens ([`steps`]).
