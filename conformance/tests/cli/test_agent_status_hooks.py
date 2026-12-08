@@ -6,10 +6,17 @@ background shell keeps the pane's session active, unless the shell that starts C
 `NGTERM_CLAUDE_IGNORE_SHELLS=1`; a running subagent keeps it active either way. A `claude -p` that agy or copilot
 starts in a pane leaves the pane's status alone.
 
+Where `~/.gemini/config` is a directory, the install merges its "ngterm-status" hook into agy's `hooks.json`, keeps
+the other named hooks and the old file as `hooks.json.bak`, and leaves a foreign "ngterm-status" block or invalid JSON
+untouched with a warning. agy's model call makes the pane active, its question or permission prompt blocked and the end
+of its turn completed; a Stop while background work runs keeps it active unless `NGTERM_AGY_IGNORE_BACKGROUND=1`. An agy
+that Claude Code or Codex starts posts nothing.
+
 The hooks are the installed ones: the staged `ngterm-headless --install-agent-hooks` installs them into a home of the
-test's own. Each runs in a real pane, by the command line its `settings.json` entry holds, the payload on standard
-input, so its ancestor walk meets the instance's own processes at the pane's boundary. The agents are stand-ins:
-`claude`, `agy` and `copilot` are bash under those names (the walk reads each ancestor's argv[0])."""
+test's own. Each runs in a real pane, by the command line its `settings.json` or `hooks.json` entry holds, the
+payload on standard input, so its ancestor walk meets the instance's own processes at the pane's boundary. The agents
+are stand-ins: `claude`, `codex`, `agy` and `copilot` are bash under those names (the walk reads each ancestor's
+argv[0])."""
 
 import json
 import re
@@ -54,16 +61,42 @@ BACKGROUND = {
 }
 
 
-class Install:
-    """The build's agent hooks in a home under the test's directory."""
+AGY_SCRIPT = "ngterm-agy-status.sh"
+AGY_HOOK = "ngterm-status"
+AGY_USER_HOOKS = {"user-hook": {"Stop": [{"type": "command", "command": "echo mine"}]}}
+AGY_MERGED = "agy hooks merged into ~/.gemini/config/hooks.json. Restart agy to load them."
+AGY_CURRENT = "agy hooks are already present in ~/.gemini/config/hooks.json."
+AGY_ABSENT = "No ~/.gemini/config found, so agy hooks were skipped. Start agy once, then run this again."
+AGY_FOREIGN = '~/.gemini/config/hooks.json has its own "ngterm-status" hook, so ngterm left it untouched.'
+AGY_INVALID = (
+    "Your ~/.gemini/config/hooks.json isn't valid JSON, so ngterm left it untouched. Fix it and run this again."
+)
+WARNING_TITLE = "Agent Status Hooks Installed — with a warning"
+# agy runs a hook with its payload on standard input and reads one JSON object from its standard output.
+AGY_HOOK_RUN = """sh -c "$(cat "$NAMES/agy-$ACTION.cmd")" <"$NAMES/$PAYLOAD.json" >"$DONE.reply" 2>/dev/null
+: >"$DONE"
+"""
+AGY_PAYLOADS = {
+    "agy-invocation": {"hook_event_name": "PreInvocation"},
+    "agy-ask-question": {"hook_event_name": "PreToolUse", "tool_name": "ask_question", "tool_input": {}},
+    "agy-ask-permission": {"hook_event_name": "PreToolUse", "tool_name": "ask_permission", "tool_input": {}},
+    "agy-idle": {"hook_event_name": "Stop", "fullyIdle": True},
+    "agy-busy": {"hook_event_name": "Stop", "fullyIdle": False},
+}
 
-    def __init__(self, cli, home: Path) -> None:
+
+class Install:
+    """The build's agent hooks in a home under the test's directory; `prepare` sets the home up before the install."""
+
+    def __init__(self, cli, home: Path, prepare=None) -> None:
         self.cli = cli
         self.home = home
         (home / ".claude").mkdir(parents=True)
         (home / ".codex").mkdir()
         self.codex.write_text(USER_MODEL, encoding="utf-8")
-        self.run()
+        if prepare:
+            prepare(home)
+        self.report = self.run()
 
     @property
     def settings(self) -> Path:
@@ -73,7 +106,7 @@ class Install:
     def codex(self) -> Path:
         return self.home / ".codex" / "config.toml"
 
-    def run(self) -> None:
+    def run(self) -> str:
         ctl = Path(self.cli.ctl_path)
         installer = ctl.with_name("ngterm-headless" + ctl.suffix)
         assert installer.is_file(), f"the stage holds no {installer.name} beside {ctl.name}"
@@ -86,12 +119,21 @@ class Install:
         finally:
             process.close()
         assert done.returncode == 0 and "Agent Status Hooks Installed" in done.stdout, done
+        return done.stdout
 
     def claude_hooks(self) -> dict:
         return json.loads(self.settings.read_text(encoding="utf-8"))["hooks"]
 
     def codex_hooks(self) -> dict:
         return tomllib.loads(self.codex.read_text(encoding="utf-8"))["hooks"]
+
+    @property
+    def agy(self) -> Path:
+        return self.home / ".gemini" / "config" / "hooks.json"
+
+    @property
+    def agy_adapter(self) -> Path:
+        return self.home / ".config" / "ngterm" / "agent-status" / AGY_SCRIPT
 
 
 def _commands(hooks: dict, event: str) -> list[dict]:
@@ -164,10 +206,13 @@ def names(install, tmp_path):
     names.mkdir()
     bash = shutil.which("bash")
     assert bash, "no bash on PATH"
-    for name in ("claude", "agy", "copilot"):
+    for name in ("claude", "agy", "copilot", "codex"):
         (names / name).symlink_to(bash)
     (names / "stop").write_text(STOP, encoding="utf-8")
     (names / "under").write_text(UNDER, encoding="utf-8")
+    (names / "agy-hook").write_text(AGY_HOOK_RUN, encoding="utf-8")
+    for label, payload in AGY_PAYLOADS.items():
+        (names / f"{label}.json").write_text(json.dumps(payload), encoding="utf-8")
     (names / "Stop.cmd").write_text(_status_hook(install.claude_hooks(), "Stop", CLAUDE_SCRIPT)["command"],
                                     encoding="utf-8")
     for label, tasks in BACKGROUND.items():
@@ -179,8 +224,10 @@ def names(install, tmp_path):
     return names
 
 
-def _run_in_a_pane(ctl, names: Path, chain: str, payload: str, seed: str, exports: str = "") -> dict:
-    """Runs `chain` in a new pane's shell, its Stop hook given `payload`, over the status `seed`; the session's node."""
+def _run_in_a_pane(ctl, names: Path, chain: str, payload: str, seed: str, exports: str = "", replies=None) -> dict:
+    """Runs `chain` in a new pane's shell, its hook given `payload`, over the status `seed`; the session's node.
+
+    An agy hook's reply on standard output goes into `replies`."""
     sid = assert_ok(ctl.request("session.new"))["id"]
     try:
         ctl.wait_mounted(sid, "left")
@@ -193,6 +240,8 @@ def _run_in_a_pane(ctl, names: Path, chain: str, payload: str, seed: str, export
         )
         assert_ok(ctl.request("session.type", sid, text=line))
         wait_until(done.exists, timeout=HOOK_TIMEOUT)
+        if replies is not None:
+            replies.append(Path(f"{done}.reply").read_text(encoding="utf-8"))
         return find_session(ctl.tree(), sid)
     finally:
         assert_ok(ctl.request("session.close", sid))
@@ -226,3 +275,143 @@ def test_a_claude_stop_with_background_tasks(ctl, names, payload, exports, statu
 def test_a_claude_another_agent_started_leaves_the_panes_status_alone(ctl, names, chain, status):
     node = _run_in_a_pane(ctl, names, chain, "none", "active")
     assert node.get("status") == status, (chain, node)
+
+
+def _agy_block(adapter: Path) -> dict:
+    def handler(action: str) -> dict:
+        return {"type": "command", "command": f"'{adapter}' {action}", "timeout": STATUS_TIMEOUT}
+
+    return {
+        "PreInvocation": [handler("invocation")],
+        "PreToolUse": [{"matcher": "ask_question|ask_permission", "hooks": [handler("ask")]}],
+        "Stop": [handler("stop")],
+    }
+
+
+def _with_agy(text: str | None):
+    def prepare(home: Path) -> None:
+        config = home / ".gemini" / "config"
+        config.mkdir(parents=True)
+        if text is not None:
+            (config / "hooks.json").write_text(text, encoding="utf-8")
+
+    return prepare
+
+
+@pytest.fixture
+def agy_install(cli, tmp_path):
+    # a home of its own: the stand-ins' `names` fixture installs into "home" for Claude Code's Stop hook
+    return Install(cli, tmp_path / "agy-home", _with_agy(json.dumps(AGY_USER_HOOKS)))
+
+
+def test_the_agy_install_merges_its_named_hook_and_keeps_the_others_and_a_backup(agy_install):
+    original = json.dumps(AGY_USER_HOOKS)
+    assert AGY_MERGED in agy_install.report and WARNING_TITLE not in agy_install.report, agy_install.report
+    hooks = json.loads(agy_install.agy.read_text(encoding="utf-8"))
+    assert hooks == {**AGY_USER_HOOKS, AGY_HOOK: _agy_block(agy_install.agy_adapter)}, hooks
+    assert agy_install.agy_adapter.is_file()
+    assert agy_install.agy.with_name("hooks.json.bak").read_text(encoding="utf-8") == original
+
+    merged = agy_install.agy.read_text(encoding="utf-8")
+    rerun = agy_install.run()
+
+    assert AGY_CURRENT in rerun and AGY_MERGED not in rerun, rerun
+    assert agy_install.agy.read_text(encoding="utf-8") == merged
+    assert agy_install.agy.with_name("hooks.json.bak").read_text(encoding="utf-8") == original
+
+
+def test_an_empty_agy_config_gets_the_hooks_file_with_no_backup(cli, tmp_path):
+    install = Install(cli, tmp_path / "home", _with_agy(None))
+    assert AGY_MERGED in install.report, install.report
+    assert json.loads(install.agy.read_text(encoding="utf-8")) == {AGY_HOOK: _agy_block(install.agy_adapter)}
+    assert not install.agy.with_name("hooks.json.bak").exists()
+
+
+@pytest.mark.parametrize("gemini", ["absent", "a-file"])
+def test_without_an_agy_config_directory_the_agy_hooks_are_skipped(cli, tmp_path, gemini):
+    def prepare(home: Path) -> None:
+        if gemini == "a-file":
+            (home / ".gemini").mkdir()
+            (home / ".gemini" / "config").write_text("not a directory\n", encoding="utf-8")
+
+    install = Install(cli, tmp_path / "home", prepare)
+    assert AGY_ABSENT in install.report and WARNING_TITLE not in install.report, install.report
+    if gemini == "absent":
+        assert not (install.home / ".gemini").exists()
+    else:
+        assert (install.home / ".gemini" / "config").read_text(encoding="utf-8") == "not a directory\n"
+
+
+@pytest.mark.parametrize(
+    ("text", "line"),
+    [
+        pytest.param('{"ngterm-status": {"Stop": [{"type": "command", "command": "/usr/local/bin/my-status stop"}]}}',
+                     AGY_FOREIGN, id="its-own-command"),
+        pytest.param('{"ngterm-status": {"enabled": false, "Stop": [{"command": "ADAPTER stop"}]}}', AGY_FOREIGN,
+                     id="disabled"),
+        pytest.param('{"ngterm-status": {"Stop": [{"command": "ADAPTER stop; notify-send done"}]}}', AGY_FOREIGN,
+                     id="chained"),
+        pytest.param('{"ngterm-status": {', AGY_INVALID, id="invalid-json"),
+    ],
+)
+def test_the_agy_install_leaves_a_users_hooks_file_untouched_with_a_warning(cli, tmp_path, text, line):
+    home = tmp_path / "home"
+    adapter = home / ".config" / "ngterm" / "agent-status" / AGY_SCRIPT
+    text = text.replace("ADAPTER", f"'{adapter}'")
+    install = Install(cli, home, _with_agy(text))
+    assert WARNING_TITLE in install.report and line in install.report, install.report
+    assert install.agy.read_text(encoding="utf-8") == text
+    assert not install.agy.with_name("hooks.json.bak").exists()
+
+
+@pytest.fixture
+def agy_names(agy_install, names):
+    block = json.loads(agy_install.agy.read_text(encoding="utf-8"))[AGY_HOOK]
+    commands = {
+        "invocation": block["PreInvocation"][0]["command"],
+        "ask": block["PreToolUse"][0]["hooks"][0]["command"],
+        "stop": block["Stop"][0]["command"],
+    }
+    for action, command in commands.items():
+        (names / f"agy-{action}.cmd").write_text(command, encoding="utf-8")
+    return names
+
+
+@pytest.mark.parametrize(
+    ("action", "payload", "exports", "seed", "status", "blink", "reply"),
+    [
+        pytest.param("invocation", "agy-invocation", "", "blocked", "active", True, {}, id="a-model-call-is-active"),
+        pytest.param("ask", "agy-ask-question", "", "active", "blocked", False, {"decision": "allow"},
+                     id="a-question-is-blocked"),
+        pytest.param("ask", "agy-ask-permission", "", "active", "blocked", False, {"decision": "allow"},
+                     id="a-permission-prompt-is-blocked"),
+        pytest.param("stop", "agy-idle", "", "active", "completed", False, {"decision": "stop"},
+                     id="the-end-of-a-turn-completes"),
+        pytest.param("stop", "agy-busy", "", "blocked", "active", True, {"decision": "stop"},
+                     id="a-stop-with-background-work-stays-active"),
+        pytest.param("stop", "agy-busy", "NGTERM_AGY_IGNORE_BACKGROUND=1", "blocked", "completed", False,
+                     {"decision": "stop"}, id="ignored-background-work-completes"),
+    ],
+)
+def test_an_agy_hook_posts_the_panes_status(ctl, agy_names, action, payload, exports, seed, status, blink, reply):
+    replies = []
+    node = _run_in_a_pane(ctl, agy_names, "agy agy-hook", payload, seed, f"ACTION={action} {exports}", replies)
+    assert node.get("status") == status, node
+    assert bool(node.get("statusBlink")) == blink, node
+    assert json.loads(replies[0]) == reply, replies
+
+
+@pytest.mark.parametrize("spawner", ["claude", "codex"])
+@pytest.mark.parametrize(
+    ("action", "payload"),
+    [
+        pytest.param("invocation", "agy-invocation", id="model-call"),
+        pytest.param("ask", "agy-ask-question", id="question"),
+        pytest.param("stop", "agy-idle", id="end-of-turn"),
+    ],
+)
+def test_an_agy_another_agent_started_posts_nothing(ctl, agy_names, spawner, action, payload):
+    replies = []
+    node = _run_in_a_pane(ctl, agy_names, f"{spawner} under agy agy-hook", payload, "idle", f"ACTION={action}", replies)
+    assert node.get("status") in (None, "idle"), node
+    assert replies[0].strip(), "agy got no reply"

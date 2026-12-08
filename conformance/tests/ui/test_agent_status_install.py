@@ -19,6 +19,14 @@ else:
     pytestmark = pytest.mark.skip(reason="Linux payload readers and POSIX file modes")
 
 
+AGY_USER_HOOKS = '{"user-hook":{"Stop":[{"type":"command","command":"echo mine"}]}}'
+AGY_LINES = (
+    "agy hooks merged into ~/.gemini/config/hooks.json. Restart agy to load them.",
+    "agy hooks are already present in ~/.gemini/config/hooks.json.",
+)
+AGY_ABSENT = "No ~/.gemini/config found, so agy hooks were skipped. Start agy once, then run this again."
+
+
 def _run(cli, argv, env, cwd, input=None):
     process = CliProcess(argv, env, cwd, input, False, cli.program)
     try:
@@ -69,6 +77,10 @@ def _prepare(env, case):
         path.parent.mkdir(parents=True, exist_ok=True)
         path.write_text("# user config\n", encoding="utf-8")
         path.chmod(0o600)
+    if case == "custom":
+        agy = home / ".gemini/config"
+        agy.mkdir(parents=True)
+        (agy / "hooks.json").write_text(AGY_USER_HOOKS, encoding="utf-8")
     if case == "user-skill":
         skill = root / "skills/ngterm/SKILL.md"
         skill.parent.mkdir(parents=True)
@@ -151,6 +163,18 @@ def test_agent_installers_keep_the_selected_root_and_file_modes(adapter, monkeyp
                 assert skill == "user skill\n"
             else:
                 assert "<!-- ngterm-skill -->" in skill
+        agy = home / ".gemini/config/hooks.json"
+        if case == "custom":
+            assert AGY_LINES[repeat] in report, report
+            hooks = json.loads(agy.read_text(encoding="utf-8"))
+            assert hooks["user-hook"] == json.loads(AGY_USER_HOOKS)["user-hook"]
+            commands = [hook["command"] for groups in hooks["ngterm-status"].values() for group in groups
+                        for hook in group.get("hooks", [group])]
+            assert len(commands) == 3 and all("ngterm-agy-status.sh" in command for command in commands), commands
+            assert agy.with_name("hooks.json.bak").read_text(encoding="utf-8") == AGY_USER_HOOKS
+        else:
+            assert AGY_ABSENT in report, report
+            assert not (home / ".gemini").exists()
         settings = json.loads((home / ".claude/settings.json").read_text(encoding="utf-8"))["hooks"]
         status_hooks = [hook for groups in settings.values() for group in groups for hook in group["hooks"]
                         if "ngterm-claude-status.sh" in hook["command"]]
