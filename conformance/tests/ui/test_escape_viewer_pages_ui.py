@@ -1,8 +1,15 @@
 """Esc on a viewer page (#1110): a picture, Markdown or text page steps back one layer per press, a shown search first,
-then the page itself; a web page keeps Esc for its own forms and pop-ups. The keys are real input on the page, so the
-cases are ui tests."""
+then the page itself; a web page keeps Esc for its own forms and pop-ups. The find box and a diff page's file list
+take their Esc first, a held Esc steps back one layer only, a page companion stays, and a pane page closes only while
+its pane has the focus and no scratch pane covers it. The keys are real input on the page, so the cases are ui tests."""
+
+import os
+import sys
+import time
+from http.server import BaseHTTPRequestHandler
 
 import pytest
+from agterm_conformance.loopback import serve
 from agterm_conformance.match import assert_ok, find_session
 from agterm_conformance.ported_ahead import ported_ahead
 from agterm_conformance.wait import WaitTimeout
@@ -108,6 +115,244 @@ def test_esc_leaves_a_web_page_open(ctl, ui):
         ctl.request("session.close", sid)
 
 
+DIFF_FILES = "".join(
+    f"diff --git a/{name} b/{name}\n--- a/{name}\n+++ b/{name}\n@@ -1,3 +1,3 @@\n line\n-old\n+new\n line\n"
+    for name in ("a.go", "b.go", "c.go")
+)
+
+
+def _shot(ui, name):
+    """A screenshot of the step into the folder `QA_SHOTS` names, when it names one."""
+    folder = os.environ.get("QA_SHOTS")
+    if folder:
+        with open(os.path.join(folder, f"{name}.png"), "wb") as out:
+            out.write(ui.screenshot())
+
+
+def _stays_open(ctl, sid):
+    """The page did not close in the settle window, and it is still the session's one loaded page."""
+    with pytest.raises(WaitTimeout):
+        ctl.wait_tree(lambda tree: not _pages(tree, sid), SETTLE_WINDOW)
+    return _loaded(ctl, sid)
+
+
+def _query(page):
+    return page.get("text", {}).get("search", {}).get("query")
+
+
+def _types_into_the_terminal(ctl, ui, sid, word):
+    ui.type_text(f"echo {word}-typed")
+    ui.press("return")
+    ctl.wait_text(sid, f"{word}-typed")
+
+
+TEXT_KINDS = {
+    "log": ("esc.log", "".join(f"log line {n}\n" for n in range(40)), {"followFile": True}),
+    "diff": ("esc.diff", DIFF_FILES, {}),
+    "jsonLines": ("esc.jsonl", "".join(f'{{"n":{n}}}\n' for n in range(40)), {}),
+}
+
+
+@pytest.mark.since("0.45.0")
+@pytest.mark.parametrize("kind", sorted(TEXT_KINDS))
+@pytest.mark.covers("ui:htmlOverlay.page", "session.overlay.open", "field:tree.session.htmlOverlays")
+def test_esc_closes_a_log_diff_or_json_lines_page_and_the_terminal_takes_the_keys_again(ctl, ui, kind):
+    name, body, args = TEXT_KINDS[kind]
+    sid = _new(ctl)
+    path = ctl.instance.root / name
+    path.write_text(body, encoding="utf-8")
+    try:
+        assert_ok(ctl.request("session.overlay.open", sid, textFile=str(path), sizePercent=60, **args))
+        _loaded(ctl, sid)
+        ui.mouse_click("htmlOverlay.page", offset=(0.5, 0.8))
+        _shot(ui, f"{kind}-open")
+        ui.press("escape")
+        _closed(ctl, sid)
+        _types_into_the_terminal(ctl, ui, sid, kind)
+        _shot(ui, f"{kind}-closed")
+    finally:
+        ctl.request("session.close", sid)
+
+
+@pytest.mark.since("0.45.0")
+@pytest.mark.covers("ui:htmlOverlay.page", "field:tree.session.htmlOverlays")
+def test_esc_in_the_find_box_clears_it_and_the_next_esc_closes_the_page(ctl, ui):
+    sid = _new(ctl)
+    try:
+        assert_ok(ctl.request("session.overlay.open", sid, textFile=_source(ctl, "textFile"), sizePercent=60))
+        _loaded(ctl, sid)
+        ui.mouse_click("htmlOverlay.page", offset=(0.5, 0.8))
+        ui.press("/")
+        ui.type_text("line")
+        _loaded(ctl, sid, lambda page: _query(page) == "line")
+        _shot(ui, "find-box-typed")
+        ui.press("escape")
+        _loaded(ctl, sid, lambda page: not _query(page))
+        _stays_open(ctl, sid)
+        _shot(ui, "find-box-cleared")
+        ui.press("escape")
+        _closed(ctl, sid)
+    finally:
+        ctl.request("session.close", sid)
+
+
+@pytest.mark.since("0.45.0")
+@pytest.mark.covers("ui:htmlOverlay.page", "field:tree.session.htmlOverlays")
+def test_esc_in_a_diff_pages_file_list_closes_the_list_before_the_page(ctl, ui):
+    sid = _new(ctl)
+    path = ctl.instance.root / "files.diff"
+    path.write_text(DIFF_FILES, encoding="utf-8")
+    try:
+        assert_ok(ctl.request("session.overlay.open", sid, textFile=str(path), sizePercent=60))
+        _loaded(ctl, sid)
+        ui.mouse_click("htmlOverlay.page", offset=(0.5, 0.8))
+        ui.press("f")
+        _shot(ui, "file-list-open")
+        ui.press("escape")
+        _stays_open(ctl, sid)
+        _shot(ui, "file-list-closed")
+        ui.press("escape")
+        _closed(ctl, sid)
+    finally:
+        ctl.request("session.close", sid)
+
+
+def _hold(ui, key, seconds):
+    """Holds `key` down for `seconds` as one press, so the X server sends its auto-repeats."""
+    from Xlib import X
+    from Xlib.ext import xtest
+
+    connection = ui.connection
+    code = connection.keysym_to_keycode(key)
+    xtest.fake_input(connection, X.KeyPress, code)
+    connection.sync()
+    try:
+        time.sleep(seconds)
+    finally:
+        xtest.fake_input(connection, X.KeyRelease, code)
+        connection.sync()
+
+
+@pytest.mark.since("0.45.0")
+@pytest.mark.skipif(not sys.platform.startswith("linux"), reason="holds the key with XTest on the private Xvfb")
+@pytest.mark.covers("ui:htmlOverlay.page", "session.overlay.search", "field:tree.session.htmlOverlays")
+def test_a_held_esc_clears_the_search_and_leaves_the_page_open(ctl, ui):
+    from Xlib import XK
+
+    sid = _new(ctl)
+    try:
+        assert_ok(ctl.request("session.overlay.open", sid, textFile=_source(ctl, "textFile"), sizePercent=60))
+        _loaded(ctl, sid)
+        assert_ok(ctl.request("session.overlay.search", sid, text="line"))
+        _loaded(ctl, sid, lambda page: _query(page) == "line")
+        ui.mouse_click("htmlOverlay.page", offset=(0.5, 0.8))
+        _hold(ui, XK.XK_Escape, 1.5)
+        _loaded(ctl, sid, lambda page: not _query(page))
+        _stays_open(ctl, sid)
+        ui.press("escape")
+        _closed(ctl, sid)
+    finally:
+        ctl.request("session.close", sid)
+
+
+class _Served(BaseHTTPRequestHandler):
+    def do_GET(self):
+        body = b"<!doctype html><title>esc url</title><body><p>a served page keeps Esc</p></body>"
+        self.send_response(200)
+        self.send_header("Content-Type", "text/html; charset=utf-8")
+        self.send_header("Content-Length", str(len(body)))
+        self.end_headers()
+        self.wfile.write(body)
+
+    def log_message(self, *args):
+        pass
+
+
+@pytest.mark.since("0.45.0")
+@pytest.mark.covers("ui:htmlOverlay.page", "session.overlay.open", "field:tree.session.htmlOverlays")
+def test_esc_leaves_a_url_page_open(ctl, ui):
+    sid = _new(ctl)
+    try:
+        with serve(_Served) as server:
+            url = f"http://127.0.0.1:{server.server_port}/esc.html"
+            assert_ok(ctl.request("session.overlay.open", sid, url=url, sizePercent=60))
+            _loaded(ctl, sid)
+            ui.mouse_click("htmlOverlay.page", offset=(0.5, 0.8))
+            ui.press("escape")
+            _stays_open(ctl, sid)
+    finally:
+        ctl.request("session.close", sid)
+
+
+@pytest.mark.since("0.45.0")
+@pytest.mark.covers("ui:htmlOverlay.page", "session.companion.page", "field:tree.session.htmlOverlays")
+def test_esc_leaves_a_page_companion_open(ctl, ui):
+    parent = _new(ctl)
+    page = ctl.instance.root / "companion.html"
+    page.write_text("<title>companion</title><p>a page companion keeps Esc</p>", encoding="utf-8")
+    try:
+        row = assert_ok(ctl.request("session.companion.page", parent, html=str(page)))["id"]
+        assert_ok(ctl.request("session.select", row))
+        _loaded(ctl, row)
+        ui.mouse_click("htmlOverlay.page", offset=(0.5, 0.8))
+        ui.press("escape")
+        _stays_open(ctl, row)
+        assert find_session(ctl.tree(), row)["parent"] == parent
+    finally:
+        ctl.request("session.close", parent)
+
+
+def _right_pages(tree, sid):
+    return [page for page in _pages(tree, sid) if page.get("pane") == "right"]
+
+
+@pytest.mark.since("0.45.0")
+@pytest.mark.covers(
+    "ui:htmlOverlay.page", "session.focus", "field:tree.session.splitFocused", "field:tree.session.htmlOverlays"
+)
+def test_esc_closes_a_pane_page_only_while_its_pane_has_the_focus(ctl, ui):
+    sid = _new(ctl)
+    try:
+        assert_ok(ctl.request("session.split", sid, mode="on"))
+        ctl.wait_mounted(sid, "right")
+        assert_ok(ctl.request("session.overlay.open", sid, textFile=_source(ctl, "textFile"), pane="right"))
+        _loaded(ctl, sid)
+        ui.mouse_click("htmlOverlay.page", offset=(0.5, 0.8))
+        assert_ok(ctl.request("session.focus", sid, pane="left"))
+        ctl.wait_tree(lambda tree: find_session(tree, sid).get("splitFocused") is not True)
+        ui.press("escape")
+        _stays_open(ctl, sid)
+        _types_into_the_terminal(ctl, ui, sid, "left")
+        ui.mouse_click("htmlOverlay.page", offset=(0.5, 0.8))
+        ctl.wait_tree(lambda tree: find_session(tree, sid).get("splitFocused") is True)
+        ui.press("escape")
+        ctl.wait_tree(lambda tree: not _right_pages(tree, sid))
+    finally:
+        ctl.request("session.close", sid)
+
+
+@pytest.mark.since("0.45.0")
+@pytest.mark.covers("ui:htmlOverlay.page", "session.scratch", "field:tree.session.htmlOverlays")
+def test_esc_on_the_scratch_pane_leaves_the_pane_page_under_it(ctl, ui):
+    sid = _new(ctl)
+    try:
+        assert_ok(ctl.request("session.split", sid, mode="on"))
+        ctl.wait_mounted(sid, "right")
+        assert_ok(ctl.request("session.overlay.open", sid, textFile=_source(ctl, "textFile"), pane="right"))
+        _loaded(ctl, sid)
+        ui.mouse_click("htmlOverlay.page", offset=(0.5, 0.8))
+        assert_ok(ctl.request("session.scratch", sid, mode="on"))
+        ctl.wait_mounted(sid, "scratch")
+        ui.press("escape")
+        _stays_open(ctl, sid)
+        assert_ok(ctl.request("session.scratch", sid, mode="off"))
+        ui.mouse_click("htmlOverlay.page", offset=(0.5, 0.8))
+        ui.press("escape")
+        ctl.wait_tree(lambda tree: not _right_pages(tree, sid))
+    finally:
+        ctl.request("session.close", sid)
+
+
 # -- ported ahead of the level: Esc on a viewer page below 0.45.0 (ported_ahead)
 
 test_esc_closes_a_viewer_page_below_the_level = ported_ahead(test_esc_closes_a_viewer_page)
@@ -115,3 +360,23 @@ test_esc_on_a_text_page_clears_its_search_before_it_closes_the_page_below_the_le
     test_esc_on_a_text_page_clears_its_search_before_it_closes_the_page
 )
 test_esc_leaves_a_web_page_open_below_the_level = ported_ahead(test_esc_leaves_a_web_page_open)
+test_esc_closes_a_log_diff_or_json_lines_page_and_the_terminal_takes_the_keys_again_below_the_level = ported_ahead(
+    test_esc_closes_a_log_diff_or_json_lines_page_and_the_terminal_takes_the_keys_again
+)
+test_esc_in_the_find_box_clears_it_and_the_next_esc_closes_the_page_below_the_level = ported_ahead(
+    test_esc_in_the_find_box_clears_it_and_the_next_esc_closes_the_page
+)
+test_esc_in_a_diff_pages_file_list_closes_the_list_before_the_page_below_the_level = ported_ahead(
+    test_esc_in_a_diff_pages_file_list_closes_the_list_before_the_page
+)
+test_a_held_esc_clears_the_search_and_leaves_the_page_open_below_the_level = ported_ahead(
+    test_a_held_esc_clears_the_search_and_leaves_the_page_open
+)
+test_esc_leaves_a_url_page_open_below_the_level = ported_ahead(test_esc_leaves_a_url_page_open)
+test_esc_leaves_a_page_companion_open_below_the_level = ported_ahead(test_esc_leaves_a_page_companion_open)
+test_esc_closes_a_pane_page_only_while_its_pane_has_the_focus_below_the_level = ported_ahead(
+    test_esc_closes_a_pane_page_only_while_its_pane_has_the_focus
+)
+test_esc_on_the_scratch_pane_leaves_the_pane_page_under_it_below_the_level = ported_ahead(
+    test_esc_on_the_scratch_pane_leaves_the_pane_page_under_it
+)
