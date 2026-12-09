@@ -1057,12 +1057,14 @@ fn each_viewer_page_reports_an_unhandled_escape(cx: &mut TestAppContext) {
 #[gpui_kit::test]
 fn an_escape_report_closes_a_viewer_page_that_holds_the_keyboard(cx: &mut TestAppContext) {
     pumped(cx);
+    let workers = jobs_for_the_test();
     let escape = || Report::TextPage(r#"{"escape":true}"#.to_owned());
     let source = overlay(HtmlSource::Markdown {
         path: "/not-read.md".to_owned(),
     });
     let mut model = Model::new(&source);
     let (page, _probe) = realized(&source, &model);
+    worker_job(&workers, || {});
     cx.update(|cx| page.report(escape(), cx));
     model.drain();
     assert!(
