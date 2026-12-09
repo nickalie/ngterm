@@ -4,6 +4,7 @@ cases are ui tests."""
 
 import pytest
 from agterm_conformance.match import assert_ok, find_session
+from agterm_conformance.ported_ahead import ported_ahead
 from agterm_conformance.wait import WaitTimeout
 
 # How long a page that keeps Esc has to close before the case holds that it did not.
@@ -105,3 +106,12 @@ def test_esc_leaves_a_web_page_open(ctl, ui):
         _loaded(ctl, sid)
     finally:
         ctl.request("session.close", sid)
+
+
+# -- ported ahead of the level: Esc on a viewer page below 0.45.0 (ported_ahead)
+
+test_esc_closes_a_viewer_page_below_the_level = ported_ahead(test_esc_closes_a_viewer_page)
+test_esc_on_a_text_page_clears_its_search_before_it_closes_the_page_below_the_level = ported_ahead(
+    test_esc_on_a_text_page_clears_its_search_before_it_closes_the_page
+)
+test_esc_leaves_a_web_page_open_below_the_level = ported_ahead(test_esc_leaves_a_web_page_open)
