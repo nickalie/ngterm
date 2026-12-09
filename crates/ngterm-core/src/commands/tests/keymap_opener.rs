@@ -97,9 +97,10 @@ fn an_open_rule_runs_its_text_verbatim_from_home_with_the_clicked_pane_in_its_en
     assert_eq!(launched_env(&host, "AGT_PANE_ID").as_deref(), Some("R"));
     assert_eq!(launched_env(&host, "AGT_SESSION_ID"), Some(wire(session)));
     assert_eq!(launched_env(&host, "AGT_SELECTION").as_deref(), Some(""));
+    let separator = if cfg!(windows) { ';' } else { ':' };
     assert_eq!(
-        launched_env(&host, "PATH").as_deref(),
-        Some("/opt/ngterm/bin:/usr/bin:/bin")
+        launched_env(&host, "PATH"),
+        Some(format!("/opt/ngterm/bin{separator}/usr/bin:/bin"))
     );
 }
 
