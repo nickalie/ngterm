@@ -326,9 +326,10 @@ impl Core {
         refusal
     }
 
-    /// Runs an `open` rule on the file a click named, with the context of the terminal `owner` names (upstream's `CustomCommandRunner.runOpener`). The shell text runs as written: the context reaches it only as
-    /// `$AGT_*` environment, with `$AGT_PATH` the file, and it starts in HOME. Emits `opener.run` once it started; why
-    /// it did not start, `None` once it has.
+    /// Runs an `open` rule on the file a click named, with the context of the terminal `owner` names (upstream's
+    /// `CustomCommandRunner.runOpener`). The shell text runs as written: the context reaches it only as `$AGT_*`
+    /// environment, with `$AGT_PATH` the file, and it starts in HOME. Emits `opener.run` once it started; why it did
+    /// not start, `None` once it has.
     pub fn run_opener(&mut self, opener: &FileOpener, path: &str, owner: &SurfaceOwner) -> Option<String> {
         let clicked = self.typing_pane(None, owner).and_then(|(window, session, pane)| {
             let context = self.command_context(window, session, pane, Some(String::new()))?;

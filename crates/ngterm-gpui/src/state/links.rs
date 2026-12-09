@@ -66,7 +66,8 @@ impl Default for Clicked {
     }
 }
 
-/// What produced a link the terminal found under a click.
+/// What produced a link the terminal opens: a click on a detected or OSC 8 link, or a file it wrote of its screen
+/// (upstream's `ClickSource.init`).
 fn click_source(kind: crate::terminal::LinkKind) -> ClickSource {
     match kind {
         crate::terminal::LinkKind::Url => ClickSource::Detected,
