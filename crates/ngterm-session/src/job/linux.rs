@@ -19,7 +19,7 @@ pub(super) fn read_table_at(root: &Path) -> Option<Vec<ProcessEntry>> {
         entries
             .filter_map(Result::ok)
             .filter(|entry| entry.file_name().to_str().is_some_and(procfs::is_pid))
-            .filter_map(|entry| fs::read(entry.path().join("stat")).ok())
+            .filter_map(|entry| procfs::read(&entry.path().join("stat")).ok())
             .filter_map(|line| procfs::parse_entry(&line))
             .collect(),
     )
@@ -37,7 +37,7 @@ pub(super) fn session_members_at(root: &Path, session: i32) -> Option<Vec<Proces
         entries
             .filter_map(Result::ok)
             .filter(|entry| entry.file_name().to_str().is_some_and(procfs::is_pid))
-            .filter_map(|entry| fs::read(entry.path().join("stat")).ok())
+            .filter_map(|entry| procfs::read(&entry.path().join("stat")).ok())
             .filter(|line| procfs::parse_stat(line).is_some_and(|stat| stat.session == session))
             .filter_map(|line| procfs::parse_record(&line))
             .collect(),

@@ -1,7 +1,7 @@
 //! The Linux process table's files, read as bytes: `/proc/<pid>/stat` (the parent, the process group, the session,
 //! the controlling terminal's foreground group `tpgid` and the start time in clock ticks since boot, which together
 //! with the pid tell a process from one that recycled its pid) and `/proc/<pid>/cmdline` (the argv). Pure parsers,
-//! defined on every OS so their rules are tested everywhere; only Linux has the files.
+//! defined on every OS so their rules are tested everywhere; only Linux has the files, which [`read`] takes whole.
 //!
 //! A stat line's command name may hold spaces, parentheses and any byte (the kernel cuts it at 15 bytes, even inside
 //! a UTF-8 character), so the pid is read before the first `(` and the other fields after the last `)`.
@@ -97,6 +97,31 @@ pub fn live_image(link: &str) -> Option<&str> {
     (!link.ends_with(" (deleted)")).then_some(link)
 }
 
+/// A `/proc/<pid>/*` file read whole by one `pread` from its start: the kernel builds each read from the process's
+/// image at that moment, so a file read in several calls (as `fs::read` does) can join the image before an `exec` to
+/// the one after it.
+///
+/// # Errors
+/// The file's open or read error.
+#[cfg(unix)]
+pub fn read(path: &std::path::Path) -> std::io::Result<Vec<u8>> {
+    read_whole(&std::fs::File::open(path)?, 4096)
+}
+
+/// The file's contents by one `pread` from offset 0, with a buffer that grows until the read leaves room.
+#[cfg(unix)]
+fn read_whole(file: &impl std::os::unix::fs::FileExt, first_size: usize) -> std::io::Result<Vec<u8>> {
+    let mut buffer = vec![0_u8; first_size.max(1)];
+    loop {
+        let read = file.read_at(&mut buffer, 0)?;
+        if read < buffer.len() {
+            buffer.truncate(read);
+            return Ok(buffer);
+        }
+        buffer.resize(buffer.len() * 2, 0);
+    }
+}
+
 /// Whether a `/proc` directory entry's name is a pid.
 #[must_use]
 pub fn is_pid(name: &str) -> bool {
@@ -115,6 +140,86 @@ mod tests {
             [("PATH", "/a:/b"), ("HOME", "/h"), ("EMPTY", "")].map(|(key, value)| (key.to_owned(), value.to_owned()))
         );
         assert!(parse_environ(b"").is_empty());
+    }
+
+    /// A process file whose contents change after its first read, as `/proc/<pid>/cmdline` does when the process
+    /// `exec`s between two reads: the image before the `exec` at the first read, the image after it then.
+    #[cfg(unix)]
+    struct Execing {
+        before: Vec<u8>,
+        after: Vec<u8>,
+        reads: std::cell::Cell<usize>,
+    }
+
+    #[cfg(unix)]
+    impl Execing {
+        fn new(before: &[u8], after: &[u8]) -> Self {
+            Self {
+                before: before.to_vec(),
+                after: after.to_vec(),
+                reads: std::cell::Cell::new(0),
+            }
+        }
+    }
+
+    #[cfg(unix)]
+    impl std::os::unix::fs::FileExt for Execing {
+        fn read_at(&self, buffer: &mut [u8], offset: u64) -> std::io::Result<usize> {
+            let image = if self.reads.replace(self.reads.get() + 1) == 0 {
+                &self.before
+            } else {
+                &self.after
+            };
+            let start = usize::try_from(offset).unwrap().min(image.len());
+            let read = buffer.len().min(image.len() - start);
+            buffer[..read].copy_from_slice(&image[start..start + read]);
+            Ok(read)
+        }
+
+        fn write_at(&self, _buffer: &[u8], _offset: u64) -> std::io::Result<usize> {
+            unreachable!("the reader only reads")
+        }
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn a_process_file_is_read_whole_in_one_call() {
+        let before = b"codex\0-c\0sleep 30 & echo $!; wait\0exec\0";
+        let file = Execing::new(before, b"");
+        assert_eq!(read_whole(&file, 4096).unwrap(), before);
+        assert_eq!(file.reads.get(), 1);
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn a_process_file_past_the_first_buffer_is_read_again_whole() {
+        let long: Vec<u8> = (0..10_000_u32)
+            .map(|index| b'a' + u8::try_from(index % 26).unwrap())
+            .collect();
+        let file = Execing::new(b"codex\0", &long);
+        assert_eq!(
+            read_whole(&file, 4).unwrap(),
+            long,
+            "each read starts over from the start"
+        );
+        let file = Execing::new(&long, &long);
+        assert_eq!(read_whole(&file, 0).unwrap(), long);
+        assert_eq!(
+            read_whole(&file, 10_000).unwrap(),
+            long,
+            "a read that fills the buffer is not the end"
+        );
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn a_file_reads_whole_past_the_first_buffer() {
+        let directory = tempfile::tempdir().unwrap();
+        let path = directory.path().join("cmdline");
+        let long: Vec<u8> = (0..9_000_u32).map(|index| u8::try_from(index % 251).unwrap()).collect();
+        std::fs::write(&path, &long).unwrap();
+        assert_eq!(read(&path).unwrap(), long);
+        assert!(read(&directory.path().join("gone")).is_err());
     }
 
     #[test]

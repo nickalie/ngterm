@@ -685,7 +685,7 @@ mod process {
 
     #[cfg(target_os = "linux")]
     fn command_line(pid: u32) -> Option<String> {
-        let raw = std::fs::read(format!("/proc/{pid}/cmdline")).ok()?;
+        let raw = ngterm_session::procfs::read(std::path::Path::new(&format!("/proc/{pid}/cmdline"))).ok()?;
         Some(String::from_utf8_lossy(&raw).replace('\0', " "))
     }
 

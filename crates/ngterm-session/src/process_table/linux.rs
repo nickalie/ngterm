@@ -39,7 +39,7 @@ impl ProcTable {
     }
 
     fn read_stat(path: &Path) -> Option<ProcessStat> {
-        procfs::parse_stat(&fs::read(path).ok()?)
+        procfs::parse_stat(&procfs::read(path).ok()?)
     }
 
     /// Every readable process's ids, by pid: the scan of every `stat` that [`ProcessTable::group`] filters.
@@ -64,7 +64,7 @@ fn group_in(listed: &[ProcessStat], pgrp: i32) -> Vec<ProcessStat> {
 
 impl ProcessTable for ProcTable {
     fn argv(&self, pid: i32) -> Option<Vec<String>> {
-        procfs::parse_cmdline(&fs::read(self.process_file(pid, "cmdline")).ok()?)
+        procfs::parse_cmdline(&procfs::read(&self.process_file(pid, "cmdline")).ok()?)
     }
 
     fn stat(&self, pid: i32) -> Option<ProcessStat> {
@@ -77,7 +77,7 @@ impl ProcessTable for ProcTable {
 
     /// The `tpgid` of the stat line; `None` for a process without a terminal.
     fn terminal_foreground(&self, pid: i32) -> Option<i32> {
-        procfs::parse_record(&fs::read(self.process_file(pid, "stat")).ok()?)
+        procfs::parse_record(&procfs::read(&self.process_file(pid, "stat")).ok()?)
             .map(|record| record.foreground)
             .filter(|group| *group > 0)
     }
@@ -95,7 +95,7 @@ impl ProcessTable for ProcTable {
     }
 
     fn search_path(&self, pid: i32) -> Option<String> {
-        let environ = fs::read(self.process_file(pid, "environ")).ok()?;
+        let environ = procfs::read(&self.process_file(pid, "environ")).ok()?;
         super::search_path_of(&procfs::parse_environ(&environ), false)
     }
 
