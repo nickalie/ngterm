@@ -468,10 +468,6 @@ fn each_source_gets_the_web_view_its_page_needs(cx: &mut TestAppContext) {
                     spec.replica.is_some(),
                     "an image's picture reads through the replica protocol"
                 );
-                assert!(
-                    spec.text_channel && spec.trusted_document_script.is_some(),
-                    "an image reports an unhandled Esc"
-                );
             },
         ),
         (
@@ -499,7 +495,7 @@ fn each_source_gets_the_web_view_its_page_needs(cx: &mut TestAppContext) {
             overlay(HtmlSource::Document {
                 path: "d.html".to_owned(),
             }),
-            |spec: &Spec| assert!(spec.block_network && !spec.text_channel),
+            |spec: &Spec| assert!(spec.block_network),
         ),
         (
             overlay(HtmlSource::Replica {
@@ -518,7 +514,6 @@ fn each_source_gets_the_web_view_its_page_needs(cx: &mut TestAppContext) {
                     spec.replica.is_none(),
                     "a replica built from fetched bytes loads nothing through it"
                 );
-                assert!(spec.text_channel, "a viewer replica reports an unhandled Esc");
             },
         ),
         link_page_case(),
@@ -1013,6 +1008,45 @@ fn an_open_file_list_keeps_ctrl_n_and_ctrl_p_from_the_keymap(cx: &mut TestAppCon
     cx.update(|cx| page.report(Report::TextPage(r#"{"fileList":false}"#.to_owned()), cx));
     assert!(app_takes("ctrl-p"), "the closed list leaves Ctrl-P to the keymap again");
     assert!(app_takes("ctrl-n"), "the closed list leaves Ctrl-N to the keymap again");
+}
+
+/// Every viewer page, a replica too, gets the renderer's channel and its Esc report; a clicked HTML file gets neither
+/// (#1110).
+#[gpui_kit::test]
+fn each_viewer_page_reports_an_unhandled_escape(cx: &mut TestAppContext) {
+    let engine = pumped(cx);
+    let _workers = jobs_for_the_test();
+    let cases = [
+        (
+            HtmlSource::Image {
+                path: "a.png".to_owned(),
+            },
+            true,
+        ),
+        (
+            HtmlSource::Replica {
+                path: "/f.md".to_owned(),
+                content: ReplicaContent::Markdown,
+            },
+            true,
+        ),
+        (
+            HtmlSource::Document {
+                path: "d.html".to_owned(),
+            },
+            false,
+        ),
+    ];
+    for (index, (source, viewer)) in cases.into_iter().enumerate() {
+        let source = overlay(source);
+        let model = Model::new(&source);
+        let page = page_of(&source, Storage::Ephemeral, &model);
+        page.place_in(3);
+        build(page.id());
+        let spec = engine.spec(index);
+        assert_eq!(spec.text_channel, viewer, "{:?}", source.source);
+        assert_eq!(spec.trusted_document_script.is_some(), viewer, "{:?}", source.source);
+    }
 }
 
 /// Upstream's #1110 (`HtmlOverlayPage` `onCancel`), on this engine's page: the Esc a viewer page reports closes it only
