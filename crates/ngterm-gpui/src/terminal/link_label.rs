@@ -108,6 +108,8 @@ pub fn element(text: String, cx: &App) -> AnyElement {
                 .accessibility_id(id)
                 .role(gpui_kit::Role::Label)
                 .aria_label(SharedString::from(text.clone()))
+                // a label's text is its value (AccessKit's label from value)
+                .aria_value(SharedString::from(text.clone()))
                 .max_w_full()
                 .px(px(6.))
                 .py(px(3.))

@@ -638,7 +638,7 @@ fn a_hovered_hud_link_shows_its_target_at_the_bottom_left_of_its_pane(cx: &mut g
         .nodes
         .iter()
         .filter(|(_, node)| node.author_id() == Some(crate::terminal::link_label::ID))
-        .map(|(_, node)| node.label().map(str::to_owned))
+        .map(|(_, node)| node.value().map(str::to_owned))
         .collect();
     assert_eq!(
         labels,

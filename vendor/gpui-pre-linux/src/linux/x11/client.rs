@@ -1131,19 +1131,20 @@ impl X11Client {
                 );
                 let modifiers = modifiers_from_xkb(&state.xkb);
                 let capslock = capslock_from_xkb(&state.xkb);
-                if state.last_modifiers_changed_event == modifiers
-                    && state.last_capslock_changed_event == capslock
-                {
-                    drop(state);
-                } else {
-                    let focused_window_id = state.keyboard_focused_window?;
-                    state.modifiers = modifiers;
-                    state.last_modifiers_changed_event = modifiers;
-                    state.capslock = capslock;
-                    state.last_capslock_changed_event = capslock;
-                    drop(state);
-
-                    let focused_window = self.get_window(focused_window_id)?;
+                let focused = state.keyboard_focused_window;
+                let noted = &mut *state;
+                let told = note_modifiers(
+                    (
+                        &mut noted.last_modifiers_changed_event,
+                        &mut noted.last_capslock_changed_event,
+                    ),
+                    (modifiers, capslock),
+                    focused,
+                );
+                state.modifiers = modifiers;
+                state.capslock = capslock;
+                drop(state);
+                if let Some(focused_window) = told.and_then(|id| self.get_window(id)) {
                     focused_window.handle_input(PlatformInput::ModifiersChanged(
                         ModifiersChangedEvent {
                             modifiers,
@@ -3350,5 +3351,43 @@ fn x11_kind(target: crate::linux::ClipboardTarget) -> clipboard::ClipboardKind {
     match target {
         crate::linux::ClipboardTarget::Clipboard => clipboard::ClipboardKind::Clipboard,
         crate::linux::ClipboardTarget::Primary => clipboard::ClipboardKind::Primary,
+    }
+}
+
+/// Notes the modifiers and Caps Lock that XKB reports and returns the window to tell of a change (an ngterm patch). XKB
+/// reports each change whether a window of the app has the keyboard or not, so a change with no window focused is
+/// noted too: else a modifier pressed in another window and released after the focus came in matched the stale state,
+/// and no window heard of the release.
+fn note_modifiers<W>(
+    (last_modifiers, last_capslock): (&mut Modifiers, &mut Capslock),
+    (modifiers, capslock): (Modifiers, Capslock),
+    focused: Option<W>,
+) -> Option<W> {
+    if *last_modifiers == modifiers && *last_capslock == capslock {
+        return None;
+    }
+    *last_modifiers = modifiers;
+    *last_capslock = capslock;
+    focused
+}
+
+#[cfg(test)]
+mod modifier_tests {
+    use super::*;
+
+    #[test]
+    fn a_modifier_pressed_with_no_window_focused_is_released_to_the_window_focused_since() {
+        let mut last = (Modifiers::default(), Capslock::default());
+        let note = |last: &mut (Modifiers, Capslock), modifiers: Modifiers, focused: Option<u32>| {
+            note_modifiers((&mut last.0, &mut last.1), (modifiers, Capslock::default()), focused)
+        };
+        assert_eq!(note(&mut last, Modifiers::control(), None), None, "no window to tell");
+        assert_eq!(
+            note(&mut last, Modifiers::default(), Some(7)),
+            Some(7),
+            "the window focused since hears of the release"
+        );
+        assert_eq!(note(&mut last, Modifiers::default(), Some(7)), None, "no change, no event");
+        assert_eq!(note(&mut last, Modifiers::control(), Some(7)), Some(7));
     }
 }

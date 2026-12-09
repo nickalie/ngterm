@@ -2638,7 +2638,7 @@ fn link_hovers(f: &Fixture<'_>) -> Vec<Option<String>> {
         .collect()
 }
 
-/// The label's accessibility node, as the UI driver finds it.
+/// The text the label's accessibility node gives a screen reader on Linux (AT-SPI reads a label's value).
 fn label_node(f: &mut Fixture<'_>) -> Option<String> {
     f.cx.activate_a11y();
     super::run_frame(f.cx);
@@ -2646,7 +2646,7 @@ fn label_node(f: &mut Fixture<'_>) -> Option<String> {
     tree.nodes
         .iter()
         .find(|(_, node)| node.author_id() == Some(super::link_label::ID))
-        .map(|(_, node)| node.label().unwrap_or_default().to_owned())
+        .map(|(_, node)| node.value().unwrap_or_default().to_owned())
 }
 
 #[gpui_kit::test]
