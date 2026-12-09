@@ -304,6 +304,19 @@ def _right_pages(tree, sid):
     return [page for page in _pages(tree, sid) if page.get("pane") == "right"]
 
 
+def _split_focused(ctl, sid, focused):
+    ctl.wait_tree(lambda tree: (find_session(tree, sid).get("splitFocused") is True) == focused)
+
+
+def _click_the_pane_page(ctl, ui, sid):
+    """Clicks the right pane's page and waits until the app took the click, which comes over X and can land after a
+    later socket request. The left pane takes the focus first, since a new split focuses the right one already."""
+    assert_ok(ctl.request("session.focus", sid, pane="left"))
+    _split_focused(ctl, sid, False)
+    ui.mouse_click("htmlOverlay.page", offset=(0.5, 0.8))
+    _split_focused(ctl, sid, True)
+
+
 @pytest.mark.since("0.45.0")
 @pytest.mark.covers(
     "ui:htmlOverlay.page", "session.focus", "field:tree.session.splitFocused", "field:tree.session.htmlOverlays"
@@ -315,14 +328,14 @@ def test_esc_closes_a_pane_page_only_while_its_pane_has_the_focus(ctl, ui):
         ctl.wait_mounted(sid, "right")
         assert_ok(ctl.request("session.overlay.open", sid, textFile=_source(ctl, "textFile"), pane="right"))
         _loaded(ctl, sid)
-        ui.mouse_click("htmlOverlay.page", offset=(0.5, 0.8))
+        _click_the_pane_page(ctl, ui, sid)
         assert_ok(ctl.request("session.focus", sid, pane="left"))
-        ctl.wait_tree(lambda tree: find_session(tree, sid).get("splitFocused") is not True)
+        _split_focused(ctl, sid, False)
         ui.press("escape")
         _stays_open(ctl, sid)
         _types_into_the_terminal(ctl, ui, sid, "left")
         ui.mouse_click("htmlOverlay.page", offset=(0.5, 0.8))
-        ctl.wait_tree(lambda tree: find_session(tree, sid).get("splitFocused") is True)
+        _split_focused(ctl, sid, True)
         ui.press("escape")
         ctl.wait_tree(lambda tree: not _right_pages(tree, sid))
     finally:
@@ -338,7 +351,7 @@ def test_esc_on_the_scratch_pane_leaves_the_pane_page_under_it(ctl, ui):
         ctl.wait_mounted(sid, "right")
         assert_ok(ctl.request("session.overlay.open", sid, textFile=_source(ctl, "textFile"), pane="right"))
         _loaded(ctl, sid)
-        ui.mouse_click("htmlOverlay.page", offset=(0.5, 0.8))
+        _click_the_pane_page(ctl, ui, sid)
         assert_ok(ctl.request("session.scratch", sid, mode="on"))
         ctl.wait_mounted(sid, "scratch")
         ui.press("escape")
