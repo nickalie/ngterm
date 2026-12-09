@@ -66,6 +66,25 @@ fn null_as_default_error_position<'de, D: Deserializer<'de>>(deserializer: D) ->
     Ok(Option::deserialize(deserializer)?.unwrap_or_else(default_error_position))
 }
 
+/// One `open` line from `keymap.conf`: the selectors it still owns, its shell text and its line. The failure-panel
+/// fields are set only for a line with `--error-hud`.
+#[skip_serializing_none]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ControlKeymapOpener {
+    pub selectors: Vec<String>,
+    pub command: String,
+    pub line: i64,
+    #[serde(default)]
+    pub error_hud: Option<bool>,
+    /// A HUD position's canonical spelling.
+    #[serde(default)]
+    pub error_position: Option<String>,
+    /// `left` or `right`.
+    #[serde(default)]
+    pub error_pane: Option<String>,
+}
+
 /// A `keymap.conf` or `hooks.conf` parse problem. `line` is 1-based; `0` belongs to no single line.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct ControlKeymapDiagnostic {
@@ -98,6 +117,9 @@ pub struct ControlKeymap {
     pub path: String,
     pub actions: Vec<ControlKeymapAction>,
     pub commands: Vec<ControlKeymapCommand>,
+    /// The `open` rules; absent when the file has none.
+    #[serde(default)]
+    pub openers: Option<Vec<ControlKeymapOpener>>,
     pub diagnostics: Vec<ControlKeymapDiagnostic>,
     /// The live menu accelerators; absent when the host could not read a menu.
     #[serde(default)]

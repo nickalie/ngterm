@@ -143,6 +143,37 @@ pub enum Route {
     Ignore,
 }
 
+/// What produced an opened link (upstream's `LinkPolicy.ClickSource`): `Detected` is text the terminal recognized as a
+/// link and the user clicked; `Osc8` a hyperlink whose target the printing program chose and the screen need not
+/// show; `Other` anything else.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum ClickSource {
+    Detected,
+    Osc8,
+    Other,
+}
+
+/// The file a user `open` rule may take for a click (upstream's `openerFile`): a detected link clicked with the plain
+/// chord whose route opens a built-in page. `None` leaves the click to its route.
+#[must_use]
+pub fn opener_file(route: &Route, source: ClickSource, intent: ClickIntent) -> Option<&std::path::Path> {
+    if source != ClickSource::Detected || intent != ClickIntent::Normal {
+        return None;
+    }
+    match route {
+        Route::Image { path, .. }
+        | Route::Markdown { path, .. }
+        | Route::Document { path, .. }
+        | Route::Text { path, .. } => Some(path),
+        Route::SelectSession(_)
+        | Route::Browser(_)
+        | Route::Overlay { .. }
+        | Route::Reveal(_)
+        | Route::ForwardRemote { .. }
+        | Route::Ignore => None,
+    }
+}
+
 impl Route {
     /// The file that the reveal chord selects. Session links, web routes and ignored links return `None`.
     #[must_use]
@@ -1564,5 +1595,64 @@ mod tests {
         let path = PathBuf::from(crate::html::os_path("/tmp/local document.md"));
         let url = url::Url::from_file_path(&path).unwrap();
         assert_eq!(disposition_of(url.as_str()), LinkDisposition::Markdown(path));
+    }
+
+    /// Upstream's `openerFileTakesOnlyAPlainClickOnADetectedLinkToAPreviewRoute`.
+    #[test]
+    fn opener_file_takes_only_a_plain_click_on_a_detected_link_to_a_preview_route() {
+        let file = PathBuf::from("/tmp/a.md");
+        let session = Uuid::new_v4();
+        let previews = [
+            Route::Image {
+                path: file.clone(),
+                session,
+            },
+            Route::Markdown {
+                path: file.clone(),
+                session,
+                size_percent: None,
+            },
+            Route::Document {
+                path: file.clone(),
+                session,
+                size_percent: Some(95),
+            },
+            Route::Text {
+                path: file.clone(),
+                line: Some(3),
+                session,
+                size_percent: None,
+            },
+        ];
+        for route in &previews {
+            assert_eq!(
+                opener_file(route, ClickSource::Detected, ClickIntent::Normal),
+                Some(file.as_path())
+            );
+            for source in [ClickSource::Osc8, ClickSource::Other] {
+                assert_eq!(opener_file(route, source, ClickIntent::Normal), None);
+            }
+            for intent in [ClickIntent::Browser, ClickIntent::Reveal] {
+                assert_eq!(opener_file(route, ClickSource::Detected, intent), None);
+            }
+        }
+        let others = [
+            Route::Reveal(file.clone()),
+            Route::Browser("https://example.com".to_owned()),
+            Route::Overlay {
+                url: "https://example.com".to_owned(),
+                session,
+                size_percent: None,
+            },
+            Route::ForwardRemote {
+                raw: "/tmp/a.md".to_owned(),
+                session,
+            },
+            Route::SelectSession(session),
+            Route::Ignore,
+        ];
+        for route in &others {
+            assert_eq!(opener_file(route, ClickSource::Detected, ClickIntent::Normal), None);
+        }
     }
 }

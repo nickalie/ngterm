@@ -4,12 +4,14 @@
 //! candidate winning, and one with no candidate on disk keeps the route it has as typed. A reveal chord selects the
 //! file a local route names in the file manager after that guarded routing, and leaves a web link to its web route.
 //! A local document or text page is read off the main thread before it takes its slot, a clicked log only for the
-//! lines its page shows; a refused open reveals it.
+//! lines its page shows; a refused open reveals it. A plain click on a detected link to a regular file a page would
+//! show runs the keymap's `open` rule for it instead, with the clicked terminal's context (upstream's `carryOut`).
 
 use std::path::{Path, PathBuf};
 
 use ngterm_core::html::HtmlSource;
-use ngterm_core::link_policy::{self, ClickIntent, ClickOrigin, Route};
+use ngterm_core::keymap::SurfaceOwner;
+use ngterm_core::link_policy::{self, ClickIntent, ClickOrigin, ClickSource, Route};
 use ngterm_core::persist::settings::LinkOpenMode;
 use ngterm_core::remote::link_forward::LinkUse;
 use uuid::Uuid;
@@ -43,11 +45,33 @@ impl Document {
 }
 
 /// Who ran the clicked program: the clicked pane's identity, which a remote pane's forwarded click names, and the
-/// row whose host runs the program, whose loopback a web link then names.
-#[derive(Debug, Clone, Copy, Default)]
+/// row whose host runs the program, whose loopback a web link then names; the session terminal clicked, whose context
+/// an `open` rule runs with, and what produced the link.
+#[derive(Debug, Clone)]
 struct Clicked {
     pane: Option<Uuid>,
     remote: Option<Uuid>,
+    owner: Option<SurfaceOwner>,
+    source: ClickSource,
+}
+
+impl Default for Clicked {
+    fn default() -> Self {
+        Self {
+            pane: None,
+            remote: None,
+            owner: None,
+            source: ClickSource::Other,
+        }
+    }
+}
+
+/// What produced a link the terminal found under a click.
+fn click_source(kind: crate::terminal::LinkKind) -> ClickSource {
+    match kind {
+        crate::terminal::LinkKind::Url => ClickSource::Detected,
+        crate::terminal::LinkKind::Osc8 => ClickSource::Osc8,
+    }
 }
 
 /// The address a web route opens and how.
@@ -76,12 +100,21 @@ impl AppState {
         self.follow_link_at(raw, origin, None, intent, Clicked::default());
     }
 
-    /// A link clicked in a program overlay of `session`: one running a job of the session's origin
+    /// A link clicked in the program overlay `owner` names: one running a job of the session's origin
     /// ([`ngterm_core::Core::overlay_runs_on_origin`]) opens a loopback address on that host.
-    pub fn follow_overlay_link(&mut self, raw: &str, session: Uuid, runs_on_origin: bool, intent: ClickIntent) {
+    pub fn follow_overlay_link(
+        &mut self,
+        raw: &str,
+        owner: SurfaceOwner,
+        runs_on_origin: bool,
+        intent: ClickIntent,
+        kind: crate::terminal::LinkKind,
+    ) {
         let clicked = Clicked {
             pane: None,
-            remote: runs_on_origin.then_some(session),
+            remote: runs_on_origin.then_some(owner.session()),
+            owner: Some(owner),
+            source: click_source(kind),
         };
         self.follow_link_at(raw, ClickOrigin::ProgramOverlay, None, intent, clicked);
     }
@@ -136,6 +169,11 @@ impl AppState {
         let clicked = Clicked {
             pane: click.pane,
             remote: click.runs_remotely.then_some(session),
+            owner: Some(SurfaceOwner::Pane {
+                session,
+                token: token.to_owned(),
+            }),
+            source: click_source(kind),
         };
         self.follow_link_at(raw, click.origin, cwd.as_deref(), intent, clicked);
     }
@@ -170,7 +208,7 @@ impl AppState {
                 self.settle();
                 return;
             }
-            self.carry_out(raw, route, reveal, clicked.remote);
+            self.carry_out_click(raw, route, intent, clicked);
             return;
         }
         let poster = self.poster.clone();
@@ -183,7 +221,40 @@ impl AppState {
                 if state.quitting {
                     return;
                 }
-                state.carry_out(&raw, route, reveal, clicked.remote);
+                state.carry_out_click(&raw, route, intent, clicked);
+            });
+        });
+    }
+
+    /// Runs the `open` rule a plain click on a detected link to a page's file takes, once a worker proved the file
+    /// regular; any other click, and a file that is not regular, follows its route.
+    fn carry_out_click(&mut self, raw: &str, route: Route, intent: ClickIntent, clicked: Clicked) {
+        let reveal = intent == ClickIntent::Reveal;
+        let Clicked {
+            remote, owner, source, ..
+        } = clicked;
+        let ruled = owner.and_then(|owner| {
+            let file = link_policy::opener_file(&route, source, intent)?;
+            let name = file.file_name()?.to_string_lossy();
+            let rule = self.core.keymap().opener_for_file(&name)?.clone();
+            Some((owner, file.to_path_buf(), rule))
+        });
+        let Some((owner, file, rule)) = ruled else {
+            return self.carry_out(raw, route, reveal, remote);
+        };
+        let poster = self.poster.clone();
+        let raw = raw.to_owned();
+        self.spawn_link_work(move || {
+            let regular = ngterm_core::bounded_file::checked(&file, usize::MAX).is_ok();
+            post(&poster, move |state: &mut AppState| {
+                if state.quitting {
+                    return;
+                }
+                if !regular {
+                    return state.carry_out(&raw, route, reveal, remote);
+                }
+                let _ = state.core.run_opener(&rule, &file.to_string_lossy(), None, &owner);
+                state.settle();
             });
         });
     }

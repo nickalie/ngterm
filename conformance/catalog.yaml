@@ -578,8 +578,6 @@ exemptions:
     flag or focus mark); the ui test of the session editor reads its toggle back from the tree instead
   field:result.updates: set only by a build with an update feed, whose schedule (automatic checks, the last check) the
     suite cannot pin; update.check's refusals are still tested
-  event:opener.run: emitted only when a click in a pane opens a file through a keymap.conf open rule, a click the
-    protocol and cli layers cannot make; the open rules' ui case covers it once that feature is built
   ui:link-hover: shown only while the link chord's modifier is held with the pointer over a terminal link, which the
     reference's ui driver cannot hold across a pointer move
   ui:update-available: shown only once the update feed offers a newer version, which needs the network, excluded by the

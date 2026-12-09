@@ -1457,6 +1457,19 @@ def test_keymap(cli, ctl, config_files, adapter):
     assert_ok(ctl.request("session.close", sid))
 
 
+@pytest.mark.since("0.44.0")
+@pytest.mark.covers("cli:keymap reload", "cli:keymap list")
+def test_keymap_lists_open_rules(cli, ctl, config_files):
+    keymap, _ = config_files
+    keymap.write_text('open *.md,README view "$AGT_PATH"\nopen *.png --error-hud --error-pane left show\n')
+    _ok(cli("keymap", "reload"), "ok\n")
+    listing = _json(cli("keymap", "list", "--json"))
+    assert [opener["selectors"] for opener in listing["keymap"]["openers"]] == [["*.md", "README"], ["*.png"]]
+    rendered = _rendered(cli("keymap", "list"), listing)
+    assert "\nopeners:\n    *.md,README  view \"$AGT_PATH\"\n" in rendered
+    assert "    *.png  --error-hud --error-position center --error-pane left  show\n" in rendered
+
+
 @pytest.mark.covers("cli:hooks reload", "cli:hooks list")
 def test_hooks(cli, ctl, config_files):
     _, hooks = config_files

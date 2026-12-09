@@ -2921,6 +2921,14 @@ fn a_missing_location_keeps_the_route_it_had_as_typed() {
     assert_eq!(text_page(&state, session), None);
 }
 
+fn overlay_owner(session: Uuid) -> ngterm_core::keymap::SurfaceOwner {
+    ngterm_core::keymap::SurfaceOwner::Overlay {
+        session,
+        generation: 1,
+        pane: false,
+    }
+}
+
 /// The Markdown page open over `session`, by its file.
 fn markdown_page(state: &AppState, session: Uuid) -> Option<String> {
     let found = state.core.library().store_for_session(session)?.session(session)?;
@@ -3624,9 +3632,21 @@ fn a_session_link_in_a_server_or_origin_scratch_selects_that_hosts_row() {
 #[test]
 fn an_overlay_running_an_origin_job_forwards_a_loopback_link() {
     let (mut state, forwards, row, _) = state_with_remote_programs();
-    state.follow_overlay_link("http://localhost:8080/", row, false, ClickIntent::Browser);
+    state.follow_overlay_link(
+        "http://localhost:8080/",
+        overlay_owner(row),
+        false,
+        ClickIntent::Browser,
+        crate::terminal::LinkKind::Url,
+    );
     assert_eq!(state.take_frontend_work().open_urls, ["http://localhost:8080/"]);
-    state.follow_overlay_link("http://localhost:8080/", row, true, ClickIntent::Browser);
+    state.follow_overlay_link(
+        "http://localhost:8080/",
+        overlay_owner(row),
+        true,
+        ClickIntent::Browser,
+        crate::terminal::LinkKind::Url,
+    );
     assert!(state.take_frontend_work().open_urls.is_empty());
     assert_eq!(forwards.0.borrow().len(), 1);
 }
@@ -3743,4 +3763,108 @@ fn a_window_catalog_stream_reads_the_hello_and_refuses_it_without_live_sessions(
     assert_eq!(frame["final"], true);
     drop(peer);
     worker.join().unwrap();
+}
+
+/// A text fixture whose keymap holds `rule` and whose processes go to a fake launcher.
+fn opener_fixture(
+    rule: &str,
+) -> (
+    AppState,
+    Recorded,
+    Uuid,
+    tempfile::TempDir,
+    Arc<ngterm_host::fakes::FakeProcessLauncher>,
+) {
+    let (mut state, recorded, session, directory) = text_fixture();
+    let config = directory.path().join("state");
+    std::fs::create_dir_all(config.join("config")).unwrap();
+    std::fs::write(config.join("config/keymap.conf"), rule).unwrap();
+    state
+        .core
+        .set_config_locator(ngterm_core::paths::ConfigLocator::capture(
+            &ngterm_core::paths::MapEnv::new().with("NGTERM_STATE_DIR", &config),
+        ));
+    assert_eq!(state.core.reload_keymap(), 0);
+    let launcher = Arc::new(ngterm_host::fakes::FakeProcessLauncher::new());
+    state.core.set_process_host(ngterm_core::ProcessHost {
+        launcher: launcher.clone(),
+        poster: Arc::new(|_| {}),
+        socket: "/private/control.sock".into(),
+        cli_dir: None,
+        path: None,
+    });
+    (state, recorded, session, directory, launcher)
+}
+
+fn opener_runs(state: &AppState) -> Vec<ngterm_proto::ControlEvent> {
+    let options = ReadOptions {
+        cursor: Some(EventCursor {
+            run: state.core.events().ring().run(),
+            after: 0,
+        }),
+        kinds: Some([EventKind::OpenerRun].into()),
+        ..ReadOptions::default()
+    };
+    state.core.events().read(&options).unwrap().items
+}
+
+fn launched_path(launcher: &ngterm_host::fakes::FakeProcessLauncher) -> Vec<String> {
+    launcher
+        .launches()
+        .iter()
+        .filter_map(|launch| launch.env.iter().find(|(name, _)| name == "AGT_PATH"))
+        .map(|(_, path)| path.clone())
+        .collect()
+}
+
+/// Upstream's `carryOut` with an `open` rule: a plain click on a detected path to a regular file a page would show
+/// runs the rule from HOME in place of the page, and reports `opener.run`.
+#[test]
+fn a_plain_click_on_a_detected_file_runs_its_open_rule_instead_of_the_page() {
+    let (mut state, (main_loop, _held), session, directory, launcher) =
+        opener_fixture("open *.md,*.MARKDOWN view \"$AGT_PATH\"\n");
+    let file = directory.path().join("notes.md");
+    std::fs::write(&file, "# Notes\n").unwrap();
+    let file = file.to_string_lossy().into_owned();
+    click(&mut state, &main_loop, &file, session, "T");
+    assert_eq!(launched_path(&launcher), [file.as_str()]);
+    let launch = &launcher.launches()[0];
+    assert_eq!(launch.cwd.as_deref(), Some(std::path::Path::new("/home/u")));
+    assert_eq!(markdown_page(&state, session), None);
+    assert!(state.frontend.reveals.is_empty());
+    let runs = opener_runs(&state);
+    assert_eq!(runs.len(), 1);
+    assert_eq!(runs[0].payload.path.as_deref(), Some(file.as_str()));
+    assert_eq!(runs[0].payload.selector.as_deref(), Some("*.md,*.MARKDOWN"));
+    assert_eq!(runs[0].payload.pane.as_deref(), Some("left"));
+    // a relative path the pane's directory resolves takes its rule too
+    click(&mut state, &main_loop, "./notes.md", session, "T");
+    assert_eq!(launched_path(&launcher), [file.clone(), file]);
+}
+
+/// An OSC 8 target the program chose, the browser and reveal chords, a file no rule takes and a path that is no
+/// regular file all keep the built-in route.
+#[test]
+fn only_a_plain_click_on_a_detected_regular_file_reaches_an_open_rule() {
+    let (mut state, (main_loop, _held), session, directory, launcher) =
+        opener_fixture("open *.md,*.go view \"$AGT_PATH\"\n");
+    let file = directory.path().join("notes.md");
+    std::fs::write(&file, "# Notes\n").unwrap();
+    let raw = file.to_string_lossy().into_owned();
+    state.follow_pane_link(&raw, session, "T", ClickIntent::Normal, crate::terminal::LinkKind::Osc8);
+    finish_links(&mut state, &main_loop);
+    assert_eq!(markdown_page(&state, session), Some(raw.clone()));
+    state.follow_pane_link(&raw, session, "T", ClickIntent::Reveal, crate::terminal::LinkKind::Url);
+    finish_links(&mut state, &main_loop);
+    assert_eq!(state.frontend.reveals, [file]);
+    let folder = directory.path().join("folder.md");
+    std::fs::create_dir(&folder).unwrap();
+    click(&mut state, &main_loop, &folder.to_string_lossy(), session, "T");
+    assert!(launcher.launches().is_empty());
+    assert!(opener_runs(&state).is_empty());
+    let (mut state, (main_loop, _held), session, directory, launcher) = opener_fixture("open *.md view\n");
+    click(&mut state, &main_loop, "./main.go", session, "T");
+    assert!(launcher.launches().is_empty());
+    let go = directory.path().join("main.go").to_string_lossy().into_owned();
+    assert_eq!(text_page(&state, session), Some((go, None)));
 }

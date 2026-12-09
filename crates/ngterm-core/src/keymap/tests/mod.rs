@@ -9,6 +9,7 @@ mod engine;
 mod failure;
 mod keybind;
 mod matcher;
+mod opener;
 mod parse_command;
 mod parse_cross;
 mod parse_map;

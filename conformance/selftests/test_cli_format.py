@@ -198,6 +198,35 @@ def test_keymap_lists_actions_commands_diagnostics_and_menu():
     ]
 
 
+def test_keymap_lists_open_rules_after_the_commands():
+    listing = {
+        "path": "/s/config/keymap.conf",
+        "actions": [],
+        "commands": [],
+        "openers": [
+            {"selectors": ["*.md", "README"], "command": "mdview", "line": 3},
+            {
+                "selectors": ["*.png"],
+                "command": "view",
+                "line": 4,
+                "errorHud": True,
+                "errorPosition": "top-right",
+                "errorPane": "left",
+            },
+        ],
+        "diagnostics": [],
+    }
+    assert cli_format.keymap(listing).splitlines() == [
+        "keymap: /s/config/keymap.conf",
+        "",
+        "actions:",
+        "",
+        "openers:",
+        "    *.md,README  mdview",
+        "    *.png  --error-hud --error-position top-right --error-pane left  view",
+    ]
+
+
 def test_hooks_list_rows_and_diagnostics():
     assert cli_format.hooks({"path": "/h.conf", "hooks": [], "diagnostics": []}) == "hooks: /h.conf\n  (no hooks)"
     listing = {

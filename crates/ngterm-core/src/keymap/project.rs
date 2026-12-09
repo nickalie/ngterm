@@ -1,12 +1,14 @@
-//! The `keymap.list` read-back (upstream's `ControlKeymap.project`): the parsed keymap and its diagnostics as the
-//! wire payload, the live menu supplied separately by the frontend.
+//! The `keymap.list` read-back (upstream's `ControlKeymap.project`): the parsed keymap, its `open` rules and its
+//! diagnostics as the wire payload, the live menu supplied separately by the frontend.
 
 use ngterm_proto::keymap::{
     ControlKeymap, ControlKeymapAction, ControlKeymapCommand, ControlKeymapDiagnostic, ControlKeymapMenuItem,
+    ControlKeymapOpener,
 };
 
 use super::command::CustomCommand;
 use super::keybind::keybind_display_string;
+use super::opener::FileOpener;
 use super::parsed::Keymap;
 use super::{BuiltinAction, KeymapDiagnostic};
 
@@ -26,6 +28,7 @@ pub fn project(
             .map(|action| project_action(keymap, action))
             .collect(),
         commands: keymap.commands().iter().map(project_command).collect(),
+        openers: (!keymap.openers().is_empty()).then(|| keymap.openers().iter().map(project_opener).collect()),
         diagnostics: diagnostics
             .iter()
             .map(|diagnostic| ControlKeymapDiagnostic {
@@ -61,5 +64,22 @@ fn project_command(command: &CustomCommand) -> ControlKeymapCommand {
         error_position: command.error_position.wire_name().to_owned(),
         error_pane: command.error_pane.map(|pane| pane.wire_name().to_owned()),
         repeats: command.repeats,
+    }
+}
+
+/// An `open` rule; the failure-panel fields only for a line with `--error-hud`.
+fn project_opener(opener: &FileOpener) -> ControlKeymapOpener {
+    let command = &opener.command;
+    let panel = command.error_hud;
+    ControlKeymapOpener {
+        selectors: opener.selectors.iter().map(super::OpenerSelector::text).collect(),
+        command: command.command.clone(),
+        line: i64::try_from(opener.line).unwrap_or(i64::MAX),
+        error_hud: panel.then_some(true),
+        error_position: panel.then(|| command.error_position.wire_name().to_owned()),
+        error_pane: command
+            .error_pane
+            .filter(|_| panel)
+            .map(|pane| pane.wire_name().to_owned()),
     }
 }

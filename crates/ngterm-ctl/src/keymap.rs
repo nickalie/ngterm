@@ -5,7 +5,7 @@
 
 use ngterm_core::paths::Env;
 use ngterm_proto::command::KeymapCmd;
-use ngterm_proto::keymap::{ControlKeymap, ControlKeymapCommand};
+use ngterm_proto::keymap::{ControlKeymap, ControlKeymapCommand, ControlKeymapOpener};
 use ngterm_proto::{Args, Command, Request};
 
 use crate::{BasicOptions, ClientOptions, Failure, RequestCommand, TargetOptions};
@@ -143,7 +143,7 @@ impl RequestCommand for List {
 }
 
 /// Renders the `keymap.list` payload (upstream's `SocketClient.formatKeymap`, no trailing newline): the resolved
-/// built-ins, then the custom commands, parse diagnostics and live menu accelerators, each section only when present.
+/// built-ins, then the custom commands, `open` rules, parse diagnostics and live menu accelerators, each section only when present.
 /// An overridden built-in is marked `*` and a keyless one prints `-`; the binds column is the menu chord, then the
 /// monitor-bound alternatives, joined with `|`. A diagnostic on line 0 belongs to no single line and drops the number.
 #[must_use]
@@ -171,6 +171,10 @@ pub fn format_keymap(keymap: &ControlKeymap) -> String {
     if !keymap.commands.is_empty() {
         lines.extend([String::new(), "commands:".to_owned()]);
         lines.extend(keymap.commands.iter().map(command_row));
+    }
+    if let Some(openers) = keymap.openers.as_ref().filter(|openers| !openers.is_empty()) {
+        lines.extend([String::new(), "openers:".to_owned()]);
+        lines.extend(openers.iter().map(opener_row));
     }
     if !keymap.diagnostics.is_empty() {
         lines.extend([String::new(), "diagnostics:".to_owned()]);
@@ -210,6 +214,21 @@ fn command_row(command: &ControlKeymapCommand) -> String {
         String::new()
     };
     format!("    {}  {shortcut}{repeat}{error_hud}", command.name)
+}
+
+/// One `open` rule's row: its selectors, the failure options its line set, then its shell text.
+fn opener_row(opener: &ControlKeymapOpener) -> String {
+    let error_hud = if opener.error_hud == Some(true) {
+        let position = opener.error_position.as_deref().unwrap_or("center");
+        let pane = opener
+            .error_pane
+            .as_ref()
+            .map_or_else(String::new, |pane| format!(" --error-pane {pane}"));
+        format!("  --error-hud --error-position {position}{pane}")
+    } else {
+        String::new()
+    };
+    format!("    {}{error_hud}  {}", opener.selectors.join(","), opener.command)
 }
 
 #[cfg(test)]
@@ -298,9 +317,46 @@ mod tests {
             path: "/tmp/keymap.conf".to_owned(),
             actions,
             commands,
+            openers: None,
             diagnostics: Vec::new(),
             menu: None,
         }
+    }
+
+    /// Upstream's `formatsOpenRulesInTheirOwnSection`.
+    #[test]
+    fn formats_open_rules_in_their_own_section() {
+        let mut payload = keymap(Vec::new(), Vec::new());
+        payload.openers = Some(vec![ControlKeymapOpener {
+            selectors: vec!["*.md".to_owned(), "README".to_owned()],
+            command: "mdview".to_owned(),
+            line: 3,
+            error_hud: None,
+            error_position: None,
+            error_pane: None,
+        }]);
+        assert_eq!(
+            format_keymap(&payload),
+            "keymap: /tmp/keymap.conf\n\nactions:\n\nopeners:\n    *.md,README  mdview"
+        );
+    }
+
+    /// Upstream's `formatsAnOpenRulesFailurePanelOptions`.
+    #[test]
+    fn formats_an_open_rules_failure_panel_options() {
+        let mut payload = keymap(Vec::new(), Vec::new());
+        payload.openers = Some(vec![ControlKeymapOpener {
+            selectors: vec!["*.md".to_owned()],
+            command: "mdview".to_owned(),
+            line: 1,
+            error_hud: Some(true),
+            error_position: Some("top-right".to_owned()),
+            error_pane: Some("left".to_owned()),
+        }]);
+        assert!(
+            format_keymap(&payload)
+                .ends_with("\n    *.md  --error-hud --error-position top-right --error-pane left  mdview")
+        );
     }
 
     #[test]

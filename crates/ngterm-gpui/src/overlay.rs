@@ -749,11 +749,16 @@ impl Route {
             TerminalEvent::Keystroke(_) => post(&self.poster, move |state: &mut AppState| {
                 state.overlay_keystroke(session);
             }),
-            TerminalEvent::OpenUrl { url, intent, .. } => {
-                let (url, intent) = (url.clone(), *intent);
+            TerminalEvent::OpenUrl { url, intent, kind } => {
+                let (url, intent, kind) = (url.clone(), *intent, *kind);
+                let owner = SurfaceOwner::Overlay {
+                    session,
+                    generation,
+                    pane: pane.is_some(),
+                };
                 post(&self.poster, move |state: &mut AppState| {
                     let runs_on_origin = state.core.overlay_runs_on_origin(session, pane, generation);
-                    state.follow_overlay_link(&url, session, runs_on_origin, intent);
+                    state.follow_overlay_link(&url, owner, runs_on_origin, intent, kind);
                 });
             }
             TerminalEvent::Paste { copy, notice } => {

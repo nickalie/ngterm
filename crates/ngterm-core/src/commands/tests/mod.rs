@@ -40,6 +40,7 @@ mod hidden_splits;
 mod hooks;
 mod hud;
 mod keymap;
+mod keymap_opener;
 mod lead_saves;
 mod link_forwards;
 mod live;

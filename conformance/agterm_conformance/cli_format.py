@@ -256,6 +256,15 @@ def keymap(listing: Mapping[str, Any]) -> str:
                 if command.get("errorPane") is not None:
                     row += f" --error-pane {command['errorPane']}"
             lines.append(row)
+    if listing.get("openers"):
+        lines += ["", "openers:"]
+        for opener in listing["openers"]:
+            row = f"    {','.join(opener['selectors'])}"
+            if opener.get("errorHud") is True:
+                row += f"  --error-hud --error-position {opener.get('errorPosition') or 'center'}"
+                if opener.get("errorPane") is not None:
+                    row += f" --error-pane {opener['errorPane']}"
+            lines.append(f"{row}  {opener['command']}")
     if listing["diagnostics"]:
         lines += ["", "diagnostics:"]
         lines += [

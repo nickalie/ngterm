@@ -1,11 +1,11 @@
 //! The `keymap.conf` parser (upstream's `parseKeymap` and its passes in `Keymap.swift`).
 //!
 //! Line-based and kitty-flavored: blank and `#`-comment lines are skipped, the first word is the verb (`map`,
-//! `command` or `global-hotkey`) and anything else is diagnosed. A bad line becomes a diagnostic and never discards
+//! `command`, `global-hotkey` or `open`) and anything else is diagnosed. A bad line becomes a diagnostic and never discards
 //! the rest of the file. Then, over the whole file: [`resolve`] folds the `map` lines last-wins per action, vacates
 //! the shipped defaults an existing file already uses, and settles built-in menu chord collisions to a fixpoint;
 //! [`validate`] settles every monitor-bound alternative of both verbs against the resulting chord set and hands
-//! its default back to an action left with nothing.
+//! its default back to an action left with nothing; the `open` lines resolve last-wins per selector.
 
 mod lines;
 mod resolve;
@@ -19,6 +19,7 @@ use super::KeymapDiagnostic;
 use super::command::CustomCommand;
 use super::defaults::ShippedDefaults;
 use super::keybind::{Alternative, Chord};
+use super::opener::{FileOpener, resolve_openers};
 use super::parsed::Keymap;
 
 /// Parses the text of a `keymap.conf` against a shipped default table. Never fails: each problem is a diagnostic,
@@ -43,6 +44,7 @@ struct Collected {
     diagnostics: Vec<KeymapDiagnostic>,
     /// Last line wins; an OS-registered chord collides with nothing ngterm owns, so nothing resolves it further.
     global_hotkey: Option<Chord>,
+    open_lines: Vec<FileOpener>,
 }
 
 impl Collected {
@@ -57,6 +59,7 @@ impl Collected {
             command_lines,
             mut diagnostics,
             global_hotkey,
+            open_lines,
         } = self;
         let resolved = resolve::resolve_map_lines(map_lines);
         let unbound = resolve::compatibility_unbound(&resolved, &command_lines, &defaults);
@@ -85,6 +88,7 @@ impl Collected {
             .collect();
         let builtin_unbound = validate::unbound_after_restoring_stranded_defaults(&menu, &survivors);
         let commands = validate::apply_surviving_shortcuts(command_lines, &survivors);
+        let openers = resolve_openers(open_lines, &mut diagnostics);
         let keymap = Keymap {
             builtin_overrides: overrides,
             commands,
@@ -92,6 +96,7 @@ impl Collected {
             builtin_unbound,
             builtin_repeating,
             global_hotkey,
+            openers,
             ..Keymap::with_defaults(defaults)
         };
         (keymap, diagnostics)

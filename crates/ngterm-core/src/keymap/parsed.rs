@@ -1,5 +1,5 @@
 //! The parsed `keymap.conf` (upstream's `Keymap` struct): built-in menu chords, the monitor-bound built-in binds,
-//! custom commands and the global hotkey, resolved against the shipped default table it was parsed with.
+//! custom commands, the global hotkey and the `open` rules, resolved against the shipped default table it was parsed with.
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::sync::Arc;
@@ -8,6 +8,7 @@ use super::BuiltinAction;
 use super::command::CustomCommand;
 use super::defaults::ShippedDefaults;
 use super::keybind::{Chord, Keybind};
+use super::opener::FileOpener;
 
 /// One parse of `keymap.conf`. A built-in override is the single chord its menu item carries; every other built-in
 /// bind (a leader sequence or a second chord) is monitor-bound in `builtin_sequences`.
@@ -20,6 +21,7 @@ pub struct Keymap {
     pub(super) builtin_unbound: BTreeSet<BuiltinAction>,
     pub(super) builtin_repeating: BTreeSet<BuiltinAction>,
     pub(super) global_hotkey: Option<Chord>,
+    pub(super) openers: Vec<FileOpener>,
 }
 
 impl Keymap {
@@ -38,6 +40,7 @@ impl Keymap {
             builtin_unbound: BTreeSet::new(),
             builtin_repeating: BTreeSet::new(),
             global_hotkey: None,
+            openers: Vec::new(),
         }
     }
 

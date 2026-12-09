@@ -252,6 +252,43 @@ def test_new_root_session_is_a_keyless_builtin_after_new_session(ctl, keymap):
     }
 
 
+@pytest.mark.since("0.44.0")
+@pytest.mark.covers("keymap.list", "keymap.reload", "field:result.keymap", "field:result.count")
+def test_open_rules_are_listed_as_openers_last_line_winning_per_selector(ctl, keymap):
+    keymap.write_text(
+        'open *.md,*.TXT,README view "$AGT_PATH"\n'
+        "open *.md --error-hud --error-position top-right --error-pane left mdview\n"
+        "open *.md cmd+e view\n"
+        "open *.log view {AGT_SESSION_PWD}\n"
+    )
+    assert assert_ok(ctl.request("keymap.reload")) == {"count": 3}
+    listing = _listed(ctl)
+    assert listing["openers"] == [
+        {"selectors": ["*.txt", "README"], "command": 'view "$AGT_PATH"', "line": 1},
+        {
+            "selectors": ["*.md"],
+            "command": "mdview",
+            "line": 2,
+            "errorHud": True,
+            "errorPosition": "top-right",
+            "errorPane": "left",
+        },
+    ]
+    assert listing["commands"] == []
+    assert listing["diagnostics"] == [
+        {"line": 3, "message": "open '*.md' takes no shortcut; line skipped"},
+        {
+            "line": 4,
+            "message": "open '*.log' shell text is run as written, so {AGT_...} is not expanded; "
+            'use "$AGT_PATH" and $AGT_*; line skipped',
+        },
+        {"line": 1, "message": "open selector '*.md' is taken by line 2; selector dropped"},
+    ]
+    keymap.write_text('command "plain" true\n')
+    assert assert_ok(ctl.request("keymap.reload")) == {"count": 0}
+    assert_absent(_listed(ctl), "openers")
+
+
 @pytest.mark.since("0.39.1")
 @pytest.mark.covers("keymap.list", "keymap.reload", "field:result.keymap", "field:result.count")
 def test_membership_editors_are_keyless_builtins(ctl, keymap):

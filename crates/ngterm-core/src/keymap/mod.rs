@@ -1,7 +1,7 @@
-//! `keymap.conf`: the chord grammar, the leader matcher, the built-in actions, custom commands and the parser
-//! (upstream's `Keybind.swift`, `KeybindMatcher.swift`, `BuiltinAction.swift`, `Keymap.swift`, `CustomCommand.swift`,
-//! `CustomCommandEngine.swift`, `CommandFailure.swift`, `ControlKeymap.swift` and the keymap half of
-//! `ConfigPaths.swift`).
+//! `keymap.conf`: the chord grammar, the leader matcher, the built-in actions, custom commands, `open` rules and the
+//! parser (upstream's `Keybind.swift`, `KeybindMatcher.swift`, `BuiltinAction.swift`, `Keymap.swift`,
+//! `CustomCommand.swift`, `CustomCommandEngine.swift`, `FileOpener.swift`, `CommandFailure.swift`,
+//! `ControlKeymap.swift` and the keymap half of `ConfigPaths.swift`).
 //!
 //! The shipped default chords are a [`ShippedDefaults`] table the parser takes as a parameter, so a build can ship
 //! its own; every resolved keymap remembers the table it was resolved against.
@@ -14,6 +14,7 @@ pub mod failure;
 mod keybind;
 mod linux;
 mod matcher;
+mod opener;
 mod parse;
 mod parsed;
 mod project;
@@ -35,6 +36,7 @@ pub use keybind::{
 };
 pub use linux::linux_defaults;
 pub use matcher::{KeybindMatcher, MatchResult};
+pub use opener::{FileOpener, OpenerSelector};
 pub use parse::parse_keymap;
 pub use parsed::Keymap;
 pub use project::project;

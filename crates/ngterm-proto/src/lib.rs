@@ -17,7 +17,7 @@ pub use command::{Command, Group, UnknownCommand};
 pub use events::{ControlEvent, EventBatch, EventKind, EventPayload};
 pub use keymap::{
     ControlHookEntry, ControlHooks, ControlKeymap, ControlKeymapAction, ControlKeymapCommand, ControlKeymapDiagnostic,
-    ControlKeymapMenuItem,
+    ControlKeymapMenuItem, ControlKeymapOpener,
 };
 pub use recent::{ControlRecentItem, ControlRecentOpen};
 pub use request::{

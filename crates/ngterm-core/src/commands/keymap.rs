@@ -3,7 +3,7 @@
 //! half of the custom-command runner (`CustomCommandRunner.run`/`spawn`/`report`): a command runs detached through
 //! the OS's shell (`ngterm_host::command_line`: `/bin/sh -c` as upstream's, `cmd.exe /D /S /C` on Windows) with the
 //! session's `{AGT_X}` tokens expanded and exported, and a failure posts a banner and, for `--error-hud`, a panel over
-//! the session.
+//! the session. An `open` rule a click runs (`runOpener`) takes the same path with its text as written.
 
 use std::fmt;
 use std::path::{Path, PathBuf};
@@ -11,15 +11,15 @@ use std::sync::Arc;
 
 use ngterm_host::{LaunchSpec, ProcessExit};
 use ngterm_proto::command::{KeymapCmd, SessionCmd};
-use ngterm_proto::{Args, Command, ControlKeymapMenuItem, ControlResult, Request};
+use ngterm_proto::{Args, Command, ControlKeymapMenuItem, ControlResult, EventKind, EventPayload, Request};
 use uuid::Uuid;
 
 use crate::Core;
 use crate::error::ControlError;
 use crate::keymap::failure;
 use crate::keymap::{
-    CommandContext, CommandPane, CustomCommand, Keymap, KeymapDiagnostic, KeymapOs, ShippedDefaults, SurfaceOwner,
-    TypingSurface, ensure_starter_keymap, load_keymap, project,
+    CommandContext, CommandPane, CustomCommand, FileOpener, Keymap, KeymapDiagnostic, KeymapOs, ShippedDefaults,
+    SurfaceOwner, TypingSurface, ensure_starter_keymap, load_keymap, project,
 };
 use crate::model::{OverlayPane, Session, StatusPane};
 use crate::pane_env::uuid_string;
@@ -310,29 +310,95 @@ impl Core {
         })
     }
 
-    /// Starts the expanded command detached (upstream's `spawn(_:context:cwd:)`); a launch error is reported at once,
-    /// a non-zero exit when it comes. Why it did not start, `None` once it has.
+    /// Starts the expanded command detached (upstream's `spawn(_:context:cwd:)`) and counts the run once it started.
+    /// Why it did not start, `None` once it has.
     fn spawn_custom_command(
         &mut self,
         command: &CustomCommand,
         context: &CommandContext,
         cwd: Option<String>,
     ) -> Option<String> {
-        let session = context.session_id.clone();
-        let Some(host) = self.processes.host.clone() else {
-            let reason = "custom commands are not available".to_owned();
-            self.report_command_failure(command, &reason, None, &session);
-            return Some(reason);
+        let line = context.expand(&command.command);
+        let refusal = self.launch_command(command, &line, context.environment(), cwd, &context.session_id);
+        if refusal.is_none() {
+            self.record_command_usage(command);
+        }
+        refusal
+    }
+
+    /// Runs an `open` rule on the file a click named, with the context of the terminal `owner` names in window `window`
+    /// (upstream's `CustomCommandRunner.runOpener`). The shell text runs as written: the context reaches it only as
+    /// `$AGT_*` environment, with `$AGT_PATH` the file, and it starts in HOME. Emits `opener.run` once it started; why
+    /// it did not start, `None` once it has.
+    pub fn run_opener(
+        &mut self,
+        opener: &FileOpener,
+        path: &str,
+        window: Option<Uuid>,
+        owner: &SurfaceOwner,
+    ) -> Option<String> {
+        let clicked = self.typing_pane(window, owner).and_then(|(window, session, pane)| {
+            let context = self.command_context(window, session, pane, Some(String::new()))?;
+            Some((window, session, pane, context))
+        });
+        let Some((window, session, pane, context)) = clicked else {
+            tracing::info!(name = %opener.command.name, "open rule: the clicked pane is gone; nothing run");
+            return Some("the clicked pane is gone".to_owned());
         };
         let mut env = context.environment();
+        env.push(("AGT_PATH".to_owned(), path.to_owned()));
+        let home = self.library().home().to_owned();
+        let command = &opener.command;
+        let refusal = self.launch_command(command, &command.command, env, Some(home), &context.session_id);
+        if refusal.is_none() {
+            self.emit_opener_run(window, session, pane, path, &command.name);
+        }
+        refusal
+    }
+
+    /// Records `opener.run` for a rule launched for a click in `pane` of `session`.
+    fn emit_opener_run(&mut self, window: Uuid, session: Uuid, pane: CommandPane, path: &str, selector: &str) {
+        let Some(store) = self.library_mut().store_mut(window) else {
+            return;
+        };
+        let Some(name) = store.session(session).map(Session::display_name) else {
+            return;
+        };
+        let workspace = store.workspace_for_session(session).map(crate::model::Workspace::id);
+        let payload = EventPayload {
+            name: Some(name),
+            pane: Some(pane.wire_name().to_owned()),
+            path: Some(path.to_owned()),
+            selector: Some(selector.to_owned()),
+            ..EventPayload::default()
+        };
+        store.emit(EventKind::OpenerRun, workspace, Some(session), payload);
+    }
+
+    /// Starts `line` detached through the OS's shell with `env` and `PATH` exported over the app's environment, in
+    /// `cwd` (`None` inherits the app's); a launch error is reported at once, a non-zero exit when it comes. Why it did
+    /// not start, `None` once it has.
+    fn launch_command(
+        &mut self,
+        command: &CustomCommand,
+        line: &str,
+        mut env: Vec<(String, String)>,
+        cwd: Option<String>,
+        session: &str,
+    ) -> Option<String> {
+        let Some(host) = self.processes.host.clone() else {
+            let reason = "custom commands are not available".to_owned();
+            self.report_command_failure(command, &reason, None, session);
+            return Some(reason);
+        };
         env.push(("PATH".to_owned(), self.child_path()));
         let spec = LaunchSpec {
             env,
             cwd: cwd.filter(|cwd| !cwd.is_empty()).map(PathBuf::from),
             capture_stderr: command.error_hud,
-            ..LaunchSpec::command_line(&context.expand(&command.command))
+            ..LaunchSpec::command_line(line)
         };
-        let failed = command.clone();
+        let (failed, exited) = (command.clone(), session.to_owned());
         let poster = Arc::clone(&host.poster);
         let on_exit = Box::new(move |exit: ProcessExit| {
             if exit.status == 0 {
@@ -340,18 +406,15 @@ impl Core {
             }
             poster(Box::new(move |core: &mut Core| {
                 let detail = failure::detail(&exit.stderr_tail);
-                core.report_command_failure(&failed, &format!("exit {}", exit.status), detail, &session);
+                core.report_command_failure(&failed, &format!("exit {}", exit.status), detail, &exited);
             }));
         });
         match host.launcher.launch(&spec, on_exit) {
-            Ok(_) => {
-                self.record_command_usage(command);
-                None
-            }
+            Ok(_) => None,
             Err(err) => {
                 let reason = err.to_string();
                 tracing::error!(name = %command.name, %reason, "custom command failed to spawn");
-                self.report_command_failure(command, &reason, None, &context.session_id);
+                self.report_command_failure(command, &reason, None, session);
                 Some(reason)
             }
         }

@@ -1,5 +1,6 @@
 //! The per-line pass: comment stripping, the verb dispatch and each verb's own grammar (upstream's `stripComment`,
-//! `parseMapLine`, `splitMapAlternatives`, `parseCommandLine`, `parseCommandOptions`, `parseGlobalHotkeyLine`).
+//! `parseMapLine`, `splitMapAlternatives`, `parseCommandLine`, `parseCommandOptions`, `parseGlobalHotkeyLine`,
+//! `parseOpenLine`).
 
 use super::super::BuiltinAction;
 use super::super::command::CustomCommand;
@@ -7,6 +8,7 @@ use super::super::keybind::{
     Alternative, Chord, alternative_keybinds, first_word, has_key_position, has_malformed_alternative, is_arrow_key,
     is_reserved_monitor_chord, parse_keybind, trim_blank,
 };
+use super::super::opener::{FileOpener, names_agt_token, parse_selectors};
 use super::{Collected, DropScope, ParsedCommandLine, ParsedMapLine};
 use crate::hud::HudPosition;
 use crate::model::OverlayPane;
@@ -30,6 +32,7 @@ impl Collected {
             "map" => self.parse_map_line(rest, line),
             "command" => self.parse_command_line(rest, line),
             "global-hotkey" => self.parse_global_hotkey_line(rest, line),
+            "open" => self.parse_open_line(rest, line),
             _ => self.diagnose(line, format!("unknown verb '{verb}'")),
         }
     }
@@ -176,6 +179,15 @@ impl Collected {
         (kept, trim_blank(&after_name[first_token.len()..]))
     }
 
+    /// `<selectors> [failure options] <shell...>`. The shell text runs as written, so a chord, `--repeat` and an
+    /// `{AGT_` token are refused.
+    fn parse_open_line(&mut self, rest: &str, line: usize) {
+        match open_line(rest, line) {
+            Ok(opener) => self.open_lines.push(opener),
+            Err(message) => self.diagnose(line, message),
+        }
+    }
+
     /// `global-hotkey <chord>`: one chord, a modifier or function key required, its base key one a physical
     /// position produces. Repeats are last-wins.
     fn parse_global_hotkey_line(&mut self, rest: &str, line: usize) {
@@ -184,6 +196,40 @@ impl Collected {
             Err(message) => self.diagnose(line, message),
         }
     }
+}
+
+fn open_line(rest: &str, line: usize) -> Result<FileOpener, String> {
+    let list = first_word(rest);
+    if list.is_empty() {
+        return Err("open needs selectors and a shell line".to_owned());
+    }
+    let selectors = parse_selectors(list)?;
+    let subject = format!("open '{list}'");
+    let mut command = CustomCommand::new(list, "", "");
+    let shell = scan_command_options(trim_blank(&rest[list.len()..]), &mut command)
+        .map_err(|reason| format!("{subject} {reason}"))?;
+    shell.clone_into(&mut command.command);
+    let takes_shortcut = alternative_keybinds(first_word(shell)).is_some_and(|parsed| {
+        parsed
+            .iter()
+            .any(|alternative| alternative.keybind.first().is_some_and(Chord::can_start_shortcut))
+    });
+    if takes_shortcut {
+        return Err(format!("{subject} takes no shortcut; line skipped"));
+    }
+    if command.repeats {
+        return Err(format!("{subject} takes no --repeat; line skipped"));
+    }
+    if names_agt_token(shell) {
+        return Err(format!(
+            "{subject} shell text is run as written, so {{AGT_...}} is not expanded; use \"$AGT_PATH\" and $AGT_*; line skipped"
+        ));
+    }
+    Ok(FileOpener {
+        selectors,
+        command,
+        line,
+    })
 }
 
 fn global_hotkey(rest: &str) -> Result<Chord, String> {
