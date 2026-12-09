@@ -30,6 +30,7 @@ mod config_browser;
 mod content_pages;
 mod dashboard;
 mod document_pages;
+mod escape_viewer;
 mod events;
 mod font;
 mod forwarded_clicks;

@@ -468,6 +468,10 @@ fn each_source_gets_the_web_view_its_page_needs(cx: &mut TestAppContext) {
                     spec.replica.is_some(),
                     "an image's picture reads through the replica protocol"
                 );
+                assert!(
+                    spec.text_channel && spec.trusted_document_script.is_some(),
+                    "an image reports an unhandled Esc"
+                );
             },
         ),
         (
@@ -495,7 +499,7 @@ fn each_source_gets_the_web_view_its_page_needs(cx: &mut TestAppContext) {
             overlay(HtmlSource::Document {
                 path: "d.html".to_owned(),
             }),
-            |spec: &Spec| assert!(spec.block_network),
+            |spec: &Spec| assert!(spec.block_network && !spec.text_channel),
         ),
         (
             overlay(HtmlSource::Replica {
@@ -514,6 +518,7 @@ fn each_source_gets_the_web_view_its_page_needs(cx: &mut TestAppContext) {
                     spec.replica.is_none(),
                     "a replica built from fetched bytes loads nothing through it"
                 );
+                assert!(spec.text_channel, "a viewer replica reports an unhandled Esc");
             },
         ),
         link_page_case(),
@@ -1008,6 +1013,40 @@ fn an_open_file_list_keeps_ctrl_n_and_ctrl_p_from_the_keymap(cx: &mut TestAppCon
     cx.update(|cx| page.report(Report::TextPage(r#"{"fileList":false}"#.to_owned()), cx));
     assert!(app_takes("ctrl-p"), "the closed list leaves Ctrl-P to the keymap again");
     assert!(app_takes("ctrl-n"), "the closed list leaves Ctrl-N to the keymap again");
+}
+
+/// Upstream's #1110 (`HtmlOverlayPage` `onCancel`), on this engine's page: the Esc a viewer page reports closes it only
+/// while the page still holds the keyboard; a web page's report closes nothing.
+#[gpui_kit::test]
+fn an_escape_report_closes_a_viewer_page_that_holds_the_keyboard(cx: &mut TestAppContext) {
+    pumped(cx);
+    let escape = || Report::TextPage(r#"{"escape":true}"#.to_owned());
+    let source = overlay(HtmlSource::Markdown {
+        path: "/not-read.md".to_owned(),
+    });
+    let mut model = Model::new(&source);
+    let (page, _probe) = realized(&source, &model);
+    cx.update(|cx| page.report(escape(), cx));
+    model.drain();
+    assert!(
+        model.state.core.html_overlay_slot(page.id()).is_some(),
+        "the keyboard is elsewhere"
+    );
+    cx.update(|cx| page.report(Report::Focus(true), cx));
+    cx.update(|cx| page.report(escape(), cx));
+    model.drain();
+    assert!(model.state.core.html_overlay_slot(page.id()).is_none());
+
+    let web = url_overlay();
+    let mut model = Model::new(&web);
+    let (page, _probe) = realized(&web, &model);
+    cx.update(|cx| page.report(Report::Focus(true), cx));
+    cx.update(|cx| page.report(escape(), cx));
+    model.drain();
+    assert!(
+        model.state.core.html_overlay_slot(page.id()).is_some(),
+        "a web page owns Esc"
+    );
 }
 
 /// Upstream's `TextPageBridge.wrapped` and `apply`, on this engine's page: the renderer's own toggle reaches the model,

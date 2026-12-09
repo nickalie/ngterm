@@ -31,6 +31,13 @@
 //! screen, and the `WebView2` host must not re-dispatch an unhandled Esc (`AcceleratorKeyPressed`) to a full-screen
 //! handler.
 //!
+//! A viewer page (a picture, Markdown or text) steps back one layer per Esc (upstream's #1110): `text.js` closes a diff
+//! page's file list, clears a search or leaves the find box, and `page-escape.js`, in the renderer's world of every
+//! viewer, reports an Esc no layer took, which closes the page while it still holds the keyboard and is the viewer on top
+//! of a terminal session (`ngterm_core`'s `close_viewer_on_escape`). A held Esc's repeats never reach the layers: the
+//! script drops them, and on WPE the element does too, as its engine key carries no repeat. On macOS ⌘. is the same
+//! cancel. A web page keeps Esc, and a page companion stays open.
+//!
 //! On Windows the pages are `WebView2` child windows of the GPUI window instead (`webview2`, on wry), sharing the
 //! panel and the policy here. macOS uses `WKWebView` child views through wry (`wkwebview`) and the same native
 //! lifecycle and page policy. The engine, its frames, input, popups and sandbox in this module are WPE's alone.

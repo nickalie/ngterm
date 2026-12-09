@@ -118,6 +118,12 @@ impl Fixture {
             match &event {
                 Event::Policy(request) => self.engine.decide_policy(request.token, true),
                 Event::Frame(frame) => self.engine.presenter()(frame.view, frame.buffer),
+                Event::SchemeRequest(request) if request.uri == "overlay-test:///a.png" => {
+                    self.engine.finish_scheme_request(request.token, SchemeResponse::Bytes {
+                        data: picture(),
+                        mime: "image/png".to_owned(),
+                    });
+                }
                 Event::SchemeRequest(request) => self.engine.finish_scheme_request(request.token, SchemeResponse::Bytes {
                     data: b"<title>Loaded</title><input id='field'><script>window.keys=[];document.onkeydown=e=>keys.push(e.key)</script>".to_vec(),
                     mime: "text/html".to_owned(),
@@ -193,6 +199,8 @@ fn real_engine_child() {
         let view = fixture.engine.create_view(spec.clone());
         history_and_scripts(&fixture, view);
         input_and_geometry(&fixture, view);
+        viewer_escape(&fixture, session);
+        text_escape_steps_back(&fixture, session);
         fixture.engine.clear_session(session);
         let cleared =
             fixture.wait(|event| matches!(event, Event::SessionCleared { session: id, .. } if *id == session));
@@ -315,4 +323,120 @@ fn input_and_geometry(fixture: &Fixture, view: ViewId) {
         fixture.evaluate(view, "JSON.stringify(window.keys)"),
         "\"[\\\"Escape\\\"]\""
     );
+}
+
+/// A 1x1 PNG.
+fn picture() -> Vec<u8> {
+    let mut bytes = Vec::new();
+    image::RgbaImage::from_pixel(1, 1, image::Rgba([0xc0, 0x30, 0x30, 0xff]))
+        .write_to(&mut std::io::Cursor::new(&mut bytes), image::ImageFormat::Png)
+        .unwrap();
+    bytes
+}
+
+/// A viewer page's view in `session`: its renderer for `source` in the renderer's world, heard on the renderer's handler.
+fn viewer_view(fixture: &Fixture, session: SessionId, source: &ngterm_core::html::HtmlSource) -> ViewId {
+    fixture.engine.create_view(ViewSpec {
+        session,
+        geometry: Geometry {
+            width: 300,
+            height: 200,
+            scale: 1.0,
+        },
+        settings: Settings::overlay(false),
+        scripts: vec![UserScript {
+            source: super::super::documents::renderer(source).unwrap(),
+            time: InjectionTime::End,
+            world: Some(super::super::documents::WORLD.to_owned()),
+        }],
+        message_handlers: vec![MessageHandler {
+            name: super::super::text_page::HANDLER.to_owned(),
+            world: Some(super::super::documents::WORLD.to_owned()),
+        }],
+        zoom: 1.0,
+        background: None,
+        block_network: false,
+    })
+}
+
+/// An Esc press and its release, as the element forwards them.
+fn press_escape(fixture: &Fixture, view: ViewId) {
+    for pressed in [true, false] {
+        fixture.engine.input(
+            view,
+            Input::Key(ngterm_wpe_client::Key {
+                pressed,
+                keyval: 0xff1b,
+                keycode: None,
+                modifiers: ngterm_wpe_client::Modifiers::empty(),
+            }),
+        );
+    }
+}
+
+/// The next report of `view`'s renderer.
+fn next_report(fixture: &Fixture, view: ViewId) -> String {
+    match fixture.wait(|event| matches!(event, Event::ScriptMessage(message) if message.view == view)) {
+        Event::ScriptMessage(message) => message.body.unwrap_or_default(),
+        _ => unreachable!(),
+    }
+}
+
+/// Upstream's #1110 on a text page: with a search shown, the first Esc clears it and closes nothing; the next one is
+/// left unhandled and reported.
+fn text_escape_steps_back(fixture: &Fixture, session: SessionId) {
+    use ngterm_core::html::text_page::{PageState, SearchState};
+    let source = ngterm_core::html::HtmlSource::Text {
+        path: "/a.txt".to_owned(),
+        line: None,
+    };
+    let view = viewer_view(fixture, session, &source);
+    let search = SearchState {
+        query: "a".to_owned(),
+        revision: 1,
+        current: 0,
+    };
+    let state = PageState {
+        search: Some(&search),
+        ..PageState::default()
+    };
+    let html = ngterm_core::html::text_page::html(
+        "alpha\nbeta\n",
+        None,
+        None,
+        &super::super::documents::text_style(),
+        &state,
+    );
+    fixture.engine.load(view, Load::Html { html, base_uri: None });
+    fixture.loaded(view);
+    fixture.engine.set_focused(view, true);
+    press_escape(fixture, view);
+    loop {
+        let report = next_report(fixture, view);
+        assert!(
+            !super::super::documents::escape_report(&report),
+            "the first Esc clears the search"
+        );
+        if report == r#"{"search":""}"# {
+            break;
+        }
+    }
+    press_escape(fixture, view);
+    while !super::super::documents::escape_report(&next_report(fixture, view)) {}
+    fixture.engine.close_view(view);
+}
+
+/// An image page's document is `WebKit`'s own, and its Esc report still runs in the renderer's world and posts an Esc no
+/// layer took on the renderer's handler (#1110).
+fn viewer_escape(fixture: &Fixture, session: SessionId) {
+    let source = ngterm_core::html::HtmlSource::Image {
+        path: "/a.png".to_owned(),
+    };
+    let view = viewer_view(fixture, session, &source);
+    fixture.engine.load(view, Load::Uri("overlay-test:///a.png".to_owned()));
+    fixture.loaded(view);
+    fixture.engine.set_focused(view, true);
+    press_escape(fixture, view);
+    assert!(super::super::documents::escape_report(&next_report(fixture, view)));
+    fixture.engine.close_view(view);
 }

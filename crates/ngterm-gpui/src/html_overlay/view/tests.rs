@@ -1581,3 +1581,54 @@ fn a_late_withdrawal_leaves_the_prompt_that_replaced_its_own(cx: &mut TestAppCon
     assert!(cx.update(|window, cx| crate::modal::alert_open(window.window_handle(), cx)));
     cx.update(|window, cx| assert!(crate::modal::answer_front_alert(window, "Cancel", cx)));
 }
+
+/// The Esc keys page `harness`'s engine got, press and release, after a press and a held repeat.
+fn engine_escapes(harness: &Harness, cx: &mut VisualTestContext) -> Vec<bool> {
+    harness.focus_page(cx);
+    harness.web.take();
+    let escape = gpui_kit::Keystroke::parse("escape").unwrap();
+    let source = crate::terminal::input::Source::Keystroke;
+    let press = crate::terminal::input::KeyStroke::new(&escape, &source, false);
+    let mut repeat = crate::terminal::input::KeyStroke::new(&escape, &source, false);
+    repeat.action = ngterm_core::ghostty_config::binds::KeyAction::Repeat;
+    for stroke in [press, repeat] {
+        assert!(
+            cx.update(|window, cx| registry::key_down(&escape, &stroke, window, cx)),
+            "the page takes it"
+        );
+    }
+    cx.run_until_parked();
+    harness
+        .web
+        .take()
+        .iter()
+        .filter_map(|call| match call {
+            Call::Input(Input::Key(key)) if key.keyval == 0xff1b => Some(key.pressed),
+            _ => None,
+        })
+        .collect()
+}
+
+/// Upstream's #1110 (`HtmlOverlayWebView.keyDown`): a viewer page steps back one layer per Esc press, so a held Esc's
+/// repeats never reach its engine, which would clear the search and close the page in one hold.
+#[gpui_kit::test]
+fn a_viewer_page_drops_a_held_escape(cx: &mut TestAppContext) {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("a.md");
+    std::fs::write(&path, "# a").unwrap();
+    let markdown = HtmlOverlay::new(
+        HtmlSource::Markdown {
+            path: path.to_string_lossy().into_owned(),
+        },
+        HtmlPageFlags::default(),
+    );
+    let (harness, cx) = harness_of(markdown, cx);
+    assert_eq!(engine_escapes(&harness, cx), [true], "only the press");
+}
+
+/// A web page owns Esc: its engine gets a held Esc's repeats.
+#[gpui_kit::test]
+fn a_web_page_gets_a_held_escape(cx: &mut TestAppContext) {
+    let (harness, cx) = harness(cx);
+    assert_eq!(engine_escapes(&harness, cx), [true, true], "the press and its repeat");
+}

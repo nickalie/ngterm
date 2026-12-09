@@ -312,6 +312,15 @@ pub enum HtmlPageKind {
     Unreadable,
 }
 
+impl HtmlPageKind {
+    /// Whether the page is a file the app draws itself, the kind Esc closes (upstream's `isViewer`); a web page owns
+    /// Esc.
+    #[must_use]
+    pub fn is_viewer(self) -> bool {
+        matches!(self, Self::Text | Self::Markdown | Self::Image)
+    }
+}
+
 /// The URL scheme a replica page loads from (upstream's `HtmlSource.replicaScheme`, `agterm-page` there; the build's
 /// own name, as every scheme it registers).
 pub const REPLICA_SCHEME: &str = "ngterm-page";

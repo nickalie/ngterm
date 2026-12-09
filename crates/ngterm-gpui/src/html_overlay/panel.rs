@@ -333,6 +333,16 @@ pub fn accessibility_id(item: StripItem) -> &'static str {
     }
 }
 
+/// Closes page `id` for the Esc it left unhandled while it held the keyboard, when the core finds it the viewer on top
+/// of a terminal session (upstream's `closeViewerOnEscape`, #1110).
+pub fn close_on_escape(id: Uuid, poster: &Poster) {
+    post(poster, move |state: &mut AppState| {
+        if state.core.close_viewer_on_escape(id) {
+            state.settle();
+        }
+    });
+}
+
 /// What a strip button does: history and hand-offs go to the page's engine page, reload, hide and close to the model.
 pub fn act(id: Uuid, item: StripItem, poster: &Poster, cx: &mut App) {
     let navigation = match item {

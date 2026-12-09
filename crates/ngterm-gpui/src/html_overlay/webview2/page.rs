@@ -919,11 +919,17 @@ impl Page {
                     self.rebuild_shown();
                 }
             }
-            Report::TextPage(body) => {
-                if let (Some(page), true) = (&self.text_bridge, self.active()) {
+            Report::TextPage(body) if self.active() => {
+                if super::super::documents::escape_report(&body) {
+                    // the report comes after the key, so the page must still hold the keyboard
+                    if self.native_focused.get() {
+                        super::super::panel::close_on_escape(self.id, &self.poster);
+                    }
+                } else if let Some(page) = &self.text_bridge {
                     page.message(&body);
                 }
             }
+            Report::TextPage(_) => {}
             Report::NetworkFilterInstalled => self.network_filter_installed(),
             Report::NetworkFilterFailed(message) => {
                 tracing::warn!(page = %self.id, message, "the page's network filter could not be installed");

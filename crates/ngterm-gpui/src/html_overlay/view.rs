@@ -419,6 +419,10 @@ impl PageView {
             return self.menu_key(keystroke, cx);
         }
         self.page.user_input(false);
+        // a viewer steps back one layer per press, and the engine's key carries no repeat for its script to drop
+        if held_escape(keystroke, native) && self.page.overlay().source.kind().is_viewer() {
+            return true;
+        }
         if matches!(source, crate::terminal::input::Source::Text) {
             self.page.ime_commit(keystroke.key_char.clone().unwrap_or_default());
             return true;
@@ -651,6 +655,14 @@ impl PageView {
 
 /// A page's point, in window coordinates.
 type Point = gpui_kit::Point<Pixels>;
+
+/// Whether the key is a held Esc's repeat with no Ctrl, Alt or Super, the cancel a viewer page takes once per press.
+fn held_escape(keystroke: &gpui_kit::Keystroke, native: &crate::terminal::input::KeyStroke) -> bool {
+    let modifiers = keystroke.modifiers;
+    native.action == ngterm_core::ghostty_config::binds::KeyAction::Repeat
+        && keystroke.key == "escape"
+        && !(modifiers.control || modifiers.alt || modifiers.platform)
+}
 
 /// The key's XKB keycode, for the page's `KeyboardEvent.code`; `None` without a native record (the engine then reads
 /// the key's position from its keymap).

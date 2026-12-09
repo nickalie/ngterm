@@ -188,7 +188,7 @@ pub struct Spec {
     pub scripts: Vec<String>,
     /// App-owned document renderer, installed in its own content world with authored scripts still disabled.
     pub trusted_document_script: Option<String>,
-    /// The renderer is a text page's, whose reports and calls go through the renderer's channel (`text_page`).
+    /// The page is a viewer, whose renderer reports, and on a text page takes calls, through its channel (`text_page`).
     pub text_channel: bool,
     pub grant: Option<Grant>,
     pub replica: Option<ReplicaRead>,

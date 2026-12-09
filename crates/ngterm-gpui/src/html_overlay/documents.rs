@@ -24,6 +24,9 @@ const TEXT_SPLIT: &str = include_str!("../../../../resources/html/text-split.js"
 /// ngterm's report of a diff page's file list holding the keyboard (an addition over upstream, kept out of the vendored
 /// copy).
 const TEXT_FILE_LIST: &str = include_str!("../../../../resources/html/text-file-list.js");
+/// ngterm's report of an Esc a viewer page left unhandled, which closes the page, and its drop of a held Esc's repeats
+/// (upstream's `HtmlOverlayWebView.cancelOperation`, #1110).
+const ESCAPE: &str = include_str!("../../../../resources/html/page-escape.js");
 
 /// The Markdown renderer: markdown-it, highlight.js and `render.js`.
 pub(super) fn script() -> String {
@@ -63,12 +66,21 @@ pub(super) fn text_style() -> String {
 
 /// The renderer `source` runs, at document end, in the backend's named helper world; `None` for a page with none. A
 /// replica runs its kind's, which a page built here needs as a local one does (upstream's `installScripts` by kind).
+/// Every viewer page (a picture, Markdown or text) also runs `page-escape.js`, which reports through the text page's
+/// handler ([`escape_report`]).
 pub(super) fn renderer(source: &HtmlSource) -> Option<String> {
-    match source.kind() {
-        HtmlPageKind::Markdown => Some(script()),
-        HtmlPageKind::Text => Some(text_script()),
-        _ => None,
-    }
+    let renderer = match source.kind() {
+        HtmlPageKind::Markdown => script(),
+        HtmlPageKind::Text => text_script(),
+        HtmlPageKind::Image => String::new(),
+        _ => return None,
+    };
+    Some(format!("{renderer};\n{ESCAPE}"))
+}
+
+/// Whether a report on the text page's handler is `page-escape.js`'s: an Esc the viewer page left unhandled.
+pub(super) fn escape_report(body: &str) -> bool {
+    serde_json::from_str::<serde_json::Value>(body).is_ok_and(|report| report["escape"] == true)
 }
 
 /// Why a page `source` shows refuses the browser hand-off: the app built its document, so a browser would get the raw
@@ -115,7 +127,7 @@ fn renderer_channel() -> String {
 #[cfg(any(target_os = "macos", windows))]
 pub(super) fn document_start_script(source: &HtmlSource) -> Option<String> {
     #[cfg(windows)]
-    let channel = if matches!(source, HtmlSource::Text { .. }) {
+    let channel = if source.kind().is_viewer() {
         renderer_channel()
     } else {
         String::new()
@@ -320,7 +332,7 @@ mod tests {
             reason: "unreadable".to_owned(),
         };
         assert_eq!(browser_refusal(&unreadable), Some(errors::UNREADABLE_PAGE));
-        assert_eq!(renderer(&source), Some(text_script()));
+        assert_eq!(renderer(&source), Some(format!("{};\n{ESCAPE}", text_script())));
         let script = text_script();
         let text = script.find(TEXT).expect("text.js");
         let repaint = script.find(TEXT_REPAINT).expect("the repaint fix");
@@ -484,7 +496,7 @@ mod tests {
                 path: String::new(),
                 content: ReplicaContent::Markdown
             }),
-            Some(script())
+            Some(format!("{};\n{ESCAPE}", script()))
         );
     }
 
@@ -578,7 +590,38 @@ mod tests {
             path: path.clone(),
             content: ReplicaContent::Text { line: None },
         };
-        assert_eq!(renderer(&text_replica), Some(text_script()));
+        assert_eq!(renderer(&text_replica), Some(format!("{};\n{ESCAPE}", text_script())));
+    }
+
+    /// Every viewer page reports the Esc it left unhandled, a picture with no renderer of its own; a web page owns Esc
+    /// and runs no report (#1110).
+    #[test]
+    fn every_viewer_page_reports_an_unhandled_escape_and_a_web_page_none() {
+        let image = HtmlSource::Image {
+            path: "/tmp/a.png".to_owned(),
+        };
+        assert_eq!(renderer(&image), Some(format!(";\n{ESCAPE}")));
+        let markdown = HtmlSource::Markdown {
+            path: "/tmp/a.md".to_owned(),
+        };
+        assert!(renderer(&markdown).is_some_and(|script| script.ends_with(ESCAPE)));
+        let web = [
+            HtmlSource::File {
+                path: "/tmp/a.html".to_owned(),
+                grant_root: None,
+            },
+            HtmlSource::Url(url::Url::parse("http://localhost:5001/").unwrap()),
+            HtmlSource::Document {
+                path: "/tmp/a.html".to_owned(),
+            },
+        ];
+        for source in web {
+            assert_eq!(renderer(&source), None, "{source:?}");
+        }
+        assert!(escape_report(r#"{"escape":true}"#));
+        assert!(!escape_report(r#"{"ready":true}"#));
+        assert!(!escape_report(r#"{"escape":"yes"}"#));
+        assert!(!escape_report("escape"));
     }
 
     /// A clicked HTML file reads on the worker into its own markup behind the policy, with no renderer; an unreadable

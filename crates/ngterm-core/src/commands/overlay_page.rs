@@ -790,6 +790,24 @@ impl Core {
         self.library_mut().close_html_overlay(id)
     }
 
+    /// Closes page `id` for an Esc it left unhandled (upstream's `closeViewerOnEscape`), only while it is the viewer on
+    /// top of a terminal session: a web page keeps Esc for its own forms, and a page companion is its session, which
+    /// Esc never ends. Whether it closed.
+    pub fn close_viewer_on_escape(&mut self, id: Uuid) -> bool {
+        let on_top = self.html_overlay_slot(id).is_some_and(|slot| {
+            self.library()
+                .store(slot.window)
+                .and_then(|store| store.session(slot.session))
+                .is_some_and(|session| {
+                    session.content() == crate::model::SessionContent::Terminal
+                        && session
+                            .topmost_html_overlay()
+                            .is_some_and(|page| page.id == id && page.source.kind().is_viewer())
+                })
+        });
+        on_top && self.close_html_overlay(id)
+    }
+
     /// The strip's Close of page `id` (upstream's `onClose`): a page companion's page is its row, so it takes the session
     /// close as Close Session does, confirmed first when the setting asks (the frontend's half) and with its undo
     /// grace; any other page leaves its slot as [`Core::close_html_overlay`] has it. `None` when nothing changed.

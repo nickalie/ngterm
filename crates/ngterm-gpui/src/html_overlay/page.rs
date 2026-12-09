@@ -423,7 +423,7 @@ impl Page {
                     name: HANDLER_NAME.to_owned(),
                     world: Some(WORLD.to_owned()),
                 }]
-            } else if self.text_bridge.is_some() {
+            } else if self.text_bridge.is_some() || overlay.source.kind().is_viewer() {
                 // the renderer's reports, in its world alone
                 vec![MessageHandler {
                     name: text_page::HANDLER.to_owned(),
@@ -453,18 +453,22 @@ impl Page {
         self.load_original();
     }
 
-    /// The theme, and on a file page the bridge's scripts (upstream's `installScripts`); a picture wears none, a
-    /// replica of one included.
+    /// The theme, and on a file page the bridge's scripts (upstream's `installScripts`); a picture wears only its Esc
+    /// report (`documents::renderer`), a replica of one included.
     fn scripts(&self, overlay: &HtmlOverlay) -> Vec<UserScript> {
-        if overlay.source.kind() == HtmlPageKind::Image {
-            return Vec::new();
-        }
         let themed = overlay.themed();
         let script = |source: &str, time: InjectionTime, world: Option<&str>| UserScript {
             source: source.to_owned(),
             time,
             world: world.map(str::to_owned),
         };
+        if overlay.source.kind() == HtmlPageKind::Image {
+            let renderer = super::documents::renderer(&overlay.source);
+            return renderer
+                .map(|renderer| script(&renderer, InjectionTime::End, Some(super::documents::WORLD)))
+                .into_iter()
+                .collect();
+        }
         let mut scripts = vec![script(
             &self.theme.borrow().script(themed),
             InjectionTime::Start,
@@ -578,7 +582,15 @@ impl Page {
         let Some(web) = self.web() else { return };
         if message.handler == text_page::HANDLER {
             web.reply_script_message(message.token, Ok("null".to_owned()));
-            if let (Some(page), Some(body), true) = (&self.text_bridge, &message.body, self.active()) {
+            let Some(body) = message.body.as_deref().filter(|_| self.active()) else {
+                return;
+            };
+            if super::documents::escape_report(body) {
+                // the report comes after the key, so the page must still hold the keyboard
+                if self.focused.get() {
+                    super::panel::close_on_escape(self.id, &self.poster);
+                }
+            } else if let Some(page) = &self.text_bridge {
                 page.message(body);
             }
             return;
@@ -1430,7 +1442,7 @@ mod tests {
         assert!(
             page.scripts(&source)
                 .iter()
-                .any(|script| script.source == super::super::documents::script())
+                .any(|script| script.source.starts_with(&super::super::documents::script()))
         );
         source.reload_revision += 1;
         cx.update(|cx| page.apply(&source, true, cx));
@@ -2074,6 +2086,44 @@ mod tests {
         assert_eq!(web.replies.borrow().last().unwrap().1, Err("page closed".to_owned()));
     }
 
+    fn escape_report(page: &Page) -> ScriptMessage {
+        ScriptMessage {
+            token: ReplyToken::from_raw(41),
+            view: page.view_id().unwrap(),
+            handler: text_page::HANDLER.to_owned(),
+            body: Some(r#"{"escape":true}"#.to_owned()),
+        }
+    }
+
+    /// Upstream's #1110 (`HtmlOverlayPage` `onCancel`): the Esc a viewer page left unhandled closes it, only while the
+    /// page still holds the keyboard when the report arrives.
+    #[test]
+    fn an_escape_report_closes_a_viewer_page_that_holds_the_keyboard() {
+        let (page, _, mut model) = model_page(&overlay(HtmlSource::Markdown {
+            path: "/not-read.md".to_owned(),
+        }));
+        page.bridge_message(&escape_report(&page));
+        model.drain();
+        assert!(
+            model.state.core.html_overlay_slot(page.id()).is_some(),
+            "the keyboard moved on"
+        );
+        page.set_focused(true);
+        page.bridge_message(&escape_report(&page));
+        model.drain();
+        assert!(model.state.core.html_overlay_slot(page.id()).is_none());
+    }
+
+    /// A web page owns Esc (#1110): a report on its renderer's handler closes nothing.
+    #[test]
+    fn an_escape_report_leaves_a_web_page() {
+        let (page, _, mut model) = model_page(&url_overlay());
+        page.set_focused(true);
+        page.bridge_message(&escape_report(&page));
+        model.drain();
+        assert!(model.state.core.html_overlay_slot(page.id()).is_some());
+    }
+
     #[test]
     fn show_in_files_emits_the_file_path_for_the_frontend() {
         let dir = tempfile::tempdir().unwrap();
@@ -2289,6 +2339,14 @@ mod document_tests {
     use ngterm_wpe_client::{Load, Rgba, SessionId, Settings};
     use std::rc::Rc;
 
+    /// The renderer's handler, in its world alone.
+    fn renderer_handler() -> ngterm_wpe_client::MessageHandler {
+        ngterm_wpe_client::MessageHandler {
+            name: "ngtermTextPage".to_owned(),
+            world: Some(crate::html_overlay::documents::WORLD.to_owned()),
+        }
+    }
+
     fn page(source: HtmlSource) -> Rc<Page> {
         Page::new(
             &HtmlOverlay::new(source, HtmlPageFlags::default()),
@@ -2314,7 +2372,8 @@ mod document_tests {
                 | Settings::FILE_ACCESS_FROM_FILE_URLS
                 | Settings::UNIVERSAL_ACCESS_FROM_FILE_URLS
         ));
-        assert!(spec.message_handlers.is_empty());
+        // the Esc report, heard in the renderer's world alone (#1110)
+        assert_eq!(spec.message_handlers, [renderer_handler()]);
         assert_eq!(spec.scripts.len(), 2);
         assert_eq!(
             spec.scripts[1].world.as_deref(),
@@ -2342,18 +2401,20 @@ mod document_tests {
                 | Settings::UNIVERSAL_ACCESS_FROM_FILE_URLS
         ));
         // the renderer's own reports, heard in its world alone (upstream's `TextPageBridge.handlerName`)
-        assert_eq!(
-            spec.message_handlers,
-            [ngterm_wpe_client::MessageHandler {
-                name: "ngtermTextPage".to_owned(),
-                world: Some(crate::html_overlay::documents::WORLD.to_owned()),
-            }]
-        );
+        assert_eq!(spec.message_handlers, [renderer_handler()]);
         assert_eq!(spec.scripts.len(), 2);
         let renderer = &spec.scripts[1];
         assert_eq!(renderer.world.as_deref(), Some(crate::html_overlay::documents::WORLD));
         assert_eq!(renderer.time, ngterm_wpe_client::InjectionTime::End);
-        assert_eq!(renderer.source, crate::html_overlay::documents::text_script());
+        assert_eq!(
+            Some(renderer.source.clone()),
+            crate::html_overlay::documents::renderer(&page.overlay().source)
+        );
+        assert!(
+            renderer
+                .source
+                .starts_with(&crate::html_overlay::documents::text_script())
+        );
         assert!(!renderer.source.contains("markdownit"));
     }
 
@@ -2744,8 +2805,9 @@ mod document_tests {
         assert!(evaluated(recorder.take()).is_empty());
     }
 
+    /// A picture wears no theme and no bridge: only the Esc report runs, in the renderer's world (#1110).
     #[test]
-    fn image_pages_have_no_scripts_or_bridge() {
+    fn image_pages_run_only_the_escape_report() {
         let page = page(HtmlSource::Image {
             path: "/not-read.png".to_owned(),
         });
@@ -2753,8 +2815,15 @@ mod document_tests {
         let web: Rc<dyn Web> = recorder.clone();
         page.realize(&web, Some(SessionId::from_raw(1)), 1.0);
         let specs = recorder.specs.borrow();
-        assert!(specs[0].scripts.is_empty());
-        assert!(specs[0].message_handlers.is_empty());
+        let [script] = specs[0].scripts.as_slice() else {
+            panic!("one script: {:?}", specs[0].scripts);
+        };
+        assert_eq!(script.world.as_deref(), Some(crate::html_overlay::documents::WORLD));
+        assert_eq!(
+            Some(script.source.clone()),
+            crate::html_overlay::documents::renderer(&page.overlay().source)
+        );
+        assert_eq!(specs[0].message_handlers, [renderer_handler()]);
         assert!(!specs[0].settings.contains(Settings::JAVASCRIPT_MARKUP));
     }
 
