@@ -1497,9 +1497,9 @@ impl Deck {
     }
 }
 
-/// The pointer is out from its window exit to its next move in the window. The exit is a `MouseExitEvent`, or a
-/// change of the platform's hover flag, which is all that the Windows backend gives; the views learn of a flag-only
-/// exit at the next modifier change.
+/// The pointer is out from its window exit to its next move in the window or the platform's hover flag coming back up.
+/// The exit is a `MouseExitEvent`, or the hover flag going down, which is all that the Windows backend gives; the views
+/// learn of a flag-only exit at the next modifier change.
 #[derive(Default)]
 pub(crate) struct PointerOut {
     out: Cell<bool>,
@@ -1517,8 +1517,10 @@ impl PointerOut {
         self.hovered.set(hovered);
     }
 
+    /// A `MouseExitEvent`, after which the backends that have a hover flag put it down.
     pub(crate) fn exited(&self) {
         self.out.set(true);
+        self.hovered.set(false);
     }
 
     /// The hover flag at a paint, which GPUI repaints on when the flag changes.

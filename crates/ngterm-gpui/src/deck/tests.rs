@@ -2392,4 +2392,11 @@ fn a_hover_flag_change_moves_the_pointer_out_or_back_in() {
     assert!(!out.is_out(), "a move with no flag keeps the pointer in");
     out.exited();
     assert!(out.is_out());
+    out.painted(true);
+    out.exited();
+    out.painted(true);
+    assert!(
+        !out.is_out(),
+        "the flag coming back after an exit event with no paint between is a return"
+    );
 }
