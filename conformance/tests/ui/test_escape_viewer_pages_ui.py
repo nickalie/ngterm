@@ -43,6 +43,17 @@ def _closed(ctl, sid):
     ctl.wait_tree(lambda tree: not _pages(tree, sid))
 
 
+def _stays_open(ctl, sid):
+    """The page did not close in the settle window, and it is still the session's one loaded page."""
+    with pytest.raises(WaitTimeout):
+        ctl.wait_tree(lambda tree: not _pages(tree, sid), SETTLE_WINDOW)
+    return _loaded(ctl, sid)
+
+
+def _query(page):
+    return page.get("text", {}).get("search", {}).get("query")
+
+
 def _picture(path):
     from PIL import Image
 
@@ -87,10 +98,10 @@ def test_esc_on_a_text_page_clears_its_search_before_it_closes_the_page(ctl, ui)
         assert_ok(ctl.request("session.overlay.open", sid, textFile=_source(ctl, "textFile"), sizePercent=60))
         _loaded(ctl, sid)
         assert_ok(ctl.request("session.overlay.search", sid, text="line"))
-        _loaded(ctl, sid, lambda page: page.get("text", {}).get("search", {}).get("query") == "line")
+        _loaded(ctl, sid, lambda page: _query(page) == "line")
         ui.mouse_click("htmlOverlay.page", offset=(0.5, 0.8))
         ui.press("escape")
-        _loaded(ctl, sid, lambda page: not page.get("text", {}).get("search", {}).get("query"))
+        _loaded(ctl, sid, lambda page: not _query(page))
         ui.press("escape")
         _closed(ctl, sid)
     finally:
@@ -108,9 +119,7 @@ def test_esc_leaves_a_web_page_open(ctl, ui):
         _loaded(ctl, sid)
         ui.mouse_click("htmlOverlay.page", offset=(0.5, 0.8))
         ui.press("escape")
-        with pytest.raises(WaitTimeout):
-            ctl.wait_tree(lambda tree: not _pages(tree, sid), SETTLE_WINDOW)
-        _loaded(ctl, sid)
+        _stays_open(ctl, sid)
     finally:
         ctl.request("session.close", sid)
 
@@ -127,17 +136,6 @@ def _shot(ui, name):
     if folder:
         with open(os.path.join(folder, f"{name}.png"), "wb") as out:
             out.write(ui.screenshot())
-
-
-def _stays_open(ctl, sid):
-    """The page did not close in the settle window, and it is still the session's one loaded page."""
-    with pytest.raises(WaitTimeout):
-        ctl.wait_tree(lambda tree: not _pages(tree, sid), SETTLE_WINDOW)
-    return _loaded(ctl, sid)
-
-
-def _query(page):
-    return page.get("text", {}).get("search", {}).get("query")
 
 
 def _types_into_the_terminal(ctl, ui, sid, word):
