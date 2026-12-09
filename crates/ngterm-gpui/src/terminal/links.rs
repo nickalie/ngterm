@@ -119,6 +119,8 @@ pub enum LinkKind {
     Osc8,
     /// A URL or path detected in the text.
     Url,
+    /// A file the terminal wrote of its screen, selection or scrollback, which no `open` rule takes (upstream's `.other`).
+    WrittenFile,
 }
 
 /// A link on the viewport: where it opens and the cells it covers (viewport row, first and last column).

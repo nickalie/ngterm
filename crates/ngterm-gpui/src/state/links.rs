@@ -71,6 +71,7 @@ fn click_source(kind: crate::terminal::LinkKind) -> ClickSource {
     match kind {
         crate::terminal::LinkKind::Url => ClickSource::Detected,
         crate::terminal::LinkKind::Osc8 => ClickSource::Osc8,
+        crate::terminal::LinkKind::WrittenFile => ClickSource::Other,
     }
 }
 
@@ -253,7 +254,7 @@ impl AppState {
                 if !regular {
                     return state.carry_out(&raw, route, reveal, remote);
                 }
-                let _ = state.core.run_opener(&rule, &file.to_string_lossy(), None, &owner);
+                let _ = state.core.run_opener(&rule, &file.to_string_lossy(), &owner);
                 state.settle();
             });
         });

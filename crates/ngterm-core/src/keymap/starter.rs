@@ -141,8 +141,13 @@ pub fn starter_keymap_conf(defaults: &ShippedDefaults) -> String {
 
 /// The prose a starter file says differently where a line runs through `cmd.exe` (Windows, `ngterm_host::command_line`):
 /// the shell's name and the variables' spelling. The commented examples stay POSIX lines.
-const CMD_WORDING: [(&str, &str); 5] = [
+const CMD_WORDING: [(&str, &str); 7] = [
     ("`/bin/sh -c`", "`cmd.exe /D /S /C`"),
+    (
+        "as \"$AGT_PATH\" plus the clicked pane's $AGT_* variables",
+        "as \"%AGT_PATH%\" plus the clicked pane's %AGT_X% variables",
+    ),
+    ("so quote \"$AGT_PATH\".", "so quote \"%AGT_PATH%\"."),
     ("the /bin/sh line", "the cmd.exe line"),
     ("as $AGT_X env vars", "as %AGT_X% env vars"),
     ("`--socket \"$AGT_SOCKET\"`", "`--socket \"%AGT_SOCKET%\"`"),

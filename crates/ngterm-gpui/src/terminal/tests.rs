@@ -1660,13 +1660,13 @@ fn take_screen_file(terminal: &Entity<Terminal>, cx: &mut VisualTestContext) -> 
     (name, text)
 }
 
-/// The path of the first `OpenUrl` event.
+/// The path of the first `OpenUrl` event for a written screen file.
 fn opened(events: &Events) -> Option<std::path::PathBuf> {
     events.borrow().iter().find_map(|event| match event {
         TerminalEvent::OpenUrl {
             url,
             intent: ngterm_core::link_policy::ClickIntent::Normal,
-            ..
+            kind: crate::terminal::LinkKind::WrittenFile,
         } => Some(std::path::PathBuf::from(url)),
         _ => None,
     })

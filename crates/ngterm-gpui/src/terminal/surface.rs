@@ -351,7 +351,7 @@ impl Actions<'_> {
             WriteAction::Open => self.queue(Effect::Emit(TerminalEvent::OpenUrl {
                 url: path,
                 intent: ngterm_core::link_policy::ClickIntent::Normal,
-                kind: super::links::LinkKind::Url,
+                kind: super::links::LinkKind::WrittenFile,
             })),
             WriteAction::Paste => {
                 if !self.shared.is_readonly() && pane.write(path.as_bytes()).is_err() {

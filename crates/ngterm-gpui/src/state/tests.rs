@@ -3868,3 +3868,24 @@ fn only_a_plain_click_on_a_detected_regular_file_reaches_an_open_rule() {
     let go = directory.path().join("main.go").to_string_lossy().into_owned();
     assert_eq!(text_page(&state, session), Some((go, None)));
 }
+
+/// Upstream maps a written screen file's open to `.other`: it keeps the built-in page even when a rule takes its name.
+#[test]
+fn a_written_screen_file_keeps_its_page_over_an_open_rule() {
+    let (mut state, (main_loop, _held), session, directory, launcher) =
+        opener_fixture("open *.txt view \"$AGT_PATH\"\n");
+    let file = directory.path().join("screen.txt");
+    std::fs::write(&file, "ready\n").unwrap();
+    let raw = file.to_string_lossy().into_owned();
+    state.follow_pane_link(
+        &raw,
+        session,
+        "T",
+        ClickIntent::Normal,
+        crate::terminal::LinkKind::WrittenFile,
+    );
+    finish_links(&mut state, &main_loop);
+    assert!(launcher.launches().is_empty());
+    assert!(opener_runs(&state).is_empty());
+    assert_eq!(text_page(&state, session), Some((raw, None)));
+}

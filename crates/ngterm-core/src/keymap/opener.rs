@@ -19,14 +19,14 @@ pub enum OpenerSelector {
 const GLOB_CHARACTERS: [char; 4] = ['*', '?', '[', ']'];
 
 impl OpenerSelector {
-    /// One selector; `None` for a glob other than `*.ext` or a name holding a path separator.
+    /// One selector; `None` for a glob other than `*.ext` or a name holding this OS's path separator.
     #[must_use]
     pub fn parse(token: &str) -> Option<Self> {
         if let Some(ext) = token.strip_prefix("*.") {
-            let bad = |c: char| GLOB_CHARACTERS.contains(&c) || c == '/' || c == '.';
+            let bad = |c: char| GLOB_CHARACTERS.contains(&c) || std::path::is_separator(c) || c == '.';
             return (!ext.is_empty() && !ext.contains(bad)).then(|| Self::Extension(ext.to_lowercase()));
         }
-        let bad = |c: char| GLOB_CHARACTERS.contains(&c) || c == '/';
+        let bad = |c: char| GLOB_CHARACTERS.contains(&c) || std::path::is_separator(c);
         (!token.is_empty() && token != "." && token != ".." && !token.contains(bad))
             .then(|| Self::Basename(token.to_owned()))
     }

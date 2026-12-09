@@ -73,11 +73,10 @@ fn launched_env(host: &Host, key: &str) -> Option<String> {
 fn an_open_rule_runs_its_text_verbatim_from_home_with_the_clicked_pane_in_its_environment() {
     let shell = r#"printf '%s|%s' "$AGT_PATH" {AGT_SESSION_NAME}"#;
     let (mut host, opener, session) = opener_host(&format!("open *.md {}\n", shell.replace('{', "${")));
-    let window = host.fixture.window;
     assert_eq!(
         host.fixture
             .core
-            .run_opener(&opener, "/tmp/a b.md", Some(window), &pane(session, "R")),
+            .run_opener(&opener, "/tmp/a b.md", &pane(session, "R")),
         None
     );
     let launches = host.launcher.launches();
@@ -112,7 +111,7 @@ fn a_started_rule_reports_opener_run_for_the_clicked_pane() {
     assert_eq!(
         host.fixture
             .core
-            .run_opener(&opener, "/tmp/a b.md", Some(window), &pane(session, "R")),
+            .run_opener(&opener, "/tmp/a b.md", &pane(session, "R")),
         None
     );
     let events = opener_events(&mut host);
@@ -136,9 +135,7 @@ fn a_scratch_click_runs_with_the_scratch_context() {
     let state = host.fixture.store_mut().unwrap().session_mut(session).unwrap();
     state.scratch_surface.replace(Box::new(FakeSurface::new("S")));
     assert_eq!(
-        host.fixture
-            .core
-            .run_opener(&opener, "/tmp/a.md", None, &pane(session, "S")),
+        host.fixture.core.run_opener(&opener, "/tmp/a.md", &pane(session, "S")),
         None
     );
     assert_eq!(launched_env(&host, "AGT_PANE").as_deref(), Some("scratch"));
@@ -151,9 +148,7 @@ fn a_failing_rule_reports_through_the_command_failure_path() {
     let (mut host, opener, session) = opener_host("open *.md --error-hud missing-renderer\n");
     host.fixture.core.set_hud_body_dir(host.dir.path().join("bodies"));
     assert_eq!(
-        host.fixture
-            .core
-            .run_opener(&opener, "/tmp/a.md", None, &pane(session, "L")),
+        host.fixture.core.run_opener(&opener, "/tmp/a.md", &pane(session, "L")),
         None
     );
     let pid = host.launcher.running()[0];
@@ -188,7 +183,7 @@ fn a_click_from_a_pane_no_session_holds_runs_nothing() {
     let (mut host, opener, session) = opener_host("open *.md view\n");
     for owner in [pane(session, "closed-split"), pane(Uuid::new_v4(), "L")] {
         assert_eq!(
-            host.fixture.core.run_opener(&opener, "/tmp/a.md", None, &owner),
+            host.fixture.core.run_opener(&opener, "/tmp/a.md", &owner),
             Some("the clicked pane is gone".to_owned())
         );
     }
@@ -200,10 +195,7 @@ fn a_click_from_a_pane_no_session_holds_runs_nothing() {
 fn a_rule_that_cannot_launch_emits_no_event() {
     let (mut host, opener, session) = opener_host("open *.md view\n");
     host.launcher.fail_with(Some(std::io::ErrorKind::NotFound));
-    let refusal = host
-        .fixture
-        .core
-        .run_opener(&opener, "/tmp/a.md", None, &pane(session, "L"));
+    let refusal = host.fixture.core.run_opener(&opener, "/tmp/a.md", &pane(session, "L"));
     assert!(refusal.is_some());
     assert!(opener_events(&mut host).is_empty());
 }
@@ -224,7 +216,7 @@ fn an_overlay_click_runs_with_the_pane_under_the_overlay() {
         generation,
         pane: false,
     };
-    assert_eq!(host.fixture.core.run_opener(&opener, "/tmp/a.md", None, &owner), None);
+    assert_eq!(host.fixture.core.run_opener(&opener, "/tmp/a.md", &owner), None);
     assert_eq!(launched_env(&host, "AGT_PANE").as_deref(), Some("left"));
     assert_eq!(launched_env(&host, "AGT_PANE_ID").as_deref(), Some("L"));
     let stale = SurfaceOwner::Overlay {
@@ -232,10 +224,5 @@ fn an_overlay_click_runs_with_the_pane_under_the_overlay() {
         generation: generation + 1,
         pane: false,
     };
-    assert!(
-        host.fixture
-            .core
-            .run_opener(&opener, "/tmp/a.md", None, &stale)
-            .is_some()
-    );
+    assert!(host.fixture.core.run_opener(&opener, "/tmp/a.md", &stale).is_some());
 }

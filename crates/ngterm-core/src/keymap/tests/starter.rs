@@ -16,6 +16,8 @@ fn the_starter_keymap_names_cmd_where_a_line_runs_through_it() {
         "exported as %AGT_X% env vars",
         "substituted RAW into the cmd.exe line",
         "QUOTED, e.g. \"%AGT_SELECTION%\"",
+        "gets the file as \"%AGT_PATH%\" plus the clicked pane's %AGT_X% variables",
+        "so quote \"%AGT_PATH%\".",
     ] {
         assert!(cmd.contains(expected), "missing {expected:?}");
     }

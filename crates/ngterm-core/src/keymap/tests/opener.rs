@@ -28,6 +28,20 @@ fn an_open_line_parses_its_selector() {
     }
 }
 
+/// A file name never holds this OS's path separator, so a selector with one could never match.
+#[test]
+fn an_open_selector_with_a_backslash_is_refused_where_it_separates_paths() {
+    let (openers, diagnostics) = openers(r"open docs\a.md view");
+    if cfg!(windows) {
+        assert!(openers.is_empty());
+        let message = r"open selector 'docs\a.md' is neither *.ext nor a file name; line skipped";
+        assert_eq!(diagnostics, [KeymapDiagnostic::new(1, message)]);
+    } else {
+        assert_eq!(openers.len(), 1);
+        assert!(diagnostics.is_empty());
+    }
+}
+
 #[test]
 fn a_bad_open_line_is_diagnosed_and_skipped() {
     for (line, message) in [
