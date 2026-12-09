@@ -57,18 +57,28 @@ def overlay_links(ctl):
         ctl.request("browser.links", mode="browser")
 
 
-def _fill(ctl, ui, sid, url, osc8=True):
-    """Fills the pane of `sid` with a link to `url` at the start of every row, an OSC 8 one or the URL as plain text,
-    and waits until the window draws it: the click finds its link in the drawn frame, which comes after the text."""
-    stem = f"fill-{os.urandom(4).hex()}"
-    script = ctl.instance.root / f"{stem}.sh"
+def _row_script(ctl, url, osc8=True, then=""):
+    """A script that fills the pane with a link to `url` at the start of every row, an OSC 8 one or the URL as plain
+    text, then prints a marker that the typed command line does not hold, then runs `then`."""
+    stem = os.urandom(4).hex()
+    script = ctl.instance.root / f"rows-{stem}.sh"
     line = f"\\033]8;;{url}\\033\\\\{TEXT}\\033]8;;\\033\\\\" if osc8 else f"{url} {TEXT}"
     script.write_text(
         f"clear\ni=0\nwhile [ $i -lt {LINES} ]; do printf '{line}\\n'; i=$((i+1)); done\n"
-        f"printf 'filled-%s\\n' {stem}\n"
+        f"printf 'printed-%s\\n' {stem}\n{then}"
     )
+    return script, f"printed-{stem}"
+
+
+def _fill(ctl, ui, sid, url, osc8=True):
+    """Fills the pane of `sid` with `_row_script`'s rows and waits until the window draws them: the click finds its
+    link in the drawn frame, which comes after the text. The pane is blank first, so rows of an earlier fill do not
+    pass for the new ones."""
+    assert_ok(ctl.request("session.type", sid, text="clear\n"))
+    wait_until(lambda: not _row_shows_text(ui))
+    script, marker = _row_script(ctl, url, osc8=osc8)
     assert_ok(ctl.request("session.type", sid, text=f"sh {script}\n"))
-    ctl.wait_text(sid, f"filled-{stem}")
+    ctl.wait_text(sid, marker)
     wait_until(lambda: _row_shows_text(ui))
 
 
@@ -353,16 +363,6 @@ def test_a_hud_link_shows_its_target_in_place_of_the_panes(ctl, ui, pane):
         ctl.request("session.hud.close", pane)
 
 
-def _row_script(ctl, urls, then=""):
-    """A script that prints rows, each an OSC 8 link to one of `urls` in turn, then a marker, then runs `then`."""
-    stem = f"rows-{os.urandom(4).hex()}"
-    rows = "".join(f"printf '\\033]8;;{url}\\033\\\\{TEXT}\\033]8;;\\033\\\\\\n'; " for url in urls)
-    script = ctl.instance.root / f"{stem}.sh"
-    script.write_text(f"clear\ni=0\nwhile [ $i -lt {LINES // len(urls)} ]; do {rows}i=$((i+1)); done\n"
-                      f"printf 'rows-%s\\n' {stem[5:]}\n{then}")
-    return script, f"rows-{stem[5:]}"
-
-
 @pytest.mark.covers("quick", "quick.type", "quick.text", "ui:quick-terminal")
 def test_the_quick_terminal_shows_a_links_target_inside_itself(ctl, ui, pane):
     target = assert_ok(ctl.request("session.new", noSelect=True))["id"]
@@ -370,7 +370,7 @@ def test_the_quick_terminal_shows_a_links_target_inside_itself(ctl, ui, pane):
     try:
         ctl.wait_tree(lambda tree: tree["tree"]["quickVisible"] is True)
         for url in ["https://quick.test/page", f"ngterm://session/{target}"]:
-            script, marker = _row_script(ctl, [url])
+            script, marker = _row_script(ctl, url)
             assert_ok(ctl.request("quick.type", text=f"sh {script}\n"))
             ctl.wait_response("quick.text", None, lambda response, marker=marker: marker in response.result["text"])
             x, y, w, h = ui.frame("quick-terminal")
@@ -392,7 +392,7 @@ def test_a_program_overlay_shows_a_links_target_with_no_session_name(ctl, ui, pa
     target = assert_ok(ctl.request("session.new", noSelect=True))["id"]
     assert_ok(ctl.request("session.rename", target, name="build"))
     url = f"ngterm://session/{target}"
-    script, marker = _row_script(ctl, [url], then="sleep 600\n")
+    script, marker = _row_script(ctl, url, then="sleep 600\n")
     assert_ok(ctl.request("session.overlay.open", pane, command=f"sh {script}"))
     try:
         ctl.wait_response("session.overlay.text", pane,
