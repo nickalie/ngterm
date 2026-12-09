@@ -289,6 +289,29 @@ def test_open_rules_are_listed_as_openers_last_line_winning_per_selector(ctl, ke
     assert_absent(_listed(ctl), "openers")
 
 
+@pytest.mark.since("0.44.0")
+@pytest.mark.covers("keymap.list", "keymap.reload", "field:result.keymap", "field:result.count")
+def test_bad_open_lines_are_skipped_with_a_diagnostic_and_ext_selectors_take_any_case(ctl, keymap):
+    keymap.write_text(
+        "open\n"
+        "open *.md, view\n"
+        "open *.tar.gz view\n"
+        "open md* view\n"
+        "open *.md --repeat view\n"
+        "open *.MD,*.Md,Notes.TXT view\n"
+    )
+    assert assert_ok(ctl.request("keymap.reload")) == {"count": 5}
+    listing = _listed(ctl)
+    assert listing["openers"] == [{"selectors": ["*.md", "Notes.TXT"], "command": "view", "line": 6}]
+    assert listing["diagnostics"] == [
+        {"line": 1, "message": "open needs selectors and a shell line"},
+        {"line": 2, "message": "open '*.md,' has an empty selector; line skipped"},
+        {"line": 3, "message": "open selector '*.tar.gz' is neither *.ext nor a file name; line skipped"},
+        {"line": 4, "message": "open selector 'md*' is neither *.ext nor a file name; line skipped"},
+        {"line": 5, "message": "open '*.md' takes no --repeat; line skipped"},
+    ]
+
+
 @pytest.mark.since("0.39.1")
 @pytest.mark.covers("keymap.list", "keymap.reload", "field:result.keymap", "field:result.count")
 def test_membership_editors_are_keyless_builtins(ctl, keymap):

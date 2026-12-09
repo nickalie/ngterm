@@ -1,9 +1,12 @@
 """`open` rules of `keymap.conf` on a clicked file (upstream's #1051, `LinkOpener.carryOut` and
 `CustomCommandRunner.runOpener`): a Ctrl-click on a path the terminal detected, to a regular file ngterm would show
 as a page, runs the rule that takes the file instead of the page, from HOME with `$AGT_PATH` and the clicked pane's
-`$AGT_*`, and reports `opener.run`. Clicks are XTest input on the private Xvfb."""
+`$AGT_*`, and reports `opener.run`; a failing rule reports as a custom command does. An OSC 8 hyperlink, the browser
+and reveal chords, a directory and a file no rule takes keep their usual route. Clicks are XTest input on the private
+Xvfb."""
 
 import os
+import re
 import sys
 from io import BytesIO
 
@@ -18,6 +21,8 @@ pytestmark = [
 ]
 
 CTRL = 0xFFE3
+SHIFT = 0xFFE1
+ALT = 0xFFE9
 LINES = 80
 # a click this far right of the pane's edge lands inside the path, which starts at the row's first cell
 INTO_LINK = 120
@@ -41,14 +46,17 @@ def keymap(ctl):
     assert_ok(ctl.request("keymap.reload"))
 
 
-def _fill(ctl, ui, sid, line):
-    """Fills the new, blank pane of `sid` with `line` on every row and waits until the window draws it: the click
-    finds its link in the drawn frame, which comes after the text."""
+def _fill(ctl, ui, sid, line, uri=None):
+    """Fills the blank pane of `sid` with `line` on every row and waits until the window draws it: the click finds
+    its link in the drawn frame, which comes after the text. With `uri`, each row is an OSC 8 hyperlink to it."""
     wait_until(lambda: not _row_shows_text(ui))
     stem = f"fill-{os.urandom(4).hex()}"
     script = ctl.instance.root / f"{stem}.sh"
+    row = f"printf '%s\\n' '{line}'"
+    if uri:
+        row = f"printf '\\033]8;;%s\\033\\\\%s\\033]8;;\\033\\\\\\n' '{uri}' '{line}'"
     script.write_text(
-        f"clear\ni=0\nwhile [ $i -lt {LINES} ]; do printf '%s\\n' '{line}'; i=$((i+1)); done\n"
+        f"clear\ni=0\nwhile [ $i -lt {LINES} ]; do {row}; i=$((i+1)); done\n"
         f"printf 'filled-%s\\n' {stem}\n"
     )
     assert_ok(ctl.request("session.type", sid, text=f"sh {script}\n"))
@@ -86,17 +94,18 @@ def _row_shows_text(ui):
     return row.getcolors(1) is None
 
 
-def _ctrl_click(ui):
-    """A Ctrl-click inside the path; the pointer comes from elsewhere, as a user's does."""
+def _ctrl_click(ui, *keys):
+    """A Ctrl-click inside the path, with `keys` held too; the pointer comes from elsewhere, as a user's does."""
     window = ui.window()
     wx, wy, ww, wh = ui.frame(window)
     x, y = _click_point(ui)
     ui.move(window, offset=(0.9, 0.05))
     ui.move(window, offset=((x - wx) / ww, (y - wy) / wh))
+    held = (CTRL, *keys)
     try:
-        _post(ui, CTRL, "down", "up")
+        _post(ui, *held, "down", "up")
     finally:
-        _post(ui, -CTRL)
+        _post(ui, *(-key for key in reversed(held)))
 
 
 @pytest.mark.covers("keymap.reload", "session.new", "session.type", "event:opener.run")
@@ -127,3 +136,122 @@ def test_ctrl_click_on_a_detected_file_runs_its_open_rule(ctl, ui, keymap, adapt
         assert find_session(ctl.tree(), sid)["overlay"] is False, "the rule ran in place of the page"
     finally:
         ctl.request("session.close", sid)
+
+
+# The app's log line for the banner a failed custom command posts (ngterm-core `report_command_failure`).
+FAILED_BANNER = "notify: posting app banner identity=command-failure:"
+COLOR = re.compile(r"\x1b\[[0-9;]*m")
+
+
+def _opener_runs(ctl, cursor):
+    request = ctl.request("events.read", run=cursor.run, after=str(cursor.after), kinds=["opener.run"])
+    batch = assert_ok(request)["events"]
+    return [event["payload"]["path"] for event in batch["items"]]
+
+
+def _clear(ctl, ui, sid):
+    assert_ok(ctl.request("session.type", sid, text="clear\n"))
+    wait_until(lambda: not _row_shows_text(ui))
+
+
+@pytest.mark.covers("keymap.reload", "session.new", "session.type", "event:opener.run")
+def test_ctrl_click_on_a_file_url_runs_the_rule_its_extension_takes_in_any_case(ctl, ui, keymap, adapter):
+    lines = CommandLines.of(adapter, "the open rule")
+    notes = ctl.instance.root / f"notes-{os.urandom(3).hex()}.Md"
+    notes.write_text("# Notes\n")
+    marker = ctl.instance.root / f"opener-{os.urandom(3).hex()}.txt"
+    keymap.write_text(f"open *.MD {lines.write(marker, lines.var('AGT_PATH'))}\n")
+    assert assert_ok(ctl.request("keymap.reload")) == {"count": 0}
+    sid = assert_ok(ctl.request("session.new"))["id"]
+    try:
+        ctl.wait_mounted(sid, "left")
+        _fill(ctl, ui, sid, notes.as_uri())
+        cursor = events_baseline(ctl)
+        _ctrl_click(ui)
+        event = wait_event(ctl, cursor, "opener.run", {"session": sid})
+        assert (event["payload"]["path"], event["payload"]["selector"]) == (os.fspath(notes), "*.MD")
+        assert wait_until(lambda: marker.exists() and read_written(marker)) == os.fspath(notes)
+        assert find_session(ctl.tree(), sid)["overlay"] is False, "the rule ran in place of the page"
+    finally:
+        ctl.request("session.close", sid)
+
+
+@pytest.mark.covers("keymap.reload", "session.new", "session.type", "event:opener.run", "field:tree.session.hud")
+def test_a_failing_open_rule_posts_the_failure_banner_and_its_error_panel(ctl, ui, keymap):
+    notes = ctl.instance.root / f"notes-{os.urandom(3).hex()}.md"
+    notes.write_text("# Notes\n")
+    keymap.write_text("open *.md --error-hud --error-position top sh -c 'echo rule-broke >&2; exit 3'\n")
+    assert assert_ok(ctl.request("keymap.reload")) == {"count": 0}
+    sid = assert_ok(ctl.request("session.new"))["id"]
+    try:
+        ctl.wait_mounted(sid, "left")
+        _fill(ctl, ui, sid, os.fspath(notes))
+        logged = ctl.instance.log.stat().st_size
+        cursor = events_baseline(ctl)
+        _ctrl_click(ui)
+        wait_event(ctl, cursor, "opener.run", {"session": sid})
+        hud = wait_until(lambda: find_session(ctl.tree(), sid).get("hud"))
+        assert (hud["message"], hud["detail"], hud["position"]) == ("*.md: exit 3", "rule-broke", "top-center")
+
+        def posted():
+            with ctl.instance.log.open("rb") as log:
+                log.seek(logged)
+                return f"{FAILED_BANNER}*.md" in COLOR.sub("", log.read().decode(errors="replace"))
+
+        wait_until(posted)
+        assert find_session(ctl.tree(), sid)["overlay"] is False
+    finally:
+        ctl.request("session.close", sid)
+
+
+# What a click no rule takes does: `page` opens the built-in page; `handed` gives the link to the desktop. Shift is
+# the browser chord only under an overlay link mode, which shows a local file's page at 95% in place of a browser.
+KEPT = {
+    "an OSC 8 hyperlink": ("md", True, (), "page", None),
+    "the browser chord": ("md", False, (SHIFT,), "page", "overlay"),
+    "the reveal chord": ("md", False, (ALT,), "handed", None),
+    "a directory": ("dir", False, (), "handed", None),
+    "a file no rule takes": ("txt", False, (), "page", None),
+}
+
+
+@pytest.mark.parametrize("case", list(KEPT))
+@pytest.mark.covers(
+    "keymap.reload", "session.new", "session.type", "session.overlay.close", "browser.links", "event:opener.run"
+)
+def test_a_click_no_open_rule_takes_keeps_its_usual_route(ctl, ui, keymap, adapter, case):
+    kind, osc8, keys, usual, mode = KEPT[case]
+    lines = CommandLines.of(adapter, "the open rule")
+    tag = os.urandom(3).hex()
+    notes = ctl.instance.root / f"notes-{tag}.md"
+    notes.write_text("# Notes\n")
+    targets = {"md": notes, "txt": ctl.instance.root / f"plain-{tag}.txt", "dir": ctl.instance.root / f"dir-{tag}"}
+    targets["txt"].write_text("plain\n")
+    targets["dir"].mkdir()
+    marker = ctl.instance.root / f"opener-{tag}.txt"
+    keymap.write_text(f"open *.md {lines.write(marker, lines.var('AGT_PATH'))}\n")
+    assert assert_ok(ctl.request("keymap.reload")) == {"count": 0}
+    started = ctl.tree()["tree"]["linkOpenMode"]
+    if mode:
+        assert_ok(ctl.request("browser.links", mode=mode))
+    sid = assert_ok(ctl.request("session.new"))["id"]
+    try:
+        ctl.wait_mounted(sid, "left")
+        clicked = os.fspath(targets[kind])
+        _fill(ctl, ui, sid, clicked, uri=targets[kind].as_uri() if osc8 else None)
+        cursor = events_baseline(ctl)
+        _ctrl_click(ui, *keys)
+        if usual == "page":
+            ctl.wait_tree(lambda tree: find_session(tree, sid)["overlay"] is True)
+            assert_ok(ctl.request("session.overlay.close", sid))
+            ctl.wait_tree(lambda tree: find_session(tree, sid)["overlay"] is False)
+        # a plain Ctrl-click the rule takes comes after: once it ran, the click under test had its turn
+        _clear(ctl, ui, sid)
+        _fill(ctl, ui, sid, os.fspath(notes))
+        _ctrl_click(ui)
+        wait_event(ctl, cursor, "opener.run", {"session": sid})
+        assert _opener_runs(ctl, cursor) == [os.fspath(notes)], f"{case} ran the rule"
+        assert find_session(ctl.tree(), sid)["overlay"] is False
+    finally:
+        ctl.request("session.close", sid)
+        ctl.request("browser.links", mode=started)
