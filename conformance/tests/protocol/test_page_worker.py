@@ -1,10 +1,11 @@
 """The Linux build's page worker (`ngterm-web`, the process its HTML pages' engine runs in) when it breaks: a worker that
 ends, fails a read or stops reading during its start fails the start, one that breaks its protocol later fails every
 page for the rest of the run, a frame it sends for a page the app closed is dropped, so is a page's request the app
-answers after the page closed, and a worker whose app quit ends. A
+answers after the page closed, and a worker whose app quit ends. Each page's web process lives as long as its
+page: a closed page's process ends, even one whose script never returns, and a hidden or open page keeps its own. A
 Rust-only extension (capability `web-worker-faults`, conformance/docs/rust-build.md > Rust-only extensions): each test
-launches an instance of its own whose worker plays one fault (`launch(web_worker_fault=...)`), since the engine starts
-once per process and a failed one stays failed."""
+launches an instance of its own, a fault test's worker playing one fault (`launch(web_worker_fault=...)`), since the
+engine starts once per process and a failed one stays failed."""
 
 import os
 import signal
@@ -239,3 +240,184 @@ def test_a_reload_after_the_engine_ended_fails_again_with_its_reason(faulty):
         # no load the reload began is left waiting on the ended engine
         time.sleep(1)
         assert _page_failed_with(sid, page, ENDED)(faulty.tree())
+
+
+# -- a page's web process lives as long as its page
+
+WEB_PROCESS = "WPEWebProcess"
+# once loaded, the page's script never returns, so its web process never reads WebKit's shutdown message
+HUNG = (
+    "<!doctype html><title>hung</title><script>"
+    "addEventListener('load', () => setTimeout(() => { for (;;) {} }, 0));"
+    "</script>"
+)
+# a script that runs on and on but rests between its turns
+TICKING = (
+    "<!doctype html><title>ticking</title><script>"
+    "let turns = 0;"
+    "(function tick() { const start = Date.now(); while (Date.now() - start < 200) {}"
+    " document.title = 'ticking ' + ++turns; setTimeout(tick, 0); })();"
+    "</script>"
+)
+PNG = bytes.fromhex(
+    "89504e470d0a1a0a0000000d4948445200000001000000010804000000b51c0c020000000b4944415478da63"
+    "64f80f00010501012718e3660000000049454e44ae426082"
+)
+
+
+def _parents():
+    """Each running process's parent, by pid."""
+    parents = {}
+    for entry in os.scandir("/proc"):
+        if entry.name.isdigit() and (parent := _parent(int(entry.name))) is not None:
+            parents[int(entry.name)] = parent
+    return parents
+
+
+def _web_processes(instance):
+    """The web processes of the app's pages still running: the `WPEWebProcess`es under the app's process tree."""
+    parents = _parents()
+    tree = {instance.process.pid}
+    grew = True
+    while grew:
+        below = {pid for pid, parent in parents.items() if parent in tree} - tree
+        tree |= below
+        grew = bool(below)
+    found = set()
+    for pid in tree:
+        try:
+            program = Path(f"/proc/{pid}/comm").read_text().strip()
+        except OSError:
+            continue
+        if program == WEB_PROCESS and not _ended(pid):
+            found.add(pid)
+    return found
+
+
+def _wait_web_processes(instance, count, what):
+    deadline = clock.monotonic() + WAIT
+    while len(found := _web_processes(instance)) != count:
+        assert clock.monotonic() < deadline, f"{what}: {sorted(found)} after {WAIT}s"
+        time.sleep(0.05)
+    return found
+
+
+def _cpu_seconds(pid):
+    try:
+        fields = Path(f"/proc/{pid}/stat").read_text().rsplit(")", 1)[1].split()
+    except OSError:
+        return 0.0
+    # utime and stime, the 14th and 15th fields of the whole line
+    return (int(fields[11]) + int(fields[12])) / os.sysconf("SC_CLK_TCK")
+
+
+def _wait_spinning(pids):
+    """Waits until each of `pids` runs its page's endless script: it takes most of a CPU over a second."""
+    deadline = clock.monotonic() + WAIT
+    while True:
+        before = {pid: _cpu_seconds(pid) for pid in pids}
+        time.sleep(1)
+        idle = [pid for pid in pids if _cpu_seconds(pid) - before[pid] < 0.5]
+        if not idle:
+            return
+        assert clock.monotonic() < deadline, f"the hung pages' web processes {idle} do not spin after {WAIT}s"
+
+
+def _title(ctl, sid, page, check):
+    def reached(tree):
+        (found,) = [entry for entry in find_session(tree, sid).get("htmlOverlays", []) if entry["id"] == page]
+        assert found["state"] == "loaded" and check(found.get("title", "")), found
+        return found["title"]
+
+    reached.__qualname__ = f"page {page} title"
+    return reached(ctl.wait_tree(reached))
+
+
+def _scripted(ctl, sid, name, body, title):
+    path = ctl.instance.root / name
+    path.write_text(body, encoding="utf-8")
+    page = assert_ok(ctl.request("session.overlay.open", sid, html=str(path), javascript=True))["pageID"]
+    _title(ctl, sid, page, title)
+    return page
+
+
+@pytest.mark.covers("session.overlay.open", "session.overlay.close", "session.overlay.reload", "session.close")
+@pytest.mark.parametrize("close", ["overlay", "session"])
+def test_a_closed_busy_page_ends_its_web_process_and_an_open_page_keeps_its_own(app, ctl, close):
+    kept = _new(ctl)
+    kept_page = _page(ctl, kept, "kept.html", "kept")
+    _page_state(ctl, kept, kept_page, "loaded")
+    (kept_process,) = _wait_web_processes(app, 1, "the open page has no web process of its own")
+    busy = _new(ctl)
+    _scripted(ctl, busy, "hung.html", HUNG, lambda title: title == "hung")
+    (busy_process,) = _wait_web_processes(app, 2, "the busy page has no web process of its own") - {kept_process}
+    _wait_spinning([busy_process])
+    if close == "overlay":
+        assert_ok(ctl.request("session.overlay.close", busy))
+    else:
+        assert_ok(ctl.request("session.close", busy))
+    # a busy script never lets its web process handle WebKit's shutdown: only the close's kill ends it
+    _wait_ended(busy_process, "the closed busy page's web process still runs")
+    assert _web_processes(app) == {kept_process}
+    # the open page still answers: a reload shows the file's new title
+    (ctl.instance.root / "kept.html").write_text("<!doctype html><title>kept again</title>", encoding="utf-8")
+    assert_ok(ctl.request("session.overlay.reload", kept))
+    _title(ctl, kept, kept_page, lambda title: title == "kept again")
+
+
+@pytest.mark.covers("session.overlay.open", "session.overlay.close", "session.overlay.search")
+def test_pages_of_every_kind_closed_in_two_sessions_leave_no_web_process(app, ctl):
+    root = ctl.instance.root
+    (root / "kept.txt").write_text("".join(f"line {n}\n" for n in range(1, 301)), encoding="utf-8")
+    (root / "requests.log").write_text("".join(f"request {n} ok\n" for n in range(1, 301)), encoding="utf-8")
+    (root / "notes.md").write_text("# Notes\n\nSome *text*.\n", encoding="utf-8")
+    (root / "picture.png").write_bytes(PNG)
+    (root / "hung.html").write_text(HUNG, encoding="utf-8")
+    kept = _new(ctl)
+    assert_ok(ctl.request("session.overlay.open", kept, textFile=str(root / "kept.txt")))
+    (kept_process,) = _wait_web_processes(app, 1, "the open text page has no web process of its own")
+    sessions = (_new(ctl), _new(ctl))
+    kinds = [
+        {"html": str(root / "hung.html"), "javascript": True},
+        {"textFile": str(root / "kept.txt")},
+        {"textFile": str(root / "requests.log"), "tail": 100, "followFile": True},
+        {"markdownFile": str(root / "notes.md")},
+        {"image": str(root / "picture.png")},
+    ]
+    for kind in kinds:
+        pages = [assert_ok(ctl.request("session.overlay.open", sid, **kind))["pageID"] for sid in sessions]
+        for sid, page in zip(sessions, pages):
+            _page_state(ctl, sid, page, "loaded")
+        opened = _wait_web_processes(app, 3, f"the two {kind} pages have no web process each") - {kept_process}
+        if "html" in kind:
+            _wait_spinning(opened)
+        for sid in sessions:
+            assert_ok(ctl.request("session.overlay.close", sid))
+        assert _wait_web_processes(app, 1, f"the closed {kind} pages leave web processes") == {kept_process}
+    # the page left open still searches its text
+    assert_ok(ctl.request("session.overlay.search", kept, text="line 299"))
+
+    def counted(tree):
+        (page,) = find_session(tree, kept)["htmlOverlays"]
+        assert page["text"].get("search", {}).get("matches") == 1, page
+        return True
+
+    ctl.wait_tree(counted)
+
+
+@pytest.mark.covers("session.overlay.open", "session.overlay.hide", "session.overlay.show", "session.overlay.close")
+def test_a_hidden_page_keeps_its_web_process_and_runs_on(app, ctl):
+    sid = _new(ctl)
+    page = _scripted(ctl, sid, "ticking.html", TICKING, lambda title: title.startswith("ticking "))
+    (process,) = _wait_web_processes(app, 1, "the ticking page has no web process of its own")
+    assert_ok(ctl.request("session.overlay.hide", sid))
+    # hide is not close: the hidden page's script runs on in the same process
+    hidden_at = _title(ctl, sid, page, lambda title: True)
+    _title(ctl, sid, page, lambda title: title != hidden_at)
+    assert _web_processes(app) == {process}
+    assert_ok(ctl.request("session.overlay.show", sid))
+    shown_at = _title(ctl, sid, page, lambda title: True)
+    _title(ctl, sid, page, lambda title: title != shown_at)
+    assert _web_processes(app) == {process}
+    assert_ok(ctl.request("session.overlay.close", sid))
+    _wait_ended(process, "the closed page's web process still runs")

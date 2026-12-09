@@ -1039,7 +1039,10 @@ tests/protocol/test_overlay.py::test_url_page_reads_back_its_address[browse]
 tests/protocol/test_overlay.py::test_url_page_reads_back_its_address[pinned]
 tests/protocol/test_overlay.py::test_visibility_refusals
 tests/protocol/test_overlay.py::test_wrap_refuses_a_program_overlay
+tests/protocol/test_page_worker.py::test_a_closed_busy_page_ends_its_web_process_and_an_open_page_keeps_its_own[overlay]
+tests/protocol/test_page_worker.py::test_a_closed_busy_page_ends_its_web_process_and_an_open_page_keeps_its_own[session]
 tests/protocol/test_page_worker.py::test_a_frame_of_a_page_the_app_closed_is_dropped[frame-after-close]
+tests/protocol/test_page_worker.py::test_a_hidden_page_keeps_its_web_process_and_runs_on
 tests/protocol/test_page_worker.py::test_a_page_closed_while_its_request_waits_closes[reply-after-close]
 tests/protocol/test_page_worker.py::test_a_page_worker_that_breaks_its_protocol_fails_every_page[hello-on-evaluate]
 tests/protocol/test_page_worker.py::test_a_page_worker_that_breaks_its_start_fails_the_pages[deaf-after-hello]
@@ -1047,6 +1050,7 @@ tests/protocol/test_page_worker.py::test_a_page_worker_that_breaks_its_start_fai
 tests/protocol/test_page_worker.py::test_a_page_worker_that_breaks_its_start_fails_the_pages[timeout-before-hello]
 tests/protocol/test_page_worker.py::test_a_page_worker_whose_app_quits_during_its_start_ends[hello-after-hang-up]
 tests/protocol/test_page_worker.py::test_a_reload_after_the_engine_ended_fails_again_with_its_reason[hello-on-evaluate]
+tests/protocol/test_page_worker.py::test_pages_of_every_kind_closed_in_two_sessions_leave_no_web_process
 tests/protocol/test_recent.py::test_a_parent_entry_reopens_its_companions
 tests/protocol/test_recent.py::test_a_soft_closed_group_is_one_undo
 tests/protocol/test_recent.py::test_list_reports_closed_sessions_newest_first_and_clear_empties_it
