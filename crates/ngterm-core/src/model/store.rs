@@ -23,6 +23,7 @@ use super::session::{AgentIndicator, AgentStatus, Session, SessionSeed};
 use super::tint::SidebarTint;
 use super::workspace::{ReorderDirection, SidebarMode, Workspace};
 use crate::commands::ToggleMode;
+use crate::keymap::CommandPane;
 use crate::pane_env::uuid_string;
 use crate::persist::settings::FlaggedViewLayout;
 
@@ -522,6 +523,19 @@ impl AppStore {
             workspace,
         );
         self.schedule_tree_changed();
+    }
+
+    /// `opener.run`: an open rule launched for a click in `pane` of `session` on `path`.
+    pub(crate) fn emit_opener_run(&mut self, session: Uuid, pane: CommandPane, path: &str, selector: &str) {
+        let Some(found) = self.session(session) else { return };
+        let workspace = self.workspace_for_session(session).map(Workspace::id);
+        let payload = EventPayload {
+            pane: Some(pane.wire_name().to_owned()),
+            path: Some(path.to_owned()),
+            selector: Some(selector.to_owned()),
+            ..Self::named(found)
+        };
+        self.emit(EventKind::OpenerRun, workspace, Some(session), payload);
     }
 
     /// The remote row event payload: its name, host and origin session id. A local row has none.

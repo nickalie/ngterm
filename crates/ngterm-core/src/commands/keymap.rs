@@ -11,7 +11,7 @@ use std::sync::Arc;
 
 use ngterm_host::{LaunchSpec, ProcessExit};
 use ngterm_proto::command::{KeymapCmd, SessionCmd};
-use ngterm_proto::{Args, Command, ControlKeymapMenuItem, ControlResult, EventKind, EventPayload, Request};
+use ngterm_proto::{Args, Command, ControlKeymapMenuItem, ControlResult, Request};
 use uuid::Uuid;
 
 use crate::Core;
@@ -344,29 +344,12 @@ impl Core {
         let home = self.library().home().to_owned();
         let command = &opener.command;
         let refusal = self.launch_command(command, &command.command, env, Some(home), &context.session_id);
-        if refusal.is_none() {
-            self.emit_opener_run(window, session, pane, path, &command.name);
+        if refusal.is_none()
+            && let Some(store) = self.library_mut().store_mut(window)
+        {
+            store.emit_opener_run(session, pane, path, &command.name);
         }
         refusal
-    }
-
-    /// Records `opener.run` for a rule launched for a click in `pane` of `session`.
-    fn emit_opener_run(&mut self, window: Uuid, session: Uuid, pane: CommandPane, path: &str, selector: &str) {
-        let Some(store) = self.library_mut().store_mut(window) else {
-            return;
-        };
-        let Some(name) = store.session(session).map(Session::display_name) else {
-            return;
-        };
-        let workspace = store.workspace_for_session(session).map(crate::model::Workspace::id);
-        let payload = EventPayload {
-            name: Some(name),
-            pane: Some(pane.wire_name().to_owned()),
-            path: Some(path.to_owned()),
-            selector: Some(selector.to_owned()),
-            ..EventPayload::default()
-        };
-        store.emit(EventKind::OpenerRun, workspace, Some(session), payload);
     }
 
     /// Starts `line` detached through the OS's shell with `env` and `PATH` exported over the app's environment, in

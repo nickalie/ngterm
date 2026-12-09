@@ -261,7 +261,7 @@ impl AppState {
         });
     }
 
-    /// Does what `route` says; with `reveal`, a local route's file is revealed instead (upstream's `carryOut`). A web
+    /// Does what `route` says; with `reveal`, a local route's file is revealed instead (upstream's `preview`). A web
     /// route clicked in a program on row `remote`'s host reaches a loopback address there through a forward.
     fn carry_out(&mut self, raw: &str, route: Route, reveal: bool, remote: Option<Uuid>) {
         if reveal && let Some(file) = route.local_file() {
