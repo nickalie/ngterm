@@ -449,14 +449,17 @@ fn a_pane_overlays_label_goes_with_the_modifier_or_under_the_hud_pointer(cx: &mu
         let overlay = &deck.page(session).unwrap().overlays().panes()[0];
         (overlay.view().clone(), Rc::clone(overlay.shared()))
     });
-    h.until("the link to show", |h| {
-        view.read_with(h.cx, |view, _| {
-            view.painted()
-                .is_some_and(|frame| frame.lines().join("\n").contains(link))
-        })
-    });
+    // no landing after the one that mounted the overlay: that landing shares the HUD pointer with it
+    let deadline = Instant::now() + DEADLINE;
+    while !view.read_with(h.cx, |view, _| {
+        view.painted()
+            .is_some_and(|frame| frame.lines().join("\n").contains(link))
+    }) {
+        assert!(Instant::now() < deadline, "timed out waiting for the link to show");
+        crate::terminal::run_frame(h.cx);
+        std::thread::sleep(Duration::from_millis(5));
+    }
     hover_first_link(&mut h, &view, &shared);
-    h.turn();
     assert_eq!(view.read_with(h.cx, |view, _| view.link_label()).as_deref(), Some(link));
 
     let pointer = h
@@ -469,6 +472,7 @@ fn a_pane_overlays_label_goes_with_the_modifier_or_under_the_hud_pointer(cx: &mu
         "the HUD over the page takes the link"
     );
     pointer.set(false);
+    h.turn();
 
     let deck = h.deck.clone();
     h.cx.update(|window, cx| {

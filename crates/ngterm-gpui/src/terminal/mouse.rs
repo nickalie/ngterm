@@ -695,7 +695,7 @@ impl TerminalView {
     }
 
     /// The pointer left the window: the hovered link goes (Ghostty's cursor position off the surface), and a modifier
-    /// pressed outside brings none back, unless a drag the view began still follows the pointer.
+    /// pressed outside brings none back; a drag the view began keeps its last position.
     pub(super) fn pointer_left(&mut self, cx: &mut Context<Self>) {
         if !self.pointer.held.iter().any(|held| *held) {
             self.pointer.last = None;

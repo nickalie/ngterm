@@ -656,7 +656,12 @@ fn a_hovered_hud_link_shows_its_target_at_the_bottom_left_of_its_pane(cx: &mut g
     h.cx.simulate_mouse_move(gpui_kit::point(px(0.), px(0.)), None, Modifiers::control());
     h.turn();
     assert_eq!(hud(&mut h), (None, false));
-    // leaving the window from over the panel clears it too
+    // leaving the window from over the panel clears it too, and a link modifier pressed outside brings nothing back
+    let modifiers_changed = |h: &mut PanelHarness<'_>, modifiers: Modifiers| {
+        let deck = h.deck.clone();
+        h.cx.update(|window, cx| deck.update(cx, |deck, cx| deck.modifiers_changed(modifiers, window, cx)));
+        h.turn();
+    };
     h.cx.simulate_mouse_move(at, None, Modifiers::control());
     h.turn();
     assert_eq!(hud(&mut h), (Some("https://example.com/panel".to_owned()), true));
@@ -667,15 +672,13 @@ fn a_hovered_hud_link_shows_its_target_at_the_bottom_left_of_its_pane(cx: &mut g
     });
     h.turn();
     assert_eq!(hud(&mut h), (None, false));
+    modifiers_changed(&mut h, Modifiers::default());
+    modifiers_changed(&mut h, Modifiers::control());
+    assert_eq!(hud(&mut h), (None, false));
     // the link modifier going up or down under the resting pointer, which GPUI tells only the focused view
     h.cx.simulate_mouse_move(at, None, Modifiers::control());
     h.turn();
     assert_eq!(hud(&mut h), (Some("https://example.com/panel".to_owned()), true));
-    let modifiers_changed = |h: &mut PanelHarness<'_>, modifiers: Modifiers| {
-        let deck = h.deck.clone();
-        h.cx.update(|window, cx| deck.update(cx, |deck, cx| deck.modifiers_changed(modifiers, window, cx)));
-        h.turn();
-    };
     modifiers_changed(&mut h, Modifiers::default());
     assert_eq!(hud(&mut h), (None, false));
     // typing puts GPUI in keyboard modality, in which no hitbox reads as hovered

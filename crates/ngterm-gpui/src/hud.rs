@@ -203,16 +203,19 @@ struct PanelHover {
     hand: Cell<bool>,
     /// The bounds and hitbox of the panel's gestures, as last painted.
     area: RefCell<Option<(Bounds<Pixels>, Hitbox)>>,
+    /// Where the pointer last moved in the window while the panel showed; none once it left the window or the panel
+    /// hid (GPUI keeps its own position on a window exit).
+    position: Cell<Option<Point<Pixels>>>,
 }
 
 impl PanelHover {
-    /// Looks the panel's link under `position` up again with `modifiers` held, and refreshes the window when the hand
+    /// Looks the panel's link under the pointer up again with `modifiers` held, and refreshes the window when the hand
     /// or the `pointer` the panes under the panel read changes.
     fn refresh(
         &self,
         view: &Entity<TerminalView>,
         pointer: &Cell<bool>,
-        (position, modifiers): (Point<Pixels>, Modifiers),
+        modifiers: Modifiers,
         window: &mut Window,
         cx: &mut App,
     ) {
@@ -220,10 +223,12 @@ impl PanelHover {
             return;
         };
         // a modifier press after typing still lights the link: `is_hovered` is false in keyboard modality
-        let live = over.is_hovered_at(position, window) && is_link_modifier(&modifiers);
-        let link = view.update(cx, |view, cx| {
-            view.hover_link_under(live.then_some(position), bounds, modifiers, cx)
-        });
+        let position = self
+            .position
+            .get()
+            .filter(|position| over.is_hovered_at(*position, window) && is_link_modifier(&modifiers));
+        let live = position.is_some();
+        let link = view.update(cx, |view, cx| view.hover_link_under(position, bounds, modifiers, cx));
         if (self.hand.replace(link) != link) | (pointer.replace(live) != live) {
             window.refresh();
         }
@@ -282,10 +287,7 @@ impl HudLayer {
     /// alive or go (upstream's `HudLinkClick` on `flagsChanged`).
     pub fn modifiers_changed(&self, modifiers: Modifiers, window: &mut Window, cx: &mut App) {
         if let Some(panel) = self.panel.as_ref().filter(|_| self.visible) {
-            let position = window.mouse_position();
-            panel
-                .hover
-                .refresh(&panel.view, &self.pointer, (position, modifiers), window, cx);
+            panel.hover.refresh(&panel.view, &self.pointer, modifiers, window, cx);
         }
     }
 
@@ -451,6 +453,9 @@ fn panel_event(poster: &crate::state::Poster, session: Uuid, generation: u64, ev
 pub fn element(layer: &HudLayer) -> Option<impl IntoElement> {
     if layer.panel.is_none() || !layer.visible {
         layer.pointer.set(false);
+        if let Some(panel) = &layer.panel {
+            panel.hover.position.set(None);
+        }
     }
     let panel = layer.panel.as_ref()?;
     let placement = layer.placement?;
@@ -511,13 +516,15 @@ fn link_input(view: Entity<TerminalView>, hover: Rc<PanelHover>, pointer: Rc<Cel
             let (hovering, moved, moved_pointer) = (view.clone(), Rc::clone(&hover), Rc::clone(&pointer));
             window.on_mouse_event(move |event: &MouseMoveEvent, phase, window, cx| {
                 if phase == DispatchPhase::Bubble {
-                    moved.refresh(&hovering, &moved_pointer, (event.position, event.modifiers), window, cx);
+                    moved.position.set(Some(event.position));
+                    moved.refresh(&hovering, &moved_pointer, event.modifiers, window, cx);
                 }
             });
             window.on_mouse_event(move |event: &MouseExitEvent, phase, window, cx| {
                 if phase != DispatchPhase::Bubble {
                     return;
                 }
+                hover.position.set(None);
                 view.update(cx, |view, cx| view.hover_link_under(None, bounds, event.modifiers, cx));
                 if hover.hand.replace(false) | pointer.replace(false) {
                     window.refresh();

@@ -756,10 +756,10 @@ impl Deck {
         };
         let ids: Vec<Uuid> = self.order.clone();
         for id in ids {
+            self.sync_page(core, &sync, id, window, cx);
             if let Some(page) = self.pages.get(&id) {
                 name_hovered_sessions(core, page, cx);
             }
-            self.sync_page(core, &sync, id, window, cx);
         }
         if let Some(grid) = grid {
             self.show_grid(core, &grid, modal, window, cx);

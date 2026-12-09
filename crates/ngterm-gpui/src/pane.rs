@@ -304,7 +304,7 @@ pub enum Report {
         copy: u64,
         notice: ngterm_core::paste_transfer::PasteNotice,
     },
-    /// A session link is hovered: the landing after this report names the session it selects (`Deck::sync_page`).
+    /// A session link is hovered: the landing after this report names the session it selects (`Deck::reconcile`).
     LinkHover,
     /// OSC 9/777; the focus sample travels beside it (`post_report`'s `focus`).
     Notification {
