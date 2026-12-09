@@ -118,7 +118,7 @@ impl Fixture {
             match &event {
                 Event::Policy(request) => self.engine.decide_policy(request.token, true),
                 Event::Frame(frame) => self.engine.presenter()(frame.view, frame.buffer),
-                Event::SchemeRequest(request) if request.uri == "overlay-test:///a.png" => {
+                Event::SchemeRequest(request) if request.uri == PICTURE => {
                     self.engine.finish_scheme_request(request.token, SchemeResponse::Bytes {
                         data: picture(),
                         mime: "image/png".to_owned(),
@@ -150,7 +150,14 @@ impl Fixture {
     }
 
     fn evaluate_answer(&self, view: ViewId, script: &str) -> ngterm_wpe_client::Evaluation {
-        let queue = self.engine.0.evaluate(view, script.to_owned(), None);
+        self.evaluate_in(view, script, None)
+    }
+
+    fn evaluate_in(&self, view: ViewId, script: &str, world: Option<&str>) -> ngterm_wpe_client::Evaluation {
+        let queue = self
+            .engine
+            .0
+            .evaluate(view, script.to_owned(), world.map(str::to_owned));
         let input = queue.clone();
         let (send, receive) = mpsc::channel();
         let task = std::thread::spawn(move || {
@@ -325,6 +332,9 @@ fn input_and_geometry(fixture: &Fixture, view: ViewId) {
     );
 }
 
+/// Where the fixture serves [`picture`].
+const PICTURE: &str = "overlay-test://picture/a.png";
+
 /// A 1x1 PNG.
 fn picture() -> Vec<u8> {
     let mut bytes = Vec::new();
@@ -410,6 +420,24 @@ fn text_escape_steps_back(fixture: &Fixture, session: SessionId) {
     fixture.engine.load(view, Load::Html { html, base_uri: None });
     fixture.loaded(view);
     fixture.engine.set_focused(view, true);
+    let search_field = "document.querySelector('.ngterm-search input').value";
+    let world = Some(super::super::documents::WORLD);
+    assert_eq!(
+        fixture.evaluate_in(view, search_field, world),
+        Ok(Some("\"a\"".to_owned()))
+    );
+    fixture
+        .evaluate_in(
+            view,
+            "document.body.dispatchEvent(new KeyboardEvent('keydown', {key: 'Escape', repeat: true, bubbles: true}));0",
+            world,
+        )
+        .unwrap();
+    assert_eq!(
+        fixture.evaluate_in(view, search_field, world),
+        Ok(Some("\"a\"".to_owned())),
+        "a held Esc's repeat leaves the search"
+    );
     press_escape(fixture, view);
     loop {
         let report = next_report(fixture, view);
@@ -426,15 +454,25 @@ fn text_escape_steps_back(fixture: &Fixture, session: SessionId) {
     fixture.engine.close_view(view);
 }
 
-/// An image page's document is `WebKit`'s own, and its Esc report still runs in the renderer's world and posts an Esc no
-/// layer took on the renderer's handler (#1110).
+/// An image page's document, the picture behind its policy as the page builds it, runs its Esc report in the renderer's
+/// world, which posts an Esc no layer took on the renderer's handler (#1110).
 fn viewer_escape(fixture: &Fixture, session: SessionId) {
     let source = ngterm_core::html::HtmlSource::Image {
         path: "/a.png".to_owned(),
     };
     let view = viewer_view(fixture, session, &source);
-    fixture.engine.load(view, Load::Uri("overlay-test:///a.png".to_owned()));
+    let html = ngterm_core::html::image_page::html_at(&url::Url::parse(PICTURE).unwrap());
+    fixture.engine.load(view, Load::Html { html, base_uri: None });
     fixture.loaded(view);
+    assert_eq!(
+        fixture.evaluate_in(
+            view,
+            "document.images[0].naturalWidth",
+            Some(super::super::documents::WORLD)
+        ),
+        Ok(Some("1".to_owned())),
+        "the picture loads behind the page's policy"
+    );
     fixture.engine.set_focused(view, true);
     press_escape(fixture, view);
     assert!(super::super::documents::escape_report(&next_report(fixture, view)));

@@ -1,7 +1,8 @@
 //! Trusted document rendering, isolated from authored page JavaScript (upstream's `MarkdownAssets`): the renderers
 //! Markdown and text pages run in the backend's named world (a `WKContentWorld`, a WPE script world, a CDP isolated
-//! world on `WebView2`), with the page's own JavaScript off, and the stylesheets they wear. A clicked HTML file runs no
-//! renderer: its own markup is the page, behind its policy (`document_page`).
+//! world on `WebView2`), with the page's own JavaScript off, and the stylesheets they wear. Every viewer page (a
+//! picture too) runs `page-escape.js` in that world, which reports an Esc the page left unhandled. A clicked HTML file
+//! runs no renderer: its own markup is the page, behind its policy (`document_page`).
 
 use ngterm_core::html::{HtmlPageKind, HtmlSource, ReplicaContent, document_page, errors, markdown_page};
 use ngterm_core::remote::replica_page::ContentFailures;
@@ -106,7 +107,8 @@ fn document_page_builder() -> fn(Vec<u8>) -> Option<String> {
     }
 }
 
-/// The CDP binding a text page's renderer reports through on `WebView2`, which has no message handler in a named world.
+/// The CDP binding a viewer page's renderer reports through on `WebView2`, which has no message handler in a named
+/// world.
 #[cfg(windows)]
 pub(super) const RENDERER_BINDING: &str = "ngtermTextPageBinding";
 
@@ -122,8 +124,8 @@ fn renderer_channel() -> String {
 }
 
 /// `WebView2` installs at document creation and `WKWebView` at document end; the isolated script renders when the DOM
-/// is ready, waiting for `DOMContentLoaded` when needed so the inert data elements exist. On `WebView2` a text page's
-/// renderer reports through `renderer_channel`'s shim. `None` for a page with no renderer.
+/// is ready, waiting for `DOMContentLoaded` when needed so the inert data elements exist. On `WebView2` a viewer page's
+/// renderer (a picture, Markdown or text) reports through `renderer_channel`'s shim. `None` for a page with no renderer.
 #[cfg(any(target_os = "macos", windows))]
 pub(super) fn document_start_script(source: &HtmlSource) -> Option<String> {
     #[cfg(windows)]

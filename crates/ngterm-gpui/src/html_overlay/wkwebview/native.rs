@@ -101,7 +101,7 @@ pub enum Report {
     NetworkFilterInstalled,
     /// That filter could not be installed: the page loads nothing.
     NetworkFilterFailed(String),
-    /// A text page's renderer reported (its JSON object), through its handler in the renderer's world.
+    /// A viewer page's renderer reported (its JSON object), through its handler in the renderer's world.
     TextPage(String),
 }
 
