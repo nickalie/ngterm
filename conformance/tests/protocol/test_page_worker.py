@@ -18,7 +18,8 @@ from agterm_conformance.match import assert_error, assert_ok, find_session
 from agterm_conformance.plugin import Ctl
 
 pytestmark = pytest.mark.requires(
-    "web-worker-faults", reason="a Rust-only extension: upstream's pages run in the app, with no worker to break"
+    "web-worker-faults",
+    reason="a Rust-only extension: upstream's pages run in the app, with no worker to break and no WPE web process",
 )
 
 NOT_STARTED = "the web engine did not start: the WPE worker failed: "

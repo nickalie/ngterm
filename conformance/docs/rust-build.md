@@ -120,7 +120,7 @@ share is asserted directly, with no capability.
 | `pages-survive` |  | Rust-only: an HTML page lives until it is closed: a page handed to the viewer presenting a session is parked, its slot reserved and its outcome pending, when that presenter or its page helper goes, and handed again to the next presenter that speaks pages |
 | `kitty-clipboard` |  | Rust-only: a program's Kitty clipboard protocol (OSC 5522) reads and writes per MIME type, refused under `clipboard-read`/`clipboard-write = deny`, asked about with a preview of their data under `ask`, a listing answered without a prompt, in a plain pane and in a Live one through the session server |
 | `agterm-peer` |  | Rust-only: a Mac running upstream agterm is a remote origin too: `live tree HOST` and `live attach HOST ID` reach its `agtermctl zmx`, its panes attach through its own zmx, `agterm:HOST` and `ngterm:HOST` pin the app, and the listing and the title bar name what agterm lacks; `window remote open agterm:HOST` mirrors an agterm-server's catalog |
-| `web-worker-faults` |  | Rust-only, Linux: the HTML pages' engine runs in a worker process (`ngterm-web`) a launch can make misbehave (`launch(web_worker_fault=...)`): end before its hello, fail its read before it, stop reading after it, say hello only once its app is gone, answer an evaluation with a second hello, send a frame for a page the app closed, hold the answers to a page's requests until a page closes |
+| `web-worker-faults` |  | Rust-only, Linux: the HTML pages' engine runs in a worker process (`ngterm-web`) a launch can make misbehave (`launch(web_worker_fault=...)`): end before its hello, fail its read before it, stop reading after it, say hello only once its app is gone, answer an evaluation with a second hello, send a frame for a page the app closed, hold the answers to a page's requests until a page closes; and each page's web process lives as long as its page: a closed page's `WPEWebProcess` ends, also while its script spins, and an open or hidden page keeps its own |
 | `shell-profiles` |  | Rust-only: a pane runs a shell profile (an absolute executable, its arguments and variables) in place of the login shell: Settings' `defaultShellProfile` for new sessions, a `shellProfiles` entry from the sidebar's + menu for one session, kept by the pane through splits, duplicates and restores |
 | `sidebar-search` |  | Rust-only: the sidebar's session search: a field over the sidebar (`focus_sidebar_search`, Search Sessions…) keeps the sessions whose name holds its text, case-insensitive, under their workspaces (a top-level session with no workspace row), a matching companion's parent as context; Return opens the first match, Escape empties it, and the tree reads its text back as `sidebarSearch` |
 | `auto-follow-skips-ended` |  | Rust-only: auto-follow never selects a blocked session that runs nothing: one whose live session was lost, or an attached row every pane of which holds its exit, since the build closes such a terminal companion row and the selection would come back at once |
@@ -174,7 +174,8 @@ never ahead of it. It claims (`CAPABILITIES` in `ngterm-gpui`'s `app.rs`, plus t
 - `kitty-clipboard`: on every OS, a program's Kitty clipboard protocol (OSC 5522), a Rust-only extension (below);
 - `agterm-peer`: on every OS, attaching an upstream agterm Mac's live sessions, a Rust-only extension (below);
 - `shell-profiles`: on every OS, a pane's shell profile in place of the login shell, a Rust-only extension (below);
-- `web-worker-faults`: on Linux, the faults a launch asks of the pages' engine worker, a Rust-only extension (below);
+- `web-worker-faults`: on Linux, the faults a launch asks of the pages' engine worker and the lifetime of each page's
+  web process, a Rust-only extension (below);
 - `sidebar-search`: on every OS, the sidebar's session search, a Rust-only extension (below);
 - `auto-follow-skips-ended`: on every OS, auto-follow's skip of a blocked session that runs nothing, a Rust-only
   extension (below);
@@ -326,7 +327,9 @@ before its hello, fails its read before it, or stops reading after it, fails the
 refused with the reason; one that answers an evaluation with a second hello is dropped, its evaluation failed and every
 page with "the web engine ended unexpectedly"; a frame it sends for a page the app closed is dropped; a page closed
 while its request waits ends that request with the page, and the app's answer after the close finds none left; one that
-says hello only once its app hung up ends when the app quits during its start. Its tests are in
+says hello only once its app hung up ends when the app quits during its start. With no fault, each page's WPE web
+process lives as long as its page: a closed page's `WPEWebProcess` ends, also one whose script never returns, and an
+open or hidden page keeps its own and runs on. Its tests are in
 `tests/protocol/test_page_worker.py`, each on an instance of its own: the engine starts once per process. Windows' and
 macOS' pages run in the app's own WebView2 and WKWebView, with no worker, so the build claims it on Linux alone
 (`CAPABILITIES` in `ngterm-gpui`'s `app.rs`), and the three Linux legs run with `--must-pass web-worker-faults`.
