@@ -101,7 +101,8 @@ pub(super) fn runs_headless(argv: &[String]) -> bool {
 
 #[cfg(target_os = "linux")]
 fn argv_of(pid: u32) -> Option<Vec<String>> {
-    let raw = std::fs::read(format!("/proc/{pid}/cmdline")).ok()?;
+    let file = std::fs::File::open(format!("/proc/{pid}/cmdline")).ok()?;
+    let raw = read_whole(&file, 4096).ok()?;
     let argv: Vec<String> = raw
         .split(|byte| *byte == 0)
         .map(|word| String::from_utf8_lossy(word).into_owned())
@@ -112,6 +113,21 @@ fn argv_of(pid: u32) -> Option<Vec<String>> {
         _ => argv,
     };
     (!argv.is_empty()).then_some(argv)
+}
+
+/// The file's contents read by one `pread` from its start, with a buffer that grows until the read leaves room. A
+/// `/proc/<pid>/cmdline` read in several calls can join the argv of the image before an `exec` to the one after it.
+#[cfg(any(target_os = "linux", all(test, unix)))]
+fn read_whole(file: &impl std::os::unix::fs::FileExt, first_size: usize) -> std::io::Result<Vec<u8>> {
+    let mut buffer = vec![0_u8; first_size.max(1)];
+    loop {
+        let read = file.read_at(&mut buffer, 0)?;
+        if read < buffer.len() {
+            buffer.truncate(read);
+            return Ok(buffer);
+        }
+        buffer.resize(buffer.len() * 2, 0);
+    }
 }
 
 #[cfg(target_os = "linux")]
@@ -305,6 +321,78 @@ mod tests {
         ] {
             assert!(!runs_headless(&argv(interactive)), "{interactive:?}");
         }
+    }
+
+    /// A process file whose contents change after its first read, as `/proc/<pid>/cmdline` does when the process
+    /// `exec`s between two reads: the image before the `exec` while `reads` is 0, the image after it then.
+    #[cfg(unix)]
+    struct Execing {
+        before: Vec<u8>,
+        after: Vec<u8>,
+        reads: std::cell::Cell<usize>,
+    }
+
+    #[cfg(unix)]
+    impl std::os::unix::fs::FileExt for Execing {
+        fn read_at(&self, buffer: &mut [u8], offset: u64) -> std::io::Result<usize> {
+            let image = if self.reads.replace(self.reads.get() + 1) == 0 {
+                &self.before
+            } else {
+                &self.after
+            };
+            let start = usize::try_from(offset).unwrap().min(image.len());
+            let read = buffer.len().min(image.len() - start);
+            buffer[..read].copy_from_slice(&image[start..start + read]);
+            Ok(read)
+        }
+
+        fn write_at(&self, _buffer: &[u8], _offset: u64) -> std::io::Result<usize> {
+            unreachable!("the reader only reads")
+        }
+    }
+
+    // The flake CI hit (2026-12, `the_walk_finds_the_codex_a_hook_runs_under`): `std::fs::read` took the cmdline in
+    // two calls, a 32-byte probe and the rest, and an `exec` between them cut `exec` off a `codex … exec` argv.
+    #[cfg(unix)]
+    #[test]
+    fn a_process_file_is_read_whole_in_one_call() {
+        let before = b"codex\0-c\0sleep 30 & echo $!; wait\0exec\0".to_vec();
+        let file = Execing {
+            before: before.clone(),
+            after: Vec::new(),
+            reads: std::cell::Cell::new(0),
+        };
+        assert_eq!(read_whole(&file, 4096).unwrap(), before);
+        assert_eq!(file.reads.get(), 1);
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn a_process_file_past_the_first_buffer_is_read_again_whole() {
+        let long: Vec<u8> = (0..10_000_u32)
+            .map(|index| b'a' + u8::try_from(index % 26).unwrap())
+            .collect();
+        let file = Execing {
+            before: b"codex\0".to_vec(),
+            after: long.clone(),
+            reads: std::cell::Cell::new(0),
+        };
+        assert_eq!(
+            read_whole(&file, 4).unwrap(),
+            long,
+            "each read starts over from the start"
+        );
+        let file = Execing {
+            before: long.clone(),
+            after: long.clone(),
+            reads: std::cell::Cell::new(0),
+        };
+        assert_eq!(read_whole(&file, 0).unwrap(), long);
+        assert_eq!(
+            read_whole(&file, 10_000).unwrap(),
+            long,
+            "a read that fills the buffer is not the end"
+        );
     }
 
     #[test]
