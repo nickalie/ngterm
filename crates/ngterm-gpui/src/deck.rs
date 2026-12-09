@@ -44,8 +44,9 @@ use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::{
     AnyElement, App, AppContext as _, Bounds, Context, CursorStyle, Entity, FocusHandle, Focusable as _,
-    InteractiveElement as _, IntoElement, Modifiers, MouseButton, MouseDownEvent, ParentElement as _, Pixels, Render,
-    SharedString, StatefulInteractiveElement as _, Styled, Subscription, Window, canvas, div, point, px, size,
+    InteractiveElement as _, IntoElement, Modifiers, MouseButton, MouseDownEvent, MouseExitEvent, MouseMoveEvent,
+    ParentElement as _, Pixels, Render, SharedString, StatefulInteractiveElement as _, Styled, Subscription, Window,
+    canvas, div, point, px, size,
 };
 use ngterm_core::Core;
 use ngterm_core::chrome::Rgb;
@@ -488,6 +489,8 @@ pub struct Deck {
     look: Look,
     /// The deck's bounds in the window at the last layout, which a GUI ask is anchored in.
     bounds: Rc<Cell<Option<Bounds<Pixels>>>>,
+    /// The pointer left the window and has not moved in it since: GPUI keeps its last position after a window exit.
+    pointer_out: Rc<Cell<bool>>,
     /// The window's open dashboard, as last reconciled.
     grid: Option<Grid>,
     /// The keyboard's holder while the dashboard is open (upstream's key catcher), made once.
@@ -550,6 +553,7 @@ impl Deck {
             keeper: None,
             look,
             bounds: Rc::default(),
+            pointer_out: Rc::default(),
             grid: None,
             grid_focus: None,
             fonts: crate::dashboard::FontOverrides::default(),
@@ -623,7 +627,8 @@ impl Deck {
         for view in page.views() {
             view.update(cx, |view, cx| view.modifiers_changed(modifiers, cx));
         }
-        page.hud.modifiers_changed(modifiers, window, cx);
+        let pointer = (!self.pointer_out.get()).then(|| window.mouse_position());
+        page.hud.modifiers_changed(pointer, modifiers, window, cx);
     }
 
     /// What the deck's terminals share: the config, the launcher, the poster.
@@ -1423,7 +1428,7 @@ impl Render for Deck {
                 .into_any_element()
             })
             .collect();
-        let recorded = Rc::clone(&self.bounds);
+        let (recorded, out) = (Rc::clone(&self.bounds), Rc::clone(&self.pointer_out));
         let anchor = canvas(
             move |bounds, window, _| {
                 if recorded.replace(Some(bounds)) != Some(bounds) {
@@ -1431,7 +1436,7 @@ impl Render for Deck {
                     window.refresh();
                 }
             },
-            |_, (), _, _| {},
+            move |_, (), window, _| track_pointer_out(&out, window),
         )
         .absolute()
         .size_full();
@@ -1479,6 +1484,14 @@ impl Deck {
             })
             .child(self.render_grid(grid, cx))
     }
+}
+
+/// Keeps `out` true from the pointer's window exit to its next move in the window.
+fn track_pointer_out(out: &Rc<Cell<bool>>, window: &mut Window) {
+    let moved = Rc::clone(out);
+    window.on_mouse_event(move |_: &MouseMoveEvent, _, _, _| moved.set(false));
+    let left = Rc::clone(out);
+    window.on_mouse_event(move |_: &MouseExitEvent, _, _, _| left.set(true));
 }
 
 /// `element` with `page`'s pane overlays over the panes `plan` puts them on: a hidden one over its pane, undrawn, and

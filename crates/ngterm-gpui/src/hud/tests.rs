@@ -688,3 +688,62 @@ fn a_hovered_hud_link_shows_its_target_at_the_bottom_left_of_its_pane(cx: &mut g
     let (terminal, _) = h.panel();
     terminal.read_with(h.cx, |terminal, _| terminal.shared().teardown());
 }
+
+fn close_hud(state: &mut AppState, session: Uuid) {
+    let response = state.core.dispatch(&ngterm_proto::Request {
+        cmd: ngterm_proto::Command::Session(ngterm_proto::command::SessionCmd::HudClose),
+        target: Some(session.to_string()),
+        args: None,
+    });
+    assert!(response.ok, "{response:?}");
+}
+
+/// Upstream's `HudLinkClick` reads the pointer where it rests: a panel posted under it lights its link on a modifier
+/// press with no move, but not once the pointer left the window.
+#[gpui_kit::test]
+fn a_hud_posted_under_a_resting_pointer_lights_its_link_on_a_modifier_press(cx: &mut gpui_kit::TestAppContext) {
+    let dir = tempfile::tempdir().unwrap();
+    let mut h = panel_harness(dir.path(), cx);
+    settled_panel_link(&mut h);
+    let session = h.session;
+    let hud = |h: &mut PanelHarness<'_>| {
+        h.deck.read_with(h.cx, |deck, cx| {
+            let layer = deck.page(session).unwrap().hud();
+            (layer.link_label(cx), layer.pointer().get())
+        })
+    };
+    let repost = |h: &mut PanelHarness<'_>| {
+        close_hud(&mut h.state, session);
+        h.turn();
+        open_hud(&mut h.state, session, "https://example.com/panel");
+        h.turn();
+        settled_panel_link(h).1
+    };
+    let modifiers_changed = |h: &mut PanelHarness<'_>, modifiers: Modifiers| {
+        let deck = h.deck.clone();
+        h.cx.update(|window, cx| deck.update(cx, |deck, cx| deck.modifiers_changed(modifiers, window, cx)));
+        h.turn();
+    };
+    let at = repost(&mut h);
+    h.cx.simulate_mouse_move(at, None, Modifiers::default());
+    h.turn();
+    assert_eq!(
+        repost(&mut h),
+        at,
+        "the new panel paints its link where the old one did"
+    );
+    modifiers_changed(&mut h, Modifiers::control());
+    assert_eq!(hud(&mut h), (Some("https://example.com/panel".to_owned()), true));
+    modifiers_changed(&mut h, Modifiers::default());
+    h.cx.simulate_event(gpui_kit::MouseExitEvent {
+        position: gpui_kit::point(px(-1.), px(-1.)),
+        pressed_button: None,
+        modifiers: Modifiers::default(),
+    });
+    h.turn();
+    repost(&mut h);
+    modifiers_changed(&mut h, Modifiers::control());
+    assert_eq!(hud(&mut h), (None, false));
+    let (terminal, _) = h.panel();
+    terminal.read_with(h.cx, |terminal, _| terminal.shared().teardown());
+}
