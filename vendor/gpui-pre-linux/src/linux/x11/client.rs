@@ -228,8 +228,8 @@ pub struct X11ClientState {
     pub(crate) pre_edit_text: Option<String>,
     pub(crate) composing: bool,
     pub(crate) pre_key_char_down: Option<Keystroke>,
-    // The key pressed last and not released since (ngterm: the event pump drops the releases between X11's
-    // autorepeats, so a press of this key again is an autorepeat)
+    // The key pressed last and not released since (ngterm: the server sends no releases between X11's autorepeats, or
+    // the event pump drops them, so a press of this key again is an autorepeat)
     pub(crate) held_key: Option<u32>,
     pub(crate) cursor_handle: cursor::Handle,
     pub(crate) cursor_styles: HashMap<xproto::Window, CursorStyle>,
@@ -461,6 +461,21 @@ impl X11Connection {
                 &xkb::SelectEventsAux::new(),
             ),
         )?;
+
+        // ngterm: no KeyRelease between a held key's autorepeats; a loaded server writes it apart from the KeyPress, in
+        // a batch where the event pump cannot pair them
+        get_reply(
+            || "Failed to set XKB detectable autorepeat",
+            xcb_connection.xkb_per_client_flags(
+                xkb::ID::USE_CORE_KBD.into(),
+                xkb::PerClientFlag::DETECTABLE_AUTO_REPEAT,
+                xkb::PerClientFlag::DETECTABLE_AUTO_REPEAT,
+                0u32.into(),
+                0u32.into(),
+                0u32.into(),
+            ),
+        )
+        .log_err();
 
         let xkb_context = new_xkb_context()?;
         let xkb_device_id = xkbc::x11::get_core_keyboard_device_id(&xcb_connection);

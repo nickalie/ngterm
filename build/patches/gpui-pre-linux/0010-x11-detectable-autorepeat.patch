@@ -1,0 +1,43 @@
+A held key's autorepeats reach the app as repeats on a loaded X server too. Without XKB's detectable autorepeat, the
+server sends a KeyRelease before each autorepeat's KeyPress, and GPUI's event pump drops that release only when the
+press is in the same batch of events it polls. Under CPU load Xvfb writes the release and the press apart, so the
+pump saw a release, the press counted as a new one, and a held Esc closed a viewer page after it cleared the search
+(flake 1813: 68 of 87 autorepeats split on a loaded Xvfb, none idle). The client now asks for detectable autorepeat
+at startup, so the server sends no such release; the pump's pairing stays for a server that refuses the flag.
+scripts/vendor-gpui.sh applies this to the verified crates.io archive.
+
+--- a/src/linux/x11/client.rs
++++ b/src/linux/x11/client.rs
+@@ -228,8 +228,8 @@
+     pub(crate) pre_edit_text: Option<String>,
+     pub(crate) composing: bool,
+     pub(crate) pre_key_char_down: Option<Keystroke>,
+-    // The key pressed last and not released since (ngterm: the event pump drops the releases between X11's
+-    // autorepeats, so a press of this key again is an autorepeat)
++    // The key pressed last and not released since (ngterm: the server sends no releases between X11's autorepeats, or
++    // the event pump drops them, so a press of this key again is an autorepeat)
+     pub(crate) held_key: Option<u32>,
+     pub(crate) cursor_handle: cursor::Handle,
+     pub(crate) cursor_styles: HashMap<xproto::Window, CursorStyle>,
+@@ -462,6 +462,21 @@
+             ),
+         )?;
+ 
++        // ngterm: no KeyRelease between a held key's autorepeats; a loaded server writes it apart from the KeyPress, in
++        // a batch where the event pump cannot pair them
++        get_reply(
++            || "Failed to set XKB detectable autorepeat",
++            xcb_connection.xkb_per_client_flags(
++                xkb::ID::USE_CORE_KBD.into(),
++                xkb::PerClientFlag::DETECTABLE_AUTO_REPEAT,
++                xkb::PerClientFlag::DETECTABLE_AUTO_REPEAT,
++                0u32.into(),
++                0u32.into(),
++                0u32.into(),
++            ),
++        )
++        .log_err();
++
+         let xkb_context = new_xkb_context()?;
+         let xkb_device_id = xkbc::x11::get_core_keyboard_device_id(&xcb_connection);
+         let xkb_state = {

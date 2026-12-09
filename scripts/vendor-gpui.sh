@@ -27,7 +27,8 @@
 #                  which libxkbcommon before 1.8 indexes out of bounds with (0006); outward IME rectangle rounding and
 #                  refresh sink tests, launcher/portal token sink tests (Ghostty v1.4.0 parity, 0007); per-MIME clipboard and primary selection reads, writes and
 #                  type listings for the Kitty clipboard protocol on Wayland and X11 (0008); a modifier change
-#                  on X11 noted while no window has the keyboard, so its release reaches the window focused since (0009)
+#                  on X11 noted while no window has the keyboard, so its release reaches the window focused since (0009); XKB's
+#                  detectable autorepeat on X11, so a loaded server's autorepeats stay repeats (0010)
 #   gpui-pre-windows the native key behind each key event GPUI dispatches on Windows (its scan code, the layout's
 #                  unshifted character, the modifiers with Shift and those the layout used up, the text before Ctrl
 #                  transformations), which GPUI's `Keystroke` drops, for the terminal's physical-key bindings and the
