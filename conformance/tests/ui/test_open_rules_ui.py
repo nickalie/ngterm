@@ -225,7 +225,8 @@ def test_a_click_no_open_rule_takes_keeps_its_usual_route(ctl, ui, keymap, adapt
     tag = os.urandom(3).hex()
     notes = ctl.instance.root / f"notes-{tag}.md"
     notes.write_text("# Notes\n")
-    targets = {"md": notes, "txt": ctl.instance.root / f"plain-{tag}.txt", "dir": ctl.instance.root / f"dir-{tag}"}
+    # the directory's name is one the rule selects, so only the regular-file check keeps it from the rule
+    targets = {"md": notes, "txt": ctl.instance.root / f"plain-{tag}.txt", "dir": ctl.instance.root / f"dir-{tag}.md"}
     targets["txt"].write_text("plain\n")
     targets["dir"].mkdir()
     marker = ctl.instance.root / f"opener-{tag}.txt"
@@ -246,11 +247,13 @@ def test_a_click_no_open_rule_takes_keeps_its_usual_route(ctl, ui, keymap, adapt
             assert_ok(ctl.request("session.overlay.close", sid))
             ctl.wait_tree(lambda tree: find_session(tree, sid)["overlay"] is False)
         # a plain Ctrl-click the rule takes comes after: once it ran, the click under test had its turn
+        last = ctl.instance.root / f"last-{tag}.md"
+        last.write_text("# Last\n")
         _clear(ctl, ui, sid)
-        _fill(ctl, ui, sid, os.fspath(notes))
+        _fill(ctl, ui, sid, os.fspath(last))
         _ctrl_click(ui)
-        wait_event(ctl, cursor, "opener.run", {"session": sid})
-        assert _opener_runs(ctl, cursor) == [os.fspath(notes)], f"{case} ran the rule"
+        wait_event(ctl, cursor, "opener.run", lambda event: event["payload"]["path"] == os.fspath(last))
+        assert _opener_runs(ctl, cursor) == [os.fspath(last)], f"{case} ran the rule"
         assert find_session(ctl.tree(), sid)["overlay"] is False
     finally:
         ctl.request("session.close", sid)
