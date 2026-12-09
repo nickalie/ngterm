@@ -344,6 +344,12 @@ impl Page {
         }
     }
 
+    /// Every terminal view the page draws under its HUD: its panes, then its overlay terminals.
+    fn views(&self) -> impl Iterator<Item = &Entity<TerminalView>> {
+        let panes = self.panes.iter().map(|pane| &pane.view);
+        panes.chain(self.overlays.terminals().map(overlay::OverlayTerminal::view))
+    }
+
     /// The page's HUD.
     #[must_use]
     pub fn hud(&self) -> &HudLayer {
@@ -614,8 +620,7 @@ impl Deck {
         let Some(page) = self.shown.and_then(|id| self.pages.get(&id)) else {
             return;
         };
-        let panes = page.panes.iter().map(|pane| &pane.view);
-        for view in panes.chain(page.overlays.terminals().map(overlay::OverlayTerminal::view)) {
+        for view in page.views() {
             view.update(cx, |view, cx| view.modifiers_changed(modifiers, cx));
         }
         page.hud.modifiers_changed(modifiers, window, cx);
@@ -1897,17 +1902,18 @@ fn osc_background_changed(
     pane.terminal.update(cx, |terminal, cx| terminal.set_config(config, cx));
 }
 
-/// Names, in each pane of `page`, the session its hovered session link selects, and shares the page's HUD pointer
-/// with it.
+/// Shares the page's HUD pointer with every view under the HUD, and names, in each pane of `page`, the session its
+/// hovered session link selects.
 fn name_hovered_sessions(core: &Core, page: &Page, cx: &mut Context<Deck>) {
+    for view in page.views() {
+        view.update(cx, |view, _| view.share_hud_pointer(page.hud.pointer()));
+    }
     for pane in &page.panes {
-        let hovered = pane.view.read(cx).link_target().map(str::to_owned);
-        pane.view.update(cx, |view, cx| {
-            view.share_hud_pointer(page.hud.pointer());
-            if let Some(url) = hovered {
-                view.name_link_session(&url, core.session_link_name(&url, page.session, pane.token()), cx);
-            }
-        });
+        let Some(url) = pane.view.read(cx).link_target().map(str::to_owned) else {
+            continue;
+        };
+        let name = core.session_link_name(&url, page.session, pane.token());
+        pane.view.update(cx, |view, cx| view.name_link_session(&url, name, cx));
     }
 }
 

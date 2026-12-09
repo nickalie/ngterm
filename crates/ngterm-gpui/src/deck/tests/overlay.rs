@@ -434,10 +434,10 @@ fn a_page_takes_the_keyboard_from_its_pane_never_from_a_modal_and_hands_it_back(
 }
 
 /// Upstream's #1001 over a pane overlay: its terminal's label goes when the link modifier goes up, which GPUI tells
-/// only the focused view, so the deck tells the overlay too.
+/// only the focused view, so the deck tells the overlay too; and it shows none while the page's HUD has the pointer.
 #[gpui_kit::test]
 #[cfg_attr(windows, ignore = "runs a POSIX sh command line as its overlay program")]
-fn a_pane_overlays_label_goes_with_the_modifier(cx: &mut TestAppContext) {
+fn a_pane_overlays_label_goes_with_the_modifier_or_under_the_hud_pointer(cx: &mut TestAppContext) {
     let (mut h, session, _) = overlay_harness(cx);
     let link = "https://example.com/o";
     h.dispatch(Command::Session(SessionCmd::OverlayOpen), session, |args| {
@@ -458,6 +458,17 @@ fn a_pane_overlays_label_goes_with_the_modifier(cx: &mut TestAppContext) {
     hover_first_link(&mut h, &view, &shared);
     h.turn();
     assert_eq!(view.read_with(h.cx, |view, _| view.link_label()).as_deref(), Some(link));
+
+    let pointer = h
+        .deck
+        .read_with(h.cx, |deck, _| Rc::clone(deck.page(session).unwrap().hud().pointer()));
+    pointer.set(true);
+    assert_eq!(
+        view.read_with(h.cx, |view, _| view.link_label()),
+        None,
+        "the HUD over the page takes the link"
+    );
+    pointer.set(false);
 
     let deck = h.deck.clone();
     h.cx.update(|window, cx| {
