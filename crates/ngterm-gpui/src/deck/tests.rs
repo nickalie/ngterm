@@ -2252,13 +2252,33 @@ fn a_hovered_session_link_in_a_pane_shows_the_session_it_selects(cx: &mut TestAp
         .read_with(h.cx, |deck, _| deck.terminal(session, &token).unwrap().view.clone());
     let link = format!("ngterm://session/{target}");
     let shared = h.shared(session, &token);
+    print_link(&mut h, &view, &shared, &link);
+    hover_first_link(&mut h, &view, &shared);
+    assert_eq!(
+        view.read_with(h.cx, |view, _| view.link_target().map(str::to_owned)),
+        Some(link.clone())
+    );
+    h.turn();
+    assert_eq!(
+        view.read_with(h.cx, |view, _| view.link_label()).as_deref(),
+        Some("Session: build")
+    );
+}
+
+/// Echoes `link` in the pane of `shared` and waits until `view` paints it.
+fn print_link(h: &mut Harness<'_>, view: &Entity<TerminalView>, shared: &Shared, link: &str) {
     shared.pane().unwrap().write(format!("{link}\n").as_bytes()).unwrap();
     h.until("the link to show", |h| {
         view.read_with(h.cx, |view, _| {
             view.painted()
-                .is_some_and(|frame| frame.lines().join("\n").contains(&link))
+                .is_some_and(|frame| frame.lines().join("\n").contains(link))
         })
     });
+}
+
+/// Moves the pointer with the link modifier along the first row of the pane laid out at the deck's left edge until
+/// `view` hovers a link.
+fn hover_first_link(h: &mut Harness<'_>, view: &Entity<TerminalView>, shared: &Shared) {
     let modifiers = gpui_kit::Modifiers {
         platform: cfg!(target_os = "macos"),
         control: !cfg!(target_os = "macos"),
@@ -2273,16 +2293,53 @@ fn a_hovered_session_link_in_a_pane_shows_the_session_it_selects(cx: &mut TestAp
         );
         h.cx.simulate_mouse_move(at, None, modifiers);
         if view.read_with(h.cx, |view, _| view.link_target().is_some()) {
-            break;
+            return;
         }
     }
-    assert_eq!(
-        view.read_with(h.cx, |view, _| view.link_target().map(str::to_owned)),
-        Some(link.clone())
-    );
+}
+
+/// Upstream's #1001: the label of a pane that does not hold the keyboard goes when the link modifier goes up, which
+/// GPUI tells only the focused view, and no pane of a page shows its label while the page's HUD has the pointer.
+#[gpui_kit::test]
+fn an_unfocused_panes_label_goes_with_the_modifier_or_under_the_hud_pointer(cx: &mut TestAppContext) {
+    let (library, window, ids) = three_sessions();
+    let mut h = harness(cx, core_of(library), window);
+    let session = ids[0];
+    h.until("the primary to start", |h| h.realized(session, StatusPane::Left));
+    h.dispatch(Command::Session(SessionCmd::Split), session, |_| {});
+    h.until("the split pane to start", |h| h.realized(session, StatusPane::Right));
+    let (primary, split) = (h.token(session, StatusPane::Left), h.token(session, StatusPane::Right));
+    h.until("the even split", |h| {
+        h.cols(session, &primary) == 39 && h.cols(session, &split) == 39
+    });
+    assert!(h.focused(session, &split) && !h.focused(session, &primary));
+    let view = h
+        .deck
+        .read_with(h.cx, |deck, _| deck.terminal(session, &primary).unwrap().view.clone());
+    let shared = h.shared(session, &primary);
+    let link = "https://example.com/p";
+    print_link(&mut h, &view, &shared, link);
+    hover_first_link(&mut h, &view, &shared);
     h.turn();
+    assert_eq!(view.read_with(h.cx, |view, _| view.link_label()).as_deref(), Some(link));
+
+    let pointer = h
+        .deck
+        .read_with(h.cx, |deck, _| Rc::clone(deck.page(session).unwrap().hud().pointer()));
+    pointer.set(true);
     assert_eq!(
-        view.read_with(h.cx, |view, _| view.link_label()).as_deref(),
-        Some("Session: build")
+        view.read_with(h.cx, |view, _| view.link_label()),
+        None,
+        "the HUD over the page takes the link"
     );
+    pointer.set(false);
+
+    let deck = h.deck.clone();
+    h.cx.update(|window, cx| {
+        deck.update(cx, |deck, cx| {
+            deck.modifiers_changed(gpui_kit::Modifiers::default(), window, cx);
+        });
+    });
+    assert!(view.read_with(h.cx, |view, _| view.link_target().is_none()));
+    assert_eq!(view.read_with(h.cx, |view, _| view.link_label()), None);
 }

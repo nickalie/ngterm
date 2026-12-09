@@ -330,7 +330,7 @@ pub fn report(event: &TerminalEvent, ran: Ran, hostname: &str, points: f32, cove
             intent: *intent,
             kind: *kind,
         }],
-        TerminalEvent::LinkHover(Some(url)) if names_a_session(url) => vec![Report::LinkHover],
+        TerminalEvent::LinkHover(Some(url)) if ngterm_core::link_hover::is_session_link(url) => vec![Report::LinkHover],
         TerminalEvent::Keystroke(_) if covered => Vec::new(),
         TerminalEvent::Keystroke(keystroke) => vec![Report::Keystroke(*keystroke)],
         TerminalEvent::Paste { copy, notice } => vec![Report::Paste {
@@ -339,14 +339,6 @@ pub fn report(event: &TerminalEvent, ran: Ran, hostname: &str, points: f32, cove
         }],
         _ => Vec::new(),
     }
-}
-
-/// Whether `url` is a session link in any form a pane may print, whose session only the model can name.
-fn names_a_session(url: &str) -> bool {
-    use ngterm_core::remote::peer::RemotePeer;
-    [RemotePeer::Ngterm, RemotePeer::Agterm]
-        .into_iter()
-        .any(|peer| ngterm_core::link_policy::session_link(url, peer).is_some())
 }
 
 fn pane_report(event: &PaneEvent, ran: Ran, hostname: &str) -> Vec<Report> {

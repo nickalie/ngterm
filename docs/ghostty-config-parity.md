@@ -13,7 +13,7 @@ diagnostics. The typed model (`GhosttyConfig`, `model.rs`) carries only a subset
 "ghostty config key not supported; ignored" arms of `GhosttyConfig::apply` (logged at debug level) and change nothing.
 A user who sets one gets Ghostty's default behavior, or ngterm's own behavior where ngterm owns the feature.
 
-148 keys are in that state. The list comes from the key table itself: each key in `known_keys()` was applied to a
+147 keys are in that state. The list comes from the key table itself: each key in `known_keys()` was applied to a
 default `GhosttyConfig`, and the keys the model refused were collected. Three more keys miss the model but are read
 elsewhere, so they are not listed: `keybind` (`binds.rs`), `config-file` (the loader's includes) and `command`
 (`ngterm-gpui` `session_host.rs`, a pane's default program).
@@ -45,7 +45,7 @@ this build, not to Linux.
 |---|---:|---|
 | honored by the GTK build | 49 | deferred work (the backlog item) |
 | macOS only | 31 | no Linux meaning; revisit with a macOS port |
-| Ghostty app-runtime keys the GTK build did not honor | 64 | not a parity gap; ngterm owns the UI they shape |
+| Ghostty app-runtime keys the GTK build did not honor | 63 | not a parity gap; ngterm owns the UI they shape |
 | not in the GTK build's Ghostty (new at the pin) | 3 | not a parity gap |
 | CLI only | 1 | no effect in a config file, in Ghostty too |
 
@@ -162,7 +162,7 @@ Ghostty's default when the key is unset (Option is Alt on the U.S. layouts only,
 | `quick-terminal-animation-duration` | the quick terminal's slide animation | macOS app ("only implemented on macOS") |
 | `quick-terminal-space-behavior` | the quick terminal across Spaces | macOS app |
 
-## 3. Ghostty app-runtime keys the GTK build did not honor (64)
+## 3. Ghostty app-runtime keys the GTK build did not honor (63)
 
 Ghostty's own GTK app runtime (or both of its runtimes) reads these keys. The GTK build ran the embedded runtime, and
 `agterm-gtk` did not read them, so setting them changed nothing there either. Several of them shape UI that ngterm
@@ -233,7 +233,6 @@ draws itself, after upstream: windows, titlebar, sidebar, splits, quick terminal
 | `notify-on-command-finish` | notify when a long command finishes | `Surface.zig` → `command_finished` action, which the GTK build dropped |
 | `notify-on-command-finish-action` | bell and/or notification | as above |
 | `notify-on-command-finish-after` | the minimum command duration | as above |
-| `link-previews` | show a hovered link's target | `Surface.zig` → `mouse_over_link` action, which the GTK build dropped |
 
 ## 4. Not in the GTK build's Ghostty (3)
 

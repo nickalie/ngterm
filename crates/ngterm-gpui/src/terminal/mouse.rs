@@ -119,6 +119,8 @@ pub(super) struct PointerState {
     last: Option<(f32, f32)>,
     /// The modifiers last seen with the pointer.
     mods: Mods,
+    /// The pointer was over the grid at `last`, not under anything drawn on top.
+    over: bool,
     /// The live link under the pointer.
     pub(super) link: Option<Link>,
     /// What the link was looked up for, so a move inside one cell does not look again.
@@ -552,6 +554,7 @@ impl TerminalView {
         let position = self.surface_position(event.position, bounds);
         self.pointer.last = Some(position);
         self.pointer.mods = mods(&event.modifiers);
+        self.pointer.over = hovered && bounds.contains(&event.position);
         self.follow_focus(hovered, event.pressed_button.is_none(), window, cx);
         let Some(pane) = self.live_pane() else {
             return;
@@ -559,7 +562,7 @@ impl TerminalView {
         // read-only: the program never gets the mouse, which selects as it would without reporting
         let tracking = self.tracking(&pane);
         let shift_override = self.pointer.mods.contains(Mods::SHIFT) && !self.shift_capture();
-        let inside = hovered && bounds.contains(&event.position);
+        let inside = self.pointer.over;
         self.refresh_link(&pane, inside.then_some(position), cx);
         let button = self.pointer.held.iter().position(|held| *held).map(pane_button);
         // Shift keeps the mouse for selecting while a button is held (Kitty's rule); otherwise the program has it
@@ -697,18 +700,20 @@ impl TerminalView {
         if !self.pointer.held.iter().any(|held| *held) {
             self.pointer.last = None;
         }
+        self.pointer.over = false;
         if let Some(pane) = self.live_pane() {
             self.refresh_link(&pane, None, cx);
         }
     }
 
-    /// The modifiers changed under a resting pointer: links may come alive or go.
-    pub(super) fn modifiers_changed(&mut self, modifiers: gpui_kit::Modifiers, cx: &mut Context<Self>) {
+    /// The modifiers changed under a resting pointer: links over this view's grid may come alive or go. The focused
+    /// view hears of it itself; the deck tells the others ([`crate::deck::Deck::modifiers_changed`]).
+    pub fn modifiers_changed(&mut self, modifiers: gpui_kit::Modifiers, cx: &mut Context<Self>) {
         self.pointer.mods = mods(&modifiers);
         let Some(pane) = self.live_pane() else {
             return;
         };
-        let position = self.pointer.last;
+        let position = self.pointer.last.filter(|_| self.pointer.over);
         self.refresh_link(&pane, position, cx);
     }
 

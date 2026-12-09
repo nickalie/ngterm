@@ -44,7 +44,7 @@ use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::{
     AnyElement, App, AppContext as _, Bounds, Context, CursorStyle, Entity, FocusHandle, Focusable as _,
-    InteractiveElement as _, IntoElement, MouseButton, MouseDownEvent, ParentElement as _, Pixels, Render,
+    InteractiveElement as _, IntoElement, Modifiers, MouseButton, MouseDownEvent, ParentElement as _, Pixels, Render,
     SharedString, StatefulInteractiveElement as _, Styled, Subscription, Window, canvas, div, point, px, size,
 };
 use ngterm_core::Core;
@@ -606,6 +606,18 @@ impl Deck {
     #[must_use]
     pub fn shown(&self) -> Option<Uuid> {
         self.shown
+    }
+
+    /// The modifiers changed, which GPUI tells only the focused view: the links under a resting pointer in the shown
+    /// page's other panes and in its HUD may come alive or go.
+    pub fn modifiers_changed(&self, modifiers: Modifiers, window: &mut Window, cx: &mut App) {
+        let Some(page) = self.shown.and_then(|id| self.pages.get(&id)) else {
+            return;
+        };
+        for pane in &page.panes {
+            pane.view.update(cx, |view, cx| view.modifiers_changed(modifiers, cx));
+        }
+        page.hud.modifiers_changed(modifiers, window, cx);
     }
 
     /// What the deck's terminals share: the config, the launcher, the poster.

@@ -5,6 +5,7 @@
 //! characters that could reorder or hide part of it are replaced before display.
 
 use unicode_properties::{GeneralCategory, UnicodeGeneralCategory as _};
+use unicode_segmentation::UnicodeSegmentation as _;
 use uuid::Uuid;
 
 use crate::Core;
@@ -12,7 +13,7 @@ use crate::link_policy::{self, ClickOrigin};
 use crate::model::StatusPane;
 use crate::remote::peer::RemotePeer;
 
-/// The longest label, in characters; a longer one is cut in the middle.
+/// The longest label, in grapheme clusters (upstream's Swift `Character`s); a longer one is cut in the middle.
 pub const MAX_LENGTH: usize = 120;
 
 /// The label of a hovered link: "Session: <name>" when `session` names the session the link selects, else the link
@@ -42,16 +43,24 @@ fn unsafe_char(c: char) -> bool {
 }
 
 fn truncated(text: &str) -> String {
-    let count = text.chars().count();
-    if count <= MAX_LENGTH {
+    let clusters: Vec<&str> = text.graphemes(true).collect();
+    if clusters.len() <= MAX_LENGTH {
         return text.to_owned();
     }
     let head = (MAX_LENGTH - 1) / 2;
     let tail = MAX_LENGTH - 1 - head;
-    let mut cut: String = text.chars().take(head).collect();
-    cut.push('…');
-    cut.extend(text.chars().skip(count - tail));
-    cut
+    [&clusters[..head], &["…"], &clusters[clusters.len() - tail..]]
+        .concat()
+        .concat()
+}
+
+/// Whether `url` is a session link in a form some pane may print ([`PaneClick::session_link`]), whose session only
+/// the model can name.
+#[must_use]
+pub fn is_session_link(url: &str) -> bool {
+    [RemotePeer::Ngterm, RemotePeer::Agterm]
+        .into_iter()
+        .any(|peer| link_policy::session_link(url, peer).is_some())
 }
 
 /// The pane a link is clicked or hovered in, as the session link and path resolution see it (upstream's
@@ -146,6 +155,17 @@ mod tests {
     }
 
     #[test]
+    fn a_session_link_of_either_peer_is_one() {
+        let id = Uuid::new_v4();
+        for peer in [RemotePeer::Ngterm, RemotePeer::Agterm] {
+            let prefix = crate::remote::peer::session_link_prefix(peer);
+            assert!(is_session_link(&format!("{prefix}{id}")), "{peer:?}");
+            assert!(!is_session_link(&format!("{prefix}{id}x")), "{peer:?}");
+        }
+        assert!(!is_session_link("https://example.com"));
+    }
+
+    #[test]
     fn a_control_or_format_scalar_is_replaced() {
         for scalar in [
             "\u{0007}", "\u{001B}", "\n", "\u{0085}", "\u{2028}", "\u{2029}", "\u{061C}", "\u{200E}", "\u{200F}",
@@ -173,11 +193,33 @@ mod tests {
 
         let cut = label(&link, None);
 
-        assert_eq!(cut.chars().count(), MAX_LENGTH);
+        assert_eq!(cut.graphemes(true).count(), MAX_LENGTH);
         assert!(cut.starts_with("https://example.com/"), "{cut}");
         assert!(cut.ends_with("/end"), "{cut}");
         assert!(cut.contains('…'), "{cut}");
         assert_eq!(label(&"y".repeat(MAX_LENGTH), None).chars().count(), MAX_LENGTH);
         assert_eq!(label(&"é".repeat(MAX_LENGTH + 1), None).chars().count(), MAX_LENGTH);
+    }
+
+    #[test]
+    fn a_label_counts_and_cuts_whole_grapheme_clusters() {
+        for cluster in ["e\u{0301}", "\u{1F44D}\u{1F3FD}", "\u{1F1FA}\u{1F1F8}"] {
+            assert_eq!(
+                label(&cluster.repeat(MAX_LENGTH), None),
+                cluster.repeat(MAX_LENGTH),
+                "{cluster:?}"
+            );
+
+            let cut = label(&cluster.repeat(MAX_LENGTH + 1), None);
+
+            let (head, tail) = cut.split_once('…').expect("cut in the middle");
+            assert_eq!(cut.graphemes(true).count(), MAX_LENGTH, "{cluster:?}");
+            assert_eq!(head, cluster.repeat((MAX_LENGTH - 1) / 2), "{cluster:?}");
+            assert_eq!(
+                tail,
+                cluster.repeat(MAX_LENGTH - 1 - (MAX_LENGTH - 1) / 2),
+                "{cluster:?}"
+            );
+        }
     }
 }

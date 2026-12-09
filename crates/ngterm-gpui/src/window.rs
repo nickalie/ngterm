@@ -1175,11 +1175,13 @@ impl Render for WindowView {
                     cx.stop_propagation();
                 }
             })
-            .on_modifiers_changed(cx.listener(|view, event: &ModifiersChangedEvent, _, cx| {
+            .on_modifiers_changed(cx.listener(|view, event: &ModifiersChangedEvent, window, cx| {
                 // Control went up: a Ctrl-Tab walk selects its highlighted session
                 if !event.modifiers.control {
                     view.switcher.update(cx, SessionSwitcher::release);
                 }
+                view.deck
+                    .update(cx, |deck, cx| deck.modifiers_changed(event.modifiers, window, cx));
             }))
             .relative()
             .size_full()

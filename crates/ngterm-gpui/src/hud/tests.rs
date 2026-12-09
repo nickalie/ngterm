@@ -610,8 +610,8 @@ fn hovering_a_hud_link_marks_it_and_leaving_or_adding_a_modifier_clears_it(cx: &
     terminal.read_with(h.cx, |terminal, _| terminal.shared().teardown());
 }
 
-/// Upstream's #1001: the panel's target shows at the bottom-left of the pane it floats over, and the panes under it show
-/// none, until the pointer leaves the panel or the window.
+/// Upstream's #1001: the panel's target shows at the bottom-left of the pane it floats over, until the pointer leaves the
+/// panel or the window or the link modifier goes up.
 #[gpui_kit::test]
 fn a_hovered_hud_link_shows_its_target_at_the_bottom_left_of_its_pane(cx: &mut gpui_kit::TestAppContext) {
     let dir = tempfile::tempdir().unwrap();
@@ -667,6 +667,19 @@ fn a_hovered_hud_link_shows_its_target_at_the_bottom_left_of_its_pane(cx: &mut g
     });
     h.turn();
     assert_eq!(hud(&mut h), (None, false));
+    // the link modifier going up or down under the resting pointer, which GPUI tells only the focused view
+    h.cx.simulate_mouse_move(at, None, Modifiers::control());
+    h.turn();
+    assert_eq!(hud(&mut h), (Some("https://example.com/panel".to_owned()), true));
+    let modifiers_changed = |h: &mut PanelHarness<'_>, modifiers: Modifiers| {
+        let deck = h.deck.clone();
+        h.cx.update(|window, cx| deck.update(cx, |deck, cx| deck.modifiers_changed(modifiers, window, cx)));
+        h.turn();
+    };
+    modifiers_changed(&mut h, Modifiers::default());
+    assert_eq!(hud(&mut h), (None, false));
+    modifiers_changed(&mut h, Modifiers::control());
+    assert_eq!(hud(&mut h), (Some("https://example.com/panel".to_owned()), true));
     let (terminal, _) = h.panel();
     terminal.read_with(h.cx, |terminal, _| terminal.shared().teardown());
 }
