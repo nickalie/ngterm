@@ -1497,8 +1497,9 @@ impl Deck {
     }
 }
 
-/// The pointer is out from its window exit to its next move in the window. The exit is a `MouseExitEvent`, or the
-/// platform's hover flag going down, which is all that the Windows backend gives.
+/// The pointer is out from its window exit to its next move in the window. The exit is a `MouseExitEvent`, or a
+/// change of the platform's hover flag, which is all that the Windows backend gives; the views learn of a flag-only
+/// exit at the next modifier change.
 #[derive(Default)]
 pub(crate) struct PointerOut {
     out: Cell<bool>,
@@ -1510,29 +1511,30 @@ impl PointerOut {
         self.out.get()
     }
 
-    pub(crate) fn moved(&self) {
+    /// A move in the window, with the hover flag at that move.
+    pub(crate) fn moved(&self, hovered: bool) {
         self.out.set(false);
+        self.hovered.set(hovered);
     }
 
     pub(crate) fn exited(&self) {
         self.out.set(true);
     }
 
-    /// The window's hover flag at a paint, which GPUI repaints on when the flag changes.
+    /// The hover flag at a paint, which GPUI repaints on when the flag changes.
     pub(crate) fn painted(&self, hovered: bool) {
-        if self.hovered.replace(hovered) && !hovered {
-            self.exited();
+        if self.hovered.replace(hovered) != hovered {
+            self.out.set(!hovered);
         }
     }
 }
 
 fn track_pointer_out(out: &Rc<PointerOut>, window: &mut Window) {
     // macOS's hover flag is the window's key status, not the pointer's
-    if cfg!(not(target_os = "macos")) {
-        out.painted(window.is_window_hovered());
-    }
+    let flag = |window: &Window| cfg!(not(target_os = "macos")) && window.is_window_hovered();
+    out.painted(flag(window));
     let moved = Rc::clone(out);
-    window.on_mouse_event(move |_: &MouseMoveEvent, _, _, _| moved.moved());
+    window.on_mouse_event(move |_: &MouseMoveEvent, _, window, _| moved.moved(flag(window)));
     let left = Rc::clone(out);
     window.on_mouse_event(move |_: &MouseExitEvent, _, _, _| left.exited());
 }

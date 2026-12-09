@@ -2374,3 +2374,22 @@ fn an_unfocused_panes_label_goes_with_the_modifier_or_under_the_hud_pointer(cx: 
         "a modifier pressed after the pointer left the window lights no link"
     );
 }
+
+#[test]
+fn a_hover_flag_change_moves_the_pointer_out_or_back_in() {
+    let out = PointerOut::default();
+    out.painted(true);
+    out.painted(false);
+    assert!(out.is_out(), "the flag going down is an exit");
+    out.painted(true);
+    assert!(!out.is_out(), "the flag coming back with no move is a return");
+    out.painted(false);
+    out.moved(true);
+    out.painted(false);
+    assert!(out.is_out(), "a pass in and out within one frame ends out");
+    out.moved(false);
+    out.painted(false);
+    assert!(!out.is_out(), "a move with no flag keeps the pointer in");
+    out.exited();
+    assert!(out.is_out());
+}
