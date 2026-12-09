@@ -481,16 +481,46 @@ impl Default for Mouse {
     }
 }
 
-/// `link-*`: what counts as a link besides OSC 8.
+/// `link-*`: what counts as a link besides OSC 8, and which links show their target while hovered.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct Link {
     /// `link-url`: URLs in the text are links.
     pub url: bool,
+    /// `link-previews`: which hovered links show their target.
+    pub previews: LinkPreviews,
 }
 
 impl Default for Link {
     fn default() -> Self {
-        Self { url: true }
+        Self {
+            url: true,
+            previews: LinkPreviews::True,
+        }
+    }
+}
+
+/// `link-previews`: which hovered links show their target (Ghostty's `LinkPreviews`).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, EnumString)]
+#[strum(serialize_all = "kebab-case")]
+pub enum LinkPreviews {
+    /// No link shows its target.
+    False,
+    /// Every link shows its target.
+    #[default]
+    True,
+    /// Only OSC 8 hyperlinks, whose text can differ from their target, show it.
+    Osc8,
+}
+
+impl LinkPreviews {
+    /// Whether a hovered link shows its target: `osc8` tells an OSC 8 hyperlink from a URL found in the text.
+    #[must_use]
+    pub fn shows(self, osc8: bool) -> bool {
+        match self {
+            Self::False => false,
+            Self::True => true,
+            Self::Osc8 => osc8,
+        }
     }
 }
 
@@ -716,6 +746,7 @@ impl GhosttyConfig {
             "title" => self.title = value.map(str::to_owned),
             "split-divider-color" => self.split_divider_color = value.and_then(|value| parse_color(value).ok()),
             "link-url" => self.link.url = bool_or(value, true),
+            "link-previews" => self.link.previews = enum_or(value, LinkPreviews::default()),
             _ => return false,
         }
         true

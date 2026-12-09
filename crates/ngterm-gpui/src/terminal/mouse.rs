@@ -33,7 +33,7 @@ use std::time::{Duration, Instant};
 
 use gpui_kit::{
     App, Bounds, Context, CursorStyle, DispatchPhase, ElementInputHandler, Entity, Hitbox, MouseButton, MouseDownEvent,
-    MouseMoveEvent, MouseUpEvent, Pixels, Point, ScrollDelta, ScrollEvent, Task, Window,
+    MouseExitEvent, MouseMoveEvent, MouseUpEvent, Pixels, Point, ScrollDelta, ScrollEvent, Task, Window,
 };
 use ngterm_core::ghostty_config::binds::{Action, CopyFormat, Mods};
 use ngterm_core::ghostty_config::{MiddleClickAction, MouseShiftCapture, RightClickAction};
@@ -84,6 +84,12 @@ impl TerminalView {
             if phase == DispatchPhase::Bubble {
                 let hovered = over.is_hovered(window);
                 let _ = target.update(cx, |view, cx| view.mouse_move(event, bounds, hovered, window, cx));
+            }
+        });
+        let target = view.downgrade();
+        window.on_mouse_event(move |_: &MouseExitEvent, phase, _, cx| {
+            if phase == DispatchPhase::Bubble {
+                let _ = target.update(cx, TerminalView::pointer_left);
             }
         });
         let target = view.downgrade();
@@ -679,8 +685,20 @@ impl TerminalView {
         if link != self.pointer.link {
             let cells = link.as_ref().map(|link| link.cells.clone()).unwrap_or_default();
             self.shared.set_hovered_url(link.as_ref().map(|link| link.url.clone()));
+            self.show_link_target(link.as_ref(), cx);
             self.pointer.link = link;
             self.set_hovered_links(cells, cx);
+        }
+    }
+
+    /// The pointer left the window: the hovered link goes (Ghostty's cursor position off the surface), and a modifier
+    /// pressed outside brings none back, unless a drag the view began still follows the pointer.
+    pub(super) fn pointer_left(&mut self, cx: &mut Context<Self>) {
+        if !self.pointer.held.iter().any(|held| *held) {
+            self.pointer.last = None;
+        }
+        if let Some(pane) = self.live_pane() {
+            self.refresh_link(&pane, None, cx);
         }
     }
 
@@ -824,6 +842,7 @@ impl TerminalView {
             .map(|(link, _)| link);
         if link != self.pointer.link {
             let cells = link.as_ref().map(|link| link.cells.clone()).unwrap_or_default();
+            self.show_link_target(link.as_ref(), cx);
             self.pointer.link = link;
             self.set_hovered_links(cells, cx);
         }

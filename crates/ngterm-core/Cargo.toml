@@ -36,6 +36,8 @@ thiserror.workspace = true
 tracing.workspace = true
 unicase.workspace = true
 unicode-normalization.workspace = true
+# the general category of a hovered link's characters (link_hover.rs)
+unicode-properties.workspace = true
 unicode-segmentation.workspace = true
 url.workspace = true
 uuid.workspace = true

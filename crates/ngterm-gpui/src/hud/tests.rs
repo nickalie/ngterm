@@ -515,10 +515,8 @@ fn settled_link_cell(body: &str) -> Option<(usize, usize)> {
     Some((before.matches("\x1b[E").count(), indent))
 }
 
-#[gpui_kit::test]
-fn hovering_a_hud_link_marks_it_and_leaving_or_adding_a_modifier_clears_it(cx: &mut gpui_kit::TestAppContext) {
-    let dir = tempfile::tempdir().unwrap();
-    let mut h = panel_harness(dir.path(), cx);
+/// The panel's settled link, and where a pointer over it is.
+fn settled_panel_link(h: &mut PanelHarness<'_>) -> (Entity<TerminalView>, gpui_kit::Point<gpui_kit::Pixels>) {
     let (_, view) = h.panel();
     let body = h
         .state
@@ -570,6 +568,15 @@ fn hovering_a_hud_link_marks_it_and_leaving_or_adding_a_modifier_clears_it(cx: &
             px((f64::from(rect.y) + 6.0 + (row + 0.75) * cell_y) as f32),
         )
     });
+    (view, at)
+}
+
+#[gpui_kit::test]
+fn hovering_a_hud_link_marks_it_and_leaving_or_adding_a_modifier_clears_it(cx: &mut gpui_kit::TestAppContext) {
+    let dir = tempfile::tempdir().unwrap();
+    let mut h = panel_harness(dir.path(), cx);
+    let (view, at) = settled_panel_link(&mut h);
+    let (terminal, _) = h.panel();
     h.cx.simulate_mouse_move(at, None, Modifiers::control());
     h.turn();
     assert!(view.read_with(h.cx, |view, _| view.hovered_link().is_some()));
@@ -600,5 +607,66 @@ fn hovering_a_hud_link_marks_it_and_leaving_or_adding_a_modifier_clears_it(cx: &
             .apply_config(deck.env(), cx);
     });
     assert_eq!(padding(h.cx), own);
+    terminal.read_with(h.cx, |terminal, _| terminal.shared().teardown());
+}
+
+/// Upstream's #1001: the panel's target shows at the bottom-left of the pane it floats over, and the panes under it show
+/// none, until the pointer leaves the panel or the window.
+#[gpui_kit::test]
+fn a_hovered_hud_link_shows_its_target_at_the_bottom_left_of_its_pane(cx: &mut gpui_kit::TestAppContext) {
+    let dir = tempfile::tempdir().unwrap();
+    let mut h = panel_harness(dir.path(), cx);
+    let (view, at) = settled_panel_link(&mut h);
+    h.cx.simulate_mouse_move(at, None, Modifiers::control());
+    h.turn();
+    let session = h.session;
+    let hud = |h: &mut PanelHarness<'_>| {
+        h.deck.read_with(h.cx, |deck, cx| {
+            let layer = deck.page(session).unwrap().hud();
+            (layer.link_label(cx), layer.pointer().get())
+        })
+    };
+    assert_eq!(hud(&mut h), (Some("https://example.com/panel".to_owned()), true));
+    assert_eq!(
+        view.read_with(h.cx, |view, _| view.link_label()).as_deref(),
+        Some("https://example.com/panel")
+    );
+    h.cx.activate_a11y();
+    crate::terminal::run_frame(h.cx);
+    let tree = h.cx.a11y_tree_update().expect("the page's accessibility tree");
+    let labels: Vec<_> = tree
+        .nodes
+        .iter()
+        .filter(|(_, node)| node.author_id() == Some(crate::terminal::link_label::ID))
+        .map(|(_, node)| node.label().map(str::to_owned))
+        .collect();
+    assert_eq!(
+        labels,
+        [Some("https://example.com/panel".to_owned())],
+        "the page draws the panel's label once"
+    );
+    let (_, node) = tree
+        .nodes
+        .iter()
+        .find(|(_, node)| node.author_id() == Some(crate::terminal::link_label::ID))
+        .unwrap();
+    let bounds = node.bounds().expect("the label's bounds");
+    assert!(bounds.x0 < 20.0, "at the pane's left: {bounds:?}");
+    assert!(bounds.y1 > 600.0 - 20.0, "at the bottom of the 600 px pane: {bounds:?}");
+    h.cx.simulate_mouse_move(gpui_kit::point(px(0.), px(0.)), None, Modifiers::control());
+    h.turn();
+    assert_eq!(hud(&mut h), (None, false));
+    // leaving the window from over the panel clears it too
+    h.cx.simulate_mouse_move(at, None, Modifiers::control());
+    h.turn();
+    assert_eq!(hud(&mut h), (Some("https://example.com/panel".to_owned()), true));
+    h.cx.simulate_event(gpui_kit::MouseExitEvent {
+        position: gpui_kit::point(px(-1.), px(-1.)),
+        pressed_button: None,
+        modifiers: Modifiers::control(),
+    });
+    h.turn();
+    assert_eq!(hud(&mut h), (None, false));
+    let (terminal, _) = h.panel();
     terminal.read_with(h.cx, |terminal, _| terminal.shared().teardown());
 }

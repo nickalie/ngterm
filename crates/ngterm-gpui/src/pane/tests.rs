@@ -468,6 +468,23 @@ fn a_pane_events_report_what_the_gtk_build_routed() {
 }
 
 #[test]
+fn only_a_hovered_session_link_asks_the_model_to_name_its_session() {
+    let shell = Ran::default();
+    let id = "00000000-0000-0000-0000-000000000007";
+    for (url, asks) in [
+        (Some(format!("ngterm://session/{id}")), true),
+        (Some(format!("agterm://session/{id}")), true),
+        (Some(format!("ngterm://session/{id}x")), false),
+        (Some("https://example.com/".to_owned()), false),
+        (None, false),
+    ] {
+        let reports = report(&TerminalEvent::LinkHover(url.clone()), shell, "box", 12.0, false);
+        let expected = if asks { vec![Report::LinkHover] } else { Vec::new() };
+        assert_eq!(reports, expected, "{url:?}");
+    }
+}
+
+#[test]
 fn a_key_on_a_lead_covered_pane_is_not_a_keystroke() {
     let shell = Ran::default();
     let key = TerminalEvent::Keystroke(StatusKeystroke::Interrupt);

@@ -24,7 +24,8 @@ use std::sync::Arc;
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::{
     AppContext as _, Context, CursorStyle, DispatchPhase, Entity, HitboxBehavior, IntoElement, Modifiers, MouseButton,
-    MouseDownEvent, MouseMoveEvent, ParentElement as _, Styled, Subscription, TextSystem, canvas, div, px,
+    MouseDownEvent, MouseExitEvent, MouseMoveEvent, ParentElement as _, Styled, Subscription, TextSystem, canvas, div,
+    px,
 };
 use ngterm_core::HUD_WINDOW_PADDING as WINDOW_PADDING;
 use ngterm_core::hud::{Band, HudPosition};
@@ -232,9 +233,26 @@ pub struct HudLayer {
     panel: Option<HudPanel>,
     placement: Option<HudPlacement>,
     visible: bool,
+    /// The panel has the pointer with a link modifier held, so the panes under it show no link target.
+    pointer: Rc<Cell<bool>>,
 }
 
 impl HudLayer {
+    /// Whether the panel has the pointer with a link modifier held, shared with the panes under it
+    /// ([`TerminalView::share_hud_pointer`]).
+    #[must_use]
+    pub fn pointer(&self) -> &Rc<Cell<bool>> {
+        &self.pointer
+    }
+
+    /// The label of the panel's hovered link, which the page draws at the bottom-left of the pane the panel floats
+    /// over: the panel is only as tall as its message.
+    #[must_use]
+    pub fn link_label(&self, cx: &gpui_kit::App) -> Option<String> {
+        let panel = self.panel.as_ref().filter(|_| self.visible)?;
+        panel.view.read(cx).link_label()
+    }
+
     /// The mounted panel.
     #[must_use]
     pub fn panel(&self) -> Option<&HudPanel> {
@@ -337,7 +355,11 @@ fn spawn(session: &Session, generation: u64, hud: &HudContext<'_>, cx: &mut Cont
     };
     let spawn = (hud.env.launcher)(&launch);
     let terminal = cx.new(|cx| Terminal::new(spec, config, spawn, cx));
-    let view = cx.new(|cx| TerminalView::new(&terminal, ViewRole::Passive, cx));
+    let view = cx.new(|cx| {
+        let mut view = TerminalView::new(&terminal, ViewRole::Passive, cx);
+        view.set_label_above(true);
+        view
+    });
     let (poster, id) = (hud.env.poster.clone(), session.id());
     let events = cx.subscribe(&terminal, move |_, _, event: &TerminalEvent, _| {
         panel_event(&poster, id, generation, event);
@@ -383,6 +405,9 @@ fn panel_event(poster: &crate::state::Poster, session: Uuid, generation: u64, ev
 /// panel), with the link gestures over it; drawn only while it shows.
 #[must_use]
 pub fn element(layer: &HudLayer) -> Option<impl IntoElement> {
+    if layer.panel.is_none() || !layer.visible {
+        layer.pointer.set(false);
+    }
     let panel = layer.panel.as_ref()?;
     let placement = layer.placement?;
     let frame = placement.style.frame;
@@ -404,7 +429,11 @@ pub fn element(layer: &HudLayer) -> Option<impl IntoElement> {
             )
         })
         .when(layer.visible, |panel_element| {
-            panel_element.child(link_input(panel.view.clone(), Rc::clone(&panel.hand)))
+            panel_element.child(link_input(
+                panel.view.clone(),
+                Rc::clone(&panel.hand),
+                Rc::clone(&layer.pointer),
+            ))
         });
     Some(crate::inert::hide(element, !layer.visible))
 }
@@ -413,7 +442,7 @@ pub fn element(layer: &HudLayer) -> Option<impl IntoElement> {
 /// what lies under it, its pointing hand while a link modifier ([`is_link_modifier`]) hovers a link, and a press with
 /// one over it that opens the panel's link there and stops (a terminal ask over the panel occludes the hitbox and keeps
 /// both).
-fn link_input(view: Entity<TerminalView>, hand: Rc<Cell<bool>>) -> impl IntoElement {
+fn link_input(view: Entity<TerminalView>, hand: Rc<Cell<bool>>, pointer: Rc<Cell<bool>>) -> impl IntoElement {
     canvas(
         |bounds, window, _| window.insert_hitbox(bounds, HitboxBehavior::Normal),
         move |bounds, hitbox, window, _| {
@@ -434,7 +463,8 @@ fn link_input(view: Entity<TerminalView>, hand: Rc<Cell<bool>>) -> impl IntoElem
                     view.open_link_under(event.position, bounds, event.modifiers, cx);
                 });
             });
-            let (hovering, over, hand) = (view.clone(), hitbox, Rc::clone(&hand));
+            let (hovering, over, moved_hand, moved_pointer) =
+                (view.clone(), hitbox, Rc::clone(&hand), Rc::clone(&pointer));
             window.on_mouse_event(move |event: &MouseMoveEvent, phase, window, cx| {
                 if phase != DispatchPhase::Bubble {
                     return;
@@ -443,7 +473,16 @@ fn link_input(view: Entity<TerminalView>, hand: Rc<Cell<bool>>) -> impl IntoElem
                 let link = hovering.update(cx, |view, cx| {
                     view.hover_link_under(live.then_some(event.position), bounds, event.modifiers, cx)
                 });
-                if hand.replace(link) != link {
+                if (moved_hand.replace(link) != link) | (moved_pointer.replace(live) != live) {
+                    window.refresh();
+                }
+            });
+            window.on_mouse_event(move |event: &MouseExitEvent, phase, window, cx| {
+                if phase != DispatchPhase::Bubble {
+                    return;
+                }
+                view.update(cx, |view, cx| view.hover_link_under(None, bounds, event.modifiers, cx));
+                if hand.replace(false) | pointer.replace(false) {
                     window.refresh();
                 }
             });

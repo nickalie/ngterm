@@ -100,6 +100,15 @@ impl AppState {
         intent: ClickIntent,
         kind: crate::terminal::LinkKind,
     ) {
+        let Some(click) = self.core.pane_click(session, token) else {
+            return;
+        };
+        if let Some(id) = click.session_link(raw) {
+            if intent != ClickIntent::Reveal && self.core.follow_session_link(id, click.origin, click.pane) {
+                self.settle();
+            }
+            return;
+        }
         let Some(found) = self
             .core
             .library()
@@ -108,42 +117,7 @@ impl AppState {
         else {
             return;
         };
-        let Some(role) = found.pane_role_for_token(token) else {
-            return;
-        };
-        let scratch = role == ngterm_core::model::StatusPane::Scratch;
-        // a scratch running on its server or its origin is named by that host's identity
-        let origin_scratch = found.catalog_scratch.filter(|_| scratch).map(|mark| mark.identity);
-        let remote = found.remote_host_for(role).is_some();
-        let origin = if scratch && origin_scratch.is_none() {
-            ClickOrigin::Scratch(session)
-        } else if remote {
-            ClickOrigin::RemotePane(session)
-        } else {
-            ClickOrigin::Pane(session)
-        };
-        let pane = match role {
-            ngterm_core::model::StatusPane::Left => Some(found.pane_identity),
-            ngterm_core::model::StatusPane::Right => found.split_pane_identity,
-            ngterm_core::model::StatusPane::Scratch => origin_scratch,
-        };
-        let runs_remotely = if scratch { origin_scratch.is_some() } else { remote };
-        let peer = found
-            .remote_presentation()
-            .filter(|remote| {
-                (scratch && remote.binding.catalog_owned)
-                    || pane
-                        .is_some_and(|pane| remote.binding.remote_pane(pane).is_some() || Some(pane) == origin_scratch)
-            })
-            .and_then(|_| found.remote_peer());
-        let id = link_policy::session_link(raw, ngterm_core::remote::peer::RemotePeer::Ngterm)
-            .or_else(|| peer.and_then(|peer| link_policy::session_link(raw, peer)));
-        if let Some(id) = id {
-            if intent != ClickIntent::Reveal && self.core.follow_session_link(id, origin, pane) {
-                self.settle();
-            }
-            return;
-        }
+        let scratch = click.scratch;
         let cwd = (kind == crate::terminal::LinkKind::Url)
             .then(|| {
                 // The raw report, so the control-character guard of `locations` still applies; a scratch that has
@@ -155,15 +129,15 @@ impl AppState {
                     // a remote window's scratch runs on its server, whose directories name nothing here
                     None
                 } else {
-                    reported.or_else(|| Some(found.cwd_for(role).to_owned()))
+                    reported.or_else(|| Some(found.cwd_for(ngterm_core::model::StatusPane::Scratch).to_owned()))
                 }
             })
             .flatten();
         let clicked = Clicked {
-            pane,
-            remote: runs_remotely.then_some(session),
+            pane: click.pane,
+            remote: click.runs_remotely.then_some(session),
         };
-        self.follow_link_at(raw, origin, cwd.as_deref(), intent, clicked);
+        self.follow_link_at(raw, click.origin, cwd.as_deref(), intent, clicked);
     }
 
     /// Carries out a clicked link (upstream's `LinkOpener.follow`): the route under the link-open setting, or under

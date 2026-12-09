@@ -515,9 +515,9 @@ fn overlay_can_show(url: &str) -> bool {
     }
 }
 
-/// Whether the app's web views load plain http from `host`: local networking only, read off the host's syntax, never
-/// off where it resolves (upstream's App Transport Security rule): an unqualified name, a `.local` name, or an IP
-/// literal, a public one included.
+/// Whether the app's web views load plain http from `host` (upstream's App Transport Security rule): an unqualified or
+/// `.local` name, or a loopback, private or link-local IP literal. Any other literal, one reached through a tunnel
+/// included, opens in the browser.
 fn loads_plain_http(host: &str) -> bool {
     let host = normalized_host(host);
     if host.is_empty() {
@@ -527,7 +527,11 @@ fn loads_plain_http(host: &str) -> bool {
     if local_name || !host.contains(['.', ':']) {
         return true;
     }
-    host.parse::<Ipv4Addr>().is_ok() || host.parse::<Ipv6Addr>().is_ok()
+    if let Ok(v4) = host.parse::<Ipv4Addr>() {
+        return v4.is_loopback() || v4.is_private() || v4.is_link_local();
+    }
+    host.parse::<Ipv6Addr>()
+        .is_ok_and(|v6| v6.is_loopback() || v6.is_unique_local() || v6.is_unicast_link_local())
 }
 
 /// Whether a dot-normalized absolute path is an automount root or under one: exact or a `<root>/…` child, so
@@ -1101,9 +1105,27 @@ mod tests {
             ("http://devbox/", true),
             ("http://mac.local:3000/", true),
             ("http://127.0.0.1:5173/", true),
-            ("http://93.184.216.34/", true),
+            ("http://93.184.216.34/", false),
             ("http://[::1]:8080/", true),
-            ("http://[2001:db8::1]/", true),
+            ("http://[2001:db8::1]/", false),
+            ("http://100.101.102.103:8171/", false),
+            ("http://10.0.0.1/", true),
+            ("http://192.168.1.10/", true),
+            ("http://192.169.0.1/", false),
+            ("http://172.16.0.1/", true),
+            ("http://172.31.255.255/", true),
+            ("http://172.15.255.255/", false),
+            ("http://172.32.0.0/", false),
+            ("http://169.254.1.1/", true),
+            ("http://169.253.0.1/", false),
+            ("http://127.255.0.1/", true),
+            ("http://[fc00::1]/", true),
+            ("http://[fdff:ffff::1]/", true),
+            ("http://[fbff::1]/", false),
+            ("http://[fe80::1]/", true),
+            ("http://[febf::1]/", true),
+            ("http://[fec0::1]/", false),
+            ("http://[::ffff:127.0.0.1]/", false),
             ("http://example.com/", false),
             ("http://www.example.com:8080/a", false),
             ("http://local/", true),

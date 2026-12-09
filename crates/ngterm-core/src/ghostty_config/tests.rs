@@ -587,6 +587,24 @@ fn enum_names<T: IntoEnumIterator + Into<&'static str>>() -> Vec<&'static str> {
 }
 
 #[test]
+fn link_previews_loads_ghosttys_values_and_an_empty_one_restores_the_default() {
+    assert_eq!(load("").config.link.previews, LinkPreviews::True);
+    for (text, previews) in [
+        ("false", LinkPreviews::False),
+        ("true", LinkPreviews::True),
+        ("osc8", LinkPreviews::Osc8),
+        ("", LinkPreviews::True),
+    ] {
+        let loaded = load(&format!("link-previews = osc8\nlink-previews = {text}\n"));
+        assert_eq!(loaded.diagnostics, [], "{text}");
+        assert_eq!(loaded.config.link.previews, previews, "{text}");
+    }
+    assert!(!LinkPreviews::False.shows(true));
+    assert!(LinkPreviews::Osc8.shows(true) && !LinkPreviews::Osc8.shows(false));
+    assert!(LinkPreviews::True.shows(false));
+}
+
+#[test]
 fn the_pointer_keys_load_with_ghosttys_defaults() {
     let defaults = load("").config.mouse;
     assert_eq!(defaults.right_click_action, RightClickAction::ContextMenu);

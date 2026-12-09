@@ -635,3 +635,63 @@ fn a_session_link_from_another_app_waits_for_an_unknown_row_and_refuses_gates_an
     assert_eq!(f.core.open_session_link(target, |_| true), SessionLinkOpen::Refused);
     assert_eq!(f.core.library().active_window_id(), Some(f.window));
 }
+
+#[test]
+fn a_hovered_session_link_is_named_by_the_session_it_selects() {
+    let mut f = Fixture::new();
+    f.install(StatusPane::Left);
+    f.install(StatusPane::Scratch);
+    let workspace = f.workspace;
+    let target = f
+        .store_mut()
+        .add_session(workspace, crate::model::NewSession::at_cwd("/tmp/build-dir"))
+        .unwrap();
+    f.store_mut().session_mut(target).unwrap().custom_name = Some("build".to_owned());
+    let link = format!("ngterm://session/{target}");
+    let session = f.session;
+
+    for token in ["Left", "Scratch"] {
+        assert_eq!(
+            f.core.session_link_name(&link, session, token).as_deref(),
+            Some("build"),
+            "{token}"
+        );
+    }
+    assert_eq!(
+        f.core.session_link_name(&link, session, "Right"),
+        None,
+        "a pane with no terminal"
+    );
+    assert_eq!(f.core.session_link_name(&link, Uuid::new_v4(), "Left"), None);
+    assert_eq!(
+        f.core
+            .session_link_name(&format!("ngterm://session/{}", Uuid::new_v4()), session, "Left"),
+        None,
+        "a link to no open session"
+    );
+    assert_eq!(f.core.session_link_name("https://example.com/", session, "Left"), None);
+    assert_eq!(
+        f.core
+            .session_link_name(&format!("agterm://session/{target}"), session, "Left"),
+        None,
+        "agterm's form only in a pane attached from an agterm origin"
+    );
+}
+
+#[test]
+fn a_pane_click_names_its_origin_and_pane() {
+    use crate::link_policy::ClickOrigin;
+    let mut f = Fixture::new();
+    f.install(StatusPane::Left);
+    f.install(StatusPane::Scratch);
+    let session = f.session;
+    let identity = f.store().session(session).unwrap().pane_identity;
+
+    let left = f.core.pane_click(session, "Left").unwrap();
+    assert_eq!((left.origin, left.pane), (ClickOrigin::Pane(session), Some(identity)));
+    assert!(!left.scratch && !left.runs_remotely);
+    let scratch = f.core.pane_click(session, "Scratch").unwrap();
+    assert_eq!((scratch.origin, scratch.pane), (ClickOrigin::Scratch(session), None));
+    assert!(scratch.scratch && !scratch.runs_remotely);
+    assert_eq!(f.core.pane_click(session, ""), None);
+}

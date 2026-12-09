@@ -2236,3 +2236,53 @@ fn an_origin_scratch_carries_the_rows_own_key() {
     assert!(seed.is_none());
     assert_eq!(session.scratch_cwd, None);
 }
+
+/// Upstream's #1001: a session link hovered in a pane shows the session it selects, which the landing after the hover
+/// names.
+#[gpui_kit::test]
+fn a_hovered_session_link_in_a_pane_shows_the_session_it_selects(cx: &mut TestAppContext) {
+    let (library, window, ids) = three_sessions();
+    let mut h = harness(cx, core_of(library), window);
+    let (session, target) = (ids[0], ids[1]);
+    h.store().session_mut(target).unwrap().custom_name = Some("build".to_owned());
+    h.until("the pane to start", |h| h.realized(session, StatusPane::Left));
+    let token = h.token(session, StatusPane::Left);
+    let view = h
+        .deck
+        .read_with(h.cx, |deck, _| deck.terminal(session, &token).unwrap().view.clone());
+    let link = format!("ngterm://session/{target}");
+    let shared = h.shared(session, &token);
+    shared.pane().unwrap().write(format!("{link}\n").as_bytes()).unwrap();
+    h.until("the link to show", |h| {
+        view.read_with(h.cx, |view, _| {
+            view.painted()
+                .is_some_and(|frame| frame.lines().join("\n").contains(&link))
+        })
+    });
+    let modifiers = gpui_kit::Modifiers {
+        platform: cfg!(target_os = "macos"),
+        control: !cfg!(target_os = "macos"),
+        ..gpui_kit::Modifiers::default()
+    };
+    let (cell_x, cell_y) = shared.cell_size();
+    for column in 0..20_u32 {
+        #[expect(clippy::cast_possible_truncation, reason = "test coordinates")]
+        let at = gpui_kit::point(
+            px((4.0 + (f64::from(column) + 0.5) * cell_x) as f32),
+            px((4.0 + 0.5 * cell_y) as f32),
+        );
+        h.cx.simulate_mouse_move(at, None, modifiers);
+        if view.read_with(h.cx, |view, _| view.link_target().is_some()) {
+            break;
+        }
+    }
+    assert_eq!(
+        view.read_with(h.cx, |view, _| view.link_target().map(str::to_owned)),
+        Some(link.clone())
+    );
+    h.turn();
+    assert_eq!(
+        view.read_with(h.cx, |view, _| view.link_label()).as_deref(),
+        Some("Session: build")
+    );
+}

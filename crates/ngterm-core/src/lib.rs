@@ -38,6 +38,7 @@ pub mod input_source_lock;
 pub mod interrupt;
 pub mod keymap;
 pub mod keystrokes;
+pub mod link_hover;
 pub mod link_policy;
 pub mod live;
 pub mod local_time;

@@ -738,6 +738,9 @@ impl Deck {
         };
         let ids: Vec<Uuid> = self.order.clone();
         for id in ids {
+            if let Some(page) = self.pages.get(&id) {
+                name_hovered_sessions(core, page, cx);
+            }
             self.sync_page(core, &sync, id, window, cx);
         }
         if let Some(grid) = grid {
@@ -1311,6 +1314,10 @@ impl Deck {
         element = with_program(element, page);
         if let (Some(panel), Some(placement)) = (hud::element(&page.hud), page.hud.placement()) {
             element = element.child(panel, Place::Hud(placement));
+            if let Some(label) = page.hud.link_label(cx) {
+                let place = placement.scope.map_or(Place::Full, Place::Over);
+                element = element.child(crate::terminal::link_label::element(label, cx), place);
+            }
         }
         if let Some(ask) = page.ask.as_ref().filter(|_| visible) {
             let place = match ask.scope {
@@ -1875,6 +1882,20 @@ fn osc_background_changed(
     }
     let config = env.config_for(pane.effective_overlay().as_deref());
     pane.terminal.update(cx, |terminal, cx| terminal.set_config(config, cx));
+}
+
+/// Names, in each pane of `page`, the session its hovered session link selects, and shares the page's HUD pointer
+/// with it.
+fn name_hovered_sessions(core: &Core, page: &Page, cx: &mut Context<Deck>) {
+    for pane in &page.panes {
+        let hovered = pane.view.read(cx).link_target().map(str::to_owned);
+        pane.view.update(cx, |view, cx| {
+            view.share_hud_pointer(page.hud.pointer());
+            if let Some(url) = hovered {
+                view.name_link_session(&url, core.session_link_name(&url, page.session, pane.token()), cx);
+            }
+        });
+    }
 }
 
 /// What files dropped on a pane's cover do: `terminal`'s own drop.

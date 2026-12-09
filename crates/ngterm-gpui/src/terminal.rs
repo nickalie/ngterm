@@ -33,6 +33,7 @@ pub mod input;
 mod keyboard;
 mod keycodes;
 pub mod kitty;
+pub mod link_label;
 pub mod links;
 mod metrics;
 mod mouse;
@@ -265,6 +266,9 @@ pub enum TerminalEvent {
         copy: u64,
         notice: ngterm_core::paste_transfer::PasteNotice,
     },
+    /// The hovered link whose target the view shows changed (`None`: none shows): the owner names the session a
+    /// session link selects ([`TerminalView::name_link_session`]).
+    LinkHover(Option<String>),
 }
 
 /// Work that needs the app, queued by the Surface for the pump.
@@ -1199,6 +1203,8 @@ pub struct TerminalView {
     images: kitty::ViewImages,
     /// The layers the last paint drew, in order, with how many Kitty placements each Kitty layer had.
     painted_layers: Vec<(element::Layer, usize)>,
+    /// The hovered link's target at the view's bottom-left.
+    link_label: link_label::LinkLabel,
     _observe: Subscription,
 }
 
@@ -1231,6 +1237,7 @@ impl TerminalView {
             }),
             images: kitty::ViewImages::default(),
             painted_layers: Vec::new(),
+            link_label: link_label::LinkLabel::default(),
         }
     }
 
@@ -1376,7 +1383,8 @@ impl Render for TerminalView {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let focused = self.role == ViewRole::Owner && self.focus.is_focused(window);
         let element = TerminalElement::new(cx.entity(), focused);
-        let root = div().size_full().min_w(px(0.)).min_h(px(0.));
+        let label = self.own_link_label(cx);
+        let root = div().relative().size_full().min_w(px(0.)).min_h(px(0.));
         match self.role {
             // The typing terminal is an editable text area to assistive tools, as upstream's surface view and the GTK
             // build's text box labelled Terminal: dictation tools look for one to commit into.
@@ -1394,9 +1402,10 @@ impl Render for TerminalView {
                         view.modifiers_changed(event.modifiers, cx);
                     }))
                     .child(element)
+                    .children(label)
                     .into_any_element()
             }
-            ViewRole::Viewer | ViewRole::Passive => root.child(element).into_any_element(),
+            ViewRole::Viewer | ViewRole::Passive => root.child(element).children(label).into_any_element(),
         }
     }
 }

@@ -2616,3 +2616,175 @@ fn session_links_keep_their_target_with_ctrl_and_ctrl_shift_in_browser_mode(cx: 
         assert_eq!(opened_links(&f), [open_osc8(raw, false)]);
     }
 }
+
+// ---------------------------------------------------------------------------------------------------------------
+// the hovered link's target (upstream's `LinkHoverLabel`, #1001)
+
+/// A detected URL on row 1 and an OSC 8 link on row 2, whose text says another site than its target.
+const HOVER_SCRIPT: &str = "printf 'ready\\r\\nsee https://example.com/p\\r\\n\\033]8;;https://target.test/x\\033\\\\example.org\\033]8;;\\033\\\\\\r\\n'; exec cat";
+
+fn link_label(f: &mut Fixture<'_>) -> Option<String> {
+    f.view.read_with(f.cx, |view, _| view.link_label())
+}
+
+fn link_hovers(f: &Fixture<'_>) -> Vec<Option<String>> {
+    f.events
+        .borrow()
+        .iter()
+        .filter_map(|event| match event {
+            TerminalEvent::LinkHover(url) => Some(url.clone()),
+            _ => None,
+        })
+        .collect()
+}
+
+/// The label's accessibility node, as the UI driver finds it.
+fn label_node(f: &mut Fixture<'_>) -> Option<String> {
+    f.cx.activate_a11y();
+    super::run_frame(f.cx);
+    let tree = f.cx.a11y_tree_update().expect("the window's accessibility tree");
+    tree.nodes
+        .iter()
+        .find(|(_, node)| node.author_id() == Some(super::link_label::ID))
+        .map(|(_, node)| node.label().unwrap_or_default().to_owned())
+}
+
+#[gpui_kit::test]
+#[cfg_attr(windows, ignore = "drives its pane with a POSIX sh script")]
+fn a_link_hovered_with_the_modifier_shows_its_target_until_the_modifier_goes(cx: &mut TestAppContext) {
+    let mut f = fixture(cx, HOVER_SCRIPT, config(""));
+    f.wait_painted("example.org");
+    f.focus();
+    f.cx.simulate_mouse_move(Fixture::at(8, 1), None, Modifiers::default());
+    assert_eq!(link_label(&mut f), None);
+
+    f.cx.simulate_modifiers_change(Modifiers::control());
+    assert_eq!(link_label(&mut f).as_deref(), Some("https://example.com/p"));
+    assert_eq!(label_node(&mut f).as_deref(), Some("https://example.com/p"));
+    f.cx.simulate_mouse_move(Fixture::at(3, 2), None, Modifiers::control());
+    assert_eq!(
+        link_label(&mut f).as_deref(),
+        Some("https://target.test/x"),
+        "an OSC 8 link shows its target"
+    );
+    f.cx.simulate_modifiers_change(Modifiers::default());
+    assert_eq!(link_label(&mut f), None);
+    assert_eq!(label_node(&mut f), None);
+    assert_eq!(
+        link_hovers(&f),
+        [
+            Some("https://example.com/p".to_owned()),
+            Some("https://target.test/x".to_owned()),
+            None
+        ]
+    );
+}
+
+#[gpui_kit::test]
+#[cfg_attr(windows, ignore = "drives its pane with a POSIX sh script")]
+fn leaving_the_window_clears_the_target_and_a_modifier_pressed_outside_brings_none(cx: &mut TestAppContext) {
+    let mut f = fixture(cx, HOVER_SCRIPT, config(""));
+    f.wait_painted("example.org");
+    f.focus();
+    f.cx.simulate_mouse_move(Fixture::at(8, 1), None, Modifiers::control());
+    assert_eq!(link_label(&mut f).as_deref(), Some("https://example.com/p"));
+
+    f.cx.simulate_event(gpui_kit::MouseExitEvent {
+        position: point(px(-1.), px(-1.)),
+        pressed_button: None,
+        modifiers: Modifiers::control(),
+    });
+    assert_eq!(link_label(&mut f), None);
+    assert!(f.view.read_with(f.cx, |view, _| view.hovered_link().is_none()));
+    f.cx.simulate_modifiers_change(Modifiers::default());
+    f.cx.simulate_modifiers_change(Modifiers::control());
+    assert_eq!(link_label(&mut f), None);
+}
+
+#[gpui_kit::test]
+#[cfg_attr(windows, ignore = "drives its pane with a POSIX sh script")]
+fn link_previews_decides_which_links_show_their_target(cx: &mut TestAppContext) {
+    for (value, url, osc8) in [
+        ("false", None, None),
+        ("osc8", None, Some("https://target.test/x")),
+        ("true", Some("https://example.com/p"), Some("https://target.test/x")),
+    ] {
+        let mut f = fixture(cx, HOVER_SCRIPT, config(&format!("link-previews = {value}\n")));
+        f.wait_painted("example.org");
+        f.cx.simulate_mouse_move(Fixture::at(8, 1), None, Modifiers::control());
+        assert!(
+            f.view.read_with(f.cx, |view, _| view.hovered_link().is_some()),
+            "{value}: still a link"
+        );
+        assert_eq!(link_label(&mut f).as_deref(), url, "{value}");
+        f.cx.simulate_mouse_move(Fixture::at(3, 2), None, Modifiers::control());
+        assert_eq!(link_label(&mut f).as_deref(), osc8, "{value}");
+        f.cx.simulate_mouse_move(Fixture::at(0, 0), None, Modifiers::control());
+    }
+}
+
+#[gpui_kit::test]
+#[cfg_attr(windows, ignore = "drives its pane with a POSIX sh script")]
+fn a_session_link_shows_the_session_its_owner_names_until_the_pointer_moves_on(cx: &mut TestAppContext) {
+    let link = "ngterm://session/00000000-0000-0000-0000-000000000007";
+    let script = format!(
+        "printf 'ready\\r\\n\\033]8;;{link}\\033\\\\build\\033]8;;\\033\\\\\\r\\nsee https://example.com/p\\r\\n'; exec cat"
+    );
+    let mut f = fixture(cx, &script, config(""));
+    f.wait_painted("example.com/p");
+    f.cx.simulate_mouse_move(Fixture::at(2, 1), None, Modifiers::control());
+    assert_eq!(link_label(&mut f).as_deref(), Some(link));
+    assert_eq!(
+        f.view
+            .read_with(f.cx, |view, _| view.link_target().map(str::to_owned))
+            .as_deref(),
+        Some(link)
+    );
+
+    let view = f.view.clone();
+    f.cx.update(|_, cx| {
+        view.update(cx, |view, cx| {
+            view.name_link_session("https://other.test/", Some("stale".into()), cx);
+        });
+    });
+    assert_eq!(
+        link_label(&mut f).as_deref(),
+        Some(link),
+        "a name for another link is dropped"
+    );
+    f.cx.update(|_, cx| view.update(cx, |view, cx| view.name_link_session(link, Some("build".into()), cx)));
+    assert_eq!(link_label(&mut f).as_deref(), Some("Session: build"));
+    f.cx.simulate_mouse_move(Fixture::at(8, 2), None, Modifiers::control());
+    assert_eq!(link_label(&mut f).as_deref(), Some("https://example.com/p"));
+    f.cx.simulate_mouse_move(Fixture::at(2, 1), None, Modifiers::control());
+    assert_eq!(
+        link_label(&mut f).as_deref(),
+        Some(link),
+        "the name waits for the owner again"
+    );
+}
+
+#[gpui_kit::test]
+#[cfg_attr(windows, ignore = "drives its pane with a POSIX sh script")]
+fn a_view_under_a_hud_with_the_pointer_shows_no_target_and_one_drawn_above_draws_none(cx: &mut TestAppContext) {
+    let mut f = fixture(cx, HOVER_SCRIPT, config(""));
+    f.wait_painted("example.org");
+    let hud = Rc::new(std::cell::Cell::new(false));
+    let view = f.view.clone();
+    f.cx.update(|_, cx| view.update(cx, |view, _| view.share_hud_pointer(&hud)));
+    f.cx.simulate_mouse_move(Fixture::at(8, 1), None, Modifiers::control());
+    assert_eq!(link_label(&mut f).as_deref(), Some("https://example.com/p"));
+    hud.set(true);
+    assert_eq!(link_label(&mut f), None);
+    hud.set(false);
+    assert_eq!(link_label(&mut f).as_deref(), Some("https://example.com/p"));
+
+    f.cx.update(|_, cx| {
+        view.update(cx, |view, cx| {
+            view.set_label_above(true);
+            cx.notify();
+        });
+    });
+    assert_eq!(label_node(&mut f), None, "another layer draws it");
+    assert_eq!(link_label(&mut f).as_deref(), Some("https://example.com/p"));
+}
