@@ -101,6 +101,15 @@ fn image_html_at_escapes_its_source_and_loads_images_from_its_origin_alone() {
     assert!(!document.contains("data:") && !document.contains("<script"));
 }
 
+/// A large picture is decoded in the paint that draws it: an async decode's end could leave the page blank (#1802).
+#[test]
+fn image_pages_decode_their_picture_where_it_is_drawn() {
+    let src = url::Url::parse("ngterm-page://0c6f/image/1").unwrap();
+    for document in [html(&[1, 2, 3], "image/png"), html_at(&src)] {
+        assert!(document.contains("<img alt=\"\" decoding=\"sync\" src="), "{document}");
+    }
+}
+
 #[test]
 fn image_data_exposes_the_probed_bytes_and_oriented_size() {
     let image = ImageData {

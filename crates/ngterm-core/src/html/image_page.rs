@@ -168,13 +168,14 @@ pub fn html_at(src: &url::Url) -> String {
 }
 
 // a data URI's base64 needs no escaping, so its payload skips the scalar walk
+// sync decoding: WPE WebKit can drop the repaint that ends a large picture's async decode
 fn page(images: &str, escaped_src: &str) -> String {
     format!(
         "<!doctype html><html><head><meta charset=\"utf-8\"><meta http-equiv=\"Content-Security-Policy\" \
          content=\"default-src 'none'; img-src {images}; style-src 'unsafe-inline'\"><style>\
          html,body{{margin:0;height:100%;background:transparent;overflow:hidden}}\
          img{{display:block;width:100%;height:100%;object-fit:contain}}\
-         </style></head><body><img alt=\"\" src=\"{escaped_src}\"></body></html>"
+         </style></head><body><img alt=\"\" decoding=\"sync\" src=\"{escaped_src}\"></body></html>"
     )
 }
 

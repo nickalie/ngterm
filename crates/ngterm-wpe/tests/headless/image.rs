@@ -23,7 +23,7 @@ fn document(origin: &str, src: &str) -> Load {
              content=\"default-src 'none'; img-src {origin}; style-src 'unsafe-inline'\"><style>\
              html,body{{margin:0;height:100%;background:transparent;overflow:hidden}}\
              img{{display:block;width:100%;height:100%;object-fit:contain}}\
-             </style></head><body><img alt=\"\" src=\"{src}\"></body></html>"
+             </style></head><body><img alt=\"\" decoding=\"sync\" src=\"{src}\"></body></html>"
         ),
         base_uri: None,
     }
