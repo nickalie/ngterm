@@ -14,6 +14,7 @@ from pathlib import Path
 import pytest
 from agterm_conformance import transport
 from agterm_conformance.command_line import CommandLines, read_written
+from agterm_conformance.ported_ahead import ported_ahead
 from agterm_conformance.match import (
     ANY,
     assert_absent,
@@ -722,3 +723,13 @@ def test_a_running_hook_queues_its_events_and_survives_its_removal(ctl, hooks, a
 @pytest.mark.parametrize(("target", "args"), [("active", {}), (UNKNOWN, {}), (None, {"window": UNKNOWN})])
 def test_hooks_take_no_target_or_window(ctl, cmd, target, args):
     assert_error(ctl.request(cmd, target, **args), f"{cmd} takes no target or --window")
+
+
+# -- ported ahead of the level: open rules below 0.44.0 (ported_ahead)
+
+test_open_rules_are_listed_as_openers_last_line_winning_per_selector_below_the_level = ported_ahead(
+    test_open_rules_are_listed_as_openers_last_line_winning_per_selector
+)
+test_bad_open_lines_are_skipped_with_a_diagnostic_and_ext_selectors_take_any_case_below_the_level = ported_ahead(
+    test_bad_open_lines_are_skipped_with_a_diagnostic_and_ext_selectors_take_any_case
+)

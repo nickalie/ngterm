@@ -16,6 +16,7 @@ from pathlib import Path
 import pytest
 from agterm_conformance import cli_format, clock
 from agterm_conformance.command_line import CommandLines
+from agterm_conformance.ported_ahead import ported_ahead
 from agterm_conformance.match import (
     assert_absent,
     assert_ok,
@@ -1937,3 +1938,8 @@ def test_session_info_sets_and_clears(cli, ctl):
         _usage(cli("session", "info", "x", "--hide-after", "86401"), "hide-after must be 0...86400 seconds")
     finally:
         assert_ok(ctl.request("session.close", sid))
+
+
+# -- ported ahead of the level: open rules below 0.44.0 (ported_ahead)
+
+test_keymap_lists_open_rules_below_the_level = ported_ahead(test_keymap_lists_open_rules)
