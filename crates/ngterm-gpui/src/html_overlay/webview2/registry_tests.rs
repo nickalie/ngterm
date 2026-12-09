@@ -1016,6 +1016,8 @@ fn an_open_file_list_keeps_ctrl_n_and_ctrl_p_from_the_keymap(cx: &mut TestAppCon
 fn each_viewer_page_reports_an_unhandled_escape(cx: &mut TestAppContext) {
     let engine = pumped(cx);
     let _workers = jobs_for_the_test();
+    let directory = TempDir::new().unwrap();
+    state_dir_at(directory.path());
     let cases = [
         (
             HtmlSource::Image {
@@ -1043,6 +1045,7 @@ fn each_viewer_page_reports_an_unhandled_escape(cx: &mut TestAppContext) {
         let page = page_of(&source, Storage::Ephemeral, &model);
         page.place_in(3);
         build(page.id());
+        assert_eq!(engine.made(), index + 1, "{:?}", source.source);
         let spec = engine.spec(index);
         assert_eq!(spec.text_channel, viewer, "{:?}", source.source);
         assert_eq!(spec.trusted_document_script.is_some(), viewer, "{:?}", source.source);
