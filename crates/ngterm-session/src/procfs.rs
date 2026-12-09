@@ -204,9 +204,11 @@ mod tests {
         );
         let file = Execing::new(&long, &long);
         assert_eq!(read_whole(&file, 0).unwrap(), long);
+        let longer = [long.as_slice(), b"exec"].concat();
+        let file = Execing::new(&long, &longer);
         assert_eq!(
             read_whole(&file, 10_000).unwrap(),
-            long,
+            longer,
             "a read that fills the buffer is not the end"
         );
     }

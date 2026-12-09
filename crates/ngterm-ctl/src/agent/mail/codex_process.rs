@@ -388,9 +388,15 @@ mod tests {
             reads: std::cell::Cell::new(0),
         };
         assert_eq!(read_whole(&file, 0).unwrap(), long);
+        let longer = [long.as_slice(), b"exec"].concat();
+        let file = Execing {
+            before: long.clone(),
+            after: longer.clone(),
+            reads: std::cell::Cell::new(0),
+        };
         assert_eq!(
             read_whole(&file, 10_000).unwrap(),
-            long,
+            longer,
             "a read that fills the buffer is not the end"
         );
     }
