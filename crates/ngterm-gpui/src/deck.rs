@@ -489,8 +489,8 @@ pub struct Deck {
     look: Look,
     /// The deck's bounds in the window at the last layout, which a GUI ask is anchored in.
     bounds: Rc<Cell<Option<Bounds<Pixels>>>>,
-    /// The pointer left the window and has not moved in it since: GPUI keeps its last position after a window exit.
-    pointer_out: Rc<Cell<bool>>,
+    /// Whether the pointer left the window: GPUI keeps its last position after a window exit.
+    pointer_out: Rc<PointerOut>,
     /// The window's open dashboard, as last reconciled.
     grid: Option<Grid>,
     /// The keyboard's holder while the dashboard is open (upstream's key catcher), made once.
@@ -612,6 +612,11 @@ impl Deck {
         self.pages.get(&session)
     }
 
+    #[cfg(test)]
+    pub(crate) fn pointer_out(&self) -> &Rc<PointerOut> {
+        &self.pointer_out
+    }
+
     /// The session whose page shows.
     #[must_use]
     pub fn shown(&self) -> Option<Uuid> {
@@ -624,10 +629,16 @@ impl Deck {
         let Some(page) = self.shown.and_then(|id| self.pages.get(&id)) else {
             return;
         };
+        let inside = !self.pointer_out.is_out();
         for view in page.views() {
-            view.update(cx, |view, cx| view.modifiers_changed(modifiers, cx));
+            view.update(cx, |view, cx| {
+                if !inside {
+                    view.pointer_left(cx);
+                }
+                view.modifiers_changed(modifiers, cx);
+            });
         }
-        let pointer = (!self.pointer_out.get()).then(|| window.mouse_position());
+        let pointer = inside.then(|| window.mouse_position());
         page.hud.modifiers_changed(pointer, modifiers, window, cx);
     }
 
@@ -1486,12 +1497,44 @@ impl Deck {
     }
 }
 
-/// Keeps `out` true from the pointer's window exit to its next move in the window.
-fn track_pointer_out(out: &Rc<Cell<bool>>, window: &mut Window) {
+/// The pointer is out from its window exit to its next move in the window. The exit is a `MouseExitEvent`, or the
+/// platform's hover flag going down, which is all that the Windows backend gives.
+#[derive(Default)]
+pub(crate) struct PointerOut {
+    out: Cell<bool>,
+    hovered: Cell<bool>,
+}
+
+impl PointerOut {
+    pub(crate) fn is_out(&self) -> bool {
+        self.out.get()
+    }
+
+    pub(crate) fn moved(&self) {
+        self.out.set(false);
+    }
+
+    pub(crate) fn exited(&self) {
+        self.out.set(true);
+    }
+
+    /// The window's hover flag at a paint, which GPUI repaints on when the flag changes.
+    pub(crate) fn painted(&self, hovered: bool) {
+        if self.hovered.replace(hovered) && !hovered {
+            self.exited();
+        }
+    }
+}
+
+fn track_pointer_out(out: &Rc<PointerOut>, window: &mut Window) {
+    // macOS's hover flag is the window's key status, not the pointer's
+    if cfg!(not(target_os = "macos")) {
+        out.painted(window.is_window_hovered());
+    }
     let moved = Rc::clone(out);
-    window.on_mouse_event(move |_: &MouseMoveEvent, _, _, _| moved.set(false));
+    window.on_mouse_event(move |_: &MouseMoveEvent, _, _, _| moved.moved());
     let left = Rc::clone(out);
-    window.on_mouse_event(move |_: &MouseExitEvent, _, _, _| left.set(true));
+    window.on_mouse_event(move |_: &MouseExitEvent, _, _, _| left.exited());
 }
 
 /// `element` with `page`'s pane overlays over the panes `plan` puts them on: a hidden one over its pane, undrawn, and

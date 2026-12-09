@@ -2358,4 +2358,19 @@ fn an_unfocused_panes_label_goes_with_the_modifier_or_under_the_hud_pointer(cx: 
         view.read_with(h.cx, |view, _| view.link_target().is_none()),
         "a pointer over another pane lights no link here"
     );
+    hover_first_link(&mut h, &view, &shared);
+    assert!(view.read_with(h.cx, |view, _| view.link_target().is_some()));
+    // the Windows backend tells a window exit only by its hover flag
+    let out = h.deck.read_with(h.cx, |deck, _| Rc::clone(deck.pointer_out()));
+    out.painted(true);
+    out.painted(false);
+    h.cx.update(|window, cx| {
+        deck.update(cx, |deck, cx| {
+            deck.modifiers_changed(gpui_kit::Modifiers::control(), window, cx);
+        });
+    });
+    assert!(
+        view.read_with(h.cx, |view, _| view.link_target().is_none()),
+        "a modifier pressed after the pointer left the window lights no link"
+    );
 }

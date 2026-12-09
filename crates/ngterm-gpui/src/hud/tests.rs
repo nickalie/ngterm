@@ -744,6 +744,17 @@ fn a_hud_posted_under_a_resting_pointer_lights_its_link_on_a_modifier_press(cx: 
     repost(&mut h);
     modifiers_changed(&mut h, Modifiers::control());
     assert_eq!(hud(&mut h), (None, false));
+    // the Windows backend tells a window exit only by its hover flag
+    h.cx.simulate_mouse_move(at, None, Modifiers::default());
+    h.turn();
+    modifiers_changed(&mut h, Modifiers::control());
+    assert_eq!(hud(&mut h), (Some("https://example.com/panel".to_owned()), true));
+    modifiers_changed(&mut h, Modifiers::default());
+    let out = h.deck.read_with(h.cx, |deck, _| Rc::clone(deck.pointer_out()));
+    out.painted(true);
+    out.painted(false);
+    modifiers_changed(&mut h, Modifiers::control());
+    assert_eq!(hud(&mut h), (None, false));
     let (terminal, _) = h.panel();
     terminal.read_with(h.cx, |terminal, _| terminal.shared().teardown());
 }
