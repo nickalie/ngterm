@@ -432,3 +432,38 @@ fn a_page_takes_the_keyboard_from_its_pane_never_from_a_modal_and_hands_it_back(
         "the released page closed its engine page"
     );
 }
+
+/// Upstream's #1001 over a pane overlay: its terminal's label goes when the link modifier goes up, which GPUI tells
+/// only the focused view, so the deck tells the overlay too.
+#[gpui_kit::test]
+#[cfg_attr(windows, ignore = "runs a POSIX sh command line as its overlay program")]
+fn a_pane_overlays_label_goes_with_the_modifier(cx: &mut TestAppContext) {
+    let (mut h, session, _) = overlay_harness(cx);
+    let link = "https://example.com/o";
+    h.dispatch(Command::Session(SessionCmd::OverlayOpen), session, |args| {
+        args.command = Some(format!("printf '%s\\n' {link}; exec cat"));
+        args.pane = Some("left".to_owned());
+    });
+    h.turn();
+    let (view, shared) = h.deck.read_with(h.cx, |deck, _| {
+        let overlay = &deck.page(session).unwrap().overlays().panes()[0];
+        (overlay.view().clone(), Rc::clone(overlay.shared()))
+    });
+    h.until("the link to show", |h| {
+        view.read_with(h.cx, |view, _| {
+            view.painted()
+                .is_some_and(|frame| frame.lines().join("\n").contains(link))
+        })
+    });
+    hover_first_link(&mut h, &view, &shared);
+    h.turn();
+    assert_eq!(view.read_with(h.cx, |view, _| view.link_label()).as_deref(), Some(link));
+
+    let deck = h.deck.clone();
+    h.cx.update(|window, cx| {
+        deck.update(cx, |deck, cx| {
+            deck.modifiers_changed(gpui_kit::Modifiers::default(), window, cx);
+        });
+    });
+    assert_eq!(view.read_with(h.cx, |view, _| view.link_label()), None);
+}

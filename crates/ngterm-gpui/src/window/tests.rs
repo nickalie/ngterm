@@ -390,6 +390,14 @@ struct Shell<'a> {
 
 /// Workspace "workspace 1" with sessions "u" and "var" (selected); closing a session asks first.
 fn shell(cx: &mut TestAppContext) -> Shell<'_> {
+    let launcher: crate::pane::Launcher = Rc::new(|_: &ngterm_term::Launch| -> crate::terminal::Spawn {
+        Box::new(|_| Err(ngterm_term::PaneError::Closed))
+    });
+    shell_with(cx, launcher)
+}
+
+/// [`shell`] with its terminals launched by `launcher`.
+fn shell_with(cx: &mut TestAppContext, launcher: crate::pane::Launcher) -> Shell<'_> {
     cx.update(gpui_kit::init);
     let mut library = WindowLibrary::seeded("/home/u");
     let window = library.active_window_id().unwrap();
@@ -421,9 +429,6 @@ fn shell(cx: &mut TestAppContext) -> Shell<'_> {
     let mut state = AppState::new(core);
     state.attach(weak.clone());
     let state_dir = tempfile::tempdir().unwrap();
-    let launcher: crate::pane::Launcher = Rc::new(|_: &ngterm_term::Launch| -> crate::terminal::Spawn {
-        Box::new(|_| Err(ngterm_term::PaneError::Closed))
-    });
     let env = Rc::new(DeckEnv::new(
         PaneContext {
             socket: "/tmp/ngterm-test.sock".to_owned(),
@@ -2614,4 +2619,86 @@ fn a_sync_before_the_typed_text_lands_does_not_rewind_the_field(cx: &mut TestApp
     assert_eq!(s.sidebar_search(), "v");
     let text = s.view.read_with(s.cx, |view, cx| view.search_field().read(cx).text(cx));
     assert_eq!(text, "v");
+}
+
+/// Upstream's #1001 through the window: a modifier change reaches the deck from the window's root, so the label of a
+/// terminal goes when the link modifier goes up while the sidebar's search field holds the keyboard.
+#[gpui_kit::test]
+fn releasing_the_link_modifier_clears_the_label_of_a_terminal_without_the_keyboard(cx: &mut TestAppContext) {
+    cx.executor().allow_parking();
+    let launcher: crate::pane::Launcher = Rc::new(|_: &ngterm_term::Launch| -> crate::terminal::Spawn {
+        let command = crate::pane::tests::idle_command();
+        Box::new(move |config: ngterm_term::PaneConfig| ngterm_term::Pane::spawn(&command, &config))
+    });
+    let mut s = shell_with(cx, launcher);
+    let deck = s.view.read_with(s.cx, |view, _| view.deck().clone());
+    let terminal = || {
+        let deck = deck.clone();
+        move |cx: &gpui_kit::App| {
+            deck.read(cx)
+                .shown_terminal()
+                .map(|pane| (pane.view.clone(), Rc::clone(pane.shared())))
+        }
+    };
+    let deadline = std::time::Instant::now() + std::time::Duration::from_secs(10);
+    let (view, shared) = loop {
+        s.settle();
+        for grant in s.state.take_spawns() {
+            deck.read_with(s.cx, |deck, _| deck.launch(&grant));
+        }
+        crate::terminal::run_frame(s.cx);
+        std::thread::sleep(std::time::Duration::from_millis(5));
+        if let Some(found) =
+            s.cx.update(|_, cx| terminal()(cx))
+                .filter(|(_, shared)| shared.pane().is_some())
+        {
+            break found;
+        }
+        assert!(std::time::Instant::now() < deadline, "the shown terminal to start");
+    };
+    let link = "https://example.com/w";
+    shared.pane().unwrap().write(format!("{link}\n").as_bytes()).unwrap();
+    loop {
+        s.settle();
+        crate::terminal::run_frame(s.cx);
+        std::thread::sleep(std::time::Duration::from_millis(5));
+        let painted = view.read_with(s.cx, |view, _| {
+            view.painted()
+                .is_some_and(|frame| frame.lines().join("\n").contains(link))
+        });
+        if painted {
+            break;
+        }
+        assert!(std::time::Instant::now() < deadline, "the link to show");
+    }
+    let origin = s.cx.debug_bounds("deck").expect("the deck is laid out").origin;
+    let (cell_x, cell_y) = shared.cell_size();
+    let modifiers = gpui_kit::Modifiers {
+        platform: cfg!(target_os = "macos"),
+        control: !cfg!(target_os = "macos"),
+        ..gpui_kit::Modifiers::default()
+    };
+    for column in 0..20_u32 {
+        #[expect(clippy::cast_possible_truncation, reason = "test coordinates")]
+        let at = origin
+            + gpui_kit::point(
+                px((4.0 + (f64::from(column) + 0.5) * cell_x) as f32),
+                px((4.0 + 0.5 * cell_y) as f32),
+            );
+        s.cx.simulate_mouse_move(at, None, modifiers);
+        if view.read_with(s.cx, |view, _| view.link_target().is_some()) {
+            break;
+        }
+    }
+    assert_eq!(view.read_with(s.cx, |view, _| view.link_label()).as_deref(), Some(link));
+    let field = s
+        .view
+        .read_with(s.cx, |view, cx| view.search_field.read(cx).focus_handle(cx));
+    s.cx.update(|window, cx| field.focus(window, cx));
+    s.cx.run_until_parked();
+    assert!(!s.terminal_focused());
+    assert_eq!(view.read_with(s.cx, |view, _| view.link_label()).as_deref(), Some(link));
+    s.cx.simulate_modifiers_change(gpui_kit::Modifiers::default());
+    assert_eq!(view.read_with(s.cx, |view, _| view.link_label()), None);
+    shared.teardown();
 }

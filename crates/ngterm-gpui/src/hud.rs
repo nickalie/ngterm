@@ -219,7 +219,8 @@ impl PanelHover {
         let Some((bounds, over)) = self.area.borrow().clone() else {
             return;
         };
-        let live = over.is_hovered(window) && is_link_modifier(&modifiers);
+        // a modifier press after typing still lights the link: `is_hovered` is false in keyboard modality
+        let live = over.is_hovered_at(position, window) && is_link_modifier(&modifiers);
         let link = view.update(cx, |view, cx| {
             view.hover_link_under(live.then_some(position), bounds, modifiers, cx)
         });

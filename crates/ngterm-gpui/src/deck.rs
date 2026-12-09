@@ -608,14 +608,15 @@ impl Deck {
         self.shown
     }
 
-    /// The modifiers changed, which GPUI tells only the focused view: the links under a resting pointer in the shown
-    /// page's other panes and in its HUD may come alive or go.
+    /// The modifiers changed, which GPUI tells only the focused view: the links under a resting pointer in every
+    /// terminal the shown page draws (its panes, its overlay terminals and its HUD) may come alive or go.
     pub fn modifiers_changed(&self, modifiers: Modifiers, window: &mut Window, cx: &mut App) {
         let Some(page) = self.shown.and_then(|id| self.pages.get(&id)) else {
             return;
         };
-        for pane in &page.panes {
-            pane.view.update(cx, |view, cx| view.modifiers_changed(modifiers, cx));
+        let panes = page.panes.iter().map(|pane| &pane.view);
+        for view in panes.chain(page.overlays.terminals().map(overlay::OverlayTerminal::view)) {
+            view.update(cx, |view, cx| view.modifiers_changed(modifiers, cx));
         }
         page.hud.modifiers_changed(modifiers, window, cx);
     }

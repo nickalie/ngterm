@@ -678,6 +678,8 @@ fn a_hovered_hud_link_shows_its_target_at_the_bottom_left_of_its_pane(cx: &mut g
     };
     modifiers_changed(&mut h, Modifiers::default());
     assert_eq!(hud(&mut h), (None, false));
+    // typing puts GPUI in keyboard modality, in which no hitbox reads as hovered
+    h.cx.simulate_keystrokes("a");
     modifiers_changed(&mut h, Modifiers::control());
     assert_eq!(hud(&mut h), (Some("https://example.com/panel".to_owned()), true));
     let (terminal, _) = h.panel();

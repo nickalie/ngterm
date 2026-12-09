@@ -2317,7 +2317,9 @@ fn an_unfocused_panes_label_goes_with_the_modifier_or_under_the_hud_pointer(cx: 
         .deck
         .read_with(h.cx, |deck, _| deck.terminal(session, &primary).unwrap().view.clone());
     let shared = h.shared(session, &primary);
-    let link = "https://example.com/p";
+    // fills the primary's first row, so the edge cell nearest a pointer over the split is on it
+    let link = "https://example.com/0123456789abcdefghi";
+    assert_eq!(link.len(), 39);
     print_link(&mut h, &view, &shared, link);
     hover_first_link(&mut h, &view, &shared);
     h.turn();
@@ -2342,4 +2344,18 @@ fn an_unfocused_panes_label_goes_with_the_modifier_or_under_the_hud_pointer(cx: 
     });
     assert!(view.read_with(h.cx, |view, _| view.link_target().is_none()));
     assert_eq!(view.read_with(h.cx, |view, _| view.link_label()), None);
+
+    let (_, cell_y) = shared.cell_size();
+    #[expect(clippy::cast_possible_truncation, reason = "test coordinates")]
+    let over_split = gpui_kit::point(px(600.), px((4.0 + 0.5 * cell_y) as f32));
+    h.cx.simulate_mouse_move(over_split, None, gpui_kit::Modifiers::default());
+    h.cx.update(|window, cx| {
+        deck.update(cx, |deck, cx| {
+            deck.modifiers_changed(gpui_kit::Modifiers::control(), window, cx);
+        });
+    });
+    assert!(
+        view.read_with(h.cx, |view, _| view.link_target().is_none()),
+        "a pointer over another pane lights no link here"
+    );
 }
