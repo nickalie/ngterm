@@ -239,6 +239,7 @@ test_session_paste_stdin_pastes_into_the_pane_its_token_names_below_the_level = 
     test_session_paste_stdin_pastes_into_the_pane_its_token_names
 )
 
-# -- ported ahead of the level: `session overlay files|expand` below 0.43.0 (ported_ahead)
+# -- ported ahead of the level: `session overlay files|expand` and `update check` below 0.43.0 (ported_ahead)
 
 test_the_page_steps_refuse_before_sending_below_the_level = ported_ahead(test_the_page_steps_refuse_before_sending)
+test_update_check_takes_no_window_below_the_level = ported_ahead(test_update_check_takes_no_window)

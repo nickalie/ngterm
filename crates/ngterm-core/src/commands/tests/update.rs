@@ -1,5 +1,5 @@
-//! `update.check` and `version`'s `updates` (upstream's `ControlDispatcherUpdateTests`, `ControlPayloadsTests`,
-//! `SocketClientTests.formatsTheUpdateScheduleOnVersion` and `ServerCommandPolicyTests`), over a fake updater.
+//! `update.check` and `version`'s `updates` (upstream's `ControlDispatcherUpdateTests`, `ControlPayloadsTests` and
+//! `ServerCommandPolicyTests`), over a fake updater.
 
 use std::cell::RefCell;
 use std::rc::Rc;

@@ -517,3 +517,9 @@ def test_confirm_quit_toggle_persists(seeded, ui_for):
 
 
 test_confirm_quit_toggle_persists_below_the_level = ported_ahead(test_confirm_quit_toggle_persists)
+
+# -- ported ahead of the level: the update element's toggle below 0.43.0 (ported_ahead)
+
+test_the_update_element_toggle_persists_below_the_level = ported_ahead(
+    test_the_update_element_toggle_is_on_by_default_and_persists
+)

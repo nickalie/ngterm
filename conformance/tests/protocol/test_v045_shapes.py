@@ -497,8 +497,8 @@ def test_a_window_no_viewer_mirrors_and_its_own_sessions_carry_no_origin_fields(
         _close(ctl, sid)
 
 
-# -- ported ahead of the level: the companion moves and promotions and the expand refusal, each below its own level
-# (0.43.0 or 0.44.0)
+# -- ported ahead of the level: the companion moves and promotions, the expand refusal and update.check, each below its
+# own level (0.43.0 or 0.44.0)
 
 test_a_companion_moves_under_another_session_below_the_level = ported_ahead(
     test_a_companion_moves_under_another_session
@@ -538,3 +538,9 @@ test_a_write_under_another_panes_block_is_accepted_and_keeps_the_block_below_the
     test_a_write_under_another_panes_block_is_accepted_and_keeps_the_block
 )
 test_an_expand_refuses_an_unknown_mode_below_the_level = ported_ahead(test_an_expand_refuses_an_unknown_mode)
+test_an_update_check_takes_no_target_or_window_below_the_level = ported_ahead(
+    test_an_update_check_takes_no_target_or_window
+)
+test_a_build_without_an_update_feed_refuses_the_check_below_the_level = ported_ahead(
+    test_a_build_without_an_update_feed_refuses_the_check_and_reports_no_schedule
+)
