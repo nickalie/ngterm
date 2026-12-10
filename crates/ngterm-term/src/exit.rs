@@ -4,7 +4,8 @@
 //! - A command that should not be waited for closes its pane, failed or not (the GTK build suppressed libghostty's
 //!   message for it).
 //! - An abnormal exit — nonzero within `ExitPolicy::Launched`'s `abnormal_runtime` (`abnormal-command-exit-runtime`, 250 ms) —
-//!   holds the pane on libghostty's failure report, a plain shell's included.
+//!   holds the pane on libghostty's failure report, a plain shell's included. A live `--wait` pane has no abnormal
+//!   runtime (upstream's `exitConfig`): its runtime is the attach's, so a held fast command would end within it.
 //! - A command run with `wait_after_command` holds the pane on "Process exited. Press any key to close the terminal."
 //! - A remote pane's attach is never a failure to launch, however soon it failed: a fast link makes a gone session's
 //!   attach end within the abnormal runtime, where the report would echo the internal ssh line over the kept remote

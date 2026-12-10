@@ -262,9 +262,19 @@ impl Host {
                 argv,
                 command: launch.command.is_some(),
                 wait_after_command: launch.wait_after_command || self.wait_after_command,
-                abnormal_runtime: self.abnormal_exit_runtime,
+                abnormal_runtime: self.abnormal_runtime(launch),
                 remote: launch.remote,
             },
+        }
+    }
+
+    /// The abnormal exit runtime of `launch`: none for a live `--wait` pane, upstream's `exitConfig`. Its runtime is
+    /// the attach's, which with a held fast command ends within the default, so a quick end is no failure to launch.
+    fn abnormal_runtime(&self, launch: &Launch) -> Duration {
+        if launch.live.is_some() && launch.wait_after_command {
+            Duration::ZERO
+        } else {
+            self.abnormal_exit_runtime
         }
     }
 
@@ -1376,6 +1386,41 @@ mod tests {
         let defaults = host_of("", None);
         assert!(!defaults.wait_after_command);
         assert_eq!(defaults.abnormal_exit_runtime, ABNORMAL_EXIT_RUNTIME);
+    }
+
+    #[test]
+    fn a_live_wait_pane_has_no_abnormal_exit_runtime() {
+        let attach = LiveAttach {
+            executable: "/opt/ngterm/bin/ngterm-session".to_owned(),
+            session: "ngterm-0123".to_owned(),
+            argv: Vec::new(),
+            hold: true,
+        };
+        let runtime_of = |live: bool, wait: bool| {
+            let launch = Launch {
+                command: Some("true".to_owned()),
+                wait_after_command: wait,
+                live: live.then(|| attach.clone()),
+                ..Launch::default()
+            };
+            match host(None).prepare(&launch, &MapEnv::new()).exit {
+                ExitPolicy::Launched { abnormal_runtime, .. } => abnormal_runtime,
+                ExitPolicy::Report => unreachable!("a launch is always launched"),
+            }
+        };
+        assert_eq!(runtime_of(true, true), Duration::ZERO);
+        assert_eq!(runtime_of(true, false), ABNORMAL_EXIT_RUNTIME);
+        assert_eq!(runtime_of(false, true), ABNORMAL_EXIT_RUNTIME);
+        // the config's own wait holds every pane but leaves the runtime as configured
+        let configured = host_of("wait-after-command = true\n", None);
+        let launch = Launch {
+            live: Some(attach.clone()),
+            ..Launch::default()
+        };
+        assert!(matches!(
+            configured.prepare(&launch, &MapEnv::new()).exit,
+            ExitPolicy::Launched { abnormal_runtime, wait_after_command: true, .. } if abnormal_runtime == ABNORMAL_EXIT_RUNTIME
+        ));
     }
 
     // Unix only: the POSIX shells' integration, which Windows never injects (that is

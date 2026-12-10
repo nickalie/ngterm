@@ -588,6 +588,52 @@ fn waiting_command_keeps_output(rows: usize) -> TestResult {
     Ok(())
 }
 
+// a held command's whole run can fit in the abnormal runtime, timed from the attach: upstream's `exitConfig`
+#[test]
+fn a_live_wait_pane_holds_its_prompt_through_a_reload_and_a_quick_failing_end() -> TestResult {
+    let mut live = Live::new()?;
+    live.host.abnormal_exit_runtime = PATIENCE * 10;
+    let configuration = live.configuration()?;
+    let command = if cfg!(windows) {
+        "Write-Output exit-pending; while (!(Test-Path -LiteralPath release-exit)) { Start-Sleep -Milliseconds 20 }; \
+         exit 3"
+    } else {
+        "printf 'exit-pending\\n'; while [ ! -e release-exit ]; do sleep 0.02; done; exit 3"
+    };
+    let attach = live_attach(
+        &configuration,
+        None,
+        Some(Creation::EndingPane(command)),
+        &[] as &[&str],
+    );
+    let mut launch = live.launch(&configuration);
+    launch.command = Some(settled(&attach_line(&configuration, &attach)));
+    launch.live = configuration.in_process(attach);
+    launch.wait_after_command = true;
+    let pane = Pane::launch(&launch, &live.host, &PaneConfig::new(SIZE))?;
+    wait_text(&pane, "exit-pending");
+    let colors = ngterm_term::ThemeColors {
+        background: ngterm_term::Rgb {
+            r: 0x20,
+            g: 0x30,
+            b: 0x40,
+        },
+        ..ngterm_term::ThemeColors::default()
+    };
+    pane.set_colors(&colors)?;
+    pane.config_reloaded(ngterm_term::ColorScheme::Light);
+    std::fs::write(live.home.path().join("release-exit"), "")?;
+    let status = exit_of(&pane);
+    assert_eq!((status.code, status.held), (3, true), "{status:?}");
+    let text = pane.read_text(TextRegion::All)?;
+    assert!(
+        text.contains("Process exited. Press any key to close the terminal."),
+        "{text}"
+    );
+    assert!(!text.contains("failed to launch"), "{text}");
+    Ok(())
+}
+
 #[test]
 fn a_wait_command_keeps_short_output_after_attached_exit() -> TestResult {
     waiting_command_keeps_output(3)

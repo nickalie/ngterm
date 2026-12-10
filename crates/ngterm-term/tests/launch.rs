@@ -213,6 +213,38 @@ fn a_plain_pane_runs_its_command_in_its_directory_with_its_environment() -> Test
     Ok(())
 }
 
+// upstream's per-surface config replaced the hold, so a background set mid-run or a reload closed the pane at exit
+#[test]
+fn a_wait_pane_keeps_its_prompt_through_a_background_change_and_a_reload() -> TestResult {
+    let dir = tempfile::tempdir()?;
+    let mut waited = launch(Some(
+        "printf 'exit-pending\\n'; while [ ! -e release-exit ]; do sleep 0.02; done",
+    ));
+    waited.working_directory = Some(dir.path().to_path_buf());
+    waited.wait_after_command = true;
+    let pane = Pane::launch(&waited, &host("/bin/sh", None), &PaneConfig::new(SIZE))?;
+    wait_text(&pane, "exit-pending");
+    let colors = ngterm_term::ThemeColors {
+        background: ngterm_term::Rgb {
+            r: 0x20,
+            g: 0x30,
+            b: 0x40,
+        },
+        ..ngterm_term::ThemeColors::default()
+    };
+    pane.set_colors(&colors)?;
+    pane.config_reloaded(ngterm_term::ColorScheme::Dark);
+    std::fs::write(dir.path().join("release-exit"), "")?;
+    let status = exit_of(&pane);
+    assert_eq!((status.code, status.held), (0, true));
+    assert!(
+        screen(&pane).contains("Process exited. Press any key to close the terminal."),
+        "{}",
+        screen(&pane)
+    );
+    Ok(())
+}
+
 #[test]
 fn the_exit_message_shows_after_a_program_cut_off_mid_sequence() -> TestResult {
     // libghostty wrote the message on the terminal directly; through the parser it must first end the sequence the
