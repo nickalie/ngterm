@@ -1463,7 +1463,7 @@ impl Core {
 
     /// One line the helper `key` read, holding the permit its reader took; commit afterwards.
     pub fn page_helper_line(&mut self, key: HelperKey, line: &[u8]) {
-        if self.tunnel_line(key, line) || self.link_forward_line(key, line) {
+        if self.tunnel_line(key, line) || self.link_forward_line(key, line) || self.opener_helper_line(key, line) {
             return;
         }
         let Some(helper) = self.page_link(key.page).filter(|helper| helper.key == key) else {
@@ -1475,7 +1475,10 @@ impl Core {
 
     /// The helper `key` ended with `reason`: the channel closes, and the page with it; commit afterwards.
     pub fn page_helper_closed(&mut self, key: HelperKey, reason: &str) {
-        if self.tunnel_closed(key, reason) || self.link_forward_closed(key, reason) {
+        if self.tunnel_closed(key, reason)
+            || self.link_forward_closed(key, reason)
+            || self.opener_helper_closed(key, reason)
+        {
             return;
         }
         let Some(link) = self.page_link(key.page).filter(|link| link.key == key) else {

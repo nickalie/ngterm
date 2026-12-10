@@ -116,7 +116,7 @@ const MAX_TRIMMED: usize = 3;
 /// `path` with up to [`MAX_TRIMMED`] trailing [`TRAILING_PUNCTUATION`] characters removed, one at a time and longest
 /// first, so a name really ending in one still wins (upstream's `trimmedSpellings`). It stops before leaving a last
 /// component of punctuation alone, so `/x/..` never becomes `/x/.`.
-fn trimmed_spellings(path: &str) -> Vec<&str> {
+pub(super) fn trimmed_spellings(path: &str) -> Vec<&str> {
     let mut out = Vec::new();
     let mut rest = path;
     while out.len() < MAX_TRIMMED {

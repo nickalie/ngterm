@@ -25,8 +25,14 @@ pub const RETENTION: Duration = Duration::from_hours(24);
 /// application data on Windows.
 #[must_use]
 pub fn default_root(env: &dyn Env) -> PathBuf {
+    cache_folder(env, "paste")
+}
+
+/// `name` in a set `NGTERM_STATE_DIR`, else `ngterm/<name>` in the user's cache folder, as [`default_root`] says.
+#[must_use]
+pub fn cache_folder(env: &dyn Env, name: &str) -> PathBuf {
     if let Some(state) = env.var(crate::paths::STATE_DIR_ENV).filter(|value| !value.is_empty()) {
-        return PathBuf::from(state).join("paste");
+        return PathBuf::from(state).join(name);
     }
     let cache = if cfg!(windows) {
         env.known_folder(KnownFolder::LocalAppData)
@@ -41,7 +47,7 @@ pub fn default_root(env: &dyn Env) -> PathBuf {
     cache
         .unwrap_or_else(|| crate::paths::fallback_dir(env))
         .join(APP_DIR_NAME)
-        .join("paste")
+        .join(name)
 }
 
 /// Stages pastes under `root`, pruning against `now`.
@@ -122,7 +128,7 @@ impl PasteStaging {
 
 /// Makes `root` and accepts it only as a directory [`is_private_directory`] accepts, so a planted symlink, or on Unix
 /// a shared folder, is never written into.
-fn prepare_root(root: &Path) -> Result<(), PasteError> {
+pub(crate) fn prepare_root(root: &Path) -> Result<(), PasteError> {
     if let Some(parent) = root.parent() {
         fs::create_dir_all(parent).map_err(|error| system(parent, &error))?;
     }
@@ -139,7 +145,7 @@ fn prepare_root(root: &Path) -> Result<(), PasteError> {
 
 /// Whether `path` itself, not a symlink to it, is a directory: on Unix one of this user that only this user may open
 /// (`0700`); Windows checks no owner or access list.
-fn is_private_directory(path: &Path) -> bool {
+pub(crate) fn is_private_directory(path: &Path) -> bool {
     let Ok(metadata) = fs::symlink_metadata(path) else {
         return false;
     };
@@ -157,7 +163,7 @@ fn is_private_directory(path: &Path) -> bool {
 }
 
 /// Removes the UUID-named folders under `root` last changed before `cutoff`.
-fn prune(root: &Path, cutoff: SystemTime) {
+pub(crate) fn prune(root: &Path, cutoff: SystemTime) {
     let Ok(entries) = fs::read_dir(root) else { return };
     for entry in entries.flatten() {
         let named = entry
@@ -174,7 +180,7 @@ fn prune(root: &Path, cutoff: SystemTime) {
     }
 }
 
-fn private_builder() -> fs::DirBuilder {
+pub(crate) fn private_builder() -> fs::DirBuilder {
     let builder = fs::DirBuilder::new();
     #[cfg(unix)]
     let builder = {

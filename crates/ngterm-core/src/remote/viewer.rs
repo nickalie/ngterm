@@ -211,6 +211,8 @@ pub(crate) struct ViewerRuntime {
     pub(super) swapped_here: HashSet<Uuid>,
     /// The HUD slot generation of the refusal panel a forwarded click opened, by session ([`super::link_click`]).
     pub(crate) link_refusal_huds: HashMap<Uuid, u64>,
+    /// The clicks waiting for a file to run an `open` rule on ([`super::opener_clicks`]).
+    pub(crate) openers: super::opener_clicks::RemoteOpeners,
     /// The remote windows' connections, by window ([`super::catalog`]).
     pub(crate) catalogs: HashMap<Uuid, super::catalog::run::CatalogRun>,
     /// The server of each page a remote window made there, for the app's lifetime: its outcome is that server's.
@@ -381,6 +383,7 @@ impl Core {
         self.advance_ended_rows(now);
         self.advance_attached_recent();
         self.advance_companion_follows(now);
+        self.tick_opener_clicks(now);
     }
 
     /// When the frontend should run [`Core::remote_tick`] next, `None` while nothing remote is up.
@@ -414,7 +417,8 @@ impl Core {
             || catalogs
             || !viewer.clients.is_empty()
             || !viewer.reconnects.is_empty()
-            || !viewer.respawns.is_empty())
+            || !viewer.respawns.is_empty()
+            || !viewer.openers.is_idle())
         .then_some(TICK)
     }
 
@@ -619,6 +623,7 @@ impl Core {
             None => client.start(transport.as_ref(), Instant::now()),
         };
         self.remote.viewer.clients.insert(session, client);
+        self.renew_opener_connection(session);
         // a row back from Undo keeps the flag its old stream set; a new stream follows nothing before its snapshot
         if let Some(store) = self.library_mut().store_for_session_mut(session) {
             store.set_follows_companions(false, session);
@@ -642,6 +647,7 @@ impl Core {
         if let Some(mut client) = self.remote.viewer.clients.remove(&session) {
             client.stop();
         }
+        self.end_opener_connection(session);
         if let Some(pool) = self.catalog_pool(session) {
             pool.release(&present_user(session));
         }
@@ -678,6 +684,7 @@ impl Core {
             ClientEffect::Connection(connection) => {
                 if matches!(connection, RemoteConnection::Failed(_)) {
                     self.resolve_remote_end(session);
+                    self.renew_opener_connection(session);
                 }
                 self.companion_stream_changed(&connection, session);
                 self.set_remote_connection(session, connection);
@@ -719,7 +726,13 @@ impl Core {
             ClientEffect::PageCommand(command) => self.apply_replica_page_command(&command, session),
             ClientEffect::Respawns(respawns, seed) => self.apply_remote_respawns(&respawns, seed, session),
             ClientEffect::CompanionPage(companion) => self.attach_handed_companion(session, &companion),
-            ClientEffect::LinkRefused(reason) => self.refuse_remote_link_click(session, reason),
+            ClientEffect::LinkRefused(reason, click) => {
+                if let Some(click) = click {
+                    self.retire_refused_opener(click);
+                }
+                self.refuse_remote_link_click(session, reason);
+            }
+            ClientEffect::LinkSnapshot(snapshot) => self.receive_link_snapshot(session, &snapshot),
             ClientEffect::Warn(reason) => tracing::warn!(%session, %reason, "presentation stream"),
             // desktop shows no agent chat, so its hello never lists the kind
             ClientEffect::Agent(_) => {}

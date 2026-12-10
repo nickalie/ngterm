@@ -73,7 +73,7 @@ impl FakeChannel {
     }
 
     /// The frames of request `id` up to its terminal one: its MIME type, body and failure.
-    fn body(&self, id: i64) -> (Option<String>, Vec<u8>, Option<String>) {
+    pub(super) fn body(&self, id: i64) -> (Option<String>, Vec<u8>, Option<String>) {
         let (mut mime, mut data) = (None, Vec::new());
         while let Some(frame) = self.frame() {
             match frame {

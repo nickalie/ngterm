@@ -938,6 +938,10 @@ fn claim_page_serve(core: &mut Core, target: Option<&str>) -> Outcome {
         let claim = claimed.map_err(|()| ControlError::rejected(PAGE_NOT_CLAIMABLE))?;
         return Ok(ControlResult::id(crate::pane_env::uuid_string(claim)));
     }
+    // a file offered for a viewer's `open` rule is claimed outside page ownership
+    if let Some(claim) = core.claim_snapshot(token, std::time::Instant::now()) {
+        return Ok(ControlResult::id(crate::pane_env::uuid_string(claim)));
+    }
     let (page, served) = core
         .claim_remote_page(token, std::time::Instant::now())
         .ok_or_else(|| ControlError::rejected(PAGE_NOT_CLAIMABLE))?;

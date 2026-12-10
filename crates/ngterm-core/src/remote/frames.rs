@@ -16,8 +16,8 @@ use serde::{Deserialize, Deserializer, Serialize, Serializer};
 use serde_json::{Map, Value};
 use uuid::Uuid;
 
-use super::link_click::RemoteLinkRefusal;
 pub use super::pick::{PresentationPick, PresentationPickAnswer, PresentationPickRef};
+pub use super::presentation_link::{PresentationLinkClick, PresentationLinkRefusal, PresentationLinkSnapshot};
 use crate::html::HtmlLoadState;
 use crate::html::text_page::{self, TextChanges, TextFiles, TextLog, TextLogReport};
 use crate::hud::{HudPosition, HudSpec, HudSpinner};
@@ -26,7 +26,6 @@ use crate::model::{
     StatusKeystroke, StatusShape,
 };
 use crate::pane_env::uuid_string;
-use crate::persist::settings::LinkOpenMode;
 
 /// The presentation protocol version this build speaks.
 pub const VERSION: i64 = 1;
@@ -1218,53 +1217,6 @@ fn serialize_uuids<S: Serializer>(ids: &[Uuid], serializer: S) -> Result<S::Ok, 
     serializer.collect_seq(ids.iter().map(|id| uuid_string(*id)))
 }
 
-/// A path clicked in a pane the presenter shows, for the origin to open (upstream's `PresentationLinkClick`). `pane` is
-/// the origin's identity of that pane. The mode decodes leniently, an unknown one as `overlay`, since a frame that
-/// fails to decode closes the whole stream.
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub struct PresentationLinkClick {
-    pub raw: String,
-    pub pane: Uuid,
-    pub mode: LinkOpenMode,
-}
-
-#[derive(Serialize, Deserialize)]
-struct LinkClickWire {
-    raw: String,
-    pane: String,
-    #[serde(default)]
-    mode: Option<Value>,
-}
-
-impl Serialize for PresentationLinkClick {
-    fn serialize<S: serde::Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
-        LinkClickWire {
-            raw: self.raw.clone(),
-            pane: uuid_string(self.pane),
-            mode: Some(Value::String(self.mode.raw().to_owned())),
-        }
-        .serialize(serializer)
-    }
-}
-
-impl<'de> Deserialize<'de> for PresentationLinkClick {
-    fn deserialize<D: serde::Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
-        let wire = LinkClickWire::deserialize(deserializer)?;
-        let pane = Uuid::parse_str(&wire.pane).map_err(de::Error::custom)?;
-        let mode = wire
-            .mode
-            .as_ref()
-            .and_then(Value::as_str)
-            .and_then(LinkOpenMode::from_raw)
-            .unwrap_or(LinkOpenMode::Overlay);
-        Ok(Self {
-            raw: wire.raw,
-            pane,
-            mode,
-        })
-    }
-}
-
 /// A key the user typed into one of the session's panes on a viewer ([`super::hub::PANE_INPUT_KIND`], this build's
 /// addition): the origin clears the session's unseen badge by its Badge reset rule, as for a key typed there. The key
 /// decodes leniently, an unknown one as plain typing, since a frame that fails to decode closes the whole stream.
@@ -1306,41 +1258,6 @@ impl<'de> Deserialize<'de> for PresentationInput {
             _ => StatusKeystroke::Other,
         };
         Ok(Self { pane: wire.pane, key })
-    }
-}
-
-/// The origin's answer to a forwarded click it did not open (upstream's `PresentationLinkRefusal`). An unknown reason
-/// decodes as [`RemoteLinkRefusal::NotOpened`], for the reason the click's mode decodes leniently.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub struct PresentationLinkRefusal {
-    pub reason: RemoteLinkRefusal,
-}
-
-#[derive(Serialize, Deserialize)]
-struct LinkRefusalWire {
-    #[serde(default)]
-    reason: Option<Value>,
-}
-
-impl Serialize for PresentationLinkRefusal {
-    fn serialize<S: serde::Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
-        LinkRefusalWire {
-            reason: Some(Value::String(self.reason.raw().to_owned())),
-        }
-        .serialize(serializer)
-    }
-}
-
-impl<'de> Deserialize<'de> for PresentationLinkRefusal {
-    fn deserialize<D: serde::Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
-        let wire = LinkRefusalWire::deserialize(deserializer)?;
-        let reason = wire
-            .reason
-            .as_ref()
-            .and_then(Value::as_str)
-            .and_then(RemoteLinkRefusal::from_raw)
-            .unwrap_or(RemoteLinkRefusal::NotOpened);
-        Ok(Self { reason })
     }
 }
 
@@ -1471,6 +1388,9 @@ pub enum Body {
     LinkClick(PresentationLinkClick),
     /// The origin did not open a forwarded click.
     LinkRefused(PresentationLinkRefusal),
+    /// The origin offers the file a forwarded click resolved to, for an `open` rule on the viewer
+    /// ([`super::hub::LINK_SNAPSHOT_KIND`]).
+    LinkSnapshot(PresentationLinkSnapshot),
     /// The presenter saw what may end the origin's status ([`super::status_clear::STATUS_CLEAR_KIND`]).
     StatusClear(super::status_clear::PresentationStatusClear),
     /// The presenter saw what may lower the origin's unseen badge.
@@ -1537,6 +1457,7 @@ impl Body {
             Self::Agent(_) => super::hub::AGENT_KIND,
             Self::LinkClick(_) => super::hub::LINK_CLICK_KIND,
             Self::LinkRefused(_) => "link.refused",
+            Self::LinkSnapshot(_) => super::hub::LINK_SNAPSHOT_KIND,
             Self::StatusClear(_) => super::status_clear::STATUS_CLEAR_KIND,
             Self::StatusSeen(_) => super::status_clear::STATUS_SEEN_KIND,
             Self::PendingChunk(_) => "pending.chunk",
@@ -1589,6 +1510,7 @@ impl Body {
             Self::Agent(agent) => entry("agent", serde_json::to_value(agent)),
             Self::LinkClick(click) => entry("link", serde_json::to_value(click)),
             Self::LinkRefused(refusal) => entry("link", serde_json::to_value(refusal)),
+            Self::LinkSnapshot(snapshot) => entry("link", serde_json::to_value(snapshot)),
             Self::StatusClear(clear) => entry("status", serde_json::to_value(clear)),
             Self::StatusSeen(seen) => entry("status", serde_json::to_value(seen)),
             Self::PendingChunk(chunk) => entry("pending", serde_json::to_value(chunk)),
@@ -1878,6 +1800,7 @@ fn body(kind: &str, object: &mut Map<String, Value>) -> Result<Body, FrameError>
         "agent" => Body::Agent(required(object, "agent")?),
         super::hub::LINK_CLICK_KIND => Body::LinkClick(required(object, "link")?),
         "link.refused" => Body::LinkRefused(required(object, "link")?),
+        super::hub::LINK_SNAPSHOT_KIND => Body::LinkSnapshot(required(object, "link")?),
         super::status_clear::STATUS_CLEAR_KIND => Body::StatusClear(required(object, "status")?),
         super::status_clear::STATUS_SEEN_KIND => Body::StatusSeen(required(object, "status")?),
         "pending.chunk" => Body::PendingChunk(required(object, "pending")?),
@@ -1902,6 +1825,8 @@ mod tests {
     use serde_json::json;
 
     use super::*;
+    use crate::persist::settings::LinkOpenMode;
+    use crate::remote::link_click::RemoteLinkRefusal;
 
     fn pane() -> PresentationPane {
         PresentationPane::Identity(Uuid::parse_str("11111111-2222-3333-4444-555555555555").unwrap())
@@ -2147,13 +2072,14 @@ mod tests {
 
     fn link_bodies() -> [Body; 2] {
         [
-            Body::LinkClick(PresentationLinkClick {
-                raw: "src/main.py:42".to_owned(),
-                pane: Uuid::nil(),
-                mode: LinkOpenMode::Overlay95,
-            }),
+            Body::LinkClick(PresentationLinkClick::new(
+                "src/main.py:42",
+                Uuid::nil(),
+                LinkOpenMode::Overlay95,
+            )),
             Body::LinkRefused(PresentationLinkRefusal {
                 reason: RemoteLinkRefusal::NotFound,
+                click: None,
             }),
         ]
     }
@@ -3176,11 +3102,11 @@ mod tests {
             );
             assert_eq!(
                 decode(line.as_bytes()).unwrap().body,
-                Body::LinkClick(PresentationLinkClick {
-                    raw: "a.md".to_owned(),
-                    pane: Uuid::parse_str(pane).unwrap(),
-                    mode: LinkOpenMode::Overlay,
-                }),
+                Body::LinkClick(PresentationLinkClick::new(
+                    "a.md",
+                    Uuid::parse_str(pane).unwrap(),
+                    LinkOpenMode::Overlay
+                )),
                 "{mode}"
             );
         }
@@ -3189,16 +3115,17 @@ mod tests {
             assert_eq!(
                 decode(line.as_bytes()).unwrap().body,
                 Body::LinkRefused(PresentationLinkRefusal {
-                    reason: RemoteLinkRefusal::NotOpened
+                    reason: RemoteLinkRefusal::NotOpened,
+                    click: None,
                 }),
                 "{reason}"
             );
         }
-        let click = Body::LinkClick(PresentationLinkClick {
-            raw: "a.md".to_owned(),
-            pane: Uuid::parse_str(pane).unwrap(),
-            mode: LinkOpenMode::Browser,
-        });
+        let click = Body::LinkClick(PresentationLinkClick::new(
+            "a.md",
+            Uuid::parse_str(pane).unwrap(),
+            LinkOpenMode::Browser,
+        ));
         let line = encode(&PresentationFrame {
             generation: 1,
             rev: 1,

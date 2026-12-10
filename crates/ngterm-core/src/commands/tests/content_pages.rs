@@ -57,7 +57,9 @@ impl HtmlHost for ContentHost {
     }
 
     fn check_markdown(&self, path: &str) -> Result<(), String> {
-        check(path, "markdown")
+        crate::bounded_file::checked(Path::new(path), crate::html::markdown_page::MAX_BYTES)
+            .map(|_| ())
+            .map_err(|_| format!("unreadable markdown file: {path}"))
     }
 
     fn check_text(&self, path: &str) -> Result<(), String> {

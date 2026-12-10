@@ -83,10 +83,11 @@ const STARTER_HEAD: &str = r#"# ngterm keymap — a kitty-flavored config for re
 #       names (`Makefile`); a file name beats an extension, and a selector repeated on a later
 #       line moves to that line.
 #       The command gets the file as "$AGT_PATH" plus the clicked pane's $AGT_* variables and
-#       runs from your home folder. Its text runs exactly as written, with no {AGT_X}
-#       expansion, so quote "$AGT_PATH". Only a path or file:// link the terminal detected
-#       runs it: a hyperlink a program printed (OSC 8) and the browser and reveal clicks
-#       keep their usual behavior. The failure options are the command line's. Examples:
+#       runs from your home folder; in a session attached from another host it gets a private
+#       copy of the file. Its text runs exactly as written, with no {AGT_X} expansion,
+#       so quote "$AGT_PATH". Only a path or file:// link the terminal detected runs it: a
+#       hyperlink a program printed (OSC 8) and the browser and reveal clicks keep their
+#       usual behavior. The failure options are the command line's. Examples:
 #
 #           open *.md,*.markdown  /usr/local/bin/mdview "$AGT_PATH"
 #           open *.png,*.jpg  --error-hud  xdg-open "$AGT_PATH"

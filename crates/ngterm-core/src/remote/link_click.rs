@@ -26,6 +26,7 @@ use uuid::Uuid;
 
 use super::frames::{Body, PresentationLinkClick, PresentationLinkRefusal, PresentationMode};
 use super::hub::{LEAD_REPORT_KIND, LINK_CLICK_KIND, PAGE_TEXT_KIND};
+use super::snapshot_offer::SnapshotCandidate;
 use crate::Core;
 use crate::html::HtmlSource;
 use crate::html::text_page::{self, TextLog};
@@ -36,13 +37,15 @@ use crate::pane_env::uuid_string;
 use crate::persist::settings::LinkOpenMode;
 
 /// A path clicked in a pane attached from another machine (upstream's `RemoteLinkClick`). `pane` is this machine's
-/// identity of the clicked pane, not the origin's.
+/// identity of the clicked pane, not the origin's. `owner` is the clicked terminal when the click may run an `open`
+/// rule here (a plain click on a detected link), whose context the rule runs with ([`super::opener_clicks`]).
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct RemoteLinkClick {
     pub raw: String,
     pub session: Uuid,
     pub pane: Option<Uuid>,
     pub mode: LinkOpenMode,
+    pub owner: Option<crate::keymap::SurfaceOwner>,
 }
 
 /// Why a path clicked in a pane attached from another machine was not opened (upstream's `RemoteLinkRefusal`). It
@@ -63,10 +66,12 @@ pub enum RemoteLinkRefusal {
     NotOpened,
     /// The port forward that a loopback link clicked here needs to its host did not come up. Never sent.
     ForwardFailed,
+    /// The file an `open` rule was offered could not be copied here. Never sent.
+    SnapshotFailed,
 }
 
 impl RemoteLinkRefusal {
-    pub const ALL: [Self; 9] = [
+    pub const ALL: [Self; 10] = [
         Self::RevealIntent,
         Self::NotPresenter,
         Self::OriginTooOld,
@@ -76,6 +81,7 @@ impl RemoteLinkRefusal {
         Self::NotAPage,
         Self::NotOpened,
         Self::ForwardFailed,
+        Self::SnapshotFailed,
     ];
 
     /// The wire value.
@@ -91,6 +97,7 @@ impl RemoteLinkRefusal {
             Self::NotAPage => "notAPage",
             Self::NotOpened => "notOpened",
             Self::ForwardFailed => "forwardFailed",
+            Self::SnapshotFailed => "snapshotFailed",
         }
     }
 
@@ -112,6 +119,7 @@ impl RemoteLinkRefusal {
             Self::NotAPage => format!("{host} cannot show this file as a page"),
             Self::NotOpened => format!("{host} could not open the file here"),
             Self::ForwardFailed => format!("the port forward to {host} failed"),
+            Self::SnapshotFailed => format!("the file from {host} could not be copied here"),
         }
     }
 }
@@ -138,11 +146,21 @@ impl Core {
         }
     }
 
+    /// A click an `open` rule may take is booked and goes even where a page would be hidden, asking for the snapshot
+    /// alone, since a rule shows nothing over the session ([`super::opener_clicks`]).
     fn send_remote_link_click(&mut self, click: &RemoteLinkClick) -> Result<(), RemoteLinkRefusal> {
         let supported = self.origin_link_speaks(click.session, LINK_CLICK_KIND);
         let hidden = self.remote_link_page_hidden(click.session);
         let takes_leads = self.origin_link_speaks(click.session, LEAD_REPORT_KIND);
-        let frame = self.link_click_request(click, supported, hidden, takes_leads)?;
+        let snapshots = self.may_book_opener_click(click);
+        let mut frame = self.link_click_request(click, supported, hidden && !snapshots, takes_leads)?;
+        if let Some((booked, openers)) = self.book_opener_click(click) {
+            frame.click = Some(booked);
+            frame.openers = Some(openers);
+            frame.snapshot_only = hidden.then_some(true);
+        } else if hidden {
+            return Err(RemoteLinkRefusal::Hidden);
+        }
         self.answer_origin(click.session, Body::LinkClick(frame));
         Ok(())
     }
@@ -186,11 +204,7 @@ impl Core {
                     .or_else(|| presentation.binding.remote_pane(local))
             })
             .ok_or(RemoteLinkRefusal::PaneNotAttached)?;
-        Ok(PresentationLinkClick {
-            raw: click.raw.clone(),
-            pane,
-            mode: click.mode,
-        })
+        Ok(PresentationLinkClick::new(click.raw.clone(), pane, click.mode))
     }
 
     /// Reports a click that was not carried out with a panel that hides itself, as a failed attach does, or with the
@@ -278,7 +292,10 @@ impl Core {
     /// refusal to that viewer.
     pub(super) fn receive_forwarded_click(&mut self, session: Uuid, from: i64, click: &PresentationLinkClick) {
         if let Err(reason) = self.open_forwarded_click(session, from, click) {
-            let refusal = Body::LinkRefused(PresentationLinkRefusal { reason });
+            let refusal = Body::LinkRefused(PresentationLinkRefusal {
+                reason,
+                click: click.click,
+            });
             self.remote.hub.send_to_owner(refusal, from);
         }
     }
@@ -307,6 +324,16 @@ impl Core {
             .is_some_and(|file| !file.try_exists().is_ok_and(|found| found))
         {
             return Err(RemoteLinkRefusal::NotFound);
+        }
+        let selectors = self.snapshot_selectors(click, from);
+        if let Some(id) = click.click
+            && let Some(candidate) = SnapshotCandidate::find(&route, &selectors)
+        {
+            self.offer_snapshot(candidate, id, from);
+            return Ok(());
+        }
+        if click.snapshot_only == Some(true) {
+            return Err(RemoteLinkRefusal::Hidden);
         }
         let path = |path: std::path::PathBuf| path.to_string_lossy().into_owned();
         // a viewer without live text pages is handed the plain page it can show

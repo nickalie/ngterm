@@ -299,6 +299,9 @@ pub const STATUS_CHECKMARK_KIND: &str = "status.checkmark";
 /// A viewer forwards a path clicked in an attached pane for the origin to open, and takes the refusal that answers
 /// one (upstream's `linkClickKind`; [`super::link_click`]). A viewer lists it only with the page kinds.
 pub const LINK_CLICK_KIND: &str = "link.click";
+/// Snapshots (upstream's `linkSnapshotKind`): a forwarded click carrying an id and `open` selectors may be answered with
+/// the file in place of a page.
+pub const LINK_SNAPSHOT_KIND: &str = "link.snapshot";
 
 /// A presenter attaches the page companions a headless origin creates under the session it presents
 /// ([`super::frames::Body::CompanionPage`]). This build's addition, listed with the page kinds.
@@ -332,7 +335,7 @@ pub const OFFER_ID_KIND: &str = "offer.id";
 /// viewer ([`PresentationHub::send_to_owner`]) is refused when its kind is listed here but missing from that viewer's
 /// hello, so an older viewer leaves that work on the origin. Published state ([`PresentationHub::publish`])
 /// goes to every viewer whatever its hello listed, as upstream's; this build's [`OPT_IN_KINDS`] are the exception.
-pub const SUPPORTED_KINDS: [&str; 44] = [
+pub const SUPPORTED_KINDS: [&str; 45] = [
     "status",
     "hud",
     "notify",
@@ -351,6 +354,7 @@ pub const SUPPORTED_KINDS: [&str; 44] = [
     STATUS_SHAPES_KIND,
     STATUS_CHECKMARK_KIND,
     LINK_CLICK_KIND,
+    LINK_SNAPSHOT_KIND,
     PENDING_SNAPSHOT_KIND,
     JOB_TOKEN_KIND,
     super::page_tunnel::TUNNEL_KIND,
@@ -2052,6 +2056,7 @@ mod tests {
                 "status.shapes",
                 "status.checkmark",
                 "link.click",
+                "link.snapshot",
                 "pending.snapshot",
                 "job.token",
                 "page.tunnel",
@@ -2485,11 +2490,11 @@ mod tests {
                 reason: Some(PresentationClearReason::Manual),
                 pane: None,
             }),
-            Body::LinkClick(PresentationLinkClick {
-                raw: "a.md".to_owned(),
-                pane: RIGHT,
-                mode: crate::persist::settings::LinkOpenMode::Overlay,
-            }),
+            Body::LinkClick(PresentationLinkClick::new(
+                "a.md",
+                RIGHT,
+                crate::persist::settings::LinkOpenMode::Overlay,
+            )),
         ];
         let mut expected = Vec::new();
         for body in bodies {

@@ -36,6 +36,21 @@ pub fn read(path: &Path, maximum: usize) -> Result<Vec<u8>, Failure> {
     Ok(bytes)
 }
 
+/// The first `count` bytes of the regular file at `path`, whatever its length now (upstream's `BoundedFile.readPrefix`);
+/// `None` when it holds fewer.
+///
+/// # Errors
+///
+/// [`Failure::Unreadable`] for what [`opened`] refuses or a read that fails.
+pub fn read_prefix(path: &Path, count: u64) -> Result<Option<Vec<u8>>, Failure> {
+    let (file, _) = opened(path)?;
+    let mut bytes = Vec::with_capacity(usize::try_from(count).map_err(|_| Failure::TooLarge)?);
+    file.take(count)
+        .read_to_end(&mut bytes)
+        .map_err(|_| Failure::Unreadable)?;
+    Ok((bytes.len() as u64 == count).then_some(bytes))
+}
+
 /// `path` opened and judged without reading (upstream's `BoundedFile.check`): the open file and its size.
 ///
 /// # Errors
@@ -245,6 +260,18 @@ mod tests {
         assert_eq!(read(&path, 2), Err(Failure::TooLarge));
         assert_eq!(read(&dir.path().join("missing"), 3), Err(Failure::Unreadable));
         assert_eq!(read(dir.path(), 3), Err(Failure::Unreadable), "a folder");
+    }
+
+    /// Upstream's `readPrefix` cases: the offered prefix of a file that grew, none of one that shrank.
+    #[test]
+    fn a_prefix_reads_its_bytes_whatever_follows_and_none_of_a_shorter_file() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("a.log");
+        std::fs::write(&path, "abcdef").unwrap();
+        assert_eq!(read_prefix(&path, 3), Ok(Some(b"abc".to_vec())));
+        assert_eq!(read_prefix(&path, 6), Ok(Some(b"abcdef".to_vec())));
+        assert_eq!(read_prefix(&path, 7), Ok(None));
+        assert_eq!(read_prefix(dir.path(), 1), Err(Failure::Unreadable), "a folder");
     }
 
     /// A FIFO is refused without waiting for a writer.

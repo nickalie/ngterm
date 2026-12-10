@@ -38,7 +38,7 @@ fn origin() -> (Origin, Files) {
 }
 
 /// [`origin`] with a presenter whose hello lists `kinds`.
-fn origin_listing(kinds: &[&str]) -> (Origin, Files) {
+pub(super) fn origin_listing(kinds: &[&str]) -> (Origin, Files) {
     let files = Files::new();
     std::fs::create_dir_all(files.root.join("src")).unwrap();
     std::fs::write(files.root.join("src/main.py"), "print(1)\n").unwrap();
@@ -57,7 +57,7 @@ fn origin_listing(kinds: &[&str]) -> (Origin, Files) {
     (origin, files)
 }
 
-fn identities(origin: &Origin) -> (Uuid, Uuid) {
+pub(super) fn identities(origin: &Origin) -> (Uuid, Uuid) {
     let session = origin.live.fixture.store().session(origin.session()).unwrap();
     (session.pane_identity, session.split_pane_identity.unwrap())
 }
@@ -416,6 +416,7 @@ fn forward(viewer: &mut Viewer, raw: &str, pane: Option<Uuid>, reveal: bool) {
         session: viewer.session,
         pane,
         mode: LinkOpenMode::Overlay75,
+        owner: None,
     };
     viewer.fixture.core.forward_remote_link_click(&click, reveal);
     viewer.fixture.core.commit();
@@ -670,6 +671,7 @@ fn a_local_session_has_nothing_to_forward() {
         session,
         pane: None,
         mode: LinkOpenMode::Overlay,
+        owner: None,
     };
     assert_eq!(
         fixture.core.link_click_request(&click, true, false, false),

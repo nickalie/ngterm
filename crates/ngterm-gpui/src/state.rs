@@ -385,6 +385,14 @@ impl AppState {
         // and the pages their origins hand over fetch through helpers of their own
         self.core
             .set_page_helper_launcher(std::rc::Rc::new(PageHelperProcess::new(poster.clone())));
+        // copies an `open` rule ran on in an earlier run are past their use once their retention ends
+        let staging = self.core.opener_staging();
+        let swept = std::thread::Builder::new()
+            .name("ngterm.opener-sweep".to_owned())
+            .spawn(move || staging.sweep());
+        if let Err(error) = swept {
+            tracing::warn!(%error, "the open rules' copies were not swept");
+        }
         self.poster = poster;
         self.settle();
     }

@@ -200,11 +200,14 @@ impl AppState {
         if candidates.is_empty() {
             let route = link_policy::route(raw, mode, origin);
             if let Route::ForwardRemote { raw, session } = route {
+                // only a plain click on a detected link may run an `open` rule on the origin's file
+                let ruled = clicked.source == ClickSource::Detected && intent == ClickIntent::Normal;
                 let click = ngterm_core::remote::link_click::RemoteLinkClick {
                     raw,
                     session,
                     pane: clicked.pane,
                     mode,
+                    owner: clicked.owner.filter(|_| ruled),
                 };
                 self.core.forward_remote_link_click(&click, reveal);
                 self.settle();

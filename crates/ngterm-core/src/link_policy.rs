@@ -441,6 +441,81 @@ fn forwards_remotely(raw: &str) -> bool {
         || raw.get(..5).is_some_and(|scheme| scheme.eq_ignore_ascii_case("file:"))
 }
 
+/// The file names a link clicked in a remote pane may resolve to on its origin (upstream's `candidateNames`): the last
+/// component of the literal path and of each shorter spelling [`locations()`] would try, each also with a `:line` or
+/// `:line:column` suffix split off. Empty for a link naming no file. The origin's resolution picks one of them, which is
+/// what a viewer checks a returned snapshot's name against. A `\` also ends a component, as the origin may run Windows.
+#[must_use]
+pub fn candidate_names(raw: &str) -> Vec<String> {
+    if !forwards_remotely(raw) {
+        return Vec::new();
+    }
+    let path = if raw.get(..5).is_some_and(|scheme| scheme.eq_ignore_ascii_case("file:")) {
+        match Link::parse(raw).and_then(|link| percent_decode(link.path)) {
+            Some(path) => path,
+            None => return Vec::new(),
+        }
+    } else {
+        raw.to_owned()
+    };
+    let mut names: Vec<String> = Vec::new();
+    let mut add = |spelling: &str| {
+        let slash = spelling.rsplit('/').next().unwrap_or(spelling);
+        let either = slash.rsplit('\\').next().unwrap_or(slash);
+        for name in [slash, either] {
+            if !name.is_empty() && name != "." && name != ".." && !names.iter().any(|known| known == name) {
+                names.push(name.to_owned());
+            }
+        }
+    };
+    for spelling in std::iter::once(path.as_str()).chain(locations::trimmed_spellings(&path)) {
+        add(spelling);
+        if let Some(bare) = without_line_suffix(spelling) {
+            add(bare);
+        }
+    }
+    names
+}
+
+/// `spelling` without a trailing `:line` or `:line:column`, `None` when it has none or nothing would remain.
+fn without_line_suffix(spelling: &str) -> Option<&str> {
+    let number = |part: &str| !part.is_empty() && part.bytes().all(|byte| byte.is_ascii_digit());
+    let (rest, last) = spelling.rsplit_once(':')?;
+    if !number(last) {
+        return None;
+    }
+    let base = match rest.rsplit_once(':') {
+        Some((before, line)) if number(line) && !before.is_empty() => before,
+        _ => rest,
+    };
+    (!base.is_empty()).then_some(base)
+}
+
+/// The byte cap of the page a file named `name` opens as, `None` for a file no page shows (upstream's `previewBytes`);
+/// it also caps a remote snapshot. The kinds are judged as [`local_path`] judges a clicked file.
+#[must_use]
+pub fn preview_bytes(name: &str) -> Option<usize> {
+    if name.contains(['/', '\\']) {
+        return None;
+    }
+    let extension = std::path::Path::new(name)
+        .extension()
+        .and_then(|value| value.to_str())
+        .unwrap_or_default()
+        .to_ascii_lowercase();
+    if IMAGE_EXTENSIONS.contains(&extension.as_str()) {
+        Some(crate::html::image_page::MAX_BYTES)
+    } else if MARKDOWN_EXTENSIONS.contains(&extension.as_str()) {
+        Some(crate::html::markdown_page::MAX_BYTES)
+    } else if crate::html::document_page::EXTENSIONS.contains(&extension.as_str()) {
+        Some(crate::html::document_page::MAX_BYTES)
+    } else if crate::html::text_page::is_eligible(name) {
+        Some(crate::html::text_page::MAX_BYTES)
+    } else {
+        None
+    }
+}
+
 /// Whether `raw` is an absolute path of the other OS only: a POSIX path on Windows, or a drive path elsewhere. The
 /// origin does not resolve it to a file here: on Windows a POSIX path is relative to the current drive.
 pub(crate) fn names_foreign_absolute_path(raw: &str) -> bool {
@@ -1595,6 +1670,58 @@ mod tests {
         let path = PathBuf::from(crate::html::os_path("/tmp/local document.md"));
         let url = url::Url::from_file_path(&path).unwrap();
         assert_eq!(disposition_of(url.as_str()), LinkDisposition::Markdown(path));
+    }
+
+    /// Upstream's `candidateNamesAreTheBasenamesEverySpellingCouldResolveTo`; a bare name goes too, as this build
+    /// forwards it, and a Windows origin's path ends its last component at a `\\`.
+    #[test]
+    fn candidate_names_are_the_basenames_every_spelling_could_resolve_to() {
+        for (raw, names) in [
+            ("/srv/app/notes.md", vec!["notes.md"]),
+            ("src/Makefile:3", vec!["Makefile:3", "Makefile"]),
+            ("./main.go:12:4", vec!["main.go:12:4", "main.go"]),
+            ("~/docs/readme.md.", vec!["readme.md.", "readme.md"]),
+            ("file:///srv/a%20b.md", vec!["a b.md"]),
+            ("file://buildbox/srv/x.png", vec!["x.png"]),
+            ("https://example.com/x.md", vec![]),
+            ("notes.md", vec!["notes.md"]),
+            ("/srv/app/", vec![]),
+            ("C:\\work\\a.md", vec!["C:\\work\\a.md", "a.md"]),
+        ] {
+            assert_eq!(candidate_names(raw), names, "{raw}");
+        }
+    }
+
+    /// Upstream's `aCandidateNamePicksTheRuleTheResolvedFileWouldTake`.
+    #[test]
+    fn a_candidate_name_picks_the_rule_the_resolved_file_would_take() {
+        let (keymap, diagnostics) = crate::keymap::parse_keymap(
+            "open *.swift view-swift\nopen file.swift view-one\nopen Makefile view-make\n",
+            &crate::keymap::ShippedDefaults::upstream(),
+        );
+        assert!(diagnostics.is_empty(), "{diagnostics:?}");
+        let pick = |raw: &str| {
+            candidate_names(raw)
+                .iter()
+                .find_map(|name| keymap.opener_for_file(name))
+                .map(|rule| rule.command.command.clone())
+        };
+        assert_eq!(pick("src/Makefile:3").as_deref(), Some("view-make"));
+        assert_eq!(pick("src/file.swift:3").as_deref(), Some("view-one"));
+        assert_eq!(pick("src/other.swift").as_deref(), Some("view-swift"));
+        assert_eq!(pick("src/other.txt"), None);
+    }
+
+    /// Upstream's `previewBytesIsTheCapOfThePageAFileNameWouldOpen`.
+    #[test]
+    fn preview_bytes_is_the_cap_of_the_page_a_file_name_would_open() {
+        assert_eq!(preview_bytes("shot.PNG"), Some(crate::html::image_page::MAX_BYTES));
+        assert_eq!(preview_bytes("notes.md"), Some(crate::html::markdown_page::MAX_BYTES));
+        assert_eq!(preview_bytes("page.html"), Some(crate::html::document_page::MAX_BYTES));
+        assert_eq!(preview_bytes("main.go"), Some(crate::html::text_page::MAX_BYTES));
+        assert_eq!(preview_bytes("Makefile"), Some(crate::html::text_page::MAX_BYTES));
+        assert_eq!(preview_bytes("archive.zip"), None);
+        assert_eq!(preview_bytes("a/b.md"), None);
     }
 
     /// Upstream's `openerFileTakesOnlyAPlainClickOnADetectedLinkToAPreviewRoute`.

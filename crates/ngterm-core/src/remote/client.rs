@@ -23,9 +23,10 @@ use super::frames::{
     PresentationSound, PresentationStatus,
 };
 use super::hub::{
-    AGENT_KIND, COMPANION_PAGE_KIND, HELD_KINDS, LEAD_REPORT_KIND, LINK_CLICK_KIND, NO_OVERLAYS_KIND, OFFER_ID_KIND,
-    OPT_IN_KINDS, PAGE_CONTENT_KIND, PAGE_DETACHED_KIND, PAGE_DOCUMENT_KIND, PAGE_EXPAND_KIND, PAGE_FILES_KIND,
-    PAGE_KINDS, PAGE_LINKS_KIND, PAGE_TEXT_KIND, PANE_INPUT_KIND, PICK_KINDS, SUPPORTED_KINDS,
+    AGENT_KIND, COMPANION_PAGE_KIND, HELD_KINDS, LEAD_REPORT_KIND, LINK_CLICK_KIND, LINK_SNAPSHOT_KIND,
+    NO_OVERLAYS_KIND, OFFER_ID_KIND, OPT_IN_KINDS, PAGE_CONTENT_KIND, PAGE_DETACHED_KIND, PAGE_DOCUMENT_KIND,
+    PAGE_EXPAND_KIND, PAGE_FILES_KIND, PAGE_KINDS, PAGE_LINKS_KIND, PAGE_TEXT_KIND, PANE_INPUT_KIND, PICK_KINDS,
+    SUPPORTED_KINDS,
 };
 use super::peer::RemotePeer;
 use super::peer::agterm::PAGE_FORWARD_KIND;
@@ -43,7 +44,7 @@ pub const PAGES_UNSUPPORTED: &str = "pages are not shown on this Mac";
 /// ([`PAGE_CONTENT_KIND`], [`PAGE_DOCUMENT_KIND`]), the loopback forward ([`super::page_tunnel::TUNNEL_KIND`]), a
 /// headless origin's page companions ([`COMPANION_PAGE_KIND`]) and the page detach ([`PAGE_DETACHED_KIND`]), the last
 /// three extensions of this build, forwarded clicks ([`LINK_CLICK_KIND`]), whose pages come back as handed-over ones,
-/// and a Markdown page's links ([`PAGE_LINKS_KIND`]). Upstream's hello lists them all; an origin a viewer leaves them
+/// with the snapshots that answer a click an `open` rule may take ([`LINK_SNAPSHOT_KIND`]), and a Markdown page's links ([`PAGE_LINKS_KIND`]). Upstream's hello lists them all; an origin a viewer leaves them
 /// out for hands it no page and keeps its own refusal, rather than handing over a page that is refused at once.
 /// `status.shapes` ([`super::hub::STATUS_SHAPES_KIND`]) is always listed: desktop and both mobile apps draw every shape
 /// it names. `status.checkmark` ([`super::hub::STATUS_CHECKMARK_KIND`]) is always listed too: desktop and both mobile
@@ -69,6 +70,7 @@ pub fn viewer_kinds(pages: bool) -> Vec<String> {
                         COMPANION_PAGE_KIND,
                         PAGE_DETACHED_KIND,
                         LINK_CLICK_KIND,
+                        LINK_SNAPSHOT_KIND,
                         PAGE_LINKS_KIND,
                         PAGE_TEXT_KIND,
                         PAGE_FILES_KIND,
@@ -153,8 +155,11 @@ pub enum ClientEffect {
     PageCommand(PresentationPageCommand),
     /// Attaches a page companion the origin created under the session.
     CompanionPage(PresentationCompanion),
-    /// The origin refused a click this machine forwarded ([`super::link_click`]).
-    LinkRefused(super::link_click::RemoteLinkRefusal),
+    /// The origin refused a click this machine forwarded ([`super::link_click`]), naming that click when it carried an
+    /// id.
+    LinkRefused(super::link_click::RemoteLinkRefusal, Option<Uuid>),
+    /// The origin offers the file a forwarded click resolved to, for an `open` rule here ([`LINK_SNAPSHOT_KIND`]).
+    LinkSnapshot(super::frames::PresentationLinkSnapshot),
     /// The origin's respawn counts; `true` for a snapshot's, which a first attach takes as its baseline.
     Respawns(PresentationRespawns, bool),
     /// What one pane runs ([`AGENT_KIND`]), only for a client that asked for it
@@ -639,7 +644,8 @@ impl PresentationClient {
             Body::PageCommand(command) => effects.push(ClientEffect::PageCommand(command)),
             Body::Respawn(respawns) => effects.push(ClientEffect::Respawns(respawns, false)),
             Body::CompanionPage(companion) => effects.push(ClientEffect::CompanionPage(companion)),
-            Body::LinkRefused(refusal) => effects.push(ClientEffect::LinkRefused(refusal.reason)),
+            Body::LinkRefused(refusal) => effects.push(ClientEffect::LinkRefused(refusal.reason, refusal.click)),
+            Body::LinkSnapshot(snapshot) => effects.push(ClientEffect::LinkSnapshot(snapshot)),
             Body::Agent(agent) if self.opt_in.contains(&AGENT_KIND) => effects.push(ClientEffect::Agent(agent)),
             Body::PendingChunk(chunk) => self.pending.add(&chunk),
             Body::PendingCommit => match self.pending.commit() {
@@ -1026,8 +1032,10 @@ mod tests {
     /// viewer showing pages lists the kind, as only pages answer a forwarded click.
     #[test]
     fn a_forwarded_click_needs_the_origins_kind_on_a_live_link() {
-        assert!(viewer_kinds(true).iter().any(|kind| kind == LINK_CLICK_KIND));
-        assert!(!viewer_kinds(false).iter().any(|kind| kind == LINK_CLICK_KIND));
+        for kind in [LINK_CLICK_KIND, LINK_SNAPSHOT_KIND] {
+            assert!(viewer_kinds(true).iter().any(|listed| listed == kind), "{kind}");
+            assert!(!viewer_kinds(false).iter().any(|listed| listed == kind), "{kind}");
+        }
         let mut harness = Harness::started();
         assert!(!harness.client.link_speaks(LINK_CLICK_KIND), "before the hello");
         let hello = PresentationHello {
@@ -1040,13 +1048,14 @@ mod tests {
         harness.deliver(&line(
             Body::LinkRefused(super::super::frames::PresentationLinkRefusal {
                 reason: super::super::link_click::RemoteLinkRefusal::NotAPage,
+                click: None,
             }),
             7,
             1,
         ));
         assert!(harness.effects.iter().any(|effect| matches!(
             effect,
-            ClientEffect::LinkRefused(super::super::link_click::RemoteLinkRefusal::NotAPage)
+            ClientEffect::LinkRefused(super::super::link_click::RemoteLinkRefusal::NotAPage, None)
         )));
         harness.close("gone");
         assert!(!harness.client.link_speaks(LINK_CLICK_KIND), "with no link");

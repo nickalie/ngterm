@@ -331,6 +331,17 @@ impl Core {
     /// environment, with `$AGT_PATH` the file, and it starts in HOME. Emits `opener.run` once it started; why it did
     /// not start, `None` once it has.
     pub fn run_opener(&mut self, opener: &FileOpener, path: &str, owner: &SurfaceOwner) -> Option<String> {
+        self.launch_opener(opener, path, owner, None)
+    }
+
+    /// [`Self::run_opener`] on a copy of a file from `host`, which `opener.run` then names.
+    pub(crate) fn launch_opener(
+        &mut self,
+        opener: &FileOpener,
+        path: &str,
+        owner: &SurfaceOwner,
+        host: Option<&str>,
+    ) -> Option<String> {
         let clicked = self.typing_pane(None, owner).and_then(|(window, session, pane)| {
             let context = self.command_context(window, session, pane, Some(String::new()))?;
             Some((window, session, pane, context))
@@ -347,7 +358,7 @@ impl Core {
         if refusal.is_none()
             && let Some(store) = self.library_mut().store_mut(window)
         {
-            store.emit_opener_run(session, pane, path, &command.name);
+            store.emit_opener_run(session, pane, path, &command.name, host);
         }
         refusal
     }

@@ -77,6 +77,12 @@ const PAGE_CLOSED: &str = "page closed";
 /// A URL page companion loads on the other machine with no file of this one's, and its bridge is not served.
 const URL_NO_BRIDGE: &str = "a URL page has no bridge";
 const ANSWER_TOO_LARGE: &str = "answer too large for the channel";
+/// A snapshot channel's answer to anything but the one read of the offered name (upstream's `SnapshotServeStream`).
+const NOT_OFFERED: &str = "not offered";
+/// An offered file that holds fewer bytes than were offered.
+const CHANGED_SINCE_OFFERED: &str = "file changed since it was offered";
+/// What a snapshot is served as.
+const SNAPSHOT_MIME: &str = "application/octet-stream";
 const UNENCODABLE: &str = "reply could not be encoded";
 /// A log tail asked of a channel that serves no log page (upstream's `serveLog`).
 const NOT_A_LOG_PAGE: &str = "not a log page";
@@ -526,6 +532,29 @@ pub struct PageServeStream {
     workers: Mutex<Workers>,
     /// Set once the page's end is under way, by whichever side started it, so it is not ended twice.
     ending: AtomicBool,
+    /// Set for a file offered for a viewer's `open` rule: one read of it, by its offered name, and nothing else.
+    snapshot: Option<SnapshotServing>,
+}
+
+/// The file a snapshot channel serves once ([`super::snapshot_offer`]): read from the start for exactly the offered
+/// size, so a log that grew since the offer serves the offered bytes and one that shrank fails.
+#[derive(Debug)]
+pub(crate) struct SnapshotServing {
+    pub(crate) file: PathBuf,
+    pub(crate) name: String,
+    pub(crate) size: u64,
+    served: AtomicBool,
+}
+
+impl SnapshotServing {
+    pub(crate) fn new(file: PathBuf, name: String, size: u64) -> Self {
+        Self {
+            file,
+            name,
+            size,
+            served: AtomicBool::new(false),
+        }
+    }
 }
 
 impl std::fmt::Debug for PageServeStream {
@@ -607,6 +636,33 @@ impl PageServeStream {
         channel: Arc<dyn PageChannel>,
         companion: Option<CompanionPageServing>,
     ) -> std::io::Result<Arc<Self>> {
+        Self::launch(page, served, channel, companion, None)
+    }
+
+    /// A stream that serves `snapshot` once under claim `claim`, and refuses every other request (upstream's
+    /// `SnapshotServeStream`).
+    ///
+    /// # Errors
+    ///
+    /// As [`Self::start`].
+    pub(crate) fn start_snapshot(
+        claim: Uuid,
+        snapshot: SnapshotServing,
+        channel: Arc<dyn PageChannel>,
+    ) -> std::io::Result<Arc<Self>> {
+        let source = HtmlSource::Unreadable {
+            reason: NOT_OFFERED.to_owned(),
+        };
+        Self::launch(claim, ServedPage::unlinked(source), channel, None, Some(snapshot))
+    }
+
+    fn launch(
+        page: Uuid,
+        served: ServedPage,
+        channel: Arc<dyn PageChannel>,
+        companion: Option<CompanionPageServing>,
+        snapshot: Option<SnapshotServing>,
+    ) -> std::io::Result<Arc<Self>> {
         let stream = Arc::new(Self {
             page,
             companion,
@@ -619,6 +675,7 @@ impl PageServeStream {
             transfers: Mutex::new(Transfers::default()),
             workers: Mutex::new(Workers::default()),
             ending: AtomicBool::new(false),
+            snapshot,
         });
         let (files, file_jobs) = mpsc::channel();
         let (replies, reply_jobs) = mpsc::channel();
@@ -645,10 +702,16 @@ impl PageServeStream {
         Ok(stream)
     }
 
-    /// The page this channel serves.
+    /// The page this channel serves; a snapshot channel's claim.
     #[must_use]
     pub fn page(&self) -> Uuid {
         self.page
+    }
+
+    /// Whether the channel serves a file offered for a viewer's `open` rule, not a page.
+    #[must_use]
+    pub fn serves_snapshot(&self) -> bool {
+        self.snapshot.is_some()
     }
 
     fn lock_transfers(&self) -> MutexGuard<'_, Transfers> {
@@ -667,6 +730,9 @@ impl PageServeStream {
         let Ok(frame) = decode(line) else {
             return Some(self.work(Task::Fail("a malformed frame")));
         };
+        if let Some(snapshot) = &self.snapshot {
+            return self.take_snapshot(snapshot, frame);
+        }
         match frame {
             PageServeFrame::Cancel { id } => {
                 let mut transfers = self.lock_transfers();
@@ -683,6 +749,34 @@ impl PageServeStream {
                 }
                 Some(self.work(Task::Bridge { id, request }))
             }
+            PageServeFrame::Head { .. }
+            | PageServeFrame::Chunk { .. }
+            | PageServeFrame::End { .. }
+            | PageServeFrame::Failure { .. }
+            | PageServeFrame::Reply { .. }
+            | PageServeFrame::LogHead { .. }
+            | PageServeFrame::LogUnchanged { .. } => Some(self.work(Task::Fail("a frame only the origin sends"))),
+        }
+    }
+
+    /// A snapshot channel's line: the one read of the offered name goes to the file thread, every other request is
+    /// refused by id, and a frame only the origin sends ends the channel.
+    fn take_snapshot(self: &Arc<Self>, snapshot: &SnapshotServing, frame: PageServeFrame) -> Option<PageServeWork> {
+        match frame {
+            PageServeFrame::Cancel { id } => {
+                let mut transfers = self.lock_transfers();
+                if transfers.active.contains(&id) {
+                    transfers.cancelled.insert(id);
+                }
+                None
+            }
+            PageServeFrame::Resource { id, path } => {
+                if path != snapshot.name || snapshot.served.swap(true, Ordering::SeqCst) {
+                    return self.refuse_with(id, NOT_OFFERED);
+                }
+                self.queue_file(FileJob::Resource(id, path))
+            }
+            PageServeFrame::Bridge { id, .. } | PageServeFrame::LogTail { id, .. } => self.refuse_with(id, NOT_OFFERED),
             PageServeFrame::Head { .. }
             | PageServeFrame::Chunk { .. }
             | PageServeFrame::End { .. }
@@ -721,7 +815,11 @@ impl PageServeStream {
     /// Refuses request `id` as busy. A helper past the limit while the writer's queue is full is not reading what it
     /// asked for, so the page ends rather than the reader waiting or the refusals queueing without bound.
     fn refuse(self: &Arc<Self>, id: i64) -> Option<PageServeWork> {
-        let sent = encode(&failure(id, BUSY)).is_ok_and(|line| self.channel.send(without_newline(line)));
+        self.refuse_with(id, BUSY)
+    }
+
+    fn refuse_with(self: &Arc<Self>, id: i64, error: &str) -> Option<PageServeWork> {
+        let sent = encode(&failure(id, error)).is_ok_and(|line| self.channel.send(without_newline(line)));
         (!sent).then(|| self.work(Task::Fail("more requests than it reads answers to")))
     }
 
@@ -838,6 +936,10 @@ impl PageServeStream {
             self.send_waiting(&failure(id, CANCELLED));
             return;
         }
+        if let Some(snapshot) = &self.snapshot {
+            self.transfer_snapshot(id, snapshot);
+            return;
+        }
         if let Some(resource) = content(path, &self.source, self.links.as_ref()) {
             self.transfer_content(id, &resource);
             return;
@@ -877,6 +979,33 @@ impl PageServeStream {
             }
         }
         self.send_waiting(&failure(id, CANCELLED));
+    }
+
+    /// Serves the offered file (upstream's `SnapshotServeStream.transfer`): exactly its offered size from its start, as
+    /// raw bytes.
+    fn transfer_snapshot(&self, id: i64, snapshot: &SnapshotServing) {
+        let body = match crate::bounded_file::read_prefix(&snapshot.file, snapshot.size) {
+            Ok(Some(body)) => body,
+            Ok(None) => {
+                self.send_waiting(&failure(id, CHANGED_SINCE_OFFERED));
+                return;
+            }
+            Err(_) => {
+                self.send_waiting(&failure(id, UNREADABLE));
+                return;
+            }
+        };
+        if self.cancelled(id) {
+            self.send_waiting(&failure(id, CANCELLED));
+            return;
+        }
+        let head = PageServeFrame::Head {
+            id,
+            mime_type: SNAPSHOT_MIME.to_owned(),
+        };
+        if self.send_waiting(&head) {
+            self.send_chunks(id, &body);
+        }
     }
 
     /// Serves a content page's file (upstream's `contentBody`): read whole under its kind's cap through one checked
@@ -939,6 +1068,8 @@ pub(crate) struct PageServeRuntime {
     pub(super) expiries: Vec<Duration>,
     /// The page companions' attachments.
     pub(super) companions: CompanionPageRuntime,
+    /// The files offered for viewers' `open` rules.
+    pub(crate) snapshots: super::snapshot_offer::SnapshotOffers,
 }
 
 impl PageServeRuntime {
@@ -982,6 +1113,11 @@ impl Core {
         let page = frames::parse_uuid(page);
         if let Some(serving) = page.and_then(|claim| self.remote.page_serve.companions.take_claim(claim)) {
             return self.adopt_companion_page_stream(serving, channel);
+        }
+        if let Some(claim) = page
+            && let Some(serving) = self.remote.page_serve.snapshots.take_claim(claim)
+        {
+            return self.adopt_snapshot_stream(claim, serving, channel);
         }
         let served = page.and_then(|page| self.remote.page_serve.pending_claims.remove(&page));
         let (Some(page), Some(served)) = (page, served) else {
@@ -1090,8 +1226,8 @@ impl Core {
             return;
         }
         tracing::error!(reason, "ending a page whose channel misbehaved");
-        // a page companion's attachment ends alone: the page and its other viewers stay
-        if stream.companion.is_none() {
+        // a page companion's attachment and a snapshot end alone: the page and its other viewers stay
+        if stream.companion.is_none() && stream.snapshot.is_none() {
             self.end_remote_page_anywhere(stream.page);
         }
         stream.shutdown();
@@ -1102,6 +1238,11 @@ impl Core {
     /// presenter is handed it again. A claim whose reply never reached the helper closes this way too. A page
     /// companion's attachment closing ends nothing but itself.
     pub fn page_serve_closed(&mut self, stream: &Arc<PageServeStream>) {
+        if stream.snapshot.is_some() {
+            self.snapshot_stream_closed(stream);
+            stream.stop_workers();
+            return;
+        }
         if let Some(serving) = &stream.companion {
             let streams = &mut self.remote.page_serve.companions.streams;
             if streams

@@ -525,14 +525,23 @@ impl AppStore {
         self.schedule_tree_changed();
     }
 
-    /// `opener.run`: an open rule launched for a click in `pane` of `session` on `path`.
-    pub(crate) fn emit_opener_run(&mut self, session: Uuid, pane: CommandPane, path: &str, selector: &str) {
+    /// `opener.run`: an open rule launched for a click in `pane` of `session` on `path`; `host` is the origin a remote
+    /// click's copy came from.
+    pub(crate) fn emit_opener_run(
+        &mut self,
+        session: Uuid,
+        pane: CommandPane,
+        path: &str,
+        selector: &str,
+        host: Option<&str>,
+    ) {
         let Some(found) = self.session(session) else { return };
         let workspace = self.workspace_for_session(session).map(Workspace::id);
         let payload = EventPayload {
             pane: Some(pane.wire_name().to_owned()),
             path: Some(path.to_owned()),
             selector: Some(selector.to_owned()),
+            host: host.map(str::to_owned),
             ..Self::named(found)
         };
         self.emit(EventKind::OpenerRun, workspace, Some(session), payload);

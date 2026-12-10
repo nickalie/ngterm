@@ -36,7 +36,7 @@ pub use keybind::{
 };
 pub use linux::linux_defaults;
 pub use matcher::{KeybindMatcher, MatchResult};
-pub use opener::{FileOpener, OpenerSelector};
+pub use opener::{FileOpener, OpenerSelector, opener_for_file};
 pub use parse::parse_keymap;
 pub use parsed::Keymap;
 pub use project::project;

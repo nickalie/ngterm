@@ -31,6 +31,20 @@ impl OpenerSelector {
             .then(|| Self::Basename(token.to_owned()))
     }
 
+    /// Whether the selector takes a file named `name` (a basename).
+    #[must_use]
+    pub fn matches(&self, name: &str) -> bool {
+        match self {
+            Self::Basename(basename) => basename == name,
+            Self::Extension(ext) => {
+                Path::new(name)
+                    .extension()
+                    .map(|found| found.to_string_lossy().to_lowercase())
+                    == Some(ext.clone())
+            }
+        }
+    }
+
     /// The canonical spelling, an extension lowercased (`*.MD` reads `*.md`).
     #[must_use]
     pub fn text(&self) -> String {
@@ -61,14 +75,21 @@ impl Keymap {
     /// rule takes it.
     #[must_use]
     pub fn opener_for_file(&self, name: &str) -> Option<&FileOpener> {
-        let basename = OpenerSelector::Basename(name.to_owned());
-        if let Some(exact) = self.openers.iter().find(|opener| opener.selectors.contains(&basename)) {
-            return Some(exact);
-        }
-        let ext = Path::new(name).extension()?.to_string_lossy().to_lowercase();
-        let selector = OpenerSelector::Extension(ext);
-        self.openers.iter().find(|opener| opener.selectors.contains(&selector))
+        opener_for_file(&self.openers, name)
     }
+}
+
+/// The rule of `openers` for a file named `name` (a basename): a basename selector before an extension one; `None`
+/// when no rule takes it.
+#[must_use]
+pub fn opener_for_file<'a>(openers: &'a [FileOpener], name: &str) -> Option<&'a FileOpener> {
+    let basename = OpenerSelector::Basename(name.to_owned());
+    if let Some(exact) = openers.iter().find(|opener| opener.selectors.contains(&basename)) {
+        return Some(exact);
+    }
+    let ext = Path::new(name).extension()?.to_string_lossy().to_lowercase();
+    let selector = OpenerSelector::Extension(ext);
+    openers.iter().find(|opener| opener.selectors.contains(&selector))
 }
 
 /// The selectors of an `open` line's first word, or the diagnostic that skips the line.
