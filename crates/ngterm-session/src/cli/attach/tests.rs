@@ -3,6 +3,7 @@ use crate::attach_tty::input::Answer;
 use crate::client::Delegated;
 use crate::protocol::{DelegatedReply, DelegatedRequest, GridSize};
 use crate::server::replies::DELEGATION_WAIT;
+use std::sync::atomic::{AtomicBool, Ordering};
 
 #[test]
 fn a_native_probe_answer_keeps_its_framing_before_support_is_known() {
@@ -133,6 +134,39 @@ fn the_budget_holds_the_reader_back_until_output_is_written_and_tells_it_of_the_
     budget.give(OUTPUT_BUDGET + 1);
     assert!(received.recv_timeout(Duration::from_secs(10)).is_ok());
     let _ = reader.join();
+}
+
+/// A terminal that reads slowly but steadily frees the budget over and over, yet the reader it holds back is told of
+/// its stall at each [`GONE_POLL`], across its takes.
+#[test]
+fn a_budget_freed_steadily_but_never_enough_still_tells_the_reader_of_its_stall() {
+    const TAKEN: usize = 1000;
+    let budget = Arc::new(Budget::default());
+    budget.take(OUTPUT_BUDGET + 1, || panic!("a budget with room stalled"));
+    let (stall, stalled) = mpsc::channel();
+    let done = Arc::new(AtomicBool::new(false));
+    let reading = Arc::clone(&budget);
+    let finished = Arc::clone(&done);
+    let reader = thread::spawn(move || {
+        while !finished.load(Ordering::Relaxed) {
+            reading.take(TAKEN, || {
+                let _ = stall.send(());
+            });
+        }
+    });
+    let started = Instant::now();
+    let mut told = false;
+    while !told && started.elapsed() < GONE_POLL * 20 {
+        budget.give(TAKEN / 10);
+        told = stalled.recv_timeout(Duration::from_millis(20)).is_ok();
+    }
+    done.store(true, Ordering::Relaxed);
+    budget.give(OUTPUT_BUDGET + TAKEN);
+    let _ = reader.join();
+    assert!(
+        told,
+        "a reader held back by a steady trickle was never told of its stall"
+    );
 }
 
 /// The attach loop's input and relay at injected instants, driven as the loop drives them: an event, then what is
@@ -722,6 +756,29 @@ fn the_ending_gives_the_exit_status_once_read_else_the_session_gone() {
     ending.exited(&ExitStatus::Exited { code: 7, signal: None });
     assert_eq!(output.end(), Some(end), "a later end moved the close deadline");
     assert_eq!(ending.outcome(), Outcome::ok(7));
+}
+
+/// A reattach refused as gone sets the close deadline; any other failure is the outcome as it is.
+#[test]
+fn a_reattach_refused_as_gone_ends_the_session() {
+    let output = Output::new(|_| Ok(()));
+    let ending = Ending {
+        output: output.clone(),
+        code: OnceLock::new(),
+        name: "x".to_owned(),
+    };
+    let lost = Outcome::failed("lost the connection".to_owned());
+    assert_eq!(ending.reattach_failed(lost.clone()), lost);
+    assert_eq!(output.end(), None, "a lost connection set the close deadline");
+    let refused = Instant::now();
+    assert_eq!(ending.reattach_failed(gone("x")), gone("x"));
+    assert!(output.end().is_some_and(|end| end >= refused + CLOSE_BUDGET));
+    let _ = ending.code.set(3);
+    assert_eq!(
+        ending.reattach_failed(gone("x")),
+        Outcome::ok(3),
+        "the exit status read is the outcome"
+    );
 }
 
 #[test]

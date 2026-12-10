@@ -18,8 +18,8 @@
 //! at once, and the reset given the rest. A termination signal (`SIGHUP`, `SIGINT`, `SIGTERM`; Unix) flushes, restores
 //! at once and gives the reset [`INTERRUPT_BUDGET`], then ends the process by the signal: whoever sent it may have
 //! stopped reading the terminal. On Windows the console has no output queue to look at or flush: the deadlines bound
-//! the writes, the console's output keeps processing VT sequences until the reset is written, and a console's close
-//! ends the process itself.
+//! the writes, the console's output keeps processing VT sequences until the reset is written or the close deadline
+//! passes, and a console's close ends the process itself.
 //!
 //! herdr: `src/client/terminal_setup.rs` (raw mode, the Windows console's VT input and its restore),
 //! `src/client/input/windows_vti.rs` (`console_input_handle`, `windows_console_input_items`: console input records

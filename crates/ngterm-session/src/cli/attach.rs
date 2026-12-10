@@ -383,6 +383,15 @@ impl Ending {
         self.output.writes_end().is_some_and(|end| now >= end)
     }
 
+    /// What a reattach that failed with `outcome` ends with: a session found gone ended, as at its exit.
+    fn reattach_failed(&self, outcome: Outcome) -> Outcome {
+        if outcome != gone(&self.name) {
+            return outcome;
+        }
+        self.arm();
+        self.outcome()
+    }
+
     /// The attach's outcome: the exit status once read, else the session gone.
     fn outcome(&self) -> Outcome {
         self.code
@@ -413,35 +422,53 @@ impl From<TtyEvent> for Event {
 /// The output bytes on their way from the server's reader to the outer terminal ([`OUTPUT_BUDGET`]).
 #[derive(Debug, Default)]
 struct Budget {
-    used: Mutex<usize>,
+    state: Mutex<Spent>,
     freed: Condvar,
 }
 
+#[derive(Debug, Default)]
+struct Spent {
+    used: usize,
+    /// When the reader, held back since an earlier take, is next stalled; `None` while the budget has room.
+    poll: Option<Instant>,
+}
+
 impl Budget {
-    /// Takes `bytes` once the budget has room; `stalled` runs at each [`GONE_POLL`] of the wait.
+    /// Takes `bytes` once the budget has room; `stalled` runs at each [`GONE_POLL`] of the time the budget holds the
+    /// reader back, over the takes that each wait part of it, however much is freed meanwhile.
     fn take(&self, bytes: usize, mut stalled: impl FnMut()) {
-        let mut used = self.used.lock().unwrap_or_else(PoisonError::into_inner);
-        while bytes > 0 && *used > OUTPUT_BUDGET {
-            let (next, waited) = self
-                .freed
-                .wait_timeout(used, GONE_POLL)
-                .unwrap_or_else(PoisonError::into_inner);
-            used = next;
-            if waited.timed_out() {
-                drop(used);
-                stalled();
-                used = self.used.lock().unwrap_or_else(PoisonError::into_inner);
-            }
+        let mut held = self.state.lock().unwrap_or_else(PoisonError::into_inner);
+        if bytes == 0 {
+            return;
         }
-        *used += bytes;
+        if held.used <= OUTPUT_BUDGET {
+            held.poll = None;
+        }
+        while held.used > OUTPUT_BUDGET {
+            let now = Instant::now();
+            let poll = *held.poll.get_or_insert(now + GONE_POLL);
+            if now >= poll {
+                held.poll = Some(now + GONE_POLL);
+                drop(held);
+                stalled();
+                held = self.state.lock().unwrap_or_else(PoisonError::into_inner);
+                continue;
+            }
+            held = self
+                .freed
+                .wait_timeout(held, poll - now)
+                .unwrap_or_else(PoisonError::into_inner)
+                .0;
+        }
+        held.used += bytes;
     }
 
     fn give(&self, bytes: usize) {
         if bytes == 0 {
             return;
         }
-        let mut used = self.used.lock().unwrap_or_else(PoisonError::into_inner);
-        *used = used.saturating_sub(bytes);
+        let mut held = self.state.lock().unwrap_or_else(PoisonError::into_inner);
+        held.used = held.used.saturating_sub(bytes);
         self.freed.notify_all();
     }
 }
@@ -576,6 +603,7 @@ impl<'a> Loop<'a> {
                 budget: Arc::clone(&self.budget),
                 ending: Arc::clone(&self.ending),
                 directory: self.session.directory.clone(),
+                name: attachment.name,
             },
         );
     }
@@ -753,7 +781,6 @@ impl<'a> Loop<'a> {
     /// Attaches again to the session after its connection ended (module docs); a session found gone ended, as at its
     /// exit.
     fn reattach(&mut self) -> Result<(), Outcome> {
-        let name = self.session.name.clone();
         let attachment = attach_again(&self.session.directory, || {
             Some(AttachRequest {
                 name: self.session.name.clone(),
@@ -767,13 +794,7 @@ impl<'a> Loop<'a> {
                 metadata: self.relay.attach_metadata(),
             })
         })
-        .map_err(|outcome| {
-            if outcome != gone(&name) {
-                return outcome;
-            }
-            self.ending.arm();
-            self.ending.outcome()
-        })?;
+        .map_err(|outcome| self.ending.reattach_failed(outcome))?;
         if let Some(attachment) = attachment {
             self.relay.reattached();
             drop_lazy_pastes(&mut self.waiting);
@@ -914,6 +935,8 @@ struct Connection {
     ending: Arc<Ending>,
     /// The server's directory, asked whether the session is gone while the budget holds the reader back.
     directory: PathBuf,
+    /// The name the session was attached under, which the server lists it by.
+    name: String,
 }
 
 /// Reads `reader`'s stream on a thread of its own, into the loop's events, within the output budget. The session's
@@ -926,6 +949,7 @@ fn spawn_reader(mut reader: AttachReader, connection: Connection) {
         budget,
         ending,
         directory,
+        name,
     } = connection;
     let spawned = thread::Builder::new().name("attach-server".to_owned()).spawn(move || {
         loop {
@@ -942,7 +966,7 @@ fn spawn_reader(mut reader: AttachReader, connection: Connection) {
                 Ok(Some(event)) if !matches!(event, AttachEvent::Exit(_) | AttachEvent::Shutdown(_))
             );
             budget.take(bytes, || {
-                if ending.output.end().is_none() && session_gone(&directory, &ending.name) {
+                if ending.output.end().is_none() && session_gone(&directory, &name) {
                     ending.arm();
                 }
             });

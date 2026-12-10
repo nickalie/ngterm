@@ -853,6 +853,23 @@ fn an_old_name_is_looked_up_only_where_a_listing_holds_it() -> TestResult {
     Ok(())
 }
 
+/// An app daemon the server holds under its old name is attached under that name, and the attachment says so: the
+/// server lists the session by it.
+#[test]
+fn an_app_daemon_held_under_its_old_name_is_attached_under_it() -> TestResult {
+    const DAEMON: &str = "ngterm-00112233445566778899aabbccddeeff";
+    const LEGACY: &str = "agterm-00112233445566778899aabbccddeeff";
+    let server = Server::start()?;
+    let client = Client::new(server.directory());
+    let created = client.attach(request(LEGACY, Some(shell())))?;
+    assert_eq!(created.name, LEGACY);
+    let attached = client.attach(request(DAEMON, None))?;
+    assert_eq!(attached.name, LEGACY);
+    attached.writer.close();
+    created.writer.close();
+    Ok(())
+}
+
 /// The library's writer pastes into the session's program and reloads its client's config: the program gets the
 /// pasted text as typed input, and the colour scheme report it subscribed to once the reply owner reloads.
 #[cfg(unix)]
