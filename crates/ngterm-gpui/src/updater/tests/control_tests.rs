@@ -2,8 +2,8 @@
 //! `ControlUpdateUITests` and `UpdateFlowTests`): a source build refuses, a check asks the release server with no alert
 //! and brings the update up only once it finds one.
 
+use ngterm_core::Dispatched;
 use ngterm_core::persist::settings::InterfaceElement;
-use ngterm_core::{Dispatched, update_host_name};
 use ngterm_proto::command::UpdateCmd;
 use ngterm_proto::{Command, Request, Response};
 
@@ -33,10 +33,12 @@ fn version(state: &Entity<AppState>, cx: &mut VisualTestContext) -> serde_json::
     response.result.expect("version answers")
 }
 
+#[cfg(target_os = "linux")]
 fn machine() -> String {
-    update_host_name(ngterm_term::pwd::local_hostname())
+    ngterm_core::update_host_name(ngterm_term::pwd::local_hostname())
 }
 
+#[cfg(target_os = "linux")]
 fn text(response: &Response) -> &str {
     assert!(response.ok, "{response:?}");
     response
