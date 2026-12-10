@@ -1,5 +1,39 @@
-//! The local time zone's offset from UTC, which the C library (or Windows) knows and std does not: `ngtermctl events`'
-//! clock, and a pasted image's name.
+//! The local time zone's offset from UTC, which the C library (or Windows) knows and std does not, and the calendar
+//! date and clock of an instant: `ngtermctl events`' clock, `ngtermctl version`'s last update check and a pasted
+//! image's name.
+
+/// The calendar date and wall clock of an instant.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct Civil {
+    pub year: i64,
+    pub month: i64,
+    pub day: i64,
+    pub hour: i64,
+    pub minute: i64,
+    pub second: i64,
+}
+
+/// The proleptic Gregorian date and clock `seconds` after 1970-01-01T00:00:00 (Howard Hinnant's `civil_from_days`).
+#[must_use]
+pub fn civil(seconds: i64) -> Civil {
+    let (days, rest) = (seconds.div_euclid(86_400), seconds.rem_euclid(86_400));
+    let z = days + 719_468;
+    let era = z.div_euclid(146_097);
+    let doe = z.rem_euclid(146_097);
+    let yoe = (doe - doe / 1460 + doe / 36_524 - doe / 146_096) / 365;
+    let doy = doe - (365 * yoe + yoe / 4 - yoe / 100);
+    let mp = (5 * doy + 2) / 153;
+    let day = doy - (153 * mp + 2) / 5 + 1;
+    let month = if mp < 10 { mp + 3 } else { mp - 9 };
+    Civil {
+        year: yoe + era * 400 + i64::from(month <= 2),
+        month,
+        day,
+        hour: rest / 3600,
+        minute: rest % 3600 / 60,
+        second: rest % 60,
+    }
+}
 
 /// The local zone's offset east of UTC at `seconds` since the epoch, 0 when the C library cannot say.
 #[cfg(unix)]
@@ -60,6 +94,24 @@ pub fn offset_at(seconds: i64) -> i64 {
 
 #[cfg(test)]
 mod tests {
+    use super::{Civil, civil};
+
+    #[test]
+    fn an_instant_reads_as_its_utc_date_and_clock() {
+        let at = |year, month, day, hour, minute, second| Civil {
+            year,
+            month,
+            day,
+            hour,
+            minute,
+            second,
+        };
+        assert_eq!(civil(0), at(1970, 1, 1, 0, 0, 0));
+        assert_eq!(civil(-1), at(1969, 12, 31, 23, 59, 59));
+        assert_eq!(civil(951_782_400), at(2000, 2, 29, 0, 0, 0));
+        assert_eq!(civil(1_796_128_154), at(2026, 12, 1, 12, 29, 14));
+    }
+
     #[test]
     fn an_offset_is_within_a_day() {
         assert!(super::offset_at(1_772_874_302).abs() < 86_400);

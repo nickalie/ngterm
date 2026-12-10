@@ -109,10 +109,49 @@ fn a_check_while_one_runs_is_refused_and_a_waiting_update_is_brought_up(cx: &mut
     }
 
     cx.update(|_, cx| cx.global_mut::<Updater>().status = Status::Ready("0.2.0".into()));
-    let focused = control_check(&state, cx);
-    assert_eq!(text(&focused), format!("update window opened on {}", machine()));
+    let quick = quick_terminal_in_front(cx);
+    for _ in 0..2 {
+        let focused = control_check(&state, cx);
+        assert_eq!(text(&focused), format!("update window opened on {}", machine()));
+    }
     assert_eq!(front(cx).expect("the waiting update is up").heading, "Update ready");
+    assert!(
+        cx.update(|_, cx| front_alert(quick, cx)).is_none(),
+        "the quick terminal draws no alerts"
+    );
+    press(cx, "Later");
+    assert_eq!(front(cx), None, "a second check brings up the same alert, not another");
     assert!(fixture.server.requests().is_empty(), "no check reached the server");
+}
+
+/// Opens a quick terminal's panel and puts it in front of the test's window.
+#[cfg(target_os = "linux")]
+fn quick_terminal_in_front(cx: &mut VisualTestContext) -> AnyWindowHandle {
+    use crate::quick::{Links, QuickView};
+    use crate::terminal::{Terminal, TerminalConfig, TerminalSpec};
+    let handle = cx.update(|_, cx| {
+        let terminal =
+            cx.new(|cx| Terminal::gated(TerminalSpec::default(), TerminalConfig::default(), Box::new(|| {}), cx));
+        cx.open_window(gpui_kit::WindowOptions::default(), |window, cx| {
+            cx.new(|cx| {
+                QuickView::new(
+                    &terminal,
+                    ngterm_core::chrome::Rgb::BLACK,
+                    Rc::new(Links::default()),
+                    crate::state::detached_poster(),
+                    window,
+                    cx,
+                )
+            })
+        })
+        .unwrap()
+    });
+    cx.update(|_, cx| {
+        handle.update(cx, |_, window, _| window.activate_window()).unwrap();
+    });
+    cx.run_until_parked();
+    assert_eq!(cx.update(|_, cx| cx.active_window()), Some(handle.into()));
+    handle.into()
 }
 
 #[gpui_kit::test]
@@ -175,6 +214,29 @@ fn a_check_with_nothing_newer_or_a_failure_answers_with_no_alert(cx: &mut TestAp
     assert_eq!(text(&current), format!("no update offered on {}", machine()));
     assert_eq!(status(cx), Status::Current);
     assert_eq!(front(cx), None, "no alert for nothing newer");
+}
+
+#[gpui_kit::test]
+#[cfg(target_os = "linux")]
+fn a_found_release_that_fails_to_verify_brings_up_the_failure(cx: &mut TestAppContext) {
+    let fixture = Fixture::new();
+    fixture.server.publish_archive(NEWER, b"not an archive");
+    let cx = host(cx);
+    let state = cx.update(|_, cx| fixture.start(false, cx));
+    let found = control_check(&state, cx);
+    assert_eq!(
+        text(&found),
+        format!(
+            "ngterm {NEWER} is available on {}; opening the update window",
+            machine()
+        )
+    );
+    cx.run_until_parked();
+    assert!(matches!(status(cx), Status::Failed(_)), "{:?}", status(cx));
+    assert_eq!(
+        front(cx).expect("the failure is brought up").heading,
+        "Update needs attention"
+    );
 }
 
 /// Upstream's `sparkleShowsScheduledUpdate(iconShown: false, …)`: with the title bar's update element hidden, an

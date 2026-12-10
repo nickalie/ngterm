@@ -1,6 +1,6 @@
 //! What a headless origin (`ngterm-headless`) refuses before dispatch, as upstream's agterm-server does: the commands
 //! that drive a window on the machine showing it (upstream's `HeadlessCommandPolicy`, `CatalogRoot.swift`), the
-//! selection and clipboard commands of a pane it does not serve (`ServerCommandPolicy.swift`), a
+//! selection and clipboard commands of a pane it does not serve and `update.check` (`ServerCommandPolicy.swift`), a
 //! `--wait` it could never end (`ServerActions+Sessions.swift`), and a GUI ask or a pick with no session to bind it to
 //! (`ServerActions+Ask.swift`, `ServerActions+Pick.swift`). Upstream's strings name `ngterm-headless` here
 //! (conformance/docs/rust-build.md > Other strings of the build's own); "a window on the Mac" reads "a window on the machine".
@@ -54,10 +54,11 @@ pub(crate) const PHYSICAL_WINDOW_COMMANDS: [Command; 35] = [
     Command::Browser(BrowserCmd::Links),
 ];
 
-/// The selection and clipboard commands of a pane, which upstream's server leaves out of `ServerCommandPolicy.served`
-/// (its "Mac selection and clipboard" group): they act on the selection and clipboard of the machine showing the pane.
-/// `session.paste.text` is refused for another reason (upstream's "needs the daemon to report bracketed paste mode"):
-/// the server cannot tell whether to frame the paste.
+/// The commands upstream's server leaves out of `ServerCommandPolicy.served`: a pane's selection and clipboard commands
+/// (its "Mac selection and clipboard" group), which act on the selection and clipboard of the machine showing the
+/// pane, and `update.check`, which drives the desktop app's own updater. `session.paste.text` is refused for another
+/// reason (upstream's "needs the daemon to report bracketed paste mode"): the server cannot tell whether to frame the
+/// paste.
 pub(crate) const UNSERVED_COMMANDS: [Command; 8] = [
     Command::Session(SessionCmd::Copy),
     Command::Session(SessionCmd::Paste),
@@ -66,7 +67,6 @@ pub(crate) const UNSERVED_COMMANDS: [Command; 8] = [
     Command::Session(SessionCmd::Search),
     Command::Session(SessionCmd::OverlayCopy),
     Command::Session(SessionCmd::OverlayText),
-    // the desktop app's own updater (upstream's "the Mac app's own updater")
     Command::Update(UpdateCmd::Check),
 ];
 

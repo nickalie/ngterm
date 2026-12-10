@@ -5,11 +5,11 @@ use std::cell::RefCell;
 use std::rc::Rc;
 
 use ngterm_proto::command::UpdateCmd;
-use ngterm_proto::{Args, Command, ControlUpdateStatus, Request, Response};
+use ngterm_proto::{Args, Command, Request, Response};
 use serde_json::json;
 
 use super::{Fixture, args, failure};
-use crate::commands::update::{BUSY, CheckAnswer, NO_FEED, UpdateHost, format_status, host_name};
+use crate::commands::update::{BUSY, CheckAnswer, NO_FEED, UpdateHost, host_name};
 use crate::dispatch::Dispatched;
 use crate::persist::settings::AppSettings;
 
@@ -190,24 +190,4 @@ fn the_machine_goes_by_its_hostname_without_the_mdns_suffix() {
     assert_eq!(host_name(Some("box.lan".to_owned())), "box.lan");
     assert_eq!(host_name(Some(String::new())), "this machine");
     assert_eq!(host_name(None), "this machine");
-}
-
-/// Upstream's `formatsTheUpdateScheduleOnVersion`.
-#[test]
-fn the_cli_line_names_the_mode_and_the_last_check_in_utc() {
-    let at = |automatic_checks, last_check| {
-        format_status(&ControlUpdateStatus {
-            automatic_checks,
-            last_check,
-        })
-    };
-    assert_eq!(
-        at(true, Some(0.0)),
-        "updates: automatic, last checked 1970-01-01T00:00:00Z"
-    );
-    assert_eq!(at(false, None), "updates: manual, never checked");
-    assert_eq!(
-        at(true, Some(1_796_128_154.9)),
-        "updates: automatic, last checked 2026-12-01T12:29:14Z"
-    );
 }

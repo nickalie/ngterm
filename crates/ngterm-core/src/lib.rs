@@ -98,9 +98,7 @@ pub use commands::process::{CorePoster, CoreTask, ProcessHost, widened_path};
 pub use commands::recent::NO_RECENT_ITEMS;
 pub use commands::relaunch::{EXIT_CAPTURE_BUDGET, EXIT_LISTING_TIMEOUT, PaneSpawn};
 pub use commands::surface::POLL_INTERVAL;
-pub use commands::update::{
-    CheckAnswer, UpdateHost, format_status as format_update_status, host_name as update_host_name,
-};
+pub use commands::update::{CheckAnswer, UpdateHost, host_name as update_host_name};
 pub use dispatch::{CommitTimers, Core, CoreConfig, CoreState, Dispatched, Resume, decode_request, settles_after};
 pub use error::{ControlError, Noun};
 pub use remote::pane_end::PaneNotice;

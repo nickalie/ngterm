@@ -146,23 +146,3 @@ fn reply(answer: CheckAnswer, host: &str) -> Result<ControlResult, ControlError>
         ))),
     }
 }
-
-/// `ngtermctl version`'s `updates:` line (upstream's `formatUpdates`): the check mode, then the last check in UTC as
-/// `ISO8601DateFormatter` writes it.
-#[must_use]
-pub fn format_status(status: &ControlUpdateStatus) -> String {
-    let mode = if status.automatic_checks { "automatic" } else { "manual" };
-    let Some(last) = status.last_check else {
-        return format!("updates: {mode}, never checked");
-    };
-    #[expect(clippy::cast_possible_truncation, reason = "a date's whole seconds fit in i64")]
-    let seconds = last.floor() as i64;
-    let (days, rest) = (seconds.div_euclid(86_400), seconds.rem_euclid(86_400));
-    let (year, month, day) = crate::paste_transfer::offer::civil_from_days(days);
-    format!(
-        "updates: {mode}, last checked {year:04}-{month:02}-{day:02}T{:02}:{:02}:{:02}Z",
-        rest / 3600,
-        rest % 3600 / 60,
-        rest % 60
-    )
-}

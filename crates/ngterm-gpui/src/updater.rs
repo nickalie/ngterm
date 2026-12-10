@@ -26,7 +26,7 @@ use ngterm_update::{
 };
 
 use crate::chrome::button::Button;
-use crate::modal::{AlertButton, AlertSpec, open_alert};
+use crate::modal::{Alert, AlertButton, AlertSpec, open_alert};
 use crate::state::{AppState, Poster, post};
 
 mod control;
@@ -352,7 +352,7 @@ fn finish_check(
     }
 }
 
-fn show_status(window: &mut Window, cx: &mut App) {
+fn show_status(window: &mut Window, cx: &mut App) -> Entity<Alert> {
     let status = cx.global::<Updater>().display_status();
     let ready = matches!(status, Status::Ready(_));
     let failed = matches!(status, Status::Failed(_));
@@ -411,7 +411,7 @@ fn show_status(window: &mut Window, cx: &mut App) {
             }
         },
         cx,
-    );
+    )
 }
 
 fn restart(window: &mut Window, cx: &mut App) {

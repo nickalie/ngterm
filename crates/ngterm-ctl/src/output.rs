@@ -248,9 +248,28 @@ fn format_version(app: &Value, installed: Option<&Value>, versions: Option<&Valu
     if let Some(updates) =
         updates.and_then(|updates| serde_json::from_value::<ControlUpdateStatus>(updates.clone()).ok())
     {
-        lines.push(ngterm_core::format_update_status(&updates));
+        lines.push(format_update_status(&updates));
     }
     lines.join("\n")
+}
+
+/// `version`'s `updates:` line (upstream's `formatUpdates`): the check mode, then the last check in UTC as
+/// `ISO8601DateFormatter` writes it.
+fn format_update_status(status: &ControlUpdateStatus) -> String {
+    let mode = if status.automatic_checks { "automatic" } else { "manual" };
+    let Some(last) = status.last_check else {
+        return format!("updates: {mode}, never checked");
+    };
+    #[expect(clippy::cast_possible_truncation, reason = "a date's whole seconds fit in i64")]
+    let ngterm_core::local_time::Civil {
+        year,
+        month,
+        day,
+        hour,
+        minute,
+        second,
+    } = ngterm_core::local_time::civil(last.floor() as i64);
+    format!("updates: {mode}, last checked {year:04}-{month:02}-{day:02}T{hour:02}:{minute:02}:{second:02}Z")
 }
 
 /// What the command itself prints, then its receipt; a refused or fenced operation prints the receipt alone, which
@@ -785,6 +804,13 @@ mod tests {
         assert_eq!(
             format_response(&manual, false),
             "0.43.0\nupdates: manual, never checked"
+        );
+        let later = ok(
+            json!({"app": {"version": "0.43.0"}, "updates": {"automaticChecks": true, "lastCheck": 1_796_128_154.9}}),
+        );
+        assert_eq!(
+            format_response(&later, false),
+            "0.43.0\nupdates: automatic, last checked 2026-12-01T12:29:14Z"
         );
     }
 

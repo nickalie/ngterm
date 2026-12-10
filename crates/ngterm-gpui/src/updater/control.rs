@@ -8,11 +8,13 @@ use std::path::{Path, PathBuf};
 use std::rc::Rc;
 use std::time::{SystemTime, UNIX_EPOCH};
 
-use gpui_kit::{App, Entity};
+use gpui_kit::{AnyWindowHandle, App, Entity};
 use ngterm_core::persist::settings::InterfaceElement;
 use ngterm_core::{CheckAnswer, UpdateHost};
 
 use super::{Origin, Status, Updater, current_installation, show_status, start_check};
+use crate::modal::Alert;
+use crate::quick::QuickView;
 use crate::state::AppState;
 
 /// What the updater and the core's host share.
@@ -23,6 +25,8 @@ pub(super) struct Shared {
     /// A control check waits for its answer.
     asked: bool,
     answer: Option<CheckAnswer>,
+    /// The status alert [`present`] last opened, with its window and the status it shows.
+    presented: Option<(AnyWindowHandle, Status, Entity<Alert>)>,
 }
 
 /// The core's way to the updater: it reads the shared state and asks for a check through the updater's queue.
@@ -45,7 +49,6 @@ impl UpdateHost for Host {
     }
 
     fn begin_check(&self) {
-        self.shared.borrow_mut().asked = true;
         let _ = self.requests.try_send(());
     }
 
@@ -110,11 +113,26 @@ pub(super) fn checked(cx: &mut App) {
     }
 }
 
-/// Brings the update's status up in the window in front, or the first one open.
+/// Brings the update's status up in the ngterm window in front, else the first one open: never in the quick terminal,
+/// which shows no alerts, and not again while that window still holds the alert of the same status.
 pub(super) fn present(cx: &mut App) {
-    let window = cx.active_window().or_else(|| cx.windows().into_iter().next());
-    if let Some(window) = window {
-        let _ = window.update(cx, |_, window, cx| show_status(window, cx));
+    let main = |handle: &AnyWindowHandle| handle.downcast::<QuickView>().is_none();
+    let Some(window) = cx
+        .active_window()
+        .filter(main)
+        .or_else(|| cx.windows().into_iter().find(main))
+    else {
+        return;
+    };
+    let status = cx.global::<Updater>().display_status();
+    let open = cx.global::<Updater>().control.borrow().presented.clone();
+    if open.is_some_and(|(shown_in, shown, alert)| {
+        shown_in == window && shown == status && crate::modal::alert_queued(window, &alert, cx)
+    }) {
+        return;
+    }
+    if let Ok(alert) = window.update(cx, |_, window, cx| show_status(window, cx)) {
+        cx.global::<Updater>().control.borrow_mut().presented = Some((window, status, alert));
     }
 }
 
@@ -132,6 +150,7 @@ pub(super) fn element_shown(cx: &App) -> bool {
 /// Serves one control check (upstream's `UpdateCheck.decide`): busy while a check, a download or an install runs, the
 /// waiting update brought up, else a check with no alert.
 fn check(cx: &mut App) {
+    cx.global::<Updater>().control.borrow_mut().asked = true;
     if let Err(reason) = current_installation(cx) {
         return answer(CheckAnswer::Failed(reason), cx);
     }
