@@ -537,6 +537,58 @@ fn a_mirror_leading_the_clicked_pane_forwards_only_to_an_origin_taking_leads() {
     }
 }
 
+/// Upstream's `aMirrorLeadingTheOriginsScratchForwardsAClickFromIt` (#1012): a click in the origin's scratch carries
+/// the origin's identity, while this machine leads that scratch under the row's own key, so a mirror leading it
+/// forwards the click and one that does not lead it refuses it.
+#[test]
+fn a_mirror_leading_the_origins_scratch_forwards_a_click_from_it() {
+    for leads in [true, false] {
+        let scratch = Uuid::new_v4();
+        let dir = tempfile::tempdir().unwrap();
+        let bodies = dir.path().join("bodies");
+        let mut viewer = viewer_built(true, |fixture| fixture.core.set_hud_body_dir(bodies));
+        viewer.connect_listing(
+            &[
+                "status",
+                "hud",
+                "layout",
+                LINK_CLICK_KIND,
+                crate::remote::hub::LEAD_REPORT_KIND,
+            ],
+            &json!({}),
+        );
+        viewer.frame(
+            json!({"kind": "layout", "layout": {"panes": [wire(viewer.origin.0), wire(viewer.origin.1)],
+            "primary": wire(viewer.origin.0), "axis": "vertical", "shown": true,
+            "scratch": wire(scratch), "scratchShown": true}}),
+        );
+        let client = viewer.session().origin_scratch_client.expect("the row's key");
+        set_lead(
+            &mut viewer.fixture.core,
+            client,
+            if leads { "leader" } else { "follower" },
+        );
+        viewer.fixture.core.commit();
+
+        forward(&mut viewer, "src/a.py:3", Some(scratch), false);
+
+        let panes: Vec<Value> = viewer
+            .sent("link.click")
+            .into_iter()
+            .map(|frame| frame["link"]["pane"].clone())
+            .collect();
+        if leads {
+            assert_eq!(panes, vec![json!(wire(scratch))]);
+        } else {
+            assert!(panes.is_empty());
+            assert_eq!(
+                hud_message(&mut viewer),
+                Some(RemoteLinkRefusal::NotPresenter.message("origin"))
+            );
+        }
+    }
+}
+
 /// Upstream's `testAClickThatCannotTravelSendsNothing` and `eachReasonAClickCannotTravelIsNamed`: a mirror, an origin without the kind, the reveal chord
 /// and a pane with no origin twin each show their reason in a panel that hides itself, and nothing is sent.
 #[test]

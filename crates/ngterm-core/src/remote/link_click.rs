@@ -176,14 +176,17 @@ impl Core {
         hidden: bool,
         origin_takes_leads: bool,
     ) -> Result<PresentationLinkClick, RemoteLinkRefusal> {
-        let leads = origin_takes_leads
-            && click
-                .pane
-                .is_some_and(|pane| self.live.leads.role(pane) == Some(crate::live::lead::LeadRole::Leader));
         let row = self
             .library()
             .store_for_session(click.session)
             .and_then(|store| store.session(click.session));
+        // this machine leads the origin's scratch under its own key, not the origin's identity the click carries
+        let lead_pane = match row {
+            Some(row) if click.pane.is_some() && click.pane == row.origin_scratch() => row.origin_scratch_client,
+            _ => click.pane,
+        };
+        let leads = origin_takes_leads
+            && lead_pane.is_some_and(|pane| self.live.leads.role(pane) == Some(crate::live::lead::LeadRole::Leader));
         let presentation = row
             .and_then(crate::model::Session::remote_presentation)
             .filter(|presentation| presentation.mode == PresentationMode::Presenter || leads)
