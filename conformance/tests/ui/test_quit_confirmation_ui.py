@@ -5,31 +5,29 @@ import json
 import os
 
 import pytest
+from agterm_conformance import clock
 from agterm_conformance.match import assert_ok, session_ids
-from agterm_conformance.plugin import Ctl, launch_options
 from agterm_conformance.ported_ahead import ported_ahead
 from agterm_conformance.wait import DEFAULT_TIMEOUT, wait_until
 
-TITLE = "Quit Ngterm?"
+TITLES = {"rust": "Quit Ngterm?", "swift-macos": "Quit Agterm?"}
 BACK_ON = "You can turn this confirmation back on in Settings ▸ General."
 UNCHECKED = "checkbox name=\"Don't ask again\" value=0"
 CHECKED = "checkbox name=\"Don't ask again\" value=1"
 
 
 @pytest.fixture
-def quitter(adapter, request):
+def quitter(adapter, launch):
+    ctl = launch()
+    (sid,) = session_ids(ctl.tree())
+    ctl.wait_mounted(sid, "left")
+    return launch, ctl
+
+
+def _alert_shown(adapter):
     if getattr(adapter, "launch_mode", None) == "uitest":
         pytest.skip("upstream quits at once under the XCUITest sentinel and shows no alert")
-    instance = adapter.launch(**launch_options(request))
-    box = {"instance": instance}
-    try:
-        ctl = Ctl(instance)
-        (sid,) = session_ids(ctl.tree())
-        ctl.wait_mounted(sid, "left")
-        box["ctl"] = ctl
-        yield adapter, box
-    finally:
-        adapter.stop(box["instance"])
+    return TITLES[adapter.name]
 
 
 def _shot(ui, name):
@@ -65,44 +63,46 @@ def _check_dont_ask_again(ui):
 
 
 def _ended(instance):
-    instance.process.wait(DEFAULT_TIMEOUT)
+    clock.wait_process(instance.process, DEFAULT_TIMEOUT)
 
 
 @pytest.mark.since("0.45.0")
-def test_quit_asks_with_an_unchecked_dont_ask_again_and_cancel_ignores_the_check(quitter, ui_for):
+def test_quit_asks_with_an_unchecked_dont_ask_again_and_cancel_ignores_the_check(adapter, quitter, ui_for):
     """The alert names what the quit closes and where the confirmation comes back on, over an unchecked check; Cancel
     with the check ticked keeps the app and the setting, and the next Quit asks again."""
-    _, box = quitter
-    instance = box["instance"]
-    ui = ui_for(box["ctl"])
+    title = _alert_shown(adapter)
+    _, ctl = quitter
+    instance = ctl.instance
+    ui = ui_for(ctl)
     _quit(ui)
     dump = _asked(ui)
     _shot(ui, "quit-alert")
-    assert TITLE in dump, dump
+    assert title in dump, dump
     assert "This closes 1 window and 1 session" in dump, dump
     assert UNCHECKED in dump, dump
 
     _check_dont_ask_again(ui)
     _shot(ui, "quit-alert-checked")
     ui.press("escape")
-    wait_until(lambda: TITLE not in ui.tree_dump(), timeout=ui.timeout)
+    wait_until(lambda: title not in ui.tree_dump(), timeout=ui.timeout)
     assert instance.process.poll() is None, "Cancel quit the app"
     assert "confirmQuit" not in _settings(instance)
 
     _quit(ui)
     assert UNCHECKED in _asked(ui), "the check does not keep its tick to the next alert"
     ui.press("escape")
-    wait_until(lambda: TITLE not in ui.tree_dump(), timeout=ui.timeout)
+    wait_until(lambda: title not in ui.tree_dump(), timeout=ui.timeout)
     assert instance.process.poll() is None
 
 
 @pytest.mark.since("0.45.0")
-def test_dont_ask_again_with_quit_stores_it_and_the_relaunch_quits_without_asking(quitter, ui_for):
+def test_dont_ask_again_with_quit_stores_it_and_the_relaunch_quits_without_asking(adapter, quitter, ui_for):
     """Quit with the check ticked ends the app and stores confirmQuit false; after a relaunch, Quit ends the app at
     once."""
-    adapter, box = quitter
-    instance = box["instance"]
-    ui = ui_for(box["ctl"])
+    _alert_shown(adapter)
+    launch, ctl = quitter
+    instance = ctl.instance
+    ui = ui_for(ctl)
     _quit(ui)
     _asked(ui)
     _check_dont_ask_again(ui)
@@ -110,8 +110,8 @@ def test_dont_ask_again_with_quit_stores_it_and_the_relaunch_quits_without_askin
     _ended(instance)
     assert _settings(instance).get("confirmQuit") is False
 
-    instance = box["instance"] = adapter.relaunch(instance)
-    ctl = Ctl(instance)
+    ctl = launch.relaunch(ctl)
+    instance = ctl.instance
     ctl.wait_mounted(session_ids(ctl.tree())[0], "left")
     ui = ui_for(ctl)
     _quit(ui)
@@ -123,8 +123,8 @@ def test_dont_ask_again_with_quit_stores_it_and_the_relaunch_quits_without_askin
 @pytest.mark.covers("window.close")
 def test_closing_the_last_window_quits_without_asking(quitter, ui_for):
     """With no window left open the app quits, and no alert waits on the user."""
-    _, box = quitter
-    instance, ctl = box["instance"], box["ctl"]
+    _, ctl = quitter
+    instance = ctl.instance
     ui_for(ctl)
     (window,) = assert_ok(ctl.request("window.list"))["windows"]
     assert_ok(ctl.request("window.close", window["id"]))
