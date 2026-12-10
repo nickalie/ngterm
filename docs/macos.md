@@ -44,6 +44,11 @@ window state queries, Reduce Motion/Transparency, network and wake retries, and 
 International layouts and neither on others, as in Ghostty, read from the current layout at each Option key. Other
 Option presses retain layout text and dead-key composition. Network/wake and accessibility changes arrive through system notifications.
 Notifications require launching a bundle and allowing notifications when macOS requests authorization.
+While the control socket is bound, the app holds a user-initiated `NSProcessInfo` activity that keeps App Nap off
+(upstream #1108): a napped app runs its threads at a low priority, so under load `ngtermctl` calls and agent hooks
+time out while the display sleeps. Idle system sleep stays allowed, and an instance refused the socket holds none.
+Linux and Windows have no counterpart: neither naps an app that serves a socket. Upstream's `ApplePersistenceIgnoreState`
+fix (`f091d745`) has no cause here: GPUI restores no AppKit window state, and the launch opens its windows itself.
 
 WKWebView pages share the native page lifecycle and navigation policy with the Windows frontend. Ephemeral pages
 use memory stores; persistent browsing uses a WKWebsiteDataStore UUID derived from the state directory's browser

@@ -7,6 +7,19 @@
 #import <UserNotifications/UserNotifications.h>
 #include <stdatomic.h>
 
+// upstream #1108: a napped app runs its socket and main threads at priority 4,
+// which under load waits seconds for a core; idle system sleep stays allowed
+void *ngterm_serving_activity_begin(void) {
+  id activity = [[NSProcessInfo processInfo]
+      beginActivityWithOptions:NSActivityUserInitiatedAllowingIdleSystemSleep
+                        reason:@"control socket serves ngterm clients"];
+  return (void *)CFBridgingRetain(activity);
+}
+
+void ngterm_serving_activity_end(void *activity) {
+  [[NSProcessInfo processInfo] endActivity:CFBridgingRelease(activity)];
+}
+
 bool ngterm_reduce_transparency(void) {
   return NSWorkspace.sharedWorkspace
       .accessibilityDisplayShouldReduceTransparency;

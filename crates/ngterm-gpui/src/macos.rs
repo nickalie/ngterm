@@ -45,6 +45,29 @@ unsafe extern "C" {
     fn ngterm_accessibility_start(changed: extern "C" fn(bool, bool));
     fn ngterm_app_active() -> bool;
     fn ngterm_app_activation_start(changed: extern "C" fn());
+    fn ngterm_serving_activity_begin() -> *mut c_void;
+    fn ngterm_serving_activity_end(activity: *mut c_void);
+}
+
+/// An `NSProcessInfo` activity that keeps App Nap off while it lives, idle system sleep allowed (upstream's
+/// `ControlServer.napActivity`, #1108): held while the control socket is bound.
+#[derive(Debug)]
+pub struct ServingActivity(*mut c_void);
+
+impl ServingActivity {
+    /// Begins the activity.
+    #[must_use]
+    pub fn begin() -> Self {
+        // SAFETY: no arguments; the result is a retained activity token this value owns until its drop.
+        Self(unsafe { ngterm_serving_activity_begin() })
+    }
+}
+
+impl Drop for ServingActivity {
+    fn drop(&mut self) {
+        // SAFETY: the token `begin` retained, ended and released once, here.
+        unsafe { ngterm_serving_activity_end(self.0) }
+    }
 }
 
 /// Ghostty's macOS and XKB columns joined by physical key (keycodes.zig, Chromium BSD table).

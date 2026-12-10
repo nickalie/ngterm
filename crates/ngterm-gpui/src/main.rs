@@ -21,6 +21,7 @@ use std::io::Write as _;
 use std::path::Path;
 use std::process::ExitCode;
 
+use ngterm_app::launch_trace::{self, Stage};
 use ngterm_core::paths::{self, ProcessEnv};
 use ngterm_core::state_lock::StateDirectoryLock;
 use ngterm_gpui::app::{self, Launch};
@@ -58,6 +59,7 @@ fn main() -> ExitCode {
     ngterm_app::logging::init(&ProcessEnv);
     let identity = app::identity();
     ngterm_app::logging::log_build(&identity.version, identity.commit.as_deref(), Some(app::GPUI_VERSION));
+    launch_trace::mark(Stage::InitEntry, "");
     let app_id = instance::app_id(&ProcessEnv);
     let (requests, received) = async_channel::unbounded();
     // kept for the whole run: dropping it gives the name up
@@ -93,6 +95,7 @@ fn main() -> ExitCode {
         eprintln!("{message}");
         return ExitCode::FAILURE;
     }
+    launch_trace::mark(Stage::InitExit, "");
     let status = app::run(Launch {
         app_id,
         requests: received,

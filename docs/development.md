@@ -1052,6 +1052,9 @@ that share one socket.
 
 `NGTERM_LOG` sets the log level (`tracing` filter syntax); the log is `ngterm.log` in the state dir. At `trace` too,
 the log leaves out ureq's wire dump (`ureq_proto`), which holds the headers of each request unredacted.
+Each launch logs its milestones once under the `launch` target (`ngterm_app::launch_trace`): init entry and exit,
+the toolkit's launch entry and exit, the control socket's bind and the first window, so the log of a launch that
+opened no window shows the stage it never reached.
 
 ### The selection clipboard
 

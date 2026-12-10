@@ -15,6 +15,7 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::Instant;
 
 use gpui_kit::{App, AppContext, Entity, QuitMode};
+use ngterm_app::launch_trace::{self, Stage};
 use ngterm_core::first_run::FirstRunWelcome;
 use ngterm_core::paths::{self, Env, ProcessEnv};
 use ngterm_core::persist::{LibraryPersistence, SettingsStore};
@@ -271,6 +272,9 @@ struct Shell {
     /// The strong side of every [`Poster`]: posters reach the loop while the shell lives.
     posting: Arc<dyn MainLoop<AppState>>,
     server: RefCell<ControlServer>,
+    /// Held while the control socket is bound: App Nap stays off (macOS; Linux and Windows nap no app that serves).
+    #[cfg(target_os = "macos")]
+    serving: RefCell<Option<crate::macos::ServingActivity>>,
     state: Entity<AppState>,
     windows: RefCell<Windows>,
     /// Where the core's banners go: the desktop's notification server.
@@ -280,6 +284,7 @@ struct Shell {
 }
 
 fn start(cx: &mut App, launch: Launch, main_loop: Arc<GpuiMainLoop<AppState>>, posting: Arc<dyn MainLoop<AppState>>) {
+    launch_trace::mark(Stage::DidFinishLaunchingEntry, "");
     // before this launch writes anything: the first launch seeds a window and saves it at once
     let had_prior_state = FirstRunWelcome::has_prior_state(&paths::state_dir(&ProcessEnv));
     let poster: Poster = Arc::downgrade(&posting);
@@ -316,6 +321,8 @@ fn start(cx: &mut App, launch: Launch, main_loop: Arc<GpuiMainLoop<AppState>>, p
         main_loop,
         posting,
         server: RefCell::new(server),
+        #[cfg(target_os = "macos")]
+        serving: RefCell::new(None),
         state: state.clone(),
         windows: RefCell::new(windows),
         banners,
@@ -325,20 +332,10 @@ fn start(cx: &mut App, launch: Launch, main_loop: Arc<GpuiMainLoop<AppState>>, p
     main_loop::drive(tasks, state, move |state, cx| land(&landing, state, cx), cx).detach();
     let attaching = poster.clone();
     post(&poster, move |state: &mut AppState| state.attach(attaching));
-    let serving = Arc::clone(&shell.posting);
-    let started = shell
-        .server
-        .borrow_mut()
-        .start(serving, |state: &mut AppState, request: Request| {
-            state.handle_request(&request)
-        });
-    if let Err(error) = &started {
-        tracing::error!(%error, "the control server is not serving");
-    }
     // after `launch_core` restored the tree (`load_state`) and loaded the hooks (`install_launch_hosts`), and after the
     // attach post: a hook on it calls back over the socket, so a launch whose server did not start emits none
     // (upstream's `emitAppLaunched(ready:)`)
-    let ready = started.is_ok();
+    let ready = start_serving(&shell);
     post(&poster, move |state: &mut AppState| {
         state.core.emit_app_launched(ready);
         state.settle();
@@ -369,6 +366,31 @@ fn start(cx: &mut App, launch: Launch, main_loop: Arc<GpuiMainLoop<AppState>>, p
         async {}
     })
     .detach();
+    launch_trace::mark(
+        Stage::DidFinishLaunchingExit,
+        &format!("windows={}", cx.windows().len()),
+    );
+}
+
+/// Starts the control server, its requests answered on the main loop; whether it serves. While it does, App Nap stays
+/// off (macOS).
+fn start_serving(shell: &Shell) -> bool {
+    let serving = Arc::clone(&shell.posting);
+    let started = shell
+        .server
+        .borrow_mut()
+        .start(serving, |state: &mut AppState, request: Request| {
+            state.handle_request(&request)
+        });
+    if let Err(error) = &started {
+        tracing::error!(%error, "the control server is not serving");
+    }
+    launch_trace::mark(Stage::Socket, &format!("bound={}", started.is_ok()));
+    #[cfg(target_os = "macos")]
+    if started.is_ok() {
+        shell.serving.replace(Some(crate::macos::ServingActivity::begin()));
+    }
+    started.is_ok()
 }
 
 /// The frontend's app-wide parts: gpui-kit, the key monitor, the embedded fonts, the keyboard-layout lock.
@@ -658,6 +680,8 @@ fn shut_down(shell: &Shell, cx: &mut App) {
     shell.main_loop.close();
     tracing::info!("quit: the main loop is closed");
     shell.server.borrow_mut().stop();
+    #[cfg(target_os = "macos")]
+    shell.serving.replace(None);
     tracing::info!("quit: the control server is stopped");
     shell.windows.borrow().teardown_all(cx);
     // the web engine's pages close and its thread idles (or its worker ends, a bounded wait); the process then ends
@@ -802,6 +826,8 @@ mod tests {
             main_loop,
             posting,
             server: RefCell::new(ControlServer::new(dir.join("control.sock"))),
+            #[cfg(target_os = "macos")]
+            serving: RefCell::new(None),
             state,
             windows: RefCell::new(Windows::new(env, "com.nickalie.ngterm.test".to_owned(), None, None)),
             banners: crate::notifications::Desktop::new().0,
@@ -955,6 +981,35 @@ mod tests {
             assert!(shell.state.read(cx).is_quitting());
             assert!(shell.main_loop.post(Box::new(|_| {})).is_err());
             shut_down(&shell, cx);
+        });
+    }
+
+    /// Upstream's `testTheNapActivityIsHeldExactlyWhileTheSocketIsBound` and `testARefusedServerHoldsNoNapActivity`:
+    /// the server serves, one another instance refused does not, and on macOS only the serving one keeps App Nap off,
+    /// until its quit.
+    #[gpui_kit::test]
+    fn only_a_bound_control_socket_holds_the_serving_activity(cx: &mut gpui_kit::TestAppContext) {
+        let dir = tempfile::Builder::new()
+            .prefix("ngt")
+            .tempdir_in(std::env::temp_dir())
+            .unwrap();
+        let shell = cx.update(|cx| test_shell(dir.path(), cx));
+        let refused = cx.update(|cx| test_shell(dir.path(), cx));
+        cx.update(|cx| {
+            assert!(start_serving(&shell));
+            assert!(!start_serving(&refused));
+            #[cfg(target_os = "macos")]
+            {
+                assert!(shell.serving.borrow().is_some(), "a bound socket keeps App Nap off");
+                assert!(
+                    refused.serving.borrow().is_none(),
+                    "an instance serving nothing may nap"
+                );
+            }
+            shut_down(&shell, cx);
+            #[cfg(target_os = "macos")]
+            assert!(shell.serving.borrow().is_none(), "the quit releases it");
+            shut_down(&refused, cx);
         });
     }
 

@@ -1458,7 +1458,10 @@ pub fn open(
         cx.new(|cx| WindowView::new(id, deck, poster, frontmost_takes, window, cx))
     });
     match opened {
-        Ok(handle) => Some(handle),
+        Ok(handle) => {
+            ngterm_app::launch_trace::mark(ngterm_app::launch_trace::Stage::WindowRegistered, "");
+            Some(handle)
+        }
         Err(error) => {
             tracing::error!(%error, window = %id, "the window did not open");
             None
