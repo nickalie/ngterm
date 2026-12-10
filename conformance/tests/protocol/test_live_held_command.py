@@ -2,6 +2,8 @@
 start gets the pane's own answer, a fast command's output reaches the pane, and a `--wait` pane's quick end holds on
 the exit prompt, never on the failure to launch (upstream's `exitConfig`)."""
 
+import os
+import shlex
 import sys
 import uuid
 
@@ -56,7 +58,7 @@ def test_a_live_programs_startup_query_gets_the_panes_answer(launch):
     assert assert_ok(ctl.request("config.reload")) == {"count": 0}
     probe = ctl.instance.root / "probe.py"
     probe.write_text(PROBE)
-    sid = assert_ok(ctl.request("session.new", command=f"python3 '{probe}'"))["id"]
+    sid = assert_ok(ctl.request("session.new", command=shlex.join([sys.executable, "-I", os.fspath(probe)])))["id"]
     ctl.wait_mounted(sid, "left")
     ctl.wait_text(sid, r"(?m)^probe-done$", all=True)
     ctl.wait_text(sid, rf"(?m)^osc10={FOREGROUND_REPLY}$", all=True)
