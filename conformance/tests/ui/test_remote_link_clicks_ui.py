@@ -1,10 +1,11 @@
 """Link clicks in a program that runs on another machine resolve on that machine, as a user Ctrl-clicks them (upstream's
 `linkClickPane` / `linkClickOrigin`, `LinkOpener.forwarding`, #999): a path in an origin's scratch opens from the
-scratch's own directory, a session link there selects the row of the origin's session, and a loopback web link in a
-remote pane or an origin scratch opens through an ssh forward to that host, which a second click reuses. A forward
-whose ssh cannot reach the host shows its failure over the row, and the next click tries again. A local pane opens a
-loopback link as typed. The origin is another instance of the build, or `ngterm-headless`, behind the harness's own
-sshd (`remote_origin`); clicks are XTest input on the viewer's private Xvfb."""
+scratch's own directory, also on a mirror that leads that scratch (#1012), a session link there selects the row of
+the origin's session, and a loopback web link in a remote pane or an origin scratch opens through an ssh forward to
+that host, which a second click reuses. A forward whose ssh cannot reach the host shows its failure over the row, and
+the next click tries again. A local pane opens a loopback link as typed. The origin is another instance of the build,
+or `ngterm-headless`, behind the harness's own sshd (`remote_origin`); clicks are XTest input on the viewer's private
+Xvfb."""
 
 import os
 import socket
@@ -117,9 +118,8 @@ def _lead(tree, sid):
     return (scratch or {}).get("lead")
 
 
-def _scratch_frame(ui, viewer, local):
-    """Shows the origin's scratch on `local` and takes it over; returns its frame, which its lead cover had."""
-    assert_ok(ssh_bound_request(viewer, "session.scratch", local, mode="on"))
+def _take_scratch(ui, viewer, local):
+    """Takes over the origin's scratch shown on `local` through its lead cover; returns its frame."""
     viewer.wait_mounted(local, "scratch", timeout=OVER_SSH)
     viewer.wait_tree(lambda tree: _lead(tree, local) == "follower", timeout=OVER_SSH)
     cover = ui.ui_ids.expand("pane-lead-cover-{pane}", pane="scratch")
@@ -129,6 +129,12 @@ def _scratch_frame(ui, viewer, local):
     viewer.wait_tree(lambda tree: _lead(tree, local) == "leader", timeout=OVER_SSH)
     ui.absent(cover)
     return frame
+
+
+def _scratch_frame(ui, viewer, local):
+    """Shows the origin's scratch on `local` and takes it over; returns its frame, which its lead cover had."""
+    assert_ok(ssh_bound_request(viewer, "session.scratch", local, mode="on"))
+    return _take_scratch(ui, viewer, local)
 
 
 def _fill(ctl, sid, pane, line, osc8=None, folder=None):
@@ -250,6 +256,48 @@ def test_a_path_and_a_session_link_in_the_origin_scratch_resolve_on_the_origin(
             remote_viewer.request("session.close", row)
         origin.request("session.close", sid)
         origin.request("session.close", target)
+
+
+@pytest.mark.since("0.45.0")
+@pytest.mark.parametrize("remote_origin", ORIGINS, indirect=True)
+@pytest.mark.covers("session.scratch", "live.attach")
+def test_a_path_clicked_in_the_origin_scratch_a_mirror_leads_opens_from_the_origin_on_that_mirror(
+    remote_origin, remote_viewer, launch, ui_for, request
+):
+    origin = Ctl(remote_origin.instance)
+    project = _project(origin)
+    sid = _origin_session(origin, cwd=project)
+    presenter = remote_viewer
+    mirror = launch(path_prefix=remote_origin.viewer_path)
+    rows = []
+    try:
+        presented = _attach(presenter, remote_origin, sid)
+        rows.append((presenter, presented))
+        mirrored = _attach(mirror, remote_origin, sid)
+        rows.append((mirror, mirrored))
+        assert find_session(mirror.tree(), mirrored)["presentation"]["mode"] == "mirror"
+        assert_ok(mirror.request("session.select", mirrored))
+        assert_ok(ssh_bound_request(presenter, "session.scratch", presented, mode="on"))
+        ui = ui_for(mirror)
+        frame = _take_scratch(ui, mirror, mirrored)
+        presenter.wait_tree(lambda tree: _lead(tree, presented) == "follower", timeout=OVER_SSH)
+
+        _fill(mirror, mirrored, "scratch", "src/main.py:3", folder=origin.instance.root)
+        _ctrl_click(ui, frame)
+        shown = {"file": os.fspath(project / "src" / "main.py"), "language": "python", "line": 3}
+        mirror.wait_tree(
+            lambda tree: [(page.get("text"), page["state"]) for page in _pages(tree, mirrored)] == [(shown, "loaded")],
+            timeout=OVER_SSH,
+        )
+        assert _hud(mirror.tree(), mirrored) is None
+        assert find_session(origin.tree(), sid).get("remoteOverlays"), "the origin opened the page for the mirror"
+        assert not _pages(presenter.tree(), presented), "the page opens on the mirror that clicked"
+        _shot(ui, f"mirror-scratch-path-{request.node.callspec.id}")
+        _close_page(mirror, mirrored)
+    finally:
+        for viewer, row in reversed(rows):
+            viewer.request("session.close", row)
+        origin.request("session.close", sid)
 
 
 def _link(port):

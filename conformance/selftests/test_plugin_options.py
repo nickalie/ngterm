@@ -275,9 +275,9 @@ def test_on_windows_the_link_click_ui_cases_skip_as_a_divergence_without_posix_c
     result = pytester.runpytest(
         "--impl", "rust", "--bin", str(bin_path), "--must-pass", "live-any-shell", "-rs", plugins=[Windows()]
     )
-    result.assert_outcomes(passed=1, skipped=9)
+    result.assert_outcomes(passed=1, skipped=11)
     # -rs folds the parametrized cases of each function into one line
-    result.stdout.fnmatch_lines(["*test_remote_link_clicks_ui.py*unsupported: rust lacks posix-command-line*"] * 4)
+    result.stdout.fnmatch_lines(["*test_remote_link_clicks_ui.py*unsupported: rust lacks posix-command-line*"] * 5)
     assert result.ret == pytest.ExitCode.OK
 
 
