@@ -152,7 +152,7 @@ def test_companion_rows_nest_fold_and_mark_attention(adapter, ctl, ui):
 @pytest.mark.covers("ui:companion-marker", "session.status")
 def test_folded_parent_marks_working_companions_most_urgent_first(ctl, ui):
     """A working companion lights a folded parent's marker too, and the label lists each hidden companion's status,
-    the most urgent first (#1031)."""
+    the most urgent first (#1031); an unread notification alone marks none."""
     wid = assert_ok(ctl.request("workspace.new", name="ui-marker-ws"))["id"]
     parent = _new(ctl, workspace=wid)
     worker = assert_ok(ctl.request("session.companion.new", parent, name="ui-worker", noSelect=True))["id"]
@@ -163,6 +163,11 @@ def test_folded_parent_marks_working_companions_most_urgent_first(ctl, ui):
 
     try:
         assert_ok(ctl.request("session.collapse", parent))
+        assert_ok(ctl.request("notify", worker, body="unread"))
+        ctl.wait_tree(lambda tree: find_session(tree, worker).get("unseen") == 1)
+        assert not [element for element in ui.all("companion-marker") if "ui-worker" in element.name], (
+            "an unread notification alone marks no companion"
+        )
         assert_ok(ctl.request("session.status", worker, status="active"))
         wait_until(marked("companions: ui-worker active"))
         assert_ok(ctl.request("session.status", blocked, status="blocked"))
