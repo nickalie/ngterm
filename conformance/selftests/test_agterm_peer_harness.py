@@ -143,6 +143,42 @@ def test_the_stream_answers_hello_with_the_shared_kinds_and_the_snapshot_then_gr
     assert [frame["rev"] for frame in sent] == [1, 2, 3, 4]
 
 
+def _with_release(directory, release):
+    state = json.loads((directory / "state.json").read_text())
+    state["release"] = release
+    fake_agterm.save_state(directory, state)
+
+
+@pytest.mark.parametrize(("release", "taken"), [(None, True), ("0.44.1", True), ("0.44.0", False)])
+def test_session_new_takes_attach_pending_from_v0_44_1_and_an_older_cli_refuses_it(tmp_path, release, taken):
+    directory = _machine(tmp_path, [], [])
+    if release is not None:
+        _with_release(directory, release)
+    result = _run(directory, "agtermctl", "session", "new", "--no-select", "--attach-pending", "--json")
+    if taken:
+        assert result.returncode == 0 and json.loads(result.stdout)["ok"] is True, result
+    else:
+        assert (result.returncode, result.stdout) == (64, ""), result
+        assert result.stderr == "Error: Unknown option '--attach-pending'\n"
+
+
+@pytest.mark.parametrize(("release", "serves"), [(None, True), ("0.43.0", True), ("0.42.3", False)])
+def test_a_mac_app_serves_its_window_as_a_remote_window_from_v0_43_0(tmp_path, release, serves):
+    directory = _machine(tmp_path, [], [])
+    if release is not None:
+        _with_release(directory, release)
+    version = json.loads(_run(directory, "agtermctl", "version", "--json").stdout)["result"]
+    assert version["app"]["version"] == (release or fake_agterm.APP["version"])
+    assert ("macCatalog" in version) == serves, version
+    if serves:
+        catalog = {"server": fake_agterm.APP["version"], "protocol": 1, "catalog": 1, "live": True}
+        assert version["macCatalog"] == catalog
+        windows = json.loads(_run(directory, "agtermctl", "window", "list", "--json").stdout)["result"]["windows"]
+        assert windows == [{"id": "W", "name": "Main", "open": True, "active": True}]
+    subscribe = _run(directory, "agtermctl", "catalog", "subscribe", input="")
+    assert (subscribe.returncode == 0) == serves, subscribe
+
+
 def test_a_refused_stream_exits_with_its_reason_on_stderr(tmp_path):
     directory = _machine(tmp_path, [], [])
     result = _run(directory, "agtermctl", "zmx", "present", "NOPE")
@@ -152,11 +188,13 @@ def test_a_refused_stream_exits_with_its_reason_on_stderr(tmp_path):
 class _Attach:
     """One `zmx attach` of `daemon` on a pty of its own, as a viewer's ssh runs it."""
 
-    def __init__(self, directory, daemon, nonce, claim=False):
+    def __init__(self, directory, daemon, nonce, claim=False, reclaim=None):
         import pty  # POSIX only: collecting this module on Windows must reach its skip mark
 
         self.master, slave = pty.openpty()
         env = {"PATH": "/usr/bin:/bin", "ZMX_MANAGED": nonce, **({"ZMX_MANAGED_CLAIM": "1"} if claim else {})}
+        if reclaim is not None:
+            env["ZMX_MANAGED_RECLAIM"] = reclaim
         self.process = subprocess.Popen(
             [sys.executable, "-I", fake_agterm.__file__, str(directory), "zmx", "attach", daemon, "/bin/sh"],
             stdin=slave,
@@ -196,10 +234,11 @@ def attach(tmp_path):
     directory = _machine(tmp_path, [_session("build", daemon)], [daemon])
     opened = []
 
-    def start(nonce, claim=False):
-        opened.append(_Attach(directory, daemon, nonce, claim))
+    def start(nonce, claim=False, reclaim=None):
+        opened.append(_Attach(directory, daemon, nonce, claim, reclaim))
         return opened[-1]
 
+    start.directory, start.daemon = directory, daemon
     yield start
     for one in opened:
         if one.process.poll() is None:
@@ -227,7 +266,7 @@ def test_a_claiming_attach_leads_and_its_typed_line_runs(attach):
     viewer.read("typed-42")
 
 
-def test_a_follower_is_told_when_the_leader_leaves_and_the_next_attach_leads_without_a_claim(attach):
+def test_the_window_fills_the_lead_a_leaving_attach_left_and_the_next_attach_follows(attach):
     leader = attach("n1", claim=True)
     leader.read("zmx-role;n1:leader:2")
     follower = attach("n2")
@@ -235,8 +274,35 @@ def test_a_follower_is_told_when_the_leader_leaves_and_the_next_attach_leads_wit
 
     leader.close()
 
-    follower.read("zmx-role;n2:unowned:3")
-    attach("n3").read("zmx-role;n3:leader:4")
+    follower.read("zmx-role;n2:follower:3")
+    attach("n3").read("zmx-role;n3:follower:3")
+
+
+def test_a_reconnect_takes_back_the_lead_the_window_only_filled(attach):
+    first = attach("v1", claim=True)
+    first.read("zmx-role;v1:leader:2")
+    first.close()
+    attach("o2").read("zmx-role;o2:follower:3")
+
+    attach("v2", reclaim="v1").read("zmx-role;v2:leader:4")
+
+
+def test_a_reconnect_follows_once_the_window_was_used(attach):
+    first = attach("v1", claim=True)
+    first.read("zmx-role;v1:leader:2")
+    first.close()
+    attach("o2").read("zmx-role;o2:follower:3")
+
+    fake_agterm.use_window(attach.directory, attach.daemon)
+
+    attach("v2", reclaim="v1").read("zmx-role;v2:follower:3")
+    attach("v3", reclaim="v9").read("zmx-role;v3:follower:3")
+
+
+def test_a_reconnect_takes_back_a_lead_its_own_dropped_attach_still_holds(attach):
+    attach("v1", claim=True).read("zmx-role;v1:leader:2")
+    attach("v3", reclaim="v9").read("zmx-role;v3:follower:2")
+    attach("v2", reclaim="v1").read("zmx-role;v2:leader:3")
 
 
 

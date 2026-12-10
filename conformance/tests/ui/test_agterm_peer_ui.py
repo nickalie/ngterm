@@ -1,15 +1,19 @@
 """The desktop's side of attaching a Mac that runs upstream agterm (`agterm-peer`, a Rust-only extension), driven as a
 user does: File ▸ Attach Remote with the Mac in `remotes.conf`, the title bar of the attached row, and the remote row's
-menu, whose New Session, Duplicate Session and End Session go to the Mac's `agtermctl`. The Mac is a loopback machine
-answering as agterm v0.42.3 does (`agterm_conformance.fake_agterm`), reached by the instance's own ssh through a real
+menu, whose New Session, Duplicate Session and End Session go to the Mac's `agtermctl`, and a Ctrl-click on an
+`agterm://` session link one of its panes prints. The Mac is a loopback machine
+answering as agterm v0.45.0 does (`agterm_conformance.fake_agterm`), reached by the instance's own ssh through a real
 `sshd`."""
 
 import re
+import sys
 
 import pytest
 from agterm_conformance.agterm_mac import AgtermWorld
-from agterm_conformance.match import sessions
+from agterm_conformance.link_clicks import active, ctrl_click, fill, shot
+from agterm_conformance.match import assert_ok, find_session, sessions
 from agterm_conformance.plugin import Cli
+from agterm_conformance.ported_ahead import ported_ahead
 from agterm_conformance.wait import wait_text, wait_until
 
 pytestmark = [
@@ -234,3 +238,30 @@ def test_attach_remote_on_a_host_running_both_apps_lists_both_marks_agterms_and_
     wait_text(viewer, row["id"], re.escape(f"attached {build['panes'][0]['daemon']}"), timeout=30)
     # the row's stream opens with agterm's CLI, though the host's own listing is ngterm's
     mac.wait_call(lambda call: call["argv"] == ["zmx", "present", build["id"]], program="agtermctl")
+
+
+@pytest.mark.since("0.43.0")
+def test_ctrl_click_on_an_agterm_session_link_in_an_agterm_pane_selects_the_row_attached_from_it(
+    adapter, viewer, ui_for, studio
+):
+    """agterm prints its own session links (`agterm://session/ID`): in a pane attached from it, a plain-text one selects
+    the row attached here from the session it names there."""
+    if sys.platform != "linux":
+        pytest.skip("the clicks are XTest input on the private Xvfb")
+    target, source = studio.add_session("target"), studio.add_session("source")
+    cli = Cli(adapter.ctl_path, viewer.instance, adapter.ctl_name)
+    rows = {session["id"]: _attach(cli, session["id"]) for session in (target, source)}
+    for row in rows.values():
+        viewer.wait_mounted(row, "left")
+    assert_ok(viewer.request("session.select", rows[source["id"]]))
+    ui = ui_for(viewer)
+    fill(viewer, ui, rows[source["id"]], f"api (agterm://session/{target['id']}).")
+    assert not active(viewer, rows[target["id"]])
+    ctrl_click(ui)
+    viewer.wait_tree(lambda tree: find_session(tree, rows[target["id"]]).get("active") is True)
+    shot(ui, "agterm-link-remote")
+
+
+test_ctrl_click_on_an_agterm_session_link_in_an_agterm_pane_selects_the_row_attached_from_it_below_the_level = (
+    ported_ahead(test_ctrl_click_on_an_agterm_session_link_in_an_agterm_pane_selects_the_row_attached_from_it)
+)

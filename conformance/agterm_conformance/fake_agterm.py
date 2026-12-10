@@ -1,5 +1,5 @@
 """A stand-in for upstream agterm on a Mac, run on a loopback machine (`agterm_mac.AgtermMac`): its `agtermctl` and its
-bundled `zmx`, answering what a viewer runs over ssh the way agterm v0.42.3 does. An outside service the suite may fake,
+bundled `zmx`, answering what a viewer runs over ssh the way agterm v0.45.0 does. An outside service the suite may fake,
 built from upstream's own sources and fixtures, never from this build's code:
 
 - `agtermctl zmx tree --json`: the ok `ControlResponse` whose `result.remote` is `RemoteTreeMerger.candidates`'
@@ -8,24 +8,32 @@ built from upstream's own sources and fixtures, never from this build's code:
   and, from an agterm-server (`state["headless"]`), `headless: true`;
 - `agtermctl zmx present SESSION`: the presentation stream (`PresentationFrames.swift`, `PresentationHub.swift`): the
   viewer's hello first, answered by hello with the kinds both speak and the snapshot, then pings, acks, the presenter
-  grant and whatever the test pushes; stdout carries frames and nothing else, a refused session exits 1 with its
-  reason on stderr (`ZmxCommands.swift` `Present`); a status shape the viewer's hello does not accept is cleared
-  (`PresentationHub.acceptedShapes`);
+  grant (refused while `state["presenterHeld"]` says another viewer presents) and whatever the test pushes; stdout
+  carries frames and nothing else, a refused session exits 1 with its reason on stderr (`ZmxCommands.swift`
+  `Present`); a status shape the viewer's hello does not accept is cleared (`PresentationHub.acceptedShapes`);
 - `agtermctl restore mode`, `session new|duplicate|close` and `session overlay run-job`, each `--json` answered as a
-  `ControlResponse`;
-- `agtermctl version --json`: the app's identity, and from an agterm-server `headless` and its `CatalogVersions`;
-- on an agterm-server, `agtermctl catalog subscribe`: the catalog stream (`CatalogFrames.swift`, `CatalogHub.swift`):
-  the viewer's hello first, answered by hello with the epoch and versions and the snapshot of the live sessions, then
-  pings, acks and the deltas the app makes; `session rename --target ID --op-id OP --epoch E -- NAME` renames the
-  session, sends its `session.changed` delta at the next revision and answers with the operation's receipt;
+  `ControlResponse`; `session new` takes `--attach-pending` (v0.44.1, #1083), which an agterm `state["release"]` names
+  as older refuses as swift-argument-parser does: exit 64, nothing on stdout;
+- `agtermctl version --json`: the app's identity, and from an agterm-server `headless` and its `CatalogVersions`, from
+  a Mac app since v0.43.0 the `macCatalog` it serves its windows as remote windows with (#1018,
+  `ControlServer+MacCatalog.swift`);
+- `agtermctl window list --json`: the Mac app's one window;
+- on an agterm-server, and on a Mac app since v0.43.0, `agtermctl catalog subscribe`: the catalog stream
+  (`CatalogFrames.swift`, `CatalogHub.swift`): the viewer's hello first, answered by hello with the epoch and versions
+  and the snapshot of the live sessions, then pings, acks and the deltas the app makes; `session rename --target ID
+  --op-id OP --epoch E -- NAME` renames the session, sends its `session.changed` delta at the next revision and
+  answers with the operation's receipt;
 - `zmx attach DAEMON COMMAND...`: attaches a live daemon, else creates it running COMMAND, as zmx does, under the
   explicit leadership of agterm's zmx (`scripts/zmx-patches/0001-explicit-leadership.patch`, `ZmxLead.swift`). The
   app's own window is attached to every daemon it lists and leads it, so a client that opted in (`ZMX_MANAGED`)
   follows unless it claims (`ZMX_MANAGED_CLAIM`) or no client leads; it is told its role as a
   `zmx-role;<nonce>:<role>:<generation>` title before anything else. The leader gets the pane's shell; a follower's
-  terminal is raw and what it sends is dropped, and it is told `unowned` once the leader has left. Short of zmx: each
-  leader runs a shell of its own, a leader that lost the lead to a claim is not told, and an unmanaged client leads
-  at once (zmx's takes the lead with its first key).
+  terminal is raw and what it sends is dropped. When an attach that led goes away, the window attaches again without
+  a claim and fills the vacancy, idle until it is used (`use_window`); a follower is told the new generation. An
+  attach taking back a lead it lost with its link (`ZMX_MANAGED_RECLAIM`, the token of the attach that led) leads
+  while that attach still leads or the window only filled the vacancy (`0008-reclaim-dropped-lead.patch`). Short of
+  zmx: each leader runs a shell of its own, a leader that lost the lead to a claim is not told, and an unmanaged
+  client leads at once (zmx's takes the lead with its first key).
 
 Run as `python -I fake_agterm.py MACHINE_DIR PROGRAM ARGS...`. The machine's `state.json` holds what the app shows;
 every invocation is logged to `calls.jsonl`, each stream's received frames to `present/<session>.received.jsonl`, and
@@ -49,12 +57,17 @@ from pathlib import Path
 PRESENTATION_VERSION = 1
 CATALOG_VERSION = 1
 # what the stand-in reports on `version`, the release it answers as
-APP = {"version": "0.42.3", "commit": "0a844715"}
+APP = {"version": "0.45.0", "commit": "da326f5a"}
+# the first release whose `session new` takes `--attach-pending` (#1083)
+ATTACH_PENDING_SINCE = (0, 44, 1)
+# the first release whose Mac app serves its windows as remote windows (#1018)
+MAC_CATALOG_SINCE = (0, 43, 0)
 # `PresentationHub.supportedKinds`
 SUPPORTED_KINDS = [
-    "status", "hud", "notify", "context", "info", "layout", "sound", "ask.form", "ask.other", "overlay.points",
-    "page.content", "page.document", "page.links", "status.shapes", "status.checkmark", "link.click",
-    "pending.snapshot", "job.token", "page.forward", "page.text",
+    "status", "hud", "notify", "message", "mail", "context", "info", "layout", "sound", "ask.form", "ask.other",
+    "overlay.points", "page.content", "page.document", "page.links", "status.shapes", "status.checkmark", "link.click",
+    "link.snapshot", "pending.snapshot", "job.token", "page.forward", "page.text", "page.files", "page.expand",
+    "status.clear", "restart.respawn", "presenter.vacant", "lead.report", "offer.id", "ended", "companions",
     "page.request", "page.rejected", "page.close", "page.closed", "page.command", "page.state",
     "pick.request", "pick.resolve", "pick.rejected", "pick.dismiss",
 ]
@@ -69,7 +82,8 @@ PUSH_POLL = 0.05
 WINDOW = "window"
 LEAD_POLL = 0.2
 LOGGED_VARIABLES = (
-    "ZMX_SESSION", "ZMX_SESSION_PREFIX", "ZMX_NO_DETACH_KEY", "ZMX_DIR", "ZMX_MANAGED", "ZMX_MANAGED_CLAIM", "HOME",
+    "ZMX_SESSION", "ZMX_SESSION_PREFIX", "ZMX_NO_DETACH_KEY", "ZMX_DIR", "ZMX_MANAGED", "ZMX_MANAGED_CLAIM",
+    "ZMX_MANAGED_RECLAIM", "HOME",
 )
 
 
@@ -144,14 +158,16 @@ def _live_sessions(state) -> list[dict]:
 
 
 def listing(state) -> dict:
-    """`zmx tree --json`'s answer for `state`: the sessions whose every daemon runs, then the app's pages, a top-level
-    one always and a companion one under a listed parent (`RemoteTreeMerger.candidates`)."""
+    """`zmx tree --json`'s answer for `state`: the sessions whose every daemon runs, each with its companions (the
+    terminal ones it heads, then its pages), then the app's pages, a top-level one always and a companion one under a
+    listed parent (`RemoteTreeMerger.candidates`)."""
     private = {"duplicateOf", "snapshot", "customName"}
     pages = state.get("pages", [])
     live = _live_sessions(state)
 
     def members(row) -> list[dict]:
-        return [{"id": page["id"], "name": page["name"]} for page in pages if page.get("parent") == row["id"]]
+        return [{"id": member["id"], "name": member["name"]} for member in [*live, *pages]
+                if member.get("parent") == row["id"]]
 
     sessions = [{**{k: v for k, v in s.items() if k not in private}, "companions": members(s)} for s in live]
     attachable = {s["id"] for s in live} | {page["id"] for page in pages if "parent" not in page}
@@ -189,11 +205,16 @@ def agtermctl(machine: Machine, argv: list[str]) -> int:
     if words[:2] == ["zmx", "present"] and len(words) == 3:
         return present(machine, state, words[2])
     if words == ["version"]:
-        version = {"app": APP}
+        version = {"app": {**APP, "version": state.get("release", APP["version"])}}
         if state.get("headless"):
             version.update(headless=True, versions=_versions())
+        elif _serves_windows(state):
+            version["macCatalog"] = {**_versions(), "live": state.get("restore", "live") == "live"}
         return _reply(version)
-    if words[:2] == ["catalog", "subscribe"] and state.get("headless"):
+    if words == ["window", "list"] and not state.get("headless"):
+        window = state["window"]
+        return _reply({"windows": [{"id": window["id"], "name": window["name"], "open": True, "active": True}]})
+    if words[:2] == ["catalog", "subscribe"] and (state.get("headless") or _serves_windows(state)):
         return catalog_subscribe(machine)
     if words[:2] == ["session", "rename"] and "--op-id" in words and state.get("headless"):
         return _rename_operation(machine, state, words[2:])
@@ -204,6 +225,9 @@ def agtermctl(machine: Machine, argv: list[str]) -> int:
             {"restore": {"configured": mode, "requestedAtLaunch": mode, "active": mode, "restartRequired": False}}
         )
     if words[:2] == ["session", "new"]:
+        if "--attach-pending" in words and _release(state) < ATTACH_PENDING_SINCE:
+            print("Error: Unknown option '--attach-pending'", file=sys.stderr)
+            return 64
         session = _new_session(state, f"agterm {len(state['sessions']) + 1}", state["home"])
         machine.save(state)
         return _reply({"id": session["id"]})
@@ -228,6 +252,16 @@ def agtermctl(machine: Machine, argv: list[str]) -> int:
         os.execv("/bin/sh", ["/bin/sh", "-c", "read line; printf 'overlay read %s\\n' \"$line\""])
     print(f"Error: the stand-in agterm does not answer {' '.join(words)!r}", file=sys.stderr)
     return 64
+
+
+def _release(state) -> tuple[int, ...]:
+    """The release the app answers as: `APP`'s, or an older one the state names."""
+    return tuple(int(part) for part in state.get("release", APP["version"]).split("."))
+
+
+def _serves_windows(state) -> bool:
+    """Whether the Mac app serves its windows as remote windows."""
+    return not state.get("headless") and _release(state) >= MAC_CATALOG_SINCE
 
 
 def _versions() -> dict:
@@ -457,7 +491,8 @@ def present(machine: Machine, state, session_id: str) -> int:
             elif kind == "ping":
                 send("ack")
             elif kind == "presenter.acquire":
-                send("presenter.granted")
+                # another viewer presents while the state says so (`PresentationHub.acquire`)
+                send("presenter.refused" if machine.state().get("presenterHeld") else "presenter.granted")
         done.set()
 
     def send_pushed(body: dict) -> None:
@@ -478,25 +513,61 @@ def _alive(pid: int) -> bool:
     return True
 
 
-def _lead(machine: Machine, daemon: str, take: bool = False) -> dict:
-    """The daemon's lead in `leads.json`, `{"leader": WINDOW | pid | None, "generation": n}`, after a leader that
-    exited has left it unowned; with `take`, this process leads it."""
+class Attach:
+    """What an attach asks of the lead: its `ZMX_MANAGED` token, a claim, and the token of an earlier attach whose
+    lead it takes back (`ZMX_MANAGED_RECLAIM`)."""
+
+    def __init__(self, environ) -> None:
+        self.token = environ.get("ZMX_MANAGED") or None
+        self.claim = "ZMX_MANAGED_CLAIM" in environ
+        self.reclaim = environ.get("ZMX_MANAGED_RECLAIM") or None
+
+    def leads(self, lead: dict) -> bool:
+        """zmx's `handleInit`: an unmanaged attach, a claim, a vacancy, or a reclaim the leader yields to."""
+        vacant = lead["leader"] is None
+        yields = self.reclaim is not None and (lead.get("idle", False) or lead.get("token") == self.reclaim)
+        return self.token is None or self.claim or vacant or yields
+
+
+def _change_lead(directory: Path, daemon: str, change=None) -> dict:
+    """The daemon's lead in `leads.json`, `{"leader": WINDOW | pid | None, "generation": n, "token": t, "idle": b}`,
+    after a leader that exited has left it to the window, which fills the vacancy idle; then `change(lead)` applied,
+    which returns the lead to keep."""
     import fcntl  # POSIX only: the module stays importable on Windows, where the suite collects it and runs none of it
 
-    with open(machine.directory / "leads.lock", "w", encoding="utf-8") as lock:
+    with open(directory / "leads.lock", "w", encoding="utf-8") as lock:
         fcntl.flock(lock, fcntl.LOCK_EX)
-        path = machine.directory / "leads.json"
+        path = directory / "leads.json"
         leads = json.loads(path.read_text()) if path.exists() else {}
         lead = leads.get(daemon, {"leader": WINDOW, "generation": 1})
         before = dict(lead)
         if isinstance(lead["leader"], int) and not _alive(lead["leader"]):
-            lead = {"leader": None, "generation": lead["generation"] + 1}
-        if take:
-            lead = {"leader": os.getpid(), "generation": lead["generation"] + 1}
+            lead = {"leader": WINDOW, "generation": lead["generation"] + 1, "idle": True}
+        if change is not None:
+            lead = change(lead)
         if lead != before or daemon not in leads:
             leads[daemon] = lead
             _write_json(path, leads)
         return lead
+
+
+def _lead(machine: Machine, daemon: str, attach: Attach | None = None) -> tuple[dict, bool]:
+    """The daemon's lead, and with `attach` whether this process took it."""
+    took = [False]
+
+    def take(lead: dict) -> dict:
+        if attach is None or not attach.leads(lead):
+            return lead
+        took[0] = True
+        idle = lead["leader"] is None and not attach.claim and attach.reclaim is None
+        return {"leader": os.getpid(), "generation": lead["generation"] + 1, "token": attach.token, "idle": idle}
+
+    return _change_lead(machine.directory, daemon, take), took[0]
+
+
+def use_window(directory: Path, daemon: str) -> None:
+    """A person at the Mac types into the daemon's pane in its window: a lead the window filled is no longer idle."""
+    _change_lead(directory, daemon, lambda lead: {**lead, "idle": False})
 
 
 def _tell(nonce: str, role: str, generation: int) -> None:
@@ -504,28 +575,28 @@ def _tell(nonce: str, role: str, generation: int) -> None:
     sys.stdout.flush()
 
 
-def _follow(machine: Machine, daemon: str, nonce: str) -> int:
-    """A managed follower: its terminal raw as zmx's client sets it, everything it sends dropped, told when the leader
-    leaves; until its viewer hangs up."""
-    import tty  # POSIX only, as `fcntl` in `_lead`
+def _follow(machine: Machine, daemon: str, nonce: str, generation: int) -> int:
+    """A managed follower: its terminal raw as zmx's client sets it, everything it sends dropped, told each change of
+    the lead; until its viewer hangs up."""
+    import tty  # POSIX only, as `fcntl` in `_change_lead`
 
     stdin = sys.stdin.fileno()
     if os.isatty(stdin):
         tty.setraw(stdin)
     sys.stdout.write(f"attached {daemon}\r\nagterm$ ")
     sys.stdout.flush()
-    told = "follower"
+    told = ("follower", generation)
     while True:
         ready, _, _ = select.select([stdin], [], [], LEAD_POLL)
         if ready:
             if not os.read(stdin, 4096):
                 return 0
             continue
-        lead = _lead(machine, daemon)
-        role = "unowned" if lead["leader"] is None else "follower"
+        lead, _ = _lead(machine, daemon)
+        role = ("unowned" if lead["leader"] is None else "follower", lead["generation"])
         if role != told:
             told = role
-            _tell(nonce, role, lead["generation"])
+            _tell(nonce, *role)
 
 
 def zmx(machine: Machine, argv: list[str]) -> int:
@@ -538,13 +609,12 @@ def zmx(machine: Machine, argv: list[str]) -> int:
     if daemon not in state["daemons"] or daemon in state.get("vanished", []):
         # zmx creates a missing daemon running the command; the viewer's command is its create-only guard
         os.execv(command[0], command)
-    nonce = os.environ.get("ZMX_MANAGED")
-    leads = not nonce or "ZMX_MANAGED_CLAIM" in os.environ or _lead(machine, daemon)["leader"] is None
-    lead = _lead(machine, daemon, take=leads)
-    if nonce:
-        _tell(nonce, "leader" if leads else "follower", lead["generation"])
+    attach = Attach(os.environ)
+    lead, leads = _lead(machine, daemon, attach)
+    if attach.token:
+        _tell(attach.token, "leader" if leads else "follower", lead["generation"])
     if not leads:
-        return _follow(machine, daemon, nonce)
+        return _follow(machine, daemon, attach.token, lead["generation"])
     sys.stdout.write(f"attached {daemon}\r\n")
     sys.stdout.flush()
     os.execve("/bin/sh", ["/bin/sh", "-i"], {**os.environ, "PS1": "agterm$ ", "ENV": ""})

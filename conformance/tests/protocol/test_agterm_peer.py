@@ -1,14 +1,18 @@
 """Attaching a Mac that runs upstream agterm, not ngterm (`agterm-peer`, a Rust-only extension): `ngtermctl live tree
-HOST`, `live attach HOST ID` and what an attached session then shows, a remote window onto an agterm-server
-(`window.remote.open agterm:HOST`) and a page on its loopback, against loopback machines whose far side answers as
-agterm v0.42.3 does (`agterm_conformance.fake_agterm`), reached by the instance's own ssh through a real `sshd`
-(`agterm_conformance.loopback_ssh`).
+HOST`, `live attach HOST ID` and what an attached session then shows, a remote window onto an agterm-server or a Mac
+app (`window.remote.open agterm:HOST`) and a page on its loopback, against loopback machines whose far side answers as
+agterm v0.45.0 does (`agterm_conformance.fake_agterm`), reached by the instance's own ssh through a real `sshd`
+(`agterm_conformance.loopback_ssh`). The last section holds what the remote layer took from v0.43.0 to v0.45.0, each
+toward agterm's names: the new stream kinds, `--attach-pending` and the lead a reconnect takes back.
 
 The module's viewer runs with the machines' ssh client first on its PATH. `studio` runs agterm alone; `both` runs agterm
-and an ngterm (another instance of the build, Live on), so a listing of both apps shows; `server` runs agterm-server.
+and an ngterm (another instance of the build, Live on), so a listing of both apps shows; `server` runs agterm-server;
+`lan` runs agterm behind a proxy whose ssh links a test cuts.
 Each test adds the sessions it needs to the app on `studio` and closes the rows it attached; the app keeps no state
 between tests that a test reads."""
 
+import json
+import os
 import re
 import shlex
 import uuid
@@ -20,6 +24,7 @@ from agterm_conformance.agterm_mac import LISTING_HEADER, AgtermMac, AgtermWorld
 from agterm_conformance.loopback import serve
 from agterm_conformance.match import assert_ok, find_session, session_ids, sessions
 from agterm_conformance.plugin import Cli, Ctl, launch_options
+from agterm_conformance.ported_ahead import ported_ahead
 from agterm_conformance.remote_origin import ssh_bound_request
 from agterm_conformance.wait import wait_text, wait_until
 
@@ -42,7 +47,7 @@ MISSING = (
     "available"
 )
 GONE = "ngterm: remote session is gone"
-# the fake's `APP`
+# an agterm before v0.43.0, whose Mac app serves no remote window
 AGTERM_VERSION = "0.42.3"
 # a remote window's first snapshot comes after an ssh `version` probe and an ssh catalog stream
 CONNECT = 60.0
@@ -540,6 +545,7 @@ def test_a_remote_window_onto_an_agterm_server_mirrors_it_through_agtermctl_and_
 
 
 def test_a_remote_window_onto_an_agterm_mac_app_is_refused_in_upstreams_words(viewer, fresh, remote_window):
+    fresh.release(AGTERM_VERSION)
     window = remote_window("agterm:studio")
     remote = wait_until(lambda: (node := _remote(viewer, window)).get("state") == "refused" and node, timeout=CONNECT)
     assert remote["reason"] == (
@@ -548,6 +554,21 @@ def test_a_remote_window_onto_an_agterm_mac_app_is_refused_in_upstreams_words(vi
     ), remote
     assert ["version", "--json"] in [call["argv"] for call in fresh.calls("agtermctl")]
     assert not any(call["argv"][:2] == ["catalog", "subscribe"] for call in fresh.calls("agtermctl"))
+
+
+@pytest.mark.since("0.43.0")
+def test_a_remote_window_onto_an_agterm_mac_app_mirrors_its_window(viewer, fresh, remote_window):
+    build = fresh.add_session("on-the-mac")
+    window = remote_window("agterm:studio")
+    wait_until(lambda: _remote(viewer, window).get("state") == "connected", timeout=CONNECT)
+    tree = wait_until(lambda: build["id"] in session_ids(_window_tree(viewer, window)) and _window_tree(viewer, window))
+    assert find_session(tree, build["id"])["name"] == "on-the-mac"
+    asked = [call["argv"] for call in fresh.calls("agtermctl")]
+    assert ["version", "--json"] in asked and ["window", "list", "--json"] in asked, asked
+    # the hello names the Mac's window it mirrors (#1018)
+    hello = next(frame for frame in fresh.catalog_received() if frame["kind"] == "hello")["hello"]
+    assert hello["window"] == fresh.state()["window"]["id"], hello
+    fresh.wait_call(lambda call: call["argv"][:2] == ["attach", build["panes"][0]["daemon"]], program="zmx")
 
 
 # -- a page on an agterm-server's loopback
@@ -617,3 +638,164 @@ def test_an_agterm_servers_loopback_page_loads_through_a_forward_of_the_viewers_
     finally:
         viewer.request("session.close", local)
         server.remove_all()
+
+
+# -- an agterm v0.45.0 origin: what the remote layer ported from v0.43.0 to v0.45.0, toward agterm's names
+
+# the kinds this build and agterm v0.45.0 both speak that v0.42.3 did not (`PresentationHub.supportedKinds`): v0.43.0's,
+# then v0.44.0's `companions`
+NEW_KINDS = [
+    "message", "mail", "link.snapshot", "page.files", "page.expand", "status.clear", "restart.respawn",
+    "presenter.vacant", "lead.report", "offer.id", "ended", "companions",
+]
+
+
+def _stream(fresh, vcli, name):
+    """A session of the Mac's attached here, its stream connected: the local row, the session and its pane."""
+    build = fresh.add_session(name)
+    local = _attach(vcli, "studio", build["id"])
+    Ctl(vcli.instance).wait_tree(
+        lambda tree: (find_session(tree, local).get("presentation") or {}).get("state") == "connected", timeout=30
+    )
+    return local, build, AgtermMac.pane_identity(build["panes"][0]["daemon"])
+
+
+@pytest.mark.since("0.44.0")
+def test_the_viewers_hello_lists_the_kinds_agterm_added_since_v0_42_3(viewer, vcli, fresh):
+    _, build, _ = _stream(fresh, vcli, "kinds")
+    kinds = fresh.received(build["id"])[0]["hello"]["kinds"]
+    assert set(NEW_KINDS) <= set(kinds), kinds
+
+
+@pytest.mark.since("0.43.0")
+def test_the_viewer_reports_the_agterm_pane_it_leads(viewer, vcli, fresh):
+    local, build, pane = _stream(fresh, vcli, "leading")
+    viewer.wait_tree(lambda tree: _left(tree, local).get("lead") == "leader")
+    # a report goes out on each change of the set, an empty one first when the hello answer comes before the lead
+    wait_until(
+        lambda: {"leaders": [pane]} in [f.get("lead") for f in fresh.received(build["id"]) if f["kind"] == "lead.report"],
+        timeout=30,
+    )
+
+
+@pytest.mark.since("0.43.0")
+def test_a_mirror_asks_for_the_role_again_when_agterm_says_it_is_vacant(viewer, vcli, fresh):
+    fresh.hold_presenter(True)
+    local, build, _ = _stream(fresh, vcli, "handover")
+    fresh.wait_received(build["id"], "presenter.acquire")
+    viewer.wait_tree(lambda tree: find_session(tree, local)["presentation"]["mode"] == "mirror")
+    fresh.hold_presenter(False)
+    fresh.push(build["id"], "presenter.vacant")
+    wait_until(lambda: [f["kind"] for f in fresh.received(build["id"])].count("presenter.acquire") == 2, timeout=30)
+    viewer.wait_tree(lambda tree: find_session(tree, local)["presentation"]["mode"] == "presenter")
+
+
+@pytest.mark.since("0.43.0")
+def test_an_ended_session_on_agterm_closes_its_row_here(viewer, vcli, fresh):
+    """agterm's `ended` (#1030): the row stops for good and closes once its attach ends, with no notice. Without the
+    frame the row would stay behind its ended notice: agterm answers no `zmx list` that could prove the session gone."""
+    local, build, _ = _stream(fresh, vcli, "ending")
+    fresh.push(build["id"], "ended")
+    fresh.end_session(build)
+    viewer.wait_tree(lambda tree: local not in session_ids(tree), timeout=30)
+
+
+@pytest.mark.since("0.44.0")
+def test_a_companion_agterm_adds_later_attaches_under_the_row(viewer, vcli, fresh):
+    """`companions` (#1044): the row follows the membership agterm sends, attaching a new member under itself."""
+    local, build, _ = _stream(fresh, vcli, "followed")
+    later = fresh.add_session("later", parent=build)
+    fresh.push(build["id"], "companions", companions={"members": [{"id": later["id"], "kind": "terminal"}]})
+    def followed(tree):
+        return next((s for s in sessions(tree) if s.get("remoteSessionID") == later["id"]), None)
+
+    row = followed(viewer.wait_tree(followed, timeout=CONNECT))
+    assert row.get("parent") == local, row
+    assert row["remoteHost"] == "studio", row
+    fresh.wait_call(lambda call: call["argv"][:2] == ["attach", later["panes"][0]["daemon"]], program="zmx")
+
+
+@pytest.mark.since("0.44.1")
+@pytest.mark.parametrize(("release", "held"), [("0.45.0", True), ("0.44.0", False)])
+def test_new_remote_session_with_a_command_asks_agterm_to_hold_it_for_this_terminal(vcli, fresh, release, held):
+    """`--attach-pending` toward agterm (#1083); an agterm before v0.44.1 refuses the option, and the same line runs
+    once more without it."""
+    fresh.release(release)
+    before = len(fresh.calls("agtermctl"))
+    result = vcli("session", "new", "--remote", "agterm:studio", "--command", "top", timeout=CONNECT)
+    assert (result.returncode, result.stderr) == (0, ""), (result.returncode, result.stderr)
+    local = result.stdout.strip()
+    creates = [call["argv"] for call in fresh.calls("agtermctl")[before:] if call["argv"][:2] == ["session", "new"]]
+    assert ["--attach-pending" in argv for argv in creates] == ([True] if held else [True, False]), creates
+    assert all("--command=top" in argv for argv in creates), creates
+    made = next(s for s in fresh.state()["sessions"])
+    Ctl(vcli.instance).wait_tree(lambda tree: find_session(tree, local).get("remoteSessionID") == made["id"])
+    fresh.wait_call(lambda call: call["argv"][:2] == ["attach", made["panes"][0]["daemon"]], program="zmx")
+
+
+@pytest.fixture(scope="module")
+def lan(world) -> AgtermMac:
+    """A Mac running agterm whose ssh links a test cuts."""
+    return world.agterm_mac("lan", severable=True)
+
+
+def _leader_exited(mac, daemon):
+    leader = json.loads((mac.directory / "leads.json").read_text())[daemon]["leader"]
+    return not (isinstance(leader, int) and os.path.exists(f"/proc/{leader}"))
+
+
+@pytest.mark.since("0.44.0")
+@pytest.mark.parametrize("used", [False, True], ids=["idle", "used-on-the-mac"])
+def test_a_reconnect_takes_back_the_agterm_lead_it_lost_with_its_link(viewer, vcli, lan, used):
+    """`ZMX_MANAGED_RECLAIM` (zmx 0008, #1072): the attach that comes back after a dropped link names the attach that
+    led, and leads again while the Mac's window only filled the vacancy; once someone used it there, it follows."""
+    lan.remove_all()
+    build = lan.add_session("dropped")
+    daemon = build["panes"][0]["daemon"]
+    local = _attach(vcli, "lan", build["id"])
+    try:
+        viewer.wait_tree(lambda tree: _left(tree, local).get("lead") == "leader", timeout=30)
+        dropped = _zmx_attaches(lan, daemon)[-1]["env"]
+        with lan.machine.unanswered():
+            lan.sever()
+            viewer.wait_tree(lambda tree: "reconnect" in _left(tree, local), timeout=CONNECT)
+            wait_until(lambda: _leader_exited(lan, daemon), timeout=30)
+            if used:
+                lan.use_window(daemon)
+        back = wait_until(lambda: (calls := _zmx_attaches(lan, daemon))[1:] and calls[-1], timeout=2 * CONNECT)
+        assert back["env"].get("ZMX_MANAGED_RECLAIM") == dropped["ZMX_MANAGED"], (dropped, back)
+        assert "ZMX_MANAGED_CLAIM" not in back["env"], back
+        role = "follower" if used else "leader"
+        viewer.wait_tree(
+            lambda tree: "reconnect" not in _left(tree, local) and _left(tree, local).get("lead") == role,
+            timeout=2 * CONNECT,
+        )
+    finally:
+        viewer.request("session.close", local)
+        lan.remove_all()
+
+
+test_the_viewers_hello_lists_the_kinds_agterm_added_since_v0_42_3_below_the_level = ported_ahead(
+    test_the_viewers_hello_lists_the_kinds_agterm_added_since_v0_42_3
+)
+test_the_viewer_reports_the_agterm_pane_it_leads_below_the_level = ported_ahead(
+    test_the_viewer_reports_the_agterm_pane_it_leads
+)
+test_a_mirror_asks_for_the_role_again_when_agterm_says_it_is_vacant_below_the_level = ported_ahead(
+    test_a_mirror_asks_for_the_role_again_when_agterm_says_it_is_vacant
+)
+test_an_ended_session_on_agterm_closes_its_row_here_below_the_level = ported_ahead(
+    test_an_ended_session_on_agterm_closes_its_row_here
+)
+test_a_companion_agterm_adds_later_attaches_under_the_row_below_the_level = ported_ahead(
+    test_a_companion_agterm_adds_later_attaches_under_the_row
+)
+test_new_remote_session_with_a_command_asks_agterm_to_hold_it_for_this_terminal_below_the_level = ported_ahead(
+    test_new_remote_session_with_a_command_asks_agterm_to_hold_it_for_this_terminal
+)
+test_a_remote_window_onto_an_agterm_mac_app_mirrors_its_window_below_the_level = ported_ahead(
+    test_a_remote_window_onto_an_agterm_mac_app_mirrors_its_window
+)
+test_a_reconnect_takes_back_the_agterm_lead_it_lost_with_its_link_below_the_level = ported_ahead(
+    test_a_reconnect_takes_back_the_agterm_lead_it_lost_with_its_link
+)

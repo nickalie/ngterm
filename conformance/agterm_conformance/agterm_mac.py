@@ -3,13 +3,17 @@
 app shows (`add_session`, `add_page`), reads what the viewer ran there (`calls`) and drives the presentation stream
 (`push`, `received`). A machine may also have ngterm installed beside it (`install_ngtermctl`), answering for another
 instance of the build under test, or run agterm-server instead of the Mac app (`AgtermWorld.agterm_server`), which
-serves a remote window's catalog stream (`catalog_received`)."""
+serves a remote window's catalog stream (`catalog_received`). The app answers as agterm v0.45.0, or as an older release
+a test names (`release`). A machine reached through a proxy (`AgtermWorld.agterm_mac(severable=True)`) can lose every
+ssh link at once (`sever`), as on a lost network."""
 
 from __future__ import annotations
 
+import contextlib
 import json
 import os
 import shlex
+import signal
 import sys
 import uuid
 from collections.abc import Callable
@@ -19,14 +23,16 @@ from typing import Any
 import pytest
 from agterm_conformance import fake_agterm
 from agterm_conformance.loopback_ssh import LoopbackMachine, SshClient, require_openssh
+from agterm_conformance.remote_origin import SeveringProxy
 from agterm_conformance.wait import wait_until
 
 LISTING_HEADER = "ngterm-peer: agterm"
 
 
 class AgtermMac:
-    def __init__(self, machine: LoopbackMachine, headless: bool = False) -> None:
+    def __init__(self, machine: LoopbackMachine, headless: bool = False, proxy: SeveringProxy | None = None) -> None:
         self.machine = machine
+        self.proxy = proxy
         self.directory = machine.directory
         self.app = self.directory / "agterm.app"
         self.app.mkdir()
@@ -99,8 +105,10 @@ class AgtermMac:
         foreground: list[str] | None = None,
         context: str | None = None,
         snapshot: dict[str, Any] | None = None,
+        parent: dict[str, Any] | None = None,
     ) -> dict[str, Any]:
-        """A live session of the app's, every pane's daemon running; its listing entry."""
+        """A live session of the app's, every pane's daemon running, a companion of `parent` when given; its listing
+        entry."""
         state = self.state()
         panes = [{"pane": "left", "daemon": f"agterm-{uuid.uuid4().hex}"}]
         if foreground:
@@ -123,6 +131,8 @@ class AgtermMac:
             session["context"] = context
         if snapshot is not None:
             session["snapshot"] = snapshot
+        if parent is not None:
+            session["parent"] = parent["id"]
         state["sessions"].append(session)
         state["daemons"].extend(pane["daemon"] for pane in panes)
         self._save(state)
@@ -154,13 +164,53 @@ class AgtermMac:
         gone = {pane["daemon"] for pane in session["panes"]}
         self.update(lambda state: state.update(daemons=[d for d in state["daemons"] if d not in gone]))
 
+    def end_session(self, session: dict[str, Any]) -> None:
+        """The app ends the session for good: it is no longer listed, and its daemons exit, which ends every attach of
+        them (each leading attach's shell, hung up)."""
+        gone = {pane["daemon"] for pane in session["panes"]}
+        self.update(
+            lambda state: state.update(
+                sessions=[s for s in state["sessions"] if s["id"] != session["id"]],
+                daemons=[d for d in state["daemons"] if d not in gone],
+            )
+        )
+        leads_path = self.directory / "leads.json"
+        leads = json.loads(leads_path.read_text()) if leads_path.exists() else {}
+        for daemon in gone:
+            leader = leads.get(daemon, {}).get("leader")
+            if isinstance(leader, int):
+                with contextlib.suppress(ProcessLookupError):
+                    os.kill(leader, signal.SIGHUP)
+
     def vanish_on_attach(self, session: dict[str, Any]) -> None:
         """The session's daemons are gone by the time a pane's attach reaches zmx, while the app still lists them."""
         gone = [pane["daemon"] for pane in session["panes"]]
         self.update(lambda state: state.update(vanished=[*state.get("vanished", []), *gone]))
 
     def remove_all(self) -> None:
-        self.update(lambda state: state.update(sessions=[], daemons=[], vanished=[], pages=[]))
+        def clear(state: dict[str, Any]) -> None:
+            state.update(sessions=[], daemons=[], vanished=[], pages=[])
+            state.pop("release", None)
+            state.pop("presenterHeld", None)
+
+        self.update(clear)
+
+    def release(self, version: str) -> None:
+        """The app answers as agterm `version`, an older release than the stand-in's own."""
+        self.update(lambda state: state.update(release=version))
+
+    def hold_presenter(self, held: bool) -> None:
+        """Another viewer holds the presenter role of every session, so an acquire is refused, or no longer does."""
+        self.update(lambda state: state.update(presenterHeld=held))
+
+    def use_window(self, daemon: str) -> None:
+        """A person at the Mac types into the daemon's pane in its window."""
+        fake_agterm.use_window(self.directory, daemon)
+
+    def sever(self) -> None:
+        """Cuts every ssh connection open to the machine now; sshd and later connections carry on."""
+        assert self.proxy is not None, "the machine was not started severable"
+        self.proxy.sever()
 
     @staticmethod
     def pane_identity(daemon: str) -> str:
@@ -242,22 +292,32 @@ class AgtermWorld:
         self.root = root
         self.client = SshClient(root, ssh, self._keygen)
         self.machines: list[LoopbackMachine] = []
+        self.proxies: list[SeveringProxy] = []
 
-    def machine(self, alias: str) -> LoopbackMachine:
+    def machine(self, alias: str, proxy: SeveringProxy | None = None) -> LoopbackMachine:
         machine = LoopbackMachine(self.root, alias, self.client.public_key)
         self.machines.append(machine)
         machine.start(self._sshd, self._keygen)
-        self.client.add(machine)
+        if proxy is not None:
+            proxy.target = machine.port
+        self.client.add(machine, port=None if proxy is None else proxy.port)
         self.client.warm(machine)
         return machine
 
-    def agterm_mac(self, alias: str) -> AgtermMac:
-        return AgtermMac(self.machine(alias))
+    def agterm_mac(self, alias: str, severable: bool = False) -> AgtermMac:
+        """A Mac running agterm; `severable` reaches it through a proxy whose connections a test cuts."""
+        proxy = None
+        if severable:
+            proxy = SeveringProxy(0)
+            self.proxies.append(proxy)
+        return AgtermMac(self.machine(alias, proxy), proxy=proxy)
 
     def agterm_server(self, alias: str) -> AgtermMac:
         """A machine running agterm-server, not the Mac app: its listing says `headless` and it serves a catalog."""
         return AgtermMac(self.machine(alias), headless=True)
 
     def stop(self) -> None:
+        for proxy in self.proxies:
+            proxy.stop()
         for machine in self.machines:
             machine.stop()
