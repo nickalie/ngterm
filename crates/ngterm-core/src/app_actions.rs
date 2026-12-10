@@ -331,8 +331,9 @@ impl Core {
     }
 
     /// Edit Keymap/Hooks/ghostty.conf (upstream's `editKeymap`): the file, a commented starter when missing, opened in
-    /// the user's editor in a 95% overlay over the active session; the editor's exit reloads it. A refusal because a
-    /// hidden overlay holds the session slot rings the bell and leaves that overlay hidden.
+    /// the user's editor in a 95% overlay over the active session; the editor's exit reloads it. A refusal because an
+    /// overlay out of sight holds the session slot rings the bell and shows that session-wide overlay, unless a pane
+    /// overlay draws over it (upstream's `answerHiddenOverlayRefusal`).
     fn edit_config_file(&mut self, window: Uuid, file: ConfigFile) -> ActionEffect {
         let Some(session) = self.active_session_of(window) else {
             return ActionEffect::Done;
