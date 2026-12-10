@@ -11,8 +11,6 @@ and an ngterm (another instance of the build, Live on), so a listing of both app
 Each test adds the sessions it needs to the app on `studio` and closes the rows it attached; the app keeps no state
 between tests that a test reads."""
 
-import json
-import os
 import re
 import shlex
 import uuid
