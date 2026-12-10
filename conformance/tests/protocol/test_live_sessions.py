@@ -1883,6 +1883,57 @@ def test_a_forwarded_click_on_a_json_lines_file_opens_a_text_page(live, tmp_path
             wait_frame(presenter.read, "page.close", presenter.send)
 
 
+# A presenter that runs its own `open` rules on the files it clicks lists `link.snapshot` (#1051).
+SNAPSHOT_PRESENTER_KINDS = [*LINK_CLICK_PRESENTER_KINDS, "link.snapshot"]
+
+
+def _booked_click(presenter, gen, rev, raw, pane, click, openers):
+    link = {"raw": raw, "pane": pane, "mode": "overlay", "click": click, "openers": openers}
+    presenter.send({"kind": "link.click", "gen": gen, "rev": rev, "link": link})
+
+
+@LIVE_IN_ANY_SHELL
+@pytest.mark.since("0.45.0")
+@pytest.mark.covers(
+    "live.present",
+    "session.overlay.page.serve",
+    "field:tree.session.remoteOverlays",
+    streams=("live.present", "session.overlay.page.serve"),
+)
+def test_a_booked_click_a_selector_takes_is_offered_one_read_of_its_file(live, tmp_path):
+    """A click booked with the presenter's `open` selectors is answered with one `link.snapshot` claim on its file in
+    place of a page: the claim serves one read of the offered name, exactly the offered bytes. A refusal names its
+    click, and a file no selector takes opens its page as before (#1051)."""
+    folder, _, readme, _ = _content_files(tmp_path)
+    with _page_presenter(live, SNAPSHOT_PRESENTER_KINDS) as (sid, presenter, gen):
+        pane = _pane_id(live, sid)
+        click = str(uuid.uuid4()).upper()
+        _booked_click(presenter, gen, 2, str(readme), pane, click, ["*.md"])
+        offer = wait_frame(presenter.read, "link.snapshot", presenter.send)["link"]
+        assert offer["click"].upper() == click
+        assert (offer["name"], offer["size"]) == ("README.md", len(readme.read_bytes()))
+        assert "remoteOverlays" not in find_session(live.tree(), sid), "a snapshot reserves no page"
+        with live.stream("session.overlay.page.serve", offer["token"]) as helper:
+            assert helper.reply.ok, helper.reply.raw
+            helper.send({"kind": "resource", "id": 1, "path": str(readme)})
+            assert _transfer(helper, 1) == (None, b"", "not offered")
+            helper.send({"kind": "resource", "id": 2, "path": "README.md"})
+            assert _transfer(helper, 2) == ("application/octet-stream", readme.read_bytes(), None)
+            helper.send({"kind": "resource", "id": 3, "path": "README.md"})
+            assert _transfer(helper, 3) == (None, b"", "not offered")
+        with live.stream("session.overlay.page.serve", offer["token"]) as again:
+            assert not again.reply.ok, "a token claims once"
+        missing = str(uuid.uuid4()).upper()
+        _booked_click(presenter, gen, 3, str(folder / "missing.md"), pane, missing, ["*.md"])
+        refused = wait_frame(presenter.read, "link.refused", presenter.send)["link"]
+        assert (refused["reason"], refused["click"].upper()) == ("notFound", missing)
+        _booked_click(presenter, gen, 4, str(readme), pane, str(uuid.uuid4()).upper(), ["*.go"])
+        request = wait_frame(presenter.read, "page.request", presenter.send)["page"]
+        assert request["source"] == {"markdown": {"path": str(readme)}}
+        assert_ok(live.request("session.overlay.close", sid))
+        wait_frame(presenter.read, "page.close", presenter.send)
+
+
 @LIVE_IN_ANY_SHELL
 @pytest.mark.since("0.42.0")
 @pytest.mark.covers("live.present", "field:tree.session.remoteOverlays", streams=("live.present",))
@@ -2746,4 +2797,7 @@ test_a_presenters_typing_clears_the_origins_status_by_the_origins_status_reset_b
 )
 test_a_forwarded_click_on_a_json_lines_file_opens_a_text_page_below_the_level = ported_ahead(
     test_a_forwarded_click_on_a_json_lines_file_opens_a_text_page
+)
+test_a_booked_click_a_selector_takes_is_offered_one_read_of_its_file_below_the_level = ported_ahead(
+    test_a_booked_click_a_selector_takes_is_offered_one_read_of_its_file
 )
