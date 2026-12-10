@@ -1,0 +1,56 @@
+"""The theme palette's live preview stays out of `settings.json` (#1113): a setting saved while the palette previews,
+or after its Escape, keeps the theme the palette found. The preview is a person's selection in the palette, so the
+case is a ui test."""
+
+import json
+
+import pytest
+from agterm_conformance.match import assert_ok, session_ids
+from agterm_conformance.ported_ahead import ported_ahead
+from agterm_conformance.wait import wait_until
+
+COMMITTED = "Alabaster"
+PREVIEWED = "Dracula"
+
+
+def _saved(ctl):
+    return json.loads((ctl.instance.state_dir / "settings.json").read_text())
+
+
+def _live_theme(ctl):
+    return assert_ok(ctl.request("theme.list")).get("theme")
+
+
+@pytest.mark.since("0.45.0")
+@pytest.mark.covers("theme.set", "theme.list", "sidebar.density", "ui:command-palette")
+def test_a_setting_saved_mid_preview_keeps_the_committed_theme(launch, ui_for):
+    # upstream 5e2b9b14: every settings write takes the theme slots from the last commit, so neither a save mid-preview
+    # nor one after the palette's Escape writes the previewed theme
+    ctl = launch()
+    ui = ui_for(ctl)
+    (sid,) = session_ids(ctl.tree())
+    ctl.wait_mounted(sid, "left")
+    assert_ok(ctl.request("theme.set", name=COMMITTED, dark="none"))
+
+    ui.menu("View", "Select Theme…")
+    ui.set_text(ui.find("command-palette", role="text-field"), PREVIEWED)
+    wait_until(lambda: (_live_theme(ctl) or "").startswith(PREVIEWED), timeout=ui.timeout)
+    assert_ok(ctl.request("sidebar.density", mode="compact"))
+    saved = _saved(ctl)
+    assert saved.get("sidebarDensity") == "compact", saved
+    assert saved.get("theme") == COMMITTED, saved
+
+    ui.press("escape")
+    ui.absent("command-palette")
+    assert _live_theme(ctl) == COMMITTED
+    assert_ok(ctl.request("sidebar.density", mode="default"))
+    saved = _saved(ctl)
+    assert "sidebarDensity" not in saved, saved
+    assert saved.get("theme") == COMMITTED, saved
+
+
+# -- ported ahead of the level: the theme preview below 0.45.0 (ported_ahead)
+
+test_a_setting_saved_mid_preview_keeps_the_committed_theme_below_the_level = ported_ahead(
+    test_a_setting_saved_mid_preview_keeps_the_committed_theme
+)

@@ -1013,6 +1013,24 @@ fn another_settings_edit_mid_preview_keeps_the_preview_and_saves_the_found_theme
 }
 
 #[test]
+fn a_save_after_a_cancelled_preview_keeps_the_found_theme() {
+    use crate::settings_model::{AppearanceChange, SettingsChange};
+
+    let (mut core, window, dir) = themed(AppSettings {
+        theme: Some("Nord".to_owned()),
+        ..AppSettings::default()
+    });
+    core.open_palette(window, PaletteMode::Themes);
+    core.preview_palette_theme(Some("Dracula"));
+    assert!(core.change_settings(SettingsChange::Appearance(AppearanceChange::SidebarFontSize(15.0))));
+    core.close_palette();
+    assert!(core.change_settings(SettingsChange::Appearance(AppearanceChange::SidebarFontSize(16.0))));
+    let saved = saved(&dir);
+    assert_eq!(saved.theme.as_deref(), Some("Nord"), "the preview was never committed");
+    assert_eq!(saved.sidebar_font_size, Some(16.0));
+}
+
+#[test]
 fn a_settings_theme_pick_without_a_preview_is_an_ordinary_edit() {
     let (mut core, _window, dir) = themed(AppSettings {
         theme: Some("Nord".to_owned()),
