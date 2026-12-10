@@ -482,6 +482,8 @@ def test_confirm_quit_toggle_persists(seeded, ui_for):
     ui = ui_for(seeded)
     _open(ui, "General")
     toggle = "settings-confirm-quit"
+    ui.find(toggle, role="checkbox", value=1, name="Confirm before quitting")
+    assert ui.frame(toggle)[1] > ui.frame("settings-confirm-close-session")[1], "it sits under the close confirmation"
     ui.click(ui.find(toggle, role="checkbox", value=1))
     try:
         wait_until(lambda: _settings(seeded).get("confirmQuit") is False)
