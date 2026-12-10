@@ -255,8 +255,7 @@ def agtermctl(machine: Machine, argv: list[str]) -> int:
         if source is None:
             return _reply(error="no such session")
         state["sessions"].remove(source)
-        end_daemons(machine.directory, state, {pane["daemon"] for pane in source["panes"]})
-        machine.save(state)
+        end_daemons(machine.directory, state, {pane["daemon"] for pane in source["panes"]}, machine.save)
         return _reply({"id": source["id"]})
     if words[:3] == ["session", "overlay", "run-job"] and len(words) == 4:
         sys.stdout.write(f"agterm overlay job {words[3]}\n")
@@ -448,6 +447,33 @@ def _layout(session) -> dict:
     return layout
 
 
+class PresentationOut:
+    """The frames a presentation stream sends; `PresentationStream.finish`: nothing follows `ended`, neither a ping,
+    an answer nor a later push."""
+
+    def __init__(self, generation: int, out) -> None:
+        self.generation = generation
+        self.out = out
+        self.accepted = set(ORIGINAL_SHAPES)
+        self.done = threading.Event()
+        self._lock = threading.Lock()
+        self._revision = 0
+
+    def send(self, kind: str, **payload) -> None:
+        with self._lock:
+            if self.done.is_set():
+                return
+            self._revision += 1
+            frame = {"kind": kind, "gen": self.generation, "rev": self._revision, **_decodable(payload, self.accepted)}
+            try:
+                self.out.write(_encode(frame) + "\n")
+                self.out.flush()
+            except (BrokenPipeError, ValueError):
+                self.done.set()
+            if kind == "ended":
+                self.done.set()
+
+
 def present(machine: Machine, state, session_id: str) -> int:
     session = next((s for s in state["sessions"] if s["id"] == session_id), None)
     if session is None:
@@ -461,28 +487,11 @@ def present(machine: Machine, state, session_id: str) -> int:
     counter = machine.present / f"{session_id}.connections"
     generation = int(counter.read_text()) + 1 if counter.exists() else 1
     counter.write_text(str(generation))
-    lock = threading.Lock()
-    revision = [0]
-    accepted = [set(ORIGINAL_SHAPES)]
-    done = threading.Event()
+    stream = PresentationOut(generation, sys.stdout)
+    send = stream.send
     # set once hello and the snapshot are out: agterm's stream sends nothing else before them, and a viewer drops a
     # frame that comes before its hello (a HUD before the snapshot would be cleared by it)
     greeted = threading.Event()
-
-    def send(kind: str, **payload) -> None:
-        with lock:
-            # `PresentationStream.finish`: nothing follows `ended`, neither a ping, an answer nor a later push
-            if done.is_set():
-                return
-            revision[0] += 1
-            frame = {"kind": kind, "gen": generation, "rev": revision[0], **_decodable(payload, accepted[0])}
-            try:
-                sys.stdout.write(_encode(frame) + "\n")
-                sys.stdout.flush()
-            except (BrokenPipeError, ValueError):
-                done.set()
-            if kind == "ended":
-                done.set()
 
     def reader() -> None:
         for line in sys.stdin:
@@ -498,7 +507,7 @@ def present(machine: Machine, state, session_id: str) -> int:
                     break  # `PresentationStream.receive`: a stream that did not open with hello is closed
                 hello = frame["hello"]
                 kinds = [k for k in SUPPORTED_KINDS if k in hello.get("kinds", [])]
-                accepted[0] = _accepted_shapes(kinds)
+                stream.accepted = _accepted_shapes(kinds)
                 version = min(PRESENTATION_VERSION, int(hello["version"]))
                 send("hello", hello={"version": version, "kinds": kinds, "mode": hello["mode"]})
                 current = next((s for s in machine.state()["sessions"] if s["id"] == session_id), session)
@@ -511,13 +520,10 @@ def present(machine: Machine, state, session_id: str) -> int:
             elif kind == "presenter.acquire":
                 # another viewer presents while the state says so (`PresentationHub.acquire`)
                 send("presenter.refused" if machine.state().get("presenterHeld") else "presenter.granted")
-        done.set()
-
-    def send_pushed(body: dict) -> None:
-        send(**body)
+        stream.done.set()
 
     threading.Thread(target=reader, daemon=True).start()
-    _tail_push(push, offset, done, greeted, PING_SECONDS, send_pushed, lambda: send("ping"))
+    _tail_push(push, offset, stream.done, greeted, PING_SECONDS, lambda body: send(**body), lambda: send("ping"))
     return 0
 
 
@@ -589,10 +595,11 @@ def leader(directory: Path, daemon: str) -> int | None:
     return lead["leader"] if isinstance(lead["leader"], int) else None
 
 
-def end_daemons(directory: Path, state, daemons: set[str]) -> None:
-    """The daemons exit: they leave `state`, and the shell of each daemon's leading attach is hung up (a follower sees
-    its daemon gone by itself)."""
+def end_daemons(directory: Path, state, daemons: set[str], save) -> None:
+    """The daemons exit: they leave `state`, `save` stores it, and then the shell of each daemon's leading attach is
+    hung up, so no attach sees a dead leader of a listed daemon (a follower sees its daemon gone by itself)."""
     state["daemons"] = [d for d in state["daemons"] if d not in daemons]
+    save(state)
     for daemon in daemons:
         pid = leader(directory, daemon)
         if pid is not None:

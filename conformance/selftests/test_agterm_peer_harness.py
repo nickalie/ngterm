@@ -1,10 +1,11 @@
 """The `agterm-peer` tests' harness, host-free: the loopback machine's sshd and ssh client configs reach nothing of the
 account's, and the stand-in agterm answers as upstream does (`fake_agterm`), run as the ssh session would run it."""
 
-import contextlib
+import io
 import json
 import os
 import select
+import signal
 import subprocess
 import sys
 import time
@@ -157,17 +158,23 @@ def test_a_pushed_ended_is_the_streams_last_frame(tmp_path):
         with open(directory / "present" / f"{session['id']}.push.jsonl", "a") as push:
             push.write(json.dumps({"kind": "ended"}) + "\n")
             push.write(json.dumps({"kind": "ping"}) + "\n")
-        # an answer the viewer asks for must not follow `ended` either
-        with contextlib.suppress(BrokenPipeError):
-            stream.stdin.write(json.dumps({"kind": "ping", "gen": 1, "rev": 2}) + "\n")
-            stream.stdin.flush()
 
         assert stream.wait(timeout=10) == 0
         rest = [json.loads(line)["kind"] for line in stream.stdout]
-        assert rest[-1:] == ["ended"] and set(rest) <= {"ended", "ping", "ack"}, rest
+        assert rest[-1:] == ["ended"] and set(rest) <= {"ended", "ping"}, rest
     finally:
         stream.kill()
         stream.wait(timeout=10)
+
+
+def test_after_ended_the_stream_sends_no_answer_to_a_viewer():
+    out = io.StringIO()
+    stream = fake_agterm.PresentationOut(1, out)
+    stream.send("ack")
+    stream.send("ended")
+    stream.send("ack")
+    assert [json.loads(line)["kind"] for line in out.getvalue().splitlines()] == ["ack", "ended"]
+    assert stream.done.is_set()
 
 
 def test_the_stream_answers_hello_with_the_shared_kinds_and_the_snapshot_then_grants_the_presenter(tmp_path):
@@ -404,3 +411,30 @@ def test_session_close_with_terminate_hangs_up_the_attach_that_leads_its_daemon(
     _run(attach.directory, "agtermctl", "session", "close", "--terminate", "--target", session["id"], "--json")
 
     assert leader.process.wait(timeout=20) != 0
+
+
+def test_a_daemon_that_ends_is_off_the_saved_state_before_its_leader_is_hung_up(tmp_path, monkeypatch):
+    daemon = f"agterm-{uuid.uuid4().hex}"
+    directory = _machine(tmp_path, [_session("s", daemon)], [daemon])
+    leader = subprocess.Popen(["sleep", "30"])
+    try:
+        fake_agterm._change_lead(directory, daemon, lambda lead: {**lead, "leader": leader.pid, "idle": False})
+        seen = []
+        kill = os.kill
+
+        def signal_sent(pid, number):
+            if number == signal.SIGHUP:
+                seen.append(("hang up", pid))
+            kill(pid, number)
+
+        def save(state):
+            seen.append(("save", daemon in state["daemons"]))
+            fake_agterm.save_state(directory, state)
+
+        monkeypatch.setattr(fake_agterm.os, "kill", signal_sent)
+        fake_agterm.end_daemons(directory, json.loads((directory / "state.json").read_text()), {daemon}, save)
+        assert seen == [("save", False), ("hang up", leader.pid)]
+        assert leader.wait(timeout=10) == -signal.SIGHUP
+    finally:
+        leader.kill()
+        leader.wait(timeout=10)

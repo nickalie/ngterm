@@ -160,18 +160,15 @@ class AgtermMac:
     def end_daemons(self, session: dict[str, Any]) -> None:
         """The session's daemons exit while the app still lists the session, as `fake_agterm.end_daemons` says."""
         gone = {pane["daemon"] for pane in session["panes"]}
-        self.update(lambda state: fake_agterm.end_daemons(self.directory, state, gone))
+        fake_agterm.end_daemons(self.directory, self.state(), gone, self._save)
 
     def end_session(self, session: dict[str, Any]) -> None:
         """The app ends the session for good: it is no longer listed, and its daemons exit, as
         `fake_agterm.end_daemons` says."""
         gone = {pane["daemon"] for pane in session["panes"]}
-
-        def end(state: dict[str, Any]) -> None:
-            state["sessions"] = [s for s in state["sessions"] if s["id"] != session["id"]]
-            fake_agterm.end_daemons(self.directory, state, gone)
-
-        self.update(end)
+        state = self.state()
+        state["sessions"] = [s for s in state["sessions"] if s["id"] != session["id"]]
+        fake_agterm.end_daemons(self.directory, state, gone, self._save)
 
     def vanish_on_attach(self, session: dict[str, Any]) -> None:
         """The session's daemons are gone by the time a pane's attach reaches zmx, while the app still lists them."""
