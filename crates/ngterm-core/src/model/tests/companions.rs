@@ -254,30 +254,6 @@ fn only_a_parent_with_companions_folds() {
     assert!(g.session(g.first).companion.expanded);
 }
 
-#[test]
-fn blocked_completed_and_unread_companions_need_attention() {
-    let mut g = Group::new();
-    let third = companion(&mut g.store, g.parent, CompanionOptions::default());
-    let fourth = companion(&mut g.store, g.parent, CompanionOptions::default());
-    let status = |status| AgentIndicator {
-        status,
-        ..AgentIndicator::default()
-    };
-    g.store.set_agent_indicator(status(AgentStatus::Blocked), g.first);
-    g.store.set_agent_indicator(status(AgentStatus::Active), g.second);
-    g.store.set_agent_indicator(status(AgentStatus::Completed), third);
-    g.store.session_mut(fourth).unwrap().unseen_count = 2;
-    g.store.set_agent_indicator(status(AgentStatus::Blocked), g.parent);
-    let needing: Vec<Uuid> = g
-        .store
-        .companions_needing_attention(g.parent)
-        .into_iter()
-        .map(Session::id)
-        .collect();
-    assert_eq!(needing, [g.first, third, fourth]);
-    assert!(g.store.companions_needing_attention(g.after).is_empty());
-}
-
 /// Upstream's `companionsByStatusPutsTheMostUrgentFirstAndKeepsSidebarOrderWithinAStatus`.
 #[test]
 fn companions_by_status_put_the_most_urgent_first_and_keep_sidebar_order_within_a_status() {

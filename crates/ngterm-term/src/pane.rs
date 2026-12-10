@@ -2020,10 +2020,21 @@ mod tests {
     /// neither the closing thread nor the control socket behind it.
     #[test]
     fn dropping_a_pane_never_waits_for_a_child_that_ignores_its_hangup() {
-        let pane = Pane::spawn(&long_child(true), &PaneConfig::new(SIZE)).unwrap();
+        let dir = tempfile::tempdir().unwrap();
+        let ready = dir.path().join("ready");
+        let child = if cfg!(windows) {
+            long_child(true)
+        } else {
+            let script = format!("trap '' HUP; echo > {}; exec sleep 30", ready.display());
+            PaneCommand::new("/bin/sh").args(["-c", script.as_str()])
+        };
+        let pane = Pane::spawn(&child, &PaneConfig::new(SIZE)).unwrap();
         let pid = pane.pid().unwrap();
-        // the shell's trap is set before it execs the sleep
-        std::thread::sleep(Duration::from_millis(200));
+        let deadline = Instant::now() + Duration::from_secs(10);
+        while cfg!(unix) && !ready.exists() {
+            assert!(Instant::now() < deadline, "the child never set its trap");
+            std::thread::sleep(Duration::from_millis(10));
+        }
         let closing = Instant::now();
         drop(pane);
         assert!(

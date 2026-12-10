@@ -310,6 +310,8 @@ fn start(cx: &mut App, launch: Launch, main_loop: Arc<GpuiMainLoop<AppState>>, p
     crate::html_overlay::refresh_themes(&crate::html_overlay::colors_of(&windows.env().config()), cx);
     let welcome_due = FirstRunWelcome::is_due(core.settings().welcome_shown, had_prior_state);
     let banners = crate::notifications::Desktop::start(launch.app_id.clone(), poster.clone(), cx.background_executor());
+    // the windows open later, in `land`: the restored library's open windows are the ones this launch presents
+    let presenting = core.library().open_ids().len();
     let state = cx.new(|_| {
         let mut state = AppState::new(core);
         state.launched_on(dark);
@@ -366,10 +368,7 @@ fn start(cx: &mut App, launch: Launch, main_loop: Arc<GpuiMainLoop<AppState>>, p
         async {}
     })
     .detach();
-    launch_trace::mark(
-        Stage::DidFinishLaunchingExit,
-        &format!("windows={}", cx.windows().len()),
-    );
+    launch_trace::mark(Stage::DidFinishLaunchingExit, &format!("windows={presenting}"));
 }
 
 /// Starts the control server, its requests answered on the main loop; whether it serves. While it does, App Nap stays

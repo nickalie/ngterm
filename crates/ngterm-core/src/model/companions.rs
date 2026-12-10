@@ -479,21 +479,6 @@ impl AppStore {
         true
     }
 
-    /// A parent's companions that are blocked, completed or carry unseen notifications: the ones a folded parent row
-    /// must still surface.
-    #[must_use]
-    pub fn companions_needing_attention(&self, parent: Uuid) -> Vec<&Session> {
-        self.companions(parent)
-            .into_iter()
-            .filter(|session| {
-                matches!(
-                    session.agent_indicator.status,
-                    AgentStatus::Blocked | AgentStatus::Completed
-                ) || session.unseen_count > 0
-            })
-            .collect()
-    }
-
     /// A parent's companions that show an agent status, most urgent first ([`AgentStatus::attention_rank`]) and in
     /// sidebar order within one status (upstream's `companionsByStatus`): the first decides a folded parent's marker.
     /// Unread notifications alone do not count.
