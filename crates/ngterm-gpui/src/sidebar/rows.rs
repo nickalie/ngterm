@@ -51,11 +51,19 @@ pub struct SidebarRow {
     pub icon_tooltip: Option<String>,
     /// The row's own tint, coloring its icon and/or name.
     pub tint: Option<SidebarTint>,
-    /// A folded parent's companions that need attention (blocked, completed or unseen), by name: its companion
-    /// marker shows while any does. Empty for every other row.
-    pub folded_attention: Vec<String>,
+    /// A folded parent's companions that show an agent status, most urgent first: its companion marker shows while
+    /// any does, in the first one's status color. Empty for every other row.
+    pub folded_attention: Vec<CompanionStatus>,
     /// What the session search made of the row; the default while no search narrows the sidebar.
     pub search: RowSearch,
+}
+
+/// A folded parent's hidden companion in its marker (upstream's `CompanionStatus`): its name and how its status glyph
+/// looks, the per-session color included.
+#[derive(Debug, Clone, PartialEq)]
+pub struct CompanionStatus {
+    pub name: String,
+    pub look: GlyphLook,
 }
 
 /// A session row under an active search.
@@ -394,9 +402,16 @@ impl RowBuilder<'_> {
         };
         let folded_attention = if group == (RowGroup::Parent { expanded: false }) {
             self.store
-                .companions_needing_attention(session.id())
+                .companions_by_status(session.id())
                 .into_iter()
-                .map(Session::display_name)
+                .filter_map(|companion| {
+                    status_glyph::resolve(&companion.agent_indicator, self.settings.settings).map(|look| {
+                        CompanionStatus {
+                            name: companion.display_name(),
+                            look,
+                        }
+                    })
+                })
                 .collect()
         } else {
             Vec::new()
@@ -1248,18 +1263,33 @@ mod tests {
         }
     }
 
-    /// Upstream's `testFoldingAParentPersistsAndShowsTheCompanionsThatNeedAttention` and
+    /// The status, with the per-call color when given.
+    fn indicator(status: AgentStatus, color: Option<&str>) -> AgentIndicator {
+        AgentIndicator {
+            status,
+            color: color.map(str::to_owned),
+            ..AgentIndicator::default()
+        }
+    }
+
+    /// A folded parent's marker: its label (`companions: ...`) and its color, the lead companion's.
+    fn marker(row: &SidebarRow) -> (String, crate::status_glyph::Rgb) {
+        let lead = row.folded_attention.first().expect("the marker shows");
+        (
+            super::super::view::companion_marker_label(&row.folded_attention),
+            lead.look.rgb,
+        )
+    }
+
+    /// Upstream's `testFoldingAParentPersistsAndMarksItsCompanionsInTheMostUrgentStatusColor` and
     /// `testAFoldedParentStaysFoldedAcrossARebuild`, on the rows.
     #[test]
-    fn a_folded_parent_hides_its_companions_and_names_the_ones_that_need_attention() {
+    fn a_folded_parent_hides_its_companions_and_marks_them_in_the_most_urgent_status_color() {
         let mut g = group();
-        g.store.set_agent_indicator(
-            AgentIndicator {
-                status: AgentStatus::Blocked,
-                ..AgentIndicator::default()
-            },
-            g.first,
-        );
+        g.store
+            .set_agent_indicator(indicator(AgentStatus::Completed, None), g.first);
+        g.store
+            .set_agent_indicator(indicator(AgentStatus::Blocked, Some("#123456")), g.second);
         let settings = AppSettings::default();
         let mut expansion = Expansion::default();
         let _ = built(&g.store, &mut expansion, &settings);
@@ -1270,7 +1300,13 @@ mod tests {
         assert_eq!(shape(&rows), [(g.work, true), (g.parent, false), (g.after, false)]);
         let parent = row(&rows, g.parent);
         assert_eq!(parent.group(), RowGroup::Parent { expanded: false });
-        assert_eq!(parent.folded_attention, ["first"]);
+        assert_eq!(
+            marker(parent),
+            (
+                "companions: second blocked, first completed".to_owned(),
+                crate::status_glyph::parse_hex("#123456").unwrap()
+            )
+        );
         // a rebuild keeps it folded
         let rows = built(&g.store, &mut Expansion::default(), &settings);
         assert_eq!(rows.len(), 3);
@@ -1286,6 +1322,46 @@ mod tests {
         // and folding it there (`session.collapse`) folds the row
         assert!(g.store.set_session_expanded(g.parent, false));
         assert_eq!(built(&g.store, &mut expansion, &settings).len(), 3);
+    }
+
+    /// Upstream's `testAFoldedParentRetintsWhenAHiddenCompanionChangesStatus` and
+    /// `testAStatusColorChangeInSettingsRetintsAFoldedParentsMarker`.
+    #[test]
+    fn a_folded_parents_marker_follows_its_companions_status_and_the_status_colors() {
+        let mut g = group();
+        assert!(g.store.set_session_expanded(g.parent, false));
+        g.store.session_mut(g.first).unwrap().unseen_count = 2;
+        let mut settings = AppSettings::default();
+        let rebuilt = |store: &AppStore, settings: &AppSettings| {
+            row(&built(store, &mut Expansion::default(), settings), g.parent).clone()
+        };
+        assert!(
+            rebuilt(&g.store, &settings).folded_attention.is_empty(),
+            "unread notifications alone leave no marker"
+        );
+
+        g.store
+            .set_agent_indicator(indicator(AgentStatus::Active, None), g.first);
+        let active = crate::status_glyph::resolve(&indicator(AgentStatus::Active, None), &settings).unwrap();
+        assert_eq!(
+            marker(&rebuilt(&g.store, &settings)),
+            ("companions: first active".to_owned(), active.rgb)
+        );
+
+        g.store
+            .set_agent_indicator(indicator(AgentStatus::Blocked, None), g.second);
+        let blocked = crate::status_glyph::resolve(&indicator(AgentStatus::Blocked, None), &settings).unwrap();
+        assert_eq!(
+            marker(&rebuilt(&g.store, &settings)),
+            ("companions: second blocked, first active".to_owned(), blocked.rgb)
+        );
+
+        settings.blocked_status_color_hex = Some("#abcdef".to_owned());
+        assert_eq!(
+            marker(&rebuilt(&g.store, &settings)).1,
+            crate::status_glyph::parse_hex("#abcdef").unwrap(),
+            "a status color from Settings retints the marker"
+        );
     }
 
     /// Upstream's `testSelectingACompanionOfAFoldedParentRevealsItWithoutPersisting` and

@@ -278,6 +278,51 @@ fn blocked_completed_and_unread_companions_need_attention() {
     assert!(g.store.companions_needing_attention(g.after).is_empty());
 }
 
+/// Upstream's `companionsByStatusPutsTheMostUrgentFirstAndKeepsSidebarOrderWithinAStatus`.
+#[test]
+fn companions_by_status_put_the_most_urgent_first_and_keep_sidebar_order_within_a_status() {
+    let mut g = Group::new();
+    let third = companion(&mut g.store, g.parent, CompanionOptions::default());
+    let fourth = companion(&mut g.store, g.parent, CompanionOptions::default());
+    let fifth = companion(&mut g.store, g.parent, CompanionOptions::default());
+    let status = |status, color: Option<&str>| AgentIndicator {
+        status,
+        color: color.map(str::to_owned),
+        ..AgentIndicator::default()
+    };
+    g.store
+        .set_agent_indicator(status(AgentStatus::Completed, None), g.first);
+    g.store.set_agent_indicator(status(AgentStatus::Active, None), g.second);
+    g.store
+        .set_agent_indicator(status(AgentStatus::Blocked, Some("#111111")), third);
+    g.store
+        .set_agent_indicator(status(AgentStatus::Blocked, Some("#222222")), fourth);
+    g.store.session_mut(fifth).unwrap().unseen_count = 3;
+    g.store
+        .set_agent_indicator(status(AgentStatus::Blocked, None), g.parent);
+    let by_status = |store: &AppStore, parent| -> Vec<Uuid> {
+        store
+            .companions_by_status(parent)
+            .into_iter()
+            .map(Session::id)
+            .collect()
+    };
+
+    assert_eq!(by_status(&g.store, g.parent), [third, fourth, g.second, g.first]);
+    assert!(by_status(&g.store, g.after).is_empty());
+
+    g.store
+        .set_agent_indicator(status(AgentStatus::Blocked, Some("#111111")), third);
+    assert_eq!(
+        by_status(&g.store, g.parent).first(),
+        Some(&third),
+        "a repeat keeps sidebar order"
+    );
+
+    assert_eq!(g.store.move_sessions(&[fourth], g.work, Some(3)), 1);
+    assert_eq!(by_status(&g.store, g.parent), [fourth, third, g.second, g.first]);
+}
+
 // MARK: - Moves
 
 #[test]

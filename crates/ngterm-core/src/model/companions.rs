@@ -494,6 +494,20 @@ impl AppStore {
             .collect()
     }
 
+    /// A parent's companions that show an agent status, most urgent first ([`AgentStatus::attention_rank`]) and in
+    /// sidebar order within one status (upstream's `companionsByStatus`): the first decides a folded parent's marker.
+    /// Unread notifications alone do not count.
+    #[must_use]
+    pub fn companions_by_status(&self, parent: Uuid) -> Vec<&Session> {
+        let mut shown: Vec<&Session> = self
+            .companions(parent)
+            .into_iter()
+            .filter(|session| session.agent_indicator.status != AgentStatus::Idle)
+            .collect();
+        shown.sort_by_key(|session| session.agent_indicator.status.attention_rank());
+        shown
+    }
+
     /// Where `session` goes when inserted near `index` of `sessions`: a companion inside its parent's group, from
     /// right after the parent to the group's end; a top-level session past any group `index` falls inside.
     pub(crate) fn insertion_index(session: &Session, index: usize, sessions: &[Session]) -> usize {

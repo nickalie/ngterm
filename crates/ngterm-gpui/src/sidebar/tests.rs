@@ -523,6 +523,38 @@ fn switching_the_density_on_a_mounted_sidebar_reapplies_every_metric_both_ways(c
     assert_row_metrics(&h, cx, SidebarDensity::Default, info_line);
 }
 
+/// Upstream's `testTheInfoLineDrawsWholeAtEverySidebarFontSize` (#1019): at every sidebar font size from 11 to 20 the
+/// info line's box holds its font's whole line, ascent to descent, and sits inside its row.
+#[gpui_kit::test]
+fn the_info_line_is_whole_at_every_sidebar_font_size(cx: &mut TestAppContext) {
+    use ngterm_core::settings_model::{AppearanceChange, SettingsChange};
+    let (mut h, cx) = harness(cx, library().0, AppSettings::default());
+    let u = h.id_of("u", cx);
+    put_info(&mut h, u, Some("gjpqy 0123456789"));
+    for size in 11_u8..=20 {
+        h.state
+            .core
+            .change_settings(SettingsChange::Appearance(AppearanceChange::SidebarFontSize(
+                f64::from(size),
+            )));
+        h.settle(cx);
+        let look = h.view.read_with(cx, |sidebar, _| sidebar.look);
+        assert!((look.font_size - f32::from(size)).abs() < f32::EPSILON);
+        let text_box = cx.update(|window, _| {
+            let system = window.text_system();
+            let font = system.resolve_font(&window.text_style().font());
+            let at = px(info::font_size(look));
+            system.ascent(font, at) - system.descent(font, at)
+        });
+        let (row, line) = (row_bounds(&h, u, cx), bounds(cx, "session-info"));
+        assert!(line.size.height >= text_box, "size {size}: {line:?} holds {text_box:?}");
+        assert!(
+            line.origin.y >= row.origin.y && line.bottom() <= row.bottom(),
+            "size {size}: {line:?} in {row:?}"
+        );
+    }
+}
+
 #[gpui_kit::test]
 fn the_sidebar_paints_the_chrome_the_window_shows(cx: &mut TestAppContext) {
     let (mut h, cx) = harness(cx, library().0, AppSettings::default());
@@ -546,6 +578,50 @@ fn the_sidebar_paints_the_chrome_the_window_shows(cx: &mut TestAppContext) {
     assert_eq!(
         shown.colors, chrome,
         "the tint, the divider and the pill follow the chrome"
+    );
+}
+
+/// Upstream's `testASelectedCompanionParentsTriangleFollowsTheSelectedRowText` (#1020): a dark theme with a light
+/// selection background, Catppuccin Mocha's, draws a selected row's fold triangle in the dark selected text, never
+/// the light text of the rows around it.
+#[test]
+fn a_selected_rows_fold_triangle_takes_the_selected_text_color() {
+    use crate::terminal::Pick;
+    let hex = |value: &str| {
+        let parsed = crate::status_glyph::parse_hex(value).unwrap();
+        #[expect(
+            clippy::cast_possible_truncation,
+            clippy::cast_sign_loss,
+            reason = "a channel in 0...1"
+        )]
+        let channel = |value: f64| (value * 255.0).round() as u8;
+        ngterm_term::Rgb::new(channel(parsed.0), channel(parsed.1), channel(parsed.2))
+    };
+    let mut config = TerminalConfig::default();
+    config.theme.background = hex("#1e1e2e");
+    config.theme.foreground = hex("#cdd6f4");
+    let mut palette = crate::terminal::Palette::clone(&config.palette);
+    palette.selection_background = Some(Pick::Color(hex("#f5e0dc")));
+    palette.selection_foreground = Some(Pick::Color(hex("#1e1e2e")));
+    config.palette = Arc::new(palette);
+    let look = Look::of(
+        crate::chrome::colors(&config, &AppSettings::default()),
+        &AppSettings::default(),
+    );
+
+    let (pill, selected, text) = (look.pill(true), look.icon(true), look.text(true));
+    assert_eq!(
+        (selected.h, selected.s, selected.l),
+        (text.h, text.s, text.l),
+        "the selected text's color"
+    );
+    assert!(
+        pill.l > 0.8 && selected.l < 0.2,
+        "dark on the light pill: {selected:?} on {pill:?}"
+    );
+    assert!(
+        look.icon(false).l > 0.8,
+        "an unselected triangle keeps the light theme text"
     );
 }
 
@@ -1416,7 +1492,10 @@ fn a_parents_disclosure_folds_its_companions_and_its_marker_names_the_ones_needi
     );
     assert!(bounds(cx, "row:srv").contains(&bounds(cx, marker).center()));
     let row = h.view.read_with(cx, |sidebar, _| sidebar.rows()[2].clone());
-    assert_eq!(row.folded_attention, ["log"]);
+    assert_eq!(
+        super::view::companion_marker_label(&row.folded_attention),
+        "companions: log blocked"
+    );
 
     let at = bounds(cx, disclosure).center();
     cx.simulate_click(at, Modifiers::default());

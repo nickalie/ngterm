@@ -116,12 +116,12 @@ def test_tinted_icon_names_its_tint(ctl, ui):
 @pytest.mark.covers("ui:companion-marker", "ui:session-row")
 def test_companion_rows_nest_fold_and_mark_attention(adapter, ctl, ui):
     """A companion's row is labelled `companion` with its name the value; folding its parent hides it, and the
-    parent's marker names it while it needs attention."""
+    parent's marker names it with its status."""
     wid = assert_ok(ctl.request("workspace.new", name="ui-companions-ws"))["id"]
     parent = _new(ctl, workspace=wid)
     assert_ok(ctl.request("session.rename", parent, name="ui-parent"))
     child = assert_ok(ctl.request("session.companion.new", parent, name="ui-child", noSelect=True))["id"]
-    marker = "companions need attention: ui-child"
+    marker = "companions: ui-child blocked"
 
     def markers():
         return [element for element in ui.all("companion-marker") if element.name == marker]
@@ -144,6 +144,32 @@ def test_companion_rows_nest_fold_and_mark_attention(adapter, ctl, ui):
         assert_ok(ctl.request("session.expand", parent))
         wait_until(child_shown)
         wait_until(lambda: not markers())
+    finally:
+        assert_ok(ctl.request("workspace.delete", wid))
+
+
+@pytest.mark.since("0.43.0")
+@pytest.mark.covers("ui:companion-marker", "session.status")
+def test_folded_parent_marks_working_companions_most_urgent_first(ctl, ui):
+    """A working companion lights a folded parent's marker too, and the label lists each hidden companion's status,
+    the most urgent first (#1031)."""
+    wid = assert_ok(ctl.request("workspace.new", name="ui-marker-ws"))["id"]
+    parent = _new(ctl, workspace=wid)
+    worker = assert_ok(ctl.request("session.companion.new", parent, name="ui-worker", noSelect=True))["id"]
+    blocked = assert_ok(ctl.request("session.companion.new", parent, name="ui-blocked", noSelect=True))["id"]
+
+    def marked(label):
+        return lambda: [element for element in ui.all("companion-marker") if element.name == label]
+
+    try:
+        assert_ok(ctl.request("session.collapse", parent))
+        assert_ok(ctl.request("session.status", worker, status="active"))
+        wait_until(marked("companions: ui-worker active"))
+        assert_ok(ctl.request("session.status", blocked, status="blocked"))
+        wait_until(marked("companions: ui-blocked blocked, ui-worker active"))
+        assert_ok(ctl.request("session.status", worker, status="idle"))
+        assert_ok(ctl.request("session.status", blocked, status="idle"))
+        wait_until(lambda: not [element for element in ui.all("companion-marker") if "ui-worker" in element.name])
     finally:
         assert_ok(ctl.request("workspace.delete", wid))
 

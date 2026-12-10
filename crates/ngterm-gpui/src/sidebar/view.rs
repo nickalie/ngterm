@@ -37,7 +37,7 @@ use super::look::{
     BADGE_FONT_SIZE, BADGE_GAP, BADGE_HEIGHT, BADGE_RED, BADGE_TEXT_ROOM, CONTENT_INSET, DISCLOSURE, DIVIDER_HANDLE,
     FOOTER_BUTTON, FOOTER_GAP, FOOTER_PADDING, GAP, Look, PILL_INSET_X, PILL_RADIUS, color,
 };
-use super::rows::badge_text;
+use super::rows::{CompanionStatus, badge_text};
 use super::{
     DividerDrag, EMPTY_FLAGGED, EMPTY_FLAGGED_ADD, EMPTY_SEARCH_CLEAR, FooterAction, RowDrag, RowGroup, RowKind,
     Sidebar, SidebarRow, context, empty_search_hint,
@@ -51,8 +51,6 @@ use crate::status_glyph;
 const DROP_ACCENT: u32 = 0x000A_84FF;
 /// The drop line's thickness.
 const DROP_LINE: f32 = 2.0;
-/// The companion marker's color: macOS `controlAccentColor`'s default blue.
-const COMPANION_ACCENT: u32 = 0x0000_7AFF;
 /// The empty flagged view's hint: its distance from the top and the sides, and its text's opacity.
 const HINT_INSETS: (f32, f32) = (40.0, 16.0);
 const HINT_ALPHA: f64 = 0.55;
@@ -339,8 +337,8 @@ impl Sidebar {
                     cx,
                 ))
             })
-            .when(!row.folded_attention.is_empty(), |content| {
-                content.child(companion_marker(row))
+            .when_some(row.folded_attention.first(), |content, lead| {
+                content.child(companion_marker(row, lead))
             })
             .when_some(status, |content, look| {
                 content.child(status_glyph::glyph(look, status_glyph::animations_enabled(cx)))
@@ -778,13 +776,11 @@ pub(super) fn row_lead(row: &SidebarRow, look: &Look) -> f32 {
     }
 }
 
-/// A folded parent's companion marker (upstream's `companionMarker`): beside the parent's own status glyph, naming
-/// the hidden companions that need attention.
-fn companion_marker(row: &SidebarRow) -> impl IntoElement {
-    let label = SharedString::from(format!(
-        "companions need attention: {}",
-        row.folded_attention.join(", ")
-    ));
+/// A folded parent's companion marker (upstream's `companionMarker`): beside the parent's own status glyph, in the most
+/// urgent hidden companion's status color, naming each one with its status.
+fn companion_marker(row: &SidebarRow, lead: &CompanionStatus) -> impl IntoElement {
+    let label = SharedString::from(companion_marker_label(&row.folded_attention));
+    let ink = status_glyph::hsla(lead.look.rgb);
     let id = row.id;
     div()
         .id("companion-marker")
@@ -794,8 +790,17 @@ fn companion_marker(row: &SidebarRow) -> impl IntoElement {
         .debug_selector(move || format!("companion-marker:{id}"))
         .flex_none()
         .size(px(SLOT))
-        .child(row_icon::icon(Glyph::CompanionStack, rgb(COMPANION_ACCENT).into()))
+        .child(row_icon::icon(Glyph::CompanionStack, ink))
         .tooltip(move |window, cx| Tooltip::new(label.clone()).build(window, cx))
+}
+
+/// The marker's accessibility label and tooltip: `companions: <name> <status>, ...`, most urgent first.
+pub(super) fn companion_marker_label(companions: &[CompanionStatus]) -> String {
+    let named: Vec<String> = companions
+        .iter()
+        .map(|companion| format!("{} {}", companion.name, companion.look.status.wire_name()))
+        .collect();
+    format!("companions: {}", named.join(", "))
 }
 
 /// The unseen-notification badge: a red capsule with the count in white, a single digit a circle.
