@@ -19,6 +19,7 @@ from agterm_conformance.match import (
     workspace_ids,
     workspaces,
 )
+from agterm_conformance.ported_ahead import ported_ahead
 
 UNKNOWN = "zzz"
 UUID_RE = re.compile(r"[0-9A-Fa-f]{8}-[0-9A-Fa-f]{4}-[0-9A-Fa-f]{4}-[0-9A-Fa-f]{4}-[0-9A-Fa-f]{12}")
@@ -1123,3 +1124,8 @@ def test_closing_a_session_whose_program_ignores_its_hangup_keeps_the_socket_ans
     assert_ok(ctl.request("window.list"))
     assert time.monotonic() - started < 5, "the close waited for the program"
     assert sid not in session_ids(ctl.tree())
+
+
+test_closing_a_session_whose_program_ignores_its_hangup_keeps_the_socket_answering_below_the_level = ported_ahead(
+    test_closing_a_session_whose_program_ignores_its_hangup_keeps_the_socket_answering
+)

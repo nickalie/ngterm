@@ -11,6 +11,7 @@ from agterm_conformance.match import (
     sessions,
     workspace_ids,
 )
+from agterm_conformance.ported_ahead import ported_ahead
 from agterm_conformance.wait import wait_until
 
 
@@ -150,7 +151,7 @@ def test_companion_rows_nest_fold_and_mark_attention(adapter, ctl, ui):
 
 @pytest.mark.since("0.43.0")
 @pytest.mark.covers("ui:companion-marker", "session.status")
-def test_folded_parent_marks_working_companions_most_urgent_first(ctl, ui):
+def test_folded_parent_marks_working_companions_most_urgent_first(adapter, ctl, ui):
     """A working companion lights a folded parent's marker too, and the label lists each hidden companion's status,
     the most urgent first (#1031); an unread notification alone marks none."""
     wid = assert_ok(ctl.request("workspace.new", name="ui-marker-ws"))["id"]
@@ -161,22 +162,32 @@ def test_folded_parent_marks_working_companions_most_urgent_first(ctl, ui):
     def marked(label):
         return lambda: [element for element in ui.all("companion-marker") if element.name == label]
 
+    def companions_shown():
+        if adapter.has("ui-string-values"):
+            return bool({"ui-worker", "ui-blocked"} & set(_texts(ui, "session-row")))
+        return any(row.name == "companion" for row in ui.all("session-row"))
+
     try:
+        wait_until(companions_shown)
         assert_ok(ctl.request("session.collapse", parent))
+        wait_until(lambda: not companions_shown())
         assert_ok(ctl.request("notify", worker, body="unread"))
         ctl.wait_tree(lambda tree: find_session(tree, worker).get("unseen") == 1)
-        assert not [element for element in ui.all("companion-marker") if "ui-worker" in element.name], (
-            "an unread notification alone marks no companion"
-        )
-        assert_ok(ctl.request("session.status", worker, status="active"))
-        wait_until(marked("companions: ui-worker active"))
+        # the exact label times out if the unread companion is marked too
         assert_ok(ctl.request("session.status", blocked, status="blocked"))
+        wait_until(marked("companions: ui-blocked blocked"))
+        assert_ok(ctl.request("session.status", worker, status="active"))
         wait_until(marked("companions: ui-blocked blocked, ui-worker active"))
         assert_ok(ctl.request("session.status", worker, status="idle"))
         assert_ok(ctl.request("session.status", blocked, status="idle"))
         wait_until(lambda: not [element for element in ui.all("companion-marker") if "ui-worker" in element.name])
     finally:
         assert_ok(ctl.request("workspace.delete", wid))
+
+
+test_folded_parent_marks_working_companions_most_urgent_first_below_the_level = ported_ahead(
+    test_folded_parent_marks_working_companions_most_urgent_first
+)
 
 
 @pytest.mark.covers("ui:flagged-view-toggle")

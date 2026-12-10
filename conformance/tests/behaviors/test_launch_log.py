@@ -5,6 +5,7 @@ import re
 
 import pytest
 from agterm_conformance.match import assert_ok
+from agterm_conformance.ported_ahead import ported_ahead
 from agterm_conformance.wait import wait_until
 
 STAGES = (
@@ -63,3 +64,6 @@ def test_each_launch_logs_each_milestone_once(adapter, launch):
     wait_until(lambda: len(assert_ok(ctl.request("window.list"))["windows"]) == 2)
     _, second = _logged(ctl, 2)
     _assert_each_stage_once(second, windows=2)
+
+
+test_each_launch_logs_each_milestone_once_below_the_level = ported_ahead(test_each_launch_logs_each_milestone_once)
