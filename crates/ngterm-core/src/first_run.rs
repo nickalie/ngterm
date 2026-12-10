@@ -100,10 +100,11 @@ pub enum QuitReason {
 
 impl QuitReason {
     /// Whether the quit asks first (upstream's `applicationShouldTerminate`): only a user's Quit with windows open,
-    /// outside a UI-test launch. A system quit must not wait on a dialog, and closing the last window already chose.
+    /// outside a UI-test launch, while the `confirmQuit` setting (`confirm_quit`, nil = on) is not off. A system quit
+    /// must not wait on a dialog, and closing the last window already chose.
     #[must_use]
-    pub fn needs_confirmation(self, open_windows: usize, ui_test_launch: bool) -> bool {
-        self == Self::User && open_windows > 0 && !ui_test_launch
+    pub fn needs_confirmation(self, open_windows: usize, ui_test_launch: bool, confirm_quit: Option<bool>) -> bool {
+        self == Self::User && open_windows > 0 && !ui_test_launch && confirm_quit != Some(false)
     }
 }
 
@@ -112,9 +113,11 @@ pub struct QuitPrompt;
 
 impl QuitPrompt {
     pub const TITLE: &str = "Quit Ngterm?";
+    /// The alert's check that turns the confirmation off once Quit is chosen.
+    pub const DONT_ASK_AGAIN: &str = "Don't ask again";
 
-    /// The informative line, naming how many windows and sessions the quit closes; `mode` is the launch's active
-    /// restore mode, under which `live` keeps the shells running.
+    /// The informative text, naming how many windows and sessions the quit closes and where the confirmation comes
+    /// back on; `mode` is the launch's active restore mode, under which `live` keeps the shells running.
     #[must_use]
     pub fn message(windows: usize, sessions: usize, mode: RestoreMode) -> String {
         let window_clause = if windows == 1 {
@@ -127,11 +130,12 @@ impl QuitPrompt {
         } else {
             format!("{sessions} sessions")
         };
-        if mode == RestoreMode::Live {
+        let closes = if mode == RestoreMode::Live {
             format!("This closes {window_clause} and {session_clause}.")
         } else {
             format!("This closes {window_clause} and {session_clause}, ending all running shells.")
-        }
+        };
+        format!("{closes}\n\nYou can turn this confirmation back on in Settings ▸ General.")
     }
 
     /// The informative line of the "Close “name”?" sheet over a window running `sessions` sessions (upstream's
@@ -235,29 +239,29 @@ mod tests {
 
     #[test]
     fn only_a_users_quit_with_open_windows_asks() {
-        assert!(QuitReason::User.needs_confirmation(1, false));
-        assert!(!QuitReason::User.needs_confirmation(0, false));
+        assert!(QuitReason::User.needs_confirmation(1, false, None));
+        assert!(!QuitReason::User.needs_confirmation(0, false, None));
         assert!(
-            !QuitReason::User.needs_confirmation(2, true),
+            !QuitReason::User.needs_confirmation(2, true, None),
             "a UI-test launch never asks"
         );
-        assert!(!QuitReason::Signal.needs_confirmation(2, false));
-        assert!(!QuitReason::LastWindowClosed.needs_confirmation(1, false));
+        assert!(!QuitReason::Signal.needs_confirmation(2, false, None));
+        assert!(!QuitReason::LastWindowClosed.needs_confirmation(1, false, None));
     }
 
     #[test]
     fn the_quit_message_counts_and_names_what_it_ends() {
         assert_eq!(
             QuitPrompt::message(1, 1, RestoreMode::None),
-            "This closes 1 window and 1 session, ending all running shells."
+            "This closes 1 window and 1 session, ending all running shells.\n\nYou can turn this confirmation back on in Settings ▸ General."
         );
         assert_eq!(
             QuitPrompt::message(2, 5, RestoreMode::Rerun),
-            "This closes 2 windows and 5 sessions, ending all running shells."
+            "This closes 2 windows and 5 sessions, ending all running shells.\n\nYou can turn this confirmation back on in Settings ▸ General."
         );
         assert_eq!(
             QuitPrompt::message(3, 1, RestoreMode::Live),
-            "This closes 3 windows and 1 session."
+            "This closes 3 windows and 1 session.\n\nYou can turn this confirmation back on in Settings ▸ General."
         );
     }
 

@@ -144,6 +144,7 @@ fn every_upstream_control_id_names_a_row() {
         "settings-restore-mode",
         "settings-restore-restart-hint",
         "settings-confirm-close-session",
+        "settings-confirm-quit",
         "settings-close-grace-undo",
         "settings-flagged-view-layout",
         "settings-inherit-global-ghostty",

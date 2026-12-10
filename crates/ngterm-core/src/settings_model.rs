@@ -90,6 +90,7 @@ pub enum GeneralChange {
     /// The next launch's restore mode; see [`Core::save_restore_mode`].
     RestoreMode(RestoreMode),
     ConfirmCloseSession(bool),
+    ConfirmQuit(bool),
     CloseGraceUndo(bool),
     FlaggedViewLayout(FlaggedViewLayout),
     InheritGlobalGhosttyConfig(bool),
@@ -272,6 +273,7 @@ impl GeneralChange {
                 settings.restore_running_command = None;
             }
             Self::ConfirmCloseSession(on) => settings.confirm_close_session = default_off(on),
+            Self::ConfirmQuit(on) => settings.confirm_quit = default_on(on),
             Self::CloseGraceUndo(on) => settings.close_grace_undo_enabled = default_on(on),
             Self::FlaggedViewLayout(layout) => {
                 settings.flagged_view_layout =

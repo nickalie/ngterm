@@ -10,7 +10,7 @@
 use gpui_kit::{App, Window};
 use ngterm_core::first_run::{FirstRunWelcome, QuitPrompt, QuitReason};
 use ngterm_core::paths::ProcessEnv;
-use ngterm_core::settings_model::SettingsChange;
+use ngterm_core::settings_model::{GeneralChange, SettingsChange};
 
 use crate::modal::{AlertButton, AlertCheck, AlertSpec, open_alert};
 use crate::state::{AppState, Poster, post};
@@ -63,16 +63,17 @@ pub fn present(window: &mut Window, cx: &mut App) {
 pub const QUIT: usize = 1;
 
 /// What a user's Quit asks first (upstream's `applicationShouldTerminate`): the message naming what it closes while
-/// windows are open, nothing on a UI-test launch (`ui_test`) or with no window open.
+/// windows are open, nothing on a UI-test launch (`ui_test`), with no window open or with `confirmQuit` off.
 #[must_use]
 pub fn quit_prompt(core: &ngterm_core::Core, ui_test: bool) -> Option<String> {
     let (windows, sessions) = core.library().open_counts();
     QuitReason::User
-        .needs_confirmation(windows, ui_test)
+        .needs_confirmation(windows, ui_test, core.settings().confirm_quit)
         .then(|| QuitPrompt::message(windows, sessions, core.restore_launch().active))
 }
 
-/// The quit confirmation (the GTK build's `quit_dialog`): Cancel (Escape), then Quit drawn destructive and the default.
+/// The quit confirmation (the GTK build's `quit_dialog`): Cancel (Escape), then Quit drawn destructive and the default,
+/// over an unchecked "Don't ask again".
 #[must_use]
 pub fn quit_alert(message: &str) -> AlertSpec {
     AlertSpec {
@@ -85,21 +86,31 @@ pub fn quit_alert(message: &str) -> AlertSpec {
                 .destructive()
                 .with_id("quit-confirm"),
         ],
-        checks: Vec::new(),
+        checks: vec![AlertCheck::new(QuitPrompt::DONT_ASK_AGAIN)],
         field: None,
     }
 }
 
 /// Opens the quit confirmation saying `message` over `window`; Quit posts the quit to `poster`, which quits through
-/// the ordinary quit save.
+/// the ordinary quit save, first turning `confirmQuit` off when "Don't ask again" is checked.
 pub fn present_quit(message: &str, poster: Poster, window: &mut Window, cx: &mut App) {
     open_alert(
         window,
         quit_alert(message),
         move |answer, _, _| {
-            if answer.button == QUIT {
-                post(&poster, AppState::request_quit);
+            if answer.button != QUIT {
+                return;
             }
+            let dont_ask_again = answer.checks.first().copied().unwrap_or(false);
+            post(&poster, move |state: &mut AppState| {
+                if dont_ask_again {
+                    state
+                        .core
+                        .change_settings(SettingsChange::General(GeneralChange::ConfirmQuit(false)));
+                    state.settle();
+                }
+                state.request_quit();
+            });
         },
         cx,
     );

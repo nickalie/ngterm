@@ -373,6 +373,9 @@ pub struct AppSettings {
     pub new_session_placement: Option<String>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub confirm_close_session: Option<bool>,
+    /// Whether the app menu's Quit asks first; nil = on. The quit alert's "Don't ask again" stores false.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub confirm_quit: Option<bool>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub close_grace_undo_enabled: Option<bool>,
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -1007,6 +1010,26 @@ mod tests {
         let (_dir, store) = store();
         seed(&store, r#"{"theme":"Nord"}"#);
         assert_eq!(store.load().attention_includes_active, None);
+    }
+
+    /// Upstream's `confirmQuitRoundTripsAndIsNotAConfigLine`.
+    #[test]
+    fn confirm_quit_round_trips_and_is_not_a_config_line() {
+        let original = AppSettings {
+            confirm_quit: Some(false),
+            ..AppSettings::default()
+        };
+        let (_dir, store) = store();
+        store.save(&original).unwrap();
+        let text = fs::read_to_string(store.path()).unwrap();
+        assert!(text.contains(r#""confirmQuit" : false"#), "{text}");
+        assert_eq!(store.load().confirm_quit, Some(false));
+        let legacy: AppSettings = serde_json::from_str(r#"{"theme":"Nord"}"#).unwrap();
+        assert_eq!(legacy.confirm_quit, None);
+        assert_eq!(
+            original.ghostty_config_lines(),
+            AppSettings::default().ghostty_config_lines()
+        );
     }
 
     /// Upstream's `attentionIncludesActiveRoundTripsAndIsNotAConfigLine`.

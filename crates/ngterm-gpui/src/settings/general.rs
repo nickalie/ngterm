@@ -230,6 +230,12 @@ fn close_and_layout(snapshot: &Snapshot) -> Vec<Item> {
             |on| change(GeneralChange::ConfirmCloseSession(on)),
         ),
         toggle(
+            "settings-confirm-quit",
+            "Confirm before quitting",
+            settings.confirm_quit.unwrap_or(true),
+            |on| change(GeneralChange::ConfirmQuit(on)),
+        ),
+        toggle(
             "settings-close-grace-undo",
             "Allow undo after closing sessions and workspaces",
             settings.close_grace_undo_enabled.unwrap_or(true),

@@ -111,7 +111,10 @@ fn a_users_quit_names_what_it_closes_unless_a_ui_test_launched() {
     let core = seeded_core(2);
     assert_eq!(
         quit_prompt(&core, false).as_deref(),
-        Some("This closes 1 window and 2 sessions, ending all running shells.")
+        Some(
+            "This closes 1 window and 2 sessions, ending all running shells.\n\nYou can turn this confirmation back on \
+             in Settings ▸ General."
+        )
     );
     assert_eq!(quit_prompt(&core, true), None, "a UI-test launch quits at once");
     let spec = quit_alert("This closes 1 window and 1 session.");
@@ -119,6 +122,52 @@ fn a_users_quit_names_what_it_closes_unless_a_ui_test_launched() {
     assert_eq!(spec.buttons[QUIT].label.as_ref(), "Quit");
     assert_eq!(spec.default_button(), Some(QUIT), "Return quits");
     assert_eq!(spec.buttons[spec.cancel_button().unwrap()].label.as_ref(), "Cancel");
+    assert_eq!(spec.checks.len(), 1);
+    assert_eq!(spec.checks[0].label, "Don't ask again");
+    assert!(!spec.checks[0].checked, "it starts unchecked");
+}
+
+#[test]
+fn confirm_quit_off_quits_at_once() {
+    let mut core = seeded_core(2);
+    core.change_settings(SettingsChange::General(GeneralChange::ConfirmQuit(false)));
+    assert_eq!(quit_prompt(&core, false), None);
+    let mut state = AppState::new(core);
+    state.quit_from_menu();
+    let work = state.take_frontend_work();
+    assert!(work.quit && work.quit_prompt.is_none());
+}
+
+/// Runs what the quit alert posted on a fresh state, returning it.
+fn answered(posted: &Posted) -> AppState {
+    let mut state = AppState::new(seeded_core(1));
+    for task in std::mem::take(&mut *posted.0.lock().unwrap()) {
+        task(&mut state);
+    }
+    state
+}
+
+#[gpui_kit::test]
+fn dont_ask_again_turns_the_confirmation_off_only_when_quit_is_chosen(cx: &mut TestAppContext) {
+    let posted = std::sync::Arc::new(Posted::default());
+    let main_loop: std::sync::Arc<dyn ngterm_host::MainLoop<AppState>> = std::sync::Arc::clone(&posted) as _;
+    let answers = std::sync::Arc::downgrade(&main_loop);
+    let cx = host(cx);
+    let asking = answers.clone();
+    cx.update(move |window, cx| present_quit("This closes 1 window and 1 session.", asking, window, cx));
+    cx.run_until_parked();
+    // the ring starts on Quit; back past Cancel onto the check, which Space ticks
+    cx.simulate_keystrokes("shift-tab shift-tab space escape");
+    let mut cancelled = answered(&posted);
+    assert_eq!(cancelled.core.settings().confirm_quit, None, "Cancel ignores the check");
+    assert!(!cancelled.take_frontend_work().quit);
+
+    cx.update(move |window, cx| present_quit("This closes 1 window and 1 session.", answers, window, cx));
+    cx.run_until_parked();
+    cx.simulate_keystrokes("shift-tab shift-tab space tab tab enter");
+    let mut quit = answered(&posted);
+    assert_eq!(quit.core.settings().confirm_quit, Some(false));
+    assert!(quit.take_frontend_work().quit);
 }
 
 #[test]
@@ -133,7 +182,10 @@ fn the_menus_quit_asks_first_and_quits_only_once_confirmed() {
     assert!(!work.quit, "nothing quits before the answer");
     assert_eq!(
         work.quit_prompt.as_deref(),
-        Some("This closes 1 window and 1 session, ending all running shells.")
+        Some(
+            "This closes 1 window and 1 session, ending all running shells.\n\nYou can turn this confirmation back on \
+             in Settings ▸ General."
+        )
     );
 }
 

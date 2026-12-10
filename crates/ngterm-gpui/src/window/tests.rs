@@ -1419,7 +1419,10 @@ fn the_menus_settings_and_quit_reach_the_frontend(cx: &mut TestAppContext) {
         assert!(!work.quit, "Quit asks first");
         assert_eq!(
             work.quit_prompt.as_deref(),
-            Some("This closes 1 window and 2 sessions, ending all running shells.")
+            Some(
+                "This closes 1 window and 2 sessions, ending all running shells.\n\nYou can turn this confirmation \
+                 back on in Settings ▸ General."
+            )
         );
     }
 }

@@ -69,6 +69,7 @@ fn a_controls_default_value_is_stored_as_nil() {
         general(GeneralChange::NewSessionPlacement(NewSessionPlacementSetting::End)),
         general(GeneralChange::SessionNameFromTerminalTitle(false)),
         general(GeneralChange::ConfirmCloseSession(false)),
+        general(GeneralChange::ConfirmQuit(true)),
         general(GeneralChange::CloseGraceUndo(true)),
         general(GeneralChange::FlaggedViewLayout(FlaggedViewLayout::Flat)),
         general(GeneralChange::InheritGlobalGhosttyConfig(false)),
@@ -98,6 +99,17 @@ fn a_controls_default_value_is_stored_as_nil() {
         status(AgentStatusChange::AttentionNavigationAcrossWindows(false)),
     ]);
     assert_eq!(defaults, AppSettings::default());
+}
+
+#[test]
+fn confirm_quit_off_is_stored_and_on_removes_the_key() {
+    let off = applied([general(GeneralChange::ConfirmQuit(false))]);
+    assert_eq!(off.confirm_quit, Some(false));
+    let back_on = applied([
+        general(GeneralChange::ConfirmQuit(false)),
+        general(GeneralChange::ConfirmQuit(true)),
+    ]);
+    assert_eq!(back_on.confirm_quit, None);
 }
 
 #[test]

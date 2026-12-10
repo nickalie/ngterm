@@ -1751,6 +1751,7 @@ tests/ui/test_session_paste_text_ui.py::test_a_stdin_paste_leaves_the_clipboard_
 tests/ui/test_settings.py::test_agent_status_tab
 tests/ui/test_settings.py::test_appearance_tab
 tests/ui/test_settings.py::test_badge_reset_picker_persists
+tests/ui/test_settings.py::test_confirm_quit_toggle_persists_below_the_level
 tests/ui/test_settings.py::test_general_tab
 tests/ui/test_settings.py::test_hidden_workspace_chevrons_persist
 tests/ui/test_settings.py::test_ignore_reduce_transparency_toggle_persists
