@@ -22,14 +22,17 @@
 //!   resync budget, or one no snapshot could be cut for in time, is detached and its connection closed. One that
 //!   overflowed when the session ends is sent the session's last snapshot instead, ahead of its exit;
 //! - the session's exit, after which the server closes the connection in order ([`endpoint::close`]): the client
-//!   reads all that came before, the exit, then the connection's end, however late it reads them (on Windows the
-//!   writer waits for that until the client closes or detaches).
+//!   reads all that came before, the exit, then the connection's end. A client that has not been sent all that by
+//!   [`EXIT_DRAIN`] after the exit (on Windows: has not read it all) is disconnected then, a deadline every client of
+//!   the session shares (upstream zmx patch 0007 at v0.45.0). The session takes no attach, input or command once its
+//!   program ended: it is gone from the registry, and its pane refuses them.
 //!
 //! Meanwhile the connection's own thread reads the client's input, resizes, reply metadata, delegated answers
 //! ([`Pane::answer`]) and its terminal's Kitty answers ([`Pane::complete`]), until it detaches or the connection ends;
 //! either detaches it and closes the connection.
 
-use std::sync::Arc;
+use std::sync::mpsc::{self, Receiver, RecvTimeoutError, TryRecvError};
+use std::sync::{Arc, Weak};
 use std::thread;
 use std::time::{Duration, Instant};
 
@@ -45,6 +48,9 @@ use crate::protocol::{
 /// How long the writer waits for an event before it looks again; it wakes for every event and for the client's
 /// detach, so this only bounds an idle wait.
 const WRITER_IDLE: Duration = Duration::from_secs(60);
+
+/// How long after the session's exit its clients are still sent what they were not sent yet.
+pub const EXIT_DRAIN: Duration = Duration::from_secs(2);
 
 /// How often an attach looks the session up again when it ended, or another client created it, in between.
 const OPEN_ATTEMPTS: usize = 3;
@@ -94,11 +100,15 @@ pub(super) fn serve(
     };
     let id = attached.subscription.id();
     let stream = Arc::clone(stream);
+    let (writing, written) = mpsc::channel::<()>();
     let writer = {
         let (stream, pane) = (Arc::clone(&stream), Arc::clone(&pane));
         thread::Builder::new()
             .name("ngterm-session-attach-writer".to_owned())
-            .spawn(move || write_events(&stream, &pane, attached.subscription))
+            .spawn(move || {
+                let _writing = writing;
+                write_events(&stream, &pane, attached.subscription);
+            })
     };
     let writer = match writer {
         Ok(writer) => writer,
@@ -107,11 +117,37 @@ pub(super) fn serve(
             return Err(FramingError::Io(err));
         }
     };
+    let drained = Arc::downgrade(&stream);
+    pane.on_end(Box::new(move || {
+        disconnect_past_drain(drained, written, Instant::now() + EXIT_DRAIN);
+    }));
     let read = read_messages(&stream, &pane, id, connection);
     let _ = pane.detach(id);
     endpoint::disconnect(&stream);
     let _ = writer.join();
     read
+}
+
+/// Disconnects `stream` at `deadline` unless its writer, which holds `written`'s sender, is done by then.
+fn disconnect_past_drain(stream: Weak<Stream>, written: Receiver<()>, deadline: Instant) {
+    if matches!(written.try_recv(), Err(TryRecvError::Disconnected)) {
+        return;
+    }
+    let spawned = thread::Builder::new()
+        .name("ngterm-session-exit-drain".to_owned())
+        .spawn(move || {
+            let left = deadline.saturating_duration_since(Instant::now());
+            // the writer sends nothing on the channel: only its end, or the deadline, ends the wait
+            if written.recv_timeout(left) == Err(RecvTimeoutError::Timeout)
+                && let Some(stream) = stream.upgrade()
+            {
+                tracing::info!("a live session's client had not taken its last output by the exit's drain deadline");
+                endpoint::disconnect(&stream);
+            }
+        });
+    if let Err(error) = spawned {
+        tracing::warn!(%error, "the exit's drain deadline could not be watched");
+    }
 }
 
 /// Attach to the session `request` names, creating it when it does not exist and the request carries its spec.

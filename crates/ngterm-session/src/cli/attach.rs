@@ -13,7 +13,10 @@
 //! disconnected its clients) is attached again, without creating the session, for up to [`REATTACH_WAIT`]: the outer
 //! terminal is reset (`server::snapshot::RESYNC_RESET`) and the new snapshot written, under the lead the client held.
 //! The first attach clears the outer terminal first, as zmx's did. Leaving a managed terminal preserves its screen
-//! and scrollback while resetting input reports, SGR and colours; an unmanaged terminal gets RIS as well.
+//! and scrollback while resetting input reports, SGR and colours; an unmanaged terminal gets RIS as well. The
+//! session's exit sets the close deadline ([`CLOSE_BUDGET`]) as soon as the stream's reader reads it, ahead of the
+//! output still on its way to the terminal, which the loop then writes no longer than that deadline
+//! (`crate::attach_tty` says how the terminal is left).
 //! Creation and attachment are one request: there is no ensure/second-attach gap in which an ended command could
 //! be replaced with a shell. Reconnects explicitly carry no creation payload (`Loop::reattach`).
 //! A first attach whose connection the server closes before its answer is tried again ([`attach_first`]): the server
@@ -33,7 +36,7 @@ use ngterm_core::live::shell_integration::{
 use super::{Contract, EXIT_OK, default_argv, process_environment, same_variable, variable};
 use crate::attach_tty::input::{Held, InputParser, Token};
 use crate::attach_tty::owner::{Effects, Outgoing, Relay};
-use crate::attach_tty::{Tty, TtyEvent, write_out};
+use crate::attach_tty::{CLOSE_BUDGET, Output, Tty, TtyEvent};
 use crate::client::{AttachEvent, AttachReader, AttachWriter, Attachment, Client, ClientError};
 use crate::protocol::{
     AttachRefusal, AttachRequest, ClipboardPaste, ExitStatus, FramingError, LeadRole, Managed, SessionSpec,
@@ -88,12 +91,14 @@ pub(super) fn run(contract: &Contract, name: &str, argv: Vec<String>, bridge: bo
     let outcome = outcome.map(|session| {
         let restore = restore(session.managed.as_ref());
         let tty = Tty::open();
-        let outcome = Loop::new(&tty, session).run();
-        if tty.is_terminal() {
-            let _ = write_out(restore);
+        if let Err(error) = tty.leave_on_signal(restore) {
+            tracing::warn!(%error, "a termination signal will not restore the terminal");
         }
+        let outcome = Loop::new(&tty, session).run();
+        let end = tty.output().end();
+        // the terminal is left before the message
+        tty.leave(end, restore);
         outcome
-        // the terminal's mode is restored here, before the message
     });
     let outcome = outcome.unwrap_or_else(|failure| failure);
     if let Some(message) = &outcome.message {
@@ -331,6 +336,8 @@ pub fn attach_again(
 /// What the loop is told.
 enum Event {
     Tty(TtyEvent),
+    /// Writing to the outer terminal failed.
+    OutputFailed(std::io::Error),
     /// The server's stream of connection `connection`, and the output bytes the event carries.
     Server {
         connection: u64,
@@ -417,6 +424,10 @@ impl<'a> Loop<'a> {
     }
 
     fn run(mut self) -> Outcome {
+        let failed = self.sender.clone();
+        self.tty.output().on_failure(move |error| {
+            let _ = failed.send(Event::OutputFailed(error));
+        });
         if let Err(error) = self.tty.start_threads(&self.sender) {
             return Outcome::failed(format!("could not read the terminal: {error}"));
         }
@@ -487,6 +498,7 @@ impl<'a> Loop<'a> {
             self.connection,
             self.sender.clone(),
             Arc::clone(&self.budget),
+            self.tty.output().clone(),
         );
     }
 
@@ -529,6 +541,7 @@ impl<'a> Loop<'a> {
             }
             // zmx detaches at the end of its input
             Event::Tty(TtyEvent::InputEnd) => Err(self.detach()),
+            Event::OutputFailed(error) => Err(self.output_failed(&error)),
             Event::Tty(TtyEvent::Resize) => {
                 let size = self.tty.size();
                 if let Some(writer) = &self.writer {
@@ -675,13 +688,16 @@ impl<'a> Loop<'a> {
         Ok(())
     }
 
+    /// Leaves the session running, failing because the outer terminal could not be written.
+    fn output_failed(&mut self, error: &std::io::Error) -> Outcome {
+        let _ = self.detach();
+        Outcome::failed(format!("could not write to the terminal: {error}"))
+    }
+
     /// Writes what handling an event produced: bytes to the outer terminal, then messages to the server.
     fn emit(&mut self, fx: Effects) -> Result<(), Outcome> {
-        if !fx.stdout.is_empty()
-            && let Err(error) = write_out(&fx.stdout)
-        {
-            let _ = self.detach();
-            return Err(Outcome::failed(format!("could not write to the terminal: {error}")));
+        if let Err(error) = self.tty.output().write(&fx.stdout) {
+            return Err(self.output_failed(&error));
         }
         for outgoing in fx.outgoing {
             let writer = self.writer.as_ref();
@@ -796,11 +812,15 @@ fn due(relay: &mut Relay, keys: &mut Keys, now: Instant, fx: &mut Effects) -> Ve
     keys.due(now, relay)
 }
 
-/// Reads connection `connection`'s stream on a thread of its own, into `events`, within the output budget.
-fn spawn_reader(mut reader: AttachReader, connection: u64, events: Sender<Event>, budget: Arc<Budget>) {
+/// Reads connection `connection`'s stream on a thread of its own, into `events`, within the output budget; the
+/// session's exit sets `output`'s close deadline.
+fn spawn_reader(mut reader: AttachReader, connection: u64, events: Sender<Event>, budget: Arc<Budget>, output: Output) {
     let spawned = thread::Builder::new().name("attach-server".to_owned()).spawn(move || {
         loop {
             let event = reader.recv();
+            if matches!(event, Ok(Some(AttachEvent::Exit(_)))) {
+                output.end_by(Instant::now() + CLOSE_BUDGET);
+            }
             let bytes = match &event {
                 Ok(Some(AttachEvent::Output { data, .. } | AttachEvent::SnapshotChunk(data))) => data.len(),
                 _ => 0,

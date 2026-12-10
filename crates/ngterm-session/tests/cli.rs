@@ -935,8 +935,9 @@ fn an_attach_that_cannot_write_to_its_terminal_detaches_and_fails() -> TestResul
     // the terminal's output closed, its input held open: the first write fails before the input could end
     drop(child.stdout.take());
     let input = child.stdin.take();
-    let output = child.wait_with_output()?;
+    let output = support::output_within(child, "an attach whose terminal output is closed");
     drop(input);
+    let output = output?;
     assert_eq!(output.status.code(), Some(1));
     let stderr = stderr(&output);
     assert!(
@@ -981,5 +982,43 @@ fn explicit_bridge_invocations_fail_before_attaching_without_a_valid_contract() 
         assert!(stderr(&output).contains("attach-bridge requires"));
     }
     assert!(namespace.session_names().is_empty());
+    Ok(())
+}
+
+/// How long a client whose terminal stopped reading may take past the close deadline before the test calls it stuck.
+#[cfg(unix)]
+const LEAVE_LIMIT: Duration = Duration::from_secs(15);
+
+#[cfg(unix)]
+#[test]
+fn a_session_that_ends_while_its_terminal_reads_nothing_ends_its_client_by_the_close_deadline() -> TestResult {
+    let namespace = Namespace::new()?;
+    // far more output than the terminal and the connection hold, then the end
+    let program = "head -c 3000000 /dev/zero | tr '\\0' x; exit 7";
+    let mut client = namespace.attach_unread(&["unread", "/bin/sh", "-c", program])?;
+    client.wait_raw();
+    let status = client
+        .exit_within(LEAVE_LIMIT)?
+        .ok_or("the client never left a terminal that stopped reading")?;
+    assert_eq!(status.code(), Some(7));
+    assert!(client.line_mode()?, "the client left the terminal in raw mode");
+    Ok(())
+}
+
+#[cfg(unix)]
+#[test]
+fn a_signalled_client_restores_its_terminal_at_once_and_ends_by_the_signal() -> TestResult {
+    use std::os::unix::process::ExitStatusExt as _;
+    let namespace = Namespace::new()?;
+    let mut client = namespace.attach_unread(&["signalled", "/bin/sh", "-c", "yes"])?;
+    client.wait_raw();
+    // the terminal is full by now, and the client waits on it
+    std::thread::sleep(Duration::from_millis(500));
+    client.signal(libc::SIGTERM)?;
+    let status = client
+        .exit_within(Duration::from_secs(5))?
+        .ok_or("a signalled client waited on a terminal that stopped reading")?;
+    assert_eq!(status.signal(), Some(libc::SIGTERM));
+    assert!(client.line_mode()?, "the signal left the terminal in raw mode");
     Ok(())
 }

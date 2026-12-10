@@ -59,6 +59,8 @@ pub mod recovery;
 pub mod replies;
 pub mod snapshot;
 pub mod spawn;
+
+pub use attach::EXIT_DRAIN;
 pub mod upkeep;
 
 use std::collections::HashMap;

@@ -99,6 +99,9 @@ fn before_termination(action: fn()) -> std::io::Result<()> {
                 return;
             };
             if let Some(signal) = signals.forever().next() {
+                if let Some(hook) = BEFORE_TERMINATION.get() {
+                    hook();
+                }
                 // kept to the end: the process ends by the signal below while holding it
                 let _writing = writing();
                 action();
@@ -107,7 +110,31 @@ fn before_termination(action: fn()) -> std::io::Result<()> {
             }
         })?;
     let _ = to_thread.send(Signals::new(&handled)?);
+    TERMINATION_WATCHED.store(true, std::sync::atomic::Ordering::Release);
     Ok(())
+}
+
+/// Whether [`before_termination`]'s watcher runs in this process.
+#[cfg(all(unix, any(coverage, test)))]
+static TERMINATION_WATCHED: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+
+/// What the termination watcher runs first, before its own action: the attach client's leave of its terminal.
+#[cfg(all(unix, any(coverage, test)))]
+static BEFORE_TERMINATION: std::sync::OnceLock<fn()> = std::sync::OnceLock::new();
+
+/// Hands `hook` to the termination watcher when it runs in this process, which then runs it on a termination signal
+/// before it writes the profile; whether it took it. A program with handling of its own needs this: a signal-hook
+/// registration beside the watcher's would race its default action (module docs of [`write_profile_on_termination`]).
+#[cfg(unix)]
+pub(crate) fn hand_termination_to(hook: fn()) -> bool {
+    #[cfg(any(coverage, test))]
+    if TERMINATION_WATCHED.load(std::sync::atomic::Ordering::Acquire) {
+        // one attach per process: a second hook would be the same
+        let _ = BEFORE_TERMINATION.set(hook);
+        return true;
+    }
+    let _ = hook;
+    false
 }
 
 /// From the start of the exit handlers on, [`WRITING`] is held to the end of the process. Registered after the
@@ -131,8 +158,8 @@ fn hold_writing_at_exit() -> std::io::Result<()> {
 }
 
 /// Whether `signal` is ignored, as it is when the process started with it ignored, before any handler is installed.
-#[cfg(all(unix, any(coverage, test)))]
-fn ignored(signal: i32) -> bool {
+#[cfg(unix)]
+pub(crate) fn ignored(signal: i32) -> bool {
     let mut current = std::mem::MaybeUninit::<libc::sigaction>::zeroed();
     // SAFETY: with no new action, sigaction only writes the current one into `current`, a whole `sigaction`.
     let read = unsafe { libc::sigaction(signal, std::ptr::null(), current.as_mut_ptr()) };

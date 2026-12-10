@@ -20,13 +20,13 @@ use std::time::{Duration, Instant};
 
 use ngterm_session::endpoint::{self, Endpoint, Stream};
 use ngterm_session::protocol::{
-    AttachClientMessage, AttachRefusal, AttachRequest, AttachServerMessage, Control, ExitStatus, FramingError, Hello,
-    PROTOCOL_VERSION, ReplyMetadata, Role, SessionSpec, read_frame, write_control, write_message,
+    AttachClientMessage, AttachRefusal, AttachRequest, AttachServerMessage, Control, ExitStatus, FramingError,
+    GridSize, Hello, PROTOCOL_VERSION, ReplyMetadata, Role, SessionSpec, read_frame, write_control, write_message,
 };
 use ngterm_session::server::clients::ResyncBudget;
 use ngterm_session::server::lifecycle::{Graces, StopReason};
 use ngterm_session::server::snapshot::RESYNC_RESET;
-use ngterm_session::server::{self, ServerConfig};
+use ngterm_session::server::{self, EXIT_DRAIN, ServerConfig};
 use support::{PATIENCE, SIZE, TestResult, shell, shown, tagged};
 
 /// A server of a private namespace, run on a thread of the test.
@@ -392,6 +392,72 @@ fn a_client_that_reads_late_still_gets_the_sessions_last_output_and_exit() -> Te
     assert!(shown(&late.output).contains("got:last"), "{:?}", shown(&late.output));
     late.closed()?;
     drop(late);
+    assert_eq!(server.stopped()?, StopReason::Idle);
+    Ok(())
+}
+
+#[test]
+fn a_client_that_reads_nothing_past_the_exits_drain_deadline_is_disconnected_without_its_exit() -> TestResult {
+    let server = Server::start()?;
+    let mut stuck = server.connect()?;
+    stuck.attach("stuck", Some(shell()))?;
+    assert_eq!(stuck.snapshot()?.0, 1);
+    // far more output than the connection holds, then the end, while the client reads nothing
+    stuck.pause(true);
+    let done = server.root.path().join("stuck-done");
+    let exit = if cfg!(windows) { "& exit" } else { "; exit" };
+    stuck.type_line(&format!("{} {exit}", flood(&done)))?;
+    let deadline = Instant::now() + PATIENCE;
+    // the session takes no attach once its program ended, though its client was not sent all yet
+    while !done.exists() || !gone(&server, "stuck")? {
+        assert!(Instant::now() < deadline, "the session never ended");
+        thread::sleep(Duration::from_millis(50));
+    }
+    thread::sleep(EXIT_DRAIN + Duration::from_secs(1));
+    stuck.pause(false);
+    while let Some(message) = stuck.next()? {
+        assert!(
+            !matches!(message, AttachServerMessage::Exit { .. }),
+            "the exit was sent past the drain deadline"
+        );
+    }
+    assert!(
+        !shown(&stuck.output).contains("flood-end"),
+        "the flood's end was sent past the drain deadline"
+    );
+    drop(stuck);
+    assert_eq!(server.stopped()?, StopReason::Idle);
+    Ok(())
+}
+
+#[test]
+fn a_resize_partway_through_the_first_snapshot_leaves_every_frame_whole() -> TestResult {
+    // upstream zmx patch 0011: a client's first size dropped the rest of a frame half sent; here the writer sends whole
+    // frames from a queue of events, and a resize queues one more
+    let server = Server::start()?;
+    let mut filler = server.connect()?;
+    filler.attach("framed", Some(shell()))?;
+    assert_eq!(filler.snapshot()?.0, 1);
+    let done = server.root.path().join("framed-done");
+    filler.type_line(&flood(&done))?;
+    filler.expect("flood-end")?;
+    let mut late = server.connect()?;
+    late.pause(true);
+    late.attach("framed", None)?;
+    // the snapshot, with the flood's scrollback, fills the connection before it is read
+    thread::sleep(Duration::from_millis(300));
+    late.send(&AttachClientMessage::Resize {
+        size: GridSize { cols: 100, rows: 20 },
+    })?;
+    late.pause(false);
+    let (epoch, _, body) = late.snapshot()?;
+    assert_eq!(epoch, 1);
+    assert!(shown(&body).contains("flood-end"), "the snapshot is whole");
+    late.type_line(&tagged("framed"))?;
+    late.expect("got:framed")?;
+    quit(&late)?;
+    late.finish()?;
+    drop((late, filler));
     assert_eq!(server.stopped()?, StopReason::Idle);
     Ok(())
 }

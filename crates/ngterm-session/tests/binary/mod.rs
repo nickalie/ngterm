@@ -87,7 +87,7 @@ impl Namespace {
         if let Some(mut input) = child.stdin.take() {
             input.write_all(stdin)?;
         }
-        Ok(child.wait_with_output()?)
+        support::output_within(child, &format!("ngterm-session {}", args.join(" ")))
     }
 
     /// Creates the session `name` running `spec` through the client library, and detaches.
@@ -400,5 +400,110 @@ pub fn spec(argv: Vec<String>) -> SessionSpec {
         cwd: None,
         tracked_env: Vec::new(),
         hold: None,
+    }
+}
+
+/// `ngterm-session attach` on a terminal of its own that the test reads nothing of: a terminal that stopped reading.
+#[cfg(unix)]
+pub struct Unread {
+    pub child: std::process::Child,
+    /// Held so the terminal stays open, never read.
+    _master: std::os::fd::OwnedFd,
+    slave: std::os::fd::OwnedFd,
+}
+
+#[cfg(unix)]
+impl Namespace {
+    pub fn attach_unread(&self, args: &[&str]) -> TestResult<Unread> {
+        use std::os::fd::{FromRawFd as _, OwnedFd};
+        let (mut master, mut slave) = (-1, -1);
+        let mut size = libc::winsize {
+            ws_row: ROWS,
+            ws_col: COLS,
+            ws_xpixel: 0,
+            ws_ypixel: 0,
+        };
+        // SAFETY: both out pointers and the window size are valid for the call; a null name and termios ask for the
+        // defaults (`*mut` for Apple's declaration, which Linux's `*const` takes too).
+        let opened = unsafe {
+            libc::openpty(
+                &raw mut master,
+                &raw mut slave,
+                std::ptr::null_mut(),
+                std::ptr::null_mut(),
+                &raw mut size,
+            )
+        };
+        if opened != 0 {
+            return Err(std::io::Error::last_os_error().into());
+        }
+        // SAFETY: openpty returned a fresh master descriptor this test owns.
+        let master = unsafe { OwnedFd::from_raw_fd(master) };
+        // SAFETY: openpty returned a fresh slave descriptor this test owns.
+        let slave = unsafe { OwnedFd::from_raw_fd(slave) };
+        let child = Command::new(&self.executable)
+            .arg("attach")
+            .args(args)
+            .env_clear()
+            .envs(self.environment(&[]))
+            .stdin(Stdio::from(slave.try_clone()?))
+            .stdout(Stdio::from(slave.try_clone()?))
+            .stderr(Stdio::piped())
+            .spawn()?;
+        Ok(Unread {
+            child,
+            _master: master,
+            slave,
+        })
+    }
+}
+
+#[cfg(unix)]
+impl Unread {
+    /// Whether the terminal is in its own mode, not the client's raw one.
+    pub fn line_mode(&self) -> TestResult<bool> {
+        let modes = rustix::termios::tcgetattr(&self.slave)?.local_modes;
+        Ok(modes.contains(rustix::termios::LocalModes::ICANON))
+    }
+
+    /// Waits until the client put the terminal in raw mode.
+    pub fn wait_raw(&self) {
+        support::wait_for(
+            "the client's raw mode",
+            || self.line_mode().ok(),
+            |line| *line == Some(false),
+        );
+    }
+
+    /// The client's exit status once it ends within `limit`; `None` if it still runs then.
+    pub fn exit_within(&mut self, limit: Duration) -> TestResult<Option<std::process::ExitStatus>> {
+        let deadline = Instant::now() + limit;
+        loop {
+            if let Some(status) = self.child.try_wait()? {
+                return Ok(Some(status));
+            }
+            if Instant::now() >= deadline {
+                return Ok(None);
+            }
+            std::thread::sleep(Duration::from_millis(20));
+        }
+    }
+
+    /// Sends `signal` to the client.
+    pub fn signal(&self, signal: i32) -> TestResult {
+        let pid = i32::try_from(self.child.id())?;
+        // SAFETY: the signal goes to this test's own child alone.
+        if unsafe { libc::kill(pid, signal) } != 0 {
+            return Err(std::io::Error::last_os_error().into());
+        }
+        Ok(())
+    }
+}
+
+#[cfg(unix)]
+impl Drop for Unread {
+    fn drop(&mut self) {
+        let _ = self.child.kill();
+        let _ = self.child.wait();
     }
 }

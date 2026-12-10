@@ -176,7 +176,8 @@ fn an_argv_with_spaces_and_quotes_reads_back_as_given() -> TestResult {
         },
     );
     drop(child.stdin.take());
-    assert!(child.wait()?.success());
+    let status = wait_for("the helper's end", || child.try_wait().ok().flatten(), Option::is_some);
+    assert!(status.is_some_and(|status| status.success()));
     // the handle held no more, so not even Windows keeps the process object
     drop(child);
     assert_eq!(argv.map(|argv| argv.len()), Some(ODD_ARGS.len() + 5));

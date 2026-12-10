@@ -665,6 +665,15 @@ server left from an earlier macOS login:
   `attach_tty::filter`; `tests/cli.rs` `a_device_attributes_query_at_a_new_sessions_start_gets_one_answer`).
   `0005-detached-create` has nothing to port: a session is created by an attach request with no terminal through
   the client library, and its exit comes in the attach stream, not in an exit file.
+- zmx patches `0007-drain-output-on-exit`, `0011-init-keeps-frame-boundary` and `0012-bounded-signal-cleanup`
+  (v0.44.0). The attach stream puts the session's exit after all of its output, so the attach client never stops with
+  output that it read but did not write. The port adds the deadlines. The client writes the output that remains for
+  up to 2 s after the exit, on a writer thread of its own, then flushes what the terminal did not take and restores
+  the terminal at once (`attach_tty`). A termination signal flushes, restores the terminal at once and gives the
+  reset 100 ms; Windows has no such signal. The server disconnects a client that it did not send all to 2 s after the
+  exit (`server::attach`). An ended session takes no attach, input or command: the registry drops it at the exit.
+  The cause of 0011 is not in ngterm: one writer sends whole frames from a queue of events
+  (`tests/attach.rs` `a_resize_partway_through_the_first_snapshot_leaves_every_frame_whole`).
 
 ### The held program (upstream v0.44.1, #1083)
 

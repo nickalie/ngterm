@@ -1,20 +1,36 @@
-//! The outer terminal on Unix: termios' raw mode on standard input (zmx's `cfmakeraw`, restored with `TCSAFLUSH`),
-//! the window size (`TIOCGWINSZ`, pixels included where the terminal sets them), a reader thread on standard input and
-//! a `SIGWINCH` watcher.
+//! The outer terminal on Unix: termios' raw mode on standard input (zmx's `cfmakeraw`, restored with `TCSAFLUSH`, or
+//! at once when the terminal does not take its output: the parent module's docs), the window size (`TIOCGWINSZ`, pixels
+//! included where the terminal sets them), the output the terminal has not taken yet (`TIOCOUTQ`), a reader thread on
+//! standard input, a `SIGWINCH` watcher and a watcher of the termination signals.
 //!
 //! herdr: `src/client/terminal_setup.rs` and `src/platform/mod.rs` at `HERDR_REV` (`build/pins.env`), licensed under
 //! the Apache License 2.0, modified as the parent module's docs say.
 
-use std::io::{self, IsTerminal as _, Read as _, Write as _};
+use std::io::{self, IsTerminal as _, Read as _};
+use std::os::fd::AsFd as _;
 use std::sync::mpsc::Sender;
+use std::sync::{Mutex, PoisonError};
 use std::thread;
+use std::time::{Duration, Instant};
 
-use rustix::termios::{OptionalActions, Termios, tcgetattr, tcgetwinsize, tcsetattr};
-use signal_hook::consts::SIGWINCH;
+use rustix::termios::{OptionalActions, QueueSelector, Termios, tcflush, tcgetattr, tcgetwinsize, tcsetattr};
+use signal_hook::consts::{SIGHUP, SIGINT, SIGTERM, SIGWINCH};
 use signal_hook::iterator::Signals;
 
-use super::{TtyEvent, TtySize};
+use super::{INTERRUPT_BUDGET, Output, TtyEvent, TtySize};
 use crate::protocol::GridSize;
+
+/// How often a wait for the terminal to take its output looks again.
+const TAKEN_POLL: Duration = Duration::from_millis(5);
+
+/// The signals that end the client by their default action, which it first leaves the terminal for.
+const TERMINATION: [i32; 3] = [SIGHUP, SIGINT, SIGTERM];
+
+/// `TIOCOUTQ` on macOS, `_IOR('t', 115, int)`, which the libc crate leaves out there.
+#[cfg(target_os = "macos")]
+const TIOCOUTQ: libc::c_ulong = 0x4004_7473;
+#[cfg(not(target_os = "macos"))]
+const TIOCOUTQ: libc::Ioctl = libc::TIOCOUTQ;
 
 /// The size of one read of the input.
 const READ_SIZE: usize = 16 * 1024;
@@ -40,9 +56,119 @@ impl RawMode {
     }
 }
 
+impl RawMode {
+    /// Restores the mode: with `TCSAFLUSH` when `flushing`, otherwise the unread input discarded and the mode set at
+    /// once, without waiting for the output to drain.
+    pub(super) fn restore(self, flushing: bool) {
+        restore(&self.saved, flushing);
+        std::mem::forget(self);
+    }
+}
+
 impl Drop for RawMode {
     fn drop(&mut self) {
-        let _ = tcsetattr(io::stdin(), OptionalActions::Flush, &self.saved);
+        restore(&self.saved, true);
+    }
+}
+
+fn restore(saved: &Termios, flushing: bool) {
+    let stdin = io::stdin();
+    if flushing {
+        let _ = tcsetattr(&stdin, OptionalActions::Flush, saved);
+    } else {
+        let _ = tcflush(&stdin, QueueSelector::IFlush);
+        let _ = tcsetattr(&stdin, OptionalActions::Now, saved);
+    }
+}
+
+/// The output standard output's terminal has not taken yet; none when it cannot tell.
+fn output_queued() -> usize {
+    let mut queued: libc::c_int = 0;
+    // SAFETY: TIOCOUTQ writes one int into `queued`, which outlives the call; standard output stays open.
+    let read = unsafe { libc::ioctl(libc::STDOUT_FILENO, TIOCOUTQ, &raw mut queued) };
+    if read == 0 {
+        usize::try_from(queued).unwrap_or(0)
+    } else {
+        0
+    }
+}
+
+/// Whether standard output's terminal took all its output by `deadline`.
+pub(super) fn taken_by(deadline: Instant) -> bool {
+    loop {
+        if output_queued() == 0 {
+            return true;
+        }
+        if Instant::now() >= deadline {
+            return false;
+        }
+        thread::sleep(TAKEN_POLL);
+    }
+}
+
+/// Discards the output standard output's terminal has not taken.
+pub(super) fn flush_output() {
+    let _ = tcflush(io::stdout(), QueueSelector::OFlush);
+}
+
+/// What a termination signal leaves the terminal with ([`leave_on_signal`]).
+struct Interrupt {
+    output: Output,
+    saved: Termios,
+    reset: &'static [u8],
+}
+
+static INTERRUPT: Mutex<Option<Interrupt>> = Mutex::new(None);
+
+pub(super) fn leave_on_signal(raw: &RawMode, output: &Output, reset: &'static [u8]) -> io::Result<()> {
+    *INTERRUPT.lock().unwrap_or_else(PoisonError::into_inner) = Some(Interrupt {
+        output: output.clone(),
+        saved: raw.saved.clone(),
+        reset,
+    });
+    // an instrumented build's own termination watcher runs it before it writes the profile
+    if crate::coverage::hand_termination_to(interrupted) {
+        return Ok(());
+    }
+    let handled: Vec<i32> = TERMINATION
+        .into_iter()
+        .filter(|signal| !crate::coverage::ignored(*signal))
+        .collect();
+    if handled.is_empty() {
+        return Ok(());
+    }
+    let (to_thread, from_caller) = std::sync::mpsc::channel::<Signals>();
+    thread::Builder::new()
+        .name("attach-termination".to_owned())
+        .spawn(move || {
+            let Ok(mut signals) = from_caller.recv() else {
+                return;
+            };
+            if let Some(signal) = signals.forever().next() {
+                interrupted();
+                // an instrumented build's profile, which the signal's end would lose
+                crate::coverage::write_profile();
+                // resets the signal to its default action and raises it again: the process ends as it would have
+                let _ = signal_hook::low_level::emulate_default_handler(signal);
+            }
+        })?;
+    let _ = to_thread.send(Signals::new(&handled)?);
+    Ok(())
+}
+
+/// Leaves the terminal for a termination signal: the output it has not taken flushed, the mode restored at once, and
+/// [`INTERRUPT_BUDGET`] for the reset. Once only.
+fn interrupted() {
+    let Some(interrupt) = INTERRUPT.lock().unwrap_or_else(PoisonError::into_inner).take() else {
+        return;
+    };
+    let deadline = Instant::now() + INTERRUPT_BUDGET;
+    interrupt.output.cut();
+    flush_output();
+    restore(&interrupt.saved, false);
+    interrupt.output.write_last(interrupt.reset);
+    if !(interrupt.output.drained_by(Some(deadline)) && taken_by(deadline)) {
+        flush_output();
     }
 }
 
@@ -100,14 +226,23 @@ fn read_input<E: From<TtyEvent>>(events: &Sender<E>) {
     let _ = events.send(TtyEvent::InputEnd.into());
 }
 
-pub(super) fn write_out(bytes: &[u8]) -> io::Result<()> {
-    let mut stdout = io::stdout().lock();
-    stdout.write_all(bytes)?;
-    stdout.flush()
+/// Writes `bytes` to standard output whole, past its buffer and its lock: the writer may wait on the terminal for good.
+pub(super) fn write_out(mut bytes: &[u8]) -> io::Result<()> {
+    let stdout = io::stdout();
+    while !bytes.is_empty() {
+        match rustix::io::write(stdout.as_fd(), bytes) {
+            Ok(0) => return Err(io::ErrorKind::WriteZero.into()),
+            Ok(written) => bytes = &bytes[written..],
+            Err(rustix::io::Errno::INTR) => {}
+            Err(error) => return Err(error.into()),
+        }
+    }
+    Ok(())
 }
 
 #[cfg(test)]
 mod tests {
+    use std::io::Write as _;
     use std::os::fd::{FromRawFd as _, OwnedFd};
     use std::process::{Command, Stdio};
     use std::sync::mpsc;
@@ -183,6 +318,52 @@ mod tests {
         run_on_terminal("terminal");
     }
 
+    /// Runs `case` in a child on a fresh terminal that the test never reads; its status, and whether the terminal is
+    /// in line mode after it.
+    fn run_on_unread_terminal(case: &str) -> (std::process::ExitStatus, bool) {
+        let (_master, slave) = pty();
+        let mut process = child(case)
+            .stdin(Stdio::from(slave.try_clone().unwrap()))
+            .stdout(Stdio::from(slave.try_clone().unwrap()))
+            .stderr(Stdio::null())
+            .spawn()
+            .unwrap();
+        wait_within_deadline(&mut process, case);
+        let status = process.wait().unwrap();
+        let line = tcgetattr(&slave)
+            .unwrap()
+            .local_modes
+            .contains(rustix::termios::LocalModes::ICANON);
+        (status, line)
+    }
+
+    #[test]
+    fn a_session_end_leaves_a_terminal_that_takes_its_output_at_once() {
+        run_on_terminal("ended");
+    }
+
+    #[test]
+    fn a_session_end_leaves_a_terminal_that_stopped_reading_by_the_deadline() {
+        let (status, line) = run_on_unread_terminal("unread");
+        assert!(status.success(), "{status}");
+        assert!(line);
+    }
+
+    #[test]
+    fn a_termination_signal_restores_the_terminal_and_ends_the_process_by_it() {
+        use std::os::unix::process::ExitStatusExt as _;
+        let (status, line) = run_on_unread_terminal("signalled");
+        assert_eq!(status.signal(), Some(libc::SIGTERM), "{status}");
+        assert!(line, "the signal left the terminal in raw mode");
+        // with the termination writer of an instrumented build, which runs the leave first
+        let (status, line) = run_on_unread_terminal("watched");
+        assert_eq!(status.signal(), Some(libc::SIGTERM), "{status}");
+        assert!(
+            line,
+            "the signal left the terminal in raw mode under the termination writer"
+        );
+    }
+
     #[test]
     fn piped_input_is_delivered_whole_then_ends_and_output_is_flushed() {
         let mut process = child("pipe")
@@ -227,6 +408,13 @@ mod tests {
             #[cfg(all(target_os = "linux", target_arch = "x86_64"))]
             Ok("refused") => refuse_terminal_writes(),
             Ok("pipe") => pipe_case(),
+            Ok("ended") => ended_case(),
+            Ok("unread") => unread_case(),
+            Ok("signalled") => signalled_case(),
+            Ok("watched") => {
+                crate::coverage::write_profile_on_termination();
+                signalled_case();
+            }
             Ok("dropped") => {
                 let (send, recv) = mpsc::channel::<TtyEvent>();
                 drop(recv);
@@ -292,6 +480,63 @@ mod tests {
         resize_signal();
     }
 
+    /// A terminal that takes the output: it is written, then raw mode restored with the reset after it.
+    fn ended_case() {
+        let tty = Tty::open();
+        let (send, _recv) = mpsc::channel::<TtyEvent>();
+        tty.start_threads(&send).unwrap();
+        tty.output().write(b"the last output").unwrap();
+        let deadline = Instant::now() + Duration::from_secs(5);
+        tty.leave(Some(deadline), b"reset");
+        assert!(
+            Instant::now() < deadline,
+            "the terminal took its output, yet the leave waited out the deadline"
+        );
+        assert!(
+            tcgetattr(io::stdin())
+                .unwrap()
+                .local_modes
+                .contains(rustix::termios::LocalModes::ICANON)
+        );
+    }
+
+    /// A terminal that stopped reading: the leave ends by its deadline, raw mode restored all the same.
+    fn unread_case() {
+        let tty = Tty::open();
+        let (send, _recv) = mpsc::channel::<TtyEvent>();
+        tty.start_threads(&send).unwrap();
+        let deadline = Instant::now() + Duration::from_millis(500);
+        tty.output().end_by(deadline);
+        tty.output().write(&vec![b'x'; 4 * 1024 * 1024]).unwrap();
+        tty.leave(Some(deadline), b"reset");
+        assert!(
+            Instant::now() < deadline + Duration::from_secs(2),
+            "the leave waited on a terminal that stopped reading"
+        );
+        assert!(
+            tcgetattr(io::stdin())
+                .unwrap()
+                .local_modes
+                .contains(rustix::termios::LocalModes::ICANON)
+        );
+    }
+
+    /// A termination signal while the terminal reads nothing: raw mode restored, then the end by the signal.
+    fn signalled_case() {
+        let tty = Tty::open();
+        let (send, _recv) = mpsc::channel::<TtyEvent>();
+        tty.start_threads(&send).unwrap();
+        tty.leave_on_signal(b"reset").unwrap();
+        let writer = tty.output().clone();
+        thread::spawn(move || writer.write(&vec![b'x'; 4 * 1024 * 1024]));
+        thread::sleep(Duration::from_millis(200));
+        let pid = i32::try_from(std::process::id()).unwrap();
+        // SAFETY: the signal targets this test child alone, after its watcher was registered.
+        assert_eq!(unsafe { libc::kill(pid, libc::SIGTERM) }, 0);
+        thread::sleep(Duration::from_secs(10));
+        panic!("the signal did not end the process");
+    }
+
     fn pipe_case() {
         assert!(!is_terminal());
         assert!(RawMode::enter().is_err());
@@ -315,7 +560,7 @@ mod tests {
             }
         }
         assert_eq!(bytes, b"typed bytes");
-        crate::attach_tty::write_out(b"flushed bytes").unwrap();
+        write_out(b"flushed bytes").unwrap();
     }
 
     fn resize_signal() {

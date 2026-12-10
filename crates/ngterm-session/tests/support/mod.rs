@@ -51,6 +51,43 @@ pub fn wait_for<T: std::fmt::Debug>(what: &str, mut read: impl FnMut() -> T, don
     }
 }
 
+/// Waits up to [`PATIENCE`] for `child` to end; past it, kills it and fails: a hang fails the test, not the run.
+pub fn exit_within(child: &mut std::process::Child, what: &str) -> TestResult<std::process::ExitStatus> {
+    let deadline = Instant::now() + PATIENCE;
+    loop {
+        if let Some(status) = child.try_wait()? {
+            return Ok(status);
+        }
+        if Instant::now() >= deadline {
+            let _ = child.kill();
+            let _ = child.wait();
+            return Err(format!("{what}: still running after {PATIENCE:?}").into());
+        }
+        std::thread::sleep(Duration::from_millis(20));
+    }
+}
+
+/// `child`'s status and output once it ends, within [`exit_within`]'s deadline.
+pub fn output_within(mut child: std::process::Child, what: &str) -> TestResult<std::process::Output> {
+    fn read_all(pipe: Option<impl std::io::Read + Send + 'static>) -> std::thread::JoinHandle<Vec<u8>> {
+        std::thread::spawn(move || {
+            let mut bytes = Vec::new();
+            if let Some(mut pipe) = pipe {
+                let _ = pipe.read_to_end(&mut bytes);
+            }
+            bytes
+        })
+    }
+    let stdout = read_all(child.stdout.take());
+    let stderr = read_all(child.stderr.take());
+    let status = exit_within(&mut child, what)?;
+    Ok(std::process::Output {
+        status,
+        stdout: stdout.join().map_err(|_| "the stdout reader panicked")?,
+        stderr: stderr.join().map_err(|_| "the stderr reader panicked")?,
+    })
+}
+
 /// A staged root under `root` holding a copy of the binary with `id` staged beside it, replaced through a new file as
 /// a stager does (a server never runs it on Windows: it runs a private copy); the executable's path.
 ///

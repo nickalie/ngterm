@@ -118,6 +118,26 @@ impl RawMode {
     }
 }
 
+impl RawMode {
+    /// Restores the console: its modes and code pages, at once either way.
+    pub(super) fn restore(self, _flushing: bool) {
+        drop(self);
+    }
+}
+
+/// The console has no output queue to look at: what the writer wrote, it took.
+pub(super) fn taken_by(_deadline: std::time::Instant) -> bool {
+    true
+}
+
+/// The console has no output queue to flush.
+pub(super) fn flush_output() {}
+
+/// A console's close ends the process by itself: there is no signal to leave the terminal for.
+pub(super) fn leave_on_signal(_raw: &RawMode, _output: &super::Output, _reset: &'static [u8]) -> io::Result<()> {
+    Ok(())
+}
+
 impl Drop for RawMode {
     fn drop(&mut self) {
         let _ = set_console_mode(self.input, self.input_mode);

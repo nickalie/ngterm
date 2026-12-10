@@ -180,6 +180,22 @@ fn read_capture(capture: &Path, child: &mut Child) -> TestResult<Value> {
     }
 }
 
+/// Waits up to 60 s for `child` to end; past it, kills it and fails: a hang fails the test, not the run.
+fn exit_within(child: &mut Child) -> TestResult<std::process::ExitStatus> {
+    let deadline = Instant::now() + Duration::from_secs(60);
+    loop {
+        if let Some(status) = child.try_wait()? {
+            return Ok(status);
+        }
+        if Instant::now() >= deadline {
+            let _ = child.kill();
+            let _ = child.wait();
+            return Err("the child still ran after 60 s".into());
+        }
+        thread::sleep(Duration::from_millis(20));
+    }
+}
+
 /// What an ended child printed.
 fn child_output(child: &mut Child) -> String {
     use std::io::Read as _;
@@ -590,7 +606,7 @@ fn the_server_leads_its_own_session_and_inherits_no_descriptor() {
     let mut child = command.spawn().unwrap();
     let report = read_capture(&capture, &mut child).unwrap();
     namespace.servers.push(report_pid(&report).unwrap());
-    let status = child.wait().unwrap();
+    let status = exit_within(&mut child).unwrap();
     assert!(status.success(), "{status}: {}", child_output(&mut child));
     assert_eq!(report["inherited"], false, "{report}");
     assert_eq!(report["detached"], true, "{report}");
@@ -852,7 +868,7 @@ mod jobs {
         let (mut command, capture) = namespace.child(test, "launcher", &[(JOBS, OsStr::new(jobs))])?;
         let mut launcher = command.spawn()?;
         let report = read_capture(&capture, &mut launcher)?;
-        let status = launcher.wait()?;
+        let status = exit_within(&mut launcher)?;
         assert!(status.success(), "{status}: {}", child_output(&mut launcher));
         assert!(report["error"].is_null(), "{report}");
         let pid = report_pid(&report)?;
@@ -946,7 +962,7 @@ mod jobs {
             .unwrap();
         let mut launcher = command.spawn().unwrap();
         let report = read_capture(&capture, &mut launcher).unwrap();
-        let status = launcher.wait().unwrap();
+        let status = exit_within(&mut launcher).unwrap();
         assert!(status.success(), "{status}: {}", child_output(&mut launcher));
         let spawned = report["spawned"].as_array().unwrap();
         namespace.servers.extend(
