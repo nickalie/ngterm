@@ -1,10 +1,10 @@
 """Link clicks in a program that runs on another machine resolve on that machine, as a user Ctrl-clicks them (upstream's
 `linkClickPane` / `linkClickOrigin`, `LinkOpener.forwarding`, #999): a path in an origin's scratch opens from the
-scratch's own directory, also on a mirror that leads that scratch (#1012), a session link there selects the row of
-the origin's session, and a loopback web link in a remote pane or an origin scratch opens through an ssh forward to
-that host, which a second click reuses. A forward whose ssh cannot reach the host shows its failure over the row, and
-the next click tries again. A local pane opens a loopback link as typed. The origin is another instance of the build,
-or `ngterm-headless`, behind the harness's own sshd (`remote_origin`); clicks are XTest input on the viewer's private
+scratch's own directory, also on a mirror that leads that scratch and a pane (#1012), a session link there selects the
+row of the origin's session, and a loopback web link in a remote pane or an origin scratch opens through an ssh forward
+to that host, which a second click reuses. A forward whose ssh cannot reach the host shows its failure over the row, and
+the next click tries again. A local pane opens a loopback link as typed. The origin is another instance of the build, or
+`ngterm-headless`, behind the harness's own sshd (`remote_origin`); clicks are XTest input on the viewer's private
 Xvfb."""
 
 import os
@@ -113,9 +113,9 @@ def _attach(viewer, remote_origin, sid):
     return local
 
 
-def _lead(tree, sid):
-    scratch = next((s for s in find_session(tree, sid)["surfaces"] if s["kind"] == "scratch"), None)
-    return (scratch or {}).get("lead")
+def _lead(tree, sid, kind="scratch"):
+    surface = next((s for s in find_session(tree, sid)["surfaces"] if s["kind"] == kind), None)
+    return (surface or {}).get("lead")
 
 
 def _take_scratch(ui, viewer, local):
@@ -273,6 +273,9 @@ def test_a_path_clicked_in_the_origin_scratch_a_mirror_leads_opens_from_the_orig
     try:
         presented = _attach(presenter, remote_origin, sid)
         rows.append((presenter, presented))
+        presenter.wait_tree(
+            lambda tree: find_session(tree, presented)["presentation"]["mode"] == "presenter", timeout=OVER_SSH
+        )
         mirrored = _attach(mirror, remote_origin, sid)
         rows.append((mirror, mirrored))
         assert find_session(mirror.tree(), mirrored)["presentation"]["mode"] == "mirror"
@@ -281,6 +284,8 @@ def test_a_path_clicked_in_the_origin_scratch_a_mirror_leads_opens_from_the_orig
         ui = ui_for(mirror)
         frame = _take_scratch(ui, mirror, mirrored)
         presenter.wait_tree(lambda tree: _lead(tree, presented) == "follower", timeout=OVER_SSH)
+        # the origin takes a click only from a viewer that leads a pane, not the scratch alone (docs/backlog)
+        mirror.wait_tree(lambda tree: _lead(tree, mirrored, "left") == "leader", timeout=OVER_SSH)
 
         _fill(mirror, mirrored, "scratch", "src/main.py:3", folder=origin.instance.root)
         _ctrl_click(ui, frame)
