@@ -9,11 +9,9 @@ ssh link at once (`sever`), as on a lost network."""
 
 from __future__ import annotations
 
-import contextlib
 import json
 import os
 import shlex
-import signal
 import sys
 import uuid
 from collections.abc import Callable
@@ -160,25 +158,20 @@ class AgtermMac:
         return next((s for s in self.state()["sessions"] if s["id"] == session_id), None)
 
     def end_daemons(self, session: dict[str, Any]) -> None:
-        """The session's daemons exit while the app still lists the session."""
+        """The session's daemons exit while the app still lists the session, as `fake_agterm.end_daemons` says."""
         gone = {pane["daemon"] for pane in session["panes"]}
-        self.update(lambda state: state.update(daemons=[d for d in state["daemons"] if d not in gone]))
+        self.update(lambda state: fake_agterm.end_daemons(self.directory, state, gone))
 
     def end_session(self, session: dict[str, Any]) -> None:
-        """The app ends the session for good: it is no longer listed, and its daemons exit, which ends every attach of
-        them: a leading attach's shell is hung up, and a follower sees its daemon gone."""
+        """The app ends the session for good: it is no longer listed, and its daemons exit, as
+        `fake_agterm.end_daemons` says."""
         gone = {pane["daemon"] for pane in session["panes"]}
-        self.update(
-            lambda state: state.update(
-                sessions=[s for s in state["sessions"] if s["id"] != session["id"]],
-                daemons=[d for d in state["daemons"] if d not in gone],
-            )
-        )
-        for daemon in gone:
-            leader = self.leader(daemon)
-            if leader is not None:
-                with contextlib.suppress(ProcessLookupError):
-                    os.kill(leader, signal.SIGHUP)
+
+        def end(state: dict[str, Any]) -> None:
+            state["sessions"] = [s for s in state["sessions"] if s["id"] != session["id"]]
+            fake_agterm.end_daemons(self.directory, state, gone)
+
+        self.update(end)
 
     def vanish_on_attach(self, session: dict[str, Any]) -> None:
         """The session's daemons are gone by the time a pane's attach reaches zmx, while the app still lists them."""

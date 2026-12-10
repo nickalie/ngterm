@@ -32,8 +32,8 @@ built from upstream's own sources and fixtures, never from this build's code:
   away, the window attaches again without a claim and fills the vacancy, idle until it is used; a follower is told
   the new generation. An attach taking back a lead it lost with its link (`ZMX_MANAGED_RECLAIM`, the token of the
   attach that led) leads while that attach still leads or the window leads idle (`0008-reclaim-dropped-lead.patch`).
-  Short of zmx: each leader runs a shell of its own, a leader that lost the lead to a claim is not told, and an unmanaged
-  client leads at once (zmx's takes the lead with its first key).
+  Short of zmx: each leader runs a shell of its own, a leader that lost the lead to a claim is not told and keeps its
+  shell when the daemon exits, and an unmanaged client leads at once (zmx's takes the lead with its first key).
 
 Run as `python -I fake_agterm.py MACHINE_DIR PROGRAM ARGS...`. The machine's `state.json` holds what the app shows;
 every invocation is logged to `calls.jsonl`, each stream's received frames to `present/<session>.received.jsonl`, and
@@ -45,9 +45,11 @@ catalog stream sends on.
 
 from __future__ import annotations
 
+import contextlib
 import json
 import os
 import select
+import signal
 import sys
 import threading
 import time
@@ -253,7 +255,7 @@ def agtermctl(machine: Machine, argv: list[str]) -> int:
         if source is None:
             return _reply(error="no such session")
         state["sessions"].remove(source)
-        state["daemons"] = [d for d in state["daemons"] if d not in {p["daemon"] for p in source["panes"]}]
+        end_daemons(machine.directory, state, {pane["daemon"] for pane in source["panes"]})
         machine.save(state)
         return _reply({"id": source["id"]})
     if words[:3] == ["session", "overlay", "run-job"] and len(words) == 4:
@@ -469,12 +471,17 @@ def present(machine: Machine, state, session_id: str) -> int:
 
     def send(kind: str, **payload) -> None:
         with lock:
+            # `PresentationStream.finish`: nothing follows `ended`, neither a ping, an answer nor a later push
+            if done.is_set():
+                return
             revision[0] += 1
             frame = {"kind": kind, "gen": generation, "rev": revision[0], **_decodable(payload, accepted[0])}
             try:
                 sys.stdout.write(_encode(frame) + "\n")
                 sys.stdout.flush()
             except (BrokenPipeError, ValueError):
+                done.set()
+            if kind == "ended":
                 done.set()
 
     def reader() -> None:
@@ -507,11 +514,7 @@ def present(machine: Machine, state, session_id: str) -> int:
         done.set()
 
     def send_pushed(body: dict) -> None:
-        kind = body.pop("kind")
-        send(kind, **body)
-        # `PresentationStream.finish`: `ended` is the stream's last frame
-        if kind == "ended":
-            done.set()
+        send(**body)
 
     threading.Thread(target=reader, daemon=True).start()
     _tail_push(push, offset, done, greeted, PING_SECONDS, send_pushed, lambda: send("ping"))
@@ -584,6 +587,17 @@ def leader(directory: Path, daemon: str) -> int | None:
     """The pid of the attach that leads the daemon, while it runs; `None` while the window leads."""
     lead = _change_lead(directory, daemon)
     return lead["leader"] if isinstance(lead["leader"], int) else None
+
+
+def end_daemons(directory: Path, state, daemons: set[str]) -> None:
+    """The daemons exit: they leave `state`, and the shell of each daemon's leading attach is hung up (a follower sees
+    its daemon gone by itself)."""
+    state["daemons"] = [d for d in state["daemons"] if d not in daemons]
+    for daemon in daemons:
+        pid = leader(directory, daemon)
+        if pid is not None:
+            with contextlib.suppress(ProcessLookupError):
+                os.kill(pid, signal.SIGHUP)
 
 
 def use_window(directory: Path, daemon: str) -> None:

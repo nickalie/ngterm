@@ -1,6 +1,7 @@
 """The `agterm-peer` tests' harness, host-free: the loopback machine's sshd and ssh client configs reach nothing of the
 account's, and the stand-in agterm answers as upstream does (`fake_agterm`), run as the ssh session would run it."""
 
+import contextlib
 import json
 import os
 import select
@@ -155,11 +156,15 @@ def test_a_pushed_ended_is_the_streams_last_frame(tmp_path):
         assert [json.loads(stream.stdout.readline())["kind"] for _ in range(2)] == ["hello", "snapshot"]
         with open(directory / "present" / f"{session['id']}.push.jsonl", "a") as push:
             push.write(json.dumps({"kind": "ended"}) + "\n")
+            push.write(json.dumps({"kind": "ping"}) + "\n")
+        # an answer the viewer asks for must not follow `ended` either
+        with contextlib.suppress(BrokenPipeError):
+            stream.stdin.write(json.dumps({"kind": "ping", "gen": 1, "rev": 2}) + "\n")
+            stream.stdin.flush()
 
-        rest = [json.loads(line)["kind"] for line in stream.stdout]
-
-        assert rest[-1:] == ["ended"] and set(rest) <= {"ended", "ping"}, rest
         assert stream.wait(timeout=10) == 0
+        rest = [json.loads(line)["kind"] for line in stream.stdout]
+        assert rest[-1:] == ["ended"] and set(rest) <= {"ended", "ping", "ack"}, rest
     finally:
         stream.kill()
         stream.wait(timeout=10)
@@ -389,3 +394,13 @@ def test_session_close_with_terminate_ends_the_session_and_its_daemons(tmp_path)
     assert json.loads(result.stdout) == {"ok": True, "result": {"id": session["id"]}}, result
     state = json.loads((directory / "state.json").read_text())
     assert (state["sessions"], state["daemons"]) == ([], [])
+
+
+def test_session_close_with_terminate_hangs_up_the_attach_that_leads_its_daemon(attach):
+    leader = attach("n1", claim=True)
+    leader.read("zmx-role;n1:leader:2")
+    session = json.loads((attach.directory / "state.json").read_text())["sessions"][0]
+
+    _run(attach.directory, "agtermctl", "session", "close", "--terminate", "--target", session["id"], "--json")
+
+    assert leader.process.wait(timeout=20) != 0
