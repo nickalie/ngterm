@@ -739,11 +739,6 @@ def lan(world) -> AgtermMac:
     return world.agterm_mac("lan", severable=True)
 
 
-def _leader_exited(mac, daemon):
-    leader = json.loads((mac.directory / "leads.json").read_text())[daemon]["leader"]
-    return not (isinstance(leader, int) and os.path.exists(f"/proc/{leader}"))
-
-
 @pytest.mark.since("0.44.0")
 @pytest.mark.parametrize("used", [False, True], ids=["idle", "used-on-the-mac"])
 def test_a_reconnect_takes_back_the_agterm_lead_it_lost_with_its_link(viewer, vcli, lan, used):
@@ -759,7 +754,7 @@ def test_a_reconnect_takes_back_the_agterm_lead_it_lost_with_its_link(viewer, vc
         with lan.machine.unanswered():
             lan.sever()
             viewer.wait_tree(lambda tree: "reconnect" in _left(tree, local), timeout=CONNECT)
-            wait_until(lambda: _leader_exited(lan, daemon), timeout=30)
+            wait_until(lambda: lan.leader(daemon) is None, timeout=30)
             if used:
                 lan.use_window(daemon)
         back = wait_until(lambda: (calls := _zmx_attaches(lan, daemon))[1:] and calls[-1], timeout=2 * CONNECT)

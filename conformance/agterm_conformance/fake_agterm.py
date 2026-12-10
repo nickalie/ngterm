@@ -25,14 +25,14 @@ built from upstream's own sources and fixtures, never from this build's code:
   answers with the operation's receipt;
 - `zmx attach DAEMON COMMAND...`: attaches a live daemon, else creates it running COMMAND, as zmx does, under the
   explicit leadership of agterm's zmx (`scripts/zmx-patches/0001-explicit-leadership.patch`, `ZmxLead.swift`). The
-  app's own window is attached to every daemon it lists and leads it, so a client that opted in (`ZMX_MANAGED`)
-  follows unless it claims (`ZMX_MANAGED_CLAIM`) or no client leads; it is told its role as a
+  app's own window is attached to every daemon it lists and leads it, idle until it is used (`use_window`), so a
+  client that opted in (`ZMX_MANAGED`) follows unless it claims (`ZMX_MANAGED_CLAIM`); it is told its role as a
   `zmx-role;<nonce>:<role>:<generation>` title before anything else. The leader gets the pane's shell; a follower's
-  terminal is raw and what it sends is dropped. When an attach that led goes away, the window attaches again without
-  a claim and fills the vacancy, idle until it is used (`use_window`); a follower is told the new generation. An
-  attach taking back a lead it lost with its link (`ZMX_MANAGED_RECLAIM`, the token of the attach that led) leads
-  while that attach still leads or the window only filled the vacancy (`0008-reclaim-dropped-lead.patch`). Short of
-  zmx: each leader runs a shell of its own, a leader that lost the lead to a claim is not told, and an unmanaged
+  terminal is raw and what it sends is dropped, and it ends when its daemon exits. When an attach that led goes
+  away, the window attaches again without a claim and fills the vacancy, idle until it is used; a follower is told
+  the new generation. An attach taking back a lead it lost with its link (`ZMX_MANAGED_RECLAIM`, the token of the
+  attach that led) leads while that attach still leads or the window leads idle (`0008-reclaim-dropped-lead.patch`).
+  Short of zmx: each leader runs a shell of its own, a leader that lost the lead to a claim is not told, and an unmanaged
   client leads at once (zmx's takes the lead with its first key).
 
 Run as `python -I fake_agterm.py MACHINE_DIR PROGRAM ARGS...`. The machine's `state.json` holds what the app shows;
@@ -158,18 +158,26 @@ def _live_sessions(state) -> list[dict]:
 
 
 def listing(state) -> dict:
-    """`zmx tree --json`'s answer for `state`: the sessions whose every daemon runs, each with its companions (the
-    terminal ones it heads, then its pages), then the app's pages, a top-level one always and a companion one under a
-    listed parent (`RemoteTreeMerger.candidates`)."""
+    """`zmx tree --json`'s answer for `state`: the sessions whose every daemon runs, a top-level one with its
+    companions, then the app's pages, a top-level one always and a companion one under a listed parent
+    (`RemoteTreeMerger.candidates`). A row's companions are every session and page it heads, listed or not
+    (`RemoteTree.members`); the stand-in keeps its sessions before its pages, where agterm keeps the workspace's
+    order."""
     private = {"duplicateOf", "snapshot", "customName"}
     pages = state.get("pages", [])
     live = _live_sessions(state)
 
     def members(row) -> list[dict]:
-        return [{"id": member["id"], "name": member["name"]} for member in [*live, *pages]
+        return [{"id": member["id"], "name": member["name"]} for member in [*state["sessions"], *pages]
                 if member.get("parent") == row["id"]]
 
-    sessions = [{**{k: v for k, v in s.items() if k not in private}, "companions": members(s)} for s in live]
+    def session_row(session) -> dict:
+        row = {k: v for k, v in session.items() if k not in private}
+        if "parent" not in session:
+            row["companions"] = members(session)
+        return row
+
+    sessions = [session_row(s) for s in live]
     attachable = {s["id"] for s in live} | {page["id"] for page in pages if "parent" not in page}
     for page in pages:
         if page.get("parent", page["id"]) not in attachable:
@@ -207,9 +215,9 @@ def agtermctl(machine: Machine, argv: list[str]) -> int:
     if words == ["version"]:
         version = {"app": {**APP, "version": state.get("release", APP["version"])}}
         if state.get("headless"):
-            version.update(headless=True, versions=_versions())
+            version.update(headless=True, versions=_versions(state))
         elif _serves_windows(state):
-            version["macCatalog"] = {**_versions(), "live": state.get("restore", "live") == "live"}
+            version["macCatalog"] = {**_versions(state), "live": state.get("restore", "live") == "live"}
         return _reply(version)
     if words == ["window", "list"] and not state.get("headless"):
         window = state["window"]
@@ -266,9 +274,10 @@ def _serves_windows(state) -> bool:
     return not state.get("headless") and _release(state) >= MAC_CATALOG_SINCE
 
 
-def _versions() -> dict:
-    # `CatalogVersions`
-    return {"server": APP["version"], "protocol": PRESENTATION_VERSION, "catalog": CATALOG_VERSION}
+def _versions(state) -> dict:
+    # `CatalogVersions`; `server` is the release the app answers as (`ControlServer+MacCatalog.swift`)
+    server = state.get("release", APP["version"])
+    return {"server": server, "protocol": PRESENTATION_VERSION, "catalog": CATALOG_VERSION}
 
 
 def _pane_identity(daemon: str) -> str:
@@ -306,7 +315,7 @@ def catalog_snapshot(state) -> dict:
         "epoch": state["epoch"],
         "rev": state.get("catalogRev", 0),
         "catalogID": state["catalogID"],
-        "versions": _versions(),
+        "versions": _versions(state),
         "workspaces": [workspace],
     }
 
@@ -374,7 +383,7 @@ def catalog_subscribe(machine: Machine) -> int:
                     break
                 state = machine.state()
                 send({"kind": "hello", "hello": {"version": CATALOG_VERSION, "epoch": state["epoch"],
-                                                 "versions": _versions()}})
+                                                 "versions": _versions(state)}})
                 send({"kind": "snapshot", "snapshot": catalog_snapshot(state)})
                 greeted.set()
             elif kind == "ping":
@@ -498,7 +507,11 @@ def present(machine: Machine, state, session_id: str) -> int:
         done.set()
 
     def send_pushed(body: dict) -> None:
-        send(body.pop("kind"), **body)
+        kind = body.pop("kind")
+        send(kind, **body)
+        # `PresentationStream.finish`: `ended` is the stream's last frame
+        if kind == "ended":
+            done.set()
 
     threading.Thread(target=reader, daemon=True).start()
     _tail_push(push, offset, done, greeted, PING_SECONDS, send_pushed, lambda: send("ping"))
@@ -525,23 +538,24 @@ class Attach:
         self.reclaim = environ.get("ZMX_MANAGED_RECLAIM") or None
 
     def leads(self, lead: dict) -> bool:
-        """zmx's `handleInit`: an unmanaged attach, a claim, a vacancy, or a reclaim the leader yields to."""
-        vacant = lead["leader"] is None
-        yields = self.reclaim is not None and (lead.get("idle", False) or lead.get("token") == self.reclaim)
-        return self.token is None or self.claim or vacant or yields
+        """zmx's `handleInit`: an unmanaged attach, a claim, or a reclaim the leader yields to. The window always
+        leads when no attach does, so the lead is never vacant here."""
+        yields = self.reclaim is not None and (lead["idle"] or lead.get("token") == self.reclaim)
+        return self.token is None or self.claim or yields
 
 
 def _change_lead(directory: Path, daemon: str, change=None) -> dict:
-    """The daemon's lead in `leads.json`, `{"leader": WINDOW | pid | None, "generation": n, "token": t, "idle": b}`,
-    after a leader that exited has left it to the window, which fills the vacancy idle; then `change(lead)` applied,
-    which returns the lead to keep."""
+    """The daemon's lead in `leads.json`, `{"leader": WINDOW | pid, "generation": n, "token": t, "idle": b}`, after a
+    leader that exited has left it to the window, which fills the vacancy idle; then `change(lead)` applied, which
+    returns the lead to keep. The window's first attach of a daemon takes it vacant without a claim, so it leads idle
+    too (`0008-reclaim-dropped-lead.patch`)."""
     import fcntl  # POSIX only: the module stays importable on Windows, where the suite collects it and runs none of it
 
     with open(directory / "leads.lock", "w", encoding="utf-8") as lock:
         fcntl.flock(lock, fcntl.LOCK_EX)
         path = directory / "leads.json"
         leads = json.loads(path.read_text()) if path.exists() else {}
-        lead = leads.get(daemon, {"leader": WINDOW, "generation": 1})
+        lead = leads.get(daemon, {"leader": WINDOW, "generation": 1, "idle": True})
         before = dict(lead)
         if isinstance(lead["leader"], int) and not _alive(lead["leader"]):
             lead = {"leader": WINDOW, "generation": lead["generation"] + 1, "idle": True}
@@ -561,14 +575,19 @@ def _lead(machine: Machine, daemon: str, attach: Attach | None = None) -> tuple[
         if attach is None or not attach.leads(lead):
             return lead
         took[0] = True
-        idle = lead["leader"] is None and not attach.claim and attach.reclaim is None
-        return {"leader": os.getpid(), "generation": lead["generation"] + 1, "token": attach.token, "idle": idle}
+        return {"leader": os.getpid(), "generation": lead["generation"] + 1, "token": attach.token, "idle": False}
 
     return _change_lead(machine.directory, daemon, take), took[0]
 
 
+def leader(directory: Path, daemon: str) -> int | None:
+    """The pid of the attach that leads the daemon, while it runs; `None` while the window leads."""
+    lead = _change_lead(directory, daemon)
+    return lead["leader"] if isinstance(lead["leader"], int) else None
+
+
 def use_window(directory: Path, daemon: str) -> None:
-    """A person at the Mac types into the daemon's pane in its window: a lead the window filled is no longer idle."""
+    """A person at the Mac types into the daemon's pane in its window: a lead the window holds is no longer idle."""
     _change_lead(directory, daemon, lambda lead: {**lead, "idle": False})
 
 
@@ -579,7 +598,7 @@ def _tell(nonce: str, role: str, generation: int) -> None:
 
 def _follow(machine: Machine, daemon: str, nonce: str, generation: int) -> int:
     """A managed follower: its terminal raw as zmx's client sets it, everything it sends dropped, told each change of
-    the lead; until its viewer hangs up."""
+    the lead; until its viewer hangs up or its daemon exits."""
     import tty  # POSIX only, as `fcntl` in `_change_lead`
 
     stdin = sys.stdin.fileno()
@@ -594,8 +613,10 @@ def _follow(machine: Machine, daemon: str, nonce: str, generation: int) -> int:
             if not os.read(stdin, 4096):
                 return 0
             continue
+        if daemon not in machine.state()["daemons"]:
+            return 0
         lead, _ = _lead(machine, daemon)
-        role = ("unowned" if lead["leader"] is None else "follower", lead["generation"])
+        role = ("follower", lead["generation"])
         if role != told:
             told = role
             _tell(nonce, *role)

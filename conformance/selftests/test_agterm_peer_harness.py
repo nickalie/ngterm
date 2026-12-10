@@ -126,6 +126,45 @@ def test_the_listing_offers_only_sessions_whose_daemons_run(tmp_path):
     assert json.loads((directory / "listing.json").read_text()) == answer
 
 
+def test_a_companion_row_has_no_companions_and_its_parent_names_every_member_listed_or_not(tmp_path):
+    live, gone = f"agterm-{uuid.uuid4().hex}", f"agterm-{uuid.uuid4().hex}"
+    parent = _session("parent", live)
+    listed = {**_session("listed", live), "parent": parent["id"]}
+    unlisted = {**_session("down", gone), "parent": parent["id"]}
+    directory = _machine(tmp_path, [parent, listed, unlisted], [live])
+    rows = json.loads(_run(directory, "agtermctl", "zmx", "tree", "--json").stdout)["result"]["remote"]["sessions"]
+    assert [row["id"] for row in rows] == [parent["id"], listed["id"]]
+    assert rows[0]["companions"] == [{"id": listed["id"], "name": "listed"}, {"id": unlisted["id"], "name": "down"}]
+    assert "companions" not in rows[1], rows[1]
+
+
+def test_a_pushed_ended_is_the_streams_last_frame(tmp_path):
+    daemon = f"agterm-{uuid.uuid4().hex}"
+    session = _session("s", daemon)
+    directory = _machine(tmp_path, [session], [daemon])
+    stream = subprocess.Popen(
+        [sys.executable, "-I", fake_agterm.__file__, str(directory), "agtermctl", "zmx", "present", session["id"]],
+        stdin=subprocess.PIPE,
+        stdout=subprocess.PIPE,
+        text=True,
+    )
+    try:
+        offer = {"version": 1, "kinds": ["ended"], "mode": "viewer"}
+        stream.stdin.write(json.dumps({"kind": "hello", "gen": 1, "rev": 1, "hello": offer}) + "\n")
+        stream.stdin.flush()
+        assert [json.loads(stream.stdout.readline())["kind"] for _ in range(2)] == ["hello", "snapshot"]
+        with open(directory / "present" / f"{session['id']}.push.jsonl", "a") as push:
+            push.write(json.dumps({"kind": "ended"}) + "\n")
+
+        rest = [json.loads(line)["kind"] for line in stream.stdout]
+
+        assert rest[-1:] == ["ended"] and set(rest) <= {"ended", "ping"}, rest
+        assert stream.wait(timeout=10) == 0
+    finally:
+        stream.kill()
+        stream.wait(timeout=10)
+
+
 def test_the_stream_answers_hello_with_the_shared_kinds_and_the_snapshot_then_grants_the_presenter(tmp_path):
     daemon = f"agterm-{uuid.uuid4().hex}"
     session = _session("s", daemon)
@@ -171,7 +210,7 @@ def test_a_mac_app_serves_its_window_as_a_remote_window_from_v0_43_0(tmp_path, r
     assert version["app"]["version"] == (release or fake_agterm.APP["version"])
     assert ("macCatalog" in version) == serves, version
     if serves:
-        catalog = {"server": fake_agterm.APP["version"], "protocol": 1, "catalog": 1, "live": True}
+        catalog = {"server": release or fake_agterm.APP["version"], "protocol": 1, "catalog": 1, "live": True}
         assert version["macCatalog"] == catalog
         windows = json.loads(_run(directory, "agtermctl", "window", "list", "--json").stdout)["result"]["windows"]
         assert windows == [{"id": "W", "name": "Main", "open": True, "active": True}]
@@ -297,6 +336,26 @@ def test_a_reconnect_follows_once_the_window_was_used(attach):
 
     attach("v2", reclaim="v1").read("zmx-role;v2:follower:3")
     attach("v3", reclaim="v9").read("zmx-role;v3:follower:3")
+
+
+def test_a_reconnect_takes_back_the_lead_the_window_held_from_the_start_until_it_is_used(attach):
+    attach("v2", reclaim="v1").read("zmx-role;v2:leader:2")
+
+
+def test_a_reconnect_follows_the_window_used_since_it_created_the_daemon(attach):
+    fake_agterm.use_window(attach.directory, attach.daemon)
+
+    attach("v2", reclaim="v1").read("zmx-role;v2:follower:1")
+
+
+def test_a_follower_ends_when_its_daemon_exits(attach):
+    follower = attach("n1")
+    follower.read("agterm$ ")
+    state = json.loads((attach.directory / "state.json").read_text())
+    state["daemons"] = []
+    fake_agterm.save_state(attach.directory, state)
+
+    assert follower.process.wait(timeout=20) == 0
 
 
 def test_a_reconnect_takes_back_a_lead_its_own_dropped_attach_still_holds(attach):
