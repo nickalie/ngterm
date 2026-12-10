@@ -1,7 +1,7 @@
 //! Hiding overlays in the window (upstream's `ControlOverlayVisibilityUITests` and the window side of the hide-overlays
 //! change): the title bar's overlay toggle and its states, the `toggle_overlay` chord from a terminal and from a
-//! focused page, the View menu's row, the close confirmations naming the hidden overlays, and the alert sound for an
-//! Edit item a hidden overlay refuses.
+//! focused page, the View menu's row, the close confirmations naming the hidden overlays, and the alert sound and the
+//! shown overlay for an Edit item a hidden overlay refuses.
 
 use ngterm_core::keymap::BuiltinAction;
 use ngterm_core::palette_catalog::PaletteCommand;
@@ -354,7 +354,7 @@ fn a_close_confirmation_names_the_hidden_overlays_that_close_with_the_session(cx
 }
 
 #[gpui_kit::test]
-fn an_edit_item_a_hidden_overlay_refuses_sounds_the_alert_and_keeps_it_hidden(cx: &mut TestAppContext) {
+fn an_edit_item_a_hidden_overlay_refuses_sounds_the_alert_and_shows_it(cx: &mut TestAppContext) {
     let mut s = shell(cx);
     let config = tempfile::tempdir().unwrap();
     let directory = config.path().display().to_string();
@@ -382,7 +382,9 @@ fn an_edit_item_a_hidden_overlay_refuses_sounds_the_alert_and_keeps_it_hidden(cx
             .update(|cx| crate::keymap_actions::perform(&poster, action, grace, cx));
     }
     assert_eq!(crate::status_sound::alerts(), before + 1, "the alert sounded once");
-    assert_eq!(s.hidden(var), ["session"], "the overlay stays hidden");
+    s.settle();
+    assert!(s.hidden(var).is_empty(), "the refusal shows the overlay that blocks it");
+    assert!(s.program_focused(var), "the shown program has the keyboard back");
     let command = s
         .state
         .core

@@ -355,8 +355,9 @@ fn command_w_with_only_hidden_overlays_closes_the_session() {
     assert!(fixture.store().session(id).is_none());
 }
 
+/// Upstream's `testEditKeymapRefusedByAHiddenOverlayShowsOnlyThatOverlay` (`142bb118`).
 #[test]
-fn an_edit_item_refused_by_a_hidden_overlay_rings_the_bell_and_leaves_it_hidden() {
+fn an_edit_item_refused_by_a_hidden_overlay_rings_the_bell_and_shows_only_that_overlay() {
     let mut host = super::keymap::Host::new(0);
     let window = host.fixture.window;
     let id = host.fixture.selected().unwrap();
@@ -372,7 +373,8 @@ fn an_edit_item_refused_by_a_hidden_overlay_rings_the_bell_and_leaves_it_hidden(
     );
     let session = host.fixture.store().session(id).unwrap();
     assert_eq!(session.overlay.command.as_deref(), Some("less"));
-    assert_eq!(session.hidden_overlay_names(), ["session", "left"]);
+    assert!(session.cover_overlay_visible());
+    assert_eq!(session.hidden_overlay_names(), ["left"]);
     // a slot refused for another reason stays silent: the occupant is on screen
     host.fixture
         .store_mut()
@@ -409,6 +411,11 @@ fn an_edit_item_refused_by_a_cover_under_a_pane_overlay_rings_the_bell() {
     let session = host.fixture.store().session(id).unwrap();
     assert_eq!(session.overlay.command.as_deref(), Some("less"));
     assert!(!session.overlay.hidden, "the user's own bit is untouched");
+    assert_eq!(
+        session.hidden_overlay_names(),
+        ["session"],
+        "the pane overlay stays on top"
+    );
 }
 
 #[test]

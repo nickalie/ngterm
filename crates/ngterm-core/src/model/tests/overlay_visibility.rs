@@ -68,7 +68,7 @@ pub(super) fn names(store: &AppStore, id: Uuid) -> Vec<&'static str> {
     session(store, id).hidden_overlay_names()
 }
 
-fn tree_changes(store: &mut AppStore) -> usize {
+pub(super) fn tree_changes(store: &mut AppStore) -> usize {
     usize::from(
         store
             .take_outbox()

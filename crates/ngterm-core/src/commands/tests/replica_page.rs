@@ -1249,6 +1249,25 @@ fn a_local_hide_of_the_replica_is_reported() {
     assert_eq!(states[0]["appliedSeq"], json!(0));
 }
 
+/// Upstream's `aRevealOfTheHiddenReplicaIsReported` (`142bb118`).
+#[test]
+fn a_reveal_of_the_hidden_replica_is_reported() {
+    let mut replica = Replica::new();
+    replica.request(Replica::page(Replica::url("https://example.com/")));
+    let id = replica.id();
+    let store = replica.viewer.fixture.store_mut().unwrap();
+    store.set_overlays_hidden(id, None, true).unwrap();
+    replica.commit();
+    assert_eq!(replica.states().last().unwrap()["hidden"], json!(true));
+
+    assert!(replica.viewer.fixture.store_mut().unwrap().reveal_session_overlay(id));
+    replica.commit();
+
+    let states = replica.states();
+    assert_eq!(states.len(), 2);
+    assert_eq!(states[1]["hidden"], json!(false));
+}
+
 /// Upstream's `theStateMirrorsWhatThePageReported` and `testStateChangesInOneTurnAreReportedOnce`.
 #[test]
 fn the_state_mirrors_what_the_page_reported_once_per_commit() {

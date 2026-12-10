@@ -63,8 +63,8 @@ pub enum FrontendAction {
     ToggleFullscreen(Uuid),
     /// Open the Settings popup over the window, or bring the open one to the front (the palette's Settings…).
     OpenSettings(Uuid),
-    /// Ring the alert bell over the window: an Edit item was refused because a hidden overlay holds the session slot,
-    /// the one refusal with nothing on screen to explain it (upstream's `beepIfHiddenOverlayRefused`).
+    /// Ring the alert bell over the window: an Edit item was refused because an overlay out of sight holds the session
+    /// slot, which the refusal also shows unless a pane overlay draws over it (upstream's `answerHiddenOverlayRefusal`).
     AlertBell(Uuid),
     /// Find over a text page on top: the keyboard goes into that page's own search field (upstream's `focusSearch`).
     FocusPageSearch { window: Uuid, page: Uuid },
@@ -369,11 +369,13 @@ impl Core {
                 .store(window)
                 .and_then(|store| store.session(session))
                 .is_some_and(|state| !state.session_slot_shown());
-            return if hidden {
-                frontend(FrontendAction::AlertBell(window))
-            } else {
-                ActionEffect::Done
-            };
+            if !hidden {
+                return ActionEffect::Done;
+            }
+            if let Some(store) = self.library_mut().store_mut(window) {
+                store.reveal_session_overlay(session);
+            }
+            return frontend(FrontendAction::AlertBell(window));
         }
         let generation = self
             .library()

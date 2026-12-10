@@ -288,11 +288,29 @@ impl AppStore {
             return Err(session.overlay_visibility_refusal(pane));
         }
         self.request_remote_page_visibility(id, &pages, hidden);
+        self.write_overlays_hidden(id, &slots, hidden);
+        Ok(())
+    }
+
+    /// Shows session `id`'s hidden session-wide overlay and leaves each pane's visibility as it was (upstream's
+    /// `revealSessionOverlay`). False, with no change, when that slot is not hidden or a shown pane overlay holds it.
+    pub fn reveal_session_overlay(&mut self, id: Uuid) -> bool {
+        let revealable = self
+            .session(id)
+            .is_some_and(|session| session.overlay_hidden(None) && !session.session_cover_held());
+        if revealable {
+            self.write_overlays_hidden(id, &[None], false);
+        }
+        revealable
+    }
+
+    fn write_overlays_hidden(&mut self, id: Uuid, slots: &[Option<OverlayPane>], hidden: bool) {
         let Some(session) = self.session_mut(id) else {
-            return Ok(());
+            return;
         };
         let changing: Vec<Option<OverlayPane>> = slots
-            .into_iter()
+            .iter()
+            .copied()
             .filter(|slot| session.overlay_hidden(*slot) != hidden)
             .collect();
         for slot in &changing {
@@ -301,7 +319,6 @@ impl AppStore {
         if !changing.is_empty() {
             self.schedule_tree_changed();
         }
-        Ok(())
     }
 
     /// Asks for `hidden` on each page in `panes`' slots: the presenter showing it when its pending or reported

@@ -5,7 +5,7 @@
 use ngterm_proto::AskButton;
 use uuid::Uuid;
 
-use super::overlay_visibility::{names, open_hud, page, program, session, split_store};
+use super::overlay_visibility::{names, open_hud, page, program, session, split_store, tree_changes};
 use crate::model::{AppStore, AskAlignment, AskStyle, OverlayPane, PendingAsk, VisibleCover};
 
 const LEFT: OverlayPane = OverlayPane::Left;
@@ -330,6 +330,56 @@ fn set_up_shade_case(store: &mut AppStore, id: Uuid, case: ShadeCase, dir: &temp
             open_on_pane(store, id, LEFT, true);
         }
     }
+}
+
+// MARK: - the reveal (`142bb118`)
+
+/// Upstream's `revealingTheSessionOverlayShowsOnlyThatSlot`.
+#[test]
+fn revealing_the_session_overlay_shows_only_that_slot() {
+    let (mut store, id) = fixture();
+    open_cover(&mut store, id, false);
+    open_on_pane(&mut store, id, LEFT, true);
+    assert_eq!(store.set_overlays_hidden(id, None, true), Ok(()));
+    tree_changes(&mut store);
+
+    assert!(store.reveal_session_overlay(id));
+
+    assert!(cover_visible(&store, id));
+    assert_eq!(names(&store, id), ["left"]);
+    assert_eq!(tree_changes(&mut store), 1);
+}
+
+/// Upstream's `aRevealUnderAShownPaneHolderChangesNothing`.
+#[test]
+fn a_reveal_under_a_shown_pane_holder_changes_nothing() {
+    for hand_hidden in [false, true] {
+        let (mut store, id) = fixture();
+        open_cover(&mut store, id, false);
+        if hand_hidden {
+            assert_eq!(store.set_overlays_hidden(id, None, true), Ok(()));
+        }
+        open_on_pane(&mut store, id, LEFT, true);
+        tree_changes(&mut store);
+
+        assert!(!store.reveal_session_overlay(id), "{hand_hidden}");
+
+        assert_eq!(session(&store, id).overlay_hidden(None), hand_hidden);
+        assert!(!cover_visible(&store, id));
+        assert_eq!(tree_changes(&mut store), 0);
+    }
+}
+
+/// Upstream's `aRevealWithNothingHiddenChangesNothing`.
+#[test]
+fn a_reveal_with_nothing_hidden_changes_nothing() {
+    let (mut store, id) = fixture();
+    open_cover(&mut store, id, false);
+    tree_changes(&mut store);
+
+    assert!(!store.reveal_session_overlay(id));
+    assert!(!store.reveal_session_overlay(Uuid::new_v4()));
+    assert_eq!(tree_changes(&mut store), 0);
 }
 
 /// Regression: a pane ask's pane-sized shade split a session-wide cover into two tones at the divider. The held case is
