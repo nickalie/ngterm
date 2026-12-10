@@ -1934,6 +1934,32 @@ def test_a_booked_click_a_selector_takes_is_offered_one_read_of_its_file(live, t
         wait_frame(presenter.read, "page.close", presenter.send)
 
 
+# The origin's claim window for an offered file, and a margin past it.
+SNAPSHOT_CLAIM_WINDOW = 30.0
+PAST_THE_WINDOW = 2.0
+
+
+@LIVE_IN_ANY_SHELL
+@pytest.mark.since("0.45.0")
+@pytest.mark.covers(
+    "live.present", "session.overlay.page.serve", streams=("live.present", "session.overlay.page.serve")
+)
+def test_an_offered_file_not_claimed_within_its_window_expires(live, tmp_path):
+    """A `link.snapshot` offer that no viewer claims within 30 s expires: its token then claims nothing, as a token
+    the origin never offered does, and nothing else of the session changes (#1051)."""
+    _, _, readme, _ = _content_files(tmp_path)
+    with _page_presenter(live, SNAPSHOT_PRESENTER_KINDS) as (sid, presenter, gen):
+        pane = _pane_id(live, sid)
+        with live.stream("session.overlay.page.serve", str(uuid.uuid4()).upper()) as unknown:
+            assert_error(unknown.reply, "page not claimable")
+        _booked_click(presenter, gen, 2, str(readme), pane, str(uuid.uuid4()).upper(), ["*.md"])
+        offer = wait_frame(presenter.read, "link.snapshot", presenter.send)["link"]
+        time.sleep(SNAPSHOT_CLAIM_WINDOW + PAST_THE_WINDOW)
+        with live.stream("session.overlay.page.serve", offer["token"]) as late:
+            assert_error(late.reply, "page not claimable")
+        assert "remoteOverlays" not in find_session(live.tree(), sid)
+
+
 @LIVE_IN_ANY_SHELL
 @pytest.mark.since("0.42.0")
 @pytest.mark.covers("live.present", "field:tree.session.remoteOverlays", streams=("live.present",))
@@ -2800,4 +2826,7 @@ test_a_forwarded_click_on_a_json_lines_file_opens_a_text_page_below_the_level = 
 )
 test_a_booked_click_a_selector_takes_is_offered_one_read_of_its_file_below_the_level = ported_ahead(
     test_a_booked_click_a_selector_takes_is_offered_one_read_of_its_file
+)
+test_an_offered_file_not_claimed_within_its_window_expires_below_the_level = ported_ahead(
+    test_an_offered_file_not_claimed_within_its_window_expires
 )
