@@ -98,7 +98,7 @@ pub struct EventPayload {
     /// `notify`: the body.
     #[serde(default)]
     pub body: Option<String>,
-    /// `remote.opened`/`remote.closed`: the ssh destination.
+    /// `remote.opened`/`remote.closed`: the ssh destination; `opener.run`: the host a copied file came from.
     #[serde(default)]
     pub host: Option<String>,
     /// `pane.focused`: the selected pane's surface token, the value `tree` reports as `surfaces[].paneID`; absent

@@ -338,28 +338,48 @@ fn guarded_local_path(path: &str) -> Option<String> {
 }
 
 /// Classifies a decoded local path (upstream's `localPath`): an image, a Markdown document, an HTML document, a text
-/// page at `line`, or a reveal; ignored when [`guarded_local_path`] refuses it. HTML goes ahead of the text check.
+/// page at `line`, or a reveal; ignored when [`guarded_local_path`] refuses it.
 fn local_path(path: &str, line: Option<i64>) -> LinkDisposition {
     let Some(normalized) = guarded_local_path(path) else {
         return LinkDisposition::Ignore;
     };
-    let text = crate::html::text_page::is_eligible(&normalized);
+    let kind = page_kind(&normalized);
     let path = PathBuf::from(normalized);
-    let extension = path
+    match kind {
+        Some(PageKind::Image) => LinkDisposition::Image(path),
+        Some(PageKind::Markdown) => LinkDisposition::Markdown(path),
+        Some(PageKind::Document) => LinkDisposition::Document(path),
+        Some(PageKind::Text) => LinkDisposition::Text { path, line },
+        None => LinkDisposition::Reveal(path),
+    }
+}
+
+/// The page a file opens as, judged by its name alone.
+#[derive(Clone, Copy)]
+enum PageKind {
+    Image,
+    Markdown,
+    Document,
+    Text,
+}
+
+/// The page `path` opens as, `None` for a file no page shows. HTML goes ahead of the text check.
+fn page_kind(path: &str) -> Option<PageKind> {
+    let extension = std::path::Path::new(path)
         .extension()
         .and_then(|value| value.to_str())
         .unwrap_or_default()
         .to_ascii_lowercase();
     if IMAGE_EXTENSIONS.contains(&extension.as_str()) {
-        LinkDisposition::Image(path)
+        Some(PageKind::Image)
     } else if MARKDOWN_EXTENSIONS.contains(&extension.as_str()) {
-        LinkDisposition::Markdown(path)
+        Some(PageKind::Markdown)
     } else if crate::html::document_page::EXTENSIONS.contains(&extension.as_str()) {
-        LinkDisposition::Document(path)
-    } else if text {
-        LinkDisposition::Text { path, line }
+        Some(PageKind::Document)
+    } else if crate::html::text_page::is_eligible(path) {
+        Some(PageKind::Text)
     } else {
-        LinkDisposition::Reveal(path)
+        None
     }
 }
 
@@ -492,28 +512,18 @@ fn without_line_suffix(spelling: &str) -> Option<&str> {
 }
 
 /// The byte cap of the page a file named `name` opens as, `None` for a file no page shows (upstream's `previewBytes`);
-/// it also caps a remote snapshot. The kinds are judged as [`local_path`] judges a clicked file.
+/// it also caps a remote snapshot.
 #[must_use]
 pub fn preview_bytes(name: &str) -> Option<usize> {
     if name.contains(['/', '\\']) {
         return None;
     }
-    let extension = std::path::Path::new(name)
-        .extension()
-        .and_then(|value| value.to_str())
-        .unwrap_or_default()
-        .to_ascii_lowercase();
-    if IMAGE_EXTENSIONS.contains(&extension.as_str()) {
-        Some(crate::html::image_page::MAX_BYTES)
-    } else if MARKDOWN_EXTENSIONS.contains(&extension.as_str()) {
-        Some(crate::html::markdown_page::MAX_BYTES)
-    } else if crate::html::document_page::EXTENSIONS.contains(&extension.as_str()) {
-        Some(crate::html::document_page::MAX_BYTES)
-    } else if crate::html::text_page::is_eligible(name) {
-        Some(crate::html::text_page::MAX_BYTES)
-    } else {
-        None
-    }
+    Some(match page_kind(name)? {
+        PageKind::Image => crate::html::image_page::MAX_BYTES,
+        PageKind::Markdown => crate::html::markdown_page::MAX_BYTES,
+        PageKind::Document => crate::html::document_page::MAX_BYTES,
+        PageKind::Text => crate::html::text_page::MAX_BYTES,
+    })
 }
 
 /// Whether `raw` is an absolute path of the other OS only: a POSIX path on Windows, or a drive path elsewhere. The

@@ -508,6 +508,21 @@ fn a_stream_ending_mid_transfer_runs_nothing_leaves_no_copy_and_reports_nothing(
     assert_eq!(openers.hud(), None);
 }
 
+/// Upstream's `stopRemotePresentations` ends each opener connection: a quit mid-transfer stops the read and runs nothing.
+#[test]
+fn a_quit_mid_transfer_stops_the_read_and_runs_nothing() {
+    let mut openers = Openers::new("open *.md mdview\n");
+    let click = openers.book("./notes.md");
+    openers.offer(click, "notes.md", 8);
+    openers.viewer.fixture.core.shutdown_remote_presentations();
+    openers.viewer.fixture.core.commit();
+    assert!(openers.helper_stopped(0));
+    assert!(openers.idle());
+    assert!(openers.runs().is_empty());
+    assert!(openers.staged().is_empty());
+    assert_eq!(openers.hud(), None);
+}
+
 /// Upstream's `testAStreamFailingMidTransferReportsTheCopyOnceAndRunsNothing`: a click still waiting for its offer is
 /// dropped silently, and a later stream's offer for either matches nothing.
 #[test]

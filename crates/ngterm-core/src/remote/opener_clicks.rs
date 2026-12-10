@@ -72,8 +72,9 @@ impl PendingOpenerClicks {
         self.entries.is_empty()
     }
 
+    #[cfg(test)]
     #[must_use]
-    pub fn contains(&self, click: Uuid) -> bool {
+    pub(crate) fn contains(&self, click: Uuid) -> bool {
         self.entries.contains_key(&click)
     }
 
@@ -269,8 +270,8 @@ impl Core {
         OpenerStaging::new(root)
     }
 
-    /// Stages the copies under `root` (a dev instance or a test).
-    pub fn set_opener_staging_root(&mut self, root: PathBuf) {
+    #[cfg(test)]
+    pub(crate) fn set_opener_staging_root(&mut self, root: PathBuf) {
         self.remote.viewer.openers.staging_root = Some(root);
     }
 
@@ -485,6 +486,14 @@ impl Core {
     pub(super) fn end_opener_connection(&mut self, session: Uuid) {
         let openers = &mut self.remote.viewer.openers;
         if let Some(connection) = openers.connections.remove(&session) {
+            openers.teardown(connection);
+        }
+    }
+
+    /// Ends every session's stream scope (the quit path); nothing is reported.
+    pub(super) fn end_all_opener_connections(&mut self) {
+        let openers = &mut self.remote.viewer.openers;
+        for (_, connection) in std::mem::take(&mut openers.connections) {
             openers.teardown(connection);
         }
     }
