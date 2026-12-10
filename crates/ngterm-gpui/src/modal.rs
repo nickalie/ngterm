@@ -944,7 +944,11 @@ pub fn dismiss_alerts(window: &mut Window, cx: &mut App) {
 /// Withdraws `alert` while `window` shows or queues it, answering it with its cancel button (an `adw::AlertDialog`'s
 /// `force_close` in the GTK build: a page's prompt goes with the page leaving the screen).
 pub fn withdraw_alert(alert: &Entity<Alert>, window: &mut Window, cx: &mut App) {
-    if !alert_queued(window.window_handle(), alert, cx) {
+    let queued = cx
+        .try_global::<Alerts>()
+        .and_then(|alerts| alerts.queues.get(&window.window_handle()))
+        .is_some_and(|queue| queue.contains(alert));
+    if !queued {
         return;
     }
     if let Some(cancel) = alert.read(cx).spec.cancel_button() {
@@ -952,12 +956,12 @@ pub fn withdraw_alert(alert: &Entity<Alert>, window: &mut Window, cx: &mut App) 
     }
 }
 
-/// Whether `window` shows or queues `alert`.
+/// Whether `window` shows or queues an alert made from `spec`.
 #[must_use]
-pub fn alert_queued(window: AnyWindowHandle, alert: &Entity<Alert>, cx: &App) -> bool {
+pub fn spec_queued(window: AnyWindowHandle, spec: &AlertSpec, cx: &App) -> bool {
     cx.try_global::<Alerts>()
         .and_then(|alerts| alerts.queues.get(&window))
-        .is_some_and(|queue| queue.contains(alert))
+        .is_some_and(|queue| queue.iter().any(|alert| alert.read(cx).spec == *spec))
 }
 
 /// The alert `window` shows in front.
