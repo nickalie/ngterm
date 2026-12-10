@@ -782,7 +782,35 @@ fn a_reattach_refused_as_gone_ends_the_session() {
 }
 
 #[test]
-fn a_session_with_no_server_is_gone() {
+fn a_server_that_does_not_run_lists_no_session() {
     let root = tempfile::tempdir().unwrap();
-    assert!(session_gone(&root.path().join("live"), "x"));
+    assert_eq!(listed_sessions(&root.path().join("live")), Some(Vec::new()));
+}
+
+/// A held reader of a stand-in, attached under the old name, finds the session gone only once the server lists it
+/// under neither that name nor the requested one, which a handoff renames it to.
+#[test]
+fn a_stalled_reader_finds_the_session_gone_only_under_neither_of_its_names() {
+    const LEGACY: &str = "agterm-00112233445566778899aabbccddeeff";
+    const DAEMON: &str = "ngterm-00112233445566778899aabbccddeeff";
+    let output = Output::new(|_| Ok(()));
+    let ending = Ending {
+        output: output.clone(),
+        code: OnceLock::new(),
+        name: DAEMON.to_owned(),
+    };
+    let listing = |names: &[&str]| Some(names.iter().map(|name| (*name).to_owned()).collect());
+    ending.stalled(LEGACY, || None);
+    assert_eq!(output.end(), None, "a server that cannot tell set the close deadline");
+    ending.stalled(LEGACY, || listing(&[LEGACY, "other"]));
+    assert_eq!(
+        output.end(),
+        None,
+        "the session listed under its old name was taken as gone"
+    );
+    ending.stalled(LEGACY, || listing(&[DAEMON]));
+    assert_eq!(output.end(), None, "the session renamed by a handoff was taken as gone");
+    let gone = Instant::now();
+    ending.stalled(LEGACY, || listing(&["other"]));
+    assert!(output.end().is_some_and(|end| end >= gone + CLOSE_BUDGET));
 }

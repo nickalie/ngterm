@@ -346,14 +346,15 @@ fn gone(name: &str) -> Outcome {
     Outcome::failed(format!("the live session {name} is gone"))
 }
 
-/// Whether the server says the session `name` is gone; `false` when it cannot tell.
-fn session_gone(directory: &Path, name: &str) -> bool {
+/// The names of the sessions `directory`'s server lists, none when no server runs; `None` when it cannot tell.
+fn listed_sessions(directory: &Path) -> Option<Vec<String>> {
     match Client::new(directory).api() {
-        Ok(None) => true,
+        Ok(None) => Some(Vec::new()),
         Ok(Some(mut api)) => api
             .list()
-            .is_ok_and(|sessions| sessions.iter().all(|session| session.name != name)),
-        Err(_) => false,
+            .ok()
+            .map(|sessions| sessions.into_iter().map(|session| session.name).collect()),
+        Err(_) => None,
     }
 }
 
@@ -381,6 +382,17 @@ impl Ending {
     /// Whether the writes to the outer terminal are over by `now` ([`Output::writes_end`]).
     fn over(&self, now: Instant) -> bool {
         self.output.writes_end().is_some_and(|end| now >= end)
+    }
+
+    /// The reader attached under `attached` is held back: the session's end is known once `listed` names neither
+    /// `attached` nor the requested name, since a handoff can rename a stand-in's old name to it.
+    fn stalled(&self, attached: &str, listed: impl FnOnce() -> Option<Vec<String>>) {
+        if self.output.end().is_some() {
+            return;
+        }
+        if listed().is_some_and(|names| !names.iter().any(|name| name == attached || *name == self.name)) {
+            self.arm();
+        }
     }
 
     /// What a reattach that failed with `outcome` ends with: a session found gone ended, as at its exit.
@@ -965,11 +977,7 @@ fn spawn_reader(mut reader: AttachReader, connection: Connection) {
                 &event,
                 Ok(Some(event)) if !matches!(event, AttachEvent::Exit(_) | AttachEvent::Shutdown(_))
             );
-            budget.take(bytes, || {
-                if ending.output.end().is_none() && session_gone(&directory, &name) {
-                    ending.arm();
-                }
-            });
+            budget.take(bytes, || ending.stalled(&name, || listed_sessions(&directory)));
             let sent = events.send(Event::Server {
                 connection,
                 bytes,
