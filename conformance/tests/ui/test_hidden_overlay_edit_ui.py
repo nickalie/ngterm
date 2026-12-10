@@ -96,22 +96,19 @@ def test_an_edit_item_leaves_hidden_pane_overlays_hidden(ctl, ui):
         _close_all(ctl, sid)
 
 
-# Edit ghostty.conf… writes no starter, so the test has no sign that it ran; the reveal test above covers it.
-STARTER_FILES = {"Edit Keymap…": "keymap.conf", "Edit Hooks…": "hooks.conf"}
-
-
-@pytest.mark.parametrize("item", sorted(STARTER_FILES))
+# Only Edit Hooks… writes its starter on each run in both builds, so only it gives a sign that it ran; the reveal
+# test above covers Edit Keymap… and Edit ghostty.conf….
 @pytest.mark.covers("session.overlay.open", "field:tree.session.hiddenOverlays", "field:tree.session.paneOverlays")
-def test_a_shown_pane_overlay_over_the_hidden_one_keeps_it_hidden(ctl, ui, item):
+def test_a_shown_pane_overlay_over_the_hidden_one_keeps_it_hidden(ctl, ui):
     sid = _new(ctl)
-    starter = ctl.instance.state_dir / "config" / STARTER_FILES[item]
+    starter = ctl.instance.state_dir / "config" / "hooks.conf"
     starter.unlink(missing_ok=True)
     try:
         marker = _cat_overlay(ctl, sid)
         assert assert_ok(ctl.request("session.overlay.hide", sid))["text"] == "hidden"
         pane_marker = _cat_overlay(ctl, sid, pane="left")
         wait_until(lambda: _hidden(ctl, sid) == ["session"])
-        ui.menu("File", item)
+        ui.menu("File", "Edit Hooks…")
         # the item ran: it writes its starter file before it tries the slot
         wait_until(starter.exists)
         # nothing changes: the session overlay stays out of sight and both programs are the ones the test opened
