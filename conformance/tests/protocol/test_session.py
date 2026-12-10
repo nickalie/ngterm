@@ -1098,3 +1098,28 @@ def test_unknown_session_target(ctl, cmd, args):
     before = workspace_ids(ctl.tree())
     assert_error(ctl.request(cmd, UNKNOWN, **args), f"no such session: {UNKNOWN}")
     assert workspace_ids(ctl.tree()) == before
+
+
+@pytest.mark.since("0.45.0")
+@pytest.mark.requires("posix-command-line", reason="the program ignores its hangup through a POSIX trap")
+@pytest.mark.covers("session.close")
+def test_closing_a_session_whose_program_ignores_its_hangup_keeps_the_socket_answering(ctl):
+    """A close never waits for a program that ignores SIGHUP (#1125): the next request answers at once, well before
+    the program ends on its own."""
+    import shlex
+    import time
+
+    from agterm_conformance.wait import wait_until
+
+    ready = ctl.instance.root / "ignores-hangup-ready"
+    ready.unlink(missing_ok=True)
+    script = f"trap '' HUP; printf ready > {shlex.quote(str(ready))}; exec sleep 30"
+    sid = _new(ctl, noSelect=True, command=f"sh -c {shlex.quote(script)}")
+    ctl.wait_mounted(sid, "left")
+    wait_until(lambda: ready.exists())
+
+    started = time.monotonic()
+    assert_ok(ctl.request("session.close", sid))
+    assert_ok(ctl.request("window.list"))
+    assert time.monotonic() - started < 5, "the close waited for the program"
+    assert sid not in session_ids(ctl.tree())

@@ -2016,6 +2016,64 @@ mod tests {
         }
     }
 
+    /// Upstream's `22da20ca` (#1125): a pane's close never waits for its child, so one that ignores its hangup holds
+    /// neither the closing thread nor the control socket behind it.
+    #[test]
+    fn dropping_a_pane_never_waits_for_a_child_that_ignores_its_hangup() {
+        let pane = Pane::spawn(&long_child(true), &PaneConfig::new(SIZE)).unwrap();
+        let pid = pane.pid().unwrap();
+        // the shell's trap is set before it execs the sleep
+        std::thread::sleep(Duration::from_millis(200));
+        let closing = Instant::now();
+        drop(pane);
+        assert!(
+            closing.elapsed() < Duration::from_secs(1),
+            "the drop waited {:?} for the child",
+            closing.elapsed()
+        );
+        #[cfg(unix)]
+        {
+            assert!(!gone(pid), "the hangup leaves a child that ignores it running");
+            // SAFETY: signals the test's own child, by its id, which the pane's wait thread has not reaped yet.
+            unsafe { libc::kill(libc::pid_t::try_from(pid).unwrap(), libc::SIGKILL) };
+        }
+        let deadline = Instant::now() + Duration::from_secs(10);
+        while !gone(pid) {
+            assert!(Instant::now() < deadline, "child {pid} is left");
+            std::thread::sleep(Duration::from_millis(10));
+        }
+    }
+
+    /// Upstream's `a160e735` and `b294b74d`: the hangup reaches a pending child within a second of its pane's close,
+    /// as at a quit.
+    #[cfg(unix)]
+    #[test]
+    fn dropping_a_pane_hangs_up_its_child_within_a_second() {
+        let dir = tempfile::tempdir().unwrap();
+        let (ready, hung_up) = (dir.path().join("ready"), dir.path().join("hup"));
+        let script = format!(
+            "trap 'echo > {hup}; exit 0' HUP; echo > {ready}; while :; do sleep 0.05; done",
+            hup = hung_up.display(),
+            ready = ready.display()
+        );
+        let pane = Pane::spawn(
+            &PaneCommand::new("/bin/sh").args(["-c", script.as_str()]),
+            &PaneConfig::new(SIZE),
+        )
+        .unwrap();
+        let deadline = Instant::now() + Duration::from_secs(10);
+        while !ready.exists() {
+            assert!(Instant::now() < deadline, "the child never set its trap");
+            std::thread::sleep(Duration::from_millis(10));
+        }
+        let closing = Instant::now();
+        drop(pane);
+        while !hung_up.exists() {
+            assert!(closing.elapsed() < Duration::from_secs(1), "no hangup within a second");
+            std::thread::sleep(Duration::from_millis(10));
+        }
+    }
+
     #[test]
     fn the_scrollback_limits_reach_the_terminal() {
         let config = PaneConfig {

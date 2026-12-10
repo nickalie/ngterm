@@ -8,12 +8,13 @@ use std::io::{self, BufRead, BufReader, Read, Write};
 use std::net::Shutdown;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, Ordering};
-use std::sync::{Arc, mpsc};
+use std::sync::{Arc, PoisonError, mpsc};
 use std::thread::{self, ThreadId};
 use std::time::{Duration, Instant};
 
 use ngterm_core::paths::ownership_lock_path;
-use ngterm_core::{Core, CoreConfig, CoreState, decode_request};
+use ngterm_core::remote::tree::{RemoteCommandResult, RemoteCommandRunner};
+use ngterm_core::{Core, CoreConfig, CoreState, Dispatched, Resume, decode_request};
 use ngterm_host::MainLoop;
 use ngterm_host::fakes::FakeMainLoop;
 use ngterm_proto::{AppIdentity, MAX_REQUEST_LINE_BYTES, Request, Response, VersionResult};
@@ -858,6 +859,117 @@ fn a_deferred_reply_may_defer_again_and_then_stream() -> TestResult {
     line.clear();
     reader.read_line(&mut line)?;
     assert_eq!(line, "echo:frame\n");
+    Ok(())
+}
+
+/// The app's state over the core, as a frontend holds it: a request that waits on the network answers later, its next
+/// step a delayed main-loop task (`ngterm-gpui`'s and `ngterm-headless`'s `AppState::handle_request`).
+struct App {
+    core: Core,
+    main_loop: std::sync::Weak<FakeMainLoop<App>>,
+}
+
+impl App {
+    fn handle(&mut self, request: &Request) -> Reply {
+        match self.core.begin(request) {
+            Dispatched::Done(response) => response.into(),
+            Dispatched::Pending { after, resume } => {
+                let (reply, sender) = Reply::deferred();
+                self.schedule(after, resume, sender);
+                reply
+            }
+        }
+    }
+
+    fn schedule(&self, after: Duration, resume: Resume, sender: ReplySender) {
+        let Some(main_loop) = self.main_loop.upgrade() else {
+            return;
+        };
+        let _ = main_loop.post_after(
+            after,
+            Box::new(move |app: &mut App| match resume(&mut app.core) {
+                Dispatched::Done(response) => sender.send(response),
+                Dispatched::Pending { after, resume } => app.schedule(after, resume, sender),
+            }),
+        );
+    }
+}
+
+/// An ssh run that holds until the test releases it, then answers an empty listing.
+struct HeldRunner {
+    entered: std::sync::Mutex<Option<mpsc::Sender<()>>>,
+    release: std::sync::Mutex<mpsc::Receiver<()>>,
+}
+
+impl RemoteCommandRunner for HeldRunner {
+    fn run(&self, _: &[String], _: Duration) -> RemoteCommandResult {
+        if let Some(entered) = self.entered.lock().unwrap_or_else(PoisonError::into_inner).take() {
+            let _ = entered.send(());
+        }
+        let _ = self
+            .release
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .recv_timeout(CLIENT_TIMEOUT);
+        let listing = json!({"ok": true, "result": {"remote": {
+            "endpoint": {"executable": "/ngterm-session", "socketDirectory": "/private"},
+            "presentation": 1,
+            "sessions": []
+        }}});
+        RemoteCommandResult {
+            status: 0,
+            stdout: listing.to_string(),
+            stderr: String::new(),
+        }
+    }
+}
+
+/// Upstream's `testARemoteRenameOverTheSocketLeavesTheAcceptLoopFreeWhileTheServerHoldsIt` (#1109): while another
+/// machine holds one client's request, another client's request is still answered.
+#[test]
+fn a_request_answers_while_another_clients_remote_request_waits_on_its_host() -> TestResult {
+    let (entered, reached) = mpsc::channel();
+    let (release, held) = mpsc::channel();
+    let runner = Arc::new(HeldRunner {
+        entered: std::sync::Mutex::new(Some(entered)),
+        release: std::sync::Mutex::new(held),
+    });
+    let main_loop = Arc::new(FakeMainLoop::spawn_with(move || {
+        let mut core = core();
+        core.set_remote_runner(runner);
+        App {
+            core,
+            main_loop: std::sync::Weak::new(),
+        }
+    })?);
+    let weak = Arc::downgrade(&main_loop);
+    main_loop.post(Box::new(move |app: &mut App| app.main_loop = weak))?;
+    let dir = short_dir()?;
+    let socket = dir.path().join("ngterm.sock");
+    let mut server = ControlServer::new(&socket);
+    server.start(
+        Arc::clone(&main_loop) as Arc<dyn MainLoop<App>>,
+        |app: &mut App, request: Request| app.handle(&request),
+    )?;
+
+    let mut tree = connect(&socket)?;
+    tree.write_all(br#"{"cmd":"live.tree","args":{"host":"origin"}}"#)?;
+    tree.write_all(b"\n")?;
+    reached.recv_timeout(CLIENT_TIMEOUT)?;
+
+    let asked = Instant::now();
+    let list = answer(&socket, br#"{"cmd":"window.list"}"#)?;
+    assert!(list.ok, "{list:?}");
+    assert!(
+        asked.elapsed() < Duration::from_secs(5),
+        "the list waited {:?} behind the held request",
+        asked.elapsed()
+    );
+
+    release.send(())?;
+    let listed = read_response(&tree)?.ok_or("no reply to the held request")?;
+    assert!(listed.ok, "{listed:?}");
+    server.stop();
     Ok(())
 }
 
