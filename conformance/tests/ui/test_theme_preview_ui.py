@@ -5,6 +5,7 @@ case is a ui test."""
 import json
 
 import pytest
+from agterm_conformance.command_line import read_written
 from agterm_conformance.match import assert_ok, session_ids
 from agterm_conformance.ported_ahead import ported_ahead
 from agterm_conformance.wait import wait_until
@@ -14,7 +15,7 @@ PREVIEWED = "Dracula"
 
 
 def _saved(ctl):
-    return json.loads((ctl.instance.state_dir / "settings.json").read_text())
+    return json.loads(read_written(ctl.instance.state_dir / "settings.json"))
 
 
 def _live_theme(ctl):
