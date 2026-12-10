@@ -84,6 +84,8 @@ struct Updater {
     poster: Poster,
     /// What `update.check` and `version` read ([`control`]).
     control: Rc<RefCell<control::Shared>>,
+    /// The status alert [`show_status`] last opened, with its window and the status it shows.
+    shown: Option<(AnyWindowHandle, Status, Entity<Alert>)>,
 }
 impl Global for Updater {}
 
@@ -149,6 +151,7 @@ fn start(
         restart: false,
         poster,
         control: shared,
+        shown: None,
     });
     set_automatic(automatic, cx);
 }
@@ -352,8 +355,21 @@ fn finish_check(
     }
 }
 
-fn show_status(window: &mut Window, cx: &mut App) -> Entity<Alert> {
+/// Opens the alert of the update's status in `window`, unless that window still holds the alert of the same status.
+fn show_status(window: &mut Window, cx: &mut App) {
+    let handle = window.window_handle();
     let status = cx.global::<Updater>().display_status();
+    let shown = cx.global::<Updater>().shown.as_ref();
+    if shown.is_some_and(|(shown_in, shown, alert)| {
+        *shown_in == handle && *shown == status && crate::modal::alert_queued(handle, alert, cx)
+    }) {
+        return;
+    }
+    let alert = open_status_alert(status.clone(), window, cx);
+    cx.global_mut::<Updater>().shown = Some((handle, status, alert));
+}
+
+fn open_status_alert(status: Status, window: &mut Window, cx: &mut App) -> Entity<Alert> {
     let ready = matches!(status, Status::Ready(_));
     let failed = matches!(status, Status::Failed(_));
     let alert = match status {
@@ -685,6 +701,7 @@ mod tests {
                         restart: false,
                         poster: Arc::downgrade(&posting),
                         control: Rc::default(),
+                        shown: None,
                     });
                     set_automatic(false, cx);
                     let automatic = origin == Origin::Automatic;
@@ -745,6 +762,7 @@ mod tests {
                 restart: false,
                 poster: Arc::downgrade(&posting),
                 control: Rc::default(),
+                shown: None,
             });
             let startup = protected_directories(cx).unwrap();
             let changed = fixture.path().join("chosen-config");
@@ -823,6 +841,7 @@ mod tests {
             restart: false,
             poster: crate::state::detached_poster(),
             control: Rc::default(),
+            shown: None,
         }
     }
 

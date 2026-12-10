@@ -15,7 +15,12 @@ fn update_check() -> Request {
 
 /// Runs `update.check` on the app's core, letting the updater work between the core's polls.
 fn control_check(state: &Entity<AppState>, cx: &mut VisualTestContext) -> Response {
-    let mut step = cx.update(|_, cx| state.update(cx, |state, _| state.core.begin(&update_check())));
+    let step = cx.update(|_, cx| state.update(cx, |state, _| state.core.begin(&update_check())));
+    answered(state, step, cx)
+}
+
+/// Lets the updater work until `step` of an `update.check` answers.
+fn answered(state: &Entity<AppState>, mut step: Dispatched, cx: &mut VisualTestContext) -> Response {
     for _ in 0..1000 {
         match step {
             Dispatched::Done(response) => return response,
@@ -121,7 +126,48 @@ fn a_check_while_one_runs_is_refused_and_a_waiting_update_is_brought_up(cx: &mut
     );
     press(cx, "Later");
     assert_eq!(front(cx), None, "a second check brings up the same alert, not another");
+
+    cx.update(super::check);
+    let focused = control_check(&state, cx);
+    assert_eq!(text(&focused), format!("update window opened on {}", machine()));
+    assert_eq!(
+        front(cx).expect("an answered alert comes up again").heading,
+        "Update ready"
+    );
+    press(cx, "Later");
+    assert_eq!(front(cx), None, "the Help menu's alert and the control check's are one");
     assert!(fixture.server.requests().is_empty(), "no check reached the server");
+}
+
+/// A control check whose download fails after a second `update.check` was sent, but before the updater served it.
+#[gpui_kit::test]
+#[cfg(target_os = "linux")]
+fn a_download_that_fails_before_the_next_check_is_served_brings_up_its_failure(cx: &mut TestAppContext) {
+    let fixture = Fixture::new();
+    fixture
+        .server
+        .publish_archive(env!("CARGO_PKG_VERSION"), b"the running version");
+    let cx = host(cx);
+    let state = cx.update(|_, cx| fixture.start(false, cx));
+    // outside the window's update, as the updater's tasks run, so the failure can come up in it
+    let step = cx.cx.update(|cx| {
+        cx.global_mut::<Updater>().status = Status::Downloading(NEWER.into());
+        let step = state.update(cx, |state, _| state.core.begin(&update_check()));
+        let failure = ngterm_update::Error::Message("the archive does not verify".into());
+        finish_check(Err(failure), Origin::Control, None, cx);
+        step
+    });
+    cx.run_until_parked();
+    assert_eq!(
+        front(cx).expect("the download's failure is brought up").body,
+        "the archive does not verify"
+    );
+    let second = answered(&state, step, cx);
+    assert_eq!(
+        text(&second),
+        format!("no update offered on {}", machine()),
+        "the second check answers with its own result"
+    );
 }
 
 /// Opens a quick terminal's panel and puts it in front of the test's window.

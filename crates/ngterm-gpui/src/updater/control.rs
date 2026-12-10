@@ -13,7 +13,6 @@ use ngterm_core::persist::settings::InterfaceElement;
 use ngterm_core::{CheckAnswer, UpdateHost};
 
 use super::{Origin, Status, Updater, current_installation, show_status, start_check};
-use crate::modal::Alert;
 use crate::quick::QuickView;
 use crate::state::AppState;
 
@@ -25,8 +24,6 @@ pub(super) struct Shared {
     /// A control check waits for its answer.
     asked: bool,
     answer: Option<CheckAnswer>,
-    /// The status alert [`present`] last opened, with its window and the status it shows.
-    presented: Option<(AnyWindowHandle, Status, Entity<Alert>)>,
 }
 
 /// The core's way to the updater: it reads the shared state and asks for a check through the updater's queue.
@@ -114,25 +111,15 @@ pub(super) fn checked(cx: &mut App) {
 }
 
 /// Brings the update's status up in the ngterm window in front, else the first one open: never in the quick terminal,
-/// which shows no alerts, and not again while that window still holds the alert of the same status.
+/// which shows no alerts.
 pub(super) fn present(cx: &mut App) {
     let main = |handle: &AnyWindowHandle| handle.downcast::<QuickView>().is_none();
-    let Some(window) = cx
+    let window = cx
         .active_window()
         .filter(main)
-        .or_else(|| cx.windows().into_iter().find(main))
-    else {
-        return;
-    };
-    let status = cx.global::<Updater>().display_status();
-    let open = cx.global::<Updater>().control.borrow().presented.clone();
-    if open.is_some_and(|(shown_in, shown, alert)| {
-        shown_in == window && shown == status && crate::modal::alert_queued(window, &alert, cx)
-    }) {
-        return;
-    }
-    if let Ok(alert) = window.update(cx, |_, window, cx| show_status(window, cx)) {
-        cx.global::<Updater>().control.borrow_mut().presented = Some((window, status, alert));
+        .or_else(|| cx.windows().into_iter().find(main));
+    if let Some(window) = window {
+        let _ = window.update(cx, |_, window, cx| show_status(window, cx));
     }
 }
 
