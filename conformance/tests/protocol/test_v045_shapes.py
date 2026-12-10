@@ -365,6 +365,7 @@ def test_an_update_check_takes_no_target_or_window(ctl, target, args):
 
 
 @pytest.mark.since("0.43.0")
+@pytest.mark.requires("own-updater", reason="upstream's release bundle carries a Sparkle feed")
 @pytest.mark.covers("update.check", "version")
 def test_a_build_without_an_update_feed_refuses_the_check_and_reports_no_schedule(ctl):
     """The suite's build updates nothing: the check is refused before any feed is asked, and `version` carries no

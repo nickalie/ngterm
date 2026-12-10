@@ -218,6 +218,10 @@ CAPABILITIES: Mapping[str, str] = {
     "live-attach-one-row": "Rust-only: a `live attach HOST SESSION`, also with `--companions`, of an origin terminal "
     "session a row of the viewer already shows (same host, endpoint and session id) answers with that row, in the "
     "window that holds it, instead of adding a second one, and selects it unless `--no-select` is given",
+    "own-updater": "Rust-only: ngterm's own updater in place of Sparkle: a build not installed from an official "
+    "release archive (a source build, the suite's staged one too) has no update feed, so `update check` is refused "
+    "before any feed is asked and `version` reports no schedule; the title bar's update button also shows the "
+    "\"Update needs attention\" state that an earlier failed update leaves in the state directory (`update-error`)",
     "window-geometry": "window x/y position is settable through `window.move`, read back as `geometry` and restored",
     "window-minimize": "`window.minimize` and `window.new --minimized` take effect and read back as `minimized`",
     "sidebar-min-width": "`sidebar.width` narrows the sidebar down to the 160-point floor and reads that back",

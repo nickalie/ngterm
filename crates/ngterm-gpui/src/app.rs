@@ -47,7 +47,8 @@ use crate::windows::{ConfigHost, Windows};
 /// shell, `sidebar-search`, the sidebar's session search, `auto-follow-skips-ended`, auto-follow's skip of a blocked
 /// session that runs nothing, `live-attach-no-select`, `live attach --no-select`, `split-focus-survives-relaunch`,
 /// a split's focused pane kept across a relaunch, and `live-attach-one-row`, a second `live attach` of a shown
-/// session answering with its row. Linux alone claims `web-worker-faults`: its pages' engine runs in the `ngterm-web` worker, which a launch can
+/// session answering with its row, and `own-updater`, ngterm's own updater, with no update feed outside a release
+/// archive and an "Update needs attention" state. Linux alone claims `web-worker-faults`: its pages' engine runs in the `ngterm-web` worker, which a launch can
 /// make misbehave, and `private-clipboard`: its clipboard is its own display's, which macOS and Windows share with the
 /// desktop.
 #[cfg(not(any(windows, target_os = "macos")))]
@@ -68,6 +69,7 @@ pub const CAPABILITIES: &[&str] = &[
     "live-attach-no-select",
     "split-focus-survives-relaunch",
     "live-attach-one-row",
+    "own-updater",
     "web-worker-faults",
     "private-clipboard",
 ];
@@ -89,6 +91,7 @@ pub const CAPABILITIES: &[&str] = &[
     "live-attach-no-select",
     "split-focus-survives-relaunch",
     "live-attach-one-row",
+    "own-updater",
 ];
 /// The capabilities of the Rust target profile this build implements on Windows (see Linux's above).
 #[cfg(windows)]
@@ -108,6 +111,7 @@ pub const CAPABILITIES: &[&str] = &[
     "live-attach-no-select",
     "split-focus-survives-relaunch",
     "live-attach-one-row",
+    "own-updater",
 ];
 
 /// The capabilities this host claims: the profile's, and the `live` ones by host ([`session_host::claims`]).

@@ -532,7 +532,8 @@ jobs:
   #   (auto-follow's Rust-only skip of a blocked session that runs nothing), `--must-pass live-attach-no-select`
   #   (the Rust-only `live attach --no-select`), `--must-pass split-focus-survives-relaunch` (the Rust-only
   #   split focus kept across a relaunch) and `--must-pass live-attach-one-row` (a second `live attach` of a
-  #   shown session answers with its row, Rust-only).
+  #   shown session answers with its row, Rust-only) and `--must-pass own-updater` (ngterm's own updater: no feed
+  #   outside a release archive, the title bar's "Update needs attention" state, Rust-only).
   # - coverage (the `-cov` jobs): the zsh entry again on the instrumented stage (run-linux.sh --coverage: the
   #   toolchain's llvm-tools read
   #   each shard's profiles against the staged programs), every layer. The report job joins the shards' lcov into the
@@ -706,7 +707,7 @@ jobs:
               --must-pass live-any-shell --must-pass agent-chat --must-pass kitty-clipboard --must-pass agterm-peer
               --must-pass shell-profiles --must-pass web-worker-faults --must-pass sidebar-search
               --must-pass auto-follow-skips-ended --must-pass live-attach-no-select
-              --must-pass split-focus-survives-relaunch --must-pass live-attach-one-row
+              --must-pass split-focus-survives-relaunch --must-pass live-attach-one-row --must-pass own-updater
           - shell: zsh
             out: rust-linux-zsh
             stage: conformance-stage
@@ -716,7 +717,7 @@ jobs:
               --must-pass kitty-clipboard --must-pass agterm-peer --must-pass shell-profiles
               --must-pass web-worker-faults --must-pass sidebar-search
               --must-pass auto-follow-skips-ended --must-pass live-attach-no-select
-              --must-pass split-focus-survives-relaunch --must-pass live-attach-one-row
+              --must-pass split-focus-survives-relaunch --must-pass live-attach-one-row --must-pass own-updater
           - shell: fish
             out: rust-linux-fish
             stage: conformance-stage
@@ -726,7 +727,7 @@ jobs:
               --must-pass kitty-clipboard --must-pass agterm-peer --must-pass shell-profiles
               --must-pass web-worker-faults --must-pass sidebar-search
               --must-pass auto-follow-skips-ended --must-pass live-attach-no-select
-              --must-pass split-focus-survives-relaunch --must-pass live-attach-one-row
+              --must-pass split-focus-survives-relaunch --must-pass live-attach-one-row --must-pass own-updater
     container: *conformance-container
     env: *conformance-env
     steps: &conformance-steps

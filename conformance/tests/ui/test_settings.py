@@ -498,6 +498,9 @@ def test_the_update_element_toggle_is_on_by_default_and_persists(seeded, ui_for)
 
 
 @pytest.mark.since("0.43.0")
+@pytest.mark.requires(
+    "own-updater", reason="upstream has no update-error record: its title bar shows only an available update"
+)
 @pytest.mark.covers("ui:settings-interface-{element}", "ui:update-status")
 def test_the_update_element_off_hides_the_titlebar_update_button_across_a_restart(launch, ui_for):
     """The toggle hides the title bar's update button at once, and the hidden button stays hidden after a restart.

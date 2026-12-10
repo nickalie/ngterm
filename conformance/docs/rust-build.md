@@ -127,6 +127,7 @@ share is asserted directly, with no capability.
 | `live-attach-no-select` |  | Rust-only: `live attach HOST SESSION --no-select`, also with `--companions` (`noSelect` on `live.attach` and `live.attach.group`), adds the rows and leaves the window's selection and keyboard focus where they were |
 | `split-focus-survives-relaunch` |  | Rust-only: a split's focused pane survives a relaunch (`splitFocused` in the session snapshot), so a hidden split shows the same pane after it; upstream restores every split on its left pane |
 | `live-attach-one-row` |  | Rust-only: a `live attach HOST SESSION`, also with `--companions`, of an origin terminal session a row of the viewer already shows (same host, endpoint and session id) answers with that row, in the window that holds it, instead of adding a second one, and selects it unless `--no-select` is given |
+| `own-updater` |  | Rust-only: ngterm's own updater in place of Sparkle: a build not installed from an official release archive (a source build, the suite's staged one too) has no update feed, so `update check` is refused before any feed is asked and `version` reports no schedule; the title bar's update button also shows the "Update needs attention" state that an earlier failed update leaves in the state directory (`update-error`) |
 | `window-geometry` | yes | window x/y position is settable through `window.move`, read back as `geometry` and restored |
 | `window-minimize` | yes | `window.minimize` and `window.new --minimized` take effect and read back as `minimized` |
 | `sidebar-min-width` | yes | `sidebar.width` narrows the sidebar down to the 160-point floor and reads that back |
@@ -182,7 +183,9 @@ never ahead of it. It claims (`CAPABILITIES` in `ngterm-gpui`'s `app.rs`, plus t
 - `live-attach-no-select`: on every OS, `live attach --no-select`, a Rust-only extension (below);
 - `split-focus-survives-relaunch`: on every OS, a split's focused pane kept across a relaunch, a Rust-only extension
   (below);
-- `live-attach-one-row`: on every OS, one row per attached origin terminal session, a Rust-only extension (below).
+- `live-attach-one-row`: on every OS, one row per attached origin terminal session, a Rust-only extension (below);
+- `own-updater`: on every OS, ngterm's own updater: no update feed outside a release archive and the title bar's
+  "Update needs attention" state, a Rust-only extension (below).
 
 It does not claim:
 
@@ -227,9 +230,9 @@ ghostty config sets `copy-on-select = false`.
 A Rust-only extension is a capability the reference does not claim, so its tests (`requires` on it) skip as
 `unsupported` on the reference and the reference discipline holds them to nothing there: the Rust CI validates them
 instead, with `--must-pass` on the capability in every job whose host can claim it.
-Today there are twelve: `live-any-shell`, `agent-chat`, `pages-survive`, `kitty-clipboard`, `agterm-peer`,
+Today there are thirteen: `live-any-shell`, `agent-chat`, `pages-survive`, `kitty-clipboard`, `agterm-peer`,
 `shell-profiles`, `web-worker-faults`, `sidebar-search`, `auto-follow-skips-ended`, `live-attach-no-select`,
-`split-focus-survives-relaunch` and `live-attach-one-row`. `live-any-shell`: a Live pane runs its shell in its live session (the password database's login
+`split-focus-survives-relaunch`, `live-attach-one-row` and `own-updater`. `live-any-shell`: a Live pane runs its shell in its live session (the password database's login
 shell, or the one ghostty `command` names in its place), zsh and fish as upstream, bash and PowerShell as well, each
 started with its shell integration the way libghostty starts a shell it spawns itself (`ZDOTDIR` for zsh, `ENV` in
 POSIX mode for bash, `XDG_DATA_DIRS` for fish, the integration's root merged in front of the pane's own value as
@@ -369,6 +372,15 @@ on its left pane, and a hidden split focused on its right pane comes back showin
 after a relaunch. Its test is in `tests/behaviors/test_relaunch.py` and needs a Live host too. The build claims it on
 every OS (`CAPABILITIES` in `ngterm-gpui`'s `app.rs`), and the three Linux legs run with
 `--must-pass split-focus-survives-relaunch`.
+
+`own-updater`: upstream updates through Sparkle, and its release bundle carries a Sparkle feed, so its `update check`
+asks the live appcast and its `version` prints a schedule. This build updates itself only when it is installed from an
+official release archive: a source build, the suite's staged build among them, has no update feed, refuses
+`update check` before any feed is asked and prints no `updates:` line. Its title bar's update button also shows the
+"Update needs attention" state that an earlier failed update leaves in the state directory (`update-error`), which
+upstream does not have. Its tests are in `tests/cli/test_v045_cli.py`, `tests/protocol/test_v045_shapes.py` and
+`tests/ui/test_settings.py`. The build claims it on every OS (`CAPABILITIES` in `ngterm-gpui`'s `app.rs`), and the
+three Linux legs run with `--must-pass own-updater`.
 
 ### Commands
 
