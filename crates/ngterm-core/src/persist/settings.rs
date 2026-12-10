@@ -258,6 +258,7 @@ raw_enum! {
         Dashboard => "dashboard",
         QuickTerminal => "quickTerminal",
         CustomCommands => "customCommands",
+        Updates => "updates",
         NewWorkspace => "newWorkspace",
         NewSession => "newSession",
         FlaggedView => "flaggedView",

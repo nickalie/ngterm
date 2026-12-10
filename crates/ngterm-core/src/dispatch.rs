@@ -195,6 +195,8 @@ pub struct Core {
     pub(crate) pending_close_journal: Option<crate::persist::pending_closes::PendingCloseJournal>,
     /// The attach intent of the request running now ([`commands::attach_intent`]).
     pub(crate) attach_intent_run: Option<commands::attach_intent::IntentRun>,
+    /// The frontend's updater ([`commands::update`]).
+    pub(crate) updates: commands::update::UpdateRuntime,
 }
 
 /// The `tree` result: `{"tree": {...}}`.
@@ -296,6 +298,7 @@ impl Core {
             catalog: crate::catalog::CatalogRuntime::default(),
             pending_close_journal: None,
             attach_intent_run: None,
+            updates: commands::update::UpdateRuntime::default(),
         };
         core.arm_restored_leads();
         core.sync_session_naming();
@@ -882,7 +885,7 @@ impl Core {
             headless: self.presenter_only().then_some(true),
             versions: self.presenter_only().then(|| self.catalog_versions()),
             mac_catalog: self.origin_versions(),
-            updates: None,
+            updates: self.update_status(),
             conformance: ConformanceProfile {
                 parity_level: PARITY_LEVEL.to_owned(),
                 capabilities: self.capabilities.clone(),
@@ -1089,10 +1092,9 @@ mod tests {
         Command::Recent(RecentCmd::Clear),
     ];
 
-    /// The v0.43 to v0.45 commands registered ahead of their handlers are refused by name, with nothing changed, until
-    /// those land.
+    /// A core with no updater (no frontend installed one) refuses `update.check` by name, with nothing changed.
     #[test]
-    fn registered_v045_commands_refuse_by_name_until_their_feature_handlers_land() {
+    fn update_check_without_an_updater_refuses_by_name() {
         let mut core = core();
         let before = core.dispatch(&Request::new(Command::Tree));
         let response = core.dispatch(&Request::new(Command::Update(UpdateCmd::Check)));

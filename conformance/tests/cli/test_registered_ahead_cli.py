@@ -1,6 +1,5 @@
 """What a build below 0.43.0 answers for the v0.43 to v0.45 commands and subcommands it registers ahead of their
-features: the CLI lists each, a run with valid arguments reaches the app and prints its refusal, and nothing changes;
-never a success, a hang or a crash. These are the build's own interim answers, so the module skips on a build at that
+features: the CLI lists each and its help, never a crash. These are the build's own interim answers, so the module skips on a build at that
 level (the reference too), which the since-marked tests hold instead (test_v045_cli.py and, in tests/protocol,
 test_v045_shapes.py). The task that builds a command removes its case here with its id in the ratchet; the task that
 raises the build's level removes the module."""
@@ -8,7 +7,6 @@ raises the build's level removes the module."""
 import re
 
 import pytest
-from agterm_conformance.match import assert_ok, find_session, session_ids, window_ids, workspace_ids
 
 LEVEL = "0.43.0"
 
@@ -25,32 +23,6 @@ def _below_the_level(adapter):
     if adapter.profile.at_level(LEVEL):
         level = adapter.profile.parity_level
         pytest.skip(f"{adapter.name} is at {level}: the since-marked v0.43 to v0.45 tests hold these commands")
-
-
-@pytest.fixture
-def row(ctl):
-    """A workspace with a session and a companion of it, by the words the cases name them with."""
-    wid = assert_ok(ctl.request("workspace.new", name="registered ahead"))["id"]
-    sid = assert_ok(ctl.request("session.new", workspace=wid))["id"]
-    other = assert_ok(ctl.request("session.new", workspace=wid))["id"]
-    ctl.wait_mounted(sid, "left")
-    companion = assert_ok(ctl.request("session.companion.new", sid, noSelect=True))["id"]
-    yield {"SESSION": sid, "OTHER": other, "COMPANION": companion}
-    assert_ok(ctl.request("workspace.delete", wid))
-
-
-def _holds(ctl):
-    tree = ctl.tree()
-    rows = [
-        (node["id"], node["name"], node.get("parent"), bool(node.get("htmlOverlays")))
-        for node in (find_session(tree, sid) for sid in session_ids(tree))
-    ]
-    return workspace_ids(tree), rows, window_ids(ctl.request("window.list"))
-
-
-def _refused(result, error):
-    """A server refusal: exit 1, `error: <text>` on stderr, nothing on stdout."""
-    assert (result.returncode, result.stdout, result.stderr) == (1, "", f"error: {error}\n"), result.argv
 
 
 def test_help_lists_the_v045_subcommands_and_options(cli):
@@ -73,20 +45,3 @@ def test_help_lists_the_v045_subcommands_and_options(cli):
         text = cli.local(*words, "--help").stdout
         for option in options:
             assert re.search(rf"^  {re.escape(option)}\s", text, re.MULTILINE), text
-
-
-@pytest.mark.parametrize(
-    ("argv", "command", "stdin"),
-    [
-        pytest.param(["update", "check"], "update.check", None, id="update-check"),
-    ],
-)
-def test_a_command_registered_ahead_of_its_feature_is_refused_by_name(cli, ctl, row, argv, command, stdin):
-    argv = [row.get(word, word) for word in argv]
-    before = _holds(ctl)
-    refusal = f"{command} is not supported by this host"
-    _refused(cli(*argv, input=stdin), refusal)
-    raw = cli(*argv, "--json", input=stdin)
-    assert (raw.returncode, raw.stderr) == (1, ""), raw
-    assert raw.json() == {"ok": False, "error": refusal}
-    assert _holds(ctl) == before

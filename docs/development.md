@@ -188,7 +188,10 @@ that delay, up to six hours; any other result, or turning automatic checks back 
 GitHub gives. Only Check for Updates reports the limit, with the wait and the Release Downloads button.
 
 Disable background checks and downloads in **Settings → General → Updates** (`autoUpdate: false` in `settings.json`);
-manual checks remain available. Archive installs must stay together in a dedicated directory named `ngterm`, with
+manual checks remain available. **Settings → Interface → Update available** hides the titlebar button; an update a
+background check finds while it is hidden opens its alert. `ngtermctl update check` checks from a script with no alert:
+it answers what the check found, and brings up an update only when one is found or already waits; `ngtermctl version`
+prints whether checks are automatic and when the last one ran. A development build refuses the command. Archive installs must stay together in a dedicated directory named `ngterm`, with
 its parent writable by your user. For the macOS binary tarball, create that directory and extract `bin` and `share`
 inside it. Shared prefixes and source builds are updated manually. Keep your state and configuration directories outside the installation. AppImages update their
 original file; manually extracted AppImages are updated manually.

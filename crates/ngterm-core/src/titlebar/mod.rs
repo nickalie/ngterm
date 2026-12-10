@@ -306,6 +306,8 @@ pub struct Titlebar {
     pub dashboard: Option<Button>,
     pub quick_terminal: Option<Button>,
     pub custom_commands: Option<Button>,
+    /// The updater's button, outside the groups the dividers count (upstream's `update-available`).
+    pub updates: bool,
     pub dividers: GroupDividers,
 }
 
@@ -461,6 +463,7 @@ impl Core {
             dashboard,
             quick_terminal,
             custom_commands,
+            updates: shows(InterfaceElement::Updates),
             dividers,
         }
     }

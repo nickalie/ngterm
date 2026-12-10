@@ -1,7 +1,10 @@
 //! The app-wide release updater: one worker at a time, automatic checks every six hours, one button to install. An installation
 //! the system owns installs through its own installer while the app is open: a password popup, or `sudo` in a new
-//! session where the desktop cannot show one, and the app restarts only once that has succeeded.
+//! session where the desktop cannot show one, and the app restarts only once that has succeeded. `update.check` reaches
+//! it through [`control`].
+use std::cell::RefCell;
 use std::path::{Path, PathBuf};
+use std::rc::Rc;
 use std::sync::{
     Arc,
     atomic::{AtomicBool, Ordering},
@@ -12,6 +15,7 @@ use gpui_kit::{
     AnyWindowHandle, App, AppContext as _, Entity, Global, ParentElement as _, StatefulInteractiveElement as _,
     Styled as _, Task, WeakEntity, Window, px,
 };
+use ngterm_core::CheckAnswer;
 use ngterm_core::chrome::ChromeColors;
 use ngterm_core::paths::{self, ProcessEnv};
 use ngterm_proto::command::SessionCmd;
@@ -24,6 +28,8 @@ use ngterm_update::{
 use crate::chrome::button::Button;
 use crate::modal::{AlertButton, AlertSpec, open_alert};
 use crate::state::{AppState, Poster, post};
+
+mod control;
 
 const INTERVAL: Duration = Duration::from_hours(6);
 /// How long after GitHub's rate limit resets an automatic check tries again.
@@ -46,6 +52,8 @@ enum Status {
 enum Origin {
     Automatic,
     Manual,
+    /// `update.check`: no alert until a release is found.
+    Control,
 }
 
 /// Where the updater finds releases and the signing key their manifests must verify against: GitHub and the
@@ -74,6 +82,8 @@ struct Updater {
     deferrals: u32,
     restart: bool,
     poster: Poster,
+    /// What `update.check` and `version` read ([`control`]).
+    control: Rc<RefCell<control::Shared>>,
 }
 impl Global for Updater {}
 
@@ -114,6 +124,8 @@ fn start(
 ) {
     let notice = std::fs::read_to_string(error_file(&state_dir)).ok();
     let automatic = state.read(cx).core.settings().auto_update.unwrap_or(true);
+    let shared = control::shared(installation.is_ok(), &state_dir);
+    control::install(state, Rc::clone(&shared), cx);
     if let Ok(installation) = &installation {
         let installation = installation.clone();
         cx.background_spawn(async move {
@@ -136,6 +148,7 @@ fn start(
         deferrals: 0,
         restart: false,
         poster,
+        control: shared,
     });
     set_automatic(automatic, cx);
 }
@@ -177,7 +190,7 @@ fn poll(delay: Duration, cx: &mut App) -> Task<()> {
             cx.background_executor().timer(delay).await;
         }
         loop {
-            cx.update(|cx| start_check(None, cx));
+            cx.update(|cx| start_check(Origin::Automatic, None, cx));
             cx.background_executor().timer(INTERVAL).await;
         }
     })
@@ -210,22 +223,23 @@ pub fn check(window: &mut Window, cx: &mut App) {
     ) {
         show_status(window, cx);
     } else {
-        start_check(Some(window.window_handle()), cx);
+        start_check(Origin::Manual, Some(window.window_handle()), cx);
     }
 }
 
-fn start_check(manual: Option<AnyWindowHandle>, cx: &mut App) {
+/// Starts a check from `origin`, whose alerts go to `manual`; whether one started.
+fn start_check(origin: Origin, manual: Option<AnyWindowHandle>, cx: &mut App) -> bool {
     let updater = cx.global::<Updater>();
     if updater.job.is_some() || updater.prepared.is_some() || updater.restart {
-        return;
+        return false;
     }
     let Ok(installation) = current_installation(cx) else {
-        return;
+        return false;
     };
     cx.global_mut::<Updater>().status = Status::Checking;
     let cancelled = Arc::new(AtomicBool::new(false));
     let updater = cx.global_mut::<Updater>();
-    updater.origin = manual.map_or(Origin::Automatic, |_| Origin::Manual);
+    updater.origin = origin;
     updater.cancelled = Some(Arc::clone(&cancelled));
     cx.refresh_windows();
     let Releases { source, trust } = cx.global::<Updater>().releases.clone();
@@ -250,6 +264,9 @@ fn start_check(manual: Option<AnyWindowHandle>, cx: &mut App) {
                 let version = release.version.to_string();
                 cx.update(|cx| {
                     cx.global_mut::<Updater>().status = Status::Downloading(version.clone());
+                    if origin == Origin::Control {
+                        control::answer(CheckAnswer::Found(version.clone()), cx);
+                    }
                     cx.refresh_windows();
                 });
                 cx.background_spawn(async move {
@@ -265,16 +282,22 @@ fn start_check(manual: Option<AnyWindowHandle>, cx: &mut App) {
             Ok(None) => Ok(None),
             Err(error) => Err(error),
         };
-        cx.update(|cx| finish_check(result, manual, cx));
+        cx.update(|cx| finish_check(result, origin, manual, cx));
     });
     cx.global_mut::<Updater>().job = Some(task);
+    true
 }
 
 fn finish_check(
     result: Result<Option<(String, Prepared)>, ngterm_update::Error>,
+    origin: Origin,
     manual: Option<AnyWindowHandle>,
     cx: &mut App,
 ) {
+    control::checked(cx);
+    // a control check that found nothing yet answers its caller and shows nothing
+    let unanswered = origin == Origin::Control && control::waiting(cx);
+    let element_shown = control::element_shown(cx);
     let updater = cx.global_mut::<Updater>();
     updater.job.take();
     updater.cancelled.take();
@@ -286,13 +309,27 @@ fn finish_check(
         updater.notice.take();
         let _ = std::fs::remove_file(error_file(&updater.state_dir));
     }
+    let presents = match &result {
+        Ok(Some(_)) => origin == Origin::Control || !element_shown,
+        Err(_) => origin == Origin::Control && !unanswered,
+        Ok(None) => false,
+    };
+    let mut answer = None;
     match result {
         Ok(Some((version, prepared))) => {
             updater.prepared = Some(prepared);
             updater.status = Status::Ready(version);
         }
-        Ok(None) => updater.status = Status::Current,
-        Err(error) if manual.is_none() && error.is_transient() => {
+        Ok(None) => {
+            updater.status = Status::Current;
+            answer = Some(CheckAnswer::NoUpdate);
+        }
+        Err(error) if unanswered => {
+            tracing::info!(%error, "update check from the control socket failed");
+            updater.status = Status::Idle;
+            answer = Some(CheckAnswer::Failed(error.to_string()));
+        }
+        Err(error) if origin == Origin::Automatic && error.is_transient() => {
             tracing::info!(%error, "automatic update check deferred");
             updater.status = Status::Idle;
         }
@@ -304,9 +341,14 @@ fn finish_check(
     if let Some(wait) = wait {
         defer_polling(wait, cx);
     }
+    if let Some(answer) = answer.filter(|_| origin == Origin::Control) {
+        control::answer(answer, cx);
+    }
     cx.refresh_windows();
     if let Some(window) = manual {
         let _ = window.update(cx, |_, window, cx| show_status(window, cx));
+    } else if presents {
+        control::present(cx);
     }
 }
 
@@ -519,25 +561,31 @@ fn press_button(window: &mut Window, cx: &mut App) {
     }
 }
 
-/// Persistent titlebar feedback while an update downloads, waits to be installed or installs.
+/// Persistent titlebar feedback while an update downloads, waits to be installed or installs. A waiting update is
+/// upstream's `update-available`; Settings ▸ Interface ▸ Update available hides the button.
 pub fn button(colors: ChromeColors, cx: &App) -> Option<impl gpui_kit::IntoElement> {
     let updater = cx.try_global::<Updater>()?;
-    let label = match updater.display_status() {
-        Status::Downloading(_) => "Downloading update…",
-        Status::Ready(_) => "Install Update",
-        Status::Installing(_) => "Installing update…",
-        Status::Failed(_) => "Update needs attention",
+    let (id, label) = match updater.display_status() {
+        Status::Downloading(_) => ("update-status", "Downloading update…"),
+        Status::Ready(_) => ("update-available", "Install Update"),
+        Status::Installing(_) => ("update-status", "Installing update…"),
+        Status::Failed(_) => ("update-status", "Update needs attention"),
         _ => return None,
     };
+    let ink = crate::chrome::color(colors.foreground, 1.0);
     Some(
-        Button::new("update-status")
-            .wash(crate::chrome::color(colors.foreground, 1.0))
+        Button::new(id)
+            .wash(ink)
             .rounded(px(5.))
             .px(px(8.))
             .h(px(24.))
+            .flex()
+            .items_center()
+            .gap(px(4.))
             .text_size(px(12.))
             .aria_label(label)
             .on_click(|_, window, cx| press_button(window, cx))
+            .child(crate::titlebar::icon(crate::interface_glyph::UPDATES, ink, px(14.)))
             .child(label),
     )
 }
@@ -636,6 +684,7 @@ mod tests {
                         deferrals: 0,
                         restart: false,
                         poster: Arc::downgrade(&posting),
+                        control: Rc::default(),
                     });
                     set_automatic(false, cx);
                     let automatic = origin == Origin::Automatic;
@@ -695,6 +744,7 @@ mod tests {
                 deferrals: 0,
                 restart: false,
                 poster: Arc::downgrade(&posting),
+                control: Rc::default(),
             });
             let startup = protected_directories(cx).unwrap();
             let changed = fixture.path().join("chosen-config");
@@ -772,6 +822,7 @@ mod tests {
             deferrals: 0,
             restart: false,
             poster: crate::state::detached_poster(),
+            control: Rc::default(),
         }
     }
 
@@ -900,7 +951,7 @@ mod tests {
         cx.update(|cx| {
             let state = app_state(cx);
             cx.set_global(source_build(&state, Status::Current, dir.path()));
-            start_check(None, cx);
+            start_check(Origin::Automatic, None, cx);
             let updater = cx.global::<Updater>();
             assert_eq!(updater.status, Status::Current, "not Checking");
             assert!(updater.job.is_none() && updater.cancelled.is_none());
@@ -1090,7 +1141,7 @@ mod tests {
     fn button_shown(cx: &mut VisualTestContext) -> bool {
         cx.update(|window, _| window.refresh());
         cx.run_until_parked();
-        cx.debug_bounds("update-status").is_some()
+        cx.debug_bounds("update-status").is_some() || cx.debug_bounds("update-available").is_some()
     }
 
     #[gpui_kit::test]
@@ -1145,11 +1196,23 @@ mod tests {
         let state = cx.update(|_, cx| app_state(cx));
         cx.update(|_, cx| cx.set_global(source_build(&state, Status::Idle, dir.path())));
         cx.activate_a11y();
-        for (status, name) in [
-            (Status::Downloading("0.2.0".into()), "Downloading update…"),
-            (Status::Ready("0.2.0".into()), "Install Update"),
-            (Status::Installing("0.2.0".into()), "Installing update…"),
-            (Status::Failed("offline".into()), "Update needs attention"),
+        for (status, id, name) in [
+            (
+                Status::Downloading("0.2.0".into()),
+                "update-status",
+                "Downloading update…",
+            ),
+            (Status::Ready("0.2.0".into()), "update-available", "Install Update"),
+            (
+                Status::Installing("0.2.0".into()),
+                "update-status",
+                "Installing update…",
+            ),
+            (
+                Status::Failed("offline".into()),
+                "update-status",
+                "Update needs attention",
+            ),
         ] {
             cx.update(|_, cx| cx.global_mut::<Updater>().status = status.clone());
             assert!(button_shown(cx), "{status:?}");
@@ -1157,7 +1220,7 @@ mod tests {
             let label = tree
                 .nodes
                 .iter()
-                .find(|(_, node)| node.author_id() == Some("update-status"))
+                .find(|(_, node)| node.author_id() == Some(id))
                 .and_then(|(_, node)| node.label().map(str::to_owned));
             assert_eq!(label.as_deref(), Some(name), "{status:?}");
         }
@@ -1340,7 +1403,7 @@ mod tests {
             format!("{NEWER}\ncommit\n"),
             "the verified release is unpacked beside the installation"
         );
-        cx.update(|_, cx| start_check(None, cx));
+        cx.update(|_, cx| start_check(Origin::Automatic, None, cx));
         assert_eq!(
             fixture.server.requests().len(),
             3,
@@ -1364,7 +1427,7 @@ mod tests {
             "0.1.0\ncommit\n",
             "the installation waits for the app to quit"
         );
-        cx.update(|_, cx| start_check(None, cx));
+        cx.update(|_, cx| start_check(Origin::Automatic, None, cx));
         assert_eq!(
             status(cx),
             Status::Ready(NEWER.into()),
@@ -1406,7 +1469,7 @@ mod tests {
             check(window, cx);
             assert_eq!(cx.global::<Updater>().status, Status::Checking);
             assert!(cx.global::<Updater>().origin == Origin::Manual);
-            start_check(None, cx);
+            start_check(Origin::Automatic, None, cx);
             assert!(cx.global::<Updater>().origin == Origin::Manual, "one check at a time");
         });
         cx.run_until_parked();
@@ -1488,7 +1551,7 @@ mod tests {
         assert_eq!(labels(&alert), ["OK", "Release Downloads"]);
         press(cx, "OK");
 
-        cx.update(|_, cx| start_check(None, cx));
+        cx.update(|_, cx| start_check(Origin::Automatic, None, cx));
         cx.run_until_parked();
         assert!(front(cx).is_none(), "a background check opens no alert");
         assert_eq!(
@@ -1760,7 +1823,7 @@ mod tests {
         press(cx, "OK");
 
         fixture.server.route("/latest", "404 Not Found", "");
-        cx.update(|_, cx| start_check(None, cx));
+        cx.update(|_, cx| start_check(Origin::Automatic, None, cx));
         cx.run_until_parked();
         assert_eq!(front(cx), None, "an automatic check never opens an alert");
         assert!(
@@ -2052,4 +2115,6 @@ mod tests {
             "Downloading and verifying ngterm 0.2.0…"
         );
     }
+
+    mod control_tests;
 }

@@ -1,0 +1,233 @@
+//! `update.check` and `version`'s `updates` through the app's core, over the updater (upstream's
+//! `ControlUpdateUITests` and `UpdateFlowTests`): a source build refuses, a check asks the release server with no alert
+//! and brings the update up only once it finds one.
+
+use ngterm_core::persist::settings::InterfaceElement;
+use ngterm_core::{Dispatched, update_host_name};
+use ngterm_proto::command::UpdateCmd;
+use ngterm_proto::{Command, Request, Response};
+
+use super::*;
+
+fn update_check() -> Request {
+    Request::new(Command::Update(UpdateCmd::Check))
+}
+
+/// Runs `update.check` on the app's core, letting the updater work between the core's polls.
+fn control_check(state: &Entity<AppState>, cx: &mut VisualTestContext) -> Response {
+    let mut step = cx.update(|_, cx| state.update(cx, |state, _| state.core.begin(&update_check())));
+    for _ in 0..1000 {
+        match step {
+            Dispatched::Done(response) => return response,
+            Dispatched::Pending { resume, .. } => {
+                cx.run_until_parked();
+                step = cx.update(|_, cx| state.update(cx, |state, _| resume(&mut state.core)));
+            }
+        }
+    }
+    panic!("update.check never answered")
+}
+
+fn version(state: &Entity<AppState>, cx: &mut VisualTestContext) -> serde_json::Value {
+    let response = cx.update(|_, cx| state.update(cx, |state, _| state.core.dispatch(&Request::new(Command::Version))));
+    response.result.expect("version answers")
+}
+
+fn machine() -> String {
+    update_host_name(ngterm_term::pwd::local_hostname())
+}
+
+fn text(response: &Response) -> &str {
+    assert!(response.ok, "{response:?}");
+    response
+        .result
+        .as_ref()
+        .and_then(|result| result["text"].as_str())
+        .unwrap()
+}
+
+/// Upstream's `testUpdateCheckIsRefusedWithoutAFeedAndVersionOmitsTheSchedule`.
+#[gpui_kit::test]
+fn a_source_build_refuses_the_check_and_reports_no_schedule(cx: &mut TestAppContext) {
+    let dir = tempfile::tempdir().unwrap();
+    let cx = host(cx);
+    let state = cx.update(|_, cx| {
+        let state = app_state(cx);
+        start(
+            &state,
+            crate::state::detached_poster(),
+            Err(SOURCE_BUILD.into()),
+            offline(),
+            dir.path().to_owned(),
+            cx,
+        );
+        state
+    });
+    let refused = control_check(&state, cx);
+    assert_eq!(
+        refused,
+        Response::failure("update checks are off: this build has no update feed")
+    );
+    let addressed = cx.update(|_, cx| {
+        state.update(cx, |state, _| {
+            state.core.dispatch(&Request {
+                target: Some("active".to_owned()),
+                ..update_check()
+            })
+        })
+    });
+    assert_eq!(addressed, Response::failure("update.check takes no target or --window"));
+    let reported = version(&state, cx);
+    assert!(
+        reported.get("app").is_some() && reported.get("updates").is_none(),
+        "{reported}"
+    );
+    assert_eq!(front(cx), None);
+}
+
+#[gpui_kit::test]
+#[cfg(target_os = "linux")]
+fn a_check_while_one_runs_is_refused_and_a_waiting_update_is_brought_up(cx: &mut TestAppContext) {
+    let fixture = Fixture::new();
+    let cx = host(cx);
+    let state = cx.update(|_, cx| fixture.start(false, cx));
+    for status in [
+        Status::Checking,
+        Status::Downloading("0.2.0".into()),
+        Status::Installing("0.2.0".into()),
+    ] {
+        cx.update(|_, cx| cx.global_mut::<Updater>().status = status.clone());
+        let busy = control_check(&state, cx);
+        assert_eq!(
+            busy,
+            Response::failure("an update check is already running"),
+            "{status:?}"
+        );
+        assert_eq!(front(cx), None, "{status:?}");
+    }
+
+    cx.update(|_, cx| cx.global_mut::<Updater>().status = Status::Ready("0.2.0".into()));
+    let focused = control_check(&state, cx);
+    assert_eq!(text(&focused), format!("update window opened on {}", machine()));
+    assert_eq!(front(cx).expect("the waiting update is up").heading, "Update ready");
+    assert!(fixture.server.requests().is_empty(), "no check reached the server");
+}
+
+#[gpui_kit::test]
+#[cfg(target_os = "linux")]
+fn a_check_that_finds_a_newer_release_says_so_and_brings_it_up_once_verified(cx: &mut TestAppContext) {
+    let fixture = Fixture::newer();
+    let cx = host(cx);
+    let state = cx.update(|_, cx| fixture.start(false, cx));
+    assert!(fixture.server.requests().is_empty(), "automatic checks are off");
+    assert_eq!(
+        version(&state, cx)["updates"],
+        serde_json::json!({"automaticChecks": false})
+    );
+
+    let found = control_check(&state, cx);
+    assert_eq!(
+        text(&found),
+        format!(
+            "ngterm {NEWER} is available on {}; opening the update window",
+            machine()
+        )
+    );
+    cx.run_until_parked();
+    assert_eq!(status(cx), Status::Ready(NEWER.into()));
+    let alert = front(cx).expect("the verified update is brought up");
+    assert_eq!(alert.heading, "Update ready");
+    assert_eq!(fixture.server.requests(), newer_downloads());
+    press(cx, "Later");
+
+    let last = version(&state, cx)["updates"]["lastCheck"]
+        .as_f64()
+        .expect("the check's time");
+    let recorded = std::fs::read_to_string(fixture.state_dir().join("update-last-check")).unwrap();
+    assert_eq!(recorded, last.to_string(), "the time outlives the app");
+    assert_eq!(
+        control::shared(true, &fixture.state_dir()).borrow().last_check,
+        Some(last)
+    );
+}
+
+#[gpui_kit::test]
+#[cfg(target_os = "linux")]
+fn a_check_with_nothing_newer_or_a_failure_answers_with_no_alert(cx: &mut TestAppContext) {
+    let fixture = Fixture::new();
+    let cx = host(cx);
+    let state = cx.update(|_, cx| fixture.start(false, cx));
+    let failed = control_check(&state, cx);
+    let error = failed.error.clone().unwrap_or_default();
+    assert!(
+        !failed.ok && error.starts_with(&format!("update check failed on {}: ", machine())),
+        "{failed:?}"
+    );
+    assert_eq!(status(cx), Status::Idle, "a failed control check leaves no button");
+    assert_eq!(front(cx), None);
+
+    fixture
+        .server
+        .publish_archive(env!("CARGO_PKG_VERSION"), b"the running version");
+    let current = control_check(&state, cx);
+    assert_eq!(text(&current), format!("no update offered on {}", machine()));
+    assert_eq!(status(cx), Status::Current);
+    assert_eq!(front(cx), None, "no alert for nothing newer");
+}
+
+/// Upstream's `sparkleShowsScheduledUpdate(iconShown: false, …)`: with the title bar's update element hidden, an
+/// automatic check's find comes up on its own.
+#[gpui_kit::test]
+#[cfg(target_os = "linux")]
+fn an_automatic_find_comes_up_on_its_own_while_the_button_is_hidden(cx: &mut TestAppContext) {
+    let fixture = Fixture::newer();
+    let cx = host(cx);
+    let _state = cx.update(|_, cx| {
+        // the first automatic check runs once the test lets the app work
+        let state = fixture.start(true, cx);
+        state.update(cx, |state, _| {
+            state.core.update_settings(|settings| {
+                settings.set_interface_element_visible(InterfaceElement::Updates, false);
+            });
+        });
+        state
+    });
+    cx.run_until_parked();
+    assert_eq!(status(cx), Status::Ready(NEWER.into()));
+    assert_eq!(front(cx).expect("the find is brought up").heading, "Update ready");
+}
+
+/// Upstream's `settings-interface-updates` toggle: the title bar carries a waiting update's button as
+/// `update-available`, and hiding the element hides it.
+#[gpui_kit::test]
+fn the_title_bar_hides_the_updaters_button_with_its_element(cx: &mut TestAppContext) {
+    use crate::titlebar::{Cover, Titlebar as Bar};
+    let dir = tempfile::tempdir().unwrap();
+    cx.update(gpui_kit::init);
+    let library = ngterm_core::model::WindowLibrary::seeded("/home/u");
+    let window = library.active_window_id().unwrap();
+    let mut core = Core::new(
+        CoreConfig {
+            app: AppIdentity::from_recorded("0.1.0", None),
+            capabilities: Vec::new(),
+        },
+        CoreState {
+            library,
+            ..CoreState::default()
+        },
+    );
+    let (bar, cx) = cx.add_window_view(move |_, _| Bar::new(window, crate::state::detached_poster()));
+    let state = cx.update(|_, cx| app_state(cx));
+    cx.update(|_, cx| cx.set_global(source_build(&state, Status::Ready("0.2.0".into()), dir.path())));
+    let synced = |core: &Core, cx: &mut VisualTestContext| {
+        bar.update(cx, |bar, cx| {
+            bar.sync(core, Cover::None, false, crate::chrome::default_colors(), cx);
+        });
+        cx.update(|window, _| window.refresh());
+        cx.run_until_parked();
+        cx.debug_bounds("update-available").is_some()
+    };
+    assert!(synced(&core, cx), "a waiting update shows its button");
+    core.update_settings(|settings| settings.set_interface_element_visible(InterfaceElement::Updates, false));
+    assert!(!synced(&core, cx), "the element's toggle hides it");
+}

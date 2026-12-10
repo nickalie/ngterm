@@ -362,8 +362,22 @@ fn chrome_elements_split_between_title_bar_and_sidebar() {
             .iter()
             .filter(|element| element.in_title_bar())
             .count(),
-        13
+        14
     );
+}
+
+/// Upstream's `updatesIsAShownByDefaultTitleBarElement`.
+#[test]
+fn updates_is_a_shown_by_default_title_bar_element() {
+    let element = InterfaceElement::Updates;
+    assert!(element.in_title_bar() && !element.hidden_by_default() && !element.text_only());
+    assert_eq!((element.raw(), element.display_name()), ("updates", "Update available"));
+    assert!(!AppSettings::default().is_interface_element_hidden(element));
+    let hidden = AppSettings {
+        hidden_interface_elements: Some(vec!["updates".into()]),
+        ..AppSettings::default()
+    };
+    assert!(hidden.is_interface_element_hidden(element));
 }
 
 /// Upstream's `everyControlElementHasADistinctSymbolAndTextElementsHaveNone`, its core half: which elements are text

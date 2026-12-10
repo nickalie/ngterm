@@ -475,6 +475,28 @@ def test_the_wheel_scrolls_a_settings_tab(seeded, ui_for):
     wait_until(lambda: abs(ui.frame("settings-font-family")[1] - top) <= 1, timeout=ui.timeout)
 
 
+@pytest.mark.since("0.43.0")
+@pytest.mark.covers("ui:settings-interface-{element}")
+def test_the_update_element_toggle_is_on_by_default_and_persists(seeded, ui_for):
+    """The title bar's update element (#1029): its toggle in the Title bar grid is on by default, and off lists
+    `updates` among the hidden elements."""
+    ui = ui_for(seeded)
+    _open(ui, "Interface")
+    toggle = ui.ui_ids.expand("settings-interface-{element}", element="updates")
+
+    def hidden():
+        return "updates" in (_settings(seeded).get("hiddenInterfaceElements") or [])
+
+    ui.click(ui.find(toggle, role="checkbox", value=1))
+    try:
+        wait_until(hidden)
+        ui.find(toggle, role="checkbox", value=0)
+    finally:
+        # The module's instance outlives a failed attempt: the toggle goes back on whatever was stored.
+        ui.click(ui.find(toggle, role="checkbox", value=0))
+    wait_until(lambda: not hidden())
+
+
 @pytest.mark.since("0.45.0")
 @pytest.mark.covers("ui:settings-confirm-quit")
 def test_confirm_quit_toggle_persists(seeded, ui_for):

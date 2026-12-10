@@ -46,6 +46,7 @@ pub(crate) mod surface_target;
 pub(crate) mod theme;
 pub(crate) mod tint;
 pub(crate) mod typing;
+pub(crate) mod update;
 pub(crate) mod window;
 pub(crate) mod workspace;
 

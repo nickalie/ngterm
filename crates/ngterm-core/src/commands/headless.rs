@@ -6,7 +6,8 @@
 //! (conformance/docs/rust-build.md > Other strings of the build's own); "a window on the Mac" reads "a window on the machine".
 
 use ngterm_proto::command::{
-    BrowserCmd, ConfigCmd, FontCmd, KeymapCmd, QuickCmd, SessionCmd, SidebarCmd, SurfaceCmd, ThemeCmd, WindowCmd,
+    BrowserCmd, ConfigCmd, FontCmd, KeymapCmd, QuickCmd, SessionCmd, SidebarCmd, SurfaceCmd, ThemeCmd, UpdateCmd,
+    WindowCmd,
 };
 use ngterm_proto::{Command, Request};
 
@@ -57,7 +58,7 @@ pub(crate) const PHYSICAL_WINDOW_COMMANDS: [Command; 35] = [
 /// (its "Mac selection and clipboard" group): they act on the selection and clipboard of the machine showing the pane.
 /// `session.paste.text` is refused for another reason (upstream's "needs the daemon to report bracketed paste mode"):
 /// the server cannot tell whether to frame the paste.
-pub(crate) const UNSERVED_COMMANDS: [Command; 7] = [
+pub(crate) const UNSERVED_COMMANDS: [Command; 8] = [
     Command::Session(SessionCmd::Copy),
     Command::Session(SessionCmd::Paste),
     Command::Session(SessionCmd::PasteText),
@@ -65,6 +66,8 @@ pub(crate) const UNSERVED_COMMANDS: [Command; 7] = [
     Command::Session(SessionCmd::Search),
     Command::Session(SessionCmd::OverlayCopy),
     Command::Session(SessionCmd::OverlayText),
+    // the desktop app's own updater (upstream's "the Mac app's own updater")
+    Command::Update(UpdateCmd::Check),
 ];
 
 /// A GUI ask with no `--target` on a headless origin (upstream's `openAsk`).

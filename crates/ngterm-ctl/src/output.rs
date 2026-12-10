@@ -13,7 +13,7 @@ use ngterm_core::theme::DEFAULT_TITLE;
 use ngterm_proto::keymap::{ControlHooks, ControlKeymap};
 use ngterm_proto::{
     CatalogReceipt, CatalogVersions, ControlRecentItem, ControlRecentOpen, ControlRestoreStatus, ControlTree,
-    ControlWindowNode, Response,
+    ControlUpdateStatus, ControlWindowNode, Response,
 };
 use serde_json::Value;
 
@@ -50,8 +50,8 @@ pub fn format_response(response: &Response, echo_id: bool) -> String {
         return listing;
     }
     if let Some(app) = result.and_then(|result| result.get("app")) {
-        let versions = result.and_then(|result| result.get("versions"));
-        return format_version(app, result.and_then(|result| result.get("installed")), versions);
+        let field = |name| result.and_then(|result| result.get(name));
+        return format_version(app, field("installed"), field("versions"), field("updates"));
     }
     if let Some(text) = result.and_then(|result| result.get("text")).and_then(Value::as_str) {
         return text.to_owned();
@@ -230,9 +230,9 @@ fn format_themes(themes: &[String], result: &Value) -> String {
     )
 }
 
-/// The running app, then an `installed:` line only when the build on disk is known and differs from it (upstream's
-/// `formatResponse`).
-fn format_version(app: &Value, installed: Option<&Value>, versions: Option<&Value>) -> String {
+/// The running app, then an `installed:` line only when the build on disk is known and differs from it, then the
+/// `updates:` line of a build that updates itself (upstream's `formatVersion`).
+fn format_version(app: &Value, installed: Option<&Value>, versions: Option<&Value>, updates: Option<&Value>) -> String {
     let mut lines = vec![format_app(app)];
     if let Some(installed) = installed.filter(|installed| identity_of(installed) != identity_of(app)) {
         lines.push(format!("installed: {}", format_app(installed)));
@@ -244,6 +244,11 @@ fn format_version(app: &Value, installed: Option<&Value>, versions: Option<&Valu
             "server: {}, protocol: {}, catalog: {}",
             versions.server, versions.protocol, versions.catalog
         ));
+    }
+    if let Some(updates) =
+        updates.and_then(|updates| serde_json::from_value::<ControlUpdateStatus>(updates.clone()).ok())
+    {
+        lines.push(ngterm_core::format_update_status(&updates));
     }
     lines.join("\n")
 }
@@ -765,6 +770,21 @@ mod tests {
         assert_eq!(
             format_response(&response, false),
             "1.2.3\nserver: 1.2.3, protocol: 1, catalog: 1"
+        );
+    }
+
+    /// Upstream's `formatsTheUpdateScheduleOnVersion`.
+    #[test]
+    fn version_prints_the_update_schedule_of_a_build_that_updates_itself() {
+        let automatic = ok(json!({"app": {"version": "0.43.0"}, "updates": {"automaticChecks": true, "lastCheck": 0}}));
+        assert_eq!(
+            format_response(&automatic, false),
+            "0.43.0\nupdates: automatic, last checked 1970-01-01T00:00:00Z"
+        );
+        let manual = ok(json!({"app": {"version": "0.43.0"}, "updates": {"automaticChecks": false}}));
+        assert_eq!(
+            format_response(&manual, false),
+            "0.43.0\nupdates: manual, never checked"
         );
     }
 

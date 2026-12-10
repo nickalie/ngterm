@@ -687,6 +687,7 @@ impl InterfaceElement {
             Self::Dashboard => "Dashboard",
             Self::QuickTerminal => "Quick terminal",
             Self::CustomCommands => "Custom commands",
+            Self::Updates => "Update available",
             Self::NewWorkspace => "New workspace",
             Self::NewSession => "New session",
             Self::FlaggedView => "Flagged view",

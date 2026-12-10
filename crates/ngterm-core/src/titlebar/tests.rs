@@ -255,6 +255,21 @@ fn the_default_bar_shows_every_button_but_the_opt_in_ones() {
         }
     );
     assert_eq!(bar.label.title, "u");
+    assert!(bar.updates, "the updater's button is shown by default");
+}
+
+/// Upstream's `updates` element: hiding it hides the updater's button, and the group dividers do not count it.
+#[test]
+fn hiding_the_update_element_hides_the_updaters_button() {
+    let settings = AppSettings {
+        hidden_interface_elements: Some(vec!["updates".into()]),
+        ..AppSettings::default()
+    };
+    let (core, window) = core_with(settings);
+    let bar = core.titlebar(window);
+    assert!(!bar.updates);
+    let (shown, window) = core_with(AppSettings::default());
+    assert_eq!(bar.dividers, shown.titlebar(window).dividers);
 }
 
 /// Upstream's `overlayToggleButton`: opt-in, disabled with nothing to hide or under a cover, slashed while anything

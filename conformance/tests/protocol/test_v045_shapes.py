@@ -365,6 +365,17 @@ def test_an_update_check_takes_no_target_or_window(ctl, target, args):
 
 
 @pytest.mark.since("0.43.0")
+@pytest.mark.covers("update.check", "version")
+def test_a_build_without_an_update_feed_refuses_the_check_and_reports_no_schedule(ctl):
+    """The suite's build updates nothing: the check is refused before any feed is asked, and `version` carries no
+    `updates`."""
+    assert_error(ctl.request("update.check"), "update checks are off: this build has no update feed")
+    result = assert_ok(ctl.request("version"))
+    assert "app" in result, result
+    assert_absent(result, "updates")
+
+
+@pytest.mark.since("0.43.0")
 @pytest.mark.covers("live.kill.pane")
 @pytest.mark.parametrize(
     ("target", "args", "reason"),

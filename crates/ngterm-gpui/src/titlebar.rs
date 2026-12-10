@@ -107,6 +107,8 @@ gpui_kit::assets::icon_assets!(
         Grid2x2,
         SquareTerminal,
         CircleEllipsis,
+        // the updater's button (upstream's `arrow.down.circle.fill`)
+        CircleArrowDown,
         Minimize2,
         X,
         Cloud,
@@ -1201,7 +1203,9 @@ impl Render for Titlebar {
             })
             .when(hidden, |row| row.child(div().flex_1()))
             .child(div().pr(px(8.)).child(self.menu_button(&bar, glyph, cx)))
-            .children(crate::updater::button(colors, cx))
+            .when(bar.model.updates, |row| {
+                row.children(crate::updater::button(colors, cx))
+            })
             .child(trailing)
     }
 }

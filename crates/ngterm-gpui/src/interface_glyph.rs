@@ -44,6 +44,7 @@ pub const OVERLAY_TOGGLE: IconName = IconName::Copy;
 pub const DASHBOARD: IconName = IconName::Grid2x2;
 pub const QUICK_TERMINAL: IconName = IconName::SquareTerminal;
 pub const CUSTOM_COMMANDS: IconName = IconName::CircleEllipsis;
+pub const UPDATES: IconName = IconName::CircleArrowDown;
 pub const NEW_WORKSPACE: Glyph = Glyph::NewWorkspace;
 pub const NEW_SESSION: Glyph = Glyph::AddSession;
 pub const FLAGGED_VIEW: Glyph = Glyph::Flag { filled: false };
@@ -70,6 +71,7 @@ pub fn of(element: InterfaceElement) -> Option<ElementGlyph> {
         InterfaceElement::Dashboard => Icon(DASHBOARD),
         InterfaceElement::QuickTerminal | InterfaceElement::SessionIcons => Icon(QUICK_TERMINAL),
         InterfaceElement::CustomCommands => Icon(CUSTOM_COMMANDS),
+        InterfaceElement::Updates => Icon(UPDATES),
         InterfaceElement::NewWorkspace => Row(NEW_WORKSPACE),
         InterfaceElement::NewSession => Row(NEW_SESSION),
         InterfaceElement::FlaggedView => Row(FLAGGED_VIEW),
