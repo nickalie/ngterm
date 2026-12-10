@@ -352,12 +352,9 @@ fn finish_check(
     }
 }
 
-/// Opens the alert of the update's status in `window`, unless that window already holds the same alert.
-fn show_status(window: &mut Window, cx: &mut App) {
-    let status = cx.global::<Updater>().display_status();
-    let ready = matches!(status, Status::Ready(_));
-    let failed = matches!(status, Status::Failed(_));
-    let alert = match status {
+/// The alert of the update's status.
+fn status_alert(cx: &App) -> AlertSpec {
+    match cx.global::<Updater>().display_status() {
         Status::Ready(version) => AlertSpec {
             buttons: vec![
                 AlertButton::cancel("Later").as_default(),
@@ -391,7 +388,15 @@ fn show_status(window: &mut Window, cx: &mut App) {
             ),
         ),
         Status::Idle => AlertSpec::info("Updates", "Choose Check for Updates from the Help menu."),
-    };
+    }
+}
+
+/// Opens the alert of the update's status in `window`, unless that window already holds the same alert.
+fn show_status(window: &mut Window, cx: &mut App) {
+    let status = cx.global::<Updater>().display_status();
+    let ready = matches!(status, Status::Ready(_));
+    let failed = matches!(status, Status::Failed(_));
+    let alert = status_alert(cx);
     if spec_queued(window.window_handle(), &alert, cx) {
         return;
     }

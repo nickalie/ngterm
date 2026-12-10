@@ -8,6 +8,7 @@ use ngterm_proto::command::UpdateCmd;
 use ngterm_proto::{Command, Request, Response};
 
 use super::*;
+use crate::window::WindowView;
 
 fn update_check() -> Request {
     Request::new(Command::Update(UpdateCmd::Check))
@@ -340,4 +341,103 @@ fn the_title_bar_hides_the_updaters_button_with_its_element(cx: &mut TestAppCont
     assert!(synced(&core, cx), "a waiting update shows its button");
     core.update_settings(|settings| settings.set_interface_element_visible(InterfaceElement::Updates, false));
     assert!(!synced(&core, cx), "the element's toggle hides it");
+}
+
+/// Opens another window that draws alerts, in front of the test's window.
+fn another_window_in_front(cx: &mut VisualTestContext) -> AnyWindowHandle {
+    let handle = cx.update(|_, cx| {
+        cx.open_window(gpui_kit::WindowOptions::default(), |_, cx| {
+            cx.new(|_| crate::modal::tests::Host)
+        })
+        .unwrap()
+    });
+    cx.update(|_, cx| {
+        handle.update(cx, |_, window, _| window.activate_window()).unwrap();
+    });
+    cx.run_until_parked();
+    handle.into()
+}
+
+#[gpui_kit::test]
+fn a_status_alert_up_in_one_window_is_not_opened_again_in_another(cx: &mut TestAppContext) {
+    let dir = tempfile::tempdir().unwrap();
+    let cx = host(cx);
+    let _state = cx.update(|_, cx| {
+        let state = app_state(cx);
+        cx.set_global(source_build(&state, Status::Ready("0.2.0".into()), dir.path()));
+        state
+    });
+    cx.update(show_status);
+    cx.run_until_parked();
+    let second = another_window_in_front(cx);
+    cx.update(|_, cx| control::present(cx));
+    cx.run_until_parked();
+    assert!(
+        cx.update(|_, cx| front_alert(second, cx)).is_none(),
+        "the window in front opens no second alert"
+    );
+    assert_eq!(front(cx).expect("the first alert stays up").heading, "Update ready");
+    press(cx, "Later");
+    assert_eq!(front(cx), None, "the first window holds one alert");
+}
+
+/// With no ngterm window focused, the status comes up in the model's frontmost window, not the first one opened.
+#[gpui_kit::test]
+fn a_status_with_no_window_focused_comes_up_in_the_frontmost_window(cx: &mut TestAppContext) {
+    use crate::deck::{Deck, DeckEnv, Watermarks};
+    use crate::terminal::TerminalConfig;
+    let dir = tempfile::tempdir().unwrap();
+    let cx = host(cx);
+    let library = ngterm_core::model::WindowLibrary::seeded("/home/u");
+    let id = library.active_window_id().unwrap();
+    let state = cx.update(|_, cx| {
+        let core = Core::new(
+            CoreConfig {
+                app: AppIdentity::from_recorded("0.1.0", None),
+                capabilities: Vec::new(),
+            },
+            CoreState {
+                library,
+                ..CoreState::default()
+            },
+        );
+        let state = cx.new(|_| AppState::new(core));
+        cx.set_global(source_build(&state, Status::Ready("0.2.0".into()), dir.path()));
+        state
+    });
+    let launcher: crate::pane::Launcher = Rc::new(|_| Box::new(|_| Err(ngterm_term::PaneError::Closed)));
+    let env = Rc::new(DeckEnv::new(
+        crate::pane::PaneContext {
+            socket: dir.path().join("control.sock").to_string_lossy().into_owned(),
+            program_version: "1.2.3".into(),
+        },
+        launcher,
+        TerminalConfig::default(),
+        crate::state::detached_poster(),
+        Watermarks {
+            state_dir: dir.path().to_owned(),
+            config_with: Rc::new(|_| TerminalConfig::default()),
+        },
+    ));
+    let frontmost: AnyWindowHandle = cx
+        .update(|_, cx| {
+            cx.open_window(gpui_kit::WindowOptions::default(), |window, cx| {
+                let deck = cx.new(|_| Deck::new(id, Rc::clone(&env)));
+                cx.new(|cx| WindowView::new(id, deck, crate::state::detached_poster(), 0, window, cx))
+            })
+        })
+        .unwrap()
+        .into();
+    cx.update(|window, _| window.activate_window());
+    cx.deactivate_window();
+    assert_eq!(cx.update(|_, cx| cx.active_window()), None);
+    cx.update(|_, cx| control::present(cx));
+    cx.run_until_parked();
+    assert_eq!(front(cx), None, "the first window opened stays clear");
+    let alert = cx.update(|_, cx| front_alert(frontmost, cx).map(|alert| alert.read(cx).spec().clone()));
+    assert_eq!(
+        alert.expect("the frontmost window shows the status").heading,
+        "Update ready"
+    );
+    drop(state);
 }

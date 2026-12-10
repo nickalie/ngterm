@@ -95,7 +95,7 @@ fn a_confirmation_defaults_to_its_verb_as_upstream_and_draws_it_destructive() {
 }
 
 /// A root view drawing the window's front alert, as the window's view does.
-struct Host;
+pub(crate) struct Host;
 
 impl Render for Host {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {

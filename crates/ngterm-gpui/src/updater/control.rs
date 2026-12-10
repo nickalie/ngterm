@@ -12,9 +12,11 @@ use gpui_kit::{AnyWindowHandle, App, Entity};
 use ngterm_core::persist::settings::InterfaceElement;
 use ngterm_core::{CheckAnswer, UpdateHost};
 
-use super::{Origin, Status, Updater, current_installation, show_status, start_check};
+use super::{Origin, Status, Updater, current_installation, show_status, start_check, status_alert};
+use crate::modal::spec_queued;
 use crate::quick::QuickView;
 use crate::state::AppState;
+use crate::window::WindowView;
 
 /// What the updater and the core's host share.
 #[derive(Debug, Default)]
@@ -110,17 +112,40 @@ pub(super) fn checked(cx: &mut App) {
     }
 }
 
-/// Brings the update's status up in the ngterm window in front, else the first one open: never in the quick terminal,
-/// which shows no alerts.
+/// Brings the update's status up in the window that already holds it, else in the ngterm window in front: never in the
+/// quick terminal, which shows no alerts.
 pub(super) fn present(cx: &mut App) {
-    let main = |handle: &AnyWindowHandle| handle.downcast::<QuickView>().is_none();
-    let window = cx
-        .active_window()
-        .filter(main)
-        .or_else(|| cx.windows().into_iter().find(main));
-    if let Some(window) = window {
+    if let Some(window) = presenting_window(cx) {
         let _ = window.update(cx, |_, window, cx| show_status(window, cx));
     }
+}
+
+/// The window the status alert goes to: one that shows or queues it, the focused one, the model's frontmost (which
+/// stays known while another app has the focus), else the first one open.
+fn presenting_window(cx: &App) -> Option<AnyWindowHandle> {
+    let windows: Vec<_> = cx
+        .windows()
+        .into_iter()
+        .filter(|handle| handle.downcast::<QuickView>().is_none())
+        .collect();
+    let alert = status_alert(cx);
+    let frontmost = || {
+        let state = cx.global::<Updater>().state.upgrade()?;
+        let id = state.read(cx).core.library().active_window_id()?;
+        windows.iter().copied().find(|handle| {
+            handle
+                .downcast::<WindowView>()
+                .and_then(|view| view.read(cx).ok())
+                .is_some_and(|view| view.id() == id)
+        })
+    };
+    windows
+        .iter()
+        .copied()
+        .find(|&handle| spec_queued(handle, &alert, cx))
+        .or_else(|| cx.active_window().filter(|handle| windows.contains(handle)))
+        .or_else(frontmost)
+        .or_else(|| windows.first().copied())
 }
 
 /// Whether the title bar shows the updater's button (Settings ▸ Interface ▸ Update available).
