@@ -2,7 +2,7 @@
 `update check`, `paste receive`, and `session new --remote`, `window remote open --origin-window`, `session move
 --parent|--top-level`, `session paste --stdin`), for what each refuses before anything is sent and for the server
 refusals that change nothing. Nothing here reaches ssh or the update feed: `update check` and `paste receive` run only
-for their help and parse errors."""
+for their help, their parse errors and the refusal of a build without an update feed."""
 
 import re
 
@@ -79,6 +79,17 @@ def test_paste_receive_takes_no_connection_options(cli):
 @pytest.mark.covers("cli:update check")
 def test_update_check_takes_no_window(cli):
     _usage(cli("update", "check", "--window", "active"))
+
+
+@pytest.mark.since("0.43.0")
+@pytest.mark.covers("cli:update check", "cli:version", "update.check", "version")
+def test_update_check_on_a_build_without_a_feed_is_refused_and_version_prints_no_schedule(cli):
+    """The suite's build has no update feed: the check is refused before any feed is asked, and `version` prints no
+    `updates:` line."""
+    _refused(cli("update", "check"), "update checks are off: this build has no update feed")
+    version = cli("version")
+    assert (version.returncode, version.stderr) == (0, ""), version
+    assert version.stdout.strip() and "updates:" not in version.stdout, version.stdout
 
 
 @pytest.mark.since("0.43.0")
@@ -243,3 +254,6 @@ test_session_paste_stdin_pastes_into_the_pane_its_token_names_below_the_level = 
 
 test_the_page_steps_refuse_before_sending_below_the_level = ported_ahead(test_the_page_steps_refuse_before_sending)
 test_update_check_takes_no_window_below_the_level = ported_ahead(test_update_check_takes_no_window)
+test_update_check_without_a_feed_is_refused_below_the_level = ported_ahead(
+    test_update_check_on_a_build_without_a_feed_is_refused_and_version_prints_no_schedule
+)

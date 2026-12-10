@@ -497,6 +497,41 @@ def test_the_update_element_toggle_is_on_by_default_and_persists(seeded, ui_for)
     wait_until(lambda: not hidden())
 
 
+@pytest.mark.since("0.43.0")
+@pytest.mark.covers("ui:settings-interface-{element}", "ui:update-status")
+def test_the_update_element_off_hides_the_titlebar_update_button_across_a_restart(launch, ui_for):
+    """The toggle hides the title bar's update button at once, and the hidden button stays hidden after a restart.
+    The suite's build has no update feed, so the button shows the "Update needs attention" state that an earlier
+    failed update leaves in the state directory (`update-error`)."""
+    ctl = launch()
+    failure = ctl.instance.state_dir / "update-error"
+    ctl = launch.relaunch(ctl, between=lambda: failure.write_text("could not start the installer", encoding="utf-8"))
+    ui = ui_for(ctl)
+    ui.find("update-status", role="button")
+    _open(ui, "Interface")
+    toggle = ui.ui_ids.expand("settings-interface-{element}", element="updates")
+
+    def hidden():
+        # A launch with no seeded settings has no settings.json until the first change.
+        path = ctl.instance.state_dir / "settings.json"
+        return path.exists() and "updates" in (_settings(ctl).get("hiddenInterfaceElements") or [])
+
+    ui.click(ui.find(toggle, role="checkbox", value=1))
+    wait_until(hidden)
+    ui.absent("update-status")
+
+    ctl = launch.relaunch(ctl)
+    ui = ui_for(ctl)
+    (sid,) = session_ids(ctl.tree())
+    ctl.wait_mounted(sid, "left")
+    _open(ui, "Interface")
+    ui.find(toggle, role="checkbox", value=0)
+    assert not ui.all("update-status"), ui.tree_dump()
+    ui.click(ui.find(toggle, role="checkbox", value=0))
+    ui.find("update-status", role="button")
+    wait_until(lambda: not hidden())
+
+
 @pytest.mark.since("0.45.0")
 @pytest.mark.covers("ui:settings-confirm-quit")
 def test_confirm_quit_toggle_persists(seeded, ui_for):
@@ -518,8 +553,11 @@ def test_confirm_quit_toggle_persists(seeded, ui_for):
 
 test_confirm_quit_toggle_persists_below_the_level = ported_ahead(test_confirm_quit_toggle_persists)
 
-# -- ported ahead of the level: the update element's toggle below 0.43.0 (ported_ahead)
+# -- ported ahead of the level: the update element's toggle and button below 0.43.0 (ported_ahead)
 
 test_the_update_element_toggle_persists_below_the_level = ported_ahead(
     test_the_update_element_toggle_is_on_by_default_and_persists
+)
+test_the_update_element_off_hides_the_titlebar_button_below_the_level = ported_ahead(
+    test_the_update_element_off_hides_the_titlebar_update_button_across_a_restart
 )

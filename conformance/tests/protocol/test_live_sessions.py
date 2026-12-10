@@ -2586,6 +2586,18 @@ def test_a_headless_origin_refuses_a_panes_clipboard_commands(remote_origin):
         assert_ok(origin.request("session.close", sid))
 
 
+@pytest.mark.since("0.43.0")
+@pytest.mark.requires("live-any-shell", reason="ngterm-headless runs every session Live, in any login shell")
+@pytest.mark.parametrize("remote_origin", ["headless"], indirect=True)
+@pytest.mark.covers("update.check", "version")
+def test_a_headless_origin_refuses_an_update_check_and_reports_no_schedule(remote_origin):
+    """Upstream's `ServerCommandPolicy` leaves `update.check` out of what the server serves: it drives the desktop
+    app's own updater. `version` carries no `updates`. It needs no ssh, so it runs on Windows too."""
+    origin = Ctl(remote_origin.instance)
+    assert_error(origin.request("update.check"), "update.check is not available on ngterm-headless")
+    assert_absent(assert_ok(origin.request("version")), "updates")
+
+
 @headless_origin
 @pytest.mark.covers("session.new", "session.companion.new", "ask.open", "pick.open")
 def test_a_headless_origin_refuses_a_wait_and_an_ask_or_pick_with_nowhere_to_show(remote_origin):
@@ -2794,8 +2806,9 @@ def test_a_presenters_typing_clears_the_origins_status_by_the_origins_status_res
         adapter.stop(instance)
 
 
-# -- ported ahead of the level: the live scratch, the pinned kill, the lead reclaim, the presenter cases and the JSON
-# Lines click below 0.43.0 and 0.44.0 (ported_ahead), which reach the core on Windows too
+# -- ported ahead of the level: the live scratch, the pinned kill, the lead reclaim, the presenter cases, the JSON
+# Lines click and the headless update.check refusal below 0.43.0 and 0.44.0 (ported_ahead), which reach the core on
+# Windows too
 
 test_a_live_scratch_runs_in_a_claimed_daemon_of_its_own_below_the_level = ported_ahead(
     test_a_live_scratch_runs_in_a_claimed_daemon_of_its_own
@@ -2829,4 +2842,7 @@ test_a_booked_click_a_selector_takes_is_offered_one_read_of_its_file_below_the_l
 )
 test_an_offered_file_not_claimed_within_its_window_expires_below_the_level = ported_ahead(
     test_an_offered_file_not_claimed_within_its_window_expires
+)
+test_a_headless_origin_refuses_an_update_check_below_the_level = ported_ahead(
+    test_a_headless_origin_refuses_an_update_check_and_reports_no_schedule
 )
