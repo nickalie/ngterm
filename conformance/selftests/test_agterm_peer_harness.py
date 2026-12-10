@@ -320,3 +320,13 @@ def test_the_stand_in_and_its_machine_import_where_the_posix_only_modules_are_mi
     )
     result = subprocess.run([sys.executable, "-c", script], capture_output=True, text=True)
     assert result.returncode == 0, result.stderr
+
+
+def test_session_close_with_terminate_ends_the_session_and_its_daemons(tmp_path):
+    daemon = f"agterm-{uuid.uuid4().hex}"
+    session = _session("doomed", daemon)
+    directory = _machine(tmp_path, [session], [daemon])
+    result = _run(directory, "agtermctl", "session", "close", "--terminate", "--target", session["id"], "--json")
+    assert json.loads(result.stdout) == {"ok": True, "result": {"id": session["id"]}}, result
+    state = json.loads((directory / "state.json").read_text())
+    assert (state["sessions"], state["daemons"]) == ([], [])

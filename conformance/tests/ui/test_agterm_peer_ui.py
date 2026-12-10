@@ -123,7 +123,10 @@ def test_the_remote_rows_menu_ends_the_session_on_the_mac_after_confirming(adapt
     # the confirmation's buttons carry no ui id; Return takes its highlighted End Session once it is up
     wait_until(lambda: "button name='End Session'" in ui.tree_dump(), timeout=ui.timeout)
     ui.press("return")
-    studio.wait_call(lambda call: call["argv"] == ["session", "close", "--target", build["id"], "--json"], "agtermctl")
+    # an agterm whose stream speaks `restart.respawn` (v0.43.0) serves `session.terminate`
+    studio.wait_call(
+        lambda call: call["argv"] == ["session", "close", "--terminate", "--target", build["id"], "--json"], "agtermctl"
+    )
     viewer.wait_tree(lambda tree: local not in {s["id"] for s in sessions(tree)})
     assert studio.session(build["id"]) is None
 

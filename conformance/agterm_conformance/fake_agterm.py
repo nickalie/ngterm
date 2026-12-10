@@ -11,8 +11,8 @@ built from upstream's own sources and fixtures, never from this build's code:
   grant (refused while `state["presenterHeld"]` says another viewer presents) and whatever the test pushes; stdout
   carries frames and nothing else, a refused session exits 1 with its reason on stderr (`ZmxCommands.swift`
   `Present`); a status shape the viewer's hello does not accept is cleared (`PresentationHub.acceptedShapes`);
-- `agtermctl restore mode`, `session new|duplicate|close` and `session overlay run-job`, each `--json` answered as a
-  `ControlResponse`; `session new` takes `--attach-pending` (v0.44.1, #1083), which an agterm `state["release"]` names
+- `agtermctl restore mode`, `session new|duplicate|close [--terminate]` and `session overlay run-job`, each `--json`
+  answered as a `ControlResponse`; `session new` takes `--attach-pending` (v0.44.1, #1083), which an agterm `state["release"]` names
   as older refuses as swift-argument-parser does: exit 64, nothing on stdout;
 - `agtermctl version --json`: the app's identity, and from an agterm-server `headless` and its `CatalogVersions`, from
   a Mac app since v0.43.0 the `macCatalog` it serves its windows as remote windows with (#1018,
@@ -238,8 +238,10 @@ def agtermctl(machine: Machine, argv: list[str]) -> int:
         session = _new_session(state, f"{source['name']} copy", source["cwd"], source=source["id"])
         machine.save(state)
         return _reply({"id": session["id"]})
-    if words[:3] == ["session", "close", "--target"] and len(words) == 4:
-        source = next((s for s in state["sessions"] if s["id"] == words[3]), None)
+    # `--terminate` (#999, `session.terminate`) also ends the session where the app attached it from
+    close = [word for word in words if word != "--terminate"]
+    if close[:3] == ["session", "close", "--target"] and len(close) == 4:
+        source = next((s for s in state["sessions"] if s["id"] == close[3]), None)
         if source is None:
             return _reply(error="no such session")
         state["sessions"].remove(source)
