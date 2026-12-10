@@ -13,11 +13,11 @@ from pathlib import Path
 import pytest
 from agterm_conformance.match import assert_ok, find_session
 from agterm_conformance.plugin import Ctl, launch_options
+from agterm_conformance.ported_ahead import ported_ahead
 from agterm_conformance.remote_origin import ssh_bound_request
 from agterm_conformance.wait import events_baseline, wait_event, wait_until
 
 pytestmark = [
-    pytest.mark.since("0.45.0"),
     pytest.mark.requires("posix-command-line", reason="the private sshd and the rules use a POSIX shell"),
     pytest.mark.requires("live-sessions", "live-any-shell", any=True, reason="the origin's sessions must be Live"),
 ]
@@ -96,7 +96,7 @@ def keymap(viewer, hook):
 
 
 def _rule(keymap, viewer, selectors, out):
-    """An `open` rule on `selectors` that copies the file it gets to `out` and notes its path in `out.path`."""
+    """An `open` rule on `selectors` that copies the file it gets to `out`, then notes its path in `out.path`."""
     keymap.write_text(f'open {selectors} cp "$AGT_PATH" {out}; printf %s "$AGT_PATH" > {out}.path\n')
     assert assert_ok(viewer.request("keymap.reload")) == {"count": 0}
 
@@ -192,6 +192,7 @@ def _notes(origin):
     return folder, notes
 
 
+@pytest.mark.since("0.45.0")
 @pytest.mark.covers("live.attach", "keymap.reload", "event:opener.run")
 def test_a_ctrl_click_in_an_attached_pane_runs_the_local_rule_on_a_private_copy(
     remote_origin, viewer, keymap, ui_for, tmp_path
@@ -214,8 +215,9 @@ def test_a_ctrl_click_in_an_attached_pane_runs_the_local_rule_on_a_private_copy(
         copy = Path(event["payload"]["path"])
         assert copy.name == "notes.md"
         assert copy.parent.parent == viewer.instance.state_dir / "open", copy
-        assert wait_until(lambda: out.exists() and out.read_text()) == BODY
-        assert Path(f"{out}.path").read_text() == os.fspath(copy)
+        noted = Path(f"{out}.path")
+        assert wait_until(lambda: noted.exists() and noted.read_text()) == os.fspath(copy)
+        assert out.read_text() == BODY
         assert copy.read_text() == BODY, "the copy stays for the program the rule started"
         assert notes.read_text() == BODY
         tree = viewer.tree()
@@ -228,6 +230,7 @@ def test_a_ctrl_click_in_an_attached_pane_runs_the_local_rule_on_a_private_copy(
         origin.request("session.close", sid)
 
 
+@pytest.mark.since("0.45.0")
 @pytest.mark.parametrize("failure", ["gone", "changed", "unreachable"])
 @pytest.mark.covers("live.attach", "keymap.reload", "field:tree.session.hud")
 def test_a_copy_that_fails_shows_its_panel_and_runs_nothing(
@@ -266,6 +269,7 @@ def test_a_copy_that_fails_shows_its_panel_and_runs_nothing(
         origin.request("session.close", sid)
 
 
+@pytest.mark.since("0.45.0")
 @pytest.mark.covers("live.attach", "keymap.reload", "field:tree.session.htmlOverlays")
 def test_a_file_no_rule_takes_opens_its_page_from_the_origin(remote_origin, viewer, keymap, ui_for, tmp_path):
     origin = Ctl(remote_origin.instance)
@@ -282,7 +286,8 @@ def test_a_file_no_rule_takes_opens_its_page_from_the_origin(remote_origin, view
         shown = viewer.wait_tree(
             lambda tree: [page["state"] for page in _pages(tree, local)] == ["loaded"], timeout=OVER_SSH
         )
-        assert _pages(shown, local)[0].get("markdown") == os.fspath(notes), _pages(shown, local)
+        page = _pages(shown, local)[0]
+        assert page.get("markdown") == os.fspath(notes) and page.get("replica") is True, page
         _shot(ui, "remote-no-rule-page")
         assert not out.exists()
         assert_ok(viewer.request("session.overlay.close", local))
@@ -291,3 +296,16 @@ def test_a_file_no_rule_takes_opens_its_page_from_the_origin(remote_origin, view
         if local:
             viewer.request("session.close", local)
         origin.request("session.close", sid)
+
+
+# -- ported ahead of the level: open rules on a file from another host below 0.45.0 (ported_ahead)
+
+test_a_ctrl_click_in_an_attached_pane_runs_the_local_rule_on_a_private_copy_below_the_level = ported_ahead(
+    test_a_ctrl_click_in_an_attached_pane_runs_the_local_rule_on_a_private_copy
+)
+test_a_copy_that_fails_shows_its_panel_and_runs_nothing_below_the_level = ported_ahead(
+    test_a_copy_that_fails_shows_its_panel_and_runs_nothing
+)
+test_a_file_no_rule_takes_opens_its_page_from_the_origin_below_the_level = ported_ahead(
+    test_a_file_no_rule_takes_opens_its_page_from_the_origin
+)
