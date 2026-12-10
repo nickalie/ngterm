@@ -112,16 +112,24 @@ fn the_exit_status_is_the_programs_and_unknown_is_success() {
 }
 
 #[test]
-fn the_budget_holds_the_reader_back_until_output_is_written() {
+fn the_budget_holds_the_reader_back_until_output_is_written_and_tells_it_of_the_stall() {
     let budget = Arc::new(Budget::default());
-    budget.take(OUTPUT_BUDGET + 1);
+    budget.take(OUTPUT_BUDGET + 1, || panic!("a budget with room stalled"));
     let (sender, received) = mpsc::channel();
+    let (stall, stalled) = mpsc::channel();
     let waiting = Arc::clone(&budget);
     let reader = thread::spawn(move || {
-        waiting.take(10);
+        waiting.take(10, || {
+            let _ = stall.send(());
+        });
         let _ = sender.send(());
     });
     assert!(received.recv_timeout(Duration::from_millis(100)).is_err());
+    assert!(
+        stalled.recv_timeout(GONE_POLL * 20).is_ok(),
+        "a held reader was never told of its stall"
+    );
+    assert!(received.try_recv().is_err(), "the stall let the reader through");
     budget.give(OUTPUT_BUDGET + 1);
     assert!(received.recv_timeout(Duration::from_secs(10)).is_ok());
     let _ = reader.join();
@@ -693,4 +701,31 @@ fn a_reattach_drops_only_the_waiting_pastes_that_have_no_data_of_their_own() {
             Waiting::Input(b"after".to_vec()),
         ]
     );
+}
+
+#[test]
+fn the_ending_gives_the_exit_status_once_read_else_the_session_gone() {
+    let output = Output::new(|_| Ok(()));
+    let ending = Ending {
+        output: output.clone(),
+        code: OnceLock::new(),
+        name: "x".to_owned(),
+    };
+    assert!(!ending.over(Instant::now()));
+    assert_eq!(ending.outcome(), gone("x"));
+    let armed = Instant::now();
+    ending.arm();
+    let end = output.end().unwrap();
+    assert!(end >= armed + CLOSE_BUDGET);
+    assert!(!ending.over(armed));
+    assert!(ending.over(end.checked_sub(crate::attach_tty::RESET_SHARE).unwrap()));
+    ending.exited(&ExitStatus::Exited { code: 7, signal: None });
+    assert_eq!(output.end(), Some(end), "a later end moved the close deadline");
+    assert_eq!(ending.outcome(), Outcome::ok(7));
+}
+
+#[test]
+fn a_session_with_no_server_is_gone() {
+    let root = tempfile::tempdir().unwrap();
+    assert!(session_gone(&root.path().join("live"), "x"));
 }

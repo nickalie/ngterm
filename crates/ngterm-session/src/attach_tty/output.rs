@@ -3,14 +3,16 @@
 //! at v0.45.0).
 //!
 //! While the session runs, a terminal that reads slowly holds the loop back as a blocking write did: [`Output::write`]
-//! waits while more than [`QUEUE_LIMIT`] bytes are queued. Once the session's end is known ([`Output::end_by`], which
-//! the stream's reader sets at the exit, ahead of the loop) that wait stops at the close deadline, and what the
-//! terminal did not take by then is cut ([`Output::cut`]).
+//! waits while more than [`QUEUE_LIMIT`] bytes are queued. Once the session's end is known ([`Output::end_by`]: at the
+//! exit the stream's reader reads, or when the session is found gone) that wait stops [`RESET_SHARE`] before the close
+//! deadline ([`Output::writes_end`]), and what the terminal did not take by then is cut ([`Output::cut`]).
 
 use std::io;
 use std::sync::{Arc, Condvar, Mutex, MutexGuard, PoisonError};
 use std::thread;
 use std::time::Instant;
+
+use super::RESET_SHARE;
 
 /// The bytes queued past which a write waits for the terminal.
 pub const QUEUE_LIMIT: usize = 64 * 1024;
@@ -41,6 +43,15 @@ struct State {
 impl State {
     fn drained(&self) -> bool {
         self.failed.is_some() || (self.queued.is_empty() && self.in_flight == 0)
+    }
+
+    fn writes_end(&self) -> Option<Instant> {
+        self.end.map(|end| end.checked_sub(RESET_SHARE).unwrap_or(end))
+    }
+
+    fn fail(&mut self, error: &io::Error) {
+        self.failed = Some((error.kind(), error.to_string()));
+        self.queued.clear();
     }
 
     fn error(&self) -> Option<io::Error> {
@@ -106,19 +117,29 @@ impl Output {
     ///
     /// # Errors
     ///
-    /// The thread could not be started.
+    /// The thread could not be started: the output failed, so no write or wait expects a writer.
     pub fn start(&self) -> io::Result<()> {
         let Some(mut sink) = self.sink.lock().unwrap_or_else(PoisonError::into_inner).take() else {
             return Ok(());
         };
         let shared = Arc::clone(&self.shared);
-        thread::Builder::new()
-            .name("attach-output".to_owned())
-            .spawn(move || write_queue(&shared, &mut *sink))
-            .map(drop)
+        self.started(
+            thread::Builder::new()
+                .name("attach-output".to_owned())
+                .spawn(move || write_queue(&shared, &mut *sink))
+                .map(drop),
+        )
     }
 
-    /// Queues `bytes`, then waits while more than [`QUEUE_LIMIT`] bytes are queued, up to the close deadline once
+    fn started(&self, spawned: io::Result<()>) -> io::Result<()> {
+        if let Err(error) = &spawned {
+            self.shared.lock().fail(error);
+            self.shared.changed.notify_all();
+        }
+        spawned
+    }
+
+    /// Queues `bytes`, then waits while more than [`QUEUE_LIMIT`] bytes are queued, up to [`Output::writes_end`] once
     /// there is one; dropped after a cut.
     ///
     /// # Errors
@@ -135,7 +156,7 @@ impl Output {
         state.queued.extend_from_slice(bytes);
         self.shared.changed.notify_all();
         while state.queued.len() > QUEUE_LIMIT && !state.cut && state.failed.is_none() {
-            let end = state.end;
+            let end = state.writes_end();
             let (next, passed) = self.shared.wait(state, end);
             state = next;
             if passed {
@@ -186,6 +207,13 @@ impl Output {
         self.shared.lock().end
     }
 
+    /// When the writes stop waiting for the terminal, once the session's end is known: [`RESET_SHARE`] before the close
+    /// deadline, which is left to the reset.
+    #[must_use]
+    pub fn writes_end(&self) -> Option<Instant> {
+        self.shared.lock().writes_end()
+    }
+
     /// Whether everything queued was written by `deadline` (waiting for good without one), or the writer failed.
     #[must_use]
     pub fn drained_by(&self, deadline: Option<Instant>) -> bool {
@@ -219,8 +247,7 @@ fn write_queue(shared: &Shared, sink: &mut dyn FnMut(&[u8]) -> io::Result<()>) {
             shared.changed.notify_all();
             continue;
         };
-        state.failed = Some((error.kind(), error.to_string()));
-        state.queued.clear();
+        state.fail(&error);
         let notify = state.on_failure.take();
         drop(state);
         shared.changed.notify_all();
@@ -308,8 +335,17 @@ mod tests {
         output.end_by(deadline);
         output.end_by(deadline + Duration::from_secs(5));
         assert_eq!(output.end(), Some(deadline));
+        let writes_end = deadline.checked_sub(RESET_SHARE).unwrap();
+        assert_eq!(output.writes_end(), Some(writes_end));
         let returned = finished.recv_timeout(Duration::from_secs(10)).unwrap();
-        assert!(returned >= deadline, "the write returned before the close deadline");
+        assert!(
+            returned >= writes_end,
+            "the write returned before the reset's share of the close deadline"
+        );
+        assert!(
+            returned < deadline,
+            "the write took the reset's share of the close deadline"
+        );
         assert!(!output.drained_by(Some(Instant::now() + Duration::from_millis(50))));
         output.cut();
         output.write(b"after the cut").unwrap();
@@ -364,6 +400,15 @@ mod tests {
             ("late", "closed".to_owned())
         );
         assert!(heard.recv_timeout(Duration::from_millis(100)).is_err(), "told twice");
+    }
+
+    #[test]
+    fn a_writer_that_could_not_start_fails_the_writes_and_ends_every_wait() {
+        let output = Output::new(|_| Ok(()));
+        let spawned = output.started(Err(io::Error::other("no thread")));
+        assert_eq!(spawned.unwrap_err().to_string(), "no thread");
+        assert_eq!(output.write(b"lost").unwrap_err().to_string(), "no thread");
+        assert!(output.drained_by(None), "a drain waited on a writer that never started");
     }
 
     #[test]

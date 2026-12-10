@@ -2,7 +2,9 @@
 //! terminal it runs in (`crate::attach_tty`), and the session's reply owner when the server makes it one.
 //!
 //! One loop owns everything: the outer terminal's input and size changes and the server's stream come to it as events
-//! from threads of their own, and it alone writes to the outer terminal and to the server. Before it attaches, the loop
+//! from threads of their own, and it alone queues the outer terminal's output and writes to the server; the output's
+//! own thread writes it to the terminal (`crate::attach_tty::output`), and a termination signal leaves the terminal from
+//! its own watcher (`crate::attach_tty`). Before it attaches, the loop
 //! gives the outer terminal's probe up to [`PROBE_WAIT`] to be answered, so the attach carries its facts; what the user
 //! typed meanwhile follows the attach. A viewer's bridge paste waits for the connection's snapshot, since the server
 //! takes a paste only in the snapshot's epoch; the keys typed after a waiting paste wait behind it. The server's output
@@ -14,9 +16,12 @@
 //! terminal is reset (`server::snapshot::RESYNC_RESET`) and the new snapshot written, under the lead the client held.
 //! The first attach clears the outer terminal first, as zmx's did. Leaving a managed terminal preserves its screen
 //! and scrollback while resetting input reports, SGR and colours; an unmanaged terminal gets RIS as well. The
-//! session's exit sets the close deadline ([`CLOSE_BUDGET`]) as soon as the stream's reader reads it, ahead of the
-//! output still on its way to the terminal, which the loop then writes no longer than that deadline
-//! (`crate::attach_tty` says how the terminal is left).
+//! session's end sets the close deadline ([`CLOSE_BUDGET`]) as soon as the client learns it: its exit, as the stream's
+//! reader reads it ahead of the output still on its way to the terminal; the server's word that the session is gone,
+//! asked while the budget holds the reader back from the stream; or a reattach the server refuses as gone, as after
+//! the disconnect of a client that did not take its last output in time. The loop then writes the output no longer
+//! than [`crate::attach_tty::RESET_SHARE`] before that deadline and ends with the exit status, or as gone when it never
+//! read it (`crate::attach_tty` says how the terminal is left).
 //! Creation and attachment are one request: there is no ensure/second-attach gap in which an ended command could
 //! be replaced with a shell. Reconnects explicitly carry no creation payload (`Loop::reattach`).
 //! A first attach whose connection the server closes before its answer is tried again ([`attach_first`]): the server
@@ -25,7 +30,7 @@
 use std::collections::VecDeque;
 use std::path::{Path, PathBuf};
 use std::sync::mpsc::{self, Receiver, RecvTimeoutError, Sender};
-use std::sync::{Arc, Condvar, Mutex, PoisonError};
+use std::sync::{Arc, Condvar, Mutex, OnceLock, PoisonError};
 use std::thread;
 use std::time::{Duration, Instant};
 
@@ -64,6 +69,9 @@ const REATTACH_POLL: Duration = Duration::from_millis(100);
 
 /// The session's output read from the server but not yet written to the outer terminal, past which the reader waits.
 pub const OUTPUT_BUDGET: usize = 4 * 1024 * 1024;
+
+/// How often a reader that waits on the output budget asks the server whether the session is gone.
+const GONE_POLL: Duration = Duration::from_millis(500);
 
 /// What the first attach writes ahead of its snapshot (zmx's `clear_seq`).
 const CLEAR: &[u8] = b"\x1b[2J\x1b[H";
@@ -322,7 +330,7 @@ pub fn attach_again(
             Err(ClientError::Refused {
                 reason: AttachRefusal::Gone,
                 ..
-            }) => return Err(Outcome::failed(format!("the live session {name} is gone"))),
+            }) => return Err(gone(&name)),
             Err(error) if Instant::now() >= deadline => {
                 return Err(Outcome::failed(format!(
                     "lost the connection to the live session server: {error}"
@@ -330,6 +338,56 @@ pub fn attach_again(
             }
             Err(_) => thread::sleep(REATTACH_POLL),
         }
+    }
+}
+
+/// The failure of an attach to a session that is gone.
+fn gone(name: &str) -> Outcome {
+    Outcome::failed(format!("the live session {name} is gone"))
+}
+
+/// Whether the server says the session `name` is gone; `false` when it cannot tell.
+fn session_gone(directory: &Path, name: &str) -> bool {
+    match Client::new(directory).api() {
+        Ok(None) => true,
+        Ok(Some(mut api)) => api
+            .list()
+            .is_ok_and(|sessions| sessions.iter().all(|session| session.name != name)),
+        Err(_) => false,
+    }
+}
+
+/// The session's end as the client learns it, shared by the stream's reader and the loop: its exit status once read,
+/// and the close deadline, which is the output's ([`Output::end_by`]).
+#[derive(Debug)]
+struct Ending {
+    output: Output,
+    code: OnceLock<u8>,
+    name: String,
+}
+
+impl Ending {
+    /// The session ended with `status`.
+    fn exited(&self, status: &ExitStatus) {
+        let _ = self.code.set(exit_code(status));
+        self.arm();
+    }
+
+    /// The session's end is known from now on: the close deadline is [`CLOSE_BUDGET`] after it (an earlier one stays).
+    fn arm(&self) {
+        self.output.end_by(Instant::now() + CLOSE_BUDGET);
+    }
+
+    /// Whether the writes to the outer terminal are over by `now` ([`Output::writes_end`]).
+    fn over(&self, now: Instant) -> bool {
+        self.output.writes_end().is_some_and(|end| now >= end)
+    }
+
+    /// The attach's outcome: the exit status once read, else the session gone.
+    fn outcome(&self) -> Outcome {
+        self.code
+            .get()
+            .map_or_else(|| gone(&self.name), |code| Outcome::ok(*code))
     }
 }
 
@@ -360,10 +418,20 @@ struct Budget {
 }
 
 impl Budget {
-    fn take(&self, bytes: usize) {
+    /// Takes `bytes` once the budget has room; `stalled` runs at each [`GONE_POLL`] of the wait.
+    fn take(&self, bytes: usize, mut stalled: impl FnMut()) {
         let mut used = self.used.lock().unwrap_or_else(PoisonError::into_inner);
         while bytes > 0 && *used > OUTPUT_BUDGET {
-            used = self.freed.wait(used).unwrap_or_else(PoisonError::into_inner);
+            let (next, waited) = self
+                .freed
+                .wait_timeout(used, GONE_POLL)
+                .unwrap_or_else(PoisonError::into_inner);
+            used = next;
+            if waited.timed_out() {
+                drop(used);
+                stalled();
+                used = self.used.lock().unwrap_or_else(PoisonError::into_inner);
+            }
         }
         *used += bytes;
     }
@@ -387,6 +455,7 @@ struct Loop<'a> {
     sender: Sender<Event>,
     events: Receiver<Event>,
     budget: Arc<Budget>,
+    ending: Arc<Ending>,
     writer: Option<AttachWriter>,
     /// The current connection; events of an earlier one are dropped.
     connection: u64,
@@ -407,6 +476,11 @@ impl<'a> Loop<'a> {
         let mut relay = Relay::new(nonce, size.grid, size.pixels);
         relay.enable_bridge(session.bridge_nonce.clone());
         relay.report_roles_in_bridge(cfg!(windows));
+        let ending = Arc::new(Ending {
+            output: tty.output().clone(),
+            code: OnceLock::new(),
+            name: session.name.clone(),
+        });
         Self {
             tty,
             relay,
@@ -415,6 +489,7 @@ impl<'a> Loop<'a> {
             sender,
             events,
             budget: Arc::new(Budget::default()),
+            ending,
             writer: None,
             connection: 0,
             first_snapshot: true,
@@ -495,19 +570,29 @@ impl<'a> Loop<'a> {
         self.writer = Some(attachment.writer);
         spawn_reader(
             attachment.reader,
-            self.connection,
-            self.sender.clone(),
-            Arc::clone(&self.budget),
-            self.tty.output().clone(),
+            Connection {
+                id: self.connection,
+                events: self.sender.clone(),
+                budget: Arc::clone(&self.budget),
+                ending: Arc::clone(&self.ending),
+                directory: self.session.directory.clone(),
+            },
         );
     }
 
-    /// One event, or what is due.
+    /// One event, or what is due; the session's outcome once its end left no more time for the output.
     fn turn(&mut self) -> Result<(), Outcome> {
-        let deadline = [self.relay.next_deadline(), self.keys.quiet(&self.relay)]
-            .into_iter()
-            .flatten()
-            .min();
+        if self.ending.over(Instant::now()) {
+            return Err(self.ending.outcome());
+        }
+        let deadline = [
+            self.relay.next_deadline(),
+            self.keys.quiet(&self.relay),
+            self.tty.output().writes_end(),
+        ]
+        .into_iter()
+        .flatten()
+        .min();
         let event = match deadline {
             Some(deadline) => match self
                 .events
@@ -665,8 +750,10 @@ impl<'a> Loop<'a> {
         self.emit(fx)
     }
 
-    /// Attaches again to the session after its connection ended (module docs).
+    /// Attaches again to the session after its connection ended (module docs); a session found gone ended, as at its
+    /// exit.
     fn reattach(&mut self) -> Result<(), Outcome> {
+        let name = self.session.name.clone();
         let attachment = attach_again(&self.session.directory, || {
             Some(AttachRequest {
                 name: self.session.name.clone(),
@@ -679,6 +766,13 @@ impl<'a> Loop<'a> {
                 }),
                 metadata: self.relay.attach_metadata(),
             })
+        })
+        .map_err(|outcome| {
+            if outcome != gone(&name) {
+                return outcome;
+            }
+            self.ending.arm();
+            self.ending.outcome()
         })?;
         if let Some(attachment) = attachment {
             self.relay.reattached();
@@ -812,14 +906,32 @@ fn due(relay: &mut Relay, keys: &mut Keys, now: Instant, fx: &mut Effects) -> Ve
     keys.due(now, relay)
 }
 
-/// Reads connection `connection`'s stream on a thread of its own, into `events`, within the output budget; the
-/// session's exit sets `output`'s close deadline.
-fn spawn_reader(mut reader: AttachReader, connection: u64, events: Sender<Event>, budget: Arc<Budget>, output: Output) {
+/// What a connection's reader shares with the loop ([`spawn_reader`]).
+struct Connection {
+    id: u64,
+    events: Sender<Event>,
+    budget: Arc<Budget>,
+    ending: Arc<Ending>,
+    /// The server's directory, asked whether the session is gone while the budget holds the reader back.
+    directory: PathBuf,
+}
+
+/// Reads `reader`'s stream on a thread of its own, into the loop's events, within the output budget. The session's
+/// exit arms the close deadline as the reader reads it, and so does the server's word that the session is gone while
+/// the budget holds the reader back: a stream it does not read cannot tell it the session's end.
+fn spawn_reader(mut reader: AttachReader, connection: Connection) {
+    let Connection {
+        id: connection,
+        events,
+        budget,
+        ending,
+        directory,
+    } = connection;
     let spawned = thread::Builder::new().name("attach-server".to_owned()).spawn(move || {
         loop {
             let event = reader.recv();
-            if matches!(event, Ok(Some(AttachEvent::Exit(_)))) {
-                output.end_by(Instant::now() + CLOSE_BUDGET);
+            if let Ok(Some(AttachEvent::Exit(status))) = &event {
+                ending.exited(status);
             }
             let bytes = match &event {
                 Ok(Some(AttachEvent::Output { data, .. } | AttachEvent::SnapshotChunk(data))) => data.len(),
@@ -829,7 +941,11 @@ fn spawn_reader(mut reader: AttachReader, connection: u64, events: Sender<Event>
                 &event,
                 Ok(Some(event)) if !matches!(event, AttachEvent::Exit(_) | AttachEvent::Shutdown(_))
             );
-            budget.take(bytes);
+            budget.take(bytes, || {
+                if ending.output.end().is_none() && session_gone(&directory, &ending.name) {
+                    ending.arm();
+                }
+            });
             let sent = events.send(Event::Server {
                 connection,
                 bytes,

@@ -1005,6 +1005,24 @@ fn a_session_that_ends_while_its_terminal_reads_nothing_ends_its_client_by_the_c
     Ok(())
 }
 
+/// More output than the client's budget and the terminal's queue hold: the stream's reader waits on the budget and
+/// never reads the exit, so the client learns the session's end from the server.
+#[cfg(unix)]
+#[test]
+fn a_session_that_ends_past_its_clients_budget_ends_its_client_by_the_close_deadline() -> TestResult {
+    let namespace = Namespace::new()?;
+    let program = "head -c 12000000 /dev/zero | tr '\\0' x; exit 7";
+    let mut client = namespace.attach_unread(&["over", "/bin/sh", "-c", program])?;
+    client.wait_raw();
+    let status = client
+        .exit_within(LEAVE_LIMIT)?
+        .ok_or("the client never left a terminal that stopped reading")?;
+    // the exit status when the reader got to it, else the session gone
+    assert!(matches!(status.code(), Some(7 | 1)), "{status}");
+    assert!(client.line_mode()?, "the client left the terminal in raw mode");
+    Ok(())
+}
+
 #[cfg(unix)]
 #[test]
 fn a_signalled_client_restores_its_terminal_at_once_and_ends_by_the_signal() -> TestResult {

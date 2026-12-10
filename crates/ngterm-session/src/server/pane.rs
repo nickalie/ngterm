@@ -341,8 +341,10 @@ pub(super) struct State {
     reaping: bool,
     /// The program ended: nothing more is fed or queued.
     exit: Option<ExitStatus>,
-    /// Run once the program's end is recorded.
-    on_end: Vec<Box<dyn FnOnce() + Send>>,
+    /// Run once the program's end is recorded, each under the key [`Pane::on_end`] gave it.
+    on_end: Vec<(u64, Box<dyn FnOnce() + Send>)>,
+    /// The key of the next hook [`Pane::on_end`] takes.
+    next_hook: u64,
     /// What an update handoff's cut holds ([`handoff`]).
     hold: Hold,
     /// Each clipboard's latest write, which a client that fell behind gets back ([`super::recovery`]).
@@ -577,7 +579,7 @@ impl Core {
         drop(state);
         self.changed.notify_all();
         self.timer.notify_all();
-        for hook in on_end {
+        for (_, hook) in on_end {
             hook();
         }
     }
@@ -1286,15 +1288,24 @@ impl Pane {
         self.core.wait_for(wait, |state| state.exited || state.exit.is_some()) && self.wait_exit(END_LIMIT).is_some()
     }
 
-    /// Run `on_end` once the program's end is recorded (now, if it already is), after the hooks given before it.
-    pub fn on_end(&self, on_end: Box<dyn FnOnce() + Send>) {
+    /// Run `on_end` once the program's end is recorded (now, if it already is), after the hooks given before it; the
+    /// key that [`Pane::forget_end`] takes back, `None` when it ran now.
+    pub fn on_end(&self, on_end: Box<dyn FnOnce() + Send>) -> Option<u64> {
         let mut state = self.core.lock();
         if state.exit.is_none() {
-            state.on_end.push(on_end);
-            return;
+            let key = state.next_hook;
+            state.next_hook += 1;
+            state.on_end.push((key, on_end));
+            return Some(key);
         }
         drop(state);
         on_end();
+        None
+    }
+
+    /// Drops the hook [`Pane::on_end`] gave `key`, which has not run yet: whoever gave it no longer needs it.
+    pub fn forget_end(&self, key: u64) {
+        self.core.lock().on_end.retain(|(hook, _)| *hook != key);
     }
 }
 
@@ -1541,6 +1552,7 @@ fn assemble(parts: Parts, timer: Arc<Condvar>, outlet: Arc<Outlet>) -> Arc<Core>
             reaping: false,
             exit: None,
             on_end: Vec::new(),
+            next_hook: 0,
             hold: Hold {
                 frozen: parts.frozen,
                 ..Hold::default()

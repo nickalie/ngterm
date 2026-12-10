@@ -50,7 +50,7 @@ use crate::protocol::{
 const WRITER_IDLE: Duration = Duration::from_secs(60);
 
 /// How long after the session's exit its clients are still sent what they were not sent yet.
-pub const EXIT_DRAIN: Duration = Duration::from_secs(2);
+const EXIT_DRAIN: Duration = Duration::from_secs(2);
 
 /// How often an attach looks the session up again when it ended, or another client created it, in between.
 const OPEN_ATTEMPTS: usize = 3;
@@ -118,13 +118,16 @@ pub(super) fn serve(
         }
     };
     let drained = Arc::downgrade(&stream);
-    pane.on_end(Box::new(move || {
+    let drain = pane.on_end(Box::new(move || {
         disconnect_past_drain(drained, written, Instant::now() + EXIT_DRAIN);
     }));
     let read = read_messages(&stream, &pane, id, connection);
     let _ = pane.detach(id);
     endpoint::disconnect(&stream);
     let _ = writer.join();
+    if let Some(drain) = drain {
+        pane.forget_end(drain);
+    }
     read
 }
 

@@ -119,9 +119,34 @@ impl RawMode {
 }
 
 impl RawMode {
-    /// Restores the console: its modes and code pages, at once either way.
-    pub(super) fn restore(self, _flushing: bool) {
-        drop(self);
+    /// Restores the console's input mode and code page at once either way; its output keeps processing VT sequences
+    /// for the reset until the returned [`ResetMode`] drops.
+    pub(super) fn restore(self, _flushing: bool) -> ResetMode {
+        let reset_mode = ResetMode {
+            output: self.output,
+            output_mode: self.output_mode,
+            output_code_page: self.output_code_page,
+        };
+        let _ = set_console_mode(self.input, self.input_mode);
+        // SAFETY: no preconditions.
+        unsafe { SetConsoleCP(self.input_code_page) };
+        std::mem::forget(self);
+        reset_mode
+    }
+}
+
+/// The console's output in VT mode for the reset; dropped, its mode and code page are restored.
+pub(super) struct ResetMode {
+    output: HANDLE,
+    output_mode: CONSOLE_MODE,
+    output_code_page: u32,
+}
+
+impl Drop for ResetMode {
+    fn drop(&mut self) {
+        let _ = set_console_mode(self.output, self.output_mode);
+        // SAFETY: no preconditions.
+        unsafe { SetConsoleOutputCP(self.output_code_page) };
     }
 }
 
@@ -141,11 +166,13 @@ pub(super) fn leave_on_signal(_raw: &RawMode, _output: &super::Output, _reset: &
 impl Drop for RawMode {
     fn drop(&mut self) {
         let _ = set_console_mode(self.input, self.input_mode);
-        let _ = set_console_mode(self.output, self.output_mode);
         // SAFETY: no preconditions.
         unsafe { SetConsoleCP(self.input_code_page) };
-        // SAFETY: no preconditions.
-        unsafe { SetConsoleOutputCP(self.output_code_page) };
+        drop(ResetMode {
+            output: self.output,
+            output_mode: self.output_mode,
+            output_code_page: self.output_code_page,
+        });
     }
 }
 

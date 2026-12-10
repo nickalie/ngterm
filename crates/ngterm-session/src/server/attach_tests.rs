@@ -217,3 +217,23 @@ fn exit_and_overflow_are_sent_only_by_the_writer() {
     let mut byte = [0];
     assert_eq!(client.read(&mut byte).unwrap_err().kind(), io::ErrorKind::WouldBlock);
 }
+
+#[test]
+fn an_end_hook_forgotten_before_the_end_never_runs() {
+    let (_root, shared, _server, _client) = pair();
+    let (pane, _attached) = open(&shared, &request(true)).unwrap();
+    let (ran, heard) = std::sync::mpsc::channel();
+    let forgotten = ran.clone();
+    let key = pane
+        .on_end(Box::new(move || forgotten.send("forgotten").unwrap()))
+        .unwrap();
+    let kept = ran.clone();
+    assert!(pane.on_end(Box::new(move || kept.send("kept").unwrap())).is_some());
+    pane.forget_end(key);
+    pane.kill(true).unwrap();
+    assert!(pane.wait_exit(WAIT).is_some());
+    assert_eq!(heard.recv_timeout(WAIT).unwrap(), "kept");
+    assert!(pane.on_end(Box::new(move || ran.send("late").unwrap())).is_none());
+    assert_eq!(heard.recv_timeout(WAIT).unwrap(), "late");
+    assert!(heard.try_recv().is_err(), "a forgotten hook ran");
+}

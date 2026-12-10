@@ -58,12 +58,16 @@ impl RawMode {
 
 impl RawMode {
     /// Restores the mode: with `TCSAFLUSH` when `flushing`, otherwise the unread input discarded and the mode set at
-    /// once, without waiting for the output to drain.
-    pub(super) fn restore(self, flushing: bool) {
+    /// once, without waiting for the output to drain. Nothing is left for the reset to need.
+    pub(super) fn restore(self, flushing: bool) -> ResetMode {
         restore(&self.saved, flushing);
         std::mem::forget(self);
+        ResetMode
     }
 }
+
+/// What the reset needs of raw mode: on Unix, nothing.
+pub(super) struct ResetMode;
 
 impl Drop for RawMode {
     fn drop(&mut self) {

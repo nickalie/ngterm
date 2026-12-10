@@ -18,7 +18,8 @@
 //! at once, and the reset given the rest. A termination signal (`SIGHUP`, `SIGINT`, `SIGTERM`; Unix) flushes, restores
 //! at once and gives the reset [`INTERRUPT_BUDGET`], then ends the process by the signal: whoever sent it may have
 //! stopped reading the terminal. On Windows the console has no output queue to look at or flush: the deadlines bound
-//! the writes, and a console's close ends the process itself.
+//! the writes, the console's output keeps processing VT sequences until the reset is written, and a console's close
+//! ends the process itself.
 //!
 //! herdr: `src/client/terminal_setup.rs` (raw mode, the Windows console's VT input and its restore),
 //! `src/client/input/windows_vti.rs` (`console_input_handle`, `windows_console_input_items`: console input records
@@ -163,16 +164,15 @@ impl Tty {
         let Some(deadline) = end else {
             let _ = self.output.write(reset);
             let _ = self.output.drained_by(None);
-            raw.restore(true);
+            let _reset_mode = raw.restore(true);
             return;
         };
-        let early = deadline.checked_sub(RESET_SHARE).unwrap_or(deadline);
-        let taken = self.taken_by(early);
+        let taken = self.taken_by(deadline.checked_sub(RESET_SHARE).unwrap_or(deadline));
         if !taken {
             self.output.cut();
             sys::flush_output();
         }
-        raw.restore(taken);
+        let _reset_mode = raw.restore(taken);
         self.output.write_last(reset);
         if !self.taken_by(deadline) {
             sys::flush_output();

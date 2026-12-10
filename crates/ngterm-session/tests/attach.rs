@@ -26,8 +26,12 @@ use ngterm_session::protocol::{
 use ngterm_session::server::clients::ResyncBudget;
 use ngterm_session::server::lifecycle::{Graces, StopReason};
 use ngterm_session::server::snapshot::RESYNC_RESET;
-use ngterm_session::server::{self, EXIT_DRAIN, ServerConfig};
+use ngterm_session::server::{self, ServerConfig};
 use support::{PATIENCE, SIZE, TestResult, shell, shown, tagged};
+
+/// How long after a session's exit the server still sends its clients what they were not sent yet (upstream zmx
+/// patch 0007's `EXIT_DRAIN_MS`).
+const EXIT_DRAIN: Duration = Duration::from_secs(2);
 
 /// A server of a private namespace, run on a thread of the test.
 struct Server {
