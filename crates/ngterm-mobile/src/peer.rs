@@ -32,8 +32,7 @@ impl From<PeerKind> for RemotePeer {
     }
 }
 
-/// What a peer offers at each of its releases beyond the protocol both apps speak ([`Capabilities::listed`]), and the
-/// line an app shows about what it lacks.
+/// What a peer offers beyond the protocol both apps speak, and the line an app shows about it.
 #[expect(
     clippy::struct_excessive_bools,
     reason = "each is one feature a peer offers or lacks, independent of the others"
@@ -46,18 +45,18 @@ pub struct PeerCapabilities {
     pub clipboard_bridge: bool,
     /// Renames made on the machine follow onto its sessions here.
     pub follows_renames: bool,
-    /// Pages the machine opens as companions later are handed over: an agterm does so since v0.44.0.
+    /// Pages the machine opens as companions later are handed over.
     pub page_companions: bool,
     /// What the user misses, as one sentence; `None` for ngterm.
     pub note: Option<String>,
 }
 
-/// What `peer` offers at each of its releases; `None` reads as ngterm.
+/// What `peer` offers; `None` reads as ngterm.
 #[uniffi::export]
 #[must_use]
 pub fn peer_capabilities(peer: Option<PeerKind>) -> PeerCapabilities {
     let peer: RemotePeer = peer.map_or(RemotePeer::Ngterm, RemotePeer::from);
-    let offered = Capabilities::listed(peer);
+    let offered = Capabilities::of(peer);
     PeerCapabilities {
         agent_chat: offered.agent_chat,
         clipboard_bridge: offered.clipboard_bridge,

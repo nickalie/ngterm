@@ -363,13 +363,13 @@ pub struct Capabilities {
     pub clipboard_bridge: bool,
     /// Renames made on the origin follow onto the attached row (the stream's `name` frame).
     pub follows_renames: bool,
-    /// A page the origin opens as a companion is handed to the viewer (ngterm's `companion.page` frame, or for agterm
-    /// a stream that negotiated `companions`).
+    /// A page the origin opens later as a companion is handed to the viewer, on a stream that negotiated `companions`.
     pub page_companions: bool,
 }
 
 impl Capabilities {
-    /// What `peer` offers.
+    /// What `peer` offers at the release ngterm targets. An agterm before v0.44.0 also hands over no page
+    /// companions: only its stream tells, so only [`stream_limits_note`] names that.
     #[must_use]
     pub fn of(peer: RemotePeer) -> Self {
         let own = peer == RemotePeer::Ngterm;
@@ -377,25 +377,7 @@ impl Capabilities {
             agent_chat: own,
             clipboard_bridge: own,
             follows_renames: own,
-            page_companions: own,
-        }
-    }
-
-    /// What `peer` offers at each of its releases, as a listing with no stream knows it: an agterm hands over page
-    /// companions since v0.44.0, so a listing does not count them as missing.
-    #[must_use]
-    pub fn listed(peer: RemotePeer) -> Self {
-        Self::negotiated(peer, true)
-    }
-
-    /// What `peer` offers a row whose stream negotiated the [`super::hub::COMPANIONS_KIND`] kind (`companions`) or
-    /// did not: an agterm that negotiates it (since v0.44.0) hands over the page companions it opens later.
-    #[must_use]
-    pub fn negotiated(peer: RemotePeer, companions: bool) -> Self {
-        let offered = Self::of(peer);
-        Self {
-            page_companions: offered.page_companions || companions,
-            ..offered
+            page_companions: true,
         }
     }
 
@@ -414,10 +396,10 @@ impl Capabilities {
     }
 }
 
-/// What a user misses with `peer` at each of its releases ([`Capabilities::listed`]), as one phrase: `None` for ngterm.
+/// What a user misses with `peer`, as one phrase: `None` for ngterm.
 #[must_use]
 pub fn missing_phrase(peer: RemotePeer) -> Option<String> {
-    joined(Capabilities::listed(peer))
+    joined(Capabilities::of(peer))
 }
 
 fn joined(offered: Capabilities) -> Option<String> {
@@ -430,17 +412,24 @@ fn joined(offered: Capabilities) -> Option<String> {
     })
 }
 
-/// The one line a frontend shows about `peer` with no stream to read: `None` for ngterm, else the app and what it
-/// lacks at each of its releases, as [`missing_phrase`] names it.
+/// The one line a frontend shows about a row attached from `peer`: `None` for ngterm, else the app and what it lacks.
 #[must_use]
 pub fn limits_note(peer: RemotePeer) -> Option<String> {
-    note(peer, Capabilities::listed(peer))
+    note(peer, Capabilities::of(peer))
 }
 
-/// [`limits_note`] for a row whose stream negotiated `companions` or did not.
+/// [`limits_note`] for a row whose stream negotiated the [`super::hub::COMPANIONS_KIND`] kind or did not: an agterm
+/// stream without it hands over no page companions. ngterm's own always negotiates it.
 #[must_use]
 pub fn stream_limits_note(peer: RemotePeer, companions: bool) -> Option<String> {
-    note(peer, Capabilities::negotiated(peer, companions))
+    let offered = Capabilities::of(peer);
+    note(
+        peer,
+        Capabilities {
+            page_companions: companions || peer == RemotePeer::Ngterm,
+            ..offered
+        },
+    )
 }
 
 fn note(peer: RemotePeer, offered: Capabilities) -> Option<String> {
@@ -667,14 +656,13 @@ mod tests {
             }
         );
         let agterm = Capabilities::of(RemotePeer::Agterm);
-        assert!(!agterm.agent_chat && !agterm.clipboard_bridge && !agterm.follows_renames && !agterm.page_companions);
+        assert!(!agterm.agent_chat && !agterm.clipboard_bridge && !agterm.follows_renames && agterm.page_companions);
         assert_eq!(limits_note(RemotePeer::Ngterm), None);
         assert_eq!(
             limits_note(RemotePeer::Agterm).as_deref(),
             Some(
                 "Attached from agterm: the agent chat view, Kitty clipboard paste and renames made there are not available"
-            ),
-            "with no stream, the note names only what agterm lacks at each release, as the listing does"
+            )
         );
     }
 
@@ -693,13 +681,6 @@ mod tests {
             Some(
                 "Attached from agterm: the agent chat view, Kitty clipboard paste and renames made there are not available"
             )
-        );
-        assert!(Capabilities::negotiated(RemotePeer::Agterm, true).page_companions);
-        assert!(!Capabilities::negotiated(RemotePeer::Agterm, true).follows_renames);
-        assert_eq!(
-            Capabilities::listed(RemotePeer::Agterm),
-            Capabilities::negotiated(RemotePeer::Agterm, true),
-            "a listing does not count what agterm hands over since v0.44.0 as missing"
         );
         assert_eq!(stream_limits_note(RemotePeer::Ngterm, false), None);
         assert_eq!(
