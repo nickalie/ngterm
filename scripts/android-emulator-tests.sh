@@ -30,10 +30,13 @@ emulator_pids() {
 }
 
 # The pids, other than this script's, whose stdout or stderr is the pipe $1. One find reads every link: a readlink
-# per fd forks for each process on the host, which takes seconds on a loaded one and overran the bound.
+# per fd forks for each process on the host, which takes seconds on a loaded one and overran the bound. find matches
+# the link itself (-lname, a glob), because a printed link target can hold a newline that makes a false match.
 pipe_holders() {
-  find /proc/[0-9]*/fd/[12] -maxdepth 0 -printf '%l %p\n' 2>/dev/null |
-    awk -v pipe="$1" -v self="$$" '$1 == pipe { split($2, path, "/"); if (path[3] != self) print path[3] }' |
+  local pattern="${1//\[/\\[}"
+  pattern="${pattern//]/\\]}"
+  find /proc/[0-9]*/fd/[12] -maxdepth 0 -lname "$pattern" -printf '%p\n' 2>/dev/null |
+    awk -F/ -v self="$$" '$3 != self { print $3 }' |
     sort -u
 }
 
