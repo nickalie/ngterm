@@ -34,12 +34,19 @@ pytestmark = [
 ]
 
 
+HEADLESS = pytest.param(
+    "headless",
+    marks=pytest.mark.requires("live-any-shell", reason="ngterm-headless runs every session Live, in any login shell"),
+)
+
+
 def _presents(remote_origin, sid):
     """The viewer's ssh launches of the presentation stream of origin session `sid`."""
+    present = " ".join(remote_origin.adapter.vocabulary.cli("live", "present"))
     return [
         argv
         for argv in remote_origin.client.invocations()
-        if any("live present" in word and sid in word for word in argv)
+        if any(present in word and sid in word for word in argv)
     ]
 
 
@@ -103,7 +110,7 @@ def _row_of(tree, sid):
 
 
 @pytest.mark.since("0.43.0")
-@pytest.mark.parametrize("remote_origin", ["instance", "headless"], indirect=True)
+@pytest.mark.parametrize("remote_origin", ["instance", HEADLESS], indirect=True)
 @pytest.mark.covers("live.attach", "session.close", "field:result.undoable", "field:tree.session.presentation")
 def test_an_undoable_close_on_the_origin_keeps_the_row_live_through_the_grace_then_closes_it(
     remote_origin, remote_viewer
@@ -124,7 +131,7 @@ def test_an_undoable_close_on_the_origin_keeps_the_row_live_through_the_grace_th
 
 
 @pytest.mark.since("0.43.0")
-@pytest.mark.parametrize("remote_origin", ["instance", "headless"], indirect=True)
+@pytest.mark.parametrize("remote_origin", ["instance", HEADLESS], indirect=True)
 @pytest.mark.covers("live.attach", "session.close", "recent.list", "recent.open")
 def test_a_reopen_in_the_grace_keeps_the_row_attached(remote_origin, remote_viewer):
     origin, sid, local = _attached(remote_origin, remote_viewer, "grace-reopen")
@@ -146,7 +153,7 @@ def test_a_reopen_in_the_grace_keeps_the_row_attached(remote_origin, remote_view
 
 
 @pytest.mark.since("0.43.0")
-@pytest.mark.parametrize("remote_origin", ["headless"], indirect=True)
+@pytest.mark.parametrize("remote_origin", [HEADLESS], indirect=True)
 @pytest.mark.covers("live.attach", "session.close", "field:tree.session.remoteSessionID")
 def test_a_relaunch_drops_a_saved_row_whose_session_its_origin_closed_with_no_banner(remote_origin, launch):
     """The origin closes one session while the viewer cannot hear its `ended`; the viewer relaunches and lists the

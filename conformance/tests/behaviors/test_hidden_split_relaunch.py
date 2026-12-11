@@ -21,6 +21,25 @@ def _surface(tree, sid, kind):
     return next(s for s in find_session(tree, sid)["surfaces"] if s["kind"] == kind)
 
 
+def _wait_running(ctl, sid, *panes):
+    """Until the live sessions of `sid`'s `panes` run: upstream lists a pane hidden at the relaunch, and takes its mail,
+    only while its daemon runs."""
+    vocabulary = ctl.vocabulary
+
+    def running(response):
+        rows = assert_ok(response)[vocabulary.result_key]["entries"]
+        observed = {row["pane"]: row["observation"] for row in rows if row.get("sessionID") == sid}
+        return all(observed.get(pane) == "running" for pane in panes)
+
+    ctl.wait_response(vocabulary.command("live.list"), None, running)
+
+
+def _exit_primary(ctl, sid):
+    # the relaunched shell must read the exit: text typed before it runs can be lost
+    ctl.wait_text(sid, r"\S")
+    assert_ok(ctl.request("session.type", sid, text="exit\n"))
+
+
 def _relaunched_with_hidden_split(launch):
     """A Live session whose split, hidden behind a focused left pane, comes back from a relaunch with no terminal; the
     control client, the session and the split's pane id."""
@@ -29,6 +48,7 @@ def _relaunched_with_hidden_split(launch):
     ctl.wait_mounted(sid, "left")
     assert_ok(ctl.request("session.split", sid, mode="on"))
     split = _surface(ctl.wait_mounted(sid, "right"), sid, "right")["paneID"]
+    _wait_running(ctl, sid, "left", "right")
     assert_ok(ctl.request("session.focus", sid, pane="left"))
     assert_ok(ctl.request("session.split", sid, mode="off"))
     ctl.wait_tree(lambda tree: find_session(tree, sid)["split"] is False)
@@ -88,7 +108,7 @@ def test_a_split_hidden_across_a_relaunch_takes_the_place_of_an_exited_primary(l
     ctl, sid, split = _relaunched_with_hidden_split(launch)
     address = f"{sid}:{split}"
     assert assert_ok(ctl.request("msg.send", body="kept", recipients=[address]))["delivered"] == [address]
-    assert_ok(ctl.request("session.type", sid, text="exit\n"))
+    _exit_primary(ctl, sid)
 
     def promoted(tree):
         node = find_session(tree, sid)
@@ -110,6 +130,7 @@ def test_a_scratch_hidden_across_a_relaunch_takes_mail(launch):
     ctl.wait_mounted(sid, "left")
     assert_ok(ctl.request("session.scratch", sid, mode="on"))
     ctl.wait_mounted(sid, "scratch")
+    _wait_running(ctl, sid, "left", "scratch")
     assert_ok(ctl.request("session.scratch", sid, mode="off"))
 
     ctl = launch.relaunch(ctl)
@@ -137,7 +158,7 @@ def test_killing_a_split_hidden_across_a_relaunch_drops_its_mail_and_the_primary
     assert_ok(ctl.request(ctl.vocabulary.command("live.kill"), sid, pane="right", force=True))
     wait_until(lambda: not _surface(ctl.tree(), sid, "right").get("pendingMessages"))
     assert_error(ctl.request("msg.read", identity=address), f"pane {split} is not a live pane of session {sid}")
-    assert_ok(ctl.request("session.type", sid, text="exit\n"))
+    _exit_primary(ctl, sid)
     _closed(ctl, sid)
 
 
@@ -156,5 +177,5 @@ def test_outside_live_an_exited_primary_closes_a_session_whose_split_was_hidden_
     ctl.wait_mounted(sid, "left")
     node = find_session(ctl.tree(), sid)
     assert node.get("hasSplit") and not node.get(MOUNTED_FIELD["right"]), "the split comes back with no terminal"
-    assert_ok(ctl.request("session.type", sid, text="exit\n"))
+    _exit_primary(ctl, sid)
     _closed(ctl, sid)

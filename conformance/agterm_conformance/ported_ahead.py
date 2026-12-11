@@ -7,6 +7,8 @@ below the case's level and skips on a build at it, where the since-marked case h
 level removes each copy. Only the case's own `since` goes: a module's or a `pytest.param`'s `since` stays on the copy
 and still gates it. `ported_ahead` refuses one at or above the case's level, and the plugin errors, instead of
 skipping, a copy that a kept `since` above the build's level holds: either way the copy would never run.
+The copy's `ported_ahead` attribute is the case's level: the plugin skips a copy at it before its fixtures start, and
+`--must-pass` excuses that skip, as the since-marked case runs in its place.
 """
 
 from __future__ import annotations
@@ -50,7 +52,7 @@ def ported_ahead(case: Callable[..., Any]) -> Callable[..., Any]:
         parameters.append(inspect.Parameter("adapter", inspect.Parameter.KEYWORD_ONLY))
     below_the_level.__signature__ = signature.replace(parameters=parameters)  # type: ignore[attr-defined]
     below_the_level.pytestmark = [mark for mark in marks if mark.name != "since"]  # type: ignore[attr-defined]
-    below_the_level.ported_ahead = True  # type: ignore[attr-defined]
+    below_the_level.ported_ahead = level  # type: ignore[attr-defined]
     return below_the_level
 
 

@@ -484,6 +484,88 @@ def test_must_pass_excuses_a_test_above_the_builds_level(
         result.stdout.fnmatch_lines(["*--must-pass live-sessions: not passed*", problem])
 
 
+PORTED_LIVE_SUITE = """
+import pytest
+from agterm_conformance.ported_ahead import ported_ahead
+
+@pytest.mark.requires("live-sessions")
+@pytest.mark.since("0.37.0")
+def test_case(ctl):
+    pass
+
+test_case_below_the_level = ported_ahead(test_case)
+
+@pytest.mark.requires("live-sessions")
+def test_live(ctl):
+    {body}
+"""
+
+
+@pytest.mark.parametrize(
+    ("level", "body", "ret", "skip"),
+    [
+        # below the level the copy runs, and the case above it is excused
+        ("0.36.0", "pass", pytest.ExitCode.OK, "*not-yet-at-level: since 0.37.0, rust is at 0.36.0*"),
+        # at the level the case runs, and the copy it holds is excused
+        ("0.37.0", "pass", pytest.ExitCode.OK, "*rust is at 0.37.0: test_case holds it*"),
+        # an in-body skip that only reads as a held copy's: not excused
+        (
+            "0.37.0",
+            "pytest.skip('rust is at 0.37.0: test_case holds it')",
+            pytest.ExitCode.TESTS_FAILED,
+            "*rust is at 0.37.0: test_case holds it*",
+        ),
+    ],
+)
+def test_must_pass_excuses_a_ported_ahead_copy_its_case_holds(
+    pytester: pytest.Pytester,
+    roots: list[Path],
+    fake_bin: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    level: str,
+    body: str,
+    ret: pytest.ExitCode,
+    skip: str,
+) -> None:
+    profile = {"parityLevel": level, "capabilities": ["live-sessions"]}
+    monkeypatch.setenv("FAKE_VERSION", json.dumps({"conformance": profile}))
+    pytester.makepyfile(PORTED_LIVE_SUITE.replace("{body}", body))
+    result = run_suite(pytester, "--impl", "rust", "--bin", str(fake_bin), "--must-pass", "live-sessions", "-rs")
+    result.stdout.fnmatch_lines([skip])
+    assert result.ret == ret
+    if ret == pytest.ExitCode.OK:
+        result.stdout.no_fnmatch_line("*--must-pass live-sessions: not passed*")
+    else:
+        result.stdout.fnmatch_lines(["*--must-pass live-sessions: not passed*", "*test_live"])
+
+
+@pytest.mark.parametrize(
+    ("param", "marks", "error"),
+    [
+        ("headless", "", True),
+        # an any group lets a build without live-any-shell run it
+        ("headless", '@pytest.mark.requires("live-sessions", "live-any-shell", any=True)', True),
+        ("headless", '@pytest.mark.requires("live-any-shell")', False),
+        ("headless", '@pytest.mark.requires("live-any-shell", any=True)', False),
+        ("instance", "", False),
+    ],
+)
+def test_a_headless_remote_origin_must_require_live_any_shell(
+    pytester: pytest.Pytester, param: str, marks: str, error: bool
+) -> None:
+    pytester.makepyfile(
+        f"import pytest\n\n{marks}\n"
+        f'@pytest.mark.parametrize("remote_origin", ["{param}"], indirect=True)\n'
+        "def test_x(remote_origin):\n    pass\n"
+    )
+    result = run_suite(pytester, "--impl", "rust", "--collect-only")
+    if error:
+        assert result.ret == pytest.ExitCode.USAGE_ERROR
+        result.stderr.fnmatch_lines(["*a headless remote_origin requires 'live-any-shell' on its own*"])
+    else:
+        assert result.ret == pytest.ExitCode.OK, result.stderr.str()
+
+
 def test_rust_without_a_profile_is_below_every_level(
     pytester: pytest.Pytester, roots: list[Path], fake_bin: Path
 ) -> None:

@@ -66,6 +66,8 @@ MARKERS = (
 )
 COVERS_KWARGS = frozenset({"streams"})
 REQUIRES_KWARGS = frozenset({"reason", "any"})
+# What a headless remote origin requires (`check_headless_origin`): ngterm-headless runs each session Live in any shell.
+HEADLESS_CAPABILITY = "live-any-shell"
 UPSTREAM_BUG_KWARGS = frozenset({"reason"})
 # The implementation an `upstream_bug` allowance holds on: upstream's own release, the reference.
 REFERENCE_IMPL = "swift-macos"
@@ -107,6 +109,8 @@ _COLLECTED_KEY = pytest.StashKey[list[pytest.Item]]()
 _UNMET_KEY = pytest.StashKey[dict[str, frozenset[str]]]()
 # The node ids skipped because their `since` is above the build's parity level.
 _ABOVE_LEVEL_KEY = pytest.StashKey[set[str]]()
+# The node ids of `ported_ahead` copies skipped on a build at their case's level, where the case runs in their place.
+_HELD_KEY = pytest.StashKey[set[str]]()
 
 
 def get_impl_options(config: pytest.Config) -> ImplOptions:
@@ -328,8 +332,9 @@ class MustPass:
     Live sessions too. What the build lacks is every unmet `requires` of the test against the build's profile, as
     `pytest_runtest_setup` recorded it, not only the first one the skip message names (an in-body skip, with no such
     record, is judged by its message); each name must be one of the test's own requirements. Except a test whose
-    `since` is above the build's parity level: the build does not claim it yet. And except the reference's expected
-    failure under a named `upstream_bug` allowance."""
+    `since` is above the build's parity level: the build does not claim it yet. And except a `ported_ahead` copy on a
+    build at its case's level: the case runs in its place. And except the reference's expected failure under a named
+    `upstream_bug` allowance."""
 
     def __init__(self, capabilities: frozenset[str], config: pytest.Config) -> None:
         self.capabilities = capabilities
@@ -361,7 +366,7 @@ class MustPass:
     def pytest_runtest_logreport(self, report: pytest.TestReport) -> None:
         if report.when == "call" and report.passed:
             self.passed.add(report.nodeid)
-        elif report.skipped and (self._divergence(report) or self._above_level(report)):
+        elif report.skipped and (self._divergence(report) or self._above_level(report) or self._held(report)):
             self.excused.add(report.nodeid)
         elif (report.when == "call" and report.skipped
               and str(getattr(report, "wasxfail", "")).startswith(f"{UPSTREAM_BUG}:")):
@@ -380,6 +385,9 @@ class MustPass:
 
     def _above_level(self, report: pytest.TestReport) -> bool:
         return report.nodeid in self.config.stash.get(_ABOVE_LEVEL_KEY, set())
+
+    def _held(self, report: pytest.TestReport) -> bool:
+        return report.nodeid in self.config.stash.get(_HELD_KEY, set())
 
     @pytest.hookimpl(tryfirst=True)
     def pytest_sessionfinish(self, session: pytest.Session) -> None:
@@ -590,6 +598,22 @@ def check_markers(item: pytest.Item) -> None:
                 raise pytest.UsageError(
                     f"{item.nodeid}: unknown capability {capability!r} (known: {', '.join(sorted(CAPABILITIES))})"
                 )
+    check_headless_origin(item)
+
+
+def check_headless_origin(item: pytest.Item) -> None:
+    """A headless remote origin is the Rust build's own program: a build without it must skip the case, not stop the
+    run (`RemoteOrigin.start`)."""
+    callspec = getattr(item, "callspec", None)
+    if callspec is None or callspec.params.get("remote_origin") != "headless":
+        return
+    if not any(
+        HEADLESS_CAPABILITY in marker.args and (not marker.kwargs.get("any") or len(marker.args) == 1)
+        for marker in item.iter_markers("requires")
+    ):
+        raise pytest.UsageError(
+            f"{item.nodeid}: a headless remote_origin requires {HEADLESS_CAPABILITY!r} on its own, not in an any group"
+        )
 
 
 def check_upstream_bug(nodeid: str, marker: pytest.Mark) -> None:
@@ -726,6 +750,16 @@ def ui_skip_reason(adapter: Adapter) -> str | None:
     return None
 
 
+def _held_reason(item: pytest.Item, adapter: Adapter) -> str | None:
+    """A `ported_ahead` copy's skip on a build at its case's level, recorded for `--must-pass`."""
+    function = getattr(item, "function", None)
+    level = getattr(function, "ported_ahead", None)
+    if not level or not adapter.profile.at_level(level):
+        return None
+    item.config.stash.setdefault(_HELD_KEY, set()).add(item.nodeid)
+    return f"{adapter.name} is at {adapter.profile.parity_level}: {function.__name__} holds it"
+
+
 def pytest_runtest_setup(item: pytest.Item) -> None:
     # Not tryfirst: pytest's own skip markers run first, and registering after `_pytest.runner` still
     # decides before fixture setup, so a skipped test launches nothing.
@@ -740,6 +774,8 @@ def pytest_runtest_setup(item: pytest.Item) -> None:
         if getattr(getattr(item, "function", None), "ported_ahead", False):
             pytest.fail(f"a ported_ahead copy runs below the level, but its module or a param holds it: {reason}")
         item.config.stash.setdefault(_ABOVE_LEVEL_KEY, set()).add(item.nodeid)
+    if reason is None:
+        reason = _held_reason(item, adapter)
     if reason is None and UI_FIXTURES.intersection(getattr(item, "fixturenames", ())):
         reason = ui_skip_reason(adapter)
     if reason is not None:

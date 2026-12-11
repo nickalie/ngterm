@@ -67,11 +67,14 @@ jobs:
           LAYER: ${{ inputs.layer }}
           TESTS: ${{ inputs.tests }}
           SHARDS: 3
+          UI_MINUTES: 60
         run: |
           entries=()
+          # $6: the job's limit in minutes
           entry() {
             entries+=("$(jq -nc --arg id "$1" --arg name "$2" --arg paths "$3" --arg shard "$4" --arg extra "$5" \
-              '{id: $id, name: $name, paths: $paths, shard: $shard, extra: $extra}')")
+              --argjson minutes "$6" \
+              '{id: $id, name: $name, paths: $paths, shard: $shard, extra: $extra, minutes: $minutes}')")
           }
           sharded=false
           read -ra words <<< "$TESTS"
@@ -85,7 +88,7 @@ jobs:
               fi
               if [[ "$word" == conformance/tests/ui/* || "$word" == conformance/tests/ui ]]; then extra="--reruns 1"; fi
             done
-            entry tests "picked tests" "$TESTS" "" "$extra"
+            entry tests "picked tests" "$TESTS" "" "$extra" "$UI_MINUTES"
           else
             if [[ "${LAYER:-all}" != ui ]]; then
               sharded=true
@@ -94,11 +97,11 @@ jobs:
                 # that finds none or passes none.
                 entry "shard-$index" "protocol, cli and behaviors $index/$SHARDS" \
                   "conformance/tests/protocol conformance/tests/cli conformance/tests/behaviors" \
-                  "$index/$SHARDS" "--must-pass live-sessions"
+                  "$index/$SHARDS" "--must-pass live-sessions" 25
               done
             fi
             if [[ "${LAYER:-all}" != protocol-cli-behaviors ]]; then
-              entry ui "ui" "conformance/tests/ui" "" "--reruns 1"
+              entry ui "ui" "conformance/tests/ui" "" "--reruns 1" "$UI_MINUTES"
             fi
           fi
           matrix="$(printf '%s\n' "${entries[@]}" | jq -sc '{include: .}')"
@@ -111,7 +114,7 @@ jobs:
     needs: plan
     # Apple silicon: the upstream release is arm64-only.
     runs-on: macos-26
-    timeout-minutes: 25
+    timeout-minutes: ${{ matrix.minutes }}
     strategy:
       # one shard's failure must not cancel the others: the report job joins them all
       fail-fast: false

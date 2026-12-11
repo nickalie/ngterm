@@ -6,6 +6,7 @@ published, so the viewer's pane attaches to it by itself, and one that shows up 
 import os
 import re
 import signal
+import subprocess
 import sys
 import threading
 import time
@@ -20,7 +21,6 @@ from agterm_conformance.wait import wait_until
 
 pytestmark = [
     pytest.mark.since("0.45.0"),
-    pytest.mark.skipif(not sys.platform.startswith("linux"), reason="finds the session server's children in /proc"),
     pytest.mark.requires("posix-command-line", reason="the private sshd uses a POSIX shell"),
     pytest.mark.requires("live-sessions", reason="the origin session must be Live"),
 ]
@@ -30,9 +30,19 @@ UNVERIFIED = re.compile(
 )
 # the follow's 60 s from the launch (about the stop), one 3 s listing still in flight, and a margin
 FOLLOW_ENDS = 60 + 3 + 5
+LINUX = sys.platform.startswith("linux")
+HEADLESS = pytest.param(
+    "headless",
+    marks=pytest.mark.requires("live-any-shell", reason="ngterm-headless runs every session Live, in any login shell"),
+)
 
 
 def _children(pid):
+    if not LINUX:
+        # macOS has no /proc
+        listed = subprocess.run(["ps", "-A", "-o", "pid=,ppid="], capture_output=True, text=True, check=True)
+        rows = (line.split() for line in listed.stdout.splitlines())
+        return {int(child) for child, parent in rows if int(parent) == pid}
     found = set()
     for task in os.listdir(f"/proc/{pid}/task"):
         try:
@@ -43,6 +53,9 @@ def _children(pid):
 
 
 def _parent(pid):
+    if not LINUX:
+        listed = subprocess.run(["ps", "-o", "ppid=", "-p", str(pid)], capture_output=True, text=True, check=True)
+        return int(listed.stdout)
     with open(f"/proc/{pid}/stat") as stat:
         return int(stat.read().rsplit(")", 1)[1].split()[1])
 
@@ -118,7 +131,7 @@ def _restart(adapter, remote_origin, sid, server, line, stalled=None):
     return restarted
 
 
-@pytest.mark.parametrize("remote_origin", ["instance", "headless"], indirect=True)
+@pytest.mark.parametrize("remote_origin", ["instance", HEADLESS], indirect=True)
 @pytest.mark.covers("session.restart", "live.attach", "session.lead", "session.type")
 def test_a_shell_that_starts_past_the_reply_is_still_followed(adapter, remote_origin, remote_viewer, tmp_path):
     origin, sid, server, local = _session(remote_origin, remote_viewer, tmp_path, "late-shell")
@@ -137,7 +150,7 @@ def test_a_shell_that_starts_past_the_reply_is_still_followed(adapter, remote_or
     assert_ok(origin.request("session.close", sid))
 
 
-@pytest.mark.parametrize("remote_origin", ["headless"], indirect=True)
+@pytest.mark.parametrize("remote_origin", [HEADLESS], indirect=True)
 @pytest.mark.covers("session.restart", "live.attach")
 def test_a_shell_that_starts_past_the_follow_is_not_published(adapter, remote_origin, remote_viewer, tmp_path):
     origin, sid, server, local = _session(remote_origin, remote_viewer, tmp_path, "never-shell")

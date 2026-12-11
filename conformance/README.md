@@ -72,6 +72,8 @@ and `remote_origin.machine.unanswered()` is a block in which sshd answers no new
 The origin puts its private CLI first on the login PATH, before directories that the viewer appends.
 Without OpenSSH's server or the staged `ngterm-headless`, the tests skip with a reason.
 A CLI installed on sshd's bare PATH also stops the tests. Under `CI`, these cases end the run with exit 2.
+Only the Rust build has `ngterm-headless`: a `"headless"` param must require `live-any-shell` alone, not in an `any`
+group, so that a build without it skips the case. Collection refuses a param without it.
 Windows runs no unprivileged sshd. There the viewer's ssh is a stand-in (`ssh_stand_in.LocalOriginSsh`) that runs the
 remote command in Git Bash with the origin's environment, so a Windows viewer reaches a Windows origin whose login
 shell is Git Bash. The commands take the POSIX forms, so the `ngtermctl origin-run` form of a cmd.exe or PowerShell
@@ -84,7 +86,8 @@ SIGSTOP requires `posix-command-line`, so Windows skips it as unsupported.
   class or module may each carry one; the latest of an item's levels gates it.
   `ported_ahead(case)` (`agterm_conformance/ported_ahead.py`) collects a since-marked case again without its `since`
   for a command the Rust build ports before it raises its level: the copy runs below the level, so the e2e coverage
-  runs reach the ported code, and skips at the case's own level. The task that raises the level removes the copies.
+  runs reach the ported code, and skips at the case's own level before its fixtures start. The task that raises the
+  level removes the copies.
   A module's or a param's `since` stays on the copy and still gates it: `ported_ahead` refuses a case that one of them
   holds at its level, and a copy that one of them holds above the build's level errors instead of skipping.
   The parity figure counts such a case twice below the level: the case as a gap and its copy as a pass.
@@ -109,8 +112,8 @@ the reference gate excuses them; an unsupported capability is a recorded diverge
   did (reference-macos uses it for `live-sessions`). A test skipped as unsupported for lacking only other
   capabilities it requires is excused: the reference's skip of a Rust-only extension's Live tests is that divergence.
   So is a test whose `since` is above the build's parity level, as the build does not claim it yet; a build with
-  no level gets no such excuse. So is the reference's expected failure under an `upstream_bug` allowance, and no
-  other xfail.
+  no level gets no such excuse. So is a `ported_ahead` copy on a build at its case's level, as the case runs in
+  its place. So is the reference's expected failure under an `upstream_bug` allowance, and no other xfail.
 - `--nodeid-report PATH` writes one JSON line per run test with its outcome merged over setup, call and teardown,
   plus the run's collection errors and `--must-pass` problems; `tools/check_ratchet.py` reads it.
   A run pytest refuses (a usage error, a path or node id that matches nothing) or that breaks internally writes none.

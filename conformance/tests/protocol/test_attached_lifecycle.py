@@ -76,6 +76,11 @@ def _forwards(remote_origin, verb, sid, pinned=True):
     ]
 
 
+def _kill(ctl):
+    """The origin CLI's `live kill` words in `ctl`'s vocabulary."""
+    return " ".join(ctl.vocabulary.cli("live", "kill"))
+
+
 def _attached_group(origin, remote_viewer, remote_origin):
     """An origin session with one companion, attached as a group: the origin's ids and the rows here."""
     sid = _origin_session(origin)
@@ -156,13 +161,13 @@ def test_kill_on_an_attached_row_kills_the_origin_pane_and_a_stale_token_kills_n
         )
         assert_error(stale, f"pane {panes['left']} is no longer the right pane; nothing was killed")
         assert find_session(origin.tree(), sid).get("hasSplit") is True
-        before = len(_forwards(remote_origin, "live kill", sid))
+        before = len(_forwards(remote_origin, _kill(remote_viewer), sid))
         killed = ssh_bound_request(
             remote_viewer, remote_viewer.vocabulary.command("live.kill.pane"), local,
             pane="right", force=True, paneID=panes["right"],
         )
         assert assert_ok(killed)["id"] == local
-        assert len(_forwards(remote_origin, "live kill", sid)) == before + 1
+        assert len(_forwards(remote_origin, _kill(remote_viewer), sid)) == before + 1
         origin.wait_tree(lambda tree: "hasSplit" not in find_session(tree, sid), timeout=OVER_SSH)
         remote_viewer.wait_tree(lambda tree: "hasSplit" not in find_session(tree, local), timeout=OVER_SSH)
     finally:
@@ -177,12 +182,12 @@ def test_kill_with_no_token_on_an_attached_row_kills_the_origin_pane(remote_orig
     sid = _origin_session(origin, split=True)
     local = _attach(remote_viewer, remote_origin, sid, "left", "right")
     try:
-        before = len(_forwards(remote_origin, "live kill", sid))
+        before = len(_forwards(remote_origin, _kill(remote_viewer), sid))
         killed = ssh_bound_request(
             remote_viewer, remote_viewer.vocabulary.command("live.kill"), local, pane="right", force=True
         )
         assert assert_ok(killed)["id"] == local
-        assert len(_forwards(remote_origin, "live kill", sid)) == before + 1
+        assert len(_forwards(remote_origin, _kill(remote_viewer), sid)) == before + 1
         origin.wait_tree(lambda tree: "hasSplit" not in find_session(tree, sid), timeout=OVER_SSH)
         remote_viewer.wait_tree(lambda tree: "hasSplit" not in find_session(tree, local), timeout=OVER_SSH)
     finally:
@@ -368,7 +373,7 @@ def test_the_scratch_of_an_attached_row_runs_on_its_origin(remote_origin, remote
 def _scratch_clients(origin, sid):
     """How many clients the origin's live session of `sid`'s scratch has."""
     key = find_session(origin.tree(), sid)["scratchPaneID"].replace("-", "").lower()
-    listed = assert_ok(origin.request(origin.vocabulary.command("live.list")))["live"]["entries"]
+    listed = assert_ok(origin.request(origin.vocabulary.command("live.list")))[origin.vocabulary.result_key]["entries"]
     return next(entry["clients"] for entry in listed if entry["daemon"].endswith(key))
 
 
