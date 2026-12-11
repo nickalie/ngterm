@@ -1,3 +1,4 @@
+import time
 from pathlib import Path
 
 from agterm_conformance.pty_process import PtyProcess
@@ -45,3 +46,26 @@ def test_pty_process_sends_what_a_person_types_to_the_program(tmp_path: Path) ->
         _printed(process, "ready")
         process.send(b"typed\r")
         _printed(process, "read typed")
+
+
+def test_pty_process_pause_stops_reading_so_the_program_blocks(tmp_path: Path) -> None:
+    done = tmp_path / "done"
+    flood = "head -c 300000 /dev/zero | tr '\\0' x"
+    program = _script(tmp_path, f"echo ready; read line; {flood}; touch {done}; exec cat\n")
+    with PtyProcess([str(program)], {"PATH": "/usr/bin:/bin"}) as process:
+        _printed(process, "ready")
+        process.pause()
+        process.send(b"go\n")
+        time.sleep(1)
+        assert not done.exists()
+    assert process.process.returncode is not None
+
+
+def test_pty_process_reports_its_terminal_line_mode(tmp_path: Path) -> None:
+    program = _script(tmp_path, "echo cooked; read line; stty raw -echo; echo raw; exec cat\n")
+    with PtyProcess([str(program)], {"PATH": "/usr/bin:/bin"}) as process:
+        _printed(process, "cooked")
+        assert process.line_mode()
+        process.send(b"go\n")
+        _printed(process, "raw")
+        assert not process.line_mode()

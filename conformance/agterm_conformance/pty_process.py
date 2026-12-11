@@ -35,11 +35,14 @@ class PtyProcess:
         self._master: int | None = master
         self._output = bytearray()
         self._lock = threading.Lock()
+        self._reading = threading.Event()
+        self._reading.set()
         self._drain = threading.Thread(target=self._read_all, args=(master,), daemon=True)
         self._drain.start()
 
     def _read_all(self, master: int) -> None:
         while True:
+            self._reading.wait()
             try:
                 chunk = os.read(master, 4096)
             except OSError:  # EIO on Linux once the program and its pty slave are gone
@@ -59,8 +62,20 @@ class PtyProcess:
         assert self._master is not None, "the process has stopped"
         os.write(self._master, data)
 
+    def pause(self) -> None:
+        """Stops reading the terminal, as a terminal that stopped reading does: past what the pty holds, the program's
+        writes block. `stop` reads again."""
+        self._reading.clear()
+
+    def line_mode(self) -> bool:
+        """Whether the terminal is in its own line mode (canonical input), not a raw mode its program set."""
+        if self._master is None:
+            raise ValueError("the pty is closed")
+        return bool(termios.tcgetattr(self._master)[3] & termios.ICANON)
+
     def stop(self, timeout: float = STOP_TIMEOUT) -> None:
         """SIGTERM this program's own pid, SIGKILL it if it ignores that, then close the pty."""
+        self._reading.set()
         if self.process.poll() is None:
             terminated = llvm_profiles.terminate(self.process)
             try:

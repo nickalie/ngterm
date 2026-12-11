@@ -1,0 +1,115 @@
+"""A viewer's attach to a Live pane gives its terminal back (upstream `97ba1655`, zmx patches 0007 and 0012): an
+attach whose terminal stopped reading leaves by a deadline once the session ends, and one ended by a termination signal
+restores the terminal's own mode. The viewer is the local stand-in for one attached over ssh (`live_client`); its
+terminal is a pty, so these hold on POSIX only."""
+
+import shlex
+import signal
+import sys
+import time
+
+import pytest
+from agterm_conformance import llvm_profiles
+from agterm_conformance.match import assert_ok, find_session, session_ids
+from agterm_conformance.plugin import Ctl
+from agterm_conformance.wait import wait_until
+
+# More output than the viewer's terminal and its connection hold at once.
+FLOOD_BYTES = 3_000_000
+# What the command prints before it waits, which the viewer's snapshot shows once it joined the session.
+READY = "VIEWERREADY"
+# The command's own exit status, which the viewer ends with once it learned the session's exit.
+EXIT_CODE = 7
+# The attach's close deadline after the session's end (2 s), with room for the `live.list` polls that see the end.
+LEAVE_WITHIN = 6.0
+# A signalled attach restores the terminal at once and ends by the signal.
+SIGNAL_LEAVE_WITHIN = 2.0
+
+pytestmark = [
+    pytest.mark.since("0.44.0"),
+    pytest.mark.requires("live-sessions", "live-any-shell", any=True, reason="the pane must be Live"),
+    pytest.mark.skipif(sys.platform == "win32", reason="the viewer's terminal is a pty"),
+]
+
+
+@pytest.fixture(scope="module")
+def live(adapter):
+    instance = adapter.launch(settings={"restoreMode": "live"})
+    try:
+        yield Ctl(instance)
+    finally:
+        adapter.stop(instance)
+
+
+def _daemon(live, sid):
+    """The daemon of `sid`'s left pane once the pane runs in it."""
+    wait_until(lambda: find_session(live.tree(), sid).get(live.vocabulary.backed_key) is True)
+
+    def found():
+        rows = assert_ok(live.request(live.vocabulary.command("live.list")))[live.vocabulary.result_key]["entries"]
+        return next((row["daemon"] for row in rows if row.get("sessionID") == sid and row["pane"] == "left"), None)
+
+    return wait_until(found)
+
+
+def _listed(live, daemon):
+    rows = assert_ok(live.request(live.vocabulary.command("live.list")))[live.vocabulary.result_key]["entries"]
+    return any(row["daemon"] == daemon for row in rows)
+
+
+def _ready(body):
+    """A `session.new` command that prints [`READY`], in two halves so its echo does not match, then runs `body`."""
+    script = f"printf '%s%s\\n' {READY[:6]} {READY[6:]}; {body}"
+    return f"sh -c {shlex.quote(script)}"
+
+
+def _viewer(live, daemon):
+    """A viewer of `daemon` in raw mode, its snapshot showing [`READY`]: it joined the session, not a new one."""
+    endpoint = assert_ok(live.request(live.vocabulary.command("live.tree")))["remote"]["endpoint"]
+    viewer = live.vocabulary.leading_client(live.instance, endpoint, daemon)
+    wait_until(lambda: READY in viewer.output() or viewer.process.poll() is not None)
+    assert viewer.process.poll() is None, viewer.output()
+    assert not viewer.line_mode()
+    return viewer
+
+
+@pytest.mark.covers("session.new")
+def test_a_viewer_whose_terminal_stops_reading_leaves_by_a_deadline_once_the_live_command_ends(live, tmp_path):
+    go = tmp_path / "go"
+    wait = f"while [ ! -e {shlex.quote(str(go))} ]; do sleep 0.1; done"
+    flood = f"head -c {FLOOD_BYTES} /dev/zero | tr '\\0' x"
+    sid = assert_ok(live.request("session.new", command=_ready(f"{wait}; {flood}; exit {EXIT_CODE}")))["id"]
+    live.wait_mounted(sid, "left")
+    daemon = _daemon(live, sid)
+    with _viewer(live, daemon) as viewer:
+        viewer.pause()
+        go.touch()
+        wait_until(lambda: not _listed(live, daemon), timeout=60)
+        ended = time.monotonic()
+        while viewer.process.poll() is None and time.monotonic() - ended < LEAVE_WITHIN:
+            time.sleep(0.05)
+        assert viewer.process.poll() is not None, "the viewer stayed on a terminal that stopped reading"
+        assert viewer.process.returncode == EXIT_CODE, f"the viewer ended with {viewer.process.returncode}"
+        assert viewer.line_mode(), "the viewer left its terminal in raw mode"
+
+
+@pytest.mark.covers("live.tree")
+@pytest.mark.parametrize("signum", [signal.SIGTERM, signal.SIGHUP, signal.SIGINT], ids=["term", "hup", "int"])
+def test_a_signalled_viewer_gives_its_terminal_back_and_leaves_the_live_session(live, signum):
+    sid = assert_ok(live.request("session.new", command=_ready("exec sleep 600")))["id"]
+    live.wait_mounted(sid, "left")
+    daemon = _daemon(live, sid)
+    try:
+        with _viewer(live, daemon) as viewer:
+            viewer.process.send_signal(signum)
+            viewer.process.wait(timeout=SIGNAL_LEAVE_WITHIN)
+            llvm_profiles.record_if_signalled(
+                viewer.process.pid, viewer.process.args[0], viewer.process.returncode, "a signalled viewer",
+                terminated=True,
+            )
+            assert viewer.line_mode(), "the signalled viewer left its terminal in raw mode"
+        assert _listed(live, daemon)
+        assert sid in session_ids(live.tree())
+        assert find_session(live.tree(), sid)[live.vocabulary.backed_key] is True
+    finally:
+        assert_ok(live.request("session.close", sid))
