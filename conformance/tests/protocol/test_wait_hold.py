@@ -5,6 +5,7 @@ import sys
 import uuid
 
 import pytest
+from agterm_conformance.command_line import CommandLines
 from agterm_conformance.match import assert_ok, find_session, session_ids
 
 pytestmark = pytest.mark.since("0.44.1")
@@ -15,13 +16,21 @@ THEME = "Nord"
 BACKGROUND = "#203040"
 
 
-def _gated_command(marker, gate):
+def _gated_command(marker, gate, lines=None):
     """Print `marker` (split, so only the output matches), wait for the `gate` file, then fail.
 
-    The program runs past the abnormal-exit runtime first: outside Live a quicker failing end is a failure to launch.
+    Without `lines` the line runs in a Live pane's login shell (PowerShell on Windows); with them, in the build's
+    command-line dialect. The program runs past the abnormal-exit runtime first: outside Live a quicker failing end is
+    a failure to launch.
     """
     head, tail = marker[:4], marker[4:]
-    if WINDOWS:
+    if lines is not None and lines.cmd:
+        wait = "ping -n 2 127.0.0.1 > nul"
+        return (
+            f"echo {head}^{tail} & {wait} & "
+            f"for /l %i in (0,0,1) do @if exist {lines.quote(gate)} (exit 3) else {wait}"
+        )
+    if lines is None and WINDOWS:
         return (
             f"Write-Output ('{head}' + '{tail}'); Start-Sleep -Seconds 1; "
             f"while (-not (Test-Path -LiteralPath '{gate}')) {{ Start-Sleep -Milliseconds 100 }}; exit 3"
@@ -52,10 +61,11 @@ LIVE = pytest.mark.requires(
 
 @pytest.mark.parametrize("restore_mode", [pytest.param("live", marks=LIVE), "none"])
 @pytest.mark.covers("session.new", "theme.set", "session.background", "config.reload")
-def test_a_wait_pane_holds_on_the_exit_prompt_after_its_colors_change(launch, restore_mode):
+def test_a_wait_pane_holds_on_the_exit_prompt_after_its_colors_change(launch, adapter, restore_mode):
+    lines = None if restore_mode == "live" else CommandLines.of(adapter, "a pane's command outside Live")
     ctl = launch(settings={"restoreMode": restore_mode})
     marker, gate = _gate(ctl)
-    sid = assert_ok(ctl.request("session.new", command=_gated_command(marker, gate), wait=True))["id"]
+    sid = assert_ok(ctl.request("session.new", command=_gated_command(marker, gate, lines), wait=True))["id"]
     ctl.wait_mounted(sid, "left")
     ctl.wait_text(sid, rf"(?m)^{marker}$", all=True)
     _change_colors(ctl, sid)
@@ -67,12 +77,13 @@ def test_a_wait_pane_holds_on_the_exit_prompt_after_its_colors_change(launch, re
 
 
 @pytest.mark.covers("session.overlay.open", "theme.set", "session.background", "config.reload")
-def test_a_wait_overlay_holds_on_the_exit_prompt_after_its_colors_change(launch):
+def test_a_wait_overlay_holds_on_the_exit_prompt_after_its_colors_change(launch, adapter):
+    lines = CommandLines.of(adapter, "the overlay's program")
     ctl = launch()
     sid = assert_ok(ctl.request("session.new"))["id"]
     ctl.wait_mounted(sid, "left")
     marker, gate = _gate(ctl)
-    opened = ctl.request("session.overlay.open", sid, command=_gated_command(marker, gate), wait=True)
+    opened = ctl.request("session.overlay.open", sid, command=_gated_command(marker, gate, lines), wait=True)
     assert assert_ok(opened)["id"] == sid
 
     def showing(needle):
