@@ -8,9 +8,9 @@ the next click tries again. A local pane opens a loopback link as typed. The ori
 Xvfb."""
 
 import os
+import re
 import socket
 import sys
-import time
 from contextlib import contextmanager
 from http.server import BaseHTTPRequestHandler
 from urllib.parse import urlsplit
@@ -42,8 +42,6 @@ BODY = f"<!doctype html><title>{TITLE}</title><p>served on the origin</p>".encod
 INTO_LINE = 24
 # where a click lands past the end of a row that starts with `src/main.py:3`
 PAST_PATH = 200
-# a second click this soon at the same point counts as a double click
-CLICK_GAP = 1.0
 
 
 # Not a skipif marker: those run before `requires`, and `--must-pass` excuses only a skip for a lacking capability.
@@ -280,7 +278,6 @@ def test_a_session_link_printed_where_a_path_was_under_a_still_pointer_opens_on_
         assert_ok(remote_viewer.request("session.select", local))
         ui = ui_for(remote_viewer)
         frame = _scratch_frame(ui, remote_viewer, local)
-        taken = time.monotonic()
 
         _fill(remote_viewer, local, "scratch", "src/main.py:3", folder=origin.instance.root)
         window = ui.window()
@@ -294,8 +291,7 @@ def test_a_session_link_printed_where_a_path_was_under_a_still_pointer_opens_on_
         try:
             _fill(remote_viewer, local, "scratch", "session-link-" + "x" * 30, osc8=f"ngterm://session/{target}",
                   folder=origin.instance.root)
-            # the cover's click took the scratch: a second click inside the click-repeat interval opens nothing
-            time.sleep(max(0.0, taken + CLICK_GAP - time.monotonic()))
+            ui.find("link-hover", name=re.compile(r"^Session: "))
             _post(ui, "down", "up")
         finally:
             _post(ui, -CTRL)

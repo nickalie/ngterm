@@ -145,12 +145,18 @@ def _hover(ui, label):
 _last_click = [0.0]
 
 
+def _click_in_place(ui, *keys):
+    """A click where the pointer is, a click-repeat interval after the last: a second click inside it on a redrawn
+    screen opens nothing, as Ghostty's does."""
+    time.sleep(max(0.0, _last_click[0] + CLICK_GAP - time.monotonic()))
+    _post(ui, *keys, "down", "up", *(-key for key in reversed(keys)))
+    _last_click[0] = time.monotonic()
+
+
 def _ctrl_click(ui, url):
     try:
         _hover(ui, url)
-        time.sleep(max(0.0, _last_click[0] + CLICK_GAP - time.monotonic()))
-        _post(ui, "down", "up")
-        _last_click[0] = time.monotonic()
+        _click_in_place(ui)
     finally:
         _post(ui, -CTRL)
 
@@ -349,14 +355,6 @@ def _print_over(ctl, sid, line):
     )
     assert_ok(ctl.request("session.type", sid, text=f"sh {script}\n"))
     ctl.wait_text(sid, f"printed-{stem}")
-
-
-def _click_in_place(ui, *keys):
-    """A click where the pointer is, a click-repeat interval after the last: a second click inside it on a redrawn
-    screen opens nothing, as Ghostty's does."""
-    time.sleep(max(0.0, _last_click[0] + CLICK_GAP - time.monotonic()))
-    _post(ui, *keys, "down", "up", *(-key for key in reversed(keys)))
-    _last_click[0] = time.monotonic()
 
 
 @pytest.mark.covers("session.type")
