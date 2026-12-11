@@ -46,6 +46,27 @@ pub enum PaneEnd {
     Gone,
 }
 
+/// The panel along the bottom of a shown pane whose attach ended (desktop's `PaneNotice`, upstream's
+/// `RemotePaneNotice`).
+#[derive(Debug, Clone, PartialEq, Eq, uniffi::Enum)]
+pub enum PaneNotice {
+    /// The link went and the pane waits to attach again: `reason` is why the link went, as the transport said.
+    Reconnecting { reason: String },
+    /// The session ended on its machine while its origin did not end it for this app ("SESSION on HOST ended").
+    Ended,
+}
+
+impl PaneNotice {
+    /// The notice's name, for the log.
+    #[must_use]
+    pub fn class(&self) -> &'static str {
+        match self {
+            Self::Reconnecting { .. } => "reconnecting",
+            Self::Ended => "ended",
+        }
+    }
+}
+
 /// Which clipboard a program reads or writes.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, uniffi::Enum)]
 pub enum PaneClipboard {

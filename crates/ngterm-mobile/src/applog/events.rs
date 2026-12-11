@@ -9,7 +9,7 @@ use super::tag;
 use crate::api::{EventSink, MachineState, MobileEvent};
 use crate::chat::{ChatBody, ChatEvent, ChatState};
 use crate::note;
-use crate::pane::{PaneEnd, PaneRef, PaneRole};
+use crate::pane::{PaneEnd, PaneNotice, PaneRef, PaneRole};
 use crate::presentation::{PresentationRole, StreamState};
 
 /// The app's sink, with each event logged before it is handed on.
@@ -105,10 +105,12 @@ fn log(event: &MobileEvent) {
         | MobileEvent::AskDismiss { .. }
         | MobileEvent::Pick { .. }
         | MobileEvent::PickDismiss { .. }
+        | MobileEvent::SessionEnded { .. }
         | MobileEvent::PaneAgent { .. } => session(event),
         MobileEvent::PaneAttached { .. }
         | MobileEvent::PaneLead { .. }
         | MobileEvent::PaneEnded { .. }
+        | MobileEvent::PaneNotice { .. }
         | MobileEvent::ClipboardWrite { .. }
         | MobileEvent::ClipboardReadRequest { .. }
         | MobileEvent::ClipboardReadDismiss { .. } => pane(event),
@@ -233,6 +235,14 @@ fn session(event: &MobileEvent) {
         MobileEvent::PickDismiss { session_id, .. } => {
             note!(INFO, tag::STREAM, "pick dismissed", session = session_id.as_str());
         }
+        MobileEvent::SessionEnded { session_id, .. } => {
+            note!(
+                INFO,
+                tag::STREAM,
+                "session ended by its origin",
+                session = session_id.as_str()
+            );
+        }
         MobileEvent::PaneAgent {
             session_id,
             pane_id,
@@ -271,6 +281,15 @@ fn pane(event: &MobileEvent) {
             pane = pane.pane_id.as_str()
         ),
         MobileEvent::PaneEnded { pane, end } => pane_ended(pane, end),
+        // the reason is the transport's text, which may quote the machine
+        MobileEvent::PaneNotice { pane, notice } => note!(
+            INFO,
+            tag::PANE,
+            "notice",
+            notice = notice.as_ref().map_or("none", PaneNotice::class),
+            session = pane.session_id.as_str(),
+            pane = pane.pane_id.as_str()
+        ),
         MobileEvent::ClipboardWrite { pane, .. } => {
             note!(INFO, tag::PANE, "clipboard write asked", pane = pane.pane_id.as_str());
         }

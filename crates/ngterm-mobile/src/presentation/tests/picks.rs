@@ -7,7 +7,7 @@ use ngterm_proto::PickItem;
 
 use super::*;
 
-fn pick(id: &str, owner: i64) -> PresentationPick {
+pub(super) fn pick(id: &str, owner: i64) -> PresentationPick {
     PresentationPick {
         id: id.to_owned(),
         owner,

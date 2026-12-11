@@ -24,7 +24,9 @@ use crate::applog::LoggedSink;
 use crate::chat::input::InputTiming;
 use crate::chat::{AgentCommand, ChatEvent, ChatState, UploadCancel};
 use crate::keys::{self, ExportProtection, KeyError, KeyPair};
-use crate::pane::{ClipboardPart, ClipboardReply, ClipboardWriteStatus, PaneClipboard, PaneEnd, PaneRef, PaneRole};
+use crate::pane::{
+    ClipboardPart, ClipboardReply, ClipboardWriteStatus, PaneClipboard, PaneEnd, PaneNotice, PaneRef, PaneRole,
+};
 use crate::presentation::{
     AskReply, PickReply, PresentationRole, RemoteAsk, RemoteHud, RemoteLayout, RemoteNotice, RemotePick, RemoteStatus,
     StreamState,
@@ -130,6 +132,10 @@ pub enum MobileEvent {
         session_id: String,
         state: StreamState,
     },
+    /// The machine removed an attached session for good (its stream's `ended`): the stream stopped and never
+    /// reconnects, and the app closes the session without a notice. Its [`MobileEvent::SessionConnection`] is failed
+    /// already.
+    SessionEnded { machine_id: String, session_id: String },
     /// An attached session's agent status. `changed` is false for the status a snapshot carries (one arrives with
     /// every reconnect) and for the clearing when the stream goes: no change on the origin, so nothing to notify.
     SessionStatus {
@@ -228,6 +234,9 @@ pub enum MobileEvent {
     },
     /// A shown pane's attach ended, as [`PaneEnd`] says; a pane covered for its role is no longer covered.
     PaneEnded { pane: PaneRef, end: PaneEnd },
+    /// The panel along the bottom of a shown pane whose attach ended ([`PaneNotice`]); `None` takes it down (the pane
+    /// attached again).
+    PaneNotice { pane: PaneRef, notice: Option<PaneNotice> },
     /// A shown pane's program rang the bell.
     Bell { pane: PaneRef },
     /// A shown pane's program sets the device's clipboard to `contents`, every representation of one value (text as

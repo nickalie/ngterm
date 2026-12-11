@@ -13,7 +13,14 @@
 //!   on a pane that does not lead ([`crate::chat::input`], which weighs `Panes::standing`). The attach client's
 //!   role reports arrive as titles under a reserved prefix (`LeadNotice::is_reserved`: this build's, or agterm's
 //!   zmx's for a pane attached from one): filtered through the pane's `LeadState` into
-//!   [`MobileEvent::PaneLead`], never shown as a title. A follower is covered; an unowned pane attaches again.
+//!   [`MobileEvent::PaneLead`], never shown as a title. A follower is covered; an unowned pane attaches again. An
+//!   attach after a lost link, or once the view gives a grid, passes the token of the attach that led or was taking
+//!   the lead at the drop (`LeadState::reclaim_after_drop`), so it takes that lead back unless another client used
+//!   the pane since. A program held until a client leads (`--attach-pending`) runs once the phone's attach leads:
+//!   `ngterm-session` releases it.
+//! - **The notice** ([`MobileEvent::PaneNotice`]): a lost link shows "reconnecting" with the transport's reason until
+//!   the next attach's channel opens; a session gone from the machine shows "ended" (not one its origin ended for this
+//!   app: that session closes unseen).
 //! - **How an attach ends** ([`PaneEnd`]): a *lost* link covers the pane, and it attaches again into a fresh terminal
 //!   once its machine is connected (at once on reconnect; on the reconnect backoff when only the channel went);
 //!   an *exit* reports the program's status after `end_of_output` and `exited`, and attaches again, attach-only, when
@@ -37,7 +44,7 @@ mod records;
 #[cfg(test)]
 mod tests;
 
-use std::collections::HashMap;
+use std::collections::{BTreeSet, HashMap};
 use std::rc::Rc;
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
@@ -59,7 +66,7 @@ use uuid::Uuid;
 use self::clipboard::{Read, Write};
 pub use self::consent::{ClipboardReadConsent, ClipboardReadFacts, clipboard_read_consent};
 pub use self::records::{
-    ClipboardPart, ClipboardReply, ClipboardWriteStatus, PaneClipboard, PaneEnd, PaneRef, PaneRole,
+    ClipboardPart, ClipboardReply, ClipboardWriteStatus, PaneClipboard, PaneEnd, PaneNotice, PaneRef, PaneRole,
 };
 use crate::api::{MobileError, MobileEvent, PaneSlot};
 use crate::presentation::Respawns;
@@ -118,6 +125,19 @@ pub(crate) struct GoneCheck {
     pub(crate) key: u64,
     pub(crate) machine_id: String,
     pub(crate) session_id: String,
+}
+
+/// What the actor learned about the session of a pane whose attach printed the gone guard's line
+/// ([`Panes::gone_checked`]).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum GoneOutcome {
+    /// The machine still lists the session: the pane's program just exited 1.
+    Listed,
+    /// The session's origin ended it for this app (its stream's `ended`): gone, and the app closes the session
+    /// without a notice.
+    Ended,
+    /// The machine no longer lists the session: gone, with the ended notice.
+    Gone,
 }
 
 /// Where a shown pane's attach stands ([`Panes::standing`]).
@@ -223,6 +243,8 @@ struct Shown<C> {
     attachment: Option<Attachment<C>>,
     reads: Vec<Read>,
     writes: Vec<Write>,
+    /// The panel the app was last told of ([`MobileEvent::PaneNotice`]).
+    notice: Option<PaneNotice>,
     /// Links lost in a row on a connection still up, which set the wait before the next attach.
     losses: u32,
     retry: Option<AbortHandle>,
@@ -231,6 +253,21 @@ struct Shown<C> {
 impl<C> Shown<C> {
     fn event(&self, make: impl FnOnce(PaneRef) -> MobileEvent) -> MobileEvent {
         make(self.reference.clone())
+    }
+
+    /// The panel the pane shows from now on, as its event; none when the app already shows it.
+    fn set_notice(&mut self, notice: Option<PaneNotice>) -> Option<MobileEvent> {
+        if self.notice == notice {
+            return None;
+        }
+        self.notice.clone_from(&notice);
+        Some(self.event(|pane| MobileEvent::PaneNotice { pane, notice }))
+    }
+
+    /// The attachment that takes back the lead this pane's last attach held or was taking when its link dropped
+    /// (upstream's `reclaimAfterDrop`), claiming nothing.
+    fn reattachment(&self) -> LeadAttachment {
+        LeadAttachment::reclaiming(self.lead.as_ref().and_then(LeadState::reclaim_after_drop))
     }
 
     fn lead_event(&self) -> MobileEvent {
@@ -350,6 +387,7 @@ impl<C: Connection> Panes<C> {
             attachment: None,
             reads: Vec::new(),
             writes: Vec::new(),
+            notice: None,
             losses: 0,
             retry: None,
         });
@@ -487,7 +525,10 @@ impl<C: Connection> Panes<C> {
         }
         again
             .into_iter()
-            .flat_map(|index| self.attach(index, LeadAttachment::new(false), true))
+            .flat_map(|index| {
+                let lead = self.shown[index].reattachment();
+                self.attach(index, lead, true)
+            })
             .collect()
     }
 
@@ -605,27 +646,49 @@ impl<C: Connection> Panes<C> {
         }
     }
 
-    /// The listing a [`GoneCheck`] asked for: `gone` when it no longer holds the session, which ends the pane for
-    /// good; otherwise the pane's program just exited 1.
-    pub(crate) fn gone_checked(&mut self, key: u64, gone: bool) -> Vec<MobileEvent> {
+    /// What a [`GoneCheck`] learned: a session ended or gone ends the pane for good, the ended notice only over one
+    /// gone unseen by its stream; otherwise the pane's program just exited 1.
+    pub(crate) fn gone_checked(&mut self, key: u64, outcome: GoneOutcome) -> Vec<MobileEvent> {
         let Some(index) = self
             .by_key(key)
             .filter(|index| self.shown[*index].phase == Phase::Checking)
         else {
             return Vec::new();
         };
-        if !gone {
+        if outcome == GoneOutcome::Listed {
             return self.exited(index, Some(1), None);
         }
         let shown = &mut self.shown[index];
         shown.phase = Phase::Gone;
         let local = shown.local;
-        let event = shown.event(|pane| MobileEvent::PaneEnded {
+        let mut events = vec![shown.event(|pane| MobileEvent::PaneEnded {
             pane,
             end: PaneEnd::Gone,
-        });
+        })];
+        if outcome == GoneOutcome::Gone {
+            events.extend(shown.set_notice(Some(PaneNotice::Ended)));
+        }
         self.book.prune(|kept, _| kept != local);
-        vec![event]
+        events
+    }
+
+    /// The keys of `session_id`'s panes whose gone check is still open.
+    pub(crate) fn checking(&self, machine_id: &str, session_id: &str) -> Vec<u64> {
+        self.shown
+            .iter()
+            .filter(|shown| shown.is(machine_id, session_id) && shown.phase == Phase::Checking)
+            .map(|shown| shown.key)
+            .collect()
+    }
+
+    /// The origin panes of `session_id` this app leads now (desktop's `origin_leads`), which its stream reports.
+    pub(crate) fn leads(&self, machine_id: &str, session_id: &str) -> BTreeSet<Uuid> {
+        self.shown
+            .iter()
+            .filter(|shown| shown.is(machine_id, session_id))
+            .filter(|shown| shown.lead.as_ref().and_then(LeadState::role) == Some(LeadRole::Leader))
+            .map(|shown| shown.pane)
+            .collect()
     }
 
     fn find(&self, machine_id: &str, session_id: &str, pane: Uuid) -> Option<usize> {
@@ -646,6 +709,9 @@ impl<C: Connection> Panes<C> {
         let notes = self.notes.clone();
         let shown = &mut self.shown[index];
         let mut events = shown.leave();
+        if shown.notice == Some(PaneNotice::Ended) {
+            events.extend(shown.set_notice(None));
+        }
         shown.key = key;
         shown.phase = Phase::Waiting;
         let built = shown.slot.size();
@@ -743,7 +809,7 @@ impl<C: Connection> Panes<C> {
             return self.lost(index, error.to_string());
         }
         shown.phase = Phase::Live;
-        Vec::new()
+        shown.set_notice(None).into_iter().collect()
     }
 
     fn ended(&mut self, key: u64, end: ChannelEnd, gone: bool) -> Handled {
@@ -779,10 +845,12 @@ impl<C: Connection> Panes<C> {
             .and_then(|attachment| attachment.connection.clone());
         let mut events = shown.leave();
         shown.phase = Phase::Waiting;
+        let notice = PaneNotice::Reconnecting { reason: reason.clone() };
         events.push(shown.event(|pane| MobileEvent::PaneEnded {
             pane,
             end: PaneEnd::Lost { reason },
         }));
+        events.extend(shown.set_notice(Some(notice)));
         let still_up = on
             .zip(shown.connection.as_ref())
             .is_some_and(|(on, current)| Rc::ptr_eq(&on, current));
@@ -801,7 +869,8 @@ impl<C: Connection> Panes<C> {
         if shown.phase != Phase::Waiting || shown.connection.is_none() {
             return Vec::new();
         }
-        self.attach(index, LeadAttachment::new(false), true)
+        let lead = shown.reattachment();
+        self.attach(index, lead, true)
     }
 
     /// The view gave the pane `id` a grid while it held no terminal: a pane still waiting for its first attach, with
@@ -816,7 +885,8 @@ impl<C: Connection> Panes<C> {
             return Vec::new();
         }
         let cover = shown.lead.is_some();
-        self.attach(index, LeadAttachment::new(false), cover)
+        let lead = shown.reattachment();
+        self.attach(index, lead, cover)
     }
 
     /// The program exited: reported, and attached again, attach-only, when the origin respawned it.

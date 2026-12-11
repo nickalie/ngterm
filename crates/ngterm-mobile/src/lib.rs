@@ -78,7 +78,7 @@ pub use chat::{
 pub use keys::{ExportProtection, KeyError, KeyPair};
 pub use pane::{
     ClipboardPart, ClipboardReadConsent, ClipboardReadFacts, ClipboardReply, ClipboardWriteStatus, PaneClipboard,
-    PaneEnd, PaneRef, PaneRole, clipboard_read_consent,
+    PaneEnd, PaneNotice, PaneRef, PaneRole, clipboard_read_consent,
 };
 pub use peer::{PeerCapabilities, PeerKind, peer_capabilities};
 pub use presentation::{

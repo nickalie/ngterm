@@ -27,6 +27,16 @@
 //!     answered with its `owner`; and the held kinds, so a headless origin hands the phone what it held for the next
 //!     presenter (its ask and pick) as one pending batch, which the client applies together or not at all. An ask or a
 //!     pick the origin ends (answered elsewhere, or its `--timeout` ran out) is dismissed;
+//!   - the hello lists `offer.id`: each answer echoes the hand-over's `offer`, so the origin tells it from an answer
+//!     to an earlier copy, and the origin may move an open ask or pick to the phone. The phone never refuses one: what
+//!     it cannot show yet (its session off screen) waits as a notification, or until the session shows;
+//!   - the panes the phone leads go to the origin as `lead.report` (`Presentations::report_leads`, after each stream
+//!     event, pane note and tick, sent only when the set changed), so new work for them comes to the phone;
+//!   - `presenter.vacant` makes a mirror ask for the role again (the core client does it);
+//!   - `ended` stops the stream for good and raises [`MobileEvent::SessionEnded`]: the app closes the session without
+//!     a notice. A pane whose attach printed the gone guard's line first asks an origin that sends `ended` with a ping
+//!     (`Presentations::ask_ended`): an `ended` queued ahead of the answer ends it unseen, the answer or a lost link
+//!     leaves it to the listing;
 //!   - an overlay is refused with `overlay.rejected`, and a page with `page.rejected` ([`PAGES_UNSUPPORTED`]);
 //!   - when the stream leaves `connected`, what it showed goes with it: context, status and HUD clear, and the asks
 //!     and picks still open are dismissed (the origin takes them back), as desktop's row does;
@@ -52,7 +62,7 @@ mod records;
 mod tests;
 
 use std::cell::RefCell;
-use std::collections::HashMap;
+use std::collections::{BTreeSet, HashMap};
 use std::rc::Rc;
 use std::time::{Duration, Instant};
 
@@ -63,6 +73,7 @@ use ngterm_core::remote::frames::{
     Body, MAX_FRAME_BYTES, PresentationAgent, PresentationAskAnswer, PresentationOverlayChange, PresentationPageChange,
     PresentationPane, PresentationPickAnswer, PresentationRespawns,
 };
+use ngterm_core::remote::hub::ENDED_KIND;
 use ngterm_core::remote::origin::OriginForm;
 use ngterm_core::remote::peer::RemotePeer;
 use ngterm_core::remote::ssh::present_tail;
@@ -78,7 +89,7 @@ pub use self::records::{
     RemoteAskInput, RemoteHud, RemoteLayout, RemoteNotice, RemotePick, RemotePickItem, RemoteStatus, StreamState,
 };
 use crate::api::{MobileError, MobileEvent};
-use crate::pane::PaneRef;
+use crate::pane::{GoneCheck, PaneRef};
 use crate::transport::{ChannelEnd, ChannelOutput, Connection};
 
 /// How often the clients are ticked (desktop's one-second remote tick).
@@ -321,12 +332,24 @@ struct Attached<C> {
     connected: bool,
     /// Whether the origin ended the session: the stream stays stopped, a reconnect of its machine included.
     ended: bool,
-    /// The asks shown and not yet answered or dismissed, with the `owner` their answer echoes.
-    asks: HashMap<String, i64>,
-    /// The picks shown and not yet answered or dismissed, with the `owner` their answer echoes.
-    picks: HashMap<String, i64>,
+    /// The asks shown and not yet answered or dismissed, with what their answer echoes.
+    asks: HashMap<String, Handover>,
+    /// The picks shown and not yet answered or dismissed, with what their answer echoes.
+    picks: HashMap<String, Handover>,
+    /// The gone checks of the session's panes waiting for the origin's answer to a ping: an `ended` queued ahead of
+    /// it ends the session unseen, the answer itself or a lost link leaves them to the listing.
+    settling: Vec<GoneCheck>,
+    /// The gone checks the origin answered without ending the session, for the listing.
+    unended: Vec<GoneCheck>,
     /// The respawn counts reported and not yet handed to the panes, each with whether a snapshot carried it.
     respawns: Vec<(PresentationRespawns, bool)>,
+}
+
+/// What an answer about one hand-over echoes: the `owner` of the request and, under `offer.id`, its `offer`.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+struct Handover {
+    owner: i64,
+    offer: Option<i64>,
 }
 
 /// Respawn counts an attached session's origin reported, for its panes ([`crate::pane`]).
@@ -384,6 +407,7 @@ impl<C: Connection> Presentations<C> {
         client.set_refuses_overlays(true);
         client.set_shows_picks(true);
         client.set_takes_held(true);
+        client.set_echoes_offers(true);
         let mut attached = Attached {
             machine_id: machine_id.to_owned(),
             session_id: session_id.to_owned(),
@@ -393,6 +417,8 @@ impl<C: Connection> Presentations<C> {
             ended: false,
             asks: HashMap::new(),
             picks: HashMap::new(),
+            settling: Vec::new(),
+            unended: Vec::new(),
             respawns: Vec::new(),
         };
         let effects = attached.client.start(&attached.links, now);
@@ -506,7 +532,7 @@ impl<C: Connection> Presentations<C> {
             return false;
         };
         let attached = &mut self.attached[index];
-        let Some(owner) = attached.asks.remove(ask_id) else {
+        let Some(Handover { owner, offer }) = attached.asks.remove(ask_id) else {
             return false;
         };
         attached.client.answer(Body::AskResolve(PresentationAskAnswer {
@@ -515,7 +541,7 @@ impl<C: Connection> Presentations<C> {
             button: reply.button,
             text: reply.text,
             selected: reply.selected,
-            offer: None,
+            offer,
         }));
         true
     }
@@ -527,7 +553,7 @@ impl<C: Connection> Presentations<C> {
             return false;
         };
         let attached = &mut self.attached[index];
-        let Some(owner) = attached.picks.remove(pick_id) else {
+        let Some(Handover { owner, offer }) = attached.picks.remove(pick_id) else {
             return false;
         };
         let (item, query) = match reply {
@@ -540,7 +566,7 @@ impl<C: Connection> Presentations<C> {
             owner,
             item,
             query,
-            offer: None,
+            offer,
         }));
         true
     }
@@ -554,6 +580,44 @@ impl<C: Connection> Presentations<C> {
             return false;
         };
         self.attached[index].client.typed(identity, key)
+    }
+
+    /// Asks the origin of `check`'s session whether it ended the session, when its stream is up to an origin that
+    /// sends `ended` (desktop's `note_remote_pane_ended`): an `ended` queued ahead of the answer comes first. Whether it
+    /// asked; the answer hands the check back ([`Presentations::take_unended`]).
+    pub(crate) fn ask_ended(&mut self, check: GoneCheck) -> bool {
+        let Some(index) = self.find(&check.machine_id, &check.session_id) else {
+            return false;
+        };
+        let attached = &mut self.attached[index];
+        if !attached.client.link_speaks(ENDED_KIND) || !attached.client.ping() {
+            return false;
+        }
+        attached.settling.push(check);
+        true
+    }
+
+    /// Whether the origin ended `session_id` for this app (its stream's `ended`).
+    pub(crate) fn ended(&self, machine_id: &str, session_id: &str) -> bool {
+        self.find(machine_id, session_id)
+            .is_some_and(|index| self.attached[index].ended)
+    }
+
+    /// The gone checks the origin answered without ending their session since the last call.
+    pub(crate) fn take_unended(&mut self) -> Vec<GoneCheck> {
+        self.attached
+            .iter_mut()
+            .flat_map(|attached| std::mem::take(&mut attached.unended))
+            .collect()
+    }
+
+    /// Reports to each stream's origin the panes this app leads there now (`leads`), when that link last heard
+    /// another set: so new work for them reaches this app (upstream's `refreshLeads`).
+    pub(crate) fn report_leads(&mut self, leads: impl Fn(&str, &str) -> BTreeSet<Uuid>) {
+        for attached in &mut self.attached {
+            let led = leads(&attached.machine_id, &attached.session_id);
+            attached.client.report_leads(led);
+        }
     }
 
     /// The respawn counts reported since the last call, oldest first.
@@ -593,7 +657,13 @@ impl<C> Attached<C> {
             ClientEffect::Connection(connection) => return self.set_connection(connection, events),
             ClientEffect::Ended => {
                 self.ended = true;
-                return self.set_connection(RemoteConnection::Failed(ENDED.to_owned()), events);
+                self.settling.clear();
+                self.set_connection(RemoteConnection::Failed(ENDED.to_owned()), events);
+                MobileEvent::SessionEnded { machine_id, session_id }
+            }
+            ClientEffect::Acked => {
+                let answered = std::mem::take(&mut self.settling);
+                return self.unended.extend(answered);
             }
             ClientEffect::Status(status) => MobileEvent::SessionStatus {
                 machine_id,
@@ -663,7 +733,11 @@ impl<C> Attached<C> {
         let (machine_id, session_id) = (self.machine_id.clone(), self.session_id.clone());
         Some(match effect {
             ClientEffect::AskRequest(ask) => {
-                self.asks.insert(ask.id.clone(), ask.owner);
+                let handover = Handover {
+                    owner: ask.owner,
+                    offer: ask.offer,
+                };
+                self.asks.insert(ask.id.clone(), handover);
                 MobileEvent::Ask {
                     machine_id,
                     session_id,
@@ -679,7 +753,11 @@ impl<C> Attached<C> {
                 }
             }
             ClientEffect::PickRequest(pick) => {
-                self.picks.insert(pick.id.clone(), pick.owner);
+                let handover = Handover {
+                    owner: pick.owner,
+                    offer: pick.offer,
+                };
+                self.picks.insert(pick.id.clone(), handover);
                 MobileEvent::Pick {
                     machine_id,
                     session_id,
@@ -688,7 +766,7 @@ impl<C> Attached<C> {
             }
             ClientEffect::PickDismiss(reference) => {
                 // one under an earlier presenter generation names another hand-over
-                if self.picks.get(&reference.id) != Some(&reference.owner) {
+                if self.picks.get(&reference.id).map(|handover| handover.owner) != Some(reference.owner) {
                     return None;
                 }
                 self.picks.remove(&reference.id);
@@ -743,6 +821,11 @@ impl<C> Attached<C> {
             session_id: session_id.clone(),
             state: connection.into(),
         });
+        if !connected {
+            // a link gone before the answer: the listing decides
+            let answered = std::mem::take(&mut self.settling);
+            self.unended.extend(answered);
+        }
         if !left {
             return;
         }

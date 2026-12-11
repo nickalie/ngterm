@@ -18,7 +18,7 @@ use ngterm_core::remote::frames::{
 };
 use ngterm_core::remote::frames::{PresentationInput, PresentationPane};
 use ngterm_core::remote::hub::{
-    AGENT_KIND, HELD_KINDS, NO_OVERLAYS_KIND, PANE_INPUT_KIND, PICK_KINDS, STATUS_CHECKMARK_KIND,
+    AGENT_KIND, HELD_KINDS, NO_OVERLAYS_KIND, OFFER_ID_KIND, PANE_INPUT_KIND, PICK_KINDS, STATUS_CHECKMARK_KIND,
 };
 use ngterm_core::remote::ssh::present_tail;
 use ngterm_proto::request::AskButton;
@@ -28,6 +28,7 @@ use super::*;
 use crate::transport::fake::{FakeConnection, FakeTransport};
 use crate::transport::{ChannelEnd, ChannelInput, ChannelPeer, Transport};
 
+mod leads;
 mod picks;
 
 const MACHINE: &str = "m1";
@@ -340,6 +341,7 @@ fn attaching_opens_the_stream_with_a_hello_listing_no_page_kinds_and_the_pick_he
         assert!(kinds.iter().any(|kind| kind == STATUS_CHECKMARK_KIND));
         kinds.extend(PICK_KINDS.map(str::to_owned));
         kinds.extend(HELD_KINDS.map(str::to_owned));
+        kinds.push(OFFER_ID_KIND.to_owned());
         kinds.extend([AGENT_KIND, NO_OVERLAYS_KIND].map(str::to_owned));
         assert_eq!(
             received.bodies,
@@ -1129,10 +1131,11 @@ fn the_origins_ended_stops_the_stream_for_good_and_clears_what_it_showed() {
                 },
                 status_event(None, false),
                 MobileEvent::Hud {
-                    machine_id,
-                    session_id,
+                    machine_id: machine_id.clone(),
+                    session_id: session_id.clone(),
                     hud: None,
                 },
+                MobileEvent::SessionEnded { machine_id, session_id },
             ]
         );
         harness.tick_after(Duration::from_secs(60)).await;
