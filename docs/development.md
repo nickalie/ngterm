@@ -1317,9 +1317,12 @@ mobile core over its own ssh channels, and each only sends that Mac the command 
   russh connect's network deadline. The Android app sets the first from Settings ▸ Connections (3 to 60 s, kept in
   `SettingsStore`) and the second from each machine's form (empty takes Settings').
 - What agterm lacks (`peer::Capabilities`): the agent chat view (the mobile core refuses its calls), the Kitty clipboard
-  bridge (no `attachBridge`), the stream's `name` and `companion.page` frames (its hello never offers them). The title
-  bar shows an `agterm` badge beside the host, with that list as its tooltip; `live tree HOST` prints it as a header; the
-  mobile core gives each listed session its `peer` and `peer_capabilities` the apps' line.
+  bridge (no `attachBridge`) and the stream's `name` frame (its hello never offers it). It hands over page companions
+  opened later only when its stream negotiates `companions` (since v0.44.0). The title bar shows an `agterm` badge beside
+  the host, with that list as its tooltip, and names page companions there only for a stream that did not negotiate
+  `companions`. With no stream to read, `live tree HOST` prints as a header, and the mobile core's `peer_capabilities`
+  gives the apps as their line, only what agterm lacks at each release (`Capabilities::listed`); the mobile core also
+  gives each listed session its `peer`.
 - Checked against agterm v0.41.1's bundled zmx on a Mac (an attach through these lines reports `zmx-role;<nonce>:leader:<generation>`
   and runs what is typed); the listing and stream are pinned by upstream's own fixtures, as a locked Mac's agterm
   answers no control socket.

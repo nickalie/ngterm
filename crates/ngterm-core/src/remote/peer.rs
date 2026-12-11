@@ -381,6 +381,13 @@ impl Capabilities {
         }
     }
 
+    /// What `peer` offers at each of its releases, as a listing with no stream knows it: an agterm hands over page
+    /// companions since v0.44.0, so a listing does not count them as missing.
+    #[must_use]
+    pub fn listed(peer: RemotePeer) -> Self {
+        Self::negotiated(peer, true)
+    }
+
     /// What `peer` offers a row whose stream negotiated the [`super::hub::COMPANIONS_KIND`] kind (`companions`) or
     /// did not: an agterm that negotiates it (since v0.44.0) hands over the page companions it opens later.
     #[must_use]
@@ -407,11 +414,10 @@ impl Capabilities {
     }
 }
 
-/// What a user misses with `peer` at each of its releases, as one phrase: `None` for ngterm. A listing reads no stream,
-/// so it does not know whether the release hands over later page companions, and does not name them.
+/// What a user misses with `peer` at each of its releases ([`Capabilities::listed`]), as one phrase: `None` for ngterm.
 #[must_use]
 pub fn missing_phrase(peer: RemotePeer) -> Option<String> {
-    joined(Capabilities::negotiated(peer, true))
+    joined(Capabilities::listed(peer))
 }
 
 fn joined(offered: Capabilities) -> Option<String> {
@@ -428,7 +434,7 @@ fn joined(offered: Capabilities) -> Option<String> {
 /// lacks at each of its releases, as [`missing_phrase`] names it.
 #[must_use]
 pub fn limits_note(peer: RemotePeer) -> Option<String> {
-    stream_limits_note(peer, true)
+    note(peer, Capabilities::listed(peer))
 }
 
 /// [`limits_note`] for a row whose stream negotiated `companions` or did not.
@@ -690,6 +696,11 @@ mod tests {
         );
         assert!(Capabilities::negotiated(RemotePeer::Agterm, true).page_companions);
         assert!(!Capabilities::negotiated(RemotePeer::Agterm, true).follows_renames);
+        assert_eq!(
+            Capabilities::listed(RemotePeer::Agterm),
+            Capabilities::negotiated(RemotePeer::Agterm, true),
+            "a listing does not count what agterm hands over since v0.44.0 as missing"
+        );
         assert_eq!(stream_limits_note(RemotePeer::Ngterm, false), None);
         assert_eq!(
             missing_phrase(RemotePeer::Agterm).as_deref(),

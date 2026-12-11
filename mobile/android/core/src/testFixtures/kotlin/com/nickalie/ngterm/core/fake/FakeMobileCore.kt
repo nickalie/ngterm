@@ -642,7 +642,7 @@ const val AGTERM_NOTE =
 
 /**
  * What the core's `peer_capabilities` answers for [kind], for the app's tests, which run without the native library:
- * ngterm offers everything, agterm nothing beyond the protocol both speak, with [AGTERM_NOTE].
+ * ngterm offers everything, agterm only page companions beyond the protocol both speak, with [AGTERM_NOTE].
  */
 fun fakePeerCapabilities(kind: PeerKind?): PeerCapabilities {
     val own = kind != PeerKind.AGTERM
@@ -650,7 +650,7 @@ fun fakePeerCapabilities(kind: PeerKind?): PeerCapabilities {
         agentChat = own,
         clipboardBridge = own,
         followsRenames = own,
-        pageCompanions = own,
+        pageCompanions = true,
         note = if (own) null else AGTERM_NOTE,
     )
 }

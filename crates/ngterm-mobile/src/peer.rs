@@ -32,7 +32,8 @@ impl From<PeerKind> for RemotePeer {
     }
 }
 
-/// What a peer offers beyond the protocol both apps speak, and the line an app shows about it.
+/// What a peer offers at each of its releases beyond the protocol both apps speak ([`Capabilities::listed`]), and the
+/// line an app shows about what it lacks.
 #[expect(
     clippy::struct_excessive_bools,
     reason = "each is one feature a peer offers or lacks, independent of the others"
@@ -45,18 +46,18 @@ pub struct PeerCapabilities {
     pub clipboard_bridge: bool,
     /// Renames made on the machine follow onto its sessions here.
     pub follows_renames: bool,
-    /// Pages the machine opens as companions later are handed over.
+    /// Pages the machine opens as companions later are handed over: an agterm does so since v0.44.0.
     pub page_companions: bool,
     /// What the user misses, as one sentence; `None` for ngterm.
     pub note: Option<String>,
 }
 
-/// What `peer` offers; `None` reads as ngterm.
+/// What `peer` offers at each of its releases; `None` reads as ngterm.
 #[uniffi::export]
 #[must_use]
 pub fn peer_capabilities(peer: Option<PeerKind>) -> PeerCapabilities {
     let peer: RemotePeer = peer.map_or(RemotePeer::Ngterm, RemotePeer::from);
-    let offered = Capabilities::of(peer);
+    let offered = Capabilities::listed(peer);
     PeerCapabilities {
         agent_chat: offered.agent_chat,
         clipboard_bridge: offered.clipboard_bridge,
@@ -71,14 +72,14 @@ mod tests {
     use super::*;
 
     #[test]
-    fn an_agterm_machine_offers_no_chat_and_says_what_it_lacks() {
+    fn an_agterm_machine_offers_page_companions_but_no_chat_and_says_what_it_lacks() {
         let agterm = peer_capabilities(Some(PeerKind::Agterm));
-        assert!(!agterm.agent_chat && !agterm.clipboard_bridge && !agterm.follows_renames && !agterm.page_companions);
-        assert!(
-            agterm
-                .note
-                .as_deref()
-                .is_some_and(|note| note.contains("agent chat view"))
+        assert!(!agterm.agent_chat && !agterm.clipboard_bridge && !agterm.follows_renames && agterm.page_companions);
+        assert_eq!(
+            agterm.note.as_deref(),
+            Some(
+                "Attached from agterm: the agent chat view, Kitty clipboard paste and renames made there are not available"
+            )
         );
         let ngterm = peer_capabilities(Some(PeerKind::Ngterm));
         assert!(ngterm.agent_chat && ngterm.note.is_none());
