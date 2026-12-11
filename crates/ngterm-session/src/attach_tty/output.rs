@@ -6,7 +6,9 @@
 //! waits while more than [`QUEUE_LIMIT`] bytes are queued. Once a close deadline is set ([`Output::end_by`]: at the exit
 //! the stream's reader reads, when the session is found gone, or when the client leaves the terminal after a detach or
 //! a lost connection, [`super::Tty::leave`]) that wait stops [`RESET_SHARE`] before the close deadline
-//! ([`Output::writes_end`]), and what the terminal did not take by then is cut ([`Output::cut`]).
+//! ([`Output::writes_end`]), and what the terminal did not take by then is cut ([`Output::cut`]). The wait also stops
+//! while an event of the outer terminal waits for the loop ([`Output::event_due`]): the detach key goes ahead of the
+//! output, as in zmx, whose loop reads the input whatever its output holds.
 
 use std::io;
 use std::sync::{Arc, Condvar, Mutex, MutexGuard, PoisonError};
@@ -38,6 +40,8 @@ struct State {
     cut: bool,
     /// The close deadline: once the session's end is known, or when the client leaves the terminal.
     end: Option<Instant>,
+    /// The outer terminal's events that wait for the loop: a full queue does not hold the writes back meanwhile.
+    events_due: usize,
     on_failure: Option<OnFailure>,
 }
 
@@ -141,7 +145,7 @@ impl Output {
     }
 
     /// Queues `bytes`, then waits while more than [`QUEUE_LIMIT`] bytes are queued, up to [`Output::writes_end`] once
-    /// there is one; dropped after a cut.
+    /// there is one, and not while an event of the outer terminal is due ([`Output::event_due`]); dropped after a cut.
     ///
     /// # Errors
     ///
@@ -156,7 +160,7 @@ impl Output {
         }
         state.queued.extend_from_slice(bytes);
         self.shared.changed.notify_all();
-        while state.queued.len() > QUEUE_LIMIT && !state.cut && state.failed.is_none() {
+        while state.queued.len() > QUEUE_LIMIT && !state.cut && state.failed.is_none() && state.events_due == 0 {
             let end = state.writes_end();
             let (next, passed) = self.shared.wait(state, end);
             state = next;
@@ -165,6 +169,19 @@ impl Output {
             }
         }
         state.error().map_or(Ok(()), Err)
+    }
+
+    /// An event of the outer terminal waits for the loop: a write waiting on a full queue returns, and later writes do
+    /// not wait, until the loop took it ([`Output::event_taken`]).
+    pub fn event_due(&self) {
+        self.shared.lock().events_due += 1;
+        self.shared.changed.notify_all();
+    }
+
+    /// The loop took an event of the outer terminal ([`Output::event_due`]).
+    pub fn event_taken(&self) {
+        let mut state = self.shared.lock();
+        state.events_due = state.events_due.saturating_sub(1);
     }
 
     /// Tells `notify` of the writer's failure when it fails, or at once if it failed already: a write is queued, so its
@@ -319,6 +336,36 @@ mod tests {
         for _ in 0..4 {
             let _ = open.send(());
         }
+        finished.recv_timeout(Duration::from_secs(10)).unwrap();
+        drop(open);
+    }
+
+    #[test]
+    fn an_event_of_the_terminal_ends_the_wait_of_a_full_queue_until_it_is_taken() {
+        let (output, open, _written) = gated();
+        let (done, finished) = mpsc::channel();
+        let (next, step) = mpsc::channel::<()>();
+        let writing = output.clone();
+        thread::spawn(move || {
+            let _ = writing.write(&vec![b'x'; QUEUE_LIMIT * 2]);
+            let _ = done.send(());
+            let _ = writing.write(b"while the event is due");
+            let _ = done.send(());
+            let _ = step.recv();
+            let _ = writing.write(b"after it was taken");
+            let _ = done.send(());
+        });
+        assert!(finished.recv_timeout(Duration::from_millis(200)).is_err());
+        output.event_due();
+        finished.recv_timeout(Duration::from_secs(10)).unwrap();
+        finished.recv_timeout(Duration::from_secs(10)).unwrap();
+        output.event_taken();
+        next.send(()).unwrap();
+        assert!(
+            finished.recv_timeout(Duration::from_millis(200)).is_err(),
+            "a full queue no longer held the writes back once the event was taken"
+        );
+        output.event_due();
         finished.recv_timeout(Duration::from_secs(10)).unwrap();
         drop(open);
     }

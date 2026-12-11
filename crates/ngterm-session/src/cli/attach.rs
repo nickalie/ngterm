@@ -4,7 +4,8 @@
 //! One loop owns everything: the outer terminal's input and size changes and the server's stream come to it as events
 //! from threads of their own, and it alone queues the outer terminal's output and writes to the server; the output's
 //! own thread writes it to the terminal (`crate::attach_tty::output`), and a termination signal leaves the terminal from
-//! its own watcher (`crate::attach_tty`). Before it attaches, the loop
+//! its own watcher (`crate::attach_tty`). An event of the outer terminal goes ahead of a full output queue
+//! ([`forward_tty_events`]), so the detach key detaches whatever the terminal did not take. Before it attaches, the loop
 //! gives the outer terminal's probe up to [`PROBE_WAIT`] to be answered, so the attach carries its facts; what the user
 //! typed meanwhile follows the attach. A viewer's bridge paste waits for the connection's snapshot, since the server
 //! takes a paste only in the snapshot's epoch; the keys typed after a waiting paste wait behind it. The server's output
@@ -444,12 +445,6 @@ enum Event {
     },
 }
 
-impl From<TtyEvent> for Event {
-    fn from(event: TtyEvent) -> Self {
-        Self::Tty(event)
-    }
-}
-
 /// The output bytes on their way from the server's reader to the outer terminal ([`OUTPUT_BUDGET`]).
 #[derive(Debug, Default)]
 struct Budget {
@@ -591,7 +586,9 @@ impl<'a> Loop<'a> {
         self.tty.output().on_failure(move |error| {
             let _ = failed.send(Event::OutputFailed(error));
         });
-        if let Err(error) = self.tty.start_threads(&self.sender) {
+        let started = forward_tty_events(self.tty.output(), &self.sender)
+            .and_then(|tty_events| self.tty.start_threads(&tty_events));
+        if let Err(error) = started {
             return Outcome::failed(format!("could not read the terminal: {error}"));
         }
         let mut fx = Effects::default();
@@ -709,22 +706,12 @@ impl<'a> Loop<'a> {
 
     fn handle(&mut self, event: Event) -> Result<(), Outcome> {
         match event {
-            Event::Tty(TtyEvent::Input(bytes)) => {
-                let tokens = self.keys.read(&bytes, Instant::now(), &self.relay);
-                self.tokens(tokens)
+            Event::Tty(event) => {
+                let handled = self.tty_event(event);
+                self.tty.output().event_taken();
+                handled
             }
-            // zmx detaches at the end of its input
-            Event::Tty(TtyEvent::InputEnd) => Err(self.detach()),
             Event::OutputFailed(error) => Err(self.output_failed(&error)),
-            Event::Tty(TtyEvent::Resize) => {
-                let size = self.tty.size();
-                if let Some(writer) = &self.writer {
-                    let _ = writer.resize(size.grid);
-                }
-                let mut fx = Effects::default();
-                self.relay.resize(size.grid, size.pixels, Instant::now(), &mut fx);
-                self.emit(fx)
-            }
             Event::Server {
                 connection,
                 bytes,
@@ -740,6 +727,26 @@ impl<'a> Loop<'a> {
                 };
                 self.budget.give(bytes);
                 result
+            }
+        }
+    }
+
+    fn tty_event(&mut self, event: TtyEvent) -> Result<(), Outcome> {
+        match event {
+            TtyEvent::Input(bytes) => {
+                let tokens = self.keys.read(&bytes, Instant::now(), &self.relay);
+                self.tokens(tokens)
+            }
+            // zmx detaches at the end of its input
+            TtyEvent::InputEnd => Err(self.detach()),
+            TtyEvent::Resize => {
+                let size = self.tty.size();
+                if let Some(writer) = &self.writer {
+                    let _ = writer.resize(size.grid);
+                }
+                let mut fx = Effects::default();
+                self.relay.resize(size.grid, size.pixels, Instant::now(), &mut fx);
+                self.emit(fx)
             }
         }
     }
@@ -995,6 +1002,30 @@ impl Keys {
 fn due(relay: &mut Relay, keys: &mut Keys, now: Instant, fx: &mut Effects) -> Vec<Token> {
     relay.tick(now, fx);
     keys.due(now, relay)
+}
+
+/// A sender of the outer terminal's events that passes each to `events` on a thread of its own, marked due on `output`
+/// first: a write that waits on a full output queue returns, so the loop reads the detach key whatever the terminal
+/// did not take ([`Output::event_due`]).
+///
+/// # Errors
+///
+/// The thread could not be started.
+fn forward_tty_events(output: &Output, events: &Sender<Event>) -> std::io::Result<Sender<TtyEvent>> {
+    let (sender, tty_events) = mpsc::channel();
+    let (output, events) = (output.clone(), events.clone());
+    thread::Builder::new()
+        .name("attach-tty-events".to_owned())
+        .spawn(move || {
+            for event in tty_events {
+                output.event_due();
+                if events.send(Event::Tty(event)).is_err() {
+                    output.event_taken();
+                    return;
+                }
+            }
+        })
+        .map(|_| sender)
 }
 
 /// What a connection's reader shares with the loop ([`spawn_reader`]).
