@@ -37,7 +37,7 @@ internal enum PaneCovers {
                         follows.
                         """
                 ),
-                action: RowAction(String(localized: "Take control"), perform: onTakeLead),
+                action: onTap,
                 onTap: onTap
             )
 
@@ -53,7 +53,8 @@ internal enum PaneCovers {
             Cover(
                 systemImage: nil,
                 title: String(localized: "Taking control"),
-                message: String(localized: "Reading this pane from \(machine).")
+                message: String(localized: "Reading this pane from \(machine)."),
+                onTap: onTap
             )
 
         case .ended, .reconnecting:
@@ -64,7 +65,8 @@ internal enum PaneCovers {
                 systemImage: "stop.circle",
                 title: String(localized: "The program exited"),
                 message: exited(code: code, signal: signal),
-                action: RowAction(String(localized: "Detach"), perform: onDetach)
+                action: RowAction(String(localized: "Detach"), perform: onDetach),
+                onTap: onTap
             )
 
         case .failed(let reason):
@@ -72,7 +74,8 @@ internal enum PaneCovers {
                 systemImage: "exclamationmark.triangle",
                 title: String(localized: "Can't show this pane"),
                 message: reason,
-                action: RowAction(String(localized: "Retry"), perform: onRetry)
+                action: RowAction(String(localized: "Retry"), perform: onRetry),
+                onTap: onTap
             )
         }
     }

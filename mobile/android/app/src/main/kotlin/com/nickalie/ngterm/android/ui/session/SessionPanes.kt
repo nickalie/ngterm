@@ -274,8 +274,8 @@ private data class TerminalLook(
 /** The core's words for a pane its session's listing doesn't have (crates/ngterm-mobile, pane.rs's `UNKNOWN_PANE`). */
 internal const val UNKNOWN_PANE = "the session has no such pane"
 
-// a failure a fresh listing may cure: the session or the pane is missing from the machine's last listing
 private fun Connections.isAttached(key: SessionKey) = key.sessionId in attached.value[key.machineId].orEmpty()
 
+// a failure a fresh listing may cure: the session or the pane is missing from the machine's last listing
 private fun MobileException.unlisted() =
     this is MobileException.NotListed || (this is MobileException.Remote && reason == UNKNOWN_PANE)
