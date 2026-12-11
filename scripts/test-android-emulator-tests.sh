@@ -104,6 +104,13 @@ check "a failing command's status is kept" '[[ "$status" == 3 ]]'
 check "the emulator stops after a failing command" 'reader_done "$port" 5'
 
 start_emulator "$port" ignore
+# A decoy: its stdout is a file whose name holds a newline, then a line that names the pipe and a bystander's fd.
+sleep 600 &
+echo "$!" >"$work/bystander.pid"
+decoy="$work/x"$'\n'"$(readlink "/proc/$(cat "$work/emulator-$port.pid")/fd/1") /proc/$(cat "$work/bystander.pid")/fd"
+mkdir -p "$decoy"
+sleep 600 >"$decoy/1" &
+echo "$!" >"$work/decoy.pid"
 started=$SECONDS
 status="$(EMULATOR_STOP_TIMEOUT=2 run "$port" bash -c 'exit 5')"
 check "a failing command's status is kept when the emulator hangs" '[[ "$status" == 5 ]]'
@@ -112,6 +119,7 @@ check "the pipe reaches EOF after a hung emulator" 'reader_done "$port" 5'
 check "the detached holder of the pipe is killed" '! alive "holder-$port"'
 warning="::warning::the emulator on port $port did not stop 2 s after emu kill"
 check "a hung emulator logs a warning" 'grep -qF "$warning" "$work/log"'
+check "a file name that spells the pipe makes no holder" 'alive bystander && ! grep -q " $(cat "$work/bystander.pid")(" "$work/log"'
 
 start_emulator "$port" ignore
 status="$(EMULATOR_STOP_TIMEOUT=1 run "$port" true)"
