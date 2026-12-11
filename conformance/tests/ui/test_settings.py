@@ -459,6 +459,23 @@ def test_status_shape_picker_offers_the_checkmark(seeded, ui_for, adapter):
     wait_until(lambda: "completedStatusShape" not in _settings(seeded))
 
 
+# How long a wheel turn gets to move the tab before it counts as dropped.
+WHEEL_MOVES = 1.0
+
+
+def _turn_until(ui, ticks, moved):
+    """Turn the wheel where the pointer rests until `moved` holds, again after each turn that moved nothing in
+    WHEEL_MOVES: the reference can drop ticks sent right after a tab switch (reference-macos 48772914879: five ticks
+    0.45 s after the Appearance click left the tab still for 10 s)."""
+
+    def turned():
+        ui.wheel(ticks)
+        return wait_until(moved, timeout=WHEEL_MOVES)
+
+    turned.__qualname__ = f"{ticks} wheel ticks moving the tab"
+    wait_until(turned, timeout=ui.timeout)
+
+
 @pytest.mark.covers("ui:settings-font-family", "ui:settings-inactive-pane-mute")
 def test_the_wheel_scrolls_a_settings_tab(seeded, ui_for):
     """Wheel ticks over the Appearance tab's rows move them up, and ticks back move them to where they were."""
@@ -467,12 +484,13 @@ def test_the_wheel_scrolls_a_settings_tab(seeded, ui_for):
     first = ui.find("settings-font-family", role="popup")
     ui.find("settings-inactive-pane-mute", role="slider")
     top = ui.frame(first)[1]
+    ui.move(first)
+    # The ticks back go where the first ones went: the tab's lower rows can be below the screen (reference-macos's
+    # 768 px screen puts the slider at y 832).
     try:
-        ui.scroll(first, 5)
-        wait_until(lambda: ui.frame("settings-font-family")[1] < top - 1, timeout=ui.timeout)
+        _turn_until(ui, 5, lambda: ui.frame("settings-font-family")[1] < top - 1)
     finally:
-        ui.scroll("settings-inactive-pane-mute", -30)
-    wait_until(lambda: abs(ui.frame("settings-font-family")[1] - top) <= 1, timeout=ui.timeout)
+        _turn_until(ui, -30, lambda: abs(ui.frame("settings-font-family")[1] - top) <= 1)
 
 
 @pytest.mark.since("0.43.0")
