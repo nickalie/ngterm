@@ -413,10 +413,11 @@ mod wayland {
 #[cfg(target_os = "linux")]
 mod x11 {
     use std::os::fd::AsRawFd;
-    use std::time::Duration;
+    use std::time::{Duration, Instant};
 
     use x11rb::connection::Connection as _;
     use x11rb::protocol::xproto::ConnectionExt as _;
+    use x11rb::rust_connection::{RustConnection, Stream};
 
     use super::Failure;
 
@@ -424,6 +425,11 @@ mod x11 {
     /// the one GPUI runs on, when `None`).
     pub(super) fn ring_on(display: Option<&str>) -> Result<(), Failure> {
         let (conn, _) = x11rb::connect(display)?;
+        ring_over(&conn)
+    }
+
+    /// Rings the bell over `conn` and waits at most [`REPLY_WAIT`] for the server to dispatch it.
+    pub(super) fn ring_over<S: Stream + AsRawFd>(conn: &RustConnection<S>) -> Result<(), Failure> {
         conn.bell(0)?;
         // the server drops a closing client's unread requests: the Bell is dispatched once a later reply arrives
         let _focus = conn.get_input_focus()?;
@@ -435,17 +441,19 @@ mod x11 {
     }
 
     /// The longest the ring waits for the X server's reply.
-    const REPLY_WAIT: Duration = Duration::from_millis(500);
+    pub(super) const REPLY_WAIT: Duration = Duration::from_millis(500);
 
     /// Whether `stream` has data to read within `wait`.
-    pub(super) fn readable(stream: &impl AsRawFd, wait: Duration) -> std::io::Result<bool> {
+    fn readable(stream: &impl AsRawFd, wait: Duration) -> std::io::Result<bool> {
         let mut fd = libc::pollfd {
             fd: stream.as_raw_fd(),
             events: libc::POLLIN,
             revents: 0,
         };
-        let timeout = libc::c_int::try_from(wait.as_millis()).unwrap_or(libc::c_int::MAX);
+        let deadline = Instant::now() + wait;
         loop {
+            let left = deadline.saturating_duration_since(Instant::now());
+            let timeout = libc::c_int::try_from(left.as_micros().div_ceil(1000)).unwrap_or(libc::c_int::MAX);
             // SAFETY: one valid pollfd for the duration of the call.
             match unsafe { libc::poll(&raw mut fd, 1, timeout) } {
                 -1 if std::io::Error::last_os_error().kind() == std::io::ErrorKind::Interrupted => {}
@@ -721,20 +729,26 @@ mod tests {
 
     #[test]
     #[cfg(target_os = "linux")]
-    fn the_ring_waits_for_a_reply_no_longer_than_its_bound() {
-        use std::io::Write as _;
+    fn the_ring_gives_up_on_a_silent_x_server_after_its_bound() {
+        use x11rb::protocol::xproto::Setup;
+        use x11rb::rust_connection::{DefaultStream, RustConnection};
 
-        let (ring_end, mut server_end) = std::os::unix::net::UnixStream::pair().unwrap();
+        let (ring_end, _silent_server) = std::os::unix::net::UnixStream::pair().unwrap();
+        let (stream, _) = DefaultStream::from_unix_stream(ring_end).unwrap();
+        let setup = Setup {
+            resource_id_mask: 0x001f_ffff,
+            ..Setup::default()
+        };
+        let conn = RustConnection::for_connected_stream(stream, setup).unwrap();
+
         let started = Instant::now();
+        let rung = x11::ring_over(&conn);
+        let waited = started.elapsed();
+        assert!(rung.is_err(), "no reply is a failed ring");
+        assert!(waited >= x11::REPLY_WAIT, "waited {waited:?} for the reply");
         assert!(
-            !x11::readable(&ring_end, Duration::from_millis(50)).unwrap(),
-            "a silent server"
-        );
-        assert!(started.elapsed() < Duration::from_secs(5), "the wait is bounded");
-        server_end.write_all(b"reply").unwrap();
-        assert!(
-            x11::readable(&ring_end, Duration::from_secs(5)).unwrap(),
-            "an answering server"
+            waited < Duration::from_secs(2),
+            "waited {waited:?}: too long a block of the main thread"
         );
     }
 
@@ -761,6 +775,8 @@ mod tests {
         use std::process::{Command, Stdio};
 
         let spawned = Command::new("Xvfb")
+            .env_clear()
+            .envs(std::env::var_os("PATH").map(|path| ("PATH", path)))
             .args(["-displayfd", "1", "-nolisten", "tcp", "-screen", "0", "64x64x24"])
             .stdin(Stdio::null())
             .stdout(Stdio::piped())
