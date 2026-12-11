@@ -468,7 +468,9 @@ def test_session_wait_exits_2_when_the_session_closes(cli, ctl):
 @pytest.mark.upstream_bug(
     "session-wait-reports-a-timeout-twice",
     reason="agtermctl's watchdog and its wait's .timedOut both print `timed out` when the deadline passes in the "
-    "wait: Session+Wait.swift run() cancels the watchdog only in a defer, after the second print",
+    "wait: Session+Wait.swift run() cancels the watchdog only in a defer, after the second print. It is a race, so "
+    "most runs xpass: the watchdog must fire between the wait's deadline check and that cancel (seen in run "
+    "48801835108 on v0.45.0)",
 )
 def test_session_wait_times_out_with_124(cli, ctl):
     sid = _new_session(ctl)
