@@ -66,21 +66,66 @@ internal struct SessionModelTests {
         #expect(spots[1].cover == .attaching, "not shown yet")
     }
 
-    @Test("a session ended on its machine is gone, by the name it was last shown with; one detached closes")
+    @Test("a pane whose session is gone shows the ended panel and stays; a session the listing drops is gone")
     internal func goneAndClosed() async throws {
         defer { world.remove() }
         try await world.attach()
         await world.stream(SessionWorld.split("vertical"))
+        await world.show("P1")
         let model = model()
-        #expect(model.state != nil)
-        await world.emit(.paneEnded(pane: SessionWorld.pane("P1"), end: .gone))
-        #expect(model.state == .gone(name: "api", machine: "build-01"))
+        await world.emit(
+            .paneEnded(pane: SessionWorld.pane("P1"), end: .gone),
+            .paneNotice(pane: SessionWorld.pane("P1"), notice: .ended)
+        )
+        guard case .live(let session, _) = model.state else {
+            Issue.record("the view stays on the pane's last screen: \(String(describing: model.state))")
+            return
+        }
+        #expect(model.spots(of: session)[0].cover == .ended)
 
         world.graph.connections.detach(machineId: "m1", sessionId: "s1")
         world.core.sessions["m1"] = []
         _ = try await world.core.listSessions(machineId: "m1")
         await world.test.settled()
         #expect(model.state == .gone(name: "api", machine: "build-01"), "the listing has dropped it")
+    }
+
+    @Test("a session its machine removed for good closes with no word: no exited cover, detached, listed again")
+    internal func endedClosesSilently() async throws {
+        defer { world.remove() }
+        try await world.attach()
+        await world.stream(SessionWorld.split("vertical"))
+        await world.show("P1")
+        let model = model()
+        // a session closed on its origin: its pane's program exits 1, then the stream says ended
+        await world.emit(.paneEnded(pane: SessionWorld.pane("P1"), end: .exited(code: 1, signal: nil)))
+        world.core.sessions["m1"] = []
+        await world.emit(
+            .sessionConnection(machineId: "m1", sessionId: "s1", state: .failed(reason: "the session ended")),
+            .sessionEnded(machineId: "m1", sessionId: "s1")
+        )
+        await world.test.settled()
+        #expect(model.state == nil, "the view closes, with no gone screen")
+        #expect(world.graph.live.ended.contains(SessionWorld.key))
+        #expect(world.core.calls.contains(FakeCall("detachSession", ["m1", "s1"])))
+        #expect(world.graph.connections.attached["m1"] == nil)
+        #expect(world.graph.attachedSessions.session(SessionWorld.key) == nil)
+        await Wait.until { world.graph.connections.trees["m1"]?.isEmpty == true }
+        #expect(world.graph.connections.trees["m1"]?.isEmpty == true, "its machine is listed again")
+    }
+
+    @Test("a tap on a waiting pane asks the core to try it again now")
+    internal func retryNow() async throws {
+        defer { world.remove() }
+        try await world.attach()
+        await world.stream(SessionWorld.split("vertical"))
+        let model = model()
+        guard case .live(let session, _) = model.state else {
+            Issue.record("not live")
+            return
+        }
+        model.retryNow(model.spots(of: session)[1])
+        #expect(world.core.calls.contains(FakeCall("retryPane", ["m1", "s1", "P2"])))
     }
 
     @Test("a session detached while its machine still lists it closes")

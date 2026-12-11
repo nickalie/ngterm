@@ -97,6 +97,7 @@ internal struct LiveMobileCoreCallsTests {
         try core.answerPick(machineId: "m1", sessionId: "s1", pickId: "p1", reply: .cancelled)
         try core.hidePane(machineId: "m1", sessionId: "s1", paneId: Self.paneId)
         try core.takeLead(machineId: "m1", sessionId: "s1", paneId: Self.paneId)
+        try core.retryPane(machineId: "m1", sessionId: "s1", paneId: Self.paneId)
         try core.answerClipboardRead(
             machineId: "m1",
             sessionId: "s1",

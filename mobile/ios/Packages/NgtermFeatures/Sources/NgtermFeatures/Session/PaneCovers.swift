@@ -2,17 +2,20 @@ import NgtermDesign
 
 /// The veils over a pane that can't be used as it is (mobile/android's `LeadCover`).
 ///
-/// Each has the action that fixes it: **Take control** for a follower, Detach for a program that exited, Retry for a
-/// pane that could not be shown. Reconnecting is no veil: it is the ``ReconnectingStrip``.
+/// Each has the action that fixes it: **Take control** for a follower (a tap anywhere on it too), Detach for a program
+/// that exited, Retry for a pane that could not be shown; a tap on a waiting pane's cover tries it again now. The
+/// panels (reconnecting, ended) are no veils: they are the ``PaneNoticePanel``.
 internal enum PaneCovers {
-    /// The veil for `cover` over a pane on `machine`; `nil` for reconnecting, which veils nothing.
+    /// The veil for `cover` over a pane on `machine`; `nil` for the panels, which veil nothing. `onRetryNow` tries a
+    /// waiting pane again at once.
     @MainActor
     internal static func veil(
         _ cover: PaneCover,
         machine: String,
         onTakeLead: @escaping @MainActor () -> Void,
         onDetach: @escaping @MainActor () -> Void,
-        onRetry: @escaping @MainActor () -> Void
+        onRetry: @escaping @MainActor () -> Void,
+        onRetryNow: @escaping @MainActor () -> Void
     ) -> Cover? {
         switch cover {
         case .follower:
@@ -25,17 +28,27 @@ internal enum PaneCovers {
                         follows.
                         """
                 ),
-                action: RowAction(String(localized: "Take control"), perform: onTakeLead)
+                action: RowAction(String(localized: "Take control"), perform: onTakeLead),
+                onTap: onTakeLead
             )
 
         case .attaching:
             Cover(
                 systemImage: nil,
                 title: String(localized: "Attaching"),
-                message: String(localized: "Reading this pane from \(machine).")
+                message: String(localized: "Reading this pane from \(machine)."),
+                onTap: onRetryNow
             )
 
-        case .reconnecting:
+        case .taking:
+            Cover(
+                systemImage: nil,
+                title: String(localized: "Taking control"),
+                message: String(localized: "Reading this pane from \(machine)."),
+                onTap: onRetryNow
+            )
+
+        case .ended, .reconnecting:
             nil
 
         case .exited(let code, let signal):

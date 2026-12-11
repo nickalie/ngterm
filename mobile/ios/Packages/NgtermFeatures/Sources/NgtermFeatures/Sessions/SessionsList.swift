@@ -1,7 +1,8 @@
 import SwiftUI
 
 /// A machine's sessions as a list: the banners (the device is offline, the last refresh failed), the families with a
-/// session this app has attached under "Attached", then the others under "On build-01", companions under their
+/// session this app has attached under "Attached", then the top-level sessions (in no workspace) under "Top-level
+/// sessions", then the others under "On build-01", companions under their
 /// parents, and under the last group a `note` when the machine's app, or its sessions' beside ngterm's, lacks features
 /// (agterm).
 ///
@@ -12,6 +13,7 @@ import SwiftUI
 internal struct SessionsList: View {
     internal let machine: String
     internal let attached: [SessionLine]
+    internal var topLevel: [SessionLine] = []
     internal let others: [SessionLine]
     internal let banners: SessionsBanners
     internal var note: String?
@@ -35,7 +37,8 @@ internal struct SessionsList: View {
                         .listRowBackground(Color.clear)
                 }
             }
-            group(String(localized: "Attached"), attached, note: others.isEmpty ? note : nil)
+            group(String(localized: "Attached"), attached, note: topLevel.isEmpty && others.isEmpty ? note : nil)
+            group(String(localized: "Top-level sessions"), topLevel, note: others.isEmpty ? note : nil)
             group(String(localized: "On \(machine)"), others, note: note)
         }
         .listStyle(.insetGrouped)

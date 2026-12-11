@@ -11,13 +11,16 @@ import Observation
 /// core answers writes to the selection or primary clipboard, which iOS has none of). A detached session's state is let
 /// go, and the attached set is written to the ``AttachedStore`` on every change, for a background refresh
 /// that starts with nothing attached. A stream that fails before the session was ever shown has the machine listed
-/// again, so a session ended elsewhere since its listing leaves.
+/// again, so a session ended elsewhere since its listing leaves. A session its machine removed for good (the stream's
+/// `ended`) goes into ``ended`` and is detached at once, with its machine listed again: the app closes it silently.
 @preconcurrency
 @MainActor
 @Observable
 public final class LiveSessions {
     /// Each attached session's live state, by key; one with no event yet is missing.
     public private(set) var sessions: [SessionKey: LiveSession] = [:]
+    /// The sessions their machine removed for good while attached here: their views close with no word.
+    public private(set) var ended: Set<SessionKey> = []
     @ObservationIgnored private let connections: Connections
     @ObservationIgnored private let store: AttachedStore
     @ObservationIgnored private let clipboard: any TerminalClipboard
@@ -79,6 +82,9 @@ public final class LiveSessions {
         case .hud(let machineId, let sessionId, let hud):
             change(SessionKey(machineId: machineId, sessionId: sessionId)) { $0.hud = hud }
 
+        case .sessionEnded(let machineId, let sessionId):
+            sessionEnded(SessionKey(machineId: machineId, sessionId: sessionId))
+
         default:
             receivePane(event)
         }
@@ -109,6 +115,9 @@ public final class LiveSessions {
                 live.isCovered = false
             }
 
+        case .paneNotice(let pane, let notice):
+            change(pane) { $0.notice = notice }
+
         case .clipboardWrite(let pane, let writeId, let contents):
             let status = clipboard.write(contents)
             // a core that has stopped leaves no program waiting
@@ -127,6 +136,15 @@ public final class LiveSessions {
 
         default:
             break
+        }
+    }
+
+    // ended on its machine: the session is let go here too, and a listing drops it from the machine's list
+    private func sessionEnded(_ key: SessionKey) {
+        ended.insert(key)
+        connections.detach(machineId: key.machineId, sessionId: key.sessionId)
+        Task {
+            await connections.listSessions(machineId: key.machineId)
         }
     }
 

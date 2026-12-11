@@ -119,7 +119,7 @@ internal struct AgtermBesideNgtermTests {
         let state = try #require(SessionsModel(graph: test.graph, machineId: "m1", windows: SessionWindows()).state)
         #expect(state.sessionPeers.mapValues(\.kind) == ["s2": .agterm])
         #expect(state.peerNote?.contains("the agent chat view") == true)
-        guard case .sessions(let attached, _, _) = SessionsBody(state) else {
+        guard case .sessions(let attached, _, _, _) = SessionsBody(state) else {
             Issue.record("no sessions listed")
             return
         }
@@ -135,7 +135,7 @@ internal struct AgtermBesideNgtermTests {
         try await world.attach([], of: ["s1", "s2"], peer: .agterm)
         let state = try #require(SessionsModel(graph: test.graph, machineId: "m1", windows: SessionWindows()).state)
         #expect(state.peer?.kind == .agterm)
-        guard case .sessions(_, let others, _) = SessionsBody(state) else {
+        guard case .sessions(_, _, let others, _) = SessionsBody(state) else {
             Issue.record("no sessions listed")
             return
         }

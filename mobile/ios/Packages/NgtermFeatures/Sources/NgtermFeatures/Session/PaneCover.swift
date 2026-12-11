@@ -2,32 +2,56 @@
 public enum PaneCover: Equatable, Sendable {
     /// No screen yet: showing, or attaching again.
     case attaching
+    /// Its session ended on its machine: the last screen stays under the ended panel.
+    case ended
     /// The program exited with `code` or by `signal`: the session ended there.
     case exited(code: UInt32?, signal: String?)
     /// The pane could not be shown, for `reason` (the core's words).
     case failed(reason: String)
     /// Another client leads: its grid and keys are the other device's.
     case follower
-    /// The link dropped; the core attaches it again on its own. The last screen stays readable.
-    case reconnecting
+    /// The link dropped, for `reason` (the transport's words, when known); the core attaches it again on its own. The
+    /// last screen stays readable.
+    case reconnecting(reason: String?)
+    /// This device takes the lead: the pane attaches again claiming it.
+    case taking
 
-    /// Whether it veils the pane from VoiceOver: all but ``reconnecting``, whose last screen stays readable.
+    /// Whether it veils the pane from VoiceOver: all but the panels (``reconnecting(reason:)``, ``ended``), whose last
+    /// screen stays readable.
     public var veils: Bool {
-        self != .reconnecting
+        !isPanel
     }
 
-    /// What covers a pane: its show's `failure`, no terminal yet (`hasTerminal` false), its attach's end, or its
-    /// role's cover (attaching while this device is taking its lead, `isTaking`); `nil` when it is the user's to use.
+    /// Whether it is a panel along the pane's bottom over a light scrim rather than a veil.
+    public var isPanel: Bool {
+        switch self {
+        case .ended, .reconnecting:
+            true
+
+        case .attaching, .exited, .failed, .follower, .taking:
+            false
+        }
+    }
+
+    /// What covers a pane: its show's `failure`, its session's end, no terminal yet (`hasTerminal` false), its attach's
+    /// end or its panel, or its role's cover (attaching while this device is taking its lead, `isTaking`); `nil` when
+    /// it is the user's to use.
     public static func of(_ live: PaneLive?, hasTerminal: Bool, failure: String?, isTaking: Bool = false) -> Self? {
         if let failure {
             return .failed(reason: failure)
         }
+        if live?.notice == .ended || live?.end == .gone {
+            return .ended
+        }
         guard hasTerminal else {
             return .attaching
         }
+        if case .reconnecting(let reason) = live?.notice {
+            return .reconnecting(reason: reason)
+        }
         switch live?.end {
-        case .lost:
-            return .reconnecting
+        case .lost(let reason):
+            return .reconnecting(reason: reason)
 
         case .exited(let code, let signal):
             return .exited(code: code, signal: signal)
@@ -38,6 +62,9 @@ public enum PaneCover: Equatable, Sendable {
         guard live?.isCovered == true else {
             return nil
         }
-        return live?.role == .follower && !isTaking ? .follower : .attaching
+        if isTaking {
+            return .taking
+        }
+        return live?.role == .follower ? .follower : .attaching
     }
 }

@@ -27,6 +27,19 @@ internal struct AttachedSessionsTests {
         #expect(attached.lastSeen(SessionWorld.key)?.name == "api")
     }
 
+    @Test("the top-level sessions' families come first in every list, each part in the listing's order")
+    internal func topLevelFirst() {
+        let listed = [
+            fakeSession(id: "w1"),
+            fakeSession(id: "t1", topLevel: true),
+            fakeSession(id: "w2"),
+            fakeSession(id: "t2", topLevel: true),
+            fakeSession(id: "t1c", parent: "t1", topLevel: true),
+            fakeSession(id: "w1c", parent: "w1"),
+        ]
+        #expect(SessionFamilies.of(listed).map { $0.map(\.id) } == [["t1", "t1c"], ["t2"], ["w1", "w1c"], ["w2"]])
+    }
+
     @Test("companions follow their parent, nested only under an attached one, named as it is shown")
     internal func families() async throws {
         defer { world.remove() }
@@ -113,14 +126,28 @@ internal struct AttachedSessionsTests {
         #expect(PaneCover.of(leader, hasTerminal: true, failure: nil) == nil)
         #expect(PaneCover.of(leader, hasTerminal: true, failure: "busy") == .failed(reason: "busy"))
         #expect(PaneCover.of(nil, hasTerminal: false, failure: nil) == .attaching)
-        #expect(PaneCover.of(PaneLive(end: .lost(reason: "eof")), hasTerminal: true, failure: nil) == .reconnecting)
+        let lost = PaneLive(end: .lost(reason: "eof"))
+        #expect(PaneCover.of(lost, hasTerminal: true, failure: nil) == .reconnecting(reason: "eof"))
         let exited = PaneLive(end: .exited(code: 2, signal: nil))
         #expect(PaneCover.of(exited, hasTerminal: true, failure: nil) == .exited(code: 2, signal: nil))
         let follower = PaneLive(role: .follower, isCovered: true)
         #expect(PaneCover.of(follower, hasTerminal: true, failure: nil) == .follower)
         #expect(PaneCover.of(PaneLive(isCovered: true), hasTerminal: true, failure: nil) == .attaching)
+        #expect(PaneCover.of(follower, hasTerminal: true, failure: nil, isTaking: true) == .taking)
         #expect(PaneCover.follower.veils)
-        #expect(!PaneCover.reconnecting.veils)
+        #expect(!PaneCover.reconnecting(reason: nil).veils)
+        #expect(!PaneCover.ended.veils)
+    }
+
+    @Test("a pane's panel: the reconnecting notice with its reason, its session ended, over its last screen")
+    internal func panels() {
+        let notice = PaneLive(end: .lost(reason: "eof"), notice: .reconnecting(reason: "Connection reset"))
+        #expect(PaneCover.of(notice, hasTerminal: true, failure: nil) == .reconnecting(reason: "Connection reset"))
+        let waiting = PaneLive(isCovered: true, notice: .reconnecting(reason: "timed out"))
+        #expect(PaneCover.of(waiting, hasTerminal: true, failure: nil) == .reconnecting(reason: "timed out"))
+        #expect(PaneCover.of(PaneLive(notice: .ended), hasTerminal: true, failure: nil) == .ended)
+        #expect(PaneCover.of(PaneLive(end: .gone), hasTerminal: false, failure: nil) == .ended)
+        #expect(PaneCover.of(PaneLive(end: .gone), hasTerminal: true, failure: "busy") == .failed(reason: "busy"))
     }
 
     @Test("the screen stays awake while any session view asks, and sleeps again once none does")

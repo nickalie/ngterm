@@ -2,13 +2,14 @@ import SwiftUI
 
 /// A veil over a pane that can't be used as it is: another device drives it, it is attaching, its program ended.
 ///
-/// Its glyph (a spinner for none), title, what it means, and the action that fixes it. It takes every touch, and
-/// `covered(by:)` hides the pane under it from VoiceOver.
+/// Its glyph (a spinner for none), title, what it means, and the action that fixes it. It takes every touch (a tap
+/// anywhere on it runs `onTap`, when it has one), and `covered(by:)` hides the pane under it from VoiceOver.
 public struct Cover: View {
     private let systemImage: String?
     private let title: String
     private let message: String
     private let action: RowAction?
+    private let onTap: (@MainActor () -> Void)?
 
     /// The body of the view.
     public var body: some View {
@@ -18,6 +19,7 @@ public struct Cover: View {
                 .contentShape(Rectangle())
                 .onTapGesture {
                     // the veil takes the touch, so nothing reaches the pane under it
+                    onTap?()
                 }
                 .accessibilityHidden(true)
             VStack(spacing: Spacing.medium) {
@@ -26,18 +28,23 @@ public struct Cover: View {
                         .font(.largeTitle)
                         .foregroundStyle(.secondary)
                         .accessibilityHidden(true)
+                        // a tap on its words reaches the veil under them; the action's button takes its own
+                        .allowsHitTesting(false)
                 } else {
                     ProgressView()
                         .controlSize(.large)
+                        .allowsHitTesting(false)
                 }
                 Text(title)
                     .font(Typography.coverTitle)
                     .multilineTextAlignment(.center)
                     .accessibilityAddTraits(.isHeader)
+                    .allowsHitTesting(false)
                 Text(message)
                     .font(Typography.note)
                     .foregroundStyle(Palette.secondaryText.color)
                     .multilineTextAlignment(.center)
+                    .allowsHitTesting(false)
                 if let action {
                     Button(action.title, action: action.perform)
                         .prominentAction()
@@ -49,11 +56,20 @@ public struct Cover: View {
         }
     }
 
-    /// A cover with `systemImage` (a spinner for `nil`), `title`, `message` and its `action`.
-    public init(systemImage: String?, title: String, message: String, action: RowAction? = nil) {
+    /// A cover with `systemImage` (a spinner for `nil`), `title`, `message`, its `action`, and what a tap anywhere on
+    /// it does (`onTap`).
+    @preconcurrency
+    public init(
+        systemImage: String?,
+        title: String,
+        message: String,
+        action: RowAction? = nil,
+        onTap: (@MainActor () -> Void)? = nil
+    ) {
         self.systemImage = systemImage
         self.title = title
         self.message = message
         self.action = action
+        self.onTap = onTap
     }
 }

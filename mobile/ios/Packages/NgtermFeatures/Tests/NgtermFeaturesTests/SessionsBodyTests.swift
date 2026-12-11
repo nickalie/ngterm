@@ -36,7 +36,7 @@ internal struct SessionsBodyTests {
 
     // the list's two groups, when the body is a list
     private func lines(_ body: SessionsBody) -> (attached: [SessionLine], others: [SessionLine])? {
-        guard case .sessions(let attached, let others, _) = body else {
+        guard case .sessions(let attached, _, let others, _) = body else {
             return nil
         }
         return (attached, others)
@@ -67,7 +67,7 @@ internal struct SessionsBodyTests {
         #expect(body(listed: []) == .empty(failure: nil))
         // a failed refresh keeps the listing before it, and says so
         #expect(body(listed: [], failure: "no answer") == .empty(failure: "no answer"))
-        guard case .sessions(_, _, let failure) = body(listed: [fakeSession(id: "s1")], failure: "no answer") else {
+        guard case .sessions(_, _, _, let failure) = body(listed: [fakeSession(id: "s1")], failure: "no answer") else {
             Issue.record("not a list")
             return
         }
@@ -89,6 +89,32 @@ internal struct SessionsBodyTests {
         #expect(groups.others.map(\.companionOf) == [nil, "api", "gone"])
         #expect(groups.others.map(\.isEnding) == [true, false, false])
         #expect(groups.others.map(\.line) == ["/home/fake", "Companion of api", "Companion of gone"])
+    }
+
+    @Test("top-level sessions come first, under their own group when not attached, with their companions")
+    internal func topLevelFirst() {
+        let listed = [
+            fakeSession(id: "w1", name: "work"),
+            fakeSession(id: "t1", name: "top", topLevel: true),
+            fakeSession(id: "w2", name: "docs"),
+            fakeSession(id: "t2", name: "scratch", topLevel: true),
+            fakeSession(id: "t1c", name: "top review", parent: "t1", topLevel: true),
+        ]
+        guard case .sessions(let attached, let topLevel, let others, _) = body(listed: listed, attached: ["w2", "t2"])
+        else {
+            Issue.record("not a list")
+            return
+        }
+        #expect(attached.map(\.id) == ["t2", "w2"])
+        #expect(topLevel.map(\.id) == ["t1", "t1c"])
+        #expect(others.map(\.id) == ["w1"])
+        // a machine with only top-level sessions has no other group
+        guard case .sessions(_, let alone, let none, _) = body(listed: [fakeSession(id: "t1", topLevel: true)]) else {
+            Issue.record("not a list")
+            return
+        }
+        #expect(alone.map(\.id) == ["t1"])
+        #expect(none.isEmpty)
     }
 
     @Test("companions sit under their parent in the core's order, and go with their family")

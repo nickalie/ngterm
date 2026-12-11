@@ -206,6 +206,17 @@
             }
         }
 
+        /// Records the call, then delivers what ``retryEvents`` holds for the pane.
+        public func retryPane(machineId: String, sessionId: String, paneId: String) throws {
+            try record("retryPane", [machineId, sessionId, paneId])
+            let pane = PaneRef(machineId: machineId, sessionId: sessionId, paneId: paneId)
+            state.withLock { state in
+                for event in state.retryEvents[pane] ?? [] {
+                    emit(event, in: &state)
+                }
+            }
+        }
+
         /// Records the call, then delivers what ``answerEvents`` says the answer makes the origin tell.
         public func answerAsk(machineId: String, sessionId: String, askId: String, reply: AskReply) throws {
             try record("answerAsk", [machineId, sessionId, askId, reply])

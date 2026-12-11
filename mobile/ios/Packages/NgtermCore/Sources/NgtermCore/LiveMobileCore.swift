@@ -140,6 +140,11 @@ public final class LiveMobileCore: MobileCoreClient {
         try core.takeLead(machineId: machineId, sessionId: sessionId, paneId: paneId)
     }
 
+    /// Tries a waiting pane again now (api.rs's `retry_pane`).
+    public func retryPane(machineId: String, sessionId: String, paneId: String) throws {
+        try core.retryPane(machineId: machineId, sessionId: sessionId, paneId: paneId)
+    }
+
     /// Answers a shown pane's clipboard read (api.rs's `answer_clipboard_read`).
     public func answerClipboardRead(
         machineId: String,

@@ -130,6 +130,18 @@ internal struct SessionsSnapshotTests {
         await ending?.value
     }
 
+    @Test("the top-level sessions first, under their own group before the machine's", arguments: ScreenVariant.allCases)
+    internal func topLevel(variant: ScreenVariant) throws {
+        defer { test.remove() }
+        var top = fakeSession(id: "t1", name: "scratchpad", topLevel: true)
+        top.status = "active"
+        let model = try listed(
+            [top, fakeSession(id: "t2", name: "notes", topLevel: true)] + Self.sessions,
+            attached: ["s3"]
+        )
+        ScreenSnapshot.check(screen(model), named: "top-level", variant: variant)
+    }
+
     @Test("an agterm machine's sessions: its badge and what it lacks", arguments: ScreenVariant.allCases)
     internal func agterm(variant: ScreenVariant) throws {
         defer { test.remove() }

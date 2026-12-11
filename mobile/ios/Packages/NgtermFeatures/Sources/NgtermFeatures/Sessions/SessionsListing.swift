@@ -22,6 +22,8 @@ internal struct SessionsListing {
 
     /// The sessions this app has attached, by family.
     internal let attached: [SessionLine]
+    /// The top-level sessions not attached (in no workspace), by family.
+    internal let topLevel: [SessionLine]
     /// The other sessions, by family.
     internal let others: [SessionLine]
     /// Why the last refresh failed, if it did, while the sessions show.
@@ -33,27 +35,35 @@ internal struct SessionsListing {
     internal init?(_ body: SessionsBody, isCreating: Bool) {
         switch body {
         case .reading:
-            self.init(attached: [], others: [], failure: nil, panel: .reading)
+            self.init(attached: [], topLevel: [], others: [], failure: nil, panel: .reading)
 
         case .listFailed, .missingCli:
-            self.init(attached: [], others: [], failure: nil, panel: .problem(body))
+            self.init(attached: [], topLevel: [], others: [], failure: nil, panel: .problem(body))
 
         case .empty(let failure):
-            self.init(attached: [], others: [], failure: nil, panel: isCreating ? .creating : .empty(failure: failure))
+            let shown: Panel = isCreating ? .creating : .empty(failure: failure)
+            self.init(attached: [], topLevel: [], others: [], failure: nil, panel: shown)
 
         case .noMatch(let query, let failure):
-            self.init(attached: [], others: [], failure: failure, panel: .noMatch(query: query))
+            self.init(attached: [], topLevel: [], others: [], failure: failure, panel: .noMatch(query: query))
 
-        case .sessions(let attached, let others, let failure):
-            self.init(attached: attached, others: others, failure: failure, panel: nil)
+        case .sessions(let attached, let topLevel, let others, let failure):
+            self.init(attached: attached, topLevel: topLevel, others: others, failure: failure, panel: nil)
 
         default:
             return nil
         }
     }
 
-    private init(attached: [SessionLine], others: [SessionLine], failure: String?, panel: Panel?) {
+    private init(
+        attached: [SessionLine],
+        topLevel: [SessionLine],
+        others: [SessionLine],
+        failure: String?,
+        panel: Panel?
+    ) {
         self.attached = attached
+        self.topLevel = topLevel
         self.others = others
         self.failure = failure
         self.panel = panel

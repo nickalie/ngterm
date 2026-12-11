@@ -61,8 +61,8 @@ internal final class SessionViewTests: XCTestCase {
 
     // the app on `work`'s session view, its first pane selected
     @MainActor
-    private func openSession() -> XCUIApplication {
-        let app = FakeApp.launch(withKey: true, arguments: ["-ngterm-fake-session"], for: self)
+    private func openSession(_ arguments: [String] = []) -> XCUIApplication {
+        let app = FakeApp.launch(withKey: true, arguments: ["-ngterm-fake-session"] + arguments, for: self)
         FakeApp.showMachines(in: app)
         FakeApp.expectRow("split", reads: "Connected", in: app)
         app.descendants(matching: .any)["machine-row-split"].firstMatch.tap()
@@ -238,6 +238,30 @@ internal final class SessionViewTests: XCTestCase {
         Self.moveSession(down, to: "N1 ready", in: app)
         Self.moveSession(down, to: "P1 ready", in: app)
         Self.moveSession(XCUIKeyboardKey.upArrow.rawValue, to: "N1 ready", in: app)
+    }
+
+    @MainActor
+    internal func testADroppedLinkShowsItsPanelAndATapOnItRetriesNow() {
+        let app = openSession(["-ngterm-fake-session-end"])
+        FakeApp.cue("pane-drop")
+        let panel = app.descendants(matching: .any)["remote-pane-notice"].firstMatch
+        FakeApp.expect(panel, "the reconnecting panel")
+        FakeApp.expect(FakeApp.element(containing: "Connection to split lost", in: app), "the panel's title")
+        FakeApp.expect(FakeApp.element(containing: "ssh: Connection reset by peer", in: app), "ssh's reason")
+        panel.tap()
+        FakeApp.expectGone(panel, "the panel, once the pane attached again")
+        FakeApp.expect(Self.screen(showing: "P1 ready", in: app), "the first pane's screen")
+    }
+
+    // the QA finding of Task 52: a session closed on its origin gives its pane an exit 1 before its stream's `ended`
+    @MainActor
+    internal func testASessionClosedOnItsOriginClosesItsViewWithNoWord() {
+        let app = openSession(["-ngterm-fake-session-end"])
+        FakeApp.cue("session-end")
+        FakeApp.expectGone(app.descendants(matching: .any)["session-title"].firstMatch, "the session view")
+        FakeApp.expect(FakeApp.element(containing: "No sessions on split", in: app), "the machine's empty list")
+        FakeApp.expectGone(FakeApp.element(containing: "The program exited", in: app), "an exited cover")
+        FakeApp.expectGone(FakeApp.element(containing: "work is gone", in: app), "the view on the session gone")
     }
 
     @MainActor

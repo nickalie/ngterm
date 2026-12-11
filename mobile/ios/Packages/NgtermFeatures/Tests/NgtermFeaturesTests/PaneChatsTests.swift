@@ -1,3 +1,4 @@
+import NgtermCore
 import NgtermCoreFakes
 import Testing
 
@@ -14,6 +15,36 @@ internal struct PaneChatsTests {
 
     private var chats: PaneChats {
         world.graph.chats
+    }
+
+    @Test("a split stays working in either pane the status lists, whichever pane it names")
+    internal func activePanes() {
+        func working(_ status: RemoteStatus, _ paneId: String) -> Bool {
+            var session = LiveSession()
+            session.status = status
+            return PaneChats.isWorking(session, paneId: paneId)
+        }
+        let both = RemoteStatus(
+            status: "active",
+            blink: false,
+            color: nil,
+            shape: nil,
+            pane: "P2",
+            changedAt: nil,
+            activePanes: ["P1", "P2"]
+        )
+        #expect(working(both, "P1"))
+        #expect(working(both, "P2"))
+        var right = both
+        right.activePanes = ["P2"]
+        #expect(!working(right, "P1"))
+        // an origin that lists no panes: the status's own pane works, or every pane when it names none
+        right.activePanes = []
+        #expect(!working(right, "P1") && working(right, "P2"))
+        right.pane = nil
+        #expect(working(right, "P1"))
+        right.status = "idle"
+        #expect(!working(right, "P1"))
     }
 
     @Test("a pane its origin announces an agent in shows as a chat, its chat open once shown; another has no switch")

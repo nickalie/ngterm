@@ -94,6 +94,13 @@ public final class SessionPanes {
         try? connections.core.takeLead(machineId: pane.machineId, sessionId: pane.sessionId, paneId: pane.paneId)
     }
 
+    /// Tries `pane` again now (a tap on its reconnecting panel or its waiting cover): it attaches at once rather than
+    /// after its backoff, and its machine, while it waits to reconnect, is tried at once.
+    public func retryNow(_ pane: PaneRef) {
+        // a core that has stopped has nothing to retry
+        try? connections.core.retryPane(machineId: pane.machineId, sessionId: pane.sessionId, paneId: pane.paneId)
+    }
+
     /// Has the first pane of `session` to report a follower take the lead, as the origin leads a session it starts.
     public func claimLead(of session: SessionKey) {
         guard connections.link(of: session.machineId) == .connected else {

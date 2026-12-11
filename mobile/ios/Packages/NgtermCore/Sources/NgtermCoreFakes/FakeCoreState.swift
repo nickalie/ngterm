@@ -50,6 +50,8 @@
         internal var showEvents: [PaneRef: [MobileEvent]] = [:]
         // what the origin tells once this device takes a pane's lead, by pane
         internal var takeLeadEvents: [PaneRef: [MobileEvent]] = [:]
+        // what the core tells once a waiting pane is tried again, by pane
+        internal var retryEvents: [PaneRef: [MobileEvent]] = [:]
         internal var paneFactory: FakeMobileCore.PaneFactory
         // the chats open
         internal var chats: Set<PaneRef> = []

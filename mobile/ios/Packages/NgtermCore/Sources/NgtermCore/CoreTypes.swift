@@ -85,6 +85,8 @@ public typealias PaneInputError = NgtermCoreBindings.PaneInputError
 public typealias PaneKey = NgtermCoreBindings.PaneKey
 /// Whether a pane key is pressed, repeated or released.
 public typealias PaneKeyAction = NgtermCoreBindings.PaneKeyAction
+/// The panel along the bottom of a shown pane whose attach ended: reconnecting, with why the link went, or ended.
+public typealias PaneNotice = NgtermCoreBindings.PaneNotice
 /// A pointer event for a pane's program.
 public typealias PaneMouse = NgtermCoreBindings.PaneMouse
 /// What a pointer event does: press, release or motion.

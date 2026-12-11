@@ -43,7 +43,7 @@ internal struct PaneSpotTests {
         let covers: [(live: PaneLive, cover: PaneCover)] = [
             (follower, .follower),
             (PaneLive(end: .exited(code: 1, signal: nil)), .exited(code: 1, signal: nil)),
-            (PaneLive(end: .lost(reason: "eof")), .reconnecting),
+            (PaneLive(end: .lost(reason: "eof")), .reconnecting(reason: "eof")),
         ]
         for (live, cover) in covers {
             #expect(Self.spot(live: live, failure: nil, isChatView: false, shown: shown).cover == cover)

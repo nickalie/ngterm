@@ -86,6 +86,10 @@ public protocol MobileCoreClient: AnyObject, Sendable {
     /// Take control: a shown pane attaches again claiming the lead.
     func takeLead(machineId: String, sessionId: String, paneId: String) throws
 
+    /// Tries a waiting pane again now: one waiting out its backoff attaches at once, and its machine, while it waits to
+    /// reconnect, is tried at once.
+    func retryPane(machineId: String, sessionId: String, paneId: String) throws
+
     /// The user's answer to a shown pane's clipboard read `readId`.
     func answerClipboardRead(
         machineId: String,

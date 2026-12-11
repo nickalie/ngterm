@@ -22,9 +22,10 @@ public enum SessionsBody: Hashable, Sendable {
     /// The connection dropped; the core tries again at `retryAt`.
     case reconnecting(retryAt: Date)
     /// The sessions by family (a parent, then its companions right under it), in the machine's order of parents: the
-    /// families with a session this app has `attached`, then the `others`. `failure` is why the last refresh failed,
-    /// if it did (the list is the one before). The search and the collapsed sessions leave out what they hide.
-    case sessions(attached: [SessionLine], others: [SessionLine], failure: String?)
+    /// families with a session this app has `attached` (the top-level sessions' first), then the others: the
+    /// `topLevel` sessions' (in no workspace), then the rest (`others`). `failure` is why the last refresh failed, if
+    /// it did (the list is the one before). The search and the collapsed sessions leave out what they hide.
+    case sessions(attached: [SessionLine], topLevel: [SessionLine], others: [SessionLine], failure: String?)
     /// The machine can't be reached, for `reason`.
     case unreachable(reason: String)
 
@@ -104,10 +105,12 @@ public enum SessionsBody: Hashable, Sendable {
             }
         }
         let mine = kept(families.filter(isMine))
-        let others = kept(families.filter { !isMine($0) })
-        guard !mine.isEmpty || !others.isEmpty else {
+        let rest = families.filter { !isMine($0) }
+        let topLevel = kept(rest.filter(SessionFamilies.isTopLevel))
+        let others = kept(rest.filter { !SessionFamilies.isTopLevel($0) })
+        guard !mine.isEmpty || !topLevel.isEmpty || !others.isEmpty else {
             return .noMatch(query: state.filter?.query ?? "", failure: state.failure)
         }
-        return .sessions(attached: mine, others: others, failure: state.failure)
+        return .sessions(attached: mine, topLevel: topLevel, others: others, failure: state.failure)
     }
 }

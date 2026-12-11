@@ -5,8 +5,8 @@ import XCTest
 /// The session is the app's `FakeChatWorld` on the fake core's `split`. Off, the session's More has no Chat view and
 /// the pane shows its terminal with no view switch. On again, Chat view and the chat come back with the catch-up, and
 /// the session's More still turns the chat off for that session alone. That choice holds through the setting going
-/// off and on again. Each open of the session must show no "Reconnecting to" strip. A phone closes the session to go
-/// to Settings, so this watch cannot see a link that drops and comes back while the session is closed.
+/// off and on again. Each open of the session must show no reconnecting strip or panel. A phone closes the session to
+/// go to Settings, so this watch cannot see a link that drops and comes back while the session is closed.
 internal final class ChatViewSettingTests: XCTestCase {
     // how many reads, a beat apart, a view that should stay away is watched for
     private static let steadyReads = 12
@@ -75,9 +75,10 @@ internal final class ChatViewSettingTests: XCTestCase {
     @MainActor
     private static func expectWithNoReconnect(_ element: XCUIElement, _ what: String, in app: XCUIApplication) {
         let strip = FakeApp.element(containing: "Reconnecting to", in: app)
+        let panel = FakeApp.element(containing: "Reconnecting…", in: app)
         var reconnected = false
         ScreenRead.expect("no \(what)", lasting: 0) {
-            if ScreenRead.reading(strip) == .shown {
+            if ScreenRead.reading(strip) == .shown || ScreenRead.reading(panel) == .shown {
                 reconnected = true
                 return .holds
             }

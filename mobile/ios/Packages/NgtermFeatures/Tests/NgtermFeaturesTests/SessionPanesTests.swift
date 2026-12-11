@@ -131,13 +131,13 @@ internal struct SessionPanesTests {
         return model.spots(of: session).first?.cover
     }
 
-    @Test("a claimed pane shows attaching, not Take control, until its takeover's next lead report, whatever it says")
+    @Test("a claimed pane shows Taking control, not Take control, until its takeover's next lead report, whatever")
     internal func claimHolds() async throws {
         defer { world.remove() }
         try await connectedUnreported()
         panes.claimLead(of: SessionWorld.key)
         await world.emit(.paneLead(pane: SessionWorld.pane("P1"), role: .follower, covered: true))
-        #expect(cover() == .attaching)
+        #expect(cover() == .taking)
         #expect(panes.isTakingLead(SessionWorld.key))
         // another device kept the lead: the cover is the user's to tap again
         await world.emit(.paneLead(pane: SessionWorld.pane("P1"), role: .follower, covered: true))

@@ -128,7 +128,7 @@ internal struct SessionsModelTests {
         }.value
         #expect(opened == 1)
         #expect(model.state?.attached == ["s2"])
-        guard case .sessions(let attached, let others, _) = SessionsBody(try #require(model.state)) else {
+        guard case .sessions(let attached, _, let others, _) = SessionsBody(try #require(model.state)) else {
             Issue.record("not a list")
             return
         }

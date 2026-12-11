@@ -5,7 +5,7 @@
     ///
     /// What a test doesn't care about is left plain. `peer` is the app its machine runs (`nil`: the listing doesn't
     /// say, which reads as ngterm). A headless machine's catalog marks a session that `ended` and a page row with its
-    /// `page` kind (`file` or `url`).
+    /// `page` kind (`file` or `url`). A `topLevel` session is in no workspace (its window's top-level sessions).
     public func fakeSession(
         id: String,
         name: String? = nil,
@@ -14,13 +14,14 @@
         peer: PeerKind? = nil,
         ended: Bool = false,
         page: String? = nil,
-        scratch: String? = nil
+        scratch: String? = nil,
+        topLevel: Bool = false
     ) -> RemoteSession {
         RemoteSession(
             id: id,
             name: name ?? id,
             windowName: "main",
-            workspaceName: "default",
+            workspaceName: topLevel ? "" : "default",
             context: nil,
             cwd: "/home/fake",
             status: nil,
@@ -32,7 +33,8 @@
             peer: peer,
             ended: ended,
             page: page,
-            scratch: scratch
+            scratch: scratch,
+            workspaceRoot: topLevel
         )
     }
 #endif

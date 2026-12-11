@@ -4,8 +4,8 @@ import Testing
 @testable import NgtermFeatures
 
 /// Goldens of the session view (mobile/android's `SessionScreenshotTest`): one pane, two panes on each axis, a hidden
-/// split, a follower, a reconnecting pane, the HUD and the gone state, on a phone (one pane at a time) and a tablet
-/// (the split).
+/// split, a follower, a reconnecting pane, the HUD, an ended pane and the gone state, on a phone (one pane at a time)
+/// and a tablet (the split).
 @MainActor
 @Suite("session snapshots")
 internal struct SessionSnapshotTests {
@@ -82,12 +82,16 @@ internal struct SessionSnapshotTests {
         }
     }
 
-    @Test("a reconnecting pane keeps its last screen under the strip, and the toolbar says so")
+    @Test("a reconnecting pane keeps its last screen over the panel with ssh's reason, and the toolbar says so")
     internal func reconnecting() async throws {
         defer { world.remove() }
         try await live(SessionWorld.layout(["P1"], axis: nil, shown: true))
         await world.emit(
             .paneEnded(pane: SessionWorld.pane("P1"), end: .lost(reason: "connection reset")),
+            .paneNotice(
+                pane: SessionWorld.pane("P1"),
+                notice: .reconnecting(reason: "Connection to build-01.lan port 22 timed out")
+            ),
             .sessionConnection(machineId: "m1", sessionId: "s1", state: .failed(reason: "connection reset"))
         )
         for shot in [Self.phone, Self.tablet] {
@@ -134,11 +138,28 @@ internal struct SessionSnapshotTests {
         }
     }
 
-    @Test("a session ended on its machine is gone")
+    @Test("a pane whose session ended on its machine keeps its last screen over the ended panel")
+    internal func ended() async throws {
+        defer { world.remove() }
+        try await live(SessionWorld.layout(["P1"], axis: nil, shown: true))
+        await world.emit(
+            .paneEnded(pane: SessionWorld.pane("P1"), end: .gone),
+            .paneNotice(pane: SessionWorld.pane("P1"), notice: .ended)
+        )
+        for shot in [Self.phone, Self.phoneDark] {
+            await SessionShot.check(world, named: "ended", shot: shot, hasTerminals: true)
+        }
+    }
+
+    @Test("a session that left its machine's list while it was open is gone")
     internal func gone() async throws {
         defer { world.remove() }
         try await live(SessionWorld.layout(["P1"], axis: nil, shown: true))
-        await world.emit(.paneEnded(pane: SessionWorld.pane("P1"), end: .gone))
+        // the name the gone state says is the one the session was last shown with
+        #expect(world.graph.attachedSessions.session(SessionWorld.key)?.name == "api")
+        world.core.sessions["m1"] = []
+        _ = try await world.core.listSessions(machineId: "m1")
+        await world.test.settled()
         await SessionShot.check(world, named: "gone", shot: Self.phone, hasTerminals: false)
     }
 }

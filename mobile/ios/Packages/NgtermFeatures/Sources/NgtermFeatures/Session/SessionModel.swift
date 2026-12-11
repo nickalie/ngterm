@@ -34,11 +34,14 @@ public final class SessionModel {
     @ObservationIgnored private var isShowing = false
     @ObservationIgnored private var opens = 0
 
-    /// What the view shows: the session live while attached (unless a pane says it is gone), gone once its machine's
-    /// listing has dropped it, and `nil` once it was let go some other way (a detach, a disconnect).
+    /// What the view shows: the session live while attached, gone once its machine's listing has dropped it, and `nil`
+    /// once it was let go some other way (a detach, a disconnect, its machine removing it for good).
     public var state: OpenSession? {
+        guard !graph.live.ended.contains(key) else {
+            return nil
+        }
         let session = graph.attachedSessions.session(key)
-        if let session, !session.live.panes.values.contains(where: { $0.end == .gone }) {
+        if let session {
             return .live(session, focused: focused(in: session))
         }
         let tree = graph.connections.trees[key.machineId]
@@ -193,6 +196,11 @@ public final class SessionModel {
     /// Tries the pane `spot` again at `size`, after it could not be shown.
     public func retry(_ spot: PaneSpot, size: PaneSize) {
         graph.panes.retry(spot.ref, size: size)
+    }
+
+    /// Tries the waiting pane `spot` again now: a tap on its reconnecting panel or its cover.
+    public func retryNow(_ spot: PaneSpot) {
+        graph.panes.retryNow(spot.ref)
     }
 
     /// Take control of the pane `spot`.

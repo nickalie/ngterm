@@ -145,7 +145,8 @@ internal struct SessionLiveView: View {
             look: look,
             select: select,
             swipe: move(forward:),
-            link: openLinked
+            link: openLinked,
+            session: session.name
         )
     }
 

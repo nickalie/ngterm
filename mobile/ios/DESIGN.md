@@ -502,8 +502,10 @@ session** is the toolbar's `+` while the machine is connected.
 - **Collapse:** a session with companions starts open; its `CompanionsToggle` hides them, at every depth, and its row
   says how many (`CompanionsCount`). The choice is kept on the device across restarts (`CollapsedSessionsStore`), for
   the session on that machine, and holds in the machines' column too.
-- **Groups:** the families with a session this app has attached under "Attached", then the others under "On
-  build-01", each a parent with its companions right under it (indented, "Companion of …"). The headers are the app's
+- **Groups:** the families with a session this app has attached under "Attached", then the top-level sessions (the
+  ones in no workspace, as desktop shows them above its workspaces) under "Top-level sessions", then the others under
+  "On build-01", each a parent with its companions right under it (indented, "Companion of …"). Top-level families
+  come first in every list, Attached and the machines' column included; a group with nothing in it is left out. The headers are the app's
   `FormHint` headings, not the system's grey. A row's line is the context, else the working directory; its status is
   the `AgentStatusBadge`; while its End or its Duplicate runs it says "Ending" or "Duplicating" with a spinner
   (`UnderWayLabel`). The Attached mark stays off the rows: the group's heading says it.
@@ -644,13 +646,22 @@ compact: the selected pane alone                regular: the origin's split
   elsewhere finds the same pane.
 - **Covers** (`Cover`, over the pane, hiding it from VoiceOver; over a chat only a pane that couldn't be shown, since
   reading never takes control): another device drives it ("Another device is driving
-  this pane", **Take control**); attaching (a spinner, "Reading this pane from build-01."); the program exited ("The
-  program exited", the exit code or signal, **Detach**: the session ended there); a pane that couldn't be shown (the
-  core's words, **Retry**). A dropped link is no veil: the last screen stays readable under a light scrim that takes
-  the touches, with a strip at the top ("Reconnecting to build-01", "The last screen stays until it is back").
+  this pane", **Take control**; a tap anywhere on the cover takes control too); attaching (a spinner, "Reading this
+  pane from build-01."; a tap anywhere tries it again now), "Taking control" in its place while this device takes the
+  lead; the program exited ("The program exited", the exit code or signal, **Detach**); a pane that couldn't be shown
+  (the core's words, **Retry**).
+- **Panels** (`PaneNoticePanel`, upstream's remote pane notice): a pane whose link went or whose session ended is no
+  veil: the last screen stays readable under a light scrim that takes the touches, with a card along the pane's
+  bottom (`secondarySystemBackground`, the medium radius, the glyph at its leading edge), announced as it comes.
+  Reconnecting: `wifi.exclamationmark`, "Connection to build-01 lost", "Reconnecting… · tap to retry now", and ssh's
+  reason in the mono face on one line, cut at its end ("ssh: Connection timed out"); a tap on the card or the scrim
+  tries again now (VoiceOver: a button, "Retries now"). Ended (the session ended on its machine while this app did
+  not end it): `xmark.circle`, "api on build-01 ended", **Close** (detaches it and the view closes).
 - **States:** "Opening api" (a spinner) before the layout; "build-01's ngterm can't share live sessions" with
-  **Detach**; "api is gone" ("It ended on build-01, so there is nothing left to show.", **Close**) once it ended there.
-  Detached some other way, the view closes (an iPad's session window too).
+  **Detach**; "api is gone" ("It ended on build-01, so there is nothing left to show.", **Close**) once the machine's
+  list dropped it while it was open. A session its machine removed for good (the stream's `ended`: closed on the
+  origin) closes with no word: no gone state, no exited cover; it is detached and leaves the lists. Detached some
+  other way, the view closes (an iPad's session window too).
 - **Screen awake:** while a session shows and Settings' Keep screen on is set, the idle timer is off (across windows).
 
 ### The chat (`Chat/`)

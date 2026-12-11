@@ -26,7 +26,7 @@ internal struct CatalogRowsTests {
 
     // the list's lines, attached group first
     private func lines(_ model: SessionsModel) throws -> [SessionLine] {
-        guard case .sessions(let attached, let others, _) = SessionsBody(try #require(model.state)) else {
+        guard case .sessions(let attached, _, let others, _) = SessionsBody(try #require(model.state)) else {
             return []
         }
         return attached + others

@@ -89,6 +89,9 @@
                     companion: arguments.contains(CoreChoice.fakeCompanionArgument),
                     chatCue: arguments.contains(CoreChoice.fakeChatArgument) ? cue : nil
                 )
+                if arguments.contains(CoreChoice.fakeSessionEndArgument) {
+                    FakeSessionWorld.script(core, cue: cue)
+                }
                 if arguments.contains(CoreChoice.fakeDuplicateFailsArgument) {
                     core.failNext("duplicateSession", with: .Remote(reason: FakeSessionWorld.duplicateRefusal))
                 }

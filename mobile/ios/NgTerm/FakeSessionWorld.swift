@@ -14,6 +14,10 @@
     /// the typing. With a companion, `split` also lists `notes`, a session of its own, and `review`, a companion of
     /// `work`, each with one pane, listed as the core lists them: parents first, companions after them.
     ///
+    /// When asked, on the cue ``FakeCues/Cue/paneDrop``, the link of the first pane drops (a retry of it attaches it again at
+    /// once); on ``FakeCues/Cue/sessionEnd``, the session is closed on its origin: its pane exits 1, then its stream
+    /// ends it for good, as the real core reports a session closed there.
+    ///
     /// The first session made there (``copyId``: a Duplicate's first copy, or New session's first session) has one
     /// pane, `P1`, which another device leads as it is shown, and which this device leads once it takes control; when
     /// asked, the first Duplicate fails (``duplicateRefusal``).
@@ -87,6 +91,31 @@
 
         // the first session made (a Duplicate's copy, New session's): another device leads its pane as it is shown,
         // until this one takes control
+        /// Runs the session's scripted steps on `core`, each once its cue comes.
+        @MainActor
+        internal static func script(
+            _ core: FakeMobileCore,
+            cue: @escaping @Sendable (FakeCues.Cue) async -> Void
+        ) {
+            let pane = PaneRef(machineId: machineId, sessionId: sessionId, paneId: "P1")
+            let reason = "Connection reset by peer"
+            core.retryEvents[pane] = [.paneAttached(pane: pane), .paneNotice(pane: pane, notice: nil)]
+            Task {
+                await cue(.paneDrop)
+                core.emit(.paneEnded(pane: pane, end: .lost(reason: reason)))
+                core.emit(.paneNotice(pane: pane, notice: .reconnecting(reason: reason)))
+            }
+            Task {
+                await cue(.sessionEnd)
+                core.sessions[machineId]?.removeAll { $0.id == sessionId }
+                core.emit(.paneEnded(pane: pane, end: .exited(code: 1, signal: nil)))
+                core.emit(
+                    .sessionConnection(machineId: machineId, sessionId: sessionId, state: .failed(reason: "ended"))
+                )
+                core.emit(.sessionEnded(machineId: machineId, sessionId: sessionId))
+            }
+        }
+
         @MainActor
         private static func seedCopy(_ core: FakeMobileCore) {
             let pane = PaneRef(machineId: machineId, sessionId: copyId, paneId: "P1")

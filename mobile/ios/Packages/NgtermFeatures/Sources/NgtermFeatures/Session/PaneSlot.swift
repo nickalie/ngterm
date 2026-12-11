@@ -25,10 +25,21 @@ internal struct PaneSlot: View {
         internal let swipe: (@MainActor (Bool) -> Void)?
         /// Opens the session of the same machine a session link tapped in a pane names, by its id.
         internal var link: (@MainActor (String) -> Void)?
+        /// The session's name, as an ended pane's panel says it.
+        internal var session = ""
 
         /// The same, a sideways drag only scrolling: one pane on screen of many is all a swipe moves between.
         internal var withoutSwipe: Self {
-            Self(model: model, keyboard: keyboard, machine: machine, look: look, select: select, swipe: nil, link: link)
+            Self(
+                model: model,
+                keyboard: keyboard,
+                machine: machine,
+                look: look,
+                select: select,
+                swipe: nil,
+                link: link,
+                session: session
+            )
         }
     }
 
@@ -69,8 +80,8 @@ internal struct PaneSlot: View {
                     ChatLoading(machine: actions.machine)
                         .background(ChatGrounds.chat)
                 }
-                if spot.cover == .reconnecting {
-                    ReconnectingStrip(machine: actions.machine)
+                if let notice {
+                    PaneNoticePanel(kind: notice, onRetry: retryNow, onClose: actions.model.detach)
                 }
             }
             .task(id: showKey(size: size)) {
@@ -101,6 +112,20 @@ internal struct PaneSlot: View {
                 select(paneId)
             }
         )
+    }
+
+    // the panel along the pane's bottom: reconnecting with its reason, or its session ended
+    private var notice: PaneNoticePanel.Kind? {
+        switch spot.cover {
+        case .reconnecting(let reason):
+            .reconnecting(host: actions.machine, reason: reason)
+
+        case .ended:
+            .ended(name: actions.session, host: actions.machine)
+
+        default:
+            nil
+        }
     }
 
     /// The pane's chat: its Show terminal and Answer in terminal turn the pane to its terminal, which takes the prompt
@@ -146,6 +171,10 @@ internal struct PaneSlot: View {
         .id(spot.ref)
     }
 
+    private func retryNow() {
+        actions.model.retryNow(spot)
+    }
+
     private func veil(size: CGSize) -> Cover? {
         guard let cover = spot.cover else {
             return nil
@@ -161,7 +190,8 @@ internal struct PaneSlot: View {
                 if let grid = grid(fitting: size) {
                     model.retry(covered, size: grid)
                 }
-            }
+            },
+            onRetryNow: { model.retryNow(covered) }
         )
     }
 

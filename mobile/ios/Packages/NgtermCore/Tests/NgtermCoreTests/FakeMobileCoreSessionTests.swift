@@ -44,6 +44,19 @@ internal struct FakeMobileCoreSessionTests {
         #expect(core.emitted == [led])
     }
 
+    @Test("a retry delivers what the core tells of that pane's fresh attach, and of no other pane")
+    internal func retryDeliversItsEvents() throws {
+        let core = FakeMobileCore()
+        let pane = PaneRef(machineId: "m1", sessionId: "s1", paneId: "P1")
+        let back = MobileEvent.paneNotice(pane: pane, notice: nil)
+        core.retryEvents = [pane: [back]]
+        try core.retryPane(machineId: "m1", sessionId: "s1", paneId: "P2")
+        #expect(core.emitted.isEmpty)
+        try core.retryPane(machineId: "m1", sessionId: "s1", paneId: "P1")
+        #expect(core.emitted == [back])
+        #expect(core.calls.last == FakeCall("retryPane", ["m1", "s1", "P1"]))
+    }
+
     @Test("a show of a pane not shown yet delivers what the origin tells of it; a show of a shown one nothing more")
     internal func showDeliversItsEvents() async throws {
         let core = FakeMobileCore()

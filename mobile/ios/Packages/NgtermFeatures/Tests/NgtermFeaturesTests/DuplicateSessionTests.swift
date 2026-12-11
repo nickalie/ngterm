@@ -36,7 +36,7 @@ internal struct DuplicateSessionTests {
     }
 
     private func line(_ sessionId: String, of model: SessionsModel) -> SessionLine? {
-        guard let state = model.state, case .sessions(let attached, let others, _) = SessionsBody(state) else {
+        guard let state = model.state, case .sessions(let attached, _, let others, _) = SessionsBody(state) else {
             return nil
         }
         return (attached + others).first { $0.id == sessionId }

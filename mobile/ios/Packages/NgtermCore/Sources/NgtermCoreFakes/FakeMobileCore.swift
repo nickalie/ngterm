@@ -43,7 +43,7 @@
     ///   real core refuses a session it has not listed; an attach refuses a page row and an ended one
     ///   (``MobileError/Remote(reason:)`` with the real core's words), and otherwise delivers the session's
     ///   ``attachEvents``, as its stream would, an answer to an ask what ``answerEvents`` holds for it, and a Take
-    ///   control what ``takeLeadEvents`` holds for its pane;
+    ///   control what ``takeLeadEvents`` holds for its pane, and a retry of a waiting pane what ``retryEvents`` holds;
     /// - a session given ``panes`` has those panes: a show takes only one the session had at the machine's last listing
     ///   (``MobileError/Remote(reason:)`` with ``unknownPane`` otherwise), so a pane added since (a split) needs a new
     ///   listing first. A session not in ``panes`` takes any pane;
@@ -177,6 +177,13 @@
         public var takeLeadEvents: [PaneRef: [MobileEvent]] {
             get { state.withLock { $0.takeLeadEvents } }
             set { state.withLock { $0.takeLeadEvents = newValue } }
+        }
+
+        /// What the core tells once a waiting pane is tried again, by pane: its fresh attach, as the real core reports
+        /// one.
+        public var retryEvents: [PaneRef: [MobileEvent]] {
+            get { state.withLock { $0.retryEvents } }
+            set { state.withLock { $0.retryEvents = newValue } }
         }
 
         /// What a show of a pane not shown yet hands back.

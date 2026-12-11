@@ -100,10 +100,14 @@ public final class PaneChats {
     }
 
     // whether the session's agent status says the agent in `paneId` works on a turn: the status is the session's,
-    // naming the pane it came from (none: an origin that doesn't say, taken as the pane's)
-    private static func isWorking(_ session: LiveSession?, paneId: String) -> Bool {
+    // listing the panes that work (a split stays active while either works) or else naming the pane it came from
+    // (none: an origin that doesn't say, taken as the pane's)
+    internal static func isWorking(_ session: LiveSession?, paneId: String) -> Bool {
         guard let status = session?.status, AgentState.fromWire(status.status) == .active else {
             return false
+        }
+        if !status.activePanes.isEmpty {
+            return status.activePanes.contains(paneId)
         }
         return status.pane == nil || status.pane == paneId
     }

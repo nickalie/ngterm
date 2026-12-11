@@ -244,6 +244,7 @@ public struct SessionsView: View {
         SessionsList(
             machine: state.machine.title,
             attached: listing.attached,
+            topLevel: listing.topLevel,
             others: listing.others,
             banners: listing.panel == nil
                 ? banners(state, failure: listing.failure)

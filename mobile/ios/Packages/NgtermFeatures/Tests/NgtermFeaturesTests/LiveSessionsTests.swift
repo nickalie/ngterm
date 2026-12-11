@@ -144,6 +144,18 @@ internal struct LiveSessionsTests {
         #expect(live.sessions[key]?.panes["P1"]?.end == nil)
     }
 
+    @Test("a pane's notice lands in its state until a none takes it down")
+    internal func paneNotice() async throws {
+        defer { test.remove() }
+        try await attach()
+        await emit(.paneNotice(pane: pane, notice: .reconnecting(reason: "Connection reset")))
+        #expect(live.sessions[key]?.panes["P1"]?.notice == .reconnecting(reason: "Connection reset"))
+        await emit(.paneNotice(pane: pane, notice: nil))
+        #expect(live.sessions[key]?.panes["P1"]?.notice == nil)
+        await emit(.paneNotice(pane: pane, notice: .ended))
+        #expect(live.sessions[key]?.panes["P1"]?.notice == .ended)
+    }
+
     @Test("a routed pane gets its frames, and an unrouted one none")
     internal func routing() async {
         defer { test.remove() }

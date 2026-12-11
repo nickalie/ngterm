@@ -25,6 +25,10 @@
             case duplicateLands = "com.nickalie.ngterm.fake-cue.duplicate-lands"
             /// The listings of sessions held so far land.
             case listingLands = "com.nickalie.ngterm.fake-cue.listing-lands"
+            /// The link of the session's first pane drops.
+            case paneDrop = "com.nickalie.ngterm.fake-cue.pane-drop"
+            /// The session is closed on its origin: its stream ends it for good.
+            case sessionEnd = "com.nickalie.ngterm.fake-cue.session-end"
         }
 
         private struct Line {
