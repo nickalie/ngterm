@@ -535,6 +535,47 @@ fn a_click_into_the_web_view_gives_its_element_the_windows_keyboard(cx: &mut Tes
     assert!(!driven.page.holds_native_keyboard());
 }
 
+/// A focus request queued after a click into a pane page's web view, before the frame that runs the element's focus
+/// listener, wins: the click's focus report went out at once, and the listener does not report it again.
+#[gpui_kit::test]
+fn a_focus_request_queued_before_the_frame_after_a_click_into_the_web_view_wins(cx: &mut TestAppContext) {
+    use ngterm_core::model::OverlayPane;
+    let source = url_overlay();
+    let mut driven = driven(&source);
+    let (window, session) = (driven.model.window, driven.model.session);
+    {
+        let store = driven.model.state.core.library_mut().store_mut(window).unwrap();
+        store.close_overlay(session);
+        store.set_split_visibility(session, true, None);
+        store
+            .open_html_overlay(session, Some(OverlayPane::Right), source, None, None)
+            .unwrap();
+        store.set_split_focus(session, false);
+    }
+    let (_element, cx) = mounted(&driven, cx);
+    let poster = driven.model.poster();
+    // the test window draws, and runs the focus listener, when the update ends
+    cx.cx.update(|cx| {
+        driven.page.report(Report::Focus(true), cx);
+        crate::state::post(&poster, move |state| {
+            let store = state.core.library_mut().store_mut(window).unwrap();
+            store.set_split_focus(session, false);
+        });
+    });
+    driven.model.drain();
+    let focuses_right = driven
+        .model
+        .state
+        .core
+        .library()
+        .store(window)
+        .unwrap()
+        .session(session)
+        .unwrap()
+        .focuses_split();
+    assert!(!focuses_right, "the request after the click holds");
+}
+
 #[gpui_kit::test]
 fn a_session_moved_to_another_window_reparents_the_web_view(cx: &mut TestAppContext) {
     let driven = driven(&url_overlay());

@@ -64,6 +64,17 @@ pub struct FrameStats {
     pub answered: u64,
 }
 
+/// Where the page's keyboard is, as the element knows it.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Keyboard {
+    Away,
+    /// The focus listener gave it to the page.
+    Held,
+    /// A press gave it to the page and reported the split's focus, before the focus listener runs: the listener's
+    /// late report would undo a focus move that came after the press.
+    Pressed,
+}
+
 /// The page's element (module docs).
 pub struct PageView {
     stats: FrameStats,
@@ -85,8 +96,7 @@ pub struct PageView {
     modifiers: gpui_kit::Modifiers,
     /// The page's popup: a `<select>`'s rows or the context menu.
     menu: Option<Menu>,
-    /// The page holds the keyboard: set by a press at once, by the focus listeners otherwise.
-    focused: bool,
+    keyboard: Keyboard,
     /// The input method's composition.
     preedit: Option<String>,
     /// Where the engine says the caret is, for the candidate window.
@@ -129,7 +139,7 @@ impl PageView {
             buttons: Modifiers::empty(),
             modifiers: gpui_kit::Modifiers::default(),
             menu: None,
-            focused: false,
+            keyboard: Keyboard::Away,
             preedit: None,
             caret: None,
             released: false,
@@ -190,11 +200,14 @@ impl PageView {
     }
 
     fn focus_changed(&mut self, focused: bool, cx: &mut Context<Self>) {
-        self.focused = focused;
+        let pressed = self.keyboard == Keyboard::Pressed;
+        self.keyboard = if focused { Keyboard::Held } else { Keyboard::Away };
         // kept by the page too: GPUI says it once, maybe before the engine's page exists (the engine still starting)
         self.page.set_focused(focused);
         if focused {
-            self.page.focused();
+            if !pressed {
+                self.page.focused();
+            }
             return;
         }
         if self.preedit.take().is_some() {
@@ -334,7 +347,7 @@ impl PageView {
 
     /// Whether a popup may open: only while the page holds the keyboard and shows (module docs).
     fn may_pop_up(&self) -> bool {
-        self.focused && self.page.on_screen()
+        self.keyboard != Keyboard::Away && self.page.on_screen()
     }
 
     fn context_menu(&mut self, menu: &ContextMenu) {
@@ -534,7 +547,9 @@ impl PageView {
         self.close_menu();
         window.focus(&self.focus, cx);
         // at once: a popup the press asks for may come back before the focus listeners run
-        self.focused = true;
+        if self.keyboard == Keyboard::Away {
+            self.keyboard = Keyboard::Pressed;
+        }
         self.page.user_input(true);
         let button = input::button(event.button);
         if event.button == MouseButton::Middle {
@@ -730,6 +745,10 @@ impl Focusable for PageView {
 
 impl Render for PageView {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        if self.keyboard == Keyboard::Pressed && !self.focus.is_focused(window) {
+            // the keyboard left before this frame: no focus or blur listener runs for the press
+            self.keyboard = Keyboard::Away;
+        }
         self.page.drawn_in(window.window_handle());
         if !self.page.on_screen() {
             // a deferred popup would still be drawn under a hidden parent

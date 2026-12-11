@@ -20,7 +20,9 @@ use ngterm_wpe_client::{
 
 use super::PageView;
 use crate::html_overlay::registry;
+use crate::html_overlay::test_model::Model;
 use crate::html_overlay::testing::{self, Call, Recorder};
+use ngterm_core::model::OverlayPane;
 
 /// The window's content: a stand-in popover (a strip on top that closes on any press outside it) over the page.
 struct Root {
@@ -72,8 +74,20 @@ fn harness(cx: &mut TestAppContext) -> (Harness, &mut VisualTestContext) {
 
 /// `overlay` mounted and shown in an 800x500 test window.
 fn harness_of(overlay: HtmlOverlay, cx: &mut TestAppContext) -> (Harness, &mut VisualTestContext) {
+    harness_posting(overlay, None, cx)
+}
+
+/// `overlay` mounted and shown in an 800x500 test window, its reports posted through `poster` when given.
+fn harness_posting(
+    overlay: HtmlOverlay,
+    poster: Option<crate::state::Poster>,
+    cx: &mut TestAppContext,
+) -> (Harness, &mut VisualTestContext) {
     cx.update(gpui_kit::init);
     let web = testing::install();
+    if let Some(poster) = poster {
+        registry::use_poster(poster);
+    }
     let popover_open = Rc::new(Cell::new(true));
     let open = Rc::clone(&popover_open);
     let (root, cx) = cx.add_window_view(move |_, _| Root {
@@ -1631,4 +1645,101 @@ fn a_viewer_page_drops_a_held_escape(cx: &mut TestAppContext) {
 fn a_web_page_gets_a_held_escape(cx: &mut TestAppContext) {
     let (harness, cx) = harness(cx);
     assert_eq!(engine_escapes(&harness, cx), [true, true], "the press and its repeat");
+}
+
+/// A model with `overlay` on the right pane of a shown split whose left pane has the focus.
+fn right_pane_page(overlay: &HtmlOverlay) -> Model {
+    let mut model = Model::new(overlay);
+    let store = model.state.core.library_mut().store_mut(model.window).unwrap();
+    store.close_overlay(model.session);
+    store.set_split_visibility(model.session, true, None);
+    store
+        .open_html_overlay(model.session, Some(OverlayPane::Right), overlay.clone(), None, None)
+        .unwrap();
+    store.set_split_focus(model.session, false);
+    model
+}
+
+fn focuses_right(model: &Model) -> bool {
+    model
+        .state
+        .core
+        .library()
+        .store(model.window)
+        .unwrap()
+        .session(model.session)
+        .unwrap()
+        .focuses_split()
+}
+
+fn left_takes_the_focus(model: &mut Model) {
+    let session = model.session;
+    model
+        .state
+        .core
+        .library_mut()
+        .store_mut(model.window)
+        .unwrap()
+        .set_split_focus(session, false);
+}
+
+/// A press on the content. The test window draws when the update that holds it ends, and that frame runs the focus
+/// listener.
+fn press(window: &mut Window, cx: &mut gpui_kit::App) {
+    window.dispatch_event(
+        gpui_kit::PlatformInput::MouseDown(gpui_kit::MouseDownEvent {
+            button: MouseButton::Left,
+            position: point(px(100.), px(TOP + STRIP + 10.)),
+            modifiers: Modifiers::none(),
+            click_count: 1,
+            first_mouse: false,
+        }),
+        cx,
+    );
+}
+
+/// A focus request queued after a press on a pane page, before the frame that runs the press's focus listener, wins:
+/// the press reported the split's focus itself, and the listener does not report it again behind the request.
+#[gpui_kit::test]
+fn a_focus_request_queued_before_the_frame_after_a_press_outlasts_its_focus_listener(cx: &mut TestAppContext) {
+    let overlay = page_overlay();
+    let mut model = right_pane_page(&overlay);
+    let poster = model.poster();
+    let (window, session) = (model.window, model.session);
+    let (harness, cx) = harness_posting(overlay, Some(poster.clone()), cx);
+    harness.web.take();
+    cx.update(|frame, cx| {
+        press(frame, cx);
+        crate::state::post(&poster, move |state| {
+            let store = state.core.library_mut().store_mut(window).unwrap();
+            store.set_split_focus(session, false);
+        });
+    });
+    assert!(
+        harness.web.take().contains(&Call::Focused(true)),
+        "the frame ran the press's focus listener"
+    );
+    model.drain();
+    assert!(!focuses_right(&model), "the request after the press holds");
+}
+
+/// A press whose keyboard went elsewhere before the next frame leaves the page's next focus reported.
+#[gpui_kit::test]
+fn a_press_whose_keyboard_left_before_the_frame_leaves_the_next_focus_reported(cx: &mut TestAppContext) {
+    let overlay = page_overlay();
+    let mut model = right_pane_page(&overlay);
+    let (harness, cx) = harness_posting(overlay, Some(model.poster()), cx);
+    cx.update(|window, cx| {
+        press(window, cx);
+        let elsewhere = cx.focus_handle();
+        window.focus(&elsewhere, cx);
+    });
+    model.drain();
+    left_takes_the_focus(&mut model);
+    harness.focus_page(cx);
+    model.drain();
+    assert!(
+        focuses_right(&model),
+        "the deck's focus of the page moves the split's focus"
+    );
 }

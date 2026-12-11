@@ -1141,7 +1141,9 @@ impl Page {
         let handle = element.read(cx).focus().clone();
         let _ = window.update(cx, |_, window, cx| {
             if !handle.is_focused(window) {
-                window.focus(&handle, cx);
+                // now: the focus listener runs with the next frame, maybe after a focus request queued behind it
+                self.focused();
+                element.update(cx, |view, cx| view.take_native_focus(window, cx));
             }
         });
     }

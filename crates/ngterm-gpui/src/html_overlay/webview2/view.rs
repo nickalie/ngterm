@@ -20,6 +20,9 @@ pub struct PageView {
     page: Rc<Page>,
     focus: FocusHandle,
     released: bool,
+    /// The web view took the keyboard and reported the split's focus: the focus listener's late report for it would
+    /// undo a focus move that came after it.
+    native_focused: bool,
     /// A failed load's error as selectable text (upstream's `.textSelection(.enabled)`).
     error: Option<crate::selectable::Selectable>,
     _subscriptions: Vec<Subscription>,
@@ -37,6 +40,7 @@ impl PageView {
             page,
             focus,
             released: false,
+            native_focused: false,
             error: None,
             _subscriptions: vec![focused, blurred, hide_shown],
         }
@@ -59,9 +63,16 @@ impl PageView {
             return;
         }
         self.page.set_focused(focused);
-        if focused {
+        let reported = std::mem::take(&mut self.native_focused);
+        if focused && !reported {
             self.page.focused();
         }
+    }
+
+    /// The web view took the keyboard and its page reported that: the element takes it next.
+    pub(super) fn take_native_focus(&mut self, window: &mut Window, cx: &mut App) {
+        self.native_focused = true;
+        window.focus(&self.focus, cx);
     }
 
     /// The page is gone: nothing more is drawn.
@@ -121,6 +132,10 @@ impl Focusable for PageView {
 
 impl Render for PageView {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        if self.native_focused && !self.focus.is_focused(window) {
+            // the keyboard left before this frame: no focus listener runs for the web view's
+            self.native_focused = false;
+        }
         self.page.drawn_in(window.window_handle());
         let overlay = self.page.overlay();
         let colors = self.page.colors();

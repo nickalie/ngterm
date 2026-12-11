@@ -711,6 +711,12 @@ pub(super) fn use_web(web: Rc<dyn Web>) {
     with(|registry| registry.engine = EngineState::Running(web));
 }
 
+/// Posts the pages' reports through `poster`, as [`install`] does, without making the registry a core's page host.
+#[cfg(test)]
+pub(super) fn use_poster(poster: Poster) {
+    with(|registry| registry.poster = Some(poster));
+}
+
 /// Forgets every page and the engine (between unit tests on one thread).
 #[cfg(test)]
 pub(super) fn reset() {
