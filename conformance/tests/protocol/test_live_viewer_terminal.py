@@ -1,6 +1,7 @@
 """A viewer's attach to a Live pane gives its terminal back (upstream `97ba1655`, zmx patches 0007 and 0012): an
-attach whose terminal stopped reading leaves by a deadline once the session ends or the detach key is typed, and one
-ended by a termination signal restores the terminal's own mode. The viewer is the local stand-in for one attached over
+attach whose terminal stopped reading leaves by a deadline once the session ends, and one ended by a termination signal
+restores the terminal's own mode. The Rust build also bounds the leave after the detach key; zmx's detach waits for the
+terminal. The viewer is the local stand-in for one attached over
 ssh (`live_client`); its terminal is a pty, so these need a POSIX build (`posix-command-line`)."""
 
 import shlex
@@ -11,6 +12,7 @@ import pytest
 from agterm_conformance import llvm_profiles
 from agterm_conformance.match import assert_ok, find_session, session_ids
 from agterm_conformance.plugin import Ctl
+from agterm_conformance.ported_ahead import ported_ahead
 from agterm_conformance.wait import wait_until
 
 # More output than the viewer's terminal and its connection hold at once.
@@ -27,7 +29,6 @@ DETACH_LEAVE_WITHIN = 5.0
 SIGNAL_LEAVE_WITHIN = 2.0
 
 pytestmark = [
-    pytest.mark.since("0.44.0"),
     pytest.mark.requires("live-sessions", "live-any-shell", any=True, reason="the pane must be Live"),
     pytest.mark.requires(
         "posix-command-line", reason="the command is a POSIX line and the viewer's terminal a pty; Windows has neither"
@@ -76,6 +77,7 @@ def _viewer(live, daemon, **lead):
     return viewer
 
 
+@pytest.mark.since("0.44.0")
 @pytest.mark.covers("session.new")
 def test_a_viewer_whose_terminal_stops_reading_leaves_by_a_deadline_once_the_live_command_ends(live, tmp_path):
     go = tmp_path / "go"
@@ -96,6 +98,12 @@ def test_a_viewer_whose_terminal_stops_reading_leaves_by_a_deadline_once_the_liv
         assert viewer.line_mode(), "the viewer left its terminal in raw mode"
 
 
+@pytest.mark.since("0.44.0")
+@pytest.mark.upstream_bug(
+    "detach-waits-for-the-terminal",
+    reason="zmx leaves a detach through leaveTerminal(.detached) in loop.zig: TCSAFLUSH and a blocking reset with no "
+    "deadline, which on macOS wait for a terminal that does not read (scripts/zmx-patches/README.md, 0007 and 0012)",
+)
 @pytest.mark.covers("live.tree")
 # `exec yes` never stops writing; the burst fills the terminal and the attach's queue, then the command waits.
 @pytest.mark.parametrize("output", ["exec yes", f"head -c {FLOOD_BYTES} /dev/zero | tr '\\0' x; exec sleep 600"],
@@ -111,11 +119,13 @@ def test_the_detach_key_ends_a_viewer_whose_terminal_stops_reading_by_a_deadline
             viewer.pause()
             go.touch()
             time.sleep(1.0)
+            assert viewer.process.poll() is None, viewer.output()
             viewer.send(b"\x1c")
             typed = time.monotonic()
             while viewer.process.poll() is None and time.monotonic() - typed < DETACH_LEAVE_WITHIN:
                 time.sleep(0.05)
             assert viewer.process.poll() is not None, "the detach key waited behind the output the terminal did not take"
+            assert viewer.process.returncode == 0, f"the detached viewer ended with {viewer.process.returncode}"
             assert viewer.line_mode(), "the detached viewer left its terminal in raw mode"
         assert _listed(live, daemon), "the detach ended the live session"
         assert find_session(live.tree(), sid)[live.vocabulary.backed_key] is True
@@ -123,6 +133,7 @@ def test_the_detach_key_ends_a_viewer_whose_terminal_stops_reading_by_a_deadline
         assert_ok(live.request("session.close", sid))
 
 
+@pytest.mark.since("0.44.0")
 @pytest.mark.covers("live.tree")
 # By name: Windows' `signal` has no SIGHUP, and the module is collected there too.
 @pytest.mark.parametrize("name", ["SIGTERM", "SIGHUP", "SIGINT"], ids=["term", "hup", "int"])
@@ -144,3 +155,16 @@ def test_a_signalled_viewer_gives_its_terminal_back_and_leaves_the_live_session(
         assert find_session(live.tree(), sid)[live.vocabulary.backed_key] is True
     finally:
         assert_ok(live.request("session.close", sid))
+
+
+# -- ported ahead of the level: a viewer's terminal given back below 0.44.0 (ported_ahead)
+
+test_a_viewer_whose_terminal_stops_reading_leaves_by_a_deadline_once_the_live_command_ends_below_the_level = (
+    ported_ahead(test_a_viewer_whose_terminal_stops_reading_leaves_by_a_deadline_once_the_live_command_ends)
+)
+test_the_detach_key_ends_a_viewer_whose_terminal_stops_reading_by_a_deadline_below_the_level = ported_ahead(
+    test_the_detach_key_ends_a_viewer_whose_terminal_stops_reading_by_a_deadline
+)
+test_a_signalled_viewer_gives_its_terminal_back_and_leaves_the_live_session_below_the_level = ported_ahead(
+    test_a_signalled_viewer_gives_its_terminal_back_and_leaves_the_live_session
+)
