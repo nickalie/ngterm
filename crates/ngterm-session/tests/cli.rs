@@ -1043,6 +1043,37 @@ fn a_client_held_back_on_a_stand_in_stays_while_the_server_lists_its_old_name() 
     Ok(())
 }
 
+/// The detach key on a terminal that stopped reading while output is still queued for it: the client leaves the
+/// terminal by the close deadline, in its own mode, and the session stays.
+#[cfg(unix)]
+#[test]
+fn the_detach_key_leaves_a_terminal_that_stopped_reading_by_the_close_deadline() -> TestResult {
+    let namespace = Namespace::new()?;
+    let marks = tempfile::tempdir()?;
+    let (go, done) = (marks.path().join("go"), marks.path().join("done"));
+    // more than the terminal holds, less than the client's output queue, so the client still reads the key
+    let program = format!(
+        "while [ ! -e '{go}' ]; do sleep 0.05; done; head -c {burst} /dev/zero | tr '\\0' x; : > '{done}'; exec sleep 600",
+        go = go.display(),
+        done = done.display(),
+        burst = 32 * 1024,
+    );
+    let mut client = namespace.attach_unread(&["detached", "/bin/sh", "-c", &program])?;
+    client.wait_raw();
+    std::fs::write(&go, "")?;
+    support::wait_for("the output", || done.exists(), |written| *written);
+    // the output reaches the client, and its terminal is full by now
+    std::thread::sleep(Duration::from_millis(500));
+    client.press(b"\x1c")?;
+    let status = client
+        .exit_within(ngterm_session::attach_tty::CLOSE_BUDGET + Duration::from_secs(3))?
+        .ok_or("the detached client never left a terminal that stopped reading")?;
+    assert_eq!(status.code(), Some(0), "{status}");
+    assert!(client.line_mode()?, "the client left the terminal in raw mode");
+    assert_eq!(namespace.session_names(), ["detached"]);
+    Ok(())
+}
+
 /// A client stopped while its session ends and its server stops, then resumed on a terminal that still reads nothing:
 /// the output it still holds does not keep it from the reattach that fails, and it leaves the terminal by a deadline.
 #[cfg(unix)]

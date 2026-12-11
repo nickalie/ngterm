@@ -407,8 +407,8 @@ pub fn spec(argv: Vec<String>) -> SessionSpec {
 #[cfg(unix)]
 pub struct Unread {
     pub child: std::process::Child,
-    /// Held so the terminal stays open, never read.
-    _master: std::os::fd::OwnedFd,
+    /// Held so the terminal stays open, never read; only typed into.
+    master: std::os::fd::OwnedFd,
     slave: std::os::fd::OwnedFd,
 }
 
@@ -450,11 +450,7 @@ impl Namespace {
             .stdout(Stdio::from(slave.try_clone()?))
             .stderr(Stdio::piped())
             .spawn()?;
-        Ok(Unread {
-            child,
-            _master: master,
-            slave,
-        })
+        Ok(Unread { child, master, slave })
     }
 }
 
@@ -487,6 +483,12 @@ impl Unread {
             }
             std::thread::sleep(Duration::from_millis(20));
         }
+    }
+
+    /// Types `bytes` into the terminal, as its user does.
+    pub fn press(&self, bytes: &[u8]) -> TestResult {
+        rustix::io::write(&self.master, bytes)?;
+        Ok(())
     }
 
     /// Sends `signal` to the client.
