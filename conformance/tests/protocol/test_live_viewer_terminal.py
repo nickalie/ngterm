@@ -94,14 +94,15 @@ def test_a_viewer_whose_terminal_stops_reading_leaves_by_a_deadline_once_the_liv
 
 
 @pytest.mark.covers("live.tree")
-@pytest.mark.parametrize("signum", [signal.SIGTERM, signal.SIGHUP, signal.SIGINT], ids=["term", "hup", "int"])
-def test_a_signalled_viewer_gives_its_terminal_back_and_leaves_the_live_session(live, signum):
+# By name: Windows' `signal` has no SIGHUP, and the module is collected there too.
+@pytest.mark.parametrize("name", ["SIGTERM", "SIGHUP", "SIGINT"], ids=["term", "hup", "int"])
+def test_a_signalled_viewer_gives_its_terminal_back_and_leaves_the_live_session(live, name):
     sid = assert_ok(live.request("session.new", command=_ready("exec sleep 600")))["id"]
     live.wait_mounted(sid, "left")
     daemon = _daemon(live, sid)
     try:
         with _viewer(live, daemon) as viewer:
-            viewer.process.send_signal(signum)
+            viewer.process.send_signal(getattr(signal, name))
             viewer.process.wait(timeout=SIGNAL_LEAVE_WITHIN)
             llvm_profiles.record_if_signalled(
                 viewer.process.pid, viewer.process.args[0], viewer.process.returncode, "a signalled viewer",
