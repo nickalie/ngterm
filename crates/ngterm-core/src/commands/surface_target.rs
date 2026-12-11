@@ -151,21 +151,16 @@ fn cursor_of(core: &Core, store: &AppStore, id: SurfaceId) -> Result<ControlResu
         PaneSource::Surface => cursor_answer(surface, control_id),
         PaneSource::Refused(reason) => Err(ControlError::rejected(reason)),
         // a pane that took part in leadership reads its cursor from its daemon's grid
-        PaneSource::Daemon(name) => {
-            let failed = || ControlError::rejected("failed to read cursor position");
-            let screen = core
-                .live
-                .host()
-                .ok_or_else(failed)?
-                .screen(&name, false)
-                .map_err(|_| failed())?;
-            Ok(ControlResult {
+        PaneSource::Daemon(name) => match core.daemon_screen(&name, false) {
+            Some(screen) => Ok(ControlResult {
                 cursor: Some(ControlCursor {
                     column: i64::from(screen.cursor_column),
                 }),
                 ..ControlResult::id(control_id)
-            })
-        }
+            }),
+            None if core.surface_stands_in_for_daemon(surface) => cursor_answer(surface, control_id),
+            None => Err(ControlError::rejected("failed to read cursor position")),
+        },
     }
 }
 

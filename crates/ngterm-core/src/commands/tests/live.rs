@@ -983,6 +983,10 @@ fn a_leading_pane_answers_lead_and_reads_and_types_through_its_daemon() {
     };
     assert_eq!(text(&mut live, None), json!("from the surface"));
     assert_eq!(text(&mut live, Some(true)), json!("from the daemon\n"));
+    let lines = live
+        .fixture
+        .session(SessionCmd::Text, Some(&sid), args(|a| a.lines = Some(1)));
+    assert_eq!(result(&lines)["text"], json!("from the daemon"));
     // typing takes the daemon's acknowledged path, the final Return paced
     assert!(
         live.fixture
@@ -1182,19 +1186,47 @@ fn a_held_live_pane_reads_its_own_terminal_once_its_daemon_ended() {
             live.fixture
                 .session(SessionCmd::Text, Some(&sid), args(|a| a.all = Some(true)))
         };
-        assert_eq!(text(&mut live), failure("failed to read surface buffer"), "{role}");
+        assert_reads_before_the_held_report(&mut live, &sid, role == "leader");
         assert!(live.fixture.core.pane_held(live.session, &token), "{role}");
         assert_eq!(result(&text(&mut live))["text"], json!("held output"), "{role}");
-        let cursor = live.fixture.send(
-            Command::Surface(ngterm_proto::command::SurfaceCmd::Cursor),
-            Some(&format!("surface:{sid}:left")),
-            Args::default(),
+        assert_eq!(
+            result(&cursor(&mut live, &sid))["cursor"],
+            json!({"column": 3}),
+            "{role}"
         );
-        assert_eq!(result(&cursor)["cursor"], json!({"column": 3}), "{role}");
         assert_eq!(live.core().pane_lead_cover(&token), None, "{role}");
         assert_eq!(live.core().pane_lead(&token), None, "{role}");
         // a second held report changes nothing
         assert!(!live.fixture.core.pane_held(live.session, &token), "{role}");
+    }
+}
+
+fn cursor(live: &mut Live, sid: &str) -> Response {
+    live.fixture.send(
+        Command::Surface(ngterm_proto::command::SurfaceCmd::Cursor),
+        Some(&format!("surface:{sid}:left")),
+        Args::default(),
+    )
+}
+
+/// The reads of a pane whose daemon ended, before its held report lands: a leader's own terminal is its grid, a
+/// covered one's holds another grid's output.
+fn assert_reads_before_the_held_report(live: &mut Live, sid: &str, leads: bool) {
+    let all = live
+        .fixture
+        .session(SessionCmd::Text, Some(sid), args(|a| a.all = Some(true)));
+    let lines = live
+        .fixture
+        .session(SessionCmd::Text, Some(sid), args(|a| a.lines = Some(1)));
+    let cursor = cursor(live, sid);
+    if leads {
+        assert_eq!(result(&all)["text"], json!("held output"));
+        assert_eq!(result(&lines)["text"], json!("held output"));
+        assert_eq!(result(&cursor)["cursor"], json!({"column": 3}));
+    } else {
+        assert_eq!(all, failure("failed to read surface buffer"));
+        assert_eq!(lines, failure("failed to read surface buffer"));
+        assert_eq!(cursor, failure("failed to read cursor position"));
     }
 }
 
@@ -2602,8 +2634,8 @@ fn a_leader_outliving_the_reset_suppresses_its_pane_s_payloads() {
 
 // MARK: - reads and searches of a pane in a lead
 
-/// A pane that took part in leadership reads its cursor from its daemon's grid, and an attached pane covered by
-/// another machine's lead is refused, as its daemon is out of reach.
+/// A pane that took part in leadership reads its cursor from its daemon's grid, a leader its own surface once its
+/// daemon is gone, and an attached pane covered by another machine's lead is refused, as its daemon is out of reach.
 #[test]
 fn a_leading_pane_s_cursor_is_its_daemon_s() {
     use ngterm_proto::command::SurfaceCmd;
@@ -2618,9 +2650,9 @@ fn a_leading_pane_s_cursor_is_its_daemon_s() {
             .send(Command::Surface(SurfaceCmd::Cursor), Some(&left), Args::default())
     };
     assert_eq!(
-        cursor(&mut live),
-        failure("failed to read cursor position"),
-        "no daemon to read"
+        result(&cursor(&mut live)),
+        json!({"id": left, "cursor": {"column": 5}}),
+        "no daemon to read: the leader's own surface"
     );
     live.host.insert(daemon_name(live.left), "prompt");
     assert_eq!(

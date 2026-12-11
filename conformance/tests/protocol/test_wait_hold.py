@@ -1,10 +1,12 @@
 """A `--wait` pane keeps its exit hold through a change of its colors during the run (upstream #1083, `exitConfig`):
 a theme, a background or a config reload replaces the surface's config upstream, and the hold is part of it."""
 
+import re
 import sys
 import uuid
 
 import pytest
+from agterm_conformance import clock
 from agterm_conformance.command_line import CommandLines
 from agterm_conformance.match import assert_ok, find_session, session_ids
 
@@ -74,6 +76,31 @@ def test_a_wait_pane_holds_on_the_exit_prompt_after_its_colors_change(launch, ad
     text = assert_ok(ctl.request("session.text", sid, all=True))["text"]
     assert "failed to launch" not in text, text
     assert sid in session_ids(ctl.tree())
+
+
+@LIVE
+@pytest.mark.covers("session.new", "session.text")
+def test_a_live_wait_pane_whose_command_ends_at_once_reads_its_text_from_the_mount_on(launch):
+    """Every read from the mount to the exit prompt answers: the pane's daemon ends before the pane holds."""
+    ctl = launch(settings={"restoreMode": "live"})
+    marker = f"WH{uuid.uuid4().hex[:8].upper()}"
+    head, tail = marker[:4], marker[4:]
+    if WINDOWS:
+        command = f"Write-Output ('{head}' + '{tail}'); exit 3"
+    else:
+        command = f"sh -c 'printf \"%s%s\\n\" {head} {tail}; exit 3'"
+    sid = assert_ok(ctl.request("session.new", command=command, wait=True))["id"]
+    ctl.wait_mounted(sid, "left")
+    deadline = clock.monotonic() + 10
+    reads = 0
+    while True:
+        text = assert_ok(ctl.request("session.text", sid, all=True))["text"]
+        reads += 1
+        if re.search(HELD_PROMPT, text):
+            break
+        assert clock.monotonic() < deadline, f"no exit prompt after {reads} reads: {text!r}"
+    assert re.search(rf"(?m)^{marker}$", text), text
+    assert "failed to launch" not in text, text
 
 
 @pytest.mark.covers("session.overlay.open", "theme.set", "session.background", "config.reload")

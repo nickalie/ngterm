@@ -7,7 +7,7 @@
 
 use std::collections::{HashMap, HashSet};
 
-use ngterm_host::Surface;
+use ngterm_host::{LiveScreen, Surface};
 use uuid::Uuid;
 
 use super::PaneReplacement;
@@ -204,6 +204,17 @@ impl Core {
         } else {
             PaneSource::Daemon(daemon_name(identity))
         }
+    }
+
+    /// The screen of the daemon named `name`, `None` when it gave none.
+    pub(crate) fn daemon_screen(&self, name: &str, all: bool) -> Option<LiveScreen> {
+        self.live.host()?.screen(name, all).ok()
+    }
+
+    /// Whether a pane whose daemon gave no screen reads its own surface instead: a leader's surface holds its own
+    /// grid, and a `--wait` pane's daemon ends before its held report reaches [`Core::pane_held`].
+    pub(crate) fn surface_stands_in_for_daemon(&self, surface: &dyn Surface) -> bool {
+        self.covered_refusal(surface).is_none()
     }
 
     /// The refusal of a command acting on a covered pane's own surface (`session.paste`, `.selectall`, `.copy`, an

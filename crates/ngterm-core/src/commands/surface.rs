@@ -263,23 +263,28 @@ fn text(core: &mut Core, target: Option<&str>, args: &Args) -> Outcome {
         .ok_or_else(not_realized)?;
     let full = all || lines.is_some();
     let read_failed = || ControlError::rejected("failed to read surface buffer");
-    let text = match core.pane_source(surface, !full) {
-        PaneSource::Surface => surface
+    let read_surface = || {
+        surface
             .read_text(if full { TextScope::All } else { TextScope::Screen })
-            .ok_or_else(read_failed)?,
+            .ok_or_else(read_failed)
+    };
+    let text = match core.pane_source(surface, !full) {
+        PaneSource::Surface => read_surface()?,
         PaneSource::Refused(reason) => return Err(ControlError::rejected(reason)),
         // a covered pane's surface holds another grid's output, so its daemon answers
-        PaneSource::Daemon(name) => {
-            let host = core.live.host().ok_or_else(read_failed)?;
-            let screen = host.screen(&name, full).map_err(|_| read_failed())?;
-            if let Some(lines) = lines {
-                return Ok(ControlResult {
-                    pane: Some(pane.as_str().to_owned()),
-                    ..ControlResult::text(crate::live::screen::last_lines(&screen.text, lines))
-                });
-            }
-            screen.text
-        }
+        PaneSource::Daemon(name) => match core.daemon_screen(&name, full) {
+            Some(screen) => match lines {
+                Some(lines) => {
+                    return Ok(ControlResult {
+                        pane: Some(pane.as_str().to_owned()),
+                        ..ControlResult::text(crate::live::screen::last_lines(&screen.text, lines))
+                    });
+                }
+                None => screen.text,
+            },
+            None if core.surface_stands_in_for_daemon(surface) => read_surface()?,
+            None => return Err(read_failed()),
+        },
     };
     let text = match lines {
         Some(lines) => last_content_lines(&text, lines),
