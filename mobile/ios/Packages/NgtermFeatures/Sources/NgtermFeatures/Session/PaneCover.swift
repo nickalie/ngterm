@@ -16,6 +16,14 @@ public enum PaneCover: Equatable, Sendable {
     /// This device takes the lead: the pane attaches again claiming it.
     case taking
 
+    /// What a tap anywhere on its veil does: take control of a follower's pane, or try an attaching one again now.
+    public enum Tap: Equatable, Sendable {
+        /// Take control of the pane.
+        case takeLead
+        /// Try the pane again now, not waiting for its machine's next reconnect.
+        case retryNow
+    }
+
     /// Whether it veils the pane from VoiceOver: all but the panels (``reconnecting(reason:)``, ``ended``), whose last
     /// screen stays readable.
     public var veils: Bool {
@@ -33,6 +41,20 @@ public enum PaneCover: Equatable, Sendable {
         }
     }
 
+    /// What a tap anywhere on its veil does; `nil` when it does nothing, as while this device takes the lead.
+    public var tap: Tap? {
+        switch self {
+        case .follower:
+            .takeLead
+
+        case .attaching:
+            .retryNow
+
+        case .ended, .exited, .failed, .reconnecting, .taking:
+            nil
+        }
+    }
+
     /// What covers a pane: its show's `failure`, its session's end, no terminal yet (`hasTerminal` false), its attach's
     /// end or its panel, or its role's cover (attaching while this device is taking its lead, `isTaking`); `nil` when
     /// it is the user's to use.
@@ -44,7 +66,7 @@ public enum PaneCover: Equatable, Sendable {
             return .ended
         }
         guard hasTerminal else {
-            return .attaching
+            return isTaking ? .taking : .attaching
         }
         if case .reconnecting(let reason) = live?.notice {
             return .reconnecting(reason: reason)

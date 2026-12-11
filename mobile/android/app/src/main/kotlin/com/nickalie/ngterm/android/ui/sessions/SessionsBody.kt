@@ -110,9 +110,9 @@ sealed interface SessionsBody {
      */
     data class Sessions(
         val attached: List<SessionLine>,
+        val topLevel: List<SessionLine>,
         val others: List<SessionLine>,
         val failure: String?,
-        val topLevel: List<SessionLine> = emptyList(),
     ) : SessionsBody
 }
 
@@ -176,7 +176,7 @@ private fun MachineSessions.lines(listed: List<RemoteSession>): SessionsBody {
     val (top, rest) = others.partition { it.first().workspaceRoot }
     val (keptMine, keptTop, keptRest) = Triple(kept(mine), kept(top), kept(rest))
     if (keptMine.isEmpty() && keptTop.isEmpty() && keptRest.isEmpty()) return SessionsBody.NoMatch(query, failure)
-    return SessionsBody.Sessions(keptMine, keptRest, failure, keptTop)
+    return SessionsBody.Sessions(attached = keptMine, topLevel = keptTop, others = keptRest, failure = failure)
 }
 
 /** What a machine's sessions screen does, as [SessionsViewModel] and the route do it. */

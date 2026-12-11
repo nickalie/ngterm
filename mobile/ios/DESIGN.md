@@ -647,9 +647,9 @@ compact: the selected pane alone                regular: the origin's split
 - **Covers** (`Cover`, over the pane, hiding it from VoiceOver; over a chat only a pane that couldn't be shown, since
   reading never takes control): another device drives it ("Another device is driving
   this pane", **Take control**; a tap anywhere on the cover takes control too); attaching (a spinner, "Reading this
-  pane from build-01."; a tap anywhere tries it again now), "Taking control" in its place while this device takes the
-  lead; the program exited ("The program exited", the exit code or signal, **Detach**); a pane that couldn't be shown
-  (the core's words, **Retry**).
+  pane from build-01."; a tap anywhere tries it again now, "Retry now" for VoiceOver), "Taking control" in its place
+  while this device takes the lead, whose tap does nothing; the program exited ("The program exited", the exit code
+  or signal, **Detach**); a pane that couldn't be shown (the core's words, **Retry**).
 - **Panels** (`PaneNoticePanel`, upstream's remote pane notice): a pane whose link went or whose session ended is no
   veil: the last screen stays readable under a light scrim that takes the touches, with a card along the pane's
   bottom (`secondarySystemBackground`, the medium radius, the glyph at its leading edge), announced as it comes.

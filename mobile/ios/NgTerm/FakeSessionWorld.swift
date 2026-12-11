@@ -89,8 +89,6 @@
             return events
         }
 
-        // the first session made (a Duplicate's copy, New session's): another device leads its pane as it is shown,
-        // until this one takes control
         /// Runs the session's scripted steps on `core`, each once its cue comes.
         @MainActor
         internal static func script(
@@ -116,6 +114,8 @@
             }
         }
 
+        // the first session made (a Duplicate's copy, New session's): another device leads its pane as it is shown,
+        // until this one takes control
         @MainActor
         private static func seedCopy(_ core: FakeMobileCore) {
             let pane = PaneRef(machineId: machineId, sessionId: copyId, paneId: "P1")

@@ -120,12 +120,12 @@ class SessionPanes(
                 shownState.update { it + (pane to state) }
                 // detached while it was on its way: the core opened it for a session it no longer streams, so it is
                 // hidden again
-                if (!attached(pane.session)) hide(pane)
+                if (!connections.isAttached(pane.session)) hide(pane)
             } catch (error: MobileException) {
                 // a session detached while it was on its way keeps no failure to block the show on re-attach, and a
                 // failure from before its machine came back is stale: the pane is tried again on the link that's back
                 when {
-                    !attached(pane.session) -> Unit
+                    !connections.isAttached(pane.session) -> Unit
                     returns[pane.machineId] == began -> failureState.update { it + (pane to error.reason()) }
                     else -> again = true
                 }
@@ -144,6 +144,15 @@ class SessionPanes(
             // the core has stopped: nothing is shown any more
         }
         drop(pane)
+    }
+
+    /** Tries [pane] again at once, not waiting for its machine's next reconnect. */
+    fun retryNow(pane: PaneRef) {
+        try {
+            connections.core.retryPane(pane.machineId, pane.sessionId, pane.paneId)
+        } catch (_: MobileException) {
+            // the core has stopped: there is nothing to retry
+        }
     }
 
     /** Take control of [pane]: it attaches again claiming the lead. */
@@ -182,8 +191,6 @@ class SessionPanes(
             failureState.update { failures -> failures.filterKeys { it.machineId != machine } }
         }
     }
-
-    private fun attached(key: SessionKey) = key.sessionId in connections.attached.value[key.machineId].orEmpty()
 
     private fun drop(pane: PaneRef) {
         live.route(pane, null)
@@ -268,5 +275,7 @@ private data class TerminalLook(
 internal const val UNKNOWN_PANE = "the session has no such pane"
 
 // a failure a fresh listing may cure: the session or the pane is missing from the machine's last listing
+private fun Connections.isAttached(key: SessionKey) = key.sessionId in attached.value[key.machineId].orEmpty()
+
 private fun MobileException.unlisted() =
     this is MobileException.NotListed || (this is MobileException.Remote && reason == UNKNOWN_PANE)

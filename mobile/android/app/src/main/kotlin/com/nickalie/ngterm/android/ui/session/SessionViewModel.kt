@@ -295,13 +295,7 @@ class SessionViewModel(
     fun reveal(pane: PaneRef) = graph.chats.reveal(pane)
 
     /** Tries [pane] again at once (a tap on its reconnecting panel or its waiting cover). */
-    fun retryNow(pane: PaneRef) {
-        try {
-            connections.core.retryPane(pane.machineId, pane.sessionId, pane.paneId)
-        } catch (_: MobileException) {
-            // the core has stopped: there is nothing to retry
-        }
-    }
+    fun retryNow(pane: PaneRef) = graph.panes.retryNow(pane)
 
     /** Take control of [pane]. */
     fun takeLead(pane: PaneRef) = graph.panes.takeLead(pane)

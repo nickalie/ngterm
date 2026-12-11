@@ -1,8 +1,9 @@
 import NgtermDesign
 import SwiftUI
 
-/// What lies over a pane whose attach ended without its program's exit (mobile/android's `PaneNotice`, upstream's
-/// `RemotePaneNotice`): its link went and it waits to reconnect, or its session ended on its machine.
+/// What lies over a pane whose attach ended without its program's exit (mobile/android's `NoticeScrim` and
+/// `NoticePanel` in `LeadCover`, upstream's `RemotePaneNotice`): its link went and it waits to reconnect, or its
+/// session ended on its machine.
 ///
 /// The last screen stays under a light scrim that takes every touch, with a panel along the pane's bottom. While it
 /// reconnects, the panel says why the link went, and a tap on the panel or the scrim tries again now (`onRetry`); an
@@ -76,16 +77,6 @@ internal struct PaneNoticePanel: View {
         }
     }
 
-    private var title: String {
-        switch kind {
-        case .reconnecting(let host, _):
-            String(localized: "Connection to \(host) lost")
-
-        case .ended(let name, let host):
-            String(localized: "\(name) on \(host) ended")
-        }
-    }
-
     private func card(
         systemImage: String,
         title: String,
@@ -110,7 +101,7 @@ internal struct PaneNoticePanel: View {
             in: RoundedRectangle(cornerRadius: Radius.medium, style: .continuous)
         )
         .onAppear {
-            AccessibilityNotification.Announcement(self.title).post()
+            AccessibilityNotification.Announcement(title).post()
         }
     }
 }

@@ -9,7 +9,7 @@ public struct Cover: View {
     private let title: String
     private let message: String
     private let action: RowAction?
-    private let onTap: (@MainActor () -> Void)?
+    private let onTap: RowAction?
 
     /// The body of the view.
     public var body: some View {
@@ -19,7 +19,7 @@ public struct Cover: View {
                 .contentShape(Rectangle())
                 .onTapGesture {
                     // the veil takes the touch, so nothing reaches the pane under it
-                    onTap?()
+                    onTap?.perform()
                 }
                 .accessibilityHidden(true)
             VStack(spacing: Spacing.medium) {
@@ -35,16 +35,22 @@ public struct Cover: View {
                         .controlSize(.large)
                         .allowsHitTesting(false)
                 }
-                Text(title)
-                    .font(Typography.coverTitle)
-                    .multilineTextAlignment(.center)
-                    .accessibilityAddTraits(.isHeader)
-                    .allowsHitTesting(false)
-                Text(message)
-                    .font(Typography.note)
-                    .foregroundStyle(Palette.secondaryText.color)
-                    .multilineTextAlignment(.center)
-                    .allowsHitTesting(false)
+                Group {
+                    Text(title)
+                        .font(Typography.coverTitle)
+                        .accessibilityAddTraits(.isHeader)
+                    Text(message)
+                        .font(Typography.note)
+                        .foregroundStyle(Palette.secondaryText.color)
+                }
+                .multilineTextAlignment(.center)
+                .allowsHitTesting(false)
+                .accessibilityActions {
+                    // VoiceOver can't reach the hidden veil, so its words offer the veil's tap
+                    if let onTap {
+                        Button(onTap.title, action: onTap.perform)
+                    }
+                }
                 if let action {
                     Button(action.title, action: action.perform)
                         .prominentAction()
@@ -57,14 +63,14 @@ public struct Cover: View {
     }
 
     /// A cover with `systemImage` (a spinner for `nil`), `title`, `message`, its `action`, and what a tap anywhere on
-    /// it does (`onTap`).
+    /// it does (`onTap`, whose title names it for VoiceOver).
     @preconcurrency
     public init(
         systemImage: String?,
         title: String,
         message: String,
         action: RowAction? = nil,
-        onTap: (@MainActor () -> Void)? = nil
+        onTap: RowAction? = nil
     ) {
         self.systemImage = systemImage
         self.title = title
