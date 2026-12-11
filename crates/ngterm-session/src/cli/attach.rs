@@ -704,20 +704,21 @@ impl<'a> Loop<'a> {
         let since = Instant::now();
         loop {
             self.tty_due()?;
-            let until = [self.relay.next_expiry(), self.keys.quiet(&self.relay)]
-                .into_iter()
-                .flatten()
-                .min();
-            if self.tty.output().room(until) {
-                break;
-            }
             let mut fx = Effects::default();
-            let tokens = expire(&mut self.relay, &mut self.keys, Instant::now(), &mut fx);
+            let output = self.tty.output();
+            let Some(tokens) = wait_for_room(
+                &mut self.relay,
+                &mut self.keys,
+                since,
+                |until| output.room(until),
+                Instant::now,
+                &mut fx,
+            ) else {
+                return Ok(());
+            };
             self.emit(fx)?;
             self.tokens(tokens)?;
         }
-        self.relay.output_held(since, Instant::now());
-        Ok(())
     }
 
     /// When the next of what [`Loop::due`] does is due.
@@ -1044,6 +1045,25 @@ fn due(relay: &mut Relay, keys: &mut Keys, now: Instant, fx: &mut Effects) -> Ve
 fn expire(relay: &mut Relay, keys: &mut Keys, now: Instant, fx: &mut Effects) -> Vec<Token> {
     relay.expire(now, fx);
     keys.due(now, relay)
+}
+
+/// One wait for room in the output queue, held since `since`: `room` waits up to the next expiry, not the injection,
+/// since no output is read meanwhile. `None` once there is room, with the hold taken off the injection's wait
+/// ([`Relay::output_held`]); otherwise what expired ([`expire`]).
+fn wait_for_room(
+    relay: &mut Relay,
+    keys: &mut Keys,
+    since: Instant,
+    room: impl FnOnce(Option<Instant>) -> bool,
+    clock: impl Fn() -> Instant,
+    fx: &mut Effects,
+) -> Option<Vec<Token>> {
+    let until = [relay.next_expiry(), keys.quiet(relay)].into_iter().flatten().min();
+    if room(until) {
+        relay.output_held(since, clock());
+        return None;
+    }
+    Some(expire(relay, keys, clock(), fx))
 }
 
 /// What a connection's reader shares with the loop ([`spawn_reader`]).

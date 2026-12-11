@@ -32,26 +32,51 @@ fn a_mime_capable_relay_still_delivers_alt_close_bracket_as_a_key() {
 }
 
 #[test]
-fn what_is_due_on_a_full_queue_gives_a_held_key_up_but_not_the_output_sequence() {
-    let now = Instant::now();
+fn a_wait_for_room_gives_a_held_key_up_but_counts_not_toward_the_injection() {
+    let wait = crate::attach_tty::owner::INJECT_WAIT;
+    let start = Instant::now();
     let mut relay = Relay::new(Some("n1".to_owned()), GridSize { cols: 80, rows: 24 }, None);
     let mut fx = Effects::default();
-    relay.start(false, now, &mut fx);
-    relay.snapshot_end(now, &mut fx);
+    relay.start(false, start, &mut fx);
+    relay.snapshot_end(start, &mut fx);
     relay.output(b"\x1b[3", &mut fx);
-    relay.role(LeadRole::Leader, 7, now, &mut fx);
+    relay.role(LeadRole::Leader, 7, start, &mut fx);
     let mut keys = Keys::new(true);
-    assert!(keys.read(b"\x1b", now, &relay).is_empty());
-    let later = now + INPUT_QUIET.max(crate::attach_tty::owner::INJECT_WAIT);
+    assert!(keys.read(b"\x1b", start, &relay).is_empty());
+    let quiet = start + INPUT_QUIET;
     let mut held = Effects::default();
-    assert_eq!(
-        expire(&mut relay, &mut keys, later, &mut held),
-        [Token::Input(b"\x1b".to_vec())]
+    let mut asked = None;
+    let tokens = wait_for_room(
+        &mut relay,
+        &mut keys,
+        start,
+        |until| {
+            asked = Some(until);
+            false
+        },
+        || quiet,
+        &mut held,
     );
-    assert!(held.stdout.is_empty());
-    let mut due_fx = Effects::default();
-    due(&mut relay, &mut keys, later, &mut due_fx);
-    assert!(due_fx.stdout.contains(&0x18));
+    assert_eq!(asked, Some(Some(quiet)));
+    assert_eq!(tokens, Some(vec![Token::Input(b"\x1b".to_vec())]));
+    let end = start + wait * 2;
+    let mut asked = None;
+    let tokens = wait_for_room(
+        &mut relay,
+        &mut keys,
+        start,
+        |until| {
+            asked = Some(until);
+            true
+        },
+        || end,
+        &mut held,
+    );
+    assert_eq!(asked, Some(None));
+    assert_eq!(tokens, None);
+    due(&mut relay, &mut keys, end, &mut held);
+    assert!(!held.stdout.contains(&0x18));
+    assert_eq!(relay.next_deadline(), Some(end + wait));
 }
 
 #[test]
