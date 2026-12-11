@@ -69,6 +69,25 @@ class SessionsBodyTest {
     }
 
     @Test
+    fun topLevelSessionsComeFirstUnderTheirOwnHeadingWithTheirCompanions() {
+        val listed =
+            listOf(
+                fakeSession("w", name = "in a workspace"),
+                fakeSession("t", name = "top").copy(workspaceRoot = true),
+                fakeSession("u", name = "top attached").copy(workspaceRoot = true),
+                fakeSession("v", name = "attached in a workspace"),
+                fakeSession("t2", name = "top review", parent = "t"),
+            )
+        val body = sessions(listed = listed, attached = setOf("u", "v")).body() as SessionsBody.Sessions
+        assertEquals(listOf("u", "v"), body.attached.map { it.session.id })
+        assertEquals(listOf("t", "t2"), body.topLevel.map { it.session.id })
+        assertEquals(listOf("w"), body.others.map { it.session.id })
+        // a machine with no top-level session has none to head
+        val plain = sessions(listed = listOf(fakeSession("w"))).body() as SessionsBody.Sessions
+        assertTrue(plain.topLevel.isEmpty())
+    }
+
+    @Test
     fun companionsSitUnderTheirParentInTheCoresOrderAndGoWithTheirFamily() {
         // the core lists every companion after all the parents
         val listed =

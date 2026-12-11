@@ -19,6 +19,7 @@ import com.nickalie.ngterm.core.ffi.MachineState
 import com.nickalie.ngterm.core.ffi.MobileEvent
 import com.nickalie.ngterm.core.ffi.MobileException
 import com.nickalie.ngterm.core.ffi.PaneEnd
+import com.nickalie.ngterm.core.ffi.PaneNotice
 import com.nickalie.ngterm.core.ffi.PaneRef
 import com.nickalie.ngterm.core.ffi.PaneSize
 import com.nickalie.ngterm.core.ffi.RemoteLayout
@@ -273,12 +274,45 @@ class SessionViewModelTest {
     }
 
     @Test
-    fun aPaneGoneIsTheSessionGone() {
+    fun aPaneGoneKeepsTheSessionOpenWithItsEndedPanel() {
         attached("s1")
         val model = model()
         model.open(key)
-        test.core.emit(MobileEvent.PaneEnded(PaneRef("m1", "s1", "P1"), PaneEnd.Gone))
-        eventually { model.state.value.open is OpenSession.Gone }
+        layout("P1")
+        val p1 = PaneRef("m1", "s1", "P1")
+        test.core.emit(MobileEvent.PaneEnded(p1, PaneEnd.Gone))
+        test.core.emit(MobileEvent.PaneNotice(p1, PaneNotice.Ended))
+        eventually {
+            val live = (model.state.value.open as? OpenSession.Live)?.session?.live
+            live?.panes?.get("P1")?.notice == PaneNotice.Ended
+        }
+        val pane = (model.state.value.open as OpenSession.Live).session.live.panes["P1"]
+        assertEquals(PaneCover.Ended, PaneCover.of(pane, true, null))
+    }
+
+    // a session closed on its machine: its pane's attach exits 1 just before the stream's `ended`
+    @Test
+    fun aSessionItsMachineEndedClosesWithoutAGoneStateOrItsPanesExit() {
+        attached("s1")
+        val model = model()
+        model.open(key)
+        layout("P1")
+        eventually { model.state.value.open is OpenSession.Live }
+        test.core.emit(MobileEvent.PaneEnded(PaneRef("m1", "s1", "P1"), PaneEnd.Exited(1u, null)))
+        test.core.sessions["m1"]?.clear()
+        test.core.emit(MobileEvent.SessionEnded("m1", "s1"))
+        eventually {
+            model.state.value.open == null &&
+                model.state.value.sessions
+                    .isEmpty()
+        }
+        assertTrue(test.core.calls.any { it.method == "detachSession" && it.args == listOf("m1", "s1") })
+        eventually {
+            test.connections.trees.value["m1"]
+                ?.isEmpty() == true
+        }
+        // the listing that dropped it brings no gone state either
+        assertEquals(null, model.state.value.open)
     }
 
     @Test
@@ -346,6 +380,8 @@ class SessionViewModelTest {
         eventually { p1 in model.panes.value && p1 !in model.paneFailures.value }
         model.takeLead(p1)
         assertTrue(test.core.calls.any { it.method == "takeLead" && it.args == listOf("m1", "s1", "P1") })
+        model.retryNow(p1)
+        assertTrue(test.core.calls.any { it.method == "retryPane" && it.args == listOf("m1", "s1", "P1") })
     }
 
     @Test

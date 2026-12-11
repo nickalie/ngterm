@@ -5,6 +5,7 @@ import com.nickalie.ngterm.core.ffi.ClipboardWriteStatus
 import com.nickalie.ngterm.core.ffi.MobileEvent
 import com.nickalie.ngterm.core.ffi.MobileException
 import com.nickalie.ngterm.core.ffi.PaneEnd
+import com.nickalie.ngterm.core.ffi.PaneNotice
 import com.nickalie.ngterm.core.ffi.PaneRef
 import com.nickalie.ngterm.core.ffi.PaneRole
 import com.nickalie.ngterm.core.ffi.RemoteHud
@@ -31,7 +32,8 @@ val PaneRef.session: SessionKey get() = SessionKey(machineId, sessionId)
 /**
  * A shown pane as its events left it: its [role] at the session (`null` until its attach reports one), whether it is
  * [covered] (a follower's, or one attaching again with nothing to show yet), how its attach [end]ed (`null` while it
- * runs), the [title] its program set, and how many lead reports (attaches and role changes) it has had in [leads].
+ * runs), the [title] its program set, how many lead reports (attaches and role changes) it has had in [leads], and
+ * the [notice] along its bottom while its attach is down (reconnecting, or its session ended on its machine).
  */
 data class PaneLive(
     val role: PaneRole? = null,
@@ -39,7 +41,14 @@ data class PaneLive(
     val end: PaneEnd? = null,
     val title: String? = null,
     val leads: Int = 0,
-)
+    val notice: PaneNotice? = null,
+) {
+    /** The pane after one more lead report: its [role] and whether it is [covered]. */
+    fun lead(
+        role: PaneRole?,
+        covered: Boolean,
+    ) = copy(role = role, covered = covered, leads = leads + 1)
+}
 
 /**
  * The agent a pane runs, as its origin announces it: [agent] (`claude`, `codex`, or a name a newer origin knows) and
@@ -95,7 +104,9 @@ fun interface ClipboardWriter {
  * the program learns once the clipboard took it or refused it (the core answers writes to the selection or primary
  * clipboard, which Android has none of). A detached session's
  * state is let go. A stream that fails before the session was ever shown has the machine listed again, so a session
- * ended elsewhere since its listing leaves. Events arrive on the core's thread; [sessions] takes them from any.
+ * ended elsewhere since its listing leaves. A session its machine removed for good ([MobileEvent.SessionEnded]) closes
+ * without a word: it joins [ended], is detached, and its machine is listed again. Events arrive on the core's thread;
+ * [sessions] and [ended] take them from any.
  */
 class LiveSessions(
     private val scope: CoroutineScope,
@@ -107,6 +118,11 @@ class LiveSessions(
 
     /** Each attached session's live state, by key; one with no event yet is missing. */
     val sessions: StateFlow<Map<SessionKey, LiveSession>> = state.asStateFlow()
+
+    private val endedState = MutableStateFlow<Set<SessionKey>>(emptySet())
+
+    /** The sessions their machine removed for good while attached here: closed, never shown again. */
+    val ended: StateFlow<Set<SessionKey>> = endedState.asStateFlow()
 
     init {
         connections.listen(::onEvent)
@@ -163,24 +179,14 @@ class LiveSessions(
                 session(event.machineId, event.sessionId) { copy(hud = event.hud) }
             }
 
-            is MobileEvent.PaneDirty -> {
-                frames[event.pane]?.dirty()
+            is MobileEvent.PaneDirty, is MobileEvent.PaneAttached, is MobileEvent.PaneTitle, is MobileEvent.PaneLead,
+            is MobileEvent.PaneEnded, is MobileEvent.PaneNotice,
+            -> {
+                paneEvent(event)
             }
 
-            is MobileEvent.PaneAttached -> {
-                attached(event.pane)
-            }
-
-            is MobileEvent.PaneTitle -> {
-                pane(event.pane) { copy(title = event.title) }
-            }
-
-            is MobileEvent.PaneLead -> {
-                pane(event.pane) { copy(role = event.role, covered = event.covered, leads = leads + 1) }
-            }
-
-            is MobileEvent.PaneEnded -> {
-                pane(event.pane) { copy(end = event.end, covered = false) }
+            is MobileEvent.SessionEnded -> {
+                sessionEnded(SessionKey(event.machineId, event.sessionId))
             }
 
             is MobileEvent.ClipboardWrite -> {
@@ -193,6 +199,25 @@ class LiveSessions(
 
             else -> {}
         }
+    }
+
+    private fun paneEvent(event: MobileEvent) {
+        when (event) {
+            is MobileEvent.PaneDirty -> frames[event.pane]?.dirty()
+            is MobileEvent.PaneAttached -> attached(event.pane)
+            is MobileEvent.PaneTitle -> pane(event.pane) { copy(title = event.title) }
+            is MobileEvent.PaneLead -> pane(event.pane) { lead(event.role, event.covered) }
+            is MobileEvent.PaneEnded -> pane(event.pane) { copy(end = event.end, covered = false) }
+            is MobileEvent.PaneNotice -> pane(event.pane) { copy(notice = event.notice) }
+            else -> Unit
+        }
+    }
+
+    // closed before it is detached, so no view shows it gone or its pane's last exit on the way
+    private fun sessionEnded(key: SessionKey) {
+        endedState.update { it + key }
+        connections.detach(key.machineId, key.sessionId)
+        scope.launch { connections.listSessions(key.machineId) }
     }
 
     // a fresh terminal: its last end is behind it, and its screen is read from scratch

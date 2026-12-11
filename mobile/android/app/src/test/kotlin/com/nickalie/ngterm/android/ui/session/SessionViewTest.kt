@@ -411,9 +411,9 @@ class SessionViewTest : SessionViewFixture() {
         test.core.emit(MobileEvent.PaneLead(p1, PaneRole.LEADER, false))
         waitFor { !shows("Another device is driving this pane") }
         test.core.emit(MobileEvent.PaneEnded(p1, PaneEnd.Lost("link down")))
-        waitFor { shows("Reconnecting to build-01") }
+        waitFor { shows("Connection to build-01 lost") }
         test.core.emit(MobileEvent.PaneAttached(p1))
-        waitFor { !shows("Reconnecting to build-01") }
+        waitFor { !shows("Connection to build-01 lost") }
     }
 
     @Test

@@ -355,6 +355,7 @@ private fun Listing(
     val wide = Modifier.widthIn(max = spacing.readableWidth)
     val attached = stringResource(R.string.machine_sessions_attached)
     val others = stringResource(R.string.machine_sessions_others, name)
+    val topLevel = stringResource(R.string.machine_sessions_top_level)
     LazyColumn(
         modifier = modifier.fillMaxSize(),
         horizontalAlignment = Alignment.CenterHorizontally,
@@ -370,6 +371,7 @@ private fun Listing(
             SessionEntry(line, name, actions, { onAskEnd(line.session.id) }, rowModifier)
         }
         group(attached, body.attached, wide, entry)
+        group(topLevel, body.topLevel, wide, entry)
         group(others, body.others, wide, entry)
         item(key = "end") { Box(Modifier.heightIn(min = spacing.xxxl)) }
     }

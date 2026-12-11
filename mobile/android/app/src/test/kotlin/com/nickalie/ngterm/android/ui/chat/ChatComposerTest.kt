@@ -348,6 +348,25 @@ class ChatComposerTest {
     }
 
     @Test
+    fun aSplitsOtherPaneStillWorksWhileTheStatusNamesTheFirst() {
+        fun status(
+            pane: String,
+            active: List<String>,
+        ) = bed.test.core.emit(
+            MobileEvent.SessionStatus(
+                "m1",
+                "s1",
+                RemoteStatus("active", false, null, null, pane, null, activePanes = active),
+                true,
+            ),
+        )
+        status("p2", listOf("p1", "p2"))
+        eventually { chat.state.value.working }
+        status("p2", listOf("p2"))
+        eventually { !chat.state.value.working }
+    }
+
+    @Test
     fun anInterruptedTurnEndsForStopThoughTheStatusStillSaysWorking() {
         bed.test.core.emit(
             MobileEvent.SessionStatus("m1", "s1", RemoteStatus("active", false, null, null, "p1", null), true),

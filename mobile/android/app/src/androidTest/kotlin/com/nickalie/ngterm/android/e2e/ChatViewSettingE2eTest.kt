@@ -271,7 +271,7 @@ class ChatViewSettingE2eTest {
     private fun reconnectSigns(): Int =
         nodes(hasText(text(R.string.status_connecting))) +
             nodes(hasText(text(R.string.session_reconnecting))) +
-            nodes(hasText(text(R.string.session_reconnecting_title, MACHINE)))
+            nodes(hasText(text(R.string.session_notice_lost_title, MACHINE)))
 
     // the machine's session list: its row's More
     private fun machineRowMenuReads(state: ToggleableState?) {

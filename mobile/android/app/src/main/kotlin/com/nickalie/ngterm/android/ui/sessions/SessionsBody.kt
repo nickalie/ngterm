@@ -104,13 +104,15 @@ sealed interface SessionsBody {
 
     /**
      * The sessions, by family (a parent, then its companions right under it), in the machine's order of parents: the
-     * families with a session this app has [attached], then the [others]. [failure] is why the last refresh failed, if
-     * it did (the list is the one before). The search and the collapsed sessions leave out what they hide.
+     * families with a session this app has [attached], then the others: the top-level sessions' ([topLevel], in no
+     * workspace) and the rest ([others]). [failure] is why the last refresh failed, if it did (the list is the one
+     * before). The search and the collapsed sessions leave out what they hide.
      */
     data class Sessions(
         val attached: List<SessionLine>,
         val others: List<SessionLine>,
         val failure: String?,
+        val topLevel: List<SessionLine> = emptyList(),
     ) : SessionsBody
 }
 
@@ -171,9 +173,10 @@ private fun MachineSessions.lines(listed: List<RemoteSession>): SessionsBody {
     val kept = { part: List<List<RemoteSession>> ->
         part.flatten().filter { rows == null || it.id in rows }.map(line)
     }
-    val (keptMine, keptOthers) = kept(mine) to kept(others)
-    if (keptMine.isEmpty() && keptOthers.isEmpty()) return SessionsBody.NoMatch(query, failure)
-    return SessionsBody.Sessions(keptMine, keptOthers, failure)
+    val (top, rest) = others.partition { it.first().workspaceRoot }
+    val (keptMine, keptTop, keptRest) = Triple(kept(mine), kept(top), kept(rest))
+    if (keptMine.isEmpty() && keptTop.isEmpty() && keptRest.isEmpty()) return SessionsBody.NoMatch(query, failure)
+    return SessionsBody.Sessions(keptMine, keptRest, failure, keptTop)
 }
 
 /** What a machine's sessions screen does, as [SessionsViewModel] and the route do it. */

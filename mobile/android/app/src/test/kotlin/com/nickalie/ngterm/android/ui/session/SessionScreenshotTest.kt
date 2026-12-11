@@ -22,6 +22,7 @@ import com.nickalie.ngterm.android.ui.terminal.TerminalState
 import com.nickalie.ngterm.android.ui.theme.NgtermTheme
 import com.nickalie.ngterm.core.fake.FakeCursor
 import com.nickalie.ngterm.core.ffi.PaneEnd
+import com.nickalie.ngterm.core.ffi.PaneNotice
 import com.nickalie.ngterm.core.ffi.PaneRef
 import com.nickalie.ngterm.core.ffi.PaneRole
 import com.nickalie.ngterm.core.ffi.RemoteHud
@@ -59,8 +60,9 @@ private class SessionWindowRule(
  * The session view (src/test/screenshots/session) in the app's frame at the three widths: a phone (one pane at a
  * time, the bar stepped aside), a medium window (the rail of attached sessions) and an expanded one (the sidebar of
  * machines and their sessions beside the split). Each shows one pane with the HUD, two panes side by side and
- * stacked, a hidden split, a follower's cover, a reconnecting pane and a session of an agterm machine (its badge in
- * the bar); and with none open, the attached sessions as a tree, a companion under its parent.
+ * stacked, a hidden split, a follower's cover, a reconnecting pane, an ended session's pane and a session of an
+ * agterm machine (its badge in the bar); and with none open, the attached sessions as a tree, a companion under its
+ * parent.
  */
 @RunWith(ParameterizedRobolectricTestRunner::class)
 @GraphicsMode(GraphicsMode.Mode.NATIVE)
@@ -262,7 +264,22 @@ class SessionScreenshotTest(
         capture(
             "reconnecting",
             RemoteLayout(listOf("P1"), "P1", null, false),
-            mapOf("P1" to PaneLive(PaneRole.LEADER, end = PaneEnd.Lost("link down"))),
+            mapOf(
+                "P1" to
+                    PaneLive(
+                        PaneRole.LEADER,
+                        end = PaneEnd.Lost("link down"),
+                        notice = PaneNotice.Reconnecting("Connection timed out during banner exchange"),
+                    ),
+            ),
+        )
+
+    @Test
+    fun ended() =
+        capture(
+            "ended",
+            RemoteLayout(listOf("P1"), "P1", null, false),
+            mapOf("P1" to PaneLive(end = PaneEnd.Gone, notice = PaneNotice.Ended)),
         )
 
     companion object {

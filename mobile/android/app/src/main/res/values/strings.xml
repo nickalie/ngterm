@@ -191,6 +191,7 @@
   <string name="machine_sessions_new">New session</string>
   <string name="machine_sessions_attached">Attached</string>
   <string name="machine_sessions_others">On %1$s</string>
+  <string name="machine_sessions_top_level">Top-level sessions</string>
   <string name="machine_sessions_connecting">Connecting to %1$s</string>
   <string name="machine_sessions_reading">Reading the sessions on %1$s</string>
   <string name="machine_sessions_ending">Ending</string>
@@ -308,8 +309,12 @@
   <string name="session_take_control">Take control</string>
   <string name="session_attaching_title">Attaching</string>
   <string name="session_attaching_body">Reading this pane from %1$s.</string>
-  <string name="session_reconnecting_title">Reconnecting to %1$s</string>
-  <string name="session_reconnecting_body">The last screen stays until it is back.</string>
+  <string name="session_taking_title">Taking control</string>
+  <string name="session_retry_now">Retry now</string>
+  <string name="session_notice_lost_title">Connection to %1$s lost</string>
+  <string name="session_notice_lost_hint">Reconnecting… · tap to retry now</string>
+  <string name="session_notice_lost_reason">ssh: %1$s</string>
+  <string name="session_notice_ended_title">%1$s on %2$s ended</string>
   <string name="session_exited_title">The program exited</string>
   <string name="session_exited_code">Exit code %1$d. The last screen stays as it was.</string>
   <string name="session_exited_signal">Stopped by %1$s. The last screen stays as it was.</string>

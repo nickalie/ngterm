@@ -74,7 +74,7 @@ class NewSessionFlowTest : SessionViewFixture() {
         waitFor { takeLeads().isNotEmpty() }
         assertEquals(listOf(listOf("m1", "fake-1", "P1")), takeLeads())
         compose.waitForIdle()
-        assertTrue(shows("Attaching"))
+        assertTrue(shows("Taking control"))
         assertTrue(!shows("Another device is driving this pane"))
         test.core.emit(MobileEvent.PaneLead(created, PaneRole.LEADER, false))
         waitFor { described("Terminal") }

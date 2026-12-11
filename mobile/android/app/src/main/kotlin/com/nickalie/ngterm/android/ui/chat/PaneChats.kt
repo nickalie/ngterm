@@ -289,10 +289,12 @@ class PaneChats(
 }
 
 // whether the session's agent status says the agent in pane [paneId] works on a turn: the status is the session's,
-// naming the pane it came from (none: an origin that doesn't say, taken as the pane's)
+// listing the panes that work (a split stays active while either does), or else naming the pane it came from (none:
+// an origin that doesn't say, taken as the pane's)
 private fun LiveSession?.works(paneId: String): Boolean {
     val status = this?.status ?: return false
-    return AgentState.fromWire(status.status) == AgentState.Active && (status.pane == null || status.pane == paneId)
+    val named = if (status.activePanes.isEmpty()) status.pane == null || status.pane == paneId else false
+    return AgentState.fromWire(status.status) == AgentState.Active && (paneId in status.activePanes || named)
 }
 
 // a pane's terminal, picked for [conversation]

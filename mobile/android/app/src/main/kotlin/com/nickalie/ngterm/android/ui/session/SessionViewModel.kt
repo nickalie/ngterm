@@ -19,7 +19,6 @@ import com.nickalie.ngterm.android.ui.chat.PaneView
 import com.nickalie.ngterm.core.ffi.CollapsedSession
 import com.nickalie.ngterm.core.ffi.ListedSession
 import com.nickalie.ngterm.core.ffi.MobileException
-import com.nickalie.ngterm.core.ffi.PaneEnd
 import com.nickalie.ngterm.core.ffi.PaneRef
 import com.nickalie.ngterm.core.ffi.PaneSize
 import com.nickalie.ngterm.core.ffi.RemoteSession
@@ -171,7 +170,7 @@ class SessionViewModel(
     val state: StateFlow<AttachedUiState> =
         combine(
             listed,
-            graph.panes.live.sessions,
+            combine(graph.panes.live.sessions, graph.panes.live.ended, ::Pair),
             openKey,
             focus,
             combine(
@@ -186,11 +185,11 @@ class SessionViewModel(
                 collapsedOrNoneYet,
                 ::Triple,
             ),
-        ) { listed, live, open, focus, (marks, query, collapsed) ->
+        ) { listed, (live, ended), open, focus, (marks, query, collapsed) ->
             val groups = groups(listed, live, marks, seen)
             AttachedUiState(
                 groups,
-                open?.let { open(it, listed, groups, focus, marks.views) },
+                open?.takeIf { it !in ended }?.let { open(it, listed, groups, focus, marks.views) },
                 query,
                 groups.mapNotNull { shown(it, query, collapsed) },
             )
@@ -209,8 +208,9 @@ class SessionViewModel(
     /** What the view should say once in a snackbar, until [noticeShown]. */
     val notice: StateFlow<String?> = notices.asStateFlow()
 
-    // the open session: live while attached (unless its panes say it is gone), gone once its machine's listing has
-    // dropped it, and closed when it was let go some other way (a disconnect)
+    // the open session: live while attached (a pane of a session gone from its machine says so in its panel), gone once
+    // its machine's listing has dropped it, and closed when it was let go some other way (a disconnect, or its machine
+    // ended it for good)
     private fun open(
         key: SessionKey,
         listed: Listed,
@@ -222,10 +222,7 @@ class SessionViewModel(
         val tree = listed.trees[key.machineId]
         val last = seen[key]
         return when {
-            session != null &&
-                session.live.panes.values
-                    .none { it.end == PaneEnd.Gone }
-            -> {
+            session != null -> {
                 val panes =
                     session.live.layout
                         ?.panes
@@ -235,7 +232,7 @@ class SessionViewModel(
                 OpenSession.Live(session, focused, shown.mapKeys { it.key.paneId })
             }
 
-            session != null || (tree != null && tree.none { it.id == key.sessionId }) -> {
+            tree != null && tree.none { it.id == key.sessionId } -> {
                 OpenSession.Gone(key, last?.name ?: key.sessionId, last?.machine ?: key.machineId)
             }
 
@@ -296,6 +293,15 @@ class SessionViewModel(
 
     /** Brings [pane]'s chat, if it shows one, to its newest row and the card it waits on (a notification's tap). */
     fun reveal(pane: PaneRef) = graph.chats.reveal(pane)
+
+    /** Tries [pane] again at once (a tap on its reconnecting panel or its waiting cover). */
+    fun retryNow(pane: PaneRef) {
+        try {
+            connections.core.retryPane(pane.machineId, pane.sessionId, pane.paneId)
+        } catch (_: MobileException) {
+            // the core has stopped: there is nothing to retry
+        }
+    }
 
     /** Take control of [pane]. */
     fun takeLead(pane: PaneRef) = graph.panes.takeLead(pane)

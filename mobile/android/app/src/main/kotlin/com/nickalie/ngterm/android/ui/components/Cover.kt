@@ -2,6 +2,8 @@ package com.nickalie.ngterm.android.ui.components
 
 import androidx.annotation.DrawableRes
 import androidx.compose.foundation.background
+import androidx.compose.foundation.gestures.awaitEachGesture
+import androidx.compose.foundation.gestures.awaitFirstDown
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
@@ -20,14 +22,18 @@ import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.input.pointer.PointerInputChange
 import androidx.compose.ui.input.pointer.PointerInputScope
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.semantics.LiveRegionMode
 import androidx.compose.ui.semantics.clearAndSetSemantics
 import androidx.compose.ui.semantics.liveRegion
+import androidx.compose.ui.semantics.onClick
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
@@ -41,7 +47,7 @@ import com.nickalie.ngterm.android.ui.theme.NgtermTheme
  * the pane in a `Box`, and give the pane [Modifier.underCover] so TalkBack doesn't reach it either.
  *
  * The veil takes every touch that lands on it (a tap, a scroll, a long press), so none reaches the pane; only its
- * [action] answers.
+ * [action] answers, and [tap], when given, answers a tap anywhere on it (TalkBack offers it as the veil's click).
  */
 @Composable
 fun Cover(
@@ -50,14 +56,18 @@ fun Cover(
     modifier: Modifier = Modifier,
     @DrawableRes icon: Int? = R.drawable.ic_lock,
     action: SectionAction? = null,
+    tap: SectionAction? = null,
 ) {
     val spacing = NgtermTheme.spacing
+    val onTap by rememberUpdatedState(tap?.onClick)
     BoxWithConstraints(
         modifier =
             modifier
                 .fillMaxSize()
+                // after the content: a tap its action or its scroll took is not the veil's
+                .pointerInput(Unit) { awaitBareTap { onTap?.invoke() } }
                 .background(MaterialTheme.colorScheme.surface.copy(alpha = VEIL_ALPHA))
-                .semantics { liveRegion = LiveRegionMode.Polite },
+                .veilSemantics(tap),
     ) {
         // a layer behind the content takes the touches meant for the pane; a sibling, not the content's parent, so it
         // never consumes the events of the content's own gestures (its scroll, its action's tap)
@@ -106,6 +116,18 @@ fun Cover(
     }
 }
 
+// announced as it changes, and clickable for TalkBack when a tap answers
+private fun Modifier.veilSemantics(tap: SectionAction?): Modifier =
+    semantics {
+        liveRegion = LiveRegionMode.Polite
+        if (tap != null) {
+            onClick(tap.label) {
+                tap.onClick()
+                true
+            }
+        }
+    }
+
 /**
  * A pane while a [Cover] veils it ([covered]): hidden from TalkBack, which would otherwise still find its nodes under
  * the veil. A modifier rather than a slot, so covering and uncovering the pane keeps it where it is in the
@@ -113,12 +135,47 @@ fun Cover(
  */
 fun Modifier.underCover(covered: Boolean): Modifier = if (covered) clearAndSetSemantics {} else this
 
-/** Whatever lands on the layer stops there: the pane under a veil or a scrim never sees it. */
-internal suspend fun PointerInputScope.swallowEveryPointer() {
-    awaitPointerEventScope {
-        while (true) {
-            awaitPointerEvent().changes.forEach { it.consume() }
-        }
+/** A tap (one finger, down and up within the touch slop, before a long press) that nothing under it took. */
+internal suspend fun PointerInputScope.awaitBareTap(onTap: () -> Unit) {
+    awaitEachGesture {
+        val down = awaitFirstDown()
+        var tap = true
+        do {
+            val event = awaitPointerEvent()
+            for (change in event.changes) {
+                val taken = change.id != down.id || change.isConsumed
+                if (taken || !stillATap(change, down)) tap = false
+            }
+        } while (event.changes.any { it.pressed })
+        if (tap) onTap()
+    }
+}
+
+// [change] is still within the touch slop of [down] and short of a long press
+private fun PointerInputScope.stillATap(
+    change: PointerInputChange,
+    down: PointerInputChange,
+): Boolean =
+    (change.position - down.position).getDistance() <= viewConfiguration.touchSlop &&
+        change.uptimeMillis - down.uptimeMillis <= viewConfiguration.longPressTimeoutMillis
+
+/**
+ * Whatever lands on the layer stops there: the pane under a veil or a scrim never sees it. A tap (one finger, down and
+ * up within the touch slop, before a long press) calls [onTap] when given.
+ */
+internal suspend fun PointerInputScope.swallowEveryPointer(onTap: (() -> Unit)? = null) {
+    awaitEachGesture {
+        val down = awaitFirstDown(requireUnconsumed = false)
+        down.consume()
+        var tap = true
+        do {
+            val event = awaitPointerEvent()
+            for (change in event.changes) {
+                if (change.id != down.id || !stillATap(change, down)) tap = false
+                change.consume()
+            }
+        } while (event.changes.any { it.pressed })
+        if (tap) onTap?.invoke()
     }
 }
 

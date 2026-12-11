@@ -33,6 +33,7 @@ import com.nickalie.ngterm.core.ffi.MobileEvent
 import com.nickalie.ngterm.core.ffi.MobileException
 import com.nickalie.ngterm.core.ffi.PaneEnd
 import com.nickalie.ngterm.core.ffi.PaneKeyAction
+import com.nickalie.ngterm.core.ffi.PaneNotice
 import com.nickalie.ngterm.core.ffi.PaneRole
 import com.nickalie.ngterm.core.ffi.RemoteLayout
 import com.nickalie.ngterm.core.ffi.StreamState
@@ -94,15 +95,16 @@ class SessionsDestinationTest : SessionViewFixture() {
     }
 
     @Test
-    fun aSessionThatEndedElsewhereShowsItsLastNameAndCanBeClosed() {
+    fun aSessionThatEndedElsewhereSaysSoOverItsPaneAndCloses() {
         openSession()
         test.core.emit(MobileEvent.PaneEnded(p1, PaneEnd.Gone))
-        compose.awaitText("docs-site is gone")
-        compose.onNodeWithText("It ended on build-01, so there is nothing left to show.").assertExists()
+        test.core.emit(MobileEvent.PaneNotice(p1, PaneNotice.Ended))
+        compose.awaitText("docs-site on build-01 ended")
+        compose.onNodeWithText("docs-site is gone").assertDoesNotExist()
         compose.onNodeWithText("Close").performClick()
         compose.waitForIdle()
-        compose.onNodeWithText("docs-site is gone").assertDoesNotExist()
-        assertTrue(described("More options for docs-site"))
+        compose.onNodeWithText("docs-site on build-01 ended").assertDoesNotExist()
+        assertTrue(test.core.calls.any { it.method == "detachSession" && it.args == listOf("m1", "s1") })
     }
 
     @Test

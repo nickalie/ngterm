@@ -16,7 +16,8 @@ import com.nickalie.ngterm.core.ffi.PaneSize
  * [onNextSession] and [onPreviousSession] are the keyboard's (`null` with no other session to go to: the chords are
  * then the program's), [onView] is the bar's Show chat and Show terminal, and
  * [onAlone] shows the session's selected pane alone (`true`) or the origin's split again (`false`), from a pane tab;
- * [onSessionLink] opens the session a session link tapped in a pane names.
+ * [onSessionLink] opens the session a session link tapped in a pane names; [onRetryNow] tries a waiting pane again at
+ * once.
  */
 data class SessionViewActions(
     val onBack: (() -> Unit)?,
@@ -33,6 +34,7 @@ data class SessionViewActions(
     val onChatView: (SessionKey, Boolean) -> Unit = { _, _ -> },
     val onDuplicate: (SessionKey) -> Unit = {},
     val onSessionLink: (SessionKey) -> Unit = {},
+    val onRetryNow: (PaneRef) -> Unit = {},
 )
 
 @Composable
@@ -42,10 +44,11 @@ internal fun rememberPaneActions(
     actions: SessionViewActions,
 ): PaneActions {
     val key = session.key
-    return remember(keyboard, session.machine, actions, key) {
+    return remember(keyboard, session.machine, session.name, actions, key) {
         PaneActions(
             keyboard = keyboard,
             machine = session.machine,
+            session = session.name,
             onShow = actions.onShow,
             onRetry = actions.onRetry,
             onFocus = { actions.onFocus(key, it) },
@@ -53,6 +56,7 @@ internal fun rememberPaneActions(
             onDetach = { actions.onDetach(key) },
             onShowTerminal = { actions.onView(it, PaneView.Terminal) },
             onSessionLink = { actions.onSessionLink(SessionKey(key.machineId, it)) },
+            onRetryNow = actions.onRetryNow,
         )
     }
 }

@@ -8,6 +8,7 @@ import com.nickalie.ngterm.core.ffi.ClipboardWriteStatus
 import com.nickalie.ngterm.core.ffi.Machine
 import com.nickalie.ngterm.core.ffi.MobileEvent
 import com.nickalie.ngterm.core.ffi.PaneEnd
+import com.nickalie.ngterm.core.ffi.PaneNotice
 import com.nickalie.ngterm.core.ffi.PaneRef
 import com.nickalie.ngterm.core.ffi.PaneRole
 import com.nickalie.ngterm.core.ffi.RemoteHud
@@ -97,6 +98,39 @@ class LiveSessionsTest {
             )
             core.emit(MobileEvent.Hud("m1", "s1", null))
             assertNull(live.sessions.value[key]?.hud)
+        }
+
+    @Test
+    fun aPanesNoticeIsKeptUntilTheCoreTakesItDown() =
+        runTest {
+            val live = live()
+            attach()
+            core.emit(MobileEvent.PaneNotice(pane, PaneNotice.Reconnecting("Connection refused")))
+            val notice = {
+                live.sessions.value[key]
+                    ?.panes
+                    ?.get("P1")
+                    ?.notice
+            }
+            assertEquals(PaneNotice.Reconnecting("Connection refused"), notice())
+            core.emit(MobileEvent.PaneNotice(pane, null))
+            assertNull(notice())
+        }
+
+    @Test
+    fun aSessionItsMachineEndedIsDetachedAndItsMachineListedAgain() =
+        runTest {
+            val live = live()
+            attach()
+            val listings = core.calls.count { it.method == "listSessions" }
+            core.sessions["m1"] = mutableListOf()
+            core.emit(MobileEvent.SessionEnded("m1", "s1"))
+            settle()
+            assertEquals(setOf(key), live.ended.value)
+            assertNull(connections.attached.value["m1"]?.takeIf { it.isNotEmpty() })
+            assertNull(live.sessions.value[key])
+            assertEquals(1, core.calls.count { it.method == "detachSession" })
+            assertEquals(listings + 1, core.calls.count { it.method == "listSessions" })
         }
 
     @Test

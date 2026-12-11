@@ -512,6 +512,12 @@ class FakeMobileCore(
         paneId: String,
     ) = record("takeLead", machineId, sessionId, paneId)
 
+    override fun retryPane(
+        machineId: String,
+        sessionId: String,
+        paneId: String,
+    ) = record("retryPane", machineId, sessionId, paneId)
+
     override fun answerAsk(
         machineId: String,
         sessionId: String,

@@ -2,6 +2,7 @@ package com.nickalie.ngterm.android.ui.session
 
 import com.nickalie.ngterm.android.data.PaneLive
 import com.nickalie.ngterm.core.ffi.PaneEnd
+import com.nickalie.ngterm.core.ffi.PaneNotice
 import com.nickalie.ngterm.core.ffi.PaneRole
 
 /** Why a pane can't be used as it is, and so what covers it. */
@@ -9,11 +10,21 @@ sealed interface PaneCover {
     /** Another client leads: its grid and keys are the other device's. */
     data object Follower : PaneCover
 
-    /** No screen yet: showing, or attaching again. */
-    data object Attaching : PaneCover
+    /** No screen yet: showing, or attaching again; [taking] when the attach claims the lead for this device. */
+    data class Attaching(
+        val taking: Boolean = false,
+    ) : PaneCover
 
-    /** The link dropped; the core attaches it again on its own. The last screen stays readable. */
-    data object Reconnecting : PaneCover
+    /**
+     * The link dropped, for [reason] (the transport's words, when known); the core attaches it again on its own, and a
+     * tap tries at once. The last screen stays readable.
+     */
+    data class Reconnecting(
+        val reason: String? = null,
+    ) : PaneCover
+
+    /** The session ended on its machine: nothing attaches it again. The last screen stays readable. */
+    data object Ended : PaneCover
 
     /** The program exited with [code] or by [signal]. */
     data class Exited(
@@ -28,8 +39,8 @@ sealed interface PaneCover {
 
     companion object {
         /**
-         * What covers a pane: its show [failure], no terminal yet ([hasTerminal] false), its attach's end, or its
-         * role's cover (attaching while this device is [taking] its lead); `null` when it is the user's to use.
+         * What covers a pane: its show [failure], no terminal yet ([hasTerminal] false), its attach's end or notice, or
+         * its role's cover (attaching while this device is [taking] its lead); `null` when it is the user's to use.
          */
         fun of(
             live: PaneLive?,
@@ -38,13 +49,16 @@ sealed interface PaneCover {
             taking: Boolean = false,
         ): PaneCover? {
             val end = live?.end
+            val notice = live?.notice
             return when {
                 failure != null -> Failed(failure)
-                !hasTerminal -> Attaching
-                end is PaneEnd.Lost -> Reconnecting
+                end == PaneEnd.Gone || notice == PaneNotice.Ended -> Ended
+                !hasTerminal -> Attaching(taking)
+                notice is PaneNotice.Reconnecting -> Reconnecting(notice.reason)
+                end is PaneEnd.Lost -> Reconnecting(end.reason)
                 end is PaneEnd.Exited -> Exited(end.code, end.signal)
                 live?.covered == true && live.role == PaneRole.FOLLOWER && !taking -> Follower
-                live?.covered == true -> Attaching
+                live?.covered == true -> Attaching(taking)
                 else -> null
             }
         }
@@ -52,6 +66,7 @@ sealed interface PaneCover {
 }
 
 /**
- * Whether [cover] hides the pane from TalkBack (all but [PaneCover.Reconnecting], whose last screen stays readable).
+ * Whether [cover] hides the pane from TalkBack (all but the panels, [PaneCover.Reconnecting] and [PaneCover.Ended],
+ * whose last screen stays readable).
  */
-val PaneCover?.veils: Boolean get() = this != null && this != PaneCover.Reconnecting
+val PaneCover?.veils: Boolean get() = this != null && this !is PaneCover.Reconnecting && this != PaneCover.Ended

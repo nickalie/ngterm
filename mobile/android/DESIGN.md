@@ -355,8 +355,10 @@ machine is the subject: the list is quiet rows on the ground, not cards, since a
 - **Collapse:** a session with companions starts open; its `CompanionsToggle` hides them, at every depth, and the row
   says how many. The choice is kept on the device across restarts, for the session on that machine, and holds on the
   Sessions destination too (one choice per session, whichever list made it).
-- **List:** 640dp at most, centered. "Attached" (what this app has attached) first, then "On build-01" (the rest);
-  each heading with its count, a group with nothing in it left out. A row is a `SessionRow`: the name, the context (or
+- **List:** 640dp at most, centered. "Attached" (what this app has attached) first, then "Top-level sessions" (the
+  rest that are in no workspace of the machine's window: upstream's top-level sessions), then "On build-01" (the rest);
+  each heading with its count, a group with nothing in it left out. Within each list a family headed by a top-level
+  session comes first, the attached list on the Sessions destination too. A row is a `SessionRow`: the name, the context (or
   the working directory when it has none), the agent's status badge, and a More menu with Attach or Detach, Duplicate
   session, Chat view (off on an agterm session, below) and End session (in the error color). On a machine that runs
   both apps, ngterm's sessions come first and each agterm session has the `PeerBadge` "agterm" at the row's end, before
@@ -637,7 +639,7 @@ The plan, reviewed against the brief:
 | Pager dots for the panes | dots say how many, not which, and are too small to tap | numbered pane tabs (the panes are a sequence: the origin's order), the bus bar under the one on screen |
 | A tinted frame or an accent border around the focused pane of a split | a second loud mark, and a frame costs the terminal its edge cells | the bus bar again, in a 4dp gutter at the focused pane's leading edge; the other pane's cursor goes hollow |
 | The HUD as a floating toast in the origin's colors | an overlay over the text, colored by someone else | a `Banner`-shaped strip under the bar, on `surfaceContainerHigh`, the origin's words and its spinner |
-| One full veil for every reason a pane can't be used | hides the screen the user is trying to keep their place in | the full `Cover` where the pane can't be trusted (another device drives it, it is attaching, its program ended); a light scrim and a strip while it reconnects, so the last screen stays readable |
+| One full veil for every reason a pane can't be used | hides the screen the user is trying to keep their place in | the full `Cover` where the pane can't be trusted (another device drives it, it is attaching, its program ended); a light scrim and a panel along the bottom while it reconnects or its session ended, so the last screen stays readable |
 | A Chat / Terminal segmented control for a pane running an agent | 96dp and two labels in a bar that already holds the name, the pane tabs and More; it truncates at font scale 2.0, and its selected half would be a second "you are here" mark beside the bus bar | one 48dp icon button named for what a tap does: "Show terminal" (the Sessions glyph) over a chat, "Show chat" (`ic_chat`) over a terminal, and only while the focused pane runs an agent |
 
 ```
@@ -709,12 +711,24 @@ compact                            medium (rail open)               expanded
   rows; it comes back with the room.
 - **Covers** (`LeadCover`), over a pane, each with the action that fixes it:
   - *Another device drives it* (the pane follows): the lock, "Another device is driving this pane", "Its size and
-    keys are the other device's. Take control to type here; the other device follows.", **Take control**. On a
-    machine running `ngterm-headless` this is the first thing a pane shows: its own terminal attached first.
-  - *Attaching* (no screen yet): a spinner, "Attaching", "Reading this pane from build-01."
-  - *Reconnecting* (the link dropped): not a veil. A 40% scrim that takes the touches and a strip at the pane's top
-    with a spinner, "Reconnecting to build-01" and "The last screen stays until it is back." The screen stays
-    readable; nothing is typed into it.
+    keys are the other device's. Take control to type here; the other device follows.", **Take control**. A tap
+    anywhere on the cover takes control too (a drag or a long press does nothing); TalkBack reads the cover's click
+    as Take control. On a machine running `ngterm-headless` this is the first thing a pane shows: its own terminal
+    attached first.
+  - *Attaching* (no screen yet): a spinner, "Attaching", "Reading this pane from build-01." A tap on it tries again
+    at once ("Retry now" for TalkBack). While this device takes the pane's lead the title is "Taking control", and a
+    tap does nothing.
+  - *Reconnecting* (the link dropped): not a veil. A 40% scrim that takes the touches and a panel along the pane's
+    bottom (`surfaceContainerHigh`, the small shape, 560dp at most, announced politely): the Offline glyph,
+    "Connection to build-01 lost" in bodyMedium semibold, "Reconnecting… · tap to retry now", and ssh's reason as
+    "ssh: Connection refused" in the small mono role, one line, cut at its end. A tap on the panel or the scrim tries
+    again at once (`retry_pane`: the pane attaches now, and its machine reconnects now if it waits); the panel is a
+    button "Retry now" for TalkBack. The screen stays readable; nothing is typed into it.
+  - *Ended* (the session is gone from its machine while its origin did not end it for this app): not a veil either.
+    The same scrim and panel: the Close glyph, "docs-site on build-01 ended", and **Close** (a text button at the
+    panel's end) that detaches the session and closes the view. A session the machine ended for this app (its stream's
+    `ended`: a session closed there) closes without any word: the view goes back to the list, the session leaves the
+    attached list and the machine's list, and its pane's last exit ("Exit code 1") never shows.
   - *Program exited*: "The program exited", with its code or signal ("Exit code 1", "Stopped by SIGKILL"), "The last
     screen stays as it was.", **Detach**.
   - *Can't show it* (the core refused the pane): "Can't show this pane", the core's words, **Retry** (which reads the
@@ -723,8 +737,8 @@ compact                            medium (rail open)               expanded
     machine is back.
 - **Session states** in place of the panes (`MessagePanel`): opening (a spinner, "Opening docs-site"); a machine whose
   ngterm can't stream ("build-01's ngterm can't share live sessions", update it there, **Detach**); and gone ("docs-site
-  is gone", "It ended on build-01, so there is nothing left to show.", **Close**), which also covers a session that
-  left the machine's list while it was open.
+  is gone", "It ended on build-01, so there is nothing left to show.", **Close**), for a session that left the
+  machine's list while it was open. A pane whose session is gone shows the Ended panel over its last screen instead.
 - **More:** Detach (at once: it goes on running there, and the view closes), Duplicate session (the copy opens in its
   place, as on a machine's list), Chat view and End session (in the error color, confirmed as on a machine's list).
   A session that ended has no Duplicate session or Chat view, as its row menu, whether or not it shows a scratch.

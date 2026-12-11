@@ -86,6 +86,8 @@ data class PaneActions(
     val onDetach: () -> Unit,
     val onShowTerminal: (PaneRef) -> Unit = {},
     val onSessionLink: (String) -> Unit = {},
+    val session: String = "",
+    val onRetryNow: (PaneRef) -> Unit = {},
 )
 
 /**
@@ -160,16 +162,27 @@ fun PaneSlot(
                 Box(Modifier.fillMaxSize().paneKeys(actions.keyboard, focusRequester))
             }
         }
-        if (cover != null) {
-            LeadCover(
-                cover = cover,
-                machine = actions.machine,
-                onTakeLead = { actions.onTakeLead(spot.ref) },
-                onDetach = actions.onDetach,
-                onRetry = { grid?.let { actions.onRetry(spot.ref, it) } },
-            )
-        }
+        if (cover != null) SlotCover(cover, spot.ref, grid, actions)
     }
+}
+
+// the cover over the slot of [pane], with its actions; [grid] is what a Retry shows the pane at
+@Composable
+private fun SlotCover(
+    cover: PaneCover,
+    pane: PaneRef,
+    grid: PaneSize?,
+    actions: PaneActions,
+) {
+    LeadCover(
+        cover = cover,
+        machine = actions.machine,
+        onTakeLead = { actions.onTakeLead(pane) },
+        onDetach = actions.onDetach,
+        onRetry = { grid?.let { actions.onRetry(pane, it) } },
+        session = actions.session,
+        onRetryNow = { actions.onRetryNow(pane) },
+    )
 }
 
 // a chat takes the input focus in its terminal's place (the session view moves it to the selected pane) and hands it
