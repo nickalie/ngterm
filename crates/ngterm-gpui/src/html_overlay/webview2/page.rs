@@ -142,6 +142,13 @@ enum Settled {
     Shown(End),
 }
 
+/// Which of a click's two reports came: the web view's keyboard, or the page's script.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum ClickReport {
+    Native,
+    Script,
+}
+
 /// The latest main-frame navigation that went ahead, and the document the web view shows meanwhile.
 #[derive(Debug, Default)]
 struct Latest {
@@ -319,6 +326,8 @@ pub struct Page {
     applied: Cell<Placement>,
     /// The web view holds the keyboard, as it last reported.
     native_focused: Cell<bool>,
+    /// The report of a click that moved the split's focus while the click's other report has not come yet.
+    unpaired_click: Cell<Option<ClickReport>>,
     /// The page's script was last told a live sequence's keys (`keys::live_keys`).
     #[cfg(windows)]
     script_keys: Cell<bool>,
@@ -388,6 +397,7 @@ impl Page {
             laid_out: Cell::new(Placement::default()),
             applied: Cell::new(Placement::default()),
             native_focused: Cell::new(false),
+            unpaired_click: Cell::new(None),
             #[cfg(windows)]
             script_keys: Cell::new(false),
             reload_after_theme: Cell::new(false),
@@ -904,9 +914,6 @@ impl Page {
                 };
                 self.offer(&navigation, HtmlNavigationTarget::NewWindow, cx);
             }
-            #[cfg(target_os = "macos")]
-            Report::Message(raw) => self.message(&raw),
-            #[cfg(windows)]
             Report::Message(raw) => self.message(&raw, cx),
             Report::Focus(focused) => self.native_focus(focused, cx),
             Report::DownloadRefused(uri) => tracing::info!(uri, "a page's download was refused"),
@@ -1130,11 +1137,22 @@ impl Page {
     fn native_focus(&self, focused: bool, cx: &mut App) {
         self.native_focused.set(focused);
         if !focused {
+            self.unpaired_click.set(None);
             return;
         }
         // a sequence begun outside the page goes on inside it
         #[cfg(windows)]
         self.sync_script_keys();
+        self.click_took_focus(ClickReport::Native, cx);
+    }
+
+    /// A click into the page reports twice, by the web view's keyboard and by the script, in an order that each engine
+    /// sets (upstream's `onFocus`, `onClick`): the first report gives the element the keyboard and moves a pane page's
+    /// split focus; the other one can come after a later focus move, so it does nothing.
+    fn click_took_focus(&self, report: ClickReport, cx: &mut App) {
+        if self.unpaired_click.take().is_some_and(|first| first != report) {
+            return;
+        }
         let (Some(element), Some(window)) = (self.element(), self.element_window.get()) else {
             return;
         };
@@ -1144,6 +1162,7 @@ impl Page {
                 // now: the focus listener runs with the next frame, maybe after a focus request queued behind it
                 self.focused();
                 element.update(cx, |view, cx| view.take_native_focus(window, cx));
+                self.unpaired_click.set(Some(report));
             }
         });
     }
@@ -1229,7 +1248,7 @@ impl Page {
 
     // MARK: - the bridge and the user's input
 
-    fn message(&self, raw: &str, #[cfg(windows)] cx: &mut App) {
+    fn message(&self, raw: &str, cx: &mut App) {
         match bridge::parse(raw, &self.nonce) {
             Some(bridge::Message::Input {
                 click,
@@ -1243,6 +1262,9 @@ impl Page {
                 #[cfg(windows)]
                 self.sync_script_keys();
                 self.user_input(click);
+                if click {
+                    self.click_took_focus(ClickReport::Script, cx);
+                }
             }
             Some(bridge::Message::Bridge { id, body }) => self.bridge_message(id, body),
             #[cfg(windows)]
@@ -1282,9 +1304,8 @@ impl Page {
 
     /// Typing and clicks are user activity, so auto-follow cannot switch sessions under them, and real input lifts a
     /// declined prompt's silence; a click on a session-wide page beside a pane ask moves the split's focus to the pane
-    /// the ask leaves uncovered (upstream's `onUserInput`, `onClick`). A pane page's split focus follows the web
-    /// view's keyboard instead ([`Self::native_focus`], upstream's `onFocus`): the script's click comes later, and
-    /// would undo a focus move made after the click.
+    /// the ask leaves uncovered (upstream's `onUserInput`, `onClick`). A click on a pane page moves its split focus
+    /// through [`Self::click_took_focus`].
     fn user_input(&self, click: bool) {
         {
             let mut state = self.state.borrow_mut();

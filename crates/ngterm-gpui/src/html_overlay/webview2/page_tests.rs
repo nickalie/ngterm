@@ -610,8 +610,24 @@ fn a_click_whose_keyboard_left_before_the_frame_leaves_the_next_focus_reported(c
     );
 }
 
-/// The script's report of a click on a pane page comes after the web view's focus report: a focus request between
-/// the two holds.
+/// `session.focus pane=left` as the app runs it: the split's focus and the window's keyboard go to the left pane.
+fn left_takes_the_keyboard(driven: &Driven, cx: &mut VisualTestContext) {
+    left_takes_the_focus(driven);
+    cx.update(|window, cx| {
+        let left = cx.focus_handle();
+        window.focus(&left, cx);
+    });
+    cx.run_until_parked();
+}
+
+fn script_click(driven: &Driven, cx: &mut VisualTestContext) {
+    let nonce = nonce_of(&driven.page);
+    let raw = format!(r#"{{"n":"{nonce}","k":"input","click":true}}"#);
+    cx.cx.update(|cx| driven.page.report(Report::Message(raw), cx));
+}
+
+/// On Windows, the script's report of a click comes after the web view's focus report: a focus request between the
+/// two holds.
 #[gpui_kit::test]
 fn the_scripts_click_on_a_pane_page_leaves_a_later_focus_request(cx: &mut TestAppContext) {
     let mut driven = right_pane_page(&url_overlay());
@@ -622,12 +638,47 @@ fn the_scripts_click_on_a_pane_page_leaves_a_later_focus_request(cx: &mut TestAp
         focuses_right(&driven),
         "the click moves the split's focus to the page's pane"
     );
-    left_takes_the_focus(&driven);
-    let nonce = nonce_of(&driven.page);
-    let raw = format!(r#"{{"n":"{nonce}","k":"input","click":true}}"#);
-    cx.cx.update(|cx| driven.page.report(Report::Message(raw), cx));
+    left_takes_the_keyboard(&driven, cx);
+    driven.model.drain();
+    script_click(&driven, cx);
     driven.model.drain();
     assert!(!focuses_right(&driven), "the request after the click holds");
+}
+
+/// On macOS, the web view's focus report of a click comes after the script's, from a poll: a focus request between the
+/// two holds.
+#[gpui_kit::test]
+fn a_late_web_view_focus_after_the_scripts_click_leaves_a_later_focus_request(cx: &mut TestAppContext) {
+    let mut driven = right_pane_page(&url_overlay());
+    let (_element, cx) = mounted(&driven, cx);
+    script_click(&driven, cx);
+    driven.model.drain();
+    assert!(
+        focuses_right(&driven),
+        "the script's click moves the split's focus to the page's pane"
+    );
+    left_takes_the_keyboard(&driven, cx);
+    driven.model.drain();
+    cx.cx.update(|cx| driven.page.report(Report::Focus(true), cx));
+    driven.model.drain();
+    assert!(!focuses_right(&driven), "the request after the click holds");
+}
+
+/// A click back into a web view that kept the keyboard after the split's focus moved away gives no new focus report
+/// of the web view: the script's report of the click moves the split's focus back.
+#[gpui_kit::test]
+fn a_click_back_into_a_web_view_that_kept_the_keyboard_moves_the_split_focus(cx: &mut TestAppContext) {
+    let mut driven = right_pane_page(&url_overlay());
+    let (_element, cx) = mounted(&driven, cx);
+    cx.cx.update(|cx| driven.page.report(Report::Focus(true), cx));
+    script_click(&driven, cx);
+    driven.model.drain();
+    left_takes_the_keyboard(&driven, cx);
+    driven.model.drain();
+    assert!(!focuses_right(&driven));
+    script_click(&driven, cx);
+    driven.model.drain();
+    assert!(focuses_right(&driven), "the second click moves the split's focus back");
 }
 
 #[gpui_kit::test]
