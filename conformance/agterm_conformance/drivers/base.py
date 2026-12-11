@@ -244,12 +244,14 @@ class Driver(ABC):
         self._wait(lambda: self._menu_closed(item), f"closed menu of {' > '.join(path)!r}", timeout)
 
     @action
-    def choose(self, name: str, timeout: float | None = None) -> None:
-        """Run the open menu's item `name` and wait for its menu to close: an app hit-tests a pointer against the
-        frame it drew last, so a click that comes before that menu is gone from the screen lands on it."""
-        item = self.menu_item(name, timeout)
-        self._press_element(item)
-        self._wait(lambda: self._menu_closed(item), f"closed menu of {name!r}", timeout)
+    def choose(self, item: str | Element, timeout: float | None = None) -> None:
+        """Run the open menu's `item` (its title, or the item a test already found) and wait for its menu to close:
+        an app hit-tests a pointer against the frame it drew last, so a click that comes before that menu is gone from
+        the screen lands on it. Until then the accessibility tree holds the closed menu too, and a menu opened next
+        can be taken for it: a press on its item is lost when the app drops the node."""
+        pressed = self.menu_item(item, timeout) if isinstance(item, str) else item
+        self._press_element(pressed)
+        self._wait(lambda: self._menu_closed(pressed), f"closed menu of {pressed.name!r}", timeout)
 
     def _menu_closed(self, item: Element) -> bool:
         """Whether the menu that held the pressed `item` is gone, so input that follows reaches the app, not it."""

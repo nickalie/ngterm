@@ -75,8 +75,10 @@ MENU_SHOWN = DEFAULT_TIMEOUT
 
 
 def _choose(ui, tab, picker, item):
-    """Pick `item` from the menu of the popup `picker` on Settings' `tab`."""
-    ui.click(_menu_with(ui, tab, picker, item))
+    """Pick `item` from the menu of the popup `picker` on Settings' `tab`, and wait until that menu is closed: until
+    the app draws a frame without it, the closed menu stays in the accessibility tree, and the next press on a picker
+    can find that menu's item and press a node the app has removed."""
+    ui.choose(_menu_with(ui, tab, picker, item))
 
 
 def _menu_with(ui, tab, picker, item):
@@ -450,7 +452,7 @@ def test_status_shape_picker_offers_the_checkmark(seeded, ui_for, adapter):
     for label in SHAPE_LABELS:
         ui.menu_item(label, timeout=MENU_SHOWN)
     try:
-        ui.click(checkmark)
+        ui.choose(checkmark)
         wait_until(lambda: _settings(seeded).get("completedStatusShape") == "checkmark")
         ui.find(picker, role="popup", **value("Checkmark"))
     finally:

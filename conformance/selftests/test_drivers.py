@@ -307,6 +307,29 @@ def test_menu_item_waits_by_title() -> None:
         driver.menu_item("Open", timeout=0.1)
 
 
+def test_choose_presses_an_item_by_title_or_the_found_one_and_waits_for_its_menu_to_close(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    driver = FakeDriver([])
+    found = Element(None, "menu-item", "Disabled", handle="closed menu")
+    driver.menu_items = [Element(None, "menu-item", "Disabled", handle="open menu")]
+    polls: list[Element] = []
+
+    def closed(item: Element) -> bool:
+        polls.append(item)
+        return len(polls) > 2
+
+    monkeypatch.setattr(driver, "_menu_closed", closed)
+    driver.choose(found)
+    assert driver.pressed == [found]
+    assert polls == [found] * 3
+    driver.choose("Disabled")
+    assert driver.pressed[-1] is driver.menu_items[0]
+    monkeypatch.setattr(driver, "_menu_closed", lambda item: False)
+    with pytest.raises(ElementNotFound, match="closed menu of 'Disabled'"):
+        driver.choose(found, timeout=0.1)
+
+
 def test_menu_presses_the_command_at_the_end_of_its_path() -> None:
     driver = FakeDriver([])
     find = Element(None, "menu-item", "Find…")
