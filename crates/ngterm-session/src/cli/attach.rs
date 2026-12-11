@@ -5,8 +5,9 @@
 //! from threads of their own, and it alone queues the outer terminal's output and writes to the server; the output's
 //! own thread writes it to the terminal (`crate::attach_tty::output`), and a termination signal leaves the terminal from
 //! its own watcher (`crate::attach_tty`). The loop takes the outer terminal's events before the next event of the
-//! server, and a full output queue does not hold it back while one waits ([`Output::ahead`]), so the detach key detaches
-//! whatever the terminal did not take. Before it attaches, the loop
+//! server, and a server event with output waits for room in the output queue unless one of them waits
+//! ([`Output::room`]); then it is held until the loop took them, so the detach key detaches whatever the terminal did
+//! not take, and the keys let no more output into the queue. Before it attaches, the loop
 //! gives the outer terminal's probe up to [`PROBE_WAIT`] to be answered, so the attach carries its facts; what the user
 //! typed meanwhile follows the attach. A viewer's bridge paste waits for the connection's snapshot, since the server
 //! takes a paste only in the snapshot's epoch; the keys typed after a waiting paste wait behind it. The server's output
@@ -541,6 +542,8 @@ struct Loop<'a> {
     events: Receiver<Event>,
     /// The outer terminal's events, once its threads run; the loop takes them first.
     tty_events: Option<TtyEvents>,
+    /// The server event that found the output queue full while an event of the outer terminal waited.
+    held: Option<Event>,
     budget: Arc<Budget>,
     ending: Arc<Ending>,
     writer: Option<AttachWriter>,
@@ -576,6 +579,7 @@ impl<'a> Loop<'a> {
             sender,
             events,
             tty_events: None,
+            held: None,
             budget: Arc::new(Budget::default()),
             ending,
             writer: None,
@@ -685,8 +689,9 @@ impl<'a> Loop<'a> {
         .into_iter()
         .flatten()
         .min();
-        let event = match deadline {
-            Some(deadline) => match self
+        let event = match (self.held.take(), deadline) {
+            (Some(held), _) => Some(held),
+            (None, Some(deadline)) => match self
                 .events
                 .recv_timeout(deadline.saturating_duration_since(Instant::now()))
             {
@@ -694,7 +699,7 @@ impl<'a> Loop<'a> {
                 Err(RecvTimeoutError::Timeout) => None,
                 Err(RecvTimeoutError::Disconnected) => return Err(Outcome::ok(EXIT_OK)),
             },
-            None => Some(self.events.recv().map_err(|_| Outcome::ok(EXIT_OK))?),
+            (None, None) => Some(self.events.recv().map_err(|_| Outcome::ok(EXIT_OK))?),
         };
         if let Some(event) = event {
             self.handle(event)?;
@@ -719,6 +724,14 @@ impl<'a> Loop<'a> {
                 bytes,
                 event,
             } => {
+                if bytes > 0 && connection == self.connection && !self.tty.output().room() {
+                    self.held = Some(Event::Server {
+                        connection,
+                        bytes,
+                        event,
+                    });
+                    return Ok(());
+                }
                 if ends_stream(&event) {
                     self.budget.handled(connection);
                 }

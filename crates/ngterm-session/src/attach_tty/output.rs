@@ -2,13 +2,14 @@
 //! stopped reading once the session ended (upstream zmx patch 0007, `scripts/zmx-patches/0007-drain-output-on-exit.patch`
 //! at v0.45.0).
 //!
-//! While the session runs, a terminal that reads slowly holds the loop back as a blocking write did: [`Output::write`]
-//! waits while more than [`QUEUE_LIMIT`] bytes are queued. Once a close deadline is set ([`Output::end_by`]: at the exit
+//! While the session runs, a terminal that reads slowly holds the loop back as a blocking write did: before the loop
+//! writes the next output, [`Output::room`] waits while more than [`QUEUE_LIMIT`] bytes are queued. Once a close deadline is set ([`Output::end_by`]: at the exit
 //! the stream's reader reads, when the session is found gone, or when the client leaves the terminal after a detach or
 //! a lost connection, [`super::Tty::leave`]) that wait stops [`RESET_SHARE`] before the close deadline
-//! ([`Output::writes_end`]), and what the terminal did not take by then is cut ([`Output::cut`]). The wait also stops
-//! while an event of the outer terminal waits for the loop ([`Output::ahead`]), which takes those events before the next
-//! output: the detach key goes ahead of the output, as in zmx, whose loop reads the input whatever its output holds.
+//! ([`Output::writes_end`]), and what the terminal did not take by then is cut ([`Output::cut`]). The wait also stops,
+//! with nothing more queued, while an event of the outer terminal waits for the loop ([`Output::ahead`]), which takes
+//! those events before it asks again: the detach key goes ahead of the output, as in zmx, whose loop reads the input
+//! whatever its output holds.
 
 use std::io;
 use std::sync::mpsc::{self, Receiver};
@@ -41,7 +42,7 @@ struct State {
     cut: bool,
     /// The close deadline: once the session's end is known, or when the client leaves the terminal.
     end: Option<Instant>,
-    /// The outer terminal's events that wait for the loop: a full queue does not hold the writes back meanwhile.
+    /// The outer terminal's events that wait for the loop: [`Output::room`] does not wait on a full queue meanwhile.
     events_due: usize,
     on_failure: Option<OnFailure>,
 }
@@ -145,9 +146,7 @@ impl Output {
         spawned
     }
 
-    /// Queues `bytes`, then waits while more than [`QUEUE_LIMIT`] bytes are queued, up to [`Output::writes_end`] once
-    /// there is one, and not while an event of the outer terminal waits for the loop ([`Output::ahead`]); dropped after a
-    /// cut.
+    /// Queues `bytes`; dropped after a cut.
     ///
     /// # Errors
     ///
@@ -157,12 +156,23 @@ impl Output {
         if let Some(error) = state.error() {
             return Err(error);
         }
-        if state.cut || bytes.is_empty() {
-            return Ok(());
+        if !state.cut && !bytes.is_empty() {
+            state.queued.extend_from_slice(bytes);
+            self.shared.changed.notify_all();
         }
-        state.queued.extend_from_slice(bytes);
-        self.shared.changed.notify_all();
-        while state.queued.len() > QUEUE_LIMIT && !state.cut && state.failed.is_none() && state.events_due == 0 {
+        Ok(())
+    }
+
+    /// Waits while more than [`QUEUE_LIMIT`] bytes are queued, up to [`Output::writes_end`] once there is one; `false`
+    /// when an event of the outer terminal waits for the loop ([`Output::ahead`]) and the queue is still full, so the
+    /// loop takes the event and asks again before it writes more.
+    #[must_use]
+    pub fn room(&self) -> bool {
+        let mut state = self.shared.lock();
+        while state.queued.len() > QUEUE_LIMIT && !state.cut && state.failed.is_none() {
+            if state.events_due > 0 {
+                return false;
+            }
             let end = state.writes_end();
             let (next, passed) = self.shared.wait(state, end);
             state = next;
@@ -170,12 +180,12 @@ impl Output {
                 break;
             }
         }
-        state.error().map_or(Ok(()), Err)
+        true
     }
 
     /// Passes each of `events` to the returned queue on a thread of its own, then tells `wake` (`false`: nobody waits
-    /// any more). From each event's arrival until the loop takes it ([`TtyEvents::next`]) a write that waits on a full
-    /// queue returns and the next writes do not wait, so the loop gets to the event whatever the terminal did not take.
+    /// any more). From each event's arrival until the loop takes it ([`TtyEvents::next`]) [`Output::room`] does not
+    /// wait on a full queue, so the loop gets to the event whatever the terminal did not take.
     ///
     /// # Errors
     ///
@@ -187,9 +197,13 @@ impl Output {
             .name("attach-tty-events".to_owned())
             .spawn(move || {
                 for event in events {
-                    shared.lock().events_due += 1;
+                    let mut state = shared.lock();
+                    // under the lock, so a count above zero always has its event in the queue
+                    let sent = due.send(event).is_ok();
+                    state.events_due += 1;
+                    drop(state);
                     shared.changed.notify_all();
-                    if due.send(event).is_err() || !wake() {
+                    if !sent || !wake() {
                         return;
                     }
                 }
@@ -277,7 +291,7 @@ impl std::fmt::Debug for TtyEvents {
 }
 
 impl TtyEvents {
-    /// The next event that came, if one did; a full queue holds the writes back again once none waits.
+    /// The next event that came, if one did; [`Output::room`] waits on a full queue again once none waits.
     #[must_use]
     pub fn next(&self) -> Option<TtyEvent> {
         let event = self.queue.try_recv().ok()?;
@@ -365,8 +379,8 @@ mod tests {
         let (done, finished) = mpsc::channel();
         let writing = output.clone();
         thread::spawn(move || {
-            let _ = writing.write(&vec![b'x'; QUEUE_LIMIT + CHUNK * 2]);
-            let _ = done.send(());
+            writing.write(&vec![b'x'; QUEUE_LIMIT + CHUNK * 2]).unwrap();
+            let _ = done.send(writing.room());
         });
         assert!(
             finished.recv_timeout(Duration::from_millis(200)).is_err(),
@@ -375,45 +389,51 @@ mod tests {
         for _ in 0..4 {
             let _ = open.send(());
         }
-        finished.recv_timeout(Duration::from_secs(10)).unwrap();
+        assert!(finished.recv_timeout(Duration::from_secs(10)).unwrap());
         drop(open);
     }
 
     #[test]
     fn an_event_of_the_terminal_goes_ahead_of_a_full_queue_until_the_loop_takes_it() {
-        let (output, open, _written) = gated();
+        let (output, open, written) = gated();
         let (send, events) = mpsc::channel();
         let (woken, wakes) = mpsc::channel();
         let events = output.ahead(events, move || woken.send(()).is_ok()).unwrap();
         assert_eq!(format!("{events:?}"), "TtyEvents { .. }");
+        output.write(&vec![b'x'; QUEUE_LIMIT * 2]).unwrap();
         let (done, finished) = mpsc::channel();
         let (next, step) = mpsc::channel::<()>();
-        let writing = output.clone();
+        let asking = output.clone();
         thread::spawn(move || {
-            let _ = writing.write(&vec![b'x'; QUEUE_LIMIT * 2]);
-            let _ = done.send(());
-            let _ = writing.write(b"while the event waits");
-            let _ = done.send(());
-            let _ = step.recv();
-            let _ = writing.write(b"after the loop took it");
-            let _ = done.send(());
+            while step.recv().is_ok() {
+                let _ = done.send(asking.room());
+            }
         });
+        next.send(()).unwrap();
         assert!(finished.recv_timeout(Duration::from_millis(200)).is_err());
         assert_eq!(events.next(), None);
         send.send(TtyEvent::Input(b"\x1c".to_vec())).unwrap();
         wakes.recv_timeout(Duration::from_secs(10)).unwrap();
-        finished.recv_timeout(Duration::from_secs(10)).unwrap();
-        finished.recv_timeout(Duration::from_secs(10)).unwrap();
+        assert!(
+            !finished.recv_timeout(Duration::from_secs(10)).unwrap(),
+            "the wait ended as if the queue had room"
+        );
+        next.send(()).unwrap();
+        assert!(
+            !finished.recv_timeout(Duration::from_secs(10)).unwrap(),
+            "the wait ignored the event that waits"
+        );
         assert_eq!(events.next(), Some(TtyEvent::Input(b"\x1c".to_vec())));
         assert_eq!(events.next(), None);
         next.send(()).unwrap();
         assert!(
             finished.recv_timeout(Duration::from_millis(200)).is_err(),
-            "a full queue no longer held the writes back once the loop took the event"
+            "a full queue no longer held the loop back once it took the event"
         );
         send.send(TtyEvent::Resize).unwrap();
-        finished.recv_timeout(Duration::from_secs(10)).unwrap();
+        assert!(!finished.recv_timeout(Duration::from_secs(10)).unwrap());
         assert_eq!(events.next(), Some(TtyEvent::Resize));
+        assert!(written.lock().unwrap().is_empty());
         drop(open);
     }
 
@@ -444,8 +464,8 @@ mod tests {
         let (done, finished) = mpsc::channel();
         let writing = output.clone();
         thread::spawn(move || {
-            let _ = writing.write(&vec![b'x'; QUEUE_LIMIT * 2]);
-            let _ = done.send(Instant::now());
+            writing.write(&vec![b'x'; QUEUE_LIMIT * 2]).unwrap();
+            let _ = done.send((writing.room(), Instant::now()));
         });
         thread::sleep(Duration::from_millis(100));
         let deadline = Instant::now() + Duration::from_millis(300);
@@ -454,7 +474,8 @@ mod tests {
         assert_eq!(output.end(), Some(deadline));
         let writes_end = deadline.checked_sub(RESET_SHARE).unwrap();
         assert_eq!(output.writes_end(), Some(writes_end));
-        let returned = finished.recv_timeout(Duration::from_secs(10)).unwrap();
+        let (room, returned) = finished.recv_timeout(Duration::from_secs(10)).unwrap();
+        assert!(room);
         assert!(
             returned >= writes_end,
             "the write returned before the reset's share of the close deadline"
@@ -537,7 +558,11 @@ mod tests {
         });
         output.start().unwrap();
         let writing = output.clone();
-        let waiter = thread::spawn(move || writing.write(&vec![b'x'; QUEUE_LIMIT * 2]));
+        let waiter = thread::spawn(move || {
+            writing.write(&vec![b'x'; QUEUE_LIMIT * 2]).unwrap();
+            assert!(writing.room());
+            writing.write(b"more")
+        });
         thread::sleep(Duration::from_millis(50));
         let _ = fail.send(());
         assert_eq!(waiter.join().unwrap().unwrap_err().to_string(), "refused");

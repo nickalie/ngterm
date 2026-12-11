@@ -1104,7 +1104,7 @@ fn the_detach_key_goes_ahead_of_a_full_output_queue() -> TestResult {
 }
 
 /// Keys typed on a terminal that stopped reading while the session's output does not stop: each goes ahead of the
-/// output, yet the output queue still holds the stream back, so the client's memory does not grow with the keys.
+/// output, yet lets no more output into the queue, so the client's memory does not grow with the keys.
 #[cfg(target_os = "linux")]
 #[test]
 fn keys_ahead_of_a_full_output_queue_keep_the_output_held_back() -> TestResult {
@@ -1132,14 +1132,14 @@ fn keys_ahead_of_a_full_output_queue_keep_the_output_held_back() -> TestResult {
         Ok(kib)
     };
     let before = resident()?;
-    for _ in 0..8 {
+    for _ in 0..128 {
         client.press(b"a")?;
-        std::thread::sleep(Duration::from_millis(700));
+        std::thread::sleep(Duration::from_millis(50));
     }
     let grown = resident()?.saturating_sub(before);
     assert!(
-        grown < 16 * 1024,
-        "the client's memory grew by {grown} KiB with 8 keys: each let the output past its budget"
+        grown < 6 * 1024,
+        "the client's memory grew by {grown} KiB with 128 keys: each let more output into the queue"
     );
     client.press(b"\x1c")?;
     let status = client
