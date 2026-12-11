@@ -122,6 +122,42 @@ def _assert_badge(adapter, viewer, ui_for, studio, note):
 
     wait_until(labelled, timeout=ui.timeout)
 
+@pytest.mark.since("0.44.0")
+def test_a_page_companion_agterm_opens_later_shows_under_the_row_with_the_badge_of_its_stream(
+    adapter, viewer, ui_for, studio
+):
+    """A page that agterm v0.45.0 opens later as a companion of an attached row shows under that row, loaded, and when
+    the user selects it the title bar badges it as the row's stream does: without the page companions limit."""
+    build = studio.add_session("build")
+    ui = ui_for(viewer)
+    cli = Cli(adapter.ctl_path, viewer.instance, adapter.ctl_name)
+    local = _attach(cli, build["id"])
+    viewer.wait_tree(
+        lambda tree: (find_session(tree, local).get("presentation") or {}).get("state") == "connected", timeout=30
+    )
+    page = studio.add_page("board", parent=build)
+    studio.push(build["id"], "companions", companions={"members": [{"id": page["id"], "kind": "page"}]})
+
+    def loaded(tree):
+        row = next((s for s in sessions(tree) if s.get("remoteSessionID") == page["id"]), None)
+        shown = (row or {}).get("htmlOverlays", [])
+        return row if shown and shown[0].get("state") == "loaded" else None
+
+    loaded.__qualname__ = f"the page companion {page['id']} loaded under {local}"
+    row = loaded(viewer.wait_tree(loaded, timeout=60))
+    assert row.get("parent") == local, row
+    assert row["htmlOverlays"][0].get("title") == studio.page_title("board"), row
+    assert_ok(viewer.request("session.select", row["id"]))
+    badge = re.compile(rf"\(text name='agterm' [^)]*description={re.escape(repr(NOTE))}\)")
+
+    def badged():
+        dump = ui.tree_dump()
+        assert active(viewer, row["id"]) and badge.search(dump), dump
+        return dump
+
+    wait_until(badged, timeout=ui.timeout)
+    shot(ui, "agterm-page-companion")
+
 def _menu_on(ui, name, item):
     ui.mouse_click(_row(ui, name), button="right")
     ui.click(ui.menu_item(item))
@@ -279,4 +315,9 @@ def test_ctrl_click_on_an_agterm_session_link_in_an_agterm_pane_selects_the_row_
 
 test_ctrl_click_on_an_agterm_session_link_in_an_agterm_pane_selects_the_row_attached_from_it_below_the_level = (
     ported_ahead(test_ctrl_click_on_an_agterm_session_link_in_an_agterm_pane_selects_the_row_attached_from_it)
+)
+
+
+test_a_page_companion_agterm_opens_later_shows_under_the_row_with_the_badge_of_its_stream_below_the_level = (
+    ported_ahead(test_a_page_companion_agterm_opens_later_shows_under_the_row_with_the_badge_of_its_stream)
 )

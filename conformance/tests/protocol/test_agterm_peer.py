@@ -133,6 +133,19 @@ def test_live_tree_lists_an_agterm_macs_sessions_under_a_header_naming_what_it_l
     assert fresh.calls("agtermctl")[-1]["argv"] == ["zmx", "tree", "--json"]
 
 
+@pytest.mark.parametrize("release", ["0.45.0", "0.43.0", AGTERM_VERSION])
+def test_live_tree_names_the_same_limits_for_every_agterm_release(vcli, fresh, release):
+    """A listing reads no stream, so its header names only what agterm lacks at every release: never the page
+    companions that only an agterm before v0.44.0 does not hand over."""
+    fresh.release(release)
+    build = fresh.add_session("build", cwd="/Users/me/repo")
+    page = fresh.add_page("board", parent=build)
+    result = vcli("live", "tree", "studio")
+    assert (result.returncode, result.stderr) == (0, ""), result.stdout
+    assert result.stdout.splitlines()[0] == f"agterm on studio: {MISSING}", result.stdout
+    assert f"[{page['id']}]" in result.stdout, result.stdout
+
+
 def test_live_tree_json_stamps_the_agterm_peer_on_the_endpoint(vcli, fresh):
     build = fresh.add_session("build")
     result = vcli("live", "tree", "studio", "--json")
