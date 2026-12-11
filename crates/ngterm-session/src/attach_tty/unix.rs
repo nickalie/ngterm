@@ -168,11 +168,11 @@ fn interrupted() {
     };
     let deadline = Instant::now() + INTERRUPT_BUDGET;
     interrupt.output.cut();
-    flush_output();
     restore(&interrupt.saved, false);
+    super::discard_by(&interrupt.output, deadline, flush_output);
     interrupt.output.write_last(interrupt.reset);
     if !(interrupt.output.drained_by(Some(deadline)) && taken_by(deadline)) {
-        flush_output();
+        super::discard_by(&interrupt.output, deadline, flush_output);
     }
 }
 
@@ -253,7 +253,7 @@ mod tests {
     use std::time::Duration;
 
     use super::*;
-    use crate::attach_tty::{DEFAULT_GRID, Tty};
+    use crate::attach_tty::{CLOSE_BUDGET, DEFAULT_GRID, Tty};
 
     /// The test binary is the terminal client; only its standard descriptors and signal handlers are changed.
     fn child(case: &str) -> Command {
@@ -354,6 +354,13 @@ mod tests {
     }
 
     #[test]
+    fn a_lost_connection_leaves_a_terminal_that_stopped_reading_by_the_close_budget() {
+        let (status, line) = run_on_unread_terminal("lost");
+        assert!(status.success(), "{status}");
+        assert!(line);
+    }
+
+    #[test]
     fn a_termination_signal_restores_the_terminal_and_ends_the_process_by_it() {
         use std::os::unix::process::ExitStatusExt as _;
         let (status, line) = run_on_unread_terminal("signalled");
@@ -414,6 +421,7 @@ mod tests {
             Ok("pipe") => pipe_case(),
             Ok("ended") => ended_case(),
             Ok("unread") => unread_case(),
+            Ok("lost") => lost_case(),
             Ok("signalled") => signalled_case(),
             Ok("watched") => {
                 crate::coverage::write_profile_on_termination();
@@ -515,6 +523,28 @@ mod tests {
         tty.leave(Some(deadline), b"reset");
         assert!(
             Instant::now() < deadline + Duration::from_secs(2),
+            "the leave waited on a terminal that stopped reading"
+        );
+        assert!(
+            tcgetattr(io::stdin())
+                .unwrap()
+                .local_modes
+                .contains(rustix::termios::LocalModes::ICANON)
+        );
+    }
+
+    /// A lost connection while the terminal reads nothing: the leave has no session end, yet ends by the close budget.
+    fn lost_case() {
+        let tty = Tty::open();
+        let (send, _recv) = mpsc::channel::<TtyEvent>();
+        tty.start_threads(&send).unwrap();
+        let writer = tty.output().clone();
+        thread::spawn(move || writer.write(&vec![b'x'; 4 * 1024 * 1024]));
+        thread::sleep(Duration::from_millis(200));
+        let left = Instant::now();
+        tty.leave(None, b"reset");
+        assert!(
+            left.elapsed() < CLOSE_BUDGET + Duration::from_secs(2),
             "the leave waited on a terminal that stopped reading"
         );
         assert!(

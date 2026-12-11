@@ -11,13 +11,16 @@
 //! - [`owner`]: the client's own sequences (role titles, its probe, fences) and its part as the session's reply owner.
 //! - [`output`]: what is written to the outer terminal, by a thread of its own.
 //!
-//! How the client leaves the outer terminal (upstream zmx patches 0007 and 0012 at v0.45.0): after a detach, or a
-//! connection lost, the reset is written and raw mode restored with `TCSAFLUSH`, as before. After the session's end
-//! the terminal has until [`CLOSE_BUDGET`] after the exit, less [`RESET_SHARE`], to take the output; what it did not
-//! take by then is flushed (`TCSAFLUSH`, and on macOS the exit's close of the tty, would wait for it), raw mode restored
-//! at once, and the reset given the rest. A termination signal (`SIGHUP`, `SIGINT`, `SIGTERM`; Unix) flushes, restores
-//! at once and gives the reset [`INTERRUPT_BUDGET`], then ends the process by the signal: whoever sent it may have
-//! stopped reading the terminal. On Windows the console has no output queue to look at or flush: the deadlines bound
+//! How the client leaves the outer terminal (upstream zmx patches 0007 and 0012 at v0.45.0): the terminal has until
+//! the close deadline, less [`RESET_SHARE`], to take the output. The close deadline is [`CLOSE_BUDGET`] after the
+//! session's exit, or after the leave when the client detached or lost its connection. When the terminal took the
+//! output, raw mode is restored with `TCSAFLUSH` and the reset written. What it did not take by then is flushed
+//! (`TCSAFLUSH`, and on macOS the exit's close of the tty, would wait for it), raw mode restored at once, and the reset
+//! given the rest. A flush is done again until the write in flight is complete: on macOS one flush frees less space
+//! than one write, so a write that stays in flight would fill the terminal again, and stop the reset and each later
+//! write of the process. A termination signal (`SIGHUP`, `SIGINT`, `SIGTERM`; Unix) flushes, restores at once and gives
+//! the reset [`INTERRUPT_BUDGET`], then ends the process by the signal: whoever sent it may have stopped reading the
+//! terminal. On Windows the console has no output queue to look at or flush: the deadlines bound
 //! the writes, the console's output keeps processing VT sequences until the reset is written or the close deadline
 //! passes, and a console's close ends the process itself.
 //!
@@ -63,6 +66,9 @@ pub const RESET_SHARE: Duration = Duration::from_millis(200);
 
 /// How long a client ended by a signal gives its reset.
 pub const INTERRUPT_BUDGET: Duration = Duration::from_millis(100);
+
+/// How often a flush of the output the terminal did not take is done again.
+const DISCARD_POLL: Duration = Duration::from_millis(5);
 
 /// What the outer terminal's threads report.
 #[derive(Debug, PartialEq, Eq)]
@@ -148,39 +154,117 @@ impl Tty {
     ///
     /// The signal watch could not be started.
     pub fn leave_on_signal(&self, reset: &'static [u8]) -> io::Result<()> {
-        match &self.raw {
-            Some(raw) => sys::leave_on_signal(raw, &self.output, reset),
-            None => Ok(()),
+        #[cfg(unix)]
+        if let Some(raw) = &self.raw {
+            return sys::leave_on_signal(raw, &self.output, reset);
         }
+        // a console's close ends the process by itself: there is no signal to leave the terminal for
+        #[cfg(windows)]
+        let _ = reset;
+        Ok(())
     }
 
     /// Leaves the terminal with `reset` (module docs): `end` is the close deadline once the session ended, `None` after
-    /// a detach or a lost connection. Not in a terminal, the output is only given until `end`.
+    /// a detach or a lost connection, which leaves by [`CLOSE_BUDGET`] from now. Not in a terminal, the output is only
+    /// given until `end`.
     pub fn leave(mut self, end: Option<Instant>, reset: &[u8]) {
         let Some(raw) = self.raw.take() else {
             let _ = self.output.drained_by(end);
             return;
         };
-        let Some(deadline) = end else {
-            let _ = self.output.write(reset);
-            let _ = self.output.drained_by(None);
-            let _reset_mode = raw.restore(true);
-            return;
-        };
+        let deadline = end.unwrap_or_else(|| Instant::now() + CLOSE_BUDGET);
+        self.output.end_by(deadline);
         let taken = self.taken_by(deadline.checked_sub(RESET_SHARE).unwrap_or(deadline));
         if !taken {
             self.output.cut();
-            sys::flush_output();
+            discard_by(&self.output, deadline, sys::flush_output);
         }
         let _reset_mode = raw.restore(taken);
         self.output.write_last(reset);
         if !self.taken_by(deadline) {
-            sys::flush_output();
+            discard_by(&self.output, deadline, sys::flush_output);
         }
     }
 
     /// Whether the output was written, and the terminal took it, by `deadline`.
     fn taken_by(&self, deadline: Instant) -> bool {
         self.output.drained_by(Some(deadline)) && sys::taken_by(deadline)
+    }
+}
+
+/// Flushes what the terminal did not take with `flush` until the writer has no write in flight, or `deadline` passes,
+/// then flushes once more (module docs); whether the writer was done.
+fn discard_by(output: &Output, deadline: Instant, flush: impl Fn()) -> bool {
+    loop {
+        flush();
+        let drained = output.drained_by(Some((Instant::now() + DISCARD_POLL).min(deadline)));
+        if drained || Instant::now() >= deadline {
+            flush();
+            return drained;
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use std::sync::atomic::{AtomicUsize, Ordering};
+    use std::sync::{Arc, Mutex, mpsc};
+    use std::thread;
+
+    use super::*;
+
+    /// The space of a terminal that does not read, as macOS's pty has it: less than one write of the writer.
+    const ROOM: usize = 1024;
+
+    /// An output whose sink is a terminal that does not read: each write takes [`ROOM`] bytes per flush and waits for
+    /// the next flush; the bytes it took, and the flush that frees its space.
+    fn unread() -> (Output, Arc<Mutex<Vec<u8>>>, impl Fn()) {
+        let (free, room) = mpsc::channel::<()>();
+        let taken = Arc::new(Mutex::new(Vec::new()));
+        let record = Arc::clone(&taken);
+        let output = Output::new(move |bytes| {
+            for part in bytes.chunks(ROOM) {
+                room.recv().map_err(|_| io::Error::from(io::ErrorKind::BrokenPipe))?;
+                record.lock().unwrap().extend_from_slice(part);
+            }
+            Ok(())
+        });
+        output.start().unwrap();
+        (output, taken, move || {
+            let _ = free.send(());
+        })
+    }
+
+    #[test]
+    fn a_discard_flushes_until_a_write_longer_than_the_terminal_space_is_done() {
+        let (output, taken, flush) = unread();
+        output.write(&vec![b'x'; 8 * ROOM]).unwrap();
+        let start = Instant::now();
+        while taken.lock().unwrap().is_empty() && start.elapsed() < Duration::from_secs(5) {
+            flush();
+            thread::sleep(Duration::from_millis(5));
+        }
+        output.cut();
+        assert!(discard_by(&output, Instant::now() + Duration::from_secs(5), &flush));
+        output.write_last(b"reset");
+        flush();
+        assert!(output.drained_by(Some(Instant::now() + Duration::from_secs(5))));
+        assert!(
+            taken.lock().unwrap().ends_with(b"reset"),
+            "the reset stayed behind the write in flight"
+        );
+    }
+
+    #[test]
+    fn a_discard_ends_by_its_deadline_when_the_write_stays_in_flight() {
+        let (output, _taken, _flush) = unread();
+        output.write(b"never taken").unwrap();
+        let flushes = AtomicUsize::new(0);
+        let deadline = Instant::now() + Duration::from_millis(50);
+        assert!(!discard_by(&output, deadline, || {
+            flushes.fetch_add(1, Ordering::Relaxed);
+        }));
+        assert!(Instant::now() < deadline + Duration::from_secs(2));
+        assert!(flushes.load(Ordering::Relaxed) >= 2);
     }
 }

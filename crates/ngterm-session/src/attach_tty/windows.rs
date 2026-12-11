@@ -158,11 +158,6 @@ pub(super) fn taken_by(_deadline: std::time::Instant) -> bool {
 /// The console has no output queue to flush.
 pub(super) fn flush_output() {}
 
-/// A console's close ends the process by itself: there is no signal to leave the terminal for.
-pub(super) fn leave_on_signal(_raw: &RawMode, _output: &super::Output, _reset: &'static [u8]) -> io::Result<()> {
-    Ok(())
-}
-
 impl Drop for RawMode {
     fn drop(&mut self) {
         let _ = set_console_mode(self.input, self.input_mode);
