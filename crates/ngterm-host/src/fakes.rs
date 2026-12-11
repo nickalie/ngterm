@@ -463,6 +463,9 @@ impl FakeSessionHost {
     }
 
     /// Adds (or replaces) the daemon `name` with one attached client and `screen` as its text.
+    ///
+    /// Its row has no leader pid, so it lists as a daemon whose leader has ended; give a running leader its pid
+    /// with [`FakeSessionHost::set_record`].
     pub fn insert(&self, name: impl Into<String>, screen: impl Into<String>) {
         let name = name.into();
         let session = FakeLiveSession {
