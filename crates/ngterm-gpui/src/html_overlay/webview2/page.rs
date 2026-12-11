@@ -612,6 +612,12 @@ impl Page {
         }
     }
 
+    /// The element took the keyboard for the web view and lost it before a frame showed it: no focus listener runs, so
+    /// the pump hands the web view's keyboard back.
+    pub(super) fn keyboard_left_unseen(&self) {
+        registry::sync_later(self.id);
+    }
+
     /// Whether the web view holds the keyboard.
     pub fn holds_native_keyboard(&self) -> bool {
         self.native_focused.get()

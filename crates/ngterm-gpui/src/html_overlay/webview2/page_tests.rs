@@ -694,6 +694,35 @@ fn a_late_web_view_focus_after_the_scripts_click_leaves_a_later_focus_request(cx
     );
 }
 
+/// A focus request that takes the window's keyboard after a click into the web view, before a frame drew the element
+/// focused, gives the web view's keyboard back: no focus listener of the element runs for it. On Windows the click's
+/// focus report comes alone.
+#[gpui_kit::test]
+fn a_keyboard_that_left_before_the_frame_after_a_click_leaves_the_web_view(cx: &mut TestAppContext) {
+    let (mut driven, cx) = shown_right_pane_page(cx);
+    let window = cx.update(|window, _| window.window_handle());
+    let jobs = registry::jobs_for_the_test();
+    cx.cx.update(|cx| {
+        driven.page.report(Report::Focus(true), cx);
+        left_takes_the_focus(&driven);
+        let left = cx.focus_handle();
+        window.update(cx, |_, window, cx| window.focus(&left, cx)).unwrap();
+    });
+    cx.run_until_parked();
+    driven.model.drain();
+    assert!(!focuses_right(&driven), "the request after the click holds");
+    while let Ok(job) = jobs.try_recv() {
+        if matches!(job, registry::Job::Sync(id) if id == driven.page.id()) {
+            driven.page.sync_native();
+        }
+    }
+    assert_eq!(
+        driven.view.take(),
+        [Call::FocusParent],
+        "the keyboard goes back to where the request put it"
+    );
+}
+
 /// A press that only the web view reports (an iframe's, a scrollbar's) does not take the script's report of a later
 /// click as its pair.
 #[gpui_kit::test]

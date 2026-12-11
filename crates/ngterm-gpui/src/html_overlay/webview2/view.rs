@@ -133,8 +133,9 @@ impl Focusable for PageView {
 impl Render for PageView {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         if self.focus_reported && !self.focus.is_focused(window) {
-            // the keyboard left before this frame: no focus listener runs for the web view's
+            // the keyboard left before this frame: no focus listener runs, so nothing else hands the web view's back
             self.focus_reported = false;
+            self.page.keyboard_left_unseen();
         }
         self.page.drawn_in(window.window_handle());
         let overlay = self.page.overlay();
