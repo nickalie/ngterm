@@ -894,6 +894,12 @@ impl<'a> Loop<'a> {
     }
 }
 
+impl Drop for Loop<'_> {
+    fn drop(&mut self) {
+        self.budget.handled(u64::MAX);
+    }
+}
+
 /// Input or a paste for the server that waits for the connection ([`Loop::send_waiting`]).
 #[derive(Debug, PartialEq, Eq)]
 enum Waiting {
@@ -1003,9 +1009,6 @@ struct Connection {
     name: String,
 }
 
-/// Reads `reader`'s stream on a thread of its own, into the loop's events, within the output budget. The session's
-/// exit arms the close deadline as the reader reads it, and so does the server's word that the session is gone while
-/// the budget holds the reader back: a stream it does not read cannot tell it the session's end.
 /// Whether `event` is the last of its stream.
 fn ends_stream(event: &Result<Option<AttachEvent>, ClientError>) -> bool {
     !matches!(
@@ -1014,12 +1017,9 @@ fn ends_stream(event: &Result<Option<AttachEvent>, ClientError>) -> bool {
     )
 }
 
-impl Drop for Loop<'_> {
-    fn drop(&mut self) {
-        self.budget.handled(u64::MAX);
-    }
-}
-
+/// Reads `reader`'s stream on a thread of its own, into the loop's events, within the output budget. The session's
+/// exit arms the close deadline as the reader reads it, and so does the server's word that the session is gone while
+/// the budget holds the reader back: a stream it does not read cannot tell it the session's end.
 fn spawn_reader(mut reader: AttachReader, connection: Connection) {
     let Connection {
         id: connection,

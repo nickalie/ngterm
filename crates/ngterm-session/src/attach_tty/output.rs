@@ -3,9 +3,10 @@
 //! at v0.45.0).
 //!
 //! While the session runs, a terminal that reads slowly holds the loop back as a blocking write did: [`Output::write`]
-//! waits while more than [`QUEUE_LIMIT`] bytes are queued. Once the session's end is known ([`Output::end_by`]: at the
-//! exit the stream's reader reads, or when the session is found gone) that wait stops [`RESET_SHARE`] before the close
-//! deadline ([`Output::writes_end`]), and what the terminal did not take by then is cut ([`Output::cut`]).
+//! waits while more than [`QUEUE_LIMIT`] bytes are queued. Once a close deadline is set ([`Output::end_by`]: at the exit
+//! the stream's reader reads, when the session is found gone, or when the client leaves the terminal after a detach or
+//! a lost connection, [`super::Tty::leave`]) that wait stops [`RESET_SHARE`] before the close deadline
+//! ([`Output::writes_end`]), and what the terminal did not take by then is cut ([`Output::cut`]).
 
 use std::io;
 use std::sync::{Arc, Condvar, Mutex, MutexGuard, PoisonError};
@@ -35,7 +36,7 @@ struct State {
     failed: Option<(io::ErrorKind, String)>,
     /// What was queued was dropped; later writes are dropped too, but the last one ([`Output::write_last`]).
     cut: bool,
-    /// The close deadline, once the session's end is known.
+    /// The close deadline: once the session's end is known, or when the client leaves the terminal.
     end: Option<Instant>,
     on_failure: Option<OnFailure>,
 }
@@ -194,21 +195,22 @@ impl Output {
         self.shared.changed.notify_all();
     }
 
-    /// The session ended: `deadline` is the close deadline (an earlier one stays).
+    /// Sets the close deadline, once the session's end is known or when the client leaves the terminal
+    /// ([`super::Tty::leave`]): `deadline` (an earlier one stays).
     pub fn end_by(&self, deadline: Instant) {
         let mut state = self.shared.lock();
         state.end = Some(state.end.map_or(deadline, |end| end.min(deadline)));
         self.shared.changed.notify_all();
     }
 
-    /// The close deadline, once the session's end is known.
+    /// The close deadline, once [`Output::end_by`] set it.
     #[must_use]
     pub fn end(&self) -> Option<Instant> {
         self.shared.lock().end
     }
 
-    /// When the writes stop waiting for the terminal, once the session's end is known: [`RESET_SHARE`] before the close
-    /// deadline, which is left to the reset.
+    /// When the writes stop waiting for the terminal, once a close deadline is set: [`RESET_SHARE`] before it, which is
+    /// left to the reset.
     #[must_use]
     pub fn writes_end(&self) -> Option<Instant> {
         self.shared.lock().writes_end()
