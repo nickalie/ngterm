@@ -380,6 +380,17 @@ impl Capabilities {
         }
     }
 
+    /// What `peer` offers a row whose stream negotiated the [`super::hub::COMPANIONS_KIND`] kind (`companions`) or
+    /// did not: an agterm that negotiates it (since v0.44.0) hands over the page companions it opens later.
+    #[must_use]
+    pub fn negotiated(peer: RemotePeer, companions: bool) -> Self {
+        let offered = Self::of(peer);
+        Self {
+            page_companions: offered.page_companions || companions,
+            ..offered
+        }
+    }
+
     /// What a user misses, each as a short phrase, in a fixed order: empty for ngterm.
     #[must_use]
     pub fn missing(self) -> Vec<&'static str> {
@@ -395,10 +406,15 @@ impl Capabilities {
     }
 }
 
-/// What a user misses with `peer`, as one phrase: `None` for ngterm.
+/// What a user misses with `peer` at each of its releases, as one phrase: `None` for ngterm. A listing reads no stream,
+/// so it does not know whether the release hands over later page companions, and does not name them.
 #[must_use]
 pub fn missing_phrase(peer: RemotePeer) -> Option<String> {
-    let missing = Capabilities::of(peer).missing();
+    joined(Capabilities::negotiated(peer, true))
+}
+
+fn joined(offered: Capabilities) -> Option<String> {
+    let missing = offered.missing();
     let (last, rest) = missing.split_last()?;
     Some(if rest.is_empty() {
         (*last).to_owned()
@@ -407,10 +423,21 @@ pub fn missing_phrase(peer: RemotePeer) -> Option<String> {
     })
 }
 
-/// The one line a frontend shows about a row attached from `peer`: `None` for ngterm, else the app and what it lacks.
+/// The one line a frontend shows about a row attached from `peer`, with no stream to read: `None` for ngterm, else the
+/// app and what it lacks.
 #[must_use]
 pub fn limits_note(peer: RemotePeer) -> Option<String> {
-    missing_phrase(peer).map(|missing| format!("Attached from {}: {missing} are not available", peer.name()))
+    note(peer, Capabilities::of(peer))
+}
+
+/// [`limits_note`] for a row whose stream negotiated `companions` or did not.
+#[must_use]
+pub fn stream_limits_note(peer: RemotePeer, companions: bool) -> Option<String> {
+    note(peer, Capabilities::negotiated(peer, companions))
+}
+
+fn note(peer: RemotePeer, offered: Capabilities) -> Option<String> {
+    joined(offered).map(|missing| format!("Attached from {}: {missing} are not available", peer.name()))
 }
 
 #[cfg(test)]
@@ -642,5 +669,31 @@ mod tests {
                  companions opened there later are not available"
             )
         );
+    }
+
+    #[test]
+    fn the_page_phrase_goes_only_to_a_stream_without_companions() {
+        // agterm v0.42.3 negotiates no `companions`; v0.45.0 does
+        assert_eq!(
+            stream_limits_note(RemotePeer::Agterm, false).as_deref(),
+            Some(
+                "Attached from agterm: the agent chat view, Kitty clipboard paste, renames made there and page \
+                 companions opened there later are not available"
+            )
+        );
+        assert_eq!(
+            stream_limits_note(RemotePeer::Agterm, true).as_deref(),
+            Some(
+                "Attached from agterm: the agent chat view, Kitty clipboard paste and renames made there are not available"
+            )
+        );
+        assert!(Capabilities::negotiated(RemotePeer::Agterm, true).page_companions);
+        assert!(!Capabilities::negotiated(RemotePeer::Agterm, true).follows_renames);
+        assert_eq!(stream_limits_note(RemotePeer::Ngterm, false), None);
+        assert_eq!(
+            missing_phrase(RemotePeer::Agterm).as_deref(),
+            Some("the agent chat view, Kitty clipboard paste and renames made there")
+        );
+        assert_eq!(missing_phrase(RemotePeer::Ngterm), None);
     }
 }

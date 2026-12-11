@@ -45,6 +45,8 @@ pub struct TitlebarParts {
     pub remote_host: Option<String>,
     /// The app the active remote row was attached from; `None` for a local row and for ngterm.
     pub remote_peer: Option<crate::remote::peer::RemotePeer>,
+    /// The active row's stream negotiated `companions`, so its peer hands over the page companions it opens later.
+    pub remote_companions: bool,
 }
 
 /// The title bar's two lines.
@@ -84,7 +86,7 @@ pub fn compose(parts: &TitlebarParts, mode: ToolbarMode) -> TitlebarComposition 
     .collect::<Vec<_>>()
     .join(IDENTITY_SEPARATOR);
     let peer = parts.remote_host.as_ref().and(parts.remote_peer);
-    let peer_note = peer.and_then(crate::remote::peer::limits_note);
+    let peer_note = peer.and_then(|peer| crate::remote::peer::stream_limits_note(peer, parts.remote_companions));
     let peer = peer.filter(|_| peer_note.is_some());
     let host = parts.remote_host.as_deref().map(|host| match peer {
         Some(_) => crate::remote::peer::ssh_destination(host).to_owned(),
@@ -515,6 +517,8 @@ impl Core {
             remote_peer: active
                 .and_then(Session::remote_peer)
                 .filter(|peer| *peer != crate::remote::peer::RemotePeer::Ngterm),
+            remote_companions: active
+                .is_some_and(|session| self.origin_speaks(session.id(), crate::remote::hub::COMPANIONS_KIND)),
         }
     }
 

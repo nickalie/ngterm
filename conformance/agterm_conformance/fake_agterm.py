@@ -11,6 +11,11 @@ built from upstream's own sources and fixtures, never from this build's code:
   grant (refused while `state["presenterHeld"]` says another viewer presents) and whatever the test pushes; stdout
   carries frames and nothing else, a refused session exits 1 with its reason on stderr (`ZmxCommands.swift`
   `Present`); a status shape the viewer's hello does not accept is cleared (`PresentationHub.acceptedShapes`);
+- `agtermctl session overlay page-attach --target PAGE`: one attachment of a page (`PageAttachmentBook.offer`): the
+  page as a `PresentationPage` of its HTML file and a single-use token, under its parent; `session overlay page-serve
+  TOKEN` claims the token once (`PageAttachmentBook.claim`, `OverlayPageServe.swift`) and then serves the page's
+  channel (`PageServeFrames.swift`): a `resource` inside the file's folder answers `head`, `chunk` and `end`, anything
+  else a `failure`, until the viewer hangs up;
 - `agtermctl restore mode`, `session new|duplicate|close [--terminate]` and `session overlay run-job`, each `--json`
   answered as a `ControlResponse`; `session new` takes `--attach-pending` (v0.44.1, #1083), which an agterm `state["release"]` names
   as older refuses as swift-argument-parser does: exit 64, nothing on stdout;
@@ -45,6 +50,7 @@ catalog stream sends on.
 
 from __future__ import annotations
 
+import base64
 import contextlib
 import json
 import os
@@ -77,6 +83,8 @@ SUPPORTED_KINDS = [
 ORIGINAL_SHAPES = {"circle", "square", "triangle", "diamond", "capsule", "star"}
 EXPANDED_SHAPES = ORIGINAL_SHAPES | {"triangle-down", "play", "seal", "bolt", "bell"}
 PING_SECONDS = 5.0
+# `PageServeFrame.maxChunkBytes`
+MAX_CHUNK_BYTES = 64 * 1024
 # `CatalogHub`'s heartbeat
 CATALOG_PING_SECONDS = 10.0
 PUSH_POLL = 0.05
@@ -166,6 +174,7 @@ def listing(state) -> dict:
     (`RemoteTree.members`); the stand-in keeps its sessions before its pages, where agterm keeps the workspace's
     order."""
     private = {"duplicateOf", "snapshot", "customName"}
+    handed = {"file", "overlay"}
     pages = state.get("pages", [])
     live = _live_sessions(state)
 
@@ -184,7 +193,7 @@ def listing(state) -> dict:
     for page in pages:
         if page.get("parent", page["id"]) not in attachable:
             continue
-        row = {**page, "panes": [], "content": "page"}
+        row = {**{k: v for k, v in page.items() if k not in handed}, "panes": [], "content": "page"}
         if "parent" not in page:
             row["companions"] = members(page)
         sessions.append(row)
@@ -257,12 +266,75 @@ def agtermctl(machine: Machine, argv: list[str]) -> int:
         state["sessions"].remove(source)
         end_daemons(machine.directory, state, {pane["daemon"] for pane in source["panes"]}, machine.save)
         return _reply({"id": source["id"]})
+    if words[:4] == ["session", "overlay", "page-attach", "--target"] and len(words) == 5:
+        return _page_attach(machine, state, words[4])
+    if words[:3] == ["session", "overlay", "page-serve"] and len(words) == 4:
+        return _page_serve(machine, words[3])
     if words[:3] == ["session", "overlay", "run-job"] and len(words) == 4:
         sys.stdout.write(f"agterm overlay job {words[3]}\n")
         sys.stdout.flush()
         os.execv("/bin/sh", ["/bin/sh", "-c", "read line; printf 'overlay read %s\\n' \"$line\""])
     print(f"Error: the stand-in agterm does not answer {' '.join(words)!r}", file=sys.stderr)
     return 64
+
+
+def _page_attach(machine: Machine, state, target: str) -> int:
+    """`PageAttachmentBook.offer`: the page of an HTML file, as a Mac page opened with `session companion page`
+    gives it, and a token for one `page-serve` claim."""
+    page = next((p for p in state.get("pages", []) if p["id"] == target), None)
+    if page is None:
+        known = any(s["id"] == target for s in state["sessions"])
+        return _reply(error="not a page session" if known else "no such session")
+    token = str(uuid.uuid4()).upper()
+    state.setdefault("pageOffers", {})[token] = page["id"]
+    machine.save(state)
+    handed = {
+        "page": page["overlay"], "token": token, "source": {"file": {"path": page["file"]}},
+        "identity": Path(page["file"]).name, "chromeless": False, "javascript": True, "navigation": True,
+        "browse": False, "persistent": False, "follow": False,
+    }
+    result = {"id": page["id"], "companionPage": handed}
+    if "parent" in page:
+        result["parent"] = page["parent"]
+    return _reply(result)
+
+
+def _page_serve(machine: Machine, token: str) -> int:
+    """`page-serve TOKEN`: a token is claimed once; a refused one exits 1 with nothing on stdout."""
+    state = machine.state()
+    page_id = state.get("pageOffers", {}).pop(token, None)
+    page = next((p for p in state.get("pages", []) if p["id"] == page_id), None)
+    machine.save(state)
+    if page is None:
+        print("error: page not claimable", file=sys.stderr)
+        return 1
+    folder = Path(page["file"]).parent
+    for line in sys.stdin:
+        frame = json.loads(line) if line.strip() else {}
+        if frame.get("kind") != "resource":
+            continue
+        for answer in _resource(folder, frame["id"], frame.get("path", "")):
+            sys.stdout.write(_encode(answer) + "\n")
+        sys.stdout.flush()
+    return 0
+
+
+def _resource(folder: Path, request: int, path: str) -> list[dict]:
+    """A file page's resource (`PageServeStream`): a file inside the page's folder, in chunks of at most
+    `maxChunkBytes`."""
+    file = Path(path).resolve()
+    if not file.is_relative_to(folder.resolve()):
+        return [{"kind": "failure", "id": request, "error": "file is outside the page's folder"}]
+    try:
+        data = file.read_bytes()
+    except OSError:
+        return [{"kind": "failure", "id": request, "error": "file cannot be read"}]
+    mime = "text/html" if file.suffix in (".html", ".htm") else "application/octet-stream"
+    chunks = [
+        {"kind": "chunk", "id": request, "data": base64.b64encode(data[at : at + MAX_CHUNK_BYTES]).decode("ascii")}
+        for at in range(0, len(data), MAX_CHUNK_BYTES)
+    ]
+    return [{"kind": "head", "id": request, "mimeType": mime}, *chunks, {"kind": "end", "id": request}]
 
 
 def _release(state) -> tuple[int, ...]:

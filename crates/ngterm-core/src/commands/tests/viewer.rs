@@ -769,6 +769,25 @@ fn an_agterm_session_attaches_through_its_own_zmx_and_mirrors_its_stream() {
     );
 }
 
+/// An agterm row's title bar names the page companions it misses only while its stream negotiated no `companions`:
+/// agterm v0.42.3 hands none over, v0.45.0 does.
+#[test]
+fn an_agterm_rows_note_names_later_page_companions_only_without_the_companions_kind() {
+    const PAGES: &str = "page companions opened there later";
+    let note = |viewer: &Viewer| {
+        let parts = viewer.fixture.core.titlebar_parts(viewer.fixture.window);
+        crate::titlebar::compose(&parts, crate::persist::settings::ToolbarMode::Normal)
+            .peer_note
+            .unwrap()
+    };
+    for (kinds, named) in [(&["status"][..], true), (&["status", "companions"][..], false)] {
+        let mut viewer = viewer_answered("agterm-note.example", false, |_| {}, agterm_tree_answer);
+        assert!(note(&viewer).contains(PAGES), "no hello read yet: {}", note(&viewer));
+        viewer.connect_listing(kinds, &json!({}));
+        assert_eq!(note(&viewer).contains(PAGES), named, "{kinds:?}: {}", note(&viewer));
+    }
+}
+
 /// Each pane of `viewer`'s agterm row runs that Mac's zmx under zmx's names, its listing was the detecting one, and its
 /// stream runs that Mac's `agtermctl`.
 fn assert_agterm_launches(viewer: &Viewer) {

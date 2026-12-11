@@ -29,11 +29,9 @@ pytestmark = [
     ),
 ]
 
-# `peer::limits_note(Agterm)`, the title bar badge's hover text
-NOTE = (
-    "Attached from agterm: the agent chat view, Kitty clipboard paste, renames made there and page companions opened "
-    "there later are not available"
-)
+# `peer::stream_limits_note(Agterm, true)`, the title bar badge's hover text over a stream that negotiated `companions`
+# (agterm v0.45.0), which hands later page companions over
+NOTE = "Attached from agterm: the agent chat view, Kitty clipboard paste and renames made there are not available"
 
 @pytest.fixture
 def world(tmp_path):

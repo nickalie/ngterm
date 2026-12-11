@@ -137,10 +137,18 @@ class AgtermMac:
         return session
 
     def add_page(self, name: str, parent: dict[str, Any] | None = None) -> dict[str, Any]:
-        """A page of the app's, a companion of `parent` when given; it owns no daemon."""
+        """A page of the app's, a companion of `parent` when given; it owns no daemon. It shows an HTML file of the
+        machine's titled `name` (`page_title`), which a viewer that attaches the page loads over `page-serve`."""
         state = self.state()
+        page_id = str(uuid.uuid4()).upper()
+        folder = self.machine.home / "pages" / page_id
+        folder.mkdir(parents=True)
+        file = folder / f"{name}.html"
+        file.write_text(f"<!doctype html><title>{self.page_title(name)}</title><p>{name}</p>\n")
         page: dict[str, Any] = {
-            "id": str(uuid.uuid4()).upper(),
+            "id": page_id,
+            "file": os.fspath(file),
+            "overlay": str(uuid.uuid4()).upper(),
             "name": name,
             "windowID": state["window"]["id"],
             "windowName": state["window"]["name"],
@@ -153,6 +161,11 @@ class AgtermMac:
         state["pages"].append(page)
         self._save(state)
         return page
+
+    @staticmethod
+    def page_title(name: str) -> str:
+        """The title of the HTML file `add_page` gives a page named `name`."""
+        return f"agterm page {name}"
 
     def session(self, session_id: str) -> dict[str, Any] | None:
         return next((s for s in self.state()["sessions"] if s["id"] == session_id), None)
@@ -180,6 +193,7 @@ class AgtermMac:
             state.update(sessions=[], daemons=[], vanished=[], pages=[])
             state.pop("release", None)
             state.pop("presenterHeld", None)
+            state.pop("pageOffers", None)
 
         self.update(clear)
 

@@ -39,11 +39,8 @@ pytestmark = [
     ),
 ]
 
-# `peer::missing_phrase(Agterm)`, the header of an agterm listing and the title bar's note
-MISSING = (
-    "the agent chat view, Kitty clipboard paste, renames made there and page companions opened there later are not "
-    "available"
-)
+# `peer::missing_phrase(Agterm)`, the header of an agterm listing: what agterm lacks at every release
+MISSING = "the agent chat view, Kitty clipboard paste and renames made there are not available"
 GONE = "ngterm: remote session is gone"
 # an agterm before v0.43.0, whose Mac app serves no remote window
 AGTERM_VERSION = "0.42.3"
@@ -713,6 +710,33 @@ def test_a_companion_agterm_adds_later_attaches_under_the_row(viewer, vcli, fres
     fresh.wait_call(lambda call: call["argv"][:2] == ["attach", later["panes"][0]["daemon"]], program="zmx")
 
 
+@pytest.mark.since("0.44.0")
+def test_a_page_companion_agterm_opens_later_attaches_under_the_row_and_loads(viewer, vcli, fresh):
+    """`companions` (#1044) with a page member: the row asks agterm for one attachment of the page (`session overlay
+    page-attach`, `ControlServer+FollowCompanions.swift` `followPage`), shows it under itself and loads its file over
+    the `page-serve` channel the handover's token claims."""
+    local, build, _ = _stream(fresh, vcli, "paged")
+    page = fresh.add_page("board", parent=build)
+    fresh.push(build["id"], "companions", companions={"members": [{"id": page["id"], "kind": "page"}]})
+
+    def loaded(tree):
+        row = next((s for s in sessions(tree) if s.get("remoteSessionID") == page["id"]), None)
+        shown = (row or {}).get("htmlOverlays", [])
+        return row if shown and shown[0].get("state") == "loaded" else None
+
+    loaded.__qualname__ = f"the page companion {page['id']} loaded under {local}"
+    row = loaded(viewer.wait_tree(loaded, timeout=CONNECT))
+    assert (row.get("parent"), row["remoteHost"]) == (local, "studio"), row
+    (shown,) = row["htmlOverlays"]
+    assert shown.get("title") == fresh.page_title("board"), shown
+    assert shown.get("replica") is True, shown
+    asked = [call["argv"] for call in fresh.calls("agtermctl") if call["argv"][1:3] == ["overlay", "page-attach"]]
+    assert asked == [["session", "overlay", "page-attach", "--target", page["id"], "--json"]], asked
+    served = [call["argv"] for call in fresh.calls("agtermctl") if call["argv"][1:3] == ["overlay", "page-serve"]]
+    assert len(served) == 1, served
+    assert fresh.state()["pageOffers"] == {}, "the viewer claimed the token it was handed"
+
+
 @pytest.mark.since("0.44.1")
 @pytest.mark.parametrize(("release", "held"), [("0.45.0", True), ("0.44.0", False)])
 def test_new_remote_session_with_a_command_asks_agterm_to_hold_it_for_this_terminal(vcli, fresh, release, held):
@@ -782,6 +806,9 @@ test_an_ended_session_on_agterm_closes_its_row_here_below_the_level = ported_ahe
 )
 test_a_companion_agterm_adds_later_attaches_under_the_row_below_the_level = ported_ahead(
     test_a_companion_agterm_adds_later_attaches_under_the_row
+)
+test_a_page_companion_agterm_opens_later_attaches_under_the_row_and_loads_below_the_level = ported_ahead(
+    test_a_page_companion_agterm_opens_later_attaches_under_the_row_and_loads
 )
 test_new_remote_session_with_a_command_asks_agterm_to_hold_it_for_this_terminal_below_the_level = ported_ahead(
     test_new_remote_session_with_a_command_asks_agterm_to_hold_it_for_this_terminal

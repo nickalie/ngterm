@@ -19,6 +19,7 @@ fn parts() -> TitlebarParts {
         detail: "~/src/api".into(),
         remote_host: None,
         remote_peer: None,
+        remote_companions: false,
     }
 }
 
@@ -41,6 +42,24 @@ fn an_agterm_host_shows_its_destination_beside_the_app_and_what_it_lacks() {
                 .starts_with("Attached from agterm: the agent chat view")
         );
     }
+    // agterm v0.45.0 negotiates `companions` and hands its later page companions over
+    let note = |remote_companions| {
+        compose(
+            &TitlebarParts {
+                remote_companions,
+                ..agterm.clone()
+            },
+            ToolbarMode::Normal,
+        )
+        .peer_note
+        .unwrap()
+    };
+    assert!(
+        note(false).contains("page companions opened there later"),
+        "{}",
+        note(false)
+    );
+    assert!(!note(true).contains("page companions"), "{}", note(true));
     let hidden_host = TitlebarParts {
         remote_host: None,
         ..agterm.clone()

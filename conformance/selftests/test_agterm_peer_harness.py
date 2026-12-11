@@ -1,6 +1,7 @@
 """The `agterm-peer` tests' harness, host-free: the loopback machine's sshd and ssh client configs reach nothing of the
 account's, and the stand-in agterm answers as upstream does (`fake_agterm`), run as the ssh session would run it."""
 
+import base64
 import io
 import json
 import os
@@ -438,3 +439,60 @@ def test_a_daemon_that_ends_is_off_the_saved_state_before_its_leader_is_hung_up(
     finally:
         leader.kill()
         leader.wait(timeout=10)
+
+
+def _paged(tmp_path):
+    """A machine with a session and a page companion of it showing an HTML file, and that file's neighbour."""
+    folder = tmp_path / "pages"
+    folder.mkdir()
+    file = folder / "board.html"
+    file.write_text("<title>board</title>" + "x" * (fake_agterm.MAX_CHUNK_BYTES + 10))
+    (tmp_path / "secret.txt").write_text("not the page's")
+    daemon = f"agterm-{uuid.uuid4().hex}"
+    parent = _session("parent", daemon)
+    page = {"id": str(uuid.uuid4()).upper(), "name": "board", "cwd": "/r", "parent": parent["id"],
+            "file": str(file), "overlay": str(uuid.uuid4()).upper()}
+    machine = tmp_path / "mac"
+    machine.mkdir()
+    directory = _machine(machine, [parent], [daemon])
+    fake_agterm.save_state(directory, {**json.loads((directory / "state.json").read_text()), "pages": [page]})
+    return directory, parent, page, file
+
+
+def test_the_listing_leaves_out_what_a_page_is_handed_over_with(tmp_path):
+    directory, _, page, _ = _paged(tmp_path)
+    rows = json.loads(_run(directory, "agtermctl", "zmx", "tree", "--json").stdout)["result"]["remote"]["sessions"]
+    row = next(row for row in rows if row["id"] == page["id"])
+    assert "file" not in row and "overlay" not in row, row
+    assert (row["content"], row["panes"]) == ("page", []), row
+
+
+def test_page_attach_hands_over_the_page_with_a_token_one_page_serve_claims(tmp_path):
+    directory, parent, page, file = _paged(tmp_path)
+    assert json.loads(_run(directory, "agtermctl", "session", "overlay", "page-attach", "--target", parent["id"],
+                           "--json").stdout) == {"ok": False, "error": "not a page session"}
+    answer = json.loads(
+        _run(directory, "agtermctl", "session", "overlay", "page-attach", "--target", page["id"], "--json").stdout
+    )
+    assert (answer["ok"], answer["result"]["id"], answer["result"]["parent"]) == (True, page["id"], parent["id"])
+    handed = answer["result"]["companionPage"]
+    assert (handed["page"], handed["source"], handed["identity"]) == (
+        page["overlay"], {"file": {"path": str(file)}}, "board.html"
+    )
+    requests = [
+        {"kind": "resource", "id": 1, "path": str(file)},
+        {"kind": "resource", "id": 2, "path": str(file.parent / ".." / "secret.txt")},
+    ]
+    served = _run(directory, "agtermctl", "session", "overlay", "page-serve", handed["token"],
+                  input="".join(json.dumps(request) + "\n" for request in requests))
+    assert served.returncode == 0, served.stderr
+    frames = [json.loads(line) for line in served.stdout.splitlines()]
+    assert [(f["kind"], f["id"]) for f in frames] == [
+        ("head", 1), ("chunk", 1), ("chunk", 1), ("end", 1), ("failure", 2)
+    ], frames
+    assert frames[0]["mimeType"] == "text/html"
+    body = b"".join(base64.b64decode(f["data"]) for f in frames if f["kind"] == "chunk")
+    assert body == file.read_bytes()
+    assert frames[-1]["error"] == "file is outside the page's folder"
+    again = _run(directory, "agtermctl", "session", "overlay", "page-serve", handed["token"], input="")
+    assert (again.returncode, again.stdout, again.stderr) == (1, "", "error: page not claimable\n")
