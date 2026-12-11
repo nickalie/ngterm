@@ -59,6 +59,11 @@ def action(method):
     return wrapped
 
 
+def _append(path: Path, text: str) -> None:
+    with path.open('a', encoding='utf-8', errors='backslashreplace') as file:
+        file.write(text)
+
+
 class Trace:
     def __init__(self, nodeid: str, directory: Path, mode: str):
         self.path = directory / slug(nodeid)
@@ -74,6 +79,7 @@ class Trace:
         self.rerun_pending = False
         self.reset_outcome = False
         self.released = False
+        self.kept_attempts = False
 
     def release(self) -> None:
         """Do not retain successful-test evidence through pytest's session-long item list."""
@@ -182,34 +188,60 @@ class Trace:
                 name = 'app.teardown.log' if self.frozen else 'app.log'
                 self._save(prefix + name, instance.log.read_bytes)
 
-    def finish(self, failed: bool) -> None:
+    def keep_attempt(self, attempt: int, when: str, failure: str) -> None:
+        """Keep a failed attempt that a rerun follows, before the next attempt resets the evidence."""
         if self.mode == 'off':
             return
+        directory = self.path / f'attempt-{attempt}'
+        if not self.rerun_pending:
+            if not self._clear():
+                return
+            self.kept_attempts = True
+            self._dump(directory)
+            self.reset()
+        self._write(directory, 'failure.txt', lambda path: _append(path, f'{when}\n{failure}\n'))
+
+    def finish(self, failed: bool) -> None:
+        if self.mode == 'off' or not self._clear():
+            return
+        if self.mode == 'on-failure' and not failed:
+            return
+        self._dump(self.path)
+
+    def _clear(self) -> bool:
+        """Remove an earlier run's evidence, but keep the failed attempts of this test."""
+        if self.kept_attempts:
+            return True
         try:
             if self.path.exists():
                 shutil.rmtree(self.path)
-            if self.mode == 'on-failure' and not failed:
-                return
-            self.path.mkdir(parents=True, exist_ok=True)
+        except Exception as error:
+            self._write_error(error)
+            return False
+        return True
+
+    def _dump(self, directory: Path) -> None:
+        try:
+            directory.mkdir(parents=True, exist_ok=True)
         except Exception as error:
             self._write_error(error)
             return
         for channel, entries in self.logs.items():
-            self._write(channel + '.jsonl', lambda path, entries=entries: path.write_text(
+            self._write(directory, channel + '.jsonl', lambda path, entries=entries: path.write_text(
                 ''.join(json.dumps(e, ensure_ascii=False) + '\n' for e in entries),
                 encoding='utf-8', errors='backslashreplace'))
         for name, data in self.files.items():
-            self._write(name, lambda path, data=data: path.write_bytes(data))
+            self._write(directory, name, lambda path, data=data: path.write_bytes(data))
         if self.errors:
             try:
-                (self.path / 'trace-errors.txt').write_text('\n'.join(self.errors) + '\n',
+                (directory / 'trace-errors.txt').write_text('\n'.join(self.errors) + '\n',
                                                          encoding='utf-8', errors='backslashreplace')
             except Exception as error:
                 self._write_error(error)
 
-    def _write(self, name, write) -> None:
+    def _write(self, directory: Path, name, write) -> None:
         try:
-            path = self.path / name
+            path = directory / name
             path.parent.mkdir(parents=True, exist_ok=True)
             write(path)
         except Exception as error:

@@ -168,7 +168,7 @@ jobs:
             if [[ -f "$weights" ]]; then extra+=("--shard-weights=$weights"); fi
           fi
           mkdir -p report
-          python -m pytest "${paths[@]}" --impl swift-macos --bin "$BUNDLE" -ra "${extra[@]}" \
+          python -m pytest "${paths[@]}" --impl swift-macos --bin "$BUNDLE" -raR "${extra[@]}" \
             --junitxml report/junit.xml --nodeid-report report/nodeids.jsonl 2>&1 | tee report/pytest.log
       - name: defaults the reference left in the runner account's domain
         # CFFIXED_USER_HOME moves NSHomeDirectory but not cfprefsd: every instance shares the account's

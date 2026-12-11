@@ -152,14 +152,15 @@ stay on weston. A missing piece of that setup (Xvfb, `at-spi-bus-launcher`, `at-
 the run with exit 2 naming it, never a skip.
 
 Reruns: the Rust ui runs do not rerun; they wait on read-back like the other layers. reference-macos keeps
-`--reruns 1` on its ui layer for the AX races of upstream's release.
+`--reruns 1` on its ui layer for the AX races of upstream's release, and its `-raR` summary names each rerun test.
 
 ### Failure traces
 
 Each test keeps a trace in memory, written to `traces/<nodeid-slug>/` beside the nodeid report (else the JUnit report,
 else `<rootdir>/reports/traces/`; `--trace-dir DIR` overrides) as `--trace-mode` says: `on-failure` (the default) keeps
-only a failed test's, an `upstream_bug` expected failure's included, `always` every test's, `off` none, and a rerun that
-passes drops its failed attempt's. A trace holds `actions.jsonl` (driver actions), `socket.jsonl` (control socket
+only a failed test's, an `upstream_bug` expected failure's included, `always` every test's, `off` none. When a rerun
+follows a failed attempt, that attempt's trace stays in the test's trace under `attempt-N/` (N is the attempt number)
+with `failure.txt`, the failed phase and its failure text, also when the rerun passes. A trace holds `actions.jsonl` (driver actions), `socket.jsonl` (control socket
 requests and replies), `cli.jsonl` (each `ngtermctl` argv, exit code and output), the instance's `app.log` and `panes/`
 (each pane's text), and, where a driver exists, `a11y-tree.txt` and `screenshot.png` (Pillow's `ImageGrab`, on Linux
 from the instance's Xvfb). A second instance's files go under `instances/<slug>/`; whatever could not be collected is

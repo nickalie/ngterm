@@ -225,18 +225,34 @@ def test_before_stop_preserves_removed_logs(tmp_path):
     assert (record.path / 'app.log').read_text() == 'app evidence'
 
 
-def test_successful_rerun_drops_failed_attempt(pytester):
+@pytest.mark.parametrize('mode', ['on-failure', 'always'])
+def test_a_rerun_keeps_the_failed_attempt_trace_and_failure(pytester, mode):
     pytester.makepyfile('''
+from agterm_conformance.drivers import trace
 count = 0
 def test_retry():
     global count
     count += 1
-    assert count == 2
+    trace.event('socket', attempt=count)
+    assert count == 2, 'the first attempt fails'
+def test_steady():
+    trace.event('socket', attempt=1)
 ''')
-    result = pytester.runpytest('--reruns=1', '--trace-dir', str(pytester.path / 'evidence'))
-    assert result.ret == 0
-    assert result.parseoutcomes()["rerun"] == 1
-    assert not list((pytester.path / 'evidence').glob('*/actions.jsonl'))
+    evidence = pytester.path / 'evidence'
+    result = pytester.runpytest('--reruns=1', f'--trace-mode={mode}', '--trace-dir', str(evidence))
+    assert result.ret == 0 and result.parseoutcomes() == {'passed': 2, 'rerun': 1}
+    retry = next(path for path in evidence.iterdir() if (path / 'attempt-1').is_dir())
+    attempt = retry / 'attempt-1'
+    assert json.loads((attempt / 'socket.jsonl').read_text())['attempt'] == 1
+    failure = (attempt / 'failure.txt').read_text()
+    assert 'the first attempt fails' in failure and failure.startswith('call')
+    if mode == 'on-failure':
+        assert [path.name for path in evidence.iterdir()] == [retry.name]
+        assert [path.name for path in retry.iterdir()] == ['attempt-1']
+    else:
+        assert json.loads((retry / 'socket.jsonl').read_text())['attempt'] == 2
+        steady = [path for path in evidence.iterdir() if path != retry]
+        assert len(steady) == 1 and not list(steady[0].glob('attempt-*'))
 
 
 @pytest.mark.parametrize('phase,outcomes', [('call', {'xfailed': 1}), ('setup', {'errors': 1})])
@@ -347,7 +363,7 @@ def test_b():
 
 
 @pytest.mark.parametrize('pass_second', [False, True])
-def test_rerun_retains_only_final_attempt(pytester, pass_second):
+def test_rerun_keeps_the_final_attempt_at_the_top(pytester, pass_second):
     pytester.makepyfile('''
 from agterm_conformance.drivers import trace
 count = 0
@@ -366,6 +382,8 @@ def test_retry(tmp_path):
     assert json.loads((folder / 'socket.jsonl').read_text())['attempt'] == 2
     assert (folder / 'attempt.txt').read_text() == '2'
     assert (folder / 'trace-errors.txt').read_text() == 'attempt 2\n'
+    assert (folder / 'attempt-1' / 'attempt.txt').read_text() == '1'
+    assert (folder / 'attempt-1' / 'trace-errors.txt').read_text() == 'attempt 1\n'
 
 
 def test_plugin_releases_finished_items(pytester):

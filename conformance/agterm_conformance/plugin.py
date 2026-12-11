@@ -1372,7 +1372,8 @@ def pytest_runtest_makereport(item, call):
 
 
 def pytest_runtest_logreport(report):
-    # pytest-rerunfailures marks a retry after makereport. Evidence belongs to the final attempt.
+    # pytest-rerunfailures marks a retry after makereport. The final attempt's evidence stays at the top of the trace,
+    # each failed attempt before it under attempt-N with its failure text.
     record = trace.ACTIVE.get()
     if record is not None and report.outcome == "rerun":
-        record.reset()
+        record.keep_attempt(report.rerun + 1, report.when, report.longreprtext)
