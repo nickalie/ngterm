@@ -80,6 +80,13 @@ def test_a_wait_pane_holds_on_the_exit_prompt_after_its_colors_change(launch, ad
 
 @LIVE
 @pytest.mark.covers("session.new", "session.text")
+@pytest.mark.upstream_bug(
+    "ended-leader-daemon-read-refused",
+    reason="upstream's ControlServer+PaneLead.swift coveredText answers 'failed to read surface buffer' when "
+    "client.screen fails for a pane with a lead role, a leader included, and forgets the role only in onExitHeld "
+    "(remotePaneStopped), which GhosttyCallbacks.swift queues with DispatchQueue.main.async after the daemon ended. "
+    "Known from the code, not yet seen in a reference-macos run",
+)
 def test_a_live_wait_pane_whose_command_ends_at_once_reads_its_text_from_the_mount_on(launch):
     """Every read from the mount to the exit prompt answers: the pane's daemon ends before the pane holds."""
     ctl = launch(settings={"restoreMode": "live"})
@@ -93,6 +100,7 @@ def test_a_live_wait_pane_whose_command_ends_at_once_reads_its_text_from_the_mou
     ctl.wait_mounted(sid, "left")
     deadline = clock.monotonic() + 10
     reads = 0
+    # no pause between reads, unlike ctl.wait_text: the window between the daemon's end and the hold is short
     while True:
         text = assert_ok(ctl.request("session.text", sid, all=True))["text"]
         reads += 1

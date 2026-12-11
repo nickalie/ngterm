@@ -1201,6 +1201,23 @@ fn a_held_live_pane_reads_its_own_terminal_once_its_daemon_ended() {
     }
 }
 
+/// A leader's failed daemon read keeps upstream's refusal while the daemon may still run: only a daemon gone from
+/// the host's listing hands the read to the pane's own terminal.
+#[test]
+fn a_leader_whose_daemon_may_still_run_keeps_the_failed_read() {
+    let mut live = live();
+    let token = uuid_string(live.left);
+    let nonce = spawn_live(&mut live);
+    assert!(report(&mut live, &token, &nonce, "leader", 1));
+    live.probe.set_lines(["held output"]);
+    live.probe.set_cursor_column(Some(3));
+    live.host.fail_list("the session server is busy");
+    let sid = wire(live.session);
+    assert_reads_before_the_held_report(&mut live, &sid, false);
+    live.host.heal_list();
+    assert_reads_before_the_held_report(&mut live, &sid, true);
+}
+
 fn cursor(live: &mut Live, sid: &str) -> Response {
     live.fixture.send(
         Command::Surface(ngterm_proto::command::SurfaceCmd::Cursor),
@@ -1209,9 +1226,9 @@ fn cursor(live: &mut Live, sid: &str) -> Response {
     )
 }
 
-/// The reads of a pane whose daemon ended, before its held report lands: a leader's own terminal is its grid, a
-/// covered one's holds another grid's output.
-fn assert_reads_before_the_held_report(live: &mut Live, sid: &str, leads: bool) {
+/// The reads of a pane whose daemon gives no screen, before its held report lands: from its own terminal (a leader
+/// whose daemon ended), or refused.
+fn assert_reads_before_the_held_report(live: &mut Live, sid: &str, from_own_terminal: bool) {
     let all = live
         .fixture
         .session(SessionCmd::Text, Some(sid), args(|a| a.all = Some(true)));
@@ -1219,7 +1236,7 @@ fn assert_reads_before_the_held_report(live: &mut Live, sid: &str, leads: bool) 
         .fixture
         .session(SessionCmd::Text, Some(sid), args(|a| a.lines = Some(1)));
     let cursor = cursor(live, sid);
-    if leads {
+    if from_own_terminal {
         assert_eq!(result(&all)["text"], json!("held output"));
         assert_eq!(result(&lines)["text"], json!("held output"));
         assert_eq!(result(&cursor)["cursor"], json!({"column": 3}));

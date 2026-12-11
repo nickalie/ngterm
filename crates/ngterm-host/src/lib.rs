@@ -247,7 +247,8 @@ pub trait SessionHost: Send + Sync {
     fn kill(&self, name: &str, force: bool) -> KillOutcome;
 
     /// The daemon's own screen for `name`, with scrollback when `all`. It always has the leader's layout, so a caller
-    /// must not fall back to a pane's own surface when the read fails: that layout is the thing in doubt.
+    /// must not fall back to a pane's own surface when the read fails while the daemon may still run: that layout is
+    /// the thing in doubt. Only a leader whose daemon is gone from [`SessionHost::list`] reads its own surface.
     ///
     /// # Errors
     ///

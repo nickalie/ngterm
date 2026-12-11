@@ -10,7 +10,7 @@ use ngterm_proto::command::{BrowserCmd, ConfigCmd, LiveCmd, QuickCmd, SessionCmd
 use ngterm_proto::{Args, Command, ControlResult, Request};
 use uuid::Uuid;
 
-use super::live::PaneSource;
+use super::live::{DaemonRead, PaneSource};
 use super::{
     Outcome, args_of, parse_pane, parse_surface_pane, session_store, session_store_ref, unknown_pane_id, with_id,
 };
@@ -272,8 +272,8 @@ fn text(core: &mut Core, target: Option<&str>, args: &Args) -> Outcome {
         PaneSource::Surface => read_surface()?,
         PaneSource::Refused(reason) => return Err(ControlError::rejected(reason)),
         // a covered pane's surface holds another grid's output, so its daemon answers
-        PaneSource::Daemon(name) => match core.daemon_screen(&name, full) {
-            Some(screen) => match lines {
+        PaneSource::Daemon(name) => match core.daemon_read(surface, &name, full) {
+            DaemonRead::Screen(screen) => match lines {
                 Some(lines) => {
                     return Ok(ControlResult {
                         pane: Some(pane.as_str().to_owned()),
@@ -282,8 +282,8 @@ fn text(core: &mut Core, target: Option<&str>, args: &Args) -> Outcome {
                 }
                 None => screen.text,
             },
-            None if core.surface_stands_in_for_daemon(surface) => read_surface()?,
-            None => return Err(read_failed()),
+            DaemonRead::OwnSurface => read_surface()?,
+            DaemonRead::Failed => return Err(read_failed()),
         },
     };
     let text = match lines {

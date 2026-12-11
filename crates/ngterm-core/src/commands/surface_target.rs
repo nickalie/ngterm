@@ -10,7 +10,7 @@ use ngterm_proto::command::SurfaceCmd;
 use ngterm_proto::{ControlCursor, ControlResult, Request};
 use uuid::Uuid;
 
-use super::live::PaneSource;
+use super::live::{DaemonRead, PaneSource};
 use super::quick::{self, QUICK};
 use super::{Outcome, ToggleMode, args_of, session_store, unknown_pane_id};
 use crate::Core;
@@ -151,15 +151,15 @@ fn cursor_of(core: &Core, store: &AppStore, id: SurfaceId) -> Result<ControlResu
         PaneSource::Surface => cursor_answer(surface, control_id),
         PaneSource::Refused(reason) => Err(ControlError::rejected(reason)),
         // a pane that took part in leadership reads its cursor from its daemon's grid
-        PaneSource::Daemon(name) => match core.daemon_screen(&name, false) {
-            Some(screen) => Ok(ControlResult {
+        PaneSource::Daemon(name) => match core.daemon_read(surface, &name, false) {
+            DaemonRead::Screen(screen) => Ok(ControlResult {
                 cursor: Some(ControlCursor {
                     column: i64::from(screen.cursor_column),
                 }),
                 ..ControlResult::id(control_id)
             }),
-            None if core.surface_stands_in_for_daemon(surface) => cursor_answer(surface, control_id),
-            None => Err(ControlError::rejected("failed to read cursor position")),
+            DaemonRead::OwnSurface => cursor_answer(surface, control_id),
+            DaemonRead::Failed => Err(ControlError::rejected("failed to read cursor position")),
         },
     }
 }

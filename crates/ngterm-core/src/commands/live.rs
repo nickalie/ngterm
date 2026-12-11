@@ -36,7 +36,7 @@ use uuid::Uuid;
 
 pub(crate) use self::inventory::{control_inventory, dispatch, kill_arguments, pin_refusal};
 pub use self::lead::LeadCover;
-pub(crate) use self::lead::{LeadBook, PaneSource, Take};
+pub(crate) use self::lead::{DaemonRead, LeadBook, PaneSource, Take};
 pub use self::live_reset::{LiveQuit, ResetPrompt, ResetRefusal};
 use crate::Core;
 use crate::error::ControlError;

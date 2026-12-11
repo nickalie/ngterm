@@ -7,7 +7,7 @@
 
 use std::collections::{HashMap, HashSet};
 
-use ngterm_host::{LiveScreen, Surface};
+use ngterm_host::{LiveScreen, SessionHost, Surface};
 use uuid::Uuid;
 
 use super::PaneReplacement;
@@ -168,6 +168,20 @@ pub(crate) enum PaneSource {
     Refused(String),
 }
 
+/// What answers a read [`Core::pane_source`] sent to a daemon.
+#[derive(Debug)]
+pub(crate) enum DaemonRead {
+    Screen(LiveScreen),
+    /// The daemon of a leader has ended, and the leader's own surface holds its grid.
+    OwnSurface,
+    Failed,
+}
+
+fn daemon_ended(host: &dyn SessionHost, name: &str) -> bool {
+    host.list()
+        .is_ok_and(|records| records.iter().all(|record| record.name != name))
+}
+
 /// What the cover over a pane shows (upstream's `PaneLeadCover`).
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct LeadCover {
@@ -206,15 +220,21 @@ impl Core {
         }
     }
 
-    /// The screen of the daemon named `name`, `None` when it gave none.
-    pub(crate) fn daemon_screen(&self, name: &str, all: bool) -> Option<LiveScreen> {
-        self.live.host()?.screen(name, all).ok()
-    }
-
-    /// Whether a pane whose daemon gave no screen reads its own surface instead: a leader's surface holds its own
-    /// grid, and a `--wait` pane's daemon ends before its held report reaches [`Core::pane_held`].
-    pub(crate) fn surface_stands_in_for_daemon(&self, surface: &dyn Surface) -> bool {
-        self.covered_refusal(surface).is_none()
+    /// What answers a read of `surface` that [`Core::pane_source`] sent to the daemon `name`. A leader reads its own
+    /// surface only when its daemon has ended (it is gone from the host's listing): a `--wait` pane's daemon ends
+    /// before its held report reaches [`Core::pane_held`]. Upstream refuses there; every other failure refuses here
+    /// too.
+    pub(crate) fn daemon_read(&self, surface: &dyn Surface, name: &str, all: bool) -> DaemonRead {
+        let Some(host) = self.live.host() else {
+            return DaemonRead::Failed;
+        };
+        match host.screen(name, all) {
+            Ok(screen) => DaemonRead::Screen(screen),
+            Err(_) if self.covered_refusal(surface).is_none() && daemon_ended(host.as_ref(), name) => {
+                DaemonRead::OwnSurface
+            }
+            Err(_) => DaemonRead::Failed,
+        }
     }
 
     /// The refusal of a command acting on a covered pane's own surface (`session.paste`, `.selectall`, `.copy`, an
