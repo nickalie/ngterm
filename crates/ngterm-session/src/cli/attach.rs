@@ -34,6 +34,7 @@ use std::sync::{Arc, Condvar, Mutex, OnceLock, PoisonError};
 use std::thread;
 use std::time::{Duration, Instant};
 
+use ngterm_core::live;
 use ngterm_core::live::shell_integration::{
     DATA_DIRS_VARIABLE, FISH_INTEGRATION_VARIABLE, LoginShell, merged_data_dirs,
 };
@@ -384,13 +385,18 @@ impl Ending {
         self.output.writes_end().is_some_and(|end| now >= end)
     }
 
-    /// The reader attached under `attached` is held back: the session's end is known once `listed` names neither
-    /// `attached` nor the requested name, since a handoff can rename a stand-in's old name to it.
-    fn stalled(&self, attached: &str, listed: impl FnOnce() -> Option<Vec<String>>) {
+    /// The reader is held back: the session's end is known once `listed` holds it under neither its name nor, for an
+    /// app daemon, its old name ([`live::legacy_daemon`]), which [`Client::attach`] attaches a stand-in under.
+    fn stalled(&self, listed: impl FnOnce() -> Option<Vec<String>>) {
         if self.output.end().is_some() {
             return;
         }
-        if listed().is_some_and(|names| !names.iter().any(|name| name == attached || *name == self.name)) {
+        let legacy = live::legacy_daemon(&self.name);
+        if listed().is_some_and(|names| {
+            !names
+                .iter()
+                .any(|name| *name == self.name || legacy.as_ref() == Some(name))
+        }) {
             self.arm();
         }
     }
@@ -615,7 +621,6 @@ impl<'a> Loop<'a> {
                 budget: Arc::clone(&self.budget),
                 ending: Arc::clone(&self.ending),
                 directory: self.session.directory.clone(),
-                name: attachment.name,
             },
         );
     }
@@ -947,8 +952,6 @@ struct Connection {
     ending: Arc<Ending>,
     /// The server's directory, asked whether the session is gone while the budget holds the reader back.
     directory: PathBuf,
-    /// The name the session was attached under, which the server lists it by.
-    name: String,
 }
 
 /// Reads `reader`'s stream on a thread of its own, into the loop's events, within the output budget. The session's
@@ -961,7 +964,6 @@ fn spawn_reader(mut reader: AttachReader, connection: Connection) {
         budget,
         ending,
         directory,
-        name,
     } = connection;
     let spawned = thread::Builder::new().name("attach-server".to_owned()).spawn(move || {
         loop {
@@ -977,7 +979,7 @@ fn spawn_reader(mut reader: AttachReader, connection: Connection) {
                 &event,
                 Ok(Some(event)) if !matches!(event, AttachEvent::Exit(_) | AttachEvent::Shutdown(_))
             );
-            budget.take(bytes, || ending.stalled(&name, || listed_sessions(&directory)));
+            budget.take(bytes, || ending.stalled(|| listed_sessions(&directory)));
             let sent = events.send(Event::Server {
                 connection,
                 bytes,

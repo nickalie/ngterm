@@ -316,7 +316,6 @@ impl Client {
             tracing::info!(name = %request.name, %legacy, "the live session is attached under its name from before the rename");
             request.name = legacy;
         }
-        let name = request.name.clone();
         let (stream, first) = spawn::exchange_within(connected.stream, ATTACH_TIMEOUT, move |stream| {
             write_message(stream, &AttachClientMessage::Attach(request))?;
             read_frame(stream)?.message::<AttachServerMessage>(PROTOCOL_VERSION)
@@ -324,7 +323,7 @@ impl Client {
         if let AttachServerMessage::Refused { reason, message } = first {
             return Err(ClientError::Refused { reason, message });
         }
-        Ok(Attachment::new(connected.welcome, name, stream, first))
+        Ok(Attachment::new(connected.welcome, stream, first))
     }
 }
 
@@ -529,18 +528,16 @@ struct Shared {
     closed: AtomicBool,
 }
 
-/// An attached session's stream: the server's welcome, the name the session was attached under (its old name for a
-/// stand-in, [`Client::attach`]) and the stream's two halves.
+/// An attached session's stream: the server's welcome and the stream's two halves.
 #[derive(Debug)]
 pub struct Attachment {
     pub welcome: Welcome,
-    pub name: String,
     pub reader: AttachReader,
     pub writer: AttachWriter,
 }
 
 impl Attachment {
-    fn new(welcome: Welcome, name: String, stream: Stream, first: AttachServerMessage) -> Self {
+    fn new(welcome: Welcome, stream: Stream, first: AttachServerMessage) -> Self {
         let shared = Arc::new(Shared {
             stream,
             write: Mutex::new(()),
@@ -550,7 +547,6 @@ impl Attachment {
         });
         Self {
             welcome,
-            name,
             reader: AttachReader {
                 shared: Arc::clone(&shared),
                 state: StreamState::default(),
