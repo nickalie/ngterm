@@ -15,6 +15,7 @@ use serde_json::{Value, json};
 use uuid::Uuid;
 
 use super::{Fixture, UNKNOWN, args, failure, wire};
+use crate::commands::live::DAEMON_END_PROBE_TIMEOUT;
 use crate::dispatch::Dispatched;
 use crate::live::daemon_name;
 use crate::live::support::Inputs;
@@ -1201,8 +1202,9 @@ fn a_held_live_pane_reads_its_own_terminal_once_its_daemon_ended() {
     }
 }
 
-/// A leader's failed daemon read keeps upstream's refusal while the daemon may still run: only a daemon gone from
-/// the host's listing hands the read to the pane's own terminal.
+/// A leader's failed daemon read keeps upstream's refusal while the daemon may still run (the listing fails, or
+/// lists it with its leader): only a daemon that has ended hands the read to the pane's own terminal, and the
+/// listing that asks has a short limit of its own.
 #[test]
 fn a_leader_whose_daemon_may_still_run_keeps_the_failed_read() {
     let mut live = live();
@@ -1211,11 +1213,20 @@ fn a_leader_whose_daemon_may_still_run_keeps_the_failed_read() {
     assert!(report(&mut live, &token, &nonce, "leader", 1));
     live.probe.set_lines(["held output"]);
     live.probe.set_cursor_column(Some(3));
-    live.host.fail_list("the session server is busy");
+    let name = daemon_name(live.left);
+    live.host.set_record(&name, Some(1), Some(100), None);
+    live.host.fail_screen(&name, "the session server is busy");
     let sid = wire(live.session);
     assert_reads_before_the_held_report(&mut live, &sid, false);
+    live.host.fail_list("the session server is busy");
+    live.host.set_record(&name, Some(1), None, None);
+    assert_reads_before_the_held_report(&mut live, &sid, false);
+    // the server lists an ended daemon with no leader until it forgets it
     live.host.heal_list();
     assert_reads_before_the_held_report(&mut live, &sid, true);
+    let listings = live.host.bounded_listings();
+    assert!(!listings.is_empty());
+    assert!(listings.iter().all(|&timeout| timeout == DAEMON_END_PROBE_TIMEOUT));
 }
 
 fn cursor(live: &mut Live, sid: &str) -> Response {

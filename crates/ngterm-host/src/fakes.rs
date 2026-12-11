@@ -413,6 +413,10 @@ pub struct FakeSessionHost {
     available: bool,
     sessions: Mutex<BTreeMap<String, FakeLiveSession>>,
     list_error: Mutex<Option<String>>,
+    /// The error a screen read of a name gives while the daemon stays listed.
+    screen_errors: Mutex<BTreeMap<String, String>>,
+    /// The timeout of every [`SessionHost::list_within`], in order.
+    bounded_listings: Mutex<Vec<Duration>>,
     /// Every kill asked for, in order: the name and whether it was forced (a batch records each name forced).
     kills: Mutex<Vec<(String, bool)>>,
     /// The outcome a kill of a name reports instead of killing it.
@@ -439,6 +443,8 @@ impl FakeSessionHost {
             available: true,
             sessions: Mutex::default(),
             list_error: Mutex::default(),
+            screen_errors: Mutex::default(),
+            bounded_listings: Mutex::default(),
             kills: Mutex::default(),
             kill_outcomes: Mutex::default(),
             jobs: Mutex::default(),
@@ -555,6 +561,17 @@ impl FakeSessionHost {
         *lock(&self.list_error) = Some(message.into());
     }
 
+    /// Makes every later [`SessionHost::screen`] of `name` fail with `message`, its daemon still listed.
+    pub fn fail_screen(&self, name: &str, message: impl Into<String>) {
+        lock(&self.screen_errors).insert(name.to_owned(), message.into());
+    }
+
+    /// The timeout of every [`SessionHost::list_within`] so far, in order.
+    #[must_use]
+    pub fn bounded_listings(&self) -> Vec<Duration> {
+        lock(&self.bounded_listings).clone()
+    }
+
     /// Lists again after [`FakeSessionHost::fail_list`].
     pub fn heal_list(&self) {
         *lock(&self.list_error) = None;
@@ -582,6 +599,11 @@ impl SessionHost for FakeSessionHost {
         Ok(lock(&self.sessions).values().map(|s| s.record.clone()).collect())
     }
 
+    fn list_within(&self, timeout: Duration) -> Result<Vec<LiveSessionRecord>, HostError> {
+        lock(&self.bounded_listings).push(timeout);
+        self.list()
+    }
+
     fn kill(&self, name: &str, force: bool) -> KillOutcome {
         if let Err(error) = self.require_available() {
             return KillOutcome::Failed(error.0);
@@ -598,6 +620,9 @@ impl SessionHost for FakeSessionHost {
 
     fn screen(&self, name: &str, all: bool) -> Result<LiveScreen, HostError> {
         self.require_available()?;
+        if let Some(message) = lock(&self.screen_errors).get(name).cloned() {
+            return Err(HostError(message));
+        }
         let sessions = lock(&self.sessions);
         let session = sessions
             .get(name)

@@ -165,7 +165,7 @@ pub struct LiveSessionRecord {
     pub name: String,
     /// Attached clients; `None` when the host reported none.
     pub clients: Option<u32>,
-    /// The pid of the shell the daemon runs.
+    /// The pid of the shell the daemon runs; `None` once that shell has ended.
     pub leader_pid: Option<i32>,
     /// When the daemon started, in whole seconds since the Unix epoch.
     pub created_at: Option<u64>,
@@ -248,7 +248,8 @@ pub trait SessionHost: Send + Sync {
 
     /// The daemon's own screen for `name`, with scrollback when `all`. It always has the leader's layout, so a caller
     /// must not fall back to a pane's own surface when the read fails while the daemon may still run: that layout is
-    /// the thing in doubt. Only a leader whose daemon is gone from [`SessionHost::list`] reads its own surface.
+    /// the thing in doubt. Only a leader whose daemon has ended (gone from [`SessionHost::list`], or listed with no
+    /// leader) reads its own surface.
     ///
     /// # Errors
     ///

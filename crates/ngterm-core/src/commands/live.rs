@@ -35,6 +35,8 @@ use ngterm_proto::{Command, ControlLiveEndpoint};
 use uuid::Uuid;
 
 pub(crate) use self::inventory::{control_inventory, dispatch, kill_arguments, pin_refusal};
+#[cfg(test)]
+pub(crate) use self::lead::DAEMON_END_PROBE_TIMEOUT;
 pub use self::lead::LeadCover;
 pub(crate) use self::lead::{DaemonRead, LeadBook, PaneSource, Take};
 pub use self::live_reset::{LiveQuit, ResetPrompt, ResetRefusal};

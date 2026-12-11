@@ -6,6 +6,7 @@
 //! pane's own surface.
 
 use std::collections::{HashMap, HashSet};
+use std::time::Duration;
 
 use ngterm_host::{LiveScreen, SessionHost, Surface};
 use uuid::Uuid;
@@ -177,9 +178,18 @@ pub(crate) enum DaemonRead {
     Failed,
 }
 
+/// How long the listing that asks whether a daemon has ended may take: the read runs on the main thread, after a
+/// failed screen read that may already have used the client's whole call timeout.
+pub(crate) const DAEMON_END_PROBE_TIMEOUT: Duration = Duration::from_millis(300);
+
+/// The daemon `name` has ended: it is gone from the listing, or it is still listed (until the server forgets it)
+/// with no leader. A listing that fails says nothing, so the daemon may still run.
 fn daemon_ended(host: &dyn SessionHost, name: &str) -> bool {
-    host.list()
-        .is_ok_and(|records| records.iter().all(|record| record.name != name))
+    host.list_within(DAEMON_END_PROBE_TIMEOUT).is_ok_and(|records| {
+        records
+            .iter()
+            .all(|record| record.name != name || record.leader_pid.is_none())
+    })
 }
 
 /// What the cover over a pane shows (upstream's `PaneLeadCover`).
@@ -221,9 +231,8 @@ impl Core {
     }
 
     /// What answers a read of `surface` that [`Core::pane_source`] sent to the daemon `name`. A leader reads its own
-    /// surface only when its daemon has ended (it is gone from the host's listing): a `--wait` pane's daemon ends
-    /// before its held report reaches [`Core::pane_held`]. Upstream refuses there; every other failure refuses here
-    /// too.
+    /// surface only when its daemon has ended (`daemon_ended`): a `--wait` pane's daemon ends before its held report
+    /// reaches [`Core::pane_held`]. Upstream refuses there; every other failure refuses here too.
     pub(crate) fn daemon_read(&self, surface: &dyn Surface, name: &str, all: bool) -> DaemonRead {
         let Some(host) = self.live.host() else {
             return DaemonRead::Failed;
