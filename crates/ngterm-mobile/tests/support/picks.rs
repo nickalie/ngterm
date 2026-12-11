@@ -160,19 +160,7 @@ fn what_the_origin_held_comes_in_one_batch(world: &World, phone: &mut Client) ->
         ]
     );
 
-    phone
-        .core
-        .answer_ask(
-            MACHINE_ID.to_owned(),
-            session.clone(),
-            ask.clone(),
-            AskReply {
-                button: Some("qaok".to_owned()),
-                text: None,
-                selected: None,
-            },
-        )
-        .expect("answer the ask");
+    answer_ask(phone, &session, &ask);
     let answered = ask_result(world, &ask);
     assert_eq!(answered["result"], "answered", "{answered}");
     assert_eq!(answered["id"], "qaok", "{answered}");
@@ -232,7 +220,8 @@ fn open_pick(world: &World, session: &str, arguments: &[&str]) -> String {
     opened_id(&world.headless.ctl_fed(&all, Some(ITEMS)).expect("open a pick"))
 }
 
-fn open_ask(world: &World, session: &str, arguments: &[&str]) -> String {
+/// Opens an ask with one `qaok` button on `session`, unblocked; answers its id.
+pub(crate) fn open_ask(world: &World, session: &str, arguments: &[&str]) -> String {
     let mut all = vec![
         "ask",
         "QaAsk",
@@ -288,6 +277,23 @@ fn wait_ask(phone: &mut Client, session: &str, id: &str) -> RemoteAsk {
     ask.clone()
 }
 
+/// `client` answers ask `id` of `session` with its `qaok` button.
+pub(crate) fn answer_ask(client: &Client, session: &str, id: &str) {
+    client
+        .core
+        .answer_ask(
+            MACHINE_ID.to_owned(),
+            session.to_owned(),
+            id.to_owned(),
+            AskReply {
+                button: Some("qaok".to_owned()),
+                text: None,
+                selected: None,
+            },
+        )
+        .expect("answer the ask");
+}
+
 fn answer_pick(phone: &Client, session: &str, id: &str, reply: PickReply) {
     phone
         .core
@@ -300,7 +306,8 @@ fn pick_result(world: &World, id: &str) -> Value {
     settled_result(world, "pick", id)
 }
 
-fn ask_result(world: &World, id: &str) -> Value {
+/// The ask's result once it is not pending, or `pending` when it stays so for a short while.
+pub(crate) fn ask_result(world: &World, id: &str) -> Value {
     settled_result(world, "ask", id)
 }
 

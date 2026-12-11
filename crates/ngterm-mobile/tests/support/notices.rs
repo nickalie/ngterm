@@ -7,12 +7,12 @@
 
 use std::time::Duration;
 
-use ngterm_mobile::{AskReply, PaneNotice, PaneRole, StreamState};
-use serde_json::Value;
+use ngterm_mobile::{PaneNotice, PaneRole, StreamState};
 
 use crate::catalog::{session_server, signal};
 use crate::machine::World;
 use crate::phone::{Client, GRID, MACHINE_ID, block_on, poll};
+use crate::picks::{answer_ask, ask_result, open_ask};
 
 /// How long a client listens for events a step must not cause.
 const QUIET: Duration = Duration::from_secs(2);
@@ -77,8 +77,9 @@ fn show(client: &mut Client, session: &str) -> String {
 }
 
 /// The desktop presents the session: an ask goes to it while the phone only follows. Once the phone takes control, a
-/// new ask goes to the phone alone, and the phone's answer reaches `ngtermctl` (the origin takes an answer only when
-/// it echoes the hand-over's `offer`).
+/// new ask ends on the phone, and the phone's answer reaches `ngtermctl` (the origin takes an answer only when it echoes
+/// the hand-over's `offer`). The phone's lead report has no reply, so the new ask may reach the desktop first; open
+/// work follows the lead, so the desktop's copy is then taken down.
 fn an_ask_goes_to_the_desktop_until_the_phone_leads(
     world: &World,
     phone: &mut Client,
@@ -88,9 +89,9 @@ fn an_ask_goes_to_the_desktop_until_the_phone_leads(
 ) {
     phone.drain();
     let before = phone.seen.asks.len();
-    let first = open_ask(world, session);
+    let first = open_ask(world, session, &[]);
     wait_ask(desk, session, &first);
-    answer(desk, session, &first);
+    answer_ask(desk, session, &first);
     assert_eq!(ask_result(world, &first)["result"], "answered");
     phone.settle(QUIET);
     assert_eq!(
@@ -101,23 +102,23 @@ fn an_ask_goes_to_the_desktop_until_the_phone_leads(
     );
 
     phone.take_lead(session, pane);
-    // the lead report leaves the phone as the lead comes; give it the time ssh needs to reach the machine
-    phone.settle(QUIET);
     desk.drain();
-    let asks = desk.seen.asks.len();
-    let second = open_ask(world, session);
+    let (asks, dismissals) = (desk.seen.asks.len(), desk.seen.ask_dismissals.len());
+    let second = open_ask(world, session, &[]);
     wait_ask(phone, session, &second);
-    answer(phone, session, &second);
+    desk.wait("no copy of the phone's ask left on the desktop", |seen| {
+        let held = seen.asks[asks..]
+            .iter()
+            .any(|(at, ask)| at == session && ask.id == second);
+        let taken_down = seen.ask_dismissals[dismissals..]
+            .iter()
+            .any(|(at, id)| at == session && *id == second);
+        !held || taken_down
+    });
+    answer_ask(phone, session, &second);
     let result = ask_result(world, &second);
     assert_eq!(result["result"], "answered", "{result}");
     assert_eq!(result["id"], "qaok", "{result}");
-    desk.settle(QUIET);
-    assert_eq!(
-        desk.seen.asks.len(),
-        asks,
-        "the desktop got an ask for the pane the phone leads: {:?}",
-        desk.seen.asks
-    );
 }
 
 /// The phone leads and its link drops: its pane says "reconnecting" with the link's reason, attaches again by itself,
@@ -251,7 +252,7 @@ fn a_session_the_machine_closes_ends_with_no_panel(
 ) {
     phone.drain();
     desk.drain();
-    let notices = phone.seen.notices.len();
+    let (notices, ends) = (phone.seen.notices.len(), phone.seen.ends.len());
     world
         .headless
         .ctl(&["session", "close", "--target", session])
@@ -269,7 +270,7 @@ fn a_session_the_machine_closes_ends_with_no_panel(
         );
     }
     phone.wait("the pane's attach ended", |seen| {
-        seen.ends.iter().any(|(at, _)| at == session)
+        seen.ends[ends..].iter().any(|(at, _)| at == session)
     });
     phone.settle(QUIET);
     assert!(
@@ -281,62 +282,9 @@ fn a_session_the_machine_closes_ends_with_no_panel(
     );
 }
 
-fn open_ask(world: &World, session: &str) -> String {
-    let output = world
-        .headless
-        .ctl(&[
-            "ask",
-            "QaLeadAsk",
-            "--no-block",
-            "--button",
-            "qaok=Proceed",
-            "--target",
-            session,
-        ])
-        .expect("open an ask");
-    let opened: Value = serde_json::from_str(output.trim()).unwrap_or_else(|_| panic!("not an opened id: {output}"));
-    opened["id"].as_str().expect("an ask id").to_owned()
-}
-
 fn wait_ask(client: &mut Client, session: &str, id: &str) {
     let label = client.label;
     client.wait(&format!("the ask on {label}"), |seen| {
         seen.asks.iter().any(|(at, ask)| at == session && ask.id == id)
     });
-}
-
-fn answer(client: &Client, session: &str, id: &str) {
-    client
-        .core
-        .answer_ask(
-            MACHINE_ID.to_owned(),
-            session.to_owned(),
-            id.to_owned(),
-            AskReply {
-                button: Some("qaok".to_owned()),
-                text: None,
-                selected: None,
-            },
-        )
-        .expect("answer the ask");
-}
-
-/// `ngtermctl ask result ID` once it is not pending, or as it is after a while.
-fn ask_result(world: &World, id: &str) -> Value {
-    poll_result(world, id, Duration::from_secs(10))
-}
-
-fn poll_result(world: &World, id: &str, wait: Duration) -> Value {
-    let deadline = std::time::Instant::now() + wait;
-    loop {
-        let output = world
-            .headless
-            .ctl(&["ask", "result", id])
-            .unwrap_or_else(|failed| failed);
-        let result: Value = serde_json::from_str(output.trim()).unwrap_or(Value::Null);
-        if result["result"] != "pending" || std::time::Instant::now() > deadline {
-            return result;
-        }
-        std::thread::sleep(Duration::from_millis(200));
-    }
 }
