@@ -99,8 +99,9 @@ class Vocabulary:
     # `socket_directory(state_dir, app_dir_name, environ)`: the instance's namespace, named by the adapter's
     # `app_dir_name`; `environ` is the instance's launch environment, where a namespace depends on it (Windows).
     socket_directory: Callable[..., str] = live_socket_directory
-    # `leading_client(instance, endpoint, daemon, *, nonce=None, claim=True, reclaim=None)`: a second client of a
-    # daemon that claims its lead, or with `claim=False` and `reclaim` takes back the lead of the attach `reclaim` names.
+    # `leading_client(instance, endpoint, daemon, *, nonce=None, claim=True, reclaim=None, detach_key=False)`: a second
+    # client of a daemon that claims its lead, or with `claim=False` and `reclaim` takes back the lead of the attach
+    # `reclaim` names; with `detach_key`, Ctrl+\ detaches it.
     leading_client: Callable[..., PtyProcess | PipedProcess] = _live_leading_client
     # The executable of the one server per namespace that hosts every live session (`<server> server <directory>`),
     # or None where every session is a daemon of its own; with one, every process carrying the directory variable is

@@ -1,7 +1,7 @@
 """A viewer's attach to a Live pane gives its terminal back (upstream `97ba1655`, zmx patches 0007 and 0012): an
-attach whose terminal stopped reading leaves by a deadline once the session ends, and one ended by a termination signal
-restores the terminal's own mode. The viewer is the local stand-in for one attached over ssh (`live_client`); its
-terminal is a pty, so these need a POSIX build (`posix-command-line`)."""
+attach whose terminal stopped reading leaves by a deadline once the session ends or the detach key is typed, and one
+ended by a termination signal restores the terminal's own mode. The viewer is the local stand-in for one attached over
+ssh (`live_client`); its terminal is a pty, so these need a POSIX build (`posix-command-line`)."""
 
 import shlex
 import signal
@@ -21,6 +21,8 @@ READY = "VIEWERREADY"
 EXIT_CODE = 7
 # The attach's close deadline after the session's end (2 s), with room for the `live.list` polls that see the end.
 LEAVE_WITHIN = 6.0
+# The attach's close deadline after the detach key (2 s), with room for a loaded machine.
+DETACH_LEAVE_WITHIN = 5.0
 # A signalled attach restores the terminal at once and ends by the signal.
 SIGNAL_LEAVE_WITHIN = 2.0
 
@@ -64,10 +66,10 @@ def _ready(body):
     return f"sh -c {shlex.quote(script)}"
 
 
-def _viewer(live, daemon):
+def _viewer(live, daemon, **lead):
     """A viewer of `daemon` in raw mode, its snapshot showing [`READY`]: it joined the session, not a new one."""
     endpoint = assert_ok(live.request(live.vocabulary.command("live.tree")))["remote"]["endpoint"]
-    viewer = live.vocabulary.leading_client(live.instance, endpoint, daemon)
+    viewer = live.vocabulary.leading_client(live.instance, endpoint, daemon, **lead)
     wait_until(lambda: READY in viewer.output() or viewer.process.poll() is not None)
     assert viewer.process.poll() is None, viewer.output()
     assert not viewer.line_mode()
@@ -92,6 +94,33 @@ def test_a_viewer_whose_terminal_stops_reading_leaves_by_a_deadline_once_the_liv
         assert viewer.process.poll() is not None, "the viewer stayed on a terminal that stopped reading"
         assert viewer.process.returncode == EXIT_CODE, f"the viewer ended with {viewer.process.returncode}"
         assert viewer.line_mode(), "the viewer left its terminal in raw mode"
+
+
+@pytest.mark.covers("live.tree")
+# `exec yes` never stops writing; the burst fills the terminal and the attach's queue, then the command waits.
+@pytest.mark.parametrize("output", ["exec yes", f"head -c {FLOOD_BYTES} /dev/zero | tr '\\0' x; exec sleep 600"],
+                         ids=["endless", "burst"])
+def test_the_detach_key_ends_a_viewer_whose_terminal_stops_reading_by_a_deadline(live, tmp_path, output):
+    go = tmp_path / "go"
+    wait = f"while [ ! -e {shlex.quote(str(go))} ]; do sleep 0.1; done"
+    sid = assert_ok(live.request("session.new", command=_ready(f"{wait}; {output}")))["id"]
+    live.wait_mounted(sid, "left")
+    daemon = _daemon(live, sid)
+    try:
+        with _viewer(live, daemon, detach_key=True) as viewer:
+            viewer.pause()
+            go.touch()
+            time.sleep(1.0)
+            viewer.send(b"\x1c")
+            typed = time.monotonic()
+            while viewer.process.poll() is None and time.monotonic() - typed < DETACH_LEAVE_WITHIN:
+                time.sleep(0.05)
+            assert viewer.process.poll() is not None, "the detach key waited behind the output the terminal did not take"
+            assert viewer.line_mode(), "the detached viewer left its terminal in raw mode"
+        assert _listed(live, daemon), "the detach ended the live session"
+        assert find_session(live.tree(), sid)[live.vocabulary.backed_key] is True
+    finally:
+        assert_ok(live.request("session.close", sid))
 
 
 @pytest.mark.covers("live.tree")

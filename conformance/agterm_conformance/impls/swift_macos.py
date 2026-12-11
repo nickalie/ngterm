@@ -98,6 +98,7 @@ def leading_client(
     nonce: str | None = None,
     claim: bool = True,
     reclaim: str | None = None,
+    detach_key: bool = False,
 ) -> PtyProcess:
     """`zmx attach <daemon>` claiming the lead, so the pane's own client in `instance` follows: upstream hands an overlay
     to a presenter only while every pane's own client follows (`followsRemotely`), and a pane follows only when another
@@ -106,7 +107,8 @@ def leading_client(
 
     `endpoint` is the `zmx.tree` read-back; one naming another instance's daemons is refused. `nonce`, `claim` and
     `reclaim` are `ZmxLeadAttachment`'s: the token (a fresh one by default), the claim, and the token of an attach whose
-    lead it takes back after a dropped link.
+    lead it takes back after a dropped link. With `detach_key` Ctrl+\\ detaches, as for a person who attaches from a
+    terminal.
     """
     # Late: POSIX-only, and this module loads on Windows too.
     from agterm_conformance.pty_process import PtyProcess
@@ -123,10 +125,11 @@ def leading_client(
         # The variables the origin's own pane sets (`ZmxSupport`), empty meaning unset to zmx.
         "ZMX_SESSION": "",
         "ZMX_SESSION_PREFIX": "",
-        "ZMX_NO_DETACH_KEY": "1",
         "ZMX_DIR": directory,
         "ZMX_MANAGED": nonce or uuid.uuid4().hex,
     }
+    if not detach_key:
+        env["ZMX_NO_DETACH_KEY"] = "1"
     if claim:
         env["ZMX_MANAGED_CLAIM"] = "1"
     if reclaim:

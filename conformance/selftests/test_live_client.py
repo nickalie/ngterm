@@ -60,6 +60,15 @@ def test_a_reconnecting_client_names_its_nonce_and_the_dropped_attach_without_th
         _printed(client, "lead n3 [1] []")
 
 
+def test_a_client_with_the_detach_key_attaches_without_the_variable_that_turns_it_off(
+    tmp_path: Path, instance: SimpleNamespace
+) -> None:
+    fake = _script(tmp_path, 'echo "detach [${NGTERM_LIVE_NO_DETACH_KEY-unset}]"\nexec cat\n')
+    endpoint = {"executable": str(fake), "socketDirectory": instance.live_dir}
+    with leading_client(instance, endpoint, "x-abc", detach_key=True) as client:
+        _printed(client, "detach []")
+
+
 def test_leading_client_refuses_another_instances_namespace(instance: SimpleNamespace) -> None:
     with pytest.raises(ValueError, match="not this instance's"):
         leading_client(

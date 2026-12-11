@@ -45,12 +45,14 @@ def leading_client(
     nonce: str | None = None,
     claim: bool = True,
     reclaim: str | None = None,
+    detach_key: bool = False,
 ) -> PtyProcess | PipedProcess:
     """`ngterm-session attach <session>` claiming the lead, so the pane's own client in `instance` follows.
 
     `endpoint` is the `live.tree` read-back; one naming another instance's namespace is refused. `nonce` is the attach's
     token (a fresh one by default); without `claim` it does not claim, and `reclaim` names the token of an attach whose
-    lead it takes back as a viewer's reconnect after a dropped link does.
+    lead it takes back as a viewer's reconnect after a dropped link does. With `detach_key` Ctrl+\\ detaches, as it
+    does for a person who attaches from a terminal; the app's own viewer sends it to the program.
     """
     executable, directory = endpoint["executable"], endpoint["socketDirectory"]
     if directory != instance.live_dir:
@@ -66,7 +68,7 @@ def leading_client(
         # The variables the origin's own pane sets (`ngterm_core::live::support`), empty meaning unset.
         "NGTERM_LIVE_SESSION": "",
         "NGTERM_LIVE_SESSION_PREFIX": "",
-        "NGTERM_LIVE_NO_DETACH_KEY": "1",
+        "NGTERM_LIVE_NO_DETACH_KEY": "" if detach_key else "1",
         "NGTERM_LIVE_DIR": directory,
         "NGTERM_LIVE_MANAGED": nonce or uuid.uuid4().hex,
         "NGTERM_LIVE_MANAGED_CLAIM": "1" if claim else "",
