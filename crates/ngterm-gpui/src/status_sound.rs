@@ -741,10 +741,16 @@ mod tests {
         };
         let conn = RustConnection::for_connected_stream(stream, setup).unwrap();
 
-        let started = Instant::now();
-        let rung = x11::ring_over(&conn);
-        let waited = started.elapsed();
-        assert!(rung.is_err(), "no reply is a failed ring");
+        let (sender, rang) = mpsc::channel();
+        thread::spawn(move || {
+            let started = Instant::now();
+            let failed = x11::ring_over(&conn).is_err();
+            let _ = sender.send((failed, started.elapsed()));
+        });
+        let (failed, waited) = rang
+            .recv_timeout(Duration::from_secs(5))
+            .expect("the ring returned within its bound");
+        assert!(failed, "no reply is a failed ring");
         assert!(waited >= x11::REPLY_WAIT, "waited {waited:?} for the reply");
         assert!(
             waited < Duration::from_secs(2),
