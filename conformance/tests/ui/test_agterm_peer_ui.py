@@ -127,7 +127,10 @@ def test_a_page_companion_agterm_opens_later_shows_under_the_row_with_the_badge_
     adapter, viewer, ui_for, studio
 ):
     """A page that agterm v0.45.0 opens later as a companion of an attached row shows under that row, loaded, and when
-    the user selects it the title bar badges it as the row's stream does: without the page companions limit."""
+    the user selects it the title bar badges it `agterm` with the note of a stream that negotiated `companions`. A page
+    row has no stream of its own and a missing stream also reads as that note, so the lookup of the group's stream is
+    held by the core test
+    `an_agterm_groups_note_names_later_page_companions_only_once_its_stream_lacks_the_companions_kind`."""
     build = studio.add_session("build")
     ui = ui_for(viewer)
     cli = Cli(adapter.ctl_path, viewer.instance, adapter.ctl_name)
@@ -149,10 +152,13 @@ def test_a_page_companion_agterm_opens_later_shows_under_the_row_with_the_badge_
     assert row["htmlOverlays"][0].get("title") == studio.page_title("board"), row
     assert_ok(viewer.request("session.select", row["id"]))
     badge = re.compile(rf"\(text name='agterm' [^)]*description={re.escape(repr(NOTE))}\)")
+    # the window takes the selected row's name in the sync that redraws the title bar, never before it: the parent's
+    # title bar shows the same badge
+    titled = f"(window name={row['name']!r})"
 
     def badged():
         dump = ui.tree_dump()
-        assert active(viewer, row["id"]) and badge.search(dump), dump
+        assert active(viewer, row["id"]) and titled in dump and badge.search(dump), dump
         return dump
 
     wait_until(badged, timeout=ui.timeout)
