@@ -1257,10 +1257,14 @@ impl TerminalView {
         self.role
     }
 
-    /// Shows or hides the view (module docs of `TerminalView::shown`); a view shown again redraws.
+    /// Shows or hides the view (module docs of `TerminalView::shown`); a view shown again finds the link under its
+    /// pointer in the output it missed, then redraws.
     pub fn set_shown(&mut self, shown: bool, cx: &mut Context<Self>) {
         if self.shown != shown {
             self.shown = shown;
+            if shown {
+                self.link_follows_output(cx);
+            }
             cx.notify();
         }
     }

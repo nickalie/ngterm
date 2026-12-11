@@ -1224,6 +1224,30 @@ fn a_ctrl_click_under_a_still_pointer_opens_the_link_printed_there_since(cx: &mu
     assert_eq!(hovered(&f), None);
 }
 
+/// A view hidden under a still pointer with Ctrl held misses its terminal's output; shown again, it underlines the link
+/// that the output put under the pointer, not the one it hovered before.
+#[gpui_kit::test]
+#[cfg_attr(windows, ignore = "drives its pane with a POSIX sh script")]
+fn a_view_shown_again_hovers_the_link_printed_while_it_was_hidden(cx: &mut TestAppContext) {
+    let script = "stty -echo; printf 'ready\\r\\n'; read l; printf 'https://example.com/old'; read l; \
+                  printf '\\033[2K\\rhttps://example.com/new'; exec sleep 30";
+    let mut f = fixture(cx, script, config(""));
+    f.focus();
+    f.next_line_unpainted("example.com/old");
+    f.wait_painted("example.com/old");
+    f.cx.simulate_mouse_move(Fixture::at(3, 1), None, Modifiers::control());
+    let hovered = |f: &Fixture<'_>| {
+        f.view
+            .read_with(f.cx, |view, _| view.hovered_link().map(|link| link.url.clone()))
+    };
+    assert_eq!(hovered(&f).as_deref(), Some("https://example.com/old"));
+    f.view.update(f.cx, |view, cx| view.set_shown(false, cx));
+    f.next_line_unpainted("example.com/new");
+    f.cx.run_until_parked();
+    f.view.update(f.cx, |view, cx| view.set_shown(true, cx));
+    assert_eq!(hovered(&f).as_deref(), Some("https://example.com/new"));
+}
+
 /// A double click on a URL, a context-menu right click and a HUD click find the link in the terminal as it is now,
 /// before the view draws it.
 #[gpui_kit::test]
