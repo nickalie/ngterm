@@ -83,7 +83,7 @@ SUPPORTED_KINDS = [
 ORIGINAL_SHAPES = {"circle", "square", "triangle", "diamond", "capsule", "star"}
 EXPANDED_SHAPES = ORIGINAL_SHAPES | {"triangle-down", "play", "seal", "bolt", "bell"}
 PING_SECONDS = 5.0
-# `PageServeFrame.maxChunkBytes`
+# `PageServeCodec.maxChunkBytes`
 MAX_CHUNK_BYTES = 64 * 1024
 # `CatalogHub`'s heartbeat
 CATALOG_PING_SECONDS = 10.0

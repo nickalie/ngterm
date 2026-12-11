@@ -363,7 +363,8 @@ pub struct Capabilities {
     pub clipboard_bridge: bool,
     /// Renames made on the origin follow onto the attached row (the stream's `name` frame).
     pub follows_renames: bool,
-    /// A page the origin opens as a companion is handed to the viewer (the stream's `companion.page` frame).
+    /// A page the origin opens as a companion is handed to the viewer (ngterm's `companion.page` frame, or for agterm
+    /// a stream that negotiated `companions`).
     pub page_companions: bool,
 }
 
@@ -423,11 +424,11 @@ fn joined(offered: Capabilities) -> Option<String> {
     })
 }
 
-/// The one line a frontend shows about a row attached from `peer`, with no stream to read: `None` for ngterm, else the
-/// app and what it lacks.
+/// The one line a frontend shows about `peer` with no stream to read: `None` for ngterm, else the app and what it
+/// lacks at each of its releases, as [`missing_phrase`] names it.
 #[must_use]
 pub fn limits_note(peer: RemotePeer) -> Option<String> {
-    note(peer, Capabilities::of(peer))
+    stream_limits_note(peer, true)
 }
 
 /// [`limits_note`] for a row whose stream negotiated `companions` or did not.
@@ -665,9 +666,9 @@ mod tests {
         assert_eq!(
             limits_note(RemotePeer::Agterm).as_deref(),
             Some(
-                "Attached from agterm: the agent chat view, Kitty clipboard paste, renames made there and page \
-                 companions opened there later are not available"
-            )
+                "Attached from agterm: the agent chat view, Kitty clipboard paste and renames made there are not available"
+            ),
+            "with no stream, the note names only what agterm lacks at each release, as the listing does"
         );
     }
 

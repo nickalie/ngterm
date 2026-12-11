@@ -344,7 +344,7 @@ machine is the subject: the list is quiet rows on the ground, not cards, since a
 
 - **Top row:** Back, the machine's name as the heading with its mono address under it (wrapping at a large font scale
   rather than losing its end), the machine's `PeerBadge` when it runs agterm (a tap shows what agterm lacks: the agent
-  chat view, Kitty clipboard paste, renames made there, page companions), and New session at the end while connected
+  chat view, Kitty clipboard paste, renames made there), and New session at the end while connected
   (a text button's look; a long press names the session).
 - **Search:** a `SessionSearchField` under the top row, 640dp at most with the list's gutter, while the machine lists
   sessions (not over a waiting state, a problem or an empty machine). Every word must be in a session's name, working

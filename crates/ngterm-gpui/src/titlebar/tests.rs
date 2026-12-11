@@ -671,7 +671,7 @@ fn an_agterm_rows_host_carries_the_apps_badge(cx: &mut TestAppContext) {
     );
     assert_eq!(
         h.shown(cx).model.label.peer_note,
-        ngterm_core::remote::peer::limits_note(ngterm_core::remote::peer::RemotePeer::Agterm)
+        ngterm_core::remote::peer::stream_limits_note(ngterm_core::remote::peer::RemotePeer::Agterm, false)
     );
     let store = h.store_mut();
     let local = store
@@ -690,7 +690,7 @@ fn the_host_and_the_peer_badge_read_as_text_the_badge_described_by_what_it_lacks
     let mut node = Node::new(Role::Label);
     host.write_a11y_info(&mut node);
     assert_eq!(node.value(), Some("a-very-long-remote-host-name.example.internal"));
-    let lacks = ngterm_core::remote::peer::limits_note(ngterm_core::remote::peer::RemotePeer::Agterm)
+    let lacks = ngterm_core::remote::peer::stream_limits_note(ngterm_core::remote::peer::RemotePeer::Agterm, false)
         .expect("agterm lacks some of ngterm's features");
     let composition = TitlebarComposition {
         host: Some("studio".to_owned()),

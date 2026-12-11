@@ -638,8 +638,7 @@ fun fakeSession(
 
 /** The note the core gives about an agterm machine (`ngterm_core::remote::peer::limits_note`). */
 const val AGTERM_NOTE =
-    "Attached from agterm: the agent chat view, Kitty clipboard paste, renames made there and page companions " +
-        "opened there later are not available"
+    "Attached from agterm: the agent chat view, Kitty clipboard paste and renames made there are not available"
 
 /**
  * What the core's `peer_capabilities` answers for [kind], for the app's tests, which run without the native library:
