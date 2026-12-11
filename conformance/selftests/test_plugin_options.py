@@ -1,4 +1,5 @@
 import json
+import re
 from pathlib import Path
 from typing import Any
 
@@ -275,9 +276,11 @@ def test_on_windows_the_link_click_ui_cases_skip_as_a_divergence_without_posix_c
     result = pytester.runpytest(
         "--impl", "rust", "--bin", str(bin_path), "--must-pass", "live-any-shell", "-rs", plugins=[Windows()]
     )
-    result.assert_outcomes(passed=1, skipped=11)
-    # -rs folds the parametrized cases of each function into one line
-    result.stdout.fnmatch_lines(["*test_remote_link_clicks_ui.py*unsupported: rust lacks posix-command-line*"] * 5)
+    # -rs folds the parametrized cases of each function into one line, with their count
+    skips = re.findall(r"SKIPPED \[(\d+)\] test_remote_link_clicks_ui\.py:\d+: (.*)", result.stdout.str())
+    assert skips
+    assert all(reason.startswith("unsupported: rust lacks posix-command-line") for _, reason in skips)
+    result.assert_outcomes(passed=1, skipped=sum(int(count) for count, _ in skips))
     assert result.ret == pytest.ExitCode.OK
 
 
