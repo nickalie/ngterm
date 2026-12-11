@@ -35,8 +35,8 @@
 //!   - `presenter.vacant` makes a mirror ask for the role again (the core client does it);
 //!   - `ended` stops the stream for good and raises [`MobileEvent::SessionEnded`]: the app closes the session without
 //!     a notice. A pane whose attach printed the gone guard's line first asks an origin that sends `ended` with a ping
-//!     (`Presentations::ask_ended`): an `ended` queued ahead of the answer ends it unseen, the answer or a lost link
-//!     leaves it to the listing;
+//!     (`Presentations::ask_ended`) on a connected stream: an `ended` queued ahead of the answer ends it unseen, the
+//!     answer, a lost link or a stopped stream leaves it to the listing;
 //!   - an overlay is refused with `overlay.rejected`, and a page with `page.rejected` ([`PAGES_UNSUPPORTED`]);
 //!   - when the stream leaves `connected`, what it showed goes with it: context, status and HUD clear, and the asks
 //!     and picks still open are dismissed (the origin takes them back), as desktop's row does;
@@ -461,7 +461,7 @@ impl<C: Connection> Presentations<C> {
     pub(crate) fn stop_machine(&mut self, machine_id: &str) -> Vec<JoinHandle<()>> {
         let mut tasks = Vec::new();
         for attached in self.of_machine(machine_id) {
-            attached.client.stop();
+            attached.stop();
             tasks.extend(attached.links.take_tasks());
         }
         tasks
@@ -472,7 +472,7 @@ impl<C: Connection> Presentations<C> {
     pub(crate) fn suspend_machine(&mut self, machine_id: &str) {
         for attached in self.of_machine(machine_id) {
             attached.links.set_connection(None);
-            attached.client.stop();
+            attached.stop();
         }
     }
 
@@ -582,15 +582,15 @@ impl<C: Connection> Presentations<C> {
         self.attached[index].client.typed(identity, key)
     }
 
-    /// Asks the origin of `check`'s session whether it ended the session, when its stream is up to an origin that
-    /// sends `ended` (desktop's `note_remote_pane_ended`): an `ended` queued ahead of the answer comes first. Whether it
+    /// Asks the origin of `check`'s session whether it ended the session, when its stream is connected to an origin
+    /// that sends `ended` (desktop's `note_remote_pane_ended`): an `ended` queued ahead of the answer comes first. Whether it
     /// asked; the answer hands the check back ([`Presentations::take_unended`]).
     pub(crate) fn ask_ended(&mut self, check: GoneCheck) -> bool {
         let Some(index) = self.find(&check.machine_id, &check.session_id) else {
             return false;
         };
         let attached = &mut self.attached[index];
-        if !attached.client.link_speaks(ENDED_KIND) || !attached.client.ping() {
+        if !attached.connected || !attached.client.link_speaks(ENDED_KIND) || !attached.client.ping() {
             return false;
         }
         attached.settling.push(check);
@@ -809,6 +809,18 @@ impl<C> Attached<C> {
         }
     }
 
+    /// Stops the stream, reporting nothing; its gone checks go to the listing, as no answer comes now.
+    fn stop(&mut self) {
+        self.client.stop();
+        self.release_settling();
+    }
+
+    /// Hands the gone checks still waiting for an answer to the listing: the link that would carry it is gone.
+    fn release_settling(&mut self) {
+        let waiting = std::mem::take(&mut self.settling);
+        self.unended.extend(waiting);
+    }
+
     /// The stream's new state; leaving `connected` clears what the stream showed and dismisses its open asks and
     /// picks.
     fn set_connection(&mut self, connection: RemoteConnection, events: &mut Vec<MobileEvent>) {
@@ -822,9 +834,7 @@ impl<C> Attached<C> {
             state: connection.into(),
         });
         if !connected {
-            // a link gone before the answer: the listing decides
-            let answered = std::mem::take(&mut self.settling);
-            self.unended.extend(answered);
+            self.release_settling();
         }
         if !left {
             return;

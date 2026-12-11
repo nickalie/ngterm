@@ -39,6 +39,12 @@ fn unended(harness: &Harness) -> Vec<GoneCheck> {
     harness.presentations.borrow_mut().take_unended()
 }
 
+/// Answers the hello as an origin that sends `ended`, and connects the stream.
+async fn speaks_ended(harness: &mut Harness) {
+    harness.deliver(hello(&[ENDED_KIND])).await;
+    harness.deliver(Body::Snapshot(PresentationSnapshot::default())).await;
+}
+
 fn report(harness: &Harness, leads: &BTreeSet<Uuid>) {
     harness
         .presentations
@@ -146,7 +152,7 @@ fn a_gone_check_asks_an_origin_that_sends_ended_and_its_answer_or_a_lost_link_le
         harness.deliver(hello(&["status"])).await;
         assert!(!ask_ended(&harness, 1), "an origin that never sends ended");
 
-        harness.deliver(hello(&[ENDED_KIND])).await;
+        speaks_ended(&mut harness).await;
         harness.received().await;
         assert!(ask_ended(&harness, 1));
         assert_eq!(harness.received().await.bodies, [Body::Ping]);
@@ -167,7 +173,7 @@ fn a_gone_check_asks_an_origin_that_sends_ended_and_its_answer_or_a_lost_link_le
 fn an_ended_queued_ahead_of_the_answer_ends_the_session_and_leaves_nothing_to_the_listing() {
     local(async {
         let mut harness = Harness::attached(Some(1)).await;
-        harness.deliver(hello(&[ENDED_KIND])).await;
+        speaks_ended(&mut harness).await;
         assert!(ask_ended(&harness, 1));
         harness.take_events();
 
@@ -185,5 +191,29 @@ fn an_ended_queued_ahead_of_the_answer_ends_the_session_and_leaves_nothing_to_th
         assert!(unended(&harness).is_empty());
         assert!(harness.presentations.borrow().ended(MACHINE, SESSION));
         assert!(!ask_ended(&harness, 2), "the stream is gone for good");
+    });
+}
+
+#[test]
+fn a_stream_stopped_for_a_suspend_leaves_its_gone_checks_to_the_listing() {
+    local(async {
+        let mut harness = Harness::attached(Some(1)).await;
+        speaks_ended(&mut harness).await;
+        assert!(ask_ended(&harness, 1));
+        assert_eq!(harness.received().await.bodies.last(), Some(&Body::Ping));
+
+        drop(harness.presentations.borrow_mut().stop_machine(MACHINE));
+        assert_eq!(unended(&harness), [check(1)]);
+
+        harness
+            .presentations
+            .borrow_mut()
+            .machine_up(MACHINE, &harness.connection, harness.now.get());
+        harness.open().await;
+        assert!(!ask_ended(&harness, 2), "the new link has not answered the hello");
+        speaks_ended(&mut harness).await;
+        assert!(ask_ended(&harness, 2));
+        harness.presentations.borrow_mut().suspend_machine(MACHINE);
+        assert_eq!(unended(&harness), [check(2)]);
     });
 }

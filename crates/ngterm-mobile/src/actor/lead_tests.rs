@@ -217,3 +217,29 @@ fn a_session_gone_while_its_origin_answers_shows_the_ended_notice() {
     assert_eq!(ended, PaneEnd::Gone);
     assert_eq!(notice(&fixture), Some(PaneNotice::Ended));
 }
+
+#[test]
+fn a_pane_of_a_session_the_origin_already_ended_closes_with_no_notice_and_no_listing() {
+    let mut fixture = Fixture::connected_with(vec![listing(true)]);
+    let mut stream = Stream::open(&mut fixture, &[ENDED_KIND]);
+    let opened = shown_as(&mut fixture, "leader");
+
+    stream.deliver(Body::Ended);
+    fixture.next(|event| matches!(event, MobileEvent::SessionEnded { .. }).then_some(()));
+    exit_after_the_gone_guard(opened);
+
+    let ended = fixture.next(|event| match event {
+        MobileEvent::PaneEnded { pane, end } if pane == reference() => Some(end),
+        MobileEvent::Tree { .. } => panic!("no listing"),
+        _ => None,
+    });
+    assert_eq!(ended, PaneEnd::Gone);
+    std::thread::sleep(QUIET);
+    let after: Vec<MobileEvent> = fixture.events.try_iter().collect();
+    assert!(
+        !after
+            .iter()
+            .any(|event| matches!(event, MobileEvent::PaneNotice { .. } | MobileEvent::Tree { .. })),
+        "{after:?}"
+    );
+}
