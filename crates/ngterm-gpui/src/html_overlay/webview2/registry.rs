@@ -246,6 +246,14 @@ pub(super) fn reset() {
     with(|registry| *registry = Registry::default());
 }
 
+/// Takes the pump's channel for the test's own: a worker's send from a real thread must not wake GPUI's test scheduler.
+#[cfg(test)]
+pub(super) fn jobs_for_the_test() -> async_channel::Receiver<Job> {
+    let (jobs, queue) = async_channel::unbounded();
+    with(|registry| registry.jobs = Some(jobs));
+    queue
+}
+
 /// Makes `page` a registered page.
 #[cfg(test)]
 pub(super) fn add_page(page: &Rc<Page>) {

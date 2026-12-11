@@ -626,12 +626,22 @@ fn script_click(driven: &Driven, cx: &mut VisualTestContext) {
     cx.cx.update(|cx| driven.page.report(Report::Message(raw), cx));
 }
 
+/// `right_pane_page` mounted and shown, its web view placed.
+fn shown_right_pane_page<'a>(cx: &'a mut TestAppContext) -> (Driven, &'a mut VisualTestContext) {
+    let driven = right_pane_page(&url_overlay());
+    let (_element, cx) = mounted(&driven, cx);
+    cx.update(|_, cx| driven.show(cx));
+    cx.run_until_parked();
+    driven.page.sync_native();
+    driven.view.take();
+    (driven, cx)
+}
+
 /// On Windows, the script's report of a click comes after the web view's focus report: a focus request between the
-/// two holds.
+/// two holds, also when the pump took the web view's keyboard back before the script's report.
 #[gpui_kit::test]
 fn the_scripts_click_on_a_pane_page_leaves_a_later_focus_request(cx: &mut TestAppContext) {
-    let mut driven = right_pane_page(&url_overlay());
-    let (_element, cx) = mounted(&driven, cx);
+    let (mut driven, cx) = shown_right_pane_page(cx);
     cx.cx.update(|cx| driven.page.report(Report::Focus(true), cx));
     driven.model.drain();
     assert!(
@@ -640,17 +650,24 @@ fn the_scripts_click_on_a_pane_page_leaves_a_later_focus_request(cx: &mut TestAp
     );
     left_takes_the_keyboard(&driven, cx);
     driven.model.drain();
+    driven.page.sync_native();
+    assert_eq!(driven.view.take(), [Call::FocusParent]);
+    cx.cx.update(|cx| driven.page.report(Report::Focus(false), cx));
     script_click(&driven, cx);
     driven.model.drain();
+    driven.page.sync_native();
     assert!(!focuses_right(&driven), "the request after the click holds");
+    assert!(
+        driven.view.take().is_empty(),
+        "the web view does not take the keyboard back"
+    );
 }
 
 /// On macOS, the web view's focus report of a click comes after the script's, from a poll: a focus request between the
 /// two holds.
 #[gpui_kit::test]
 fn a_late_web_view_focus_after_the_scripts_click_leaves_a_later_focus_request(cx: &mut TestAppContext) {
-    let mut driven = right_pane_page(&url_overlay());
-    let (_element, cx) = mounted(&driven, cx);
+    let (mut driven, cx) = shown_right_pane_page(cx);
     script_click(&driven, cx);
     driven.model.drain();
     assert!(
@@ -659,9 +676,43 @@ fn a_late_web_view_focus_after_the_scripts_click_leaves_a_later_focus_request(cx
     );
     left_takes_the_keyboard(&driven, cx);
     driven.model.drain();
+    driven.page.sync_native();
+    driven.view.take();
+    let jobs = registry::jobs_for_the_test();
     cx.cx.update(|cx| driven.page.report(Report::Focus(true), cx));
     driven.model.drain();
     assert!(!focuses_right(&driven), "the request after the click holds");
+    assert!(
+        matches!(jobs.try_recv(), Ok(registry::Job::Sync(id)) if id == driven.page.id()),
+        "the late focus report asks the pump for a sync"
+    );
+    driven.page.sync_native();
+    assert_eq!(
+        driven.view.take(),
+        [Call::FocusParent],
+        "the keyboard goes back to where the request put it"
+    );
+}
+
+/// A press that only the web view reports (an iframe's, a scrollbar's) does not take the script's report of a later
+/// click as its pair.
+#[gpui_kit::test]
+fn a_click_report_left_without_its_pair_leaves_a_later_click_alone(cx: &mut TestAppContext) {
+    let (mut driven, cx) = shown_right_pane_page(cx);
+    cx.cx.update(|cx| driven.page.report(Report::Focus(true), cx));
+    let backdated = driven
+        .page
+        .unpaired_click
+        .get()
+        .map(|(report, at)| (report, at - CLICK_PAIRING));
+    driven.page.unpaired_click.set(backdated);
+    driven.model.drain();
+    left_takes_the_keyboard(&driven, cx);
+    driven.model.drain();
+    assert!(!focuses_right(&driven));
+    script_click(&driven, cx);
+    driven.model.drain();
+    assert!(focuses_right(&driven), "the later click moves the split's focus back");
 }
 
 /// A click back into a web view that kept the keyboard after the split's focus moved away gives no new focus report

@@ -44,13 +44,6 @@ fn pumped(cx: &mut TestAppContext) -> Rc<FakeEngine> {
     engine
 }
 
-/// Takes the pump's channel for the test's own: a worker's send from a real thread must not wake GPUI's test scheduler.
-fn jobs_for_the_test() -> async_channel::Receiver<Job> {
-    let (jobs, queue) = async_channel::unbounded();
-    with(|registry| registry.jobs = Some(jobs));
-    queue
-}
-
 /// The document job a worker sends next, with `waiting` run meanwhile.
 #[track_caller]
 fn worker_job(queue: &async_channel::Receiver<Job>, mut waiting: impl FnMut()) -> Job {

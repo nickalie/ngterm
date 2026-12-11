@@ -17,6 +17,7 @@ use std::cell::{Cell, RefCell};
 use std::path::PathBuf;
 use std::rc::{Rc, Weak};
 use std::sync::PoisonError;
+use std::time::{Duration, Instant};
 
 use gpui_kit::{AnyWindowHandle, App, Entity, WeakEntity};
 use ngterm_core::html::{
@@ -148,6 +149,9 @@ enum ClickReport {
     Native,
     Script,
 }
+
+/// How long a click's first report waits for its other one: the macOS web view's focus comes from a poll each 100 ms.
+const CLICK_PAIRING: Duration = Duration::from_millis(500);
 
 /// The latest main-frame navigation that went ahead, and the document the web view shows meanwhile.
 #[derive(Debug, Default)]
@@ -326,8 +330,9 @@ pub struct Page {
     applied: Cell<Placement>,
     /// The web view holds the keyboard, as it last reported.
     native_focused: Cell<bool>,
-    /// The report of a click that moved the split's focus while the click's other report has not come yet.
-    unpaired_click: Cell<Option<ClickReport>>,
+    /// The report of a click that moved the split's focus, and when it came, while the click's other report has not
+    /// come yet.
+    unpaired_click: Cell<Option<(ClickReport, Instant)>>,
     /// The page's script was last told a live sequence's keys (`keys::live_keys`).
     #[cfg(windows)]
     script_keys: Cell<bool>,
@@ -1137,7 +1142,6 @@ impl Page {
     fn native_focus(&self, focused: bool, cx: &mut App) {
         self.native_focused.set(focused);
         if !focused {
-            self.unpaired_click.set(None);
             return;
         }
         // a sequence begun outside the page goes on inside it
@@ -1148,21 +1152,29 @@ impl Page {
 
     /// A click into the page reports twice, by the web view's keyboard and by the script, in an order that each engine
     /// sets (upstream's `onFocus`, `onClick`): the first report gives the element the keyboard and moves a pane page's
-    /// split focus; the other one can come after a later focus move, so it does nothing.
+    /// split focus; the other one, within [`CLICK_PAIRING`], can come after a later focus move, so it only gives the
+    /// keyboard back to where that move put it.
     fn click_took_focus(&self, report: ClickReport, cx: &mut App) {
-        if self.unpaired_click.take().is_some_and(|first| first != report) {
-            return;
-        }
+        let paired = self
+            .unpaired_click
+            .take()
+            .is_some_and(|(first, at)| first != report && at.elapsed() < CLICK_PAIRING);
         let (Some(element), Some(window)) = (self.element(), self.element_window.get()) else {
             return;
         };
         let handle = element.read(cx).focus().clone();
         let _ = window.update(cx, |_, window, cx| {
-            if !handle.is_focused(window) {
+            if handle.is_focused(window) {
+                return;
+            }
+            if paired {
+                // a late native report took the keyboard after the move: the pump hands it back
+                registry::sync_later(self.id);
+            } else {
                 // now: the focus listener runs with the next frame, maybe after a focus request queued behind it
                 self.focused();
                 element.update(cx, |view, cx| view.take_native_focus(window, cx));
-                self.unpaired_click.set(Some(report));
+                self.unpaired_click.set(Some((report, Instant::now())));
             }
         });
     }
