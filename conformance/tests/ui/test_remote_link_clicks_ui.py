@@ -10,6 +10,7 @@ Xvfb."""
 import os
 import socket
 import sys
+import time
 from contextlib import contextmanager
 from http.server import BaseHTTPRequestHandler
 from urllib.parse import urlsplit
@@ -39,6 +40,10 @@ TITLE = "Origin Link"
 BODY = f"<!doctype html><title>{TITLE}</title><p>served on the origin</p>".encode()
 # where a click lands in a pane: far enough right of its edge to sit on the link each line starts with
 INTO_LINE = 24
+# where a click lands past the end of a row that starts with `src/main.py:3`
+PAST_PATH = 200
+# a second click this soon at the same point counts as a double click
+CLICK_GAP = 1.0
 
 
 # Not a skipif marker: those run before `requires`, and `--must-pass` excuses only a skip for a lacking capability.
@@ -251,6 +256,52 @@ def test_a_path_and_a_session_link_in_the_origin_scratch_resolve_on_the_origin(
         _ctrl_click(ui, frame)
         remote_viewer.wait_tree(lambda tree: find_session(tree, rows[0]).get("active") is True, timeout=OVER_SSH)
         _shot(ui, f"scratch-session-link-{request.node.callspec.id}")
+    finally:
+        for row in rows:
+            remote_viewer.request("session.close", row)
+        origin.request("session.close", sid)
+        origin.request("session.close", target)
+
+
+@pytest.mark.parametrize("remote_origin", ORIGINS, indirect=True)
+@pytest.mark.covers("session.scratch", "live.attach")
+def test_a_session_link_printed_where_a_path_was_under_a_still_pointer_opens_on_a_ctrl_click(
+    remote_origin, remote_viewer, ui_for, request
+):
+    origin = Ctl(remote_origin.instance)
+    project = _project(origin)
+    target = _origin_session(origin)
+    sid = _origin_session(origin, cwd=project)
+    rows = []
+    try:
+        rows.append(_attach(remote_viewer, remote_origin, target))
+        local = _attach(remote_viewer, remote_origin, sid)
+        rows.append(local)
+        assert_ok(remote_viewer.request("session.select", local))
+        ui = ui_for(remote_viewer)
+        frame = _scratch_frame(ui, remote_viewer, local)
+        taken = time.monotonic()
+
+        _fill(remote_viewer, local, "scratch", "src/main.py:3", folder=origin.instance.root)
+        window = ui.window()
+        wx, wy, ww, wh = ui.frame(window)
+        x, y, _, h = frame
+        ui.move(window, offset=(0.9, 0.05))
+        # past the path's end on its row, where no link is until the session link's longer label covers it
+        ui.move(window, offset=((x + PAST_PATH - wx) / ww, (y + h / 3 - wy) / wh))
+        # from here the pointer stays still, Ctrl held before the session link takes the path's place
+        _post(ui, CTRL)
+        try:
+            _fill(remote_viewer, local, "scratch", "session-link-" + "x" * 30, osc8=f"ngterm://session/{target}",
+                  folder=origin.instance.root)
+            # the cover's click took the scratch: a second click inside the click-repeat interval opens nothing
+            time.sleep(max(0.0, taken + CLICK_GAP - time.monotonic()))
+            _post(ui, "down", "up")
+        finally:
+            _post(ui, -CTRL)
+        remote_viewer.wait_tree(lambda tree: find_session(tree, rows[0]).get("active") is True, timeout=OVER_SSH)
+        assert _pages(remote_viewer.tree(), local) == []
+        _shot(ui, f"still-pointer-session-link-{request.node.callspec.id}")
     finally:
         for row in rows:
             remote_viewer.request("session.close", row)

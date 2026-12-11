@@ -57,12 +57,17 @@ def overlay_links(ctl):
         ctl.request("browser.links", mode="browser")
 
 
+def _line(url, osc8=True):
+    """A row that starts with a link to `url`, an OSC 8 one or the URL as plain text, in `printf`'s escapes."""
+    return f"\\033]8;;{url}\\033\\\\{TEXT}\\033]8;;\\033\\\\" if osc8 else f"{url} {TEXT}"
+
+
 def _row_script(ctl, url, osc8=True, then=""):
     """A script that fills the pane with a link to `url` at the start of every row, an OSC 8 one or the URL as plain
     text, then prints a marker that the typed command line does not hold, then runs `then`."""
     stem = os.urandom(4).hex()
     script = ctl.instance.root / f"rows-{stem}.sh"
-    line = f"\\033]8;;{url}\\033\\\\{TEXT}\\033]8;;\\033\\\\" if osc8 else f"{url} {TEXT}"
+    line = _line(url, osc8)
     script.write_text(
         f"clear\ni=0\nwhile [ $i -lt {LINES} ]; do printf '{line}\\n'; i=$((i+1)); done\n"
         f"printf 'printed-%s\\n' {stem}\n{then}"
@@ -331,6 +336,58 @@ def test_link_previews_decides_which_links_show_their_target(ctl, ui, pane, prev
                         ui.find("link-hover", timeout=NO_LABEL_WAIT)
             finally:
                 _post(ui, -CTRL)
+
+
+def _print_over(ctl, sid, line):
+    """Prints `line` over every row from the top with no clear between, so the row under the pointer goes from its old
+    text to the new one, and waits until the terminal holds it, not until the window draws it."""
+    stem = os.urandom(4).hex()
+    script = ctl.instance.root / f"over-{stem}.sh"
+    script.write_text(
+        f"printf '\\033[H'\ni=0\nwhile [ $i -lt {LINES} ]; do printf '{line}\\033[K\\n'; i=$((i+1)); done\n"
+        f"printf 'printed-%s\\n' {stem}\n"
+    )
+    assert_ok(ctl.request("session.type", sid, text=f"sh {script}\n"))
+    ctl.wait_text(sid, f"printed-{stem}")
+
+
+def _click_in_place(ui, *keys):
+    """A click where the pointer is, a click-repeat interval after the last: a second click inside it on a redrawn
+    screen opens nothing, as Ghostty's does."""
+    time.sleep(max(0.0, _last_click[0] + CLICK_GAP - time.monotonic()))
+    _post(ui, *keys, "down", "up", *(-key for key in reversed(keys)))
+    _last_click[0] = time.monotonic()
+
+
+@pytest.mark.covers("session.type")
+def test_a_link_printed_under_a_still_pointer_shows_its_target_and_a_ctrl_click_opens_it(ctl, ui, browser, pane):
+    # short enough that a row with `TEXT` after the URL does not wrap
+    plain, osc8, pressed = "https://a.test/1", "https://a.test/2", "https://a.test/3"
+    no_link = "no-link-here-" + "x" * 40
+    _fill(ctl, ui, pane, "https://a.test/0")
+    _print_over(ctl, pane, no_link)
+    _hold_ctrl(ui, ui.window())
+    try:
+        _over_link(ui)
+        ui.absent("link-hover")
+        # from here the pointer stays still, Ctrl held before each link appears
+        _print_over(ctl, pane, _line(plain, osc8=False))
+        ui.find("link-hover", name=plain)
+        _click_in_place(ui)
+        wait_until(lambda: browser() == [plain])
+        _print_over(ctl, pane, _line(osc8))
+        ui.find("link-hover", name=osc8)
+        _click_in_place(ui)
+        wait_until(lambda: browser() == [plain, osc8])
+        _print_over(ctl, pane, no_link)
+        ui.absent("link-hover")
+    finally:
+        _post(ui, -CTRL)
+    # Ctrl comes with the press, which may come before the window draws the link
+    _print_over(ctl, pane, _line(pressed, osc8=False))
+    _click_in_place(ui, CTRL)
+    wait_until(lambda: browser() == [plain, osc8, pressed])
+    assert _pages(ctl, pane) == []
 
 
 @pytest.mark.covers("session.hud.open", "session.hud.close")
