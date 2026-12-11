@@ -22,7 +22,7 @@ from agterm_conformance.remote_origin import ssh_bound_request
 from agterm_conformance.wait import wait_until
 
 pytestmark = [
-    pytest.mark.since("0.43.0"),
+    # DIAG-TEMP since removed
     pytest.mark.requires("posix-command-line", reason="the private sshd uses a POSIX shell"),
     pytest.mark.requires("live-sessions", "live-any-shell", any=True, reason="the origin's sessions must be Live"),
 ]
@@ -168,7 +168,7 @@ def _post(ui, *events):
 
 def _ctrl_click(ui, frame):
     """A Ctrl-click near the left edge of `frame` (x, y, width, height), a third of the way down. The pointer comes from
-    elsewhere, as a user's does: a link that appears under a pointer that stays still is not found until it moves."""
+    elsewhere, as a user's does."""
     window = ui.window()
     wx, wy, ww, wh = ui.frame(window)
     x, y, w, h = frame

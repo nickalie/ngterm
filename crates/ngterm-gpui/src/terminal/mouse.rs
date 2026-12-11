@@ -15,8 +15,9 @@
 //!   system clipboard, as Ghostty reads them; `selection_clipboard.rs` says where each lives per OS); the right button
 //!   follows `right-click-action` (`paste`, `copy`, `copy-or-paste`, `ignore`, or `context-menu`: the word or link
 //!   under it selected and copied per `copy-on-select`, with no menu to show).
-//! - Links ([`super::links`]) are refreshed on every move and modifier change, opened on a click; while the program
-//!   has the mouse, Shift is not counted (Ghostty's `mouseModsWithCapture`). A chord ([`links::click_intent`]) lights
+//! - Links ([`super::links`]) are looked up in the terminal as it is now (Ghostty's `linkAtPos`), not in the frame
+//!   drawn last, on every move, modifier change and press, and opened on a click; while the program has the mouse,
+//!   Shift is not counted (Ghostty's `mouseModsWithCapture`). A chord ([`links::click_intent`]) lights
 //!   the link as Ctrl or Super alone does, its extra keys not counted: in an overlay link-open mode with no mouse
 //!   capture, Ctrl+Shift or Super+Shift exactly (upstream's ⌘⇧) on a session's terminal is the browser chord, whose
 //!   click opens the link in the browser (Shift alone still extends the selection); Ctrl+Alt or Super+Alt exactly
@@ -318,6 +319,8 @@ impl TerminalView {
             return;
         };
         let inside = bounds.contains(&event.position);
+        // the text under a still pointer may have changed since the last lookup
+        self.pointer.link_key = None;
         self.refresh_link(&pane, inside.then_some(position), cx);
         self.pointer.held[index] = true;
         self.press(&pane, index, position, cx);
@@ -375,10 +378,9 @@ impl TerminalView {
         // a double click on a URL selects the whole URL, not the word (no URL is a link under `link-url = false`)
         if gesture.click_count == 2 && self.link_url() {
             let at = pane.cell_at(x, y);
-            let url = self.painted.as_ref().and_then(|frame| {
-                let row = u16::try_from(at.y).ok()?;
-                links::url_at(frame, at.x, row)
-            });
+            let url = u16::try_from(at.y)
+                .ok()
+                .and_then(|row| links::url_at(&pane.frame().frame, at.x, row));
             if let Some(url) = url
                 && let (Some(first), Some(last)) = (url.cells.first(), url.cells.last())
             {
@@ -444,9 +446,7 @@ impl TerminalView {
     /// `copy-on-select`, unless the selection holds it.
     fn context_menu_select(&self, pane: &Pane, (x, y): (f32, f32), cx: &App) {
         let at = pane.cell_at(x, y);
-        let Some(frame) = self.painted.as_ref() else {
-            return;
-        };
+        let frame = pane.frame().frame;
         let Ok(row) = u16::try_from(at.y) else {
             return;
         };
@@ -460,7 +460,7 @@ impl TerminalView {
         }
         let link = links::link_at(
             pane,
-            frame,
+            &frame,
             at,
             self.link_mods(pane, self.pointer.mods, cx),
             self.link_url(),
@@ -681,10 +681,7 @@ impl TerminalView {
         }
         self.pointer.link_key = key;
         let link_mods = self.link_mods(pane, mods, cx);
-        let link = at.and_then(|at| {
-            let frame = self.painted.as_ref()?;
-            links::link_at(pane, frame, at, link_mods, self.link_url())
-        });
+        let link = at.and_then(|at| links::link_at(pane, &pane.frame().frame, at, link_mods, self.link_url()));
         if link != self.pointer.link {
             let cells = link.as_ref().map(|link| link.cells.clone()).unwrap_or_default();
             self.shared.set_hovered_url(link.as_ref().map(|link| link.url.clone()));
@@ -808,9 +805,8 @@ impl TerminalView {
             return None;
         }
         let (x, y) = self.surface_position(position, bounds);
-        let frame = self.painted.as_ref()?;
         let (held, intent) = passive_link_mods(mods(&modifiers));
-        let link = links::link_at(&pane, frame, pane.cell_at(x, y), held, self.link_url())?;
+        let link = links::link_at(&pane, &pane.frame().frame, pane.cell_at(x, y), held, self.link_url())?;
         Some((link, intent))
     }
 

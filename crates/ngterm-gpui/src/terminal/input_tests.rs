@@ -550,6 +550,17 @@ impl Fixture<'_> {
         self.settle(|fixture| fixture.painted().contains(needle));
     }
 
+    /// Sends the script a line and waits until the terminal shows `needle`, with no frame for the view to draw it.
+    fn next_line_unpainted(&mut self, needle: &str) {
+        self.pane().write(b"\r").unwrap();
+        let deadline = Instant::now() + DEADLINE;
+        while !self.pane().frame().frame.lines().join("\n").contains(needle) {
+            assert!(Instant::now() < deadline, "timed out waiting for {needle}");
+            std::thread::sleep(Duration::from_millis(5));
+        }
+        assert!(!self.painted().contains(needle), "the view drew {needle} already");
+    }
+
     /// Whether the window shows an alert (the clipboard prompt).
     fn alert_open(&mut self) -> bool {
         self.cx
@@ -1153,6 +1164,51 @@ fn a_ctrl_click_on_a_link_opens_it_through_the_link_route(cx: &mut TestAppContex
         links::follow_link("javascript:alert(1)", LinkOpenMode::Browser, ClickOrigin::Quick, cx);
     });
     assert_eq!(f.cx.opened_url().as_deref(), Some("https://example.com/p"));
+}
+
+/// Ghostty looks a link up in the terminal at the press (`Surface.linkAtPos`), not in the frame drawn last or at the
+/// last move: text that changes under a still pointer opens its new link, before the view draws it too.
+#[gpui_kit::test]
+#[cfg_attr(windows, ignore = "drives its pane with a POSIX sh script")]
+fn a_ctrl_click_under_a_still_pointer_opens_the_link_printed_there_since(cx: &mut TestAppContext) {
+    let script = "stty -echo; printf 'ready\\r\\n'; read l; \
+                  printf '\\033]8;;https://osc8.test/x\\033\\\\osc8-link-here\\033]8;;\\033\\\\'; read l; \
+                  printf '\\033[2K\\rhttps://example.com/third'; read l; printf '\\033[2K\\rblank'; read l; \
+                  printf '\\033[2K\\rhttps://example.com/fourth'; exec sleep 30";
+    let mut f = fixture(cx, script, config(""));
+    f.wait_painted("ready");
+    f.focus();
+    f.cx.simulate_mouse_move(Fixture::at(3, 1), None, Modifiers::default());
+    // an OSC 8 link where nothing was, the press alone carrying Ctrl
+    f.next_line_unpainted("osc8-link-here");
+    f.click(3, 1, Modifiers::control());
+    f.cx.run_until_parked();
+    assert_eq!(opened_links(&f).last(), Some(&open_osc8("https://osc8.test/x", false)));
+    // a URL where the OSC 8 link was, Ctrl pressed before the view draws it
+    f.cx.simulate_modifiers_change(Modifiers::default());
+    f.next_line_unpainted("example.com/third");
+    f.cx.simulate_modifiers_change(Modifiers::control());
+    f.click(3, 1, Modifiers::control());
+    f.cx.run_until_parked();
+    assert_eq!(
+        opened_links(&f).last(),
+        Some(&open_url("https://example.com/third", false))
+    );
+    // Ctrl held over a cell with no link, then a URL there, drawn before the press
+    f.next_line_unpainted("blank");
+    f.wait_painted("blank");
+    f.cx.simulate_modifiers_change(Modifiers::default());
+    f.cx.simulate_modifiers_change(Modifiers::control());
+    assert!(f.view.read_with(f.cx, |view, _| view.hovered_link().is_none()));
+    f.next_line_unpainted("example.com/fourth");
+    f.wait_painted("example.com/fourth");
+    f.click(3, 1, Modifiers::control());
+    f.cx.run_until_parked();
+    assert_eq!(
+        opened_links(&f).last(),
+        Some(&open_url("https://example.com/fourth", false))
+    );
+    assert_eq!(opened_links(&f).len(), 3);
 }
 
 #[gpui_kit::test]
