@@ -2674,6 +2674,69 @@ fn the_workspace_row_menu_folds_the_clicked_workspace_with_chevrons_hidden_and_r
     assert!(h.store().workspace(two).unwrap().is_expanded);
 }
 
+#[gpui_kit::test]
+fn the_workspace_row_menu_closes_only_its_sessions(cx: &mut TestAppContext) {
+    let (library, srv, companions) = library_with_companions(&["log"]);
+    let log = companions[0];
+    let settings = AppSettings {
+        confirm_close_session: Some(true),
+        close_grace_undo_enabled: Some(true),
+        ..AppSettings::default()
+    };
+    let (mut h, cx) = harness(cx, library, settings);
+    let first = h.store().workspaces()[0].id();
+    let u = h.id_of("u", cx);
+    let var = h.id_of("var", cx);
+    let two = h.id_of("two", cx);
+    let first_sessions = |h: &Harness| {
+        h.store()
+            .workspace(first)
+            .unwrap()
+            .sessions
+            .iter()
+            .map(|session| session.id())
+            .collect::<Vec<_>>()
+    };
+    h.store_mut().select_session(Some(var));
+    h.settle(cx);
+
+    right_click(cx, "row:workspace 1");
+    cx.simulate_keystrokes("down down down down down enter");
+    h.settle(cx);
+    assert!(!h.store().workspace(first).unwrap().is_expanded);
+    assert_eq!(h.store().selected_session_id(), Some(var));
+
+    let close_all = "down down down down down down down down down down enter";
+    right_click(cx, "row:workspace 1");
+    cx.simulate_keystrokes(close_all);
+    h.settle(cx);
+    assert_eq!(
+        front_alert(cx).map(|(heading, _)| heading).as_deref(),
+        Some("Close 2 Sessions?")
+    );
+    assert!(cx.update(|window, cx| crate::modal::answer_front_alert(window, "Cancel", cx)));
+    h.settle(cx);
+    assert_eq!(first_sessions(&h), [u, srv, log]);
+
+    right_click(cx, "row:workspace 1");
+    cx.simulate_keystrokes(close_all);
+    h.settle(cx);
+    assert!(cx.update(|window, cx| crate::modal::answer_front_alert(window, "Close", cx)));
+    h.settle(cx);
+    assert!(first_sessions(&h).is_empty());
+    assert_eq!(h.store().workspace(two).unwrap().sessions[0].id(), var);
+    assert_eq!(h.store().selected_session_id(), Some(var));
+    let entries = h.view.read_with(cx, |sidebar, _| sidebar.menu_entries(first));
+    assert!(entries.iter().any(|entry| {
+        matches!(entry, MenuEntry::Item(item) if item.label == "Close all Sessions" && !item.enabled)
+    }));
+
+    assert!(h.store_mut().undo_pending_close(None));
+    h.settle(cx);
+    assert_eq!(first_sessions(&h), [u, srv, log]);
+    assert_eq!(h.store().session(log).unwrap().parent_id(), Some(srv));
+}
+
 #[test]
 fn a_profile_is_marked_fresh_only_where_sessions_are_restored_live() {
     use ngterm_core::shell_profiles::ShellProfile;
