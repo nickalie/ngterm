@@ -31,6 +31,7 @@ import pytest
 from agterm_conformance import transport
 from agterm_conformance.impls.base import posix_shell
 from agterm_conformance.match import assert_ok, find_session
+from agterm_conformance.plugin import Cli
 from agterm_conformance.wait import wait_until
 
 # `TerminalClipboard.maxEncodedBytes`: under the 8 MiB above which libghostty drops an OSC whole.
@@ -332,9 +333,15 @@ def test_server_install_refuses_a_destination_ssh_would_misread(cli, fake_ssh):
 @pytest.mark.covers("cli:server install")
 @pytest.mark.parametrize("source", [None, "absent.tar.gz"])
 def test_server_install_from_a_build_with_no_release_connects_nowhere(cli, fake_ssh, source):
-    """The build under test is no release, so it has none to install: exit 1, before ssh or a download runs."""
+    """A CLI outside any release install has no release to install: exit 1, before ssh or a download runs."""
+    # a copy: the reference's own CLI sits in a release bundle, and its install runs ssh
+    loose = cli.instance.root / f"loose-{uuid.uuid4().hex[:6]}" / cli.ctl_path.name
+    loose.parent.mkdir()
+    shutil.copy2(cli.ctl_path, loose)
     origin = ("--from", source) if source else ()
-    result = cli.local("server", "install", *origin, "-p", "2222", "box", env=fake_ssh(), input="")
+    result = Cli(loose, cli.instance, cli.program).local(
+        "server", "install", *origin, "-p", "2222", "box", env=fake_ssh(), input=""
+    )
     assert (result.returncode, result.stdout) == (1, ""), result.argv
     assert result.stderr.startswith("Error: ") and "Usage:" not in result.stderr, result.stderr
     assert not fake_ssh.record.exists()
