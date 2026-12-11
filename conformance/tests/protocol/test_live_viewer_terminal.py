@@ -1,11 +1,10 @@
 """A viewer's attach to a Live pane gives its terminal back (upstream `97ba1655`, zmx patches 0007 and 0012): an
 attach whose terminal stopped reading leaves by a deadline once the session ends, and one ended by a termination signal
 restores the terminal's own mode. The viewer is the local stand-in for one attached over ssh (`live_client`); its
-terminal is a pty, so these hold on POSIX only."""
+terminal is a pty, so these need a POSIX build (`posix-command-line`)."""
 
 import shlex
 import signal
-import sys
 import time
 
 import pytest
@@ -28,7 +27,9 @@ SIGNAL_LEAVE_WITHIN = 2.0
 pytestmark = [
     pytest.mark.since("0.44.0"),
     pytest.mark.requires("live-sessions", "live-any-shell", any=True, reason="the pane must be Live"),
-    pytest.mark.skipif(sys.platform == "win32", reason="the viewer's terminal is a pty"),
+    pytest.mark.requires(
+        "posix-command-line", reason="the command is a POSIX line and the viewer's terminal a pty; Windows has neither"
+    ),
 ]
 
 
