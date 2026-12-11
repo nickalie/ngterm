@@ -682,6 +682,12 @@ impl Sidebar {
                 self.act(SidebarAction::SetFocusMembership { workspace, member });
             }
             MenuAction::ToggleWorkspaceFlags(id) => self.act(SidebarAction::ToggleWorkspaceFlags(id)),
+            MenuAction::CloseWorkspaceSessions(id) => {
+                let ids = self.context.menu.moves.top_level(id);
+                if !ids.is_empty() {
+                    self.close_sessions(ids, window, cx);
+                }
+            }
             MenuAction::DeleteWorkspace(id) => self.delete_workspace(id, window, cx),
             MenuAction::Tint { sessions, choice } => self.act(SidebarAction::TintSessions { sessions, choice }),
             MenuAction::TintWorkspace { workspace, choice } => {

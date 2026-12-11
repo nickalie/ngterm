@@ -179,6 +179,7 @@ pub enum MenuAction {
     },
     /// Flag All Sessions / Unflag All Sessions.
     ToggleWorkspaceFlags(Uuid),
+    CloseWorkspaceSessions(Uuid),
     DeleteWorkspace(Uuid),
     /// A Tint submenu choice for the session targets.
     Tint {
@@ -526,9 +527,10 @@ fn move_under_submenu(context: &MenuContext, companion: Uuid) -> Option<MenuEntr
 
 /// A workspace row's menu: Rename, Copy Name, the session creators, Collapse Workspace while the row shows `expanded`
 /// (else Expand Workspace), the focus pair, Flag All Sessions or Unflag All Sessions (disabled for an empty workspace),
-/// Delete Workspace (disabled while no named workspace exists). In a remote window, Open Directory… is disabled, Rename and New
-/// Session are disabled while the server is not connected, and Delete Workspace (a detach or a terminate) stays enabled
-/// for every workspace. The fold item is the one per-row fold left with the chevrons
+/// Close all Sessions (disabled when there are no sessions in this window for the workspace), and Delete Workspace
+/// (disabled while no named workspace exists). In a remote window, Open Directory… is disabled, Rename and New
+/// Session are disabled while the server is not connected, and Delete Workspace (a detach or a terminate) stays
+/// enabled for every workspace. The fold item is the one per-row fold left with the chevrons
 /// hidden and the whole-row click off (#909).
 #[must_use]
 pub fn workspace_menu(context: &MenuContext, id: Uuid, expanded: bool) -> Vec<MenuEntry> {
@@ -594,6 +596,10 @@ pub fn workspace_menu(context: &MenuContext, id: Uuid, expanded: bool) -> Vec<Me
             MenuAction::TintWorkspace { workspace: id, choice }
         }),
         MenuEntry::Separator,
+        MenuEntry::Item(MenuItem {
+            enabled: facts.is_some_and(|facts| facts.session_count > 0),
+            ..MenuItem::new("Close all Sessions", MenuAction::CloseWorkspaceSessions(id))
+        }),
         // a remote window detaches any shown workspace, its last one too (upstream's `canCloseWorkspace`)
         MenuEntry::Item(MenuItem {
             enabled: context.can_remove_workspace || context.remote_window(),
@@ -947,6 +953,7 @@ mod tests {
         }
         assert_eq!(item(&context, one), "Flag All Sessions", "a detached row is unflagged");
         assert_eq!(item(&context, two), "Unflag All Sessions", "every row is detached");
+        assert!(labels(&workspace_menu(&context, two, true)).contains(&"(Close all Sessions)".to_owned()));
     }
 
     #[test]
@@ -957,14 +964,17 @@ mod tests {
             connected[..4],
             ["Rename", "Copy Name", "New Session", "(Open Directory…)"]
         );
-        assert_eq!(connected.last().map(String::as_str), Some("Delete Workspace"));
+        assert_eq!(
+            connected[connected.len() - 2..],
+            ["Close all Sessions", "Delete Workspace"]
+        );
         let (offline, [one, _], _) = remote_context(false);
         let blocked = labels(&workspace_menu(&offline, one, true));
         assert_eq!(
             blocked[..4],
             ["(Rename)", "Copy Name", "(New Session)", "(Open Directory…)"]
         );
-        assert_eq!(blocked.last().map(String::as_str), Some("Delete Workspace"));
+        assert_eq!(blocked[blocked.len() - 2..], ["Close all Sessions", "Delete Workspace"]);
         assert!(offline.server_blocked() && !context.server_blocked());
     }
 
@@ -1377,6 +1387,7 @@ mod tests {
                 "Flag All Sessions",
                 "Tint [18]",
                 "-",
+                "Close all Sessions",
                 "Delete Workspace"
             ]
         );
@@ -1394,6 +1405,7 @@ mod tests {
                 "Flag All Sessions",
                 "Tint [18]",
                 "-",
+                "Close all Sessions",
                 "(Delete Workspace)"
             ]
         );
