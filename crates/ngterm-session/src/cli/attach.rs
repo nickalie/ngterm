@@ -18,8 +18,10 @@
 //! and scrollback while resetting input reports, SGR and colours; an unmanaged terminal gets RIS as well. The
 //! session's end sets the close deadline ([`CLOSE_BUDGET`]) as soon as the client learns it: its exit, as the stream's
 //! reader reads it ahead of the output still on its way to the terminal; the server's word that the session is gone,
-//! asked while the budget holds the reader back from the stream; or a reattach the server refuses as gone, as after
-//! the disconnect of a client that did not take its last output in time. The loop then writes the output no longer
+//! asked while the budget holds the reader back from the stream; the server's word that the session was gone for
+//! [`REATTACH_WAIT`], asked while the loop still waits on the terminal with the output of a stream that ended without
+//! the exit; or a reattach the server refuses as gone, as after the disconnect of a client that did not take its last
+//! output in time. The loop then writes the output no longer
 //! than [`crate::attach_tty::RESET_SHARE`] before that deadline and ends with the exit status, or as gone when it never
 //! read it (`crate::attach_tty` says how the terminal is left).
 //! Creation and attachment are one request: there is no ensure/second-attach gap in which an ended command could
@@ -387,12 +389,29 @@ impl Ending {
     /// The reader attached under `attached` is held back: the session's end is known once `listed` names neither
     /// `attached` nor the requested name, since a handoff can rename a stand-in's old name to it.
     fn stalled(&self, attached: &str, listed: impl FnOnce() -> Option<Vec<String>>) {
+        if self.output.end().is_none() && self.unlisted(attached, listed) {
+            self.arm();
+        }
+    }
+
+    /// The stream of the reader attached under `attached` ended without the exit, and the loop has not handled that
+    /// yet: the session's end is known once `listed` names it under neither of its names for [`REATTACH_WAIT`], the
+    /// time a reattach tries. `unlisted` is when that began.
+    fn lost(&self, attached: &str, unlisted: &mut Option<Instant>, listed: impl FnOnce() -> Option<Vec<String>>) {
         if self.output.end().is_some() {
             return;
         }
-        if listed().is_some_and(|names| !names.iter().any(|name| name == attached || *name == self.name)) {
+        if !self.unlisted(attached, listed) {
+            *unlisted = None;
+        } else if unlisted.get_or_insert_with(Instant::now).elapsed() >= REATTACH_WAIT {
             self.arm();
         }
+    }
+
+    /// Whether `listed` names the session under neither `attached` nor the requested name, since a handoff can rename
+    /// a stand-in's old name to it; not when it cannot tell.
+    fn unlisted(&self, attached: &str, listed: impl FnOnce() -> Option<Vec<String>>) -> bool {
+        listed().is_some_and(|names| !names.iter().any(|name| name == attached || *name == self.name))
     }
 
     /// What a reattach that failed with `outcome` ends with: a session found gone ended, as at its exit.
@@ -443,6 +462,8 @@ struct Spent {
     used: usize,
     /// When the reader, held back since an earlier take, is next stalled; `None` while the budget has room.
     poll: Option<Instant>,
+    /// The last connection whose stream's end the loop handled; [`u64::MAX`] once the loop ended.
+    handled: u64,
 }
 
 impl Budget {
@@ -473,6 +494,34 @@ impl Budget {
                 .0;
         }
         held.used += bytes;
+    }
+
+    /// The loop handled the end of `connection`'s stream, or ended ([`u64::MAX`]).
+    fn handled(&self, connection: u64) {
+        let mut held = self.state.lock().unwrap_or_else(PoisonError::into_inner);
+        held.handled = held.handled.max(connection);
+        self.freed.notify_all();
+    }
+
+    /// Waits until the loop handled the end of `connection`'s stream; `lost` runs at each [`GONE_POLL`] meanwhile.
+    fn await_handled(&self, connection: u64, mut lost: impl FnMut()) {
+        let mut held = self.state.lock().unwrap_or_else(PoisonError::into_inner);
+        let mut poll = Instant::now() + GONE_POLL;
+        while held.handled < connection {
+            let now = Instant::now();
+            if now >= poll {
+                drop(held);
+                lost();
+                poll = Instant::now() + GONE_POLL;
+                held = self.state.lock().unwrap_or_else(PoisonError::into_inner);
+                continue;
+            }
+            held = self
+                .freed
+                .wait_timeout(held, poll - now)
+                .unwrap_or_else(PoisonError::into_inner)
+                .0;
+        }
     }
 
     fn give(&self, bytes: usize) {
@@ -681,6 +730,9 @@ impl<'a> Loop<'a> {
                 bytes,
                 event,
             } => {
+                if ends_stream(&event) {
+                    self.budget.handled(connection);
+                }
                 let result = if connection == self.connection {
                     self.server(event)
                 } else {
@@ -954,6 +1006,20 @@ struct Connection {
 /// Reads `reader`'s stream on a thread of its own, into the loop's events, within the output budget. The session's
 /// exit arms the close deadline as the reader reads it, and so does the server's word that the session is gone while
 /// the budget holds the reader back: a stream it does not read cannot tell it the session's end.
+/// Whether `event` is the last of its stream.
+fn ends_stream(event: &Result<Option<AttachEvent>, ClientError>) -> bool {
+    !matches!(
+        event,
+        Ok(Some(event)) if !matches!(event, AttachEvent::Exit(_) | AttachEvent::Shutdown(_))
+    )
+}
+
+impl Drop for Loop<'_> {
+    fn drop(&mut self) {
+        self.budget.handled(u64::MAX);
+    }
+}
+
 fn spawn_reader(mut reader: AttachReader, connection: Connection) {
     let Connection {
         id: connection,
@@ -973,16 +1039,21 @@ fn spawn_reader(mut reader: AttachReader, connection: Connection) {
                 Ok(Some(AttachEvent::Output { data, .. } | AttachEvent::SnapshotChunk(data))) => data.len(),
                 _ => 0,
             };
-            let last = !matches!(
-                &event,
-                Ok(Some(event)) if !matches!(event, AttachEvent::Exit(_) | AttachEvent::Shutdown(_))
-            );
+            let last = ends_stream(&event);
+            let without_exit = matches!(&event, Ok(Some(AttachEvent::Shutdown(_))) | Err(_));
             budget.take(bytes, || ending.stalled(&name, || listed_sessions(&directory)));
             let sent = events.send(Event::Server {
                 connection,
                 bytes,
                 event,
             });
+            if sent.is_ok() && without_exit {
+                // the loop may wait on a terminal that stopped reading, with no more events to tell it the session ended
+                let mut unlisted = None;
+                budget.await_handled(connection, || {
+                    ending.lost(&name, &mut unlisted, || listed_sessions(&directory));
+                });
+            }
             if last || sent.is_err() {
                 return;
             }

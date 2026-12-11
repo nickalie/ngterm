@@ -831,3 +831,61 @@ fn a_stalled_reader_attached_under_the_name_ignores_a_session_under_the_old_name
     ending.stalled(DAEMON, || Some(vec![LEGACY.to_owned()]));
     assert!(output.end().is_some_and(|end| end >= gone + CLOSE_BUDGET));
 }
+
+/// A reader whose stream ended without the exit waits until the loop handled that end, and is told to look for the
+/// session's end at each [`GONE_POLL`] meanwhile; an earlier connection's end does not let it through.
+#[test]
+fn a_reader_whose_stream_ended_looks_for_the_sessions_end_until_the_loop_handled_it() {
+    let budget = Arc::new(Budget::default());
+    let (look, looked) = mpsc::channel();
+    let (done, finished) = mpsc::channel();
+    let waiting = Arc::clone(&budget);
+    let reader = thread::spawn(move || {
+        waiting.await_handled(2, || {
+            let _ = look.send(());
+        });
+        let _ = done.send(());
+    });
+    budget.handled(1);
+    assert!(
+        looked.recv_timeout(GONE_POLL * 20).is_ok(),
+        "the reader never looked for the session's end"
+    );
+    assert!(
+        finished.try_recv().is_err(),
+        "an earlier connection's end let the reader through"
+    );
+    budget.handled(2);
+    assert!(finished.recv_timeout(Duration::from_secs(10)).is_ok());
+    let _ = reader.join();
+    budget.handled(u64::MAX);
+    budget.await_handled(3, || panic!("a reader of an ended loop waited"));
+}
+
+/// A lost stream's session is gone once the server names it under neither of its names for the reattach's whole wait;
+/// a listing that names it, or cannot tell, starts that wait again or leaves it.
+#[test]
+fn a_lost_streams_session_is_gone_only_once_unlisted_for_the_reattach_wait() {
+    let output = Output::new(|_| Ok(()));
+    let ending = Ending {
+        output: output.clone(),
+        code: OnceLock::new(),
+        name: "x".to_owned(),
+    };
+    let mut unlisted = None;
+    ending.lost("x", &mut unlisted, || None);
+    assert_eq!(unlisted, None, "a server that cannot tell began the wait");
+    ending.lost("x", &mut unlisted, || Some(Vec::new()));
+    assert!(unlisted.is_some());
+    assert_eq!(output.end(), None, "the session was taken as gone at once");
+    ending.lost("x", &mut unlisted, || Some(vec!["x".to_owned()]));
+    assert_eq!(unlisted, None, "a listed session kept the wait");
+    let mut unlisted = Instant::now().checked_sub(REATTACH_WAIT);
+    let gone = Instant::now();
+    ending.lost("x", &mut unlisted, || Some(vec!["other".to_owned()]));
+    let end = output
+        .end()
+        .ok_or("the session unlisted for the wait was not taken as gone");
+    assert!(end.is_ok_and(|end| end >= gone + CLOSE_BUDGET));
+    ending.lost("x", &mut unlisted, || panic!("an ended session was listed again"));
+}

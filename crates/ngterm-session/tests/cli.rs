@@ -1043,6 +1043,39 @@ fn a_client_held_back_on_a_stand_in_stays_while_the_server_lists_its_old_name() 
     Ok(())
 }
 
+/// A client stopped while its session ends and its server stops, then resumed on a terminal that still reads nothing:
+/// the output it still holds does not keep it from the reattach that fails, and it leaves the terminal by a deadline.
+#[cfg(unix)]
+#[test]
+fn a_client_resumed_after_its_server_stopped_leaves_a_terminal_that_reads_nothing() -> TestResult {
+    let namespace = Namespace::new()?;
+    let program = "sleep 1; head -c 8000000 /dev/zero | tr '\\0' x";
+    let mut client = namespace.attach_unread(&["stopped", "/bin/sh", "-c", program])?;
+    support::wait_for(
+        "the client's attach",
+        || {
+            ngterm_session::client::Client::new(&namespace.directory)
+                .api()
+                .ok()
+                .flatten()
+                .and_then(|mut api| api.list().ok())
+                .is_some_and(|sessions| sessions.iter().any(|session| session.clients == 1))
+        },
+        |attached| *attached,
+    );
+    client.signal(libc::SIGSTOP)?;
+    // an api call would keep the server up, and the stopped client cannot reap it: its socket is watched instead
+    let socket = namespace.directory.join(ngterm_session::endpoint::SOCKET_FILE_NAME);
+    support::wait_for("the server's stop", || socket.exists(), |exists| !exists);
+    client.signal(libc::SIGCONT)?;
+    let status = client
+        .exit_within(LEAVE_LIMIT)?
+        .ok_or("the resumed client never left a terminal that stopped reading")?;
+    assert_eq!(status.code(), Some(1), "{status}");
+    assert!(client.line_mode()?, "the client left the terminal in raw mode");
+    Ok(())
+}
+
 #[cfg(unix)]
 #[test]
 fn a_signalled_client_restores_its_terminal_at_once_and_ends_by_the_signal() -> TestResult {
