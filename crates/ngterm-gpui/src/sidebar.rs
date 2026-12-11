@@ -674,6 +674,16 @@ impl Sidebar {
             MenuAction::ToggleFlags(ids) => self.act(SidebarAction::ToggleFlags(ids)),
             MenuAction::Reveal(cwd) => cx.reveal_path(Path::new(&cwd)),
             MenuAction::Close(ids) => self.close_sessions(ids, window, cx),
+            MenuAction::CloseInWorkspace {
+                clicked,
+                workspace,
+                scope,
+            } => {
+                let ids: Vec<_> = self.context.menu.close_targets(clicked, workspace, scope).collect();
+                if !ids.is_empty() {
+                    self.close_sessions(ids, window, cx);
+                }
+            }
             MenuAction::NewSession(workspace) => self.act(SidebarAction::NewSession { workspace }),
             MenuAction::OpenDirectory(workspace) => self.open_directory(workspace, window, cx),
             MenuAction::ToggleExpansion(workspace) => self.toggle(workspace),
