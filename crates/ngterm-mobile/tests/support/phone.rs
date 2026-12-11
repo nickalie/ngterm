@@ -9,8 +9,8 @@ use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 use ngterm_mobile::catalog::CatalogState;
 use ngterm_mobile::{
     ChatEvent, ChatState, EventSink, HostKeyStore, KeyVault, Machine, MachineState, MobileCore, MobileEvent, Pane,
-    PaneEnd, PaneKey, PaneKeyAction, PaneRole, PaneSize, PeerKind, RemoteAsk, RemoteLayout, RemotePick, RemoteSession,
-    StreamState, VaultError,
+    PaneEnd, PaneKey, PaneKeyAction, PaneNotice, PaneRole, PaneSize, PeerKind, RemoteAsk, RemoteLayout, RemotePick,
+    RemoteSession, StreamState, VaultError,
 };
 
 use crate::machine::{World, account};
@@ -71,6 +71,16 @@ pub(crate) struct Seen {
     pub(crate) picks: Vec<(String, RemotePick)>,
     /// Every pick taken down, in order: its session and id.
     pub(crate) pick_dismissals: Vec<(String, String)>,
+    /// Every panel a shown pane was given, in order, with its session ([`MobileEvent::PaneNotice`]).
+    pub(crate) notices: Vec<(String, Option<PaneNotice>)>,
+    /// The session of each shown pane that ended gone, in order.
+    pub(crate) gone: Vec<String>,
+    /// Every way a shown pane's attach ended, in order, with its session.
+    pub(crate) ends: Vec<(String, PaneEnd)>,
+    /// Every session the machine ended for this app, in order ([`MobileEvent::SessionEnded`]).
+    pub(crate) ended: Vec<String>,
+    /// Every state an attached session's presentation stream took, in order, with its session.
+    pub(crate) session_connections: Vec<(String, StreamState)>,
 }
 
 impl std::fmt::Debug for Seen {
@@ -102,12 +112,20 @@ impl std::fmt::Debug for Seen {
             .field("ask_dismissals", &self.ask_dismissals)
             .field("picks", &self.picks)
             .field("pick_dismissals", &self.pick_dismissals)
+            .field("notices", &self.notices)
+            .field("gone", &self.gone)
+            .field("ends", &self.ends)
+            .field("ended", &self.ended)
+            .field("session_connections", &self.session_connections)
             .finish()
     }
 }
 
 impl Seen {
     pub(crate) fn record(&mut self, event: MobileEvent) {
+        if let MobileEvent::PaneEnded { pane, end } = &event {
+            self.ends.push((pane.session_id.clone(), end.clone()));
+        }
         match event {
             MobileEvent::SessionLayout { layout, .. } => self.layout = Some(layout),
             MobileEvent::PaneLead { role, covered, .. } => {
@@ -124,8 +142,17 @@ impl Seen {
                 end: PaneEnd::Exited { .. },
                 ..
             } => self.exited += 1,
+            MobileEvent::PaneEnded {
+                pane,
+                end: PaneEnd::Gone,
+            } => self.gone.push(pane.session_id),
+            MobileEvent::PaneNotice { pane, notice } => self.notices.push((pane.session_id, notice)),
+            MobileEvent::SessionEnded { session_id, .. } => self.ended.push(session_id),
             MobileEvent::MachineState { state, .. } => self.states.push(state),
-            MobileEvent::SessionConnection { state, .. } => self.connections.push(state),
+            MobileEvent::SessionConnection { session_id, state, .. } => {
+                self.session_connections.push((session_id, state.clone()));
+                self.connections.push(state);
+            }
             MobileEvent::PaneAgent {
                 pane_id,
                 agent,

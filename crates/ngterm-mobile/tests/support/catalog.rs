@@ -468,7 +468,7 @@ fn request_queued(pid: u32) -> bool {
 }
 
 /// The session server of the instance's private namespace (`ngterm-session server NAMESPACE`).
-fn session_server(world: &World) -> Option<u32> {
+pub(crate) fn session_server(world: &World) -> Option<u32> {
     let program = world.headless.private.stage.join("bin/ngterm-session");
     let namespace = ngterm_core::live::socket_directory(&world.headless.private.state);
     processes().into_iter().find_map(|(pid, words)| {

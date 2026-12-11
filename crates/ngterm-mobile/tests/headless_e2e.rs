@@ -51,6 +51,12 @@
 //! machine is stopped says the outcome is unknown, and a session whose live session is lost stays listed as ended. The
 //! agterm test above checks that a machine with windows gets no catalog: its actions run plain.
 //!
+//! A sixth test puts the phone beside a desktop on one session ([`notices`]): an ask goes to the desktop until the phone
+//! leads the pane, then to the phone, whose answer reaches `ngtermctl`; a dropped link shows the "reconnecting" panel
+//! with its reason until the pane attaches again, a pane that led takes its lead back and one that followed does not;
+//! a session whose live session is killed on the machine shows the "ended" panel, and one the machine closes ends on
+//! the phone and the desktop with no panel.
+//!
 //! Without `sshd` a test skips with a reason, unless `CI` is set: there it fails.
 //!
 //! Linux only, as the script is: the support code is Unix (file modes, an unprivileged `sshd`), and the other hosts'
@@ -81,6 +87,9 @@ mod links;
 #[cfg(test)]
 #[path = "support/machine.rs"]
 mod machine;
+#[cfg(test)]
+#[path = "support/notices.rs"]
+mod notices;
 #[cfg(test)]
 #[path = "support/phone.rs"]
 mod phone;
@@ -317,4 +326,20 @@ fn a_headless_machines_list_follows_its_catalog_with_page_and_ended_rows() {
     let mut phone = Client::new("catalog phone", &world);
     phone.connect(world.proxy.port());
     catalog::follows_the_catalog(&world, &mut phone);
+}
+
+#[test]
+#[ignore = "needs a staged ngterm-headless and sshd: run scripts/test-mobile-e2e.sh"]
+fn a_phone_beside_a_desktop_gets_its_panels_its_lead_back_and_the_asks_for_the_pane_it_leads() {
+    let Some(binary) = sshd_or_skip() else {
+        return;
+    };
+    let _alone = machine::one_at_a_time();
+    let world = World::start(&binary);
+    let mut desk = Client::new("desk", &world);
+    desk.connect(world.sshd.port());
+    let mut phone = Client::new("notice phone", &world);
+    phone.connect(world.proxy.port());
+    assert_isolated(&world, &phone);
+    notices::notices_leads_and_asks(&world, &mut phone, &mut desk);
 }
