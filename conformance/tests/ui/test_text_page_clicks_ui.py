@@ -44,8 +44,8 @@ def _pane_frame(ui):
 
 
 def _ctrl_click(ui, frame):
-    """A Ctrl-click near the left edge of `frame`, a third of the way down, the pointer coming from elsewhere: a link
-    under a pointer that stays still is not found until it moves."""
+    """A Ctrl-click near the left edge of `frame`, a third of the way down, the pointer coming from elsewhere: the
+    reference (Ghostty's Surface) finds a link only after a move."""
     window = ui.window()
     wx, wy, ww, wh = ui.frame(window)
     x, y, _, h = frame

@@ -15,10 +15,11 @@
 //!   system clipboard, as Ghostty reads them; `selection_clipboard.rs` says where each lives per OS); the right button
 //!   follows `right-click-action` (`paste`, `copy`, `copy-or-paste`, `ignore`, or `context-menu`: the word or link
 //!   under it selected and copied per `copy-on-select`, with no menu to show).
-//! - Links ([`super::links`]) are looked up in the terminal as it is now (Ghostty's `linkAtPos`), not in the frame
-//!   drawn last, on every move, modifier change and press, and opened on a click; while the program has the mouse,
-//!   Shift is not counted (Ghostty's `mouseModsWithCapture`). A chord ([`links::click_intent`]) lights
-//!   the link as Ctrl or Super alone does, its extra keys not counted: in an overlay link-open mode with no mouse
+//! - Links ([`super::links`]) are looked up in the terminal as it is now, not in the frame drawn last, on every move,
+//!   modifier change, press and new frame, and opened on a click; while the program has the mouse, Shift is not
+//!   counted (Ghostty's `mouseModsWithCapture`). Ghostty underlines a link in each frame it renders, but opens one
+//!   only when a move or a modifier change found it first; the lookup at the press is ngterm's own, so a link printed
+//!   under a still pointer opens too. A chord ([`links::click_intent`]) lights the link as Ctrl or Super alone does, its extra keys not counted: in an overlay link-open mode with no mouse
 //!   capture, Ctrl+Shift or Super+Shift exactly (upstream's ⌘⇧) on a session's terminal is the browser chord, whose
 //!   click opens the link in the browser (Shift alone still extends the selection); Ctrl+Alt or Super+Alt exactly
 //!   (upstream's ⌘⌥, plus Shift under capture) is the reveal chord, whose click reveals the link's file in the file
@@ -41,7 +42,7 @@ use ngterm_core::ghostty_config::{MiddleClickAction, MouseShiftCapture, RightCli
 use ngterm_core::keymap::SurfaceOwner;
 use ngterm_core::link_policy::{ClickIntent, ClickOrigin};
 use ngterm_term::{
-    Autoscroll, ClipboardLocation, GestureEvent, GridPoint, MouseAction, MouseButton as PaneButton, MouseInput,
+    Autoscroll, ClipboardLocation, Frame, GestureEvent, GridPoint, MouseAction, MouseButton as PaneButton, MouseInput,
     MouseShape, Pane, PasteSource, WheelInput,
 };
 
@@ -321,7 +322,7 @@ impl TerminalView {
         let inside = bounds.contains(&event.position);
         // the text under a still pointer may have changed since the last lookup
         self.pointer.link_key = None;
-        self.refresh_link(&pane, inside.then_some(position), cx);
+        self.refresh_link(&pane, inside.then_some(position), None, cx);
         self.pointer.held[index] = true;
         self.press(&pane, index, position, cx);
         cx.notify();
@@ -505,7 +506,7 @@ impl TerminalView {
         };
         let inside = bounds.contains(&event.position);
         if self.tracking(&pane) {
-            self.refresh_link(&pane, inside.then_some(position), cx);
+            self.refresh_link(&pane, inside.then_some(position), None, cx);
         }
         if reported {
             self.report(&pane, MouseAction::Release, Some(pane_button(index)), position);
@@ -563,7 +564,7 @@ impl TerminalView {
         let tracking = self.tracking(&pane);
         let shift_override = self.pointer.mods.contains(Mods::SHIFT) && !self.shift_capture();
         let inside = self.pointer.over;
-        self.refresh_link(&pane, inside.then_some(position), cx);
+        self.refresh_link(&pane, inside.then_some(position), None, cx);
         let button = self.pointer.held.iter().position(|held| *held).map(pane_button);
         // Shift keeps the mouse for selecting while a button is held (Kitty's rule); otherwise the program has it
         if tracking && !(shift_override && button.is_some()) {
@@ -668,20 +669,32 @@ impl TerminalView {
         }
     }
 
-    /// Looks the live link under the pointer up again (`None`: the pointer left the grid) and underlines it.
-    fn refresh_link(&mut self, pane: &Pane, position: Option<(f32, f32)>, cx: &mut Context<Self>) {
+    /// Looks the live link under the pointer up again (`None`: the pointer left the grid) and underlines it, in `frame`
+    /// or else in the terminal as it is now; the terminal's frame is taken only while the modifiers make links live.
+    fn refresh_link(
+        &mut self,
+        pane: &Pane,
+        position: Option<(f32, f32)>,
+        frame: Option<&Frame>,
+        cx: &mut Context<Self>,
+    ) {
         let mods = self.pointer.mods;
         let dragging = self.pointer.held[0] && pane.gesture_state().dragged;
         let at = position
             .filter(|_| !dragging && !self.reporting(pane, mods))
             .map(|(x, y)| pane.cell_at(x, y));
+        let link_mods = self.link_mods(pane, mods, cx);
+        let at = at.filter(|_| links::live(link_mods));
         let key = at.map(|at| (at, mods));
         if key == self.pointer.link_key && self.pointer.link.is_none() {
             return;
         }
         self.pointer.link_key = key;
-        let link_mods = self.link_mods(pane, mods, cx);
-        let link = at.and_then(|at| links::link_at(pane, &pane.frame().frame, at, link_mods, self.link_url()));
+        let urls = self.link_url();
+        let link = at.and_then(|at| match frame {
+            Some(frame) => links::link_at(pane, frame, at, link_mods, urls),
+            None => links::link_at(pane, &pane.frame().frame, at, link_mods, urls),
+        });
         if link != self.pointer.link {
             let cells = link.as_ref().map(|link| link.cells.clone()).unwrap_or_default();
             self.shared.set_hovered_url(link.as_ref().map(|link| link.url.clone()));
@@ -689,6 +702,16 @@ impl TerminalView {
             self.pointer.link = link;
             self.set_hovered_links(cells, cx);
         }
+    }
+
+    /// A new frame is drawn: the link under a still pointer is looked up in it again, so the underline shows the
+    /// text drawn (Ghostty finds the link cells in each frame it renders).
+    pub(super) fn refresh_link_in(&mut self, pane: &Pane, frame: &Frame, cx: &mut Context<Self>) {
+        let Some(position) = self.pointer.last.filter(|_| self.pointer.over) else {
+            return;
+        };
+        self.pointer.link_key = None;
+        self.refresh_link(pane, Some(position), Some(frame), cx);
     }
 
     /// The pointer left the window: the hovered link goes (Ghostty's cursor position off the surface), and a modifier
@@ -699,7 +722,7 @@ impl TerminalView {
         }
         self.pointer.over = false;
         if let Some(pane) = self.live_pane() {
-            self.refresh_link(&pane, None, cx);
+            self.refresh_link(&pane, None, None, cx);
         }
     }
 
@@ -711,7 +734,7 @@ impl TerminalView {
             return;
         };
         let position = self.pointer.last.filter(|_| self.pointer.over);
-        self.refresh_link(&pane, position, cx);
+        self.refresh_link(&pane, position, None, cx);
     }
 
     pub(super) fn scroll_wheel(&mut self, event: &ScrollEvent, bounds: Bounds<Pixels>, cx: &mut Context<Self>) {

@@ -64,7 +64,7 @@ def _row_shows_text(ui):
 
 def ctrl_click(ui):
     """A Ctrl-click inside the link of the rows a third of the way down the pane. The pointer comes from elsewhere,
-    as a user's does: a link that appears under a pointer that stays still is not found until it moves."""
+    as a user's does: the reference (Ghostty's Surface) finds a link only after a move."""
     window = ui.window()
     wx, wy, ww, wh = ui.frame(window)
     x, y = _click_point(ui)

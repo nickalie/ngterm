@@ -113,8 +113,8 @@ def _row_shows_text(ui):
 
 
 def _over_link(ui):
-    """Moves the pointer onto the link from elsewhere, as a user's does: a link that appears under a pointer that stays
-    still is not found until it moves."""
+    """Moves the pointer onto the link from elsewhere, as a user's does: the reference (Ghostty's Surface) finds a link
+    only after a move."""
     window = ui.window()
     wx, wy, ww, wh = ui.frame(window)
     x, y = _link_point(ui)

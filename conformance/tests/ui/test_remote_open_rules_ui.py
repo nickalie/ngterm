@@ -151,7 +151,7 @@ def _post(ui, *events):
 
 def _ctrl_click(ui):
     """A Ctrl-click on the path of the row a third of the way down the session's pane. The pointer comes from
-    elsewhere, as a user's does: a link under a pointer that stays still is not found until it moves."""
+    elsewhere, as a user's does: the reference (Ghostty's Surface) finds a link only after a move."""
     window = ui.window()
     wx, wy, ww, wh = ui.frame(window)
     right = max(x + w for x, _, w, _ in (ui.frame(row) for row in ui.all("session-row")))

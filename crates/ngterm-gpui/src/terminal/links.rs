@@ -149,14 +149,20 @@ pub fn activates(mods: Mods) -> bool {
     mods == Mods::CTRL || mods == Mods::SUPER
 }
 
+/// Whether `mods` make links live: Ctrl or Super alone, or with Shift for a session link ([`link_at`]).
+#[must_use]
+pub fn live(mods: Mods) -> bool {
+    activates(mods) || activates(mods - Mods::SHIFT)
+}
+
 /// The link under viewport cell `at` while `mods` make links live: an OSC 8 hyperlink first, then a URL when `urls`
 /// (`link-url`).
 #[must_use]
 pub fn link_at(pane: &Pane, frame: &Frame, at: GridPoint, mods: Mods, urls: bool) -> Option<Link> {
-    let shifted = !activates(mods) && activates(mods - Mods::SHIFT);
-    if !activates(mods) && !shifted {
+    if !live(mods) {
         return None;
     }
+    let shifted = !activates(mods);
     let (col, row) = (at.x, u16::try_from(at.y).ok()?);
     let link = osc8_at(pane, frame, col, row).or_else(|| if urls { url_at(frame, col, row) } else { None })?;
     let session = [

@@ -1166,15 +1166,16 @@ fn a_ctrl_click_on_a_link_opens_it_through_the_link_route(cx: &mut TestAppContex
     assert_eq!(f.cx.opened_url().as_deref(), Some("https://example.com/p"));
 }
 
-/// Ghostty looks a link up in the terminal at the press (`Surface.linkAtPos`), not in the frame drawn last or at the
-/// last move: text that changes under a still pointer opens its new link, before the view draws it too.
+/// A press looks the link up in the terminal as it is now, not in the frame drawn last or at the last move: text that
+/// changes under a still pointer opens its new link, before the view draws it too. This is ngterm's own: Ghostty opens
+/// a link only when a move or a modifier change found it first.
 #[gpui_kit::test]
 #[cfg_attr(windows, ignore = "drives its pane with a POSIX sh script")]
 fn a_ctrl_click_under_a_still_pointer_opens_the_link_printed_there_since(cx: &mut TestAppContext) {
     let script = "stty -echo; printf 'ready\\r\\n'; read l; \
                   printf '\\033]8;;https://osc8.test/x\\033\\\\osc8-link-here\\033]8;;\\033\\\\'; read l; \
                   printf '\\033[2K\\rhttps://example.com/third'; read l; printf '\\033[2K\\rblank'; read l; \
-                  printf '\\033[2K\\rhttps://example.com/fourth'; exec sleep 30";
+                  printf '\\033[2K\\rhttps://example.com/fourth'; read l; printf '\\033[2K\\rgone'; exec sleep 30";
     let mut f = fixture(cx, script, config(""));
     f.wait_painted("ready");
     f.focus();
@@ -1202,6 +1203,11 @@ fn a_ctrl_click_under_a_still_pointer_opens_the_link_printed_there_since(cx: &mu
     assert!(f.view.read_with(f.cx, |view, _| view.hovered_link().is_none()));
     f.next_line_unpainted("example.com/fourth");
     f.wait_painted("example.com/fourth");
+    let hovered = |f: &Fixture<'_>| {
+        f.view
+            .read_with(f.cx, |view, _| view.hovered_link().map(|link| link.url.clone()))
+    };
+    assert_eq!(hovered(&f).as_deref(), Some("https://example.com/fourth"));
     f.click(3, 1, Modifiers::control());
     f.cx.run_until_parked();
     assert_eq!(
@@ -1209,6 +1215,50 @@ fn a_ctrl_click_under_a_still_pointer_opens_the_link_printed_there_since(cx: &mu
         Some(&open_url("https://example.com/fourth", false))
     );
     assert_eq!(opened_links(&f).len(), 3);
+    // the link drawn over goes from under the still pointer
+    f.next_line_unpainted("gone");
+    f.wait_painted("gone");
+    assert_eq!(hovered(&f), None);
+}
+
+/// A double click on a URL, a context-menu right click and a HUD click find the link in the terminal as it is now,
+/// before the view draws it.
+#[gpui_kit::test]
+#[cfg_attr(windows, ignore = "drives its pane with a POSIX sh script")]
+fn the_other_link_lookups_read_the_terminal_before_the_view_draws_it(cx: &mut TestAppContext) {
+    let script = "stty -echo; printf 'ready\\r\\n'; read l; printf 'see https://example.com/a'; read l; \
+                  printf '\\033[2K\\rplain words only'; read l; printf '\\033[2K\\rsee https://example.com/b'; read l; \
+                  printf '\\033[2K\\rsee https://example.com/c'; exec sleep 30";
+    let mut f = fixture(cx, script, config("right-click-action = context-menu\n"));
+    f.wait_painted("ready");
+    f.focus();
+    // the second press of a double click on a URL drawn over a blank row
+    f.click(14, 1, Modifiers::default());
+    f.next_line_unpainted("example.com/a");
+    f.click(14, 1, Modifiers::default());
+    assert_eq!(f.selection().as_deref(), Some("https://example.com/a"));
+    std::thread::sleep(Duration::from_millis(600));
+    // a right click on a URL drawn over plain words
+    f.click(0, 0, Modifiers::default());
+    assert_eq!(f.selection(), None);
+    f.next_line_unpainted("plain words");
+    f.wait_painted("plain words");
+    f.next_line_unpainted("example.com/b");
+    f.cx.simulate_mouse_down(Fixture::at(14, 1), MouseButton::Right, Modifiers::control());
+    f.cx.simulate_mouse_up(Fixture::at(14, 1), MouseButton::Right, Modifiers::control());
+    run_queued(&f.terminal, f.cx);
+    assert_eq!(f.selection().as_deref(), Some("https://example.com/b"));
+    // a HUD click on a URL drawn over another one
+    f.next_line_unpainted("example.com/c");
+    let bounds = gpui_kit::Bounds::new(point(px(0.), px(0.)), size(px(640.), px(480.)));
+    let view = f.view.clone();
+    f.cx.update(|_, cx| {
+        view.update(cx, |view, cx| {
+            view.open_link_under(Fixture::at(14, 1), bounds, Modifiers::control(), cx);
+        });
+    });
+    f.cx.run_until_parked();
+    assert_eq!(opened_links(&f).last(), Some(&open_url("https://example.com/c", false)));
 }
 
 #[gpui_kit::test]
