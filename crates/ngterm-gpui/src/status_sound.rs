@@ -329,7 +329,7 @@ pub fn ring(window: &Window, cx: &App) {
 pub fn ring(window: &Window, cx: &App) {
     let rung = match cx.compositor_name() {
         "Wayland" => wayland::ring(window),
-        "X11" => x11::ring(),
+        "X11" => x11::ring_on(None),
         backend => {
             tracing::debug!(backend, "no display to sound the alert bell on");
             return;
@@ -412,17 +412,47 @@ mod wayland {
 
 #[cfg(target_os = "linux")]
 mod x11 {
+    use std::os::fd::AsRawFd;
+    use std::time::Duration;
+
     use x11rb::connection::Connection as _;
     use x11rb::protocol::xproto::ConnectionExt as _;
 
     use super::Failure;
 
-    /// Rings the X server's bell at its base volume, on a connection of its own to the display GPUI runs on.
-    pub(super) fn ring() -> Result<(), Failure> {
-        let (conn, _) = x11rb::connect(None)?;
+    /// Rings the X server's bell at its base volume, on a connection of its own to X display `display` (`DISPLAY`,
+    /// the one GPUI runs on, when `None`).
+    pub(super) fn ring_on(display: Option<&str>) -> Result<(), Failure> {
+        let (conn, _) = x11rb::connect(display)?;
         conn.bell(0)?;
+        // the server drops a closing client's unread requests: the Bell is dispatched once a later reply arrives
+        let _focus = conn.get_input_focus()?;
         conn.flush()?;
+        if !readable(conn.stream(), REPLY_WAIT)? {
+            return Err("the X server did not answer in time".into());
+        }
         Ok(())
+    }
+
+    /// The longest the ring waits for the X server's reply.
+    const REPLY_WAIT: Duration = Duration::from_millis(500);
+
+    /// Whether `stream` has data to read within `wait`.
+    pub(super) fn readable(stream: &impl AsRawFd, wait: Duration) -> std::io::Result<bool> {
+        let mut fd = libc::pollfd {
+            fd: stream.as_raw_fd(),
+            events: libc::POLLIN,
+            revents: 0,
+        };
+        let timeout = libc::c_int::try_from(wait.as_millis()).unwrap_or(libc::c_int::MAX);
+        loop {
+            // SAFETY: one valid pollfd for the duration of the call.
+            match unsafe { libc::poll(&raw mut fd, 1, timeout) } {
+                -1 if std::io::Error::last_os_error().kind() == std::io::ErrorKind::Interrupted => {}
+                -1 => return Err(std::io::Error::last_os_error()),
+                ready => return Ok(ready > 0),
+            }
+        }
     }
 }
 
@@ -646,5 +676,119 @@ mod tests {
         play("Hero", || rung += 1);
         play("default", || rung += 1);
         assert_eq!(rung, 1, "one bell for the burst, whatever the names");
+    }
+
+    #[test]
+    #[cfg(target_os = "linux")]
+    fn each_ring_reaches_the_x_server() {
+        use x11rb::connection::Connection as _;
+        use x11rb::protocol::Event;
+        use x11rb::protocol::xkb::{self, ConnectionExt as _};
+
+        const RINGS: usize = 20;
+
+        let Some(xvfb) = private_xvfb() else { return };
+        let display = &xvfb.display;
+        let (watcher, _) = x11rb::connect(Some(display)).expect("connect the watcher");
+        assert!(watcher.xkb_use_extension(1, 0).unwrap().reply().unwrap().supported);
+        watcher
+            .xkb_select_events(
+                xkb::ID::USE_CORE_KBD.into(),
+                xkb::EventType::from(0u16),
+                xkb::EventType::BELL_NOTIFY,
+                xkb::MapPart::from(0u16),
+                xkb::MapPart::from(0u16),
+                &xkb::SelectEventsAux::new(),
+            )
+            .unwrap()
+            .check()
+            .unwrap();
+
+        for _ in 0..RINGS {
+            x11::ring_on(Some(display)).expect("ring the bell");
+        }
+        let mut heard = 0;
+        let deadline = Instant::now() + Duration::from_secs(5);
+        while heard < RINGS && Instant::now() < deadline {
+            match watcher.poll_for_event().unwrap() {
+                Some(Event::XkbBellNotify(_)) => heard += 1,
+                Some(_) => {}
+                None => thread::sleep(Duration::from_millis(10)),
+            }
+        }
+        assert_eq!(heard, RINGS, "the X server got every Bell");
+    }
+
+    #[test]
+    #[cfg(target_os = "linux")]
+    fn the_ring_waits_for_a_reply_no_longer_than_its_bound() {
+        use std::io::Write as _;
+
+        let (ring_end, mut server_end) = std::os::unix::net::UnixStream::pair().unwrap();
+        let started = Instant::now();
+        assert!(
+            !x11::readable(&ring_end, Duration::from_millis(50)).unwrap(),
+            "a silent server"
+        );
+        assert!(started.elapsed() < Duration::from_secs(5), "the wait is bounded");
+        server_end.write_all(b"reply").unwrap();
+        assert!(
+            x11::readable(&ring_end, Duration::from_secs(5)).unwrap(),
+            "an answering server"
+        );
+    }
+
+    /// A private Xvfb, killed when dropped.
+    #[cfg(target_os = "linux")]
+    struct Xvfb {
+        child: std::process::Child,
+        display: String,
+    }
+
+    #[cfg(target_os = "linux")]
+    impl Drop for Xvfb {
+        fn drop(&mut self) {
+            let _ = self.child.kill();
+            let _ = self.child.wait();
+        }
+    }
+
+    /// A private Xvfb; `None` (the test skipped) when this machine has no Xvfb, unless `NGTERM_REQUIRE_DISPLAY_TESTS`
+    /// asks for one.
+    #[cfg(target_os = "linux")]
+    fn private_xvfb() -> Option<Xvfb> {
+        use std::io::BufRead as _;
+        use std::process::{Command, Stdio};
+
+        let spawned = Command::new("Xvfb")
+            .args(["-displayfd", "1", "-nolisten", "tcp", "-screen", "0", "64x64x24"])
+            .stdin(Stdio::null())
+            .stdout(Stdio::piped())
+            .stderr(Stdio::null())
+            .spawn();
+        let mut child = match spawned {
+            Ok(child) => child,
+            Err(error) if std::env::var_os("NGTERM_REQUIRE_DISPLAY_TESTS").is_none() => {
+                eprintln!("SKIPPED: no Xvfb ({error})");
+                return None;
+            }
+            Err(error) => panic!("no Xvfb: {error}"),
+        };
+        let stdout = child.stdout.take().expect("Xvfb stdout");
+        let mut xvfb = Xvfb {
+            child,
+            display: String::new(),
+        };
+        let (sent, number) = mpsc::channel();
+        thread::spawn(move || {
+            let mut line = String::new();
+            let _ = std::io::BufReader::new(stdout).read_line(&mut line);
+            let _ = sent.send(line);
+        });
+        let line = number
+            .recv_timeout(Duration::from_secs(10))
+            .expect("Xvfb names its display");
+        xvfb.display = format!(":{}", line.trim().parse::<u32>().expect("a display number"));
+        Some(xvfb)
     }
 }
