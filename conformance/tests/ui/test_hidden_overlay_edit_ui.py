@@ -7,9 +7,12 @@ import uuid
 
 import pytest
 from agterm_conformance.match import assert_ok, find_session
-from agterm_conformance.wait import wait_until
+from agterm_conformance.wait import DEFAULT_TIMEOUT, wait_until
 
 pytestmark = pytest.mark.since("0.45.0")
+
+# How long one typed line waits for the overlay's `cat` before the line is typed again.
+KEYS_ATTEMPT = 1.0
 
 def _new(ctl):
     sid = assert_ok(ctl.request("session.new"))["id"]
@@ -21,12 +24,28 @@ def _hidden(ctl, sid):
     return find_session(ctl.tree(), sid).get("hiddenOverlays", [])
 
 
-def _overlay_text(ctl, sid, marker, **args):
+def _overlay_text(ctl, sid, marker, timeout=DEFAULT_TIMEOUT, **args):
     def shown():
         text = assert_ok(ctl.request("session.overlay.text", sid, **args))["text"]
         return marker in text and text
 
-    return wait_until(shown)
+    return wait_until(shown, timeout)
+
+
+def _typed_line_reaches_the_overlay(ctl, ui, sid):
+    """Types a line until the session overlay's `cat` reads it back, and returns the overlay's text.
+
+    The store shows the overlay again before its terminal takes the keyboard (upstream retries `makeFirstResponder`
+    on the run loop), so keys typed at once can go to the responder that had the keyboard."""
+
+    def read_back():
+        typed = f"TYPED-{uuid.uuid4().hex[:8].upper()}"
+        ui.press("ctrl+u")
+        ui.type_text(typed)
+        ui.press("return")
+        return _overlay_text(ctl, sid, f"{typed}\n{typed}", timeout=KEYS_ATTEMPT)
+
+    return wait_until(read_back)
 
 
 def _cat_overlay(ctl, sid, **args):
@@ -65,12 +84,8 @@ def test_an_edit_item_shows_the_hidden_session_overlay_and_gives_it_the_keys(ctl
         wait_until(lambda: _hidden(ctl, sid) == ["session"])
         ui.menu("File", item)
         wait_until(lambda: _hidden(ctl, sid) == [])
-        typed = f"TYPED-{uuid.uuid4().hex[:8].upper()}"
-        ui.type_text(typed)
-        ui.press("return")
         # the same `cat` reads the keys: no editor took the slot
-        text = _overlay_text(ctl, sid, f"{typed}\n{typed}")
-        assert marker in text
+        assert marker in _typed_line_reaches_the_overlay(ctl, ui, sid)
         assert find_session(ctl.tree(), sid)["overlay"] is True
     finally:
         _close_all(ctl, sid)
@@ -87,10 +102,7 @@ def test_an_edit_item_leaves_hidden_pane_overlays_hidden(ctl, ui):
         wait_until(lambda: _hidden(ctl, sid) == ["session", "left"])
         ui.menu("File", "Edit Keymap…")
         wait_until(lambda: _hidden(ctl, sid) == ["left"])
-        typed = f"TYPED-{uuid.uuid4().hex[:8].upper()}"
-        ui.type_text(typed)
-        ui.press("return")
-        assert marker in _overlay_text(ctl, sid, f"{typed}\n{typed}")
+        assert marker in _typed_line_reaches_the_overlay(ctl, ui, sid)
         assert _hidden(ctl, sid) == ["left"]
     finally:
         _close_all(ctl, sid)
