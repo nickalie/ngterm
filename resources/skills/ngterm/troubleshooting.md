@@ -38,13 +38,9 @@ You are inside ngterm (`NGTERM_ENABLED=1`). Use:
   `ngtermctl terminfo install <host>` (local-only, no socket; `-p`, `-i`, `-J`, `-F` pass through, other
   connection settings belong in `~/.ssh/config`, and the execution settings are the installer's own). The symptom it fixes is `less`, `vim` or `apt` on the remote
   warning that the terminal is not fully functional, because `TERM=xterm-ghostty` is unknown there.
-- **Logs** (unified logging, subsystem `com.nickalie.ngterm`):
-  ```bash
-  log show --predicate 'subsystem == "com.nickalie.ngterm"' --info --last 30m
-  ```
-  Categories: `GhosttyApp`, `GhosttySurfaceView`, `WatermarkRenderer`, `NotificationManager`,
-  `SettingsView`, `SettingsModel`, `CustomCommandRunner`, `ControlServer`, `launch` (startup
-  milestones, once per process).
+- **Logs**: ngterm logs to stderr and to `ngterm.log` in the state directory (see Files), at the level in
+  `NGTERM_LOG` (default `info`, `tracing` filter syntax). The `launch` target holds the startup milestones, once
+  per process: `NGTERM_LOG=launch=info` keeps them alone.
 - **Files** — keymap `~/.config/ngterm/keymap.conf`; ngterm-scoped ghostty config
   `~/.config/ngterm/ghostty.conf`; settings `~/.local/share/ngterm/settings.json`;
   socket path in `$NGTERM_SOCKET`. On Windows the config dir is `%APPDATA%\ngterm` and the state dir
@@ -280,9 +276,9 @@ it without a restart; see the [screenshot read diagnosis](https://github.com/ump
 
 ### "Ctrl-V pastes no image into Claude Code in a remote session"
 
-Claude Code's Ctrl-V reads the clipboard of the host it runs on, which in a remote pane is the other Mac or the
-server. Use ⌘V (ctrl+shift+v on Linux and Windows): ngterm copies the clipboard image, or copied files, to that host and pastes the path
-there, which Claude Code attaches. A paste binding of your own in ghostty.conf, and the bundled one at the V position on a
+In a remote pane ngterm takes Ctrl-V, as it takes ⌘V (ctrl+shift+v on Linux and Windows): it copies the clipboard
+image, or copied files, to that host and pastes the path there, which Claude Code attaches. A ghostty.conf binding of
+your own on Ctrl-V runs in its place; remove it, or use ⌘V (ctrl+shift+v). A paste binding of your own in ghostty.conf, and the bundled one at the V position on a
 Latin alternative layout such as Dvorak, paste text only in a remote pane.
 
 ### "ngterm would like to access data from other apps, over and over"

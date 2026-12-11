@@ -27,7 +27,7 @@ allowed-tools: Bash(ngtermctl *)
 
 # Driving ngterm
 
-This build is ngterm, upstream agterm in Rust, and its CLI is `ngtermctl`. ngterm is a native macOS terminal. It exposes a programmatic control channel over a local unix
+This build is ngterm, upstream agterm in Rust, and its CLI is `ngtermctl`. ngterm is a terminal for macOS, Linux and Windows. It exposes a programmatic control channel over a local unix
 socket, driven by the companion CLI `ngtermctl`. Use it to build and steer terminal layouts, run
 programs in overlays, type into sessions, notify the user in the exact session you are working in,
 and subscribe to control events. Events cover status, notifications, session lifecycle, split and
@@ -1007,8 +1007,9 @@ Unknown or closed sessions, a destination window with zoom, dashboard or a pendi
 forms, ⌘⌥-clicks (ctrl+alt-clicks on Linux and Windows) and links in a HUD, quick terminal or program overlay do nothing.
 
 The scheme is registered with the OS (macOS, the Linux desktop entry, the Windows installer), so any other app can
-open the link too, for example a notification tool's click-through URL, `open` on macOS, `xdg-open` on Linux or
-`start` on Windows with `"ngterm://session/$NGTERM_SESSION_ID"`. It selects the session and raises
+open the link too, for example a notification tool's click-through URL, `open "ngterm://session/$NGTERM_SESSION_ID"`
+on macOS, `xdg-open` on Linux, or on Windows `Start-Process "ngterm://session/$env:NGTERM_SESSION_ID"` in
+PowerShell and `start "" "ngterm://session/%NGTERM_SESSION_ID%"` in cmd. It selects the session and raises
 its window, starting ngterm first when needed. The id must name exactly one open row in that ngterm; an
 origin id from an attached session is not translated.
 

@@ -779,15 +779,16 @@ error keeps those names for compatibility.
   pane, a remote window's pane) the files or image are copied there first, up to 100 MB and 10,000 files and folders, and
   the path pasted is the remote one; the reply waits for the copy, a failure answers its reason and pastes
   nothing, and a second paste while the pane is copying answers `a paste is still copying`. Claude Code attaches
-  a pasted image path, so ⌘V (ctrl+shift+v on Linux and Windows), not Claude Code's own image paste, pastes a screenshot into Claude Code in a remote pane: its own Ctrl-V
-  reads the clipboard of the host it runs on. A ghostty.conf paste binding, and the bundled one at the V position on a Latin alternative layout, paste text only there.
+  a pasted image path, so ⌘V (ctrl+shift+v on Linux and Windows) pastes a screenshot into Claude Code in a remote
+  pane, and so does Ctrl-V there: ngterm takes a Ctrl-V that no ghostty.conf binding takes and pastes this
+  machine's clipboard. A ghostty.conf paste binding, and the bundled one at the V position on a Latin alternative layout, paste text only there.
 - `session paste --stdin [--pane left|right|scratch] [--pane-id ID] [--target] [--window W]` — paste the text
   read from stdin as a paste (wire `session.paste.text`), leaving the clipboard alone: bracketed when the program
   turned bracketed paste on, so it lands unsubmitted; otherwise each newline submits. `--pane-id` takes
   `$NGTERM_PANE_ID` and wins over `--pane`, as in `session type`. Selected control bytes, including ESC, BS, DEL, Ctrl-C,
   Ctrl-Z, Ctrl-U and Ctrl-W, become spaces; other control bytes and tab pass through, and without bracketed paste each LF
   arrives as CR. Empty stdin and NUL are refused. An app predating it rejects the request before pasting, usually with `the running app is too old for text paste`. ngterm-headless
-  refuses it directly; a Mac showing a server row pastes through its own pane.
+  refuses it directly; a desktop showing a server row pastes through its own pane.
 - `paste receive` — internal, run by ngterm over ssh on the host where a pasted file must land; never run it by
   hand.
 - `session select-all [--target] [--window W]` — select the session's entire terminal buffer (main pane),
@@ -2181,9 +2182,9 @@ on `message` reacts to new mail without polling.
 On ngterm-headless the same commands work between the panes of that server: main, split and scratch panes,
 hidden ones included, and the main and split panes of an ended row drop their mail while its running scratch
 keeps it. Mail lives for the server's run. The server tree reports `pendingMessages` on main and split surfaces
-and a scratch's address and count on the session as `scratchPaneID` and `scratchPendingMessages`; a Mac showing
-the server window reports the same counts on the row. Any Mac viewing a session hosted elsewhere, a server's or
-another Mac's, gets the `message` event for mail queued for that session's panes, carrying the host's pane id,
+and a scratch's address and count on the session as `scratchPaneID` and `scratchPendingMessages`; a desktop showing
+the server window reports the same counts on the row. Any desktop viewing a session hosted elsewhere, a server's or
+another desktop's, gets the `message` event for mail queued for that session's panes, carrying the host's pane id,
 and reports the host's counts on the row: `pendingMessages` on its surfaces and `scratchPendingMessages` for a
 scratch running on the host, for a row attached alone with `live attach` or from another Mac too. A host that
 predates these counts reports none on such a row. A local pane and
@@ -2300,7 +2301,8 @@ Key Mapping). Four verbs, line-based; blank lines and `#` comments ignored:
   a file is ⌘-clicked (ctrl-clicked on Linux and Windows). Selectors are comma-separated, no spaces: `*.ext` (any case) or an exact file name; a
   file name beats an extension, and a selector named again on a later line moves there with a diagnostic.
   No chord, no `--repeat`, and no `{AGT_…}` token: the shell text runs verbatim under `/bin/sh -c` (`cmd.exe /D /S /C`
-  on Windows) from HOME, the file in `$AGT_PATH` and the clicked pane's context in the other `$AGT_*` variables.
+  on Windows) from HOME, the file in `$AGT_PATH` (`%AGT_PATH%` under cmd on Windows) and the clicked pane's context
+  in the other `AGT_*` variables.
 
   ```text
   open *.md,*.markdown --error-hud glow-page.sh "$AGT_PATH"
