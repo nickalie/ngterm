@@ -463,13 +463,15 @@ def test_status_shape_picker_offers_the_checkmark(seeded, ui_for, adapter):
 WHEEL_MOVES = 1.0
 
 
-def _turn_until(ui, ticks, moved):
+def _turn_until(ui, ticks, moved, turns=None):
     """Turn the wheel where the pointer rests until `moved` holds, again after each turn that moved nothing in
     WHEEL_MOVES: the reference can drop ticks sent right after a tab switch (reference-macos 48772914879: five ticks
-    0.45 s after the Appearance click left the tab still for 10 s)."""
+    0.45 s after the Appearance click left the tab still for 10 s). Each turn sent is appended to `turns`."""
 
     def turned():
         ui.wheel(ticks)
+        if turns is not None:
+            turns.append(ticks)
         return wait_until(moved, timeout=WHEEL_MOVES)
 
     turned.__qualname__ = f"{ticks} wheel ticks moving the tab"
@@ -487,10 +489,13 @@ def test_the_wheel_scrolls_a_settings_tab(seeded, ui_for):
     ui.move(first)
     # The ticks back go where the first ones went: the tab's lower rows can be below the screen (reference-macos's
     # 768 px screen puts the slider at y 832).
+    down = []
     try:
-        _turn_until(ui, 5, lambda: ui.frame("settings-font-family")[1] < top - 1)
+        _turn_until(ui, 5, lambda: ui.frame("settings-font-family")[1] < top - 1, down)
     finally:
-        _turn_until(ui, -30, lambda: abs(ui.frame("settings-font-family")[1] - top) <= 1)
+        # 30 back for each turn down, in case the reference held the dropped ones: the tab stops at its top.
+        ui.wheel(-30 * max(1, len(down)))
+    _turn_until(ui, -30, lambda: abs(ui.frame("settings-font-family")[1] - top) <= 1)
 
 
 @pytest.mark.since("0.43.0")
