@@ -1023,6 +1023,26 @@ fn a_session_that_ends_past_its_clients_budget_ends_its_client_by_the_close_dead
     Ok(())
 }
 
+/// A client attached by an app daemon's name to the stand-in the server lists under its old name, its reader held
+/// back by the budget: the server still lists the session, so the client stays attached past the close deadline.
+#[cfg(unix)]
+#[test]
+fn a_client_held_back_on_a_stand_in_stays_while_the_server_lists_its_old_name() -> TestResult {
+    const DAEMON: &str = "ngterm-00112233445566778899aabbccddeeff";
+    const LEGACY: &str = "agterm-00112233445566778899aabbccddeeff";
+    let namespace = Namespace::new()?;
+    let creator = namespace.attach_unread(&[LEGACY, "/bin/sh", "-c", "yes"])?;
+    creator.wait_raw();
+    support::wait_for("the stand-in", || namespace.session_names(), |names| *names == [LEGACY]);
+    let mut client = namespace.attach_unread(&[DAEMON, "/bin/sh", "-c", "yes"])?;
+    client.wait_raw();
+    let held = ngterm_session::attach_tty::CLOSE_BUDGET + 4 * Duration::from_millis(500) + Duration::from_secs(2);
+    let ended = client.exit_within(held)?;
+    assert_eq!(ended, None, "the client took a listed stand-in as gone");
+    assert_eq!(namespace.session_names(), [LEGACY]);
+    Ok(())
+}
+
 #[cfg(unix)]
 #[test]
 fn a_signalled_client_restores_its_terminal_at_once_and_ends_by_the_signal() -> TestResult {
