@@ -11,11 +11,11 @@ visible frame is the screen below the menu bar."""
 import json
 import math
 import re
-import subprocess
 import sys
 import time
 
 import pytest
+from agterm_conformance import clock
 from agterm_conformance.match import assert_ok
 from agterm_conformance.wait import WaitTimeout, wait_until
 
@@ -46,8 +46,9 @@ print(json.dumps([[rect(screen.frame()), rect(screen.visibleFrame())] for screen
 # The Dock resizes for a few moments after an app launches; a visible frame read this far apart twice is settled.
 SETTLE_GAP = 0.5
 # An app that reads the screens while the Dock resizes for its launch keeps that visible frame for some seconds, and
-# frames a panel shown then in it: such a panel is shown again.
+# frames a panel shown then in it: a first show framed for a Dock edge up to `DOCK_DRIFT` points off is shown again.
 SHOW_ATTEMPTS = 3
+DOCK_DRIFT = 8.0
 
 
 def _holds_quick(ui, handle, depth=0):
@@ -69,7 +70,7 @@ def _frame(ui, window):
 
 def _screens():
     """Each screen's frame and visible frame, now, as `_frame` gives them."""
-    read = subprocess.run([sys.executable, "-c", SCREENS], capture_output=True, text=True, timeout=30)
+    read = clock.run([sys.executable, "-c", SCREENS], 30, capture_output=True, text=True)
     assert read.returncode == 0, f"reading the screens failed: {read.stderr}"
     screens = json.loads(read.stdout)
     primary_height = screens[0][0][3]
@@ -119,19 +120,37 @@ def _sized(got, want):
     return math.floor(want + EPSILON) - EPSILON <= got <= math.ceil(want - EPSILON) + EPSILON
 
 
+def _fits(frame, visible, zoomed):
+    """`frame` is `visible` (zoomed), else the target frame in it."""
+    want = visible if zoomed else _target_frame(visible)
+    origin = all(abs(got - expected) <= ORIGIN_SLACK for got, expected in zip(frame[:2], want[:2]))
+    return origin and all(_sized(got, expected) for got, expected in zip(frame[2:], want[2:]))
+
+
 def _framed(zoomed, full_screen=False):
     """A check that the panel's frame is the visible frame (zoomed), else the target frame in it: what is wrong, or
     None."""
 
     def check(frame):
         visible = _visible_frame(frame, full_screen)
-        want = visible if zoomed else _target_frame(visible)
-        origin = all(abs(got - expected) <= ORIGIN_SLACK for got, expected in zip(frame[:2], want[:2]))
-        if origin and all(_sized(got, expected) for got, expected in zip(frame[2:], want[2:])):
-            return None
-        return f"the panel's frame is {frame} in the visible frame {visible}"
+        return None if _fits(frame, visible, zoomed) else f"the panel's frame is {frame} in the visible frame {visible}"
 
     return check
+
+
+def _framed_for_drifted_dock(ui):
+    """The one panel misses the target frame of its visible frame, but is the target frame of that visible frame with
+    the bottom Dock edge moved by at most `DOCK_DRIFT`: the app framed it in a visible frame it read while the Dock
+    resized."""
+    windows = _quick_windows(ui)
+    if len(windows) != 1:
+        return False
+    ((frame, _),) = windows
+    left, top, width, height = visible = _visible_frame(frame)
+    steps = int(DOCK_DRIFT * 2)
+    return not _fits(frame, visible, zoomed=False) and any(
+        _fits(frame, (left, top, width, height + step / 2), zoomed=False) for step in range(-steps, steps + 1)
+    )
 
 
 def _quick_windows(ui):
@@ -192,16 +211,17 @@ def _keyed(ui):
     wait_until(keyed)
 
 
-def _show(ctl, ui, pid, what):
-    """Shows the panel with the in-app chord once the Dock is settled; returns its frame, as `_frame` gives it."""
-    for attempt in range(SHOW_ATTEMPTS):
+def _show(ctl, ui, pid, what, first=True):
+    """Shows the panel with the in-app chord once the Dock is settled; returns its frame, as `_frame` gives it. Only
+    the `first` show after the app's launch can meet the Dock's resize."""
+    for attempt in range(SHOW_ATTEMPTS if first else 1):
         _dock_settled()
         ui.press("ctrl+`")
         ctl.wait_tree(lambda tree: tree["tree"]["quickVisible"] is True)
         try:
             return _borderless(ui, pid, what, _framed(zoomed=False))
-        except WaitTimeout as error:
-            if "the panel's frame is" not in str(error) or attempt == SHOW_ATTEMPTS - 1:
+        except WaitTimeout:
+            if attempt == SHOW_ATTEMPTS - 1 or not first or not _framed_for_drifted_dock(ui):
                 raise
         ui.press("ctrl+`")
         ctl.wait_tree(lambda tree: tree["tree"]["quickVisible"] is False)
@@ -245,7 +265,7 @@ def test_the_quick_panel_has_no_title_bar_and_takes_the_keyboard(app, ctl, ui):
         ui.press("ctrl+`")
         ctl.wait_tree(lambda tree: tree["tree"]["quickVisible"] is False)
         wait_until(lambda: _quick_windows(ui) == [])
-        _show(ctl, ui, pid, "shown again")
+        _show(ctl, ui, pid, "shown again", first=False)
         _types_into_it(ctl, ui, "quick-has-keys-3")
     finally:
         ctl.request("surface.zoom", "quick", mode="hide")
@@ -336,6 +356,7 @@ def test_the_quick_panel_takes_text_typed_as_unicode_key_events(app, ctl, ui):
     ui.activate()
     try:
         _show(ctl, ui, ctl.instance.pid, "shown")
+        _keyed(ui)
         ui.type_text(f"echo {UNICODE_TEXT}")
         ui.press("return")
         _ran(ctl, re.escape(UNICODE_TEXT))
