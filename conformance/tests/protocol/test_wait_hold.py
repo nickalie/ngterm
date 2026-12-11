@@ -1,0 +1,92 @@
+"""A `--wait` pane keeps its exit hold through a change of its colors during the run (upstream #1083, `exitConfig`):
+a theme, a background or a config reload replaces the surface's config upstream, and the hold is part of it."""
+
+import sys
+import uuid
+
+import pytest
+from agterm_conformance.match import assert_ok, find_session, session_ids
+
+pytestmark = pytest.mark.since("0.44.1")
+
+WINDOWS = sys.platform == "win32"
+HELD_PROMPT = r"Process exited\. Press any key to close the terminal\."
+THEME = "Nord"
+BACKGROUND = "#203040"
+
+
+def _gated_command(marker, gate):
+    """Print `marker` (split, so only the output matches), wait for the `gate` file, then fail.
+
+    The program runs past the abnormal-exit runtime first: outside Live a quicker failing end is a failure to launch.
+    """
+    head, tail = marker[:4], marker[4:]
+    if WINDOWS:
+        return (
+            f"Write-Output ('{head}' + '{tail}'); Start-Sleep -Seconds 1; "
+            f"while (-not (Test-Path -LiteralPath '{gate}')) {{ Start-Sleep -Milliseconds 100 }}; exit 3"
+        )
+    # through sh: a Live pane runs its command in the login shell, which may not read POSIX loops
+    script = f'printf "%s%s\\n" {head} {tail}; sleep 1; while [ ! -e "{gate}" ]; do sleep 0.1; done; exit 3'
+    return f"sh -c '{script}'"
+
+
+def _change_colors(ctl, sid):
+    assert_ok(ctl.request("theme.set", name=THEME))
+    assert_ok(ctl.request("session.background", sid, mode="color", color=BACKGROUND))
+    assert_ok(ctl.request("config.reload"))
+
+
+def _gate(ctl):
+    marker = f"WH{uuid.uuid4().hex[:8].upper()}"
+    return marker, ctl.instance.root / f"gate-{marker}"
+
+
+LIVE = pytest.mark.requires(
+    "live-sessions",
+    "live-any-shell",
+    any=True,
+    reason="needs panes in live sessions, which upstream creates only for a zsh or fish login shell",
+)
+
+
+@pytest.mark.parametrize("restore_mode", [pytest.param("live", marks=LIVE), "none"])
+@pytest.mark.covers("session.new", "theme.set", "session.background", "config.reload")
+def test_a_wait_pane_holds_on_the_exit_prompt_after_its_colors_change(launch, restore_mode):
+    ctl = launch(settings={"restoreMode": restore_mode})
+    marker, gate = _gate(ctl)
+    sid = assert_ok(ctl.request("session.new", command=_gated_command(marker, gate), wait=True))["id"]
+    ctl.wait_mounted(sid, "left")
+    ctl.wait_text(sid, rf"(?m)^{marker}$", all=True)
+    _change_colors(ctl, sid)
+    gate.touch()
+    ctl.wait_text(sid, HELD_PROMPT, all=True)
+    text = assert_ok(ctl.request("session.text", sid, all=True))["text"]
+    assert "failed to launch" not in text, text
+    assert sid in session_ids(ctl.tree())
+
+
+@pytest.mark.covers("session.overlay.open", "theme.set", "session.background", "config.reload")
+def test_a_wait_overlay_holds_on_the_exit_prompt_after_its_colors_change(launch):
+    ctl = launch()
+    sid = assert_ok(ctl.request("session.new"))["id"]
+    ctl.wait_mounted(sid, "left")
+    marker, gate = _gate(ctl)
+    opened = ctl.request("session.overlay.open", sid, command=_gated_command(marker, gate), wait=True)
+    assert assert_ok(opened)["id"] == sid
+
+    def showing(needle):
+        def accept(response):
+            # `overlay not realized` is the moment between the open and the overlay's terminal coming up.
+            return response.ok and needle in response.result["text"]
+
+        accept.__qualname__ = f"overlay text containing {needle!r}"
+        return accept
+
+    ctl.wait_response("session.overlay.text", sid, showing(marker), all=True)
+    _change_colors(ctl, sid)
+    gate.touch()
+    text = ctl.wait_response("session.overlay.text", sid, showing("Process exited."), all=True).result["text"]
+    assert "Press any key to close the terminal." in text, text
+    assert "failed to launch" not in text, text
+    assert find_session(ctl.tree(), sid)["overlay"] is True
