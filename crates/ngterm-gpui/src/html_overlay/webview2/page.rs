@@ -1281,8 +1281,10 @@ impl Page {
     }
 
     /// Typing and clicks are user activity, so auto-follow cannot switch sessions under them, and real input lifts a
-    /// declined prompt's silence; a click on a pane page moves the split's focus to its pane (upstream's
-    /// `onUserInput`, `onFocus`, `onClick`).
+    /// declined prompt's silence; a click on a session-wide page beside a pane ask moves the split's focus to the pane
+    /// the ask leaves uncovered (upstream's `onUserInput`, `onClick`). A pane page's split focus follows the web
+    /// view's keyboard instead ([`Self::native_focus`], upstream's `onFocus`): the script's click comes later, and
+    /// would undo a focus move made after the click.
     fn user_input(&self, click: bool) {
         {
             let mut state = self.state.borrow_mut();
@@ -1297,7 +1299,7 @@ impl Page {
                 return;
             };
             state.core.note_user_activity(slot.session);
-            let moved = click && (state.core.html_page_focused(id) | state.core.html_page_clicked(id));
+            let moved = click && state.core.html_page_clicked(id);
             if moved {
                 state.settle();
             }

@@ -535,45 +535,99 @@ fn a_click_into_the_web_view_gives_its_element_the_windows_keyboard(cx: &mut Tes
     assert!(!driven.page.holds_native_keyboard());
 }
 
+/// `overlay`'s page in the right pane of a shown split whose focus is on the left.
+fn right_pane_page(overlay: &HtmlOverlay) -> Driven {
+    use ngterm_core::model::OverlayPane;
+    let mut driven = driven(overlay);
+    let (window, session) = (driven.model.window, driven.model.session);
+    let store = driven.model.state.core.library_mut().store_mut(window).unwrap();
+    store.close_overlay(session);
+    store.set_split_visibility(session, true, None);
+    store
+        .open_html_overlay(session, Some(OverlayPane::Right), overlay.clone(), None, None)
+        .unwrap();
+    store.set_split_focus(session, false);
+    driven
+}
+
+fn focuses_right(driven: &Driven) -> bool {
+    let (window, session) = (driven.model.window, driven.model.session);
+    let store = driven.model.state.core.library().store(window).unwrap();
+    store.session(session).unwrap().focuses_split()
+}
+
+fn left_takes_the_focus(driven: &Driven) {
+    let (window, session) = (driven.model.window, driven.model.session);
+    crate::state::post(&driven.model.poster(), move |state| {
+        let store = state.core.library_mut().store_mut(window).unwrap();
+        store.set_split_focus(session, false);
+    });
+}
+
 /// A focus request queued after a click into a pane page's web view, before the frame that runs the element's focus
 /// listener, wins: the click's focus report went out at once, and the listener does not report it again.
 #[gpui_kit::test]
 fn a_focus_request_queued_before_the_frame_after_a_click_into_the_web_view_wins(cx: &mut TestAppContext) {
-    use ngterm_core::model::OverlayPane;
-    let source = url_overlay();
-    let mut driven = driven(&source);
-    let (window, session) = (driven.model.window, driven.model.session);
-    {
-        let store = driven.model.state.core.library_mut().store_mut(window).unwrap();
-        store.close_overlay(session);
-        store.set_split_visibility(session, true, None);
-        store
-            .open_html_overlay(session, Some(OverlayPane::Right), source, None, None)
-            .unwrap();
-        store.set_split_focus(session, false);
-    }
+    let mut driven = right_pane_page(&url_overlay());
     let (_element, cx) = mounted(&driven, cx);
-    let poster = driven.model.poster();
     // the test window draws, and runs the focus listener, when the update ends
     cx.cx.update(|cx| {
         driven.page.report(Report::Focus(true), cx);
-        crate::state::post(&poster, move |state| {
-            let store = state.core.library_mut().store_mut(window).unwrap();
-            store.set_split_focus(session, false);
-        });
+        assert_eq!(
+            driven.model.pending(),
+            1,
+            "the click reports the split's focus before the frame"
+        );
+        left_takes_the_focus(&driven);
+    });
+    assert!(
+        driven.page.laid_out.get().focused,
+        "the frame ran the element's focus listener"
+    );
+    driven.model.drain();
+    assert!(!focuses_right(&driven), "the request after the click holds");
+}
+
+/// A click whose keyboard went elsewhere before the next frame leaves the element's next focus reported.
+#[gpui_kit::test]
+fn a_click_whose_keyboard_left_before_the_frame_leaves_the_next_focus_reported(cx: &mut TestAppContext) {
+    let mut driven = right_pane_page(&url_overlay());
+    let (element, cx) = mounted(&driven, cx);
+    let window = cx.update(|window, _| window.window_handle());
+    cx.cx.update(|cx| {
+        driven.page.report(Report::Focus(true), cx);
+        let elsewhere = cx.focus_handle();
+        window.update(cx, |_, window, cx| window.focus(&elsewhere, cx)).unwrap();
     });
     driven.model.drain();
-    let focuses_right = driven
-        .model
-        .state
-        .core
-        .library()
-        .store(window)
-        .unwrap()
-        .session(session)
-        .unwrap()
-        .focuses_split();
-    assert!(!focuses_right, "the request after the click holds");
+    left_takes_the_focus(&driven);
+    driven.model.drain();
+    focus_element(&element, cx);
+    driven.model.drain();
+    assert!(
+        focuses_right(&driven),
+        "the deck's focus of the element moves the split's focus"
+    );
+}
+
+/// The script's report of a click on a pane page comes after the web view's focus report: a focus request between
+/// the two holds.
+#[gpui_kit::test]
+fn the_scripts_click_on_a_pane_page_leaves_a_later_focus_request(cx: &mut TestAppContext) {
+    let mut driven = right_pane_page(&url_overlay());
+    let (_element, cx) = mounted(&driven, cx);
+    cx.cx.update(|cx| driven.page.report(Report::Focus(true), cx));
+    driven.model.drain();
+    assert!(
+        focuses_right(&driven),
+        "the click moves the split's focus to the page's pane"
+    );
+    left_takes_the_focus(&driven);
+    let nonce = nonce_of(&driven.page);
+    let raw = format!(r#"{{"n":"{nonce}","k":"input","click":true}}"#);
+    cx.cx.update(|cx| driven.page.report(Report::Message(raw), cx));
+    driven.model.drain();
+    assert!(!focuses_right(&driven), "the request after the click holds");
 }
 
 #[gpui_kit::test]

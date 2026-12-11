@@ -1207,7 +1207,8 @@ impl Page {
         });
     }
 
-    /// The page took the keyboard (the user's click, or the deck): a pane page's split focus follows it.
+    /// The page took the keyboard other than by a press (the deck): a pane page's split focus follows it. A press
+    /// reports through [`Self::user_input`].
     pub(super) fn focused(&self) {
         if !self.active() {
             return;
