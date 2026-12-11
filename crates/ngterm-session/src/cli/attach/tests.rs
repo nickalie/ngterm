@@ -32,6 +32,29 @@ fn a_mime_capable_relay_still_delivers_alt_close_bracket_as_a_key() {
 }
 
 #[test]
+fn what_is_due_on_a_full_queue_gives_a_held_key_up_but_not_the_output_sequence() {
+    let now = Instant::now();
+    let mut relay = Relay::new(Some("n1".to_owned()), GridSize { cols: 80, rows: 24 }, None);
+    let mut fx = Effects::default();
+    relay.start(false, now, &mut fx);
+    relay.snapshot_end(now, &mut fx);
+    relay.output(b"\x1b[3", &mut fx);
+    relay.role(LeadRole::Leader, 7, now, &mut fx);
+    let mut keys = Keys::new(true);
+    assert!(keys.read(b"\x1b", now, &relay).is_empty());
+    let later = now + INPUT_QUIET.max(crate::attach_tty::owner::INJECT_WAIT);
+    let mut held = Effects::default();
+    assert_eq!(
+        expire(&mut relay, &mut keys, later, &mut held),
+        [Token::Input(b"\x1b".to_vec())]
+    );
+    assert!(held.stdout.is_empty());
+    let mut due_fx = Effects::default();
+    due(&mut relay, &mut keys, later, &mut due_fx);
+    assert!(due_fx.stdout.contains(&0x18));
+}
+
+#[test]
 fn only_a_valid_managed_nonce_preserves_output_on_leaving() {
     for (nonce, managed) in [
         (None, false),

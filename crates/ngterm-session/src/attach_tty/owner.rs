@@ -696,6 +696,12 @@ impl Relay {
     #[must_use]
     pub fn next_deadline(&self) -> Option<Instant> {
         let inject = self.waiting_since.map(|since| since + INJECT_WAIT);
+        inject.into_iter().chain(self.next_expiry()).min()
+    }
+
+    /// When [`Relay::expire`] is due next.
+    #[must_use]
+    pub fn next_expiry(&self) -> Option<Instant> {
         let probe = self
             .probe_started
             .filter(|_| self.probing())
@@ -705,28 +711,18 @@ impl Relay {
             .as_ref()
             .filter(|read| read.request.is_some())
             .map(|read| read.deadline);
-        inject
+        probe
             .into_iter()
-            .chain(probe)
             .chain(read)
             .chain(self.native_clipboard.deadline())
             .chain(self.bridge_pending.as_ref().map(|pending| pending.deadline))
             .min()
     }
 
-    /// What is due at `now`: the client's own sequences written after CAN when the output stayed inside a sequence for
-    /// [`INJECT_WAIT`]; the probe given up after [`PROBE_GIVE_UP`]; the clipboard read denied at its deadline.
+    /// What is due at `now`: [`Relay::expire`], and the client's own sequences written after CAN when the output stayed
+    /// inside a sequence for [`INJECT_WAIT`].
     pub fn tick(&mut self, now: Instant, fx: &mut Effects) {
-        self.bridge_expire(now, fx);
-        self.native_expire(now, fx);
-        if self
-            .outer_read
-            .as_ref()
-            .is_some_and(|read| read.request.is_some() && now >= read.deadline)
-            && let Some(request) = self.give_up_read()
-        {
-            fx.outgoing.push(Outgoing::Answer(request, DelegatedReply::Denied));
-        }
+        self.expire(now, fx);
         if self
             .waiting_since
             .is_some_and(|since| now.saturating_duration_since(since) >= INJECT_WAIT)
@@ -738,6 +734,21 @@ impl Relay {
             }
             self.flush(fx);
         }
+    }
+
+    /// The deadlines due at `now` that do not depend on the output: the probe given up after [`PROBE_GIVE_UP`], the
+    /// clipboard read denied at its deadline.
+    pub fn expire(&mut self, now: Instant, fx: &mut Effects) {
+        self.bridge_expire(now, fx);
+        self.native_expire(now, fx);
+        if self
+            .outer_read
+            .as_ref()
+            .is_some_and(|read| read.request.is_some() && now >= read.deadline)
+            && let Some(request) = self.give_up_read()
+        {
+            fx.outgoing.push(Outgoing::Answer(request, DelegatedReply::Denied));
+        }
         if self.probing()
             && self
                 .probe_started
@@ -746,6 +757,14 @@ impl Relay {
             self.fences_work = Some(false);
             self.fences.clear();
             self.send_metadata(fx);
+        }
+    }
+
+    /// The loop read no output from `since` to `now`: that time does not count toward [`INJECT_WAIT`], since the
+    /// output did not stay inside a sequence by itself.
+    pub fn output_held(&mut self, since: Instant, now: Instant) {
+        if let Some(waiting) = &mut self.waiting_since {
+            *waiting = (*waiting + now.saturating_duration_since(since)).min(now);
         }
     }
 

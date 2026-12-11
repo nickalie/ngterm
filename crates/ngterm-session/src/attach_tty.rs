@@ -147,8 +147,8 @@ impl Tty {
         sys::start_threads(self.raw.as_ref(), events)
     }
 
-    /// [`Tty::start_threads`], with the outer terminal's events ahead of the output ([`Output::ahead`]): `wake` is told
-    /// of each.
+    /// Starts the writer of the output, the reader of the input and the watcher of size changes, with the outer
+    /// terminal's events ahead of the output ([`Output::ahead`]): `wake` is told of each.
     ///
     /// # Errors
     ///

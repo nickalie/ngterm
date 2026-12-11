@@ -5,8 +5,8 @@
 //! from threads of their own, and it alone queues the outer terminal's output and writes to the server; the output's
 //! own thread writes it to the terminal (`crate::attach_tty::output`), and a termination signal leaves the terminal from
 //! its own watcher (`crate::attach_tty`). Before it takes the next event, the loop waits for room in the output queue
-//! and takes the outer terminal's events and does what is due meanwhile ([`Output::room`]), so the detach key detaches whatever the terminal
-//! did not take, and the keys let no more output into the queue. Before it attaches, the loop
+//! and takes the outer terminal's events and the expiries meanwhile ([`Output::room`]), so the detach key detaches
+//! whatever the terminal did not take, and the keys let no more output into the queue. Before it attaches, the loop
 //! gives the outer terminal's probe up to [`PROBE_WAIT`] to be answered, so the attach carries its facts; what the user
 //! typed meanwhile follows the attach. A viewer's bridge paste waits for the connection's snapshot, since the server
 //! takes a paste only in the snapshot's epoch; the keys typed after a waiting paste wait behind it. The server's output
@@ -676,13 +676,7 @@ impl<'a> Loop<'a> {
         if self.ending.over(Instant::now()) {
             return Err(self.ending.outcome());
         }
-        loop {
-            self.tty_due()?;
-            if self.tty.output().room(self.due_at()) {
-                break;
-            }
-            self.due(Instant::now())?;
-        }
+        self.room()?;
         let deadline = [self.due_at(), self.tty.output().writes_end()]
             .into_iter()
             .flatten()
@@ -702,6 +696,28 @@ impl<'a> Loop<'a> {
             self.handle(event)?;
         }
         self.due(Instant::now())
+    }
+
+    /// Waits for room in the output queue ([`Output::room`]) and takes the outer terminal's events and the expiries
+    /// meanwhile. The output is not read while it waits, so the wait does not count toward the relay's injection.
+    fn room(&mut self) -> Result<(), Outcome> {
+        let since = Instant::now();
+        loop {
+            self.tty_due()?;
+            let until = [self.relay.next_expiry(), self.keys.quiet(&self.relay)]
+                .into_iter()
+                .flatten()
+                .min();
+            if self.tty.output().room(until) {
+                break;
+            }
+            let mut fx = Effects::default();
+            let tokens = expire(&mut self.relay, &mut self.keys, Instant::now(), &mut fx);
+            self.emit(fx)?;
+            self.tokens(tokens)?;
+        }
+        self.relay.output_held(since, Instant::now());
+        Ok(())
     }
 
     /// When the next of what [`Loop::due`] does is due.
@@ -1021,6 +1037,12 @@ impl Keys {
 /// sequence given up, whose tokens it returns.
 fn due(relay: &mut Relay, keys: &mut Keys, now: Instant, fx: &mut Effects) -> Vec<Token> {
     relay.tick(now, fx);
+    keys.due(now, relay)
+}
+
+/// [`due`] without the relay's injection, which waits on the output ([`Relay::expire`]).
+fn expire(relay: &mut Relay, keys: &mut Keys, now: Instant, fx: &mut Effects) -> Vec<Token> {
+    relay.expire(now, fx);
     keys.due(now, relay)
 }
 

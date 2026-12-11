@@ -339,6 +339,54 @@ fn an_unfinished_sequence_is_cancelled_at_the_deadline() {
 }
 
 #[test]
+fn an_expiry_leaves_an_unfinished_sequence_alone() {
+    let mut relay = Relay::new(Some("n1".to_owned()), GRID, None);
+    let now = Instant::now();
+    let mut fx = Effects::default();
+    relay.start(false, now, &mut fx);
+    relay.snapshot_end(now, &mut fx);
+    relay.output(b"\x1bPnot yet", &mut fx);
+    relay.role(LeadRole::Leader, 7, now, &mut fx);
+    assert_eq!(relay.next_expiry(), None);
+    relay.expire(now + INJECT_WAIT * 2, &mut fx);
+    assert_eq!(fx.stdout, b"\x1bPnot yet");
+    relay.output(b"\x1b\\", &mut fx);
+    assert!(String::from_utf8_lossy(&fx.stdout).ends_with("\x1b\\\x1b]2;ngterm-live-role;n1:leader:7\x1b\\"));
+}
+
+#[test]
+fn output_held_from_the_loop_does_not_count_toward_the_injection() {
+    let mut relay = Relay::new(Some("n1".to_owned()), GRID, None);
+    let now = Instant::now();
+    let mut fx = Effects::default();
+    relay.start(false, now, &mut fx);
+    relay.snapshot_end(now, &mut fx);
+    relay.output(b"\x1bPnot yet", &mut fx);
+    relay.role(LeadRole::Leader, 7, now, &mut fx);
+    let held = INJECT_WAIT * 3;
+    relay.output_held(now + INJECT_WAIT / 2, now + INJECT_WAIT / 2 + held);
+    assert_eq!(relay.next_deadline(), Some(now + INJECT_WAIT + held));
+    relay.tick(now + INJECT_WAIT + held / 2, &mut fx);
+    assert_eq!(fx.stdout, b"\x1bPnot yet");
+    relay.tick(now + INJECT_WAIT + held, &mut fx);
+    assert!(String::from_utf8_lossy(&fx.stdout).ends_with("\x18\x1b]2;ngterm-live-role;n1:leader:7\x1b\\"));
+}
+
+#[test]
+fn an_injection_queued_while_the_output_was_held_waits_from_the_end_of_the_hold() {
+    let mut relay = Relay::new(Some("n1".to_owned()), GRID, None);
+    let now = Instant::now();
+    let mut fx = Effects::default();
+    relay.start(false, now, &mut fx);
+    relay.snapshot_end(now, &mut fx);
+    relay.output(b"\x1bPnot yet", &mut fx);
+    let end = now + INJECT_WAIT;
+    relay.role(LeadRole::Leader, 7, now + INJECT_WAIT * 3 / 4, &mut fx);
+    relay.output_held(now, end);
+    assert_eq!(relay.next_deadline(), Some(end + INJECT_WAIT));
+}
+
+#[test]
 fn an_unmanaged_client_writes_no_role() {
     let mut relay = Relay::new(None, GRID, None);
     let now = Instant::now();
