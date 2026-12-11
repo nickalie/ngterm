@@ -57,7 +57,7 @@ MENU_BAR_ROLE = "AXMenuBar"
 TAB_ROLES = frozenset({"AXButton", "AXRadioButton", "AXToolbarButton"})
 # What an element shows rather than where it sits: some SwiftUI elements (Settings' grouped forms) fail these reads
 # outright and for good, which says nothing about the tree, so such a read counts as no value.
-DISPLAY_ATTRIBUTES = frozenset({"AXTitle", "AXDescription", "AXValue", "AXEnabled", "AXHelp"})
+DISPLAY_ATTRIBUTES = frozenset({"AXTitle", "AXDescription", "AXTitleUIElement", "AXValue", "AXEnabled", "AXHelp"})
 MAX_DEPTH = 64
 MESSAGING_TIMEOUT = 2.0
 
@@ -139,7 +139,7 @@ class AxDriver(Driver):
 
     def snapshot(self, handle: Any) -> Element:
         role = self.attribute(handle, "AXRole")
-        name = self.attribute(handle, "AXTitle") or self.attribute(handle, "AXDescription") or None
+        name = self._name(handle)
         enabled = self.attribute(handle, "AXEnabled")
         return Element(
             ui_id=self.attribute(handle, "AXIdentifier") or None,
@@ -151,6 +151,16 @@ class AxDriver(Driver):
             # AccessKit's description is AppKit's help
             description=_plain(self.attribute(handle, "AXHelp")) or None,
         )
+
+    def _name(self, handle: Any) -> Any:
+        own = self.attribute(handle, "AXTitle") or self.attribute(handle, "AXDescription")
+        if own:
+            return own
+        # A SwiftUI Form row's control has no title of its own: its label is a separate text it links to.
+        label = self.attribute(handle, "AXTitleUIElement")
+        if label is None:
+            return None
+        return self.attribute(label, "AXValue") or self.attribute(label, "AXTitle") or None
 
     def _elements(self, ui_id: str) -> list[Element]:
         return [self.snapshot(handle) for handle in self.walk() if self.attribute(handle, "AXIdentifier") == ui_id]

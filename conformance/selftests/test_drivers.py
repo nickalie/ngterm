@@ -367,15 +367,27 @@ def test_absent_waits_until_no_element_carries_the_id() -> None:
 
 
 class FakeAx:
-    """ApplicationServices for one app whose AXChildren answers each read with the next queued AXError."""
+    """ApplicationServices for one app whose AXChildren answers each read with the next queued AXError.
+
+    The child also answers `shown` (its own display attributes), and `label`, a text it names by AXTitleUIElement.
+    """
 
     def __init__(
-        self, children_errors: list[int], child_error: int = ax.AX_SUCCESS, failing: frozenset[str] = frozenset()
+        self,
+        children_errors: list[int],
+        child_error: int = ax.AX_SUCCESS,
+        failing: frozenset[str] = frozenset(),
+        shown: dict[str, Any] | None = None,
+        label: dict[str, Any] | None = None,
     ) -> None:
-        self.app, self.dialog = object(), object()
+        self.app, self.dialog, self.label = object(), object(), object()
         self.children_errors = children_errors
         self.child_error = child_error
         self.failing = failing
+        self.shown = dict(shown or {})
+        self.label_attributes = label
+        if label is not None:
+            self.shown["AXTitleUIElement"] = self.label
 
     def AXIsProcessTrusted(self) -> bool:
         return True
@@ -392,10 +404,15 @@ class FakeAx:
                 return ax.AX_ATTRIBUTE_UNSUPPORTED, None
             error = self.children_errors.pop(0) if self.children_errors else ax.AX_SUCCESS
             return error, [self.dialog] if error == ax.AX_SUCCESS else None
+        if handle is self.label:
+            value = (self.label_attributes or {}).get(name)
+            return (ax.AX_SUCCESS, value) if value is not None else (ax.AX_NO_VALUE, None)
         if self.child_error != ax.AX_SUCCESS:
             return self.child_error, None
         if name in self.failing:
             return ax.AX_FAILURE, None
+        if name in self.shown:
+            return ax.AX_SUCCESS, self.shown[name]
         return {"AXIdentifier": (ax.AX_SUCCESS, "add-session"), "AXRole": (ax.AX_SUCCESS, "AXButton")}.get(
             name, (ax.AX_NO_VALUE, None)
         )
@@ -437,6 +454,28 @@ def test_ax_reads_a_failing_display_attribute_as_no_value_but_not_a_failing_iden
     driver = fake_ax_driver(monkeypatch, FakeAx([], failing=frozenset({"AXIdentifier"})))
     with pytest.raises(AssertionError, match="still present.*AXIdentifier.*-25200"):
         driver.absent("add-session", timeout=0.1)
+
+
+def test_ax_names_a_control_with_no_title_by_the_text_its_title_element_links(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    # Upstream's Settings switches (SwiftUI Form rows) have no AXTitle; AXTitleUIElement is their label.
+    label = {"AXRole": "AXStaticText", "AXValue": "Confirm before quitting"}
+    failing = frozenset({"AXTitle"})
+    element = fake_ax_driver(monkeypatch, FakeAx([], failing=failing, label=label)).find("add-session")
+    assert element.name == "Confirm before quitting"
+    titled = FakeAx([], label={"AXTitle": "Quit"})
+    assert fake_ax_driver(monkeypatch, titled).find("add-session").name == "Quit"
+    own = FakeAx([], shown={"AXTitle": "Add Session"}, label=label)
+    assert fake_ax_driver(monkeypatch, own).find("add-session").name == "Add Session"
+    described = FakeAx([], shown={"AXDescription": "New session"}, label=label)
+    assert fake_ax_driver(monkeypatch, described).find("add-session").name == "New session"
+    assert fake_ax_driver(monkeypatch, FakeAx([], label={})).find("add-session").name is None
+
+
+def test_ax_reads_a_failing_title_element_as_no_name(monkeypatch: pytest.MonkeyPatch) -> None:
+    failing = frozenset({"AXTitle", "AXDescription", "AXTitleUIElement"})
+    assert fake_ax_driver(monkeypatch, FakeAx([], failing=failing)).find("add-session").name is None
 
 
 # -- selection

@@ -123,7 +123,8 @@ the reference gate excuses them; an unsupported capability is a recorded diverge
 (`drivers/base.py`, `PLATFORM_DRIVERS`); each imports its bindings lazily, so the host-free self-tests need none:
 
 - `ax` (macOS): the AX tree, AXPress, CGEvent keys and pointer (`conformance[ax]`; the run needs the Accessibility
-  grant, a screenshot the Screen Recording one);
+  grant, a screenshot the Screen Recording one); an element's name is its AXTitle, else its AXDescription, else the
+  text its AXTitleUIElement links (a SwiftUI Form row's control);
 - `atspi` (Linux): the AT-SPI tree of the app found by pid on the run's private a11y bus (libatspi through PyGObject),
   XTest input on the instance's own Xvfb (python-xlib);
 - `uia` (Windows): UI Automation over `UIAutomationCore` (comtypes), `SendInput` for keys, text and the pointer.
