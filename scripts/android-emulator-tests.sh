@@ -29,15 +29,12 @@ emulator_pids() {
   done
 }
 
-# The pids, other than this script's, whose stdout or stderr is the pipe $1.
+# The pids, other than this script's, whose stdout or stderr is the pipe $1. One find reads every link: a readlink
+# per fd forks for each process on the host, which takes seconds on a loaded one and overran the bound.
 pipe_holders() {
-  local fd pid
-  for fd in /proc/[0-9]*/fd/[12]; do
-    [[ "$(readlink "$fd" 2>/dev/null)" == "$1" ]] || continue
-    pid="${fd#/proc/}"
-    pid="${pid%%/*}"
-    ((pid != $$)) && echo "$pid"
-  done | sort -u
+  find /proc/[0-9]*/fd/[12] -maxdepth 0 -printf '%l %p\n' 2>/dev/null |
+    awk -v pipe="$1" -v self="$$" '$1 == pipe { split($2, path, "/"); if (path[3] != self) print path[3] }' |
+    sort -u
 }
 
 # What the runner waits on: the emulator's stdout pipe and everything that holds it, or the emulator's pids alone
