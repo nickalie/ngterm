@@ -70,6 +70,8 @@ APP = {"version": "0.45.0", "commit": "da326f5a"}
 ATTACH_PENDING_SINCE = (0, 44, 1)
 # the first release whose Mac app serves its windows as remote windows (#1018)
 MAC_CATALOG_SINCE = (0, 43, 0)
+# the first release whose stream hands over the page companions it opens later (#1044)
+COMPANIONS_SINCE = (0, 44, 0)
 # `PresentationHub.supportedKinds`
 SUPPORTED_KINDS = [
     "status", "hud", "notify", "message", "mail", "context", "info", "layout", "sound", "ask.form", "ask.other",
@@ -342,6 +344,13 @@ def _release(state) -> tuple[int, ...]:
     return tuple(int(part) for part in state.get("release", APP["version"]).split("."))
 
 
+def _supported_kinds(state) -> list[str]:
+    """The stream kinds of the release the app answers as."""
+    if _release(state) >= COMPANIONS_SINCE:
+        return SUPPORTED_KINDS
+    return [kind for kind in SUPPORTED_KINDS if kind != "companions"]
+
+
 def _serves_windows(state) -> bool:
     """Whether the Mac app serves its windows as remote windows."""
     return not state.get("headless") and _release(state) >= MAC_CATALOG_SINCE
@@ -578,7 +587,7 @@ def present(machine: Machine, state, session_id: str) -> int:
                 if kind != "hello":
                     break  # `PresentationStream.receive`: a stream that did not open with hello is closed
                 hello = frame["hello"]
-                kinds = [k for k in SUPPORTED_KINDS if k in hello.get("kinds", [])]
+                kinds = [k for k in _supported_kinds(state) if k in hello.get("kinds", [])]
                 stream.accepted = _accepted_shapes(kinds)
                 version = min(PRESENTATION_VERSION, int(hello["version"]))
                 send("hello", hello={"version": version, "kinds": kinds, "mode": hello["mode"]})

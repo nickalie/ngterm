@@ -32,6 +32,11 @@ pytestmark = [
 # `peer::stream_limits_note(Agterm, true)`, the title bar badge's hover text over a stream that negotiated `companions`
 # (agterm v0.45.0), which hands later page companions over
 NOTE = "Attached from agterm: the agent chat view, Kitty clipboard paste and renames made there are not available"
+# `peer::stream_limits_note(Agterm, false)`: an agterm before v0.44.0 negotiates no `companions`
+NOTE_WITHOUT_COMPANIONS = (
+    "Attached from agterm: the agent chat view, Kitty clipboard paste, renames made there and page companions opened "
+    "there later are not available"
+)
 
 @pytest.fixture
 def world(tmp_path):
@@ -89,6 +94,15 @@ def test_attach_remote_lists_the_agterm_macs_sessions_and_attaches_the_chosen_on
 def test_the_title_bar_names_the_host_and_badges_agterm_with_what_it_lacks(adapter, viewer, ui_for, studio):
     """The title bar of a row attached from `agterm:studio` reads the host without its pin and an `agterm` badge whose
     hover text says what that Mac lacks; both must reach the accessibility tree, as every other title-bar label does."""
+    _assert_badge(adapter, viewer, ui_for, studio, NOTE)
+
+def test_the_badge_of_an_agterm_before_v0_44_0_also_names_later_page_companions(adapter, viewer, ui_for, studio):
+    """An agterm v0.43.0 stream negotiates no `companions`, so the badge also says that page companions opened there
+    later are not handed over."""
+    studio.release("0.43.0")
+    _assert_badge(adapter, viewer, ui_for, studio, NOTE_WITHOUT_COMPANIONS)
+
+def _assert_badge(adapter, viewer, ui_for, studio, note):
     build = studio.add_session("build")
     ui = ui_for(viewer)
     cli = Cli(adapter.ctl_path, viewer.instance, adapter.ctl_name)
@@ -99,7 +113,7 @@ def test_the_title_bar_names_the_host_and_badges_agterm_with_what_it_lacks(adapt
     # what a screen reader announces: the host as text without its `agterm:` pin, and the badge as text named after
     # the app whose description is its hover note
     host = re.compile(r"\(text name='studio'[ )]")
-    badge = re.compile(rf"\(text name='agterm' [^)]*description={re.escape(repr(NOTE))}\)")
+    badge = re.compile(rf"\(text name='agterm' [^)]*description={re.escape(repr(note))}\)")
 
     def labelled():
         dump = ui.tree_dump()

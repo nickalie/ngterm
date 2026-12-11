@@ -210,8 +210,8 @@ pub struct PresentationClient {
     /// The [`OPT_IN_KINDS`] the hello lists; [`AGENT_KIND`]'s frames are reported only when it is one.
     opt_in: Vec<&'static str>,
     /// The kinds the origin's last hello answer listed, kept after its link goes so what is said about that link's
-    /// work still follows them ([`PresentationClient::origin_speaks`]).
-    origin_kinds: Vec<String>,
+    /// work still follows them ([`PresentationClient::origin_speaks`]); `None` before any answer.
+    origin_kinds: Option<Vec<String>>,
     /// The lead set last reported on the current link, `None` until its first report.
     sent_leads: Option<BTreeSet<Uuid>>,
     role: StreamRole,
@@ -270,7 +270,7 @@ impl PresentationClient {
             echoes_offers: false,
             pending: PendingBatch::default(),
             opt_in: Vec::new(),
-            origin_kinds: Vec::new(),
+            origin_kinds: None,
             sent_leads: None,
             role: StreamRole::Full,
         }
@@ -337,7 +337,13 @@ impl PresentationClient {
     /// Whether the origin's last hello answer listed `kind`: both sides speak it. False before any answer.
     #[must_use]
     pub fn origin_speaks(&self, kind: &str) -> bool {
-        self.origin_kinds.iter().any(|listed| listed == kind)
+        self.origin_kinds.iter().flatten().any(|listed| listed == kind)
+    }
+
+    /// Whether the origin's last hello answer left `kind` out. False before any answer.
+    #[must_use]
+    pub fn origin_lacks(&self, kind: &str) -> bool {
+        self.origin_kinds.is_some() && !self.origin_speaks(kind)
     }
 
     /// [`Self::origin_speaks`] on a link that is up now (upstream's `originSupports`): a frame sent with none is
@@ -614,7 +620,7 @@ impl PresentationClient {
             Body::Sound(sound) => effects.push(ClientEffect::Sound(sound)),
             Body::Ping => self.answer(Body::Ack),
             Body::Hello(answer) => {
-                self.origin_kinds = answer.kinds;
+                self.origin_kinds = Some(answer.kinds);
                 // an origin that predates the role answers mirror, and nothing is asked of it
                 if answer.mode == PresentationMode::Presenter {
                     self.answer(Body::PresenterAcquire);
@@ -686,7 +692,7 @@ impl PresentationClient {
     fn observe(&mut self, body: Body, effects: &mut Vec<ClientEffect>) {
         match body {
             Body::Hello(answer) => {
-                self.origin_kinds = answer.kinds;
+                self.origin_kinds = Some(answer.kinds);
                 if !self.origin_speaks(super::hub::COMPANIONS_KIND) {
                     self.stop();
                     effects.push(ClientEffect::Ended);

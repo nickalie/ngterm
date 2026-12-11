@@ -808,6 +808,20 @@ impl Core {
             .is_some_and(|client| client.origin_speaks(kind))
     }
 
+    /// Whether the stream of `session`'s group (its root's, for a companion) answered its hello without `kind`; false
+    /// with no stream client or no answer yet.
+    pub(crate) fn group_origin_lacks(&self, session: Uuid, kind: &str) -> bool {
+        let root = self
+            .library()
+            .store_for_session(session)
+            .map_or(session, |store| store.group_root(session));
+        self.remote
+            .viewer
+            .clients
+            .get(&root)
+            .is_some_and(|client| client.origin_lacks(kind))
+    }
+
     /// Whether `session`'s origin speaks `kind` on a link that is up now; false with no stream client.
     pub(crate) fn origin_link_speaks(&self, session: Uuid, kind: &str) -> bool {
         self.remote

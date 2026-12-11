@@ -231,6 +231,20 @@ def test_a_mac_app_serves_its_window_as_a_remote_window_from_v0_43_0(tmp_path, r
     assert (subscribe.returncode == 0) == serves, subscribe
 
 
+@pytest.mark.parametrize(("release", "companions"), [(None, True), ("0.44.0", True), ("0.43.0", False)])
+def test_the_stream_negotiates_companions_from_v0_44_0(tmp_path, release, companions):
+    daemon = f"agterm-{uuid.uuid4().hex}"
+    session = _session("s", daemon)
+    directory = _machine(tmp_path, [session], [daemon])
+    if release is not None:
+        _with_release(directory, release)
+    offer = {"version": 1, "kinds": ["status", "companions"], "mode": "presenter"}
+    hello = json.dumps({"kind": "hello", "gen": 1, "rev": 1, "hello": offer}) + "\n"
+    result = _run(directory, "agtermctl", "zmx", "present", session["id"], input=hello)
+    kinds = json.loads(result.stdout.splitlines()[0])["hello"]["kinds"]
+    assert kinds == (["status", "companions"] if companions else ["status"]), kinds
+
+
 def test_a_refused_stream_exits_with_its_reason_on_stderr(tmp_path):
     directory = _machine(tmp_path, [], [])
     result = _run(directory, "agtermctl", "zmx", "present", "NOPE")

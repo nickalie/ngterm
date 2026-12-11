@@ -1320,8 +1320,8 @@ mobile core over its own ssh channels, and each only sends that Mac the command 
   bridge (no `attachBridge`) and the stream's `name` frame (its hello never offers it). The title bar shows an `agterm`
   badge beside the host, with that list as its tooltip; `live tree HOST` prints it as a header; the mobile core gives
   each listed session its `peer` and `peer_capabilities` the apps' line. An agterm before v0.44.0 also hands over no
-  page companions opened later; only its stream tells, so only the tooltip names them, for a stream that did not
-  negotiate `companions`.
+  page companions opened later; only its stream tells, so only the tooltip names them, once the hello answer of the
+  group's stream leaves `companions` out.
 - Checked against agterm v0.41.1's bundled zmx on a Mac (an attach through these lines reports `zmx-role;<nonce>:leader:<generation>`
   and runs what is typed); the listing and stream are pinned by upstream's own fixtures, as a locked Mac's agterm
   answers no control socket.

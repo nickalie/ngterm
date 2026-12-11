@@ -769,10 +769,10 @@ fn an_agterm_session_attaches_through_its_own_zmx_and_mirrors_its_stream() {
     );
 }
 
-/// An agterm row's title bar names the page companions it misses only while its stream negotiated no `companions`:
-/// agterm v0.42.3 hands none over, v0.45.0 does.
+/// An agterm group's title bar names the page companions it misses only once its stream answered without
+/// `companions` (agterm v0.42.3; v0.45.0 hands them over), on the row and on a page companion under it.
 #[test]
-fn an_agterm_rows_note_names_later_page_companions_only_without_the_companions_kind() {
+fn an_agterm_groups_note_names_later_page_companions_only_once_its_stream_lacks_the_companions_kind() {
     const PAGES: &str = "page companions opened there later";
     let note = |viewer: &Viewer| {
         let parts = viewer.fixture.core.titlebar_parts(viewer.fixture.window);
@@ -782,10 +782,44 @@ fn an_agterm_rows_note_names_later_page_companions_only_without_the_companions_k
     };
     for (kinds, named) in [(&["status"][..], true), (&["status", "companions"][..], false)] {
         let mut viewer = viewer_answered("agterm-note.example", false, |_| {}, agterm_tree_answer);
-        assert!(note(&viewer).contains(PAGES), "no hello read yet: {}", note(&viewer));
+        assert!(!note(&viewer).contains(PAGES), "no hello read yet: {}", note(&viewer));
         viewer.connect_listing(kinds, &json!({}));
         assert_eq!(note(&viewer).contains(PAGES), named, "{kinds:?}: {}", note(&viewer));
+        select_page_companion_of(&mut viewer);
+        assert_eq!(
+            note(&viewer).contains(PAGES),
+            named,
+            "{kinds:?}, page companion: {}",
+            note(&viewer)
+        );
     }
+}
+
+/// Selects a page companion of `viewer`'s row, bound to the row's origin as a handed-over one is.
+fn select_page_companion_of(viewer: &mut Viewer) {
+    let parent = viewer.session;
+    let store = viewer.fixture.store_mut().unwrap();
+    let binding = store
+        .session(parent)
+        .unwrap()
+        .remote_presentation()
+        .unwrap()
+        .binding
+        .clone();
+    let source = crate::html::HtmlSource::Replica {
+        path: "/srv/report.html".to_owned(),
+        content: crate::html::ReplicaContent::Html,
+    };
+    let mut overlay = crate::html::HtmlOverlay::new(source, crate::html::HtmlPageFlags::default());
+    overlay.replica_of = Some(Uuid::new_v4());
+    let page = crate::model::ReplicaPageSeed {
+        overlay,
+        background_color: None,
+        remote_session_id: Some("page".to_owned()),
+    };
+    let row = store.add_replica_page_companion(parent, page, true, "/home/u").unwrap();
+    store.bind_remote(binding, row);
+    assert_eq!(store.selected_session_id(), Some(row));
 }
 
 /// Each pane of `viewer`'s agterm row runs that Mac's zmx under zmx's names, its listing was the detecting one, and its
