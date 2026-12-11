@@ -27,7 +27,9 @@ class BellWatcher:
     """Counts the Bells `display` dispatches from the moment it starts until `close`."""
 
     def __init__(self, display: str) -> None:
-        env = {name: value for name, value in os.environ.items() if name not in ("WAYLAND_DISPLAY", "XAUTHORITY")}
+        # without HOME python-xlib reads no ~/.Xauthority, whose warnings would come before `ready`
+        env = {name: value for name, value in os.environ.items()
+               if name not in ("WAYLAND_DISPLAY", "XAUTHORITY", "HOME")}
         env["DISPLAY"] = display
         self.process = subprocess.Popen(
             [sys.executable, "-m", "agterm_conformance.x11_bell", display],
@@ -35,11 +37,17 @@ class BellWatcher:
         )
         assert self.process.stdout is not None
         first = self.process.stdout.readline().strip()
-        if first != READY:
+        if first == NO_RECORD:
             self.close()
-            if first == NO_RECORD:
-                raise NoRecord(f"{display} has no RECORD extension")
-            raise RuntimeError(f"the bell watcher did not start: {first!r}")
+            raise NoRecord(f"{display} has no RECORD extension")
+        if first != READY:
+            try:
+                rest, _ = self.process.communicate(timeout=5)
+            except subprocess.TimeoutExpired:
+                self.process.kill()
+                rest, _ = self.process.communicate()
+            output = "\n".join(line for line in (first, rest.rstrip()) if line)
+            raise RuntimeError(f"the bell watcher did not start:\n{output}")
         self._bells = 0
         self._other: list[str] = []
         self._changed = threading.Condition()
