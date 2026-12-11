@@ -11,6 +11,7 @@ use tokio::sync::oneshot;
 use super::Command;
 use super::presentation_tests::{Actor, SESSION, deliver, listing, local, machine, received, settle};
 use crate::api::{MachineState, MobileError, MobileEvent};
+use crate::pane::PaneRef;
 use crate::presentation::{CONNECTION_DOWN, StreamState};
 use crate::transport::ChannelPeer;
 use crate::transport::fake::Script;
@@ -323,6 +324,36 @@ fn network_changed_retries_at_once_and_starts_the_backoff_over() {
         settle().await;
         assert_eq!(actor.transport.connects().len(), 5);
         assert!(actor.sink.take().is_empty());
+    });
+}
+
+#[test]
+fn a_pane_retry_retries_its_machine_waiting_to_reconnect_at_once() {
+    local(async {
+        let actor = Actor::start();
+        actor.connect().await;
+        actor.transport.refuse("box", "no route to host");
+        actor.transport.drop_connections("m1");
+        advance(1000).await;
+        actor.sink.take();
+        assert_eq!(actor.transport.connects().len(), 2, "now waiting two seconds");
+
+        actor.post(Command::RetryPane(PaneRef {
+            machine_id: "m1".to_owned(),
+            session_id: "s1".to_owned(),
+            pane_id: "not-a-pane".to_owned(),
+        }));
+        settle().await;
+        assert_eq!(actor.transport.connects().len(), 3, "retried at once");
+
+        // A machine that is not waiting is left alone.
+        actor.post(Command::RetryPane(PaneRef {
+            machine_id: "m2".to_owned(),
+            session_id: "s1".to_owned(),
+            pane_id: "not-a-pane".to_owned(),
+        }));
+        settle().await;
+        assert_eq!(actor.transport.connects().len(), 3);
     });
 }
 

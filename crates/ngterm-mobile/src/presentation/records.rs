@@ -66,6 +66,10 @@ pub struct RemoteStatus {
     pub pane: Option<String>,
     /// When it changed, in epoch seconds on the origin's clock.
     pub changed_at: Option<f64>,
+    /// The panes whose agent works on a turn, when the origin says: a split session stays active while either pane
+    /// works, whichever pane the status names. Empty from an origin that does not say.
+    #[uniffi(default = [])]
+    pub active_panes: Vec<String>,
 }
 
 impl From<PresentationStatus> for RemoteStatus {
@@ -77,6 +81,12 @@ impl From<PresentationStatus> for RemoteStatus {
             shape: status.shape.map(|shape| shape.wire_name().to_owned()),
             pane: status.pane.map(pane_name),
             changed_at: status.changed_at,
+            active_panes: status
+                .active_panes
+                .unwrap_or_default()
+                .into_iter()
+                .map(pane_name)
+                .collect(),
         }
     }
 }

@@ -263,6 +263,7 @@ fn remote_blocked() -> RemoteStatus {
         shape: None,
         pane: None,
         changed_at: Some(12.5),
+        active_panes: Vec::new(),
     }
 }
 
@@ -1425,7 +1426,8 @@ fn a_status_that_lists_the_working_panes_reaches_the_app_with_its_pane() {
         harness.take_events();
 
         let left = frames::PresentationPane::Identity(Uuid::parse_str(PANE).unwrap());
-        let split = frames::PresentationPane::Identity(Uuid::new_v4());
+        let split_id = Uuid::new_v4();
+        let split = frames::PresentationPane::Identity(split_id);
         let working = |pane: &frames::PresentationPane, panes: Vec<frames::PresentationPane>| PresentationStatus {
             status: AgentStatus::Active,
             blink: false,
@@ -1450,8 +1452,14 @@ fn a_status_that_lists_the_working_panes_reaches_the_app_with_its_pane() {
             })
             .collect();
         assert_eq!(statuses.len(), 2, "{statuses:?}");
+        assert_eq!(
+            statuses[0].active_panes,
+            [PANE.to_owned(), split_id.to_string().to_uppercase()],
+            "both panes work"
+        );
         let last = statuses.last().expect("the row has a status");
         assert_eq!((last.status.as_str(), last.pane.as_deref()), ("active", Some(PANE)));
+        assert_eq!(last.active_panes, [PANE.to_owned()]);
     });
 }
 

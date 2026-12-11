@@ -781,6 +781,21 @@ impl MobileCore {
         }))
     }
 
+    /// Try a waiting pane again now (a tap on its reconnecting panel or on its cover): a pane whose link went attaches
+    /// at once instead of after its backoff, and its machine, while it waits to reconnect, is tried at once. Any other
+    /// pane stays as it is.
+    ///
+    /// # Errors
+    ///
+    /// [`MobileError::Stopped`] when the core has stopped.
+    pub fn retry_pane(&self, machine_id: String, session_id: String, pane_id: String) -> Result<(), MobileError> {
+        self.actor.post(Command::RetryPane(PaneRef {
+            machine_id,
+            session_id,
+            pane_id,
+        }))
+    }
+
     /// The user's answer to a shown pane's clipboard read `read_id` (a [`MobileEvent::ClipboardReadRequest`]); an
     /// answer to a read no longer open is dropped.
     ///

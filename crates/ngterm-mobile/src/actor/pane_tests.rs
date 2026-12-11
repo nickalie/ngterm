@@ -878,6 +878,33 @@ fn a_channel_lost_on_a_connection_still_up_attaches_again_on_the_backoff() {
     assert_eq!(fixture.transport.connects(), [MACHINE], "on the same connection");
 }
 
+#[test]
+fn a_retry_asked_for_a_pane_waiting_out_its_backoff_attaches_it_at_once() {
+    let mut fixture = Fixture::connected();
+    let _pane = fixture.show();
+    let first = fixture.attach();
+    fixture.attached();
+
+    end(first.peer, ChannelEnd::Lost("the channel was reset".to_owned()));
+    fixture.ended();
+    // the first loss waits a second: nothing attaches before the retry
+    assert!(!fixture.attaches_soon());
+    fixture
+        .core
+        .retry_pane(MACHINE.to_owned(), SESSION.to_owned(), PANE.to_owned())
+        .unwrap();
+    assert!(fixture.attaches_soon(), "attached at once");
+    let _again = fixture.attach();
+    fixture.attached();
+
+    // an attached pane has nothing to retry
+    fixture
+        .core
+        .retry_pane(MACHINE.to_owned(), SESSION.to_owned(), PANE.to_owned())
+        .unwrap();
+    assert!(!fixture.attaches_soon());
+}
+
 /// A listing of the session under `session_id`, its one pane, its endpoint's executable at `executable`.
 fn listing_of(session_id: &str, executable: &str) -> Script {
     let remote = serde_json::json!({

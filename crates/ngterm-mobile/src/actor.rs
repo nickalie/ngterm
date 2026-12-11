@@ -170,6 +170,7 @@ pub(crate) enum Command {
     },
     HidePane(PaneRef),
     TakeLead(PaneRef),
+    RetryPane(PaneRef),
     AnswerClipboardRead {
         pane: PaneRef,
         read_id: u64,
@@ -1606,6 +1607,31 @@ fn noted_link(pane: &PaneRef, target: Option<&RemoteSession>, relisted: bool) {
     );
 }
 
+/// A waiting pane tried again now: its machine, while it waits to reconnect, and the pane's own backoff.
+fn retry_pane<T: Transport>(state: &Rc<State<T>>, pane: &PaneRef) {
+    note!(
+        INFO,
+        tag::PANE,
+        "retry asked",
+        session = pane.session_id.as_str(),
+        pane = pane.pane_id.as_str()
+    );
+    let waiting = state
+        .attempts
+        .borrow()
+        .get(&pane.machine_id)
+        .is_some_and(|attempt| attempt.waiting);
+    if waiting {
+        retry_at_once(state, &pane.machine_id);
+    }
+    let Some(id) = pane_uuid(pane) else { return };
+    let events = state
+        .panes
+        .borrow_mut()
+        .retry_now(&pane.machine_id, &pane.session_id, id);
+    state.emit_all(events);
+}
+
 /// The pane commands.
 fn pane_command<T: Transport>(state: &Rc<State<T>>, command: Command) {
     match command {
@@ -1659,6 +1685,7 @@ fn pane_command<T: Transport>(state: &Rc<State<T>>, command: Command) {
                 .take_lead(&pane.machine_id, &pane.session_id, id);
             state.emit_all(events);
         }
+        Command::RetryPane(pane) => retry_pane(state, &pane),
         Command::AnswerClipboardRead { pane, read_id, reply } => {
             let Some(id) = pane_uuid(&pane) else { return };
             state.panes.borrow_mut().answer_read(&pane, id, read_id, reply);

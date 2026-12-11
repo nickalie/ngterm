@@ -550,6 +550,20 @@ impl<C: Connection> Panes<C> {
         self.attach(index, LeadAttachment::new(true), true)
     }
 
+    /// The user asked to try a shown pane again now: one whose link went and waits out its backoff attaches at once.
+    pub(crate) fn retry_now(&mut self, machine_id: &str, session_id: &str, pane: Uuid) -> Vec<MobileEvent> {
+        let Some(index) = self.find(machine_id, session_id, pane) else {
+            return Vec::new();
+        };
+        let shown = &mut self.shown[index];
+        let Some(retry) = shown.retry.take() else {
+            return Vec::new();
+        };
+        retry.abort();
+        let key = shown.key;
+        self.retry(key)
+    }
+
     /// What the session's origin reported about respawning its panes: an exited pane the origin respawned attaches
     /// again, attach-only (desktop's `apply_remote_respawns`).
     pub(crate) fn respawns(&mut self, reported: &Respawns) -> Vec<MobileEvent> {
