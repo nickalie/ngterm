@@ -695,8 +695,8 @@ fn a_late_web_view_focus_after_the_scripts_click_leaves_a_later_focus_request(cx
 }
 
 /// A focus request that takes the window's keyboard after a click into the web view, before a frame drew the element
-/// focused, gives the web view's keyboard back: no focus listener of the element runs for it. On Windows the click's
-/// focus report comes alone.
+/// focused, gives the web view's keyboard back: no focus listener of the element runs for it, and no later report of
+/// the click asks the pump for a sync (the script's report can pair with this one before the frame, or not come).
 #[gpui_kit::test]
 fn a_keyboard_that_left_before_the_frame_after_a_click_leaves_the_web_view(cx: &mut TestAppContext) {
     let (mut driven, cx) = shown_right_pane_page(cx);
