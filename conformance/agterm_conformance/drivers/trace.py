@@ -199,8 +199,13 @@ class Trace:
                 self.kept_attempts = True
                 self._dump(self.attempt_path)
             self.reset()
-        if self.attempt_path is not None:
-            self._write(self.attempt_path, 'failure.txt', lambda path: _append(path, f'{when}\n{failure}\n'))
+        if self.attempt_path is None:
+            return
+        try:
+            _append(self.attempt_path / 'failure.txt', f'{when}\n{failure}\n')
+        except Exception as error:
+            # The errors list already belongs to the next attempt.
+            self._write_error(error)
 
     def finish(self, failed: bool) -> None:
         if self.mode == 'off' or not self._clear():

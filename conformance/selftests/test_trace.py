@@ -303,6 +303,18 @@ def test_an_attempt_that_cannot_clear_the_trace_still_resets(tmp_path, monkeypat
     assert not list(record.path.glob('attempt-*'))
 
 
+def test_a_failure_text_that_cannot_be_written_stays_out_of_the_next_attempt(tmp_path, monkeypatch, capsys):
+    record = trace.Trace('rerun', tmp_path / 'traces', 'on-failure')
+    monkeypatch.setattr(trace, '_append', lambda path, text: (_ for _ in ()).throw(OSError('disk full')))
+    record.keep_attempt(1, 'call', 'the first attempt fails')
+    record.keep_attempt(1, 'teardown', 'the first teardown fails')
+    assert record.errors == []
+    assert capsys.readouterr().err.count('disk full') == 2
+    record.finish(True)
+    assert not (record.path / 'trace-errors.txt').exists()
+    assert (record.path / 'attempt-1').is_dir()
+
+
 @pytest.mark.parametrize('phase,outcomes', [('call', {'xfailed': 1}), ('setup', {'errors': 1})])
 def test_an_upstream_bug_failure_keeps_its_trace(pytester, phase, outcomes):
     bin_path = pytester.path / 'agterm'
