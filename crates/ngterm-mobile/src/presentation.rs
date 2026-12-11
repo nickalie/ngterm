@@ -337,9 +337,10 @@ struct Attached<C> {
     /// The picks shown and not yet answered or dismissed, with what their answer echoes.
     picks: HashMap<String, Handover>,
     /// The gone checks of the session's panes waiting for the origin's answer to a ping: an `ended` queued ahead of
-    /// it ends the session unseen, the answer itself or a lost link leaves them to the listing.
+    /// it ends the session unseen, the answer itself, a lost link or a stopped stream leaves them to the listing.
     settling: Vec<GoneCheck>,
-    /// The gone checks the origin answered without ending the session, for the listing.
+    /// The gone checks the origin answered without ending the session, or whose stream stopped or lost its link
+    /// first: the listing decides them.
     unended: Vec<GoneCheck>,
     /// The respawn counts reported and not yet handed to the panes, each with whether a snapshot carried it.
     respawns: Vec<(PresentationRespawns, bool)>,
@@ -584,7 +585,7 @@ impl<C: Connection> Presentations<C> {
 
     /// Asks the origin of `check`'s session whether it ended the session, when its stream is connected to an origin
     /// that sends `ended` (desktop's `note_remote_pane_ended`): an `ended` queued ahead of the answer comes first. Whether it
-    /// asked; the answer hands the check back ([`Presentations::take_unended`]).
+    /// asked; the answer, a lost link or a stop hands the check back ([`Presentations::take_unended`]).
     pub(crate) fn ask_ended(&mut self, check: GoneCheck) -> bool {
         let Some(index) = self.find(&check.machine_id, &check.session_id) else {
             return false;
@@ -603,7 +604,8 @@ impl<C: Connection> Presentations<C> {
             .is_some_and(|index| self.attached[index].ended)
     }
 
-    /// The gone checks the origin answered without ending their session since the last call.
+    /// The gone checks the origin answered without ending their session, or whose stream stopped or lost its link
+    /// first, since the last call: the listing decides them.
     pub(crate) fn take_unended(&mut self) -> Vec<GoneCheck> {
         self.attached
             .iter_mut()
@@ -661,10 +663,7 @@ impl<C> Attached<C> {
                 self.set_connection(RemoteConnection::Failed(ENDED.to_owned()), events);
                 MobileEvent::SessionEnded { machine_id, session_id }
             }
-            ClientEffect::Acked => {
-                let answered = std::mem::take(&mut self.settling);
-                return self.unended.extend(answered);
-            }
+            ClientEffect::Acked => return self.release_settling(),
             ClientEffect::Status(status) => MobileEvent::SessionStatus {
                 machine_id,
                 session_id,
@@ -815,7 +814,8 @@ impl<C> Attached<C> {
         self.release_settling();
     }
 
-    /// Hands the gone checks still waiting for an answer to the listing: the link that would carry it is gone.
+    /// Hands the gone checks waiting for an answer to the listing: the answer came, or the link that would carry it is
+    /// gone.
     fn release_settling(&mut self) {
         let waiting = std::mem::take(&mut self.settling);
         self.unended.extend(waiting);

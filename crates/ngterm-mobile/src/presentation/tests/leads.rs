@@ -210,7 +210,7 @@ fn a_stream_stopped_for_a_suspend_leaves_its_gone_checks_to_the_listing() {
             .borrow_mut()
             .machine_up(MACHINE, &harness.connection, harness.now.get());
         harness.open().await;
-        assert!(!ask_ended(&harness, 2), "the new link has not answered the hello");
+        assert!(!ask_ended(&harness, 2), "the new link is not connected yet");
         speaks_ended(&mut harness).await;
         assert!(ask_ended(&harness, 2));
         harness.presentations.borrow_mut().suspend_machine(MACHINE);
