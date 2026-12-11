@@ -3,8 +3,8 @@
 //! at v0.45.0).
 //!
 //! While the session runs, a terminal that reads slowly holds the loop back as a blocking write did: before the loop
-//! writes the next output, [`Output::room`] waits while more than [`QUEUE_LIMIT`] bytes are queued. Once a close deadline is set ([`Output::end_by`]: at the exit
-//! the stream's reader reads, when the session is found gone, or when the client leaves the terminal after a detach or
+//! takes its next event, [`Output::room`] waits while more than [`QUEUE_LIMIT`] bytes are queued. Once a close deadline
+//! is set ([`Output::end_by`]: at the exit the stream's reader reads, when the session is found gone, or when the client leaves the terminal after a detach or
 //! a lost connection, [`super::Tty::leave`]) that wait stops [`RESET_SHARE`] before the close deadline
 //! ([`Output::writes_end`]), and what the terminal did not take by then is cut ([`Output::cut`]). The wait also stops,
 //! with nothing more queued, while an event of the outer terminal waits for the loop ([`Output::ahead`]), which takes
