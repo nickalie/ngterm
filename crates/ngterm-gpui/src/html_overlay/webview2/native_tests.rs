@@ -21,8 +21,15 @@ fn malformed_renderer_reports_and_exceptions_have_useful_answers() {
         r#"{"name":"ngtermTextPageBinding"}"#,
         r#"{"name":"ngtermTextPageBinding","executionContextId":3,"payload":false}"#,
     ] {
-        assert_eq!(binding_called(event), None);
+        assert_eq!(binding_called(event, "ngtermTextPageBinding"), None);
     }
+    let input = r#"{"name":"ngtermInputBinding","executionContextId":4,"payload":"body"}"#;
+    assert_eq!(
+        binding_called(input, "ngtermTextPageBinding"),
+        None,
+        "another binding's call"
+    );
+    assert_eq!(binding_called(input, bridge::INPUT_BINDING), Some((4, "body".into())));
     assert!(evaluation(Ok("not json".into())).is_err());
     assert_eq!(
         evaluation(Ok(r#"{"exceptionDetails":{"text":"bad expression"}}"#.into())),
@@ -363,6 +370,7 @@ fn browser_child() {
     script_stops_a_live_sequences_keys(parent, &native.environment(), dir.path());
     consumed_keys_stay_off_a_real_page(parent, &native.environment(), dir.path());
     the_script_reads_what_it_took_before_the_page_ran(parent, &native.environment(), dir.path());
+    the_script_reports_a_click_with_or_without_javascript(parent, &native.environment(), dir.path());
     invalid_specifications(parent, &native.environment(), dir.path());
     let mut browser_pid = 0;
     // SAFETY: reading the live web view's browser pid on its owning thread.
@@ -652,6 +660,88 @@ fn script_stops_a_live_sequences_keys(parent: isize, environment: &ICoreWebView2
     native.redeliver_key(&bridge::redelivery(&key("g", 0x47)));
     typed_input("g");
     assert_eq!(field(), "field:xg", "with no live sequence nothing is stopped");
+}
+
+/// A real click on a page reaches the host as the page script's input report, on a page that runs its own scripts
+/// and on one that does not (a page opened without `--js`). On the latter the host's word reaches the script too: a
+/// live sequence's key is stopped and reported.
+fn the_script_reports_a_click_with_or_without_javascript(
+    parent: isize,
+    environment: &ICoreWebView2Environment,
+    dir: &Path,
+) {
+    use super::super::bridge::{self, Message, StoppedKey};
+
+    for javascript in [true, false] {
+        let reports = Rc::new(RefCell::new(Vec::new()));
+        let mut spec = spec(parent, &dir.join(format!("click-{javascript}")), &reports);
+        spec.store.environment = Some(environment.clone());
+        spec.store.profile = format!("click-{javascript}");
+        spec.javascript = javascript;
+        spec.theme = None;
+        spec.scripts = vec![
+            bridge::GUARD_SCRIPT.to_owned(),
+            bridge::page_script(KEYS_NONCE, false, javascript),
+        ];
+        spec.trusted_document_script = None;
+        spec.text_channel = false;
+        spec.block_network = false;
+        spec.visible = true;
+        let native = Native::create(&spec).unwrap();
+        spec.text
+            .as_ref()
+            .unwrap()
+            .lock()
+            .unwrap()
+            .replace("<!doctype html><body style='height:100vh'><input autofocus></body>".into());
+        native.load_url(&scheme::text_address(uuid::Uuid::new_v4()));
+        take_report(&reports, |r| matches!(r, Report::Completed { success: true, .. }));
+        for kind in ["mousePressed", "mouseReleased"] {
+            native
+                .devtools_now(
+                    "Input.dispatchMouseEvent",
+                    &serde_json::json!({"type": kind, "x": 20, "y": 150, "button": "left", "clickCount": 1}),
+                )
+                .unwrap();
+        }
+        take_report(&reports, |r| {
+            matches!(r, Report::Message(raw)
+                if matches!(bridge::parse(raw, KEYS_NONCE), Some(Message::Input { click: true, .. })))
+        });
+        if javascript {
+            continue;
+        }
+        native
+            .devtools_now(
+                "Emulation.setFocusEmulationEnabled",
+                &serde_json::json!({"enabled": true}),
+            )
+            .unwrap();
+        native.post_json(&bridge::live_keys(KEYS_NONCE, &[0x47], 60_000, None));
+        let context = native.input.as_ref().and_then(|input| input.get()).unwrap();
+        // the host's word runs before this later call into the same context answers
+        native
+            .devtools_now(
+                "Runtime.evaluate",
+                &serde_json::json!({"expression": "0", "contextId": context}),
+            )
+            .unwrap();
+        let key = StoppedKey {
+            virtual_key: 0x47,
+            shift: false,
+            repeat: false,
+            key: "g".to_owned(),
+            code: "KeyG".to_owned(),
+            at: 0,
+        };
+        for event in bridge::redelivery(&key) {
+            cdp_key(&native, &event);
+        }
+        take_report(&reports, |r| {
+            matches!(r, Report::Message(raw)
+                if matches!(bridge::parse(raw, KEYS_NONCE), Some(Message::Key(key)) if key.virtual_key == 0x47))
+        });
+    }
 }
 
 /// A press and release as trusted CDP input, each finished before it returns: the script's word changes between them.
@@ -1282,9 +1372,14 @@ fn browser_failures(
     take_report(reports, |r| matches!(r, Report::ProcessFailed { browser: true }));
     assert!(
         native
-            .add_isolated_document_script("1")
+            .add_world_script("1", super::super::super::documents::WORLD)
+            .is_err()
+    );
+    assert!(
+        native
+            .wire_input_channel(&Rc::default(), &native.post)
             .unwrap_err()
-            .starts_with("the isolated document renderer was not added: ")
+            .starts_with("the page's input channel was not added: ")
     );
     assert!(
         native

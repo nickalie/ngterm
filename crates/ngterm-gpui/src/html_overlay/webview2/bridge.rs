@@ -24,15 +24,18 @@
 //! - on Windows, on a page with its JavaScript on, a `window.close()` called before the load ends waits for that end,
 //!   but no longer than a short limit (`close_after_load`).
 //!
-//! With the page's JavaScript off (`IsScriptEnabled`), `WebView2` still runs these scripts and nothing of the page's.
+//! With the page's JavaScript off (`IsScriptEnabled`), `WebView2` runs no document-created script in the page's world
+//! either, so these scripts run in CDP's named world [`INPUT_WORLD`] (`native`) and nothing of the page's runs: they post
+//! through CDP's binding [`INPUT_BINDING`] and hear the host through [`INPUT_RECEIVE`] there. The page cannot reach
+//! that world.
 //! The guard script ([`GUARD_SCRIPT`]), in every frame, keeps a page from what the WPE host refuses natively: file
 //! choosers and the File System Access pickers, and files pasted onto a page (dropped ones are refused natively,
 //! `native.rs`). `WebView2` offers no native refusal of a file chooser: no event before one opens (webview2-com
 //! 0.39.1's API has `SaveAsUIShowing`, the page's own Save As, and `PermissionRequested`'s `FILE_READ_WRITE`, which
-//! comes after a File System Access picker, not before), and no setting that turns them off. The guard runs in the
-//! page world to replace the APIs authored code calls; an isolated context would see no more of a page's events.
-//! Markdown and text pages alone use the separate CDP named-world renderer (`native::add_isolated_document_script`),
-//! with no bridge.
+//! comes after a File System Access picker, not before), and no setting that turns them off. On a page that runs its
+//! JavaScript, the guard runs in the page world to replace the APIs authored code calls. On a page with its JavaScript
+//! off, no authored code calls them, and its listeners in [`INPUT_WORLD`] see the same events. Markdown and text pages
+//! also use the separate CDP named-world renderer (`native::add_world_script`), with no bridge.
 //! The guard is defence in depth in the page's own world, not a boundary: it takes what it calls before any page
 //! script runs, but a page can still open a chooser through a realm it did not run in (a same-origin frame
 //! `WebView2` injects no script into, such as a fresh `about:blank` one, whose own `HTMLElement.prototype.click`
@@ -48,6 +51,16 @@ use serde_json::Value;
 /// How core's scripts reach the bridge's handler on `WebKit`; here the closure's own name for it.
 const WEBKIT_HANDLER: &str = "window.webkit.messageHandlers.ngterm";
 const HANDLER: &str = "ngtermHandler";
+
+/// The named world ngterm's scripts run in on a `WebView2` page with its JavaScript off (module docs).
+#[cfg(not(target_os = "macos"))]
+pub const INPUT_WORLD: &str = "ngterm-input";
+/// The binding the scripts in [`INPUT_WORLD`] post through; its first, empty post names the world's context.
+#[cfg(not(target_os = "macos"))]
+pub const INPUT_BINDING: &str = "ngtermInputBinding";
+/// The function in [`INPUT_WORLD`] that hands the host's message to the scripts' `message` listeners.
+#[cfg(not(target_os = "macos"))]
+pub const INPUT_RECEIVE: &str = "ngtermInputReceive";
 
 /// The script that reports the user's input and, on a themed page, carries the bridge (module docs), for the top
 /// frame only; `nonce` holds the page's independent post and reply credentials.
@@ -67,7 +80,7 @@ pub fn page_script(nonce: &str, themed: bool, javascript: bool) -> String {
   window.addEventListener('pointerdown', report(true), true);
   window.addEventListener('keydown', keydown, true);
 "#,
-        transport = transport(),
+        transport = transport(javascript),
         typed = typed(),
         keydown = keydown(),
     );
@@ -147,17 +160,24 @@ fn close_after_load() -> String {
 pub(super) const CLOSE_HOLD_MS: u32 = 2000;
 
 /// Host-specific transports are selected explicitly, so edits to the Windows setup cannot disable macOS.
-fn transport() -> &'static str {
+/// On Windows a page with its JavaScript off runs the scripts in [`INPUT_WORLD`], over its binding (module docs).
+fn transport(javascript: bool) -> String {
     #[cfg(not(target_os = "macos"))]
     {
-        r"if (window.top !== window || !window.chrome || !window.chrome.webview) return;
+        if javascript {
+            r"if (window.top !== window || !window.chrome || !window.chrome.webview) return;
   const webview = window.chrome.webview;
   const nativePost = webview.postMessage.bind(webview);
   const post = (body, kind) => nativePost(body);
   const listen = webview.addEventListener.bind(webview);"
+                .to_owned()
+        } else {
+            isolated_transport()
+        }
     }
     #[cfg(target_os = "macos")]
     {
+        let _ = javascript;
         r"if (window.top !== window || !window.ipc || !window.webkit.messageHandlers.ngtermBridge) return;
   const inputPost = window.ipc.postMessage.bind(window.ipc);
   const handler = window.webkit.messageHandlers.ngtermBridge;
@@ -173,7 +193,23 @@ fn transport() -> &'static str {
       ngterm: 'reply', n: responseNonce, id, error: String(error)
     }}));
   };"
+        .to_owned()
     }
+}
+
+/// The transport in [`INPUT_WORLD`]: posts go through [`INPUT_BINDING`], and [`INPUT_RECEIVE`] hands the host's
+/// messages to the listeners as `WebView2`'s web messages would.
+#[cfg(not(target_os = "macos"))]
+fn isolated_transport() -> String {
+    format!(
+        r"if (window.top !== window || typeof {INPUT_BINDING} !== 'function') return;
+  const nativePost = {INPUT_BINDING};
+  const post = (body, kind) => nativePost(body);
+  const listeners = [];
+  const listen = (kind, callback) => {{ listeners.push(callback); }};
+  globalThis.{INPUT_RECEIVE} = (data) => {{ for (const callback of listeners) callback({{data}}); }};
+  nativePost('');"
+    )
 }
 
 /// What a keydown's report adds on Windows: the key and when it went down, in the system clock's milliseconds since the
@@ -595,6 +631,21 @@ mod tests {
         assert!(script.contains("data.ngterm !== 'keys' || data.n !== responseNonce"));
         assert!(script.contains("if (!event.isTrusted || !stops(event))"));
         assert!(script.contains("window.addEventListener('keydown', keydown, true)"));
+    }
+
+    /// `WebView2` runs no page-world script on a page with its JavaScript off: there the scripts talk over their
+    /// world's binding, and elsewhere over the web message.
+    #[cfg(not(target_os = "macos"))]
+    #[test]
+    fn a_page_without_javascript_reports_through_its_world() {
+        for themed in [false, true] {
+            let isolated = page_script(&nonce(), themed, false);
+            assert!(isolated.contains(&format!("const nativePost = {INPUT_BINDING};")));
+            assert!(isolated.contains(&format!("globalThis.{INPUT_RECEIVE} = ")));
+            assert!(!isolated.contains("chrome.webview"));
+            let scripted = page_script(&nonce(), themed, true);
+            assert!(scripted.contains("window.chrome.webview") && !scripted.contains(INPUT_BINDING));
+        }
     }
 
     #[cfg(target_os = "macos")]

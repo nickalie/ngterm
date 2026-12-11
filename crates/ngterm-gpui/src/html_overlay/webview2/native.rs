@@ -48,6 +48,7 @@ use wry::{
 };
 
 use super::super::policy::GrantRoot;
+use super::bridge;
 use super::native_view::NativeView;
 use super::scheme;
 
@@ -222,6 +223,9 @@ pub struct Native {
     theme: Rc<RefCell<Option<String>>>,
     /// The renderer's execution context, from its binding's last report: where a call into its world runs.
     renderer: Rc<Cell<Option<i64>>>,
+    /// On a page with its JavaScript off, the context of ngterm's scripts in [`bridge::INPUT_WORLD`], from their
+    /// binding's last post: where the host's messages go. `None` while the page runs the scripts in its own world.
+    input: Option<Rc<Cell<Option<i64>>>>,
     post: Post,
     store: Store,
 }
@@ -235,6 +239,7 @@ impl Native {
             view,
             theme: Rc::default(),
             renderer: Rc::default(),
+            input: (!spec.javascript).then(Rc::default),
             post: Rc::clone(&spec.post),
             store: spec.store.clone(),
         };
@@ -258,30 +263,56 @@ impl Native {
             let theme = native.add_script_now(theme)?;
             native.theme.replace(Some(theme));
         }
-        for script in &spec.scripts {
-            native.add_script_now(script)?;
+        if let Some(input) = &native.input {
+            native.wire_input_channel(input, &spec.post)?;
+            for script in &spec.scripts {
+                native
+                    .add_world_script(script, bridge::INPUT_WORLD)
+                    .map_err(|error| format!("a page's script was not added: {error}"))?;
+            }
+        } else {
+            for script in &spec.scripts {
+                native.add_script_now(script)?;
+            }
         }
         if let Some(script) = &spec.trusted_document_script {
             if spec.text_channel {
                 native.wire_renderer_channel(&spec.post)?;
             }
-            native.add_isolated_document_script(script)?;
+            native
+                .add_world_script(script, super::super::documents::WORLD)
+                .map_err(|error| format!("the isolated document renderer was not added: {error}"))?;
         }
         Ok(native)
     }
 
-    /// CDP's named world isolates the trusted Markdown renderer from the document's global objects.
-    /// Registration finishes before any document load, and does not enable authored JavaScript. The page domain is
-    /// enabled first: without it the renderer side keeps the script but never runs it, so no world is created.
-    fn add_isolated_document_script(&self, script: &str) -> Result<(), String> {
-        self.devtools_now("Page.enable", &serde_json::json!({}))
-            .map_err(|error| format!("the isolated document renderer was not added: {error}"))?;
-        let parameters = serde_json::json!({
-            "source": script,
-            "worldName": super::super::documents::WORLD,
-        });
+    /// Adds `script` for later documents in CDP's named world `world`, which isolates it from the document's global
+    /// objects and runs it with authored JavaScript off too. Registration finishes before any document load. The page
+    /// domain is enabled first: without it the renderer side keeps the script but never runs it, so no world is
+    /// created.
+    fn add_world_script(&self, script: &str, world: &str) -> Result<(), String> {
+        self.devtools_now("Page.enable", &serde_json::json!({}))?;
+        let parameters = serde_json::json!({ "source": script, "worldName": world });
         self.devtools_now("Page.addScriptToEvaluateOnNewDocument", &parameters)
-            .map_err(|error| format!("the isolated document renderer was not added: {error}"))
+    }
+
+    /// The posts of ngterm's scripts in [`bridge::INPUT_WORLD`] on a page with its JavaScript off, which `WebView2`
+    /// runs in no page world (`bridge`): CDP's binding, added to that world alone, stands in for the web message. Each
+    /// post names the context the host's messages go to ([`NativeView::post_json`]); the first is empty and says only
+    /// that.
+    fn wire_input_channel(&self, input: &Rc<Cell<Option<i64>>>, post: &Post) -> Result<(), String> {
+        let (sent, input) = (Rc::clone(post), Rc::clone(input));
+        self.wire_binding(
+            bridge::INPUT_BINDING,
+            bridge::INPUT_WORLD,
+            Box::new(move |context, body| {
+                input.set(Some(context));
+                if !body.is_empty() {
+                    sent(Report::Message(body));
+                }
+            }),
+        )
+        .map_err(|error| format!("the page's input channel was not added: {error}"))
     }
 
     /// Runs CDP's `method` with `parameters` and waits until `WebView2` did (pumping the window's messages).
@@ -303,35 +334,42 @@ impl Native {
     /// there is `documents::renderer_channel`'s shim over it); each report names the context it came from, which the
     /// calls run in.
     fn wire_renderer_channel(&self, post: &Post) -> Result<(), String> {
-        let failed = |error: String| format!("the renderer's channel was not added: {error}");
-        self.devtools_now("Runtime.enable", &serde_json::json!({}))
-            .map_err(failed)?;
-        let binding = serde_json::json!({
-            "name": super::super::documents::RENDERER_BINDING,
-            "executionContextName": super::super::documents::WORLD,
-        });
-        self.devtools_now("Runtime.addBinding", &binding).map_err(failed)?;
+        let (sent, renderer) = (Rc::clone(post), Rc::clone(&self.renderer));
+        self.wire_binding(
+            super::super::documents::RENDERER_BINDING,
+            super::super::documents::WORLD,
+            Box::new(move |context, body| {
+                renderer.set(Some(context));
+                sent(Report::TextPage(body));
+            }),
+        )
+        .map_err(|error| format!("the renderer's channel was not added: {error}"))
+    }
+
+    /// Adds CDP's binding `name` to the contexts of world `world` alone; `called` gets each call's context and payload.
+    fn wire_binding(&self, name: &'static str, world: &str, called: Box<dyn Fn(i64, String)>) -> Result<(), String> {
+        self.devtools_now("Runtime.enable", &serde_json::json!({}))?;
+        let binding = serde_json::json!({ "name": name, "executionContextName": world });
+        self.devtools_now("Runtime.addBinding", &binding)?;
         let webview = self.webview();
         // SAFETY: a COM call on the web view's own thread.
         let receiver = unsafe { webview.GetDevToolsProtocolEventReceiver(&HSTRING::from("Runtime.bindingCalled")) }
-            .map_err(|error| failed(error.to_string()))?;
-        let (sent, renderer) = (Rc::clone(post), Rc::clone(&self.renderer));
+            .map_err(|error| error.to_string())?;
         let handler = DevToolsProtocolEventReceivedEventHandler::create(Box::new(move |_, args| {
             let Some(args) = args else { return Ok(()) };
             let event = string(|out| {
                 // SAFETY: the event's own arguments, read on its thread.
                 unsafe { args.ParameterObjectAsJson(out) }
             })?;
-            if let Some((context, body)) = binding_called(&event) {
-                renderer.set(Some(context));
-                sent(Report::TextPage(body));
+            if let Some((context, body)) = binding_called(&event, name) {
+                called(context, body);
             }
             Ok(())
         }));
         let mut token = 0i64;
         // SAFETY: a COM registration on the web view's own thread; the handler lives as long as the web view.
         unsafe { receiver.add_DevToolsProtocolEventReceived(&handler, &raw mut token) }
-            .map_err(|error| failed(error.to_string()))
+            .map_err(|error| error.to_string())
     }
 
     /// Adds `script` for later documents and waits until `WebView2` did (pumping the window's messages); its id.
@@ -482,9 +520,38 @@ impl NativeView for Native {
         let _ = self.view.reparent(parent);
     }
 
-    /// Posts `json` to the page as a web message.
+    /// Posts `json` to the page as a web message, or on a page with its JavaScript off hands it to ngterm's scripts in
+    /// their world ([`bridge::INPUT_RECEIVE`]); before their first post there is no context to hand it to.
     fn post_json(&self, json: &str) {
         let webview = self.webview();
+        if let Some(input) = &self.input {
+            let Some(context) = input.get() else {
+                tracing::debug!("a page's message came before its scripts ran");
+                return;
+            };
+            let parameters = serde_json::json!({
+                "expression": format!("{}({json})", bridge::INPUT_RECEIVE),
+                "contextId": context,
+            });
+            let handler = CallDevToolsProtocolMethodCompletedHandler::create(Box::new(|result, _| {
+                if let Err(err) = result {
+                    tracing::debug!(%err, "a page's message was not delivered");
+                }
+                Ok(())
+            }));
+            // SAFETY: a COM call on the web view's own thread; the handler answers once.
+            let called = unsafe {
+                webview.CallDevToolsProtocolMethod(
+                    &HSTRING::from("Runtime.evaluate"),
+                    &HSTRING::from(parameters.to_string()),
+                    &handler,
+                )
+            };
+            if let Err(err) = called {
+                tracing::debug!(%err, "a page's message was not delivered");
+            }
+            return;
+        }
         // SAFETY: a COM call on the web view's own thread.
         let posted = unsafe { webview.PostWebMessageAsJson(&HSTRING::from(json)) };
         if let Err(err) = posted {
@@ -601,10 +668,10 @@ fn string(read: impl FnOnce(*mut PWSTR) -> ComResult<()>) -> ComResult<String> {
     Ok(take_pwstr(value))
 }
 
-/// A `Runtime.bindingCalled` event of the renderer's binding: its context and its payload.
-fn binding_called(event: &str) -> Option<(i64, String)> {
+/// A `Runtime.bindingCalled` event of the binding `name`: its context and its payload.
+fn binding_called(event: &str, name: &str) -> Option<(i64, String)> {
     let event: serde_json::Value = serde_json::from_str(event).ok()?;
-    if event["name"] != super::super::documents::RENDERER_BINDING {
+    if event["name"] != name {
         return None;
     }
     Some((
@@ -1482,11 +1549,14 @@ mod tests {
             "executionContextId": 7,
         });
         assert_eq!(
-            binding_called(&event.to_string()),
+            binding_called(&event.to_string(), super::super::super::documents::RENDERER_BINDING),
             Some((7, r#"{"ready":true}"#.to_owned()))
         );
         assert_eq!(
-            binding_called(r#"{"name":"other","payload":"{}","executionContextId":7}"#),
+            binding_called(
+                r#"{"name":"other","payload":"{}","executionContextId":7}"#,
+                super::super::super::documents::RENDERER_BINDING
+            ),
             None
         );
         let value = r#"{"result":{"type":"object","value":{"matches":3,"current":1}}}"#;
