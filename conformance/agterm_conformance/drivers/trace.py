@@ -80,6 +80,7 @@ class Trace:
         self.reset_outcome = False
         self.released = False
         self.kept_attempts = False
+        self.attempt_path: Path | None = None
 
     def release(self) -> None:
         """Do not retain successful-test evidence through pytest's session-long item list."""
@@ -192,14 +193,14 @@ class Trace:
         """Keep a failed attempt that a rerun follows, before the next attempt resets the evidence."""
         if self.mode == 'off':
             return
-        directory = self.path / f'attempt-{attempt}'
         if not self.rerun_pending:
-            if not self._clear():
-                return
-            self.kept_attempts = True
-            self._dump(directory)
+            self.attempt_path = self.path / f'attempt-{attempt}' if self._clear() else None
+            if self.attempt_path is not None:
+                self.kept_attempts = True
+                self._dump(self.attempt_path)
             self.reset()
-        self._write(directory, 'failure.txt', lambda path: _append(path, f'{when}\n{failure}\n'))
+        if self.attempt_path is not None:
+            self._write(self.attempt_path, 'failure.txt', lambda path: _append(path, f'{when}\n{failure}\n'))
 
     def finish(self, failed: bool) -> None:
         if self.mode == 'off' or not self._clear():

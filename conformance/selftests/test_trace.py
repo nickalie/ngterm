@@ -255,6 +255,54 @@ def test_steady():
         assert len(steady) == 1 and not list(steady[0].glob('attempt-*'))
 
 
+def test_each_failed_attempt_keeps_its_own_trace_and_every_failed_phase(pytester):
+    pytester.makepyfile('''
+import pytest
+from agterm_conformance.drivers import trace
+count = 0
+@pytest.fixture
+def broken_once():
+    yield
+    assert count != 1, 'the first teardown fails'
+def test_retry(broken_once):
+    global count
+    count += 1
+    trace.event('socket', attempt=count)
+    assert count == 3, f'attempt {count} fails'
+''')
+    evidence = pytester.path / 'evidence'
+    result = pytester.runpytest('--reruns=2', '--trace-mode=always', '--trace-dir', str(evidence))
+    assert result.ret == 0 and result.parseoutcomes() == {'passed': 1, 'rerun': 3}
+    folder = next(evidence.iterdir())
+    assert json.loads((folder / 'socket.jsonl').read_text())['attempt'] == 3
+    for attempt in (1, 2):
+        kept = folder / f'attempt-{attempt}'
+        assert json.loads((kept / 'socket.jsonl').read_text())['attempt'] == attempt
+        assert f'attempt {attempt} fails' in (kept / 'failure.txt').read_text()
+    first = (folder / 'attempt-1' / 'failure.txt').read_text()
+    assert first.startswith('call\n') and '\nteardown\n' in first and 'the first teardown fails' in first
+    assert 'teardown' not in (folder / 'attempt-2' / 'failure.txt').read_text()
+
+
+def test_an_attempt_that_cannot_clear_the_trace_still_resets(tmp_path, monkeypatch):
+    record = trace.Trace('rerun', tmp_path / 'traces', 'on-failure')
+    record.path.mkdir(parents=True)
+    record.record('socket', {'attempt': 1})
+    record.errors.append('attempt 1')
+    record.frozen = True
+    monkeypatch.setattr(trace.shutil, 'rmtree', lambda path: (_ for _ in ()).throw(OSError('busy')))
+    record.keep_attempt(1, 'call', 'the first attempt fails')
+    record.keep_attempt(1, 'teardown', 'the first teardown fails')
+    assert record.rerun_pending and record.reset_outcome and not record.frozen
+    assert record.logs['socket'] == [] and record.errors == []
+    assert not list(record.path.iterdir())
+    monkeypatch.undo()
+    record.record('socket', {'attempt': 2})
+    record.finish(True)
+    assert json.loads((record.path / 'socket.jsonl').read_text())['attempt'] == 2
+    assert not list(record.path.glob('attempt-*'))
+
+
 @pytest.mark.parametrize('phase,outcomes', [('call', {'xfailed': 1}), ('setup', {'errors': 1})])
 def test_an_upstream_bug_failure_keeps_its_trace(pytester, phase, outcomes):
     bin_path = pytester.path / 'agterm'
