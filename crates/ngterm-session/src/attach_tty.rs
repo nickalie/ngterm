@@ -142,7 +142,7 @@ impl Tty {
     /// # Errors
     ///
     /// A thread or the signal watch could not be started.
-    pub fn start_threads<E: From<TtyEvent> + Send + 'static>(&self, events: &Sender<E>) -> io::Result<()> {
+    pub(crate) fn start_threads<E: From<TtyEvent> + Send + 'static>(&self, events: &Sender<E>) -> io::Result<()> {
         self.output.start()?;
         sys::start_threads(self.raw.as_ref(), events)
     }

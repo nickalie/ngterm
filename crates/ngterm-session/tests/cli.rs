@@ -1110,6 +1110,25 @@ fn the_detach_key_goes_ahead_of_a_full_output_queue() -> TestResult {
     Ok(())
 }
 
+/// A lone escape typed on a terminal that stopped reading while the session's output does not stop: its quiet ends
+/// while the output queue is full, so the detach key typed after it still detaches.
+#[cfg(unix)]
+#[test]
+fn a_held_escape_is_given_up_ahead_of_a_full_output_queue() -> TestResult {
+    let namespace = Namespace::new()?;
+    let mut client = attach_flooded(&namespace)?;
+    client.press(b"\x1b")?;
+    std::thread::sleep(Duration::from_millis(500));
+    client.press(b"\x1c")?;
+    let status = client
+        .exit_within(ngterm_session::attach_tty::CLOSE_BUDGET + Duration::from_secs(3))?
+        .ok_or("the escape stayed held, and the detach key went to the session with it")?;
+    assert_eq!(status.code(), Some(0), "{status}");
+    assert!(client.line_mode()?, "the client left the terminal in raw mode");
+    assert_eq!(namespace.session_names(), ["endless"]);
+    Ok(())
+}
+
 /// Keys typed on a terminal that stopped reading while the session's output does not stop: each goes ahead of the
 /// output, yet lets no more output into the queue, so the client's memory does not grow with the keys.
 #[cfg(target_os = "linux")]

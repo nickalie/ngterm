@@ -5,7 +5,7 @@
 //! from threads of their own, and it alone queues the outer terminal's output and writes to the server; the output's
 //! own thread writes it to the terminal (`crate::attach_tty::output`), and a termination signal leaves the terminal from
 //! its own watcher (`crate::attach_tty`). Before it takes the next event, the loop waits for room in the output queue
-//! and takes the outer terminal's events meanwhile ([`Output::room`]), so the detach key detaches whatever the terminal
+//! and takes the outer terminal's events and does what is due meanwhile ([`Output::room`]), so the detach key detaches whatever the terminal
 //! did not take, and the keys let no more output into the queue. Before it attaches, the loop
 //! gives the outer terminal's probe up to [`PROBE_WAIT`] to be answered, so the attach carries its facts; what the user
 //! typed meanwhile follows the attach. A viewer's bridge paste waits for the connection's snapshot, since the server
@@ -676,18 +676,17 @@ impl<'a> Loop<'a> {
         if self.ending.over(Instant::now()) {
             return Err(self.ending.outcome());
         }
-        self.tty_due()?;
-        while !self.tty.output().room() {
+        loop {
             self.tty_due()?;
+            if self.tty.output().room(self.due_at()) {
+                break;
+            }
+            self.due(Instant::now())?;
         }
-        let deadline = [
-            self.relay.next_deadline(),
-            self.keys.quiet(&self.relay),
-            self.tty.output().writes_end(),
-        ]
-        .into_iter()
-        .flatten()
-        .min();
+        let deadline = [self.due_at(), self.tty.output().writes_end()]
+            .into_iter()
+            .flatten()
+            .min();
         let event = match deadline {
             Some(deadline) => match self
                 .events
@@ -703,6 +702,14 @@ impl<'a> Loop<'a> {
             self.handle(event)?;
         }
         self.due(Instant::now())
+    }
+
+    /// When the next of what [`Loop::due`] does is due.
+    fn due_at(&self) -> Option<Instant> {
+        [self.relay.next_deadline(), self.keys.quiet(&self.relay)]
+            .into_iter()
+            .flatten()
+            .min()
     }
 
     /// What is due at `now` ([`due`]).

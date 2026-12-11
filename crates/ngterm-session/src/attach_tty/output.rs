@@ -7,8 +7,8 @@
 //! is set ([`Output::end_by`]: at the exit the stream's reader reads, when the session is found gone, or when the client leaves the terminal after a detach or
 //! a lost connection, [`super::Tty::leave`]) that wait stops [`RESET_SHARE`] before the close deadline
 //! ([`Output::writes_end`]), and what the terminal did not take by then is cut ([`Output::cut`]). The wait also stops,
-//! with nothing more queued, while an event of the outer terminal waits for the loop ([`Output::ahead`]), which takes
-//! those events before it asks again: the detach key goes ahead of the output, as in zmx, whose loop reads the input
+//! with nothing more queued, while an event of the outer terminal waits for the loop ([`Output::ahead`]) or once the
+//! loop has something due, which the loop does before it asks again: the detach key goes ahead of the output, as in zmx, whose loop reads the input
 //! whatever its output holds.
 
 use std::io;
@@ -19,7 +19,7 @@ use std::time::Instant;
 
 use super::{RESET_SHARE, TtyEvent};
 
-/// The bytes queued past which a write waits for the terminal.
+/// The bytes queued past which [`Output::room`] waits for the terminal.
 pub const QUEUE_LIMIT: usize = 64 * 1024;
 
 /// The most one write to the terminal takes, so a cut leaves at most this much in flight.
@@ -164,20 +164,21 @@ impl Output {
     }
 
     /// Waits while more than [`QUEUE_LIMIT`] bytes are queued, up to [`Output::writes_end`] once there is one; `false`
-    /// when an event of the outer terminal waits for the loop ([`Output::ahead`]) and the queue is still full, so the
-    /// loop takes the event and asks again before it writes more.
+    /// when the queue is still full but an event of the outer terminal waits for the loop ([`Output::ahead`]) or
+    /// `until` passed, so the loop does what is due and asks again before it writes more.
     #[must_use]
-    pub fn room(&self) -> bool {
+    pub fn room(&self, until: Option<Instant>) -> bool {
         let mut state = self.shared.lock();
         while state.queued.len() > QUEUE_LIMIT && !state.cut && state.failed.is_none() {
             if state.events_due > 0 {
                 return false;
             }
-            let end = state.writes_end();
-            let (next, passed) = self.shared.wait(state, end);
+            let writes_end = state.writes_end();
+            let deadline = [writes_end, until].into_iter().flatten().min();
+            let (next, passed) = self.shared.wait(state, deadline);
             state = next;
             if passed {
-                break;
+                return deadline == writes_end;
             }
         }
         true
@@ -256,7 +257,7 @@ impl Output {
         self.shared.lock().end
     }
 
-    /// When the writes stop waiting for the terminal, once a close deadline is set: [`RESET_SHARE`] before it, which is
+    /// When [`Output::room`] stops waiting for the terminal, once a close deadline is set: [`RESET_SHARE`] before it, which is
     /// left to the reset.
     #[must_use]
     pub fn writes_end(&self) -> Option<Instant> {
@@ -380,7 +381,7 @@ mod tests {
         let writing = output.clone();
         thread::spawn(move || {
             writing.write(&vec![b'x'; QUEUE_LIMIT + CHUNK * 2]).unwrap();
-            let _ = done.send(writing.room());
+            let _ = done.send(writing.room(None));
         });
         assert!(
             finished.recv_timeout(Duration::from_millis(200)).is_err(),
@@ -406,7 +407,7 @@ mod tests {
         let asking = output.clone();
         thread::spawn(move || {
             while step.recv().is_ok() {
-                let _ = done.send(asking.room());
+                let _ = done.send(asking.room(None));
             }
         });
         next.send(()).unwrap();
@@ -434,6 +435,21 @@ mod tests {
         assert!(!finished.recv_timeout(Duration::from_secs(10)).unwrap());
         assert_eq!(events.next(), Some(TtyEvent::Resize));
         assert!(written.lock().unwrap().is_empty());
+        drop(open);
+    }
+
+    #[test]
+    fn a_full_queue_waits_only_until_what_the_loop_has_due() {
+        let (output, open, _written) = gated();
+        output.write(&vec![b'x'; QUEUE_LIMIT * 2]).unwrap();
+        let until = Instant::now() + Duration::from_millis(100);
+        assert!(!output.room(Some(until)), "the wait ended as if the queue had room");
+        assert!(Instant::now() >= until, "the wait ended before what the loop has due");
+        output.end_by(Instant::now() + RESET_SHARE);
+        assert!(
+            output.room(Some(Instant::now() + Duration::from_secs(10))),
+            "the wait past the writes' end held the loop back"
+        );
         drop(open);
     }
 
@@ -465,7 +481,7 @@ mod tests {
         let writing = output.clone();
         thread::spawn(move || {
             writing.write(&vec![b'x'; QUEUE_LIMIT * 2]).unwrap();
-            let _ = done.send((writing.room(), Instant::now()));
+            let _ = done.send((writing.room(None), Instant::now()));
         });
         thread::sleep(Duration::from_millis(100));
         let deadline = Instant::now() + Duration::from_millis(300);
@@ -560,7 +576,7 @@ mod tests {
         let writing = output.clone();
         let waiter = thread::spawn(move || {
             writing.write(&vec![b'x'; QUEUE_LIMIT * 2]).unwrap();
-            assert!(writing.room());
+            assert!(writing.room(None));
             writing.write(b"more")
         });
         thread::sleep(Duration::from_millis(50));
