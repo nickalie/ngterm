@@ -1103,6 +1103,52 @@ fn the_detach_key_goes_ahead_of_a_full_output_queue() -> TestResult {
     Ok(())
 }
 
+/// Keys typed on a terminal that stopped reading while the session's output does not stop: each goes ahead of the
+/// output, yet the output queue still holds the stream back, so the client's memory does not grow with the keys.
+#[cfg(target_os = "linux")]
+#[test]
+fn keys_ahead_of_a_full_output_queue_keep_the_output_held_back() -> TestResult {
+    let namespace = Namespace::new()?;
+    let marks = tempfile::tempdir()?;
+    let (go, started) = (marks.path().join("go"), marks.path().join("started"));
+    let program = format!(
+        "while [ ! -e '{go}' ]; do sleep 0.05; done; : > '{started}'; exec yes",
+        go = go.display(),
+        started = started.display(),
+    );
+    let mut client = namespace.attach_unread(&["endless", "/bin/sh", "-c", &program])?;
+    client.wait_raw();
+    std::fs::write(&go, "")?;
+    support::wait_for("the output", || started.exists(), |started| *started);
+    // the client's output queue and its budget are full by now
+    std::thread::sleep(Duration::from_millis(500));
+    let resident = || -> TestResult<u64> {
+        let status = std::fs::read_to_string(format!("/proc/{}/status", client.child.id()))?;
+        let kib = status
+            .lines()
+            .find_map(|line| line.strip_prefix("VmRSS:"))
+            .and_then(|value| value.trim().trim_end_matches("kB").trim().parse().ok())
+            .ok_or("no VmRSS")?;
+        Ok(kib)
+    };
+    let before = resident()?;
+    for _ in 0..8 {
+        client.press(b"a")?;
+        std::thread::sleep(Duration::from_millis(700));
+    }
+    let grown = resident()?.saturating_sub(before);
+    assert!(
+        grown < 16 * 1024,
+        "the client's memory grew by {grown} KiB with 8 keys: each let the output past its budget"
+    );
+    client.press(b"\x1c")?;
+    let status = client
+        .exit_within(ngterm_session::attach_tty::CLOSE_BUDGET + Duration::from_secs(3))?
+        .ok_or("the detach key waited behind the output")?;
+    assert_eq!(status.code(), Some(0), "{status}");
+    Ok(())
+}
+
 /// A client stopped while its session ends and its server stops, then resumed on a terminal that still reads nothing:
 /// the output it still holds does not keep it from the reattach that fails, and it leaves the terminal by a deadline.
 #[cfg(unix)]

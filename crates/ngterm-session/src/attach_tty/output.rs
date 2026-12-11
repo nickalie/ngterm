@@ -7,15 +7,16 @@
 //! the stream's reader reads, when the session is found gone, or when the client leaves the terminal after a detach or
 //! a lost connection, [`super::Tty::leave`]) that wait stops [`RESET_SHARE`] before the close deadline
 //! ([`Output::writes_end`]), and what the terminal did not take by then is cut ([`Output::cut`]). The wait also stops
-//! while an event of the outer terminal waits for the loop ([`Output::event_due`]): the detach key goes ahead of the
-//! output, as in zmx, whose loop reads the input whatever its output holds.
+//! while an event of the outer terminal waits for the loop ([`Output::ahead`]), which takes those events before the next
+//! output: the detach key goes ahead of the output, as in zmx, whose loop reads the input whatever its output holds.
 
 use std::io;
+use std::sync::mpsc::{self, Receiver};
 use std::sync::{Arc, Condvar, Mutex, MutexGuard, PoisonError};
 use std::thread;
 use std::time::Instant;
 
-use super::RESET_SHARE;
+use super::{RESET_SHARE, TtyEvent};
 
 /// The bytes queued past which a write waits for the terminal.
 pub const QUEUE_LIMIT: usize = 64 * 1024;
@@ -145,7 +146,8 @@ impl Output {
     }
 
     /// Queues `bytes`, then waits while more than [`QUEUE_LIMIT`] bytes are queued, up to [`Output::writes_end`] once
-    /// there is one, and not while an event of the outer terminal is due ([`Output::event_due`]); dropped after a cut.
+    /// there is one, and not while an event of the outer terminal waits for the loop ([`Output::ahead`]); dropped after a
+    /// cut.
     ///
     /// # Errors
     ///
@@ -171,17 +173,31 @@ impl Output {
         state.error().map_or(Ok(()), Err)
     }
 
-    /// An event of the outer terminal waits for the loop: a write waiting on a full queue returns, and later writes do
-    /// not wait, until the loop took it ([`Output::event_taken`]).
-    pub fn event_due(&self) {
-        self.shared.lock().events_due += 1;
-        self.shared.changed.notify_all();
-    }
-
-    /// The loop took an event of the outer terminal ([`Output::event_due`]).
-    pub fn event_taken(&self) {
-        let mut state = self.shared.lock();
-        state.events_due = state.events_due.saturating_sub(1);
+    /// Passes each of `events` to the returned queue on a thread of its own, then tells `wake` (`false`: nobody waits
+    /// any more). From each event's arrival until the loop takes it ([`TtyEvents::next`]) a write that waits on a full
+    /// queue returns and the next writes do not wait, so the loop gets to the event whatever the terminal did not take.
+    ///
+    /// # Errors
+    ///
+    /// The thread could not be started.
+    pub fn ahead(&self, events: Receiver<TtyEvent>, wake: impl Fn() -> bool + Send + 'static) -> io::Result<TtyEvents> {
+        let (due, queue) = mpsc::channel();
+        let shared = Arc::clone(&self.shared);
+        thread::Builder::new()
+            .name("attach-tty-events".to_owned())
+            .spawn(move || {
+                for event in events {
+                    shared.lock().events_due += 1;
+                    shared.changed.notify_all();
+                    if due.send(event).is_err() || !wake() {
+                        return;
+                    }
+                }
+            })?;
+        Ok(TtyEvents {
+            queue,
+            shared: Arc::clone(&self.shared),
+        })
     }
 
     /// Tells `notify` of the writer's failure when it fails, or at once if it failed already: a write is queued, so its
@@ -245,6 +261,29 @@ impl Output {
             }
         }
         true
+    }
+}
+
+/// The outer terminal's events in order, ahead of the output ([`Output::ahead`]).
+pub struct TtyEvents {
+    queue: Receiver<TtyEvent>,
+    shared: Arc<Shared>,
+}
+
+impl std::fmt::Debug for TtyEvents {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("TtyEvents").finish_non_exhaustive()
+    }
+}
+
+impl TtyEvents {
+    /// The next event that came, if one did; a full queue holds the writes back again once none waits.
+    #[must_use]
+    pub fn next(&self) -> Option<TtyEvent> {
+        let event = self.queue.try_recv().ok()?;
+        let mut state = self.shared.lock();
+        state.events_due = state.events_due.saturating_sub(1);
+        Some(event)
     }
 }
 
@@ -341,33 +380,62 @@ mod tests {
     }
 
     #[test]
-    fn an_event_of_the_terminal_ends_the_wait_of_a_full_queue_until_it_is_taken() {
+    fn an_event_of_the_terminal_goes_ahead_of_a_full_queue_until_the_loop_takes_it() {
         let (output, open, _written) = gated();
+        let (send, events) = mpsc::channel();
+        let (woken, wakes) = mpsc::channel();
+        let events = output.ahead(events, move || woken.send(()).is_ok()).unwrap();
+        assert_eq!(format!("{events:?}"), "TtyEvents { .. }");
         let (done, finished) = mpsc::channel();
         let (next, step) = mpsc::channel::<()>();
         let writing = output.clone();
         thread::spawn(move || {
             let _ = writing.write(&vec![b'x'; QUEUE_LIMIT * 2]);
             let _ = done.send(());
-            let _ = writing.write(b"while the event is due");
+            let _ = writing.write(b"while the event waits");
             let _ = done.send(());
             let _ = step.recv();
-            let _ = writing.write(b"after it was taken");
+            let _ = writing.write(b"after the loop took it");
             let _ = done.send(());
         });
         assert!(finished.recv_timeout(Duration::from_millis(200)).is_err());
-        output.event_due();
+        assert_eq!(events.next(), None);
+        send.send(TtyEvent::Input(b"\x1c".to_vec())).unwrap();
+        wakes.recv_timeout(Duration::from_secs(10)).unwrap();
         finished.recv_timeout(Duration::from_secs(10)).unwrap();
         finished.recv_timeout(Duration::from_secs(10)).unwrap();
-        output.event_taken();
+        assert_eq!(events.next(), Some(TtyEvent::Input(b"\x1c".to_vec())));
+        assert_eq!(events.next(), None);
         next.send(()).unwrap();
         assert!(
             finished.recv_timeout(Duration::from_millis(200)).is_err(),
-            "a full queue no longer held the writes back once the event was taken"
+            "a full queue no longer held the writes back once the loop took the event"
         );
-        output.event_due();
+        send.send(TtyEvent::Resize).unwrap();
         finished.recv_timeout(Duration::from_secs(10)).unwrap();
+        assert_eq!(events.next(), Some(TtyEvent::Resize));
         drop(open);
+    }
+
+    /// Sends events to `events` until the thread that reads them ([`Output::ahead`]) ended.
+    fn until_closed(events: &mpsc::Sender<TtyEvent>) {
+        let deadline = Instant::now() + Duration::from_secs(10);
+        while events.send(TtyEvent::Resize).is_ok() {
+            assert!(Instant::now() < deadline, "the forwarder still reads the events");
+            thread::sleep(Duration::from_millis(10));
+        }
+    }
+
+    #[test]
+    fn the_events_stop_once_nobody_waits_for_them() {
+        let output = Output::new(|_| Ok(()));
+        let (send, events) = mpsc::channel();
+        let unheard = output.ahead(events, || false).unwrap();
+        until_closed(&send);
+        assert_eq!(unheard.next(), Some(TtyEvent::Resize));
+        let (send, events) = mpsc::channel();
+        drop(output.ahead(events, || true).unwrap());
+        until_closed(&send);
     }
 
     #[test]

@@ -32,7 +32,7 @@
 //! `SIGWINCH` wakes a watcher thread instead of setting a flag a render loop polls.
 
 use std::io;
-use std::sync::mpsc::Sender;
+use std::sync::mpsc::{self, Sender};
 use std::time::{Duration, Instant};
 
 use crate::protocol::GridSize;
@@ -43,7 +43,7 @@ pub mod input;
 pub mod output;
 pub mod owner;
 
-pub use output::Output;
+pub use output::{Output, TtyEvents};
 
 #[cfg(unix)]
 mod unix;
@@ -145,6 +145,19 @@ impl Tty {
     pub fn start_threads<E: From<TtyEvent> + Send + 'static>(&self, events: &Sender<E>) -> io::Result<()> {
         self.output.start()?;
         sys::start_threads(self.raw.as_ref(), events)
+    }
+
+    /// [`Tty::start_threads`], with the outer terminal's events ahead of the output ([`Output::ahead`]): `wake` is told
+    /// of each.
+    ///
+    /// # Errors
+    ///
+    /// A thread or the signal watch could not be started.
+    pub fn start_events(&self, wake: impl Fn() -> bool + Send + 'static) -> io::Result<TtyEvents> {
+        let (sender, events) = mpsc::channel();
+        let ahead = self.output.ahead(events, wake)?;
+        self.start_threads(&sender)?;
+        Ok(ahead)
     }
 
     /// From now on a termination signal leaves the terminal with `reset` before it ends the process (module docs);

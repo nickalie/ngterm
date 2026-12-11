@@ -4,8 +4,9 @@
 //! One loop owns everything: the outer terminal's input and size changes and the server's stream come to it as events
 //! from threads of their own, and it alone queues the outer terminal's output and writes to the server; the output's
 //! own thread writes it to the terminal (`crate::attach_tty::output`), and a termination signal leaves the terminal from
-//! its own watcher (`crate::attach_tty`). An event of the outer terminal goes ahead of a full output queue
-//! ([`forward_tty_events`]), so the detach key detaches whatever the terminal did not take. Before it attaches, the loop
+//! its own watcher (`crate::attach_tty`). The loop takes the outer terminal's events before the next event of the
+//! server, and a full output queue does not hold it back while one waits ([`Output::ahead`]), so the detach key detaches
+//! whatever the terminal did not take. Before it attaches, the loop
 //! gives the outer terminal's probe up to [`PROBE_WAIT`] to be answered, so the attach carries its facts; what the user
 //! typed meanwhile follows the attach. A viewer's bridge paste waits for the connection's snapshot, since the server
 //! takes a paste only in the snapshot's epoch; the keys typed after a waiting paste wait behind it. The server's output
@@ -44,7 +45,7 @@ use ngterm_core::live::shell_integration::{
 use super::{Contract, EXIT_OK, default_argv, process_environment, same_variable, variable};
 use crate::attach_tty::input::{Held, InputParser, Token};
 use crate::attach_tty::owner::{Effects, Outgoing, Relay};
-use crate::attach_tty::{CLOSE_BUDGET, Output, Tty, TtyEvent};
+use crate::attach_tty::{CLOSE_BUDGET, Output, Tty, TtyEvent, TtyEvents};
 use crate::client::{AttachEvent, AttachReader, AttachWriter, Attachment, Client, ClientError};
 use crate::protocol::{
     AttachRefusal, AttachRequest, ClipboardPaste, ExitStatus, FramingError, LeadRole, Managed, SessionSpec,
@@ -434,7 +435,8 @@ impl Ending {
 
 /// What the loop is told.
 enum Event {
-    Tty(TtyEvent),
+    /// An event of the outer terminal waits in [`Loop::tty_events`].
+    TtyDue,
     /// Writing to the outer terminal failed.
     OutputFailed(std::io::Error),
     /// The server's stream of connection `connection`, and the output bytes the event carries.
@@ -537,6 +539,8 @@ struct Loop<'a> {
     keys: Keys,
     sender: Sender<Event>,
     events: Receiver<Event>,
+    /// The outer terminal's events, once its threads run; the loop takes them first.
+    tty_events: Option<TtyEvents>,
     budget: Arc<Budget>,
     ending: Arc<Ending>,
     writer: Option<AttachWriter>,
@@ -571,6 +575,7 @@ impl<'a> Loop<'a> {
             session,
             sender,
             events,
+            tty_events: None,
             budget: Arc::new(Budget::default()),
             ending,
             writer: None,
@@ -586,10 +591,10 @@ impl<'a> Loop<'a> {
         self.tty.output().on_failure(move |error| {
             let _ = failed.send(Event::OutputFailed(error));
         });
-        let started = forward_tty_events(self.tty.output(), &self.sender)
-            .and_then(|tty_events| self.tty.start_threads(&tty_events));
-        if let Err(error) = started {
-            return Outcome::failed(format!("could not read the terminal: {error}"));
+        let wake = self.sender.clone();
+        match self.tty.start_events(move || wake.send(Event::TtyDue).is_ok()) {
+            Ok(tty_events) => self.tty_events = Some(tty_events),
+            Err(error) => return Outcome::failed(format!("could not read the terminal: {error}")),
         }
         let mut fx = Effects::default();
         self.relay.start(self.tty.is_terminal(), Instant::now(), &mut fx);
@@ -671,6 +676,7 @@ impl<'a> Loop<'a> {
         if self.ending.over(Instant::now()) {
             return Err(self.ending.outcome());
         }
+        self.tty_due()?;
         let deadline = [
             self.relay.next_deadline(),
             self.keys.quiet(&self.relay),
@@ -706,11 +712,7 @@ impl<'a> Loop<'a> {
 
     fn handle(&mut self, event: Event) -> Result<(), Outcome> {
         match event {
-            Event::Tty(event) => {
-                let handled = self.tty_event(event);
-                self.tty.output().event_taken();
-                handled
-            }
+            Event::TtyDue => self.tty_due(),
             Event::OutputFailed(error) => Err(self.output_failed(&error)),
             Event::Server {
                 connection,
@@ -729,6 +731,14 @@ impl<'a> Loop<'a> {
                 result
             }
         }
+    }
+
+    /// The outer terminal's events that came.
+    fn tty_due(&mut self) -> Result<(), Outcome> {
+        while let Some(event) = self.tty_events.as_ref().and_then(TtyEvents::next) {
+            self.tty_event(event)?;
+        }
+        Ok(())
     }
 
     fn tty_event(&mut self, event: TtyEvent) -> Result<(), Outcome> {
@@ -1002,30 +1012,6 @@ impl Keys {
 fn due(relay: &mut Relay, keys: &mut Keys, now: Instant, fx: &mut Effects) -> Vec<Token> {
     relay.tick(now, fx);
     keys.due(now, relay)
-}
-
-/// A sender of the outer terminal's events that passes each to `events` on a thread of its own, marked due on `output`
-/// first: a write that waits on a full output queue returns, so the loop reads the detach key whatever the terminal
-/// did not take ([`Output::event_due`]).
-///
-/// # Errors
-///
-/// The thread could not be started.
-fn forward_tty_events(output: &Output, events: &Sender<Event>) -> std::io::Result<Sender<TtyEvent>> {
-    let (sender, tty_events) = mpsc::channel();
-    let (output, events) = (output.clone(), events.clone());
-    thread::Builder::new()
-        .name("attach-tty-events".to_owned())
-        .spawn(move || {
-            for event in tty_events {
-                output.event_due();
-                if events.send(Event::Tty(event)).is_err() {
-                    output.event_taken();
-                    return;
-                }
-            }
-        })
-        .map(|_| sender)
 }
 
 /// What a connection's reader shares with the loop ([`spawn_reader`]).
