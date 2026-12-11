@@ -8,9 +8,12 @@ upstream's `targetFrame`: the panel size of its screen's visible frame (the menu
 it, and the whole visible frame while zoomed. A full screen Space hides the Dock, so over a full screen window the
 visible frame is the screen below the menu bar."""
 
+import json
 import math
 import re
+import subprocess
 import sys
+import time
 
 import pytest
 from agterm_conformance.match import assert_ok
@@ -28,6 +31,23 @@ DEFAULT_MAX_SIZE = (1100.0, 700.0)
 ORIGIN_SLACK = 1.0
 # the float error of the share, so that a whole size stays whole
 EPSILON = 1e-6
+# The screens and their visible frames, read by a process of its own. This process never uses AppKit: its first AppKit
+# call checks Python.app in with LaunchServices as a foreground app, and macOS then activates it and takes the keyboard
+# from the app under test; and with no event loop to refresh it, its NSScreen keeps the Dock of that moment. The
+# reader declares itself background-only before it connects, so macOS never activates it and the Dock shows no icon.
+SCREENS = """
+import json
+import AppKit
+AppKit.NSBundle.mainBundle().infoDictionary()["LSBackgroundOnly"] = "1"
+AppKit.NSApplication.sharedApplication().setActivationPolicy_(AppKit.NSApplicationActivationPolicyProhibited)
+rect = lambda r: [r.origin.x, r.origin.y, r.size.width, r.size.height]
+print(json.dumps([[rect(screen.frame()), rect(screen.visibleFrame())] for screen in AppKit.NSScreen.screens()]))
+"""
+# The Dock resizes for a few moments after an app launches; a visible frame read this far apart twice is settled.
+SETTLE_GAP = 0.5
+# An app that reads the screens while the Dock resizes for its launch keeps that visible frame for some seconds, and
+# frames a panel shown then in it: such a panel is shown again.
+SHOW_ATTEMPTS = 3
 
 
 def _holds_quick(ui, handle, depth=0):
@@ -47,28 +67,42 @@ def _frame(ui, window):
     return float(origin.x), float(origin.y), float(size.width), float(size.height)
 
 
+def _screens():
+    """Each screen's frame and visible frame, now, as `_frame` gives them."""
+    read = subprocess.run([sys.executable, "-c", SCREENS], capture_output=True, text=True, timeout=30)
+    assert read.returncode == 0, f"reading the screens failed: {read.stderr}"
+    screens = json.loads(read.stdout)
+    primary_height = screens[0][0][3]
+    return [tuple(_flipped(rect, primary_height) for rect in screen) for screen in screens]
+
+
 def _flipped(rect, primary_height):
     """An AppKit rect (bottom-left origin) as x, y from the primary screen's top left, width, height."""
-    return (
-        float(rect.origin.x),
-        float(primary_height - rect.origin.y - rect.size.height),
-        float(rect.size.width),
-        float(rect.size.height),
-    )
+    x, y, width, height = (float(value) for value in rect)
+    return x, primary_height - y - height, width, height
+
+
+def _dock_settled():
+    """The visible frames read `SETTLE_GAP` apart are the same: the Dock is done resizing for the app's launch, so
+    the panel shown next is framed in the visible frame that stays."""
+    seen = [_screens()]
+
+    def settled():
+        time.sleep(SETTLE_GAP)
+        seen.append(_screens())
+        assert seen[-1] == seen[-2], f"the screens moved from {seen[-2]} to {seen[-1]}"
+        return True
+
+    settled.__qualname__ = "the visible frames settled"
+    wait_until(settled)
 
 
 def _visible_frame(frame, full_screen=False):
     """The visible frame of the screen that holds the center of `frame`, as `_frame` gives it. In a full screen Space
-    it is the screen below the menu bar: AppKit in this process still gives the desktop's, with the Dock."""
-    import AppKit
-
-    screens = AppKit.NSScreen.screens()
-    primary_height = screens[0].frame().size.height
+    it is the screen below the menu bar: AppKit outside that Space still gives the desktop's, with the Dock."""
     x, y = frame[0] + frame[2] / 2, frame[1] + frame[3] / 2
-    for screen in screens:
-        left, top, width, height = _flipped(screen.frame(), primary_height)
+    for (left, top, width, height), visible in _screens():
         if left <= x < left + width and top <= y < top + height:
-            visible = _flipped(screen.visibleFrame(), primary_height)
             return (left, visible[1], width, top + height - visible[1]) if full_screen else visible
     raise AssertionError(f"no screen holds the panel's frame {frame}")
 
@@ -146,8 +180,38 @@ def _borderless(ui, pid, what, check):
     return wait_until(panel)
 
 
+def _keyed(ui):
+    """The panel is the app's focused window: the keys typed next go to it."""
+
+    def keyed():
+        window = ui.attribute(ui.app, "AXFocusedWindow")
+        assert window is not None and _holds_quick(ui, window), "the focused window is not the quick terminal's"
+        return True
+
+    keyed.__qualname__ = "the quick terminal's panel focused"
+    wait_until(keyed)
+
+
+def _show(ctl, ui, pid, what):
+    """Shows the panel with the in-app chord once the Dock is settled; returns its frame, as `_frame` gives it."""
+    for attempt in range(SHOW_ATTEMPTS):
+        _dock_settled()
+        ui.press("ctrl+`")
+        ctl.wait_tree(lambda tree: tree["tree"]["quickVisible"] is True)
+        try:
+            return _borderless(ui, pid, what, _framed(zoomed=False))
+        except WaitTimeout as error:
+            if "the panel's frame is" not in str(error) or attempt == SHOW_ATTEMPTS - 1:
+                raise
+        ui.press("ctrl+`")
+        ctl.wait_tree(lambda tree: tree["tree"]["quickVisible"] is False)
+        wait_until(lambda: _quick_windows(ui) == [])
+    raise AssertionError("unreachable")
+
+
 def _types_into_it(ctl, ui, marker):
     """A line typed key by key, as a keyboard sends it, runs in the quick terminal."""
+    _keyed(ui)
     for char in f"echo {marker}":
         ui.press("space" if char == " " else char)
     ui.press("return")
@@ -169,9 +233,7 @@ def test_the_quick_panel_has_no_title_bar_and_takes_the_keyboard(app, ctl, ui):
     pid = ctl.instance.pid
     ui.activate()
     try:
-        ui.press("ctrl+`")
-        ctl.wait_tree(lambda tree: tree["tree"]["quickVisible"] is True)
-        _borderless(ui, pid, "shown", _framed(zoomed=False))
+        _show(ctl, ui, pid, "shown")
         _types_into_it(ctl, ui, "quick-has-keys-1")
 
         assert_ok(ctl.request("surface.zoom", "quick", mode="show"))
@@ -183,9 +245,7 @@ def test_the_quick_panel_has_no_title_bar_and_takes_the_keyboard(app, ctl, ui):
         ui.press("ctrl+`")
         ctl.wait_tree(lambda tree: tree["tree"]["quickVisible"] is False)
         wait_until(lambda: _quick_windows(ui) == [])
-        ui.press("ctrl+`")
-        ctl.wait_tree(lambda tree: tree["tree"]["quickVisible"] is True)
-        _borderless(ui, pid, "shown again", _framed(zoomed=False))
+        _show(ctl, ui, pid, "shown again")
         _types_into_it(ctl, ui, "quick-has-keys-3")
     finally:
         ctl.request("surface.zoom", "quick", mode="hide")
@@ -216,7 +276,6 @@ def _full_screen_settled(ui):
     animation is over and the keys go to it. A screen with a camera housing keeps the strip of the menu bar above a
     full screen window. An activation sent during the Space animation can be lost, so it is sent again. Returns the
     main window's frame, as `_frame` gives it."""
-    import AppKit
 
     def settled():
         if not ui.attribute(ui.app, "AXFrontmost"):
@@ -226,8 +285,7 @@ def _full_screen_settled(ui):
         assert window is not None, "no focused window"
         assert ui.attribute(window, "AXFullScreen"), "the focused window is not in full screen"
         x, y, width, height = _frame(ui, window)
-        primary_height = AppKit.NSScreen.screens()[0].frame().size.height
-        screens = [_flipped(screen.frame(), primary_height) for screen in AppKit.NSScreen.screens()]
+        screens = [screen for screen, _ in _screens()]
         assert any(
             (x, width, y + height) == (left, extent, top + tall) and y >= top for left, top, extent, tall in screens
         ), f"the focused window's frame {(x, y, width, height)} does not span a screen of {screens}"
@@ -277,9 +335,7 @@ UNICODE_TEXT = "über-жук-你好-🙂"
 def test_the_quick_panel_takes_text_typed_as_unicode_key_events(app, ctl, ui):
     ui.activate()
     try:
-        ui.press("ctrl+`")
-        ctl.wait_tree(lambda tree: tree["tree"]["quickVisible"] is True)
-        _borderless(ui, ctl.instance.pid, "shown", _framed(zoomed=False))
+        _show(ctl, ui, ctl.instance.pid, "shown")
         ui.type_text(f"echo {UNICODE_TEXT}")
         ui.press("return")
         _ran(ctl, re.escape(UNICODE_TEXT))
