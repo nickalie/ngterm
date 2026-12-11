@@ -627,7 +627,7 @@ fn script_click(driven: &Driven, cx: &mut VisualTestContext) {
 }
 
 /// `right_pane_page` mounted and shown, its web view placed.
-fn shown_right_pane_page<'a>(cx: &'a mut TestAppContext) -> (Driven, &'a mut VisualTestContext) {
+fn shown_right_pane_page(cx: &mut TestAppContext) -> (Driven, &mut VisualTestContext) {
     let driven = right_pane_page(&url_overlay());
     let (_element, cx) = mounted(&driven, cx);
     cx.update(|_, cx| driven.show(cx));
@@ -704,7 +704,7 @@ fn a_click_report_left_without_its_pair_leaves_a_later_click_alone(cx: &mut Test
         .page
         .unpaired_click
         .get()
-        .map(|(report, at)| (report, at - CLICK_PAIRING));
+        .map(|(report, at)| (report, at.checked_sub(CLICK_PAIRING).unwrap()));
     driven.page.unpaired_click.set(backdated);
     driven.model.drain();
     left_takes_the_keyboard(&driven, cx);
