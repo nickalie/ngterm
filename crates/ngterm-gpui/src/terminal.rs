@@ -1232,6 +1232,7 @@ impl TerminalView {
             shown: true,
             _observe: cx.observe(terminal, |view: &mut Self, _, cx| {
                 if view.shown {
+                    view.link_follows_output(cx);
                     cx.notify();
                 }
             }),

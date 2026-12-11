@@ -1201,8 +1201,11 @@ fn a_ctrl_click_under_a_still_pointer_opens_the_link_printed_there_since(cx: &mu
     f.cx.simulate_modifiers_change(Modifiers::default());
     f.cx.simulate_modifiers_change(Modifiers::control());
     assert!(f.view.read_with(f.cx, |view, _| view.hovered_link().is_none()));
+    f.cx.activate_a11y();
     f.next_line_unpainted("example.com/fourth");
     f.wait_painted("example.com/fourth");
+    // the frame that draws the URL draws its label too
+    assert_eq!(drawn_label(&mut f).as_deref(), Some("https://example.com/fourth"));
     let hovered = |f: &Fixture<'_>| {
         f.view
             .read_with(f.cx, |view, _| view.hovered_link().map(|link| link.url.clone()))
@@ -1229,7 +1232,12 @@ fn the_other_link_lookups_read_the_terminal_before_the_view_draws_it(cx: &mut Te
     let script = "stty -echo; printf 'ready\\r\\n'; read l; printf 'see https://example.com/a'; read l; \
                   printf '\\033[2K\\rplain words only'; read l; printf '\\033[2K\\rsee https://example.com/b'; read l; \
                   printf '\\033[2K\\rsee https://example.com/c'; exec sleep 30";
-    let mut f = fixture(cx, script, config("right-click-action = context-menu\n"));
+    // a long repeat interval: the second press waits on the shell to print the URL
+    let mut f = fixture(
+        cx,
+        script,
+        config("right-click-action = context-menu\nclick-repeat-interval = 5000\n"),
+    );
     f.wait_painted("ready");
     f.focus();
     // the second press of a double click on a URL drawn over a blank row
@@ -1237,8 +1245,7 @@ fn the_other_link_lookups_read_the_terminal_before_the_view_draws_it(cx: &mut Te
     f.next_line_unpainted("example.com/a");
     f.click(14, 1, Modifiers::default());
     assert_eq!(f.selection().as_deref(), Some("https://example.com/a"));
-    std::thread::sleep(Duration::from_millis(600));
-    // a right click on a URL drawn over plain words
+    // a right click on a URL drawn over plain words, after a press far from the double click ends its chain
     f.click(0, 0, Modifiers::default());
     assert_eq!(f.selection(), None);
     f.next_line_unpainted("plain words");
@@ -2748,6 +2755,11 @@ fn link_hovers(f: &Fixture<'_>) -> Vec<Option<String>> {
 fn label_node(f: &mut Fixture<'_>) -> Option<String> {
     f.cx.activate_a11y();
     super::run_frame(f.cx);
+    drawn_label(f)
+}
+
+/// The label's text in the accessibility tree of the frame drawn last, with no new frame drawn for it.
+fn drawn_label(f: &mut Fixture<'_>) -> Option<String> {
     let tree = f.cx.a11y_tree_update().expect("the window's accessibility tree");
     tree.nodes
         .iter()

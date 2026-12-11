@@ -281,7 +281,6 @@ impl TerminalView {
                 // drawn from the previous frame: a lock was busy, so ask for another
                 window.request_animation_frame();
             }
-            self.refresh_link_in(&pane, &snapshot.frame, cx);
             let marks = self.marks(&snapshot.frame, &pane.search_state());
             let key = (points.to_bits(), scale.to_bits(), shared.font_generation());
             self.cache.update(&snapshot.frame, &config.palette, &marks, key);
