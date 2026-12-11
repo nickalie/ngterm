@@ -371,10 +371,11 @@ def test_the_scratch_of_an_attached_row_runs_on_its_origin(remote_origin, remote
 
 
 def _scratch_clients(origin, sid):
-    """How many clients the origin's live session of `sid`'s scratch has."""
+    """How many clients the origin's live session of `sid`'s scratch has: 0 while the origin has no count yet (upstream
+    leaves `clients` out of such a row)."""
     key = find_session(origin.tree(), sid)["scratchPaneID"].replace("-", "").lower()
     listed = assert_ok(origin.request(origin.vocabulary.command("live.list")))[origin.vocabulary.result_key]["entries"]
-    return next(entry["clients"] for entry in listed if entry["daemon"].endswith(key))
+    return next(entry.get("clients", 0) for entry in listed if entry["daemon"].endswith(key))
 
 
 @BOTH_ORIGINS

@@ -6,14 +6,11 @@ published, so the viewer's pane attaches to it by itself, and one that shows up 
 import os
 import re
 import signal
-import subprocess
-import sys
 import threading
 import time
-from pathlib import Path
 
 import pytest
-from agterm_conformance import clock
+from agterm_conformance import clock, process_tree
 from agterm_conformance.match import assert_ok, find_session
 from agterm_conformance.plugin import Cli, Ctl
 from agterm_conformance.remote_origin import ssh_bound_request
@@ -30,34 +27,10 @@ UNVERIFIED = re.compile(
 )
 # the follow's 60 s from the launch (about the stop), one 3 s listing still in flight, and a margin
 FOLLOW_ENDS = 60 + 3 + 5
-LINUX = sys.platform.startswith("linux")
 HEADLESS = pytest.param(
     "headless",
     marks=pytest.mark.requires("live-any-shell", reason="ngterm-headless runs every session Live, in any login shell"),
 )
-
-
-def _children(pid):
-    if not LINUX:
-        # macOS has no /proc
-        listed = subprocess.run(["ps", "-A", "-o", "pid=,ppid="], capture_output=True, text=True, check=True)
-        rows = (line.split() for line in listed.stdout.splitlines())
-        return {int(child) for child, parent in rows if int(parent) == pid}
-    found = set()
-    for task in os.listdir(f"/proc/{pid}/task"):
-        try:
-            found |= {int(child) for child in Path(f"/proc/{pid}/task/{task}/children").read_text().split()}
-        except OSError:
-            pass
-    return found
-
-
-def _parent(pid):
-    if not LINUX:
-        listed = subprocess.run(["ps", "-o", "ppid=", "-p", str(pid)], capture_output=True, text=True, check=True)
-        return int(listed.stdout)
-    with open(f"/proc/{pid}/stat") as stat:
-        return int(stat.read().rsplit(")", 1)[1].split()[1])
 
 
 class Stall(threading.Thread):
@@ -67,13 +40,13 @@ class Stall(threading.Thread):
     def __init__(self, server, release):
         super().__init__(daemon=True)
         self.server, self.release = server, release
-        self.before = _children(server)
+        self.before = process_tree.children(server)
         self.stopped = False
         self.cut = threading.Event()
 
     def run(self):
         deadline = clock.monotonic() + 30
-        while not _children(self.server) - self.before:
+        while not process_tree.children(self.server) - self.before:
             if clock.monotonic() > deadline or self.cut.is_set():
                 return
             time.sleep(0.001)
@@ -108,7 +81,7 @@ def _session(remote_origin, remote_viewer, tmp_path, name):
     remote_viewer.wait_tree(lambda tree: find_session(tree, local).get("realized"))
     remote_viewer.wait_mounted(local, "left")
     wait_until(lambda: _lead(remote_viewer, local) == "leader")
-    return origin, sid, _parent(shell), local
+    return origin, sid, process_tree.parent(shell), local
 
 
 def _restart(adapter, remote_origin, sid, server, line, stalled=None):

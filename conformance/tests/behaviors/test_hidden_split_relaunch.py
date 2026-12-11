@@ -2,6 +2,9 @@
 running (upstream #1091, #1092): it takes mail and lists its pane id, takes the primary's place when the primary's
 shell exits, and the commands that need its terminal refuse it as not realized."""
 
+import time
+import uuid
+
 import pytest
 from agterm_conformance.match import assert_error, assert_ok, find_session, session_ids
 from agterm_conformance.wait import MOUNTED_FIELD, wait_until
@@ -15,6 +18,9 @@ pytestmark = [
         reason="needs panes in live sessions, which upstream creates only for a zsh or fish login shell",
     ),
 ]
+
+# Past Ghostty's default `abnormal-command-exit-runtime`, from a shell that already runs.
+ABNORMAL_EXIT = 0.3
 
 
 def _surface(tree, sid, kind):
@@ -35,8 +41,12 @@ def _wait_running(ctl, sid, *panes):
 
 
 def _exit_primary(ctl, sid):
-    # the relaunched shell must read the exit: text typed before it runs can be lost
-    ctl.wait_text(sid, r"\S")
+    """Ends the primary's shell once it runs: Ghostty keeps the pane of a shell that ends within its
+    `abnormal-command-exit-runtime` (250 ms) as a failed launch, as upstream's relaunched pane did."""
+    marker = uuid.uuid4().hex[:12]
+    assert_ok(ctl.request("session.type", sid, text=f"printf '%s%s\\n' {marker[:6]} {marker[6:]}\n"))
+    ctl.wait_text(sid, rf"(?m)^{marker}")
+    time.sleep(ABNORMAL_EXIT)
     assert_ok(ctl.request("session.type", sid, text="exit\n"))
 
 
