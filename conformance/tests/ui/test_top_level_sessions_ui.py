@@ -176,7 +176,7 @@ def test_move_to_top_level_sessions_from_the_row_menu(ctl, ui):
         ui.menu_item("ui-root-move-other")
         menu = _opened(closed, ui.tree_dump())
         assert _first(menu, ROOT_LABEL) < _first(menu, "ui-root-move-other"), menu
-        ui.click(ui.menu_item(ROOT_LABEL))
+        ui.choose(ROOT_LABEL)
         ctl.wait_tree(lambda tree: mover in _root_ids(tree))
     finally:
         _close_root_sessions(ctl, made)
@@ -194,7 +194,7 @@ def test_focus_top_level_sessions_from_a_top_level_row_hides_the_workspace_rows(
         _session(ctl, wid, "ui-rf-aaa")
         made.append(_session(ctl, root, "ui-rf-top"))
         ui.mouse_click(_row(ui, "ui-rf-top"), button="right")
-        ui.click(ui.menu_item(f"Focus {ROOT_LABEL}"))
+        ui.choose(f"Focus {ROOT_LABEL}")
         ctl.wait_tree(lambda tree: _root(tree).get("focused") is True and tree["tree"]["workspaceFilter"] is True)
         wait_until(lambda: not ui.all("workspace-row"), timeout=ui.timeout)
         assert _row(ui, "ui-rf-top")
@@ -332,7 +332,7 @@ def test_a_server_window_makes_and_moves_top_level_sessions_on_its_server(remote
 
         ui.mouse_click(_row(ui, "ui-remote-root-shown"), button="right")
         ui.hover(ui.menu_item("Move to"))
-        ui.click(ui.menu_item(ROOT_LABEL))
+        ui.choose(ROOT_LABEL)
         origin.wait_tree(lambda tree: shown in _root_ids(tree), timeout=CONNECT)
     finally:
         assert_ok(viewer.request("window.close", window))

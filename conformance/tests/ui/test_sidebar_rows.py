@@ -48,7 +48,7 @@ def test_add_session_menu_opens_a_session(ctl, ui):
     # The OS picks the role of a SwiftUI Menu: macOS 26 AXMenuButton, macOS 15 AXPopUpButton.
     assert add.role in {"menu-button", "popup"}, add
     ui.click(add)
-    ui.click(ui.menu_item("New Session"))
+    ui.choose("New Session")
     tree = ctl.wait_tree(lambda tree: set(session_ids(tree)) - before)
     (created,) = set(session_ids(tree)) - before
     ctl.wait_mounted(created, "left")

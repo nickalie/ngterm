@@ -166,7 +166,7 @@ def test_move_under_lists_the_other_parents_under_their_workspaces_and_moves_the
         for absent in ("ui-mu-parent", "ui-mu-sibling", "ui-mu-resident"):
             with pytest.raises(ElementNotFound):
                 ui.menu_item(absent, timeout=0.5)
-        ui.click(ui.menu_item("ui-mu-far"))
+        ui.choose("ui-mu-far")
         tree = ctl.wait_tree(lambda tree: find_session(tree, mover).get("parent") == far)
         assert _companions(tree, far) == [resident, mover]
         assert _companions(tree, parent) == [sibling]
@@ -306,7 +306,7 @@ def test_move_to_on_a_companion_lists_the_workspaces_and_makes_it_top_level_ther
         ui.menu_item("Move Under")
         ui.hover(ui.menu_item("Move to"))
         ui.menu_item("ui-mt-one")
-        ui.click(ui.menu_item("ui-mt-two"))
+        ui.choose("ui-mt-two")
         tree = ctl.wait_tree(lambda tree: "parent" not in find_session(tree, mover))
         assert _order(tree, two) == [mover]
         assert _companions(tree, parent) == []

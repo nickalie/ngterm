@@ -60,7 +60,7 @@ def _new_session(ctl, ui, wid, name, entry):
         ui.click(wait_until(button, timeout=ui.timeout))
     else:
         ui.mouse_click(row, button="right")
-        ui.click(ui.menu_item("New Session"))
+        ui.choose("New Session")
     tree = ctl.wait_tree(lambda tree: set(session_ids(tree, wid)) - before)
     (created,) = set(session_ids(tree, wid)) - before
     return os.path.realpath(find_session(tree, created)["cwd"])

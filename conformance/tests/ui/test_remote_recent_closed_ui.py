@@ -109,7 +109,7 @@ def test_terminate_says_reopen_closed_item_brings_it_back_and_the_chord_does(rem
     try:
         _front(ui, viewer, window)
         ui.mouse_click(_row(ui, "terminated-ui"), button="right")
-        ui.click(ui.menu_item("Close Session"))
+        ui.choose("Close Session")
         asked = True
         # the alert's texts and buttons carry no ui id, so the question is read from the tree, its body once drawn
         dump = wait_until(lambda: "Detach hides it" in (text := ui.tree_dump()) and text, timeout=ui.timeout)

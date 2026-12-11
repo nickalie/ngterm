@@ -206,7 +206,7 @@ def test_a_session_row_context_menu_flags_the_row(ctl, ui):
     try:
         sid = _named_sessions(ctl, wid, ["ui-menu-row"])["ui-menu-row"]
         ui.mouse_click(_row(ui, "session-row", "ui-menu-row"), button="right")
-        ui.click(ui.menu_item("Flag"))
+        ui.choose("Flag")
         ctl.wait_tree(lambda tree: find_session(tree, sid).get("flagged") is True)
     finally:
         ctl.request("session.flag", mode="clear")
@@ -222,7 +222,7 @@ def test_a_session_row_context_menu_converts_the_row_into_a_companion(ctl, ui):
     try:
         sid = _named_sessions(ctl, wid, ["ui-convert-row"])["ui-convert-row"]
         ui.mouse_click(_row(ui, "session-row", "ui-convert-row"), button="right")
-        ui.click(ui.menu_item("Convert to Companion"))
+        ui.choose("Convert to Companion")
         tree = ctl.wait_tree(lambda tree: find_session(tree, sid).get("parent"))
         fresh = find_session(tree, sid)["parent"]
         assert [session["id"] for session in sessions(tree, wid)] == [fresh, sid]
@@ -238,7 +238,7 @@ def test_a_workspace_row_context_menu_opens_a_session_in_it(ctl, ui):
     wid = _workspace(ctl, "ui-menu-workspace")
     try:
         ui.mouse_click(_row(ui, "workspace-row", "ui-menu-workspace"), button="right")
-        ui.click(ui.menu_item("New Session"))
+        ui.choose("New Session")
         ctl.wait_tree(lambda tree: len(sessions(tree, wid)) == 1)
     finally:
         ctl.request("workspace.delete", wid)
@@ -280,7 +280,7 @@ def test_a_hex_tinted_rows_menu_lists_its_custom_entry(ctl, ui):
         ui.mouse_click(_row(ui, "session-row", "ui-hex-row"), button="right")
         _open_submenu(ui, "Tint")
         ui.menu_item("Custom #3a7bd5")
-        ui.click(ui.menu_item("Mint"))
+        ui.choose("Mint")
         ctl.wait_tree(lambda tree: (find_session(tree, sid).get("tint"), find_session(tree, sid).get("tintOn"))
                       == ("mint", ["name"]))
     finally:

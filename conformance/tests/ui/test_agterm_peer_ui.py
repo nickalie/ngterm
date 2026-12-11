@@ -166,7 +166,7 @@ def test_a_page_companion_agterm_opens_later_shows_under_the_row_with_the_badge_
 
 def _menu_on(ui, name, item):
     ui.mouse_click(_row(ui, name), button="right")
-    ui.click(ui.menu_item(item))
+    ui.choose(item)
 
 def test_the_remote_rows_menu_ends_the_session_on_the_mac_after_confirming(adapter, viewer, ui_for, studio):
     build = studio.add_session("doomed")

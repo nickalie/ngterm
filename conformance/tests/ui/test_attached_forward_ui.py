@@ -46,7 +46,7 @@ def _attached(launch, remote_origin, sid):
 def _menu_on_row(ui, name, item):
     row = wait_until(lambda: next((r for r in ui.all("session-row") if ui.text(r) == name), None), timeout=ui.timeout)
     ui.mouse_click(row, button="right")
-    ui.click(ui.menu_item(item))
+    ui.choose(item)
 
 
 def _palette(ui, title):

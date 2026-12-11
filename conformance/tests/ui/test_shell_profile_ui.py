@@ -58,7 +58,7 @@ def _choose(ui, item):
             ui.press("escape")
             raise AssertionError(f"the open menu has no {item!r}: {error}") from None
 
-    ui.click(wait_until(opened, timeout=3 * DEFAULT_TIMEOUT))
+    ui.choose(wait_until(opened, timeout=3 * DEFAULT_TIMEOUT))
 
 
 def _stored_default(ctl):
@@ -79,7 +79,7 @@ def _from_menu(ctl, ui, item):
     """A session started from the + menu's `item`."""
     before = set(session_ids(ctl.tree()))
     ui.click(ui.find("add-session"))
-    ui.click(ui.menu_item(item))
+    ui.choose(item)
     return _added(ctl, before)
 
 
