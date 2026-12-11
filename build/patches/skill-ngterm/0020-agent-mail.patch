@@ -2,10 +2,10 @@ Document agent mail: with this build's agent-status hooks, mail sent to a pane r
 agent by itself through `ngtermctl agent mail`, which the hooks run; whose mail an agent follows is its instructions'
 call. Applied after 0019-agent-upload.patch.
 diff --git a/SKILL.md b/SKILL.md
-index c08bfff..22b47d2 100644
+index 63d7d26..a356466 100644
 --- a/SKILL.md
 +++ b/SKILL.md
-@@ -711,6 +711,13 @@ but the sender. Inside a pane the CLI acts as that pane through `NGTERM_SESSION_
+@@ -741,6 +741,13 @@ but the sender. Inside a pane the CLI acts as that pane through `NGTERM_SESSION_
  overrides). `read` prints `ID from SENDER` then the body, oldest first, and removes nothing until `ack`; `read --ack` takes
  the batch in one step. Mail is in memory only and is dropped when the pane closes or restarts. Read back
  `pendingMessages` on the tree surface and the `message` event. See [reference.md](reference.md#msg).
@@ -19,7 +19,7 @@ index c08bfff..22b47d2 100644
  
  **font** — `font inc|dec|reset [--pane left|right|scratch]` — change a session pane's font size (omitted/`left` = main pane, `right` = the split pane, `scratch` = the scratch terminal). Read the resulting size back from `tree` (`fontSize`/`splitFontSize`/`scratchFontSize` per pane). A pane under an HTML overlay zooms the page instead, read back as `htmlOverlays[].zoom`.
  
-@@ -798,7 +805,8 @@ prints that pane's conversation as NDJSON chat events and follows it until stdin
+@@ -841,7 +848,8 @@ prints that pane's conversation as NDJSON chat events and follows it until stdin
  `no agent in this pane` until the hooks from this build are installed and a new agent process has started
  ([details](reference.md#agent)). `agent upload --name NAME --size BYTES` stores a file the app's chat composer
  attaches (its bytes on stdin) under the state directory's `uploads/` and prints its path; the path then comes in the
@@ -30,12 +30,12 @@ index c08bfff..22b47d2 100644
  **clipboard** — `clipboard set [TEXT]` — copy text to the clipboard of every terminal showing the pane
  the command runs in; the text is the argument, or stdin when omitted (`git diff | ngtermctl clipboard set`).
 diff --git a/reference.md b/reference.md
-index da077ef..fa72398 100644
+index 8a4e1e5..499bd68 100644
 --- a/reference.md
 +++ b/reference.md
-@@ -2004,6 +2004,18 @@ mailbox. Hiding a split, a swap and a split promoted after the primary exits kee
- quitting the app. Read back `pendingMessages` on the tree surface node and the `message` event; a hook
- on `message` reacts to new mail without polling.
+@@ -2178,6 +2178,18 @@ predates these counts reports none on such a row. A local pane and
+ a server pane cannot message each other yet: a Mac send to a server row is rejected `unknown pane` with detail
+ `remote session`, a server send to a Mac session `unknown pane`, and a server row as `--as` is refused.
  
 +A pane running Claude Code or Codex with this build's agent-status hooks installed reads its mailbox by
 +itself, through [`agent mail`](#agent): every message waiting is taken (read and acknowledged) and handed to
@@ -52,7 +52,7 @@ index da077ef..fa72398 100644
  ## font
  
  `ngtermctl font inc|dec|reset [--pane left|right|scratch] [--target] [--window W]` — increase / decrease /
-@@ -2233,6 +2245,16 @@ its shell. Prints nothing on success. Don't run it by hand: it is the hooks' cal
+@@ -2428,6 +2440,16 @@ its shell. Prints nothing on success. Don't run it by hand: it is the hooks' cal
  only after the hooks are reinstalled from this build and a new agent process starts; an ngterm restarted
  under a running agent learns it at the agent's next prompt.
  

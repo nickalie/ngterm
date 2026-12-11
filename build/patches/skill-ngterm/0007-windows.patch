@@ -7,10 +7,10 @@ installer or Install Command Line Tool…, and the overlay hide toggle's `ctrl+a
 where upstream's reads `infocmp exited N: <stderr>`) are this build's, and 128 plus the signal is a Unix exit.
 Applied after 0006-show-image-socket.patch.
 diff --git a/SKILL.md b/SKILL.md
-index 1d7f428..80f3303 100644
+index 44aafcd..2a0fd0c 100644
 --- a/SKILL.md
 +++ b/SKILL.md
-@@ -74,7 +74,8 @@ Code background sessions have no status") passes them in through `--settings`.
+@@ -78,7 +78,8 @@ covers status.
  
  ## Running ngtermctl
  
@@ -20,7 +20,7 @@ index 1d7f428..80f3303 100644
  is not on PATH, the user can install it, or you invoke it by absolute path.
  
  - When `NGTERM_SOCKET` is set, pass `--socket "$NGTERM_SOCKET"` on every call: `ngtermctl` never reads it
-@@ -102,7 +103,7 @@ program, which is how to show the user an artifact you generated. The same sessi
+@@ -109,7 +110,7 @@ program, which is how to show the user an artifact you generated. The same sessi
  whole session or one pane as its placement bounds. The session keeps focus and stays typable
  under it.
  One slot, so a session shows either a HUD or a program overlay, never both. A program or page overlay can be
@@ -30,7 +30,7 @@ index 1d7f428..80f3303 100644
  **quick terminal** (a scratch shell in a floating panel at 90% of the focused screen capped at 1100x700,
  or whatever share Settings sets instead; not part of the tree and not owned by a window).
 diff --git a/reference.md b/reference.md
-index 4ae2dd1..584aa07 100644
+index 242c668..2a93543 100644
 --- a/reference.md
 +++ b/reference.md
 @@ -7,8 +7,11 @@ Full detail for every `ngtermctl` command. See `SKILL.md` for the model and addr
@@ -47,7 +47,7 @@ index 4ae2dd1..584aa07 100644
  - **`--json`**: prints the raw response object. Without it, ordinary mutations print `ok`, batch
    close/move prints the affected session count, and `tree`/`window list` print a human listing. Use
    `--json` when you need to read ids or values back.
-@@ -2648,10 +2651,11 @@ text on the Mac showing it, and on the Mac it runs on as well.
+@@ -2895,10 +2898,11 @@ text on the Mac showing it, and on the Mac it runs on as well.
  
  `ngtermctl terminfo install DESTINATION [-p PORT] [-i FILE ...] [-J HOST] [-F FILE]` — install the bundled
  `xterm-ghostty` terminfo entry into a remote account's `~/.terminfo`. Local-only: it never opens the
@@ -63,7 +63,7 @@ index 4ae2dd1..584aa07 100644
  
  - `DESTINATION` — as ssh takes it: host, `user@host`, or an alias from `~/.ssh/config`. Refused when it
    starts with `-` or contains whitespace or a control character.
-@@ -2662,10 +2666,10 @@ ssh connection with the source on stdin. Nothing is cached; run it once per host
+@@ -2909,10 +2913,10 @@ ssh connection with the source on stdin. Nothing is cached; run it once per host
    Do not run it from a hook or a non-interactive script unless key auth already works for the host.
  
  Human output on success is `installed xterm-ghostty on DESTINATION`. It exits with ssh's status (128 plus
@@ -77,11 +77,11 @@ index 4ae2dd1..584aa07 100644
  - `ngterm: tic is not installed on this host, install ncurses first` — printed by the remote and followed
    by `ssh exited 3; xterm-ghostty was not installed`.
 diff --git a/troubleshooting.md b/troubleshooting.md
-index d6dc240..fda8626 100644
+index 3e1eb13..1c35a39 100644
 --- a/troubleshooting.md
 +++ b/troubleshooting.md
-@@ -46,7 +46,8 @@ You are inside ngterm (`NGTERM_ENABLED=1`). Use:
-   `SettingsView`, `SettingsModel`, `CustomCommandRunner`, `ControlServer`.
+@@ -47,7 +47,8 @@ You are inside ngterm (`NGTERM_ENABLED=1`). Use:
+   milestones, once per process).
  - **Files** — keymap `~/.config/ngterm/keymap.conf`; ngterm-scoped ghostty config
    `~/.config/ngterm/ghostty.conf`; settings `~/.local/share/ngterm/settings.json`;
 -  socket path in `$NGTERM_SOCKET`.

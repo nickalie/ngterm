@@ -2,32 +2,32 @@ Preserve this build's live remote-row name mirroring (90d0aea2), whose skill doc
 in the generated payload. A local rename keeps precedence over the origin's name. Applied after
 0015-remote-split-origin.patch, alongside upstream v0.40.0's new info-line mirroring text.
 diff --git a/SKILL.md b/SKILL.md
-index d6915ec..0bcd4ee 100644
+index d4d2ab4..b6ba91f 100644
 --- a/SKILL.md
 +++ b/SKILL.md
-@@ -776,7 +776,7 @@ listing, not the name, and resolves the remote again first, so a session that ha
- handing back a fresh shell wearing its name. Closing it here ends only this side's connection and forgets the
- row; a row still open at quit is attached again on the next launch, where it stood, once that machine answers.
- Add `--companions` to attach the group; see [details](reference.md#restore). An attached page row shows the origin's page over its page channel and mirrors
--nothing; an attached terminal row mirrors the origin session's status, context, `notify`
-+nothing; an attached terminal row mirrors the origin session's status, context, name (until renamed here), info, `notify`
+@@ -815,7 +815,7 @@ row; a row still open at quit is attached again on the next launch, where it sto
+ Add `--companions` to attach the group; companions created or moved under the session on the origin later attach
+ under a top-level row by themselves; see [details](reference.md#restore). An attached page row from another Mac
+ shows the origin's page over its page channel and mirrors
+-nothing beyond following its companions; one from ngterm-headless and an attached terminal row mirrors the origin session's status, context, `notify`
++nothing beyond following its companions; one from ngterm-headless and an attached terminal row mirrors the origin session's status, context, name (until renamed here), info, `notify`
  notifications, HUD and the layout of attached panes over a stream that reconnects by itself
  ([details](reference.md#restore)); read
- `presentation.state` in `tree`, and expect mirrored status, context and HUD to clear while it is down. One
+ `presentation.state` in `tree`, and expect mirrored status, context and HUD to clear while it is down. An
 diff --git a/reference.md b/reference.md
-index 7864bd0..124916a 100644
+index 61fadd5..af6ea6c 100644
 --- a/reference.md
 +++ b/reference.md
-@@ -2484,7 +2484,7 @@ shows in a timed HUD over the row, and each is asked of the machine once, never
+@@ -2690,7 +2690,7 @@ shows in a timed HUD over the row, and each is asked of the machine once, never
+ 
  A program in an attached session runs on the origin and talks to the origin's ngterm, so what it asks
- ngterm to draw would show there only. Every terminal attach therefore also opens a presentation stream (a page row
- uses its page channel instead and mirrors nothing), and this
+ ngterm to draw would show there only. Every terminal attach therefore also opens a presentation stream (a page row from another Mac uses its page channel instead and mirrors nothing, following only its companions when it is top-level; one from ngterm-headless gets the full stream), and this
 -Mac mirrors the origin session's status, its `session context`, its `session info` line, its `notify` notifications, its HUD and
 +Mac mirrors the origin session's status, its `session context`, its name, its `session info` line, its `notify` notifications, its HUD and
  the layout of panes already attached.
  Nothing has to be set up beyond the `ngtermctl` PATH precondition above. What to expect:
  
-@@ -2492,6 +2492,11 @@ Nothing has to be set up beyond the `ngtermctl` PATH precondition above. What to
+@@ -2698,6 +2698,11 @@ Nothing has to be set up beyond the `ngtermctl` PATH precondition above. What to
    `session context` set on this Mac's row wins over it, and `--clear` here removes only that local value,
    so the origin's latest context shows again. It cannot blank the origin's. An origin running an ngterm
    that predates context mirroring still connects and mirrors status and HUD, with no context.

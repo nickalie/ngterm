@@ -1,0 +1,170 @@
+Adapt the text that the v0.45.0 sync brought in to ngterm. A desktop app in Live sessions mode serves a remote window
+for each of its windows (`catalog op --window`, the operation ids, `catalogViewers`, `version`'s `macCatalog`,
+`recent open`'s `restored`), on macOS, Linux and Windows. ngterm's own updater replaces Sparkle: Help > Check for
+Updates, the title bar's Install Update, and a found update that downloads and shows its "Update ready" alert, with
+no skipped versions. The `ngterm://` scheme is registered on each OS, a paste or click chord names its Linux and
+Windows form, and an `open` rule runs under `cmd.exe /D /S /C` on Windows. The frontmatter description stays within
+1024 characters. Applied after 0031-remote-ended-panel.patch.
+diff --git a/SKILL.md b/SKILL.md
+index fca78ab..055d022 100644
+--- a/SKILL.md
++++ b/SKILL.md
+@@ -1,16 +1,15 @@
+ ---
+ name: ngterm
+ description: >
+-  Drive ngterm (upstream agterm in Rust, a GPUI terminal) via the ngtermctl CLI.
+-  Use in an ngterm session:
+-  manage and move sessions, companions, workspaces, top-level sessions; split panes; toggle the scratch pane; run, hide or show overlays;
++  Drive ngterm, a GPUI terminal (agterm in Rust), via ngtermctl:
++  manage and move sessions, companions, workspaces, top-level sessions; split panes; toggle scratch; run/hide/show overlays;
+   read exit status; show HTML pages, URLs or dev servers in an overlay or as a
+   page row;
+-  post a HUD/caption/notification/sidebar activity line; message panes; show a picker, question or input dialog; show images/markdown/code/JSONL; type
++  post a HUD/caption/notification/sidebar line; message panes; show picker/question/input dialogs; show images/markdown/code/JSONL; type
+   into or restart a pane by id, copy selection, set clipboard, paste files/images, search scrollback; manage windows, font size,
+   theme; reload or edit the keymap, event hooks and ngterm-scoped ghostty config; run a custom command or file renderer; read
+-  a closed window's session screen; subscribe to status, notify, lifecycle, selection,
+-  pane, tree and launch events; wait on agent status.
++  closed windows' session screens; subscribe to status, notify, lifecycle, selection,
++  pane, tree, launch events; wait on agent status.
+   Covers window/workspace/session addressing, session links, NGTERM_* variables,
+   another Mac's sessions or windows, ngterm-headless hosts, cookbook recipes, version and upgrades, diagnosing
+   problems, filing a bug or feature request.
+@@ -184,11 +183,10 @@ background session that id can be another session's (see "Am I inside ngterm?").
+   (ghostty.conf, an inherited global config, or their includes), which then replaces the login shell in
+   Live panes. The scratch runs in a daemon of its own and comes back hidden; overlay and quick terminals stay temporary.
+ 
+-Upgrading: a release build updates itself (ngterm ▸ Check for Updates…, the title-bar arrow, or
+-`ngtermctl update check`) and offers a restart; with Live sessions already active, local primary and split
+-panes reattach to the same processes after it, as after installing by hand, quitting and reopening. An app
+-started with a custom `NGTERM_STATE_DIR` comes back without it; reopen it with the same `NGTERM_STATE_DIR` to
+-reconnect. `ngtermctl version` adds an
++Upgrading: a release build updates itself (Help ▸ Check for Updates…, the title bar's Install Update, or
++`ngtermctl update check`) and restarts once the update is installed; with Live sessions already active, local
++primary and split panes reattach to the same processes after it, as after installing by hand, quitting and
++reopening. `ngtermctl version` adds an
+ `installed:` line when the installed version or recorded commit differs from the running app. When switching
+ from Fresh shells or Re-run commands to Live sessions, the current shells end at the first clean quit. The
+ first Live launch starts captured foreground commands again where possible; shell state is lost.
+@@ -762,7 +760,7 @@ Custom commands opt into a failure panel with `command "Build" [chord] --error-h
+ with `--error-position POS` and `--error-pane left|right`; see
+ [keymap.conf format](reference.md#keymapconf-format) for the parsing rules and defaults.
+ An `open *.md,Makefile <shell...>` line runs the user's own program, with the file in `$AGT_PATH`, when such a
+-file is ⌘-clicked, a remote session's file copied here first; the same section owns its gate and limits, and
++file is ⌘-clicked (ctrl-clicked on Linux and Windows), a remote session's file copied here first; the same section owns its gate and limits, and
+ each run emits `opener.run`.
+ 
+ **hooks** — `hooks reload` — re-read `hooks.conf` (prints the parse-diagnostic count); `hooks list` — every `on <kind> <shell...>` line with its running pid and elapsed seconds, pending and dropped counts, last failure, and a retired marker for a removed line whose script still runs. A hook gets the event JSON on stdin plus `AGT_EVENT_KIND`, `AGT_EVENT_STATUS`, `AGT_EVENT_HOST`, `AGT_SESSION_ID`, `AGT_WORKSPACE_ID`, `AGT_WINDOW_ID` and `AGT_SOCKET`; one process per line at a time with a 256-deep queue behind it. Both commands are app-global and refuse a target or `--window`.
+@@ -1008,8 +1006,9 @@ one row here showing it, never attaching anything or acting there.
+ Unknown or closed sessions, a destination window with zoom, dashboard or a pending picker, other `ngterm://`
+ forms, ⌘⌥-clicks (ctrl+alt-clicks on Linux and Windows) and links in a HUD, quick terminal or program overlay do nothing.
+ 
+-The scheme is registered with macOS, so any other app can open the link too, for example a notification
+-tool's click-through URL or `open "ngterm://session/$NGTERM_SESSION_ID"`. It selects the session and raises
++The scheme is registered with the OS (macOS, the Linux desktop entry, the Windows installer), so any other app can
++open the link too, for example a notification tool's click-through URL, `open` on macOS, `xdg-open` on Linux or
++`start` on Windows with `"ngterm://session/$NGTERM_SESSION_ID"`. It selects the session and raises
+ its window, starting ngterm first when needed. The id must name exactly one open row in that ngterm; an
+ origin id from an attached session is not translated.
+ 
+diff --git a/reference.md b/reference.md
+index c37ec54..ad75c3f 100644
+--- a/reference.md
++++ b/reference.md
+@@ -779,7 +779,7 @@ error keeps those names for compatibility.
+   pane, a remote window's pane) the files or image are copied there first, up to 100 MB and 10,000 files and folders, and
+   the path pasted is the remote one; the reply waits for the copy, a failure answers its reason and pastes
+   nothing, and a second paste while the pane is copying answers `a paste is still copying`. Claude Code attaches
+-  a pasted image path, so ⌘V, not Ctrl-V, pastes a screenshot into Claude Code in a remote pane: its own Ctrl-V
++  a pasted image path, so ⌘V (ctrl+shift+v on Linux and Windows), not Claude Code's own image paste, pastes a screenshot into Claude Code in a remote pane: its own Ctrl-V
+   reads the clipboard of the host it runs on. A ghostty.conf paste binding, and the bundled one at the V position on a Latin alternative layout, paste text only there.
+ - `session paste --stdin [--pane left|right|scratch] [--pane-id ID] [--target] [--window W]` — paste the text
+   read from stdin as a paste (wire `session.paste.text`), leaving the clipboard alone: bracketed when the program
+@@ -1737,16 +1737,20 @@ the desktop showing it; `catalog` is served by ngterm-headless and by that other
+   `remote.detachedSessions` / `detachedWorkspaces` list it (`active` and an ended session are refused;
+   `session close` removes an ended one).
+ - `catalog subscribe`: the stream a remote window runs over ssh; not for use by hand.
+-- `catalog op OPID [--epoch E --rev N] [--window W]`: what became of an operation id (on a desktop, in window W): `applied` (with its revision),
++- `catalog op OPID [--epoch E --rev N] [--window W]`: what became of an operation id (on a desktop app, in window
++  W): `applied` (with its revision),
+   `noop`, `refused` (with the error), `fenced` or `unknown`; an id the server does not hold is recorded so
+   the command is refused if it arrives later.
+ - Operation ids: the session and workspace structure commands, and `session overlay open` with `--page` or
+   `--companion` (`--op-id requires --companion or --page` otherwise), take `--op-id ID --epoch E`; the server keeps
+   the last 512 receipts, so the same id within them is not run twice, and answers `result.receipt` `{opID, epoch, outcome, rev?, error?}`; `--expect-panes ID,ID` and `session
+-  scratch --expect-scratch ID|none` refuse a target that changed; all need `--op-id`. A desktop in Live sessions
+-  mode takes them for the window `--window` names by full id and refuses a request naming none
+-  (`the request names no window on HOST`). That desktop's `window list` and `tree` report `catalogViewers` on a window
+-  other desktops show, omitted at none.
++  scratch --expect-scratch ID|none` refuse a target that changed; all need `--op-id`. A desktop app in Live
++  sessions mode takes them for the window `--window` names by full id: the command runs in that window, never
++  selects or focuses there, and is refused when it names a row or workspace of another window, a row attached from
++  another host, or no target (`the request names no window on HOST` without a window). Without Live sessions it
++  refuses them (`HOST does not run Live sessions, which a remote window needs`). Its `window list` and `tree` report
++  `catalogViewers` on a window other machines mirror, omitted at none, and `version` reports `macCatalog` with
++  `live`.
+ - `--attach-pending` on `session new`, `duplicate`, `scratch` and `restart`: ngterm-headless holds the program a new
+   terminal pane starts (not a
+   plain shell) until a terminal attaches, at most 30 s, so its startup terminal queries can get answers. A desktop accepts and ignores it. ngterm sends it when it
+@@ -2293,10 +2297,10 @@ Key Mapping). Four verbs, line-based; blank lines and `#` comments ignored:
+   menu item, but the global hotkey wins even when ngterm is frontmost.
+   `global-hotkey f5` takes F5 from every application and from ngterm local map/command bindings.
+ - `open <selectors> [error options] <shell...>` — run the user's own program instead of the built-in page when
+-  a file is ⌘-clicked. Selectors are comma-separated, no spaces: `*.ext` (any case) or an exact file name; a
++  a file is ⌘-clicked (ctrl-clicked on Linux and Windows). Selectors are comma-separated, no spaces: `*.ext` (any case) or an exact file name; a
+   file name beats an extension, and a selector named again on a later line moves there with a diagnostic.
+-  No chord, no `--repeat`, and no `{AGT_…}` token: the shell text runs verbatim under `/bin/sh -c` from
+-  HOME, the file in `$AGT_PATH` and the clicked pane's context in the other `$AGT_*` variables.
++  No chord, no `--repeat`, and no `{AGT_…}` token: the shell text runs verbatim under `/bin/sh -c` (`cmd.exe /D /S /C`
++  on Windows) from HOME, the file in `$AGT_PATH` and the clicked pane's context in the other `$AGT_*` variables.
+ 
+   ```text
+   open *.md,*.markdown --error-hud glow-page.sh "$AGT_PATH"
+@@ -2993,8 +2997,8 @@ holds its session id there. A list with no remote entries carries no `host` fiel
+ with no id. The session returns under its original id. It goes to `--window` or the frontmost window,
+ unless another window already holds its session or workspace; the window is not raised. Returns
+ `result.recentOpen`: `item` (the entry, as `list` shows it), `window` (where it went) and `complete`,
+-false when the entry is still in the list afterwards; a Mac answering a remote window adds `restored`, every row
+-the open brought back. An unknown or closed `--window` fails before
++false when the entry is still in the list afterwards; a desktop app answering a remote window's operation adds
++`restored`, every row the open brought back. An unknown or closed `--window` fails before
+ anything is restored. Without `--window`, a server window frontmost refuses it with
+ `recent.open is not available in a remote window`. Errors: `no recently closed items`, `no such recent item: ID`, ambiguous prefix.
+ A lone companion comes back under its parent, reopening the parent's entry (or the removed workspace
+@@ -3086,14 +3090,15 @@ connection.
+ 
+ ## update
+ 
+-`ngtermctl update check` — asks the app serving the socket's feed for a newer version with no alert, and
+-opens the app's update window only when there is one (that window refetches and can still report its own error). App-global: no target, no `--window`. The
+-reply waits for the feed and names the Mac that checks in `result.text`:
++`ngtermctl update check` — asks the app serving the socket's release feed for a newer version with no alert,
++and brings up the update only when there is one: ngterm downloads and verifies it first, then shows its "Update
++ready" alert. App-global: no target, no `--window`. The reply waits for the feed and names the machine that checks
++in `result.text` (`this machine` when it has no host name):
+ 
+-- `ngterm X is available on HOST; opening the update window` — the window refetches and offers it.
+-- `no update offered on HOST` — nothing newer, or only a version the user chose to skip.
+-- `update window opened on HOST` — an update was already waiting (the window or the title-bar arrow); this
+-  brings it up.
++- `ngterm X is available on HOST; opening the update window` — the update downloads, then its alert offers it.
++- `no update offered on HOST` — nothing newer.
++- `update window opened on HOST` — an update was already waiting (the alert or the title bar's Install Update);
++  this brings it up.
+ 
+ Errors:
+ 
+diff --git a/troubleshooting.md b/troubleshooting.md
+index 27d1da5..e704020 100644
+--- a/troubleshooting.md
++++ b/troubleshooting.md
+@@ -281,7 +281,7 @@ it without a restart; see the [screenshot read diagnosis](https://github.com/ump
+ ### "Ctrl-V pastes no image into Claude Code in a remote session"
+ 
+ Claude Code's Ctrl-V reads the clipboard of the host it runs on, which in a remote pane is the other Mac or the
+-server. Use ⌘V: ngterm copies the clipboard image, or files copied in Finder, to that host and pastes the path
++server. Use ⌘V (ctrl+shift+v on Linux and Windows): ngterm copies the clipboard image, or copied files, to that host and pastes the path
+ there, which Claude Code attaches. A paste binding of your own in ghostty.conf, and the bundled one at the V position on a
+ Latin alternative layout such as Dvorak, paste text only in a remote pane.
+ 

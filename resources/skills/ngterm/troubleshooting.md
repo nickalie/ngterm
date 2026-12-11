@@ -43,7 +43,8 @@ You are inside ngterm (`NGTERM_ENABLED=1`). Use:
   log show --predicate 'subsystem == "com.nickalie.ngterm"' --info --last 30m
   ```
   Categories: `GhosttyApp`, `GhosttySurfaceView`, `WatermarkRenderer`, `NotificationManager`,
-  `SettingsView`, `SettingsModel`, `CustomCommandRunner`, `ControlServer`.
+  `SettingsView`, `SettingsModel`, `CustomCommandRunner`, `ControlServer`, `launch` (startup
+  milestones, once per process).
 - **Files** — keymap `~/.config/ngterm/keymap.conf`; ngterm-scoped ghostty config
   `~/.config/ngterm/ghostty.conf`; settings `~/.local/share/ngterm/settings.json`;
   socket path in `$NGTERM_SOCKET`. On Windows the config dir is `%APPDATA%\ngterm` and the state dir
@@ -146,11 +147,22 @@ Check these in order:
   session keeps the session host it was created with through app updates. `ngtermctl live list` marks such rows
   `outdated`; Ngterm ▸ Reset Live Sessions… (or `ngtermctl live reset --force`) recreates them on the current
   session host, with the same cost as any reset: running work stops and agent conversations need resuming.
-- **An older live session cannot reach the local network after an update, or reports `No user exists for
-  uid 501` after a forced logout.** A changed helper build or a new login gets its own session host, and a session
-  keeps the host it started under; `ngtermctl tree --json` marks it `liveHostStale`. Ngterm ▸ Reset Live
-  Sessions… (or `ngtermctl live reset --force`) moves it to the current host, with the same cost as any reset;
+- **An older live session cannot use the microphone or reach the local network after an update, or after a
+  logout cannot reach services of the ended login** (`No user exists for uid 501`, no keychain or codesign
+  identities, `pgrep` reports `sysmond service not found`, `launchctl managername` prints
+  `Could not get manager name`). A changed helper build or a new login gets its own session host, and a session
+  keeps the host it started under while that host runs; `ngtermctl tree --json` marks a pane still supervised by
+  an earlier host `liveHostStale` (or `splitLiveHostStale` for its right pane). On macOS 27 and later the host can run inside the login session
+  and end with it at logout; a surviving session then reads `orphaned`, and the same reset or restart moves it. An update deletes the earlier host's program file, and macOS can then
+  refuse that session's microphone requests; a new live session still works. The mark alone is no reason to
+  reset. Ngterm ▸ Reset Live Sessions… (or `ngtermctl live reset --force`) moves it to the current host: it ends
+  and recreates the panes it selects, which can include working panes, with the same cost as any reset;
   at every launch ngterm asks each earlier host to stop, and one stops once no live session runs under it.
+  One pane moves alone with `ngtermctl session restart --target 'SESSION_ID' --pane left --command 'COMMAND'`,
+  the session's ID from `ngtermctl tree` and the command to start (`--pane right` for the split), run from
+  another pane: it ends that pane's shell and program and starts the
+  command in a new shell; without `--command` it refuses a pane at a shell prompt. After a successful
+  restart the pane should read `supervisor` with no stale mark.
 - **Live sessions close about 30 seconds after a GUI program starts from one.** macOS force-quits a program
   switched off in System Settings ▸ General ▸ Login Items ▸ Allow in the Background, together with the
   coalition it started in (umputun/agterm#985). On macOS 27 and later the session host runs as its own launchd job, so
@@ -266,6 +278,13 @@ The pane gets the thumbnail's `TemporaryItems/NSIRD_screencaptureui_*` path, but
 `Operation not permitted` and Claude Code drops the image silently. In the reported case Full Disk Access fixed
 it without a restart; see the [screenshot read diagnosis](https://github.com/umputun/agterm/blob/master/docs/troubleshooting.md#a-dropped-screenshot-reaches-a-live-pane-but-cannot-be-read).
 
+### "Ctrl-V pastes no image into Claude Code in a remote session"
+
+Claude Code's Ctrl-V reads the clipboard of the host it runs on, which in a remote pane is the other Mac or the
+server. Use ⌘V (ctrl+shift+v on Linux and Windows): ngterm copies the clipboard image, or copied files, to that host and pastes the path
+there, which Claude Code attaches. A paste binding of your own in ghostty.conf, and the bundled one at the V position on a
+Latin alternative layout such as Dvorak, paste text only in a remote pane.
+
 ### "ngterm would like to access data from other apps, over and over"
 
 Use `ngtermctl tree --json` to read `liveAttribution` and `splitLiveAttribution`; see the
@@ -287,6 +306,13 @@ The selected directory must already exist. An empty `OPENCODE_CONFIG_DIR` skips 
 Re-run it after switching major versions: v2 removes the marked v1 plugin in its selected directory; v1 leaves the v2 directory alone.
 User-owned or unreadable v1 files are preserved and reported in the install result.
 The v2 CLI plugin follows the selected session and its descendants, excluding background tabs and headless runs.
+For agy (Antigravity CLI), restart it to load the `ngterm-status` hook in `~/.gemini/config/hooks.json`; it installs only
+after agy has created `~/.gemini/config`. A session held active by agy's background work releases when that work ends,
+but not when agy exits first: press Esc or Ctrl-C in that pane, or clear the status. Export
+`NGTERM_AGY_IGNORE_BACKGROUND=1` before starting agy to complete each turn regardless.
+For GitHub Copilot CLI, restart it to load `~/.copilot/hooks/ngterm-status.json` (under `COPILOT_HOME` when set); it
+installs only after Copilot has created that directory. A cookbook `copilot-status-hooks.json` beside it reports every
+status twice; the installer moves an unchanged one aside.
 The installed wrapper resolves the bundled `ngtermctl` itself; a bare development build instead needs `ngtermctl` on
 `PATH`. Moving or replacing the app invalidates the path the installer baked in — the wrapper then falls back to
 `ngtermctl` on `PATH`, and with nothing there the glyph silently stops updating. Re-run Help ▸ Install Agent Status Hooks… after moving the app, or install the CLI with
@@ -331,13 +357,15 @@ disconnects the CLI sessions attached to it. A daemon-backed conversation can st
 exits: if `codex --no-daemon resume <id>` shows "This conversation is open in another app", stop the
 shared daemon and press R to retry.
 
-### "Claude Code background sessions have no status"
+### "Claude Code background session status lands on another session, or on none"
 
-A session started with `claude --bg` runs under Claude Code's supervisor, which does not pass the
-launching pane's `NGTERM_*` variables, so its status hooks find no `NGTERM_SESSION_ID` and exit quietly.
-`--settings` carries over into a background session and its hooks inherit the `env` block, so pass the
-variables there. With the hooks installed (Help ▸ Install Agent Status Hooks…), launch from the pane that
-should show the status:
+A session started with `claude --bg` or from `claude agents` runs under Claude Code's supervisor, which
+starts on demand from the first shell that needs it. By default the session can inherit `NGTERM_*` from
+that supervisor rather than the pane that launched or shows it, so its status hooks can report to the
+session that started the supervisor, or exit quietly if the supervisor has no session id. `--settings` carries over into a
+background session, and its `env` block reaches both the session and its hooks, so `cbg` explicitly
+passes the launch session, socket and pane. With the hooks installed (Help ▸ Install Agent Status
+Hooks…), launch from the pane that should show the status:
 
 ```bash
 cbg() {
@@ -349,8 +377,9 @@ cbg() {
 cbg "your prompt"
 ```
 
-The status stays with the launching pane; `claude attach` from another pane does not move it. Verified
-hook routing with Claude Code 2.1.311.
+The status stays with the launching pane; `claude attach` from another pane does not move it.
+`cbg` does not set `NGTERM_WINDOW_ID` or `NGTERM_WORKSPACE_ID`. On Claude Code 2.1.327, the four `cbg`
+values reached the Bash tool and a Stop hook.
 
 ### "Claude Code's question/permission prompt is unresponsive after switching apps"
 
@@ -370,7 +399,8 @@ Claude Code's hyperlink allowlist lacks that name, so it prints the URL. ngterm 
 Workaround: `FORCE_HYPERLINK=1 claude` (Claude Code reads it before any terminal check), or
 `env = FORCE_HYPERLINK=1` in `~/.config/ngterm/ghostty.conf` for every new shell, after a config reload
 (`ngtermctl config reload` or File ▸ Reload Config) and a new session; that form also forces links into
-redirected output. `env = TERM_PROGRAM=ghostty` there does nothing: ngterm applies its identity after the
+redirected output. Open rules skip OSC 8 file links, so `FORCE_HYPERLINK=0 claude` keeps printed paths
+reaching them. `env = TERM_PROGRAM=ghostty` there does nothing: ngterm applies its identity after the
 config file. Do not file an ngterm issue for it; the fix belongs upstream (Claude Code recognizing `ngterm`
 or `TERM=xterm-ghostty`).
 

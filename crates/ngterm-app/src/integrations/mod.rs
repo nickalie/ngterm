@@ -12,7 +12,7 @@
 //! of the XDG Base Directory spec, instead of an admin-owned `/usr/local/bin`. The
 //! agents' own configs live where upstream puts them.
 //!
-//! The payloads under `resources/` are upstream v0.45.0's `agterm/Resources/agent-status` and v0.41.1's
+//! The payloads under `resources/` are upstream v0.45.0's `agterm/Resources/agent-status` and
 //! `plugins/agterm/skills/agterm` (MIT, `resources/LICENSE.upstream`), at `resources/agent-status` and
 //! `resources/skills/ngterm` (the skill's directory renamed with the skill), with these deviations:
 //!

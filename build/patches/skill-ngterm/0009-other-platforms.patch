@@ -9,10 +9,10 @@ with `mouse-reporting = false`, holds for libghostty's own link detection only: 
 follows that setting (`crates/ngterm-gpui/src/terminal/mouse.rs`), so the text keeps "always-on selection and links".
 Applied after 0008-show-image-windows.patch.
 diff --git a/SKILL.md b/SKILL.md
-index ed4e390..e1a78b1 100644
+index ab52f5e..9938e1b 100644
 --- a/SKILL.md
 +++ b/SKILL.md
-@@ -829,11 +829,11 @@ ngtermctl session overlay open --markdown /path/to/plan.md --size-percent 95 --t
+@@ -878,11 +878,11 @@ ngtermctl session overlay open --markdown /path/to/plan.md --size-percent 95 --t
  Pictures kept in the file's own folder show; other pictures show their alt text, raw HTML stays text, and a web
  link opens in the browser after the user confirms. Add `--navigation` to let a relative link to another `.md`
  file in its folder or below open in the same page with back and forward; a ⌘-clicked file asks for it. A file
@@ -26,7 +26,7 @@ index ed4e390..e1a78b1 100644
  files and no network loads, read back as `document`. A page that needs its scripts, its controls or files beside it opens with `--html`.
  
  ## Showing a source file or log at a line
-@@ -847,8 +847,8 @@ ngtermctl session overlay open --text /path/to/main.go --line 42 --size-percent
+@@ -896,8 +896,8 @@ ngtermctl session overlay open --text /path/to/main.go --line 42 --size-percent
  It is highlighted when its name maps to a known language, up to 256 KB, and plain above; a file over 4 MB is
  refused. FILE is taken literally,
  never as `path:line`. The page runs nothing, loads nothing and has no links. Markdown, HTML and SVG are not text
@@ -37,7 +37,7 @@ index ed4e390..e1a78b1 100644
  on when both run an ngterm that forwards clicks; `--text` shows it there with older ones. Read back `text`
  (`{file, language?, line?}`) in `htmlOverlays`.
  
-@@ -861,7 +861,7 @@ ngtermctl session overlay follow off --target "$NGTERM_SESSION_ID"   # pause; on
+@@ -910,7 +910,7 @@ ngtermctl session overlay follow off --target "$NGTERM_SESSION_ID"   # pause; on
  
  `--follow-file` shows the last 5,000 lines, read from the end so a log of any size opens; `--tail N` sets the count
  (1 to 100,000) and alone shows them once without following. It is not `--follow`, which selects the session. A
@@ -45,19 +45,19 @@ index ed4e390..e1a78b1 100644
 +⌘-click (ctrl-click on Linux and Windows) on a `.log` or `.out` path opens the same following page; `app.log:120` still opens the plain page at that
  line. The user pauses by scrolling up and resumes at the bottom or with Resume. Read back `text.tail`, `following`,
  `lines`, `clipped`, `waiting` (file missing) and `unreadable`. On a session another Mac presents, the log page and
- `follow`, `search`, `wrap` and `changes` work on that Mac when its ngterm shows live text pages; an older one refuses
-@@ -876,7 +876,7 @@ ngtermctl session overlay search --next --target "$NGTERM_SESSION_ID"  # prints
+ `follow`, `search`, `wrap`, `changes` and `files` work on that Mac when its ngterm shows live text pages, `files` only when
+@@ -926,7 +926,7 @@ ngtermctl session overlay search --next --target "$NGTERM_SESSION_ID"  # prints
  
  Matching is case-insensitive plain text. A step pauses a following log page, so the match stays in view; setting the
  query does not. Read back `text.search` (`{query, matches, current}`). The user has the same search in the page's
--bar: `/` or ⌘F focuses it, `n`/`N` step, Esc clears; on a log page `F` toggles follow, `G`/End goes to the bottom and
-+bar: `/` or ⌘F (ctrl+shift+F on Linux and Windows) focuses it, `n`/`N` step, Esc clears; on a log page `F` toggles follow, `G`/End goes to the bottom and
+-bar: `/` or ⌘F focuses it, `n`/`N` step, Esc clears the search or leaves the box, otherwise closes the page; on a log page `F` toggles follow, `G`/End goes to the bottom and
++bar: `/` or ⌘F (ctrl+shift+F on Linux and Windows) focuses it, `n`/`N` step, Esc clears the search or leaves the box, otherwise closes the page; on a log page `F` toggles follow, `G`/End goes to the bottom and
  follows, `g`/Home to the top. A step before the page loads is refused `page not loaded`.
  
  Long lines of a text, log or diff page run off its right edge until wrapped:
-@@ -888,8 +888,8 @@ ngtermctl session overlay wrap on --target "$NGTERM_SESSION_ID"   # off unwraps,
- The user wraps with the bar's Wrap button or `w`. A page opens unwrapped and keeps its choice until it closes. Read
- back `text.wrap`, true while wrapped and omitted otherwise.
+@@ -948,8 +948,8 @@ ngtermctl session overlay expand on --target "$NGTERM_SESSION_ID"   # off shows
+ The user toggles it with the bar's Expand button or `e`. Read back `text.expand`, true while expanded and omitted
+ otherwise. A log page (`--tail`, `--follow-file`) stays as written and is refused.
  
 -To show the user changes, write each changed file's diff to its own `.diff` file and list them as links; a ⌘-click
 -opens it as a read-only text page:
@@ -66,7 +66,7 @@ index ed4e390..e1a78b1 100644
  
  ```bash
  git diff --no-color HEAD~3 HEAD -- src/app.go > /tmp/src_app.go.diff
-@@ -903,17 +903,18 @@ The page steps between changes with `]`/`[` or `ngtermctl session overlay change
+@@ -965,7 +965,8 @@ The page steps between changes with `]`/`[` or `ngtermctl session overlay change
  ## Linking to a session
  
  Print an OSC 8 link to this session, or use `[label](ngterm://session/<id>)` in Claude Code markdown,
@@ -76,7 +76,9 @@ index ed4e390..e1a78b1 100644
  
  ```bash
  printf '\e]8;;ngterm://session/%s\e\\%s\e]8;;\e\\\n' "$NGTERM_SESSION_ID" "back to this session"
- ```
+@@ -974,11 +975,11 @@ printf '\e]8;;ngterm://session/%s\e\\%s\e]8;;\e\\\n' "$NGTERM_SESSION_ID" "back
+ The bare URL `ngterm://session/<id>` in plain text is a link too. Codex renders an `ngterm://` Markdown
+ link as plain `label (url)` text, so from Codex write the full URL in the answer.
  
 -A ⌘-click in a pane, split or scratch selects the session and raises its window without confirmation or
 +A ⌘-click (ctrl-click on Linux and Windows) in a pane, split or scratch selects the session and raises its window without confirmation or
@@ -86,9 +88,9 @@ index ed4e390..e1a78b1 100644
 -forms, ⌘⌥-clicks and links in a HUD, quick terminal or program overlay do nothing.
 +forms, ⌘⌥-clicks (ctrl+alt-clicks on Linux and Windows) and links in a HUD, quick terminal or program overlay do nothing.
  
- ## Displaying an image inline
- 
-@@ -924,7 +925,7 @@ Show a png, jpg, gif or webp picture with `--image`; the panel takes the picture
+ The scheme is registered with macOS, so any other app can open the link too, for example a notification
+ tool's click-through URL or `open "ngterm://session/$NGTERM_SESSION_ID"`. It selects the session and raises
+@@ -994,7 +995,7 @@ Show a png, jpg, gif or webp picture with `--image`; the panel takes the picture
  ngtermctl session overlay open --image /tmp/shot.png --target "$NGTERM_SESSION_ID"
  ```
  
@@ -98,10 +100,10 @@ index ed4e390..e1a78b1 100644
  Macs run an ngterm that forwards clicks; `--image` shows it on that Mac either way, as `--markdown` and `--text`
  pages do. When `--image` is rejected, by an older CLI as an unknown option, by an older app, or
 diff --git a/reference.md b/reference.md
-index 215a5bc..83defe3 100644
+index ec3f12b..6079d40 100644
 --- a/reference.md
 +++ b/reference.md
-@@ -211,7 +211,7 @@ session not laid out yet),
+@@ -219,7 +219,7 @@ session not laid out yet),
  `paneOverlays` (the panes covered by their own pane-scoped overlay — `["left"]`, `["right"]` or
  `["left","right"]`, omitted when neither is; the read side of `session overlay open --pane`, reported
  independently of the session-wide `overlay` flag, which a pane overlay never sets),
@@ -110,7 +112,7 @@ index 215a5bc..83defe3 100644
  `paneOverlays` count them as covers too),
  `hud` (the message panel occupying the session-wide overlay slot — the read side of `session hud`; omitted
  when none is up. A
-@@ -545,7 +545,7 @@ buys nothing. A caller with no tree uses `version`.
+@@ -570,7 +570,7 @@ workspace (rename, delete, select, move, collapse, expand, tint and detach) refu
    `--command` comes back as a plain shell); a shell that exits within 2 seconds of such a restart closes the group
    instead, so a broken shell cannot restart forever. A parent without companions closes on exit as before. A row attached
    from another Mac whose parent respawned there attaches to the new shell instead of stopping at its exit line. The GUI
@@ -119,7 +121,7 @@ index 215a5bc..83defe3 100644
    the keyless `new_companion` keymap action. Read back from the tree session node's `parent` field.
    A page companion shows an HTML page instead of a terminal and never starts a shell; it is created with
    `session overlay open --html FILE --companion` or `--url URL --companion` (see that entry). A top-level page
-@@ -568,7 +568,7 @@ buys nothing. A caller with no tree uses `version`.
+@@ -608,7 +608,7 @@ workspace (rename, delete, select, move, collapse, expand, tint and detach) refu
    own session under its own policy, and the copy attaches here as for `session new --parent`.
    `--no-select` (with `--companion`) creates it without selecting it. A pipeline or shell job is copied as its foreground process only; name, status,
    flag, overlays, scratch and background are not copied. Wire command `session.companion.duplicate`; returns
@@ -128,7 +130,7 @@ index 215a5bc..83defe3 100644
    menu, a palette row, and the keyless `duplicate_companion` action.
  - `session convert --companion [--target] [--window W]` - Convert to Companion: open a fresh login shell in the
    target's slot and focused directory and move the target under it as a companion, still running, with its own
-@@ -909,7 +909,7 @@ error keeps those names for compatibility.
+@@ -1021,7 +1021,7 @@ error keeps those names for compatibility.
  - `session tint <COLOR|clear> [--on PARTS] [--target] [--window W]` - color the session's sidebar row so it
    stands out at a glance (red for production, green for dev). COLOR is
    `red|orange|yellow|green|blue|purple|gray|teal|pink|brown|indigo|mint`, macOS system colors that follow light and
@@ -137,7 +139,7 @@ index 215a5bc..83defe3 100644
    `#rrggbb`; the row menu shows a hex tint as a checked "Custom #rrggbb" entry. `session info` markup colors take
    the names only. `--on` is `icon`, `name` or `icon,name`; omitted, a recolor keeps
    the row's placement and an untinted row starts on the icon. `clear` removes the tint and refuses `--on`; the
-@@ -1152,7 +1152,7 @@ error keeps those names for compatibility.
+@@ -1272,7 +1272,7 @@ error keeps those names for compatibility.
    `session overlay close`, or, with `--js`, its own `window.close()` where the web view accepts it.
    A loopback port can forward another machine's content, so open only a server you trust.
  - `session overlay open --image FILE [--size-percent N [--width PT] [--height PT]] [--background-color #rrggbb] [--follow] [--pane left|right] [--target] [--window W]`
@@ -146,7 +148,7 @@ index 215a5bc..83defe3 100644
    Without a size the panel takes the picture's shape: its natural size on this display, scaled up to 240
    points wide when narrower and down to fit 80% of the session when larger, the picture filling it. The page
    embeds the file: no script, no other file access, no bridge. Refuses a COMMAND, `--html`, `--url`, the page
-@@ -1163,7 +1163,7 @@ error keeps those names for compatibility.
+@@ -1283,7 +1283,7 @@ error keeps those names for compatibility.
    storage stalls the app until it is read. On a session another Mac presents it opens there (Remote
    sessions). Read back `image` in `htmlOverlays`.
  - `session overlay open --markdown FILE [--navigation] [--size-percent N [--width PT] [--height PT]] [--background-color #rrggbb] [--follow] [--pane left|right] [--target] [--window W]`
@@ -155,7 +157,7 @@ index 215a5bc..83defe3 100644
    (at the link-open size, 95% when links open in the browser). Code is highlighted, task lists show boxes, and
    headings get GitHub-style anchors. Pictures in the file's own folder are embedded, symlinks resolved first;
    any other picture, and any past the first 256, shows its alt text and nothing is fetched. Raw HTML stays text and the page runs no script
-@@ -1173,7 +1173,7 @@ error keeps those names for compatibility.
+@@ -1293,7 +1293,7 @@ error keeps those names for compatibility.
    `session overlay navigate`; a link leaving the folder or resolving to a non-markdown file stays inert, and a
    file directly in `/` or the home folder opens with links as text and `navigation` omitted, as does a page
    shown on an older ngterm on another Mac. No bridge; Open in
@@ -164,7 +166,7 @@ index 215a5bc..83defe3 100644
    flags, `--cwd`, `--wait`, `--block` and `--companion`; a relative FILE resolves
    against the caller's directory. Refused: a path that is not a regular readable file (`unreadable markdown
    file`) and a file over 4 MB (`markdown file too large`). The wire field is `markdownFile`, apart from the
-@@ -1181,20 +1181,22 @@ error keeps those names for compatibility.
+@@ -1301,20 +1301,22 @@ error keeps those names for compatibility.
    ngterm is older. Read back `markdown` (the file opened), `navigation`, and `page`, `canGoBack` and
    `canGoForward` for the file shown, in `htmlOverlays`.
  - `session overlay open --text FILE [--line N | --tail N [--follow-file] | --follow-file] [--size-percent N [--width PT] [--height PT]] [--background-color #rrggbb] [--follow] [--pane left|right] [--target] [--window W]`
@@ -192,7 +194,7 @@ index 215a5bc..83defe3 100644
    `--tail N` (1 to 100,000) makes it a log page: the file's last N lines, read from its end within 2 MB, so no file is
    refused for size. `--follow-file` follows the end as it grows, with 5,000 lines unless `--tail` says otherwise; it is
    not `--follow`, which selects the session. The page has a bar with follow and search and no line numbers; a user scroll up pauses,
-@@ -1203,7 +1205,7 @@ error keeps those names for compatibility.
+@@ -1323,7 +1325,7 @@ error keeps those names for compatibility.
    On a session another Mac presents, a log page opens there when that Mac's ngterm shows live text pages, and is
    refused otherwise (`session.overlay.open: the Mac presenting this session cannot show a log page`). Wire fields
    `tail` and `followFile`; `text` adds `tail`, `following`, `lines`, `clipped` (the first line is the end of one longer
@@ -201,7 +203,7 @@ index 215a5bc..83defe3 100644
    following, and a `path:line` location the plain page.
  - `session overlay follow on|off|toggle [--pane left|right] [--target] [--window W]`
    - follow a log page's end, pause it, or toggle, as its bar does; refuses every other overlay, a plain text page
-@@ -1219,8 +1221,8 @@ error keeps those names for compatibility.
+@@ -1339,8 +1341,8 @@ error keeps those names for compatibility.
    result, as `follow`, `changes` and `wrap` do (Remote sessions); a presenting ngterm too old for live text pages
    answers `remote page: search it on the Mac that shows it`.
    Wire `text` and `to` (`next`, `prev`, `close`). Read back `htmlOverlays[].text.search`: `{query, matches,
@@ -212,7 +214,7 @@ index 215a5bc..83defe3 100644
  - `session overlay changes --next | --prev [--pane left|right] [--target] [--window W]`
    - step the `.diff` or `.patch` page in the addressed slot to its next or previous change, a change being one run of
    removed and added lines inside a hunk; it wraps, and after the user scrolled away it goes on from the view. Returns
-@@ -2224,10 +2226,10 @@ opens, or with no mode print the current one. `browser` (default) hands the link
+@@ -2419,10 +2421,10 @@ opens, or with no mode print the current one. `browser` (default) hands the link
  `overlay` opens it in a full session web overlay as `session overlay open --url URL --browse --js
  --navigation --persistent` would, without selecting the session; `overlay95`, `overlay75` and `overlay50` add
  `--size-percent 95`, `75` or `50`. The link still goes to the browser when
@@ -225,7 +227,7 @@ index 215a5bc..83defe3 100644
  replaces it and shows the new page, and a clicked picture, markdown, HTML or text file does the same. A page that is only out
  of sight under a newer pane overlay, or one the presenting Mac shows, is not replaced.
  A plain `http` link uses the overlay
-@@ -2428,7 +2430,9 @@ its parent. A row attached from another Mac is never listed. An empty list is a
+@@ -2629,7 +2631,9 @@ its parent. A row attached from another Mac is never listed. An empty list is a
  each pane (a page session needs none), and the far side must be new enough to answer `live tree` at all; an older one is refused by name rather than
  half-attached. It also needs `ngtermctl` installed by the Help action: the remote call runs it on the ssh `PATH` plus
  `~/.local/bin` and `/usr/local/bin`. A machine merely running ngterm has no CLI an ssh command can find, and the read
@@ -234,13 +236,13 @@ index 215a5bc..83defe3 100644
 +line, which its sshd does not run, so its sessions cannot be listed or attached elsewhere and no remote companion
 +can be created there.
  
- `ngtermctl live attach HOST SESSION [--window W]` opens one of those sessions here, marked remote, in
- the destination window's current workspace, selected, with the remote session's split when it has one.
+ `ngtermctl live attach HOST SESSION [--window W] [--workspace W | --workspace-name NAME [--create-workspace]]`
+ opens one of those sessions here, marked remote, in the destination window's current workspace, selected, with the remote session's split when it has one.
 diff --git a/troubleshooting.md b/troubleshooting.md
-index fda8626..dbdaf54 100644
+index 1c35a39..67500de 100644
 --- a/troubleshooting.md
 +++ b/troubleshooting.md
-@@ -402,8 +402,8 @@ and only inside that program. Ghostty.app behaves the same. It is per-program, n
+@@ -432,8 +432,8 @@ and only inside that program. Ghostty.app behaves the same. It is per-program, n
  that never enables mouse reporting keeps links working. Workaround: hold shift too (⌘⇧-hover, ⌘⇧-click).
  A program can claim shift via `XTSHIFTESCAPE`, so `mouse-shift-capture = never` in
  `~/.config/ngterm/ghostty.conf` makes shift always win; `mouse-reporting = false` there turns reporting

@@ -1,25 +1,24 @@
 ---
 name: ngterm
 description: >
-  Drive ngterm (upstream agterm in Rust, a GPUI terminal) via the ngtermctl CLI.
-  Use in an ngterm session:
-  manage sessions, companions and workspaces; split panes; toggle the scratch pane; run, hide or show overlays;
-  read exit status; show HTML pages, URLs or dev servers in an overlay with saved logins or as a
+  Drive ngterm, a GPUI terminal (agterm in Rust), via ngtermctl:
+  manage and move sessions, companions, workspaces, top-level sessions; split panes; toggle scratch; run/hide/show overlays;
+  read exit status; show HTML pages, URLs or dev servers in an overlay or as a
   page row;
-  post a HUD/caption/notification/sidebar activity line; message panes; show a picker, question or input dialog; show images/markdown/code; type
-  into or restart a pane by id, copy its selection, set the clipboard, search its scrollback; manage windows, font size and
-  theme; reload or edit the keymap, event hooks and ngterm-scoped ghostty config; run a custom command; read
-  a closed window's session screen; subscribe to status, notify, lifecycle, selection,
-  pane, tree and launch events; wait on agent status.
+  post a HUD/caption/notification/sidebar line; message panes; show picker/question/input dialogs; show images/markdown/code/JSONL; type
+  into or restart a pane by id, copy selection, set clipboard, paste files/images, search scrollback; manage windows, font size,
+  theme; reload or edit the keymap, event hooks and ngterm-scoped ghostty config; run a custom command or file renderer; read
+  closed windows' session screens; subscribe to status, notify, lifecycle, selection,
+  pane, tree, launch events; wait on agent status.
   Covers window/workspace/session addressing, session links, NGTERM_* variables,
-  attaching another Mac's sessions, ngterm-headless windows, cookbook recipes, version and upgrades, diagnosing
+  another Mac's sessions or windows, ngterm-headless hosts, cookbook recipes, version and upgrades, diagnosing
   problems, filing a bug or feature request.
 when_to_use: >
   Trigger on: ngterm, ngtermctl, NGTERM_SESSION_ID, and, from inside a session, plain requests such as
-  split the pane, print a link that jumps to a session, close the overlay, hide the overlay for a moment, show a message over the session, show a question dialog, ngtermctl ask,
+  split the pane, print a link that jumps to a session, use my own renderer or viewer for clicked files, close the overlay, hide the overlay for a moment, show a message over the session, show a question dialog, ngtermctl ask,
   ask the user to type a value or a message, let the user pick one or several items from a list,
-  show an image inline, show this markdown file rendered, show this source file or log at a line, show me the diff of a file or the changes as links, tail or follow this log file, search the log or text page in the overlay, wrap long lines in the text or log page, show this HTML page or artifact, make an HTML page or explainer for this and show
-  it, make a page that switches sessions or returns a choice, preview the report you generated, show this URL or the running dev server, keep me logged in to a page shown in an overlay, search the scrollback, flag every session in a workspace, tint a session or workspace row a color, show status or activity under a session in the sidebar, make a companion session, keep a related program next to a session, duplicate this session with its programs as a companion, make this session a companion, open a sub-session under this one, fold a session's companions, show a page as a companion of this session, open a page as its own session row in the sidebar, run my custom command, send a message to the other pane or another agent, read my messages, wait for a message, tell me when the selected session changes, wait until that worker session finishes, bring back the session I just closed, attach a session from another Mac, attach a remote session with all its companions, open a remote window for my Linux server, run sessions on a Linux host with ngterm-headless, install ngterm-headless on a Linux host, detach or reattach a remote session, copy this to the clipboard, was ngterm upgraded under the running app, upgrade ngterm without losing sessions, what recipes are there,
+  show an image inline, show this markdown file rendered, show this source file or log at a line, show me the diff of a file or the changes as links, tail or follow this log file, search the log or text page in the overlay, wrap long lines in the text or log page, show a JSONL file or expand its records, show this HTML page or artifact, make an HTML page or explainer for this and show
+  it, make a page that switches sessions or returns a choice, preview the report you generated, show this URL or the running dev server, keep me logged in to a page shown in an overlay, put a session outside any workspace, make a top-level session, search the scrollback, flag every session in a workspace, tint a session or workspace row a color, show status or activity under a session in the sidebar, make a companion session, keep a related program next to a session, duplicate this session with its programs as a companion, make this session a companion, move a companion or a session with its companions under another session, open a sub-session under this one, fold a session's companions, show a page as a companion of this session, open a page as its own session row in the sidebar, run my custom command, send a message to the other pane or another agent, read my messages, wait for a message, tell me when the selected session changes, wait until that worker session finishes, bring back the session I just closed, attach a session from another Mac, attach a remote session with all its companions, start a new session on another Mac or server, open a remote window for my Linux server, run sessions on a Linux host with ngterm-headless, watch events or wait for a session on the ngterm-headless host, install ngterm-headless on a Linux host, detach or reattach a remote session, copy this to the clipboard, paste a screenshot into Claude Code in a remote session, was ngterm upgraded under the running app, check for an ngterm update, upgrade ngterm without losing sessions, what recipes are there,
   the keymap editor will not open.
 allowed-tools: Bash(ngtermctl *)
 ---
@@ -50,7 +49,7 @@ the control channel is available:
 - `NGTERM_PANE` / `NGTERM_PANE_ID`: the surface's spawn role (`left`|`right`|`scratch`) and stable
   per-surface token. The role is not rewritten after promotion or swap; the token resolves the LIVE slot.
   Prefer `--pane-id "$NGTERM_PANE_ID"` where supported: `session status`, `session restore`,
-  `session text`, `session type`, `session restart`, `surface cursor` and `session hud`. `tree --json` lists each surface's
+  `session text`, `session type`, `session paste --stdin`, `session restart`, `surface cursor` and `session hud`. `tree --json` lists each surface's
   token as `surfaces[].paneID`. The agent-status hook forwards both values for compatibility.
 - `TERM_PROGRAM=ngterm` / `TERM_PROGRAM_VERSION` (ngterm's version): the terminal identity, replacing
   the `ghostty` pair embedded libghostty would set. A tool that decides a capability from a list of
@@ -69,8 +68,12 @@ Before starting such a process from inside ngterm, scrub the variables
 (`env -u NGTERM_ENABLED -u NGTERM_PANE -u NGTERM_PANE_ID -u NGTERM_SESSION_ID -u NGTERM_SOCKET -u NGTERM_WINDOW_ID -u NGTERM_WORKSPACE_ID <cmd>`);
 see troubleshooting.md ("agent-status glyph updates the wrong session") for diagnosing and fixing an
 already-poisoned tmux server, and for the Codex shared-daemon limitation, which scrubbing does not fix.
-Claude Code background sessions (`claude --bg`) get none of the variables; troubleshooting.md ("Claude
-Code background sessions have no status") passes them in through `--settings`.
+A Claude Code background session (`claude --bg` or `claude agents`; `CLAUDE_JOB_DIR` is set) is such a
+child: its supervisor starts on demand from the first shell that needs it, so by default the session can
+carry that shell's `NGTERM_*`, not those of the pane that launched or shows it. Inside one, ask the person
+which session an ngterm action is for unless the request names it, and use that session's socket and
+ids; troubleshooting.md ("Claude Code background session status lands on another session, or on none")
+covers status.
 
 ## Running ngtermctl
 
@@ -79,7 +82,8 @@ installer, or that menu item, puts its folder on the user's PATH). If it
 is not on PATH, the user can install it, or you invoke it by absolute path.
 
 - When `NGTERM_SOCKET` is set, pass `--socket "$NGTERM_SOCKET"` on every call: `ngtermctl` never reads it
-  automatically. Otherwise the socket path auto-resolves.
+  automatically. Otherwise the socket path auto-resolves. In a Claude Code background session, use the
+  socket of the session the person named instead (see "Am I inside ngterm?").
 - `--socket` and other options go **after** the subcommand: `ngtermctl tree --json`, not
   `ngtermctl --json tree`.
 - Add `--json` to any command to get the raw JSON response (machine-readable). Without it, ordinary
@@ -93,7 +97,9 @@ is not on PATH, the user can install it, or you invoke it by absolute path.
 ## The model
 
 A **window** is the top level: a named bundle rendered in its own on-screen macOS window. Each window
-holds a tree of **workspaces**, each holding **sessions**. A session has a primary shell and can also
+holds a tree of **workspaces**, each holding **sessions**, plus its **top-level sessions**: sessions outside any
+workspace, shown first in the sidebar. In `tree` they are the one workspace node with `root: true` and an empty name,
+listed last. A session has a primary shell and can also
 have: a **split** pane (a second shell side by side), a **scratch** terminal (a third full-coverage
 shell, toggled like the split), and an ephemeral **overlay** (runs one program on top, then vanishes).
 An overlay covers the whole session, or with `--pane left|right` exactly one split pane, leaving
@@ -144,7 +150,12 @@ a closed window, but not the live `idleMs`, which is `tree`-only. A MINIMIZED wi
 
 Commands that target a session or workspace take `--target` (default `active`):
 
-- `active` — the selected session / current workspace.
+- `active` — the selected session / current workspace, the container a new session lands in, which can be the
+  top-level sessions (reference.md's Addressing has the full rule, and `tree` marks it `active`).
+- `root` — the top-level sessions, wherever a workspace is expected: `session new --workspace root`,
+  `session move root`, `live attach --workspace root`, `msg send --all --workspace root`, and `--target root` on
+  `workspace focus`/`workspace flag`. The commands acting on one named workspace (rename, delete, select, move, collapse, expand, tint and detach) refuse it
+  (`top-level sessions are not a workspace`); `workspace go` skips it.
 - a full UUID (case-insensitive), or a unique **prefix** of one (git-style). Zero matches → `notFound`
   error; two or more → `ambiguous` error listing candidates.
 
@@ -158,7 +169,8 @@ the GUI; your shell runs in `$NGTERM_SESSION_ID`, and the user is usually on a d
 you work. For any session-scoped command meant to act on *this* session — `session overlay open`,
 `session scratch`, `session type`, `session text`, `session background`, `session status`, `session copy`,
 … — pass `--target "$NGTERM_SESSION_ID"`. Omit it and
-you open overlays / type into whatever the user has selected, not your own session.
+you open overlays / type into whatever the user has selected, not your own session. In a Claude Code
+background session that id can be another session's (see "Am I inside ngterm?").
 
 ## Restore modes
 
@@ -169,10 +181,12 @@ you open overlays / type into whatever the user has selected, not your own sessi
 - **Live sessions** runs every primary and split pane through a live-session daemon and reattaches to the same process. It requires
   zsh, fish, bash or PowerShell as the login shell, or as the absolute path in the ghostty `command` ngterm loads
   (ghostty.conf, an inherited global config, or their includes), which then replaces the login shell in
-  Live panes. Scratch, overlay, and quick terminals stay temporary.
+  Live panes. The scratch runs in a daemon of its own and comes back hidden; overlay and quick terminals stay temporary.
 
-Upgrading: with Live sessions already active, install the new version, quit ngterm and open it again. Local
-primary and split panes reattach to the same processes and no reset is needed. `ngtermctl version` adds an
+Upgrading: a release build updates itself (Help ▸ Check for Updates…, the title bar's Install Update, or
+`ngtermctl update check`) and restarts once the update is installed; with Live sessions already active, local
+primary and split panes reattach to the same processes after it, as after installing by hand, quitting and
+reopening. `ngtermctl version` adds an
 `installed:` line when the installed version or recorded commit differs from the running app. When switching
 from Fresh shells or Re-run commands to Live sessions, the current shells end at the first clean quit. The
 first Live launch starts captured foreground commands again where possible; shell state is lost.
@@ -228,7 +242,8 @@ whose companions are folded), `foreground`/`splitForeground` (the live argv of e
 is at its shell prompt, or running a setuid/setgid program like `top` or `sudo` whose argv macOS won't
 expose) — i.e. what each pane is currently running — `foregroundShell`/`splitForegroundShell` (the shell
 holding each pane's foreground as a basename, present exactly when that pane's `foreground` is omitted
-because a shell holds it, so an EXISTING pane with neither is one whose process could not be read; check
+because a shell holds it, so an EXISTING pane with neither is one whose process could not be read or whose
+program is still held until its terminal attaches; check
 `hasSplit` before reading the split pair. Not a claim the pane is at a prompt and never permission to type —
 a builtin like `read` runs inside the shell), `restoreCommand`/`splitRestoreCommand` (each pane's
 persisted restore-command override set via `session restore` — the read side: omitted = auto-capture, `""`
@@ -284,9 +299,10 @@ build or login, which `live reset` moves to the current one; omitted otherwise),
 session; after a relaunch the row comes back under a new id once that machine answers, and a remote window rebuilds its rows),
 `remoteSessionID` (the origin's id for the session an attached row shows, the id `live attach` takes; on a remote window's row it equals the row's `id`; omitted for a local session),
 `presentation` (attached session only: the mirroring stream's `state` - `connecting`, `connected`,
-`unsupported`, or `failed` with `error` - not the ssh connection's - plus `mode`, `presenter` while its stream holds that role, else `mirror`),
-`presenters` (origin session: `mirrors`, the streams mirroring it without presenting, and `presenter: true`
-when one presents it) and `remoteOverlays` (origin session: overlay slots a presenting Mac holds, a page's
+`unsupported` (also a page row from another Mac, which reads `followsCompanions`), or `failed` with `error` - not the ssh connection's - plus `mode`, `presenter` while its stream holds that role, else `mirror`),
+`presenters` (origin session: `viewers`, the attached streams showing it, `mirrors`, those without the
+presenter role, and `presenter: true` when one holds it), `followsCompanions` (an attached top-level row that
+attaches its origin's new companions under itself) and `remoteOverlays` (origin session: overlay slots a presenting Mac holds, a page's
 `pageID` included, `parked: true` for a page waiting for the next presenter; HTML pages follow the same placement,
 see reference.md Remote sessions),
 `hasSplit` (whether a second pane exists at all, shown or hidden; omitted when there is none — read this
@@ -316,7 +332,8 @@ given. Use `--json` for one bare event object per line; filter with repeatable o
 selection moved; carries the session that lost it as `previous`), `tree.changed`, `pane.split`,
 `pane.scratch`, `pane.focused` (a session's selection moved between its two split panes; carries the
 pane and its `paneID`), `remote.opened`, `remote.closed`, `app.launched` (once per app run, when hooks and
-the socket are ready) and `message` (mail queued for a pane; carries `paneID`, `from` and `messageID`, never the body); resume with paired `--run RUN --after SEQ`; and set
+the socket are ready), `message` (mail queued for a pane; carries `paneID`, `from` and `messageID`, never the body) and
+`opener.run` (an `open` rule ran on a clicked file; carries `path`, `selector`, `pane`, and `host` for a copied file); resume with paired `--run RUN --after SEQ`; and set
 page size with `--limit 1...1000`. The app retains 4,096 events for one process run. Cursor run changes,
 expiry, and ahead-of-tail errors are fatal and are never silently rebaselined. Once the stream holds a
 cursor, a refused connection is retried with that cursor for about 30 s before the stream exits.
@@ -326,7 +343,7 @@ terminal-output event stream.
 **workspace** — `workspace new [name] [--collapsed]` (`--collapsed` creates it closed in the sidebar so you can fill
 it with `session new --no-select` without it opening, and keeps it out of the focus set; a plain create
 joins the marked set while the filter is applied, so it is visible) · `workspace rename <name>` ·
-`workspace delete` · `workspace select` ·
+`workspace delete` (the last workspace too; the top-level sessions stay) · `workspace select` ·
 `workspace go --to next|prev` (step the CURRENT workspace one place through the sidebar's visible order, wrapping,
 and select the first session of the one it lands on — relative, so no `--target`, and unaffected by
 whether a workspace is collapsed; `workspace move` REORDERS instead) ·
@@ -393,13 +410,22 @@ omitted when expanded).
   each pane's program (Duplicate as Companion); nothing is created when a pane's program cannot be copied.
   `session convert --companion` turns a running top-level session into a companion of a fresh shell opened in its
   place, keeping its program, id and companions (Convert to Companion).
+  `session move --parent SID [--index N]` moves a session under another top-level session, any workspace,
+  still running, a top-level one with its companions (Move Under in a companion's row menu, or a sidebar drag).
+  `session move --top-level [WORKSPACE | --after SID | --before SID]` makes a companion a top-level session again,
+  after its group when no destination is given (a workspace in Move to, or a drag onto a workspace row or between
+  top-level rows).
   `session overlay open --html FILE --companion` (or `--url URL --companion`) adds a page companion: a row
   under the target session that shows the page and runs no shell. `--page` instead of `--companion` opens a
   top-level page session after the target's group, which holds companions of its own. Every local page row is
   saved and comes back after a relaunch. Read back as the node's `content: "page"`; details in reference.md.
-- `session close [--target T ...] [--undoable]` — close one session, or repeat `--target` to close a batch with one
+- `session close [--target T ...] [--undoable] [--terminate]` — close one session, or repeat `--target` to close a batch with one
   grace-period undo. `--undoable` gives a single target that grace too, as ⌘W does, so undo (⌘Z) or, for a local
   session, `recent open` inside it brings the running shell back; `result.undoable` says whether it applied (false when Settings turns undo off).
+  An undoable close answers `result.undoID`; `session undo --target UNDO_ID` brings it back while the grace lasts.
+  A single close answers `result.recentID`, the Recent Closed entry `recent open` takes. Closing a session attached
+  from another host only detaches it; `--terminate` ends it on that host too. Restart, `live kill`, Convert, Duplicate,
+  split, scratch and `session restore` on such a session run on its host and the result attaches here.
 - `session select` · `session rename <name>` · `session reveal` (select the focused pane's cwd in Finder).
 - `session go --to next|prev|first|last|next-attention|prev-attention|N` — move the selection between sessions; `N` is the 1-based place in sidebar order.
 - `session move <workspace>` (relocate) or `session move --to up|down|top|bottom` (reorder within the
@@ -426,7 +452,9 @@ omitted when expanded).
 - `session copy` — print the session's selected text (does NOT touch the system clipboard).
 - `session paste` — paste the system clipboard into the session (the socket analogue of ⌘V; read it back with
   `session text`). `--pane left|right|scratch` picks the pane, with the usual role and position aliases;
-  omitted is the main pane.
+  omitted is the main pane. Copied files paste as paths and an image-only clipboard as a saved PNG's path; in a
+  remote pane they are copied to that host first ([details](reference.md#session)). `--stdin` pastes text from
+  stdin instead, leaving the clipboard alone, and with it `--pane-id "$NGTERM_PANE_ID"` targets a pane by its token.
 - `session select-all` — select the session's entire terminal buffer (the socket analogue of ⌘A; read the
   selection back with `session copy`).
 - `session text [--all] [--lines N] [--pane left|right|scratch] [--pane-id TOKEN]`: print the session buffer
@@ -441,8 +469,8 @@ omitted when expanded).
   legacy left/right behavior. The GUI actions are ⌘D for vertical and ⌘⇧D for horizontal; either
   transposes a shown split of the other orientation. Hide keeps it alive; `close` destroys the pane and
   whatever runs in it.
-- `session lead [--pane left|right]`: for a session shared with another Mac, take the lead of a pane here
-  (what a key press on its "in use" cover does). `tree`'s `surfaces[].lead` reads `leader`/`follower`/
+- `session lead [--pane left|right|scratch]`: for a session shared with another Mac, take the lead of a pane here
+  (what a key press or click on its "in use" cover does). `tree`'s `surfaces[].lead` reads `leader`/`follower`/
   `unowned`. On the Mac the session runs on, a covered pane still takes `session type`/`text`.
 - `session restart --pane-id ID [--command LINE]`: end one pane's shell and its foreground program, and start a
   new login shell there running LINE. Same pane, same stable id, blank screen, nothing typed. Without
@@ -467,7 +495,7 @@ omitted when expanded).
   the absolute primary-pane fraction of the area below the titlebar (left or top; 0..1, clamped to
   0.05..0.95). The grow options are
   aliases for growing the primary or split pane. Prints the applied fraction.
-- `session status <idle|active|completed|blocked> [--blink] [--auto-reset] [--if-idle] [--sound NAME] [--color #rrggbb] [--shape SHAPE] [--pane left|right|scratch] [--pane-id TOKEN]` — set the sidebar agent glyph (`--if-idle` applies it only to an idle row and is otherwise an ok no-op; `--sound default` or a system sound name plays a one-shot sound; `--color` tints the glyph for this call only, reverting on the next status set without it; `--shape` (one of the names `reference.md` lists) picks its silhouette for this call only and reverts the same way, read back as the tree `statusShape` field; `--pane` records which pane set it — `left`=main, `right`=split, `scratch` — so foreground typing in another pane won't clear it, and while the session is `blocked` a status from another pane that is not itself `blocked` is refused with `blocked status owned by pane <pane>` so one pane's agent cannot erase the other's request for input, `idle` included since the bundled hooks emit it unprompted; any user-initiated GUI selection (auto-follow, attention-nav ⌃⌥↑/↓, plain session nav, the command palettes, a Dock-menu session, a sidebar row click) reveals that pane when the status needs attention (`blocked`/`completed`); `active` preserves the existing pane selection; the pane reads back as the tree `statusPane` field; the socket `session go next-attention` only steps the selection, it does not itself reveal the pane; `--pane-id` is the hook-forwarded stable surface token (`$NGTERM_PANE_ID`) that resolves the pane's live slot and overrides a stale `--pane` after a promote + re-split — scripts set `--pane` directly and leave `--pane-id` to the hook).
+- `session status <idle|active|completed|blocked> [--blink] [--auto-reset] [--if-idle] [--sound NAME] [--color #rrggbb] [--shape SHAPE] [--pane left|right|scratch] [--pane-id TOKEN]` — set the sidebar agent glyph (`--if-idle` applies it only to an idle row and is otherwise an ok no-op; `--sound default` or a system sound name plays a one-shot sound; `--color` tints the glyph for this call only, reverting on the next status set without it; `--shape` (one of the names `reference.md` lists) picks its silhouette for this call only and reverts the same way, read back as the tree `statusShape` field; `--pane` records which pane set it — `left`=main, `right`=split, `scratch` — so foreground typing in another pane won't clear it, and while the session is `blocked` a status from another pane that is not itself `blocked` leaves the block shown (still ok) so one pane's agent cannot erase the other's request for input, `idle` included since the bundled hooks emit it unprompted, and one pane finishing leaves the row on the other's work, the working panes reading back as the tree `activePanes` list; any user-initiated GUI selection (auto-follow, attention-nav ⌃⌥↑/↓, plain session nav, the command palettes, a Dock-menu session, a sidebar row click) reveals that pane when the status needs attention (`blocked`/`completed`); `active` preserves the existing pane selection; the pane reads back as the tree `statusPane` field; the socket `session go next-attention` only steps the selection, it does not itself reveal the pane; `--pane-id` is the hook-forwarded stable surface token (`$NGTERM_PANE_ID`) that resolves the pane's live slot and overrides a stale `--pane` after a promote + re-split — scripts set `--pane` directly and leave `--pane-id` to the hook).
 - `session wait --until STATUS [--until STATUS ...] [--timeout SECONDS]` — block until the session's agent
   status is one of the values, returning at once when it already is. Exit 0 and print the status on a match,
   2 when the session closes, 124 on timeout, 1 on failure. Use it to wait for a worker started with
@@ -731,6 +759,9 @@ worker with.
 Custom commands opt into a failure panel with `command "Build" [chord] --error-hud ./build.sh`, placed
 with `--error-position POS` and `--error-pane left|right`; see
 [keymap.conf format](reference.md#keymapconf-format) for the parsing rules and defaults.
+An `open *.md,Makefile <shell...>` line runs the user's own program, with the file in `$AGT_PATH`, when such a
+file is ⌘-clicked (ctrl-clicked on Linux and Windows), a remote session's file copied here first; the same section owns its gate and limits, and
+each run emits `opener.run`.
 
 **hooks** — `hooks reload` — re-read `hooks.conf` (prints the parse-diagnostic count); `hooks list` — every `on <kind> <shell...>` line with its running pid and elapsed seconds, pending and dropped counts, last failure, and a retired marker for a removed line whose script still runs. A hook gets the event JSON on stdin plus `AGT_EVENT_KIND`, `AGT_EVENT_STATUS`, `AGT_EVENT_HOST`, `AGT_SESSION_ID`, `AGT_WORKSPACE_ID`, `AGT_WINDOW_ID` and `AGT_SOCKET`; one process per line at a time with a 256-deep queue behind it. Both commands are app-global and refuse a target or `--window`.
 
@@ -757,7 +788,10 @@ at the moment it is created.
 title and the session ids it restores; the last 20 only · `recent open [ID] [--window W]` - reopen an
 entry by id or prefix, the newest with no id; the session keeps its id, goes to the window that already
 holds its session or workspace when one does, and the window is not raised; `complete` false means the
-entry stayed in the list · `recent clear` - empty the list. `list` and `clear` refuse a target or `--window`.
+entry stayed in the list · `recent clear` - empty the list. `list` and `clear` refuse a target. A row attached
+from another host and closed here is a `remote` entry naming its `host`; opening it attaches the session again or
+has the host reopen it first. `--window` naming a server window runs `list`, `open` and `clear` on that server; naming a window of another
+Mac, they act on that window's entries only.
 
 **live** - `live list` - every daemon behind a live session joined against the pane that claims it, under the
 restore status as a header; a CLOSED window's panes are claimed with zero clients, which is a resting
@@ -765,8 +799,8 @@ state rather than a leak · `live screen NAME [--all|--lines N]` - a daemon's sc
 `live list` prints, reaching a pane in a closed window, which `session text` cannot since it resolves only
 open-window sessions; attaches nothing · `live prune` - kill the daemons no pane claims and nothing is attached to,
 refusing outright on an incomplete or conflicted inventory, and reporting each daemon separately since a
-stale-socket cleanup is not a kill · `live kill --target ID --pane left|right --force` - destroy one pane's
-daemon and the process in it; all three are required because this kills a backend process that reaches a
+stale-socket cleanup is not a kill · `live kill --target ID --pane left|right --force [--pane-id TOKEN]` - destroy
+one pane's daemon and the process in it (`--pane-id` refuses when the role now names another pane); all three are required because this kills a backend process that reaches a
 pane no window is showing and every client attached to it, and none of its outcomes gets the undo grace ·
 `live reset --force` - Ngterm ▸ Reset Live Sessions… without the dialog: ends every live session this app
 does not supervise, that predates the last Live sessions update, or that runs under the session host of an
@@ -781,26 +815,33 @@ the ids: neither is unique), `context` when set, `status`/`statusColor`/`statusS
 per-pane `foreground`; only a session whose every pane
 still has a live daemon is listed (a top-level page session, which has none, is listed too), and an empty list does NOT mean the far side is not in live mode -
 `live list` reports that · `live attach
-HOST SESSION [--window W]` - open one of them here, marked remote and carrying its split, in the
-chosen open local window's current workspace (default: frontmost after discovery). A background target
+HOST SESSION [--window W] [--workspace W | --workspace-name NAME [--create-workspace]]` - open one of them
+here, marked remote and carrying its split, in the chosen open local window's current workspace (default:
+frontmost after discovery), or in the named workspace, the way `session new` takes one. A background target
 keeps the frontmost window unchanged; an invalid or closed target fails. Takes the ID from that
 listing, not the name, and resolves the remote again first, so a session that has gone fails instead of
 handing back a fresh shell wearing its name. Closing it here ends only this side's connection and forgets the
 row; a row still open at quit is attached again on the next launch, where it stood, once that machine answers.
-Add `--companions` to attach the group; see [details](reference.md#restore). An attached page row shows the origin's page over its page channel and mirrors
-nothing; an attached terminal row mirrors the origin session's status, context, name (until renamed here), info, `notify`
+Add `--companions` to attach the group; companions created or moved under the session on the origin later attach
+under a top-level row by themselves; see [details](reference.md#restore). An attached page row from another Mac
+shows the origin's page over its page channel and mirrors
+nothing beyond following its companions; one from ngterm-headless and an attached terminal row mirrors the origin session's status, context, name (until renamed here), info, `notify`
 notifications, HUD and the layout of attached panes over a stream that reconnects by itself
 ([details](reference.md#restore)); read
-`presentation.state` in `tree`, and expect mirrored status, context and HUD to clear while it is down. One
-attached row per session holds the presenter role: an `ask open` or `session overlay open` newly aimed at
-the session on the origin is handed to it only when the target pane reports `follower` there, or every
-existing pane does for session-wide placement. Mixed, unknown or unowned roles stay local; one already
-open stays where it is when the lead changes. An `ngterm-headless` origin hands an ask over whatever the roles.
+`presentation.state` in `tree`, and expect mirrored status, context and HUD to clear while it is down. An
+`ask open` or `session overlay open` newly aimed at the session on the origin goes to the attached Mac leading
+the target pane (session-wide work: the primary pane), else to the row holding the presenter role, and on a
+Mac origin only when that pane reports `follower` there; otherwise it stays local. An open ask, pick or page
+follows the lead to the Mac now leading, the origin included, and a program overlay stays where it started; a
+pane's `remote` in `tree` says where its next one goes. An `ngterm-headless` origin hands an ask over whatever the roles.
 In an attached session, pass `--target "$NGTERM_SESSION_ID"` to `ask`: without it a terminal ask goes to the origin's selected session, and a GUI one is centred in the origin's window and never handed over. The overlay's program still runs once on the origin, and a remote
 `overlay close` replies when the cancel is requested
 ([details](reference.md#restore)). Both run ssh non-interactively, so key-based auth must already work, and
 the far side needs `ngtermctl` installed by the Help action: the remote call runs it on the ssh `PATH` plus
 `~/.local/bin` and `/usr/local/bin`. A machine merely running ngterm has no CLI an ssh command can find. Every `live` command needs a running ngterm.
+`session new --remote HOST` creates a new session on another Mac in Live sessions mode or an ngterm-headless
+host and attaches it into the window's current workspace (File ▸ New Remote Session…); see reference.md under
+`session new --remote`.
 
 **agent** - this build's own, with no upstream counterpart: the record behind the Android app's chat view of
 a pane running Claude Code or Codex. Nothing in it drives the app. `agent hook claude|codex EVENT` is what the
@@ -835,10 +876,17 @@ through; other connection settings belong in `~/.ssh/config` under a host alias,
 settings (no pty, stdin kept, plain session, no fork, no `RemoteCommand`) are the installer's and win
 over the config. The remote needs `tic` (ncurses) and says so when it is missing.
 
+**update** — `ngtermctl update check` — asks the app serving the socket's feed for a newer version with no alert,
+waits, and answers `ngterm X is available on HOST; opening the update window`, `no update offered on HOST`, or
+`update window opened on HOST` for one already waiting; an unreadable feed is an error.
+Refused by a build without an update feed, while a check runs, and by ngterm-headless: a pane of a headless host's
+remote window gets that refusal, while a pane of another desktop's window checks that desktop, which the reply names.
+
 **version** — `ngtermctl version` — which ngterm is serving this socket, as `result.app` (`version`, plus
 `commit` when the build recorded one), and the bundle on disk as `result.installed`, which differs from
 `app` once the app was replaced under the running one (a background `brew upgrade`) and is omitted when
-unknown. App-global: no target, no `--window`, no window need be open, so it
+unknown. A release build adds `result.updates` (`automaticChecks`, `lastCheck` epoch seconds).
+App-global: no target, no `--window`, no window need be open, so it
 works as a preflight from a keymap-launched script, which has no `$TERM_PROGRAM_VERSION`. Address the
 socket explicitly (`--socket "$NGTERM_SOCKET"`, or `"$AGT_SOCKET"` in a keymap child): a bare call
 resolves the DEFAULT socket, which may be another app. The same identity is on the tree top level as
@@ -890,8 +938,9 @@ ngtermctl session overlay follow off --target "$NGTERM_SESSION_ID"   # pause; on
 ⌘-click (ctrl-click on Linux and Windows) on a `.log` or `.out` path opens the same following page; `app.log:120` still opens the plain page at that
 line. The user pauses by scrolling up and resumes at the bottom or with Resume. Read back `text.tail`, `following`,
 `lines`, `clipped`, `waiting` (file missing) and `unreadable`. On a session another Mac presents, the log page and
-`follow`, `search`, `wrap` and `changes` work on that Mac when its ngterm shows live text pages; an older one refuses
-them.
+`follow`, `search`, `wrap`, `changes` and `files` work on that Mac when its ngterm shows live text pages, `files` only when
+it also navigates files (`page.files`); an older one refuses them. `expand` works there on a static JSON Lines page
+when that Mac also lists `page.expand`.
 
 Search a text or log page, not the terminal under it:
 
@@ -902,7 +951,7 @@ ngtermctl session overlay search --next --target "$NGTERM_SESSION_ID"  # prints 
 
 Matching is case-insensitive plain text. A step pauses a following log page, so the match stays in view; setting the
 query does not. Read back `text.search` (`{query, matches, current}`). The user has the same search in the page's
-bar: `/` or ⌘F (ctrl+shift+F on Linux and Windows) focuses it, `n`/`N` step, Esc clears; on a log page `F` toggles follow, `G`/End goes to the bottom and
+bar: `/` or ⌘F (ctrl+shift+F on Linux and Windows) focuses it, `n`/`N` step, Esc clears the search or leaves the box, otherwise closes the page; on a log page `F` toggles follow, `G`/End goes to the bottom and
 follows, `g`/Home to the top. A step before the page loads is refused `page not loaded`.
 
 Long lines of a text, log or diff page run off its right edge until wrapped:
@@ -914,6 +963,16 @@ ngtermctl session overlay wrap on --target "$NGTERM_SESSION_ID"   # off unwraps,
 The user wraps with the bar's Wrap button or `w`. A page opens unwrapped and keeps its choice until it closes. Read
 back `text.wrap`, true while wrapped and omitted otherwise.
 
+A `.jsonl` or `.ndjson` file opens as written, one record per line, colored as JSON. To lay every record out over
+indented rows, numbered by its line in the file:
+
+```bash
+ngtermctl session overlay expand on --target "$NGTERM_SESSION_ID"   # off shows it as written, toggle flips
+```
+
+The user toggles it with the bar's Expand button or `e`. Read back `text.expand`, true while expanded and omitted
+otherwise. A log page (`--tail`, `--follow-file`) stays as written and is refused.
+
 To show the user changes, write each changed file's diff to its own `.diff` file and list them as links; a ⌘-click (ctrl-click
 on Linux and Windows) opens it as a read-only text page:
 
@@ -921,8 +980,10 @@ on Linux and Windows) opens it as a read-only text page:
 git diff --no-color HEAD~3 HEAD -- src/app.go > /tmp/src_app.go.diff
 ```
 
-Then print `[src/app.go diff](/tmp/src_app.go.diff)`, one link per file, since a multi-file patch shows as one stream
-with no file list. Use absolute, space-free output paths so the printed paths are clickable without OSC 8.
+Then print `[src/app.go diff](/tmp/src_app.go.diff)`, one link per file. A whole multi-file patch also works as one
+link: its bar lists the files (`f` opens the list), and `ngtermctl session overlay files --go N|PATH` jumps to one by
+number or by the path the list shows, printing `N of M: path`; read back `text.files` (`{count, current, path}`).
+Use absolute, space-free output paths so the printed paths are clickable without OSC 8.
 The page steps between changes with `]`/`[` or `ngtermctl session overlay changes --next|--prev`, which prints
 `N of M`; read back `text.changes` (`{count, current}`).
 
@@ -936,11 +997,20 @@ Windows):
 printf '\e]8;;ngterm://session/%s\e\\%s\e]8;;\e\\\n' "$NGTERM_SESSION_ID" "back to this session"
 ```
 
+The bare URL `ngterm://session/<id>` in plain text is a link too. Codex renders an `ngterm://` Markdown
+link as plain `label (url)` text, so from Codex write the full URL in the answer.
+
 A ⌘-click (ctrl-click on Linux and Windows) in a pane, split or scratch selects the session and raises its window without confirmation or
 revealing an attention pane; in a session attached from another Mac, the id is that Mac's and selects the
 one row here showing it, never attaching anything or acting there.
 Unknown or closed sessions, a destination window with zoom, dashboard or a pending picker, other `ngterm://`
 forms, ⌘⌥-clicks (ctrl+alt-clicks on Linux and Windows) and links in a HUD, quick terminal or program overlay do nothing.
+
+The scheme is registered with the OS (macOS, the Linux desktop entry, the Windows installer), so any other app can
+open the link too, for example a notification tool's click-through URL, `open` on macOS, `xdg-open` on Linux or
+`start` on Windows with `"ngterm://session/$NGTERM_SESSION_ID"`. It selects the session and raises
+its window, starting ngterm first when needed. The id must name exactly one open row in that ngterm; an
+origin id from an attached session is not translated.
 
 ## Displaying an image inline
 
@@ -1031,8 +1101,9 @@ To show a docs page or a web app you are running, open it by URL instead; a scri
 ngtermctl session overlay open --url http://localhost:5173/ --js --target "$NGTERM_SESSION_ID" --follow
 ```
 
-- The server must already be running and reachable from the Mac running ngterm; `localhost` means that
-  Mac, not a remote shell's. Plain http works for local addresses; use https for public hosts.
+- The server must already be running and reachable from the ngterm the command reaches; `localhost` means this
+  Mac from a local session, and the host from a session ngterm-headless or another Mac runs, whose page the Mac
+  showing it reaches through an ssh forward. Plain http works for local addresses; use https for public hosts.
 - Pass `--js` for web apps that require client-side JavaScript; without it the page renders only its static
   markup. `tree` reports `javascript` for each page.
 - Links to the same origin load in place. A clicked link to another origin, or one whose redirect leaves
@@ -1115,11 +1186,15 @@ choice=$(ngtermctl session overlay open --html /tmp/branches.html --block --targ
 ngterm-headless runs sessions on a host with no window; `ngtermctl window remote open HOST` opens a window
 here mirroring them over ssh, and every shell keeps running on the host across disconnects. Inside such a
 session, `ngtermctl` on the host talks to ngterm-headless, which serves the session, workspace, overlay,
-HUD, ask and pick commands and refuses the ones that change a desktop window (`window list` still answers). reference.md "remote server" lists the commands,
+HUD, ask and pick commands and refuses the ones that change a desktop window (`window list` still answers).
+`ngtermctl events` and `session wait` work there too, on the server's own event history. reference.md "remote server" lists the commands,
 the read-back and what the server refuses. `session overlay open --page|--companion` there makes a page row
 from a file on the host or a URL, which a desktop's remote window shows as a page row.
 `ngtermctl server install HOST`, run on the desktop, installs or upgrades the server release matching that
 `ngtermctl`'s own version on a Linux host (reference.md "server").
+The same `window remote open` also opens one window of another desktop ngterm in Live sessions mode
+(`--origin-window W` picks it when that desktop has several); reference.md "remote server" says what differs from
+ngterm-headless.
 
 ## Troubleshooting and reporting
 

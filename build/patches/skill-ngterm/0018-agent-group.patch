@@ -2,12 +2,12 @@ Document this build's `agent` group: the per-pane agent record behind the Androi
 agent-status hooks fill through `ngtermctl agent hook`, and `agent chat` and `agent commands`, which the app runs on
 the origin. Applied after 0017-headless-page-companions.patch.
 diff --git a/SKILL.md b/SKILL.md
-index 0bcd4ee..d387f9d 100644
+index b6ba91f..c4a2165 100644
 --- a/SKILL.md
 +++ b/SKILL.md
-@@ -789,6 +789,15 @@ open stays where it is when the lead changes. The overlay's program still runs o
- the far side needs `ngtermctl` installed by the Help action: the remote call runs it on the ssh `PATH` plus
- `~/.local/bin` and `/usr/local/bin`. A machine merely running ngterm has no CLI an ssh command can find. Every `live` command needs a running ngterm.
+@@ -832,6 +832,15 @@ the far side needs `ngtermctl` installed by the Help action: the remote call run
+ host and attaches it into the window's current workspace (File ▸ New Remote Session…); see reference.md under
+ `session new --remote`.
  
 +**agent** - this build's own, with no upstream counterpart: the record behind the Android app's chat view of
 +a pane running Claude Code or Codex. Nothing in it drives the app. `agent hook claude|codex EVENT` is what the
@@ -22,10 +22,10 @@ index 0bcd4ee..d387f9d 100644
  the command runs in; the text is the argument, or stdin when omitted (`git diff | ngtermctl clipboard set`).
  Text that starts with `-` (a flag, a list item, a diff line) is read as an option: pipe it on stdin, or put
 diff --git a/reference.md b/reference.md
-index ba3c39e..6eccf09 100644
+index a156004..5e3fe31 100644
 --- a/reference.md
 +++ b/reference.md
-@@ -2218,6 +2218,40 @@ counters, comments and reordering included; a removed line drops its queue and f
+@@ -2413,6 +2413,40 @@ counters, comments and reordering included; a removed line drops its queue and f
  
  Both are app-global and refuse a target or `--window`.
  

@@ -1,29 +1,30 @@
 Viewer splits are created on their origin and attached here, rather than opening a local shell.
 Applied after 0014-remote-rows-relaunch.patch.
 diff --git a/reference.md b/reference.md
-index 1ac95d2..7864bd0 100644
+index fe26079..61fadd5 100644
 --- a/reference.md
 +++ b/reference.md
-@@ -2496,12 +2496,13 @@ Nothing has to be set up beyond the `ngtermctl` PATH precondition above. What to
+@@ -2702,13 +2702,14 @@ Nothing has to be set up beyond the `ngtermctl` PATH precondition above. What to
    `--clear` here reveals the origin's again. Origin expiry clears the mirrored line; a line set on this
    Mac remains until cleared or its own expiry.
  
 -- Two existing remote panes follow the origin's split axis, hide/show and swaps. Local panes, divider
--  ratio and focus stay local. A layout never opens a pane: an origin split opened later requires closing
--  and attaching the row again, and a replica closed here stays closed. Older origins leave layout alone.
+-  ratio and focus stay local. A split the origin opens later attaches into an empty split slot, and a
+-  replica closed here stays closed. Older origins leave layout alone.
 +- Two existing remote panes follow the origin's split axis, hide/show and swaps. Divider ratio and focus stay local.
 +  Opening a split on an attached remote row creates the split on the origin and attaches its daemon over ssh;
-+  commands sent to that pane run on the origin. This also attaches an origin split opened after the row was attached,
-+  or reattaches a replica closed here. A layout alone never opens a pane. Older origins leave layout alone.
- - Confirmed origin removal closes its replica without acknowledgement, even if ssh already exited and
--  left a hold prompt. The last replica waits for its ssh exit and may then close the row. A pending local
--  split prevents automatic primary removal; an ordinary disconnect still shows the disconnect line, held
-+  left a hold prompt. The last replica waits for its ssh exit and may then close the row. A pending viewer
-+  split prevents automatic primary removal until its origin binding is ready; an ordinary disconnect still shows the disconnect line, held
-   or reconnecting per the attach section above.
++  commands sent to that pane run on the origin. A split the origin opens later attaches into an empty split slot,
++  and opening a split here reattaches a replica closed here. Older origins leave layout alone.
+ - Confirmed origin removal closes its replica without a keypress, even if ssh already exited and the
+   pane shows the ended panel. The last replica waits for its ssh exit and may then close the row. A pending
+-  local split prevents automatic primary removal; an ordinary disconnect still shows its panel, ended or
+-  reconnecting per the attach section above.
++  viewer split prevents automatic primary removal until its origin binding is ready; an ordinary disconnect still
++  shows its panel, ended or reconnecting per the attach section above.
  - `presentation.state` in `tree` reports the stream. `connected` means mirroring works; it is not a claim
    about the panes' ssh connections. An origin too old for it reads `unsupported` and the attach still works.
-@@ -2594,11 +2595,14 @@ their start directory by one rule: the reported path when it exists here as a di
+ - When the stream drops, the mirrored status, context, info line and HUD are cleared here and come back on reconnect. Retries
+@@ -2821,11 +2822,14 @@ their start directory by one rule: the reported path when it exists here as a di
  HOME. Those launches are a custom command (its `$AGT_SESSION_PWD` keeps the reported path and
  `$AGT_SESSION_HOST` names the destination; one fired from the local scratch gets that shell's directory and an
  empty host), the scratch terminal, an overlay opened without `--cwd`,

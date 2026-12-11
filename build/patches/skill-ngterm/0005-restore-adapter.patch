@@ -3,10 +3,10 @@ The SessionStart-pin pattern next to this build's restore adapter: the agent-sta
 hand-write that hook for Claude Code (a second hook pinning the same pane fights the adapter) and keeps the
 hand-written recipe for other agents and lines. Applied after 0004-ngterm-identity.patch.
 diff --git a/SKILL.md b/SKILL.md
-index 636596a..1d7f428 100644
+index 9e2de70..44aafcd 100644
 --- a/SKILL.md
 +++ b/SKILL.md
-@@ -502,7 +502,8 @@ omitted when expanded).
+@@ -532,7 +532,8 @@ omitted when expanded).
    `claude --resume … --fork-session` (which mints a new session on every restart), a Claude Code
    `SessionStart` hook rewrites the override to the live id on every start so the next restart reattaches
    instead of forking. The pinned value is shell code stored in the state file and readable via `tree`, so
@@ -17,10 +17,10 @@ index 636596a..1d7f428 100644
    `session background text <text> [--color #rrggbb] [--opacity F] [--fit ...] [--position ...]` ·
    `session background color <#rrggbb>` · `session background clear`, each `[--pane left|right|scratch]` — composite an
 diff --git a/examples.md b/examples.md
-index e043ff3..9e38e7e 100644
+index 500632b..3e70bd6 100644
 --- a/examples.md
 +++ b/examples.md
-@@ -137,6 +137,14 @@ safely-interpolated values (a UUID-shaped session id) belong in it.
+@@ -154,6 +154,14 @@ safely-interpolated values (a UUID-shaped session id) belong in it.
  
  ## Keep a forking agent session reattaching across restarts (a SessionStart hook)
  

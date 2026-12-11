@@ -2,10 +2,10 @@ Document this build's headless page companions: a headless origin creates the pa
 and hands it to the machine presenting the parent (`companion.page`), and refuses a loopback page row.
 Applied after 0016-remote-name-mirroring.patch.
 diff --git a/reference.md b/reference.md
-index 124916a..ba3c39e 100644
+index af6ea6c..a156004 100644
 --- a/reference.md
 +++ b/reference.md
-@@ -1259,6 +1259,12 @@ error keeps those names for compatibility.
+@@ -1395,6 +1395,12 @@ error keeps those names for compatibility.
    On a row of a remote window, ngterm-headless creates the companion (an `--html` path is a path on the host).
    `live attach HOST ID` shows a page companion again under the one row here attached to its parent, and a
    top-level page session as a top-level row.

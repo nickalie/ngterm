@@ -1,10 +1,10 @@
-The viewer's Attach All, New Session and End Session in File > Attach Remote and a remote row's menu, which upstream's
-viewer leaves to the other machine. Applied after 0011-codex-own-process.patch.
+The viewer's New Session and End Session in File > Attach Remote and a remote row's menu, ngterm's own form beside
+upstream's `session new --remote` and `session close --terminate`. Applied after 0011-codex-own-process.patch.
 diff --git a/reference.md b/reference.md
-index 21a1b67..4fa5439 100644
+index e781986..f781a7f 100644
 --- a/reference.md
 +++ b/reference.md
-@@ -2465,10 +2465,21 @@ Companions created on the origin later are not followed.
+@@ -2672,10 +2672,21 @@ A top-level attached row then follows its origin session: a companion created or
  
  File ▸ Attach Remote… is the same flow in the GUI and has no command of its own: it offers the machines in
  `<config dir>/remotes.conf` (one `destination [label]` per line, `#` comments), asks which in the picker
@@ -28,15 +28,15 @@ index 21a1b67..4fa5439 100644
 +`ssh HOST ngtermctl session close --target ID`.
  
  A program in an attached session runs on the origin and talks to the origin's ngterm, so what it asks
- ngterm to draw would show there only. Every terminal attach therefore also opens a presentation stream (a page row
-@@ -2561,8 +2572,8 @@ Nothing has to be set up beyond the `ngtermctl` PATH precondition above. What to
+ ngterm to draw would show there only. Every terminal attach therefore also opens a presentation stream (a page row from another Mac uses its page channel instead and mirrors nothing, following only its companions when it is top-level; one from ngterm-headless gets the full stream), and this
+@@ -2787,8 +2798,8 @@ Nothing has to be set up beyond the `ngtermctl` PATH precondition above. What to
  bridges it to stdio as newline-delimited JSON. ngterm runs it over ssh on the origin; it is not meant to
  be typed.
  
 -Closing a remote session here ends only this side's connection: the far-side processes keep running and
--nothing ngterm does from this end can kill them. It is never written to disk, so it does not come back
-+Closing a remote session here ends only this side's connection: the far-side processes keep running, and only End
-+Session on HOST… in the row's menu ends them from this end. It is never written to disk, so it does not come back
- after a relaunch whatever the restore mode is.
- 
- The pane reports the far side's working directory, and the local launches that would inherit it pick
+-nothing ngterm does from this end can kill them. An open attached row is saved and attached again at the next
++Closing a remote session here ends only this side's connection: the far-side processes keep running , and only End
++Session on HOST… in the row's menu ends them from this end. An open attached row is saved and attached again at the next
+ launch whatever the restore mode is, and a reopened window attaches its rows again too; a pane this Mac led takes
+ the lead back under the reconnect rule below. A row whose
+ session the origin no longer has closes instead; an attached page waits for the origin to hand it

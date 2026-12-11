@@ -8,10 +8,10 @@ Bash, show-image.sh hands over to it, so the skill's one command line works ther
 examples.md say so and give the PowerShell line. Upstream (macOS only) has no need of it. Applied after
 0007-windows.patch.
 diff --git a/SKILL.md b/SKILL.md
-index 80f3303..ed4e390 100644
+index 2a0fd0c..ab52f5e 100644
 --- a/SKILL.md
 +++ b/SKILL.md
-@@ -944,12 +944,18 @@ app's own **Help ▸ Install Agent Skill…** copy (`~/.claude/skills/ngterm/`,
+@@ -1014,12 +1014,18 @@ app's own **Help ▸ Install Agent Skill…** copy (`~/.claude/skills/ngterm/`,
  bash <this-skill-directory>/scripts/show-image.sh <image> [size-percent]
  ```
  
@@ -31,7 +31,7 @@ index 80f3303..ed4e390 100644
  
  ## Displaying an HTML artifact
  
-@@ -1114,6 +1120,7 @@ Full detail, templates, and the exact `gh` commands are in **troubleshooting.md*
+@@ -1189,6 +1195,7 @@ Full detail, templates, and the exact `gh` commands are in **troubleshooting.md*
    one as reference for a tricky workflow. The recipe list lives in the repo, not here; fetch it.
  - **troubleshooting.md** — diagnosing common problems (keymap editor, custom actions, logs) and the
    bug-issue / feature-Discussion reporting workflow (draft-first, scrub, never post without approval).
@@ -41,10 +41,10 @@ index 80f3303..ed4e390 100644
  
  Read those files when you need exact flags, return shapes, or worked examples.
 diff --git a/examples.md b/examples.md
-index 9e38e7e..9c6f4f3 100644
+index 3e70bd6..2f4e6bb 100644
 --- a/examples.md
 +++ b/examples.md
-@@ -442,6 +442,13 @@ every install layout (plugin cache or the app's `~/.claude/skills/ngterm/` / `~/
+@@ -459,6 +459,13 @@ every install layout (plugin cache or the app's `~/.claude/skills/ngterm/` / `~/
  bash <this-skill-directory>/scripts/show-image.sh /abs/path/to/img.png 60
  ```
  
@@ -59,10 +59,10 @@ index 9e38e7e..9c6f4f3 100644
  `ngtermctl session overlay close`. Do NOT emit graphics escapes to your own tool stdout (the harness
  escapes the control bytes) and do NOT run an image viewer in your tool shell (no controlling
 diff --git a/reference.md b/reference.md
-index 584aa07..215a5bc 100644
+index 2a93543..ec3f12b 100644
 --- a/reference.md
 +++ b/reference.md
-@@ -1475,6 +1475,12 @@ geometry query it falls back to drawing at native pixel size in the top-left cor
+@@ -1612,6 +1612,12 @@ geometry query it falls back to drawing at native pixel size in the top-left cor
  Two simpler routes fail and are why the overlay is needed: emitting graphics escapes to the agent's own
  tool stdout (the harness escapes the control bytes) and running an image viewer in the agent's tool
  shell (no controlling terminal — `/dev/tty` errors). See examples.md for usage.

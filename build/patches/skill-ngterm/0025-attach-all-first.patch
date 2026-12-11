@@ -2,10 +2,10 @@ Put Attach All and New Session before the sessions in File > Attach Remote's ses
 (2026-11-19), and show Attach All whenever the machine lists a session. Upstream's viewer has neither row.
 Applied after 0024-ngterm-cookbook.patch.
 diff --git a/reference.md b/reference.md
-index e5f18fe..79e150a 100644
+index db78cf3..d118962 100644
 --- a/reference.md
 +++ b/reference.md
-@@ -2540,10 +2540,12 @@ Companions created on the origin later are not followed.
+@@ -2747,10 +2747,12 @@ A top-level attached row then follows its origin session: a companion created or
  File ▸ Attach Remote… is the same flow in the GUI and has no command of its own: it offers the machines in
  `<config dir>/remotes.conf` (one `destination [label]` per line, `#` comments), asks which in the picker
  when there are several, then lists that machine's sessions and attaches the picked one with its companions

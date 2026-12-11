@@ -1,15 +1,17 @@
-A loopback --url page on a presented session loads on the presenting machine through an ssh port forward, where
-upstream's presenter refuses it. Applied after 0012-remote-new-end-session.patch.
+A loopback --url page on a presented session loads on the presenting machine through an ssh port forward, in
+ngterm's form: its own browser store, the forward's address in `tree`, and ngterm's refusal for a presenter that
+cannot forward. Applied after 0012-remote-new-end-session.patch.
 diff --git a/reference.md b/reference.md
-index 4fa5439..ea293bc 100644
+index f781a7f..3861026 100644
 --- a/reference.md
 +++ b/reference.md
-@@ -2539,9 +2539,16 @@ Nothing has to be set up beyond the `ngtermctl` PATH precondition above. What to
+@@ -2762,10 +2762,16 @@ Nothing has to be set up beyond the `ngtermctl` PATH precondition above. What to
    keeps its own `--persistent` storage. A file page's files and its `data-ngterm`/`ngterm.request` commands
    go back to the origin over a channel the presenting Mac opens (`ngtermctl session overlay page-serve`,
    plumbing not meant to be typed), so commands act on the origin's session and `overlay submit` answers the
--  caller there; `result --page` and `--html --block` work unchanged on the origin. A loopback `--url` is
--  refused (it names a server on the origin), as is any page for a presenting Mac too old for pages
+-  caller there; `result --page` and `--html --block` work unchanged on the origin. A loopback `--url` opens
+-  through an ssh forward from the presenting Mac to the origin; it is refused for a presenting Mac too old to
+-  forward it (it names a server on the origin), as is any page for a presenting Mac too old for pages
 -  and an open request too large for a presentation frame (`page too large to show on another Mac`).
 +  caller there; `result --page` and `--html --block` work unchanged on the origin. A loopback `--url`
 +  (127.0.0.1, ::1 or localhost: a server on the origin) loads on the presenting machine through an ssh port

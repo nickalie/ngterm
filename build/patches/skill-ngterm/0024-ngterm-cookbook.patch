@@ -3,10 +3,10 @@ and installed as they stand) beside upstream's, whose recipes are still translat
 ngterm's first, the acquisition URLs name nickalie/ngterm and main for its recipes, and a bug in one goes to this
 repository. Applied after 0023-remote-companion-ended.patch.
 diff --git a/SKILL.md b/SKILL.md
-index e104163..3f1d364 100644
+index 1aa278b..0f0bbe5 100644
 --- a/SKILL.md
 +++ b/SKILL.md
-@@ -1141,8 +1141,8 @@ Full detail, templates, and the exact `gh` commands are in **troubleshooting.md*
+@@ -1217,8 +1217,8 @@ Full detail, templates, and the exact `gh` commands are in **troubleshooting.md*
    `{AGT_X}` tokens).
  - **examples.md** — copy-paste ngtermctl examples for common tasks (build a layout, run a program in a
    blocking overlay and read its status, type into a fresh session, notify, inspect the tree).
@@ -99,10 +99,10 @@ index b8142c2..10feaf8 100644
 +`cookbook/CONTRIBUTING.md` in each repository holds the rules for adding a recipe to that cookbook. Fetch it when asked;
  do not summarize them from memory.
 diff --git a/troubleshooting.md b/troubleshooting.md
-index 4bf30b0..dd207cf 100644
+index dfeeb3b..7b5e29c 100644
 --- a/troubleshooting.md
 +++ b/troubleshooting.md
-@@ -414,7 +414,9 @@ setting, so ⌘ alone (ctrl on Linux and Windows) opens them again.
+@@ -444,7 +444,9 @@ setting, so ⌘ alone (ctrl on Linux and Windows) opens them again.
  
  ## Reporting: decide bug vs unsupported FIRST
  

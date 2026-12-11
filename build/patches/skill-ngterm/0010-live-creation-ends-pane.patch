@@ -5,15 +5,15 @@ clean quit and `session restart --command` still return to the persistent shell 
 The real-pane short and past-one-screen wait regressions in crates/ngterm-term/tests/live.rs cover retained output.
 Applied after 0009-other-platforms.patch.
 diff --git a/SKILL.md b/SKILL.md
-index e1a78b1..7538981 100644
+index 9938e1b..da8ada1 100644
 --- a/SKILL.md
 +++ b/SKILL.md
-@@ -203,9 +203,10 @@ ngtermctl session new --cwd ~/proj --name worker \
+@@ -219,9 +219,10 @@ ngtermctl session new --cwd ~/proj --name worker \
  
  The session closes when this command exits unless `--wait` holds the final output. In Live sessions mode the
  command is a create-only live-session payload, which bypasses the 1,024-byte PTY input cap. A surviving daemon ignores
 -the payload; a new daemon runs it. A command that ends within a moment of the pane's creation can lose its
--output and leave only `agterm: session is gone`. After a clean quit, a missing daemon
+-output and leave only `ngterm: session is gone`. After a clean quit, a missing daemon
 -replays the captured running command inside a new persistent shell. The exclusions above start a fresh shell.
 +the payload; a new daemon runs it and the pane ends with it, held by `--wait`. Creation and attachment are one
 +operation, so a quickly ending command keeps its output. After a clean quit, a missing daemon replays the
@@ -23,10 +23,10 @@ index e1a78b1..7538981 100644
  `session type` drives an ALREADY-RUNNING program — it is not a launcher. Its keystrokes land in a line
  buffer you do not own: a newline submits (a multi-line brief becomes N premature Enters), and the user
 diff --git a/reference.md b/reference.md
-index 83defe3..21a1b67 100644
+index 6079d40..e781986 100644
 --- a/reference.md
 +++ b/reference.md
-@@ -496,10 +496,11 @@ buys nothing. A caller with no tree uses `version`.
+@@ -519,10 +519,11 @@ workspace (rename, delete, select, move, collapse, expand, tint and detach) refu
    so a restored command session that starts its command again also holds; read it back on `tree`'s
    `commandWait`. Live sessions mode passes the command as a create-only live-session payload, which bypasses the
    1,024-byte PTY input cap. A surviving daemon ignores the payload; a new daemon runs it, and the pane closes or,

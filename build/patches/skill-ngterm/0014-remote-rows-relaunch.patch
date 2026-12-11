@@ -1,58 +1,71 @@
-Attached rows come back after a relaunch: each window's file lists them and the next launch attaches them again,
-where upstream never writes them. Applied after 0013-loopback-page-forward.patch.
+Attached rows come back after a relaunch in ngterm's form: each window's file lists them and the next launch
+attaches them again under new ids once each machine answers, retrying for a week, where upstream saves the rows in its
+own form; an attached page row is not saved. Applied after 0013-loopback-page-forward.patch.
 diff --git a/SKILL.md b/SKILL.md
-index 7538981..d6915ec 100644
+index da8ada1..d4d2ab4 100644
 --- a/SKILL.md
 +++ b/SKILL.md
-@@ -280,7 +280,7 @@ entries in `surfaces` report their own Boolean, while scratch and overlays omit
+@@ -297,7 +297,7 @@ entries in `surfaces` report their own Boolean, while scratch and overlays omit
  `liveHostStale` and `splitLiveHostStale` (true for a pane whose session host is from an earlier ngterm
  build or login, which `live reset` moves to the current one; omitted otherwise),
  `remoteHost` (the machine an attached session came from, the read side of `live attach`; omitted for a local
--session; a remote row is not persisted, so a per-session attach is gone after a relaunch, while a remote window rebuilds its rows),
+-session; an attached row is saved and attached again at relaunch, while a remote window rebuilds its rows),
 +session; after a relaunch the row comes back under a new id once that machine answers, and a remote window rebuilds its rows),
  `remoteSessionID` (the origin's id for the session an attached row shows, the id `live attach` takes; on a remote window's row it equals the row's `id`; omitted for a local session),
  `presentation` (attached session only: the mirroring stream's `state` - `connecting`, `connected`,
- `unsupported`, or `failed` with `error` - not the ssh connection's - plus `mode`, `presenter` while its stream holds that role, else `mirror`),
-@@ -773,9 +773,9 @@ HOST SESSION [--window W]` - open one of them here, marked remote and carrying i
- chosen open local window's current workspace (default: frontmost after discovery). A background target
+ `unsupported` (also a page row from another Mac, which reads `followsCompanions`), or `failed` with `error` - not the ssh connection's - plus `mode`, `presenter` while its stream holds that role, else `mirror`),
+@@ -810,10 +810,11 @@ here, marked remote and carrying its split, in the chosen open local window's cu
+ frontmost after discovery), or in the named workspace, the way `session new` takes one. A background target
  keeps the frontmost window unchanged; an invalid or closed target fails. Takes the ID from that
  listing, not the name, and resolves the remote again first, so a session that has gone fails instead of
--handing back a fresh shell wearing its name. Closing it here ends only this side's connection and it is
--never restored after a relaunch. Add `--companions` to attach the group; see
--[details](reference.md#restore). An attached page row shows the origin's page over its page channel and mirrors
+-handing back a fresh shell wearing its name. Closing it here ends only this side's connection. An open row is
+-saved and attached again at the next launch; one whose session is gone from the origin closes. Add `--companions` to attach the group; companions created or moved
+-under the session on the origin later attach under a top-level row by themselves; see
+-[details](reference.md#restore). An attached page row from another Mac shows the origin's page over its page channel and mirrors
 +handing back a fresh shell wearing its name. Closing it here ends only this side's connection and forgets the
 +row; a row still open at quit is attached again on the next launch, where it stood, once that machine answers.
-+Add `--companions` to attach the group; see [details](reference.md#restore). An attached page row shows the origin's page over its page channel and mirrors
- nothing; an attached terminal row mirrors the origin session's status, context, `notify`
++Add `--companions` to attach the group; companions created or moved under the session on the origin later attach
++under a top-level row by themselves; see [details](reference.md#restore). An attached page row from another Mac
++shows the origin's page over its page channel and mirrors
+ nothing beyond following its companions; one from ngterm-headless and an attached terminal row mirrors the origin session's status, context, `notify`
  notifications, HUD and the layout of attached panes over a stream that reconnects by itself
  ([details](reference.md#restore)); read
 diff --git a/reference.md b/reference.md
-index ea293bc..1ac95d2 100644
+index 3861026..fe26079 100644
 --- a/reference.md
 +++ b/reference.md
-@@ -173,7 +173,7 @@ split; these describe attribution, not permission grants),
+@@ -178,8 +178,8 @@ split; these describe attribution, not permission grants),
  `liveHostStale` and `splitLiveHostStale` (true for a `supervisor` pane whose host is from an earlier ngterm
  build or login, which `live reset` moves to the current one; omitted otherwise),
  `remoteHost` (the machine an attached session came from — the read side of `live attach`; omitted for a
--local session; a remote row is never written to disk, so a per-session attach is gone after a relaunch, while a
+-local session; an attached row is saved and attached again at relaunch, while a remote window rebuilds its rows
+-from the server's catalog),
 +local session; after a relaunch the row comes back under a new session id once that machine answers, and a
- remote window rebuilds its rows from the server's catalog),
++remote window rebuilds its rows from the server's catalog),
  `remoteSessionID` (the origin's id for the session an attached row shows, companions and page rows included,
  the id `live attach` takes; on a remote window's row it equals the row's `id`; omitted for a local session),
-@@ -2580,8 +2580,14 @@ bridges it to stdio as newline-delimited JSON. ngterm runs it over ssh on the or
+ `presentation` (on an attached session only: `state` is `connecting`, `connected`, `unsupported` for an
+@@ -2804,12 +2804,17 @@ Nothing has to be set up beyond the `ngtermctl` PATH precondition above. What to
+ bridges it to stdio as newline-delimited JSON. ngterm runs it over ssh on the origin; it is not meant to
  be typed.
  
- Closing a remote session here ends only this side's connection: the far-side processes keep running, and only End
--Session on HOST… in the row's menu ends them from this end. It is never written to disk, so it does not come back
--after a relaunch whatever the restore mode is.
+-Closing a remote session here ends only this side's connection: the far-side processes keep running , and only End
+-Session on HOST… in the row's menu ends them from this end. An open attached row is saved and attached again at the next
+-launch whatever the restore mode is, and a reopened window attaches its rows again too; a pane this Mac led takes
+-the lead back under the reconnect rule below. A row whose
+-session the origin no longer has closes instead; an attached page waits for the origin to hand it
+-over and retries while the host does not answer.
++Closing a remote session here ends only this side's connection: the far-side processes keep running, and only End
 +Session on HOST… in the row's menu ends them from this end. Its terminal is never written to disk, but each window's
 +file lists its attached rows whatever the restore mode is, and the next launch attaches them again: it lists each
 +machine once and attaches every row that machine still offers where it stood (after the same local row), a companion
-+under its parent's row, the selection left alone, each under a new session id. A machine that does not answer
++under its parent's row, the selection left alone, each under a new session id. A reopened window attaches its rows
++again too, and a pane this Mac led takes the lead back under the reconnect rule below. A machine that does not answer
 +(asleep, offline, ssh refused) is listed again on the reconnect schedule and its rows stay listed for the launch
 +after, until it has failed for a week in a row, an hour of it in the current run. A session gone there, or one that
-+cannot be attached, is dropped and named in a banner, and a row whose workspace was closed meanwhile is dropped.
-+Attaching the session by hand meanwhile takes the saved row over; closing the row is what forgets it.
++cannot be attached, is dropped and named in a banner, and a row whose workspace was closed meanwhile is dropped; an
++attached page waits for the origin to hand it over and retries while the host does not answer. Attaching the
++session by hand meanwhile takes the saved row over; closing the row is what forgets it.
  
  The pane reports the far side's working directory, and the local launches that would inherit it pick
  their start directory by one rule: the reported path when it exists here as a directory, else local

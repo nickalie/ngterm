@@ -1,9 +1,9 @@
 Document the optional POSIX ngswap restore pin alongside the ordinary Claude pin. Applied after 0021-persistent-pages.patch.
 diff --git a/examples.md b/examples.md
-index 9c6f4f3..b1cdce8 100644
+index 2f4e6bb..c03ff3a 100644
 --- a/examples.md
 +++ b/examples.md
-@@ -143,7 +143,9 @@ start it pins `claude --resume <id> || claude` for the pane, so after /clear, /r
+@@ -160,7 +160,9 @@ start it pins `claude --resume <id> || claude` for the pane, so after /clear, /r
  reattaches to the conversation the pane was in last; a deliberate exit (`/exit`) clears the pin, and an ngterm quit
  keeps it. It skips `claude -p`, SDK runs and subagents. Do not write the hook below by hand for Claude Code: a second
  hook pinning the same pane fights the adapter. Write it for another agent or another line; for Codex, nothing is

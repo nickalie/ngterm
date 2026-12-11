@@ -2,36 +2,36 @@ Document this build's handling of a remote row whose session ended on its origin
 other row stops its presentation stream (crates/ngterm-core/src/remote/ended_rows.rs). Applied after
 0022-ngswap-restore.patch.
 diff --git a/SKILL.md b/SKILL.md
-index ffca1c1..e104163 100644
+index 687caff..1aa278b 100644
 --- a/SKILL.md
 +++ b/SKILL.md
-@@ -283,7 +283,7 @@ build or login, which `live reset` moves to the current one; omitted otherwise),
+@@ -300,7 +300,7 @@ build or login, which `live reset` moves to the current one; omitted otherwise),
  session; after a relaunch the row comes back under a new id once that machine answers, and a remote window rebuilds its rows),
  `remoteSessionID` (the origin's id for the session an attached row shows, the id `live attach` takes; on a remote window's row it equals the row's `id`; omitted for a local session),
  `presentation` (attached session only: the mirroring stream's `state` - `connecting`, `connected`,
--`unsupported`, or `failed` with `error` - not the ssh connection's - plus `mode`, `presenter` while its stream holds that role, else `mirror`),
-+`unsupported`, `ended` once its machine no longer has the session, or `failed` with `error` - not the ssh connection's - plus `mode`, `presenter` while its stream holds that role, else `mirror`),
- `presenters` (origin session: `mirrors`, the streams mirroring it without presenting, and `presenter: true`
- when one presents it) and `remoteOverlays` (origin session: overlay slots a presenting Mac holds, a page's
- `pageID` included, `parked: true` for a page waiting for the next presenter; HTML pages follow the same placement,
+-`unsupported` (also a page row from another Mac, which reads `followsCompanions`), or `failed` with `error` - not the ssh connection's - plus `mode`, `presenter` while its stream holds that role, else `mirror`),
++`unsupported` (also a page row from another Mac, which reads `followsCompanions`), `ended` once its machine no longer has the session, or `failed` with `error` - not the ssh connection's - plus `mode`, `presenter` while its stream holds that role, else `mirror`),
+ `presenters` (origin session: `viewers`, the attached streams showing it, `mirrors`, those without the
+ presenter role, and `presenter: true` when one holds it), `followsCompanions` (an attached top-level row that
+ attaches its origin's new companions under itself) and `remoteOverlays` (origin session: overlay slots a presenting Mac holds, a page's
 diff --git a/reference.md b/reference.md
-index 5ec3363..e5f18fe 100644
+index ce3a374..db78cf3 100644
 --- a/reference.md
 +++ b/reference.md
-@@ -178,7 +178,8 @@ remote window rebuilds its rows from the server's catalog),
+@@ -183,7 +183,8 @@ remote window rebuilds its rows from the server's catalog),
  `remoteSessionID` (the origin's id for the session an attached row shows, companions and page rows included,
  the id `live attach` takes; on a remote window's row it equals the row's `id`; omitted for a local session),
  `presentation` (on an attached session only: `state` is `connecting`, `connected`, `unsupported` for an
--origin too old to stream, or `failed` with the reason in `error`, and `mode` is `presenter` when this
-+origin too old to stream, `ended` once that machine no longer has the session, or `failed` with the
-+reason in `error`, and `mode` is `presenter` when this
+-origin too old to stream and for a page row from another Mac, which reads `followsCompanions` instead, or `failed` with the reason in `error`, and `mode` is `presenter` when this
++origin too old to stream and for a page row from another Mac, which reads `followsCompanions` instead, `ended` once
++that machine no longer has the session, or `failed` with the reason in `error`, and `mode` is `presenter` when this
  row's stream holds the presenter role (see Remote sessions) or `mirror` when it does not; it says whether the stream is up,
  never whether the panes' ssh connections are),
- `presenters` (on an origin session: `mirrors`, how many streams mirror it without presenting, one per
-@@ -2582,11 +2583,19 @@ Nothing has to be set up beyond the `ngtermctl` PATH precondition above. What to
-   left a hold prompt. The last replica waits for its ssh exit and may then close the row. A pending viewer
-   split prevents automatic primary removal until its origin binding is ready; an ordinary disconnect still shows the disconnect line, held
-   or reconnecting per the attach section above.
+ `presenters` (on an origin session: `viewers`, how many streams show it, one per attached row and not per
+@@ -2788,11 +2789,19 @@ Nothing has to be set up beyond the `ngtermctl` PATH precondition above. What to
+   pane shows the ended panel. The last replica waits for its ssh exit and may then close the row. A pending
+   viewer split prevents automatic primary removal until its origin binding is ready; an ordinary disconnect still
+   shows its panel, ended or reconnecting per the attach section above.
 +- A remote row whose panes have all stopped on their exit prompt asks its machine for the session, again each time its
 +  stream ends. Once that machine no longer has it, a terminal companion row closes here. Any other row keeps its last
 +  line, as does a companion with a local scratch shell or overlay open on it, and its stream stops for good:
@@ -49,7 +49,7 @@ index 5ec3363..e5f18fe 100644
  - A notification raised while the stream is down is never shown here; status, context, info line and HUD are restored.
  - A terminal notification (OSC 9/777) is not mirrored: it already arrives in the pane's bytes and is
    raised here once. A mirrored `notify` records a `notify` event on each app.
-@@ -2657,7 +2666,8 @@ Nothing has to be set up beyond the `ngtermctl` PATH precondition above. What to
+@@ -2882,7 +2891,8 @@ Nothing has to be set up beyond the `ngtermctl` PATH precondition above. What to
  - When the stream drops, a `--wait` overlay whose program already ended closes on the presenting Mac,
    and a running one keeps running and closes when its ssh ends. Nothing is handed back later.
  - While the stream is not up the row's indicator says so and names the host. It retries on its own, at

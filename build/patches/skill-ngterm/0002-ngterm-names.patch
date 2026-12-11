@@ -5,7 +5,7 @@ reapplies both to upstream's plugins/agterm/skills/agterm after every sync, and 
 `agtermctl` calls is renamed here the same way. Where upstream's prose misspells a command, the command is written as
 `ngtermctl` parses it (`session select-all`, not `session selectall`).
 diff --git a/SKILL.md b/SKILL.md
-index 7be583e..0f9cc2d 100644
+index e0dfdf3..5892159 100644
 --- a/SKILL.md
 +++ b/SKILL.md
 @@ -1,8 +1,9 @@
@@ -13,25 +13,25 @@ index 7be583e..0f9cc2d 100644
 -name: agterm
 +name: ngterm
  description: >
--  Drive agterm, a macOS terminal, via agtermctl. Use in an agterm session:
--  manage sessions, companions and workspaces; split panes; toggle the scratch; run, hide or show overlays;
+-  Drive the agterm macOS terminal via agtermctl:
+-  manage and move sessions, companions, workspaces, top-level sessions; split panes; toggle scratch; run/hide/show overlays;
 +  Drive ngterm (agterm in Rust, a GPUI terminal; this skill calls it agterm throughout) via the ngtermctl CLI.
 +  Use in an ngterm or agterm session:
-+  manage sessions, companions and workspaces; split panes; toggle the scratch pane; run, hide or show overlays;
-   read exit status; show HTML pages, URLs or dev servers in an overlay with saved logins or as a
++  manage and move sessions, companions, workspaces, top-level sessions; split panes; toggle the scratch pane; run, hide or show overlays;
+   read exit status; show HTML pages, URLs or dev servers in an overlay or as a
    page row;
-   post a HUD/caption/notification/sidebar activity line; message panes; show a picker, question or input dialog; show images/markdown/code; type
+   post a HUD/caption/notification/sidebar activity line; message panes; show a picker, question or input dialog; show images/markdown/code/JSONL; type
 @@ -14,21 +15,21 @@ description: >
-   attaching another Mac's sessions, agterm-server windows, cookbook recipes, version and upgrades, diagnosing
+   another Mac's sessions or windows, agterm-server hosts, cookbook recipes, version and upgrades, diagnosing
    problems, filing a bug or feature request.
  when_to_use: >
 -  Trigger on: agterm, agtermctl, AGTERM_SESSION_ID, and, from inside a session, plain requests such as
--  split the pane, print a link that jumps to a session, close the overlay, hide the overlay for a moment, show a message over the session, show a question dialog, agtermctl ask,
+-  split the pane, print a link that jumps to a session, use my own renderer or viewer for clicked files, close the overlay, hide the overlay for a moment, show a message over the session, show a question dialog, agtermctl ask,
 +  Trigger on: ngterm, ngtermctl, agterm, AGTERM_SESSION_ID, and, from inside a session, plain requests such as
-+  split the pane, print a link that jumps to a session, close the overlay, hide the overlay for a moment, show a message over the session, show a question dialog, ngtermctl ask,
++  split the pane, print a link that jumps to a session, use my own renderer or viewer for clicked files, close the overlay, hide the overlay for a moment, show a message over the session, show a question dialog, ngtermctl ask,
    ask the user to type a value or a message, let the user pick one or several items from a list,
-   show an image inline, show this markdown file rendered, show this source file or log at a line, show me the diff of a file or the changes as links, tail or follow this log file, search the log or text page in the overlay, wrap long lines in the text or log page, show this HTML page or artifact, make an HTML page or explainer for this and show
-   it, make a page that switches sessions or returns a choice, preview the report you generated, show this URL or the running dev server, keep me logged in to a page shown in an overlay, search the scrollback, flag every session in a workspace, tint a session or workspace row a color, show status or activity under a session in the sidebar, make a companion session, keep a related program next to a session, duplicate this session with its programs as a companion, make this session a companion, open a sub-session under this one, fold a session's companions, show a page as a companion of this session, open a page as its own session row in the sidebar, run my custom command, send a message to the other pane or another agent, read my messages, wait for a message, tell me when the selected session changes, wait until that worker session finishes, bring back the session I just closed, attach a session from another Mac, attach a remote session with all its companions, open a remote window for my Linux server, run sessions on a Linux host with agterm-server, install agterm-server on a Linux host, detach or reattach a remote session, copy this to the clipboard, was agterm upgraded under the running app, upgrade agterm without losing sessions, what recipes are there,
+   show an image inline, show this markdown file rendered, show this source file or log at a line, show me the diff of a file or the changes as links, tail or follow this log file, search the log or text page in the overlay, wrap long lines in the text or log page, show a JSONL file or expand its records, show this HTML page or artifact, make an HTML page or explainer for this and show
+   it, make a page that switches sessions or returns a choice, preview the report you generated, show this URL or the running dev server, keep me logged in to a page shown in an overlay, put a session outside any workspace, make a top-level session, search the scrollback, flag every session in a workspace, tint a session or workspace row a color, show status or activity under a session in the sidebar, make a companion session, keep a related program next to a session, duplicate this session with its programs as a companion, make this session a companion, move a companion or a session with its companions under another session, open a sub-session under this one, fold a session's companions, show a page as a companion of this session, open a page as its own session row in the sidebar, run my custom command, send a message to the other pane or another agent, read my messages, wait for a message, tell me when the selected session changes, wait until that worker session finishes, bring back the session I just closed, attach a session from another Mac, attach a remote session with all its companions, start a new session on another Mac or server, open a remote window for my Linux server, run sessions on a Linux host with agterm-server, watch events or wait for a session on the agterm-server host, install agterm-server on a Linux host, detach or reattach a remote session, copy this to the clipboard, paste a screenshot into Claude Code in a remote session, was agterm upgraded under the running app, check for an agterm update, upgrade agterm without losing sessions, what recipes are there,
    the keymap editor will not open.
 -allowed-tools: Bash(agtermctl *)
 +allowed-tools: Bash(ngtermctl *)
@@ -57,9 +57,9 @@ index 7be583e..0f9cc2d 100644
  from it therefore resolves the active window like any other caller.
  
  These variables are inherited by every process the session's shell spawns — including long-lived
-@@ -71,15 +72,15 @@ already-poisoned tmux server, and for the Codex shared-daemon limitation, which
- Claude Code background sessions (`claude --bg`) get none of the variables; troubleshooting.md ("Claude
- Code background sessions have no status") passes them in through `--settings`.
+@@ -75,16 +76,16 @@ which session an agterm action is for unless the request names it, and use that
+ ids; troubleshooting.md ("Claude Code background session status lands on another session, or on none")
+ covers status.
  
 -## Running agtermctl
 +## Running ngtermctl
@@ -70,7 +70,8 @@ index 7be583e..0f9cc2d 100644
  
 -- When `AGTERM_SOCKET` is set, pass `--socket "$AGTERM_SOCKET"` on every call: `agtermctl` never reads it
 +- When `AGTERM_SOCKET` is set, pass `--socket "$AGTERM_SOCKET"` on every call: `ngtermctl` never reads it
-   automatically. Otherwise the socket path auto-resolves.
+   automatically. Otherwise the socket path auto-resolves. In a Claude Code background session, use the
+   socket of the session the person named instead (see "Am I inside agterm?").
 -- `--socket` and other options go **after** the subcommand: `agtermctl tree --json`, not
 -  `agtermctl --json tree`.
 +- `--socket` and other options go **after** the subcommand: `ngtermctl tree --json`, not
@@ -78,7 +79,7 @@ index 7be583e..0f9cc2d 100644
  - Add `--json` to any command to get the raw JSON response (machine-readable). Without it, ordinary
    mutations print `ok`, batch close/move prints the affected session count, and `tree`/`list` print a
    human listing.
-@@ -106,7 +107,7 @@ its slot until it closes, so opening another there is refused. Separately, the a
+@@ -113,7 +114,7 @@ its slot until it closes, so opening another there is refused. Separately, the a
  **quick terminal** (a scratch shell in a floating panel at 90% of the focused screen capped at 1100x700,
  or whatever share Settings sets instead; not part of the tree and not owned by a window).
  
@@ -87,7 +88,7 @@ index 7be583e..0f9cc2d 100644
  `id`, `name`, `cwd`, `splitCwd`, `scratchCwd`, `title`, `active`, `split`, `overlay`, `hud`, `ask`, `scratch`, `status`, `background`, `surfaces`). `title` is the raw OSC
  terminal title (e.g. a remote host over SSH), omitted when none was reported — read it when a
  session's local `cwd` is stale because it's connected to a remote. `splitCwd` is the split pane's last
-@@ -128,9 +129,9 @@ saved order — the read side of `session flag move`, omitted when nothing is fl
+@@ -135,9 +136,9 @@ saved order — the read side of `session flag move`, omitted when nothing is fl
  points — the read side of `sidebar width`, on `tree` only), `workspaceFilter`, `quickVisible` (whether the
  quick terminal is shown — the read side of the write-only `quick` command; app-level, so every window
  reports the same value), `zoomedSurface`, the four `dashboard*` fields, `pickPending`, `askPending` (GUI asks only), and `app` (the
@@ -99,16 +100,20 @@ index 7be583e..0f9cc2d 100644
  (the live frame `{x, y, width, height, display}` in the units `window move`/`window resize` take — the
  read side, so record it then restore the exact frame), and `fullscreen`/`zoomed`/`minimized` (the read side
  of `window fullscreen`/`window zoom`/`window minimize`, so a script can act idempotently) — all omitted for
-@@ -169,7 +170,7 @@ you open overlays / type into whatever the user has selected, not your own sessi
-   Live panes. Scratch, overlay, and quick terminals stay temporary.
+@@ -182,10 +183,10 @@ background session that id can be another session's (see "Am I inside agterm?").
+   Live panes. The scratch runs in a daemon of its own and comes back hidden; overlay and quick terminals stay temporary.
  
- Upgrading: with Live sessions already active, install the new version, quit agterm and open it again. Local
--primary and split panes reattach to the same processes and no reset is needed. `agtermctl version` adds an
-+primary and split panes reattach to the same processes and no reset is needed. `ngtermctl version` adds an
+ Upgrading: a release build updates itself (agterm ▸ Check for Updates…, the title-bar arrow, or
+-`agtermctl update check`) and offers a restart; with Live sessions already active, local primary and split
++`ngtermctl update check`) and offers a restart; with Live sessions already active, local primary and split
+ panes reattach to the same processes after it, as after installing by hand, quitting and reopening. An app
+ started with a custom `AGTERM_STATE_DIR` comes back without it; reopen it with the same `AGTERM_STATE_DIR` to
+-reconnect. `agtermctl version` adds an
++reconnect. `ngtermctl version` adds an
  `installed:` line when the installed version or recorded commit differs from the running app. When switching
  from Fresh shells or Re-run commands to Live sessions, the current shells end at the first clean quit. The
  first Live launch starts captured foreground commands again where possible; shell state is lost.
-@@ -195,7 +196,7 @@ after reattach behaves normally.
+@@ -211,7 +212,7 @@ after reattach behaves normally.
  process, so no shell line is involved:
  
  ```bash
@@ -117,7 +122,7 @@ index 7be583e..0f9cc2d 100644
    --command "zsh -lc 'claude \"\$(cat ~/brief.md)\"'"   # GUI PATH: wrap a non-default binary
  ```
  
-@@ -215,7 +216,7 @@ rule.) After `--command`, confirm in `tree --json` that the new node's `foregrou
+@@ -231,7 +232,7 @@ rule.) After `--command`, confirm in `tree --json` that the new node's `foregrou
  
  ## Command summary
  
@@ -126,7 +131,7 @@ index 7be583e..0f9cc2d 100644
  examples in **examples.md**; installable community workflows in **cookbook.md**.
  
  **tree** — print the workspace/session tree (`--json` for structured). Each session node carries
-@@ -376,7 +377,7 @@ omitted when expanded).
+@@ -395,7 +396,7 @@ omitted when expanded).
  - `session new --parent SID [--cwd DIR] [--command CMD [--wait]] [--name NAME] [--no-select]` - create a
    companion session: an ordinary session pinned to SID, listed right after it in its workspace and
    indented under it in the sidebar tree (a companion SID means its parent). Use it to keep a related program
@@ -135,7 +140,7 @@ index 7be583e..0f9cc2d 100644
    (`--wait` keeps its output after it exits). `--cwd` defaults to the parent's focused directory; it refuses
    `--workspace`/`--workspace-name`/`--create-workspace`/`--after`/`--before`. Closing the parent closes its
    companions, and one undo restores the group. `session collapse`/`session expand` fold or unfold a parent's
-@@ -455,7 +456,7 @@ omitted when expanded).
+@@ -485,7 +486,7 @@ omitted when expanded).
    aliases select the same two live terminals; readback remains `left`/`right`.
  - `session resize --split-ratio R | --grow-left D | --grow-right D | --grow-primary D | --grow-split D | --grow-top D | --grow-bottom D` - move the split divider (the GUI only drags
    it, or double-clicks it for an even split; bind any other fraction via a
@@ -144,14 +149,17 @@ index 7be583e..0f9cc2d 100644
    the absolute primary-pane fraction of the area below the titlebar (left or top; 0..1, clamped to
    0.05..0.95). The grow options are
    aliases for growing the primary or split pane. Prints the applied fraction.
-@@ -782,11 +783,11 @@ existing pane does for session-wide placement. Mixed, unknown or unowned roles s
- open stays where it is when the lead changes. The overlay's program still runs once on the origin, and a remote
+@@ -821,14 +822,14 @@ follows the lead to the Mac now leading, the origin included, and a program over
+ pane's `remote` in `tree` says where its next one goes. The overlay's program still runs once on the origin, and a remote
  `overlay close` replies when the cancel is requested
  ([details](reference.md#restore)). Both run ssh non-interactively, so key-based auth must already work, and
 -the far side needs `agtermctl` installed by the cask or the Help action: a machine merely running agterm
 -has no CLI an ssh command can find. Every `live` command needs a running agterm.
 +the far side needs `ngtermctl` installed by the Help action: the remote call runs it on the ssh `PATH` plus
 +`~/.local/bin` and `/usr/local/bin`. A machine merely running ngterm has no CLI an ssh command can find. Every `live` command needs a running agterm.
+ `session new --remote HOST` creates a new session on another Mac in Live sessions mode or an agterm-server
+ host and attaches it into the window's current workspace (File ▸ New Remote Session…); see reference.md under
+ `session new --remote`.
  
  **clipboard** — `clipboard set [TEXT]` — copy text to the clipboard of every terminal showing the pane
 -the command runs in; the text is the argument, or stdin when omitted (`git diff | agtermctl clipboard set`).
@@ -159,16 +167,23 @@ index 7be583e..0f9cc2d 100644
  Text that starts with `-` (a flag, a list item, a diff line) is read as an option: pipe it on stdin, or put
  `--` before it.
  Use it whenever the user asks to copy something to the clipboard: `pbcopy` fills the clipboard of the Mac
-@@ -806,7 +807,7 @@ through; other connection settings belong in `~/.ssh/config` under a host alias,
+@@ -848,13 +849,13 @@ through; other connection settings belong in `~/.ssh/config` under a host alias,
  settings (no pty, stdin kept, plain session, no fork, no `RemoteCommand`) are the installer's and win
  over the config. The remote needs `tic` (ncurses) and says so when it is missing.
+ 
+-**update** — `agtermctl update check` — asks the app serving the socket's feed for a newer version with no alert,
++**update** — `ngtermctl update check` — asks the app serving the socket's feed for a newer version with no alert,
+ waits, and answers `agterm X is available on HOST; opening the update window`, `no update offered on HOST`, or
+ `update window opened on HOST` for one already waiting; an unreadable feed is an error.
+ Refused by a build without an update feed, while a check runs, and by agterm-server: a pane of a Linux server's
+ remote window gets that refusal, while a pane of another Mac's window checks that Mac, which the reply names.
  
 -**version** — `agtermctl version` — which agterm is serving this socket, as `result.app` (`version`, plus
 +**version** — `ngtermctl version` — which agterm is serving this socket, as `result.app` (`version`, plus
  `commit` when the build recorded one), and the bundle on disk as `result.installed`, which differs from
  `app` once the app was replaced under the running one (a background `brew upgrade`) and is omitted when
- unknown. App-global: no target, no `--window`, no window need be open, so it
-@@ -820,7 +821,7 @@ resolves the DEFAULT socket, which may be another app. The same identity is on t
+ unknown. A release build adds `result.updates` (`automaticChecks`, `lastCheck` epoch seconds).
+@@ -869,7 +870,7 @@ resolves the DEFAULT socket, which may be another app. The same identity is on t
  Render a `.md` or `.markdown` file as a themed page with `--markdown`, at 95% here:
  
  ```bash
@@ -177,7 +192,7 @@ index 7be583e..0f9cc2d 100644
  ```
  
  Pictures kept in the file's own folder show; other pictures show their alt text, raw HTML stays text, and a web
-@@ -838,7 +839,7 @@ files and no network loads, read back as `document`. A page that needs its scrip
+@@ -887,7 +888,7 @@ files and no network loads, read back as `document`. A page that needs its scrip
  Show a source, config, text or log file read-only with `--text`, scrolled to and marking `--line`:
  
  ```bash
@@ -186,7 +201,7 @@ index 7be583e..0f9cc2d 100644
  ```
  
  It is highlighted when its name maps to a known language, up to 256 KB, and plain above; a file over 4 MB is
-@@ -852,8 +853,8 @@ on when both run an agterm that forwards clicks; `--text` shows it there with ol
+@@ -901,8 +902,8 @@ on when both run an agterm that forwards clicks; `--text` shows it there with ol
  To watch a log, open its end and follow it as it grows:
  
  ```bash
@@ -197,7 +212,7 @@ index 7be583e..0f9cc2d 100644
  ```
  
  `--follow-file` shows the last 5,000 lines, read from the end so a log of any size opens; `--tail N` sets the count
-@@ -867,8 +868,8 @@ them.
+@@ -917,8 +918,8 @@ when that Mac also lists `page.expand`.
  Search a text or log page, not the terminal under it:
  
  ```bash
@@ -208,7 +223,7 @@ index 7be583e..0f9cc2d 100644
  ```
  
  Matching is case-insensitive plain text. A step pauses a following log page, so the match stays in view; setting the
-@@ -879,7 +880,7 @@ follows, `g`/Home to the top. A step before the page loads is refused `page not
+@@ -929,7 +930,7 @@ follows, `g`/Home to the top. A step before the page loads is refused `page not
  Long lines of a text, log or diff page run off its right edge until wrapped:
  
  ```bash
@@ -217,16 +232,29 @@ index 7be583e..0f9cc2d 100644
  ```
  
  The user wraps with the bar's Wrap button or `w`. A page opens unwrapped and keeps its choice until it closes. Read
-@@ -894,7 +895,7 @@ git diff --no-color HEAD~3 HEAD -- src/app.go > /tmp/src_app.go.diff
+@@ -939,7 +940,7 @@ A `.jsonl` or `.ndjson` file opens as written, one record per line, colored as J
+ indented rows, numbered by its line in the file:
  
- Then print `[src/app.go diff](/tmp/src_app.go.diff)`, one link per file, since a multi-file patch shows as one stream
- with no file list. Use absolute, space-free output paths so the printed paths are clickable without OSC 8.
+ ```bash
+-agtermctl session overlay expand on --target "$AGTERM_SESSION_ID"   # off shows it as written, toggle flips
++ngtermctl session overlay expand on --target "$AGTERM_SESSION_ID"   # off shows it as written, toggle flips
+ ```
+ 
+ The user toggles it with the bar's Expand button or `e`. Read back `text.expand`, true while expanded and omitted
+@@ -953,10 +954,10 @@ git diff --no-color HEAD~3 HEAD -- src/app.go > /tmp/src_app.go.diff
+ ```
+ 
+ Then print `[src/app.go diff](/tmp/src_app.go.diff)`, one link per file. A whole multi-file patch also works as one
+-link: its bar lists the files (`f` opens the list), and `agtermctl session overlay files --go N|PATH` jumps to one by
++link: its bar lists the files (`f` opens the list), and `ngtermctl session overlay files --go N|PATH` jumps to one by
+ number or by the path the list shows, printing `N of M: path`; read back `text.files` (`{count, current, path}`).
+ Use absolute, space-free output paths so the printed paths are clickable without OSC 8.
 -The page steps between changes with `]`/`[` or `agtermctl session overlay changes --next|--prev`, which prints
 +The page steps between changes with `]`/`[` or `ngtermctl session overlay changes --next|--prev`, which prints
  `N of M`; read back `text.changes` (`{count, current}`).
  
  ## Linking to a session
-@@ -918,7 +919,7 @@ Show a png, jpg, gif or webp picture with `--image`; the panel takes the picture
+@@ -988,7 +989,7 @@ Show a png, jpg, gif or webp picture with `--image`; the panel takes the picture
  80% of the session:
  
  ```bash
@@ -235,7 +263,7 @@ index 7be583e..0f9cc2d 100644
  ```
  
  The user can open the same view by ⌘-clicking a picture's path, so printing the absolute path of an image you
-@@ -935,7 +936,7 @@ default 60):
+@@ -1005,7 +1006,7 @@ default 60):
  The script sits next to this file, so resolve `scripts/show-image.sh` against the directory this
  `SKILL.md` was loaded from — not against your working directory. That one form is correct wherever
  the skill came from: a plugin install (`~/.claude/plugins/cache/…`, `~/.codex/plugins/cache/…`) or the
@@ -244,7 +272,7 @@ index 7be583e..0f9cc2d 100644
  
  ```bash
  bash <this-skill-directory>/scripts/show-image.sh <image> [size-percent]
-@@ -956,8 +957,8 @@ It renders in a web view with the page's own JavaScript off, so write the artifa
+@@ -1026,8 +1027,8 @@ It renders in a web view with the page's own JavaScript off, so write the artifa
  inline SVG. Pass `--js` only when the requested interaction or web app requires JavaScript. Images load, and a clicked http(s) link opens in the default browser once the user confirms it.
  
  ```bash
@@ -255,7 +283,7 @@ index 7be583e..0f9cc2d 100644
  ```
  
  - Target your own session's id; `--follow` switches the user to it, so pass it only to show the page
-@@ -989,7 +990,7 @@ To show a docs page or a web app you are running, open it by URL instead; a scri
+@@ -1059,7 +1060,7 @@ To show a docs page or a web app you are running, open it by URL instead; a scri
  `--js`:
  
  ```bash
@@ -263,8 +291,8 @@ index 7be583e..0f9cc2d 100644
 +ngtermctl session overlay open --url http://localhost:5173/ --js --target "$AGTERM_SESSION_ID" --follow
  ```
  
- - The server must already be running and reachable from the Mac running agterm; `localhost` means that
-@@ -1003,7 +1004,7 @@ agtermctl session overlay open --url http://localhost:5173/ --js --target "$AGTE
+ - The server must already be running and reachable from the agterm the command reaches; `localhost` means this
+@@ -1074,7 +1075,7 @@ agtermctl session overlay open --url http://localhost:5173/ --js --target "$AGTE
    only while it is open.
  - Pass `--persistent` to keep them: the page then uses one saved store shared by every `--persistent`
    page, so a login survives closing the overlay and restarting agterm, subject to the cookie's own lifetime. `tree` reports `persistent` for each
@@ -273,7 +301,7 @@ index 7be583e..0f9cc2d 100644
    A login that sends the page to another site (OAuth, SSO, a popup) still fails: the page stays on its
    origin. Apps on `localhost` with different ports share cookies in the store.
  - Pass `--browse` to let the page leave its first site: links, redirects and scripts can then take it to
-@@ -1033,7 +1034,7 @@ Outside agterm (see [Am I inside agterm?](#am-i-inside-agterm)) `open <file>` is
+@@ -1104,7 +1105,7 @@ Outside agterm (see [Am I inside agterm?](#am-i-inside-agterm)) `open <file>` is
  ## Interactive pages
  
  A file page can drive agterm itself: switch sessions, rename, set a status, or hand a choice back to you,
@@ -282,7 +310,7 @@ index 7be583e..0f9cc2d 100644
  command name; it works with the page's JavaScript off. `data-agterm-target` is the target,
  `data-agterm-args` a JSON object of fixed arguments, a form's named inputs add fields (number inputs send
  numbers, checkboxes true/false), and `data-agterm-into="#id"` shows the reply or the error in that element.
-@@ -1060,7 +1061,7 @@ A button outside a form needs `type="button"`.
+@@ -1131,7 +1132,7 @@ A button outside a form needs `type="button"`.
  - To get a choice back, open with `--block` and give the page `session.overlay.submit` controls:
  
  ```bash
@@ -291,7 +319,7 @@ index 7be583e..0f9cc2d 100644
  # exit 0: {"pageID":"…","outcome":"submitted","value":"main"}; exit 2: dismissed; 1: error
  ```
  
-@@ -1073,20 +1074,20 @@ choice=$(agtermctl session overlay open --html /tmp/branches.html --block --targ
+@@ -1144,14 +1145,14 @@ choice=$(agtermctl session overlay open --html /tmp/branches.html --block --targ
  
  ## Remote windows and agterm-server
  
@@ -300,13 +328,17 @@ index 7be583e..0f9cc2d 100644
  mirroring them over ssh, and every shell keeps running on the host across disconnects. Inside such a
 -session, `agtermctl` on the host talks to agterm-server, which serves the session, workspace, overlay,
 +session, `ngtermctl` on the host talks to agterm-server, which serves the session, workspace, overlay,
- HUD, ask and pick commands and refuses the ones that change a Mac window (`window list` still answers). reference.md "remote server" lists the commands,
+ HUD, ask and pick commands and refuses the ones that change a Mac window (`window list` still answers).
+-`agtermctl events` and `session wait` work there too, on the server's own event history. reference.md "remote server" lists the commands,
++`ngtermctl events` and `session wait` work there too, on the server's own event history. reference.md "remote server" lists the commands,
  the read-back and what the server refuses. `session overlay open --page|--companion` there makes a page row
  from a file on the host or a URL, which a Mac's remote window shows as a page row.
 -`agtermctl server install HOST`, run on the Mac, installs or upgrades the server release matching that app's own
 +`ngtermctl server install HOST`, run on the Mac, installs or upgrades the server release matching that app's own
  bundle (reference.md "server").
- 
+ The same `window remote open` also opens one window of another Mac in Live sessions mode (`--origin-window W`
+ picks it when that Mac has several); reference.md "remote server" says what differs from agterm-server.
+@@ -1159,8 +1160,8 @@ picks it when that Mac has several); reference.md "remote server" says what diff
  ## Troubleshooting and reporting
  
  When the user hits a problem (a keymap editor that will not open, a custom action that does nothing,
@@ -317,7 +349,7 @@ index 7be583e..0f9cc2d 100644
  subsystem `com.umputun.agterm`. If it turns out to be a bug, offer to help file it.
  
  **Filing is opt-in and draft-first.** Never run a `gh` command without the user's explicit approval.
-@@ -1105,7 +1106,7 @@ Full detail, templates, and the exact `gh` commands are in **troubleshooting.md*
+@@ -1179,7 +1180,7 @@ Full detail, templates, and the exact `gh` commands are in **troubleshooting.md*
    (`result.id`/`text`/`exitCode`/`count`/`affected`/`tree`/`windows`/`app`/`restore`/`live`/`remote`), error strings, the scratch/overlay/split
    lifecycle, and the keymap.conf format (`map` / `command`, chords, leaders, `--repeat`, `|` alternatives,
    `{AGT_X}` tokens).
@@ -373,7 +405,7 @@ index b938412..485f233 100644
  ## Contributing
  
 diff --git a/examples.md b/examples.md
-index fe9640e..bd9c46f 100644
+index 9749fac..cf7212a 100644
 --- a/examples.md
 +++ b/examples.md
 @@ -1,7 +1,7 @@
@@ -446,7 +478,7 @@ index fe9640e..bd9c46f 100644
  ```
  
  To move every live session created before the session host under it, so a tool's microphone permission
-@@ -67,41 +67,40 @@ stops being asked per version, reset them. agterm quits and reopens itself right
+@@ -67,45 +67,44 @@ stops being asked per version, reset them. agterm quits and reopens itself right
  this from outside the sessions it affects, or expect the calling shell to end:
  
  ```bash
@@ -478,14 +510,32 @@ index fe9640e..bd9c46f 100644
 -s=$(agtermctl live tree studio.local --json |
 +s=$(ngtermctl live tree studio.local --json |
    jq '[.result.remote.sessions[] | {id, label: .name,
-         subtitle: (.windowName + "/" + .workspaceName + "  " + .cwd)}]' |
+         subtitle: (.windowName + (if .workspaceRoot then "" else "/" + .workspaceName end) + "  " + .cwd)}]' |
 -  agtermctl pick --prompt "Attach which session?" | jq -r '.id // empty')
 -[ -n "$s" ] && agtermctl live attach studio.local "$s"
 +  ngtermctl pick --prompt "Attach which session?" | jq -r '.id // empty')
 +[ -n "$s" ] && ngtermctl live attach studio.local "$s"
  ```
  
- The row is marked remote and carries `remoteHost` in the tree. Closing it ends only this side's connection,
+ To bring every session without a parent of the other Mac over at once, each into a local workspace named
+ like its workspace there, and one among its top-level sessions among the top-level sessions here:
+ 
+ ```bash
+-agtermctl live tree studio.local --json |
++ngtermctl live tree studio.local --json |
+   jq -c '.result.remote.sessions[] | select(.parent == null) | {id, ws: .workspaceName, root: (.workspaceRoot == true)}' |
+   while read -r row; do
+     id=$(jq -r .id <<<"$row")
+     if [ "$(jq -r .root <<<"$row")" = true ]; then
+-      agtermctl live attach studio.local "$id" --companions --workspace root
++      ngtermctl live attach studio.local "$id" --companions --workspace root
+     else
+-      agtermctl live attach studio.local "$id" --companions \
++      ngtermctl live attach studio.local "$id" --companions \
+         --workspace-name="$(jq -r .ws <<<"$row")" --create-workspace
+     fi
+   done
+@@ -115,10 +114,10 @@ The row is marked remote and carries `remoteHost` in the tree. Closing it ends o
  and it does not come back after a relaunch.
  
  Status, context, `notify` and HUD calls made by a program inside that session show on both Macs. Check the
@@ -498,7 +548,7 @@ index fe9640e..bd9c46f 100644
  ```
  
  ## Read or change the local restore policy
-@@ -111,8 +110,8 @@ A mode you set applies to the NEXT launch, because a pane is wrapped in a daemon
+@@ -128,8 +127,8 @@ A mode you set applies to the NEXT launch, because a pane is wrapped in a daemon
  is created:
  
  ```bash
@@ -509,7 +559,7 @@ index fe9640e..bd9c46f 100644
  ```
  
  ## Pin what a pane restores (per-session override)
-@@ -126,10 +125,10 @@ In fresh-shell or live mode, a command or `--none` is saved for a future rerun l
+@@ -143,10 +142,10 @@ In fresh-shell or live mode, a command or `--none` is saved for a future rerun l
  names the active mode. `--clear` works in every mode. A pin never opts one session out of live mode.
  
  ```bash
@@ -524,7 +574,7 @@ index fe9640e..bd9c46f 100644
  ```
  
  The pinned value is SHELL CODE: it persists in the window's state file (`windows/<id>.json`), is readable
-@@ -148,7 +147,7 @@ on every start, from a Claude Code `SessionStart` hook — it runs inside the se
+@@ -165,7 +164,7 @@ on every start, from a Claude Code `SessionStart` hook — it runs inside the se
  # the hook's stdin JSON carries the live id as `session_id` — there is NO $CLAUDE_SESSION_ID variable.
  sid=$(jq -r '.session_id // empty')
  [ -n "$sid" ] || exit 0   # no id: leave the existing pin alone rather than pinning a broken line
@@ -533,7 +583,7 @@ index fe9640e..bd9c46f 100644
      --target "$AGTERM_SESSION_ID" --pane-id "$AGTERM_PANE_ID"
  ```
  
-@@ -168,11 +167,11 @@ untrusted or secret values.
+@@ -185,11 +184,11 @@ untrusted or secret values.
  realized eagerly, so no `--select` is needed.
  
  ```bash
@@ -550,7 +600,7 @@ index fe9640e..bd9c46f 100644
  ```
  
  Typing goes to the session's main (left) pane by default; `--pane right` targets the split pane and
-@@ -182,22 +181,22 @@ holds the pane the shortcut fired from, so `session type --pane "$AGT_PANE"` typ
+@@ -199,22 +198,22 @@ holds the pane the shortcut fired from, so `session type --pane "$AGT_PANE"` typ
  Run a command AS the session's process (closes when it exits, no echoed command line):
  
  ```bash
@@ -578,7 +628,7 @@ index fe9640e..bd9c46f 100644
  ```
  
  Create a session in the background — do NOT switch to it. The current selection and keyboard focus stay
-@@ -205,7 +204,7 @@ put; the new session appears in the sidebar but is not `active` in `tree` (the r
+@@ -222,7 +221,7 @@ put; the new session appears in the sidebar but is not `active` in `tree` (the r
  inverse of the overlay's `--follow`:
  
  ```bash
@@ -587,7 +637,7 @@ index fe9640e..bd9c46f 100644
  ```
  
  ## Duplicate a session (a second shell in the same directory)
-@@ -219,9 +218,9 @@ anything else becomes home), and the control half of the sidebar row's **Duplica
+@@ -236,9 +235,9 @@ anything else becomes home), and the control half of the sidebar row's **Duplica
  context-menu item.
  
  ```bash
@@ -600,7 +650,7 @@ index fe9640e..bd9c46f 100644
  ```
  
  Read it back off `tree` — there is no new tree field: the duplicate's node appears directly after its
-@@ -234,13 +233,13 @@ it can read as home.
+@@ -251,13 +250,13 @@ it can read as home.
  ## Build a small layout
  
  ```bash
@@ -621,7 +671,7 @@ index fe9640e..bd9c46f 100644
  ```
  
  ## Place a session next to another instead of appending
-@@ -252,10 +251,10 @@ itself (mutually exclusive with `--workspace`/`--workspace-name`).
+@@ -269,10 +268,10 @@ itself (mutually exclusive with `--workspace`/`--workspace-name`).
  
  ```bash
  # the headline case: create right after the current session
@@ -634,7 +684,7 @@ index fe9640e..bd9c46f 100644
  ```
  
  `session move` gains the same placement mode. Relocate a session and slot it after/before an anchor —
-@@ -263,18 +262,18 @@ wherever the anchor lives, even in another workspace — in one shot, with no vi
+@@ -280,18 +279,18 @@ wherever the anchor lives, even in another workspace — in one shot, with no vi
  
  ```bash
  # move the current session to sit right after another (cross-workspace if the anchor is elsewhere)
@@ -659,7 +709,7 @@ index fe9640e..bd9c46f 100644
  ```
  
  `--after`/`--before` are mutually exclusive with each other, with `--to`, and with a destination
-@@ -285,13 +284,13 @@ after/before placement, not `--to up|down|top|bottom`.
+@@ -302,13 +301,13 @@ after/before placement, not `--to up|down|top|bottom`.
  
  The divider is otherwise mouse-only — drag it, or double-click it for an even split. There is no built-in
  resize action for any other fraction, so bind keys to the CLI
@@ -677,7 +727,7 @@ index fe9640e..bd9c46f 100644
  ```
  
  `--split-ratio` is absolute (0..1); `--grow-left`/`--grow-right` are relative nudges. All clamp to
-@@ -299,7 +298,7 @@ command "even split"      cmd+ctrl+0 agtermctl session resize --split-ratio 0.5
+@@ -316,7 +315,7 @@ command "even split"      cmd+ctrl+0 agtermctl session resize --split-ratio 0.5
  
  ## Run a program in a blocking overlay and read its status
  
@@ -686,7 +736,7 @@ index fe9640e..bd9c46f 100644
  program renders normally in the overlay; read its OUTPUT from the program's own output file.
  
  Pass `--target "$AGTERM_SESSION_ID"` so the overlay attaches to YOUR (the calling) session. Without
-@@ -308,7 +307,7 @@ session or workspace, an agent (e.g. running revdiff) pops a blocking full-pane
+@@ -325,7 +324,7 @@ session or workspace, an agent (e.g. running revdiff) pops a blocking full-pane
  session. Always target your own session for these examples.
  
  ```bash
@@ -695,7 +745,7 @@ index fe9640e..bd9c46f 100644
  echo "exit status: $?"
  cat /tmp/notes.md
  ```
-@@ -317,25 +316,25 @@ Floating panel variant (session stays visible behind it). Like a full overlay it
+@@ -334,25 +333,25 @@ Floating panel variant (session stays visible behind it). Like a full overlay it
  without switching the user; add `--follow` when you want the user pulled to the overlay:
  
  ```bash
@@ -730,7 +780,7 @@ index fe9640e..bd9c46f 100644
  ```
  
  ## Ask for a choice with an HTML page, and switch sessions from one
-@@ -352,7 +351,7 @@ page=$(mktemp /tmp/branchesXXXXXX)
+@@ -369,7 +368,7 @@ page=$(mktemp /tmp/branchesXXXXXX)
      printf '<form data-agterm="session.overlay.submit"><input type="hidden" name="value" value="%s"><button>%s</button></form>\n' "$esc" "$esc"
    done
  } > "$page"
@@ -739,7 +789,7 @@ index fe9640e..bd9c46f 100644
    branch=$(printf '%s' "$out" | jq -r .value)
  fi
  rm -f "$page"
-@@ -369,8 +368,8 @@ the overlay reads as `no selection` there and `session text --pane right` return
+@@ -386,8 +385,8 @@ the overlay reads as `no selection` there and `session text --pane right` return
  `session overlay copy`/`text` read the covering surface instead:
  
  ```bash
@@ -750,7 +800,7 @@ index fe9640e..bd9c46f 100644
  ```
  
  Both take the overlay family's `--pane left|right` for a pane-scoped overlay; omit it for the
-@@ -383,7 +382,7 @@ so the reply routes back with `session type --pane`:
+@@ -400,7 +399,7 @@ so the reply routes back with `session type --pane`:
  ```bash
  # keymap.conf: command "note" ctrl+a>n ...
  printf '%s' "$AGT_SELECTION" > /tmp/note.txt
@@ -759,7 +809,7 @@ index fe9640e..bd9c46f 100644
  ```
  
  Reach for `session overlay copy` when the read is NOT chord-driven — an agent polling from outside, or a
-@@ -396,7 +395,7 @@ shell can pass `$AGTERM_PANE` so the overlay appears over its pane while the use
+@@ -413,7 +412,7 @@ shell can pass `$AGTERM_PANE` so the overlay appears over its pane while the use
  sibling one:
  
  ```bash
@@ -768,7 +818,7 @@ index fe9640e..bd9c46f 100644
  ```
  
  This works on a fresh non-split session, which reports `AGTERM_PANE=left`, so there is no need to check the
-@@ -411,8 +410,8 @@ it. `--wait`, `--block`, `--cwd` and `--follow` behave exactly as they do for a
+@@ -428,8 +427,8 @@ it. `--wait`, `--block`, `--cwd` and `--follow` behave exactly as they do for a
  `close` and `result` take the same `--pane`:
  
  ```bash
@@ -779,7 +829,7 @@ index fe9640e..bd9c46f 100644
  ```
  
  Read the open panes back from `paneOverlays` in `tree --json`. Opening on a pane that is not on screen
-@@ -429,14 +428,14 @@ external image tool, just `base64` + `printf`. An optional second argument sets
+@@ -446,14 +445,14 @@ external image tool, just `base64` + `printf`. An optional second argument sets
  (default 60):
  
  Resolve the script against the directory this skill was loaded from — it sits beside `SKILL.md` in
@@ -796,7 +846,7 @@ index fe9640e..bd9c46f 100644
  escapes the control bytes) and do NOT run an image viewer in your tool shell (no controlling
  terminal) — the overlay's real terminal is what renders.
  
-@@ -462,21 +461,21 @@ pane labels survive a relaunch; a scratch label ends with its scratch terminal.
+@@ -479,21 +478,21 @@ pane labels survive a relaunch; a scratch label ends with its scratch terminal.
  
  ```bash
  # rasterized text watermark on this session, faint
@@ -825,7 +875,7 @@ index fe9640e..bd9c46f 100644
  ```
  
  `--opacity` is 0.0–1.0; `--fit` is `contain` (default) / `cover` / `stretch` / `none`; `--position` is
-@@ -489,11 +488,11 @@ translucency (solid when off, blurred/translucent when on).
+@@ -506,11 +505,11 @@ translucency (solid when off, blurred/translucent when on).
  A third per-session full-coverage shell. Hide keeps it alive; `exit` in it recreates on next show.
  
  ```bash
@@ -842,7 +892,7 @@ index fe9640e..bd9c46f 100644
  ```
  
  ## Drive the quick terminal
-@@ -503,11 +502,11 @@ and read it back — the twins of `session type`/`session text`, but always the
+@@ -520,11 +519,11 @@ and read it back — the twins of `session type`/`session text`, but always the
  terminal (no `--target`/`--pane`).
  
  ```bash
@@ -859,7 +909,7 @@ index fe9640e..bd9c46f 100644
  ```
  
  ## Flag a working set and view just the flagged sessions
-@@ -518,15 +517,15 @@ layout, the flagged sessions nested under their workspace rows. The flag is dura
+@@ -535,15 +534,15 @@ layout, the flagged sessions nested under their workspace rows. The flag is dura
  app-wide.
  
  ```bash
@@ -884,7 +934,7 @@ index fe9640e..bd9c46f 100644
  ```
  
  ## Acknowledge a driven session's notifications without stealing focus
-@@ -537,9 +536,9 @@ typing in the session (as Settings ▸ Notifications ▸ Badge reset allows) or
+@@ -554,9 +553,9 @@ typing in the session (as Settings ▸ Notifications ▸ Badge reset allows) or
  stays a real attention signal on the sessions a human tends while the driven ones stay clean.
  
  ```bash
@@ -897,7 +947,7 @@ index fe9640e..bd9c46f 100644
  ```
  
  ## Focus a single workspace
-@@ -571,9 +570,9 @@ does, and neither does `session new --no-select`.
+@@ -588,9 +587,9 @@ does, and neither does `session new --no-select`.
  Re-read `tree` after any command that changes what is visible, before using the default `active` target.
  
  ```bash
@@ -910,7 +960,7 @@ index fe9640e..bd9c46f 100644
  ```
  
  ## Build, read back, and restore a multi-workspace working set
-@@ -591,25 +590,25 @@ on does visibility narrow to the members. `filter on` with nothing marked is ref
+@@ -608,25 +607,25 @@ on does visibility narrow to the members. `filter on` with nothing marked is ref
  filter always has a visible member and the pair can never disagree with what is on screen.
  
  ```bash
@@ -947,7 +997,7 @@ index fe9640e..bd9c46f 100644
  ```
  
  ## Expand or collapse the sidebar tree
-@@ -620,9 +619,9 @@ Open every workspace at once, or collapse all but the current one (the same reso
+@@ -637,9 +636,9 @@ Open every workspace at once, or collapse all but the current one (the same reso
  apply to all workspaces, including those the view omits.
  
  ```bash
@@ -960,7 +1010,7 @@ index fe9640e..bd9c46f 100644
  ```
  
  ## Build a collapsed workspace and fill it quietly
-@@ -634,16 +633,16 @@ for staging a batch of sessions out of the way. Read the open/closed state back
+@@ -651,16 +650,16 @@ for staging a batch of sessions out of the way. Read the open/closed state back
  node's `collapsed` flag (`true` when collapsed, omitted when expanded).
  
  ```bash
@@ -983,7 +1033,7 @@ index fe9640e..bd9c46f 100644
  ```
  
  ## Copy a selection and reuse it
-@@ -651,22 +650,22 @@ collapsed=$(agtermctl tree --json | jq -r --arg w "$ws" '.result.tree.workspaces
+@@ -668,22 +667,22 @@ collapsed=$(agtermctl tree --json | jq -r --arg w "$ws" '.result.tree.workspaces
  `session copy` returns the selection as text (it does not use the system clipboard). Pipe it onward.
  
  ```bash
@@ -1011,7 +1061,7 @@ index fe9640e..bd9c46f 100644
  ```
  
  `--pane` picks which pane it lands in, so multi-line text can reach a split or the scratch terminal
-@@ -674,8 +673,8 @@ without `session type` submitting it line by line:
+@@ -691,8 +690,8 @@ without `session type` submitting it line by line:
  
  ```bash
  pbcopy < notes.md
@@ -1022,7 +1072,7 @@ index fe9640e..bd9c46f 100644
  ```
  
  ## Read a session's buffer as text
-@@ -685,20 +684,20 @@ default, the whole scrollback with `--all`, or the last N lines with `--lines N`
+@@ -702,20 +701,20 @@ default, the whole scrollback with `--all`, or the last N lines with `--lines N`
  `grep`/`fzf` to extract URLs, paths, etc.
  
  ```bash
@@ -1053,7 +1103,7 @@ index fe9640e..bd9c46f 100644
  ```
  
  `--pane scratch` reads (and `session type --pane scratch` writes) the session's scratch terminal whether
-@@ -706,9 +705,9 @@ or not it is on screen, since its shell is kept alive when hidden. Handy for "I
+@@ -723,9 +722,9 @@ or not it is on screen, since its shell is kept alive when hidden. Handy for "I
  scratch, read its output and tell me what broke" without leaving the scratch open:
  
  ```bash
@@ -1066,7 +1116,7 @@ index fe9640e..bd9c46f 100644
  ```
  
  ## Search the terminal scrollback
-@@ -717,18 +716,18 @@ agtermctl session text --pane scratch --all              # read the result back
+@@ -734,18 +733,18 @@ agtermctl session text --pane scratch --all              # read the result back
  output. It returns the "N of M" counter; step matches with `--next`/`--prev`, close with `--close`.
  
  ```bash
@@ -1092,7 +1142,7 @@ index fe9640e..bd9c46f 100644
  ```
  
  ## Wait for a session status
-@@ -737,8 +736,8 @@ From a project directory the agent already trusts, start a worker there and bloc
+@@ -754,8 +753,8 @@ From a project directory the agent already trusts, start a worker there and bloc
  finishes or asks for input, giving up after ten minutes:
  
  ```bash
@@ -1103,7 +1153,7 @@ index fe9640e..bd9c46f 100644
  case $? in
    0) echo "worker $status" ;;
    2) echo "worker session closed" ;;
-@@ -757,7 +756,7 @@ The notification event exists even when desktop banners are disabled. Forward ea
+@@ -774,7 +773,7 @@ The notification event exists even when desktop banners are disabled. Forward ea
  NDJSON to another process without parsing human output:
  
  ```bash
@@ -1112,7 +1162,7 @@ index fe9640e..bd9c46f 100644
    jq --unbuffered -c '{at: .ts, window, workspace, session, title: .payload.title, body: .payload.body}' |
    ./notification-relay
  ```
-@@ -770,7 +769,7 @@ Lifecycle events follow visible tree membership. A soft close emits `session.clo
+@@ -787,7 +786,7 @@ Lifecycle events follow visible tree membership. A soft close emits `session.clo
  an undo later emits `session.created` for the same id. Delay irreversible cleanup if undo matters.
  
  ```bash
@@ -1121,7 +1171,7 @@ index fe9640e..bd9c46f 100644
    jq --unbuffered -r '.session' |
    while IFS= read -r sid; do
      ./release-session-resources "$sid"
-@@ -784,7 +783,7 @@ under `--wait` is always a person or a client. App quit
+@@ -801,7 +800,7 @@ under `--wait` is always a person or a client. App quit
  emits no `session.closed` at all, since window teardown is skipped while terminating.
  
  For resumable consumers, save the `run` and `next` fields from raw `events.read` batch responses and
@@ -1130,7 +1180,7 @@ index fe9640e..bd9c46f 100644
  events and do not include the run id. If the command reports `event run changed`, `event cursor
  expired`, or `event cursor is ahead of the current sequence`, stop loudly. Rebootstrap only after the
  caller accepts that events may have been lost; never replace the cursor automatically.
-@@ -792,14 +791,14 @@ caller accepts that events may have been lost; never replace the cursor automati
+@@ -809,14 +808,14 @@ caller accepts that events may have been lost; never replace the cursor automati
  ## Agent status glyph
  
  ```bash
@@ -1153,7 +1203,7 @@ index fe9640e..bd9c46f 100644
  ```
  
  ## Tag the blocking pane so navigation lands on it
-@@ -820,14 +819,14 @@ an agent in each pane, tag both or the second one's ordinary work looks like it
+@@ -839,14 +838,14 @@ from the first.
  
  ```bash
  # an agent working in the split pane; $AGT_PANE is set in a custom keymap command, else name it
@@ -1172,7 +1222,7 @@ index fe9640e..bd9c46f 100644
  ```
  
  `--pane left` (or omitting it) is the main pane. Feed a keymap command's `$AGT_PANE` straight through
-@@ -841,25 +840,25 @@ survivor is promoted into the main pane and then re-split; scripts driving `--pa
+@@ -860,25 +859,25 @@ survivor is promoted into the main pane and then re-split; scripts driving `--pa
  
  ```bash
  # Fill the window with the active terminal surface; call again to leave zoom.
@@ -1204,7 +1254,7 @@ index fe9640e..bd9c46f 100644
  ```
  
  `surface zoom` is not `window zoom`: it does not move/resize the macOS window and must not change split
-@@ -869,13 +868,13 @@ ratios, sidebar state, focus, or split/scratch visibility. Surface ids come from
+@@ -888,13 +887,13 @@ ratios, sidebar state, focus, or split/scratch visibility. Surface ids come from
  
  ```bash
  # The active surface's zero-based column, as a plain number.
@@ -1221,7 +1271,7 @@ index fe9640e..bd9c46f 100644
  ```
  
  Use it as a ONE-WAY signal about the line the caret is on. A column past the prompt proves the line is not
-@@ -899,44 +898,44 @@ script for the common case.
+@@ -918,44 +917,44 @@ script for the common case.
  
  ```bash
  # grid of three sessions, cells auto-sized to the grid (shrinking as it grows)
@@ -1276,7 +1326,7 @@ index fe9640e..bd9c46f 100644
  ```
  
  `--mru` is mutually exclusive with explicit ids and `--close`, and errors with `no recent sessions` when
-@@ -954,7 +953,7 @@ JSON result:
+@@ -973,7 +972,7 @@ JSON result:
  ```bash
  choice=$(
    printf '%s\n' staging production |
@@ -1285,7 +1335,7 @@ index fe9640e..bd9c46f 100644
  )
  
  case $(jq -r '.result' <<<"$choice") in
-@@ -970,7 +969,7 @@ nonmatching query as a choice:
+@@ -989,7 +988,7 @@ nonmatching query as a choice:
  jq -n '[
    {id: "stg", label: "Staging", subtitle: "staging.example.com"},
    {id: "prod", label: "Production", subtitle: "production.example.com"}
@@ -1294,7 +1344,7 @@ index fe9640e..bd9c46f 100644
  ```
  
  Typing matches labels only, so consequence text in a subtitle cannot filter one row out and leave its riskier
-@@ -982,7 +981,7 @@ value and the answer comes back as a custom result. `pick` reads stdin unconditi
+@@ -1001,7 +1000,7 @@ value and the answer comes back as a custom result. `pick` reads stdin unconditi
  the call blocks:
  
  ```bash
@@ -1303,7 +1353,7 @@ index fe9640e..bd9c46f 100644
    jq -r 'select(.result == "custom") | .query'
  ```
  
-@@ -995,14 +994,14 @@ window's tree as `pickPending`; poll the same window, or cancel by exact id:
+@@ -1014,14 +1013,14 @@ window's tree as `pickPending`; poll the same window, or cancel by exact id:
  ```bash
  pick_id=$(
    printf '%s\n' alpha beta gamma |
@@ -1322,7 +1372,7 @@ index fe9640e..bd9c46f 100644
  ```
  
  Add `--follow` to raise a background target window when the picker opens. Without it, the picker waits in
-@@ -1015,7 +1014,7 @@ agterm and requires `jq`. Only an `answered` result with id `yes` reaches the re
+@@ -1034,7 +1033,7 @@ agterm and requires `jq`. Only an `answered` result with id `yes` reaches the re
  
  ```bash
  #!/usr/bin/env bash
@@ -1331,7 +1381,7 @@ index fe9640e..bd9c46f 100644
    --message "Delete $PWD/build." \
    --button yes=Delete --button no=Keep --default no --destructive yes \
    --window "${AGTERM_WINDOW_ID:?run this hook inside agterm}" --follow \
-@@ -1040,20 +1039,20 @@ it is safe to leave up while you compute something. Cover the gap before a picke
+@@ -1059,20 +1058,20 @@ it is safe to leave up while you compute something. Cover the gap before a picke
  ```bash
  me="$AGTERM_SESSION_ID"
  
@@ -1357,7 +1407,7 @@ index fe9640e..bd9c46f 100644
    --pane "$AGTERM_PANE" --pane-id "$AGTERM_PANE_ID" --target "$AGTERM_SESSION_ID"
  ```
  
-@@ -1078,7 +1077,7 @@ Read it back from the session node, and note the panel does NOT set `overlay` 
+@@ -1097,7 +1096,7 @@ Read it back from the session node, and note the panel does NOT set `overlay` 
  occupant holds it is the one that reports:
  
  ```bash
@@ -1366,7 +1416,7 @@ index fe9640e..bd9c46f 100644
    .result.tree.workspaces[].sessions[] | select(.id == $s) | .hud.message // "no hud"'
  ```
  
-@@ -1102,11 +1101,11 @@ cat > /tmp/status.md <<'EOF'
+@@ -1121,11 +1120,11 @@ cat > /tmp/status.md <<'EOF'
  - **infra** migration: *blocked*, needs a token
  EOF
  
@@ -1380,7 +1430,7 @@ index fe9640e..bd9c46f 100644
    --target "$AGTERM_SESSION_ID"
  ```
  
-@@ -1118,21 +1117,21 @@ file is read once per command; nothing watches it, so push each change with an `
+@@ -1137,21 +1136,21 @@ file is read once per command; nothing watches it, so push each change with an `
  ## Navigate and manage windows
  
  ```bash
@@ -1416,7 +1466,7 @@ index fe9640e..bd9c46f 100644
  ```
  
  `window new` returns only once the window is really on screen, so the `window resize` above works on the
-@@ -1145,31 +1144,31 @@ Switching then looks like switching a tab rather than managing five windows.
+@@ -1164,31 +1163,31 @@ Switching then looks like switching a tab rather than managing five windows.
  
  ```bash
  # align every window to the active one's frame, so raising one covers the others exactly
@@ -1456,7 +1506,7 @@ index fe9640e..bd9c46f 100644
      fi
    done
  }
-@@ -1182,15 +1181,15 @@ covers parked windows too. The minimized state is live-only — re-run `show` af
+@@ -1201,15 +1200,15 @@ covers parked windows too. The minimized state is live-only — re-run `show` af
  ## Reload the keymap after editing it
  
  ```bash
@@ -1476,7 +1526,7 @@ index fe9640e..bd9c46f 100644
  ```
  
  `ghostty.conf` is scoped to agterm and overrides the bundled defaults and your global
-@@ -1203,24 +1202,24 @@ The app default is the bundled `agterm` theme; the "default ghostty" option (no
+@@ -1222,24 +1221,24 @@ The app default is the bundled `agterm` theme; the "default ghostty" option (no
  own built-in colors.
  
  ```bash
@@ -1512,7 +1562,7 @@ index fe9640e..bd9c46f 100644
  ```
  
  ## Checking a keybinding actually took effect
-@@ -1228,16 +1227,16 @@ agtermctl session new --window work --cwd "$HOME"
+@@ -1247,16 +1246,16 @@ agtermctl session new --window work --cwd "$HOME"
  `keymap.conf` says one thing; the menu bar dispatches another. After a rebind, verify both.
  
  ```bash
@@ -1533,7 +1583,7 @@ index fe9640e..bd9c46f 100644
    | jq -r '.result.keymap.menu[] | select(.chord == "cmd+w") | "\(.menu) > \(.title)  [\(.selector)]"'
  ```
  
-@@ -1250,7 +1249,7 @@ nothing, including any same-chord sibling. Most File/View/Navigate items disable
+@@ -1269,7 +1268,7 @@ nothing, including any same-chord sibling. Most File/View/Navigate items disable
  is up, so check this before blaming the binding:
  
  ```bash
@@ -1542,7 +1592,7 @@ index fe9640e..bd9c46f 100644
    | jq -r '.result.keymap.menu[] | select(.enabled == false) | "\(.chord)  \(.menu) > \(.title)"'
  ```
  
-@@ -1260,7 +1259,7 @@ so they can never show up under `menu`. Miss one and a new `map` line on the sam
+@@ -1279,7 +1278,7 @@ so they can never show up under `menu`. Miss one and a new `map` line on the sam
  reload drop that binding. A shortcut holding alternatives is one `|`-joined string, so split it.
  
  ```bash
@@ -1551,7 +1601,7 @@ index fe9640e..bd9c46f 100644
    [ .result.keymap.actions[].chord,
      (.result.keymap.actions[].alternates // [] | .[]),
      (.result.keymap.commands[].shortcut // "" | split("|") | .[]),
-@@ -1270,5 +1269,5 @@ agtermctl keymap list --json | jq -r '
+@@ -1289,5 +1288,5 @@ agtermctl keymap list --json | jq -r '
  Read the parse problems in full rather than just their count:
  
  ```bash
@@ -1559,7 +1609,7 @@ index fe9640e..bd9c46f 100644
 +ngtermctl keymap list --json | jq -r '.result.keymap.diagnostics[] | "line \(.line): \(.message)"'
  ```
 diff --git a/reference.md b/reference.md
-index 6df2103..a313343 100644
+index 6699567..8ad143d 100644
 --- a/reference.md
 +++ b/reference.md
 @@ -1,13 +1,13 @@
@@ -1602,7 +1652,7 @@ index 6df2103..a313343 100644
    not be realized yet. A launch whose socket could not be bound emits none.
  - `message`: a message was queued for a pane. `session` is the recipient's session and the payload
    carries the recipient's `paneID`, the sender's address as `from` (absent for a sender outside
-@@ -97,14 +97,14 @@ The raw `events.read` response stores the batch under `result.events`:
+@@ -101,14 +101,14 @@ The raw `events.read` response stores the batch under `result.events`:
  ```
  
  A no-cursor response supplies the `run` and `next` anchor. Resume with both values:
@@ -1619,7 +1669,7 @@ index 6df2103..a313343 100644
  cursor, transport, or server error. The one exception is a refused connection once the stream holds a
  cursor, which a busy app's full accept queue produces: the CLI retries with the same cursor, waiting
  250 ms and doubling up to 4 s, and exits non-zero after about 30 s of refusals in a row, so it never
-@@ -142,12 +142,13 @@ waits forever on an absent app. SIGINT and SIGTERM use normal process behavior.
+@@ -147,12 +147,13 @@ waits forever on an absent app. SIGINT and SIGTERM use normal process behavior.
  
  ## tree
  
@@ -1635,7 +1685,7 @@ index 6df2103..a313343 100644
  `split` (split SHOWN side by side, the read side of `session split on|off`),
  `realized` (whether the session's MAIN pane has a live terminal — `false` means no shell was spawned and a
  `--command` has not run. `session text` then answers `session not realized` without realizing anything;
-@@ -157,7 +158,7 @@ expedites such a pane too.
+@@ -162,7 +163,7 @@ expedites such a pane too.
  `session new` returns `ok` for a session that exists in the model, which is not the same thing: libghostty
  refuses to create a surface while the DISPLAY is asleep, so a session a scheduled job creates overnight
  stays unrealized until the displays wake, at which point it recovers on its own. A queued right pane shows
@@ -1644,7 +1694,7 @@ index 6df2103..a313343 100644
  `(not realized)`),
  `backedByLive` (true only when every existing primary/split pane is currently live-backed; older servers omit
  it),
-@@ -357,7 +358,7 @@ the mode is `untouched`), and `dashboardFontMode` (`auto` for `--auto-size`, `fi
+@@ -371,7 +372,7 @@ the mode is `untouched`), and `dashboardFontMode` (`auto` for `--auto-size`, `fi
  `untouched`), plus `pickPending` (the id of the native picker currently awaiting an answer in this
  window, omitted when none is pending), `askPending` (the pending GUI question's id, omitted when absent),
  and `app` (which agterm is serving this socket: `version`, plus
@@ -1653,7 +1703,7 @@ index 6df2103..a313343 100644
  reading the tree gets its version floor without a second round-trip; it is not duplicated onto
  `window.list`, where a caller uses `version` instead), `indexUnsaved` (true while the last write of
  the window index failed, omitted otherwise; app-wide, and it clears on the next index write that lands),
-@@ -504,7 +505,7 @@ buys nothing. A caller with no tree uses `version`.
+@@ -527,7 +528,7 @@ workspace (rename, delete, select, move, collapse, expand, tint and detach) refu
    session address — id / unique prefix / `active`). The anchor CARRIES ITS OWN WORKSPACE (resolved
    across all workspaces), so it names the destination workspace itself — `--after`/`--before` are
    therefore mutually exclusive with each other and with `--workspace`/`--workspace-name` (the anchor
@@ -1662,7 +1712,7 @@ index 6df2103..a313343 100644
    right after the current session in one round-trip. Without either flag it appends, whatever the user's
    Settings placement for New Session. `--no-select` creates the session in the BACKGROUND:
    it is added to the sidebar but NOT selected or focused, so the current selection and focus are left
-@@ -529,9 +530,9 @@ buys nothing. A caller with no tree uses `version`.
+@@ -552,9 +553,9 @@ workspace (rename, delete, select, move, collapse, expand, tint and detach) refu
    On a parent attached from another Mac, that Mac's agterm creates the companion under its own session, and
    it is attached here under the row once its panes run; closing it here only detaches it. Errors: `the agterm
    on HOST is too old for companions`, the origin's own refusal, or `created companion ID on HOST but could not
@@ -1672,9 +1722,9 @@ index 6df2103..a313343 100644
 -  `agtermctl session new --parent active --command 'tail -f build.log' --name logs`, adding `--wait` to keep
 +  `ngtermctl session new --parent active --command 'tail -f build.log' --name logs`, adding `--wait` to keep
    its output after it exits.
-   A companion reorders only among its siblings (drag or `session move`), and moving the parent carries its
-   companions. Other session commands (status, notify, type, split, rename, flag, close) act on a companion
-@@ -769,7 +770,7 @@ error keeps those names for compatibility.
+   A companion reorders among its siblings (drag or `session move`) and moves under another session with
+   `session move --parent` or a drag onto that session; moving the parent carries its
+@@ -879,7 +880,7 @@ error keeps those names for compatibility.
  - `session resize (--split-ratio R | --grow-left D | --grow-right D | --grow-primary D | --grow-split D | --grow-top D | --grow-bottom D) [--target] [--window W]` - move the
    split DIVIDER (the divider is otherwise mouse-only: drag it, or double-click it for an even split. No
    GUI/menu/keymap action reaches any other fraction, so bind a key by mapping a
@@ -1683,7 +1733,7 @@ index 6df2103..a313343 100644
    `--split-ratio` sets the absolute primary-pane fraction of the area below the titlebar (`0..1`, left
    or top). The grow options are
    equivalent role/position aliases: primary/left/top versus split/right/bottom. The result is clamped to
-@@ -898,9 +899,9 @@ error keeps those names for compatibility.
+@@ -1010,9 +1011,9 @@ error keeps those names for compatibility.
      shown emits `tree.changed`.
  
    ```bash
@@ -1695,7 +1745,7 @@ index 6df2103..a313343 100644
    ```
  - `session tint <COLOR|clear> [--on PARTS] [--target] [--window W]` - color the session's sidebar row so it
    stands out at a glance (red for production, green for dev). COLOR is
-@@ -1005,7 +1006,7 @@ error keeps those names for compatibility.
+@@ -1119,7 +1120,7 @@ error keeps those names for compatibility.
    active); use it when you want the user pulled to the overlay, omit it to open quietly. `--background-color #rrggbb` gives the overlay pane its own solid
    background color, independent of the session's own `session background color` (nil = the default theme
    background); it honors the Settings window translucency, captured when the overlay opens. `--wait` keeps the overlay open after the command exits (press a key
@@ -1704,7 +1754,7 @@ index 6df2103..a313343 100644
    (cannot combine with `--wait`); the program renders normally — capture its OUTPUT via the program's
    own output file, not the control channel. Returns the overlay's session id. `--target` defaults to
    `active`, so an automated caller should pass `--target "$AGTERM_SESSION_ID"` — otherwise a (usually
-@@ -1419,7 +1420,7 @@ error keeps those names for compatibility.
+@@ -1556,7 +1557,7 @@ error keeps those names for compatibility.
    all-empty table rows and an all-empty header row are not shown, the latter leaving no header rule.
    A markdown message that renders nothing visible is refused like an empty one.
    `--file FILE` reads the message from a UTF-8 file instead of the argument, exactly one of the two, once per
@@ -1713,7 +1763,7 @@ index 6df2103..a313343 100644
    fails there with `cannot read --file <path>: <reason>` or `--file <path> is not valid UTF-8`; passing both or
    neither fails with `MESSAGE and --file are mutually exclusive` or `provide MESSAGE or --file`, and every cap
    still applies to what is sent. `--font-size PT` (6–72) sets the
-@@ -1462,7 +1463,7 @@ agterm's engine — draws natively. No kitty binary and no external image viewer
+@@ -1599,7 +1600,7 @@ agterm's engine — draws natively. No kitty binary and no external image viewer
  is plain `base64` + `printf`. Run it as `bash <skill-dir>/scripts/show-image.sh <image> [size-percent]`,
  resolving `<skill-dir>` as the directory `SKILL.md` was loaded from rather than a fixed path — the skill
  ships both as a plugin (`~/.claude/plugins/cache/…`, `~/.codex/plugins/cache/…`) and as the app's own
@@ -1722,7 +1772,16 @@ index 6df2103..a313343 100644
  every one of them.
  The image is scaled to fit the overlay and centered in it (uniform, aspect preserved, up or down): the
  script asks the terminal for its pixel and cell geometry over `/dev/tty`, reads the image dimensions
-@@ -1588,10 +1589,10 @@ window commands run on the Mac; `catalog` is served only by agterm-server.
+@@ -1700,7 +1701,7 @@ the Mac showing it; `catalog` is served by agterm-server and by that other Mac.
+   pane, selecting the row, Clear Status), or the row's badge, goes to the server, which applies the Mac's default
+   reset rules; a status set on this Mac's row is cleared here only. A path clicked in the server's scratch resolves in the scratch's directory on the host, and a
+   loopback http(s) link clicked in a server pane or scratch opens through an ssh forward to the host.
+-- On the host itself `agtermctl events` and `session wait` read the server's own event ring, `session info`
++- On the host itself `ngtermctl events` and `session wait` read the server's own event ring, `session info`
+   expires there, `surface cursor` reads the daemon's screen, and `live list` and `live screen` cover its daemons.
+ - `window remote dismiss [ID]`: drop the marks for actions whose outcome was lost; it neither undoes nor
+   resends them. The window settles a mark through `catalog op` by itself when the server still knows it.
+@@ -1750,10 +1751,10 @@ the Mac showing it; `catalog` is served by agterm-server and by that other Mac.
  
  ## surface
  
@@ -1735,7 +1794,7 @@ index 6df2103..a313343 100644
  `surface:<session-id>:right` for the split pane or `surface:<session-id>:overlay-right` for a pane
  overlay covering it. Omit `--target` (or pass `active`) to act on the active surface in the
  frontmost or `--window` window. `quick` is the one target that is not a window surface: it grows the
-@@ -1614,9 +1615,9 @@ opens on the zoomed session still spawn their shells behind the zoom layer. A no
+@@ -1776,9 +1777,9 @@ opens on the zoomed session still spawn their shells behind the zoom layer. A no
  click exits zoom before revealing its session. Use `surface zoom` when the user/agent needs a pane
  fullscreen inside agterm; use `window zoom` only to maximize the whole window on screen.
  
@@ -1747,7 +1806,7 @@ index 6df2103..a313343 100644
  vocabulary and its refusals are `surface zoom`'s, so an explicit `SURFACE_ID` reads a hidden pane or a
  background session as readily as the visible one. It is a pure read: it neither selects nor realizes the
  target, and it reports no field in `tree`, so poll it when you need it. With `--pane-id` the target is a
-@@ -1631,9 +1632,9 @@ over text that is still there. Never read "column equals the prompt" as "the com
+@@ -1793,9 +1794,9 @@ over text that is still there. Never read "column equals the prompt" as "the com
  
  ## dashboard
  
@@ -1760,7 +1819,7 @@ index 6df2103..a313343 100644
  --close [--window W]` closes the open one. The cell unit is a session+pane: a non-split session is ONE
  cell, and a SPLIT session shows as TWO cells — its left/primary pane and its right/split pane. The
  positional ids are session addresses (id / unique prefix / `active`), each of which may carry a
-@@ -1695,9 +1696,9 @@ Invalid invocations error (rejected at the CLI and re-checked server-side): `--f
+@@ -1857,9 +1858,9 @@ Invalid invocations error (rejected at the CLI and re-checked server-side): `--f
  
  ## pick
  
@@ -1772,7 +1831,7 @@ index 6df2103..a313343 100644
  no items needs `< /dev/null` or it blocks. `--session S` binds the picker to a session, so it shows wherever
  that session is presented, a remote window included, and reads back as `pick` on the session row.
  `--timeout SECONDS` (at most 86400) cancels it unanswered after that long.
-@@ -1742,9 +1743,9 @@ Picked and custom results exit 0. Cancellation exits 2. Protocol, validation, tr
+@@ -1904,9 +1905,9 @@ Picked and custom results exit 0. Cancellation exits 2. Protocol, validation, tr
  failures exit 1. The blocking client polls every 100 ms for the first second, then every 500 ms.
  
  `--no-block` returns immediately with `{"id":"<pick-id>"}`. Use
@@ -1784,7 +1843,7 @@ index 6df2103..a313343 100644
  id. Without `--window`, the globally unique id keeps result/cancel pinned to its owning window even if
  the frontmost window changes. With `--window`, a live or close-retained result must belong to that
  window. A wrong id returns `unknown pick: <id>`.
-@@ -1759,7 +1760,7 @@ it waited for. Results age out oldest-first: the 8 most recent per open window,
+@@ -1921,7 +1922,7 @@ it waited for. Results age out oldest-first: the 8 most recent per open window,
  
  ## ask
  
@@ -1793,7 +1852,7 @@ index 6df2103..a313343 100644
  reading stdin. Use explicit `ask open` when the title is `open`, `result`, or `cancel`.
  
  `--style terminal` is the default and uses the window's selected session, with one pending ask per
-@@ -1797,9 +1798,9 @@ button highlight, Return answers a one-line field, Command-Return a multiline on
+@@ -1959,9 +1960,9 @@ button highlight, Return answers a one-line field, Command-Return a multiline on
  input method composes, and `--hotkey` is refused with a field; in a list Up/Down move and Space toggles.
  
  ```bash
@@ -1806,7 +1865,7 @@ index 6df2103..a313343 100644
  ```
  
  The blocking call prints one bare result:
-@@ -1834,7 +1835,7 @@ hiding under covers, and cancellation rules.
+@@ -1996,7 +1997,7 @@ hiding under covers, and cancellation rules.
  
  ## quick
  
@@ -1815,7 +1874,7 @@ index 6df2103..a313343 100644
  floating panel at 90% of the focused screen up to 1100x700 unless Settings > Interface sets a share of its
  own, not in the tree and owned by no window; its
  shell stays alive across hides). Errors with `no open window` when none is open, and with `pick pending`
-@@ -1844,7 +1845,7 @@ because the user had summoned it by hotkey — so a following `quick type` / `qu
+@@ -2006,7 +2007,7 @@ because the user had summoned it by hotkey — so a following `quick type` / `qu
  `surface zoom --target quick` still finds it. A window's terminal zoom is not a term either way: the panel
  floats above every window, so `show` is never refused for it.
  
@@ -1824,7 +1883,7 @@ index 6df2103..a313343 100644
  window's quick terminal, the quick-terminal twin of `session type`. There is no `--target`/`--window`
  (always the frontmost window's quick terminal) and no `--pane` (a single surface). It polls briefly for
  the surface to come up, so `quick show; quick type` back-to-back is reliable (the overlay mounts a beat
-@@ -1852,7 +1853,7 @@ after `quick show` flips visibility). Errors with `quick terminal not open` when
+@@ -2014,7 +2015,7 @@ after `quick show` flips visibility). Errors with `quick terminal not open` when
  been shown, `quick terminal not realized` if a shown surface never comes up in time, `no open window`
  when none is open. Typing into a shown-then-hidden quick terminal still works (its shell stays alive).
  
@@ -1833,7 +1892,7 @@ index 6df2103..a313343 100644
  plain text (the read-back for `quick type`; does not touch the system clipboard). `--all` reads the
  full screen + scrollback, `--lines N` keeps only the last N (mutually exclusive). Polls for the surface
  like `quick type`. Errors with `quick terminal not open` (never shown), `failed to read surface buffer`
-@@ -1860,12 +1861,12 @@ like `quick type`. Errors with `quick terminal not open` (never shown), `failed
+@@ -2022,12 +2023,12 @@ like `quick type`. Errors with `quick terminal not open` (never shown), `failed
  
  ## sidebar
  
@@ -1848,7 +1907,7 @@ index 6df2103..a313343 100644
  workspace tree and the flagged working set (the durable per-session `flag`; in the default flat layout
  each flagged row is labeled `session : workspace`, even across workspaces). `toggle` is the default; idempotent
  (delta-computed); an unknown mode is an error, and `no open window` when none is open. Persisted
-@@ -1874,7 +1875,7 @@ to the flagged sessions only; back in `tree` it spans the marked workspaces' ses
+@@ -2036,7 +2037,7 @@ to the flagged sessions only; back in `tree` it spans the marked workspaces' ses
  filter is applied) or all sessions. The GUI half is the bottom-bar flag button, View ▸ Show Flagged / Show All, and the
  ⌃⇧P palette. Use with `session flag` to build and view a cross-workspace working set.
  
@@ -1857,7 +1916,7 @@ index 6df2103..a313343 100644
  `flat` is one list labeled `session : workspace`; `plain` is the same list labeled by session name alone;
  `tree` nests the flagged sessions under their workspace rows and leaves out workspaces holding none.
  `toggle` is the default, leaving `tree` for `flat` and either flat form for `tree`; an unknown layout is an error.
-@@ -1884,13 +1885,13 @@ moves the selection. Returns the resulting layout in `result.text`; read back as
+@@ -2046,13 +2047,13 @@ moves the selection. Returns the resulting layout in `result.text`; read back as
  `sidebarFlaggedLayout`, reported under the ordinary tree too. The tree layout shares each workspace's
  collapse state with the ordinary tree, ignores the focus filter, and keeps `workspace go` unavailable.
  
@@ -1873,7 +1932,7 @@ index 6df2103..a313343 100644
  Defaults to the frontmost window; `--window` (id / prefix / `active`) targets any OPEN window, so a
  script can expand a background window's tree. Idempotent (a clean no-op when all are already expanded);
  a graceful no-op under the flat flagged list (no workspace rows). In either tree layout it applies to
-@@ -1898,13 +1899,13 @@ all workspaces, including those the view omits. A named-but-closed window errors
+@@ -2060,13 +2061,13 @@ all workspaces, including those the view omits. A named-but-closed window errors
  window` when none is open. The GUI half (frontmost only) is View ▸ Expand Workspaces and the ⌃⇧P palette
  "Expand Workspaces".
  
@@ -1889,7 +1948,7 @@ index 6df2103..a313343 100644
  thing the divider drag does that had no command. Clamped server-side to the same 160...560pt range the
  drag enforces, persisted through the window snapshot, and ECHOED: the command prints the STORED width,
  so an out-of-range request reads back as the bound it landed on rather than as what was asked for. The
-@@ -1921,7 +1922,7 @@ expect points to convert to columns without one.
+@@ -2083,7 +2084,7 @@ expect points to convert to columns without one.
  
  ## notify
  
@@ -1898,25 +1957,25 @@ index 6df2103..a313343 100644
  attributed to a session (default: the active session of the frontmost window). `--title` defaults to
  the session name. Clicking the banner reveals that session. A session keeps one such banner: a newer
  `notify` replaces it, the session's OSC 9/777 banners do not, and focusing the session removes it.
-@@ -1950,7 +1951,7 @@ Per-pane mailboxes: a program leaves a message for another pane's program instea
+@@ -2112,7 +2113,7 @@ Per-pane mailboxes: a program leaves a message for another pane's program instea
  terminal, and the receiver reads it when it chooses. Mailboxes live in the running app's memory; nothing
  is drawn on screen.
  
 -- `agtermctl msg send TEXT|--stdin (--to SESSION:PANE ... | --all [--workspace W]) [--as SESSION:PANE-ID]`
 +- `ngtermctl msg send TEXT|--stdin (--to SESSION:PANE ... | --all [--workspace W]) [--as SESSION:PANE-ID]`
-   (`msg.send`). PANE is a pane id (`surfaces[].paneID` from `tree --json`) or `left` (alias `primary`, `top`), `right`
+   (`msg.send`). PANE is a pane id (`surfaces[].paneID` from `tree --json`, or the session's `scratchPaneID` for a hidden scratch) or `left` (alias `primary`, `top`), `right`
    (`split`, `bottom`) or `scratch`, resolved once at send time; a bare session is an error. Aliases of one pane are delivered
    once. `--all` reaches every live pane in every open window except the sender and remote rows;
-@@ -1959,7 +1960,7 @@ is drawn on screen.
-   addresses) and `rejected` (`{address, reason}`, reason `mailbox full` or `unknown pane`). The CLI
-   prints the id, one stderr line per rejection, and exits 1 when anything was rejected; the delivered
-   copies stay queued.
+@@ -2121,7 +2122,7 @@ is drawn on screen.
+   addresses) and `rejected` (`{address, reason, detail?}`, reason `mailbox full` or `unknown pane`; `detail`
+   says more, as `remote session` does). The CLI prints the id, one stderr line per rejection (the detail when
+   there is one), and exits 1 when anything was rejected; the delivered copies stay queued.
 -- `agtermctl msg read [--ack] [--wait [--timeout N]] [--as SESSION:PANE-ID]` (`msg.read`) returns the
 +- `ngtermctl msg read [--ack] [--wait [--timeout N]] [--as SESSION:PANE-ID]` (`msg.read`) returns the
    oldest messages, up to 32, as `messages` (`{id, from?, to, ts, body}`) plus `remaining`, the pending messages not in this
    batch, and removes
    nothing; reading again returns the same prefix. Human output is `ID from SENDER` (or
-@@ -1968,7 +1969,7 @@ is drawn on screen.
+@@ -2130,7 +2131,7 @@ is drawn on screen.
    and fails unless `acked` names exactly the returned messages. This is at most once: a reply lost on
    the way is not redelivered. `--wait` repeats the same read every 250 ms until a message arrives;
    `--timeout` exits 124.
@@ -1925,7 +1984,7 @@ index 6df2103..a313343 100644
    answers `acked` with those actually removed; unknown or already removed ids are not an error.
  
  Identity is always `SESSION:PANE-ID`, never a role, so a swap cannot re-point it. The CLI builds it from
-@@ -1987,7 +1988,7 @@ on `message` reacts to new mail without polling.
+@@ -2161,7 +2162,7 @@ a server pane cannot message each other yet: a Mac send to a server row is rejec
  
  ## font
  
@@ -1934,7 +1993,7 @@ index 6df2103..a313343 100644
  reset the font size of a session pane. `--pane` picks which surface's font to change, like `session type`
  and `session text`: omitted or `left` is the main pane, `right` the split pane (errors with `session has
  no split pane` when the session has no split), `scratch` the session's scratch terminal (settable even
-@@ -2001,10 +2002,10 @@ instead of the terminal: one page zoom shared by every HTML overlay, kept across
+@@ -2175,10 +2176,10 @@ instead of the terminal: one page zoom shared by every HTML overlay, kept across
  
  ## keymap
  
@@ -1947,7 +2006,7 @@ index 6df2103..a313343 100644
  exact name, as `keymap list` prints it. It runs as it does from the command palette, with the target
  session's focused pane, primary or split and never its scratch or an overlay, supplying the working
  directory, the selection and the `AGT_*` context; the default target is the active session, and from an
-@@ -2012,7 +2013,7 @@ HTML page the page's own session. `result.id` is that session. Ok means the proc
+@@ -2186,7 +2187,7 @@ HTML page the page's own session. `result.id` is that session. Ok means the proc
  command is detached, so its exit status and output are not reported, though a command with `--error-hud`
  still shows its panel. An unknown name answers `no custom command named NAME`.
  
@@ -1956,16 +2015,16 @@ index 6df2103..a313343 100644
  `result.keymap`:
  
  - `path` — the `keymap.conf` this came from.
-@@ -2054,7 +2055,7 @@ line can express — such an item is AppKit's own and never matches an action.
+@@ -2231,7 +2232,7 @@ line can express — such an item is AppKit's own and never matches an action.
  
  ### keymap.conf format
  
 -The file lives at `<config dir>/keymap.conf` (default `~/.config/agterm`; the dir is set in Settings ▸
 +The file lives at `<config dir>/keymap.conf` (default `~/.config/ngterm`; the dir is set in Settings ▸
- Key Mapping). Three verbs, line-based; blank lines and `#` comments ignored:
+ Key Mapping). Four verbs, line-based; blank lines and `#` comments ignored:
  
  - `map <chord> [--repeat] <action>` — rebind a built-in menu action.
-@@ -2130,7 +2131,9 @@ for untrusted content). A remote host can set the session title (OSC) and workin
+@@ -2326,7 +2327,9 @@ for untrusted content). A remote host can set the session title (OSC) and workin
  so `{AGT_SESSION_NAME}` and `{AGT_SESSION_PWD}` are as untrusted as `{AGT_SELECTION}`; use the quoted
  `$AGT_*` form for any of them:
  
@@ -1976,8 +2035,8 @@ index 6df2103..a313343 100644
  - `{AGT_SESSION_PWD}` / `$AGT_SESSION_PWD` — the working directory of the pane the command fired from,
    the scratch terminal included. For a session opened by `live attach` the path can be remote: the session starts with local HOME and follows subsequent cwd
    reports. See Remote sessions. On any session the command itself starts in that path only when it
-@@ -2160,7 +2163,7 @@ Built-in action names for `map` include: `new_window`, `new_workspace`, `new_ses
- `session_palette`, `command_palette`, `custom_command_palette`, `dashboard`, and the navigation actions (`previous_session`, `next_session`,
+@@ -2355,7 +2358,7 @@ Built-in action names for `map` include: `new_window`, `new_workspace`, `new_ses
+ `session_palette`, `command_palette`, `custom_command_palette`, `dashboard`, `attach_remote`, `new_remote_session`, and the navigation actions (`previous_session`, `next_session`,
  `first_session`, `last_session`, `previous_attention_session`, `next_attention_session`,
  `previous_window`, `next_window`, `focus_left_pane`, `focus_right_pane`, `select_theme`). Editing the keymap from a terminal: open
 -`keymap.conf` in `$EDITOR`, then `agtermctl keymap reload`.
@@ -1985,7 +2044,7 @@ index 6df2103..a313343 100644
  
  ## hooks
  
-@@ -2171,7 +2174,7 @@ diagnostic. The script gets the event as one JSON object on stdin (the `events -
+@@ -2366,7 +2369,7 @@ diagnostic. The script gets the event as one JSON object on stdin (the `events -
  by a newline and EOF, plus `AGT_EVENT_KIND`, `AGT_EVENT_STATUS`, `AGT_EVENT_HOST`, `AGT_SESSION_ID`,
  `AGT_WORKSPACE_ID`, `AGT_WINDOW_ID` and `AGT_SOCKET`, each set explicitly and empty when the event lacks the field. It runs
  detached in the app's working directory with the widened `PATH` a custom command gets; pass
@@ -1994,7 +2053,7 @@ index 6df2103..a313343 100644
  in order up to 256, then the oldest is dropped and counted. No timeout. A non-zero exit, a failed spawn
  or an event that could not be handed to a running script banners once per hook until its next success
  or a reload; a script that ignores stdin is fine, only its exit status counts. A hook whose command
-@@ -2182,11 +2185,11 @@ kind again, so open only when `tree` shows no HUD and use `session hud update` o
+@@ -2377,11 +2380,11 @@ kind again, so open only when `tree` shows no HUD and use `session hud update` o
  restore, such as the pages it keeps in overlays; a hook added by a later reload does not get that
  launch's event.
  
@@ -2008,7 +2067,7 @@ index 6df2103..a313343 100644
  
  - `path` — the `hooks.conf` this came from.
  - `diagnostics[]` — `line` + `message` per parse problem.
-@@ -2199,7 +2202,7 @@ Both are app-global and refuse a target or `--window`.
+@@ -2394,7 +2397,7 @@ Both are app-global and refuse a target or `--window`.
  
  ## browser
  
@@ -2017,7 +2076,7 @@ index 6df2103..a313343 100644
  `--persistent` URL overlays. The reply comes after the removal finished. Errors
  `browser.clear: N persistent page(s) still open` while such a page is open, including one in a
  just-closed session that can still be restored, and `browser.clear: browser storage is being cleared` when it reaches the app
-@@ -2207,7 +2210,7 @@ before another clear's removal has finished. A socket request queues behind a so
+@@ -2402,7 +2405,7 @@ before another clear's removal has finished. A socket request queues behind a so
  socket serves one request at a time. With nothing ever saved it answers ok. Clearing local data does not sign you out on the server.
  App-global; refuses a target or `--window`. There is no read-back beyond the reply.
  
@@ -2026,7 +2085,7 @@ index 6df2103..a313343 100644
  opens, or with no mode print the current one. `browser` (default) hands the link to the system browser.
  `overlay` opens it in a full session web overlay as `session overlay open --url URL --browse --js
  --navigation --persistent` would, without selecting the session; `overlay95`, `overlay75` and `overlay50` add
-@@ -2226,7 +2229,7 @@ unaffected. The setting is the one in Settings > General > Open links in. App-gl
+@@ -2421,7 +2424,7 @@ unaffected. The setting is the one in Settings > General > Open links in. App-gl
  
  ## config
  
@@ -2035,7 +2094,7 @@ index 6df2103..a313343 100644
  config-diagnostic count (0 = clean), counted across ALL config sources, not just the agterm-scoped
  `ghostty.conf` (libghostty diagnostics do not record which file they came from), so do not read a
  non-zero count as proof `ghostty.conf` is the culprit. App-global (no `--window`). It runs the same path
-@@ -2234,7 +2237,7 @@ as the GUI's File ▸ Reload Config menu/palette item, which posts a warning ban
+@@ -2429,7 +2432,7 @@ as the GUI's File ▸ Reload Config menu/palette item, which posts a warning ban
  
  ### ghostty.conf
  
@@ -2044,7 +2103,7 @@ index 6df2103..a313343 100644
  ghostty config and the place to put agterm overrides/customizations. It is ALWAYS loaded. The app builds
  its terminal config in order, each source overriding the one before: ghostty's bundled defaults, then
  your global `~/.config/ghostty/config` (OFF by default — opt in with Settings ▸ General ▸ Use my global
-@@ -2244,21 +2247,21 @@ https://agterm.com/docs#ghostty. The scoped file is
+@@ -2439,21 +2442,21 @@ https://agterm.com/docs#ghostty. The scoped file is
  agterm-only; the standalone Ghostty.app never reads it. agterm is self-contained by default, so a config
  written for Ghostty.app does not silently change agterm — put agterm overrides in `ghostty.conf` (e.g.
  `macos-option-as-alt = true`); the full reference is at https://ghostty.org/docs/config. Editing it from
@@ -2069,7 +2128,7 @@ index 6df2103..a313343 100644
  ▸ Appearance), per slot:
  - `theme set <name>` sets the light/single theme; a dark theme, if set, is KEPT (syncing stays on).
    Omit the name for ghostty's built-in default ("default ghostty") — with a dark theme set, that
-@@ -2302,7 +2305,7 @@ after reattach behaves normally.
+@@ -2497,7 +2500,7 @@ after reattach behaves normally.
  
  ## restore
  
@@ -2078,7 +2137,7 @@ index 6df2103..a313343 100644
  quit-time capture fills, and persist it. For the exit that never reaches `applicationWillTerminate`: a force
  quit, a crash, a hard reset, a power loss, all of which today leave every pane restoring a plain shell. (A
  shutdown, restart or logout is not one of them: that path quits the app normally and captures by itself.)
-@@ -2314,11 +2317,11 @@ modes return `restore.capture requires rerun mode; configured restore mode is MO
+@@ -2509,11 +2512,11 @@ modes return `restore.capture requires rerun mode; configured restore mode is MO
  fresh as its last run: a pager or a build that has finished since still re-runs after a crash, which
  `restore clear` drops wholesale and `restore-denylist.conf` prevents per program. Typed at a prompt the
  command records ITSELF, since while it runs it is that pane's foreground process and the pane comes back
@@ -2092,7 +2151,7 @@ index 6df2103..a313343 100644
  next restart restores plain shells for those panes (not whatever each pane was running). It does NOT clear
  a `session.new --command` session's own command (`initialCommand`, the durable creation identity), which
  still re-runs in `rerun` mode. This command works in every mode. `rerun` captures each pane's foreground
-@@ -2327,7 +2330,7 @@ command at a clean quit and starts it again on relaunch; `restore clear` wipes t
+@@ -2522,7 +2525,7 @@ command at a clean quit and starts it again on relaunch; `restore clear` wipes t
  it acknowledges only a save that landed: if any window's write fails it reports that at least one window
  failed to save, since those captures are still on disk and nothing reads those slots back.
  
@@ -2101,7 +2160,7 @@ index 6df2103..a313343 100644
  Bare, it reports five things: `configured` (what settings hold, so what the next launch asks for),
  `requestedAtLaunch` and `active` (what THIS launch asked for and what it got), `restartRequired`, and
  `unavailableReason` when live was requested and refused. The two requested values differ once the mode has
-@@ -2337,7 +2340,7 @@ Setting it changes nothing in the running app, and no flag makes it: a pane is w
+@@ -2532,7 +2535,7 @@ Setting it changes nothing in the running app, and no flag makes it: a pane is w
  not at the moment it is created, so a running shell cannot be retrofitted either way. A failed write is
  reported as a failure rather than acknowledged.
  
@@ -2110,7 +2169,7 @@ index 6df2103..a313343 100644
  header. `state` is `claimed`, `orphan`, `unknown`, `conflicted`, `pendingClose` or `foreign`;
  `observation` is `running`, `unreadable` or `absent`, separate from the client count because a daemon that
  is gone and one the session host could not read are different answers. A CLOSED window's panes are `claimed` with zero
-@@ -2347,7 +2350,7 @@ The header also carries `endpoint.executable` and `endpoint.socketDirectory`, wh
+@@ -2542,7 +2545,7 @@ The header also carries `endpoint.executable` and `endpoint.socketDirectory`, wh
  needs to reach these daemons; a server older than remote sessions omits the key. A row whose daemon was
  created before the recorded first launch with this session host build carries `outdated: true` (omitted otherwise).
  
@@ -2119,7 +2178,7 @@ index 6df2103..a313343 100644
  daemon name `live list` prints, not a session id, so it reaches a pane whose window is closed;
  `session text` resolves only open-window sessions. The default is the daemon's current screen at the size its
  last leader gave it; it has no scroll position of its own, so this is not the pane's viewport.
-@@ -2355,23 +2358,23 @@ last leader gave it; it has no scroll position of its own, so this is not the pa
+@@ -2550,27 +2553,27 @@ last leader gave it; it has no scroll position of its own, so this is not the pa
  that; pass one or the other. The read
  attaches nothing, opens no window and changes no pane's size. A name with no readable daemon is an error.
  
@@ -2141,13 +2200,17 @@ index 6df2103..a313343 100644
  live daemon's socket and leave it running unreachable), and a session inside its undo window. Killing the
 -daemon of the pane you are typing in can kill the calling `agtermctl` before it reads the reply.
 +daemon of the pane you are typing in can kill the calling `ngtermctl` before it reads the reply.
+ `--pane-id TOKEN` pins the kill to that pane (wire command `live.kill.pane`): it is refused, killing nothing, when
+ the role now names another pane, and an app too old for it refuses with
+ `the running app is too old for a pinned pane kill`. On a session attached from another host the kill runs on that
+ host, pinned to its pane.
  
 -`agtermctl live reset --force` — Agterm ▸ Reset Live Sessions… without the dialog. A live session created
 +`ngtermctl live reset --force` — Agterm ▸ Reset Live Sessions… without the dialog. A live session created
  before the session host existed keeps its own macOS permission identity, so every new version of a tool in
  it asks for the microphone again; the reset ends those sessions' processes at the next launch and recreates
  them under the host, starting their captured commands again where possible. It also covers every session
-@@ -2392,7 +2395,7 @@ Omit it to search every window, closed and unindexed ones included; `active` is
+@@ -2591,7 +2594,7 @@ Omit it to search every window, closed and unindexed ones included; `active` is
  is it for `--target`. Without it an ambiguous prefix reports `no left pane daemon for session ID`, the
  same answer a target that does not exist gets.
  
@@ -2156,7 +2219,7 @@ index 6df2103..a313343 100644
  Mac over ssh; with none it reports this app's own, which is exactly the form the remote call runs on the
  far side, so it is also how to see what another machine would answer without sshing anywhere.
  `result.remote` carries `endpoint` (the session host `executable` and `socketDirectory`), `host` when one was given,
-@@ -2414,10 +2417,11 @@ always, a page companion when its parent is listed, and then it attaches only un
+@@ -2615,10 +2618,11 @@ always, a page companion when its parent is listed, and then it attaches only un
  its parent. A row attached from another Mac is never listed. An empty list is a successful answer and does NOT diagnose the restore mode —
  `live list` does that. A terminal session needs the far side in `live` mode, which is what puts a daemon behind
  each pane (a page session needs none), and the far side must be new enough to answer `live tree` at all; an older one is refused by name rather than
@@ -2166,22 +2229,22 @@ index 6df2103..a313343 100644
 +`~/.local/bin` and `/usr/local/bin`. A machine merely running ngterm has no CLI an ssh command can find, and the read
 +fails with exit 127.
  
--`agtermctl live attach HOST SESSION [--window W]` opens one of those sessions here, marked remote, in
-+`ngtermctl live attach HOST SESSION [--window W]` opens one of those sessions here, marked remote, in
- the destination window's current workspace, selected, with the remote session's split when it has one.
+-`agtermctl live attach HOST SESSION [--window W] [--workspace W | --workspace-name NAME [--create-workspace]]`
++`ngtermctl live attach HOST SESSION [--window W] [--workspace W | --workspace-name NAME [--create-workspace]]`
+ opens one of those sessions here, marked remote, in the destination window's current workspace, selected, with the remote session's split when it has one.
  `--window` takes a local open window ID, unique prefix, or `active`; omitted, it uses the frontmost window
  after discovery. An invalid or closed destination fails without creating a session. Targeting a background
-@@ -2436,7 +2440,7 @@ A terminal companion attached on its own opens under the one row in the destinat
+@@ -2643,7 +2647,7 @@ A terminal companion attached on its own opens under the one row in the destinat
  its parent, in that row's workspace (`result.parent` names it); with no such row, or more than one, it opens on its own.
- A top-level page session opens as a top-level row in the destination window's current workspace, showing that
+ A top-level page session opens as a top-level row in the destination workspace, showing that
  Mac's page through its own channel; with `--companions` its companions attach under it.
 -`agtermctl live attach HOST SESSION --companions` (`live.attach.group`) attaches a top-level session and then
 +`ngtermctl live attach HOST SESSION --companions` (`live.attach.group`) attaches a top-level session and then
  each of its companions under it from one read, in the origin's companion order when reported and in the
  order of its listed rows from an older origin; a companion's id is refused. The
  reply's `id` is the parent here and `remoteGroup` carries `membershipKnown` plus one `{origin, id?, error?}`
-@@ -2457,7 +2461,7 @@ agterm to draw would show there only. Every terminal attach therefore also opens
- uses its page channel instead and mirrors nothing), and this
+@@ -2663,7 +2667,7 @@ A program in an attached session runs on the origin and talks to the origin's ag
+ agterm to draw would show there only. Every terminal attach therefore also opens a presentation stream (a page row from another Mac uses its page channel instead and mirrors nothing, following only its companions when it is top-level; one from agterm-server gets the full stream), and this
  Mac mirrors the origin session's status, its `session context`, its `session info` line, its `notify` notifications, its HUD and
  the layout of panes already attached.
 -Nothing has to be set up beyond the `agtermctl` PATH precondition above. What to expect:
@@ -2189,9 +2252,9 @@ index 6df2103..a313343 100644
  
  - The origin's context shows in this Mac's title bar and as the row's `context` in `tree`. A
    `session context` set on this Mac's row wins over it, and `--clear` here removes only that local value,
-@@ -2501,14 +2505,14 @@ Nothing has to be set up beyond the `agtermctl` PATH precondition above. What to
-   screen), or one whose stream drops, goes back to the origin and waits there like a local one. If the
-   origin cannot place it, it ends `{"result":"cancelled","reason":"presentation-lost"}`.
+@@ -2724,14 +2728,14 @@ Nothing has to be set up beyond the `agtermctl` PATH precondition above. What to
+   screen), or one whose stream drops with no other Mac to take it, goes back to the origin and waits there like
+   a local one. If the origin cannot place it, it ends `{"result":"cancelled","reason":"presentation-lost"}`.
  - A handed-over overlay runs its program ONCE, on the origin, under an ssh terminal the presenting Mac
 -  opens (`agtermctl session overlay run-job`, plumbing not meant to be typed). The origin's session stays
 +  opens (`ngtermctl session overlay run-job`, plumbing not meant to be typed). The origin's session stays
@@ -2204,9 +2267,9 @@ index 6df2103..a313343 100644
 -  go back to the origin over a channel the presenting Mac opens (`agtermctl session overlay page-serve`,
 +  go back to the origin over a channel the presenting Mac opens (`ngtermctl session overlay page-serve`,
    plumbing not meant to be typed), so commands act on the origin's session and `overlay submit` answers the
-   caller there; `result --page` and `--html --block` work unchanged on the origin. A loopback `--url` is
-   refused (it names a server on the origin), as is any page for a presenting Mac too old for pages
-@@ -2539,7 +2543,7 @@ Nothing has to be set up beyond the `agtermctl` PATH precondition above. What to
+   caller there; `result --page` and `--html --block` work unchanged on the origin. A loopback `--url` opens
+   through an ssh forward from the presenting Mac to the origin; it is refused for a presenting Mac too old to
+@@ -2765,7 +2769,7 @@ Nothing has to be set up beyond the `agtermctl` PATH precondition above. What to
  - While the stream is not up the row's indicator says so and names the host. It retries on its own, at
    once when the Mac wakes or the network changes; close and reattach the session to retry by hand.
  
@@ -2215,7 +2278,7 @@ index 6df2103..a313343 100644
  bridges it to stdio as newline-delimited JSON. agterm runs it over ssh on the origin; it is not meant to
  be typed.
  
-@@ -2560,8 +2564,8 @@ variables; an existing local path is not checked to be the same repository as th
+@@ -2789,8 +2793,8 @@ variables; an existing local path is not checked to be the same repository as th
  Each pane has ONE leading Mac, whose window size the program inside sees. `live attach` takes the lead in
  every pane at once; the same panes on the Mac the session runs on are covered ("in use from another Mac").
  Each pane's `lead` in `tree` reads `leader`, `follower` or `unowned`. It is absent when the pane has no
@@ -2223,10 +2286,10 @@ index 6df2103..a313343 100644
 -an agterm on either side predates the lead. `agtermctl session lead [--pane left|right]` takes the lead
 +daemon to lead, which is every local pane outside Live sessions mode (`ngtermctl restore mode`), and when
 +an agterm on either side predates the lead. `ngtermctl session lead [--pane left|right]` takes the lead
- for this Mac, as pressing a key on the cover does.
+ for this Mac, as a key press or click on the cover does.
  
- On the Mac the session RUNS on, a covered pane stays fully drivable: `session type`, `session text` and
-@@ -2596,13 +2600,13 @@ here is app-global and touches only the captured commands, not those overrides.
+ A pane or scratch that reconnects after its ssh dropped takes the lead back when this Mac led it at the drop and
+@@ -2834,7 +2838,7 @@ here is app-global and touches only the captured commands, not those overrides.
  The File ▸ Open Recent list: sessions and workspaces closed recently, newest first, capped at 20 with
  the oldest dropped silently.
  
@@ -2235,21 +2298,25 @@ index 6df2103..a313343 100644
  `subtitle`, `closedAt` (Unix seconds), `workspaceID` (the parent workspace of a session entry, the
  workspace itself otherwise) and `sessionIDs`, the sessions a reopen brings back. Human output prints one
  row per entry with the full id. This is the read-back for `open` and `clear`. A parent entry's
- `sessionIDs` lists the parent then its companions, and its human row ends with `+N companion(s)`.
+@@ -2842,7 +2846,7 @@ row per entry with the full id. This is the read-back for `open` and `clear`. A
+ A row attached from another host and closed here is a `remote` entry: `host` names that host and `sessionIDs`
+ holds its session id there. A list with no remote entries carries no `host` field.
  
 -`agtermctl recent open [ID] [--window W]` — reopen the entry with that id or unique prefix, or the newest
 +`ngtermctl recent open [ID] [--window W]` — reopen the entry with that id or unique prefix, or the newest
  with no id. The session returns under its original id. It goes to `--window` or the frontmost window,
  unless another window already holds its session or workspace; the window is not raised. Returns
  `result.recentOpen`: `item` (the entry, as `list` shows it), `window` (where it went) and `complete`,
-@@ -2612,13 +2616,13 @@ A lone companion comes back under its parent, reopening the parent's entry (or t
- holding the parent) first when the parent is not open; when the parent is neither open nor in Recent
- Closed it errors `parent session is not open or in Recent Closed`.
+@@ -2857,7 +2861,7 @@ A `remote` entry attaches its session again while its host still lists it, place
+ otherwise the host reopens its own entry for that session first. It errors `the session on HOST is gone and HOST
+ keeps no record of it` when neither works, and an unreachable host keeps the entry for another try.
  
 -`agtermctl recent clear` — empty the list; ok only when the list is empty afterwards.
 +`ngtermctl recent clear` — empty the list; ok only when the list is empty afterwards.
  
- `list` and `clear` are app-global and refuse a target or `--window`.
+ `list` and `clear` refuse a target. With `--window` naming a server window, `list`, `open` and `clear` run on
+ that server against the list it keeps; naming a window of another Mac, they act on that window's entries only,
+@@ -2865,7 +2869,7 @@ that server against the list it keeps; naming a window of another Mac, they act
  
  ## clipboard
  
@@ -2258,16 +2325,16 @@ index 6df2103..a313343 100644
  command runs in. Local-only: it never opens the control socket and takes no `--socket`, `--window`,
  `--target` or `--json`. It prints an OSC 52 clipboard write into the pane's own output through the pane's
  live-session daemon, so the write travels with the terminal bytes: a session attached from another Mac gets the
-@@ -2626,7 +2630,7 @@ text on the Mac showing it, and on the Mac it runs on as well.
+@@ -2873,7 +2877,7 @@ text on the Mac showing it, and on the Mac it runs on as well.
  
  - `TEXT` — the text to copy; read from standard input when omitted, byte for byte, a trailing newline
    included. Text that starts with `-` is read as an option, and `-h` or `--help` prints help and exits 0
 -  with nothing copied: pipe such text on stdin, or write `agtermctl clipboard set -- "-text"`. Refused when empty, and above about 6 MB (libghostty drops a longer clipboard write whole).
 +  with nothing copied: pipe such text on stdin, or write `ngtermctl clipboard set -- "-text"`. Refused when empty, and above about 6 MB (libghostty drops a longer clipboard write whole).
  - Needs no terminal, so an agent's shell tool can run it. It does need the pane's own environment:
-   `ZMX_SESSION` and `ZMX_DIR`, which a main or split pane started under Live sessions carries. A scratch,
+   `ZMX_SESSION` and `ZMX_DIR`, which a main, split or scratch pane started under Live sessions carries. A
    quick or overlay terminal, and a pane started in another restore mode, is refused with `this pane has
-@@ -2635,17 +2639,17 @@ text on the Mac showing it, and on the Mac it runs on as well.
+@@ -2882,17 +2886,17 @@ text on the Mac showing it, and on the Mac it runs on as well.
  - Each receiving terminal applies its own `clipboard-write` setting: `ask` prompts, `deny` drops the copy.
  - Exit 0 means the session host's print exited zero. It reads no reply, so that confirms neither that the session
    received the text nor that a terminal applied it. Other failures exit 1:
@@ -2288,7 +2355,7 @@ index 6df2103..a313343 100644
  from the environment outside a bundle), then runs the remote `tic -x -o "$HOME/.terminfo" -` over one
  ssh connection with the source on stdin. Nothing is cached; run it once per host and account.
  
-@@ -2660,7 +2664,7 @@ ssh connection with the source on stdin. Nothing is cached; run it once per host
+@@ -2907,7 +2911,7 @@ ssh connection with the source on stdin. Nothing is cached; run it once per host
  Human output on success is `installed xterm-ghostty on DESTINATION`. It exits with ssh's status (128 plus
  the signal when ssh was killed), and 64 for a usage error. Failures before the connection open none:
  
@@ -2297,7 +2364,7 @@ index 6df2103..a313343 100644
  - `infocmp exited N: <stderr>` — the local dump failed.
  - `could not start ssh: <call> failed with <reason>` — the spawn failed.
  - `agterm: tic is not installed on this host, install ncurses first` — printed by the remote and followed
-@@ -2670,11 +2674,11 @@ the signal when ssh was killed), and 64 for a usage error. Failures before the c
+@@ -2917,11 +2921,11 @@ the signal when ssh was killed), and 64 for a usage error. Failures before the c
  
  ## server
  
@@ -2311,7 +2378,16 @@ index 6df2103..a313343 100644
    `aarch64` or `x86_64`, the tarball comes from that version's GitHub release, and no archive bytes are
    sent to the host until its sha256 matches the line in the bundle's `Contents/Resources/agterm-server.sha256`.
  - The tarball unpacks into `~/.local/lib/agterm-server` by rename, so a running server keeps its binary,
-@@ -2689,7 +2693,7 @@ same four ssh options, the same installer-owned execution settings and the same
+@@ -2936,7 +2940,7 @@ same four ssh options, the same installer-owned execution settings and the same
+ 
+ ## update
+ 
+-`agtermctl update check` — asks the app serving the socket's feed for a newer version with no alert, and
++`ngtermctl update check` — asks the app serving the socket's feed for a newer version with no alert, and
+ opens the app's update window only when there is one (that window refetches and can still report its own error). App-global: no target, no `--window`. The
+ reply waits for the feed and names the Mac that checks in `result.text`:
+ 
+@@ -2958,7 +2962,7 @@ Errors:
  
  ## version
  
@@ -2320,7 +2396,7 @@ index 6df2103..a313343 100644
  window need be open, so it works as a preflight from a keymap-launched script. Returns `result.app`:
  
  - `version` — the app's version, the number a cookbook recipe's minimum is compared against.
-@@ -2701,7 +2705,7 @@ The two differ once the bundle is replaced under a running app, by `brew upgrade
+@@ -2970,7 +2974,7 @@ The two differ once the bundle is replaced under a running app, by `brew upgrade
  different until the app is restarted:
  
  ```sh
@@ -2329,10 +2405,10 @@ index 6df2103..a313343 100644
    echo "the installed agterm differs from the running one"
  ```
  
-@@ -2711,11 +2715,11 @@ never as a match.
+@@ -2983,11 +2987,11 @@ before the first check). A build without an update feed omits it.
  
  Human output is `version` alone, or `version (commit)`, then an `installed:` line only when the bundle on
- disk differs, followed by a `client:` line naming the resolved
+ disk differs, an `updates: automatic|manual, last checked <ISO 8601>|never checked` line when `updates` is present, followed by a `client:` line naming the resolved
 -path of the `agtermctl` that ran — a diagnostic for a stale CLI earlier on `PATH` than the app's bundled
 +path of the `ngtermctl` that ran — a diagnostic for a stale CLI earlier on `PATH` than the app's bundled
  helper. That line is human output only: `--json` stays the raw server response, and a caller that needs
@@ -2343,7 +2419,7 @@ index 6df2103..a313343 100644
  `AGTERM_SOCKET`, so a bare call resolves the default path and may report a different instance. Use
  `--socket "$AGTERM_SOCKET"` from a session shell and `--socket "$AGT_SOCKET"` from a keymap- or
  palette-launched child.
-@@ -2751,7 +2755,7 @@ a terminal surface's.
+@@ -3023,7 +3027,7 @@ a terminal surface's.
  `session.hud.open: --size-percent must be 1...100` /
  `hud helper is not bundled in this build` / `could not write the hud message` /
  `invalid position: <value> (top-left|top-center|top-right|center-left|center|center-right|bottom-left|bottom-center|bottom-right|top|bottom)`
@@ -2352,7 +2428,7 @@ index 6df2103..a313343 100644
  `position must be one of: top-left, top-center, top-right, center-left, center, center-right, bottom-left, bottom-center, bottom-right, top, bottom`),
  `invalid text color: <value> (#rrggbb)` (session hud; the CLI rejects it locally with
  `text-color must be a #rrggbb hex value`),
-@@ -2761,7 +2765,7 @@ a terminal surface's.
+@@ -3033,7 +3037,7 @@ a terminal surface's.
  `invalid fit` / `invalid position` / `invalid opacity` / `invalid color` / `text too long` /
  `unsupported image (PNG or JPEG only)` / `no such image file` / `image path must not contain control characters` / `invalid background mode` (session background),
  `invalid sidebar mode` (sidebar),
@@ -2361,7 +2437,7 @@ index 6df2103..a313343 100644
  CLI rejects the same value locally with `mode must be one of: on, off, toggle, add`),
  `invalid workspace filter mode: <value>` (workspace filter over the raw socket; the CLI rejects it
  locally with `mode must be on, off, or toggle`),
-@@ -2779,11 +2783,11 @@ restore; a `session restore --pane right` on a session with no split also return
+@@ -3051,11 +3055,11 @@ restore; a `session restore --pane right` on a session with no split also return
  (resize/move/`--window`), `unknown theme: <name>` (theme set), `unknown sound: <name>` (session status --sound),
  `invalid color (expected #rrggbb)` (session status --color),
  `invalid shape: <value> (circle|square|triangle|triangle-down|play|diamond|capsule|seal|star|bolt|bell|checkmark)` (session status --shape over the
@@ -2373,8 +2449,8 @@ index 6df2103..a313343 100644
 -`agtermctl` CLI rejects a bad pane with this for session status/type/text/paste, and over the raw socket
 +`ngtermctl` CLI rejects a bad pane with this for session status/type/text/paste, and over the raw socket
  `session.status`, `session.restore` and `session.paste` return this same string;
- `session.type`, `session.text` and `font.*` over the raw socket instead return `invalid pane: <value>`),
- `blocked status owned by pane <pane> (write from that pane to change it)` (session status,
+ `session.type`, `session.text` and `font.*` over the raw socket instead return `invalid pane: <value>`).
+ Unknown commands fail to decode and return a structured error, never a crash.
 diff --git a/scripts/show-image.sh b/scripts/show-image.sh
 index 0fec581..0854415 100755
 --- a/scripts/show-image.sh
@@ -2404,7 +2480,7 @@ index 0fec581..0854415 100755
 -agtermctl session overlay open "/bin/bash $(sq "$self") --emit $(sq "$abs")" --size-percent "$size"
 +ngtermctl session overlay open "/bin/bash $(sq "$self") --emit $(sq "$abs")" --size-percent "$size"
 diff --git a/troubleshooting.md b/troubleshooting.md
-index eb15c89..9b10000 100644
+index d209ee4..48f4dc0 100644
 --- a/troubleshooting.md
 +++ b/troubleshooting.md
 @@ -11,17 +11,17 @@ The full user-facing version of the diagnostics below is the repo's `docs/troubl
@@ -2439,10 +2515,10 @@ index eb15c89..9b10000 100644
    connection settings belong in `~/.ssh/config`, and the execution settings are the installer's own). The symptom it fixes is `less`, `vim` or `apt` on the remote
    warning that the terminal is not fully functional, because `TERM=xterm-ghostty` is unknown there.
  - **Logs** (unified logging, subsystem `com.umputun.agterm`):
-@@ -44,8 +44,8 @@ You are inside agterm (`AGTERM_ENABLED=1`). Use:
-   ```
+@@ -45,8 +45,8 @@ You are inside agterm (`AGTERM_ENABLED=1`). Use:
    Categories: `GhosttyApp`, `GhosttySurfaceView`, `WatermarkRenderer`, `NotificationManager`,
-   `SettingsView`, `SettingsModel`, `CustomCommandRunner`, `ControlServer`.
+   `SettingsView`, `SettingsModel`, `CustomCommandRunner`, `ControlServer`, `launch` (startup
+   milestones, once per process).
 -- **Files** — keymap `~/.config/agterm/keymap.conf`; agterm-scoped ghostty config
 -  `~/.config/agterm/ghostty.conf`; settings `~/Library/Application Support/agterm/settings.json`;
 +- **Files** — keymap `~/.config/ngterm/keymap.conf`; agterm-scoped ghostty config
@@ -2450,7 +2526,7 @@ index eb15c89..9b10000 100644
    socket path in `$AGTERM_SOCKET`.
  
  ### "Keymap editor won't open"
-@@ -67,11 +67,11 @@ has keyboard focus,
+@@ -68,11 +68,11 @@ has keyboard focus,
  though it DOES fire from a terminal pane or an empty window (every session closed); it runs in a non-interactive
  `/bin/sh -c` (no aliases/functions, a smaller `PATH` — use absolute paths or `$SHELL -lc '…'`); a
  non-zero exit posts a failure banner (meaning it DID fire and failed). Reload after edits:
@@ -2464,7 +2540,7 @@ index eb15c89..9b10000 100644
  "command not found": `session overlay open`, `session scratch --command`, and `session new --command`
  run the program with the app's GUI `PATH` (the launchd default — no `/opt/homebrew/bin`), NOT your login
  shell's PATH, so a bare Homebrew or other non-default binary isn't found. Fix: give an absolute path
-@@ -103,8 +103,8 @@ keep working on a non-Latin layout. (ghostty's own
+@@ -104,8 +104,8 @@ keep working on a non-Latin layout. (ghostty's own
  in particular exists because without it ⌘A would silently do nothing on a Cyrillic layout.)
  
  To remap a shortcut ghostty still owns: a physical key name (`key_c`, `key_v`, …) matches by position on
@@ -2475,7 +2551,7 @@ index eb15c89..9b10000 100644
  
  ### "My live session came back as a fresh shell"
  
-@@ -121,7 +121,7 @@ Check these in order:
+@@ -122,7 +122,7 @@ Check these in order:
    indicator.
  - **Confirm the pane is in scope.** Primary and split panes can survive. Scratch, overlay, and quick terminals
    are temporary by design.
@@ -2484,7 +2560,7 @@ index eb15c89..9b10000 100644
    restore mode as a header. `claimed` with zero clients is a CLOSED window's resting state, not a leak;
    `orphan` is what `live prune` takes. `unknown` means the pane inventory was incomplete, so nothing
    can be pruned until that is resolved.
-@@ -129,24 +129,24 @@ Check these in order:
+@@ -130,33 +130,33 @@ Check these in order:
    to attach, so agterm creates one under the saved name and replays the command that pane was running at the
    last clean quit. A fresh shell instead means no capture applied: the window was closed before the quit, the
    machine lost power or was force-quit, the process exited before quitting, SIGTERM was used, or the command
@@ -2507,16 +2583,27 @@ index eb15c89..9b10000 100644
 +  session keeps the session host it was created with through app updates. `ngtermctl live list` marks such rows
 +  `outdated`; Agterm ▸ Reset Live Sessions… (or `ngtermctl live reset --force`) recreates them on the current
    session host, with the same cost as any reset: running work stops and agent conversations need resuming.
- - **An older live session cannot reach the local network after an update, or reports `No user exists for
-   uid 501` after a forced logout.** A changed helper build or a new login gets its own session host, and a session
--  keeps the host it started under; `agtermctl tree --json` marks it `liveHostStale`. Agterm ▸ Reset Live
--  Sessions… (or `agtermctl live reset --force`) moves it to the current host, with the same cost as any reset;
-+  keeps the host it started under; `ngtermctl tree --json` marks it `liveHostStale`. Agterm ▸ Reset Live
-+  Sessions… (or `ngtermctl live reset --force`) moves it to the current host, with the same cost as any reset;
+ - **An older live session cannot use the microphone or reach the local network after an update, or after a
+   logout cannot reach services of the ended login** (`No user exists for uid 501`, no keychain or codesign
+   identities, `pgrep` reports `sysmond service not found`, `launchctl managername` prints
+   `Could not get manager name`). A changed helper build or a new login gets its own session host, and a session
+-  keeps the host it started under while that host runs; `agtermctl tree --json` marks a pane still supervised by
++  keeps the host it started under while that host runs; `ngtermctl tree --json` marks a pane still supervised by
+   an earlier host `liveHostStale` (or `splitLiveHostStale` for its right pane). On macOS 27 and later the host can run inside the login session
+   and end with it at logout; a surviving session then reads `orphaned`, and the same reset or restart moves it. An update deletes the earlier host's program file, and macOS can then
+   refuse that session's microphone requests; a new live session still works. The mark alone is no reason to
+-  reset. Agterm ▸ Reset Live Sessions… (or `agtermctl live reset --force`) moves it to the current host: it ends
++  reset. Agterm ▸ Reset Live Sessions… (or `ngtermctl live reset --force`) moves it to the current host: it ends
+   and recreates the panes it selects, which can include working panes, with the same cost as any reset;
    at every launch agterm asks each earlier host to stop, and one stops once no live session runs under it.
- - **Live sessions close about 30 seconds after a GUI program starts from one.** macOS force-quits a program
-   switched off in System Settings ▸ General ▸ Login Items ▸ Allow in the Background, together with the
-@@ -178,7 +178,7 @@ turn comes; a queued right pane shows no tag, since `realized` describes the mai
+-  One pane moves alone with `agtermctl session restart --target 'SESSION_ID' --pane left --command 'COMMAND'`,
+-  the session's ID from `agtermctl tree` and the command to start (`--pane right` for the split), run from
++  One pane moves alone with `ngtermctl session restart --target 'SESSION_ID' --pane left --command 'COMMAND'`,
++  the session's ID from `ngtermctl tree` and the command to start (`--pane right` for the split), run from
+   another pane: it ends that pane's shell and program and starts the
+   command in a new shell; without `--command` it refuses a pane at a shell prompt. After a successful
+   restart the pane should read `supervisor` with no stale mark.
+@@ -190,7 +190,7 @@ turn comes; a queued right pane shows no tag, since `realized` describes the mai
  no tags is not proof the launch has finished. While a pane waits for its permit, its captured command stays
  on the session.
  Selecting it, or a command that must act on it (`session type`, `session search`, `session paste`,
@@ -2525,7 +2612,7 @@ index eb15c89..9b10000 100644
  `session copy` answer `session not realized` and leave it queued. A main pane still `(not realized)` long
  after its neighbours came up is a different fault, not pacing.
  
-@@ -265,7 +265,7 @@ it without a restart; see the [screenshot read diagnosis](https://github.com/ump
+@@ -284,7 +284,7 @@ Latin alternative layout such as Dvorak, paste text only in a remote pane.
  
  ### "agterm would like to access data from other apps, over and over"
  
@@ -2534,10 +2621,10 @@ index eb15c89..9b10000 100644
  [tree field definitions](reference.md#tree). The [App Data diagnosis](https://github.com/umputun/agterm/blob/master/docs/troubleshooting.md#agterm-would-like-to-access-data-from-other-apps-keeps-coming-back)
  covers the permission guidance: which panes keep agterm's attribution after a relaunch, and Full Disk
  Access for `orphaned` and `app` panes. Needing the consent grant is macOS policy: do not file the consent
-@@ -284,10 +284,9 @@ The selected directory must already exist. An empty `OPENCODE_CONFIG_DIR` skips
- Re-run it after switching major versions: v2 removes the marked v1 plugin in its selected directory; v1 leaves the v2 directory alone.
- User-owned or unreadable v1 files are preserved and reported in the install result.
- The v2 CLI plugin follows the selected session and its descendants, excluding background tabs and headless runs.
+@@ -310,10 +310,9 @@ but not when agy exits first: press Esc or Ctrl-C in that pane, or clear the sta
+ For GitHub Copilot CLI, restart it to load `~/.copilot/hooks/agterm-status.json` (under `COPILOT_HOME` when set); it
+ installs only after Copilot has created that directory. A cookbook `copilot-status-hooks.json` beside it reports every
+ status twice; the installer moves an unchanged one aside.
 -The installed wrapper resolves the bundled `agtermctl` itself; a bare development build instead needs
 -`agtermctl` on `PATH`. Moving or replacing agterm.app invalidates the path the installer baked in — the
 -wrapper then falls back to `agtermctl` on `PATH`, and with nothing there the glyph silently stops
@@ -2548,7 +2635,7 @@ index eb15c89..9b10000 100644
  Help ▸ Install Command Line Tool….
  
  ### "The agent-status glyph updates the wrong session"
-@@ -359,8 +358,8 @@ anthropics/claude-code#72188 (mouse-click variant #72273). Workaround: answer be
+@@ -388,8 +387,8 @@ anthropics/claude-code#72188 (mouse-click variant #72273). Workaround: answer be
  Detection, not rendering. agterm identifies as `TERM_PROGRAM=agterm` (see the env list in SKILL.md) and
  Claude Code's hyperlink allowlist lacks that name, so it prints the URL. agterm renders OSC 8 links fine.
  Workaround: `FORCE_HYPERLINK=1 claude` (Claude Code reads it before any terminal check), or
@@ -2556,10 +2643,10 @@ index eb15c89..9b10000 100644
 -(`agtermctl config reload` or File ▸ Reload Config) and a new session; that form also forces links into
 +`env = FORCE_HYPERLINK=1` in `~/.config/ngterm/ghostty.conf` for every new shell, after a config reload
 +(`ngtermctl config reload` or File ▸ Reload Config) and a new session; that form also forces links into
- redirected output. `env = TERM_PROGRAM=ghostty` there does nothing: agterm applies its identity after the
+ redirected output. Open rules skip OSC 8 file links, so `FORCE_HYPERLINK=0 claude` keeps printed paths
+ reaching them. `env = TERM_PROGRAM=ghostty` there does nothing: agterm applies its identity after the
  config file. Do not file an agterm issue for it; the fix belongs upstream (Claude Code recognizing `agterm`
- or `TERM=xterm-ghostty`).
-@@ -372,7 +371,7 @@ by Ghostty's shell integration, which is injected into the shell agterm spawns a
+@@ -402,7 +401,7 @@ by Ghostty's shell integration, which is injected into the shell agterm spawns a
  shell replacing itself. A `.zshrc` that `exec`s a wrapper (Amazon Q CLI, Kiro CLI, Fig) replaces it before
  the first prompt, so `currentCwd` is never written and every cwd consumer falls back to the creation
  directory: restore, the directory under the session name, `session reveal`, and `{AGT_SESSION_PWD}`.
@@ -2568,7 +2655,7 @@ index eb15c89..9b10000 100644
  `.zshrc`, below the block that replaced the shell:
  `[[ -n "$GHOSTTY_RESOURCES_DIR" ]] && builtin source "$GHOSTTY_RESOURCES_DIR/shell-integration/zsh/ghostty-integration"`
  (a no-op where it already loaded; bash, fish and nushell have their own files in that directory).
-@@ -399,7 +398,7 @@ and only inside that program. Ghostty.app behaves the same. It is per-program, n
+@@ -429,7 +428,7 @@ and only inside that program. Ghostty.app behaves the same. It is per-program, n
  `tmux` with `mouse on` and stock `vim` (`defaults.vim` sets `mouse=a`) suppress it, while an agent CLI
  that never enables mouse reporting keeps links working. Workaround: hold shift too (⌘⇧-hover, ⌘⇧-click).
  A program can claim shift via `XTSHIFTESCAPE`, so `mouse-shift-capture = never` in
@@ -2577,7 +2664,7 @@ index eb15c89..9b10000 100644
  off for every program, trading in-program mouse support for always-on selection. Links still need ⌘⇧
  there: link detection follows the program's mouse request, not that setting.
  
-@@ -428,7 +427,7 @@ there: link detection follows the program's mouse request, not that setting.
+@@ -458,7 +457,7 @@ there: link detection follows the program's mouse request, not that setting.
     hostnames/IPs, usernames embedded in absolute paths (replace with `~` or `<user>`), private repo
     names, and the contents of a selection / `session.copy` / clipboard. When unsure, ask.
  5. **Gather the repro facts yourself** where you can: agterm version (the user reads it from
