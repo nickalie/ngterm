@@ -2573,9 +2573,10 @@ def test_the_references_user_quit_waits_for_the_app_or_ends_it_by_sigterm(
 @pytest.mark.parametrize(
     ("script", "answer"),
     [
-        (None, "osascript: "),
-        ("echo asked", "asked"),
-        ("echo no events >&2; exit 3", "osascript exited 3: no events"),
+        (None, r"osascript: "),
+        ("echo asked", r"asked$"),
+        ("echo no events >&2; exit 3", r"osascript exited 3: no events$"),
+        ("exec /bin/sleep 5", r"osascript: Command .* timed out after 1\.0 seconds$"),
     ],
 )
 def test_asking_the_reference_to_quit_reports_what_osascript_answered(
@@ -2586,4 +2587,5 @@ def test_asking_the_reference_to_quit_reports_what_osascript_answered(
         osascript.write_text(f"#!/bin/sh\n{script}\n")
         osascript.chmod(0o755)
     monkeypatch.setenv("PATH", os.fspath(tmp_path))
-    assert swift_macos.ask_to_quit(os.getpid()).startswith(answer)
+    monkeypatch.setattr(swift_macos, "STOP_TIMEOUT", 1.0)
+    assert re.match(answer, swift_macos.ask_to_quit(os.getpid()))
