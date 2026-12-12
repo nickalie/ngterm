@@ -27,7 +27,7 @@ fn kitty_animation_wakes_and_captures_new_pixels_without_output_even_after_eof()
     assert!(fixture.feed.deliver(ANIMATION));
     fixture.feed.end_of_output();
     fixture.screen_until("ready");
-    let first = fixture.pane.frame().frame;
+    let first = fixture.paint();
     let red = &first.kitty.images[0];
     assert_eq!(&*red.pixels, &[255, 0, 0, 255]);
     let bytes = fixture.pane.stats().bytes;
@@ -39,7 +39,7 @@ fn kitty_animation_wakes_and_captures_new_pixels_without_output_even_after_eof()
             .woken
             .recv_timeout(deadline.saturating_duration_since(Instant::now()))
             .expect("the animation deadline must wake the frontend");
-        let next = fixture.pane.frame().frame;
+        let next = fixture.paint();
         if next.kitty.images[0].key != red.key {
             break next;
         }
@@ -51,7 +51,7 @@ fn kitty_animation_wakes_and_captures_new_pixels_without_output_even_after_eof()
     assert_eq!(fixture.pane.stats().bytes, bytes);
     assert_eq!(&*red.pixels, &[255, 0, 0, 255], "previous frames stay immutable");
     fixture.pane.set_kitty_image_limit(0).unwrap();
-    assert!(fixture.pane.frame().frame.kitty.images.is_empty());
+    assert!(fixture.paint().kitty.images.is_empty());
 }
 
 struct Fixture {
@@ -101,6 +101,20 @@ impl Fixture {
         }
     }
 
+    /// A frame that shows the terminal now. A stale paint draws the previous frame while the IO thread holds a lock,
+    /// and the frontend asks for another one at once.
+    fn paint(&self) -> Arc<crate::Frame> {
+        let deadline = Instant::now() + DEADLINE;
+        loop {
+            let snapshot = self.pane.frame();
+            if !snapshot.stale {
+                return snapshot.frame;
+            }
+            assert!(Instant::now() < deadline, "every paint stayed stale");
+            std::thread::sleep(Duration::from_millis(1));
+        }
+    }
+
     fn screen_until(&self, want: &str) {
         let deadline = Instant::now() + DEADLINE;
         while !self.pane.read_text(TextRegion::Viewport).unwrap().contains(want) {
@@ -117,7 +131,7 @@ fn output_reaches_the_screen_and_the_terminal_answers_through_the_channel() {
     fixture.screen_until("hello");
     // the cursor position report, after "hello" on the first row
     fixture.sent_until(b"\x1b[1;6R");
-    let frame = fixture.pane.frame().frame;
+    let frame = fixture.paint();
     assert_eq!(frame.rows.len(), usize::from(SIZE.rows));
 }
 
@@ -495,7 +509,7 @@ mod screen_read {
         let enter = KeyInput::press(PhysicalKey::new("enter").unwrap(), Mods::empty(), "");
         assert_eq!(fixture.pane.key_if(read.generation, &enter), Ok(Some(true)));
         assert_eq!(fixture.sent_until(b"\r"), b"\r");
-        assert_eq!(rows(&fixture.pane.frame().frame), rows(&live.frame));
+        assert_eq!(rows(&fixture.paint()), rows(&live.frame));
     }
 
     #[test]
