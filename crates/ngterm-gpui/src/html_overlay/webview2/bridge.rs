@@ -28,7 +28,7 @@
 //! With the page's JavaScript off (`IsScriptEnabled`), `WebView2` runs no document-created script in the page's world
 //! either, so these scripts run in CDP's named world [`INPUT_WORLD`] (`native`) and nothing of the page's runs: they
 //! post through CDP's binding [`INPUT_BINDING`] and hear the host through [`INPUT_RECEIVE`] there, not as web
-//! messages. The page cannot reach that world. The theme runs in a named world of its own there ([`THEME_WORLD`]).
+//! messages. The page cannot reach that world.
 //! The guard script ([`GUARD_SCRIPT`]), in each frame it runs in, keeps a page from what the WPE host refuses
 //! natively: file choosers and the File System Access pickers, and files pasted onto a page (dropped ones are refused
 //! natively, `native.rs`). `WebView2` offers no native refusal of a file chooser: no event before one opens (webview2-com
@@ -64,7 +64,7 @@ pub const INPUT_BINDING: &str = "ngtermInputBinding";
 /// The function in [`INPUT_WORLD`] that hands the host's message to the scripts' `message` listeners.
 #[cfg(not(target_os = "macos"))]
 pub const INPUT_RECEIVE: &str = "ngtermInputReceive";
-/// The named world the theme runs in on a `WebView2` page with its JavaScript off (upstream's `themeWorld`).
+/// The named world the theme runs in on a `WebView2` page (upstream's `themeWorld`).
 #[cfg(not(target_os = "macos"))]
 pub const THEME_WORLD: &str = "ngterm-theme";
 

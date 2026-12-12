@@ -184,9 +184,8 @@ pub struct Spec {
     pub zoom: f64,
     pub bounds: Option<Bounds>,
     pub visible: bool,
-    /// The theme script, replaced by [`Native::set_theme`], added before the rest; in a world of its own on a page with
-    /// its JavaScript off (`bridge`). `None` for a page that wears no theme (an image): `WebView2` refuses an empty
-    /// script with `E_INVALIDARG`.
+    /// The theme script, replaced by [`Native::set_theme`], added before the rest in a world of its own
+    /// ([`bridge::THEME_WORLD`]). `None` for a page that wears no theme (an image).
     pub theme: Option<String>,
     pub scripts: Vec<String>,
     /// App-owned document renderer, installed in its own content world with authored scripts still disabled.
@@ -218,38 +217,11 @@ impl HasWindowHandle for Parent {
     }
 }
 
-/// The theme script `WebView2` holds for later documents, as it is removed.
-enum Theme {
-    /// `AddScriptToExecuteOnDocumentCreated`'s id, on a page that runs its JavaScript.
-    Document(String),
-    /// CDP's script identifier in [`bridge::THEME_WORLD`], on a page with its JavaScript off (`bridge`).
-    World(String),
-}
-
-impl Theme {
-    /// Removes the script from later documents; `done` runs once `WebView2` did.
-    fn remove(self, webview: &ICoreWebView2, done: impl FnOnce() + 'static) {
-        match self {
-            Self::Document(id) => {
-                // SAFETY: a COM call on the web view's own thread.
-                let _ = unsafe { webview.RemoveScriptToExecuteOnDocumentCreated(&HSTRING::from(id)) };
-                done();
-            }
-            Self::World(identifier) => {
-                let parameters = serde_json::json!({ "identifier": identifier });
-                devtools(webview, "Page.removeScriptToEvaluateOnNewDocument", &parameters, |_| {
-                    done();
-                });
-            }
-        }
-    }
-}
-
-/// The theme script in place, and the count of [`Native::set_theme`] calls: an add that answers after a later call
-/// started is stale.
+/// The theme script's CDP identifier once added, and the count of [`Native::set_theme`] calls: an add that answers
+/// after a later call started is stale.
 #[derive(Default)]
 struct ThemeSlot {
-    added: Option<Theme>,
+    identifier: Option<String>,
     asked: u64,
 }
 
@@ -296,13 +268,9 @@ impl Native {
         wire_keys(&native.view.controller(), &spec.take_key, &spec.post).map_err(|err| err.to_string())?;
         // each script is in place before the first load starts: `WebView2` adds them asynchronously
         if let Some(theme) = &spec.theme {
-            let theme = if native.input.is_some() {
-                let added = native.add_world_script(theme, bridge::THEME_WORLD);
-                Theme::World(added.map_err(|error| format!("a page's script was not added: {error}"))?)
-            } else {
-                Theme::Document(native.add_script_now(theme)?)
-            };
-            native.theme.borrow_mut().added = Some(theme);
+            let added = native.add_world_script(theme, bridge::THEME_WORLD);
+            native.theme.borrow_mut().identifier =
+                Some(added.map_err(|error| format!("a page's script was not added: {error}"))?);
         }
         if let Some(input) = &native.input {
             native.wire_input_channel(input, &spec.post)?;
@@ -458,45 +426,6 @@ impl Native {
     fn webview(&self) -> ICoreWebView2 {
         self.view.webview()
     }
-
-    /// Adds `script` for later documents; `done` gets its id once `WebView2` did, `None` if it did not.
-    fn add_script(&self, script: &str, done: impl FnOnce(Option<String>) + 'static) {
-        let handler = AddScriptToExecuteOnDocumentCreatedCompletedHandler::create(Box::new(move |result, added| {
-            done(result.is_ok().then_some(added));
-            Ok(())
-        }));
-        let webview = self.webview();
-        // SAFETY: a COM call on the web view's own thread.
-        let added = unsafe { webview.AddScriptToExecuteOnDocumentCreated(&HSTRING::from(script), &handler) };
-        if let Err(err) = added {
-            tracing::warn!(%err, "a page's script was not added");
-        }
-    }
-
-    /// Once the theme of the `asked`th [`Native::set_theme`] call was added (`None` if it was not): the latest call's
-    /// theme replaces the one in place, which goes, and then the page is told ([`Report::ThemeInstalled`]); a stale
-    /// call's theme goes at once and the page hears nothing of it.
-    fn theme_added(&self, asked: u64) -> impl FnOnce(Option<Theme>) + 'static {
-        let (webview, post, slot) = (self.webview(), Rc::clone(&self.post), Rc::clone(&self.theme));
-        move |added| {
-            let mut theme = slot.borrow_mut();
-            let latest = theme.asked == asked;
-            let gone = match added {
-                Some(added) if latest => theme.added.replace(added),
-                other => other,
-            };
-            drop(theme);
-            let installed = move || {
-                if latest {
-                    post(Report::ThemeInstalled);
-                }
-            };
-            match gone {
-                Some(gone) => gone.remove(&webview, installed),
-                None => installed(),
-            }
-        }
-    }
 }
 
 impl NativeView for Native {
@@ -525,21 +454,41 @@ impl NativeView for Native {
     }
 
     /// Replaces the theme script, which later documents run (the WPE host's `set_scripts`); the page hears once it is
-    /// in place ([`Report::ThemeInstalled`]).
+    /// in place ([`Report::ThemeInstalled`]). The latest call's theme replaces the one in place, which goes; a stale
+    /// call's theme goes at once and the page hears nothing of it.
     fn set_theme(&self, script: &str) {
         let asked = {
             let mut theme = self.theme.borrow_mut();
             theme.asked += 1;
             theme.asked
         };
-        let added = self.theme_added(asked);
-        if self.input.is_none() {
-            self.add_script(script, move |id| added(id.map(Theme::Document)));
-            return;
-        }
+        let (webview, post, slot) = (self.webview(), Rc::clone(&self.post), Rc::clone(&self.theme));
         let parameters = serde_json::json!({ "source": script, "worldName": bridge::THEME_WORLD });
         self.devtools("Page.addScriptToEvaluateOnNewDocument", &parameters, move |answer| {
-            added(script_identifier(answer).ok().map(Theme::World));
+            let mut theme = slot.borrow_mut();
+            let latest = theme.asked == asked;
+            let gone = match script_identifier(answer).ok() {
+                Some(added) if latest => theme.identifier.replace(added),
+                other => other,
+            };
+            drop(theme);
+            let installed = move |_: Result<String, String>| {
+                if latest {
+                    post(Report::ThemeInstalled);
+                }
+            };
+            match gone {
+                Some(identifier) => {
+                    let parameters = serde_json::json!({ "identifier": identifier });
+                    devtools(
+                        &webview,
+                        "Page.removeScriptToEvaluateOnNewDocument",
+                        &parameters,
+                        installed,
+                    );
+                }
+                None => installed(Ok(String::new())),
+            }
         });
     }
 
