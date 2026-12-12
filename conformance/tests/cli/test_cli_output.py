@@ -1829,6 +1829,7 @@ def test_live_present_into_a_reader_that_stops_is_dropped(cli, live):
 def test_live_run_job_runs_the_handed_over_program(cli, live):
     cli = cli.on(live.instance)
     sid = _live_session(live)
+    live.wait_own_lead(sid, "left")
     endpoint = assert_ok(live.request(live.vocabulary.command("live.tree")))["remote"]["endpoint"]
     with live.vocabulary.leading_client(live.instance, endpoint, _live_rows(live, sid)["left"]["daemon"]):
         live.wait_tree(
@@ -1877,6 +1878,7 @@ def test_live_run_job_uses_bundled_terminfo(cli, live, adapter, monkeypatch, ter
     try:
         endpoint = assert_ok(live.request(live.vocabulary.command("live.tree")))["remote"]["endpoint"]
         daemon = _live_rows(live, sid)["left"]["daemon"]
+        live.wait_own_lead(sid, "left")
         with live.vocabulary.leading_client(live.instance, endpoint, daemon):
             live.wait_tree(
                 lambda tree: next(s for s in find_session(tree, sid)["surfaces"] if s["kind"] == "left").get("lead") == "follower"
