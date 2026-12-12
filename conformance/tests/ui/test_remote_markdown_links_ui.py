@@ -4,7 +4,9 @@ and Back, Forward and Reload work as on a local page. A link the origin cannot s
 the origin sends with no grant keeps its links as text. The origin is a second instance of the build behind the
 harness's own sshd (`remote_origin`). The two instances share one filesystem, so the viewer could also read the page
 files at their paths: these cases show what the viewer loads, not where it read the bytes. A link is followed by a click
-alone, so the cases are ui tests."""
+alone, so the cases are ui tests. A refused click leaves no lasting trace on the viewer, so the refusal and no-grant
+cases cannot see that their click landed: the navigating cases prove that `_click_link` reaches the link on the same
+page."""
 
 import uuid
 from contextlib import contextmanager
