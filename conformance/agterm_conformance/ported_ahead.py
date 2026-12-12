@@ -19,8 +19,6 @@ import sys
 from collections.abc import Callable
 from typing import Any
 
-import pytest
-
 from agterm_conformance.impls.base import version_tuple
 
 
@@ -40,14 +38,14 @@ def ported_ahead(case: Callable[..., Any]) -> Callable[..., Any]:
 
     @functools.wraps(case)
     def below_the_level(**kwargs: Any) -> Any:
-        adapter = kwargs["adapter"] if takes_adapter else kwargs.pop("adapter")
-        if adapter.profile.at_level(level):
-            pytest.skip(f"{adapter.name} is at {adapter.profile.parity_level}: {case.__name__} holds it")
+        if not takes_adapter:
+            kwargs.pop("adapter")
         return case(**kwargs)
 
     # pytest would follow `__wrapped__` back to the since-marked case
     del below_the_level.__wrapped__
     parameters = list(signature.parameters.values())
+    # the adapter fixture puts every copy on the plugin's path, which skips it at its level
     if not takes_adapter:
         parameters.append(inspect.Parameter("adapter", inspect.Parameter.KEYWORD_ONLY))
     below_the_level.__signature__ = signature.replace(parameters=parameters)  # type: ignore[attr-defined]

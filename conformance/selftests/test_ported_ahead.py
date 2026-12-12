@@ -49,13 +49,6 @@ def test_a_copy_runs_the_case_below_its_highest_level():
     assert calls == [("CTL", {"parent": " "})]
 
 
-def test_a_copy_skips_on_a_build_at_the_level():
-    calls = []
-    with pytest.raises(pytest.skip.Exception, match=r"rust is at 0\.44\.0: case holds it"):
-        ported_ahead(_since_case(calls))(ctl="CTL", args={}, adapter=_adapter("0.44.0"))
-    assert calls == []
-
-
 def test_a_case_that_takes_the_adapter_gets_it():
     seen = []
 
