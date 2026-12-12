@@ -33,8 +33,11 @@ REFUSAL_WINDOW = 3.0
 
 
 def _follows(tree, sid):
+    """The origin hands the session's next page to the viewer: the pane reads `follower` from the live session a moment
+    before the origin can route a page to that viewer (`remote`, upstream's #1012), and a page opened between them stays
+    on the origin."""
     (left,) = [surface for surface in find_session(tree, sid)["surfaces"] if surface["kind"] == "left"]
-    assert left.get("lead") == "follower", left
+    assert left.get("lead") == "follower" and left.get("remote") is True, left
     return True
 
 
@@ -63,6 +66,13 @@ def _folder(instance):
 def _link_page(path, target):
     # one long link fills the page, so a click on the page lands on it
     path.write_text("[" + "guide " * 4000 + f"]({target})\n", encoding="utf-8")
+
+
+def _click_link(ui):
+    """A click on the link page once the window draws it: the model reads `loaded` a frame before the window drops the
+    loading cover, which takes a click in that frame."""
+    ui.absent("htmlOverlay.loading")
+    ui.mouse_click("htmlOverlay.page", offset=(0.5, 0.3))
 
 
 def _picture(path, color):
@@ -146,7 +156,7 @@ def test_a_markdown_page_shown_for_the_origin_follows_a_link_and_goes_back(remot
         assert page.get("replica") is True and page.get("navigation") is True, page
 
         ui = ui_for(remote_viewer)
-        ui.mouse_click("htmlOverlay.page", offset=(0.5, 0.3))
+        _click_link(ui)
         _shown(remote_viewer, local, "guide.md", canGoBack=True)
         assert ui.text("htmlOverlay.identity") == "guide.md"
 
@@ -175,7 +185,7 @@ def test_a_followed_link_shows_its_pictures_from_the_origin_and_goes_forward_and
     with _presented(remote_origin, remote_viewer, readme, navigation=True) as local:
         _shown(remote_viewer, local, "README.md", canGoBack=False)
         ui = ui_for(remote_viewer)
-        ui.mouse_click("htmlOverlay.page", offset=(0.5, 0.3))
+        _click_link(ui)
         _shown(remote_viewer, local, "guide.md", canGoBack=True, canGoForward=False)
         _shows_picture(ui, RED)
 
@@ -206,7 +216,7 @@ def test_a_link_the_origin_cannot_serve_keeps_the_shown_file(remote_origin, remo
     with _presented(remote_origin, remote_viewer, readme, navigation=True) as local:
         _shown(remote_viewer, local, "README.md", canGoBack=False)
         ui = ui_for(remote_viewer)
-        ui.mouse_click("htmlOverlay.page", offset=(0.5, 0.3))
+        _click_link(ui)
         _stays(remote_viewer, local, "README.md", canGoBack=False)
         assert ui.text("htmlOverlay.identity") == "README.md"
 
@@ -222,5 +232,5 @@ def test_a_markdown_page_the_origin_shows_with_no_grant_keeps_its_links_as_text(
         page = _shown(remote_viewer, local, "README.md", canGoBack=False)
         assert page.get("replica") is True and not page.get("navigation"), page
         ui = ui_for(remote_viewer)
-        ui.mouse_click("htmlOverlay.page", offset=(0.5, 0.3))
+        _click_link(ui)
         _stays(remote_viewer, local, "README.md", canGoBack=False)
