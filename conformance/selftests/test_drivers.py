@@ -470,9 +470,10 @@ class FakeAx:
 class ActivatingAx(FakeAx):
     """An app that reads frontmost only after `reads_until_front` reads once it was asked to be frontmost."""
 
-    def __init__(self, front: bool, reads_until_front: int) -> None:
+    def __init__(self, front: bool, reads_until_front: int, failed_reads: int = 0) -> None:
         super().__init__([])
         self.front, self.reads_until_front, self.sets = front, reads_until_front, 0
+        self.failed_reads = failed_reads
 
     def AXUIElementSetAttributeValue(self, handle: object, name: str, value: Any) -> int:
         assert (handle, name, value) == (self.app, "AXFrontmost", True)
@@ -482,6 +483,9 @@ class ActivatingAx(FakeAx):
     def AXUIElementCopyAttributeValue(self, handle: object, name: str, out: None) -> tuple[int, Any]:
         if handle is not self.app or name != "AXFrontmost":
             return super().AXUIElementCopyAttributeValue(handle, name, out)
+        if self.failed_reads:
+            self.failed_reads -= 1
+            return ax.AX_CANNOT_COMPLETE, None
         if self.sets and not self.front:
             self.reads_until_front -= 1
             self.front = self.reads_until_front <= 0
@@ -503,8 +507,15 @@ def test_ax_activate_leaves_a_frontmost_app_alone(monkeypatch: pytest.MonkeyPatc
 def test_ax_activate_times_out_when_the_app_never_comes_to_the_front(monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.setattr(ax, "ACTIVATE_TIMEOUT", 0.2)
     bindings = ActivatingAx(front=False, reads_until_front=10**9)
-    with pytest.raises(WaitTimeout):
+    with pytest.raises(WaitTimeout, match="pid 4242 frontmost"):
         fake_ax_driver(monkeypatch, bindings).activate()
+    assert bindings.sets == 1
+
+
+def test_ax_activate_reads_again_after_a_read_the_app_did_not_answer(monkeypatch: pytest.MonkeyPatch) -> None:
+    bindings = ActivatingAx(front=False, reads_until_front=1, failed_reads=2)
+    fake_ax_driver(monkeypatch, bindings).activate()
+    assert (bindings.sets, bindings.front) == (1, True)
 
 
 def fake_ax_driver(monkeypatch: pytest.MonkeyPatch, bindings: FakeAx) -> ax.AxDriver:
@@ -1022,16 +1033,17 @@ def test_ax_pointer_primitives_emit_drag_click_counts_and_scroll(monkeypatch):
     assert driver._held_button is None
 
 
-def test_ax_click_comes_onto_its_point_from_beside_it_before_the_press(monkeypatch):
+def test_ax_click_comes_onto_its_point_from_beside_it_and_rests_before_the_press(monkeypatch):
     driver = fake_ax_driver(monkeypatch, FakeAx([]))
     driver.quartz = q = FakeQuartz()
     driver.activate = lambda: None
-    monkeypatch.setattr(ax, "POINTER_REST", 0)
+    monkeypatch.setattr(ax.time, "sleep", lambda seconds: q.events.append(("sleep", seconds)))
     driver.move = lambda target, offset: driver._pointer_move(10, 20)
     driver.mouse_click("htmlOverlay.page")
     driver.mouse_double_click("htmlOverlay.page")
-    moves = [("move", (10, 20)), ("move", (10 - ax.POINTER_APPROACH, 20)), ("move", (10, 20))]
-    assert [(event["kind"], event["point"]) for _, event in q.events] == [
+    rest = ("sleep", ax.POINTER_REST)
+    moves = [("move", (10, 20)), ("move", (10 - ax.POINTER_APPROACH, 20)), rest, ("move", (10, 20)), rest]
+    assert [(kind, event) if kind == "sleep" else (event["kind"], event["point"]) for kind, event in q.events] == [
         *moves, ("left-down", (10, 20)), ("left-up", (10, 20)),
         *moves, ("left-down", (10, 20)), ("left-up", (10, 20)), ("left-down", (10, 20)), ("left-up", (10, 20)),
     ]

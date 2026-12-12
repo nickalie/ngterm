@@ -133,10 +133,23 @@ class AxDriver(Driver):
         """Make the app frontmost for HID input (pointer events always use the HID tap), and wait until it is: a
         click that comes while the activation runs only activates the window, and a view that does not take the
         first mouse, such as a web view, never gets it."""
-        if self.attribute(self.app, "AXFrontmost"):
-            return
+        asked = False
+
+        def frontmost() -> bool:
+            nonlocal asked
+            if self.attribute(self.app, "AXFrontmost"):
+                return True
+            if not asked:
+                self.ask_frontmost()
+                asked = True
+            return False
+
+        frontmost.__qualname__ = f"pid {self.pid} frontmost"
+        wait_until(frontmost, timeout=ACTIVATE_TIMEOUT)
+
+    def ask_frontmost(self) -> None:
+        """Asks the app to come to the front, and does not wait for it."""
         self.ax.AXUIElementSetAttributeValue(self.app, "AXFrontmost", True)
-        wait_until(lambda: self.attribute(self.app, "AXFrontmost"), timeout=ACTIVATE_TIMEOUT)
 
     def walk(self) -> Iterator[Any]:
         """Breadth first from the application element, skipping the menu bar."""

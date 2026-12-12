@@ -299,7 +299,7 @@ def _full_screen_settled(ui):
 
     def settled():
         if not ui.attribute(ui.app, "AXFrontmost"):
-            ui.activate()
+            ui.ask_frontmost()
             raise AssertionError("the app is not frontmost")
         window = ui.attribute(ui.app, "AXFocusedWindow")
         assert window is not None, "no focused window"

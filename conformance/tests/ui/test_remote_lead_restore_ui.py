@@ -225,7 +225,8 @@ def test_a_remote_window_the_user_opens_again_claims_its_rows_lead_even_when_the
         origin.request("session.close", sid)
 
 
-# The attach program's word in the remote command: ngterm's `attach-bridge`, upstream's `zmx attach`.
+# The attach program's word in the remote command: `attach` (upstream's `zmx attach`, or ngterm's with no clipboard
+# bridge), or ngterm's `attach-bridge` when it bridges the clipboard.
 ATTACH_WORDS = ("'attach'", "'attach-bridge'")
 
 

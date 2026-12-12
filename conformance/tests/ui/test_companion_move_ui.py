@@ -257,7 +257,9 @@ def test_a_companion_dragged_onto_a_workspace_row_becomes_a_top_level_session_th
 def test_a_companion_dragged_into_the_gap_before_a_top_level_row_becomes_top_level_before_it(ctl, ui):
     """`WorkspaceSidebarCompanionsTests.testACompanionDroppedInATopLevelGapOrOnAWorkspaceRowBecomesTopLevelThere`, its
     gap: the top edge of a top-level row takes the slot before it. A plain top-level row sits above that gap: below
-    a parent's last companion the outline reads the pointer's indent to pick the companion level or the top level."""
+    a parent's last companion the reference's outline reads the pointer's indent to pick the companion level or the
+    top level, and ngterm reads only the height there (docs/backlog/a-companion-drop-below-a-parents-last-companion-
+    ignores-the-pointers-indent.md)."""
     wid = _workspace(ctl, "ui-promote-gap")
     try:
         parent = _top_level(ctl, wid, "ui-pg-parent")
