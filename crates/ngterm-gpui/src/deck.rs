@@ -1063,13 +1063,16 @@ impl Deck {
             self.held_move |= changed || refocus || desired != self.focused;
             return None;
         }
-        if std::mem::take(&mut self.held_move) && self.keyboard_owned(window) {
+        let released = std::mem::take(&mut self.held_move);
+        if released && self.keyboard_owned(window) {
             // the popup's item gave the keyboard to a field of its own: the move it waited for is moot
             self.set_focused(desired);
             return None;
         }
         let reporting = !changed && self.focus_moves.reporting.load(Ordering::Relaxed);
-        if (desired == self.focused || reporting) && !refocus {
+        // a closed popup may have kept the keyboard though nothing moved (an item that opens nothing)
+        let kept = released && !target.as_ref().is_some_and(|(_, handle)| handle.is_focused(window));
+        if ((desired == self.focused && !kept) || reporting) && !refocus {
             return None;
         }
         if !refocus && self.keeper.as_ref().is_some_and(|keeper| keeper.is_focused(window)) {

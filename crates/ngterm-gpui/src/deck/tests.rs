@@ -912,6 +912,17 @@ fn a_held_keyboard_stays_with_its_popup_until_it_closes(cx: &mut TestAppContext)
     hold(&mut h, false, None);
     h.turn();
     assert!(h.focused(first, &tokens[0]), "a focus no live owner holds yields");
+
+    // an item that moves nothing (Reload Keymap) closes a popup that kept the keyboard: the terminal takes it back
+    let _menu = focus_elsewhere(&mut h);
+    hold(&mut h, true, None);
+    h.turn();
+    hold(&mut h, false, None);
+    h.turn();
+    assert!(
+        h.focused(first, &tokens[0]),
+        "the shown terminal takes the keyboard back"
+    );
 }
 
 #[gpui_kit::test]
