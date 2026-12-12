@@ -28,6 +28,21 @@ PRESENTATION_VERSION = 1
 # How long a daemon a teardown must not end is watched after it: an end is a kill at that commit.
 SETTLE = 3.0
 HOLDERS = ["open", "closed"]
+# The last holder's close kills the daemons while the window it reopened a moment before still starts its panes: seen
+# in reference-macos run 48931959549, where the split's daemon (leader 3423) ended at the close and a new one of the
+# same name (leader 3720, no client, `orphan`) ran 50 ms after it until the teardown's prune. Probe 48954807259 showed
+# that a pane client still waiting for the session host ends with the close, so the new daemon comes from a start that
+# read the daemon list before the kill.
+REOPENED_PANE_RECREATES_ITS_DAEMON = pytest.mark.upstream_bug(
+    "reopened-pane-recreates-its-daemon-after-the-close",
+    reason="upstream's finalizePaneIdentities (AppStore+Panes.swift) ends a pane with `zmx kill` and does not stop "
+    "or wait for the pane's attach that is still starting; that attach creates the daemon again after the kill, "
+    "either in Host.handle(ensure:) (SessionHostRuntime/Host.swift, `zmx attach --detached` when the list has no "
+    "daemon of that name) or in the `zmx attach NAME` the client runs after an `existing` reply (an attach creates a "
+    "missing session, zmx patch 0005), and no pane holds the new daemon",
+)
+# A closed holder reopens just before its close: its panes may still start, so the reference can keep a daemon.
+ENDING_HOLDERS = ["open", pytest.param("closed", marks=REOPENED_PANE_RECREATES_ITS_DAEMON)]
 
 
 def _rows(ctl: Ctl, sid: str) -> list[dict]:
@@ -161,7 +176,7 @@ def _subscribed(ctl: Ctl, sid: str):
 
 
 @pytest.mark.since("0.45.0")
-@pytest.mark.parametrize("holder", HOLDERS)
+@pytest.mark.parametrize("holder", ENDING_HOLDERS)
 @pytest.mark.covers("behavior:restore.live-session-survives-relaunch", "session.close", "window.close")
 def test_closing_a_session_leaves_its_shell_to_another_window_that_holds_it(launch, holder):
     shared = Shared(launch, scratch=True)
@@ -206,7 +221,7 @@ def _deliver(shared: Shared, address: str) -> None:
 
 
 @pytest.mark.since("0.45.0")
-@pytest.mark.parametrize("holder", HOLDERS)
+@pytest.mark.parametrize("holder", ENDING_HOLDERS)
 @pytest.mark.covers("session.split.close", "window.close")
 def test_closing_a_split_leaves_its_shell_to_another_window_that_holds_it(launch, holder):
     shared = Shared(launch)
@@ -340,7 +355,7 @@ def test_replacing_a_live_scratch_leaves_the_old_one_to_another_window_that_hold
 
 
 @pytest.mark.since("0.45.0")
-@pytest.mark.parametrize("holder", HOLDERS)
+@pytest.mark.parametrize("holder", ENDING_HOLDERS)
 @pytest.mark.covers("window.delete", "window.close")
 def test_deleting_a_window_leaves_its_shells_to_another_window_that_holds_them(launch, holder):
     shared = Shared(launch, scratch=True)
