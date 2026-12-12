@@ -238,7 +238,7 @@ impl Theme {
             Self::World(identifier) => {
                 let parameters = serde_json::json!({ "identifier": identifier });
                 devtools(webview, "Page.removeScriptToEvaluateOnNewDocument", &parameters, |_| {
-                    done()
+                    done();
                 });
             }
         }
