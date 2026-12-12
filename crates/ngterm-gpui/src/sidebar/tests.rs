@@ -1841,6 +1841,18 @@ fn session_count(h: &Harness) -> usize {
     h.store().sessions().count()
 }
 
+fn assert_workspace_session_ids(h: &Harness, workspace: Uuid, expected: &[Uuid]) {
+    let actual = h
+        .store()
+        .workspace(workspace)
+        .unwrap()
+        .sessions
+        .iter()
+        .map(ngterm_core::model::Session::id)
+        .collect::<Vec<_>>();
+    assert_eq!(actual, expected);
+}
+
 fn front_alert(cx: &mut VisualTestContext) -> Option<(String, String)> {
     cx.update(|window, cx| {
         crate::modal::front_alert(window.window_handle(), cx).map(|alert| {
@@ -1867,6 +1879,20 @@ fn choose_workspace_close(h: &mut Harness, cx: &mut VisualTestContext, srv: Uuid
     h.settle(cx);
 }
 
+fn confirm_workspace_close(h: &mut Harness, cx: &mut VisualTestContext, srv: Uuid, child: usize, heading: &str) {
+    choose_workspace_close(h, cx, srv, child);
+    let (actual_heading, body) = front_alert(cx).expect("the submenu asks before closing");
+    assert_eq!(actual_heading, heading);
+    if child == 3 {
+        assert!(
+            body.contains("log"),
+            "the parent close also names its companion: {body}"
+        );
+    }
+    assert!(cx.update(|window, cx| crate::modal::answer_front_alert(window, "Close", cx)));
+    h.settle(cx);
+}
+
 #[gpui_kit::test]
 fn the_session_row_menu_closes_by_workspace_scope(cx: &mut TestAppContext) {
     let (mut library, srv, companions) = library_with_companions(&["log"]);
@@ -1885,17 +1911,8 @@ fn the_session_row_menu_closes_by_workspace_scope(cx: &mut TestAppContext) {
         ..AppSettings::default()
     };
     let (mut h, cx) = harness(cx, library, settings);
-    let sessions = |h: &Harness, workspace| {
-        h.store()
-            .workspace(workspace)
-            .unwrap()
-            .sessions
-            .iter()
-            .map(|session| session.id())
-            .collect::<Vec<_>>()
-    };
     let initial = [u, srv, log, tmp];
-    assert_eq!(sessions(&h, first), initial);
+    assert_workspace_session_ids(&h, first, &initial);
     assert_eq!(h.store().selected_session_id(), Some(var));
 
     let close_other_heading = "Close 3 Sessions?";
@@ -1906,8 +1923,8 @@ fn the_session_row_menu_closes_by_workspace_scope(cx: &mut TestAppContext) {
     );
     assert!(cx.update(|window, cx| crate::modal::answer_front_alert(window, "Cancel", cx)));
     h.settle(cx);
-    assert_eq!(sessions(&h, first), initial);
-    assert_eq!(sessions(&h, two), [var]);
+    assert_workspace_session_ids(&h, first, &initial);
+    assert_workspace_session_ids(&h, two, &[var]);
 
     h.store_mut().select_session(Some(var));
     h.settle(cx);
@@ -1922,25 +1939,15 @@ fn the_session_row_menu_closes_by_workspace_scope(cx: &mut TestAppContext) {
             h.search("srv", cx);
             assert!(cx.debug_bounds("row:tmp").is_none(), "search hides tmp");
         }
-        choose_workspace_close(&mut h, cx, srv, child);
-        let (actual_heading, body) = front_alert(cx).expect("the submenu asks before closing");
-        assert_eq!(actual_heading, heading);
-        if child == 3 {
-            assert!(
-                body.contains("log"),
-                "the parent close also names its companion: {body}"
-            );
-        }
-        assert!(cx.update(|window, cx| crate::modal::answer_front_alert(window, "Close", cx)));
-        h.settle(cx);
-        assert_eq!(sessions(&h, first), remaining);
-        assert_eq!(sessions(&h, two), [var]);
+        confirm_workspace_close(&mut h, cx, srv, child, heading);
+        assert_workspace_session_ids(&h, first, remaining);
+        assert_workspace_session_ids(&h, two, &[var]);
         if child == 2 {
             h.search("", cx);
         }
         assert!(h.store_mut().undo_pending_close(None));
         h.settle(cx);
-        assert_eq!(sessions(&h, first), initial);
+        assert_workspace_session_ids(&h, first, &initial);
         assert_eq!(h.store().session(log).unwrap().parent_id(), Some(srv));
     }
 }
@@ -2783,15 +2790,6 @@ fn the_workspace_row_menu_closes_only_its_sessions(cx: &mut TestAppContext) {
     let u = h.id_of("u", cx);
     let var = h.id_of("var", cx);
     let two = h.id_of("two", cx);
-    let first_sessions = |h: &Harness| {
-        h.store()
-            .workspace(first)
-            .unwrap()
-            .sessions
-            .iter()
-            .map(|session| session.id())
-            .collect::<Vec<_>>()
-    };
     h.store_mut().select_session(Some(var));
     h.settle(cx);
 
@@ -2811,14 +2809,14 @@ fn the_workspace_row_menu_closes_only_its_sessions(cx: &mut TestAppContext) {
     );
     assert!(cx.update(|window, cx| crate::modal::answer_front_alert(window, "Cancel", cx)));
     h.settle(cx);
-    assert_eq!(first_sessions(&h), [u, srv, log]);
+    assert_workspace_session_ids(&h, first, &[u, srv, log]);
 
     right_click(cx, "row:workspace 1");
     cx.simulate_keystrokes(close_all);
     h.settle(cx);
     assert!(cx.update(|window, cx| crate::modal::answer_front_alert(window, "Close", cx)));
     h.settle(cx);
-    assert!(first_sessions(&h).is_empty());
+    assert_workspace_session_ids(&h, first, &[]);
     assert_eq!(h.store().workspace(two).unwrap().sessions[0].id(), var);
     assert_eq!(h.store().selected_session_id(), Some(var));
     let entries = h.view.read_with(cx, |sidebar, _| sidebar.menu_entries(first));
@@ -2828,7 +2826,7 @@ fn the_workspace_row_menu_closes_only_its_sessions(cx: &mut TestAppContext) {
 
     assert!(h.store_mut().undo_pending_close(None));
     h.settle(cx);
-    assert_eq!(first_sessions(&h), [u, srv, log]);
+    assert_workspace_session_ids(&h, first, &[u, srv, log]);
     assert_eq!(h.store().session(log).unwrap().parent_id(), Some(srv));
 }
 
