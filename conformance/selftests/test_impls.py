@@ -2496,3 +2496,73 @@ def test_the_plugin_refuses_a_plain_stage_under_coverage(staged: Path, coverage_
         with open(binary, "ab") as sink:
             sink.write(b"\n# " + llvm_profiles.RUNTIME_MARKER + b"\n")
     check_coverage_stage(options)
+
+
+def _sleeper() -> subprocess.Popen[bytes]:
+    return subprocess.Popen([sys.executable, "-c", "import time; time.sleep(60)"])
+
+
+def test_a_relaunch_quits_as_a_person_only_when_asked(
+    roots: list[Path], fake_bin: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    adapter = UpstreamVocabularyAdapter(fake_bin)
+    quits: list[int] = []
+
+    def quit_as_user(instance: Instance) -> str | None:
+        quits.append(instance.process.pid)
+        return base._terminate_app(instance)
+
+    monkeypatch.setattr(adapter, "quit_as_user", quit_as_user)
+    first = adapter.launch()
+    second = adapter.relaunch(first)
+    try:
+        assert quits == []
+        third = adapter.relaunch(second, user_quit=True)
+    except BaseException:
+        adapter.stop(second)
+        raise
+    try:
+        assert quits == [second.process.pid]
+        assert second.process.poll() is not None
+    finally:
+        adapter.stop(third)
+
+
+def test_the_references_user_quit_waits_for_the_app_to_end(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    process = _sleeper()
+    signalled: list[int] = []
+
+    def quit_now(pid: int) -> str:
+        process.terminate()
+        return "asked"
+
+    monkeypatch.setattr(swift_macos, "ask_to_quit", quit_now)
+    monkeypatch.setattr(swift_macos, "_terminate_app", lambda instance: signalled.append(instance.process.pid))
+    adapter = SwiftMacosAdapter(tmp_path / "agterm.app")
+    try:
+        assert adapter.quit_as_user(types.SimpleNamespace(process=process)) is None
+        assert process.poll() is not None and signalled == []
+    finally:
+        process.kill()
+        process.wait()
+
+
+def test_a_refused_user_quit_ends_the_reference_by_sigterm_and_reports_it(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    process = _sleeper()
+
+    def sigterm(instance: types.SimpleNamespace) -> None:
+        instance.process.terminate()
+        instance.process.wait()
+
+    monkeypatch.setattr(swift_macos, "ask_to_quit", lambda pid: "refused")
+    monkeypatch.setattr(swift_macos, "_terminate_app", sigterm)
+    adapter = SwiftMacosAdapter(tmp_path / "agterm.app")
+    try:
+        problem = adapter.quit_as_user(types.SimpleNamespace(process=process))
+        assert problem == f"pid {process.pid} did not quit as a person quits it (refused); SIGTERM: it ended"
+        assert process.poll() is not None
+    finally:
+        process.kill()
+        process.wait()

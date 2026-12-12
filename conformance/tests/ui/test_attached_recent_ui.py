@@ -28,6 +28,21 @@ HEADLESS = pytest.param(
     marks=pytest.mark.requires("live-any-shell", reason="ngterm-headless runs every session Live, in any login shell"),
 )
 BOTH_ORIGINS = pytest.mark.parametrize("remote_origin", ["instance", HEADLESS], indirect=True)
+TERMINATE_LOSES_TO_ENDED = pytest.mark.upstream_bug(
+    "attached-terminate-loses-to-ended",
+    reason="the origin's `ended` frame comes before the ssh reply of `session close` (`runTerminate`, "
+    "ControlServer+AttachedForward.swift); `remoteSessionEnded` (AppStore+RemoteLayout.swift) marks the row "
+    "origin-ended, so `recordRemoteClosed` (AppStore+RecentClosed.swift) writes no remote Recent Closed entry, and "
+    "`closeAttachedRows` leaves out a row whose pane exit closed it first; upstream's ControlServerAttachedForwardTests "
+    "expect the entry and every row in `closed`",
+)
+UNDO_CHORD_NEEDS_LOCAL_CLOSE = pytest.mark.upstream_bug(
+    "undo-close-chord-needs-a-local-pending-close",
+    reason="`UndoCloseShortcut.handleKeyDown` (Views/UndoCloseShortcut.swift) acts only while the window's store has "
+    "a pending local close, but an attached terminate closes the row here at once, so ⌘Z never reaches "
+    "`undoOriginCloseIfNewer` (AppActions+AttachedRecent.swift); Reopen Closed Item and the palette's `hasPendingClose` "
+    "(AppActions+Palette.swift) count `attachedUndos`",
+)
 # The app's log line for a banner it posts (ngterm-gpui `notifications::deliver`), with the identity a refused menu
 # reopen gives its "Command failed" banner (ngterm-core `action_failed`).
 REFUSED_BANNER = "notify: posting app banner identity=command-failure:Reopen Last Closed Item"
@@ -132,6 +147,7 @@ def test_open_recent_lists_a_closed_attached_row_and_reopens_it_in_its_old_place
 
 @BOTH_ORIGINS
 @pytest.mark.covers("session.terminate", "ui:session-row")
+@TERMINATE_LOSES_TO_ENDED
 def test_reopen_last_closed_item_reopens_a_terminated_attached_row_on_its_origin_first(
     remote_origin, remote_viewer, ui_for
 ):
@@ -159,6 +175,8 @@ def test_reopen_last_closed_item_reopens_a_terminated_attached_row_on_its_origin
 
 @BOTH_ORIGINS
 @pytest.mark.covers("session.terminate", "ui:session-row")
+@TERMINATE_LOSES_TO_ENDED
+@UNDO_CHORD_NEEDS_LOCAL_CLOSE
 def test_undo_close_undoes_an_undoable_terminate_of_an_attached_row_on_its_origin(remote_origin, remote_viewer, ui_for):
     origin, viewer = Ctl(remote_origin.instance), remote_viewer
     ui = ui_for(viewer)

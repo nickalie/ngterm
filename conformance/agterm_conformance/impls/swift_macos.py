@@ -17,6 +17,7 @@ from collections.abc import Mapping, Sequence
 from pathlib import Path
 from typing import TYPE_CHECKING, Any
 
+from agterm_conformance import clock
 from agterm_conformance.client import ClientError, check_under_root
 from agterm_conformance.impls.base import (
     MINIMAL_PATH,
@@ -26,6 +27,7 @@ from agterm_conformance.impls.base import (
     Instance,
     LaunchError,
     Profile,
+    _terminate_app,
     find_leftovers,
     login_shell_blocker,
     process_identity,
@@ -62,6 +64,27 @@ LAUNCH_SCREENSHOT = "launch-screen.png"
 # The unified log of the app's pid and of Sparkle, over the launch wait and a margin.
 LAUNCH_LOG_WINDOW = "3m"
 DIAGNOSIS_TIMEOUT = 60.0
+
+
+# The quit ⌘Q gives, asked of one pid through the JavaScript bridge to AppKit: `asked`, `refused` or `absent`.
+QUIT_SCRIPT = (
+    'ObjC.import("AppKit"); function run(argv) {'
+    " const app = $.NSRunningApplication.runningApplicationWithProcessIdentifier(Number(argv[0]));"
+    ' return app.isNil() ? "absent" : app.terminate ? "asked" : "refused"; }'
+)
+
+
+def ask_to_quit(pid: int) -> str:
+    """Sends app `pid` the quit Apple event (`NSRunningApplication.terminate`); what `QUIT_SCRIPT` answered, or why
+    it did not answer."""
+    try:
+        asked = subprocess.run(
+            ["osascript", "-l", "JavaScript", "-e", QUIT_SCRIPT, str(pid)],
+            capture_output=True, text=True, timeout=STOP_TIMEOUT, check=False,
+        )  # fmt: skip
+    except (OSError, subprocess.TimeoutExpired) as error:
+        return f"osascript: {error}"
+    return asked.stdout.strip() or f"osascript exited {asked.returncode}: {asked.stderr.strip()}"
 
 
 # The create-only command of a second client: should the daemon have gone, attach would otherwise create one running a
@@ -360,6 +383,23 @@ class SwiftMacosAdapter(Adapter):
             _command_output(["screencapture", "-x", os.fspath(instance.root / LAUNCH_SCREENSHOT)]),
         ]  # fmt: skip
         (instance.root / LAUNCH_DIAGNOSIS).write_text("\n".join(sections) + "\n")
+
+    def quit_as_user(self, instance: Instance) -> str | None:
+        """The app's Quit, as ⌘Q gives it: only that runs `applicationWillTerminate`, whose save keeps what the app
+        saves at quit alone (each pane's lead, #1082). SIGTERM ends the app without it. A `uitest` launch asks no
+        question first. An app that refuses or outlives STOP_TIMEOUT gets SIGTERM, and the quit is reported."""
+        process = instance.process
+        if process.poll() is not None:
+            return None
+        answer = ask_to_quit(process.pid)
+        if answer == "asked":
+            try:
+                clock.wait_process(process, STOP_TIMEOUT)
+                return None
+            except subprocess.TimeoutExpired:
+                answer = f"still running {STOP_TIMEOUT}s after the quit"
+        signalled = _terminate_app(instance)
+        return f"pid {process.pid} did not quit as a person quits it ({answer}); SIGTERM: {signalled or 'it ended'}"
 
     def stop_helpers(self, instance: Instance) -> str | None:
         """The session host outlives the app by design and takes no stop request from outside its bundle, so the

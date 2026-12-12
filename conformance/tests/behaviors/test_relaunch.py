@@ -733,8 +733,8 @@ def test_a_live_pane_takes_back_after_a_relaunch_a_lead_another_attach_filled_wi
     other = _Filler(ctl, sid, pane)
     try:
         # the quit left the lead free: an attach without a claim fills it, as a session server fills a vacancy only at
-        # attach, and then sends nothing
-        ctl = launch.relaunch(ctl, between=other.fill)
+        # attach, and then sends nothing. The reference saves a split's or scratch's lead only at its Quit.
+        ctl = launch.relaunch(ctl, between=other.fill, user_quit=True)
         _shown(ctl, sid, pane)
         _pane_lead(ctl, sid, pane, "leader")
         _told(other.filler, other.filler_nonce, "follower")
@@ -758,7 +758,7 @@ def test_a_live_pane_stays_covered_after_a_relaunch_when_the_attach_that_filled_
     sid = _led(ctl, pane, tmp_path)
     other = _Filler(ctl, sid, pane)
     try:
-        ctl = launch.relaunch(ctl, between=lambda: other.fill(use))
+        ctl = launch.relaunch(ctl, between=lambda: other.fill(use), user_quit=True)
         _shown(ctl, sid, pane)
         _stays_follower(ctl, sid, pane)
         assert _last_role(other.filler, other.filler_nonce) == "leader"

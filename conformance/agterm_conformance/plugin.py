@@ -1231,12 +1231,13 @@ class Launcher:
         self.launched.append(instance)
         return Ctl(instance)
 
-    def relaunch(self, ctl: Ctl, between: Callable[[], None] | None = None) -> Ctl:
-        """Quits `ctl`'s instance and starts it again; `between` runs while no app runs."""
+    def relaunch(self, ctl: Ctl, between: Callable[[], None] | None = None, user_quit: bool = False) -> Ctl:
+        """Quits `ctl`'s instance (as a person quits it with `user_quit`: `Adapter.quit_as_user`) and starts it again;
+        `between` runs while no app runs."""
         index = self.launched.index(ctl.instance)
         # Out of the list first: a failed relaunch has stopped its process, reported its leftovers and keeps the root.
         old = self.launched.pop(index)
-        self.launched.insert(index, self.adapter.relaunch(old, between=between))
+        self.launched.insert(index, self.adapter.relaunch(old, between=between, user_quit=user_quit))
         return Ctl(self.launched[index])
 
     def serving(self, ctl: Ctl) -> Ctl:

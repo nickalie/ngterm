@@ -449,6 +449,9 @@ that could reach it:
   grace has passed, or on any of the reference's daemon or session-host processes left with its directory variable.
   The macOS session host outlives the app by design: the harness ends only the one started from the instance's own
   bundle copy, by exact pid, re-checking ownership before each signal.
+- SIGTERM is the Rust build's quit, but it ends the reference without `applicationWillTerminate` and the save that
+  only that quit makes. `launch.relaunch(ctl, user_quit=True)` quits the reference as ⌘Q does: a quit Apple event to
+  its pid (`NSRunningApplication.terminate` through `osascript`), then SIGTERM, reported, when it does not end.
 - A macOS instance runs from its own copy of the bundle, because a second launch of the same bundle path binds no
   socket ([docs/spike-macos.md](docs/spike-macos.md)).
 - `CFFIXED_USER_HOME` does not isolate the `com.umputun.agterm` defaults domain, which every macOS instance shares

@@ -22,6 +22,14 @@ HEADLESS = pytest.param(
     marks=pytest.mark.requires("live-any-shell", reason="ngterm-headless runs every session Live, in any login shell"),
 )
 BOTH_ORIGINS = pytest.mark.parametrize("remote_origin", ["instance", HEADLESS], indirect=True)
+TERMINATE_LOSES_TO_ENDED = pytest.mark.upstream_bug(
+    "attached-terminate-loses-to-ended",
+    reason="the origin's `ended` frame comes before the ssh reply of `session close` (`runTerminate`, "
+    "ControlServer+AttachedForward.swift); `remoteSessionEnded` (AppStore+RemoteLayout.swift) marks the row "
+    "origin-ended, so `recordRemoteClosed` (AppStore+RecentClosed.swift) writes no remote Recent Closed entry, and "
+    "`closeAttachedRows` leaves out a row whose pane exit closed it first; upstream's ControlServerAttachedForwardTests "
+    "expect the entry and every row in `closed`",
+)
 
 
 def _origin_session(origin, split=False):
@@ -101,6 +109,7 @@ def _attached_group(origin, remote_viewer, remote_origin):
 
 @BOTH_ORIGINS
 @pytest.mark.covers("session.terminate", "live.attach.group", "session.companion.new")
+@TERMINATE_LOSES_TO_ENDED
 def test_terminate_on_an_attached_row_ends_the_origin_session_and_closes_only_what_the_origin_ended(
     remote_origin, remote_viewer
 ):

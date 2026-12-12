@@ -21,6 +21,14 @@ HEADLESS = pytest.param(
     marks=pytest.mark.requires("live-any-shell", reason="ngterm-headless runs every session Live, in any login shell"),
 )
 BOTH_ORIGINS = pytest.mark.parametrize("remote_origin", ["instance", HEADLESS], indirect=True)
+TERMINATE_LOSES_TO_ENDED = pytest.mark.upstream_bug(
+    "attached-terminate-loses-to-ended",
+    reason="the origin's `ended` frame comes before the ssh reply of `session close` (`runTerminate`, "
+    "ControlServer+AttachedForward.swift); `remoteSessionEnded` (AppStore+RemoteLayout.swift) marks the row "
+    "origin-ended, so `recordRemoteClosed` (AppStore+RecentClosed.swift) writes no remote Recent Closed entry, and "
+    "`closeAttachedRows` leaves out a row whose pane exit closed it first; upstream's ControlServerAttachedForwardTests "
+    "expect the entry and every row in `closed`",
+)
 
 
 def _origin_session(origin):
@@ -71,6 +79,7 @@ def _close_if_open(ctl, *ids):
 
 @BOTH_ORIGINS
 @pytest.mark.covers("recent.open", "recent.list", "session.terminate", "field:result.recentOpen")
+@TERMINATE_LOSES_TO_ENDED
 def test_a_terminated_attached_row_reopens_on_its_origin_and_attaches_again(remote_origin, remote_viewer):
     """The terminate ends the session on the origin; reopening its entry here has the origin reopen it, then attaches
     it in its old place, and the entry leaves."""
@@ -79,7 +88,8 @@ def test_a_terminated_attached_row_reopens_on_its_origin_and_attaches_again(remo
     local = _attach(remote_viewer, remote_origin, sid)
     shown = []
     try:
-        assert_ok(ssh_bound_request(remote_viewer, "session.terminate", local))
+        closed = assert_ok(ssh_bound_request(remote_viewer, "session.terminate", local))
+        assert closed["closed"] == [local], closed
         origin.wait_tree(lambda tree: sid not in _ids(tree), timeout=OVER_SSH)
         entry = _remote_entry(remote_viewer, sid, remote_origin.host)
 

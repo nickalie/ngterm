@@ -820,9 +820,14 @@ class Adapter:
         return self._serving(instance, timeout)
 
     def relaunch(
-        self, instance: Instance, timeout: float = LAUNCH_TIMEOUT, between: Callable[[], None] | None = None
+        self,
+        instance: Instance,
+        timeout: float = LAUNCH_TIMEOUT,
+        between: Callable[[], None] | None = None,
+        user_quit: bool = False,
     ) -> Instance:
-        """Quit `instance` with SIGTERM, then start the binary again on the same root, env and state directory.
+        """Quit `instance` with SIGTERM, or with `user_quit` as a person quits it (`quit_as_user`), then start the
+        binary again on the same root, env and state directory.
 
         Nothing is reaped and no leftover is checked in between: a Live daemon outliving the quit is what the next
         launch adopts. `between` runs once the old process is gone and before the new one starts, for what a test
@@ -831,7 +836,7 @@ class Adapter:
         reports what the old one left instead. The returned instance replaces `instance`; stop that one, never the old.
         """
         command = self.instance_executable(instance.root)
-        problem = _terminate_app(instance)
+        problem = self.quit_as_user(instance) if user_quit else _terminate_app(instance)
         _release_app_id(instance.app_id)
         failed: Exception | None = None
         try:
@@ -975,6 +980,11 @@ class Adapter:
         return instance
 
     # -- stop
+
+    def quit_as_user(self, instance: Instance) -> str | None:
+        """Hook: quit the app as a person does, its quit-time save included; the StopError message when it fails. An
+        app that takes SIGTERM as its quit (the Rust build: `conformance/docs/rust-build.md`) needs no more."""
+        return _terminate_app(instance)
 
     def stop(self, instance: Instance, cleanup: bool = True) -> None:
         """Reap daemons, SIGTERM the launched pid, end what `stop_helpers` owns, then require no live-session process

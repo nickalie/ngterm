@@ -23,6 +23,17 @@ HEADLESS = pytest.param(
     "headless",
     marks=pytest.mark.requires("live-any-shell", reason="ngterm-headless runs every session Live, in any login shell"),
 )
+TERMINATED = pytest.param(
+    True,
+    id="terminated",
+    marks=pytest.mark.upstream_bug(
+        "attached-terminate-loses-to-ended",
+        reason="the origin's `ended` frame comes before the ssh reply of `session close` (`runTerminate`, "
+        "ControlServer+AttachedForward.swift); `remoteSessionEnded` (AppStore+RemoteLayout.swift) marks the row "
+        "origin-ended, so `recordRemoteClosed` (AppStore+RecentClosed.swift) writes no remote Recent Closed entry; "
+        "upstream's ControlServerAttachedForwardTests expect the entry",
+    ),
+)
 
 
 def _cli(adapter: Any, viewer: Ctl) -> Cli:
@@ -72,7 +83,7 @@ def _close_if_open(ctl, *ids):
             assert_ok(ctl.request("session.close", sid))
 
 
-@pytest.mark.parametrize("terminated", [False, True], ids=["closed", "terminated"])
+@pytest.mark.parametrize("terminated", [pytest.param(False, id="closed"), TERMINATED])
 @pytest.mark.parametrize("remote_origin", ["instance", HEADLESS], indirect=True)
 @pytest.mark.covers("cli:recent list", "cli:recent open")
 def test_recent_list_prints_an_attached_rows_entry_and_recent_open_puts_it_back_in_place(
@@ -89,9 +100,9 @@ def test_recent_list_prints_an_attached_rows_entry_and_recent_open_puts_it_back_
             origin.wait_tree(lambda tree: sid not in session_ids(tree), timeout=OVER_SSH)
         else:
             assert_ok(viewer.request("session.close", local))
-        (entry,) = [
-            item for item in assert_ok(viewer.request("recent.list"))["recent"] if item["sessionIDs"] == [sid]
-        ]
+        entries = [item for item in assert_ok(viewer.request("recent.list"))["recent"] if item["sessionIDs"] == [sid]]
+        assert len(entries) == 1, entries
+        (entry,) = entries
 
         listing = cli("recent", "list")
         assert listing.returncode == 0, listing
