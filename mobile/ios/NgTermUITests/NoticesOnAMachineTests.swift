@@ -28,7 +28,7 @@ internal final class NoticesOnAMachineTests: XCTestCase {
     // past the time the split pane's status takes to reach the app
     private static let splitSettle = 5
     // short drags of the sessions list, so that the heading over the row stays in view
-    private static let reveals = 4
+    private static let reveals = 2
     private static let revealWait: TimeInterval = 3
     private static let revealStep: CGFloat = 150
     private static let dragPress: TimeInterval = 0.05
@@ -191,10 +191,15 @@ internal final class NoticesOnAMachineTests: XCTestCase {
         XCTAssertEqual(order, order.sorted(), "Attached, Top-level sessions and On \(Self.label) are out of order")
         XCTAssertEqual(Set(order).count, order.count, "two of the list's lines share a place: \(order)")
         // the other tests' sessions on the machine can push the workspace's row under the foot of a tablet's list
-        for _ in 0..<Self.reveals where !rows[2].waitForExistence(timeout: Self.revealWait) {
-            // from a row: the list's frame reaches under the sidebar
-            let start = rows[1].coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.5))
-            let end = start.withOffset(CGVector(dx: 0, dy: -Self.revealStep))
+        // from where a row was: the list's frame reaches under the sidebar, and the row moves up with each drag
+        let start = app.coordinate(withNormalizedOffset: .zero)
+            .withOffset(CGVector(dx: rows[1].frame.midX, dy: rows[1].frame.midY))
+        let end = start.withOffset(CGVector(dx: 0, dy: -Self.revealStep))
+        for _ in 0..<Self.reveals {
+            let read = ScreenRead.step(lasting: Self.revealWait).poll { ScreenRead.isShown(rows[2]) }
+            guard read.answer == .doesNotHold else {
+                break
+            }
             start.press(
                 forDuration: Self.dragPress,
                 thenDragTo: end,
