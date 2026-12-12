@@ -46,21 +46,8 @@ def _live_session(live: Ctl) -> str:
         return True
 
     live.wait_tree(backed)
-    _own_clients_lead(live, sid, "left")
+    live.wait_own_lead(sid, "left")
     return sid
-
-
-def _own_clients_lead(live: Ctl, sid: str, *panes: str) -> None:
-    """Until each pane's own client has attached and reports the lead: a claim made before that attach loses the lead
-    to it, as the app's own attach claims too."""
-
-    def lead(tree):
-        roles = {pane: _surface(tree, sid, pane).get("lead") for pane in panes}
-        assert set(roles.values()) == {"leader"}, roles
-        return True
-
-    lead.__qualname__ = f"own clients of {sid} leading {', '.join(panes)}"
-    live.wait_tree(lead)
 
 
 def _surface(tree: dict[str, Any], sid: str, kind: str) -> dict[str, Any]:
@@ -186,7 +173,7 @@ def test_a_panes_status_sound_goes_to_the_viewer_leading_that_pane(live):
     assert_ok(live.request("session.split", sid, mode="on"))
     live.wait_mounted(sid, "left", "right")
     live.wait_tree(lambda tree: _surface(tree, sid, "right").get(live.vocabulary.backed_key) is True)
-    _own_clients_lead(live, sid, "left", "right")
+    live.wait_own_lead(sid, "left", "right")
     endpoint = assert_ok(live.request(live.vocabulary.command("live.tree")))["remote"]["endpoint"]
     with ExitStack() as stack:
         for pane in ("left", "right"):

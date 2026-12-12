@@ -58,14 +58,7 @@ def _live_session(live: Ctl) -> str:
         return True
 
     live.wait_tree(backed)
-
-    def own_client_leads(tree):
-        """The pane's own client has attached: a claim made before that attach loses the lead to it."""
-        left = next(s for s in find_session(tree, sid)["surfaces"] if s["kind"] == "left")
-        assert left.get("lead") == "leader", f"lead {left.get('lead')!r}"
-        return True
-
-    live.wait_tree(own_client_leads)
+    live.wait_own_lead(sid, "left")
     return sid
 
 

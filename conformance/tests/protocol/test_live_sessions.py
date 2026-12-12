@@ -850,6 +850,7 @@ def test_a_reconnect_takes_back_a_lead_the_pane_filled_without_use(live):
     sid = _live_session(live)
     endpoint = assert_ok(live.request(live.vocabulary.command("live.tree")))["remote"]["endpoint"]
     daemon = _entries(live, sid)["left"]["daemon"]
+    live.wait_own_lead(sid, "left")
     attach = functools.partial(live.vocabulary.leading_client, live.instance, endpoint, daemon)
     dropped = uuid.uuid4().hex
     with attach(nonce=dropped) as viewer:
@@ -1108,6 +1109,7 @@ def test_job_run_serves_an_overlay_a_presenter_shows(live):
     # Upstream hands an overlay to the presenter only while the pane's own client follows, and open it
     # locally otherwise; a viewer's client claiming the lead makes it follow.
     daemon = _entries(live, sid)["left"]["daemon"]
+    live.wait_own_lead(sid, "left")
     with live.vocabulary.leading_client(live.instance, endpoint, daemon) as viewer:
         live.wait_tree(lambda tree: _follows(tree, sid, viewer))
         presenter, gen = _subscribed(live, sid, "presenter")
@@ -1252,6 +1254,7 @@ def test_status_sound_goes_to_a_following_presenter(live):
     endpoint = assert_ok(live.request(live.vocabulary.command("live.tree")))["remote"]["endpoint"]
     # A status sound goes to the presenter only while the status pane's own client follows.
     daemon = _entries(live, sid)["left"]["daemon"]
+    live.wait_own_lead(sid, "left")
     with live.vocabulary.leading_client(live.instance, endpoint, daemon) as viewer:
         live.wait_tree(lambda tree: _follows(tree, sid, viewer))
         with _acquired(live, sid, SOUND_KINDS) as presenter:
@@ -1292,6 +1295,7 @@ def test_a_skipped_if_idle_status_sends_the_viewers_nothing(live):
     sid = _live_session(live)
     endpoint = assert_ok(live.request(live.vocabulary.command("live.tree")))["remote"]["endpoint"]
     daemon = _entries(live, sid)["left"]["daemon"]
+    live.wait_own_lead(sid, "left")
     with live.vocabulary.leading_client(live.instance, endpoint, daemon) as viewer:
         live.wait_tree(lambda tree: _follows(tree, sid, viewer))
         with _acquired(live, sid, SOUND_KINDS) as presenter, _subscribed(live, sid, "mirror")[0] as mirror:
@@ -1523,6 +1527,7 @@ def _page_presenter(live, kinds=PAGE_PRESENTER_KINDS, **session_args):
     sid = _live_session(live, **session_args)
     endpoint = assert_ok(live.request(live.vocabulary.command("live.tree")))["remote"]["endpoint"]
     daemon = _entries(live, sid)["left"]["daemon"]
+    live.wait_own_lead(sid, "left")
     with live.vocabulary.leading_client(live.instance, endpoint, daemon) as viewer:
         live.wait_tree(lambda tree: _follows(tree, sid, viewer))
         presenter, gen = _subscribed(live, sid, "presenter", kinds)

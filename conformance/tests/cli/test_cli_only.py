@@ -162,6 +162,7 @@ def test_clipboard_set_reaches_every_terminal_attached_to_the_pane(cli, launch):
 
     (row,) = left_row(ctl.wait_response(vocabulary.command("live.list"), None, left_row))
     daemon = row["daemon"]
+    ctl.wait_own_lead(sid, "left")
     endpoint = assert_ok(ctl.request(vocabulary.command("live.tree")))["remote"]["endpoint"]
     text = f"clip-{uuid.uuid4().hex[:8]}"
     sequence = f"\x1b]52;c;{base64.b64encode(text.encode()).decode()}\x07"

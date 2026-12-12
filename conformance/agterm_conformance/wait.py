@@ -20,6 +20,8 @@ from agterm_conformance.client import Response
 from agterm_conformance.match import assert_ok, assert_subset, find_session
 
 DEFAULT_TIMEOUT = 10.0
+# A live pane's own attach can come late on a loaded runner.
+OWN_LEAD_TIMEOUT = 30.0
 POLL_INTERVAL = 0.05
 # A cursor page bound; `events.read` accepts 1...1000.
 PAGE_LIMIT = 1000
@@ -108,6 +110,22 @@ def wait_mounted(client: Requester, session_id: str, *panes: str, timeout: float
         return True
 
     return wait_tree(client, mounted, timeout)
+
+
+def wait_own_lead(
+    client: Requester, session_id: str, *panes: str, timeout: float = OWN_LEAD_TIMEOUT
+) -> dict[str, Any]:
+    """Poll `tree` until the own client of each of `panes` (left|right|scratch) of `session_id` reports the lead; return
+    that tree. The app's own attach claims the lead, so a second client that claims before that attach loses it."""
+
+    def leads(tree: dict[str, Any]) -> bool:
+        surfaces = {surface["kind"]: surface for surface in find_session(tree, session_id)["surfaces"]}
+        roles = {pane: surfaces.get(pane, {}).get("lead") for pane in panes}
+        assert set(roles.values()) == {"leader"}, f"lead {roles}"
+        return True
+
+    leads.__qualname__ = f"own clients of {session_id} leading {', '.join(panes)}"
+    return wait_tree(client, leads, timeout)
 
 
 def wait_response(

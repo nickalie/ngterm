@@ -851,6 +851,27 @@ def test_wait_mounted_refuses_an_unknown_pane(ctl: Ctl) -> None:
         ctl.wait_mounted("s1", "split")
 
 
+def _surfaces(**leads: str | None) -> list[dict]:
+    return [{"kind": pane, **({"lead": lead} if lead else {})} for pane, lead in leads.items()]
+
+
+def test_wait_own_lead_polls_until_each_named_pane_leads(ctl: Ctl) -> None:
+    assert ctl.request("fake.set_tree", tree=_one_session(surfaces=_surfaces(left="leader", right=None))).ok
+    led = _one_session(surfaces=_surfaces(left="leader", right="leader"))
+    assert ctl.request("fake.set_tree", tree=led, delay=0.3).ok
+    started = time.monotonic()
+    tree = ctl.wait_own_lead("s1", "left", "right", timeout=5)
+    assert tree["tree"]["workspaces"][0]["sessions"][0]["surfaces"] == led["workspaces"][0]["sessions"][0]["surfaces"]
+    assert time.monotonic() - started >= 0.25
+
+
+def test_wait_own_lead_timeout_names_each_panes_role(ctl: Ctl) -> None:
+    assert ctl.request("fake.set_tree", tree=_one_session(surfaces=_surfaces(left="follower"))).ok
+    with pytest.raises(WaitTimeout, match=r"own clients of s1 leading left, scratch.*last check: lead \{'left': "
+                       r"'follower', 'scratch': None\}"):
+        ctl.wait_own_lead("s1", "left", "scratch", timeout=0.3)
+
+
 def test_wait_tree_fails_fast_when_tree_fails(ctl: Ctl) -> None:
     assert ctl.request("fake.set_tree", error="boom").ok
     started = time.monotonic()
