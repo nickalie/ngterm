@@ -31,15 +31,15 @@ HOLDERS = ["open", "closed"]
 # The last holder's close kills the daemons while the window it reopened a moment before still starts its panes: seen
 # in reference-macos run 48931959549, where the split's daemon (leader 3423) ended at the close and a new one of the
 # same name (leader 3720, no client, `orphan`) ran 50 ms after it until the teardown's prune. Probe 48954807259 showed
-# that a pane client still waiting for the session host ends with the close, so the new daemon comes from a start that
-# read the daemon list before the kill.
+# only that a pane client still waiting for the host's reply ends with the close; an ensure it sent before still runs.
 REOPENED_PANE_RECREATES_ITS_DAEMON = pytest.mark.upstream_bug(
     "reopened-pane-recreates-its-daemon-after-the-close",
     reason="upstream's finalizePaneIdentities (AppStore+Panes.swift) ends a pane with `zmx kill` and does not stop "
-    "or wait for the pane's attach that is still starting; that attach creates the daemon again after the kill, "
-    "either in Host.handle(ensure:) (SessionHostRuntime/Host.swift, `zmx attach --detached` when the list has no "
-    "daemon of that name) or in the `zmx attach NAME` the client runs after an `existing` reply (an attach creates a "
-    "missing session, zmx patch 0005), and no pane holds the new daemon",
+    "or wait for the pane's attach that is still starting; an ensure the pane sent before the kill creates the "
+    "daemon again after it, either in Host.handle(ensure:) (SessionHostRuntime/Host.swift), which runs "
+    "`zmx attach --detached` (zmx patch 0005) when its list read after the kill has no daemon of that name, or in "
+    "the bare `zmx attach NAME` the client runs after an `existing` reply read before the kill (stock zmx creates a "
+    "missing session on attach; Client.swift attachArgv), and no pane holds the new daemon",
 )
 # A closed holder reopens just before its close: its panes may still start, so the reference can keep a daemon.
 ENDING_HOLDERS = ["open", pytest.param("closed", marks=REOPENED_PANE_RECREATES_ITS_DAEMON)]
