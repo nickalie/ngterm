@@ -1,5 +1,6 @@
 """A `session restart` on a remote origin whose new shell starts past the reply's wait (upstream #1057, b374388f): the
-origin's live session server stalls (SIGSTOP) as the new shell appears, as an overloaded machine would. The reply
+origin's live session server stalls (SIGSTOP) as the new shell appears, or, on upstream, its session host stalls from
+the restart's start, as an overloaded machine would. The reply
 says the replacement could not be verified in time; a shell that shows up within the follow's minute is still
 published, so the viewer's pane attaches to it by itself, and one that shows up past it is not."""
 
@@ -11,6 +12,7 @@ import time
 
 import pytest
 from agterm_conformance import clock, process_tree
+from agterm_conformance.impls.base import processes
 from agterm_conformance.match import assert_ok, find_session
 from agterm_conformance.plugin import Cli, Ctl
 from agterm_conformance.remote_origin import ssh_bound_request
@@ -39,14 +41,14 @@ class Stall(threading.Thread):
 
     def __init__(self, server, release, at_once=False):
         super().__init__(daemon=True)
-        self.server, self.release, self.at_once = server, release, at_once
-        self.before = process_tree.children(server)
+        self.server, self.release = server, release
+        self.before = None if at_once else process_tree.children(server)
         self.stopped = False
         self.cut = threading.Event()
 
     def run(self):
         deadline = clock.monotonic() + 30
-        while not self.at_once and not process_tree.children(self.server) - self.before:
+        while self.before is not None and not process_tree.children(self.server) - self.before:
             if clock.monotonic() > deadline or self.cut.is_set():
                 return
             time.sleep(0.001)
@@ -66,14 +68,15 @@ def _server(origin, shell):
     Upstream's restart ends the old daemon itself (`zmx kill`) and the new pane's client asks the host for the new
     one, whose shell then waits only for that client's attach: the host stops from the start, so no new shell starts
     until it continues."""
-    if origin.vocabulary.server is not None:
+    vocabulary = origin.vocabulary
+    if vocabulary.server is not None:
         return process_tree.parent(shell), False
-    tree = assert_ok(origin.request(origin.vocabulary.command("live.tree")))
+    tree = assert_ok(origin.request(vocabulary.command("live.tree")))
     directory = tree["remote"]["endpoint"]["socketDirectory"]
     (host,) = [
-        process.pid
-        for process in process_tree.table()
-        if any(process.argv[index : index + 2] == ("host", directory) for index in range(1, len(process.argv)))
+        pid
+        for pid, name, _, words in processes()
+        if name in vocabulary.daemon_names and vocabulary.hosts(words, directory)
     ]
     return host, True
 
@@ -84,7 +87,7 @@ def _lead(viewer, local):
 
 
 def _session(remote_origin, remote_viewer, tmp_path, name):
-    """An origin session the viewer attached, and the origin's live session server."""
+    """An origin session the viewer attached, and `_server`'s pair for it."""
     origin = Ctl(remote_origin.instance)
     sid = assert_ok(origin.request("session.new", name=name))["id"]
     origin.wait_mounted(sid, "left")
@@ -104,8 +107,9 @@ def _session(remote_origin, remote_viewer, tmp_path, name):
 
 
 def _restart(adapter, remote_origin, sid, server, line, stalled=None):
-    """Restarts the origin's left pane with its server (`_server`) stopped from the new shell on: until the reply, or
-    `stalled` seconds from the stop. A failed call continues the server at once."""
+    """Restarts the origin's left pane with its server (`_server`) stopped from the new shell on, or from before the
+    restart where `_server` says so: until the reply, or `stalled` seconds from the stop. A failed call continues the
+    server at once."""
     replied = threading.Event()
     server, at_once = server
     stall = Stall(
@@ -124,7 +128,8 @@ def _restart(adapter, remote_origin, sid, server, line, stalled=None):
         if not replied.is_set():
             stall.cut.set()
         stall.join()
-    assert stall.stopped, "the session server started no new shell"
+    if not at_once:
+        assert stall.stopped, "the session server started no new shell"
     return restarted
 
 
