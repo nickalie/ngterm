@@ -221,8 +221,9 @@ def test_esc_in_a_diff_pages_file_list_closes_the_list_before_the_page(ctl, ui):
 
 def _find_box_took(ctl, ui, sid, letter):
     """Opens the find box and types `letter`, again until the page shows it: the keyboard reaches the page a frame
-    after the click, which keys sent at once can beat (they go to the terminal under it). A round that reached the
-    page too late for its wait is cleared first, as Esc in the find box does, so the next round starts empty."""
+    after the click, which keys sent at once can beat (they go to the terminal under it). A late round that left the
+    letter counts. One that left anything else is cleared first, as Esc in the find box does, so the next round starts
+    empty."""
     query = _query(_loaded(ctl, sid))
     if query == letter:
         return True
