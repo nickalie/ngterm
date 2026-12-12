@@ -57,7 +57,7 @@ use ngterm_core::pane_env::uuid_string;
 use ngterm_core::remote::frames::PresentationRespawns;
 use ngterm_core::remote::reconnect::retry_delay;
 use ngterm_core::remote::respawn::{Mark, RemoteRespawnBook};
-use ngterm_core::remote::ssh::{SESSION_GONE, attach_tail};
+use ngterm_core::remote::ssh::{ATTACH_FAILED, SESSION_GONE, attach_tail};
 use ngterm_proto::ControlLiveEndpoint;
 use ngterm_term::{GridSize, Outgoing, PaneConfig, PaneEvent, StreamFeed, StreamOut, Wake};
 use tokio::sync::mpsc;
@@ -986,11 +986,6 @@ impl<C: Connection> Panes<C> {
         None
     }
 }
-
-/// How the attach client (ngterm-session's `cli/attach.rs`) starts the line it prints as it fails, after it left the
-/// terminal: "lost the connection to the live session server" once its server died, or "the live session NAME is
-/// gone".
-const ATTACH_FAILED: &str = "ngterm-session attach: ";
 
 /// The last bytes of a channel's output, enough to hold the gone guard's line and what the attach client writes after
 /// it as it leaves, or the attach client's failure line.

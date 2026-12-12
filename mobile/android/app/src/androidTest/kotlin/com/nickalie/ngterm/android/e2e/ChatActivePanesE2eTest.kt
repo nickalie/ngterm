@@ -55,12 +55,21 @@ class ChatActivePanesE2eTest {
                         nodes(hasText(working, substring = true)) > 0 && nodes(stop) > 0
                     }
                 }.isSuccess
-            screenshot("active-panes-working")
             assertTrue("the chat pane never showed working while the active panes listed it", shown)
+            val splitNamed = started + (ACTIVE_AFTER_S + 1 + SPLIT_SETTLE_S) * 1_000L
+            SystemClock.sleep((splitNamed - SystemClock.elapsedRealtime()).coerceAtLeast(0))
+            screenshot("active-panes-working")
+            assertTrue(
+                "the chat pane stopped working once the status named the split pane",
+                nodes(hasText(working, substring = true)) > 0 && nodes(stop) > 0,
+            )
         }
 
     private companion object {
         /** Past the time the phone takes to show the agent's chat. */
         const val ACTIVE_AFTER_S = 25
+
+        /** Past the time the split pane's status takes to reach the phone. */
+        const val SPLIT_SETTLE_S = 5
     }
 }

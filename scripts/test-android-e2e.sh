@@ -86,7 +86,7 @@ fi
 cd "$NATIVE_ROOT"
 TARGET="${CARGO_TARGET_DIR:-$NATIVE_ROOT/target}"
 mkdir -p "$TARGET"
-TARGET="$(cd "$TARGET" && pwd)"
+TARGET="$(cd "$TARGET" && pwd -P)"
 ROOT="$(e2e_work_root "android e2e" /ae2e.XXXXXX/s/ngterm.sock "$TARGET")"
 eval "$(scripts/setup-android.sh --check)"
 ADB="$ANDROID_HOME/platform-tools/adb"
@@ -179,7 +179,7 @@ PENALTIES=
 cargo build -p ngterm-headless -p ngterm-ctl -p ngterm-session
 
 WORK="$(mktemp -d "$ROOT/ae2e.XXXXXX")"
-WORK="$(cd "$WORK" && pwd)"
+WORK="$(cd "$WORK" && pwd -P)"
 USER_NAME="$(id -un)"
 PRIVATE=(env -i "NGTERM_STATE_DIR=$WORK/s" "HOME=$WORK/home" "PATH=$WORK/bin:$WORK/stage/bin:/usr/bin:/bin"
   SHELL=/bin/bash "USER=$USER_NAME" "LOGNAME=$USER_NAME" LANG=C.UTF-8)

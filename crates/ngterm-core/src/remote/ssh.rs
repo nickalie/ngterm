@@ -262,6 +262,10 @@ pub fn tunnel_command(host: &str, plan: &super::page_tunnel::TunnelPlan) -> Resu
 /// machine.
 pub const SESSION_GONE: &str = "ngterm: remote session is gone";
 
+/// How `ngterm-session attach` starts the line it prints as it fails, after it left the terminal: a pane whose attach
+/// ends so lost its session server or its session.
+pub const ATTACH_FAILED: &str = "ngterm-session attach: ";
+
 /// The create-only guard after the attach: an existing daemon ignores it, a vanished one runs it and fails, so the
 /// attach never hands back a fresh shell wearing the old session's name. It prints [`SESSION_GONE`].
 const GONE_GUARD: &str = "printf '%s\\n' 'ngterm: remote session is gone'; exit 1";

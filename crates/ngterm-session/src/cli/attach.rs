@@ -41,6 +41,7 @@ use std::time::{Duration, Instant};
 use ngterm_core::live::shell_integration::{
     DATA_DIRS_VARIABLE, FISH_INTEGRATION_VARIABLE, LoginShell, merged_data_dirs,
 };
+use ngterm_core::remote::ssh::ATTACH_FAILED;
 
 use super::{Contract, EXIT_OK, default_argv, process_environment, same_variable, variable};
 use crate::attach_tty::input::{Held, InputParser, Token};
@@ -114,7 +115,7 @@ pub(super) fn run(contract: &Contract, name: &str, argv: Vec<String>, bridge: bo
     });
     let outcome = outcome.unwrap_or_else(|failure| failure);
     if let Some(message) = &outcome.message {
-        eprintln!("ngterm-session attach: {message}");
+        eprintln!("{ATTACH_FAILED}{message}");
     }
     outcome.code
 }

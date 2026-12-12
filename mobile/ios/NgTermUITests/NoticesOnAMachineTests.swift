@@ -16,8 +16,6 @@ import XCTest
 /// runner's environment. Without a machine the test is skipped.
 internal final class NoticesOnAMachineTests: XCTestCase {
     private static let wait: TimeInterval = 60
-    private static let offerWait: TimeInterval = 5
-    private static let menuPress: TimeInterval = 1
     private static let label = "qa-nt-mac"
     // past the time the app takes to show that the shell's script is armed
     private static let armDelay = 3
@@ -27,6 +25,8 @@ internal final class NoticesOnAMachineTests: XCTestCase {
     private static let retryNowWait: TimeInterval = 12
     // past the time the app takes to show the agent's chat
     private static let activeAfter = 25
+    // past the time the split pane's status takes to reach the app
+    private static let splitSettle = 5
 
     // MARK: the notices
 
@@ -207,7 +207,13 @@ internal final class NoticesOnAMachineTests: XCTestCase {
         shot("10-active-panes-idle")
         FakeApp.expect(working, "Claude Code is working", lasting: Self.wait)
         FakeApp.expect(app.buttons["Stop"], "Stop")
+        // the status names the chat's own pane for 1 s first: only after that do the active panes decide
+        let splitNamed = started.addingTimeInterval(TimeInterval(Self.activeAfter + 1 + Self.splitSettle))
+        let settle = XCTestExpectation(description: "the split pane's status")
+        _ = XCTWaiter.wait(for: [settle], timeout: max(splitNamed.timeIntervalSinceNow, 0))
         shot("11-active-panes-working")
+        XCTAssertTrue(working.exists, "the chat stopped working once the status named the split pane")
+        XCTAssertTrue(app.buttons["Stop"].exists, "Stop went once the status named the split pane")
     }
 
     // MARK: sign in, the machine, the session
@@ -220,23 +226,7 @@ internal final class NoticesOnAMachineTests: XCTestCase {
         signIn(with: machine, in: app)
         addMachine(machine, in: app)
         app.descendants(matching: .any)["machine-row-\(Self.label)"].firstMatch.tap()
-        let new = app.buttons["new-session"]
-        FakeApp.expect(new, "New session")
-        new.press(forDuration: Self.menuPress)
-        let named = app.buttons["new-named-session"]
-        FakeApp.expect(named, "New named session in the button's menu")
-        named.tap()
-        let field = app.textFields["session-name"]
-        FakeApp.expect(field, "the New session sheet")
-        field.tap()
-        field.typeText(name)
-        app.buttons["create-session"].tap()
-        let later = app.buttons["notifications-later"]
-        if later.waitForExistence(timeout: Self.offerWait) {
-            later.tap()
-        }
-        FakeApp.expect(app.descendants(matching: .any)["session-title"].firstMatch, "the new session's view")
-        expectTerminal("a prompt", in: app) { !$0.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty }
+        CatalogDriving.openANewSession(name, in: app)
         // the session runs the user's login shell, whatever it is: the lines below are sh's
         type("exec /bin/sh", in: app)
         type("echo sh-re\"\"ady", in: app)

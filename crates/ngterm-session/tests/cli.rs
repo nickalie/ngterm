@@ -26,6 +26,7 @@ use std::sync::{Arc, Mutex, PoisonError};
 use std::time::Duration;
 
 use binary::{Answers, COLS, Namespace, ROWS, shell_argv, spec, stderr, stdout, with_shell};
+use ngterm_core::remote::ssh::ATTACH_FAILED;
 use ngterm_session::protocol::{AttachRequest, GridSize, Role};
 use peer::Peer;
 use support::{TestResult, tagged};
@@ -941,7 +942,7 @@ fn an_attach_that_cannot_write_to_its_terminal_detaches_and_fails() -> TestResul
     assert_eq!(output.status.code(), Some(1));
     let stderr = stderr(&output);
     assert!(
-        stderr.starts_with("ngterm-session attach: could not write to the terminal: "),
+        stderr.starts_with(&format!("{ATTACH_FAILED}could not write to the terminal: ")),
         "{stderr}"
     );
     assert_eq!(namespace.session_names(), ["unwritten"]);
@@ -960,7 +961,9 @@ fn an_attach_that_cannot_reach_its_server_fails() -> TestResult {
     assert_eq!(output.status.code(), Some(1));
     let stderr = stderr(&output);
     assert!(
-        stderr.starts_with("ngterm-session attach: could not connect to the ngterm-session server at "),
+        stderr.starts_with(&format!(
+            "{ATTACH_FAILED}could not connect to the ngterm-session server at "
+        )),
         "{stderr}"
     );
     Ok(())
