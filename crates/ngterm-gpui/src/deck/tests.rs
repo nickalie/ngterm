@@ -923,6 +923,21 @@ fn a_held_keyboard_stays_with_its_popup_until_it_closes(cx: &mut TestAppContext)
         h.focused(first, &tokens[0]),
         "the shown terminal takes the keyboard back"
     );
+
+    // the find bar had the keyboard, and the popup gives it back there though nothing moved: the bar keeps it
+    let (keeper, find) = (focus_elsewhere(&mut h), focus_elsewhere(&mut h));
+    h.deck.update(h.cx, |deck, _| deck.set_fields(keeper, find.clone()));
+    let _menu = focus_elsewhere(&mut h);
+    hold(&mut h, true, None);
+    h.turn();
+    h.cx.update(|window, cx| window.focus(&find, cx));
+    hold(&mut h, false, None);
+    h.turn();
+    assert!(
+        h.cx.update(|window, _| find.is_focused(window)),
+        "the find bar keeps it"
+    );
+    assert!(!h.focused(first, &tokens[0]));
 }
 
 #[gpui_kit::test]
