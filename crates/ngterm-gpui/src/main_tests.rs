@@ -76,7 +76,7 @@ fn immediate_exit_preserves_the_status_and_flushes_output() {
     if let Some(dir) = std::env::var_os(CHILD) {
         let state_lock = claim_state_dir(Path::new(&dir)).unwrap();
         print!("flushed before exit");
-        exit_now(23, state_lock);
+        exit_now(23, state_lock, None);
     }
     let dir = tempfile::tempdir().unwrap();
     let mut command = std::process::Command::new(std::env::current_exe().unwrap());
@@ -110,7 +110,7 @@ fn immediate_exit_releases_the_state_lock_with_a_duplicate_descriptor() {
         let pid = unsafe { libc::fork() };
         assert!(pid >= 0);
         if pid == 0 {
-            exit_now(23, state_lock);
+            exit_now(23, state_lock, None);
         }
         let mut status = 0;
         // SAFETY: pid names this test's child and status is writable.
@@ -145,6 +145,80 @@ fn immediate_exit_releases_the_state_lock_with_a_duplicate_descriptor() {
         String::from_utf8_lossy(&output.stdout),
         String::from_utf8_lossy(&output.stderr)
     );
+}
+
+/// A child between its fork and its exec holds a copy of every descriptor, the primary's bus connection included.
+#[cfg(target_os = "linux")]
+#[test]
+fn immediate_exit_gives_the_name_up_while_a_forked_child_holds_the_connection() {
+    use std::io::Read as _;
+    use std::process::{Command, Stdio};
+
+    const CHILD: &str = "GPUI_BUS_NAME_EXIT_CHILD";
+    const STATE: &str = "GPUI_BUS_NAME_EXIT_STATE";
+    if let (Ok(app_id), Some(state)) = (std::env::var(CHILD), std::env::var_os(STATE)) {
+        exit_as_primary_beside_a_forked_child(&app_id, Path::new(&state));
+    }
+    let dir = tempfile::tempdir().unwrap();
+    let app_id = format!("com.nickalie.ngterm.test_{}", uuid::Uuid::new_v4().simple());
+    let mut command = Command::new(std::env::current_exe().unwrap());
+    for (key, _) in std::env::vars_os() {
+        if key.to_string_lossy().starts_with("NGTERM_") {
+            command.env_remove(key);
+        }
+    }
+    let mut primary = command
+        .args([
+            "--exact",
+            "tests::immediate_exit_gives_the_name_up_while_a_forked_child_holds_the_connection",
+            "--nocapture",
+            "--test-threads=1",
+        ])
+        .env(CHILD, &app_id)
+        .env(STATE, dir.path())
+        .stdin(Stdio::piped())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped())
+        .spawn()
+        .unwrap();
+    // the forked child runs until this end closes
+    let holder = primary.stdin.take().unwrap();
+    let mut log = String::new();
+    primary.stderr.take().unwrap().read_to_string(&mut log).unwrap();
+    let output = primary.wait_with_output().unwrap();
+    assert_eq!(output.status.code(), Some(23), "{log}");
+    let registration = instance::register(&app_id, dir.path(), async_channel::unbounded().0).unwrap();
+    drop(holder);
+    let Registration::Primary(next) = registration else {
+        panic!("the next launch forwarded to the exited primary")
+    };
+    next.close().unwrap();
+}
+
+/// Registers `app_id` as the primary over `state`, forks a child that keeps every descriptor until stdin closes, and
+/// exits as the app does.
+#[cfg(target_os = "linux")]
+fn exit_as_primary_beside_a_forked_child(app_id: &str, state: &Path) -> ! {
+    let Registration::Primary(primary) = instance::register(app_id, state, async_channel::unbounded().0).unwrap()
+    else {
+        panic!("the bus accepts the primary")
+    };
+    let state_lock = claim_state_dir(state).unwrap();
+    // SAFETY: the child calls only the async-signal-safe close, read and _exit.
+    let pid = unsafe { libc::fork() };
+    assert!(pid >= 0);
+    if pid == 0 {
+        let mut byte = 0_u8;
+        for output in [1, 2] {
+            // SAFETY: async-signal-safe; the child's own copy of its output descriptor.
+            unsafe { libc::close(output) };
+        }
+        // SAFETY: async-signal-safe; the child's own stdin into a local buffer.
+        while unsafe { libc::read(0, (&raw mut byte).cast(), 1) } > 0 {}
+        // SAFETY: async-signal-safe; nothing of the child runs after it.
+        unsafe { libc::_exit(0) }
+    }
+    exit_now(23, state_lock, Some(primary))
 }
 
 #[cfg(target_os = "linux")]

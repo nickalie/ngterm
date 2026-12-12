@@ -25,16 +25,16 @@ use ngterm_core::paths::Env;
 #[cfg(target_os = "linux")]
 pub mod gapplication;
 #[cfg(target_os = "linux")]
-pub use gapplication::{Primary, Remote, register};
+pub use gapplication::{Primary, Remote, register, release};
 #[cfg(windows)]
 pub mod windows;
 #[cfg(windows)]
-pub use self::windows::{Primary, Remote, register};
+pub use self::windows::{Primary, Remote, register, release};
 
 #[cfg(target_os = "macos")]
 mod macos;
 #[cfg(target_os = "macos")]
-pub use macos::{Primary, Remote, register};
+pub use macos::{Primary, Remote, register, release};
 
 /// The application id this build registers.
 pub const DEFAULT_APP_ID: &str = "com.nickalie.ngterm";

@@ -65,6 +65,12 @@ pub struct Primary {
     _serving: thread::JoinHandle<()>,
 }
 
+/// Nothing to give up before the process ends: Windows has no fork, and the pipe's handle is not inheritable, so no
+/// child holds the pipe once the process is gone.
+pub fn release(primary: Primary) {
+    drop(primary);
+}
+
 /// Registers `app_id` over `state_dir`: the primary when this launch creates the instance pipe, else the
 /// [`Remote`] that holds it.
 ///

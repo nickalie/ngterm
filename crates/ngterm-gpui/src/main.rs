@@ -62,9 +62,9 @@ fn main() -> ExitCode {
     launch_trace::mark(Stage::InitEntry, "");
     let app_id = instance::app_id(&ProcessEnv);
     let (requests, received) = async_channel::unbounded();
-    // kept for the whole run: dropping it gives the name up
+    // kept for the whole run, then given up by `exit_now`
     // the state directory names the instance on Windows; only its path is computed here, nothing in it is read
-    let _bus = match instance::register(&app_id, &paths::state_dir(&ProcessEnv), requests) {
+    let bus = match instance::register(&app_id, &paths::state_dir(&ProcessEnv), requests) {
         Ok(Registration::Primary(connection)) => {
             tracing::info!(app_id, "instance: primary");
             Some(connection)
@@ -102,7 +102,7 @@ fn main() -> ExitCode {
         activation,
         link,
     });
-    exit_now(status, state_lock)
+    exit_now(status, state_lock, bus)
 }
 
 /// Revisit old runtimes after their workers exit, without waiting for another instance's installer at startup.
@@ -198,15 +198,20 @@ fn forward(remote: &instance::Remote, activation: &Activation, link: Option<&str
 /// after the Wayland connection is gone and crashes every exit with SIGSEGV (`docs/spikes/20261014-wpe-dmabuf.md`,
 /// quirk 12; `docs/upstream-issues/gpui-wgpu-gles-exit-segfault.md`). Everything that must outlive the process is
 /// written by then: the quit save, the socket removed, the log written unbuffered. The state directory lock is
-/// unlocked last, since a child that still holds its descriptor would keep the next instance out. Windows ends it the
-/// same way (`TerminateProcess` of itself: no DLL detach, no TLS callbacks), so the threads still waiting in a quit
-/// handler (`signals.rs`) end with it. An instrumented build writes its coverage profile first (`ngterm_app::coverage`).
-fn exit_now(status: i32, state_lock: StateDirectoryLock) -> ! {
+/// unlocked and the instance registration given up last ([`instance::release`]): a child between its fork and its
+/// exec holds a copy of their descriptors, which would keep the next instance out or make it forward to this gone
+/// process. Windows ends it the same way (`TerminateProcess` of itself: no DLL detach, no TLS callbacks), so the
+/// threads still waiting in a quit handler (`signals.rs`) end with it. An instrumented build writes its coverage
+/// profile first (`ngterm_app::coverage`).
+fn exit_now(status: i32, state_lock: StateDirectoryLock, primary: Option<instance::Primary>) -> ! {
     let _ = std::io::stdout().flush();
     let _ = std::io::stderr().flush();
     // an instrumented build's coverage profile, which the skipped exit handlers would have written
     ngterm_app::coverage::write_profile();
     drop(state_lock);
+    if let Some(primary) = primary {
+        instance::release(primary);
+    }
     #[cfg(unix)]
     // SAFETY: `_exit` only ends the process; nothing of this process runs after it, so no invariant can break.
     unsafe {
