@@ -32,7 +32,7 @@ pub trait NativeView {
     fn focus_parent(&self);
     /// Moves the web view into window `parent` (its session went to another window).
     fn reparent(&self, parent: isize);
-    /// Posts `json` to the page as a web message.
+    /// Posts `json` to ngterm's scripts in the page (`bridge`).
     fn post_json(&self, json: &str);
     /// Gives the page back a key its script stopped and the keymap did not take: `events` are its
     /// `Input.dispatchKeyEvent` calls, in order (`bridge::redelivery`).

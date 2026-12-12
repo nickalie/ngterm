@@ -1,6 +1,7 @@
 //! ngterm's ordinary control scripts in a `WebView2` page and what they post back. Its document-created-script API
-//! has no named worlds or reply-capable message handlers (`WebKit`'s `messageHandlers`), so the bridge runs in the page's own world from one
-//! closure that holds what the page must not reach:
+//! has no named worlds or reply-capable message handlers (`WebKit`'s `messageHandlers`), so on a page that runs its
+//! JavaScript the bridge runs in the page's own world from one closure that holds what the page must not reach (a page
+//! with its JavaScript off: below):
 //!
 //! - separate random credentials for posts and replies. Page-world replies may be observable by page code on
 //!   `WebView2`, so a reply never discloses the credential used for input reports. This is defence in depth in the
@@ -25,18 +26,20 @@
 //!   but no longer than a short limit (`close_after_load`).
 //!
 //! With the page's JavaScript off (`IsScriptEnabled`), `WebView2` runs no document-created script in the page's world
-//! either, so these scripts run in CDP's named world [`INPUT_WORLD`] (`native`) and nothing of the page's runs: they post
-//! through CDP's binding [`INPUT_BINDING`] and hear the host through [`INPUT_RECEIVE`] there. The page cannot reach
-//! that world.
-//! The guard script ([`GUARD_SCRIPT`]), in every frame, keeps a page from what the WPE host refuses natively: file
-//! choosers and the File System Access pickers, and files pasted onto a page (dropped ones are refused natively,
-//! `native.rs`). `WebView2` offers no native refusal of a file chooser: no event before one opens (webview2-com
+//! either, so these scripts run in CDP's named world [`INPUT_WORLD`] (`native`) and nothing of the page's runs: they
+//! post through CDP's binding [`INPUT_BINDING`] and hear the host through [`INPUT_RECEIVE`] there, not as web
+//! messages. The page cannot reach that world. The theme runs in a named world of its own there ([`THEME_WORLD`]).
+//! The guard script ([`GUARD_SCRIPT`]), in each frame it runs in, keeps a page from what the WPE host refuses
+//! natively: file choosers and the File System Access pickers, and files pasted onto a page (dropped ones are refused
+//! natively, `native.rs`). `WebView2` offers no native refusal of a file chooser: no event before one opens (webview2-com
 //! 0.39.1's API has `SaveAsUIShowing`, the page's own Save As, and `PermissionRequested`'s `FILE_READ_WRITE`, which
 //! comes after a File System Access picker, not before), and no setting that turns them off. On a page that runs its
 //! JavaScript, the guard runs in the page world to replace the APIs authored code calls. On a page with its JavaScript
-//! off, no authored code calls them, and its listeners in [`INPUT_WORLD`] see the same events. Markdown and text pages
+//! off, no authored code calls them, and its listeners in [`INPUT_WORLD`] see the same events, but only in the frames
+//! of the top document's process: CDP adds a new-document script on the web view's own target alone, and an
+//! out-of-process (cross-site) iframe is a target of its own, which gets no guard. Markdown and text pages
 //! also use the separate CDP named-world renderer (`native::add_world_script`), with no bridge.
-//! The guard is defence in depth in the page's own world, not a boundary: it takes what it calls before any page
+//! The guard is defence in depth, not a boundary: it takes what it calls before any page
 //! script runs, but a page can still open a chooser through a realm it did not run in (a same-origin frame
 //! `WebView2` injects no script into, such as a fresh `about:blank` one, whose own `HTMLElement.prototype.click`
 //! clicks a detached file input), and a user's click on a file input inside a closed shadow root escapes it when the
@@ -61,6 +64,9 @@ pub const INPUT_BINDING: &str = "ngtermInputBinding";
 /// The function in [`INPUT_WORLD`] that hands the host's message to the scripts' `message` listeners.
 #[cfg(not(target_os = "macos"))]
 pub const INPUT_RECEIVE: &str = "ngtermInputReceive";
+/// The named world the theme runs in on a `WebView2` page with its JavaScript off (upstream's `themeWorld`).
+#[cfg(not(target_os = "macos"))]
+pub const THEME_WORLD: &str = "ngterm-theme";
 
 /// The script that reports the user's input and, on a themed page, carries the bridge (module docs), for the top
 /// frame only; `nonce` holds the page's independent post and reply credentials.
@@ -198,7 +204,8 @@ fn transport(javascript: bool) -> String {
 }
 
 /// The transport in [`INPUT_WORLD`]: posts go through [`INPUT_BINDING`], and [`INPUT_RECEIVE`] hands the host's
-/// messages to the listeners as `WebView2`'s web messages would.
+/// messages to the listeners as `WebView2`'s web messages would. The empty post names the world's context, again when
+/// the back/forward cache restores the document, as no new-document script runs then.
 #[cfg(not(target_os = "macos"))]
 fn isolated_transport() -> String {
     format!(
@@ -208,7 +215,8 @@ fn isolated_transport() -> String {
   const listeners = [];
   const listen = (kind, callback) => {{ listeners.push(callback); }};
   globalThis.{INPUT_RECEIVE} = (data) => {{ for (const callback of listeners) callback({{data}}); }};
-  nativePost('');"
+  nativePost('');
+  window.addEventListener('pageshow', (event) => {{ if (event.persisted) nativePost(''); }}, true);"
     )
 }
 
@@ -642,6 +650,10 @@ mod tests {
             let isolated = page_script(&nonce(), themed, false);
             assert!(isolated.contains(&format!("const nativePost = {INPUT_BINDING};")));
             assert!(isolated.contains(&format!("globalThis.{INPUT_RECEIVE} = ")));
+            assert!(
+                isolated.contains("if (event.persisted) nativePost('')"),
+                "a restored document names its context"
+            );
             assert!(!isolated.contains("chrome.webview"));
             let scripted = page_script(&nonce(), themed, true);
             assert!(scripted.contains("window.chrome.webview") && !scripted.contains(INPUT_BINDING));

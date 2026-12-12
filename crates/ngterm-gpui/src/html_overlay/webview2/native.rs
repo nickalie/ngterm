@@ -118,7 +118,8 @@ pub enum Report {
         uri: String,
         user: bool,
     },
-    /// A web message the page posted.
+    /// A message ngterm's page script posted: a web message, or on a page with its JavaScript off a call of its
+    /// world's binding.
     Message(String),
     /// The web view took or lost the keyboard.
     Focus(bool),
@@ -183,8 +184,9 @@ pub struct Spec {
     pub zoom: f64,
     pub bounds: Option<Bounds>,
     pub visible: bool,
-    /// The scripts in load order: the theme first (replaced by [`Native::set_theme`]), then the rest. `None` for a
-    /// page that wears no theme (an image): `WebView2` refuses an empty script with `E_INVALIDARG`.
+    /// The theme script, replaced by [`Native::set_theme`], added before the rest; in a world of its own on a page with
+    /// its JavaScript off (`bridge`). `None` for a page that wears no theme (an image): `WebView2` refuses an empty
+    /// script with `E_INVALIDARG`.
     pub theme: Option<String>,
     pub scripts: Vec<String>,
     /// App-owned document renderer, installed in its own content world with authored scripts still disabled.
@@ -216,11 +218,19 @@ impl HasWindowHandle for Parent {
     }
 }
 
+/// The theme script `WebView2` holds for later documents, as it is removed.
+enum Theme {
+    /// `AddScriptToExecuteOnDocumentCreated`'s id, on a page that runs its JavaScript.
+    Document(String),
+    /// CDP's script identifier in [`bridge::THEME_WORLD`], on a page with its JavaScript off (`bridge`).
+    World(String),
+}
+
 /// A page's web view.
 pub struct Native {
     view: WebView,
-    /// The theme script's id once `WebView2` added it.
-    theme: Rc<RefCell<Option<String>>>,
+    /// The theme script once `WebView2` added it.
+    theme: Rc<RefCell<Option<Theme>>>,
     /// The renderer's execution context, from its binding's last report: where a call into its world runs.
     renderer: Rc<Cell<Option<i64>>>,
     /// On a page with its JavaScript off, the context of ngterm's scripts in [`bridge::INPUT_WORLD`], from their
@@ -260,7 +270,12 @@ impl Native {
         wire_keys(&native.view.controller(), &spec.take_key, &spec.post).map_err(|err| err.to_string())?;
         // each script is in place before the first load starts: `WebView2` adds them asynchronously
         if let Some(theme) = &spec.theme {
-            let theme = native.add_script_now(theme)?;
+            let theme = if native.input.is_some() {
+                let added = native.add_world_script(theme, bridge::THEME_WORLD);
+                Theme::World(added.map_err(|error| format!("a page's script was not added: {error}"))?)
+            } else {
+                Theme::Document(native.add_script_now(theme)?)
+            };
             native.theme.replace(Some(theme));
         }
         if let Some(input) = &native.input {
@@ -287,13 +302,13 @@ impl Native {
     }
 
     /// Adds `script` for later documents in CDP's named world `world`, which isolates it from the document's global
-    /// objects and runs it with authored JavaScript off too. Registration finishes before any document load. The page
-    /// domain is enabled first: without it the renderer side keeps the script but never runs it, so no world is
-    /// created.
-    fn add_world_script(&self, script: &str, world: &str) -> Result<(), String> {
+    /// objects and runs it with authored JavaScript off too; its identifier. Registration finishes before any document
+    /// load. The page domain is enabled first: without it the renderer side keeps the script but never runs it, so no
+    /// world is created.
+    fn add_world_script(&self, script: &str, world: &str) -> Result<String, String> {
         self.devtools_now("Page.enable", &serde_json::json!({}))?;
         let parameters = serde_json::json!({ "source": script, "worldName": world });
-        self.devtools_now("Page.addScriptToEvaluateOnNewDocument", &parameters)
+        script_identifier(self.devtools_now("Page.addScriptToEvaluateOnNewDocument", &parameters))
     }
 
     /// The posts of ngterm's scripts in [`bridge::INPUT_WORLD`] on a page with its JavaScript off, which `WebView2`
@@ -315,18 +330,46 @@ impl Native {
         .map_err(|error| format!("the page's input channel was not added: {error}"))
     }
 
-    /// Runs CDP's `method` with `parameters` and waits until `WebView2` did (pumping the window's messages).
-    fn devtools_now(&self, method: &str, parameters: &serde_json::Value) -> Result<(), String> {
+    /// Runs CDP's `method` with `parameters` and waits until `WebView2` did (pumping the window's messages); its result
+    /// as JSON.
+    fn devtools_now(&self, method: &str, parameters: &serde_json::Value) -> Result<String, String> {
         let webview = self.webview();
         let (method, parameters) = (HSTRING::from(method), HSTRING::from(parameters.to_string()));
+        let answer = Rc::new(RefCell::new(String::new()));
+        let answered = Rc::clone(&answer);
         CallDevToolsProtocolMethodCompletedHandler::wait_for_async_operation(
             Box::new(move |handler| {
                 // SAFETY: the web view's COM object is called on its owning thread.
                 unsafe { webview.CallDevToolsProtocolMethod(&method, &parameters, &handler) }.map_err(Into::into)
             }),
-            Box::new(|result, _| result),
+            Box::new(move |result, json| {
+                answered.replace(json);
+                result
+            }),
         )
-        .map_err(|error| error.to_string())
+        .map_err(|error| error.to_string())?;
+        Ok(answer.take())
+    }
+
+    /// Starts CDP's `method` with `parameters`; `done` gets its result as JSON once `WebView2` ran it.
+    fn devtools(
+        &self,
+        method: &str,
+        parameters: &serde_json::Value,
+        done: impl FnOnce(Result<String, String>) + 'static,
+    ) {
+        let handler = CallDevToolsProtocolMethodCompletedHandler::create(Box::new(move |result, json| {
+            done(result.map(|()| json).map_err(|error| error.to_string()));
+            Ok(())
+        }));
+        let webview = self.webview();
+        // SAFETY: a COM call on the web view's own thread; the handler answers once.
+        let called = unsafe {
+            webview.CallDevToolsProtocolMethod(&HSTRING::from(method), &HSTRING::from(parameters.to_string()), &handler)
+        };
+        if let Err(err) = called {
+            tracing::debug!(%err, method, "a DevTools call did not start");
+        }
     }
 
     /// The renderer's reports and the app's calls into its world (`text_page`): `WebView2` has no message handler in a
@@ -403,11 +446,11 @@ impl Native {
 
     /// Adds `script` for later documents; once `WebView2` did, its id goes to `id` and the page is told
     /// ([`Report::ThemeInstalled`]).
-    fn add_script(&self, script: &str, id: Rc<RefCell<Option<String>>>) {
+    fn add_script(&self, script: &str, id: Rc<RefCell<Option<Theme>>>) {
         let post = Rc::clone(&self.post);
         let handler = AddScriptToExecuteOnDocumentCreatedCompletedHandler::create(Box::new(move |result, added| {
             if result.is_ok() {
-                id.replace(Some(added));
+                id.replace(Some(Theme::Document(added)));
             }
             post(Report::ThemeInstalled);
             Ok(())
@@ -440,34 +483,40 @@ impl NativeView for Native {
             "returnByValue": true,
             "awaitPromise": true,
         });
-        let handler = CallDevToolsProtocolMethodCompletedHandler::create(Box::new(move |result, json| {
-            let _ = sender.try_send(evaluation(result.map(|()| json).map_err(|error| error.to_string())));
-            Ok(())
-        }));
-        let webview = self.webview();
-        // SAFETY: a COM call on the web view's own thread; the handler answers once.
-        let called = unsafe {
-            webview.CallDevToolsProtocolMethod(
-                &HSTRING::from("Runtime.evaluate"),
-                &HSTRING::from(parameters.to_string()),
-                &handler,
-            )
-        };
-        if let Err(err) = called {
-            tracing::debug!(%err, "a call into the renderer did not start");
-        }
+        self.devtools("Runtime.evaluate", &parameters, move |result| {
+            let _ = sender.try_send(evaluation(result));
+        });
         answer
     }
 
     /// Replaces the theme script, which later documents run (the WPE host's `set_scripts`); the page hears once it is
     /// in place ([`Report::ThemeInstalled`]).
     fn set_theme(&self, script: &str) {
-        if let Some(old) = self.theme.take() {
-            let webview = self.webview();
-            // SAFETY: a COM call on the web view's own thread.
-            let _ = unsafe { webview.RemoveScriptToExecuteOnDocumentCreated(&HSTRING::from(old)) };
+        match self.theme.take() {
+            Some(Theme::Document(old)) => {
+                let webview = self.webview();
+                // SAFETY: a COM call on the web view's own thread.
+                let _ = unsafe { webview.RemoveScriptToExecuteOnDocumentCreated(&HSTRING::from(old)) };
+            }
+            Some(Theme::World(old)) => {
+                let parameters = serde_json::json!({ "identifier": old });
+                self.devtools("Page.removeScriptToEvaluateOnNewDocument", &parameters, drop);
+            }
+            None => {}
         }
-        self.add_script(script, Rc::clone(&self.theme));
+        if self.input.is_none() {
+            self.add_script(script, Rc::clone(&self.theme));
+            return;
+        }
+        let (post, theme) = (Rc::clone(&self.post), Rc::clone(&self.theme));
+        let parameters = serde_json::json!({ "source": script, "worldName": bridge::THEME_WORLD });
+        // CDP runs its calls in order: the old theme is gone before this one is in place
+        self.devtools("Page.addScriptToEvaluateOnNewDocument", &parameters, move |added| {
+            if let Ok(id) = script_identifier(added) {
+                theme.replace(Some(Theme::World(id)));
+            }
+            post(Report::ThemeInstalled);
+        });
     }
 
     /// Loads `address`, as the web view spells it.
@@ -523,7 +572,6 @@ impl NativeView for Native {
     /// Posts `json` to the page as a web message, or on a page with its JavaScript off hands it to ngterm's scripts in
     /// their world ([`bridge::INPUT_RECEIVE`]); before their first post there is no context to hand it to.
     fn post_json(&self, json: &str) {
-        let webview = self.webview();
         if let Some(input) = &self.input {
             let Some(context) = input.get() else {
                 tracing::debug!("a page's message came before its scripts ran");
@@ -533,25 +581,14 @@ impl NativeView for Native {
                 "expression": format!("{}({json})", bridge::INPUT_RECEIVE),
                 "contextId": context,
             });
-            let handler = CallDevToolsProtocolMethodCompletedHandler::create(Box::new(|result, _| {
+            self.devtools("Runtime.evaluate", &parameters, |result| {
                 if let Err(err) = result {
                     tracing::debug!(%err, "a page's message was not delivered");
                 }
-                Ok(())
-            }));
-            // SAFETY: a COM call on the web view's own thread; the handler answers once.
-            let called = unsafe {
-                webview.CallDevToolsProtocolMethod(
-                    &HSTRING::from("Runtime.evaluate"),
-                    &HSTRING::from(parameters.to_string()),
-                    &handler,
-                )
-            };
-            if let Err(err) = called {
-                tracing::debug!(%err, "a page's message was not delivered");
-            }
+            });
             return;
         }
+        let webview = self.webview();
         // SAFETY: a COM call on the web view's own thread.
         let posted = unsafe { webview.PostWebMessageAsJson(&HSTRING::from(json)) };
         if let Err(err) = posted {
@@ -666,6 +703,15 @@ fn string(read: impl FnOnce(*mut PWSTR) -> ComResult<()>) -> ComResult<String> {
     let mut value = PWSTR::null();
     read(&raw mut value)?;
     Ok(take_pwstr(value))
+}
+
+/// The identifier of a script `Page.addScriptToEvaluateOnNewDocument` added, from its `answer`.
+fn script_identifier(answer: Result<String, String>) -> Result<String, String> {
+    let answer = answer?;
+    serde_json::from_str::<serde_json::Value>(&answer)
+        .ok()
+        .and_then(|value| value["identifier"].as_str().map(str::to_owned))
+        .ok_or_else(|| format!("no script identifier in {answer}"))
 }
 
 /// A `Runtime.bindingCalled` event of the binding `name`: its context and its payload.

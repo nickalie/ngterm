@@ -30,6 +30,12 @@ fn malformed_renderer_reports_and_exceptions_have_useful_answers() {
         "another binding's call"
     );
     assert_eq!(binding_called(input, bridge::INPUT_BINDING), Some((4, "body".into())));
+    assert_eq!(script_identifier(Ok(r#"{"identifier":"3"}"#.into())), Ok("3".into()));
+    assert_eq!(script_identifier(Err("gone".into())), Err("gone".into()));
+    assert_eq!(
+        script_identifier(Ok("{}".into())),
+        Err("no script identifier in {}".into())
+    );
     assert!(evaluation(Ok("not json".into())).is_err());
     assert_eq!(
         evaluation(Ok(r#"{"exceptionDetails":{"text":"bad expression"}}"#.into())),
@@ -663,22 +669,28 @@ fn script_stops_a_live_sequences_keys(parent: isize, environment: &ICoreWebView2
 }
 
 /// A real click on a page reaches the host as the page script's input report, on a page that runs its own scripts
-/// and on one that does not (a page opened without `--js`). On the latter the host's word reaches the script too: a
-/// live sequence's key is stopped and reported.
+/// and on one that does not (a page opened without `--js`), and each wears its theme. On the latter the host's word
+/// reaches the script too: a live sequence's key is stopped and reported. Both hold again for a later document, which
+/// wears the replaced theme alone.
 fn the_script_reports_a_click_with_or_without_javascript(
     parent: isize,
     environment: &ICoreWebView2Environment,
     dir: &Path,
 ) {
-    use super::super::bridge::{self, Message, StoppedKey};
+    use super::super::bridge;
 
+    let theme = |name: &str| {
+        bridge::theme_script(&format!(
+            "const root = document.documentElement; root.dataset.theme = (root.dataset.theme || '') + '{name}';"
+        ))
+    };
     for javascript in [true, false] {
         let reports = Rc::new(RefCell::new(Vec::new()));
         let mut spec = spec(parent, &dir.join(format!("click-{javascript}")), &reports);
         spec.store.environment = Some(environment.clone());
         spec.store.profile = format!("click-{javascript}");
         spec.javascript = javascript;
-        spec.theme = None;
+        spec.theme = Some(theme("first"));
         spec.scripts = vec![
             bridge::GUARD_SCRIPT.to_owned(),
             bridge::page_script(KEYS_NONCE, false, javascript),
@@ -688,60 +700,92 @@ fn the_script_reports_a_click_with_or_without_javascript(
         spec.block_network = false;
         spec.visible = true;
         let native = Native::create(&spec).unwrap();
-        spec.text
-            .as_ref()
-            .unwrap()
-            .lock()
-            .unwrap()
-            .replace("<!doctype html><body style='height:100vh'><input autofocus></body>".into());
-        native.load_url(&scheme::text_address(uuid::Uuid::new_v4()));
-        take_report(&reports, |r| matches!(r, Report::Completed { success: true, .. }));
-        for kind in ["mousePressed", "mouseReleased"] {
-            native
-                .devtools_now(
-                    "Input.dispatchMouseEvent",
-                    &serde_json::json!({"type": kind, "x": 20, "y": 150, "button": "left", "clickCount": 1}),
-                )
-                .unwrap();
+        for document in ["first", "second"] {
+            if document == "second" {
+                native.set_theme(&theme("second"));
+                take_report(&reports, |r| matches!(r, Report::ThemeInstalled));
+            }
+            spec.text
+                .as_ref()
+                .unwrap()
+                .lock()
+                .unwrap()
+                .replace("<!doctype html><body style='height:100vh'><input autofocus></body>".into());
+            native.load_url(&scheme::text_address(uuid::Uuid::new_v4()));
+            take_report(&reports, |r| matches!(r, Report::Completed { success: true, .. }));
+            a_click_reports_through_the_script(&native, &reports);
+            let context = native.input.as_ref().and_then(|input| input.get());
+            let mut read =
+                serde_json::json!({"expression": "document.documentElement.dataset.theme", "returnByValue": true});
+            if let Some(context) = context {
+                read["contextId"] = context.into();
+            }
+            let answer = native.devtools_now("Runtime.evaluate", &read).unwrap();
+            assert_eq!(
+                serde_json::from_str::<serde_json::Value>(&answer).unwrap()["result"]["value"],
+                document,
+                "the theme of the {document} document, javascript={javascript}"
+            );
+            if let Some(context) = context {
+                the_host_reaches_the_script(&native, &reports, context);
+            }
         }
-        take_report(&reports, |r| {
-            matches!(r, Report::Message(raw)
-                if matches!(bridge::parse(raw, KEYS_NONCE), Some(Message::Input { click: true, .. })))
-        });
-        if javascript {
-            continue;
-        }
-        native
-            .devtools_now(
-                "Emulation.setFocusEmulationEnabled",
-                &serde_json::json!({"enabled": true}),
-            )
-            .unwrap();
-        native.post_json(&bridge::live_keys(KEYS_NONCE, &[0x47], 60_000, None));
-        let context = native.input.as_ref().and_then(|input| input.get()).unwrap();
-        // the host's word runs before this later call into the same context answers
-        native
-            .devtools_now(
-                "Runtime.evaluate",
-                &serde_json::json!({"expression": "0", "contextId": context}),
-            )
-            .unwrap();
-        let key = StoppedKey {
-            virtual_key: 0x47,
-            shift: false,
-            repeat: false,
-            key: "g".to_owned(),
-            code: "KeyG".to_owned(),
-            at: 0,
-        };
-        for event in bridge::redelivery(&key) {
-            cdp_key(&native, &event);
-        }
-        take_report(&reports, |r| {
-            matches!(r, Report::Message(raw)
-                if matches!(bridge::parse(raw, KEYS_NONCE), Some(Message::Key(key)) if key.virtual_key == 0x47))
-        });
     }
+}
+
+#[track_caller]
+fn a_click_reports_through_the_script(native: &Native, reports: &Rc<RefCell<Vec<Report>>>) {
+    use super::super::bridge::{self, Message};
+
+    for kind in ["mousePressed", "mouseReleased"] {
+        native
+            .devtools_now(
+                "Input.dispatchMouseEvent",
+                &serde_json::json!({"type": kind, "x": 20, "y": 150, "button": "left", "clickCount": 1}),
+            )
+            .unwrap();
+    }
+    take_report(reports, |r| {
+        matches!(r, Report::Message(raw)
+            if matches!(bridge::parse(raw, KEYS_NONCE), Some(Message::Input { click: true, .. })))
+    });
+}
+
+/// On a page with its JavaScript off the host's word reaches the script in `context`, its document's world: a live
+/// sequence's key is stopped and reported.
+#[track_caller]
+fn the_host_reaches_the_script(native: &Native, reports: &Rc<RefCell<Vec<Report>>>, context: i64) {
+    use super::super::bridge::{self, Message, StoppedKey};
+
+    native
+        .devtools_now(
+            "Emulation.setFocusEmulationEnabled",
+            &serde_json::json!({"enabled": true}),
+        )
+        .unwrap();
+    native.post_json(&bridge::live_keys(KEYS_NONCE, &[0x47], 60_000, None));
+    // the host's word runs before this later call into the same context answers
+    native
+        .devtools_now(
+            "Runtime.evaluate",
+            &serde_json::json!({"expression": "0", "contextId": context}),
+        )
+        .unwrap();
+    let key = StoppedKey {
+        virtual_key: 0x47,
+        shift: false,
+        repeat: false,
+        key: "g".to_owned(),
+        code: "KeyG".to_owned(),
+        at: 0,
+    };
+    for event in bridge::redelivery(&key) {
+        cdp_key(native, &event);
+    }
+    take_report(reports, |r| {
+        matches!(r, Report::Message(raw)
+            if matches!(bridge::parse(raw, KEYS_NONCE), Some(Message::Key(key)) if key.virtual_key == 0x47))
+    });
 }
 
 /// A press and release as trusted CDP input, each finished before it returns: the script's word changes between them.
