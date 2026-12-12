@@ -400,6 +400,7 @@ fn browser_child() {
     consumed_keys_stay_off_a_real_page(parent, &native.environment(), dir.path());
     the_script_reads_what_it_took_before_the_page_ran(parent, &native.environment(), dir.path());
     the_script_reports_a_click_with_or_without_javascript(parent, &native.environment(), dir.path());
+    a_file_page_wears_the_terminal_theme_with_or_without_javascript(parent, &native.environment(), dir.path());
     invalid_specifications(parent, &native.environment(), dir.path());
     let mut browser_pid = 0;
     // SAFETY: reading the live web view's browser pid on its owning thread.
@@ -773,6 +774,71 @@ fn the_script_reports_a_click_with_or_without_javascript(
             if let Some(context) = context {
                 the_host_reaches_the_script(&native, &reports, context);
             }
+        }
+    }
+}
+
+/// A file page wears the terminal theme's variables and look with its JavaScript on and off (a page opened without
+/// `--js`), as on Linux and macOS; a theme change reaches the open page at its rebuild.
+fn a_file_page_wears_the_terminal_theme_with_or_without_javascript(
+    parent: isize,
+    environment: &ICoreWebView2Environment,
+    dir: &Path,
+) {
+    use ngterm_core::html::HtmlOverlayTheme;
+
+    use super::super::bridge;
+
+    let dark = HtmlOverlayTheme::new("#102030", "#e0e0e0", true, &[]);
+    let light = HtmlOverlayTheme::new("#fafafa", "#202020", false, &[]);
+    for javascript in [true, false] {
+        let reports = Rc::new(RefCell::new(Vec::new()));
+        let mut spec = spec(parent, &dir.join(format!("theme-{javascript}")), &reports);
+        spec.store.environment = Some(environment.clone());
+        spec.store.profile = format!("theme-{javascript}");
+        spec.javascript = javascript;
+        spec.theme = Some(bridge::theme_script(&dark.script(true)));
+        spec.scripts = vec![bridge::page_script(KEYS_NONCE, false, javascript)];
+        spec.trusted_document_script = None;
+        spec.text_channel = false;
+        spec.block_network = false;
+        let native = Native::create(&spec).unwrap();
+        let mut context = None;
+        for theme in [&dark, &light] {
+            if theme == &light {
+                native.set_theme(&bridge::theme_script(&light.script(true)));
+                take_report(&reports, |r| matches!(r, Report::ThemeInstalled));
+            }
+            spec.text
+                .as_ref()
+                .unwrap()
+                .lock()
+                .unwrap()
+                .replace("<!doctype html><p>themed".into());
+            native.load_url(&scheme::text_address(uuid::Uuid::new_v4()));
+            take_report(&reports, |r| matches!(r, Report::Completed { success: true, .. }));
+            let mut read = serde_json::json!({
+                "expression": "(style => ['--ngterm-background', '--ngterm-foreground', 'color-scheme', 'color'] \
+                    .map(name => style.getPropertyValue(name).trim()).join(' '))\
+                    (getComputedStyle(document.documentElement))",
+                "returnByValue": true,
+            });
+            if let Some(input) = &native.input {
+                pump_until(|| input.get().is_some() && input.get() != context);
+                context = input.get();
+                read["contextId"] = context.into();
+            }
+            let answer = native.devtools_now("Runtime.evaluate", &read).unwrap();
+            let (scheme, color) = if theme.dark {
+                ("dark", "rgb(224, 224, 224)")
+            } else {
+                ("light", "rgb(32, 32, 32)")
+            };
+            assert_eq!(
+                serde_json::from_str::<serde_json::Value>(&answer).unwrap()["result"]["value"],
+                format!("{} {} {scheme} {color}", theme.background, theme.foreground),
+                "the {scheme} theme of a file page, javascript={javascript}"
+            );
         }
     }
 }
