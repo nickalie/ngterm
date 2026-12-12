@@ -87,10 +87,10 @@ class PaneLinkDroppedE2eTest {
         /** Past the time the phone takes to show that the script is armed. */
         const val CUT_DELAY_S = 3
 
-        /** Long enough that the refused reconnects' waits (1, 2, 4, 8 s) grow to 16 s. */
-        const val CUT_FOR_S = 20
+        /** Long enough that the refused reconnects' waits (1, 2, 4, 8, 16 s) grow to 30 s. */
+        const val CUT_FOR_S = 40
 
-        /** Well inside the 16 s the app's own next retry waits. */
-        const val RETRY_NOW_WAIT_MS = 8_000L
+        /** Well inside the about 20 s left of the app's own 30 s wait when the test taps. */
+        const val RETRY_NOW_WAIT_MS = 12_000L
     }
 }
