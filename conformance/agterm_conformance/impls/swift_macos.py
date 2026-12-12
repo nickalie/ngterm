@@ -232,6 +232,7 @@ UPSTREAM = Vocabulary(
     # zmx's daemons and the macOS session host
     daemon_names=frozenset({ZMX, SESSION_HOST}),
     hosts=hosts_session_directory,
+    client_exit_status=False,
 )
 
 

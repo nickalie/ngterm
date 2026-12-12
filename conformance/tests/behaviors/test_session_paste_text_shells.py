@@ -50,8 +50,10 @@ def test_a_multi_line_paste_lands_at_the_shell_prompt_and_runs_only_on_enter(lau
         (ctl.instance.home / name).write_text(text)
     sid = assert_ok(ctl.request("session.new"))["id"]
     ctl.wait_mounted(sid, "left")
-    # the quotes split the marker in the typed line, so only the shell's output matches it
-    assert_ok(ctl.request("session.type", sid, text="echo SHELL''READY\n"))
+    # the quotes split the marker in the typed line, so only the shell's output matches it; bash and zsh also get the
+    # prompt here, since on macOS the pane's `login` sets HOME to the account's own and they read no file above
+    prompt = "" if shell == "fish" else f"PS1='{PROMPT}'; "
+    assert_ok(ctl.request("session.type", sid, text=f"{prompt}echo SHELL''READY\n"))
     ctl.wait_text(sid, rf"(?m)^SHELLREADY\s*\n{re.escape(PROMPT.strip())}", timeout=SHELL_START)
     ran = ctl.instance.root / f"pasted-line-ran-{shell}"
     pasted = f"echo first > {ran}\necho SECOND''LINE"

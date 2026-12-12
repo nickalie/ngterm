@@ -6,6 +6,7 @@ from __future__ import annotations
 import os
 import subprocess
 import sys
+from dataclasses import dataclass
 from pathlib import Path
 
 LINUX = sys.platform.startswith("linux")
@@ -37,3 +38,44 @@ def parent(pid: int) -> int:
         return int(listed.stdout)
     with open(f"/proc/{pid}/stat") as stat:
         return int(stat.read().rsplit(")", 1)[1].split()[1])
+
+
+@dataclass(frozen=True)
+class Process:
+    """One row of the process table: its parent, whether it has a controlling terminal, and its argv (on macOS the
+    command line split at spaces)."""
+
+    pid: int
+    parent: int
+    terminal: bool
+    argv: tuple[str, ...]
+
+
+def table() -> list[Process]:
+    """Every running process this user can read."""
+    if not LINUX:
+        # -ww: without it ps cuts the command line at $COLUMNS
+        listed = subprocess.run(
+            ["ps", "-A", "-ww", "-o", "pid=,ppid=,tty=,args="], capture_output=True, text=True, check=True
+        )
+        rows = []
+        for line in listed.stdout.splitlines():
+            fields = line.split(None, 3)
+            if len(fields) < 3:
+                continue
+            command = fields[3].split() if len(fields) == 4 else []
+            rows.append(Process(int(fields[0]), int(fields[1]), fields[2] not in ("?", "??", "-"), tuple(command)))
+        return rows
+    rows = []
+    for entry in os.listdir("/proc"):
+        if not entry.isdigit():
+            continue
+        try:
+            with open(f"/proc/{entry}/stat") as stat:
+                fields = stat.read().rsplit(")", 1)[1].split()
+            argv = Path(f"/proc/{entry}/cmdline").read_bytes().split(b"\0")
+        except OSError:
+            continue
+        command = tuple(word.decode(errors="replace") for word in argv if word)
+        rows.append(Process(int(entry), int(fields[1]), int(fields[4]) != 0, command))
+    return rows

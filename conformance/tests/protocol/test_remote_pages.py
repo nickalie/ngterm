@@ -361,6 +361,27 @@ def _replica(viewer, local, expected):
     return page
 
 
+def _close_presenter(origin, viewer, sid, rows, adapter):
+    """The presenter closes its row of `sid` and the origin's own pane leads again. Under `pages-survive` the page it
+    showed waits on the origin, parked, for the next presenter. Upstream's presenter closes its replica with the row
+    (`replicaPageReleased` sends `page.closed` whatever closed it), so the origin ends the page, or takes it home when
+    the stream's end overtakes that close: no presenter is offered it again."""
+    assert_ok(viewer.request("session.close", rows.pop()))
+
+    def waits(tree):
+        session = find_session(tree, sid)
+        (left,) = [surface for surface in session["surfaces"] if surface["kind"] == "left"]
+        if left.get("lead") != "leader":
+            return False
+        if not adapter.has("pages-survive"):
+            return True
+        pages = session.get("htmlOverlays") or []
+        return len(pages) == 1 and pages[0].get("parked") is True
+
+    waits.__qualname__ = f"the origin's pane of {sid} leads again"
+    origin.wait_tree(waits)
+
+
 def _until_loaded(ctl, cmd, sid, **args):
     """A step goes to the page's renderer, which answers `page not loaded` until it is up."""
     return ctl.wait_response(cmd, sid, lambda response: response.ok or response.error != "page not loaded", **args)
@@ -444,11 +465,12 @@ RECORDS = '{"a":1,"b":[1,2]}\nnot json\n{"c":{}}\n'
 @pytest.mark.requires("live-sessions", reason="the origin's session must be Live to attach from another machine")
 @pytest.mark.covers("session.overlay.expand", "live.attach", "field:tree.session.htmlOverlays")
 def test_an_origins_json_lines_page_expands_on_the_presenter_and_keeps_it_when_offered_again(
-    remote_origin, remote_viewer
+    remote_origin, remote_viewer, adapter
 ):
     """`session.overlay.expand` on the origin lays out the records of the JSON Lines page another machine presents and
     answers with that machine's state. The presenter can expand its replica as a page of its own. The page offered
-    again to the presenter that attaches the session after its last one left keeps its expand (#1028)."""
+    again to the presenter that attaches the session after its last one closed its row keeps its expand (#1028), where a
+    page outlives its presenter (`pages-survive`)."""
     origin = Ctl(remote_origin.instance)
     viewer = remote_viewer
     with _presented(origin, viewer, remote_origin.host) as (sid, rows):
@@ -470,9 +492,11 @@ def test_an_origins_json_lines_page_expands_on_the_presenter_and_keeps_it_when_o
             "text": "expanded",
         }
 
-        assert_ok(viewer.request("session.close", rows.pop()))
-        again = _attach(viewer, remote_origin.host, sid, rows)
-        _replica(viewer, again, {"file": str(records), "expand": True})
+        _close_presenter(origin, viewer, sid, rows, adapter)
+        if adapter.has("pages-survive"):
+            again = _attach(viewer, remote_origin.host, sid, rows)
+            origin.wait_tree(lambda tree: _follows(tree, sid))
+            _replica(viewer, again, {"file": str(records), "expand": True})
 
 
 @pytest.mark.since("0.42.1")
@@ -518,9 +542,12 @@ def test_text_actions_on_a_presenters_replica_answer_as_on_a_page_of_its_own(rem
 @POSIX_SSHD
 @pytest.mark.requires("live-sessions", reason="the origin's session must be Live to attach from another machine")
 @pytest.mark.covers("live.attach", "session.overlay.open", "field:tree.session.htmlOverlays")
-def test_a_log_page_offered_again_to_a_presenter_keeps_its_following_query_and_wrap(remote_origin, remote_viewer):
-    """A log page the origin offers again, to the presenter that attaches the session after its last one left, opens
-    there with the following, the query and the wrap it had (#978)."""
+def test_a_log_page_offered_again_to_a_presenter_keeps_its_following_query_and_wrap(
+    remote_origin, remote_viewer, adapter
+):
+    """A log page the origin offers again, to the presenter that attaches the session after its last one closed its
+    row, opens there with the following, the query and the wrap it had (#978), where a page outlives its presenter
+    (`pages-survive`)."""
     origin = Ctl(remote_origin.instance)
     viewer = remote_viewer
     with _presented(origin, viewer, remote_origin.host) as (sid, rows):
@@ -532,10 +559,12 @@ def test_a_log_page_offered_again_to_a_presenter_keeps_its_following_query_and_w
         assert assert_ok(origin.request("session.overlay.wrap", sid, mode="on")) == {"id": sid, "text": "wrapped"}
         assert_ok(origin.request("session.overlay.search", sid, text="two"))
 
-        assert_ok(viewer.request("session.close", rows.pop()))
-        again = _attach(viewer, remote_origin.host, sid, rows)
-        page = _replica(viewer, again, {"following": False, "wrap": True})
-        assert page["text"]["search"]["query"] == "two", page
+        _close_presenter(origin, viewer, sid, rows, adapter)
+        if adapter.has("pages-survive"):
+            again = _attach(viewer, remote_origin.host, sid, rows)
+            origin.wait_tree(lambda tree: _follows(tree, sid))
+            page = _replica(viewer, again, {"following": False, "wrap": True})
+            assert page["text"]["search"]["query"] == "two", page
 
 
 # -- ported ahead of the level: `session.overlay.expand` below 0.43.0 (ported_ahead)

@@ -112,6 +112,9 @@ class Vocabulary:
     # whether a process's argv hosts the namespace without carrying the directory variable.
     daemon_names: frozenset[str] = frozenset()
     hosts: Callable[[Sequence[str], str], bool] | None = None
+    # Whether a leading client that sees its session end ends with the session's exit status: ngterm-session's attach
+    # does, zmx's attach ends with 0 (its daemon records only `exited`, in `ZMX_EXIT_FILE`).
+    client_exit_status: bool = True
 
     def command(self, live: str) -> str:
         """The wire name of ngterm's `live.<name>`."""

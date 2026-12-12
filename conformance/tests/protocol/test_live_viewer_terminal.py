@@ -19,7 +19,8 @@ from agterm_conformance.wait import wait_until
 FLOOD_BYTES = 3_000_000
 # What the command prints before it waits, which the viewer's snapshot shows once it joined the session.
 READY = "VIEWERREADY"
-# The command's own exit status, which the viewer ends with once it learned the session's exit.
+# The command's own exit status, which a viewer that ends with it (`client_exit_status`) ends with once it learned the
+# session's exit.
 EXIT_CODE = 7
 # The attach's close deadline after the session's end (2 s), with room for the `live.list` polls that see the end.
 LEAVE_WITHIN = 6.0
@@ -46,12 +47,20 @@ def live(adapter):
 
 
 def _daemon(live, sid):
-    """The daemon of `sid`'s left pane once the pane runs in it."""
+    """The daemon of `sid`'s left pane once the pane runs in it: a row listed before the daemon runs is `absent`, and
+    an attach then creates a session of that name."""
     wait_until(lambda: find_session(live.tree(), sid).get(live.vocabulary.backed_key) is True)
 
     def found():
         rows = assert_ok(live.request(live.vocabulary.command("live.list")))[live.vocabulary.result_key]["entries"]
-        return next((row["daemon"] for row in rows if row.get("sessionID") == sid and row["pane"] == "left"), None)
+        return next(
+            (
+                row["daemon"]
+                for row in rows
+                if row.get("sessionID") == sid and row["pane"] == "left" and row.get("observation") == "running"
+            ),
+            None,
+        )
 
     return wait_until(found)
 
@@ -94,7 +103,8 @@ def test_a_viewer_whose_terminal_stops_reading_leaves_by_a_deadline_once_the_liv
         while viewer.process.poll() is None and time.monotonic() - ended < LEAVE_WITHIN:
             time.sleep(0.05)
         assert viewer.process.poll() is not None, "the viewer stayed on a terminal that stopped reading"
-        assert viewer.process.returncode == EXIT_CODE, f"the viewer ended with {viewer.process.returncode}"
+        status = EXIT_CODE if live.vocabulary.client_exit_status else 0
+        assert viewer.process.returncode == status, f"the viewer ended with {viewer.process.returncode}"
         assert viewer.line_mode(), "the viewer left its terminal in raw mode"
 
 

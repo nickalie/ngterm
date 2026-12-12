@@ -264,7 +264,7 @@ def test_each_window_that_holds_a_session_shows_the_same_shells(launch):
 
     for window in (shared.first, shared.second):
         node = find_session(_window_tree(shared.ctl, window), shared.sid)
-        assert node.get("realized") and node.get("backedByLive"), (window, node)
+        assert node.get("realized") and node.get(shared.ctl.vocabulary.backed_key), (window, node)
         for pane in ("left", "right"):
             text = assert_ok(shared.ctl.request("session.text", shared.sid, window=window, pane=pane))["text"]
             assert text.strip(), f"{window} {pane}: the shell's screen"
@@ -310,7 +310,7 @@ def test_the_other_window_shows_the_shell_after_one_window_closes_the_session(la
     # the window left holding the session attaches its panes again, as the reports of their role went with the other
     def shown() -> bool:
         node = find_session(_window_tree(shared.ctl, shared.second), shared.sid)
-        assert node.get("realized") and node.get("backedByLive"), node
+        assert node.get("realized") and node.get(shared.ctl.vocabulary.backed_key), node
         for pane in ("left", "right"):
             text = assert_ok(shared.ctl.request("session.text", shared.sid, window=shared.second, pane=pane))["text"]
             assert text.strip(), f"{pane}: the shell's screen"

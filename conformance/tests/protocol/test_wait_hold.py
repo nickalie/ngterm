@@ -60,8 +60,17 @@ LIVE = pytest.mark.requires(
     reason="needs panes in live sessions, which upstream creates only for a zsh or fish login shell",
 )
 
+# The reads after a Live pane's command ended, up to its exit hold, refused on the reference: seen in reference-macos
+# run 48898555932, where test_a_wait_pane_holds_on_the_exit_prompt_after_its_colors_change[live] read it once.
+ENDED_LEADER_READ_REFUSED = pytest.mark.upstream_bug(
+    "ended-leader-daemon-read-refused",
+    reason="upstream's ControlServer+PaneLead.swift coveredText answers 'failed to read surface buffer' when "
+    "client.screen fails for a pane with a lead role, a leader included, and forgets the role only in onExitHeld "
+    "(remotePaneStopped), which GhosttyCallbacks.swift queues with DispatchQueue.main.async after the daemon ended",
+)
 
-@pytest.mark.parametrize("restore_mode", [pytest.param("live", marks=LIVE), "none"])
+
+@pytest.mark.parametrize("restore_mode", [pytest.param("live", marks=[LIVE, ENDED_LEADER_READ_REFUSED]), "none"])
 @pytest.mark.covers("session.new", "theme.set", "session.background", "config.reload")
 def test_a_wait_pane_holds_on_the_exit_prompt_after_its_colors_change(launch, adapter, restore_mode):
     lines = None if restore_mode == "live" else CommandLines.of(adapter, "a pane's command outside Live")
@@ -80,13 +89,7 @@ def test_a_wait_pane_holds_on_the_exit_prompt_after_its_colors_change(launch, ad
 
 @LIVE
 @pytest.mark.covers("session.new", "session.text")
-@pytest.mark.upstream_bug(
-    "ended-leader-daemon-read-refused",
-    reason="upstream's ControlServer+PaneLead.swift coveredText answers 'failed to read surface buffer' when "
-    "client.screen fails for a pane with a lead role, a leader included, and forgets the role only in onExitHeld "
-    "(remotePaneStopped), which GhosttyCallbacks.swift queues with DispatchQueue.main.async after the daemon ended. "
-    "Known from the code, not yet seen in a reference-macos run",
-)
+@ENDED_LEADER_READ_REFUSED
 def test_a_live_wait_pane_whose_command_ends_at_once_reads_its_text_from_the_mount_on(launch):
     """Every read from the mount to the exit prompt answers: the pane's daemon ends before the pane holds."""
     ctl = launch(settings={"restoreMode": "live"})

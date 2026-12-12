@@ -34,19 +34,19 @@ HEADLESS = pytest.param(
 
 
 class Stall(threading.Thread):
-    """Stops `server` as soon as it starts a process it did not run before, and continues it once `release(stopped)`
-    holds for the time of the stop, or at once after `cut`."""
+    """Stops `server` as soon as it starts a process it did not run before, or at once with `at_once`, and continues
+    it once `release(stopped)` holds for the time of the stop, or at once after `cut`."""
 
-    def __init__(self, server, release):
+    def __init__(self, server, release, at_once=False):
         super().__init__(daemon=True)
-        self.server, self.release = server, release
+        self.server, self.release, self.at_once = server, release, at_once
         self.before = process_tree.children(server)
         self.stopped = False
         self.cut = threading.Event()
 
     def run(self):
         deadline = clock.monotonic() + 30
-        while not process_tree.children(self.server) - self.before:
+        while not self.at_once and not process_tree.children(self.server) - self.before:
             if clock.monotonic() > deadline or self.cut.is_set():
                 return
             time.sleep(0.001)
@@ -57,6 +57,25 @@ class Stall(threading.Thread):
             wait_until(lambda: self.cut.is_set() or self.release(stopped), timeout=120)
         finally:
             os.kill(self.server, signal.SIGCONT)
+
+
+def _server(origin, shell):
+    """The process that starts the pane's new shell on a restart, and whether it must stop before the restart: the
+    build's one session server, the old shell's parent, which the restart keeps and which ends the old shell; or,
+    where every session is a daemon of its own, upstream's macOS session host (`agterm-session-host host ZMX_DIR`).
+    Upstream's restart ends the old daemon itself (`zmx kill`) and the new pane's client asks the host for the new
+    one, whose shell then waits only for that client's attach: the host stops from the start, so no new shell starts
+    until it continues."""
+    if origin.vocabulary.server is not None:
+        return process_tree.parent(shell), False
+    tree = assert_ok(origin.request(origin.vocabulary.command("live.tree")))
+    directory = tree["remote"]["endpoint"]["socketDirectory"]
+    (host,) = [
+        process.pid
+        for process in process_tree.table()
+        if any(process.argv[index : index + 2] == ("host", directory) for index in range(1, len(process.argv)))
+    ]
+    return host, True
 
 
 def _lead(viewer, local):
@@ -81,17 +100,22 @@ def _session(remote_origin, remote_viewer, tmp_path, name):
     remote_viewer.wait_tree(lambda tree: find_session(tree, local).get("realized"))
     remote_viewer.wait_mounted(local, "left")
     wait_until(lambda: _lead(remote_viewer, local) == "leader")
-    return origin, sid, process_tree.parent(shell), local
+    return origin, sid, _server(origin, shell), local
 
 
 def _restart(adapter, remote_origin, sid, server, line, stalled=None):
-    """Restarts the origin's left pane with its server stopped from the new shell on: until the reply, or `stalled`
-    seconds from the stop. A failed call continues the server at once."""
+    """Restarts the origin's left pane with its server (`_server`) stopped from the new shell on: until the reply, or
+    `stalled` seconds from the stop. A failed call continues the server at once."""
     replied = threading.Event()
+    server, at_once = server
     stall = Stall(
-        server, lambda stopped: replied.is_set() and (stalled is None or clock.monotonic() > stopped + stalled)
+        server,
+        lambda stopped: replied.is_set() and (stalled is None or clock.monotonic() > stopped + stalled),
+        at_once,
     )
     stall.start()
+    if at_once:
+        wait_until(lambda: stall.stopped)
     cli = Cli(adapter.ctl_path, remote_origin.instance, adapter.ctl_name)
     try:
         restarted = cli("session", "restart", "--target", sid, "--pane", "left", "--command", line, timeout=60)

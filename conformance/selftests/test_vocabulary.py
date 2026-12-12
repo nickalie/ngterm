@@ -42,6 +42,7 @@ def test_keys_and_variables_per_vocabulary():
     assert (UPSTREAM.session_variable, UPSTREAM.directory_variable) == ("ZMX_SESSION", "ZMX_DIR")
     assert (LIVE.session_variable, LIVE.directory_variable) == ("NGTERM_LIVE_SESSION", "NGTERM_LIVE_DIR")
     assert (UPSTREAM.daemon_prefix, LIVE.daemon_prefix) == ("agterm-", "ngterm-")
+    assert (UPSTREAM.client_exit_status, LIVE.client_exit_status) == (False, True)
     for vocabulary in (UPSTREAM, LIVE):
         assert vocabulary.session_variable.startswith(vocabulary.variable_prefix)
         assert vocabulary.directory_variable.startswith(vocabulary.variable_prefix)
