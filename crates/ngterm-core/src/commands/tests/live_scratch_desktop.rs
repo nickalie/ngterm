@@ -324,7 +324,7 @@ fn the_tree_and_the_layout_name_the_live_scratch_from_its_record_to_its_end() {
     let mut live = live();
     let session = live.session;
     let layout = |live: &Live| {
-        crate::remote::presentation_layout(live.fixture.store().session(session).unwrap(), false)
+        crate::remote::presentation_layout(live.fixture.store().session(session).unwrap(), None)
             .map(|layout| (layout.scratch, layout.scratch_shown))
     };
     assert_eq!(layout(&live), Some((None, Some(false))));

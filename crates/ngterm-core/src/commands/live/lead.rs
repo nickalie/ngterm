@@ -267,6 +267,7 @@ impl Core {
             return false;
         };
         self.remote.viewer.respawns.acknowledged(identity);
+        self.pane_attach_settled(session, identity);
         // a pane this machine created or opened, whose attach started before it knew to claim
         if self.live.leads.take_claim(identity) && role != LeadRole::Leader {
             self.reattach_pane(session, token, true);
@@ -297,7 +298,11 @@ impl Core {
     /// what happened, so the pane's lead state is forgotten and its reads go to the terminal it keeps; a replica the
     /// origin removed closes now ([`Core::remote_pane_held`]). Whether the tree changed.
     pub fn pane_held(&mut self, session: Uuid, token: &str) -> bool {
-        let stopped = Uuid::parse_str(token).is_ok_and(|identity| self.live.leads.forget(identity));
+        let identity = Uuid::parse_str(token).ok();
+        let stopped = identity.is_some_and(|identity| self.live.leads.forget(identity));
+        if let Some(identity) = identity {
+            self.pane_attach_settled(session, identity);
+        }
         self.origin_panes_changed();
         if stopped {
             self.live.leaders.borrow_mut().note_lifecycle_change();

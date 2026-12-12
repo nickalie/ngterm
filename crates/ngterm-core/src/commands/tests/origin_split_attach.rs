@@ -13,6 +13,7 @@ use crate::commands::panes::PaneReport;
 use crate::live::lead::{LeadAttachment, LeadNotice};
 use crate::model::{SplitLayout, StatusPane};
 use crate::pane_env::uuid_string;
+use crate::remote::frames::PresentationLayout;
 use crate::remote::hub::SUPPORTED_KINDS;
 
 /// A live session with a presenter, its primary pane attached.
@@ -42,7 +43,7 @@ fn live_terminal(identity: Uuid) -> FakeSurface {
     FakeSurface::new(uuid_string(identity)).with_live_session(true)
 }
 
-/// The panes of the layout `viewer` holds now: the last layout frame, else the snapshot's.
+/// The panes of the layout `viewer` holds now, the last layout frame else the snapshot's, which it must accept.
 fn panes(viewer: &Viewer) -> Value {
     let layout = viewer
         .frames("layout")
@@ -55,6 +56,8 @@ fn panes(viewer: &Viewer) -> Value {
                 .map(|frame| frame["snapshot"]["layout"].clone())
         })
         .unwrap();
+    let decoded: PresentationLayout = serde_json::from_value(layout.clone()).unwrap();
+    assert!(decoded.is_valid(), "a viewer drops an invalid layout: {layout}");
     layout["panes"].clone()
 }
 
@@ -96,8 +99,8 @@ fn a_split_whose_terminal_waits_to_start_is_left_out_of_a_new_viewers_snapshot()
 
     let (_, viewer) = subscribe_listing(&mut live.fixture.core, session, "presenter", &SUPPORTED_KINDS);
 
+    assert_eq!(panes(&viewer), json!([wire(left)]));
     let snapshot = &viewer.frames("snapshot")[0]["snapshot"]["layout"];
-    assert_eq!(snapshot["panes"], json!([wire(left)]));
     assert_eq!(snapshot.get("axis"), None, "a viewer sees no split yet");
 }
 
@@ -179,4 +182,47 @@ fn a_restored_split_is_listed_as_its_session_runs_on_from_before_the_launch() {
     let (_, viewer) = subscribe_listing(&mut live.fixture.core, session, "presenter", &SUPPORTED_KINDS);
 
     assert_eq!(panes(&viewer), json!([wire(left), wire(right)]));
+}
+
+#[test]
+fn a_split_whose_attach_stopped_before_it_answered_reaches_the_viewers() {
+    let (mut live, viewer) = presented();
+    let left = live.left;
+    let session = live.session;
+    let right = split_with(&mut live, live_terminal);
+    live.fixture
+        .core
+        .live
+        .leads
+        .begin(right, LeadAttachment::new(false), false);
+    live.fixture.core.commit();
+    assert_eq!(panes(&viewer), json!([wire(left)]));
+
+    live.fixture.core.pane_held(session, &uuid_string(right));
+    live.fixture.core.commit();
+
+    assert_eq!(
+        panes(&viewer),
+        json!([wire(left), wire(right)]),
+        "the origin shows the pane, so its viewers do too"
+    );
+}
+
+#[test]
+fn a_new_split_swapped_in_as_primary_still_waits_for_its_attach() {
+    let (mut live, viewer) = presented();
+    let left = live.left;
+    let session = live.session;
+    let right = split_with(&mut live, live_terminal);
+    let attachment = LeadAttachment::new(false);
+    live.fixture.core.live.leads.begin(right, attachment.clone(), false);
+    live.fixture.core.commit();
+
+    live.fixture.store_mut().unwrap().swap_panes(session).unwrap();
+    live.fixture.core.commit();
+    assert_eq!(panes(&viewer), json!([wire(left)]), "its live session may not run yet");
+
+    answered(&mut live, right, &attachment);
+
+    assert_eq!(panes(&viewer), json!([wire(right), wire(left)]));
 }

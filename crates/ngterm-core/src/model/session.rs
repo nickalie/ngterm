@@ -277,9 +277,9 @@ pub struct Session {
     pub attach_hold: bool,
     /// [`Session::attach_hold`] for the split pane's next live seed. Ephemeral.
     pub split_attach_hold: bool,
-    /// The split was made in this run, so its live session starts with its terminal here; one restored with the
-    /// session runs on from before the launch. Ephemeral.
-    pub split_made_here: bool,
+    /// The pane made in this run whose live session its first attach here starts, until that attach answers or stops;
+    /// a pane restored with the session runs on from before the launch. Ephemeral.
+    pub starting_pane: Option<Uuid>,
     /// The session's background; `None` is none. Persisted.
     pub background_watermark: Option<BackgroundWatermark>,
     /// Per-pane overrides of the background; the scratch's is never persisted.
@@ -421,7 +421,7 @@ impl Session {
             scratch_attach_hold: false,
             attach_hold: false,
             split_attach_hold: false,
-            split_made_here: false,
+            starting_pane: None,
             shell_profile: None,
             split_shell_profile: None,
             background_watermark: None,

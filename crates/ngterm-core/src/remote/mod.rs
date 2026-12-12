@@ -443,22 +443,26 @@ fn presentation_status_pane(pane: Option<StatusPane>, session: &Session) -> Pres
 }
 
 /// The session's pane membership and arrangement and its scratch's live session (upstream's `presentationLayout`);
-/// `None` for a remote session. With `split_starting` the layout leaves the split out, as if the session had none.
-pub(crate) fn presentation_layout(session: &Session, split_starting: bool) -> Option<PresentationLayout> {
+/// `None` for a remote session. A `held` pane is left out, and the pane that stays shows as a session with no split.
+pub(crate) fn presentation_layout(session: &Session, held: Option<Uuid>) -> Option<PresentationLayout> {
     if session.remote_host().is_some() {
         return None;
     }
-    let split = session.split.exists && !split_starting;
     let mut panes = vec![session.pane_identity];
-    if split && let Some(identity) = session.split_pane_identity {
+    if session.split.exists
+        && let Some(identity) = session.split_pane_identity
+    {
         panes.push(identity);
     }
+    let held = held.filter(|pane| panes.contains(pane));
+    panes.retain(|pane| Some(*pane) != held);
+    let split = session.split.exists && held.is_none();
     let scratch = session.live_scratch_identity.or(session.scratch_identity);
     Some(PresentationLayout {
+        primary: panes[0],
         panes,
-        primary: session.pane_identity,
         axis: split.then(|| session.split.axis.wire_name().to_owned()),
-        shown: session.split.shown,
+        shown: held.is_none() && session.split.shown,
         scratch,
         scratch_shown: Some(scratch.is_some() && session.scratch_active),
     })
@@ -568,27 +572,40 @@ impl Core {
         self.run_hub_events();
     }
 
-    /// The layout `session`'s viewers get: a new live split stays out of it until its attach here answered. A viewer
+    /// The layout `session`'s viewers get: a pane made here stays out of it until its attach here answered. A viewer
     /// attaches a pane it learns of at once, and one that came first would create the pane's live session with the
     /// attach's gone guard, which this machine's own attach then joins or replaces (the catalog's rule for a row).
     fn published_layout(&self, session: &Session) -> Option<PresentationLayout> {
-        presentation_layout(session, self.split_attach_starting(session))
+        presentation_layout(session, self.starting_pane(session))
     }
 
-    /// Whether `session`'s live split, made in this run, has had no answer to an attach yet and its viewers were not
-    /// shown it: a split listed once stays listed through a restart.
-    fn split_attach_starting(&self, session: &Session) -> bool {
-        let Some(pane) = session
-            .split_pane_identity
-            .filter(|_| session.split.exists && session.split_made_here)
-        else {
-            return false;
+    /// `session`'s live pane made in this run that no attach answered yet and its viewers were not shown: a pane listed
+    /// once stays listed through a restart.
+    fn starting_pane(&self, session: &Session) -> Option<Uuid> {
+        let pane = session.starting_pane?;
+        let role = if pane == session.pane_identity {
+            StatusPane::Left
+        } else if session.split.exists && session.split_pane_identity == Some(pane) {
+            StatusPane::Right
+        } else {
+            return None;
         };
-        let leads = &self.live.leads;
-        leads.role(pane).is_none()
-            && !leads.reattaching(pane)
+        (self.live.leads.role(pane).is_none()
             && !self.remote.hub.lists_pane(session.id(), pane)
-            && self.pane_backed(session, StatusPane::Right)
+            && self.pane_backed(session, role))
+        .then_some(pane)
+    }
+
+    /// The attach of `pane` of `session` answered or stopped, so the pane's live session runs or never will: its
+    /// viewers learn of it from now on.
+    pub(crate) fn pane_attach_settled(&mut self, session: Uuid, pane: Uuid) {
+        let found = self
+            .library_mut()
+            .store_for_session_mut(session)
+            .and_then(|store| store.session_mut(session));
+        if let Some(found) = found.filter(|found| found.starting_pane == Some(pane)) {
+            found.starting_pane = None;
+        }
     }
 
     /// The replaceable state a viewer of `session` starts from; empty but for the respawn counts for a session gone
