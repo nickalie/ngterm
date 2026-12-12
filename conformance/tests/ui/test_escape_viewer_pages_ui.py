@@ -16,6 +16,9 @@ from agterm_conformance.wait import DEFAULT_TIMEOUT, WaitTimeout, wait_until
 
 # How long a page that keeps Esc has to close before the case holds that it did not.
 SETTLE_WINDOW = 3.0
+# upstream's focusSplitPane retries the requested pane's focus (AppActions+Focus.swift:240-288), which takes back a
+# click's: on reference-macos a click up to 0.89 s after the request lost it, one from 1.13 s kept it
+FOCUS_RETRY_WINDOW = 2.0
 
 
 def _new(ctl):
@@ -353,12 +356,19 @@ def _pointer_on_the_left_pane(ui):
     ui.move(window, offset=((px - pw / 4 - wx) / ww, (py + 0.8 * ph - wy) / wh))
 
 
+def _focus_the_left_pane(ctl, ui, sid):
+    """Gives the left pane the focus, and returns when a click on the right pane can take it back."""
+    _pointer_on_the_left_pane(ui)
+    assert_ok(ctl.request("session.focus", sid, pane="left"))
+    asked = time.monotonic()
+    _split_focused(ctl, sid, False)
+    time.sleep(max(0.0, asked + FOCUS_RETRY_WINDOW - time.monotonic()))
+
+
 def _click_the_pane_page(ctl, ui, sid):
     """Clicks the right pane's page and waits until the app took the click, which comes over X and can land after a
     later socket request. The left pane takes the focus first, since a new split focuses the right one already."""
-    _pointer_on_the_left_pane(ui)
-    assert_ok(ctl.request("session.focus", sid, pane="left"))
-    _split_focused(ctl, sid, False)
+    _focus_the_left_pane(ctl, ui, sid)
     ui.mouse_click("htmlOverlay.page", offset=(0.5, 0.8))
     _split_focused(ctl, sid, True)
 
@@ -375,9 +385,7 @@ def test_esc_closes_a_pane_page_only_while_its_pane_has_the_focus(ctl, ui):
         assert_ok(ctl.request("session.overlay.open", sid, textFile=_source(ctl, "textFile"), pane="right"))
         _loaded(ctl, sid)
         _click_the_pane_page(ctl, ui, sid)
-        _pointer_on_the_left_pane(ui)
-        assert_ok(ctl.request("session.focus", sid, pane="left"))
-        _split_focused(ctl, sid, False)
+        _focus_the_left_pane(ctl, ui, sid)
         ui.press("escape")
         _stays_open(ctl, sid)
         _types_into_the_terminal(ctl, ui, sid, "left")

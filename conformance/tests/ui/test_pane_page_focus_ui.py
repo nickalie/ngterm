@@ -2,6 +2,8 @@
 focus where it put it: the page's own focus-in, which the window reports a frame after the click, takes nothing back
 (the late focus-in flake of the Esc pane page case)."""
 
+import time
+
 import pytest
 from agterm_conformance.match import assert_ok, find_session
 from agterm_conformance.ported_ahead import ported_ahead
@@ -11,6 +13,9 @@ from agterm_conformance.wait import WaitTimeout
 # the click, well inside it.
 HOLD = 1.5
 ROUNDS = 5
+# upstream's focusSplitPane retries the requested pane's focus (AppActions+Focus.swift:240-288), which takes back a
+# click's: on reference-macos a click up to 0.89 s after the request lost it, one from 1.13 s kept it
+FOCUS_RETRY_WINDOW = 2.0
 
 
 def _split_focused(tree, sid):
@@ -52,7 +57,9 @@ def test_a_focus_request_right_after_a_click_on_a_pane_page_keeps_the_focus(ctl,
         for _ in range(ROUNDS):
             _pointer_on_the_left_pane(ui)
             assert_ok(ctl.request("session.focus", sid, pane="left"))
+            asked = time.monotonic()
             ctl.wait_tree(lambda tree: not _split_focused(tree, sid))
+            time.sleep(max(0.0, asked + FOCUS_RETRY_WINDOW - time.monotonic()))
             ui.mouse_click("htmlOverlay.page", offset=(0.5, 0.8))
             ctl.wait_tree(lambda tree: _split_focused(tree, sid))
             assert_ok(ctl.request("session.focus", sid, pane="left"))
