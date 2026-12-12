@@ -176,6 +176,15 @@ pub fn register(app_id: &str, state_dir: &Path, requests: BusRequests) -> Result
     }
 }
 
+/// Gives the name up before the process ends without its destructors (`main`'s `exit_now`). Closing the connection
+/// shuts its socket down for every copy of the descriptor, so a child between its fork and its exec cannot keep the
+/// name for a gone process, which the next launch would forward to.
+pub fn release(primary: Primary) {
+    if let Err(error) = primary.close() {
+        tracing::warn!(%error, "instance: the session bus connection did not close");
+    }
+}
+
 enum Connect {
     NoBus(zbus::Error),
     Export(zbus::Error),

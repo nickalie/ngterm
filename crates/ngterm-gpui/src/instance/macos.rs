@@ -9,14 +9,31 @@ use std::time::Duration;
 use super::{Activation, BusRequest, BusRequests, RegisterError, Registration};
 
 pub struct Primary {
-    _lock: File,
+    lock: File,
     socket: PathBuf,
+}
+
+impl Primary {
+    fn remove_socket(&mut self) {
+        let socket = std::mem::take(&mut self.socket);
+        if !socket.as_os_str().is_empty() {
+            let _ = std::fs::remove_file(socket);
+        }
+    }
 }
 
 impl Drop for Primary {
     fn drop(&mut self) {
-        let _ = std::fs::remove_file(&self.socket);
+        self.remove_socket();
     }
+}
+
+/// Gives the instance up before the process ends without its destructors (`main`'s `exit_now`). The socket goes first
+/// and the lock is then unlocked for every copy of its descriptor, so a child between its fork and its exec cannot keep
+/// the next launch out or take its forward for a gone process.
+pub fn release(mut primary: Primary) {
+    primary.remove_socket();
+    let _ = primary.lock.unlock();
 }
 
 pub struct Remote(UnixStream);
@@ -94,7 +111,7 @@ pub fn register(app_id: &str, state_dir: &Path, requests: BusRequests) -> Result
             }
         })
         .map_err(failed)?;
-    Ok(Registration::Primary(Primary { _lock: lock, socket }))
+    Ok(Registration::Primary(Primary { lock, socket }))
 }
 
 impl Remote {
@@ -146,6 +163,22 @@ mod tests {
         assert!(
             registers_as_primary(root.path(), &send),
             "the stale socket is recovered"
+        );
+    }
+
+    #[test]
+    fn a_released_primary_leaves_the_instance_to_the_next_launch_while_a_child_holds_its_lock() {
+        let root = tempfile::tempdir_in("/tmp").unwrap();
+        let (send, _receive) = requests();
+        let Registration::Primary(primary) = register(APP_ID, root.path(), send.clone()).unwrap() else {
+            panic!("primary")
+        };
+        // what a child between its fork and its exec holds: the same open lock, beside the listener still served
+        let _child_copy = primary.lock.try_clone().unwrap();
+        release(primary);
+        assert!(
+            registers_as_primary(root.path(), &send),
+            "the next launch is the primary"
         );
     }
 
