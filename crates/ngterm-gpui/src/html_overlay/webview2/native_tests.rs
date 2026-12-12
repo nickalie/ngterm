@@ -14,6 +14,16 @@ use windows_sys::Win32::UI::WindowsAndMessaging::{
 use super::*;
 
 #[test]
+fn a_world_scripts_identifier_comes_from_its_answer() {
+    assert_eq!(script_identifier(Ok(r#"{"identifier":"3"}"#.into())), Ok("3".into()));
+    assert_eq!(script_identifier(Err("gone".into())), Err("gone".into()));
+    assert_eq!(
+        script_identifier(Ok("{}".into())),
+        Err("no script identifier in {}".into())
+    );
+}
+
+#[test]
 fn malformed_renderer_reports_and_exceptions_have_useful_answers() {
     for event in [
         "garbage",
@@ -30,12 +40,6 @@ fn malformed_renderer_reports_and_exceptions_have_useful_answers() {
         "another binding's call"
     );
     assert_eq!(binding_called(input, bridge::INPUT_BINDING), Some((4, "body".into())));
-    assert_eq!(script_identifier(Ok(r#"{"identifier":"3"}"#.into())), Ok("3".into()));
-    assert_eq!(script_identifier(Err("gone".into())), Err("gone".into()));
-    assert_eq!(
-        script_identifier(Ok("{}".into())),
-        Err("no script identifier in {}".into())
-    );
     assert!(evaluation(Ok("not json".into())).is_err());
     assert_eq!(
         evaluation(Ok(r#"{"exceptionDetails":{"text":"bad expression"}}"#.into())),
