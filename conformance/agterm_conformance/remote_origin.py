@@ -40,6 +40,7 @@ import pytest
 
 from agterm_conformance import llvm_profiles
 from agterm_conformance.loopback_ssh import LOGIN_PATH, LoopbackMachine, SshClient, find_openssh
+from agterm_conformance.match import find_session
 from agterm_conformance.ssh_stand_in import LocalOriginSsh
 from agterm_conformance.vocabulary import GROUP
 
@@ -89,6 +90,20 @@ def ssh_bound_request(ctl: Any, cmd: str, target: str | None = None, **args: Any
     if args:
         payload["args"] = args
     return ctl.instance.client().send(payload, timeout=SSH_BOUND_REPLY)
+
+
+def wait_hands_over(origin: Any, sid: str) -> None:
+    """Waits until the origin hands the next work of `sid`'s primary pane to a viewer (`surfaces[].remote`, upstream's
+    #1012). The pane reads `follower` from the live session a moment before the origin routes work to the viewer, and
+    a page or overlay opened between the two stays on the origin."""
+
+    def remote(tree: Any) -> bool:
+        (left,) = [surface for surface in find_session(tree, sid)["surfaces"] if surface["kind"] == "left"]
+        assert left.get("remote") is True, left
+        return True
+
+    remote.__qualname__ = f"the left pane of {sid} hands its work to a viewer"
+    origin.wait_tree(remote)
 
 
 def _connect_target(port: int) -> socket.socket:

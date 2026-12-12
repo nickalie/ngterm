@@ -10,7 +10,7 @@ import pytest
 from agterm_conformance.match import assert_ok, find_session, session_ids
 from agterm_conformance.plugin import Ctl
 from agterm_conformance.ported_ahead import ported_ahead
-from agterm_conformance.remote_origin import ssh_bound_request
+from agterm_conformance.remote_origin import ssh_bound_request, wait_hands_over
 from agterm_conformance.wait import WaitTimeout, wait_until
 
 RED = (255, 0, 0)
@@ -131,12 +131,6 @@ def test_a_reload_after_the_file_stopped_being_a_picture_fails_and_says_why(ctl,
 # -- an image page an origin shows, on the viewer that presents its session
 
 
-def _follows(tree, sid):
-    (left,) = [surface for surface in find_session(tree, sid)["surfaces"] if surface["kind"] == "left"]
-    assert left.get("lead") == "follower", left
-    return True
-
-
 @pytest.mark.since("0.45.0")
 @pytest.mark.requires(
     "posix-command-line",
@@ -157,7 +151,7 @@ def test_an_image_page_the_origin_shows_shows_its_picture_on_the_viewer(remote_o
         assert_ok(origin.request("session.select", sorted(before)[0]))
         local = assert_ok(ssh_bound_request(remote_viewer, "live.attach", sid, host=remote_origin.host))["id"]
         remote_viewer.wait_tree(lambda tree: find_session(tree, local).get("realized"))
-        origin.wait_tree(lambda tree: _follows(tree, sid))
+        wait_hands_over(origin, sid)
         assert_ok(origin.request("session.overlay.open", sid, image=str(path)))
         page = _page(remote_viewer, local, "loaded", replica=True)
         assert page.get("error") is None, page

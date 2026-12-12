@@ -15,7 +15,7 @@ from io import BytesIO
 import pytest
 from agterm_conformance.match import assert_ok, find_session, session_ids
 from agterm_conformance.plugin import Ctl
-from agterm_conformance.remote_origin import ssh_bound_request
+from agterm_conformance.remote_origin import ssh_bound_request, wait_hands_over
 from agterm_conformance.wait import WaitTimeout, wait_until
 
 pytestmark = [
@@ -32,15 +32,6 @@ BLUE = (0, 0, 255)
 PICTURE_PIXELS = 20_000
 # How long a click that the origin refuses has to change the page before the case holds that it did not.
 REFUSAL_WINDOW = 3.0
-
-
-def _follows(tree, sid):
-    """The origin hands the session's next page to the viewer: the pane reads `follower` from the live session a moment
-    before the origin can route a page to that viewer (`remote`, upstream's #1012), and a page opened between them stays
-    on the origin."""
-    (left,) = [surface for surface in find_session(tree, sid)["surfaces"] if surface["kind"] == "left"]
-    assert left.get("lead") == "follower" and left.get("remote") is True, left
-    return True
 
 
 def _shown(viewer, local, name, **expected):
@@ -119,7 +110,7 @@ def _presented(remote_origin, remote_viewer, page, **options):
         assert_ok(origin.request("session.select", sorted(before)[0]))
         local = assert_ok(ssh_bound_request(remote_viewer, "live.attach", sid, host=remote_origin.host))["id"]
         remote_viewer.wait_tree(lambda tree: find_session(tree, local).get("realized"))
-        origin.wait_tree(lambda tree: _follows(tree, sid))
+        wait_hands_over(origin, sid)
         assert_ok(origin.request("session.overlay.open", sid, markdownFile=str(page), **options))
         yield local
     finally:

@@ -11,7 +11,7 @@ import signal
 import pytest
 from agterm_conformance.match import assert_ok, find_session, presenters_read, session_ids
 from agterm_conformance.plugin import Ctl
-from agterm_conformance.remote_origin import ssh_bound_request
+from agterm_conformance.remote_origin import ssh_bound_request, wait_hands_over
 
 pytestmark = [
     pytest.mark.since("0.43.0"),
@@ -63,18 +63,6 @@ def _presenters(origin, sid, expected):
     listed.__qualname__ = f"presenters of {sid} reading {expected}"
 
     origin.wait_tree(listed)
-
-
-def _hands_over(origin, sid):
-    """Waits until the origin hands the session's next work to a viewer (`surfaces[].remote`, upstream's #1012)."""
-
-    def remote(tree):
-        (left,) = [surface for surface in find_session(tree, sid)["surfaces"] if surface["kind"] == "left"]
-        assert left.get("remote") is True, left
-        return True
-
-    remote.__qualname__ = f"the left pane of {sid} hands its work to a viewer"
-    origin.wait_tree(remote)
 
 
 def _leads(viewer, local):
@@ -147,7 +135,7 @@ def test_the_mirror_takes_the_presenter_role_when_the_presenter_goes(remote_orig
             assert "pick" not in find_session(second.tree(), mirrored)
             held = None
         if held is None:
-            _hands_over(origin, sid)
+            wait_hands_over(origin, sid)
             held = assert_ok(origin.request("pick.open", sid, items=ITEMS, prompt="Branch"))["id"]
         _replica(second, mirrored, held)
         assert_ok(origin.request("pick.cancel", held))
