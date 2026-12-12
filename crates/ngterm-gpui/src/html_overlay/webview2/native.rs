@@ -226,11 +226,37 @@ enum Theme {
     World(String),
 }
 
+impl Theme {
+    /// Removes the script from later documents; `done` runs once `WebView2` did.
+    fn remove(self, webview: &ICoreWebView2, done: impl FnOnce() + 'static) {
+        match self {
+            Self::Document(id) => {
+                // SAFETY: a COM call on the web view's own thread.
+                let _ = unsafe { webview.RemoveScriptToExecuteOnDocumentCreated(&HSTRING::from(id)) };
+                done();
+            }
+            Self::World(identifier) => {
+                let parameters = serde_json::json!({ "identifier": identifier });
+                devtools(webview, "Page.removeScriptToEvaluateOnNewDocument", &parameters, |_| {
+                    done()
+                });
+            }
+        }
+    }
+}
+
+/// The theme script in place, and the count of [`Native::set_theme`] calls: an add that answers after a later call
+/// started is stale.
+#[derive(Default)]
+struct ThemeSlot {
+    added: Option<Theme>,
+    asked: u64,
+}
+
 /// A page's web view.
 pub struct Native {
     view: WebView,
-    /// The theme script once `WebView2` added it.
-    theme: Rc<RefCell<Option<Theme>>>,
+    theme: Rc<RefCell<ThemeSlot>>,
     /// The renderer's execution context, from its binding's last report: where a call into its world runs.
     renderer: Rc<Cell<Option<i64>>>,
     /// On a page with its JavaScript off, the context of ngterm's scripts in [`bridge::INPUT_WORLD`], from their
@@ -276,7 +302,7 @@ impl Native {
             } else {
                 Theme::Document(native.add_script_now(theme)?)
             };
-            native.theme.replace(Some(theme));
+            native.theme.borrow_mut().added = Some(theme);
         }
         if let Some(input) = &native.input {
             native.wire_input_channel(input, &spec.post)?;
@@ -358,18 +384,7 @@ impl Native {
         parameters: &serde_json::Value,
         done: impl FnOnce(Result<String, String>) + 'static,
     ) {
-        let handler = CallDevToolsProtocolMethodCompletedHandler::create(Box::new(move |result, json| {
-            done(result.map(|()| json).map_err(|error| error.to_string()));
-            Ok(())
-        }));
-        let webview = self.webview();
-        // SAFETY: a COM call on the web view's own thread; the handler answers once.
-        let called = unsafe {
-            webview.CallDevToolsProtocolMethod(&HSTRING::from(method), &HSTRING::from(parameters.to_string()), &handler)
-        };
-        if let Err(err) = called {
-            tracing::debug!(%err, method, "a DevTools call did not start");
-        }
+        devtools(&self.webview(), method, parameters, done);
     }
 
     /// The renderer's reports and the app's calls into its world (`text_page`): `WebView2` has no message handler in a
@@ -444,15 +459,10 @@ impl Native {
         self.view.webview()
     }
 
-    /// Adds `script` for later documents; once `WebView2` did, its id goes to `id` and the page is told
-    /// ([`Report::ThemeInstalled`]).
-    fn add_script(&self, script: &str, id: Rc<RefCell<Option<Theme>>>) {
-        let post = Rc::clone(&self.post);
+    /// Adds `script` for later documents; `done` gets its id once `WebView2` did, `None` if it did not.
+    fn add_script(&self, script: &str, done: impl FnOnce(Option<String>) + 'static) {
         let handler = AddScriptToExecuteOnDocumentCreatedCompletedHandler::create(Box::new(move |result, added| {
-            if result.is_ok() {
-                id.replace(Some(Theme::Document(added)));
-            }
-            post(Report::ThemeInstalled);
+            done(result.is_ok().then_some(added));
             Ok(())
         }));
         let webview = self.webview();
@@ -460,6 +470,31 @@ impl Native {
         let added = unsafe { webview.AddScriptToExecuteOnDocumentCreated(&HSTRING::from(script), &handler) };
         if let Err(err) = added {
             tracing::warn!(%err, "a page's script was not added");
+        }
+    }
+
+    /// Once the theme of the `asked`th [`Native::set_theme`] call was added (`None` if it was not): the latest call's
+    /// theme replaces the one in place, which goes, and then the page is told ([`Report::ThemeInstalled`]); a stale
+    /// call's theme goes at once and the page hears nothing of it.
+    fn theme_added(&self, asked: u64) -> impl FnOnce(Option<Theme>) + 'static {
+        let (webview, post, slot) = (self.webview(), Rc::clone(&self.post), Rc::clone(&self.theme));
+        move |added| {
+            let mut theme = slot.borrow_mut();
+            let latest = theme.asked == asked;
+            let gone = match added {
+                Some(added) if latest => theme.added.replace(added),
+                other => other,
+            };
+            drop(theme);
+            let installed = move || {
+                if latest {
+                    post(Report::ThemeInstalled);
+                }
+            };
+            match gone {
+                Some(gone) => gone.remove(&webview, installed),
+                None => installed(),
+            }
         }
     }
 }
@@ -492,30 +527,19 @@ impl NativeView for Native {
     /// Replaces the theme script, which later documents run (the WPE host's `set_scripts`); the page hears once it is
     /// in place ([`Report::ThemeInstalled`]).
     fn set_theme(&self, script: &str) {
-        match self.theme.take() {
-            Some(Theme::Document(old)) => {
-                let webview = self.webview();
-                // SAFETY: a COM call on the web view's own thread.
-                let _ = unsafe { webview.RemoveScriptToExecuteOnDocumentCreated(&HSTRING::from(old)) };
-            }
-            Some(Theme::World(old)) => {
-                let parameters = serde_json::json!({ "identifier": old });
-                self.devtools("Page.removeScriptToEvaluateOnNewDocument", &parameters, drop);
-            }
-            None => {}
-        }
+        let asked = {
+            let mut theme = self.theme.borrow_mut();
+            theme.asked += 1;
+            theme.asked
+        };
+        let added = self.theme_added(asked);
         if self.input.is_none() {
-            self.add_script(script, Rc::clone(&self.theme));
+            self.add_script(script, move |id| added(id.map(Theme::Document)));
             return;
         }
-        let (post, theme) = (Rc::clone(&self.post), Rc::clone(&self.theme));
         let parameters = serde_json::json!({ "source": script, "worldName": bridge::THEME_WORLD });
-        // CDP runs its calls in order: the old theme is gone before this one is in place
-        self.devtools("Page.addScriptToEvaluateOnNewDocument", &parameters, move |added| {
-            if let Ok(id) = script_identifier(added) {
-                theme.replace(Some(Theme::World(id)));
-            }
-            post(Report::ThemeInstalled);
+        self.devtools("Page.addScriptToEvaluateOnNewDocument", &parameters, move |answer| {
+            added(script_identifier(answer).ok().map(Theme::World));
         });
     }
 
@@ -598,25 +622,12 @@ impl NativeView for Native {
 
     /// Gives the page back a key its script stopped: CDP's trusted input, so the page types and hears it as a real one.
     fn redeliver_key(&self, events: &[serde_json::Value]) {
-        let webview = self.webview();
         for event in events {
-            let handler = CallDevToolsProtocolMethodCompletedHandler::create(Box::new(|result, _| {
+            self.devtools("Input.dispatchKeyEvent", event, |result| {
                 if let Err(err) = result {
                     tracing::warn!(%err, "a page's key could not be given back");
                 }
-                Ok(())
-            }));
-            // SAFETY: a COM call on the web view's own thread; the handler answers once.
-            let called = unsafe {
-                webview.CallDevToolsProtocolMethod(
-                    &HSTRING::from("Input.dispatchKeyEvent"),
-                    &HSTRING::from(event.to_string()),
-                    &handler,
-                )
-            };
-            if let Err(err) = called {
-                tracing::warn!(%err, "a page's key could not be given back");
-            }
+            });
         }
     }
 }
@@ -631,6 +642,26 @@ const BROWSER_ARGUMENTS: &str = "--disable-features=msWebOOUI,msPdfOOUI,msSmartS
 /// The wry version whose default browser switches `BROWSER_ARGUMENTS` copies.
 #[cfg(test)]
 const WRY_VERSION: &str = "0.57.1";
+
+/// Starts CDP's `method` with `parameters` on `webview`; `done` gets its result as JSON once `WebView2` ran it.
+fn devtools(
+    webview: &ICoreWebView2,
+    method: &str,
+    parameters: &serde_json::Value,
+    done: impl FnOnce(Result<String, String>) + 'static,
+) {
+    let handler = CallDevToolsProtocolMethodCompletedHandler::create(Box::new(move |result, json| {
+        done(result.map(|()| json).map_err(|error| error.to_string()));
+        Ok(())
+    }));
+    // SAFETY: a COM call on the web view's own thread; the handler answers once.
+    let called = unsafe {
+        webview.CallDevToolsProtocolMethod(&HSTRING::from(method), &HSTRING::from(parameters.to_string()), &handler)
+    };
+    if let Err(err) = called {
+        tracing::debug!(%err, method, "a DevTools call did not start");
+    }
+}
 
 /// The web view of `spec` (wry's part of it).
 fn build(spec: &Spec) -> Result<WebView, String> {

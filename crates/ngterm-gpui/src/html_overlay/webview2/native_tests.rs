@@ -675,7 +675,7 @@ fn script_stops_a_live_sequences_keys(parent: isize, environment: &ICoreWebView2
 /// A real click on a page reaches the host as the page script's input report, on a page that runs its own scripts
 /// and on one that does not (a page opened without `--js`), and each wears its theme. On the latter the host's word
 /// reaches the script too: a live sequence's key is stopped and reported. Both hold again for a later document, which
-/// wears the replaced theme alone.
+/// wears the replaced theme alone, also when a replacement came before the one before it was in place.
 fn the_script_reports_a_click_with_or_without_javascript(
     parent: isize,
     environment: &ICoreWebView2Environment,
@@ -706,6 +706,7 @@ fn the_script_reports_a_click_with_or_without_javascript(
         let native = Native::create(&spec).unwrap();
         for document in ["first", "second"] {
             if document == "second" {
+                native.set_theme(&theme("stale"));
                 native.set_theme(&theme("second"));
                 take_report(&reports, |r| matches!(r, Report::ThemeInstalled));
             }
