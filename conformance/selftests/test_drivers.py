@@ -310,8 +310,8 @@ def test_menu_item_waits_by_title() -> None:
 def test_choose_presses_an_item_by_title_or_the_found_one_and_waits_for_its_menu_to_close(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    driver = FakeDriver([])
-    found = Element(None, "menu-item", "Disabled", handle="closed menu")
+    found = Element(None, "menu-item", "Disabled", handle="found")
+    driver = FakeDriver([found])
     driver.menu_items = [Element(None, "menu-item", "Disabled", handle="open menu")]
     polls: list[Element] = []
 
@@ -321,8 +321,8 @@ def test_choose_presses_an_item_by_title_or_the_found_one_and_waits_for_its_menu
 
     monkeypatch.setattr(driver, "_menu_closed", closed)
     driver.choose(found)
-    assert driver.pressed == [found]
-    assert polls == [found] * 3
+    assert [e.handle for e in driver.pressed] == ["found"]
+    assert [e.handle for e in polls] == ["found"] * 3
     driver.choose("Disabled")
     assert driver.pressed[-1] is driver.menu_items[0]
     monkeypatch.setattr(driver, "_menu_closed", lambda item: False)
@@ -339,7 +339,7 @@ def test_choose_presses_the_live_item_behind_a_dropped_one(monkeypatch: pytest.M
     closed: list[Element] = []
     monkeypatch.setattr(driver, "_menu_closed", lambda item: closed.append(item) or True)
     driver.choose(dropped)
-    assert driver.pressed == closed == [live]
+    assert [e.handle for e in driver.pressed] == [e.handle for e in closed] == ["live"]
 
 
 def test_dismiss_presses_escape_and_waits_for_the_menu_to_close(monkeypatch: pytest.MonkeyPatch) -> None:

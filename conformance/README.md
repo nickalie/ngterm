@@ -140,6 +140,7 @@ compiled regex; the waits dump the inventory on timeout) and act on snapshots:
 - `click` is the accessibility press; `press` posts key chords, `type_text` any printable text through the OS's text
   input; `text`, `set_text`, `focus`, `hover`, `menu`, `menu_item` and `tab` read, write and open what they name;
   `choose` presses an open menu's item and waits for its menu to close, so pointer input after it reaches the app;
+  `dismiss` closes the open menu that holds an item with Escape and waits for it to close, as `choose` does;
   `texts` reads the words an element and its descendants show, for a container whose words sit on an unnamed child;
 - pointer input has its own names: `move`, `mouse_click` (`button="left"|"right"`), `mouse_double_click`, `drag`,
   `drag_by`, `scroll`; all but `scroll` (which acts at the element's center) take an `offset` within the element,
