@@ -376,7 +376,7 @@ impl Core {
     /// layout names.
     fn forwarded_click_cwd(&self, session: Uuid, pane: Uuid) -> Option<String> {
         let found = self.presented_session(session)?;
-        let scratch = super::presentation_layout(found).and_then(|layout| layout.scratch);
+        let scratch = super::presentation_layout(found, false).and_then(|layout| layout.scratch);
         let role = if pane == found.pane_identity {
             StatusPane::Left
         } else if Some(pane) == found.split_pane_identity {

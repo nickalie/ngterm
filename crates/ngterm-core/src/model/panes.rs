@@ -69,6 +69,7 @@ impl AppStore {
             session.split.exists = true;
             session.split_shell_profile.clone_from(&session.shell_profile);
             session.split_pane_identity = Some(Uuid::new_v4());
+            session.split_made_here = true;
             session.split.focused = true;
         }
         // hiding the split un-renders a pane, so an overlay opened on it that never came up would sit forever: upstream

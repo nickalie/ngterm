@@ -52,6 +52,7 @@ mod messages;
 mod metadata;
 mod moves;
 mod open_work;
+mod origin_split_attach;
 mod overlay;
 mod overlay_log;
 mod overlay_page;

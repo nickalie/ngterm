@@ -783,6 +783,13 @@ impl PresentationHub {
             .is_some_and(|subscriber| subscriber.kinds.iter().any(|listed| listed == kind))
     }
 
+    /// Whether the last layout `session`'s viewers got lists `pane`.
+    pub(crate) fn lists_pane(&self, session: Uuid, pane: Uuid) -> bool {
+        self.layouts
+            .get(&session)
+            .is_some_and(|layout| layout.panes.contains(&pane))
+    }
+
     /// Publishes `layout` to `session`'s viewers when it differs from the last one they got.
     pub fn publish_layout(&mut self, layout: PresentationLayout, session: Uuid) {
         if self.subscriber_count(session) == 0 || self.layouts.get(&session) == Some(&layout) {
