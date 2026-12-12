@@ -66,8 +66,7 @@ pub struct MenuContext {
     /// The root container of top-level sessions; `None` in a remote window whose server predates them.
     pub root: Option<Uuid>,
     pub can_remove_workspace: bool,
-    /// The tree as a move sees it: Move to offers only the workspaces a workspace move takes, Move Under only the
-    /// parents a companion move takes.
+    /// The full tree in workspace order, used for moves and workspace-scoped closes.
     pub moves: MoveTree,
     /// The last Show On pick ([`ngterm_core::Core::tint_placement`]), what an untinted row's Show On checks.
     pub tint_placement: TintParts,
@@ -85,6 +84,41 @@ impl MenuContext {
         } else {
             vec![clicked]
         }
+    }
+
+    pub(super) fn close_targets(
+        &self,
+        clicked: Uuid,
+        workspace: Uuid,
+        scope: CloseScope,
+    ) -> impl Iterator<Item = Uuid> + '_ {
+        let (rows, pivot, clicked_parent) = self
+            .moves
+            .workspaces
+            .iter()
+            .find(|(id, _)| *id == workspace)
+            .and_then(|(_, rows)| {
+                let pivot = rows.iter().position(|(id, _)| *id == clicked)?;
+                Some((rows.as_slice(), pivot, rows[pivot].1))
+            })
+            .unwrap_or((&[], 0, None));
+        let kept_parent = clicked_parent.filter(|_| scope != CloseScope::All);
+        let mut selected_root = None;
+        rows.iter().enumerate().filter_map(move |(index, &(id, parent))| {
+            let in_scope = match scope {
+                CloseScope::Other => index != pivot,
+                CloseScope::Above => index < pivot,
+                CloseScope::Below => index > pivot,
+                CloseScope::All => true,
+            };
+            let eligible = in_scope && Some(id) != kept_parent;
+            if let Some(parent) = parent {
+                (eligible && selected_root != Some(parent)).then_some(id)
+            } else {
+                selected_root = eligible.then_some(id);
+                selected_root
+            }
+        })
     }
 
     fn workspace(&self, id: Uuid) -> Option<&WorkspaceFacts> {
@@ -130,6 +164,15 @@ impl MenuContext {
     }
 }
 
+/// Which sessions to close in the clicked row's workspace.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum CloseScope {
+    Other,
+    Above,
+    Below,
+    All,
+}
+
 /// What a menu item does.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum MenuAction {
@@ -168,6 +211,11 @@ pub enum MenuAction {
     /// Reveal a directory in the file manager.
     Reveal(String),
     Close(Vec<Uuid>),
+    CloseInWorkspace {
+        clicked: Uuid,
+        workspace: Uuid,
+        scope: CloseScope,
+    },
     NewSession(Uuid),
     OpenDirectory(Uuid),
     /// Collapse Workspace / Expand Workspace: folds or opens the clicked workspace row.
@@ -179,6 +227,7 @@ pub enum MenuAction {
     },
     /// Flag All Sessions / Unflag All Sessions.
     ToggleWorkspaceFlags(Uuid),
+    CloseWorkspaceSessions(Uuid),
     DeleteWorkspace(Uuid),
     /// A Tint submenu choice for the session targets.
     Tint {
@@ -232,10 +281,11 @@ pub enum MenuEntry {
 /// not all in and can move to, the top-level sessions first (disabled for a top-level target while the remote server
 /// predates top-level sessions and has no root); for a single companion, Move to lists every workspace it becomes
 /// top-level in and Move Under the other parents; a top-level row's Focus and Add to Focus items for the top-level
-/// sessions, Flag or Unflag, Reveal for one target, Close. A remote row in a local window also offers a new
-/// session on its machine, and ending its session there. In a remote window every row is its server's: the
-/// machine-local items (New Session and End Session on its host, Duplicate as Companion) are not shown, and Rename,
-/// Duplicate Session, New Companion, Move to and Move Under are disabled while the server is not connected.
+/// sessions, Flag or Unflag, Reveal for one target, a Close Sessions submenu for the clicked row's workspace, and
+/// Close. A remote row in a local window also offers a new session on its machine, and ending its session there.
+/// In a remote window every row is its server's: the machine-local items (New Session and End Session on its host,
+/// Duplicate as Companion) are not shown, and Rename, Duplicate Session, New Companion, Move to and Move Under are
+/// disabled while the server is not connected.
 #[must_use]
 pub fn session_menu(context: &MenuContext, clicked: Uuid, reveal_enabled: impl Fn(&str) -> bool) -> Vec<MenuEntry> {
     let targets = context.targets(clicked);
@@ -308,8 +358,38 @@ pub fn session_menu(context: &MenuContext, clicked: Uuid, reveal_enabled: impl F
     } else {
         format!("Close {} Sessions", targets.len())
     };
+    menu.extend(close_sessions_submenu(context, clicked));
     menu.push(MenuEntry::Item(MenuItem::new(close, MenuAction::Close(targets))));
     menu
+}
+
+fn close_sessions_submenu(context: &MenuContext, clicked: Uuid) -> Option<MenuEntry> {
+    let workspace = context.sessions.get(&clicked)?.workspace;
+    let items = [
+        ("Close Other", CloseScope::Other),
+        ("Close Above", CloseScope::Above),
+        ("Close Below", CloseScope::Below),
+        ("Close All", CloseScope::All),
+    ]
+    .into_iter()
+    .map(|(label, scope)| {
+        MenuEntry::Item(MenuItem {
+            enabled: context.close_targets(clicked, workspace, scope).next().is_some(),
+            ..MenuItem::new(
+                label,
+                MenuAction::CloseInWorkspace {
+                    clicked,
+                    workspace,
+                    scope,
+                },
+            )
+        })
+    })
+    .collect();
+    Some(MenuEntry::Submenu {
+        label: "Close Sessions".to_owned(),
+        items,
+    })
 }
 
 /// What only one target offers: Copy Name and the session creators, the remote row's among them, then the companion
@@ -526,9 +606,10 @@ fn move_under_submenu(context: &MenuContext, companion: Uuid) -> Option<MenuEntr
 
 /// A workspace row's menu: Rename, Copy Name, the session creators, Collapse Workspace while the row shows `expanded`
 /// (else Expand Workspace), the focus pair, Flag All Sessions or Unflag All Sessions (disabled for an empty workspace),
-/// Delete Workspace (disabled while no named workspace exists). In a remote window, Open Directory… is disabled, Rename and New
-/// Session are disabled while the server is not connected, and Delete Workspace (a detach or a terminate) stays enabled
-/// for every workspace. The fold item is the one per-row fold left with the chevrons
+/// Close all Sessions (disabled when there are no sessions in this window for the workspace), and Delete Workspace
+/// (disabled while no named workspace exists). In a remote window, Open Directory… is disabled, Rename and New
+/// Session are disabled while the server is not connected, and Delete Workspace (a detach or a terminate) stays
+/// enabled for every workspace. The fold item is the one per-row fold left with the chevrons
 /// hidden and the whole-row click off (#909).
 #[must_use]
 pub fn workspace_menu(context: &MenuContext, id: Uuid, expanded: bool) -> Vec<MenuEntry> {
@@ -594,6 +675,10 @@ pub fn workspace_menu(context: &MenuContext, id: Uuid, expanded: bool) -> Vec<Me
             MenuAction::TintWorkspace { workspace: id, choice }
         }),
         MenuEntry::Separator,
+        MenuEntry::Item(MenuItem {
+            enabled: facts.is_some_and(|facts| facts.session_count > 0),
+            ..MenuItem::new("Close all Sessions", MenuAction::CloseWorkspaceSessions(id))
+        }),
         // a remote window detaches any shown workspace, its last one too (upstream's `canCloseWorkspace`)
         MenuEntry::Item(MenuItem {
             enabled: context.can_remove_workspace || context.remote_window(),
@@ -814,6 +899,127 @@ mod tests {
         (context, workspaces, rows)
     }
 
+    fn close_submenu(entries: &[MenuEntry]) -> &[MenuEntry] {
+        let [
+            ..,
+            MenuEntry::Submenu { label, items },
+            MenuEntry::Item(MenuItem {
+                action: MenuAction::Close(_),
+                ..
+            }),
+        ] = entries
+        else {
+            panic!("the close submenu must precede the direct close item");
+        };
+        assert_eq!(label, "Close Sessions");
+        items
+    }
+
+    #[test]
+    fn close_submenu_disables_empty_scopes_even_in_a_multi_selection() {
+        let (mut context, [_, two], [a, b, c]) = context();
+        let solo = ["(Close Other)", "(Close Above)", "(Close Below)", "Close All"];
+        assert_eq!(labels(close_submenu(&session_menu(&context, c, |_| true))), solo);
+        assert_eq!(
+            labels(close_submenu(&session_menu(&context, a, |_| true))),
+            ["Close Other", "(Close Above)", "Close Below", "Close All"]
+        );
+        assert_eq!(
+            labels(close_submenu(&session_menu(&context, b, |_| true))),
+            ["Close Other", "Close Above", "(Close Below)", "Close All"]
+        );
+
+        context.selection = vec![a, c];
+        let menu = session_menu(&context, c, |_| true);
+        let submenu = close_submenu(&menu);
+        assert_eq!(labels(submenu), solo);
+        assert_eq!(
+            submenu[3],
+            MenuEntry::Item(MenuItem::new(
+                "Close All",
+                MenuAction::CloseInWorkspace {
+                    clicked: c,
+                    workspace: two,
+                    scope: CloseScope::All,
+                },
+            ))
+        );
+        assert_eq!(context.close_targets(c, two, CloseScope::All).collect::<Vec<_>>(), [c]);
+        assert_eq!(
+            menu.last(),
+            Some(&MenuEntry::Item(MenuItem::new(
+                "Close 2 Sessions",
+                MenuAction::Close(vec![a, c]),
+            )))
+        );
+    }
+
+    #[test]
+    fn workspace_close_requires_the_clicked_row_to_still_be_in_that_workspace() {
+        let (context, _, [root_row, _, other_root_row], [a, ..]) = rooted_context();
+        let root = context.root.unwrap();
+        assert_eq!(
+            close_submenu(&session_menu(&context, root_row, |_| true))[3],
+            MenuEntry::Item(MenuItem::new(
+                "Close All",
+                MenuAction::CloseInWorkspace {
+                    clicked: root_row,
+                    workspace: root,
+                    scope: CloseScope::All,
+                },
+            ))
+        );
+        assert_eq!(
+            context
+                .close_targets(root_row, root, CloseScope::All)
+                .collect::<Vec<_>>(),
+            [root_row, other_root_row]
+        );
+        let missing = Uuid::new_v4();
+        for scope in [CloseScope::Other, CloseScope::Above, CloseScope::Below, CloseScope::All] {
+            assert_eq!(context.close_targets(a, root, scope).next(), None);
+            assert_eq!(context.close_targets(missing, root, scope).next(), None);
+            assert_eq!(context.close_targets(root_row, missing, scope).next(), None);
+        }
+        assert!(
+            !session_menu(&context, missing, |_| true)
+                .iter()
+                .any(|entry| matches!(entry, MenuEntry::Submenu { label, .. } if label == "Close Sessions"))
+        );
+    }
+
+    #[test]
+    fn workspace_close_preserves_the_clicked_companions_parent_except_for_close_all() {
+        let (mut context, [one, _], [a, parent, _]) = context();
+        let [prior, clicked, next, z] = std::array::from_fn(|_| Uuid::new_v4());
+        context.moves.workspaces[0].1 = vec![
+            (a, None),
+            (parent, None),
+            (prior, Some(parent)),
+            (clicked, Some(parent)),
+            (next, Some(parent)),
+            (z, None),
+        ];
+        for (scope, expected) in [
+            (CloseScope::Other, &[a, prior, next, z][..]),
+            (CloseScope::Above, &[a, prior]),
+            (CloseScope::Below, &[next, z]),
+            (CloseScope::All, &[a, parent, z]),
+        ] {
+            assert_eq!(
+                context.close_targets(clicked, one, scope).collect::<Vec<_>>(),
+                expected,
+                "{scope:?}"
+            );
+        }
+        assert_eq!(
+            context
+                .close_targets(parent, one, CloseScope::Below)
+                .collect::<Vec<_>>(),
+            [prior, clicked, next, z]
+        );
+    }
+
     /// Upstream's `WorkspaceSidebar+ContextMenu` remote-window items: no machine-local creators, nothing that reaches
     /// the server while it cannot be asked.
     #[test]
@@ -835,6 +1041,7 @@ mod tests {
                 "Flag",
                 "Tint [18]",
                 "Reveal in Files",
+                "Close Sessions [4]",
                 "Close Session"
             ]
         );
@@ -865,6 +1072,11 @@ mod tests {
         assert!(
             labels(&menu).contains(&"Close Session".to_owned()),
             "a detach needs no server"
+        );
+        assert_eq!(
+            labels(close_submenu(&menu)),
+            ["Close Other", "(Close Above)", "Close Below", "Close All"],
+            "scoped closes can also detach offline"
         );
     }
 
@@ -947,6 +1159,7 @@ mod tests {
         }
         assert_eq!(item(&context, one), "Flag All Sessions", "a detached row is unflagged");
         assert_eq!(item(&context, two), "Unflag All Sessions", "every row is detached");
+        assert!(labels(&workspace_menu(&context, two, true)).contains(&"(Close all Sessions)".to_owned()));
     }
 
     #[test]
@@ -957,14 +1170,17 @@ mod tests {
             connected[..4],
             ["Rename", "Copy Name", "New Session", "(Open Directory…)"]
         );
-        assert_eq!(connected.last().map(String::as_str), Some("Delete Workspace"));
+        assert_eq!(
+            connected[connected.len() - 2..],
+            ["Close all Sessions", "Delete Workspace"]
+        );
         let (offline, [one, _], _) = remote_context(false);
         let blocked = labels(&workspace_menu(&offline, one, true));
         assert_eq!(
             blocked[..4],
             ["(Rename)", "Copy Name", "(New Session)", "(Open Directory…)"]
         );
-        assert_eq!(blocked.last().map(String::as_str), Some("Delete Workspace"));
+        assert_eq!(blocked[blocked.len() - 2..], ["Close all Sessions", "Delete Workspace"]);
         assert!(offline.server_blocked() && !context.server_blocked());
     }
 
@@ -996,8 +1212,8 @@ mod tests {
         let labels = labels(&menu);
         let close = labels.iter().position(|label| label == "Close Session").unwrap();
         assert_eq!(
-            labels[close - 1],
-            "End Session on studio…",
+            labels[close - 2..],
+            ["End Session on studio…", "Close Sessions [4]", "Close Session"],
             "beside the close that only detaches"
         );
         assert!(
@@ -1044,6 +1260,7 @@ mod tests {
                 "Flag",
                 "Tint [18]",
                 "Reveal in Files",
+                "Close Sessions [4]",
                 "Close Session"
             ]
         );
@@ -1310,6 +1527,7 @@ mod tests {
                 "Move to [2]",
                 "Flag Sessions",
                 "Tint [18]",
+                "Close Sessions [4]",
                 "Close 2 Sessions"
             ]
         );
@@ -1377,6 +1595,7 @@ mod tests {
                 "Flag All Sessions",
                 "Tint [18]",
                 "-",
+                "Close all Sessions",
                 "Delete Workspace"
             ]
         );
@@ -1394,6 +1613,7 @@ mod tests {
                 "Flag All Sessions",
                 "Tint [18]",
                 "-",
+                "Close all Sessions",
                 "(Delete Workspace)"
             ]
         );
