@@ -14,9 +14,9 @@
     /// the typing. With a companion, `split` also lists `notes`, a session of its own, and `review`, a companion of
     /// `work`, each with one pane, listed as the core lists them: parents first, companions after them.
     ///
-    /// When asked, on the cue ``FakeCues/Cue/paneDrop``, the link of the first pane drops (a retry of it attaches it again at
-    /// once); on ``FakeCues/Cue/sessionEnd``, the session is closed on its origin: its pane exits 1, then its stream
-    /// ends it for good, as the real core reports a session closed there.
+    /// When asked, on the cue ``FakeCues/Cue/paneDrop``, the link of the first pane drops (a retry of it attaches it
+    /// again at once); on ``FakeCues/Cue/sessionEnd``, the session is closed on its origin: its pane exits 1, then its
+    /// stream ends it for good, as the real core reports a session closed there.
     ///
     /// The first session made there (``copyId``: a Duplicate's first copy, or New session's first session) has one
     /// pane, `P1`, which another device leads as it is shown, and which this device leads once it takes control; when

@@ -22,44 +22,48 @@ public struct Cover: View {
                     onTap?.perform()
                 }
                 .accessibilityHidden(true)
-            VStack(spacing: Spacing.medium) {
-                if let systemImage {
-                    Image(systemName: systemImage)
-                        .font(.largeTitle)
-                        .foregroundStyle(.secondary)
-                        .accessibilityHidden(true)
-                        // a tap on its words reaches the veil under them; the action's button takes its own
-                        .allowsHitTesting(false)
-                } else {
-                    ProgressView()
-                        .controlSize(.large)
-                        .allowsHitTesting(false)
-                }
-                Group {
-                    Text(title)
-                        .font(Typography.coverTitle)
-                        .accessibilityAddTraits(.isHeader)
-                    Text(message)
-                        .font(Typography.note)
-                        .foregroundStyle(Palette.secondaryText.color)
-                }
-                .multilineTextAlignment(.center)
-                .allowsHitTesting(false)
-                .accessibilityActions {
-                    // VoiceOver can't reach the hidden veil, so its words offer the veil's tap
-                    if let onTap {
-                        Button(onTap.title, action: onTap.perform)
-                    }
-                }
-                if let action {
-                    Button(action.title, action: action.perform)
-                        .prominentAction()
-                        .disabled(!action.isEnabled)
+            content
+        }
+    }
+
+    private var content: some View {
+        VStack(spacing: Spacing.medium) {
+            if let systemImage {
+                Image(systemName: systemImage)
+                    .font(.largeTitle)
+                    .foregroundStyle(.secondary)
+                    .accessibilityHidden(true)
+                    // a tap on its words reaches the veil under them; the action's button takes its own
+                    .allowsHitTesting(false)
+            } else {
+                ProgressView()
+                    .controlSize(.large)
+                    .allowsHitTesting(false)
+            }
+            Group {
+                Text(title)
+                    .font(Typography.coverTitle)
+                    .accessibilityAddTraits(.isHeader)
+                Text(message)
+                    .font(Typography.note)
+                    .foregroundStyle(Palette.secondaryText.color)
+            }
+            .multilineTextAlignment(.center)
+            .allowsHitTesting(false)
+            .accessibilityActions {
+                // VoiceOver can't reach the hidden veil, so its words offer the veil's tap
+                if let onTap {
+                    Button(onTap.title, action: onTap.perform)
                 }
             }
-            .frame(maxWidth: Spacing.textWidth)
-            .padding(Spacing.xLarge)
+            if let action {
+                Button(action.title, action: action.perform)
+                    .prominentAction()
+                    .disabled(!action.isEnabled)
+            }
         }
+        .frame(maxWidth: Spacing.textWidth)
+        .padding(Spacing.xLarge)
     }
 
     /// A cover with `systemImage` (a spinner for `nil`), `title`, `message`, its `action`, and what a tap anywhere on

@@ -26,7 +26,7 @@ internal enum PaneCovers {
                 RowAction(String(localized: "Retry now"), perform: onRetryNow)
             }
         }
-        switch cover {
+        return switch cover {
         case .follower:
             Cover(
                 systemImage: "hand.raised",

@@ -18,10 +18,10 @@ public enum PaneCover: Equatable, Sendable {
 
     /// What a tap anywhere on its veil does: take control of a follower's pane, or try an attaching one again now.
     public enum Tap: Equatable, Sendable {
-        /// Take control of the pane.
-        case takeLead
         /// Try the pane again now, not waiting for its machine's next reconnect.
         case retryNow
+        /// Take control of the pane.
+        case takeLead
     }
 
     /// Whether it veils the pane from VoiceOver: all but the panels (``reconnecting(reason:)``, ``ended``), whose last
