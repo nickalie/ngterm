@@ -78,7 +78,6 @@ internal final class NoticesOnAMachineTests: XCTestCase {
 
     @MainActor
     internal func testASessionGoneWithNoEndedShowsTheEndedPanelAndCloseClosesIt() throws {
-        try XCTSkipIf(true, "QA 1365 Q1: the pane shows the attach's exit 1, not the ended panel")
         let name = "qa-nt-gone"
         let app = try openANewSession(name)
         type(

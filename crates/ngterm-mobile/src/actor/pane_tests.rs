@@ -18,7 +18,7 @@ use uuid::Uuid;
 
 use crate::api::{EventSink, Machine, MachineState, MobileCore, MobileEvent, Pane, PaneInputError, PaneSize};
 use crate::chat::input::InputTiming;
-use crate::pane::{ClipboardReply, PaneEnd, PaneRef, PaneRole};
+use crate::pane::{ClipboardReply, PaneEnd, PaneNotice, PaneRef, PaneRole};
 use crate::transport::fake::{FakeTransport, Opened, Script};
 use crate::transport::russh::CONNECTION_LOST;
 use crate::transport::{ChannelEnd, ChannelInput, ChannelPeer};
@@ -764,6 +764,32 @@ fn the_gone_guards_line_with_the_session_still_listed_is_a_plain_exit() {
             signal: None
         }
     );
+}
+
+#[test]
+fn an_attach_whose_session_server_died_ends_with_the_ended_notice_once_the_listing_drops_the_session() {
+    let mut fixture = Fixture::connected_with(vec![listing(true), listing(false)]);
+    fixture.show();
+    let opened = fixture.attach();
+    send(
+        &opened.peer,
+        b"$ \x1bc\x1b]110\x1b\\ngterm-session attach: lost the connection to the live session server: no live \
+          session server runs at /tmp/ngterm-live-x/server.sock\r\n",
+    );
+    end(
+        opened.peer,
+        ChannelEnd::Exit {
+            code: Some(1),
+            signal: None,
+        },
+    );
+    assert_eq!(fixture.ended(), PaneEnd::Gone);
+    let notice = fixture.next(|event| match event {
+        MobileEvent::PaneNotice { pane, notice } if pane == reference() => Some(notice),
+        _ => None,
+    });
+    assert_eq!(notice, Some(PaneNotice::Ended));
+    assert!(!fixture.attaches_soon(), "final");
 }
 
 #[test]

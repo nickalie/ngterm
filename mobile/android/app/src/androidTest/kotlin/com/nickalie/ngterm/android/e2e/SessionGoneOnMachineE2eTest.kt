@@ -11,7 +11,6 @@ import com.nickalie.ngterm.android.e2e.SessionLinkDriver.Companion.CONNECT_WAIT_
 import com.nickalie.ngterm.android.e2e.SessionLinkDriver.Companion.MACHINE
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertTrue
-import org.junit.Ignore
 import org.junit.Rule
 import org.junit.Test
 import org.junit.rules.RuleChain
@@ -32,7 +31,6 @@ class SessionGoneOnMachineE2eTest {
     @get:Rule
     val rules: RuleChain = driver.rules
 
-    @Ignore("QA 1365 Q1: the pane shows the attach's exit 1, not the ended panel")
     @Test
     fun aSessionGoneWithNoEndedShowsTheEndedPanelAndCloseClosesIt() =
         with(driver) {

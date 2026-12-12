@@ -83,6 +83,34 @@ fn the_gone_guards_line_is_found_before_the_attach_clients_restore() {
 }
 
 #[test]
+fn the_attach_clients_failure_line_at_the_end_of_the_output_counts_as_gone() {
+    // what ngterm-session's attach client writes as its server dies under it: its reset, then its failure line
+    let socket = format!(
+        "/var/folders/{}/ngterm-live-0123456789abcdef/server.sock",
+        "x".repeat(200)
+    );
+    let failed = format!(
+        "ngterm-session attach: lost the connection to the live session server: no live session server runs at \
+         {socket}\r\n"
+    );
+    let mut tail = Tail::default();
+    tail.push(&[b'x'; 4096]);
+    tail.push(format!("\r\n$ \x1bc\x1b]110\x1b\\\x1b]111\x1b\\\x1b]112\x1b\\{failed}").as_bytes());
+    assert!(tail.is_gone(), "the failure line after the reset, on the prompt's line");
+
+    let mut later = Tail::default();
+    later.push(format!("{failed}$ ").as_bytes());
+    assert!(
+        !later.is_gone(),
+        "a failure line printed earlier is not the attach's end"
+    );
+
+    let mut plain = Tail::default();
+    plain.push(b"make: *** [all] Error 1\r\n");
+    assert!(!plain.is_gone(), "a program's own exit 1");
+}
+
+#[test]
 fn a_terminal_installed_after_a_resize_raced_its_build_takes_the_new_grid() {
     let built = GridSize {
         cols: 80,

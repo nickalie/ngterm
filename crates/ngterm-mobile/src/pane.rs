@@ -26,8 +26,9 @@
 //!   an *exit* reports the program's status after `end_of_output` and `exited`, and attaches again, attach-only, when
 //!   the origin reports the pane's shell respawned (`RemoteRespawnBook`, fed by the session's presentation stream,
 //!   whose latest counts are kept for a pane shown later);
-//!   an exit 1 after the gone guard's [`SESSION_GONE`] line is checked against a fresh listing, and a session no
-//!   longer listed is *gone*: final.
+//!   an exit 1 after the gone guard's [`SESSION_GONE`] line, or after the attach client's own failure line (its
+//!   session server died under it), is checked against a fresh listing, and a session no longer listed is *gone*:
+//!   final.
 //! - **Clipboard reads and writes** (OSC 52, the Kitty protocol's OSC 5522) stop the pane's output until answered:
 //!   each raises [`MobileEvent::ClipboardReadRequest`] or [`MobileEvent::ClipboardWrite`] under an id of the core's
 //!   own, answered through [`crate::MobileCore::answer_clipboard_read`] or
@@ -98,7 +99,8 @@ pub(crate) enum Note {
     News(u64),
     /// The attach's channel opened, or failed to.
     Opened(u64, Result<Channel, TransportError>),
-    /// The attach's channel ended; `gone` when its output ended with the gone guard's line.
+    /// The attach's channel ended; `gone` when its output ended with the gone guard's line or the attach client's own
+    /// failure line ([`Tail::is_gone`]).
     Ended { key: u64, end: ChannelEnd, gone: bool },
     /// A lost attach's wait before it attaches again is over.
     Retry(u64),
@@ -127,7 +129,7 @@ pub(crate) struct GoneCheck {
     pub(crate) session_id: String,
 }
 
-/// What the actor learned about the session of a pane whose attach printed the gone guard's line
+/// What the actor learned about the session of a pane whose attach printed the gone guard's or its failure line
 /// ([`Panes::gone_checked`]).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum GoneOutcome {
@@ -193,7 +195,7 @@ enum Phase {
     Live,
     /// Its link was lost (or never opened): it attaches again once it can.
     Waiting,
-    /// Its program exited after the gone guard's line; a listing decides.
+    /// Its attach exited 1 after the gone guard's or its own failure line; a listing decides.
     Checking,
     /// Its program exited: the terminal holds the last screen.
     Exited,
@@ -985,16 +987,21 @@ impl<C: Connection> Panes<C> {
     }
 }
 
+/// How the attach client (ngterm-session's `cli/attach.rs`) starts the line it prints as it fails, after it left the
+/// terminal: "lost the connection to the live session server" once its server died, or "the live session NAME is
+/// gone".
+const ATTACH_FAILED: &str = "ngterm-session attach: ";
+
 /// The last bytes of a channel's output, enough to hold the gone guard's line and what the attach client writes after
-/// it as it leaves.
+/// it as it leaves, or the attach client's failure line.
 #[derive(Debug, Default)]
 pub(crate) struct Tail(Vec<u8>);
 
 impl Tail {
-    // The line and CRLF plus the attach client's 94-byte MANAGED_RESTORE (SGR, input-report DECRSTs and
-    // OSC 110/111/112, ngterm-session's `cli/attach.rs`) fit in 188 bytes, with 62 bytes for more sequences.
-    // Older remote clients' 23-byte RESTORE (RIS and the same OSC resets) fits too.
-    const KEEP: usize = 2 * SESSION_GONE.len() + 128;
+    // The guard's line and CRLF plus the attach client's 94-byte MANAGED_RESTORE (SGR, input-report DECRSTs and
+    // OSC 110/111/112, ngterm-session's `cli/attach.rs`) fit in 188 bytes; older remote clients' 23-byte RESTORE
+    // (RIS and the same OSC resets) fits too. The failure line names the server's socket, a path of the origin's.
+    const KEEP: usize = 1024;
 
     pub(crate) fn push(&mut self, bytes: &[u8]) {
         self.0.extend_from_slice(bytes);
@@ -1002,11 +1009,15 @@ impl Tail {
         self.0.drain(..excess);
     }
 
-    /// Whether the output ended with the gone guard's line (and its line ending), escape sequences aside: under a pty
-    /// the attach client writes its terminal resets after the line, as it leaves.
+    /// Whether the output ended with the gone guard's line or the attach client's failure line (and its line
+    /// ending), escape sequences aside: under a pty the attach client writes its terminal resets after the guard's
+    /// line, as it leaves.
     pub(crate) fn is_gone(&self) -> bool {
         let text = String::from_utf8_lossy(&without_escapes(&self.0)).into_owned();
-        text.trim_end().ends_with(SESSION_GONE)
+        let text = text.trim_end();
+        let last = text.rsplit(['\r', '\n']).next().unwrap_or(text);
+        // the failure line follows the terminal's reset, so it may share its line with what the screen held there
+        text.ends_with(SESSION_GONE) || last.contains(ATTACH_FAILED)
     }
 }
 
