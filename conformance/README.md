@@ -50,7 +50,9 @@ conformance/tools/run-windows.sh [--stage DIR] [--coverage] [-- PYTEST_ARGS...]
 .venv/bin/python conformance/tools/chrome_probe.py [--bin PATH] [--keep DIR]
 ```
 
-`--macos-launch-mode plain` replaces the default `uitest` launch (XCUITest sentinel with live sessions on).
+`--macos-launch-mode plain` replaces the default `uitest` launch (XCUITest sentinel with live sessions on). A
+`plain` launch shows upstream's Quit alert, so a relaunch that quits as a person does (the #1082 tests) fails there
+with a reported stop error.
 The Rust build renders on lavapipe only (see Rust runner and ratchet): its probes and the harness take the ICD manifest
 from `$CONFORMANCE_LAVAPIPE_ICD`, the probes else from `scripts/fetch-lavapipe.sh --print-icd`.
 The Rust build's side of the contract (the `version` extension, the launch environment, the capability

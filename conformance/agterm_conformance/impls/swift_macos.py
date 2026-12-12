@@ -78,10 +78,9 @@ def ask_to_quit(pid: int) -> str:
     """Sends app `pid` the quit Apple event (`NSRunningApplication.terminate`); what `QUIT_SCRIPT` answered, or why
     it did not answer."""
     try:
-        asked = subprocess.run(
-            ["osascript", "-l", "JavaScript", "-e", QUIT_SCRIPT, str(pid)],
-            capture_output=True, text=True, timeout=STOP_TIMEOUT, check=False,
-        )  # fmt: skip
+        asked = clock.run(
+            ["osascript", "-l", "JavaScript", "-e", QUIT_SCRIPT, str(pid)], STOP_TIMEOUT, capture_output=True, text=True
+        )
     except (OSError, subprocess.TimeoutExpired) as error:
         return f"osascript: {error}"
     return asked.stdout.strip() or f"osascript exited {asked.returncode}: {asked.stderr.strip()}"
@@ -386,12 +385,16 @@ class SwiftMacosAdapter(Adapter):
 
     def quit_as_user(self, instance: Instance) -> str | None:
         """The app's Quit, as ⌘Q gives it: only that runs `applicationWillTerminate`, whose save keeps what the app
-        saves at quit alone (each pane's lead, #1082). SIGTERM ends the app without it. A `uitest` launch asks no
-        question first. An app that refuses or outlives STOP_TIMEOUT gets SIGTERM, and the quit is reported."""
+        saves at quit alone (each pane's lead, #1082). SIGTERM ends the app without it. Only a `uitest` launch quits
+        with no question: a `plain` one shows the Quit alert, so it is not asked. An app that is not asked, refuses or
+        outlives STOP_TIMEOUT gets SIGTERM, and the quit is reported."""
         process = instance.process
         if process.poll() is not None:
             return None
-        answer = ask_to_quit(process.pid)
+        if self.launch_mode == "uitest":
+            answer = ask_to_quit(process.pid)
+        else:
+            answer = f"a {self.launch_mode} launch shows the Quit alert; quitting as a person needs uitest"
         if answer == "asked":
             try:
                 clock.wait_process(process, STOP_TIMEOUT)

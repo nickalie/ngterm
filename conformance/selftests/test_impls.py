@@ -52,7 +52,7 @@ from agterm_conformance.impls.swift_macos import (
     upstream_socket_directory,
 )
 from agterm_conformance import llvm_profiles
-from agterm_conformance.plugin import Cli, ImplOptions
+from agterm_conformance.plugin import Cli, ImplOptions, Launcher
 from agterm_conformance.vocabulary import LIVE, Vocabulary, fnv1a64
 
 
@@ -2513,56 +2513,77 @@ def test_a_relaunch_quits_as_a_person_only_when_asked(
         return base._terminate_app(instance)
 
     monkeypatch.setattr(adapter, "quit_as_user", quit_as_user)
-    first = adapter.launch()
-    second = adapter.relaunch(first)
+    launch = Launcher(adapter)
     try:
+        first = launch()
+        second = launch.relaunch(first)
         assert quits == []
-        third = adapter.relaunch(second, user_quit=True)
-    except BaseException:
-        adapter.stop(second)
-        raise
-    try:
-        assert quits == [second.process.pid]
-        assert second.process.poll() is not None
+        launch.relaunch(second, user_quit=True)
+        assert quits == [second.instance.process.pid]
+        assert second.instance.process.poll() is not None
     finally:
-        adapter.stop(third)
+        launch.stop_all()
 
 
-def test_the_references_user_quit_waits_for_the_app_to_end(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
-    process = _sleeper()
-    signalled: list[int] = []
-
-    def quit_now(pid: int) -> str:
-        process.terminate()
-        return "asked"
-
-    monkeypatch.setattr(swift_macos, "ask_to_quit", quit_now)
-    monkeypatch.setattr(swift_macos, "_terminate_app", lambda instance: signalled.append(instance.process.pid))
-    adapter = SwiftMacosAdapter(tmp_path / "agterm.app")
-    try:
-        assert adapter.quit_as_user(types.SimpleNamespace(process=process)) is None
-        assert process.poll() is not None and signalled == []
-    finally:
-        process.kill()
-        process.wait()
-
-
-def test_a_refused_user_quit_ends_the_reference_by_sigterm_and_reports_it(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+@pytest.mark.parametrize(
+    ("launch_mode", "answer", "ends", "problem"),
+    [
+        ("uitest", "asked", True, None),
+        ("uitest", "refused", False, "refused"),
+        ("uitest", "asked", False, "still running 0.2s after the quit"),
+        ("plain", None, False, "a plain launch shows the Quit alert; quitting as a person needs uitest"),
+    ],
+)
+def test_the_references_user_quit_waits_for_the_app_or_ends_it_by_sigterm(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, launch_mode: str, answer: str | None, ends: bool, problem: str | None
 ) -> None:
     process = _sleeper()
+    asked: list[int] = []
+    signalled: list[int] = []
+
+    def ask_to_quit(pid: int) -> str:
+        asked.append(pid)
+        if ends:
+            process.terminate()
+        return answer
 
     def sigterm(instance: types.SimpleNamespace) -> None:
+        signalled.append(instance.process.pid)
         instance.process.terminate()
         instance.process.wait()
 
-    monkeypatch.setattr(swift_macos, "ask_to_quit", lambda pid: "refused")
+    monkeypatch.setattr(swift_macos, "ask_to_quit", ask_to_quit)
     monkeypatch.setattr(swift_macos, "_terminate_app", sigterm)
-    adapter = SwiftMacosAdapter(tmp_path / "agterm.app")
+    monkeypatch.setattr(swift_macos, "STOP_TIMEOUT", 0.2)
+    adapter = SwiftMacosAdapter(tmp_path / "agterm.app", launch_mode=launch_mode)
     try:
-        problem = adapter.quit_as_user(types.SimpleNamespace(process=process))
-        assert problem == f"pid {process.pid} did not quit as a person quits it (refused); SIGTERM: it ended"
+        reported = adapter.quit_as_user(types.SimpleNamespace(process=process))
         assert process.poll() is not None
+        assert asked == ([] if answer is None else [process.pid])
+        if problem is None:
+            assert reported is None and signalled == []
+        else:
+            assert reported == f"pid {process.pid} did not quit as a person quits it ({problem}); SIGTERM: it ended"
+            assert signalled == [process.pid]
     finally:
         process.kill()
         process.wait()
+
+
+@pytest.mark.parametrize(
+    ("script", "answer"),
+    [
+        (None, "osascript: "),
+        ("echo asked", "asked"),
+        ("echo no events >&2; exit 3", "osascript exited 3: no events"),
+    ],
+)
+def test_asking_the_reference_to_quit_reports_what_osascript_answered(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, script: str | None, answer: str
+) -> None:
+    if script is not None:
+        osascript = tmp_path / "osascript"
+        osascript.write_text(f"#!/bin/sh\n{script}\n")
+        osascript.chmod(0o755)
+    monkeypatch.setenv("PATH", os.fspath(tmp_path))
+    assert swift_macos.ask_to_quit(os.getpid()).startswith(answer)
