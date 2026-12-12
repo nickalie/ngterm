@@ -213,7 +213,7 @@ def test_windows_offers_its_detected_shells_and_runs_command_prompt(launch, ui_f
     ui.click(ui.find("add-session"))
     for name in detected:
         ui.menu_item(name)
-    ui.press("escape")
+    ui.dismiss(detected[-1])
 
     cmd = _from_menu(ctl, ui, "Command Prompt")
     # only cmd.exe expands %OS%; the caret keeps the typed line from matching its own echo
@@ -233,7 +233,6 @@ def test_windows_offers_its_detected_shells_and_runs_command_prompt(launch, ui_f
 def _choose_and_dismiss(ui, item):
     """The picker's menu lists `item`; the menu closes again without a choice."""
     ui.click(ui.find("settings-shell-profile", role="popup"))
-    ui.menu_item(item)
-    ui.press("escape")
+    ui.dismiss(item)
     if not ui.all("settings-shell-profile"):
         _open_general(ui)

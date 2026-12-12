@@ -330,6 +330,31 @@ def test_choose_presses_an_item_by_title_or_the_found_one_and_waits_for_its_menu
         driver.choose(found, timeout=0.1)
 
 
+def test_choose_presses_the_live_item_behind_a_dropped_one(monkeypatch: pytest.MonkeyPatch) -> None:
+    driver = FakeDriver([])
+    dropped = Element(None, "menu-item", "Disabled", handle="dropped")
+    live = Element(None, "menu-item", "Disabled", handle="live")
+    driver.menu_items = [live]
+    monkeypatch.setattr(driver, "_live", lambda element: element.handle != "dropped")
+    closed: list[Element] = []
+    monkeypatch.setattr(driver, "_menu_closed", lambda item: closed.append(item) or True)
+    driver.choose(dropped)
+    assert driver.pressed == closed == [live]
+
+
+def test_dismiss_presses_escape_and_waits_for_the_menu_to_close(monkeypatch: pytest.MonkeyPatch) -> None:
+    driver = FakeDriver([])
+    item = Element(None, "menu-item", "Command Prompt", handle="open menu")
+    driver.menu_items = [item]
+    polls: list[Element] = []
+    monkeypatch.setattr(driver, "_menu_closed", lambda shown: polls.append(shown) or len(polls) > 1)
+    driver.dismiss("Command Prompt")
+    assert driver.posted == [Chord("escape")] and polls == [item, item] and driver.pressed == []
+    monkeypatch.setattr(driver, "_menu_closed", lambda shown: False)
+    with pytest.raises(ElementNotFound, match="closed menu of 'Command Prompt'"):
+        driver.dismiss(item, timeout=0.1)
+
+
 def test_menu_presses_the_command_at_the_end_of_its_path() -> None:
     driver = FakeDriver([])
     find = Element(None, "menu-item", "Find…")

@@ -249,9 +249,16 @@ class Driver(ABC):
         an app hit-tests a pointer against the frame it drew last, so a click that comes before that menu is gone from
         the screen lands on it. Until then the accessibility tree holds the closed menu too, and a menu opened next
         can be taken for it: a press on its item is lost when the app drops the node."""
-        pressed = self.menu_item(item, timeout) if isinstance(item, str) else item
+        pressed = self.menu_item(item, timeout) if isinstance(item, str) else self._live_element(item, timeout)
         self._press_element(pressed)
         self._wait(lambda: self._menu_closed(pressed), f"closed menu of {pressed.name!r}", timeout)
+
+    @action
+    def dismiss(self, item: str | Element, timeout: float | None = None) -> None:
+        """Close the open menu that holds `item` with Escape and wait until it is gone, as `choose` does."""
+        shown = self.menu_item(item, timeout) if isinstance(item, str) else item
+        self._post_chord(parse_chord("escape"))
+        self._wait(lambda: self._menu_closed(shown), f"closed menu of {shown.name!r}", timeout)
 
     def _menu_closed(self, item: Element) -> bool:
         """Whether the menu that held the pressed `item` is gone, so input that follows reaches the app, not it."""
@@ -267,11 +274,7 @@ class Driver(ABC):
         """The accessibility press. A snapshot whose node the app has since dropped (a hover-only button that the
         tree showed on the row the pointer left) presses the one live element with its id and name, as `frame` reads
         it, wherever that element is drawn."""
-        element = self._resolve(target)
-        if not self._live(element):
-            wanted = _describe(element)
-            element = self._wait(lambda: self._pointer_element(element, enabled=False), f"live {wanted}", None)
-        self._press_element(element)
+        self._press_element(self._live_element(self._resolve(target), None))
 
     @action
     def text(self, target: str | Element) -> str:
@@ -305,6 +308,11 @@ class Driver(ABC):
         parsed = [parse_chord(chord) for chord in chords]
         for chord in parsed:
             self._post_chord(chord)
+
+    def _live_element(self, element: Element, timeout: float | None) -> Element:
+        if self._live(element):
+            return element
+        return self._wait(lambda: self._pointer_element(element, enabled=False), f"live {_describe(element)}", timeout)
 
     def _live(self, element: Element) -> bool:
         """Whether `element`'s own node is still in the app's tree; a driver that cannot tell cheaply says it is."""
