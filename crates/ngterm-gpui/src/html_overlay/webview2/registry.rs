@@ -560,7 +560,7 @@ fn spec(page: &Rc<Page>) -> Result<Spec, String> {
         zoom: with(|registry| registry.zoom.unwrap_or(1.0)),
         bounds: placement.bounds,
         visible: false,
-        // an image wears no theme, and an empty script would fail the page (`Spec::theme`)
+        // an image wears no theme (`Spec::theme`)
         theme: (overlay.source.kind() != HtmlPageKind::Image)
             .then(|| super::bridge::theme_script(&page.theme().script(overlay.themed()))),
         scripts: page.scripts(),

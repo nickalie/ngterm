@@ -466,14 +466,14 @@ impl NativeView for Native {
         let parameters = serde_json::json!({ "source": script, "worldName": bridge::THEME_WORLD });
         self.devtools("Page.addScriptToEvaluateOnNewDocument", &parameters, move |answer| {
             let mut theme = slot.borrow_mut();
-            let latest = theme.asked == asked;
             let gone = match script_identifier(answer).ok() {
-                Some(added) if latest => theme.identifier.replace(added),
+                Some(added) if theme.asked == asked => theme.identifier.replace(added),
                 other => other,
             };
             drop(theme);
+            // a later call may start while the removal runs: its theme is not in place yet
             let installed = move |_: Result<String, String>| {
-                if latest {
+                if slot.borrow().asked == asked {
                     post(Report::ThemeInstalled);
                 }
             };

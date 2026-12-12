@@ -272,6 +272,25 @@ fn pump_until(mut ready: impl FnMut() -> bool) {
     }
 }
 
+/// Dispatches this thread's messages one at a time until `ready`: no answer that a dispatched callback asked for
+/// arrives before the check.
+fn step_until(mut ready: impl FnMut() -> bool) {
+    let deadline = Instant::now() + Duration::from_secs(15);
+    while !ready() {
+        assert!(Instant::now() < deadline, "WebView2 did not report its result");
+        let mut message = MSG::default();
+        // SAFETY: a message buffer owned by this thread; dispatch only its own windows' messages.
+        if unsafe { PeekMessageW(&raw mut message, std::ptr::null_mut(), 0, 0, PM_REMOVE) } == 0 {
+            std::thread::sleep(Duration::from_millis(5));
+            continue;
+        }
+        // SAFETY: the message just removed from this thread's queue.
+        unsafe { TranslateMessage(&raw const message) };
+        // SAFETY: dispatching the message just removed from this thread's queue.
+        unsafe { DispatchMessageW(&raw const message) };
+    }
+}
+
 #[track_caller]
 fn take_report(reports: &Rc<RefCell<Vec<Report>>>, matches: impl Fn(&Report) -> bool) -> Report {
     let mut found = None;
@@ -456,11 +475,31 @@ fn load_and_report(native: &Native, spec: &Spec, reports: &Rc<RefCell<Vec<Report
     ));
     native.set_theme("window.coverageTheme = 'second'");
     take_report(reports, |r| matches!(r, Report::ThemeInstalled));
+    a_superseded_theme_reports_nothing(native, reports);
     native.reload();
     take_report(reports, |r| matches!(r, Report::Completed { success: true, .. }));
     take_report(reports, |r| matches!(r, Report::TextPage(_)));
     native.load_url("https://refused.invalid/");
     take_report(reports, |r| matches!(r, Report::Navigation { allowed: false, .. }));
+}
+
+/// A `set_theme` that a later call supersedes while its replaced script goes reports nothing: only the later call's
+/// theme, once in place, is reported.
+fn a_superseded_theme_reports_nothing(native: &Native, reports: &Rc<RefCell<Vec<Report>>>) {
+    let replaced = native.theme.borrow().identifier.clone();
+    native.set_theme("window.coverageTheme = 'superseded'");
+    step_until(|| native.theme.borrow().identifier != replaced);
+    let superseded = native.theme.borrow().identifier.clone();
+    native.set_theme("window.coverageTheme = 'latest'");
+    pump_until(|| native.theme.borrow().identifier != superseded);
+    native
+        .devtools_now("Runtime.evaluate", &serde_json::json!({"expression": "0"}))
+        .unwrap();
+    take_report(reports, |r| matches!(r, Report::ThemeInstalled));
+    assert!(
+        !reports.borrow().iter().any(|r| matches!(r, Report::ThemeInstalled)),
+        "the superseded call reported its theme"
+    );
 }
 
 fn browser_properties(native: &Native, reports: &Rc<RefCell<Vec<Report>>>, parent: isize) {
