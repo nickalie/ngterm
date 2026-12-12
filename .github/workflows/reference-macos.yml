@@ -67,6 +67,8 @@ jobs:
           LAYER: ${{ inputs.layer }}
           TESTS: ${{ inputs.tests }}
           SHARDS: 3
+          # Job limits: a full run on 2026-12-12 took 16 to 21 minutes per shard and 34 for ui (48898555932).
+          SHARD_MINUTES: 35
           UI_MINUTES: 60
         run: |
           entries=()
@@ -97,7 +99,7 @@ jobs:
                 # that finds none or passes none.
                 entry "shard-$index" "protocol, cli and behaviors $index/$SHARDS" \
                   "conformance/tests/protocol conformance/tests/cli conformance/tests/behaviors" \
-                  "$index/$SHARDS" "--must-pass live-sessions" 25
+                  "$index/$SHARDS" "--must-pass live-sessions" "$SHARD_MINUTES"
               done
             fi
             if [[ "${LAYER:-all}" != protocol-cli-behaviors ]]; then
