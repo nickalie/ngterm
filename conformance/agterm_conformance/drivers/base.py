@@ -371,6 +371,9 @@ class Driver(ABC):
         return self._wait(lambda: next((el for el in self._all_elements() if el.role == "window"), None),
                           "window", timeout)
 
+    def _settle_pointer(self) -> None:
+        """Before a click's press, once the pointer is on its point."""
+
     @staticmethod
     def _check_button(button: str) -> None:
         if button not in ("left", "right"):
@@ -381,6 +384,7 @@ class Driver(ABC):
         """A physical pointer click; click() remains the accessibility press."""
         self._check_button(button)
         self.move(target, offset)
+        self._settle_pointer()
         self._pointer_button(button, True)
         self._pointer_button(button, False)
 
@@ -388,6 +392,7 @@ class Driver(ABC):
     def mouse_double_click(self, target: str | Element, button="left", offset=(0.5, 0.5)) -> None:
         self._check_button(button)
         self.move(target, offset)
+        self._settle_pointer()
         self._double_click(button)
 
     @staticmethod

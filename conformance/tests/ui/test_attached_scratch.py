@@ -44,6 +44,14 @@ def _attach(origin, remote_origin, remote_viewer):
     return sid, local
 
 
+def _origin_scratch_leads(origin, sid):
+    """The origin shows its scratch and its own client leads it before the row attaches: neither attach claims the
+    lead, so the first one to reach the daemon leads (upstream's `scratchAttach` and zmx's explicit leadership)."""
+    assert_ok(origin.request("session.scratch", sid, mode="on"))
+    origin.wait_mounted(sid, "scratch")
+    origin.wait_tree(lambda tree: _lead(tree, sid) == "leader", timeout=OVER_SSH)
+
+
 def _show_followed_scratch(remote_viewer, local):
     remote_viewer.wait_mounted(local, "left", timeout=OVER_SSH)
     remote_viewer.wait_tree(
@@ -82,6 +90,8 @@ def test_a_key_on_the_cover_of_the_origin_scratch_takes_it_over(remote_origin, r
     origin = Ctl(remote_origin.instance)
     sid, local = _attach(origin, remote_origin, remote_viewer)
     try:
+        if remote_origin.kind == "instance":
+            _origin_scratch_leads(origin, sid)
         _show_followed_scratch(remote_viewer, local)
         ui = ui_for(remote_viewer)
         _take_over(ui, remote_viewer, local)

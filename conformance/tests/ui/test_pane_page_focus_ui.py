@@ -17,6 +17,15 @@ def _split_focused(tree, sid):
     return find_session(tree, sid).get("splitFocused") is True
 
 
+def _pointer_on_the_left_pane(ui):
+    """Rests the pointer on the left pane while the left pane takes the focus: on the reference, a press on a page
+    that had the pointer over it through a focus move can get lost (a click from there took 8 of 8)."""
+    px, py, pw, ph = ui.frame("htmlOverlay.page")
+    window = ui.window()
+    wx, wy, ww, wh = ui.frame(window)
+    ui.move(window, offset=((px - pw / 4 - wx) / ww, (py + 0.8 * ph - wy) / wh))
+
+
 def _page(ctl, kind):
     if kind == "html":
         page = ctl.instance.root / "pane-page.html"
@@ -41,6 +50,7 @@ def test_a_focus_request_right_after_a_click_on_a_pane_page_keeps_the_focus(ctl,
         assert_ok(ctl.request("session.overlay.open", sid, pane="right", **_page(ctl, kind)))
         ctl.wait_tree(lambda tree: [p["state"] for p in find_session(tree, sid).get("htmlOverlays") or []] == ["loaded"])
         for _ in range(ROUNDS):
+            _pointer_on_the_left_pane(ui)
             assert_ok(ctl.request("session.focus", sid, pane="left"))
             ctl.wait_tree(lambda tree: not _split_focused(tree, sid))
             ui.mouse_click("htmlOverlay.page", offset=(0.5, 0.8))

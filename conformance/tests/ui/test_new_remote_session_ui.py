@@ -176,7 +176,8 @@ def test_a_desktop_with_several_windows_asks_which_window(launch, remote_origin,
         assert len(names) == 2, names
         for window, name in names.items():
             assert ui.text(ui.find(_item(ui, window))) == name
-        ui.click(ui.find(_item(ui, second)))
+        # upstream's row takes a tap, not an accessibility press
+        ui.mouse_click(ui.find(_item(ui, second)))
         ui.absent("pick-palette")
 
         (row,) = _attached(viewer, 1, [])

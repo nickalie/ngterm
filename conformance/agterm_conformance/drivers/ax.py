@@ -8,12 +8,13 @@ Needs the `ax` extra (pyobjc) and the accessibility grant for the process TCC ho
 
 from __future__ import annotations
 
+import time
 from collections import deque
 from collections.abc import Iterator, Mapping
 from typing import Any
 
 from agterm_conformance.drivers.base import Chord, Driver, DriverError, Element, ReadFailed, UiIds
-from agterm_conformance.wait import DEFAULT_TIMEOUT
+from agterm_conformance.wait import DEFAULT_TIMEOUT, wait_until
 
 ROLES: Mapping[str, str] = {
     "AXButton": "button",
@@ -51,6 +52,11 @@ AX_INVALID_ELEMENT = -25202
 AX_CANNOT_COMPLETE = -25204
 AX_ATTRIBUTE_UNSUPPORTED = -25205
 AX_NO_VALUE = -25212
+ACTIVATE_TIMEOUT = 5.0
+# A click comes onto its point from this far beside it and rests at each step. The reference's pane pages, a click
+# after a pause past a focus request: a move and a press together took 1 of 8, a rest first took 8 of 8.
+POINTER_APPROACH = 4.0
+POINTER_REST = 0.2
 # The menu bar keeps every menu's items in the tree, closed or not; an open menu is found outside it.
 MENU_BAR_ROLE = "AXMenuBar"
 # A Settings window's tabs are toolbar buttons.
@@ -124,8 +130,13 @@ class AxDriver(Driver):
         return int(self.ax.AXUIElementPerformAction(element.handle, action))
 
     def activate(self) -> None:
-        """Make the app frontmost for HID input (pointer events always use the HID tap)."""
+        """Make the app frontmost for HID input (pointer events always use the HID tap), and wait until it is: a
+        click that comes while the activation runs only activates the window, and a view that does not take the
+        first mouse, such as a web view, never gets it."""
+        if self.attribute(self.app, "AXFrontmost"):
+            return
         self.ax.AXUIElementSetAttributeValue(self.app, "AXFrontmost", True)
+        wait_until(lambda: self.attribute(self.app, "AXFrontmost"), timeout=ACTIVATE_TIMEOUT)
 
     def walk(self) -> Iterator[Any]:
         """Breadth first from the application element, skipping the menu bar."""
@@ -256,6 +267,15 @@ class AxDriver(Driver):
         button = q.kCGMouseButtonRight if self._held_button == "right" else q.kCGMouseButtonLeft
         q.CGEventPost(q.kCGHIDEventTap, q.CGEventCreateMouseEvent(None, kind, (x, y), button))
         self._pointer_position = (x, y)
+
+    def _settle_pointer(self) -> None:
+        """Comes onto the point from beside it and rests there, as a hand does: a web view can drop a press that comes
+        in the same instant as the pointer."""
+        x, y = self._pointer_position
+        self._pointer_move(x - POINTER_APPROACH, y)
+        time.sleep(POINTER_REST)
+        self._pointer_move(x, y)
+        time.sleep(POINTER_REST)
 
     def _mouse_button(self, button: str, down: bool, clicks: int) -> None:
         q = self.quartz

@@ -12,7 +12,7 @@ import pytest
 from agterm_conformance.loopback import serve
 from agterm_conformance.match import assert_ok, find_session
 from agterm_conformance.ported_ahead import ported_ahead
-from agterm_conformance.wait import WaitTimeout
+from agterm_conformance.wait import DEFAULT_TIMEOUT, WaitTimeout, wait_until
 
 # How long a page that keeps Esc has to close before the case holds that it did not.
 SETTLE_WINDOW = 3.0
@@ -28,7 +28,7 @@ def _pages(tree, sid):
     return find_session(tree, sid).get("htmlOverlays") or []
 
 
-def _loaded(ctl, sid, check=lambda page: True):
+def _loaded(ctl, sid, check=lambda page: True, timeout=DEFAULT_TIMEOUT):
     """The session's one page once it loaded and `check` holds for it."""
 
     def ready(tree):
@@ -36,7 +36,7 @@ def _loaded(ctl, sid, check=lambda page: True):
         assert len(pages) == 1 and pages[0]["state"] == "loaded" and check(pages[0]), pages
         return pages[0]
 
-    return ready(ctl.wait_tree(ready))
+    return ready(ctl.wait_tree(ready, timeout))
 
 
 def _closed(ctl, sid):
@@ -180,8 +180,8 @@ def test_esc_in_the_find_box_clears_it_and_the_next_esc_closes_the_page(ctl, ui)
         assert_ok(ctl.request("session.overlay.open", sid, textFile=_source(ctl, "textFile"), sizePercent=60))
         _loaded(ctl, sid)
         ui.mouse_click("htmlOverlay.page", offset=(0.5, 0.8))
-        ui.press("/")
-        ui.type_text("line")
+        wait_until(lambda: _find_box_took(ctl, ui, sid, "l"), 20)
+        ui.type_text("ine")
         _loaded(ctl, sid, lambda page: _query(page) == "line")
         _shot(ui, "find-box-typed")
         ui.press("escape")
@@ -202,8 +202,12 @@ def test_esc_in_a_diff_pages_file_list_closes_the_list_before_the_page(ctl, ui):
     path.write_text(DIFF_FILES, encoding="utf-8")
     try:
         assert_ok(ctl.request("session.overlay.open", sid, textFile=str(path), sizePercent=60))
-        _loaded(ctl, sid)
+        _loaded(ctl, sid, lambda page: page.get("text", {}).get("files"))
         ui.mouse_click("htmlOverlay.page", offset=(0.5, 0.8))
+        clicked = time.monotonic()
+        wait_until(lambda: _stepped_by_key(ctl, sid, ui), 20)
+        # the engine gives the page the click's press about half a second late, and that press closes the list
+        time.sleep(max(0.0, clicked + 1.5 - time.monotonic()))
         ui.press("f")
         _shot(ui, "file-list-open")
         ui.press("escape")
@@ -213,6 +217,29 @@ def test_esc_in_a_diff_pages_file_list_closes_the_list_before_the_page(ctl, ui):
         _closed(ctl, sid)
     finally:
         ctl.request("session.close", sid)
+
+
+def _find_box_took(ctl, ui, sid, letter):
+    """Opens the find box and types `letter`, again until the page shows it: the keyboard reaches the page a frame
+    after the click, which keys sent at once can beat (they go to the terminal under it)."""
+    ui.press("/")
+    ui.type_text(letter)
+    try:
+        _loaded(ctl, sid, lambda page: _query(page) == letter, 2)
+    except WaitTimeout:
+        return False
+    return True
+
+
+def _stepped_by_key(ctl, sid, ui):
+    """Presses `]` until the page steps to a change: the keyboard reaches the page a frame after the click, which a key
+    sent at once can beat."""
+    ui.press("]")
+    try:
+        _loaded(ctl, sid, lambda page: page.get("text", {}).get("changes", {}).get("current"), 2)
+    except WaitTimeout:
+        return False
+    return True
 
 
 def _hold(ui, key, seconds):
@@ -308,9 +335,19 @@ def _split_focused(ctl, sid, focused):
     ctl.wait_tree(lambda tree: (find_session(tree, sid).get("splitFocused") is True) == focused)
 
 
+def _pointer_on_the_left_pane(ui):
+    """Rests the pointer on the left pane while the left pane takes the focus: on the reference, a press on a page
+    that had the pointer over it through a focus move can get lost (a click from there took 8 of 8)."""
+    px, py, pw, ph = ui.frame("htmlOverlay.page")
+    window = ui.window()
+    wx, wy, ww, wh = ui.frame(window)
+    ui.move(window, offset=((px - pw / 4 - wx) / ww, (py + 0.8 * ph - wy) / wh))
+
+
 def _click_the_pane_page(ctl, ui, sid):
     """Clicks the right pane's page and waits until the app took the click, which comes over X and can land after a
     later socket request. The left pane takes the focus first, since a new split focuses the right one already."""
+    _pointer_on_the_left_pane(ui)
     assert_ok(ctl.request("session.focus", sid, pane="left"))
     _split_focused(ctl, sid, False)
     ui.mouse_click("htmlOverlay.page", offset=(0.5, 0.8))
@@ -329,6 +366,7 @@ def test_esc_closes_a_pane_page_only_while_its_pane_has_the_focus(ctl, ui):
         assert_ok(ctl.request("session.overlay.open", sid, textFile=_source(ctl, "textFile"), pane="right"))
         _loaded(ctl, sid)
         _click_the_pane_page(ctl, ui, sid)
+        _pointer_on_the_left_pane(ui)
         assert_ok(ctl.request("session.focus", sid, pane="left"))
         _split_focused(ctl, sid, False)
         ui.press("escape")

@@ -225,11 +225,15 @@ def test_a_remote_window_the_user_opens_again_claims_its_rows_lead_even_when_the
         origin.request("session.close", sid)
 
 
+# The attach program's word in the remote command: ngterm's `attach-bridge`, upstream's `zmx attach`.
+ATTACH_WORDS = ("'attach'", "'attach-bridge'")
+
+
 def _attaches(remote_origin):
     """How many pane attaches the viewer's ssh ran."""
     calls = remote_origin.client.calls
     lines = calls.read_text().splitlines() if calls.exists() else []
-    return sum("'attach-bridge'" in line for line in lines)
+    return sum(any(word in line for word in ATTACH_WORDS) for line in lines)
 
 
 @pytest.mark.parametrize("ended", [False, True], ids=["kept", "ended"])

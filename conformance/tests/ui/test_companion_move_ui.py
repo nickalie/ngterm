@@ -17,7 +17,9 @@ pytestmark = [pytest.mark.since("0.43.0")]
 # Upstream's row drags (`ReorderUITests.dragRow`), as test_pointer.py gives them.
 ROW_DRAG = {"press_for": 0.7, "duration": 0.4, "hold_for": 0.25, "steps": 12}
 LOWER_HALF = (0.5, 0.75)
-UPPER_HALF = (0.5, 0.25)
+# A row's top sliver, the gap above it (`ReorderUITests.dragRow(named:toTopOf:)`): the reference's row element is the
+# row's text field, whose upper half still lies over the row's own drop target.
+TOP_EDGE = (0.5, 0.05)
 COMPANION = "companion"
 
 
@@ -83,8 +85,9 @@ def _opened(before, after):
     return shown
 
 
-def _first(lines, name):
-    return next(index for index, line in enumerate(lines) if f"name={name!r}" in line)
+def _last(lines, name):
+    """The reference's dump also holds Move to's closed submenu, which names the workspaces before Move Under does."""
+    return max(index for index, line in enumerate(lines) if f"name={name!r}" in line)
 
 
 def _select(ctl, ui, row, sid):
@@ -116,7 +119,7 @@ def test_a_companion_dragged_onto_the_lower_half_of_another_top_level_row_become
 @pytest.mark.parametrize(
     ("offset", "order"),
     [
-        pytest.param(UPPER_HALF, ["first", "mover", "last"], id="gap-before-a-companion"),
+        pytest.param(TOP_EDGE, ["first", "mover", "last"], id="gap-before-a-companion"),
         pytest.param(LOWER_HALF, ["first", "last", "mover"], id="on-a-companion-row"),
     ],
 )
@@ -161,7 +164,7 @@ def test_move_under_lists_the_other_parents_under_their_workspaces_and_moves_the
         ui.hover(ui.menu_item("Move Under"))
         ui.menu_item("ui-mu-near")
         menu = _opened(closed, ui.tree_dump())
-        order = [_first(menu, name) for name in ("ui-under-one", "ui-mu-near", "ui-under-two", "ui-mu-far")]
+        order = [_last(menu, name) for name in ("ui-under-one", "ui-mu-near", "ui-under-two", "ui-mu-far")]
         assert order == sorted(order), menu
         for absent in ("ui-mu-parent", "ui-mu-sibling", "ui-mu-resident"):
             with pytest.raises(ElementNotFound):
@@ -253,19 +256,21 @@ def test_a_companion_dragged_onto_a_workspace_row_becomes_a_top_level_session_th
 @pytest.mark.covers("ui:session-row", "session.companion.promote", "behavior:sidebar.drag-reorder")
 def test_a_companion_dragged_into_the_gap_before_a_top_level_row_becomes_top_level_before_it(ctl, ui):
     """`WorkspaceSidebarCompanionsTests.testACompanionDroppedInATopLevelGapOrOnAWorkspaceRowBecomesTopLevelThere`, its
-    gap: the upper half of a top-level row takes the slot before it."""
+    gap: the top edge of a top-level row takes the slot before it. A plain top-level row sits above that gap: below
+    a parent's last companion the outline reads the pointer's indent to pick the companion level or the top level."""
     wid = _workspace(ctl, "ui-promote-gap")
     try:
         parent = _top_level(ctl, wid, "ui-pg-parent")
         mover = _companion(ctl, parent, "ui-pg-mover")
         sibling = _companion(ctl, parent, "ui-pg-sibling")
+        before = _top_level(ctl, wid, "ui-pg-before")
         after = _top_level(ctl, wid, "ui-pg-after")
         _shown(ui, "ui-pg-parent", 2)
         _row(ui, "ui-pg-after")
         _select(ctl, ui, _companion_row(ui, "ui-pg-parent"), mover)
-        ui.drag(_companion_row(ui, "ui-pg-parent"), _row(ui, "ui-pg-after"), dst_offset=UPPER_HALF, **ROW_DRAG)
+        ui.drag(_companion_row(ui, "ui-pg-parent"), _row(ui, "ui-pg-after"), dst_offset=TOP_EDGE, **ROW_DRAG)
         tree = ctl.wait_tree(lambda tree: "parent" not in find_session(tree, mover))
-        assert _order(tree, wid) == [parent, sibling, mover, after]
+        assert _order(tree, wid) == [parent, sibling, before, mover, after]
     finally:
         ctl.request("workspace.delete", wid)
 
