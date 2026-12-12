@@ -13,27 +13,18 @@ pub struct Primary {
     socket: PathBuf,
 }
 
-impl Primary {
-    fn remove_socket(&mut self) {
-        let socket = std::mem::take(&mut self.socket);
-        if !socket.as_os_str().is_empty() {
-            let _ = std::fs::remove_file(socket);
-        }
-    }
-}
-
 impl Drop for Primary {
+    /// The socket goes first, then the lock is unlocked for every copy of its descriptor, so a child between its fork
+    /// and its exec cannot keep the next launch out or take its forward for a gone process.
     fn drop(&mut self) {
-        self.remove_socket();
+        let _ = std::fs::remove_file(&self.socket);
+        let _ = self.lock.unlock();
     }
 }
 
-/// Gives the instance up before the process ends without its destructors (`main`'s `exit_now`). The socket goes first
-/// and the lock is then unlocked for every copy of its descriptor, so a child between its fork and its exec cannot keep
-/// the next launch out or take its forward for a gone process.
-pub fn release(mut primary: Primary) {
-    primary.remove_socket();
-    let _ = primary.lock.unlock();
+/// Gives the instance up before the process ends without its destructors (`main`'s `exit_now`).
+pub fn release(primary: Primary) {
+    drop(primary);
 }
 
 pub struct Remote(UnixStream);
