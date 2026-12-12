@@ -49,7 +49,7 @@ internal enum FormScroll {
 
     // drags at the form's leading edge, clear of its switches, and holds at the end so the list stops there
     @MainActor
-    private static func drag(_ form: XCUIElement, by distance: CGFloat) {
+    internal static func drag(_ form: XCUIElement, by distance: CGFloat) {
         let reach = max(-dragReach, min(dragReach, distance / form.frame.height))
         let start = form.coordinate(withNormalizedOffset: CGVector(dx: dragEdge, dy: half - reach * half))
         let end = form.coordinate(withNormalizedOffset: CGVector(dx: dragEdge, dy: half + reach * half))

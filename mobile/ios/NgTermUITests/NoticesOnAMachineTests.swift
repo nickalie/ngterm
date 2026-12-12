@@ -27,6 +27,10 @@ internal final class NoticesOnAMachineTests: XCTestCase {
     private static let activeAfter = 25
     // past the time the split pane's status takes to reach the app
     private static let splitSettle = 5
+    // short drags of the sessions list, so that the heading over the row stays in view
+    private static let reveals = 4
+    private static let revealWait: TimeInterval = 3
+    private static let revealStep: CGFloat = 150
 
     // MARK: the notices
 
@@ -172,7 +176,7 @@ internal final class NoticesOnAMachineTests: XCTestCase {
                 back.tap()
             }
         }
-        for row in rows {
+        for row in rows.prefix(2) {
             FakeApp.expect(row, "the row of \(row.identifier)", lasting: Self.wait)
         }
         let headings = ["Attached", "Top-level sessions", "On \(Self.label)"].map { heading in
@@ -181,10 +185,18 @@ internal final class NoticesOnAMachineTests: XCTestCase {
         for heading in headings {
             FakeApp.expect(heading, "the heading \(heading.label)")
         }
-        shot("09-top-level-list")
-        let order = [headings[0], rows[0], headings[1], rows[1], headings[2], rows[2]].map(\.frame.minY)
+        let order = [headings[0], rows[0], headings[1], rows[1], headings[2]].map(\.frame.minY)
         XCTAssertEqual(order, order.sorted(), "Attached, Top-level sessions and On \(Self.label) are out of order")
         XCTAssertEqual(Set(order).count, order.count, "two of the list's lines share a place: \(order)")
+        // the other tests' sessions on the machine can push the workspace's row under the foot of a tablet's list
+        let list = app.collectionViews["sessions"]
+        for _ in 0..<Self.reveals where !rows[2].waitForExistence(timeout: Self.revealWait) {
+            FormScroll.drag(list, by: -Self.revealStep)
+        }
+        FakeApp.expect(rows[2], "the row of \(rows[2].identifier)")
+        FakeApp.expect(headings[2], "the heading \(headings[2].label) over \(rows[2].identifier)")
+        shot("09-top-level-list")
+        XCTAssertLessThan(headings[2].frame.minY, rows[2].frame.minY, "\(rows[2].identifier) is not On \(Self.label)")
     }
 
     // MARK: the chat's active panes
