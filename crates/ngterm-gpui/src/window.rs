@@ -348,8 +348,8 @@ impl WindowView {
         let search_field = cx.new(|cx| crate::sidebar_search::SearchField::new(id, poster.clone(), window, cx));
         titlebar.update(cx, |bar, _| bar.set_search_field(search_field.clone()));
         sidebar.update(cx, |bar, cx| bar.set_search_field(search_field.clone(), window, cx));
-        let keeper = search_field.read(cx).focus_handle(cx);
-        deck.update(cx, |deck, _| deck.set_keeper(keeper));
+        let (keeper, find) = (search_field.read(cx).focus_handle(cx), search.read(cx).focus_handle(cx));
+        deck.update(cx, |deck, _| deck.set_fields(keeper, find));
         let switcher = cx.new(|_| SessionSwitcher::new(id, poster.clone()));
         // both draw nothing while hidden, and neither takes a click: attached for good
         let layers = vec![
