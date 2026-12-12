@@ -31,6 +31,8 @@ internal final class NoticesOnAMachineTests: XCTestCase {
     private static let reveals = 4
     private static let revealWait: TimeInterval = 3
     private static let revealStep: CGFloat = 150
+    private static let dragPress: TimeInterval = 0.05
+    private static let dragHold: TimeInterval = 0.3
 
     // MARK: the notices
 
@@ -189,9 +191,16 @@ internal final class NoticesOnAMachineTests: XCTestCase {
         XCTAssertEqual(order, order.sorted(), "Attached, Top-level sessions and On \(Self.label) are out of order")
         XCTAssertEqual(Set(order).count, order.count, "two of the list's lines share a place: \(order)")
         // the other tests' sessions on the machine can push the workspace's row under the foot of a tablet's list
-        let list = app.collectionViews["sessions"]
         for _ in 0..<Self.reveals where !rows[2].waitForExistence(timeout: Self.revealWait) {
-            FormScroll.drag(list, by: -Self.revealStep)
+            // from a row: the list's frame reaches under the sidebar
+            let start = rows[1].coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.5))
+            let end = start.withOffset(CGVector(dx: 0, dy: -Self.revealStep))
+            start.press(
+                forDuration: Self.dragPress,
+                thenDragTo: end,
+                withVelocity: .slow,
+                thenHoldForDuration: Self.dragHold
+            )
         }
         FakeApp.expect(rows[2], "the row of \(rows[2].identifier)")
         FakeApp.expect(headings[2], "the heading \(headings[2].label) over \(rows[2].identifier)")
