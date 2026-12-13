@@ -1672,17 +1672,6 @@ fn focuses_right(model: &Model) -> bool {
         .focuses_split()
 }
 
-fn left_takes_the_focus(model: &mut Model) {
-    let session = model.session;
-    model
-        .state
-        .core
-        .library_mut()
-        .store_mut(model.window)
-        .unwrap()
-        .set_split_focus(session, false);
-}
-
 /// A press on the content. The test window draws when the update that holds it ends, and that frame runs the focus
 /// listener.
 fn press(window: &mut Window, cx: &mut gpui_kit::App) {
@@ -1721,25 +1710,4 @@ fn a_focus_request_queued_before_the_frame_after_a_press_outlasts_its_focus_list
     );
     model.drain();
     assert!(!focuses_right(&model), "the request after the press holds");
-}
-
-/// A press whose keyboard went elsewhere before the next frame leaves the page's next focus reported.
-#[gpui_kit::test]
-fn a_press_whose_keyboard_left_before_the_frame_leaves_the_next_focus_reported(cx: &mut TestAppContext) {
-    let overlay = page_overlay();
-    let mut model = right_pane_page(&overlay);
-    let (harness, cx) = harness_posting(overlay, Some(model.poster()), cx);
-    cx.update(|window, cx| {
-        press(window, cx);
-        let elsewhere = cx.focus_handle();
-        window.focus(&elsewhere, cx);
-    });
-    model.drain();
-    left_takes_the_focus(&mut model);
-    harness.focus_page(cx);
-    model.drain();
-    assert!(
-        focuses_right(&model),
-        "the deck's focus of the page moves the split's focus"
-    );
 }

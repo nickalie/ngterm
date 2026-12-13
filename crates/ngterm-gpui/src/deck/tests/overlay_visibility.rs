@@ -571,3 +571,73 @@ fn the_strips_hide_hides_only_its_own_pane(cx: &mut TestAppContext) {
     );
     assert!(h.focused(session, &right), "the pane under it takes the keyboard");
 }
+
+/// The focus handle of `session`'s only pane page.
+#[cfg(all(feature = "html", target_os = "linux"))]
+fn pane_page_focus(h: &mut Harness<'_>, session: Uuid) -> gpui_kit::FocusHandle {
+    let deck = h.deck.clone();
+    h.cx.update(|_, cx| {
+        let page = &deck.read(cx).page(session).unwrap().overlays().pane_pages()[0];
+        gpui_kit::Focusable::focus_handle(page.element().read(cx), cx)
+    })
+}
+
+/// `session.focus pane=left` as the app runs it: the request's task, then the window's sync, before the tasks posted
+/// earlier run.
+#[cfg(all(feature = "html", target_os = "linux"))]
+fn focus_left_before_the_queued_tasks(h: &mut Harness<'_>, session: Uuid) {
+    h.dispatch(Command::Session(SessionCmd::Focus), session, |args| {
+        args.pane = Some("left".to_owned());
+    });
+    let _gave = reconcile_only(h);
+    h.turn();
+    h.turn();
+}
+
+/// A pane page's focus-in, by the deck or by the user, reaches the model through a task that a later `session.focus`
+/// can overtake: the request holds over it.
+#[cfg(all(feature = "html", target_os = "linux"))]
+#[gpui_kit::test]
+fn a_focus_request_outlasts_a_pane_pages_queued_focus_report(cx: &mut TestAppContext) {
+    let (mut h, session, _) = overlay_harness(cx);
+    let _web = page_host(&mut h);
+    let (left, _) = split(&mut h, session);
+    h.dispatch(Command::Session(SessionCmd::OverlayOpen), session, |args| {
+        args.url = Some("https://example.invalid/".to_owned());
+        args.pane = Some("right".to_owned());
+    });
+    // the sync gives the page of the focused pane the keyboard, and the frame runs the page's focus listeners
+    let _gave = reconcile_only(&mut h);
+    crate::terminal::run_frame(h.cx);
+    let page = pane_page_focus(&mut h, session);
+    assert!(
+        h.cx.update(|window, _| page.is_focused(window)),
+        "the page holds the keyboard"
+    );
+    focus_left_before_the_queued_tasks(&mut h, session);
+    assert!(
+        !h.session(session).split.focused,
+        "the deck's focus of the page is no late report"
+    );
+    assert!(h.focused(session, &left));
+
+    // the user focuses the page other than by a press: its report moves the split's focus
+    h.cx.update(|window, cx| window.focus(&page, cx));
+    crate::terminal::run_frame(h.cx);
+    h.turn();
+    assert!(
+        h.session(session).split.focused,
+        "the user's focus of the page moves the split's focus"
+    );
+
+    // and a request that comes before that report runs holds
+    focus_left_before_the_queued_tasks(&mut h, session);
+    h.cx.update(|window, cx| window.focus(&page, cx));
+    crate::terminal::run_frame(h.cx);
+    focus_left_before_the_queued_tasks(&mut h, session);
+    assert!(
+        !h.session(session).split.focused,
+        "the overtaken report changed nothing"
+    );
+    assert!(h.focused(session, &left));
+}

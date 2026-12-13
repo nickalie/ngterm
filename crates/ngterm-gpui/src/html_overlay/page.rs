@@ -1207,20 +1207,6 @@ impl Page {
         });
     }
 
-    /// The page took the keyboard other than by a press (the deck): a pane page's split focus follows it. A press
-    /// reports through [`Self::user_input`].
-    pub(super) fn focused(&self) {
-        if !self.active() {
-            return;
-        }
-        let id = self.id;
-        post(&self.poster, move |state: &mut AppState| {
-            if state.core.html_page_focused(id) {
-                state.settle();
-            }
-        });
-    }
-
     // MARK: - release
 
     /// Ends the page (upstream's `close`): its prompt and its engine page go, and the handlers still reached do
@@ -2012,7 +1998,6 @@ mod tests {
             );
         });
         page.user_input(true);
-        page.focused();
         assert!(web.recorder.take().is_empty());
         assert_eq!(model.pending(), 0, "a released page reports nothing to the model");
     }
@@ -2140,7 +2125,7 @@ mod tests {
     }
 
     #[test]
-    fn clicking_or_focusing_a_pane_page_moves_the_models_split_focus() {
+    fn clicking_a_pane_page_moves_the_models_split_focus() {
         let source = url_overlay();
         let (page, _, mut model) = model_page(&source);
         let session = model.session;
@@ -2160,26 +2145,6 @@ mod tests {
             store.set_split_focus(session, false);
         }
         page.user_input(true);
-        model.drain();
-        assert!(
-            model
-                .state
-                .core
-                .library()
-                .store(model.window)
-                .unwrap()
-                .session(session)
-                .unwrap()
-                .focuses_split()
-        );
-        model
-            .state
-            .core
-            .library_mut()
-            .store_mut(model.window)
-            .unwrap()
-            .set_split_focus(session, false);
-        page.focused();
         model.drain();
         assert!(
             model

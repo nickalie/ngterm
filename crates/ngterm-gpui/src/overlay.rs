@@ -501,9 +501,8 @@ fn mount_page(
     let key = focus_key(generation, pane.is_some());
     let handle = element.read(cx).focus_handle(cx);
     let (id, focused_key) = (session.id(), key.clone());
-    // the deck records the page's focus; the page itself reports a pane page's split focus (`html_page_focused`)
     let focus = cx.on_focus(&handle, mount.window, move |deck, _, cx| {
-        deck.overlay_focused(id, &focused_key, None, cx);
+        deck.overlay_focused(id, &focused_key, pane.map(|_| generation), cx);
     });
     Some(OverlayPage {
         generation,

@@ -70,8 +70,7 @@ enum Keyboard {
     Away,
     /// The focus listener gave it to the page.
     Held,
-    /// A press gave it to the page and reported the split's focus, before the focus listener runs: the listener's
-    /// late report would undo a focus move that came after the press.
+    /// A press gave it to the page and reported the split's focus, before the focus listener runs.
     Pressed,
 }
 
@@ -200,14 +199,10 @@ impl PageView {
     }
 
     fn focus_changed(&mut self, focused: bool, cx: &mut Context<Self>) {
-        let pressed = self.keyboard == Keyboard::Pressed;
         self.keyboard = if focused { Keyboard::Held } else { Keyboard::Away };
         // kept by the page too: GPUI says it once, maybe before the engine's page exists (the engine still starting)
         self.page.set_focused(focused);
         if focused {
-            if !pressed {
-                self.page.focused();
-            }
             return;
         }
         if self.preedit.take().is_some() {

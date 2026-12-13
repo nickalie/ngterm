@@ -1237,21 +1237,28 @@ impl Deck {
             return;
         }
         self.set_focused(focused);
+        let token = token.to_owned();
+        self.report_user_focus(move |state| state.pane_focused(session, &token));
+    }
+
+    /// Posts the model `report` of a focus move the user made, unless a later focus move overtakes it before it runs;
+    /// until then the deck moves the keyboard only on a refocus.
+    fn report_user_focus(&self, report: impl FnOnce(&mut AppState) + Send + 'static) {
         let moves = Arc::clone(&self.focus_moves);
         moves.reporting.store(true, Ordering::Relaxed);
         let at = moves.count.load(Ordering::Relaxed);
-        let token = token.to_owned();
         post(&self.env.poster, move |state: &mut AppState| {
             if moves.count.load(Ordering::Relaxed) == at {
                 moves.reporting.store(false, Ordering::Relaxed);
-                state.pane_focused(session, &token);
+                report(state);
             }
         });
     }
 
-    /// The user focused the overlay terminal keyed `key` of `session` (a click into it): the deck keeps it as its
-    /// focus, and a pane overlay's (`pane_generation`) moves the split's focus to the pane it covers (upstream's pane
-    /// overlay `onFocusChange`). A focus the deck gave itself was recorded already.
+    /// The user focused the overlay keyed `key` of `session`, a terminal or a page: the deck keeps it as its focus, and
+    /// a pane overlay's (`pane_generation`) moves the split's focus to the pane it covers when no later focus move
+    /// overtook the report (upstream's pane overlay `onFocusChange`, a pane page's `onFocus`). A focus the deck gave
+    /// itself was recorded already.
     pub fn overlay_focused(&mut self, session: Uuid, key: &str, pane_generation: Option<u64>, cx: &mut Context<Self>) {
         let shown = self
             .pages
@@ -1265,7 +1272,7 @@ impl Deck {
         let Some(generation) = pane_generation else {
             return;
         };
-        post(&self.env.poster, move |state: &mut AppState| {
+        self.report_user_focus(move |state| {
             if state.core.pane_overlay_focused(session, generation) {
                 state.settle();
             }
