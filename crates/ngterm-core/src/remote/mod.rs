@@ -443,7 +443,8 @@ fn presentation_status_pane(pane: Option<StatusPane>, session: &Session) -> Pres
 }
 
 /// The session's pane membership and arrangement and its scratch's live session (upstream's `presentationLayout`);
-/// `None` for a remote session. A `held` pane is left out, and the pane that stays shows as a session with no split.
+/// `None` for a remote session. A `held` pane is left out while another pane stays, which shows as a session with no
+/// split: a session always lists one pane.
 pub(crate) fn presentation_layout(session: &Session, held: Option<Uuid>) -> Option<PresentationLayout> {
     if session.remote_host().is_some() {
         return None;
@@ -454,7 +455,7 @@ pub(crate) fn presentation_layout(session: &Session, held: Option<Uuid>) -> Opti
     {
         panes.push(identity);
     }
-    let held = held.filter(|pane| panes.contains(pane));
+    let held = held.filter(|pane| panes.len() > 1 && panes.contains(pane));
     panes.retain(|pane| Some(*pane) != held);
     let split = session.split.exists && held.is_none();
     let scratch = session.live_scratch_identity.or(session.scratch_identity);

@@ -226,3 +226,41 @@ fn a_new_split_swapped_in_as_primary_still_waits_for_its_attach() {
 
     assert_eq!(panes(&viewer), json!([wire(right), wire(left)]));
 }
+
+#[test]
+fn a_new_split_promoted_to_the_only_pane_is_listed_as_the_session_lists_one_pane() {
+    let (mut live, viewer) = presented();
+    let session = live.session;
+    let right = split_with(&mut live, live_terminal);
+    live.fixture
+        .core
+        .live
+        .leads
+        .begin(right, LeadAttachment::new(false), false);
+    live.fixture.core.commit();
+
+    live.fixture.store_mut().unwrap().close_primary_pane(session);
+    live.fixture.core.commit();
+
+    assert_eq!(panes(&viewer), json!([wire(right)]));
+}
+
+#[test]
+fn a_new_split_left_alone_by_a_swap_and_a_close_is_listed_as_the_session_lists_one_pane() {
+    let (mut live, viewer) = presented();
+    let session = live.session;
+    let right = split_with(&mut live, live_terminal);
+    live.fixture
+        .core
+        .live
+        .leads
+        .begin(right, LeadAttachment::new(false), false);
+    live.fixture.core.commit();
+
+    let store = live.fixture.store_mut().unwrap();
+    store.swap_panes(session).unwrap();
+    store.close_split(session);
+    live.fixture.core.commit();
+
+    assert_eq!(panes(&viewer), json!([wire(right)]));
+}
