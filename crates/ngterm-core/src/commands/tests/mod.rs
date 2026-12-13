@@ -109,6 +109,7 @@ mod text_search;
 mod text_wrap;
 mod theme;
 mod tint;
+mod unshown_panes;
 mod update;
 mod viewer;
 mod viewer_input;

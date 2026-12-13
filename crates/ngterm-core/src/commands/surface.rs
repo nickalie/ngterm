@@ -258,11 +258,14 @@ fn text(core: &mut Core, target: Option<&str>, args: &Args) -> Outcome {
         PaneAddress::Pane(Some(pane)) => existing_pane(session, pane)?,
         PaneAddress::Pane(None) => session.on_screen_pane(),
     };
-    let surface = pane_surface(session, pane)
-        .filter(|surface| surface.is_realized())
-        .ok_or_else(not_realized)?;
     let full = all || lines.is_some();
     let read_failed = || ControlError::rejected("failed to read surface buffer");
+    let Some(surface) = pane_surface(session, pane).filter(|surface| surface.is_realized()) else {
+        let name = core.unshown_daemon(session, pane).ok_or_else(not_realized)?;
+        let host = core.live.host().ok_or_else(read_failed)?;
+        let screen = host.screen(&name, full).map_err(|_| read_failed())?;
+        return Ok(daemon_text(&screen, pane, lines));
+    };
     let read_surface = || {
         surface
             .read_text(if full { TextScope::All } else { TextScope::Screen })
@@ -273,15 +276,7 @@ fn text(core: &mut Core, target: Option<&str>, args: &Args) -> Outcome {
         PaneSource::Refused(reason) => return Err(ControlError::rejected(reason)),
         // a covered pane's surface holds another grid's output, so its daemon answers
         PaneSource::Daemon(name) => match core.daemon_read(surface, &name, full) {
-            DaemonRead::Screen(screen) => match lines {
-                Some(lines) => {
-                    return Ok(ControlResult {
-                        pane: Some(pane.as_str().to_owned()),
-                        ..ControlResult::text(crate::live::screen::last_lines(&screen.text, lines))
-                    });
-                }
-                None => screen.text,
-            },
+            DaemonRead::Screen(screen) => return Ok(daemon_text(&screen, pane, lines)),
             DaemonRead::OwnSurface => read_surface()?,
             DaemonRead::Failed => return Err(read_failed()),
         },
@@ -294,6 +289,18 @@ fn text(core: &mut Core, target: Option<&str>, args: &Args) -> Outcome {
         pane: Some(pane.as_str().to_owned()),
         ..ControlResult::text(text)
     })
+}
+
+/// The `session.text` answer from a daemon's screen: its last `lines` lines when given, else all of it.
+fn daemon_text(screen: &ngterm_host::LiveScreen, pane: StatusPane, lines: Option<usize>) -> ControlResult {
+    let text = match lines {
+        Some(lines) => crate::live::screen::last_lines(&screen.text, lines),
+        None => screen.text.clone(),
+    };
+    ControlResult {
+        pane: Some(pane.as_str().to_owned()),
+        ..ControlResult::text(text)
+    }
 }
 
 /// The last `count` lines of `text` once the trailing whitespace-only grid rows are dropped, so `--lines` counts

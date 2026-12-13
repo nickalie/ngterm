@@ -145,22 +145,33 @@ fn cursor_of(core: &Core, store: &AppStore, id: SurfaceId) -> Result<ControlResu
         .get()
         .ok_or_else(|| not_available(&control_id))?;
     if !surface.is_realized() {
-        return cursor_answer(surface, control_id);
+        let unshown = id.surface.pane().and_then(|pane| core.unshown_daemon(session, pane));
+        let Some((name, host)) = unshown.zip(core.live.host()) else {
+            return cursor_answer(surface, control_id);
+        };
+        return host
+            .screen(&name, false)
+            .map(|screen| screen_cursor(&screen, control_id))
+            .map_err(|_| ControlError::rejected("failed to read cursor position"));
     }
     match core.pane_source(surface, false) {
         PaneSource::Surface => cursor_answer(surface, control_id),
         PaneSource::Refused(reason) => Err(ControlError::rejected(reason)),
         // a pane that took part in leadership reads its cursor from its daemon's grid
         PaneSource::Daemon(name) => match core.daemon_read(surface, &name, false) {
-            DaemonRead::Screen(screen) => Ok(ControlResult {
-                cursor: Some(ControlCursor {
-                    column: i64::from(screen.cursor_column),
-                }),
-                ..ControlResult::id(control_id)
-            }),
+            DaemonRead::Screen(screen) => Ok(screen_cursor(&screen, control_id)),
             DaemonRead::OwnSurface => cursor_answer(surface, control_id),
             DaemonRead::Failed => Err(ControlError::rejected("failed to read cursor position")),
         },
+    }
+}
+
+fn screen_cursor(screen: &ngterm_host::LiveScreen, control_id: String) -> ControlResult {
+    ControlResult {
+        cursor: Some(ControlCursor {
+            column: i64::from(screen.cursor_column),
+        }),
+        ..ControlResult::id(control_id)
     }
 }
 

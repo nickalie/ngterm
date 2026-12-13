@@ -114,7 +114,8 @@ fn typed_result(core: &mut Core, id: Uuid, pane: StatusPane, text: &str, reset: 
 
 /// Types `text` into pane `pane` of session `id` as user input: the keystrokes, then the status clear typing carries
 /// (upstream's `injectAsUserInput`). A pane whose attach reported a role types through its daemon's acknowledged path
-/// instead (upstream's `coveredType`). False when the pane has no realized terminal.
+/// instead (upstream's `coveredType`), and so does a pane with no terminal whose live session runs
+/// ([`Core::unshown_daemon`]). False when the pane has neither.
 ///
 /// # Errors
 ///
@@ -128,13 +129,16 @@ fn type_into(
 ) -> Result<bool, ControlError> {
     let source = {
         let core: &Core = core;
-        let surface = core
-            .library()
-            .store_for_session(id)
-            .and_then(|store| store.session(id))
+        let session = core.library().store_for_session(id).and_then(|store| store.session(id));
+        let surface = session
             .and_then(|session| session.pane_slot(pane).get())
             .filter(|surface| surface.is_realized());
-        surface.map(|surface| core.pane_source(surface, false))
+        match surface {
+            Some(surface) => Some(core.pane_source(surface, false)),
+            None => session
+                .and_then(|session| core.unshown_daemon(session, pane))
+                .map(PaneSource::Daemon),
+        }
     };
     let typed = match source {
         Some(PaneSource::Refused(reason)) => return Err(ControlError::rejected(reason)),
