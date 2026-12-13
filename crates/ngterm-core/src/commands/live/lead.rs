@@ -250,7 +250,8 @@ impl Core {
 
     /// The daemon that answers for pane `pane` of `session` while the pane has no terminal: a session that a Live
     /// relaunch restored starts its terminals only once it is shown, and until then its running live session takes
-    /// typing and reads. A split or scratch hidden at the relaunch has no terminal in upstream either, so it gets none.
+    /// typing and reads. A split or scratch hidden at the relaunch has no terminal in upstream either, so it gets none,
+    /// and neither does a pane that will start an ordinary shell when it is shown.
     pub(crate) fn unshown_daemon(&self, session: &Session, pane: StatusPane) -> Option<String> {
         if session.pane_slot(pane).get().is_some_and(Surface::is_realized) {
             return None;
@@ -261,7 +262,9 @@ impl Core {
             StatusPane::Right | StatusPane::Scratch => None,
         }
         .filter(|identity| session.locally_managed_pane_identities().contains(identity))?;
-        matches!(self.daemon_probes().probe(identity), Some(DaemonProbe::Running { .. })).then(|| daemon_name(identity))
+        let running = matches!(self.daemon_probes().probe(identity), Some(DaemonProbe::Running { .. }));
+        (running && self.pane_disposition(Some(identity), true).disposition.backed_by_live())
+            .then(|| daemon_name(identity))
     }
 
     /// The refusal of a command acting on a covered pane's own surface (`session.paste`, `.selectall`, `.copy`, an

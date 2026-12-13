@@ -67,11 +67,14 @@ fn start(core: &mut Core, request: &Request) -> Result<Dispatched, ControlError>
                     no_scratch()
                 });
             }
+            if type_into(core, id, pane, &text, reset)? {
+                return Ok(Dispatched::done(Ok(answer(id, pane))));
+            }
             // a dormant split spawns now; there being no poll for it, this call still fails fast on it
             if pane == StatusPane::Right {
                 core.wake_session(id);
             }
-            Ok(Dispatched::done(typed_result(core, id, pane, &text, reset)))
+            Ok(Dispatched::done(Err(not_realized())))
         }
         None | Some(StatusPane::Left) => {
             if type_into(core, id, StatusPane::Left, &text, reset)? {
@@ -100,15 +103,6 @@ fn answer(id: Uuid, pane: StatusPane) -> ControlResult {
     ControlResult {
         pane: Some(pane.as_str().to_owned()),
         ..with_id(id)
-    }
-}
-
-/// Types into a pane with no wait: a terminal not up answers `session not realized`.
-fn typed_result(core: &mut Core, id: Uuid, pane: StatusPane, text: &str, reset: StatusReset) -> Outcome {
-    if type_into(core, id, pane, text, reset)? {
-        Ok(answer(id, pane))
-    } else {
-        Err(not_realized())
     }
 }
 

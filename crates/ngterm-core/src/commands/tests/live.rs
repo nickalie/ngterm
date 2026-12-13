@@ -614,7 +614,7 @@ fn a_dormant_live_session_reads_as_backed_and_wakes_for_present_and_restart() {
 }
 
 /// Makes `id` a restored session not shown yet, its main terminal not up: answers the terminal's token.
-fn make_dormant(live: &mut Live, id: Uuid) -> String {
+pub(super) fn make_dormant(live: &mut Live, id: Uuid) -> String {
     let session = live.fixture.store_mut().unwrap().session_mut(id).unwrap();
     session.was_restored = true;
     let token = uuid_string(session.pane_identity);
