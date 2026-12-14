@@ -19,9 +19,9 @@ the harness can end by a kill writes a profile of its own (`own_pattern`, `-%p` 
 name ends with its process id, `is_own`): on Windows an attach client in a pane (`ngterm-session`'s
 `coverage::own_profile_on_windows`), and the command an ssh stand-in holds in its job (`held_env`), with all that this
 command starts, a session server too. The report leaves out an own profile it cannot read and names it
-(`code_coverage.py`): it holds what the kill lost anyway. The pattern keeps `%4m`, so the runtime still merges: a
-later process of the same program that gets the same process id writes into the same file, and a cut file loses the
-profile of that process too. A pooled profile it cannot read still fails the report.
+(`code_coverage.py`): it holds what the kill lost anyway. The pattern keeps `%4m`, so the runtime still merges: an
+earlier or later process of the same program that gets the same process id writes into the same file, and a cut file
+loses the profile of that process too. A pooled profile it cannot read still fails the report.
 
 The pool is read only once nothing writes it: a profile read in the middle of an online merge is corrupt, and so is
 the whole report (`llvm-profdata merge`). A process of the build can outlive the test that started it (the live

@@ -276,10 +276,11 @@ jobs:
           conformance/selftests/test_llvm_profiles.py
       - name: build and stage
         run: conformance/tools/run-windows.sh ${{ matrix.flag }} --build-only
-      # the attach client's own profile (ngterm_session::coverage::own_profile_on_windows), on the instrumented release
-      # build above, with run-windows.sh's target dir and settings, so cargo reuses that build: only this job builds
-      # ngterm-session with cfg(coverage) on Windows. A filter that matches no test passes, so the step also requires
-      # the one test to run.
+      # the attach client's own profile (ngterm_session::coverage::own_profile_on_windows), instrumented in release with
+      # run-windows.sh's target dir and settings: only this job builds ngterm-session with cfg(coverage) on Windows.
+      # Cargo uses the unchanged dependencies of the build above again, but the tests' ngterm-host feature `fakes`
+      # makes ngterm-host and the crates that use it compile again. A filter that matches no test passes, so the step
+      # also requires the one test to run.
       - name: the attach client's own profile (coverage)
         if: matrix.build == 'coverage'
         run: |

@@ -34,10 +34,11 @@ pub fn write_profile() {
 }
 
 /// In an instrumented build on Windows: this process writes its profile to a file of its own, `LLVM_PROFILE_FILE`'s
-/// pattern with `-%p` before its extension ([`own_pattern`]), so a kill in the middle of the write cuts only the
-/// profile of this process and of a later one that gets the same process id (the pattern keeps `%m`, so the runtime
-/// merges into it). The variable stays as it is, so a server this process starts keeps the shared profile. Nothing
-/// without the variable, in a build without coverage, or on Unix, where the termination writer covers a pane's end.
+/// pattern with `-%p` before its extension ([`own_pattern`]), so a kill in the middle of the write cuts the profiles of
+/// this program's processes with this process id, before or after this one (the pattern keeps `%m`, so the runtime
+/// merges them into one file), not the shared pool. The variable stays as it is, so a server this process starts keeps
+/// the shared profile. Nothing without the variable, in a build without coverage, or on Unix, where the termination
+/// writer covers a pane's end.
 pub fn own_profile_on_windows() {
     #[cfg(all(coverage, windows))]
     if let Some(pattern) = std::env::var("LLVM_PROFILE_FILE")

@@ -878,7 +878,7 @@ own (`-%p` before the extension): an attach client, which its pane's job ends
 (`ngterm_session::coverage::own_profile_on_windows`), and a command an ssh stand-in holds in its job
 (`llvm_profiles.held_env`, with all that the command starts, a session server too). The report leaves out an own
 profile that a kill cut and names it in the summary; a cut pooled profile still fails it. An own pattern keeps `%m`,
-so a later process with the same process id merges into the same file, and a cut file loses its profile too.
+so an earlier or later process with the same process id merges into the same file, and a cut file loses its profile too.
 After the suite the desktop app's e2e report reads the merged profiles against each of the app's programs
 (`conformance/coverage/apps.toml`), whose staged copies must be the build's own byte for byte
 (`agterm_conformance/code_coverage.py e2e`).
