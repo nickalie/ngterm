@@ -58,7 +58,7 @@ fn a_menu_trigger_publishes_its_open_state_and_takes_expand_and_collapse(cx: &mu
 
     let focus = cx.update(|cx| cx.focus_handle());
     let node = |open: bool, press: Option<FocusHandle>| {
-        let element = menu_button(div().id("trigger"), open, press, None);
+        let element = menu_button(div().id("trigger"), open, press, false);
         let mut node = Node::new(element.a11y_role().unwrap_or(Role::Button));
         element.write_a11y_info(&mut node);
         node
@@ -149,13 +149,10 @@ impl Render for KeptProbe {
     }
 }
 
-/// A press on the button as assistive technology sends it: the button takes the keyboard, then Confirm.
-fn press(cx: &mut gpui_kit::VisualTestContext, button: &FocusHandle) {
+/// A press on the button as assistive technology sends it, on a button in the Tab order or (`returns`) out of it.
+fn press(cx: &mut gpui_kit::VisualTestContext, button: &FocusHandle, returns: bool) {
     let button = button.clone();
-    cx.update(move |window, cx| {
-        window.focus(&button, cx);
-        window.dispatch_action(Box::new(gpui_kit::base::actions::Confirm { secondary: false }), cx);
-    });
+    cx.update(move |window, cx| assistive_press(&button, returns, window, cx));
     cx.run_until_parked();
 }
 
@@ -172,14 +169,14 @@ fn a_kept_menu_opens_again_with_what_it_reads_now(cx: &mut TestAppContext) {
     let button = cx
         .update(|window, cx| window.focused(cx))
         .expect("Tab reaches the button");
-    press(cx, &button);
+    press(cx, &button, false);
     assert!(cx.debug_bounds("before").is_some(), "the menu opened");
-    press(cx, &button);
+    press(cx, &button, false);
     assert!(cx.debug_bounds("before").is_none(), "the menu closed");
     *item.borrow_mut() = "after";
     view.update(cx, |_, cx| cx.notify());
     cx.run_until_parked();
-    press(cx, &button);
+    press(cx, &button, false);
     assert!(cx.debug_bounds("before").is_none());
     assert!(
         cx.debug_bounds("after").is_some(),
@@ -198,12 +195,21 @@ impl Render for ReturnProbe {
             .size_full()
             .flex()
             .child(div().id("field").size(px(24.)).track_focus(&self.field))
-            .child(Button::new("menu").size(px(24.)).menu(Anchor::TopLeft, |menu, _, _| {
-                menu.item(gpui_kit::component::menu::PopupMenuItem::element(|_, _| {
-                    div().id("pick").debug_selector(|| "pick".to_owned()).child("pick")
-                }))
-            }))
+            .child(menu_with_pick("menu", "pick"))
+            .child(menu_with_pick("other", "other-pick"))
     }
+}
+
+/// A menu button out of the Tab order, drawn as `id`, whose one item is drawn as `pick`.
+fn menu_with_pick(id: &'static str, pick: &'static str) -> Button {
+    Button::new(id)
+        .size(px(24.))
+        .debug_selector(move || id.to_owned())
+        .menu(Anchor::TopLeft, move |menu, _, _| {
+            menu.item(gpui_kit::component::menu::PopupMenuItem::element(move |_, _| {
+                div().id(pick).debug_selector(move || pick.to_owned()).child(pick)
+            }))
+        })
 }
 
 fn click(cx: &mut gpui_kit::VisualTestContext, selector: &'static str) {
@@ -250,5 +256,66 @@ fn a_closed_menu_gives_the_keyboard_back_to_what_held_it_before_the_press(cx: &m
     assert!(
         cx.update(|window, _| field.is_focused(window)),
         "the field holds the keyboard after the second press"
+    );
+}
+
+/// A press on a second menu button while the first one's menu is open closes that menu and opens its own; once the
+/// second menu closes, the field that held the keyboard before the first press holds it again, not the first menu.
+#[gpui_kit::test]
+fn a_press_on_a_second_menu_keeps_the_keyboard_of_before_the_first(cx: &mut TestAppContext) {
+    cx.update(gpui_kit::init);
+    let field = cx.update(|cx| cx.focus_handle());
+    let probe_field = field.clone();
+    let (_view, cx) = cx.add_window_view(move |_, _| ReturnProbe { field: probe_field });
+    let focus = field.clone();
+    cx.update(move |window, cx| window.focus(&focus, cx));
+    cx.run_until_parked();
+    for (first, second, pick) in [("menu", "other", "other-pick"), ("other", "menu", "pick")] {
+        click(cx, first);
+        cx.run_until_parked();
+        click(cx, second);
+        cx.run_until_parked();
+        assert!(
+            cx.debug_bounds(pick).is_some(),
+            "{second}: its menu opened over {first}'s"
+        );
+        cx.simulate_keystrokes("escape");
+        cx.run_until_parked();
+        assert!(cx.debug_bounds(pick).is_none(), "{second}: Escape closed its menu");
+        assert!(
+            cx.update(|window, _| field.is_focused(window)),
+            "{second}: the field holds the keyboard again"
+        );
+    }
+}
+
+/// An assistive technology's press on a menu button out of the Tab order gives its trigger the keyboard; once an item
+/// closes the menu, the field that held the keyboard before the press holds it again.
+#[gpui_kit::test]
+fn a_menu_opened_by_assistive_technology_gives_the_keyboard_back(cx: &mut TestAppContext) {
+    cx.update(gpui_kit::init);
+    let field = cx.update(|cx| cx.focus_handle());
+    let probe_field = field.clone();
+    let (_view, cx) = cx.add_window_view(move |_, _| ReturnProbe { field: probe_field });
+    cx.run_until_parked();
+    // a right press focuses the trigger and opens no menu, which finds the trigger's focus for the press below
+    let at = cx.debug_bounds("menu").expect("menu is drawn").center();
+    cx.simulate_mouse_down(at, gpui_kit::MouseButton::Right, gpui_kit::Modifiers::none());
+    cx.simulate_mouse_up(at, gpui_kit::MouseButton::Right, gpui_kit::Modifiers::none());
+    cx.run_until_parked();
+    assert!(cx.debug_bounds("pick").is_none(), "a right press opened no menu");
+    let trigger = cx
+        .update(|window, cx| window.focused(cx))
+        .expect("the right press focused the trigger");
+    let focus = field.clone();
+    cx.update(move |window, cx| window.focus(&focus, cx));
+    press(cx, &trigger, true);
+    assert!(cx.debug_bounds("pick").is_some(), "the press opened the menu");
+    click(cx, "pick");
+    cx.run_until_parked();
+    assert!(cx.debug_bounds("pick").is_none(), "the item closed the menu");
+    assert!(
+        cx.update(|window, _| field.is_focused(window)),
+        "the field holds the keyboard again"
     );
 }
