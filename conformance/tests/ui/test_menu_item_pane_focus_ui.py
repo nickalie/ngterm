@@ -4,7 +4,8 @@ the window's keyboard).
 File ▸ Reload Keymap re-reads the keymap and opens nothing. The pane runs `cat`, so the typed text comes back as its
 echo with no prompt before it (test_pane_input.py). Each round picks the item, then types a word of its own. A split
 pane's shell echoes a typed word on its command line; the other pane must not get it. An item that opens a popup
-keeps the keyboard in that popup until it closes."""
+keeps the keyboard in that popup until it closes. A menu closed with no pick (Escape, a click outside, a menu or a
+context menu that replaces it) gives the keys back to the pane that had them."""
 
 import re
 
@@ -95,5 +96,120 @@ def test_a_palette_from_the_menu_keeps_the_keys_until_it_closes(ctl, ui):
         ui.type_text("after-palette-")
         ctl.wait_text(sid, re.escape("after-palette-"))
         assert "zq" not in _pane_text(ctl, sid, "left")
+    finally:
+        ctl.request("session.close", sid)
+
+
+def _named_cat(ctl, ui, name):
+    sid = _cat(ctl)
+    assert_ok(ctl.request("session.rename", sid, name=name))
+    return sid, wait_until(lambda: next((row for row in ui.all("session-row") if ui.text(row) == name), None))
+
+
+
+@pytest.mark.covers("behavior:pane.typing", "ui:add-session")
+def test_escape_closes_a_menu_and_the_pane_gets_the_keys(ctl, ui):
+    """The sidebar's add-session menu, opened by a pointer press and by assistive technology's press, then closed by
+    Escape with no pick: the next keys go to the pane."""
+    sid = _cat(ctl)
+    try:
+        typed = ""
+        for round_, open_menu in enumerate((ui.mouse_click, ui.click) * 2):
+            open_menu(ui.find("add-session"))
+            ui.dismiss("New Session")
+            word = f"e{round_}-"
+            ui.type_text(word)
+            typed += word
+            ctl.wait_text(sid, re.escape(typed))
+    finally:
+        ctl.request("session.close", sid)
+
+
+@pytest.mark.covers("behavior:pane.typing", "ui:add-session", "session.split", "session.focus")
+def test_a_click_outside_closes_a_menu_and_the_focused_pane_gets_the_keys(ctl, ui):
+    """A click on the titlebar strip, above both panes, closes the open menu: the keys go to the pane that had the
+    focus, not the other one."""
+    sid = _cat(ctl)
+    try:
+        assert_ok(ctl.request("session.split", sid, mode="on"))
+        ctl.wait_mounted(sid, "right")
+        for pane, other, word in (("left", "right", "out-left-"), ("right", "left", "out-right-")):
+            assert_ok(ctl.request("session.focus", sid, pane=pane))
+            ui.mouse_click(ui.find("add-session"))
+            ui.menu_item("New Session")
+            ui.mouse_click(ui.window(), offset=(0.6, 0.01))
+            ui.type_text(word)
+            ctl.wait_text(sid, re.escape(word), pane=pane)
+            assert word not in _pane_text(ctl, sid, other)
+    finally:
+        ctl.request("session.close", sid)
+
+
+@pytest.mark.covers("behavior:pane.typing", "ui:add-session")
+def test_a_right_press_on_a_menu_button_leaves_the_keys_with_the_pane(ctl, ui):
+    """A secondary press on a menu button opens nothing and does not take the keyboard."""
+    sid = _cat(ctl)
+    try:
+        typed = ""
+        for round_ in range(3):
+            ui.mouse_click(ui.find("add-session"), button="right")
+            word = f"rp{round_}-"
+            ui.type_text(word)
+            typed += word
+            ctl.wait_text(sid, re.escape(typed))
+    finally:
+        ctl.request("session.close", sid)
+
+
+@pytest.mark.covers("behavior:pane.typing", "ui:add-session", "ui:session-row", "behavior:sidebar.row-context-menu")
+def test_menus_over_a_context_menu_give_the_keys_back_to_the_pane(ctl, ui):
+    """A row's context menu and a menu button's menu replace each other in turn; once the last one closes with no pick,
+    the keys go to the pane that had them before the first."""
+    sid, row = _named_cat(ctl, ui, "qa-menu-row")
+    try:
+        typed = ""
+        sequences = (
+            ("row", "add"),
+            ("add", "row"),
+            ("add", "row", "add"),
+            ("row", "app"),
+        )
+        for round_, sequence in enumerate(sequences):
+            for menu in sequence:
+                if menu == "row":
+                    ui.mouse_click(row, button="right")
+                    last = ui.menu_item("Flag")
+                elif menu == "add":
+                    ui.mouse_click(ui.find("add-session"))
+                    last = ui.menu_item("New Session")
+                else:
+                    ui.menu("File", "Reload Keymap")
+                    last = None
+            if last is not None:
+                ui.dismiss(last)
+            word = f"cm{round_}-"
+            ui.type_text(word)
+            typed += word
+            ctl.wait_text(sid, re.escape(typed))
+    finally:
+        ctl.request("session.close", sid)
+
+
+@pytest.mark.covers("behavior:pane.typing", "ui:edit-field")
+def test_a_rename_field_from_the_menu_keeps_the_keys_until_it_closes(ctl, ui):
+    """File ▸ Rename Session moves the keyboard into the row's field: the keys go there, not to the pane, until
+    Escape closes it."""
+    sid = _cat(ctl)
+    try:
+        ui.menu("File", "Rename Session")
+        ui.find("edit-field", role="text-field")
+        ui.type_text("zr")
+        wait_until(lambda: ui.text(ui.find("edit-field", role="text-field")).endswith("zr"))
+        assert "zr" not in _pane_text(ctl, sid, "left")
+        ui.press("escape")
+        ui.absent("edit-field")
+        ui.type_text("after-rename-")
+        ctl.wait_text(sid, re.escape("after-rename-"))
+        assert "zr" not in _pane_text(ctl, sid, "left")
     finally:
         ctl.request("session.close", sid)
