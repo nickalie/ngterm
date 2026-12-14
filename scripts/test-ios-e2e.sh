@@ -23,7 +23,8 @@
 # before it starts, as a slow link does, so the app shows its catalog as connecting; the hold takes the file away.
 #
 # On exit it stops the instance and sshd by the pids they recorded, ends every session of the private namespace through
-# that namespace's own session server and removes the namespace's directory. The scratch directory is removed after a
+# that namespace's own session server, removes the namespace's directory once no server of it answers, and removes the
+# launchd jobs that its servers killed with SIGKILL left (the gone test kills one). The scratch directory is removed after a
 # pass and kept after a failure (headless.log, sshd/sshd.log). With --evidence DIR, each test's result bundle summary
 # and attachments (screenshots, the log text it read) and the instance's log are copied into DIR.
 #
@@ -146,11 +147,32 @@ runs() {
   [[ -n "$1" ]] && ps -p "$1" -o command= 2>/dev/null | grep -qF -- "$2"
 }
 
+# whether a session server of namespace $1 answers (`ngterm-session version` names the server only then): a server
+# killed with SIGKILL, as the gone test does, leaves its server.sock behind
+server_answers() {
+  "${PRIVATE[@]}" "NGTERM_LIVE_DIR=$1" "$WORK/stage/bin/ngterm-session" version 2>/dev/null | grep -q '^server'
+}
+
+# The launchd jobs of namespace $1's servers that do not run (macOS 27 starts each server as a job, labeled with
+# com.nickalie.ngterm.session-server, the FNV-1a 64 of the namespace's path and a nonce, ngterm-session's
+# server::spawn::job). A server removes its own job as it ends, but a server killed with SIGKILL cannot.
+leftover_jobs() {
+  local prefix
+  prefix="com.nickalie.ngterm.session-server.$(python3 -I -c '
+import sys
+h = 14695981039346656037
+for b in sys.argv[1].encode():
+    h = ((h ^ b) * 1099511628211) % (1 << 64)
+print(f"{h:016x}")' "$1")."
+  launchctl list 2>/dev/null | awk -v prefix="$prefix" '$1 == "-" && index($3, prefix) == 1 { print $3 }'
+}
+
 # The instance and sshd, by the pids they recorded and only while those pids still run this run's binary or config;
-# the private namespace's live sessions, ended through its own session server, and its directory once that server,
-# left empty, has gone (after its idle grace; the namespace is this run's alone, hashed from its private state dir).
+# the private namespace's live sessions, ended through its own session server, its directory once no server of it
+# answers (an empty one stops after its idle grace; the namespace is this run's alone, hashed from its private state
+# dir), and the launchd jobs that its killed servers left.
 reap() {
-  local session="$WORK/stage/bin/ngterm-session" pid names namespace i
+  local session="$WORK/stage/bin/ngterm-session" pid names namespace label i
   if [[ -s "$WORK/headless.pid" ]]; then
     pid="$(<"$WORK/headless.pid")"
     if runs "$pid" "$WORK/stage/bin/ngterm-headless"; then
@@ -172,14 +194,18 @@ reap() {
     [[ -z "$names" ]] || "${PRIVATE[@]}" "NGTERM_LIVE_DIR=$namespace" "$session" kill --force $names \
       >/dev/null 2>&1 || true
     for ((i = 0; i < 300; i++)); do
-      [[ -e "$namespace/server.sock" ]] || break
+      server_answers "$namespace" || break
       sleep 0.1
     done
-    if [[ -e "$namespace/server.sock" ]]; then
+    if server_answers "$namespace"; then
       echo "→ the session server of $namespace is still running; it and the directory are left behind" >&2
     else
       rm -rf "$namespace"
     fi
+    while IFS= read -r label; do
+      launchctl bootout "gui/$(id -u)/$label" 2>/dev/null ||
+        echo "→ cannot remove the launchd job $label of a killed session server" >&2
+    done < <(leftover_jobs "$namespace")
   fi
 }
 # The simulator gives the app nothing of another app's copy, and asks no question, while the app's
@@ -188,25 +214,50 @@ reap() {
 # (none, or iOS's) goes back after the test, and on any exit.
 TCC_DB=
 TCC_WHERE="service = 'kTCCServicePasteboard' and client = 'com.nickalie.ngterm.ios' and client_type = 0"
-TCC_ROW=  # the row as it was, as an INSERT statement; empty when there was none
-TCC_HELD= # set while the row is this run's
+TCC_ROW=   # the row as it was, as an INSERT statement; empty when there was none
+TCC_HELD=  # set while the row is this run's
+TCC_ERROR= # what the last failed tcc_sql said
+# How long tcc_sql tries again while the database is locked: tccd keeps TCC.db open in WAL mode and writes it after a
+# boot, and a slow simulator can hold the write lock longer than sqlite3's own 5 s wait.
+TCC_SECONDS=60
+# sqlite3 "$@" on the database, its output on stdout. A locked database is tried again until TCC_SECONDS; any other
+# error ends the tries at once. TCC_ERROR keeps sqlite3's words for the caller's message.
+tcc_sql() {
+  local deadline=$((SECONDS + TCC_SECONDS)) out
+  while :; do
+    if out="$(sqlite3 -bail -cmd '.timeout 5000' "$@" 2>"$WORK/tcc.err")"; then
+      printf '%s\n' "$out"
+      return 0
+    fi
+    TCC_ERROR="$(tr '\n' ' ' <"$WORK/tcc.err")"
+    [[ "$TCC_ERROR" == *"database is locked"* ]] || return 1
+    ((SECONDS < deadline)) || {
+      TCC_ERROR="still locked after ${TCC_SECONDS} s: $TCC_ERROR"
+      return 1
+    }
+    sleep 1
+  done
+}
 pasteboard_allow() {
+  local value
   [[ -f "$TCC_DB" && -w "$TCC_DB" ]] || die "cannot write the simulator's TCC.db ($TCC_DB)"
-  TCC_ROW="$(sqlite3 -bail -cmd '.timeout 5000' -cmd '.mode insert access' "$TCC_DB" \
-    "select * from access where $TCC_WHERE")" || die "cannot read the app's pasteboard row in $TCC_DB"
+  TCC_ROW="$(tcc_sql -cmd '.mode insert access' "$TCC_DB" "select * from access where $TCC_WHERE")" ||
+    die "cannot read the app's pasteboard row in $TCC_DB: $TCC_ERROR"
   TCC_HELD=1
-  sqlite3 -bail -cmd '.timeout 5000' "$TCC_DB" "begin; delete from access where $TCC_WHERE;
+  tcc_sql "$TCC_DB" "begin immediate; delete from access where $TCC_WHERE;
     insert into access (service, client, client_type, auth_value, auth_reason, auth_version, flags)
-    values ('kTCCServicePasteboard', 'com.nickalie.ngterm.ios', 0, 2, 4, 2, 0); commit;" &&
-    [[ "$(sqlite3 -cmd '.timeout 5000' "$TCC_DB" "select auth_value from access where $TCC_WHERE")" == 2 ]] ||
-    die "cannot set the app's pasteboard row to 2 in $TCC_DB"
+    values ('kTCCServicePasteboard', 'com.nickalie.ngterm.ios', 0, 2, 4, 2, 0); commit;" >/dev/null ||
+    die "cannot set the app's pasteboard row to 2 in $TCC_DB: $TCC_ERROR"
+  value="$(tcc_sql "$TCC_DB" "select auth_value from access where $TCC_WHERE")" ||
+    die "cannot read back the app's pasteboard row in $TCC_DB: $TCC_ERROR"
+  [[ "$value" == 2 ]] || die "the app's pasteboard row in $TCC_DB reads '${value}' after the write, not 2"
 }
 pasteboard_restore() {
   [[ -n "$TCC_HELD" ]] || return 0
-  if sqlite3 -bail -cmd '.timeout 5000' "$TCC_DB" "begin; delete from access where $TCC_WHERE; $TCC_ROW commit;"; then
+  if tcc_sql "$TCC_DB" "begin immediate; delete from access where $TCC_WHERE; $TCC_ROW commit;" >/dev/null; then
     TCC_HELD=
   else
-    echo "→ cannot put the app's pasteboard row back in $TCC_DB; it was: ${TCC_ROW:-none}" >&2
+    echo "→ cannot put the app's pasteboard row back in $TCC_DB ($TCC_ERROR); it was: ${TCC_ROW:-none}" >&2
     return 1
   fi
 }
