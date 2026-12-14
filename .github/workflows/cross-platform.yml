@@ -284,7 +284,8 @@ jobs:
       - name: the attach client's own profile (coverage)
         if: matrix.build == 'coverage'
         run: |
-          export CARGO_TARGET_DIR="$(cygpath -w "$PWD/target/llvm-cov-target")"
+          CARGO_TARGET_DIR="$(cygpath -w "$PWD/target/llvm-cov-target")"
+          export CARGO_TARGET_DIR
           export CARGO_PROFILE_RELEASE_DEBUG=line-tables-only
           eval "$(cargo llvm-cov show-env --sh)"
           log="$RUNNER_TEMP/own-profile.log"
