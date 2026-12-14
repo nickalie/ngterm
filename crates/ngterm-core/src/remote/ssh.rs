@@ -275,7 +275,7 @@ const GONE_GUARD: &str = "printf '%s\\n' 'ngterm: remote session is gone'; exit 
 /// the window size, no lifetime deadline, and `LogLevel=ERROR` so ssh's own banners stay off the pane. The attach
 /// contract's variables the account may carry are cleared, as an inherited `NGTERM_LIVE_SESSION` refuses the attach
 /// (upstream's zmx switched session there) and a prefix would rename the daemon; `lead` opts the far attach client into
-/// explicit leadership.
+/// explicit leadership. A POSIX origin's tail runs [`reaped`], so an attach ended by a signal ends ssh with a status.
 ///
 /// # Errors
 ///
@@ -290,7 +290,11 @@ pub fn attach_command(
     validate(host)?;
     let tail = attach_tail(endpoint, daemon, lead)?;
     let mut argv = ssh_arguments(host, true);
-    argv.push(tail);
+    argv.push(if OriginShell::of_endpoint(endpoint) == OriginShell::Windows {
+        tail
+    } else {
+        reaped(&tail)
+    });
     let at = argv.len() - 2;
     argv.splice(at..at, ["-o".to_owned(), "LogLevel=ERROR".to_owned()]);
     Ok(argv)
@@ -300,7 +304,8 @@ pub fn attach_command(
 /// contract's variables cleared, `lead`'s words ahead of the executable, and the create-only gone guard after it.
 /// An endpoint whose paths are Windows' ([`OriginShell::of_endpoint`]) gets that machine's form instead, the same contract
 /// through [`OriginRun::Program`]. An agterm endpoint's is its zmx's `attach DAEMON` under zmx's variables, with no
-/// clipboard bridge (`agterm_attach_tail`).
+/// clipboard bridge (`agterm_attach_tail`). An attach ended by a signal can end the line by that signal: a transport
+/// that reads the exit signal shows it, and [`attach_command`] wraps the line for the ssh client, which cannot.
 ///
 /// # Errors
 ///
@@ -356,12 +361,13 @@ pub fn attach_tail(
         .into_iter()
         .map(str::to_owned),
     );
-    Ok(reaped(&shell_quoted_line(&words)))
+    Ok(shell_quoted_line(&words))
 }
 
 /// `command` under a `/bin/sh` that outlives it: a login shell would exec a lone command, and an attach ended by a signal
-/// then reaches ssh as one, which ssh reports as its own failure (255), a lost connection to the viewer. The shell's own
-/// report of that signal goes nowhere, so the pane shows only what the attach wrote.
+/// then reaches the ssh client as one, which it reports as its own failure (255), a lost connection to the viewer. The
+/// shell's own report of that signal goes nowhere, so the pane shows only what the attach wrote. A client with its own
+/// ssh transport reads the exit signal itself and runs the bare tail.
 fn reaped(command: &str) -> String {
     let script = format!("exec 3>&2 2>/dev/null; (exec 2>&3 3>&-; exec {command}); exit");
     ["/bin/sh", "-c", script.as_str()].map(account_shell_quoted).join(" ")
@@ -832,18 +838,19 @@ mod tests {
     #[cfg(unix)]
     #[test]
     fn a_signalled_attach_ends_the_login_shell_with_a_status_not_the_signal() {
-        use std::os::unix::fs::PermissionsExt;
         use std::os::unix::process::ExitStatusExt;
 
         let dir = tempfile::tempdir().unwrap();
         let executable = dir.path().join("ngterm-session");
-        std::fs::write(&executable, "#!/bin/sh\nkill -TERM $$\n").unwrap();
-        std::fs::set_permissions(&executable, std::fs::Permissions::from_mode(0o755)).unwrap();
+        ngterm_host::fakes::write_executable(&executable, "#!/bin/sh\nkill -TERM $$\n").unwrap();
         let endpoint = ControlLiveEndpoint {
             executable: executable.to_str().unwrap().to_owned(),
             ..endpoint()
         };
-        let tail = attach_tail(&endpoint, &daemon_name(Uuid::new_v4()), Some(&lead("n1", false))).unwrap();
+        let tail = attach_command("box", &endpoint, &daemon_name(Uuid::new_v4()), Some(&lead("n1", false)))
+            .unwrap()
+            .pop()
+            .unwrap();
         for shell in ["/bin/sh", "/bin/bash", "/bin/dash", "/usr/bin/zsh", "/usr/bin/fish"] {
             if !std::path::Path::new(shell).exists() {
                 continue;
@@ -1086,23 +1093,21 @@ mod tests {
         let mut prefix = ssh_arguments("me@box", true);
         prefix.splice(6..6, ["-o".to_owned(), "LogLevel=ERROR".to_owned()]);
         let cases = [
-            (None, reaped(&format!("{cleared}{rest}"))),
+            (None, format!("{cleared}{rest}")),
             (
                 Some(lead("n1", true)),
-                reaped(&format!(
-                    "{cleared}'NGTERM_LIVE_MANAGED=n1' 'NGTERM_LIVE_MANAGED_CLAIM=1' {rest}"
-                )),
+                format!("{cleared}'NGTERM_LIVE_MANAGED=n1' 'NGTERM_LIVE_MANAGED_CLAIM=1' {rest}"),
             ),
             (
                 Some(lead("n2", false)),
-                reaped(&format!("{cleared}'NGTERM_LIVE_MANAGED=n2' {rest}")),
+                format!("{cleared}'NGTERM_LIVE_MANAGED=n2' {rest}"),
             ),
         ];
         for (lead, want) in cases {
             assert_eq!(attach_tail(&endpoint, &daemon, lead.as_ref()).unwrap(), want);
             assert_eq!(
                 attach_command("me@box", &endpoint, &daemon, lead.as_ref()).unwrap(),
-                joined(prefix.clone(), &want)
+                joined(prefix.clone(), &reaped(&want))
             );
         }
         assert_eq!(
@@ -1112,7 +1117,7 @@ mod tests {
         let scratch = crate::live::scratch_daemon_name(Uuid::from_u128(0x42));
         assert_eq!(
             attach_tail(&endpoint, &scratch, None).unwrap(),
-            reaped(&format!("{cleared}{rest}")).replace("'ngterm-0000", "'ngterm-scratch-0000")
+            format!("{cleared}{rest}").replace("'ngterm-0000", "'ngterm-scratch-0000")
         );
         let hostile = ControlLiveEndpoint {
             peer: None,

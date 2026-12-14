@@ -146,6 +146,7 @@ fn an_agterm_pane_attaches_its_zmx_under_zmx_names_with_no_bridge() {
     assert!(!without.contains("ZMX_MANAGED"), "{without}");
     assert!(!without.contains("NGTERM_"), "{without}");
     let argv = attach_command("agterm:studio", &agterm_endpoint(), &daemon, Some(&lead())).unwrap();
+    assert_eq!((argv.len(), argv.last()), (10, Some(&reaped(&with_lead))));
     assert_eq!(
         argv[..9],
         [
@@ -160,7 +161,6 @@ fn an_agterm_pane_attaches_its_zmx_under_zmx_names_with_no_bridge() {
             "studio"
         ]
     );
-    assert_eq!(argv[9], with_lead);
 }
 
 #[test]
@@ -250,7 +250,8 @@ fn every_viewer_os_sends_the_agterm_attach_as_one_ssh_argv() {
     } else {
         assert!(line.starts_with("'/usr/bin/env' '/bin/sh' '-c' "), "{line}");
         let tail = argv.last().unwrap();
-        assert!(line.contains(&shell_quoted_line(&[tail.as_str()])[1..20]), "{line}");
+        let quoted = shell_quoted_line(&[shell_quoted_line(&[tail.as_str()])]);
+        assert!(line.contains(&quoted[1..quoted.len() - 1]), "{line}");
         assert!(line.contains("studio"), "{line}");
     }
     assert_eq!(argv[8], "studio");
