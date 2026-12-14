@@ -9,7 +9,7 @@ from pathlib import Path
 import pytest
 from agterm_conformance.match import assert_ok, find_session
 from agterm_conformance.plugin import Cli
-from agterm_conformance.wait import wait_until
+from agterm_conformance.wait import MOUNTED_FIELD, wait_until
 
 pytestmark = [
     pytest.mark.since("0.40.0"),
@@ -73,8 +73,9 @@ def _relaunched_unshown(launch, tmp_path):
     return ctl, sid, left, right, outs
 
 
-def _realized(ctl, sid):
-    return find_session(ctl.tree(), sid).get("realized")
+def _mounts(ctl, sid):
+    node = find_session(ctl.tree(), sid)
+    return {pane: node.get(field) for pane, field in MOUNTED_FIELD.items()}
 
 
 def _ok(result):
@@ -90,6 +91,19 @@ def _wait_bytes(out: Path, expected: str):
     wait_until(written)
 
 
+def _wait_read(cli, needles, *args):
+    """Polls a `session text` read until it holds each of `needles`: the screen parses the echo after cat writes it."""
+    read = []
+
+    def holds():
+        read[:] = [_ok(cli("session", "text", *args))]
+        assert all(needle in read[0] for needle in needles), read[0][-400:]
+        return True
+
+    wait_until(holds)
+    return read[0]
+
+
 @pytest.mark.covers(
     "cli:msg send",
     "cli:session type",
@@ -100,7 +114,7 @@ def _wait_bytes(out: Path, expected: str):
 def test_ngtermctl_drives_the_programs_of_an_unshown_session_after_a_relaunch(launch, adapter, tmp_path):
     ctl, sid, left, right, outs = _relaunched_unshown(launch, tmp_path)
     cli = Cli(adapter.ctl_path, ctl.instance, adapter.ctl_name)
-    realized = _realized(ctl, sid)
+    mounts = _mounts(ctl, sid)
 
     for address in (f"{sid}:left", f"{sid}:{left}", f"{sid}:right", f"{sid}:{right}"):
         uuid.UUID(_ok(cli("msg", "send", f"to {address}", "--to", address)).strip())
@@ -119,19 +133,18 @@ def test_ngtermctl_drives_the_programs_of_an_unshown_session_after_a_relaunch(la
     _ok(cli("session", "type", UNICODE + "\n", "--target", sid, "--pane-id", right))
     _wait_bytes(outs["right"], f"split {marker}\n{UNICODE}\n")
 
-    assert "0119 " in _ok(cli("session", "text", "--target", sid, "--pane", "left"))
-    full = _ok(cli("session", "text", "--target", sid, "--pane", "left", "--all"))
-    assert f"first {marker}" in full and UNICODE in full and "0000 " in full
-    assert f"split {marker}" in _ok(cli("session", "text", "--target", sid, "--pane-id", right, "--all"))
+    _wait_read(cli, ["0119 "], "--target", sid, "--pane", "left")
+    _wait_read(cli, [f"first {marker}", UNICODE, "0000 "], "--target", sid, "--pane", "left", "--all")
+    _wait_read(cli, [f"split {marker}"], "--target", sid, "--pane-id", right, "--all")
 
     _ok(cli("session", "type", "abc", "--target", sid))
     wait_until(lambda: _ok(cli("surface", "cursor", "--target", sid, "--pane-id", left)) == "3\n")
     tail = _ok(cli("session", "text", "--target", sid, "--pane", "left", "--lines", "2"))
     assert tail.split() == ["0119", "x" * 90, "abc"], tail
-    assert _realized(ctl, sid) == realized, "the CLI did not start the session's terminals"
+    assert _mounts(ctl, sid) == mounts, "the CLI did not start the session's terminals"
 
     assert_ok(ctl.request("session.select", sid))
-    ctl.wait_mounted(sid, "left")
+    ctl.wait_mounted(sid, "left", "right")
     ctl.wait_text(sid, rf"first {marker}", pane="left", all=True)
     ctl.wait_text(sid, rf"split {marker}", pane="right", all=True)
     assert _ok(cli("session", "text", "--target", sid, "--pane", "left", "--lines", "2")) == tail, "the same text"
@@ -160,9 +173,9 @@ def test_a_split_and_scratch_hidden_in_an_unshown_session_take_mail_but_no_typed
     ctl = launch.relaunch(ctl)
     ctl.wait_mounted(shown, "left")
     ctl.wait_tree(lambda tree: find_session(tree, sid) is not None)
-    _wait_running(ctl, sid, "left", "right")
+    _wait_running(ctl, sid, "left", "right", "scratch")
     cli = Cli(adapter.ctl_path, ctl.instance, adapter.ctl_name)
-    realized = _realized(ctl, sid)
+    mounts = _mounts(ctl, sid)
     for pane in ("right", "scratch"):
         uuid.UUID(_ok(cli("msg", "send", f"to {pane}", "--to", f"{sid}:{pane}")).strip())
     for args in (("--pane", "right"), ("--pane-id", split)):
@@ -175,5 +188,5 @@ def test_a_split_and_scratch_hidden_in_an_unshown_session_take_mail_but_no_typed
         assert (refused.returncode, refused.stderr) == (1, "error: session has no scratch terminal\n")
     assert _ok(cli("session", "type", "echo main-pane\n", "--target", sid)) == "ok\n"
     wait_until(lambda: "main-pane" in _ok(cli("session", "text", "--target", sid, "--pane", "left")))
-    assert _realized(ctl, sid) == realized, "the refusals did not start the hidden panes"
+    assert _mounts(ctl, sid) == mounts, "the refusals did not start the hidden panes"
     assert_ok(ctl.request("session.close", sid))
