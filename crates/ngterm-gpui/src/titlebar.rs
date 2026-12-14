@@ -1051,8 +1051,8 @@ impl Titlebar {
     }
 
     /// The app menu's button (the GTK header bar's primary menu): the menu opens under it, built from the bar's model
-    /// as it opens; its closing, or its popup dropped undismissed, posts a sync, which gives the keyboard back to the
-    /// shown terminal.
+    /// as it opens; its closing gives the keyboard back to what held it before the press (the button's own), and its
+    /// closing or its popup dropped undismissed posts a sync, which moves the keyboard to the shown terminal.
     fn menu_button(&self, bar: &Bar, glyph: Pixels, cx: &mut Context<Self>) -> impl IntoElement {
         let colors = bar.colors;
         let ink = chrome::color(colors.foreground, 1.0);

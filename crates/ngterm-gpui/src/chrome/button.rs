@@ -70,7 +70,8 @@ struct Menu {
 /// What a button does with the keyboard's focus.
 #[derive(Clone, Copy, PartialEq, Eq)]
 enum Keyboard {
-    /// A menu button takes it (a press, assistive technology), out of the Tab order; other buttons leave it alone.
+    /// A menu button takes it (a press, assistive technology), out of the Tab order, and gives it back when its menu
+    /// closes; other buttons leave it alone.
     Takes,
     /// A press leaves it where it is (a field or a page behind keeps it).
     Keeps,
@@ -300,14 +301,22 @@ const MENU_PRESSES: [gpui_kit::accesskit::Action; 3] = [
 /// A menu's trigger as assistive technology sees it: a menu button (AT-SPI's push button menu), its menu open or not
 /// (UIA's expand/collapse pattern, the only press UIA gives a button with a popup), pressed by `MENU_PRESSES` while it
 /// has a press (`focus`, which the press focuses before Enter's action).
-fn menu_button(button: Stateful<Div>, open: bool, press: Option<FocusHandle>) -> Stateful<Div> {
+fn menu_button(
+    button: Stateful<Div>,
+    open: bool,
+    press: Option<FocusHandle>,
+    before: Option<&KeyboardBefore>,
+) -> Stateful<Div> {
     button
         .aria_has_popup(gpui_kit::accesskit::HasPopup::Menu)
         .aria_expanded(open)
         .when_some(press, |button, focus| {
             MENU_PRESSES.iter().fold(button, |button, &action| {
-                let focus = focus.clone();
+                let (focus, before) = (focus.clone(), before.cloned());
                 button.on_a11y_action(action, move |_, window, cx| {
+                    if let Some(before) = &before {
+                        remember_keyboard(before, &focus, window, cx);
+                    }
                     window.focus(&focus, cx);
                     window.dispatch_action(Box::new(gpui_kit::base::actions::Confirm { secondary: false }), cx);
                 })
@@ -315,25 +324,51 @@ fn menu_button(button: Stateful<Div>, open: bool, press: Option<FocusHandle>) ->
         })
 }
 
-/// A menu's trigger: the button, its press left to the popover around it, holding a focus of its own (the library's
-/// popover opens its menu on Enter or Space while its trigger is focused).
+/// Where the keyboard was before a press gave it to a menu's trigger out of the Tab order.
+type KeyboardBefore = Entity<Option<FocusHandle>>;
+
+/// A press on `trigger` is about to take the keyboard: what holds it now gets it back when the menu closes. A press on
+/// the trigger that already holds it keeps the earlier record.
+fn remember_keyboard(before: &KeyboardBefore, trigger: &FocusHandle, window: &Window, cx: &mut App) {
+    let focused = window.focused(cx);
+    if focused.as_ref() != Some(trigger) {
+        before.update(cx, |before, _| *before = focused);
+    }
+}
+
+/// The menu closed with the keyboard on its `trigger`: what held it before the press gets it back at once, so the keys
+/// typed next reach it (a terminal) and not the trigger, before any later sync moves the focus.
+fn give_keyboard_back(before: &KeyboardBefore, trigger: &FocusHandle, window: &mut Window, cx: &mut App) {
+    let previous = before.update(cx, |before, _| before.take());
+    if let Some(previous) = previous.filter(|_| trigger.is_focused(window)) {
+        window.focus(&previous, cx);
+    }
+}
+
+/// A menu's trigger: the button, its press left to the popover around it, holding a focus of its own, `focus` (the
+/// library's popover opens its menu on Enter or Space while its trigger is focused); out of the Tab order, a press
+/// that opens the menu records in `before` where the keyboard was.
 #[derive(IntoElement)]
-struct Trigger(Button);
+struct Trigger {
+    button: Button,
+    focus: Option<FocusHandle>,
+    before: Option<KeyboardBefore>,
+}
 
 impl RenderOnce for Trigger {
-    fn render(mut self, window: &mut Window, cx: &mut App) -> impl IntoElement {
-        let (hover, in_tab_order) = (self.0.hover, self.0.keyboard == Keyboard::TabStop);
-        let (disabled, open) = (self.0.disabled, self.0.open);
-        let focus = self.0.interactivity().element_id.clone().map(|id| {
-            window
-                .use_keyed_state(id, cx, |_, cx| cx.focus_handle())
-                .read(cx)
-                .clone()
-                .tab_stop(in_tab_order)
-        });
+    fn render(self, _: &mut Window, _: &mut App) -> impl IntoElement {
+        let Self { button, focus, before } = self;
+        let (hover, disabled, open) = (button.hover, button.disabled, button.open);
+        // a press on the open button closes the menu: the keyboard sits in the menu then
+        let before = before.filter(|_| !open);
         // assistive technology's press opens the menu as Enter does on the focused trigger
         let press = focus.clone().filter(|_| !disabled);
-        menu_button(self.0.element(false), open, press)
+        let pointer = focus.clone().zip(before.clone());
+        menu_button(button.element(false), open, press, before.as_ref())
+            // before the press's own focus move, which runs as the event bubbles
+            .when_some(pointer, |button, (trigger, before)| {
+                button.capture_any_mouse_down(move |_, window, cx| remember_keyboard(&before, &trigger, window, cx))
+            })
             .when_some(focus, |button, focus| button.track_focus(&focus))
             // the keyboard's focus shows as the pointer's hover does
             .when_some(hover, |button, fill| button.focus_visible(move |style| style.bg(fill)))
@@ -342,24 +377,24 @@ impl RenderOnce for Trigger {
 
 impl Styled for Trigger {
     fn style(&mut self) -> &mut StyleRefinement {
-        self.0.style()
+        self.button.style()
     }
 }
 
 impl InteractiveElement for Trigger {
     fn interactivity(&mut self) -> &mut Interactivity {
-        self.0.interactivity()
+        self.button.interactivity()
     }
 }
 
 impl Selectable for Trigger {
     fn selected(mut self, selected: bool) -> Self {
-        self.0.open = selected;
+        self.button.open = selected;
         self
     }
 
     fn is_selected(&self) -> bool {
-        self.0.open
+        self.button.open
     }
 }
 
@@ -382,7 +417,25 @@ impl RenderOnce for Button {
             .map(|id| window.use_keyed_state(ElementId::from((id, "kept-popup")), cx, |_, _| KeptPopup::default()));
         let build: Rc<MenuBuilder> = Rc::new(menu.build);
         let (record, first) = (kept.clone(), Rc::clone(&build));
-        let popover = Trigger(self).dropdown_menu_with_anchor(menu.anchor, move |popup, window, cx| {
+        let in_tab_order = self.keyboard == Keyboard::TabStop;
+        let id = self.interactivity().element_id.clone();
+        let focus = id.clone().map(|id| {
+            window
+                .use_keyed_state(id, cx, |_, cx| cx.focus_handle())
+                .read(cx)
+                .clone()
+                .tab_stop(in_tab_order)
+        });
+        let before = id
+            .filter(|_| !in_tab_order)
+            .map(|id| window.use_keyed_state(ElementId::from((id, "keyboard-before")), cx, |_, _| None));
+        let returns = focus.clone().zip(before.clone());
+        let trigger = Trigger {
+            button: self,
+            focus,
+            before,
+        };
+        let popover = trigger.dropdown_menu_with_anchor(menu.anchor, move |popup, window, cx| {
             if let Some(kept) = &record {
                 let popup = cx.entity().downgrade();
                 kept.update(cx, |kept, _| kept.0 = Some(popup));
@@ -392,6 +445,9 @@ impl RenderOnce for Button {
         let handler = menu.on_open_change;
         popover
             .on_open_change(move |open, window, cx| {
+                if let Some((trigger, before)) = returns.as_ref().filter(|_| !*open) {
+                    give_keyboard_back(before, trigger, window, cx);
+                }
                 // the caller hears the opening before the kept popup's rebuild, as it hears it before a new popup's
                 if let Some(handler) = &handler {
                     handler(open, window, cx);
