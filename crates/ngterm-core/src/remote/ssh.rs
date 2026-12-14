@@ -5,8 +5,10 @@
 //! The remote commands of the tree, present, attach and control lines, the strings ssh hands the far account's shell,
 //! are built on their own by `*_tail` functions ([`tree_tail`], [`present_tail`], [`attach_tail`], [`control_tail`]),
 //! so a client with its own ssh transport runs exactly what desktop runs. Desktop's argv for those lines is
-//! [`ssh_arguments`] plus the tail, except that attach also puts `-o LogLevel=ERROR` before the host (see
-//! [`attach_command`]); a client attaching over its own transport should keep ssh's banners off the pane likewise. The
+//! [`ssh_arguments`] plus the tail, with two exceptions for attach (see [`attach_command`]): it puts `-o LogLevel=ERROR`
+//! before the host, and on a POSIX origin it wraps the tail in [`reaped`], as OpenSSH reports an exit signal as 255. A
+//! client attaching over its own transport should keep ssh's banners off the pane likewise, and runs the bare tail, as
+//! it reads the exit signal. The
 //! job, page-serve, tunnel and probe lines build their remote commands inline and have no tail builder. Each line has
 //! the form of the shell its host's commands go to ([`super::origin`]) and of the app they go to, which the caller names:
 //! a bound row's endpoint's peer, else [`peer::peer_of`].
@@ -300,7 +302,7 @@ pub fn attach_command(
     Ok(argv)
 }
 
-/// The remote command of [`attach_command`]: `ngterm-session attach DAEMON` under `/usr/bin/env` with the attach
+/// The remote line [`attach_command`] runs: `ngterm-session attach DAEMON` under `/usr/bin/env` with the attach
 /// contract's variables cleared, `lead`'s words ahead of the executable, and the create-only gone guard after it.
 /// An endpoint whose paths are Windows' ([`OriginShell::of_endpoint`]) gets that machine's form instead, the same contract
 /// through [`OriginRun::Program`]. An agterm endpoint's is its zmx's `attach DAEMON` under zmx's variables, with no
@@ -1005,6 +1007,8 @@ mod tests {
         };
         let daemon = daemon_name(Uuid::from_u128(0x42));
         let tail = attach_tail(&endpoint, &daemon, Some(&lead("n0nce", true))).unwrap();
+        let argv = attach_command("box", &endpoint, &daemon, Some(&lead("n0nce", true))).unwrap();
+        assert_eq!(argv.last(), Some(&tail));
         let OriginRun::Program {
             program,
             environment,
