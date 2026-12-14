@@ -356,7 +356,15 @@ pub fn attach_tail(
         .into_iter()
         .map(str::to_owned),
     );
-    Ok(shell_quoted_line(&words))
+    Ok(reaped(&shell_quoted_line(&words)))
+}
+
+/// `command` under a `/bin/sh` that outlives it: a login shell would exec a lone command, and an attach ended by a signal
+/// then reaches ssh as one, which ssh reports as its own failure (255), a lost connection to the viewer. The shell's own
+/// report of that signal goes nowhere, so the pane shows only what the attach wrote.
+fn reaped(command: &str) -> String {
+    let script = format!("exec 3>&2 2>/dev/null; (exec 2>&3 3>&-; exec {command}); exit");
+    ["/bin/sh", "-c", script.as_str()].map(account_shell_quoted).join(" ")
 }
 
 /// [`attach_tail`] for an agterm origin (upstream's `attachCommand`): its bundled zmx at the endpoint, under zmx's
@@ -818,6 +826,60 @@ mod tests {
         );
     }
 
+    /// sshd runs the tail with `SHELL -c`: an attach the far side signals must end that shell with a status, which
+    /// ssh relays, not by the signal, which ssh reports as its own failure (255) and the viewer as a lost connection;
+    /// and no shell may print its report of the signal onto the pane.
+    #[cfg(unix)]
+    #[test]
+    fn a_signalled_attach_ends_the_login_shell_with_a_status_not_the_signal() {
+        use std::os::unix::fs::PermissionsExt;
+        use std::os::unix::process::ExitStatusExt;
+
+        let dir = tempfile::tempdir().unwrap();
+        let executable = dir.path().join("ngterm-session");
+        std::fs::write(&executable, "#!/bin/sh\nkill -TERM $$\n").unwrap();
+        std::fs::set_permissions(&executable, std::fs::Permissions::from_mode(0o755)).unwrap();
+        let endpoint = ControlLiveEndpoint {
+            executable: executable.to_str().unwrap().to_owned(),
+            ..endpoint()
+        };
+        let tail = attach_tail(&endpoint, &daemon_name(Uuid::new_v4()), Some(&lead("n1", false))).unwrap();
+        for shell in ["/bin/sh", "/bin/bash", "/bin/dash", "/usr/bin/zsh", "/usr/bin/fish"] {
+            if !std::path::Path::new(shell).exists() {
+                continue;
+            }
+            let ended = Command::new(shell)
+                .args(["-c", &tail])
+                .env_clear()
+                .env("PATH", "/usr/bin:/bin")
+                .stdin(Stdio::null())
+                .output()
+                .unwrap();
+            let status = ended.status;
+            assert_eq!((status.code(), status.signal()), (Some(143), None), "{shell}: {tail}");
+            assert_eq!(
+                String::from_utf8_lossy(&ended.stderr),
+                "",
+                "{shell}: a shell's report reaches the pane"
+            );
+        }
+    }
+
+    /// The attach line [`reaped`] wraps in `tail`.
+    fn unreaped(tail: &str) -> String {
+        let script = tail
+            .strip_prefix("'/bin/sh' '-c' '")
+            .and_then(|rest| rest.strip_suffix('\''))
+            .unwrap_or_else(|| panic!("not reaped: {tail}"))
+            .replace(r"'\''", "'")
+            .replace(r"'\\'", "\\");
+        script
+            .strip_prefix("exec 3>&2 2>/dev/null; (exec 2>&3 3>&-; exec ")
+            .and_then(|rest| rest.strip_suffix("); exit"))
+            .unwrap_or_else(|| panic!("not reaped: {script}"))
+            .to_owned()
+    }
+
     fn endpoint() -> ControlLiveEndpoint {
         ControlLiveEndpoint {
             peer: None,
@@ -1024,14 +1086,16 @@ mod tests {
         let mut prefix = ssh_arguments("me@box", true);
         prefix.splice(6..6, ["-o".to_owned(), "LogLevel=ERROR".to_owned()]);
         let cases = [
-            (None, format!("{cleared}{rest}")),
+            (None, reaped(&format!("{cleared}{rest}"))),
             (
                 Some(lead("n1", true)),
-                format!("{cleared}'NGTERM_LIVE_MANAGED=n1' 'NGTERM_LIVE_MANAGED_CLAIM=1' {rest}"),
+                reaped(&format!(
+                    "{cleared}'NGTERM_LIVE_MANAGED=n1' 'NGTERM_LIVE_MANAGED_CLAIM=1' {rest}"
+                )),
             ),
             (
                 Some(lead("n2", false)),
-                format!("{cleared}'NGTERM_LIVE_MANAGED=n2' {rest}"),
+                reaped(&format!("{cleared}'NGTERM_LIVE_MANAGED=n2' {rest}")),
             ),
         ];
         for (lead, want) in cases {
@@ -1048,7 +1112,7 @@ mod tests {
         let scratch = crate::live::scratch_daemon_name(Uuid::from_u128(0x42));
         assert_eq!(
             attach_tail(&endpoint, &scratch, None).unwrap(),
-            format!("{cleared}{rest}").replace("'ngterm-0000", "'ngterm-scratch-0000")
+            reaped(&format!("{cleared}{rest}")).replace("'ngterm-0000", "'ngterm-scratch-0000")
         );
         let hostile = ControlLiveEndpoint {
             peer: None,
@@ -1382,17 +1446,17 @@ mod tests {
         assert_eq!(plain[1], "-tt");
         assert_eq!(&plain[plain.len() - 4..plain.len() - 2], ["-o", "LogLevel=ERROR"]);
         assert_eq!(plain[plain.len() - 2], "buildbox");
-        assert!(!plain.last().unwrap().contains("NGTERM_LIVE_MANAGED"));
+        let attach = unreaped(plain.last().unwrap());
+        assert!(!attach.contains("NGTERM_LIVE_MANAGED"));
         assert!(
-            plain.last().unwrap().starts_with(
+            attach.starts_with(
                 "'/usr/bin/env' 'NGTERM_LIVE_SESSION=' 'NGTERM_LIVE_SESSION_PREFIX=' 'NGTERM_LIVE_NO_DETACH_KEY=1' \
                  'NGTERM_LIVE_DIR=/tmp/ngterm-live-abc' "
             ),
-            "{}",
-            plain.last().unwrap()
+            "{attach}"
         );
         let claimed = attach_command("buildbox", &endpoint(), &daemon, Some(&lead("n1", true))).unwrap();
-        let remote = claimed.last().unwrap();
+        let remote = unreaped(claimed.last().unwrap());
         let managed = remote.find("'NGTERM_LIVE_MANAGED=n1'").unwrap();
         assert!(managed < remote.find("'/opt/ngterm/bin/ngterm-session' 'attach'").unwrap());
         assert!(remote.contains("'NGTERM_LIVE_MANAGED_CLAIM=1'"));
