@@ -34,10 +34,10 @@ pub fn write_profile() {
 }
 
 /// In an instrumented build on Windows: this process writes its profile to a file of its own, `LLVM_PROFILE_FILE`'s
-/// pattern with `-%p` before its extension ([`own_pattern`]), so a kill in the middle of the write cuts only what that
-/// kill lost anyway (module docs). The variable stays as it is, so a server this process starts keeps the shared
-/// profile. Nothing without the variable, in a build without coverage, or on Unix, where the termination writer
-/// covers a pane's end.
+/// pattern with `-%p` before its extension ([`own_pattern`]), so a kill in the middle of the write cuts only the
+/// profile of this process and of a later one that gets the same process id (the pattern keeps `%m`, so the runtime
+/// merges into it). The variable stays as it is, so a server this process starts keeps the shared profile. Nothing
+/// without the variable, in a build without coverage, or on Unix, where the termination writer covers a pane's end.
 pub fn own_profile_on_windows() {
     #[cfg(all(coverage, windows))]
     if let Some(pattern) = std::env::var("LLVM_PROFILE_FILE")
@@ -49,9 +49,7 @@ pub fn own_profile_on_windows() {
         unsafe extern "C" {
             fn __llvm_profile_set_filename(pattern: *const std::ffi::c_char);
         }
-        // the runtime keeps the pointer, so the pattern lives as long as the process
-        let pattern: &'static std::ffi::CStr = Box::leak(pattern.into_boxed_c_str());
-        // SAFETY: a NUL-terminated pattern that is never freed; the runtime only parses it and keeps it.
+        // SAFETY: a NUL-terminated pattern that lives through the call; the runtime parses it and keeps a copy.
         unsafe { __llvm_profile_set_filename(pattern.as_ptr()) };
     }
 }

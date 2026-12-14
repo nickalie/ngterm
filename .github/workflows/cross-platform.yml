@@ -276,6 +276,20 @@ jobs:
           conformance/selftests/test_llvm_profiles.py
       - name: build and stage
         run: conformance/tools/run-windows.sh ${{ matrix.flag }} --build-only
+      # the attach client's own profile (ngterm_session::coverage::own_profile_on_windows), on the instrumented release
+      # build above, with run-windows.sh's target dir and settings, so cargo reuses that build: only this job builds
+      # ngterm-session with cfg(coverage) on Windows. A filter that matches no test passes, so the step also requires
+      # the one test to run.
+      - name: the attach client's own profile (coverage)
+        if: matrix.build == 'coverage'
+        run: |
+          export CARGO_TARGET_DIR="$(cygpath -w "$PWD/target/llvm-cov-target")"
+          export CARGO_PROFILE_RELEASE_DEBUG=line-tables-only
+          eval "$(cargo llvm-cov show-env --sh)"
+          log="$RUNNER_TEMP/own-profile.log"
+          cargo test --release -p ngterm-session --test cli -- --exact \
+            an_attach_client_writes_a_profile_of_its_own_and_an_api_command_the_shared_one | tee "$log"
+          grep -q "test result: ok. 1 passed" "$log"
       # the staged tree the shards run, as a tar that keeps the modification time the live sessions' server's build
       # id names (tools/stage-archive.sh); the release one also serves a run on a Windows VM against the same build
       # (stage-archive.sh unpack, then run-windows.sh --stage)

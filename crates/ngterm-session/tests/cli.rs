@@ -358,6 +358,35 @@ fn an_attach_inside_a_session_is_refused() -> TestResult {
     Ok(())
 }
 
+/// Under coverage on Windows (the instrumented stage's build job runs it): an attach client writes its profile to a
+/// file of its own, the shared pattern's name with its process id before the extension, as a pane's job can end it
+/// by a kill in the middle of the write; an api command keeps the shared profile.
+#[cfg(all(coverage, windows))]
+#[test]
+fn an_attach_client_writes_a_profile_of_its_own_and_an_api_command_the_shared_one() -> TestResult {
+    let namespace = Namespace::new()?;
+    for (args, own) in [(&["attach", "nested"][..], true), (&["version"][..], false)] {
+        let profiles = tempfile::tempdir()?;
+        let pattern = profiles.path().join("shared-%m.profraw");
+        let pattern = pattern.to_str().ok_or("a UTF-8 temporary directory")?;
+        let extra = [("NGTERM_LIVE_SESSION", "outer"), ("LLVM_PROFILE_FILE", pattern)];
+        namespace.run(args, b"", &extra)?;
+        let names: Vec<String> = std::fs::read_dir(profiles.path())?
+            .map(|entry| Ok(entry?.file_name().to_string_lossy().into_owned()))
+            .collect::<std::io::Result<_>>()?;
+        let [name] = names.as_slice() else {
+            return Err(format!("{args:?}: not one profile: {names:?}").into());
+        };
+        // `%m` expands to `<signature>_<pool>`, so only a process id is all digits after the last `-`
+        let stem = name.strip_suffix(".profraw").unwrap_or_default();
+        let named_by_process = stem
+            .rsplit_once('-')
+            .is_some_and(|(_, id)| id.bytes().all(|byte| byte.is_ascii_digit()));
+        assert_eq!(named_by_process, own, "{args:?}: {name}");
+    }
+    Ok(())
+}
+
 /// Unix only: a Windows pseudoconsole between the client and the test passes on only the latest title it was given
 /// when it paints, so a role title that the session's own title (its snapshot's) follows at once never reaches the
 /// test there.

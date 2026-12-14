@@ -474,9 +474,9 @@ def readable_profiles(profiles: Sequence[Path], runner: Runner = subprocess.run)
 def without_cut_own_profiles(
     profiles: Sequence[Path], runner: Runner = subprocess.run
 ) -> tuple[list[Path], list[Path]]:
-    """`profiles` without the own profiles (`llvm_profiles.is_own`, each of one process) that llvm-profdata cannot read,
-    and those: a kill that cut one cost only that process's profile, which a kill loses anyway. A pooled profile is
-    always kept, so a cut one still fails the merge."""
+    """`profiles` without the own profiles (`llvm_profiles.is_own`, each of the processes with one process id) that
+    llvm-profdata cannot read, and those: a kill that cut one cost only the profile of those processes. A pooled
+    profile is always kept, so a cut one still fails the merge."""
     pooled = [profile for profile in profiles if not is_own(profile)]
     own, cut = readable_profiles([profile for profile in profiles if is_own(profile)], runner)
     if not pooled and not own:
@@ -850,8 +850,8 @@ def render_e2e(
             lines.append(f"| {marker.path} | {marker.line} | {what} | {item.lines} | {_escape(marker.reason)} |")
     if cut:
         lines.append(
-            f"\nLeft out: {len(cut)} cut profile(s) of their own, each of one process that a kill ended as it wrote it "
-            f"(a kill loses a process's profile anyway): {', '.join(sorted(path.name for path in cut))}"
+            f"\nLeft out: {len(cut)} cut profile(s) of their own, each of the processes with one process id, which a "
+            f"kill ended as it wrote it: {', '.join(sorted(path.name for path in cut))}"
         )
     lines += [f"\nllvm-cov: {note}" for note in notes]
     return "\n".join(lines) + "\n"
