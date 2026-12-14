@@ -47,6 +47,7 @@ from agterm_conformance.vocabulary import GROUP
 if TYPE_CHECKING:
     from collections.abc import Sequence
 
+    from agterm_conformance import winproc
     from agterm_conformance.client import Response
     from agterm_conformance.impls.base import Adapter, Instance
 
@@ -213,6 +214,7 @@ def launch_headless(
     from agterm_conformance.impls import base
 
     root = base.make_root()
+    job: winproc.Job | None = None
     try:
         env = adapter.build_env(root)
         if path_prefix:
@@ -223,8 +225,11 @@ def launch_headless(
             os.mkdir(env["XDG_RUNTIME_DIR"], 0o700)  # the XDG spec's mode
         log = root / "app.log"
         # the private home's shells stay as the harness set them up: no agent skill, no hooks
-        process = base._spawn([os.fspath(program), "--skip-agent-setup"], env, log, "wb", console=True)
+        job = base._new_job() if base.WINDOWS else None
+        process = base._spawn([os.fspath(program), "--skip-agent-setup"], env, log, "wb", console=True, job=job)
     except BaseException:
+        if job is not None:
+            job.close()
         shutil.rmtree(root, ignore_errors=True)
         raise
     instance = base.Instance(
@@ -241,7 +246,7 @@ def launch_headless(
         env_prefix=adapter.env_prefix,
         console_quit=base.WINDOWS,
         launched=[(process, base.winproc.creation_time(process.pid) if base.WINDOWS else None)],
-        job=base._job_for(process) if base.WINDOWS else None,
+        job=job,
     )
     try:
         instance.version = base.wait_for_socket(instance, base.LAUNCH_TIMEOUT)

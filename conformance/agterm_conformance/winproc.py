@@ -407,6 +407,19 @@ class Job:
         finally:
             _kernel32.CloseHandle(handle)
 
+    def hold(self, process: subprocess.Popen[bytes]) -> None:
+        """Puts `process`, started with CREATE_SUSPENDED, into the job, then resumes it: it starts nothing outside the
+        job, and its `main` already runs in it. One that cannot join or resume is killed, and the error raised."""
+        try:
+            self.assign(process.pid)
+            status = _ntdll.NtResumeProcess(int(process._handle))  # type: ignore[attr-defined]
+            if status < 0:
+                raise OSError(f"NtResumeProcess: status {status & 0xFFFFFFFF:#010x}")
+        except BaseException:
+            process.kill()
+            process.wait()
+            raise
+
     def process_ids(self) -> list[int]:
         """The ids of the processes in the job now."""
         if self._handle is None:
@@ -435,6 +448,7 @@ class Job:
         try:
             held = _hold(self.process_ids())
         except OSError:
+            # the job still has to end; only the list of what its close ended is lost
             held = []
         self._handle = None
         try:
@@ -487,20 +501,10 @@ CREATE_SUSPENDED = 0x00000004
 def run_held(argv: Sequence[str], env: dict[str, str], stdin: int | None) -> int:
     """Runs `argv` to its end and gives its exit status. It and what it starts are in a Job object of the caller's,
     which ends them when the caller ends, by its pid too: as an sshd ends a session's processes when the connection
-    drops. It starts suspended, so it starts nothing outside the job. The job permits no breakaway: Git Bash starts a
-    native program out of a job that permits it."""
+    drops. The job permits no breakaway: Git Bash starts a native program out of a job that permits it."""
     job = Job(breakaway=False)
     process = subprocess.Popen(argv, env=env, stdin=stdin, creationflags=CREATE_SUSPENDED)
-    try:
-        job.assign(process.pid)
-    except BaseException:
-        process.kill()
-        process.wait()
-        raise
-    status = _ntdll.NtResumeProcess(int(process._handle))  # type: ignore[attr-defined]
-    if status < 0:
-        process.kill()
-        raise OSError(f"NtResumeProcess: status {status & 0xFFFFFFFF:#010x}")
+    job.hold(process)
     return process.wait()
 
 

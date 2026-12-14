@@ -21,9 +21,10 @@ build's own pane and overlay jobs. So on Windows a program of the build in such 
 process id, `is_own`). The report leaves out an own profile it cannot read and names it (`code_coverage.py`): it holds
 what the kill lost anyway. The pattern keeps `%4m`, so the runtime still merges: an earlier or later process of the
 same program that gets the same process id writes into the same file, and a cut file loses the profile of that
-process too. A pooled profile it cannot read still fails the report. The processes that the close of an instance's
-job ends are recorded in `lost-profiles.txt` too; the kills of the build's own jobs and of a held command's job are
-not, as the harness does not see them.
+process too. A pooled profile it cannot read still fails the report. The harness starts a process suspended in its
+job and resumes it there (`winproc.Job.hold`), so the process's `main` already sees the job. The processes that the
+close of a harness job ends (an instance's, a `launch_beside`'s) are recorded in `lost-profiles.txt` too; the kills of
+the build's own jobs and of a held command's job are not, as the harness does not see them.
 
 The pool is read only once nothing writes it: a profile read in the middle of an online merge is corrupt, and so is
 the whole report (`llvm-profdata merge`). A process of the build can outlive the test that started it (the live

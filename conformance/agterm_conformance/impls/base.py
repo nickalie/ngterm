@@ -785,15 +785,17 @@ class Adapter:
             shutil.rmtree(root, ignore_errors=True)
             raise
         log = root / "app.log"
+        job = _new_job() if WINDOWS else None
         try:
-            process = _spawn(command, env, log, "wb")
+            process = _spawn(command, env, log, "wb", job=job)
         except BaseException as error:
+            if job is not None:
+                job.close()
             _release_app_id(app_id)
             _note_headless_stop(error, compositor, session_bus, root, ui_context)
             shutil.rmtree(root, ignore_errors=True)
             raise
         launched = [(process, winproc.creation_time(process.pid) if WINDOWS else None)]
-        job = _job_for(process) if WINDOWS else None
         instance = Instance(
             process=process,
             root=root,
@@ -860,12 +862,10 @@ class Adapter:
             if instance.app_id is not None:
                 _claim_app_id(instance.app_id)
             try:
-                process = _spawn(command, instance.env, instance.log, "ab")
+                process = _spawn(command, instance.env, instance.log, "ab", job=instance.job)
             except BaseException:
                 _release_app_id(instance.app_id)
                 raise
-            if instance.job is not None:
-                _assign(instance.job, process)
         except BaseException as error:
             _note_headless_stop(error, instance.compositor, instance.session_bus, instance.root, instance.ui)
             if failed is not None:
@@ -927,24 +927,31 @@ class Adapter:
             ui=instance.ui,
             vocabulary=instance.vocabulary,
         )
-        process = subprocess.Popen(
-            self.instance_executable(instance.root),
-            env=env,
-            cwd=env["HOME"],
-            stdin=subprocess.DEVNULL,
-            stdout=subprocess.PIPE,
-            stderr=subprocess.PIPE,
-            **_own_group(),
-        )
+        job = _new_job() if WINDOWS else None
+        try:
+            process = _popen(
+                self.instance_executable(instance.root),
+                job,
+                env=env,
+                cwd=env["HOME"],
+                stdin=subprocess.DEVNULL,
+                stdout=subprocess.PIPE,
+                stderr=subprocess.PIPE,
+                **_own_group(),
+            )
+        except BaseException:
+            if job is not None:
+                job.close()
+            raise
         created = winproc.creation_time(process.pid) if WINDOWS else None
-        job = _job_for(process) if WINDOWS else None
+        ended: list[tuple[int, str]] = []
         try:
             stdout, stderr = clock.communicate(process, timeout=timeout)
             code: int | None = process.returncode
         except subprocess.TimeoutExpired:
             if WINDOWS:
                 if job is not None:
-                    job.close()
+                    ended += job.close()
                 _end_tree([(process, created)], grace=0)
             else:
                 with contextlib.suppress(ProcessLookupError):
@@ -954,7 +961,10 @@ class Adapter:
             llvm_profiles.record_lost(process.pid, process.args[0], "launch_beside: killed after its timeout")
         finally:
             if job is not None:
-                job.close()
+                ended += job.close()
+            for pid, path in ended:
+                if pid != process.pid:  # the root has its own line after a timeout, and exited by itself otherwise
+                    llvm_profiles.record_lost(pid, path, "launch_beside: ended by its job (TerminateJobObject)")
         return Beside(
             returncode=code,
             stdout=stdout.decode(errors="replace"),
@@ -1341,11 +1351,17 @@ def make_root() -> Path:
 
 
 def _spawn(
-    command: list[str], env: dict[str, str], log: Path, mode: str, console: bool = False
+    command: list[str],
+    env: dict[str, str],
+    log: Path,
+    mode: str,
+    console: bool = False,
+    job: winproc.Job | None = None,
 ) -> subprocess.Popen[bytes]:
     with open(log, mode) as sink:
-        return subprocess.Popen(
+        return _popen(
             command,
+            job,
             env=env,
             cwd=env["HOME"],
             stdin=subprocess.DEVNULL,
@@ -1353,6 +1369,17 @@ def _spawn(
             stderr=subprocess.STDOUT,
             **_own_group(console),
         )
+
+
+def _popen(command: Sequence[str] | str, job: winproc.Job | None, **options: Any) -> subprocess.Popen[bytes]:
+    """`subprocess.Popen(command, **options)`; with a Windows `job`, started suspended and resumed inside it
+    (`winproc.Job.hold`), so its own `main` sees the job (`ngterm_core::coverage::own_profile_in_killing_job`)."""
+    if job is None:
+        return subprocess.Popen(command, **options)
+    options["creationflags"] = options.get("creationflags", 0) | winproc.CREATE_SUSPENDED
+    process = subprocess.Popen(command, **options)
+    job.hold(process)
+    return process
 
 
 def _own_group(console: bool = False) -> dict[str, Any]:
@@ -1673,20 +1700,12 @@ def reap_process_tree(instance: Instance) -> None:
                     llvm_profiles.record_lost(pid, path, "reap: ended by the instance's job (TerminateJobObject)")
 
 
-def _job_for(process: subprocess.Popen[bytes]) -> winproc.Job | None:
-    """A Job object holding `process`, just started, and what it starts; None when the system refused one."""
+def _new_job() -> winproc.Job | None:
+    """A Job object for an app process and what it starts (`_popen`); None when the system refused one."""
     try:
-        job = winproc.Job()
+        return winproc.Job()
     except OSError:
         return None
-    _assign(job, process)
-    return job
-
-
-def _assign(job: winproc.Job, process: subprocess.Popen[bytes]) -> None:
-    # A process that already exited cannot join: the launch's own wait reports it.
-    with contextlib.suppress(OSError):
-        job.assign(process.pid)
 
 
 def _end_tree(launched: Iterable[tuple[subprocess.Popen[bytes], int | None]], grace: float) -> None:

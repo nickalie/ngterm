@@ -16,7 +16,7 @@
 /// ([`own_pattern`]). A kill in the middle of the write then cuts only the profile of this program's processes with
 /// this process id, before or after this one (the pattern keeps `%m`, so the runtime merges them into one file), not
 /// the shared one. The variable stays as it is: a child decides for itself. Nothing without the variable, in a build
-/// without coverage, or on Unix, where a pane's end is a signal that `ngterm-session` writes the profile before.
+/// without coverage, or on Unix, which has no job that kills on close.
 pub fn own_profile_in_killing_job() {
     #[cfg(all(coverage, windows))]
     if matches!(crate::job_object::current_job_kills_processes_on_close(), Ok(true))
@@ -62,10 +62,5 @@ mod tests {
     fn a_pattern_that_names_the_process_or_none_is_kept() {
         assert_eq!(super::own_pattern("/t/x-%p-%m.profraw"), None);
         assert_eq!(super::own_pattern(""), None);
-    }
-
-    #[test]
-    fn taking_an_own_profile_leaves_the_process_running() {
-        super::own_profile_in_killing_job();
     }
 }

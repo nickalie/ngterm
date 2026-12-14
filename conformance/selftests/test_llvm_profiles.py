@@ -256,3 +256,22 @@ def test_the_close_of_a_job_names_the_processes_it_ended_and_not_one_that_exited
     assert [(pid, Path(path).name.lower()) for pid, path in ended] == [(running.pid, "ngtermctl.exe")]
     assert running.wait(10) == winproc.JOB_CLOSED_STATUS
     assert job.close() == []
+
+
+@pytest.mark.skipif(sys.platform != "win32", reason="a Windows job object")
+def test_a_held_process_runs_to_its_end_inside_the_job_and_one_that_cannot_join_is_killed(tmp_path: Path) -> None:
+    from agterm_conformance import winproc
+
+    sleeper = install_sleeper(tmp_path / "ngtermctl.exe")
+    job = winproc.Job()
+    try:
+        held = subprocess.Popen([*sleeper, "1"], stdin=subprocess.DEVNULL, creationflags=winproc.CREATE_SUSPENDED)
+        job.hold(held)
+        assert job.process_ids() == [held.pid]
+        assert held.wait(30) == 0
+    finally:
+        job.close()
+    refused = subprocess.Popen([*sleeper, "60"], stdin=subprocess.DEVNULL, creationflags=winproc.CREATE_SUSPENDED)
+    with pytest.raises(OSError):
+        job.hold(refused)
+    assert refused.poll() is not None

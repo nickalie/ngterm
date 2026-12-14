@@ -290,7 +290,7 @@ jobs:
           export CARGO_PROFILE_RELEASE_DEBUG=line-tables-only
           eval "$(cargo llvm-cov show-env --sh)"
           log="$RUNNER_TEMP/own-profile.log"
-          cargo test --release -p ngterm-session --test cli -- --exact \
+          cargo test --release -p ngterm-session --test own_profile -- --exact \
             a_program_in_a_job_that_kills_on_close_writes_a_profile_of_its_own | tee "$log"
           grep -q "test result: ok. 1 passed" "$log"
       # the staged tree the shards run, as a tar that keeps the modification time the live sessions' server's build

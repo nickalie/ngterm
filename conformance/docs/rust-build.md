@@ -881,7 +881,8 @@ job, writes a profile of its own (`-%p` before the extension; `ngterm_core::cove
 The many `ngtermctl` calls of the harness run in no such job and keep the pooled profile. The report leaves out an own
 profile that a kill cut and names it in the summary; a cut pooled profile still fails it. An own pattern keeps `%m`,
 so an earlier or later process with the same process id merges into the same file, and a cut file loses its profile
-too. The processes that the close of an instance's job ends are listed in `lost-profiles.txt`.
+too. The harness starts its app suspended in its job, so the app's `main` sees that job. The processes that the close
+of a harness job ends (an instance's, a `launch_beside`'s) are listed in `lost-profiles.txt`.
 After the suite the desktop app's e2e report reads the merged profiles against each of the app's programs
 (`conformance/coverage/apps.toml`), whose staged copies must be the build's own byte for byte
 (`agterm_conformance/code_coverage.py e2e`).

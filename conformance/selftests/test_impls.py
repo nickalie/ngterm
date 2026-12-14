@@ -613,9 +613,9 @@ def test_compositor_failing_to_serve_fails_the_launch_before_the_app(
     spawned: list[list[str]] = []
     spawn = base._spawn
 
-    def recording(command: list[str], *args: Any) -> subprocess.Popen[bytes]:
+    def recording(command: list[str], *args: Any, **options: Any) -> subprocess.Popen[bytes]:
         spawned.append(command)
-        return spawn(command, *args)
+        return spawn(command, *args, **options)
 
     monkeypatch.setattr(base, "_spawn", recording)
     adapter = UpstreamVocabularyAdapter(fake_bin)
@@ -633,9 +633,9 @@ def test_session_bus_failing_to_start_fails_the_launch_before_weston(
     spawned: list[list[str]] = []
     spawn = base._spawn
 
-    def recording(command: list[str], *args: Any) -> subprocess.Popen[bytes]:
+    def recording(command: list[str], *args: Any, **options: Any) -> subprocess.Popen[bytes]:
         spawned.append(command)
-        return spawn(command, *args)
+        return spawn(command, *args, **options)
 
     monkeypatch.setattr(base, "_spawn", recording)
     with pytest.raises(LaunchError, match="dbus-daemon exited with 3"):
@@ -675,9 +675,9 @@ def test_relaunch_runs_between_after_the_old_process_and_before_the_new(
     events: list[str] = []
     spawn = base._spawn
 
-    def recording(*args: Any) -> subprocess.Popen[bytes]:
+    def recording(*args: Any, **options: Any) -> subprocess.Popen[bytes]:
         events.append("spawn")
-        return spawn(*args)
+        return spawn(*args, **options)
 
     def between() -> None:
         events.append(f"between, old exited: {first.process.poll() is not None}")
@@ -704,8 +704,8 @@ def test_a_failing_between_stops_the_relaunched_app_and_raises_its_own_error(
     spawned: list[subprocess.Popen[bytes]] = []
     spawn, serving = base._spawn, adapter._serving
 
-    def recording(*args: Any) -> subprocess.Popen[bytes]:
-        spawned.append(spawn(*args))
+    def recording(*args: Any, **options: Any) -> subprocess.Popen[bytes]:
+        spawned.append(spawn(*args, **options))
         return spawned[-1]
 
     def adopting(instance: Instance, timeout: float) -> Instance:
@@ -733,7 +733,7 @@ def test_failed_relaunch_stops_the_compositor(
     adapter = UpstreamVocabularyAdapter(fake_bin)
     instance = adapter.launch()
 
-    def unspawnable(*args: object) -> subprocess.Popen[bytes]:
+    def unspawnable(*args: object, **options: object) -> subprocess.Popen[bytes]:
         raise OSError("no binary")
 
     monkeypatch.setattr(base, "_spawn", unspawnable)
@@ -991,7 +991,7 @@ def test_relaunch_failing_to_spawn_reports_the_daemons_left_and_frees_its_app_id
     instance = adapter.launch(app_id=app_id)
     pid = spawn_daemon(tmp_path, "zmx", instance.live_dir, daemons)
 
-    def unspawnable(*args: object) -> subprocess.Popen[bytes]:
+    def unspawnable(*args: object, **options: object) -> subprocess.Popen[bytes]:
         raise OSError("no binary")
 
     with monkeypatch.context() as patched:
