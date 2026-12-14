@@ -643,7 +643,9 @@ patches on every sync, and `sync-resources.sh --check TAG TAG` with the pinned t
 Upstream starts a new `agterm-session-host` for each helper build and login (#972) and, on macOS 27 and later, as a
 launchd job (#987). This build starts its one session server per namespace as a launchd job there too, labelled
 `com.nickalie.ngterm.session-server.<namespace hash>.<nonce>`, with upstream's fallback to the spawn; an update
-handoff's replacement is spawned by the old server, a job itself, and outlives that job's removal. The update
+handoff's replacement is spawned by the old server, a job itself, and outlives that job's removal. A server killed
+with no chance to remove its job leaves the job loaded with no process; the next server of the namespace removes
+such jobs of the namespace in its own launchd domain when it holds the endpoint, which upstream does not. The update
 handoff already moves every session to a new build, so no server is left behind by an update. What remains is a
 server left from an earlier macOS login:
 

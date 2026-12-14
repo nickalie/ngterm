@@ -165,7 +165,6 @@ pub fn run(directory: &Path, config: &ServerConfig) -> io::Result<StopReason> {
     let listener = endpoint.bind()?;
     let shared = Shared::new(&endpoint, config);
     let accepting = Accepting::start(listener, &shared)?;
-    reap_dead_jobs(directory, config.job.as_deref());
     Ok(serve(&endpoint, accepting, &shared))
 }
 
@@ -205,7 +204,6 @@ pub fn run_import(directory: &Path, channel: &Path, token: &str, config: &Server
         tracing::debug!(%err, "the handoff source left before it was told the sessions are owned");
     }
     tracing::info!(sessions = shared.panes.len(), "update handoff imported");
-    reap_dead_jobs(directory, config.job.as_deref());
     Ok(serve(&endpoint, accepting, &shared))
 }
 
@@ -246,7 +244,8 @@ impl Accepting {
     }
 }
 
-/// Accept on the thread `accepting` until the server stops; why it stopped.
+/// Accept on the thread `accepting` until the server stops; why it stopped. The server holds the endpoint here, so
+/// it removes the namespace's dead launchd jobs ([`reap_dead_jobs`]).
 fn serve(endpoint: &Endpoint, accepting: Accepting, shared: &Arc<Shared>) -> StopReason {
     let Accepting {
         open,
@@ -255,6 +254,8 @@ fn serve(endpoint: &Endpoint, accepting: Accepting, shared: &Arc<Shared>) -> Sto
     } = accepting;
     // a send fails only when the thread is gone already
     let _ = open.send(());
+    #[cfg(target_os = "macos")]
+    reap_dead_jobs(endpoint.directory(), shared.identity.job.as_deref());
     let reason = shared.wait_for_stop();
     if reason == StopReason::HandedOver {
         // the endpoint is the replacement's: no wake through it; the accept thread ends with the process
@@ -366,7 +367,11 @@ fn reap_dead_jobs(directory: &Path, own: Option<&str>) {
     let reaping = thread::Builder::new()
         .name("ngterm-session-reap".to_owned())
         .spawn(move || {
-            for (label, outcome) in spawn::job::reap_dead(&spawn::job::System, &directory, own.as_deref()) {
+            let Some(reaped) = spawn::job::reap_dead(&spawn::job::System, &directory, own.as_deref()) else {
+                tracing::error!("launchd's jobs could not be read: no launchd job of a gone server was removed");
+                return;
+            };
+            for (label, outcome) in reaped {
                 if outcome == spawn::job::Outcome::Succeeded {
                     tracing::info!(label, "removed the launchd job of a live session server that is gone");
                 } else {
@@ -382,9 +387,6 @@ fn reap_dead_jobs(directory: &Path, own: Option<&str>) {
         tracing::error!(%error, "no thread to remove the launchd jobs of live session servers that are gone");
     }
 }
-
-#[cfg(not(target_os = "macos"))]
-fn reap_dead_jobs(_directory: &Path, _own: Option<&str>) {}
 
 /// What this server process reports about itself.
 fn capabilities(handoff: &Support) -> Vec<String> {

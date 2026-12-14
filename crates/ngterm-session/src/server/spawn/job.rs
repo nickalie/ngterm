@@ -118,26 +118,22 @@ pub fn bootout(label: &str, deadline: Instant) -> Outcome {
     }
 }
 
-/// What a reap of dead jobs asks launchd: [`System`], or a test's.
+/// What a reap of dead jobs asks launchd: the system's on macOS, or a test's.
 pub trait Launchd {
-    /// What `launchctl list` prints for the user's GUI domain: a header, then a `PID Status Label` row per job whose
-    /// PID is `-` while its process does not run. `None` when it cannot be read.
+    /// What `launchctl list` prints for the caller's launchd domain: a header, then a `PID Status Label` row per job
+    /// whose PID is `-` while its process does not run. `None` when it cannot be read.
     fn list(&self, deadline: Instant) -> Option<String>;
     fn bootout(&self, label: &str, deadline: Instant) -> Outcome;
 }
 
-/// This system's launchd; it lists no job where there is none.
+/// This system's launchd.
+#[cfg(target_os = "macos")]
 pub struct System;
 
+#[cfg(target_os = "macos")]
 impl Launchd for System {
     fn list(&self, deadline: Instant) -> Option<String> {
-        #[cfg(target_os = "macos")]
-        return macos::list(deadline);
-        #[cfg(not(target_os = "macos"))]
-        {
-            let _ = deadline;
-            None
-        }
+        macos::list(deadline)
     }
 
     fn bootout(&self, label: &str, deadline: Instant) -> Outcome {
@@ -160,20 +156,22 @@ pub fn dead_jobs(listing: &str, directory: &Path, own: Option<&str>) -> Vec<Stri
         .collect()
 }
 
-/// Boots out `directory`'s jobs whose process does not run, `own` excepted, and returns each one's outcome. A server
-/// killed with no chance to remove its job leaves it loaded; the next server of its namespace removes it here. A job
-/// that runs, or one of another namespace or app, stays. Each `launchctl` call gets [`LAUNCHCTL_BUDGET`].
-pub fn reap_dead(launchd: &dyn Launchd, directory: &Path, own: Option<&str>) -> Vec<(String, Outcome)> {
-    let Some(listing) = launchd.list(Instant::now() + LAUNCHCTL_BUDGET) else {
-        return Vec::new();
-    };
-    dead_jobs(&listing, directory, own)
+/// Boots out `directory`'s jobs whose process does not run, `own` excepted, and returns each one's outcome, or `None`
+/// when the jobs cannot be listed. A server killed with no chance to remove its job leaves it loaded; the next server
+/// of its namespace removes it here. A job that runs, or one of another namespace or app, stays. Each `launchctl`
+/// call gets [`LAUNCHCTL_BUDGET`]. Only the jobs of the caller's domain are listed, so a server outside the GUI login
+/// (one started over ssh) does not see those of the GUI domain.
+#[must_use]
+pub fn reap_dead(launchd: &dyn Launchd, directory: &Path, own: Option<&str>) -> Option<Vec<(String, Outcome)>> {
+    let listing = launchd.list(Instant::now() + LAUNCHCTL_BUDGET)?;
+    let reaped = dead_jobs(&listing, directory, own)
         .into_iter()
         .map(|label| {
             let outcome = launchd.bootout(&label, Instant::now() + LAUNCHCTL_BUDGET);
             (label, outcome)
         })
-        .collect()
+        .collect();
+    Some(reaped)
 }
 
 /// This process's file mode creation mask, which a job's server keeps.
@@ -352,7 +350,7 @@ mod tests {
             Some(listing()),
             Outcome::Failed("launchctl bootout exit status: 3".to_owned()),
         );
-        let reaped = reap_dead(&launchd, directory, Some(&format!("{prefix}own")));
+        let reaped = reap_dead(&launchd, directory, Some(&format!("{prefix}own"))).unwrap();
         let dead = [format!("{prefix}dead1"), format!("{prefix}dead2")];
         assert_eq!(*launchd.booted_out.borrow(), dead);
         assert_eq!(
@@ -364,15 +362,8 @@ mod tests {
     #[test]
     fn a_launchd_that_cannot_be_read_is_left_alone() {
         let launchd = fake(None, Outcome::Succeeded);
-        assert!(reap_dead(&launchd, Path::new("/tmp/live"), None).is_empty());
+        assert_eq!(reap_dead(&launchd, Path::new("/tmp/live"), None), None);
         assert!(launchd.booted_out.borrow().is_empty());
-    }
-
-    #[cfg(not(target_os = "macos"))]
-    #[test]
-    fn no_other_system_lists_a_job() {
-        assert_eq!(System.list(Instant::now() + LAUNCHCTL_BUDGET), None);
-        assert!(reap_dead(&System, Path::new("/tmp/live"), None).is_empty());
     }
 
     #[cfg(not(target_os = "macos"))]

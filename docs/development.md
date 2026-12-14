@@ -1127,7 +1127,10 @@ panes keep a PTY of their own, and an instance with live sessions off starts no 
   coalition of their own. A program in a session that is switched off in Allow in the Background is then force-quit
   alone; in the app's coalition, its force-quit closed the sessions with it (upstream's #985). The job ends with
   the GUI login. A job that fails to load falls back to the spawn; one whose `launchctl` times out starts nothing
-  more. The server removes its job however it stops, and refuses a label of another namespace.
+  more. The server removes its job when it stops, and refuses a label of another namespace. A server killed with
+  SIGKILL cannot remove its job, so the job stays loaded with no process; the next server of the namespace removes
+  such jobs when it holds the endpoint. That server lists only the jobs of its own launchd domain, so one started
+  outside the GUI login (over ssh) does not remove those of the GUI domain.
 - Stopped by itself: never while a session lives, and a few seconds after it holds no session and no client.
   Sessions end with their programs, or through `ngtermctl live kill` and `live reset`.
 - The app's live panes attach in process through the server's client library: the session's snapshot, then its raw

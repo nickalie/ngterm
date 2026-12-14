@@ -89,7 +89,7 @@ pub(super) fn bootout(label: &str, deadline: Instant) -> Outcome {
     )
 }
 
-/// What `launchctl list` prints for the user's GUI domain, read until `deadline`.
+/// What `launchctl list` prints for the caller's domain (the GUI domain within the GUI login), read until `deadline`.
 pub(super) fn list(deadline: Instant) -> Option<String> {
     output(Path::new(LAUNCHCTL), &[OsString::from("list")], deadline)
 }
@@ -168,13 +168,22 @@ fn output(program: &Path, arguments: &[OsString], deadline: Instant) -> Option<S
         .ok()?;
     let mut stdout = child.stdout.take()?;
     // a full pipe would hold the child past its deadline, so the output is read while it runs
-    let reader = thread::spawn(move || {
-        let mut text = String::new();
-        stdout.read_to_string(&mut text).map(|_| text)
-    });
+    let reader = thread::Builder::new()
+        .name("ngterm-session-launchctl".to_owned())
+        .spawn(move || {
+            let mut bytes = Vec::new();
+            stdout.read_to_end(&mut bytes).map(|_| bytes)
+        });
+    let Ok(reader) = reader else {
+        let _ = child.kill();
+        let _ = child.wait();
+        return None;
+    };
     let status = wait(&mut child, deadline);
-    let text = reader.join().ok()?.ok()?;
-    status.is_some_and(|status| status.success()).then_some(text)
+    let bytes = reader.join().ok()?.ok()?;
+    status
+        .is_some_and(|status| status.success())
+        .then(|| String::from_utf8_lossy(&bytes).into_owned())
 }
 
 /// `child`'s exit status, or `None` once it outlived `deadline` and was killed.
@@ -291,6 +300,10 @@ mod tests {
         assert_eq!(
             output(shell, &script("printf 'PID\\tStatus\\tLabel\\n'"), soon()).as_deref(),
             Some("PID\tStatus\tLabel\n")
+        );
+        assert_eq!(
+            output(shell, &script("printf 'a\\tx\\377\\n'"), soon()).as_deref(),
+            Some("a\tx\u{fffd}\n")
         );
         let large = output(shell, &script("yes - | head -c 1000000"), soon()).unwrap();
         assert_eq!(large.len(), 1_000_000);
