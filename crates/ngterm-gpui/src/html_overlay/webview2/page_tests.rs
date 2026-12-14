@@ -713,6 +713,52 @@ fn a_late_web_view_focus_after_the_scripts_click_leaves_a_later_focus_request(cx
     );
 }
 
+/// On macOS, the pump gives the web view the keyboard after the script's report of a click, and the web view's report
+/// of that focus is the click's pair: a click back into the page soon after a focus request moves the split's focus.
+#[gpui_kit::test]
+fn a_click_back_after_the_pumps_focus_of_a_scripts_click_moves_the_split_focus(cx: &mut TestAppContext) {
+    let (mut driven, cx) = shown_right_pane_page(cx);
+    script_click(&driven, cx);
+    cx.run_until_parked();
+    driven.model.drain();
+    driven.page.sync_native();
+    assert_eq!(driven.view.take(), [Call::Focus]);
+    cx.cx.update(|cx| driven.page.report(Report::Focus(true), cx));
+    left_takes_the_keyboard(&driven, cx);
+    driven.model.drain();
+    driven.page.sync_native();
+    assert_eq!(driven.view.take(), [Call::FocusParent]);
+    cx.cx.update(|cx| driven.page.report(Report::Focus(false), cx));
+    assert!(!focuses_right(&driven));
+    cx.cx.update(|cx| driven.page.report(Report::Focus(true), cx));
+    driven.model.drain();
+    assert!(
+        focuses_right(&driven),
+        "the click back moves the split's focus to the page's pane"
+    );
+}
+
+/// The web view's late report of a focus that the pump gave before the page hid: the hidden web view gives the
+/// keyboard back.
+#[gpui_kit::test]
+fn a_late_focus_report_of_a_hidden_page_gives_the_keyboard_back(cx: &mut TestAppContext) {
+    let driven = driven(&url_overlay());
+    let (element, cx) = mounted(&driven, cx);
+    cx.update(|_, cx| driven.show(cx));
+    cx.run_until_parked();
+    driven.page.sync_native();
+    driven.view.take();
+    focus_element(&element, cx);
+    driven.page.sync_native();
+    assert_eq!(driven.view.take(), [Call::Focus]);
+    cx.update(|_, cx| driven.page.apply(&driven.overlay, false, cx));
+    driven.page.sync_native();
+    assert_eq!(driven.view.take(), [Call::Visible(false)]);
+    cx.cx.update(|cx| driven.page.report(Report::Focus(true), cx));
+    driven.page.sync_native();
+    assert_eq!(driven.view.take(), [Call::FocusParent]);
+}
+
 /// A focus request that takes the window's keyboard after a click into the web view, before a frame drew the element
 /// focused, gives the web view's keyboard back: no focus listener of the element runs for it, and no later report of
 /// the click asks the pump for a sync (the script's report can pair with this one before the frame, or not come).

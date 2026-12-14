@@ -603,17 +603,16 @@ impl Page {
         if let Some(bounds) = wanted.bounds.filter(|bounds| applied.bounds != Some(*bounds)) {
             native.set_bounds(bounds);
         }
+        // a page about to hide hands the keyboard back first; a hidden one still can hold it from a late focus report
+        if !wanted.focused && self.native_focused.get() {
+            native.focus_parent();
+        }
         if wanted.visible != applied.visible {
-            if !wanted.visible && self.native_focused.get() {
-                native.focus_parent();
-            }
             native.set_visible(wanted.visible);
         }
         if wanted.focused && !self.native_focused.get() {
             self.focus_given.set(Some(Instant::now()));
             native.focus();
-        } else if !wanted.focused && self.native_focused.get() && wanted.visible {
-            native.focus_parent();
         }
     }
 
@@ -1161,6 +1160,10 @@ impl Page {
         #[cfg(windows)]
         self.sync_script_keys();
         if self.focus_given.take().is_some_and(|at| at.elapsed() < CLICK_PAIRING) {
+            // the pump's focus follows a script report of a click: this report is its pair
+            if matches!(self.unpaired_click.get(), Some((ClickReport::Script, _))) {
+                self.unpaired_click.set(None);
+            }
             registry::sync_later(self.id);
             return;
         }
