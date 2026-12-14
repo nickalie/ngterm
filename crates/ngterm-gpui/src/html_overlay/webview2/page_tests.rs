@@ -526,6 +526,17 @@ fn the_native_window_is_placed_by_the_pump_alone_and_follows_the_keyboard(cx: &m
         [Call::FocusParent, Call::Visible(false)],
         "a hidden page hands the keyboard back before it goes"
     );
+
+    cx.update(|_, cx| driven.page.report(Report::Focus(false), cx));
+    cx.update(|_, cx| driven.page.report(Report::Focus(true), cx));
+    driven.page.sync_native();
+    assert_eq!(
+        driven.view.take(),
+        [Call::FocusParent],
+        "a hidden page hands back the keyboard that a late focus report gave it"
+    );
+    driven.page.sync_native();
+    assert!(driven.view.take().is_empty(), "the pump hands it back once");
 }
 
 #[gpui_kit::test]
