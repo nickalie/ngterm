@@ -100,8 +100,9 @@ fn mail_reaches_a_pane_with_no_terminal_while_its_live_session_runs() {
     assert_eq!(result(response).delivered, Some(vec![address]));
 }
 
-/// Gives the fixture's session, restored and not shown yet, a shown split with no terminal whose live session runs.
-fn unshown_split(live: &mut Live) -> Uuid {
+/// Gives the fixture's session, restored and not shown yet, a shown split with no terminal and a live session that
+/// runs when `running` says so.
+fn unshown_split(live: &mut Live, running: bool) -> Uuid {
     let id = live.session;
     let store = live.fixture.store_mut().unwrap();
     store.set_split_visibility(id, true, None);
@@ -115,14 +116,16 @@ fn unshown_split(live: &mut Live) -> Uuid {
     assert_eq!(live.core().request_pane_spawn(id, &token), None, "dormant");
     let name = daemon_name(split);
     live.host.insert(&name, "split screen\n");
-    live.host.set_record(&name, Some(0), Some(LEADER), None);
+    if running {
+        live.host.set_record(&name, Some(0), Some(LEADER), None);
+    }
     split
 }
 
 #[test]
 fn a_shown_split_with_no_terminal_goes_to_its_live_session_without_waking() {
     let mut live = live_with(0, RestoreMode::Live);
-    let split = unshown_split(&mut live);
+    let split = unshown_split(&mut live, true);
     let answer = result(session(&mut live, SessionCmd::Type, |a| {
         (a.text, a.pane) = (Some("ls".to_owned()), Some("right".to_owned()));
     }));
@@ -141,6 +144,24 @@ fn a_shown_split_with_no_terminal_goes_to_its_live_session_without_waking() {
     );
     assert_eq!(result(cursor).cursor.map(|cursor| cursor.column), Some(0));
     assert_eq!(live.core().take_spawn_grants(), Vec::new(), "still not shown");
+}
+
+#[test]
+fn typing_into_a_shown_split_with_no_running_live_session_wakes_it() {
+    let mut live = live_with(0, RestoreMode::Live);
+    let split = unshown_split(&mut live, false);
+    let typed_right = session(&mut live, SessionCmd::Type, |a| {
+        (a.text, a.pane) = (Some("ls".to_owned()), Some("right".to_owned()));
+    });
+    assert_eq!(typed_right.error.as_deref(), Some("session not realized"));
+    assert!(live.host.session(&daemon_name(split)).unwrap().typed.is_empty());
+    let woken: Vec<String> = live
+        .core()
+        .take_spawn_grants()
+        .into_iter()
+        .map(|grant| grant.token)
+        .collect();
+    assert!(woken.contains(&uuid_string(split)), "{woken:?}");
 }
 
 /// The cases where a pane with no terminal has no live session to answer for it: not a Live launch, a live session

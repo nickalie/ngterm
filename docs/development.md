@@ -128,9 +128,11 @@ Linux build unless it names another OS.
   needs its terminal (`session.type`, `paste`, `selectall`, `font.*`, `session.search`, `session.restart`,
   `live.present`). Until then the tree reports it `realized: false` and reads (`session.text`, `copy`) answer
   `session not realized`. The exception is a Live launch whose session server lists the pane's live session
-  running: the main pane (or a shown split) then takes `session.type` through that live session without starting,
-  and `session.text` and `surface.cursor` read its screen; `copy`, `paste`, `search`, `font.*` and `restart` still
-  answer `session not realized`. Its pin stays saved, its captured command carries over to the next launch through a clean
+  running and whose pane profile runs live (a pane that starts an ordinary shell once shown does not): the main
+  pane (or a shown split) then takes `session.type` through that live session without starting, and `session.text`
+  and `surface.cursor` read its screen. `copy` still answers `session not realized`; `paste`, `selectall`,
+  `font.*` and `restart` start the terminal and answer `session not realized` on that call; `search` waits for
+  the terminal. Its pin stays saved, its captured command carries over to the next launch through a clean
   quit (not a crash: the launch takes a capture off disk so it replays only once), and its live session keeps
   running in the session server, so the tree still reports it `backedByLive`. Sessions made at runtime start at
   once, shown or not. With only the shown sessions spawning, upstream's launch spawn pacer has nothing to pace, and
