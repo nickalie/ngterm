@@ -230,3 +230,29 @@ def test_the_sleeper_refuses_a_box_where_nothing_sleeps_under_its_name(
     monkeypatch.setattr(sys, "executable", str(refusing))
     with pytest.raises(RuntimeError, match="no program here sleeps under the name ngtermctl"):
         install_sleeper(tmp_path / "ngtermctl")
+
+
+@pytest.mark.parametrize(
+    ("pattern", "own"),
+    [
+        (r"D:\a.b\target\conformance-%4m.profraw", r"D:\a.b\target\conformance-%4m-%p.profraw"),
+        ("/t.d/profile", "/t.d/profile-%p"),
+        ("/t/x-%p-%m.profraw", "/t/x-%p-%m.profraw"),
+    ],
+)
+def test_an_own_pattern_names_the_process_before_the_extension_of_the_file_name(pattern: str, own: str) -> None:
+    assert llvm_profiles.own_pattern(pattern) == own
+
+
+def test_an_own_profile_is_told_from_a_pooled_one_by_the_process_id_at_the_end_of_its_name() -> None:
+    assert llvm_profiles.is_own(Path("D:/t/conformance-18231280914189822559_0-4120.profraw"))
+    assert not llvm_profiles.is_own(Path("D:/t/conformance-18231280914189822559_0.profraw"))
+
+
+def test_a_held_command_gets_an_own_profile_and_the_rest_of_its_environment_as_it_was(tmp_path: Path) -> None:
+    pooled = os.fspath(tmp_path / llvm_profiles.PROFILE_NAME)
+    env = {"PATH": "/bin", llvm_profiles.PROFILE_VARIABLE: pooled}
+    held = llvm_profiles.held_env(env)
+    assert held == {"PATH": "/bin", llvm_profiles.PROFILE_VARIABLE: llvm_profiles.own_pattern(pooled)}
+    assert env[llvm_profiles.PROFILE_VARIABLE] == pooled
+    assert llvm_profiles.held_env({"PATH": "/bin"}) == {"PATH": "/bin"}

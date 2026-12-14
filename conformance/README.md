@@ -364,7 +364,9 @@ cargo-llvm-cov and the toolchain's `llvm-tools` component:
 - run: every process the harness starts from the build (the app, `ngtermctl`, `ngterm-session attach`, and what they
   start) writes a profile pooled per binary into `target/llvm-cov-target` (`agterm_conformance/llvm_profiles.py`); one
   the harness had to end past its exit (a kill, a SIGTERM without a quit, the Windows job's close) writes none and is
-  listed in `DIR/lost-profiles.txt`, so a drop can be told from lost data;
+  listed in `DIR/lost-profiles.txt`, so a drop can be told from lost data; a process that something else can end by
+  a kill on Windows (an attach client in a pane, a command an ssh stand-in holds) writes a profile of its own instead,
+  and the report leaves out and names such a profile when a kill cut it, but a cut pooled profile fails the report;
 - report: the desktop app's e2e line coverage on the runner's platform (`agterm_conformance/code_coverage.py e2e
   --app desktop --platform linux|windows`): the profiles merged and read against each of the app's own programs
   (`conformance/coverage/apps.toml`; `ngterm-headless` is another app's) on its own, then joined: a line or function

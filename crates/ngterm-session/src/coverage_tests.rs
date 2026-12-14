@@ -90,6 +90,59 @@ fn child_ends_past_its_exit_handlers() {
     }
 }
 
+#[test]
+fn an_own_pattern_names_the_process_before_the_extension_of_the_file_name() {
+    assert_eq!(
+        super::own_pattern(r"D:\a.b\target\conformance-%4m.profraw").as_deref(),
+        Some(r"D:\a.b\target\conformance-%4m-%p.profraw")
+    );
+    assert_eq!(super::own_pattern("/t.d/profile").as_deref(), Some("/t.d/profile-%p"));
+    assert_eq!(super::own_pattern(".profraw").as_deref(), Some("-%p.profraw"));
+}
+
+#[test]
+fn a_pattern_that_names_the_process_or_none_is_kept() {
+    assert_eq!(super::own_pattern("/t/x-%p-%m.profraw"), None);
+    assert_eq!(super::own_pattern(""), None);
+}
+
+/// Under coverage on Windows: an attach client's profile goes to a file of its own, named by its process id, and not to
+/// the shared one. Runs as this test binary's [`child_takes_its_own_profile`], which then exits normally.
+#[cfg(all(coverage, windows))]
+#[test]
+fn an_own_profile_is_written_to_the_processs_own_file() {
+    let dir = tempfile::tempdir().expect("temporary directory");
+    let mut child = child_test("coverage::tests::child_takes_its_own_profile", dir.path(), "own")
+        .env("LLVM_PROFILE_FILE", dir.path().join("shared-%m.profraw"))
+        .spawn()
+        .expect("the child test");
+    let pid = child.id();
+    let status = child.wait().expect("the child's status");
+    assert!(status.success(), "{status}");
+    let written: Vec<_> = std::fs::read_dir(dir.path())
+        .expect("the scratch directory")
+        .map(|entry| entry.expect("an entry").path())
+        .collect();
+    let [profile] = written.as_slice() else {
+        panic!("not one profile: {written:?}");
+    };
+    let name = profile.file_name().and_then(|name| name.to_str()).unwrap_or_default();
+    assert!(
+        name.starts_with("shared-") && name.ends_with(&format!("-{pid}.profraw")),
+        "{name}"
+    );
+    assert!(is_raw_profile(profile), "{name}: not a raw profile");
+}
+
+/// The child of the test above; nothing when run on its own.
+#[cfg(all(coverage, windows))]
+#[test]
+fn child_takes_its_own_profile() {
+    if std::env::var_os(CHILD).is_some() {
+        super::own_profile_on_windows();
+    }
+}
+
 #[cfg(unix)]
 mod termination {
     use std::os::unix::process::{CommandExt as _, ExitStatusExt as _};

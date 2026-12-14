@@ -331,3 +331,31 @@ def test_the_checked_in_apps_file_names_programs_the_workspace_builds():
     assert apps["desktop", "linux"].binaries == ("ngterm", "ngtermctl", "ngterm-session", "ngterm-web")
     assert "ngterm-headless" not in apps["desktop", "linux"].binaries
     assert apps["headless", "linux"].binaries == ("ngterm-headless", "ngtermctl", "ngterm-session")
+
+
+def test_a_cut_own_profile_is_left_out_and_named_and_a_readable_one_is_read(tmp_path, repo, rust_inputs):
+    profiles = rust_inputs[0]
+    for name in ("conformance-1_0-40.profraw", "conformance-1_0-44.profraw"):
+        (profiles / name).write_bytes(b"raw")
+    tools = FakeTools(exports(repo), truncated=frozenset({"conformance-1_0-44.profraw"}))
+    markdown = run_e2e(repo, tmp_path / "out", profiles=rust_inputs, tools=tools)
+    assert "| total | 87.50% (7/8) | 27.27% (3/11) |" in markdown
+    assert re.search(r"Left out: 1 cut profile\(s\) of their own, .*: conformance-1_0-44\.profraw$", markdown, re.M)
+    shown = [Path(command[2]).name for command in tools.calls if command[1:2] == ["show"]]
+    # only the own profiles are read on their own: the pooled one is never left out
+    assert sorted(shown) == ["conformance-1_0-40.profraw", "conformance-1_0-44.profraw"]
+
+
+def test_a_cut_pooled_profile_still_fails_the_report(tmp_path, repo, rust_inputs):
+    tools = FakeTools(exports(repo), truncated=frozenset({"conformance-1_0.profraw"}))
+    with pytest.raises(ReportError, match=r"conformance-1_0\.profraw: invalid instrumentation profile data"):
+        run_e2e(repo, tmp_path / "out", profiles=rust_inputs, tools=tools)
+
+
+def test_a_run_with_only_cut_own_profiles_is_refused(tmp_path, repo, rust_inputs):
+    profiles = rust_inputs[0]
+    (profiles / "conformance-1_0.profraw").unlink()
+    (profiles / "conformance-1_0-40.profraw").write_bytes(b"raw")
+    tools = FakeTools(exports(repo), truncated=frozenset({"conformance-1_0-40.profraw"}))
+    with pytest.raises(ReportError, match="no readable profile: 1 cut"):
+        run_e2e(repo, tmp_path / "out", profiles=rust_inputs, tools=tools)

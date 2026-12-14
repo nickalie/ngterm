@@ -9,6 +9,12 @@
 //!   `ngterm-session` installs (an attach client on an ssh login's pty ends by the hangup when the viewer goes);
 //! - a kill (`SIGKILL`, `TerminateProcess` by another process): nothing can; the e2e runners count those they cause.
 //!
+//! A kill can also come in the middle of the exit handlers' write, which cuts the profile. On Windows a pane's job ends
+//! an attach client so (`TerminateJobObject`, which no handler sees), also as the client writes its profile after its
+//! session ended. Under `%m` every process of a program writes into one shared profile, and Windows' process ids are
+//! multiples of 4, so `%4m` is one file per program: one cut loses the coverage of every process of that program. So
+//! an attach client on Windows writes a profile of its own ([`own_profile_on_windows`]).
+//!
 //! One writer at a time in a process: the runtime locks the profile with a POSIX record lock, which every thread of the
 //! process holds alike, so two writers at once (a termination signal's write beside the exit handler's) both write, and
 //! the signal's default action can end the process in the middle of the other's write, leaving a profile whose header
@@ -25,6 +31,41 @@ pub fn write_profile() {
         let _writing = writing();
         write_unguarded();
     }
+}
+
+/// In an instrumented build on Windows: this process writes its profile to a file of its own, `LLVM_PROFILE_FILE`'s
+/// pattern with `-%p` before its extension ([`own_pattern`]), so a kill in the middle of the write cuts only what that
+/// kill lost anyway (module docs). The variable stays as it is, so a server this process starts keeps the shared
+/// profile. Nothing without the variable, in a build without coverage, or on Unix, where the termination writer
+/// covers a pane's end.
+pub fn own_profile_on_windows() {
+    #[cfg(all(coverage, windows))]
+    if let Some(pattern) = std::env::var("LLVM_PROFILE_FILE")
+        .ok()
+        .and_then(|pattern| own_pattern(&pattern))
+        && let Ok(pattern) = std::ffi::CString::new(pattern)
+    {
+        // compiler-rt's profile runtime, linked into every `-C instrument-coverage` binary
+        unsafe extern "C" {
+            fn __llvm_profile_set_filename(pattern: *const std::ffi::c_char);
+        }
+        // the runtime keeps the pointer, so the pattern lives as long as the process
+        let pattern: &'static std::ffi::CStr = Box::leak(pattern.into_boxed_c_str());
+        // SAFETY: a NUL-terminated pattern that is never freed; the runtime only parses it and keeps it.
+        unsafe { __llvm_profile_set_filename(pattern.as_ptr()) };
+    }
+}
+
+/// `pattern` with `-%p` before the extension of its file name: a file for each process. None for an empty pattern or
+/// one that already names the process.
+#[cfg(any(all(coverage, windows), test))]
+fn own_pattern(pattern: &str) -> Option<String> {
+    if pattern.is_empty() || pattern.contains("%p") {
+        return None;
+    }
+    let name = pattern.rfind(['/', '\\']).map_or(0, |separator| separator + 1);
+    let end = pattern[name..].rfind('.').map_or(pattern.len(), |dot| name + dot);
+    Some(format!("{}-%p{}", &pattern[..end], &pattern[end..]))
 }
 
 /// Held by whoever writes the profile (module docs: one writer at a time), and, once the termination writer is

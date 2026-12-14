@@ -871,7 +871,13 @@ HTML worker's too); nothing in a build without `cfg(coverage)`. A `process::exit
 `ngterm-session` writes its profile before a termination signal's default action ends it
 (`ngterm_session::coverage::write_profile_on_termination`), and a signal that meets its exit leaves one writer: the
 runtime's file lock is a POSIX record lock, which a process's threads share, so two writers at once leave a cut-short
-profile whose header is corrupt (`ngterm_session::coverage` has the rule).
+profile whose header is corrupt (`ngterm_session::coverage` has the rule). A kill in the middle of the write cuts a
+profile too. Windows' process ids are multiples of 4, so `%4m` is one file per program there, and one cut fails the
+whole merge. So on Windows a process that something other than the harness can end by a kill writes a profile of its
+own (`-%p` before the extension): an attach client, which its pane's job ends
+(`ngterm_session::coverage::own_profile_on_windows`), and a command an ssh stand-in holds in its job
+(`llvm_profiles.held_env`). The report leaves out an own profile that a kill cut and names it in the summary; a cut
+pooled profile still fails it.
 After the suite the desktop app's e2e report reads the merged profiles against each of the app's programs
 (`conformance/coverage/apps.toml`), whose staged copies must be the build's own byte for byte
 (`agterm_conformance/code_coverage.py e2e`).

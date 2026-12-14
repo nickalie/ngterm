@@ -62,7 +62,7 @@ from pathlib import Path
 from typing import Any
 
 from agterm_conformance.e2e_exclusions import FILE, Marker, MarkerError, find_markers, language_of
-from agterm_conformance.llvm_profiles import stage_binaries
+from agterm_conformance.llvm_profiles import is_own, stage_binaries
 from agterm_conformance.rust_test_code import TestCode, find_test_code
 
 # Source paths left out of the report: patched dependencies and the -sys crates (whose sources are the generated
@@ -471,6 +471,19 @@ def readable_profiles(profiles: Sequence[Path], runner: Runner = subprocess.run)
     return kept, dropped
 
 
+def without_cut_own_profiles(
+    profiles: Sequence[Path], runner: Runner = subprocess.run
+) -> tuple[list[Path], list[Path]]:
+    """`profiles` without the own profiles (`llvm_profiles.is_own`, each of one process) that llvm-profdata cannot read,
+    and those: a kill that cut one cost only that process's profile, which a kill loses anyway. A pooled profile is
+    always kept, so a cut one still fails the merge."""
+    pooled = [profile for profile in profiles if not is_own(profile)]
+    own, cut = readable_profiles([profile for profile in profiles if is_own(profile)], runner)
+    if not pooled and not own:
+        raise ReportError(f"no readable profile: {len(cut)} cut")
+    return [*pooled, *own], cut
+
+
 def crate_sources(files: Iterable[str], repo: Path) -> list[Path]:
     """Every `.rs` file of the crates `files` belong to: where their test-only code is declared."""
     directories = set()
@@ -798,7 +811,7 @@ def _escape(text: str) -> str:
 
 def render_e2e(
     app: str, platform: str, build: AppBuild, rows: Mapping[str, E2ERow], listed: Sequence[Listed],
-    notes: Iterable[str] = (),
+    notes: Iterable[str] = (), cut: Sequence[Path] = (),
 ) -> str:
     total = E2ERow()
     for row in rows.values():
@@ -835,6 +848,11 @@ def render_e2e(
                 word = _FUNCTION_WORD.get(language_of(marker.path) or "", "function")
                 what = f"{word} `{marker.name}`" + ("" if item.in_build else " (not in this build)")
             lines.append(f"| {marker.path} | {marker.line} | {what} | {item.lines} | {_escape(marker.reason)} |")
+    if cut:
+        lines.append(
+            f"\nLeft out: {len(cut)} cut profile(s) of their own, each of one process that a kill ended as it wrote it "
+            f"(a kill loses a process's profile anyway): {', '.join(sorted(path.name for path in cut))}"
+        )
     lines += [f"\nllvm-cov: {note}" for note in notes]
     return "\n".join(lines) + "\n"
 
@@ -868,8 +886,10 @@ def e2e_report(
         except (OSError, UnicodeDecodeError) as error:
             raise ReportError(f"cannot read the lcov file {path}: {error}") from None
     jobs = []
+    cut: list[Path] = []
     for item in rust:
-        found = check_profiles(item.profiles)
+        found, dropped = without_cut_own_profiles(check_profiles(item.profiles), runner)
+        cut += dropped
         objects = app_objects(app, build, item.release)
         if item.stage_bin is not None:
             check_app_stage(item.stage_bin, objects)
@@ -904,7 +924,7 @@ def e2e_report(
         raise ReportError(f"no line of the {app} app's code in the inputs")
     markers = find_app_markers(files, repo)
     measured, rows, listed = apply_markers(files, markers)
-    markdown = render_e2e(app, platform, build, rows, listed, dict.fromkeys(warnings))
+    markdown = render_e2e(app, platform, build, rows, listed, dict.fromkeys(warnings), cut)
     total = E2ERow()
     for row in rows.values():
         total.add(row)

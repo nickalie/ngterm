@@ -13,6 +13,14 @@ harness ends that way is recorded in `lost-profiles.txt` in the profile director
 coverage drop can be told from lost data. Only the build's own programs are recorded (`INSTRUMENTED_PROGRAMS`):
 nothing else writes a profile.
 
+A kill can also cut a profile in the middle of the write. Windows' process ids are multiples of 4, so `%4m` is one
+file per program there, and a cut one fails the merge and so the whole report. So a process that something other than
+the harness can end by a kill writes a profile of its own (`own_pattern`, `-%p` before the extension; an own profile's
+name ends with its process id, `is_own`): on Windows an attach client in a pane (`ngterm-session`'s
+`coverage::own_profile_on_windows`), and the command an ssh stand-in holds in its job (`held_env`). The report leaves
+out an own profile it cannot read and names it (`code_coverage.py`): it holds only what the kill lost anyway. A pooled
+profile it cannot read still fails the report.
+
 The pool is read only once nothing writes it: a profile read in the middle of an online merge is corrupt, and so is
 the whole report (`llvm-profdata merge`). A process of the build can outlive the test that started it (the live
 sessions' server, a quit still saving), so the runner waits until no process of an instrumented program of the build
@@ -28,6 +36,7 @@ from __future__ import annotations
 
 import mmap
 import os
+import re
 import subprocess
 import sys
 import threading
@@ -42,6 +51,8 @@ PROFILE_VARIABLE = "LLVM_PROFILE_FILE"
 # "Running the instrumented program" docs).
 PROFILE_NAME = "conformance-%4m.profraw"
 LOST_FILE = "lost-profiles.txt"
+# An own profile's name: the pattern's file name with `-%p` before its extension, expanded (`own_pattern`).
+_OWN_NAME = re.compile(r"-[0-9]+\.profraw$")
 # The programs of the build under test, which write profiles when instrumented; on Windows with `.exe`.
 INSTRUMENTED_PROGRAMS = frozenset({"ngterm", "ngtermctl", "ngterm-session", "ngterm-headless"})
 # The app the stage must hold instrumented.
@@ -77,6 +88,31 @@ def with_profile(env: Mapping[str, str], environ: Mapping[str, str] | None = Non
     """A copy of `env` with `apply`'s profile variable."""
     copy = dict(env)
     apply(copy, environ)
+    return copy
+
+
+def own_pattern(pattern: str) -> str:
+    """`pattern` with `-%p` before the extension of its file name, a file for each process; one that already names the
+    process (`%p`) as it is. `ngterm-session`'s `coverage::own_pattern` is the same."""
+    if "%p" in pattern:
+        return pattern
+    name = max(pattern.rfind("/"), pattern.rfind("\\")) + 1
+    dot = pattern.rfind(".", name)
+    end = len(pattern) if dot < 0 else dot
+    return f"{pattern[:end]}-%p{pattern[end:]}"
+
+
+def is_own(profile: str | os.PathLike[str]) -> bool:
+    """Whether `profile` is an own profile, which one process wrote (`own_pattern`)."""
+    return _OWN_NAME.search(os.path.basename(os.fspath(profile))) is not None
+
+
+def held_env(env: Mapping[str, str]) -> dict[str, str]:
+    """A copy of `env` for a command an ssh stand-in holds in its job on Windows (`winproc.run_held`), which ends with
+    the job when the viewer ends `ssh`: its profile variable, if any, made an own one."""
+    copy = dict(env)
+    if pattern := copy.get(PROFILE_VARIABLE):
+        copy[PROFILE_VARIABLE] = own_pattern(pattern)
     return copy
 
 

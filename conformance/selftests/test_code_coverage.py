@@ -159,6 +159,12 @@ class FakeTools:
             return subprocess.CompletedProcess(command, 1, "", "error: no input files\n")
         if tool == "rustc":
             return subprocess.CompletedProcess(command, 0, "/toolchain/lib/rustlib/host/lib\n", "")
+        if tool == "llvm-profdata" and command[1] == "merge":
+            listed = next(word for word in command if word.startswith("--input-files="))
+            inputs = Path(listed.partition("=")[2]).read_text().splitlines()
+            if cut := [name for name in inputs if Path(name).name in self.truncated]:
+                stderr = f"warning: {cut[0]}: invalid instrumentation profile data (file header is corrupt)\n"
+                return subprocess.CompletedProcess(command, 1, "", stderr + "error: no profile can be merged\n")
         if tool == "llvm-profdata" and command[1] == "show":
             truncated = Path(command[2]).name in self.truncated
             return subprocess.CompletedProcess(command, 1 if truncated else 0, "", "malformed" if truncated else "")

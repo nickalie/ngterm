@@ -17,7 +17,8 @@ the host and runs nothing, as ssh's own does.
 On Windows each stand-in is distlib's `ssh.exe` script launcher over a Python script, as pip makes console scripts:
 the app finds a program by `.exe` alone. The launcher holds its Python in a job object that ends with it, but lets what
 the Python starts leave that job; so the relay holds its shell in a job of its own (`winproc.run_held`), and a viewer
-that ends `ssh.exe` ends the remote command too, as an sshd does when its connection drops.
+that ends `ssh.exe` ends the remote command too, as an sshd does when its connection drops. That kill can come as the
+command writes its coverage profile, so the command writes a profile of its own (`llvm_profiles.held_env`).
 """
 
 from __future__ import annotations
@@ -99,9 +100,9 @@ stdin = subprocess.DEVNULL if "n" in flags else None
 env = {{**config["env"], "SSH_ORIGINAL_COMMAND": command}}
 shell = [config["shell"], "-c", 'eval "$SSH_ORIGINAL_COMMAND"']
 if sys.platform == "win32":
-    from agterm_conformance import winproc
+    from agterm_conformance import llvm_profiles, winproc
 
-    status = winproc.run_held(shell, env, stdin)
+    status = winproc.run_held(shell, llvm_profiles.held_env(env), stdin)
 else:
     status = subprocess.run(shell, env=env, stdin=stdin).returncode
 sys.exit(status if status >= 0 else 255)
