@@ -14,10 +14,10 @@ use windows_sys::Win32::System::JobObjects::{
 };
 use windows_sys::Win32::System::Threading::GetCurrentProcess;
 
-fn set_limits(job: &OwnedHandle, flags: u32) {
+fn set_limits(job: &OwnedHandle, flags: u32) -> std::io::Result<()> {
     let mut limits = JOBOBJECT_EXTENDED_LIMIT_INFORMATION::default();
     limits.BasicLimitInformation.LimitFlags = flags;
-    let size = u32::try_from(size_of::<JOBOBJECT_EXTENDED_LIMIT_INFORMATION>()).expect("the limits' size");
+    let size = u32::try_from(size_of::<JOBOBJECT_EXTENDED_LIMIT_INFORMATION>()).map_err(std::io::Error::other)?;
     // SAFETY: an open job handle with all access; `limits` is readable and `size` its exact size.
     let set = unsafe {
         SetInformationJobObject(
@@ -27,7 +27,10 @@ fn set_limits(job: &OwnedHandle, flags: u32) {
             size,
         )
     };
-    assert_ne!(set, 0, "SetInformationJobObject: {}", std::io::Error::last_os_error());
+    if set == 0 {
+        return Err(std::io::Error::last_os_error());
+    }
+    Ok(())
 }
 
 /// A process in a job that does not kill on close reads as in a job that does not; once the same job kills on close,
@@ -53,7 +56,7 @@ fn the_innermost_job_of_this_process_tells_whether_it_kills_on_close() {
     assert!(current_process_is_in_job().expect("IsProcessInJob"));
     assert!(!current_job_kills_processes_on_close().expect("the job's limits"));
 
-    set_limits(&job, JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE);
+    set_limits(&job, JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE).expect("SetInformationJobObject");
     assert!(current_job_kills_processes_on_close().expect("the job's limits"));
     std::mem::forget(job);
 }
