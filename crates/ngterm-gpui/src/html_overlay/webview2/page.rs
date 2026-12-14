@@ -1152,6 +1152,10 @@ impl Page {
         if !focused {
             return;
         }
+        if !self.wanted().visible {
+            // a late report gave a hidden web view the keyboard: the pump hands it back
+            registry::sync_later(self.id);
+        }
         // a sequence begun outside the page goes on inside it
         #[cfg(windows)]
         self.sync_script_keys();

@@ -754,7 +754,12 @@ fn a_late_focus_report_of_a_hidden_page_gives_the_keyboard_back(cx: &mut TestApp
     cx.update(|_, cx| driven.page.apply(&driven.overlay, false, cx));
     driven.page.sync_native();
     assert_eq!(driven.view.take(), [Call::Visible(false)]);
+    let jobs = registry::jobs_for_the_test();
     cx.cx.update(|cx| driven.page.report(Report::Focus(true), cx));
+    assert!(
+        matches!(jobs.try_recv(), Ok(registry::Job::Sync(id)) if id == driven.page.id()),
+        "the late focus report asks the pump for a sync"
+    );
     driven.page.sync_native();
     assert_eq!(driven.view.take(), [Call::FocusParent]);
 }
