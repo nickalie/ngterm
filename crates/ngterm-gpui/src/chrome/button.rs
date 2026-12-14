@@ -11,16 +11,16 @@
 //! ngterm's windows do not have, and its ghost hover is a wash flattened over the window body, which reads as almost
 //! nothing over the sidebar's fill.
 
+use std::collections::HashMap;
 use std::rc::Rc;
 
-use gpui_kit::base::GlobalState;
 use gpui_kit::component::Selectable;
 use gpui_kit::component::menu::{DropdownMenu, PopupMenu};
 use gpui_kit::{
     Anchor, AnyWindowHandle, App, AppContext as _, ClickEvent, Context, Div, ElementId, Entity, FocusHandle,
     Focusable as _, Global, Hsla, InteractiveElement, Interactivity, IntoElement, MouseButton, ParentElement, Render,
     RenderOnce, Role, SharedString, Stateful, StatefulInteractiveElement, StyleRefinement, Styled, Toggled, WeakEntity,
-    Window, div, prelude::FluentBuilder as _, px,
+    WeakFocusHandle, Window, div, prelude::FluentBuilder as _, px,
 };
 use ngterm_core::chrome::ChromeColors;
 
@@ -326,39 +326,59 @@ fn assistive_press(trigger: &FocusHandle, returns: bool, window: &mut Window, cx
     window.dispatch_action(Box::new(gpui_kit::base::actions::Confirm { secondary: false }), cx);
 }
 
-/// Where the keyboard was, in which window, before a press gave it to a menu's trigger out of the Tab order. One record
-/// for all menus: a press while another popup is open finds the keyboard in that popup, which closes only after the
-/// press, so the record from before the first menu stays.
+/// What the menu buttons of one window know of the keyboard: where it was before a press gave it to a trigger out of
+/// the Tab order, and the triggers whose menus are open. A trigger that stops rendering drops its focus, which closes
+/// its entry.
 #[derive(Default)]
-struct KeyboardBefore(Option<(AnyWindowHandle, FocusHandle)>);
+struct MenuKeyboard {
+    before: Option<FocusHandle>,
+    open: Vec<WeakFocusHandle>,
+}
 
-impl Global for KeyboardBefore {}
+#[derive(Default)]
+struct MenuKeyboards(HashMap<AnyWindowHandle, MenuKeyboard>);
 
-/// A press on `trigger` is about to take the keyboard: what holds it now gets it back when the menu closes. A press on
-/// the trigger that already holds it, or one while a popup holds the keyboard, keeps the earlier record of the window.
+impl Global for MenuKeyboards {}
+
+/// The record of `window`, with the records of closed windows removed.
+fn menu_keyboard<'a>(window: &Window, cx: &'a mut App) -> &'a mut MenuKeyboard {
+    let windows = cx.windows();
+    let all = &mut cx.default_global::<MenuKeyboards>().0;
+    all.retain(|at, _| windows.contains(at));
+    let keyboard = all.entry(window.window_handle()).or_default();
+    keyboard.open.retain(|open| open.upgrade().is_some());
+    keyboard
+}
+
+/// A press on `trigger` is about to take the keyboard: what holds it now gets it back when the menu closes. While a
+/// menu of the window is open, the keyboard is in that menu, so the record from before the first menu stays.
 fn remember_keyboard(trigger: &FocusHandle, window: &Window, cx: &mut App) {
     let focused = window.focused(cx).filter(|focused| focused != trigger);
-    let (at, in_popup) = (window.window_handle(), GlobalState::is_in_deferred_context(cx));
-    let record = &mut cx.default_global::<KeyboardBefore>().0;
-    match focused {
-        _ if in_popup => *record = record.take().filter(|(window, _)| *window == at),
-        Some(focused) => *record = Some((at, focused)),
-        None => {}
+    let keyboard = menu_keyboard(window, cx);
+    if keyboard.open.is_empty() {
+        keyboard.before = focused;
     }
 }
 
-/// The menu closed with the keyboard on its `trigger`: what held it before the press gets it back at once, so the keys
-/// typed next reach it (a terminal) and not the trigger, before any later sync moves the focus. A menu that closes with
-/// the keyboard elsewhere leaves the record to the popup still open, if any.
-fn give_keyboard_back(trigger: &FocusHandle, window: &mut Window, cx: &mut App) {
-    let held = trigger.is_focused(window);
-    if !held && GlobalState::is_in_deferred_context(cx) {
+fn menu_opened(trigger: &FocusHandle, window: &Window, cx: &mut App) {
+    let keyboard = menu_keyboard(window, cx);
+    if !keyboard.open.iter().any(|open| open == trigger) {
+        keyboard.open.push(trigger.downgrade());
+    }
+}
+
+/// The menu of `trigger` closed. When it was the last open menu of the window, the record ends; if the keyboard is
+/// on a trigger that `returns` it, what held it before the press gets it back at once, so the keys typed next reach
+/// it (a terminal) and not the trigger, before any later sync moves the focus.
+fn menu_closed(trigger: &FocusHandle, returns: bool, window: &mut Window, cx: &mut App) {
+    let held = returns && trigger.is_focused(window);
+    let keyboard = menu_keyboard(window, cx);
+    keyboard.open.retain(|open| open != trigger);
+    if !keyboard.open.is_empty() {
         return;
     }
-    let at = window.window_handle();
-    let record = cx.default_global::<KeyboardBefore>().0.take();
-    if let Some((_, previous)) = record.filter(|(window, _)| held && *window == at) {
-        window.focus(&previous, cx);
+    if let Some(before) = keyboard.before.take().filter(|_| held) {
+        window.focus(&before, cx);
     }
 }
 
@@ -382,9 +402,10 @@ impl RenderOnce for Trigger {
         let press = focus.clone().filter(|_| !disabled);
         let pointer = focus.clone().filter(|_| returns);
         menu_button(button.element(false), open, press, returns)
-            // before the press's own focus move, which runs as the event bubbles
+            // as the event bubbles: a context menu gave the keyboard back while it captured the press, and this runs
+            // before the press's own focus move
             .when_some(pointer, |button, trigger| {
-                button.capture_any_mouse_down(move |_, window, cx| remember_keyboard(&trigger, window, cx))
+                button.on_any_mouse_down(move |_, window, cx| remember_keyboard(&trigger, window, cx))
             })
             .when_some(focus, |button, focus| button.track_focus(&focus))
             // the keyboard's focus shows as the pointer's hover does
@@ -443,10 +464,9 @@ impl RenderOnce for Button {
                 .clone()
                 .tab_stop(in_tab_order)
         });
-        let returns = focus.clone().filter(|_| !in_tab_order);
         let trigger = Trigger {
             button: self,
-            focus,
+            focus: focus.clone(),
             returns: !in_tab_order,
         };
         let popover = trigger.dropdown_menu_with_anchor(menu.anchor, move |popup, window, cx| {
@@ -459,8 +479,10 @@ impl RenderOnce for Button {
         let handler = menu.on_open_change;
         popover
             .on_open_change(move |open, window, cx| {
-                if let Some(trigger) = returns.as_ref().filter(|_| !*open) {
-                    give_keyboard_back(trigger, window, cx);
+                match &focus {
+                    Some(trigger) if *open => menu_opened(trigger, window, cx),
+                    Some(trigger) => menu_closed(trigger, !in_tab_order, window, cx),
+                    None => {}
                 }
                 // the caller hears the opening before the kept popup's rebuild, as it hears it before a new popup's
                 if let Some(handler) = &handler {

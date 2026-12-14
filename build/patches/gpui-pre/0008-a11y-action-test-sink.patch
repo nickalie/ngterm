@@ -1,0 +1,31 @@
+An accessibility action in a test window (GPUI patch for ngterm-gpui's chrome::button tests): a test had no route to
+send an AccessKit action request to a window, because the test window keeps the accessibility callbacks GPUI connects
+only crate-private (patch 0006). `VisualTestContext::a11y_action` sends a request through the window's `action`
+callback, as the platform's adapter does, and runs until the window handled it. Thus a test presses a control as
+AT-SPI or UIA does, through the handlers that the element installs. Test support only.
+scripts/vendor-gpui.sh applies this after 0007.
+
+diff -ruN a/src/app/test_context.rs b/src/app/test_context.rs
+--- a/src/app/test_context.rs
++++ b/src/app/test_context.rs
+@@ -1110,6 +1110,20 @@
+         self.cx.test_window(self.window).0.lock().a11y_tree_update.clone()
+     }
+ 
++    /// Simulates assistive technology sending `request` (a press, an expand) to the window, as the platform's adapter
++    /// does, and runs until the window handled it (ngterm patch 0008).
++    pub fn a11y_action(&mut self, request: accesskit::ActionRequest) {
++        let test_window = self.cx.test_window(self.window);
++        let sent = test_window
++            .0
++            .lock()
++            .a11y_callbacks
++            .as_ref()
++            .map(|callbacks| (callbacks.action)(request));
++        assert!(sent.is_some(), "the window's accessibility is disabled");
++        self.run_until_parked();
++    }
++
+     /// Simulates the user blurring the window.
+     pub fn deactivate_window(&mut self) {
+         if Some(self.window) == self.test_platform.active_window() {

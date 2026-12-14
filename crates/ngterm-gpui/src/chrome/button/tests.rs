@@ -2,6 +2,8 @@ use std::cell::RefCell;
 
 use gpui_kit::{TestAppContext, hsla};
 
+use gpui_kit::component::menu::ContextMenuExt as _;
+
 use super::*;
 
 /// Two menu buttons, `outside` out of the Tab order and `inside` in it, recording which menu opened.
@@ -134,26 +136,37 @@ struct KeptProbe {
 impl Render for KeptProbe {
     fn render(&mut self, _: &mut Window, _: &mut Context<Self>) -> impl IntoElement {
         let item = *self.item.borrow();
-        div()
-            .size_full()
-            .child(
-                Button::new("menu")
-                    .size(px(24.))
-                    .in_tab_order()
-                    .menu(Anchor::TopLeft, move |menu, _, _| {
-                        menu.item(gpui_kit::component::menu::PopupMenuItem::element(move |_, _| {
-                            div().id(item).debug_selector(move || item.to_owned()).child(item)
-                        }))
-                    }),
-            )
+        div().size_full().child(
+            Button::new("menu")
+                .size(px(24.))
+                .hint_in("menu", hsla(0., 0., 1., 1.), hsla(0., 0., 0., 1.))
+                .in_tab_order()
+                .menu(Anchor::TopLeft, move |menu, _, _| {
+                    menu.item(gpui_kit::component::menu::PopupMenuItem::element(move |_, _| {
+                        div().id(item).debug_selector(move || item.to_owned()).child(item)
+                    }))
+                }),
+        )
     }
 }
 
-/// A press on the button as assistive technology sends it, on a button in the Tab order or (`returns`) out of it.
-fn press(cx: &mut gpui_kit::VisualTestContext, button: &FocusHandle, returns: bool) {
-    let button = button.clone();
-    cx.update(move |window, cx| assistive_press(&button, returns, window, cx));
-    cx.run_until_parked();
+/// A press on the button named `label` as assistive technology sends it: AT-SPI's click on the node the window
+/// published.
+fn press(cx: &mut gpui_kit::VisualTestContext, label: &str) {
+    use gpui_kit::accesskit::{Action, ActionRequest, TreeId};
+
+    let update = cx.a11y_tree_update().expect("the window sent its accessibility tree");
+    let (target_node, _) = update
+        .nodes
+        .iter()
+        .find(|(_, node)| node.label() == Some(label))
+        .unwrap_or_else(|| panic!("{label} is in the accessibility tree"));
+    cx.a11y_action(ActionRequest {
+        action: Action::Click,
+        target_tree: TreeId::ROOT,
+        target_node: *target_node,
+        data: None,
+    });
 }
 
 /// A press on the open button closes the menu without a dismiss, so the library keeps its popup for the next opening;
@@ -164,19 +177,15 @@ fn a_kept_menu_opens_again_with_what_it_reads_now(cx: &mut TestAppContext) {
     let item = Rc::new(RefCell::new("before"));
     let probe_item = Rc::clone(&item);
     let (view, cx) = cx.add_window_view(move |_, _| KeptProbe { item: probe_item });
-    cx.run_until_parked();
-    cx.update(Window::focus_next);
-    let button = cx
-        .update(|window, cx| window.focused(cx))
-        .expect("Tab reaches the button");
-    press(cx, &button, false);
+    cx.activate_a11y();
+    press(cx, "menu");
     assert!(cx.debug_bounds("before").is_some(), "the menu opened");
-    press(cx, &button, false);
+    press(cx, "menu");
     assert!(cx.debug_bounds("before").is_none(), "the menu closed");
     *item.borrow_mut() = "after";
     view.update(cx, |_, cx| cx.notify());
     cx.run_until_parked();
-    press(cx, &button, false);
+    press(cx, "menu");
     assert!(cx.debug_bounds("before").is_none());
     assert!(
         cx.debug_bounds("after").is_some(),
@@ -197,6 +206,20 @@ impl Render for ReturnProbe {
             .child(div().id("field").size(px(24.)).track_focus(&self.field))
             .child(menu_with_pick("menu", "pick"))
             .child(menu_with_pick("other", "other-pick"))
+            .child(
+                div()
+                    .id("row")
+                    .size(px(24.))
+                    .debug_selector(|| "row".to_owned())
+                    .context_menu(|menu, _, _| {
+                        menu.item(gpui_kit::component::menu::PopupMenuItem::element(|_, _| {
+                            div()
+                                .id("row-pick")
+                                .debug_selector(|| "row-pick".to_owned())
+                                .child("row-pick")
+                        }))
+                    }),
+            )
     }
 }
 
@@ -204,6 +227,7 @@ impl Render for ReturnProbe {
 fn menu_with_pick(id: &'static str, pick: &'static str) -> Button {
     Button::new(id)
         .size(px(24.))
+        .hint_in(id, hsla(0., 0., 1., 1.), hsla(0., 0., 0., 1.))
         .debug_selector(move || id.to_owned())
         .menu(Anchor::TopLeft, move |menu, _, _| {
             menu.item(gpui_kit::component::menu::PopupMenuItem::element(move |_, _| {
@@ -297,19 +321,10 @@ fn a_menu_opened_by_assistive_technology_gives_the_keyboard_back(cx: &mut TestAp
     let field = cx.update(|cx| cx.focus_handle());
     let probe_field = field.clone();
     let (_view, cx) = cx.add_window_view(move |_, _| ReturnProbe { field: probe_field });
-    cx.run_until_parked();
-    // a right press focuses the trigger and opens no menu, which finds the trigger's focus for the press below
-    let at = cx.debug_bounds("menu").expect("menu is drawn").center();
-    cx.simulate_mouse_down(at, gpui_kit::MouseButton::Right, gpui_kit::Modifiers::none());
-    cx.simulate_mouse_up(at, gpui_kit::MouseButton::Right, gpui_kit::Modifiers::none());
-    cx.run_until_parked();
-    assert!(cx.debug_bounds("pick").is_none(), "a right press opened no menu");
-    let trigger = cx
-        .update(|window, cx| window.focused(cx))
-        .expect("the right press focused the trigger");
     let focus = field.clone();
     cx.update(move |window, cx| window.focus(&focus, cx));
-    press(cx, &trigger, true);
+    cx.activate_a11y();
+    press(cx, "menu");
     assert!(cx.debug_bounds("pick").is_some(), "the press opened the menu");
     click(cx, "pick");
     cx.run_until_parked();
@@ -317,5 +332,88 @@ fn a_menu_opened_by_assistive_technology_gives_the_keyboard_back(cx: &mut TestAp
     assert!(
         cx.update(|window, _| field.is_focused(window)),
         "the field holds the keyboard again"
+    );
+}
+
+fn holds_keyboard(cx: &mut gpui_kit::VisualTestContext, field: &FocusHandle) -> bool {
+    cx.update(|window, _| field.is_focused(window))
+}
+
+/// A press on a menu button while a context menu holds the keyboard closes the context menu and opens its own; once
+/// that menu closes, the field that held the keyboard before the context menu holds it again.
+#[gpui_kit::test]
+fn a_menu_opened_over_a_context_menu_gives_the_keyboard_back_to_the_field(cx: &mut TestAppContext) {
+    cx.update(gpui_kit::init);
+    let field = cx.update(|cx| cx.focus_handle());
+    let probe_field = field.clone();
+    let (_view, cx) = cx.add_window_view(move |_, _| ReturnProbe { field: probe_field });
+    let focus = field.clone();
+    cx.update(move |window, cx| window.focus(&focus, cx));
+    cx.run_until_parked();
+    let row = cx.debug_bounds("row").expect("row is drawn").center();
+    cx.simulate_mouse_down(row, gpui_kit::MouseButton::Right, gpui_kit::Modifiers::none());
+    cx.simulate_mouse_up(row, gpui_kit::MouseButton::Right, gpui_kit::Modifiers::none());
+    cx.run_until_parked();
+    assert!(cx.debug_bounds("row-pick").is_some(), "the context menu opened");
+    assert!(!holds_keyboard(cx, &field), "the context menu took the keyboard");
+    click(cx, "menu");
+    cx.run_until_parked();
+    assert!(
+        cx.debug_bounds("row-pick").is_none(),
+        "the press closed the context menu"
+    );
+    assert!(cx.debug_bounds("pick").is_some(), "the press opened the menu");
+    cx.simulate_keystrokes("escape");
+    cx.run_until_parked();
+    assert!(cx.debug_bounds("pick").is_none(), "Escape closed the menu");
+    assert!(holds_keyboard(cx, &field), "the field holds the keyboard again");
+}
+
+/// Each window keeps its own record: a menu open in one window does not change where the keyboard goes back to when
+/// a menu of another window closes, and each window's field holds its keyboard again.
+#[gpui_kit::test]
+fn a_menu_open_in_another_window_leaves_this_window_its_keyboard(cx: &mut TestAppContext) {
+    cx.update(gpui_kit::init);
+    let open_window = |cx: &mut TestAppContext| {
+        let field = cx.update(|cx| cx.focus_handle());
+        let probe_field = field.clone();
+        let window = cx.add_window(move |_, _| ReturnProbe { field: probe_field });
+        let mut visual = gpui_kit::VisualTestContext::from_window(window.into(), cx);
+        let focus = field.clone();
+        visual.update(move |window, cx| window.focus(&focus, cx));
+        visual.run_until_parked();
+        (visual, field)
+    };
+    let (mut first, first_field) = open_window(cx);
+    let (mut second, second_field) = open_window(cx);
+    click(&mut first, "menu");
+    first.run_until_parked();
+    assert!(first.debug_bounds("pick").is_some(), "the first window's menu opened");
+    click(&mut second, "menu");
+    second.run_until_parked();
+    assert!(second.debug_bounds("pick").is_some(), "the second window's menu opened");
+    second.simulate_keystrokes("escape");
+    second.run_until_parked();
+    assert!(
+        second.debug_bounds("pick").is_none(),
+        "Escape closed the second window's menu"
+    );
+    assert!(
+        holds_keyboard(&mut second, &second_field),
+        "the second window's field holds the keyboard again"
+    );
+    assert!(
+        first.debug_bounds("pick").is_some(),
+        "the first window's menu is still open"
+    );
+    first.simulate_keystrokes("escape");
+    first.run_until_parked();
+    assert!(
+        first.debug_bounds("pick").is_none(),
+        "Escape closed the first window's menu"
+    );
+    assert!(
+        holds_keyboard(&mut first, &first_field),
+        "the first window's field holds the keyboard again"
     );
 }

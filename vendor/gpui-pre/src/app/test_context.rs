@@ -1110,6 +1110,20 @@ impl VisualTestContext {
         self.cx.test_window(self.window).0.lock().a11y_tree_update.clone()
     }
 
+    /// Simulates assistive technology sending `request` (a press, an expand) to the window, as the platform's adapter
+    /// does, and runs until the window handled it (ngterm patch 0008).
+    pub fn a11y_action(&mut self, request: accesskit::ActionRequest) {
+        let test_window = self.cx.test_window(self.window);
+        let sent = test_window
+            .0
+            .lock()
+            .a11y_callbacks
+            .as_ref()
+            .map(|callbacks| (callbacks.action)(request));
+        assert!(sent.is_some(), "the window's accessibility is disabled");
+        self.run_until_parked();
+    }
+
     /// Simulates the user blurring the window.
     pub fn deactivate_window(&mut self) {
         if Some(self.window) == self.test_platform.active_window() {
