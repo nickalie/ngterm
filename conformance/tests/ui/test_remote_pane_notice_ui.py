@@ -3,7 +3,11 @@
 
 - The pane's attach ends while the origin keeps the session: the test ends the origin's attach client, as a client
   the origin dropped. The panel shows, the tree reports `attachEnded`, the pane prints no exit line, and a key
-  closes the row while the origin keeps its session.
+  closes the row while the origin keeps its session. sshd runs the attach under the origin's login shell, so this
+  holds on each login shell: the ended attach reaches the viewer as a status, not as ssh's lost link (255). An attach
+  that ends while its pane is hidden shows the same panel when the pane shows again.
+- The link drops while the origin still answers (the connection is cut, or the origin's sshd for it ends): the pane
+  attaches again and never shows "ended".
 - The connection is lost and the origin does not answer: the panel shows, the tree reports the failed probes and what
   ssh said, and the reason line comes under the panel. A click on the panel retries at once: it clears the backoff
   (`reconnect.failures` 0), which only a click or a key does. When the origin answers again, the pane attaches again
@@ -16,6 +20,7 @@ accessible press, as a screen reader does, and with the pointer."""
 import os
 import re
 import signal
+import subprocess
 from pathlib import Path
 
 import pytest
@@ -38,6 +43,8 @@ EXIT_LINES = ("Process exited", "remote session is gone")
 # A probe of an origin whose sshd does not answer fails at the viewer's ConnectTimeout (10 s); with room for a loaded
 # host.
 PROBE_TIMEOUT = 60.0
+# An attach over ssh realizes its row and reports its lead in a second or two; with room for a loaded host.
+OVER_SSH = 30.0
 
 
 def _left(tree, sid):
@@ -53,6 +60,25 @@ def _attach_clients(home: Path) -> list[int]:
     ]
 
 
+def _parent(pid: int) -> tuple[int, str] | None:
+    """`pid`'s parent and that parent's program name, by `ps` (Linux and macOS)."""
+    shown = subprocess.run(["ps", "-o", "ppid=", "-p", str(pid)], capture_output=True, text=True, check=False)
+    if not shown.stdout.strip():
+        return None
+    parent = int(shown.stdout.strip())
+    name = subprocess.run(["ps", "-o", "comm=", "-p", str(parent)], capture_output=True, text=True, check=False)
+    return parent, os.path.basename(name.stdout.strip())
+
+
+def _login_sshd(pid: int) -> int:
+    """The origin's sshd process that serves the login of attach client `pid`."""
+    while (parent := _parent(pid)) is not None and parent[0] > 1:
+        pid, name = parent
+        if name.startswith("sshd"):
+            return pid
+    raise AssertionError("no sshd above the attach client")
+
+
 def _attach(remote_origin, viewer, name):
     origin = Ctl(remote_origin.instance)
     sid = assert_ok(origin.request("session.new", name=name))["id"]
@@ -62,8 +88,8 @@ def _attach(remote_origin, viewer, name):
         lambda response: any(row["id"] == sid for row in assert_ok(response)["remote"]["sessions"]),
     )
     local = assert_ok(ssh_bound_request(viewer, "live.attach", sid, host=remote_origin.host))["id"]
-    viewer.wait_tree(lambda tree: find_session(tree, local).get("realized"))
-    viewer.wait_tree(lambda tree: _left(tree, local).get("lead") == "leader")
+    viewer.wait_tree(lambda tree: find_session(tree, local).get("realized"), timeout=OVER_SSH)
+    viewer.wait_tree(lambda tree: _left(tree, local).get("lead") == "leader", timeout=OVER_SSH)
     return origin, sid, local
 
 
@@ -138,6 +164,82 @@ def test_a_lost_connection_shows_the_panel_with_the_ssh_reason_and_a_click_retri
         remote_viewer.wait_tree(lambda tree: "reconnect" not in _left(tree, local), timeout=PROBE_TIMEOUT)
         ui.absent(notice)
         assert "attachEnded" not in _left(remote_viewer.tree(), local)
+        assert sid in session_ids(origin.tree())
+    finally:
+        if local is not None:
+            remote_viewer.request("session.close", local)
+        origin.request("session.close", sid)
+        wait_until(lambda: sid not in session_ids(origin.tree()))
+
+
+@pytest.mark.covers("live.attach", "tree", "ui:remote-pane-notice-{pane}")
+def test_an_attach_that_ends_while_its_pane_is_hidden_shows_ended_when_the_pane_shows(
+    remote_origin, remote_viewer, ui_for
+):
+    origin, sid, local = _attach(remote_origin, remote_viewer, "notice-hidden")
+    other = None
+    try:
+        ui = ui_for(remote_viewer)
+        notice = ui.ui_ids.expand("remote-pane-notice-{pane}", pane="left")
+        other = assert_ok(remote_viewer.request("session.new", name="notice-other"))["id"]
+        assert_ok(remote_viewer.request("session.select", other))
+        remote_viewer.wait_mounted(other, "left")
+
+        clients = _attach_clients(remote_origin.machine.home)
+        assert clients, "no attach client among the origin's logins"
+        for pid in clients:
+            os.kill(pid, signal.SIGTERM)
+        remote_viewer.wait_tree(lambda tree: _left(tree, local).get("attachEnded") is True)
+
+        assert_ok(remote_viewer.request("session.select", local))
+        ui.find(notice, role="group", name=re.compile(r"^notice-hidden on .+ ended, Any key closes$"))
+        assert "reconnect" not in _left(remote_viewer.tree(), local)
+        assert sid in session_ids(origin.tree())
+
+        ui.press("x")
+        remote_viewer.wait_tree(lambda tree: local not in session_ids(tree))
+        local = None
+        assert sid in session_ids(origin.tree())
+        assert other in session_ids(remote_viewer.tree())
+    finally:
+        if local is not None:
+            remote_viewer.request("session.close", local)
+        if other is not None:
+            remote_viewer.request("session.close", other)
+        origin.request("session.close", sid)
+        wait_until(lambda: sid not in session_ids(origin.tree()))
+
+
+@pytest.mark.parametrize("drop", ["connection-cut", "origin-sshd-ended"])
+@pytest.mark.covers("live.attach", "tree", "ui:remote-pane-notice-{pane}")
+def test_a_link_dropped_while_the_origin_answers_attaches_again_and_never_shows_ended(
+    remote_origin, remote_viewer, ui_for, drop
+):
+    origin, sid, local = _attach(remote_origin, remote_viewer, f"notice-{drop}")
+    try:
+        ui = ui_for(remote_viewer)
+        notice = ui.ui_ids.expand("remote-pane-notice-{pane}", pane="left")
+        before = _attach_clients(remote_origin.machine.home)
+        assert before, "no attach client among the origin's logins"
+
+        if drop == "connection-cut":
+            remote_origin.sever()
+        else:
+            for pid in {_login_sshd(pid) for pid in before}:
+                os.kill(pid, signal.SIGKILL)
+
+        ended = []
+
+        def attached_again():
+            left = _left(remote_viewer.tree(), local)
+            ended.append(left.get("attachEnded"))
+            again = set(_attach_clients(remote_origin.machine.home)) - set(before)
+            return again and left.get("lead") == "leader" and "reconnect" not in left
+
+        wait_until(attached_again, timeout=PROBE_TIMEOUT)
+        assert True not in ended, "the pane showed ended for a dropped link"
+        ui.absent(notice)
+        assert _left(remote_viewer.tree(), local).get("attachEnded") is None
         assert sid in session_ids(origin.tree())
     finally:
         if local is not None:
