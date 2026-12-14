@@ -79,6 +79,20 @@ def _words(command):
     return command.replace("\\", "").replace("'", "")
 
 
+REAP_HEAD = "exec 3>&2 2>/dev/null; (exec 2>&3 3>&-; exec "
+REAP_TAIL = "); exit"
+
+
+def _reaped(command):
+    """The attach line's words inside the `/bin/sh` the viewer wraps it in, which outlives a signalled attach so the Mac's
+    login shell ends ssh with a status, not the signal that ssh reports as a lost link (255)."""
+    outer = shlex.split(command)
+    assert outer[:2] == ["/bin/sh", "-c"] and len(outer) == 3, outer
+    script = outer[2]
+    assert script.startswith(REAP_HEAD) and script.endswith(REAP_TAIL), script
+    return shlex.split(script[len(REAP_HEAD) : -len(REAP_TAIL)])
+
+
 @pytest.fixture
 def agterm_ssh(tmp_path):
     from distlib.scripts import ScriptMaker
@@ -205,7 +219,7 @@ def test_a_windows_viewer_attaches_an_agterm_pane_through_ssh_exe(adapter, reque
         )
         assert attach[0] == "-tt" and "studio" in attach and "agterm:studio" not in attach, attach
         assert "LogLevel=ERROR" in attach, attach
-        words = shlex.split(attach[-1])
+        words = _reaped(attach[-1])
         assert words[0] == "/usr/bin/env", words
         assignments = dict(word.split("=", 1) for word in words[1:] if "=" in word and not word.startswith("/"))
         assert assignments["ZMX_SESSION"] == "" and assignments["ZMX_SESSION_PREFIX"] == "", words
