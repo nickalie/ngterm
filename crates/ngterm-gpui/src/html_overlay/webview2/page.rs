@@ -332,6 +332,8 @@ pub struct Page {
     applied: Cell<Placement>,
     /// The web view holds the keyboard, as it last reported.
     native_focused: Cell<bool>,
+    /// The pump handed the web view's keyboard back after its last report of a focus-in, and did not focus it since.
+    keyboard_handed_back: Cell<bool>,
     /// The report of a click that moved the split's focus, and when it came, while the click's other report has not
     /// come yet.
     unpaired_click: Cell<Option<(ClickReport, Instant)>>,
@@ -404,6 +406,7 @@ impl Page {
             laid_out: Cell::new(Placement::default()),
             applied: Cell::new(Placement::default()),
             native_focused: Cell::new(false),
+            keyboard_handed_back: Cell::new(false),
             unpaired_click: Cell::new(None),
             #[cfg(windows)]
             script_keys: Cell::new(false),
@@ -601,14 +604,17 @@ impl Page {
         if let Some(bounds) = wanted.bounds.filter(|bounds| applied.bounds != Some(*bounds)) {
             native.set_bounds(bounds);
         }
+        let holds = self.native_focused.get() && !self.keyboard_handed_back.get();
         // a page about to hide hands the keyboard back first; a hidden one still can hold it from a late focus report
-        if !wanted.focused && self.native_focused.get() {
+        if !wanted.focused && holds {
+            self.keyboard_handed_back.set(true);
             native.focus_parent();
         }
         if wanted.visible != applied.visible {
             native.set_visible(wanted.visible);
         }
-        if wanted.focused && !self.native_focused.get() {
+        if wanted.focused && !holds {
+            self.keyboard_handed_back.set(false);
             self.unpaired_click.set(Some((ClickReport::Pump, Instant::now())));
             native.focus();
         }
@@ -1149,6 +1155,7 @@ impl Page {
     /// The web view took or lost the keyboard: a click into the page gives its element the window's keyboard too.
     fn native_focus(&self, focused: bool, cx: &mut App) {
         self.native_focused.set(focused);
+        self.keyboard_handed_back.set(false);
         if !focused {
             return;
         }

@@ -509,10 +509,16 @@ fn the_native_window_is_placed_by_the_pump_alone_and_follows_the_keyboard(cx: &m
         [Call::FocusParent],
         "the window takes the keyboard back"
     );
+    driven.page.sync_native();
+    assert!(driven.view.take().is_empty(), "the pump hands the keyboard back once");
 
     focus_element(&element, cx);
     driven.page.sync_native();
-    driven.view.take();
+    assert_eq!(
+        driven.view.take(),
+        [Call::Focus],
+        "the web view takes the keyboard again before it reports the loss"
+    );
     cx.update(|_, cx| driven.page.apply(&driven.overlay, false, cx));
     driven.page.sync_native();
     assert_eq!(
