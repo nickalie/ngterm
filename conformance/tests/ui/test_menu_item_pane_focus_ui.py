@@ -163,8 +163,8 @@ def test_a_right_press_on_a_menu_button_leaves_the_keys_with_the_pane(ctl, ui):
 
 @pytest.mark.covers("behavior:pane.typing", "ui:add-session", "ui:session-row", "behavior:sidebar.row-context-menu")
 def test_menus_over_a_context_menu_give_the_keys_back_to_the_pane(ctl, ui):
-    """A row's context menu and a menu button's menu replace each other in turn; once the last one closes with no pick,
-    the keys go to the pane that had them before the first."""
+    """A row's context menu and a menu button's menu replace each other in turn; once the last one closes, with no pick
+    or with an item that opens nothing, the keys go to the pane that had them before the first."""
     sid, row = _named_cat(ctl, ui, "qa-menu-row")
     try:
         typed = ""
