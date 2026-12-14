@@ -201,11 +201,14 @@ reap() {
     # shellcheck disable=SC2086 # one session name per word
     [[ -z "$names" ]] || "${PRIVATE[@]}" "NGTERM_LIVE_DIR=$namespace" "$session" kill --force $names \
       >/dev/null 2>&1 || true
-    # each client restarts the server's idle grace, so the wait watches the socket file and probes it only at the end
-    for ((i = 0; i < 300; i++)); do
-      [[ -e "$namespace/server.sock" ]] || break
-      sleep 0.1
-    done
+    # each client restarts the server's idle grace, so the wait watches the socket file and probes it only before and
+    # after; the first probe skips the wait for the stale socket of a killed server
+    if [[ -e "$namespace/server.sock" ]] && ! stale_socket "$namespace/server.sock"; then
+      for ((i = 0; i < 300; i++)); do
+        [[ -e "$namespace/server.sock" ]] || break
+        sleep 0.1
+      done
+    fi
     if [[ -e "$namespace/server.sock" ]] && ! stale_socket "$namespace/server.sock"; then
       echo "→ the session server of $namespace is still running; it and the directory are left behind" >&2
     else
