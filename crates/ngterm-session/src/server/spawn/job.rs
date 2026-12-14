@@ -3,11 +3,13 @@
 //! program started in a session (one switched off in Allow in the Background) reaches only that program. A definite
 //! bootstrap failure leaves the start to the spawn; one whose outcome is unknown starts nothing more, since a second
 //! server would race the job for the namespace. The server removes its own job however serving ends
-//! ([`super::super::command`]); a server of a job not its namespace's refuses to serve.
+//! ([`super::super::command`]); a server of a job not its namespace's refuses to serve. A server killed with no chance
+//! to remove its job leaves it loaded with no process, so a server that takes the namespace removes such jobs of it
+//! ([`reap_dead`]).
 //!
 //! Upstream: `agtermCore/Sources/SessionHostRuntime/HostJob.swift` and `ClientConnector.swift` (#987). Changed: the
 //! label names ngterm's app id and the namespace directory, as one server serves a namespace here, and the job runs
-//! `ngterm-session server <directory> --launchd-job <label>`.
+//! `ngterm-session server <directory> --launchd-job <label>`. Added: the reap of dead jobs, which upstream lacks.
 
 use std::ffi::OsString;
 use std::path::Path;
@@ -114,6 +116,64 @@ pub fn bootout(label: &str, deadline: Instant) -> Outcome {
         let _ = (label, deadline);
         Outcome::Failed(NO_LAUNCHD.to_owned())
     }
+}
+
+/// What a reap of dead jobs asks launchd: [`System`], or a test's.
+pub trait Launchd {
+    /// What `launchctl list` prints for the user's GUI domain: a header, then a `PID Status Label` row per job whose
+    /// PID is `-` while its process does not run. `None` when it cannot be read.
+    fn list(&self, deadline: Instant) -> Option<String>;
+    fn bootout(&self, label: &str, deadline: Instant) -> Outcome;
+}
+
+/// This system's launchd; it lists no job where there is none.
+pub struct System;
+
+impl Launchd for System {
+    fn list(&self, deadline: Instant) -> Option<String> {
+        #[cfg(target_os = "macos")]
+        return macos::list(deadline);
+        #[cfg(not(target_os = "macos"))]
+        {
+            let _ = deadline;
+            None
+        }
+    }
+
+    fn bootout(&self, label: &str, deadline: Instant) -> Outcome {
+        bootout(label, deadline)
+    }
+}
+
+/// The labels in `listing` (as [`Launchd::list`] reads it) of `directory`'s jobs whose process does not run, `own`
+/// excepted.
+#[must_use]
+pub fn dead_jobs(listing: &str, directory: &Path, own: Option<&str>) -> Vec<String> {
+    listing
+        .lines()
+        .filter_map(|line| match line.split_whitespace().collect::<Vec<_>>()[..] {
+            ["-", _, label] => Some(label),
+            _ => None,
+        })
+        .filter(|label| is_own(label, directory) && Some(*label) != own)
+        .map(str::to_owned)
+        .collect()
+}
+
+/// Boots out `directory`'s jobs whose process does not run, `own` excepted, and returns each one's outcome. A server
+/// killed with no chance to remove its job leaves it loaded; the next server of its namespace removes it here. A job
+/// that runs, or one of another namespace or app, stays. Each `launchctl` call gets [`LAUNCHCTL_BUDGET`].
+pub fn reap_dead(launchd: &dyn Launchd, directory: &Path, own: Option<&str>) -> Vec<(String, Outcome)> {
+    let Some(listing) = launchd.list(Instant::now() + LAUNCHCTL_BUDGET) else {
+        return Vec::new();
+    };
+    dead_jobs(&listing, directory, own)
+        .into_iter()
+        .map(|label| {
+            let outcome = launchd.bootout(&label, Instant::now() + LAUNCHCTL_BUDGET);
+            (label, outcome)
+        })
+        .collect()
 }
 
 /// This process's file mode creation mask, which a job's server keeps.
@@ -228,6 +288,91 @@ mod tests {
         assert_eq!(major("26"), Some(26));
         assert_eq!(major("x.1"), None);
         assert_eq!(major(""), None);
+    }
+
+    /// A launchd that lists `listing` and records each bootout, which ends with `outcome`.
+    struct Fake {
+        listing: Option<String>,
+        outcome: Outcome,
+        booted_out: std::cell::RefCell<Vec<String>>,
+    }
+
+    impl Launchd for Fake {
+        fn list(&self, _deadline: Instant) -> Option<String> {
+            self.listing.clone()
+        }
+
+        fn bootout(&self, label: &str, _deadline: Instant) -> Outcome {
+            self.booted_out.borrow_mut().push(label.to_owned());
+            self.outcome.clone()
+        }
+    }
+
+    fn fake(listing: Option<String>, outcome: Outcome) -> Fake {
+        Fake {
+            listing,
+            outcome,
+            booted_out: std::cell::RefCell::default(),
+        }
+    }
+
+    /// A listing of `/tmp/live`'s jobs: `dead1` killed, `dead2` never run, `alive` running, and `own` dead; then a
+    /// dead job of another namespace, one of another app, and a running one with no last exit status.
+    fn listing() -> String {
+        let prefix = label_prefix(Path::new("/tmp/live"));
+        let other = label_prefix(Path::new("/tmp/other"));
+        format!(
+            "PID\tStatus\tLabel\n-\t-9\t{prefix}dead1\n-\t0\t{prefix}dead2\n412\t0\t{prefix}alive\n\
+             -\t-9\t{prefix}own\n-\t-9\t{other}dead3\n-\t-9\tcom.example.agent\n413\t-\t{prefix}busy\n\n"
+        )
+    }
+
+    #[test]
+    fn only_the_namespace_s_jobs_without_a_process_are_dead() {
+        let directory = Path::new("/tmp/live");
+        let prefix = label_prefix(directory);
+        let own = format!("{prefix}own");
+        assert_eq!(
+            dead_jobs(&listing(), directory, Some(&own)),
+            [format!("{prefix}dead1"), format!("{prefix}dead2")]
+        );
+        assert_eq!(
+            dead_jobs(&listing(), directory, None),
+            [format!("{prefix}dead1"), format!("{prefix}dead2"), own]
+        );
+        assert!(dead_jobs("", directory, None).is_empty());
+        assert!(dead_jobs(&listing(), Path::new("/tmp/third"), None).is_empty());
+    }
+
+    #[test]
+    fn a_reap_boots_out_each_dead_job_and_reports_its_outcome() {
+        let directory = Path::new("/tmp/live");
+        let prefix = label_prefix(directory);
+        let launchd = fake(
+            Some(listing()),
+            Outcome::Failed("launchctl bootout exit status: 3".to_owned()),
+        );
+        let reaped = reap_dead(&launchd, directory, Some(&format!("{prefix}own")));
+        let dead = [format!("{prefix}dead1"), format!("{prefix}dead2")];
+        assert_eq!(*launchd.booted_out.borrow(), dead);
+        assert_eq!(
+            reaped,
+            dead.map(|label| (label, Outcome::Failed("launchctl bootout exit status: 3".to_owned())))
+        );
+    }
+
+    #[test]
+    fn a_launchd_that_cannot_be_read_is_left_alone() {
+        let launchd = fake(None, Outcome::Succeeded);
+        assert!(reap_dead(&launchd, Path::new("/tmp/live"), None).is_empty());
+        assert!(launchd.booted_out.borrow().is_empty());
+    }
+
+    #[cfg(not(target_os = "macos"))]
+    #[test]
+    fn no_other_system_lists_a_job() {
+        assert_eq!(System.list(Instant::now() + LAUNCHCTL_BUDGET), None);
+        assert!(reap_dead(&System, Path::new("/tmp/live"), None).is_empty());
     }
 
     #[cfg(not(target_os = "macos"))]

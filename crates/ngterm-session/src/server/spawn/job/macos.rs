@@ -2,9 +2,9 @@
 
 use std::ffi::OsString;
 use std::fs;
-use std::io::{self, Write as _};
+use std::io::{self, Read as _, Write as _};
 use std::path::Path;
-use std::process::{Command, Stdio};
+use std::process::{Child, Command, ExitStatus, Stdio};
 use std::thread;
 use std::time::{Duration, Instant};
 
@@ -89,6 +89,11 @@ pub(super) fn bootout(label: &str, deadline: Instant) -> Outcome {
     )
 }
 
+/// What `launchctl list` prints for the user's GUI domain, read until `deadline`.
+pub(super) fn list(deadline: Instant) -> Option<String> {
+    output(Path::new(LAUNCHCTL), &[OsString::from("list")], deadline)
+}
+
 pub(super) fn product_version() -> Option<String> {
     let mut buffer = [0_u8; 32];
     let mut length = buffer.len();
@@ -145,15 +150,43 @@ fn run(program: &Path, arguments: &[OsString], deadline: Instant) -> Outcome {
         Ok(child) => child,
         Err(error) => return Outcome::Failed(format!("launchctl: {error}")),
     };
+    match wait(&mut child, deadline) {
+        Some(status) if status.success() => Outcome::Succeeded,
+        Some(status) => Outcome::Failed(format!("launchctl {verb} {status}")),
+        None => Outcome::Uncertain,
+    }
+}
+
+/// What `program`, a `launchctl`, prints with `arguments` when it succeeds before `deadline`.
+fn output(program: &Path, arguments: &[OsString], deadline: Instant) -> Option<String> {
+    let mut child = Command::new(program)
+        .args(arguments)
+        .stdin(Stdio::null())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::null())
+        .spawn()
+        .ok()?;
+    let mut stdout = child.stdout.take()?;
+    // a full pipe would hold the child past its deadline, so the output is read while it runs
+    let reader = thread::spawn(move || {
+        let mut text = String::new();
+        stdout.read_to_string(&mut text).map(|_| text)
+    });
+    let status = wait(&mut child, deadline);
+    let text = reader.join().ok()?.ok()?;
+    status.is_some_and(|status| status.success()).then_some(text)
+}
+
+/// `child`'s exit status, or `None` once it outlived `deadline` and was killed.
+fn wait(child: &mut Child, deadline: Instant) -> Option<ExitStatus> {
     loop {
         match child.try_wait() {
-            Ok(Some(status)) if status.success() => return Outcome::Succeeded,
-            Ok(Some(status)) => return Outcome::Failed(format!("launchctl {verb} {status}")),
+            Ok(Some(status)) => return Some(status),
             Ok(None) if Instant::now() < deadline => thread::sleep(Duration::from_millis(10)),
             Ok(None) | Err(_) => {
                 let _ = child.kill();
                 let _ = child.wait();
-                return Outcome::Uncertain;
+                return None;
             }
         }
     }
@@ -248,5 +281,31 @@ mod tests {
             matches!(&missing, Outcome::Failed(reason) if reason.starts_with("launchctl: ")),
             "{missing:?}"
         );
+    }
+
+    #[test]
+    fn a_listing_is_what_launchctl_prints_when_it_succeeds_in_time() {
+        let soon = || Instant::now() + LAUNCHCTL_BUDGET;
+        let shell = Path::new("/bin/sh");
+        let script = |body: &str| [OsString::from("-c"), OsString::from(body)];
+        assert_eq!(
+            output(shell, &script("printf 'PID\\tStatus\\tLabel\\n'"), soon()).as_deref(),
+            Some("PID\tStatus\tLabel\n")
+        );
+        let large = output(shell, &script("yes - | head -c 1000000"), soon()).unwrap();
+        assert_eq!(large.len(), 1_000_000);
+        assert_eq!(output(shell, &script("echo partial; exit 5"), soon()), None);
+        let begun = Instant::now();
+        assert_eq!(
+            output(
+                shell,
+                &script("echo partial; exec sleep 30"),
+                Instant::now() + Duration::from_millis(100)
+            ),
+            None
+        );
+        assert!(begun.elapsed() < Duration::from_secs(10));
+        assert_eq!(output(Path::new("/nonexistent/launchctl"), &[], soon()), None);
+        assert!(list(soon()).is_some_and(|listing| listing.starts_with("PID")));
     }
 }

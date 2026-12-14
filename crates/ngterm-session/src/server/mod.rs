@@ -165,6 +165,7 @@ pub fn run(directory: &Path, config: &ServerConfig) -> io::Result<StopReason> {
     let listener = endpoint.bind()?;
     let shared = Shared::new(&endpoint, config);
     let accepting = Accepting::start(listener, &shared)?;
+    reap_dead_jobs(directory, config.job.as_deref());
     Ok(serve(&endpoint, accepting, &shared))
 }
 
@@ -204,6 +205,7 @@ pub fn run_import(directory: &Path, channel: &Path, token: &str, config: &Server
         tracing::debug!(%err, "the handoff source left before it was told the sessions are owned");
     }
     tracing::info!(sessions = shared.panes.len(), "update handoff imported");
+    reap_dead_jobs(directory, config.job.as_deref());
     Ok(serve(&endpoint, accepting, &shared))
 }
 
@@ -353,6 +355,36 @@ fn remove_job(label: &str) {
     tracing::error!(label, ?outcome, "the live session server's launchd job was not removed");
     eprintln!("ngterm-session server: the launchd job {label} was not removed: {outcome:?}");
 }
+
+/// Removes, on a thread of its own, the launchd jobs of the namespace `directory` whose server is gone, `own` (this
+/// server's job) excepted ([`spawn::job::reap_dead`]). Only a server that holds the endpoint reaps, so a job that has
+/// yet to start could only lose the namespace to it.
+#[cfg(target_os = "macos")]
+fn reap_dead_jobs(directory: &Path, own: Option<&str>) {
+    let directory = directory.to_path_buf();
+    let own = own.map(str::to_owned);
+    let reaping = thread::Builder::new()
+        .name("ngterm-session-reap".to_owned())
+        .spawn(move || {
+            for (label, outcome) in spawn::job::reap_dead(&spawn::job::System, &directory, own.as_deref()) {
+                if outcome == spawn::job::Outcome::Succeeded {
+                    tracing::info!(label, "removed the launchd job of a live session server that is gone");
+                } else {
+                    tracing::error!(
+                        label,
+                        ?outcome,
+                        "the launchd job of a live session server that is gone was not removed"
+                    );
+                }
+            }
+        });
+    if let Err(error) = reaping {
+        tracing::error!(%error, "no thread to remove the launchd jobs of live session servers that are gone");
+    }
+}
+
+#[cfg(not(target_os = "macos"))]
+fn reap_dead_jobs(_directory: &Path, _own: Option<&str>) {}
 
 /// What this server process reports about itself.
 fn capabilities(handoff: &Support) -> Vec<String> {

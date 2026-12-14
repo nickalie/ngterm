@@ -1,6 +1,8 @@
 //! On macOS 27 and later a client starts the server as a launchd job of the user's GUI domain, which the server
 //! removes when it stops; a second job for the same namespace loses it and removes only its own job. Each test runs in
-//! a private namespace, skips on earlier macOS, and boots out every job of its namespace at its end.
+//! a private namespace, skips on earlier macOS unless it loads its jobs itself, and boots out every job of its
+//! namespace at its end. A server killed with no chance to remove its job leaves it loaded; the next server of the
+//! namespace removes it, on any macOS.
 //!
 //! Upstream: `agtermTests/SessionHostClientTests.swift` (`hostJobs`, `testJobHostThatFindsTheEndpointTakenRemovesOnlyItsOwnJob`, #987).
 #![cfg(target_os = "macos")]
@@ -11,6 +13,7 @@
 )]
 mod support;
 
+use std::ffi::OsString;
 use std::path::Path;
 use std::process::{Command, Stdio};
 use std::thread;
@@ -64,6 +67,16 @@ impl Namespace {
         Ok(jobs)
     }
 
+    /// Loads a job of this namespace named `nonce` that runs `arguments`.
+    fn load(&self, nonce: &str, arguments: &[&str]) -> TestResult<String> {
+        let mut loaded = job::Job::with_nonce(Path::new(exe()), self.directory(), job::current_umask(), nonce);
+        loaded.arguments = arguments.iter().map(OsString::from).collect();
+        std::fs::create_dir_all(self.directory())?;
+        let outcome = loaded.bootstrap(self.directory(), Instant::now() + job::LAUNCHCTL_BUDGET);
+        assert_eq!(outcome, job::Outcome::Succeeded, "{}", loaded.label);
+        Ok(loaded.label)
+    }
+
     /// Waits until this namespace's jobs are `expected`.
     fn wait_jobs(&self, expected: &[String]) -> TestResult<Vec<String>> {
         let deadline = Instant::now() + Duration::from_secs(10);
@@ -82,6 +95,27 @@ impl Drop for Namespace {
         for label in self.jobs().unwrap_or_default() {
             let _ = job::bootout(&label, Instant::now() + job::LAUNCHCTL_BUDGET);
         }
+    }
+}
+
+/// The `PID Status` columns of the job `label`, once they are `settled`.
+fn wait_row(label: &str, settled: impl Fn(&str, &str) -> bool) -> TestResult<Option<(String, String)>> {
+    let deadline = Instant::now() + Duration::from_secs(10);
+    loop {
+        let output = Command::new("/bin/launchctl")
+            .arg("list")
+            .stderr(Stdio::null())
+            .output()?;
+        let row = String::from_utf8_lossy(&output.stdout).lines().find_map(|line| {
+            match line.split('\t').collect::<Vec<_>>()[..] {
+                [pid, status, found] if found == label => Some((pid.to_owned(), status.to_owned())),
+                _ => None,
+            }
+        });
+        if row.as_ref().is_some_and(|(pid, status)| settled(pid, status)) || Instant::now() >= deadline {
+            return Ok(row);
+        }
+        thread::sleep(Duration::from_millis(50));
     }
 }
 
@@ -164,5 +198,48 @@ fn a_second_job_of_the_namespace_removes_only_its_own() -> TestResult {
     drop(again);
     retire(connected.stream)?;
     assert_eq!(namespace.wait_jobs(&[])?, Vec::<String>::new());
+    Ok(())
+}
+
+#[test]
+fn a_server_removes_the_jobs_of_its_namespace_that_no_process_runs() -> TestResult {
+    let namespace = Namespace::new()?;
+    let other = Namespace::new()?;
+    let killed = namespace.load("killed", &["/bin/sh", "-c", "kill -9 $$"])?;
+    let running = namespace.load("running", &["/bin/sleep", "120"])?;
+    let elsewhere = other.load("killed", &["/bin/sh", "-c", "kill -9 $$"])?;
+    let killed_row = |pid: &str, status: &str| pid == "-" && status == "-9";
+    let running_row = |pid: &str, _: &str| pid != "-";
+    let row = wait_row(&killed, killed_row)?;
+    assert!(
+        row.as_ref().is_some_and(|(pid, status)| killed_row(pid, status)),
+        "a killed job stays loaded: {row:?}"
+    );
+    let row = wait_row(&elsewhere, killed_row)?;
+    assert!(
+        row.as_ref().is_some_and(|(pid, status)| killed_row(pid, status)),
+        "{row:?}"
+    );
+    let row = wait_row(&running, running_row)?;
+    assert!(
+        row.as_ref().is_some_and(|(pid, status)| running_row(pid, status)),
+        "{row:?}"
+    );
+    let connected = namespace.start()?;
+    let mut expected = vec![running.clone()];
+    expected.extend(connected.welcome.job.clone());
+    expected.sort();
+    assert_eq!(
+        namespace.wait_jobs(&expected)?,
+        expected,
+        "only the killed job is removed"
+    );
+    let row = wait_row(&running, running_row)?;
+    assert!(
+        row.as_ref().is_some_and(|(pid, status)| running_row(pid, status)),
+        "{row:?}"
+    );
+    assert_eq!(other.jobs()?, [elsewhere], "another namespace's job stays");
+    retire(connected.stream)?;
     Ok(())
 }
