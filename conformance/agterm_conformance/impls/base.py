@@ -1661,14 +1661,16 @@ def reap_process_tree(instance: Instance) -> None:
     """Windows: what is left of every app process launched on the instance's root and its descendants (its panes'
     programs and ConPTY hosts, a session server and its sessions) gets REAP_TREE_GRACE to end by itself, then is ended
     by pid, each re-checked by its creation time first, never by image name; the instance's Job object then ends
-    whatever is still in it, a program whose parent chain no longer leads to the app included. A no-op elsewhere,
+    whatever is still in it, a program whose parent chain no longer leads to the app included. Each process of the
+    build that either kill ends is recorded as lost (`llvm_profiles.record_lost`). A no-op elsewhere,
     where a pane's program ends with its pty and the leftover check names what a live session left."""
     if WINDOWS:
         try:
             _end_tree(instance.launched, REAP_TREE_GRACE)
         finally:
             if instance.job is not None:
-                instance.job.close()
+                for pid, path in instance.job.close():
+                    llvm_profiles.record_lost(pid, path, "reap: ended by the instance's job (TerminateJobObject)")
 
 
 def _job_for(process: subprocess.Popen[bytes]) -> winproc.Job | None:

@@ -1,8 +1,8 @@
 //! The spawn on Windows: a detached process in a process group of its own, outside any job of the launcher's.
 //!
 //! herdr: `src/platform/windows.rs` (`launch_server_daemon_command`, `launch_server_daemon_with_wmi`,
-//! `windows_command_line`, `effective_command_environment`, `unicode_windows_value`, `current_process_is_in_job`,
-//! `current_job_kills_processes_on_close`, `detach_server_daemon_command`, `current_process_is_detached_server_daemon`)
+//! `windows_command_line`, `effective_command_environment`, `unicode_windows_value`, `detach_server_daemon_command`,
+//! `current_process_is_detached_server_daemon`; its job checks are `ngterm_core::job_object`'s)
 //! at `HERDR_REV` (`build/pins.env`), licensed under the Apache License 2.0, modified. Kept: `DETACHED_PROCESS`; WMI's
 //! `Win32_Process.Create` with the command line, working directory and whole environment spelled out; the server is
 //! detached when it has no console and no job of its kills it on close. Changed, after Task 2's probe
@@ -28,18 +28,15 @@ use std::sync::mpsc::{self, RecvTimeoutError};
 use std::thread;
 use std::time::{Duration, Instant};
 
+use ngterm_core::job_object::{current_job_kills_processes_on_close, current_process_is_in_job};
 use windows_sys::Win32::Foundation::WAIT_OBJECT_0;
 use windows_sys::Win32::System::Console::GetConsoleWindow;
 use windows_sys::Win32::System::IO::CancelIoEx;
-use windows_sys::Win32::System::JobObjects::{
-    IsProcessInJob, JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE, JOBOBJECT_EXTENDED_LIMIT_INFORMATION,
-    JobObjectExtendedLimitInformation, QueryInformationJobObject,
-};
+use windows_sys::Win32::System::JobObjects::IsProcessInJob;
 use windows_sys::Win32::System::Threading::{
     CREATE_BREAKAWAY_FROM_JOB, CREATE_NEW_PROCESS_GROUP, CREATE_SUSPENDED, CREATE_UNICODE_ENVIRONMENT, CreateProcessW,
-    DETACHED_PROCESS, GetCurrentProcess, GetExitCodeProcess, OpenProcess, PROCESS_INFORMATION,
-    PROCESS_QUERY_LIMITED_INFORMATION, PROCESS_SYNCHRONIZE, PROCESS_TERMINATE, ResumeThread, STARTUPINFOW,
-    TerminateProcess, WaitForSingleObject,
+    DETACHED_PROCESS, GetExitCodeProcess, OpenProcess, PROCESS_INFORMATION, PROCESS_QUERY_LIMITED_INFORMATION,
+    PROCESS_SYNCHRONIZE, PROCESS_TERMINATE, ResumeThread, STARTUPINFOW, TerminateProcess, WaitForSingleObject,
 };
 
 use super::{Breakaway, Exit, ServerCommand, SpawnPath, quote_windows_arg, start_in_job};
@@ -434,40 +431,6 @@ fn unicode(value: &OsStr, what: &str) -> io::Result<String> {
         .to_str()
         .map(str::to_owned)
         .ok_or_else(|| io::Error::new(io::ErrorKind::InvalidData, format!("{what} is not valid Unicode")))
-}
-
-fn current_process_is_in_job() -> io::Result<bool> {
-    let mut in_job = 0;
-    // SAFETY: GetCurrentProcess returns a pseudo-handle that is always valid and needs no closing.
-    let current = unsafe { GetCurrentProcess() };
-    // SAFETY: the process handle is valid, a null job asks about any job, and `in_job` is writable.
-    if unsafe { IsProcessInJob(current, null_mut(), &raw mut in_job) } == 0 {
-        return Err(io::Error::last_os_error());
-    }
-    Ok(in_job != 0)
-}
-
-/// Whether this process's innermost job kills its processes when the job closes.
-fn current_job_kills_processes_on_close() -> io::Result<bool> {
-    if !current_process_is_in_job()? {
-        return Ok(false);
-    }
-    let mut limits = JOBOBJECT_EXTENDED_LIMIT_INFORMATION::default();
-    let size = u32::try_from(size_of::<JOBOBJECT_EXTENDED_LIMIT_INFORMATION>()).map_err(io::Error::other)?;
-    // SAFETY: a null job is the calling process's own; `limits` is writable and `size` its exact size.
-    let queried = unsafe {
-        QueryInformationJobObject(
-            null_mut(),
-            JobObjectExtendedLimitInformation,
-            (&raw mut limits).cast::<c_void>(),
-            size,
-            null_mut(),
-        )
-    };
-    if queried == 0 {
-        return Err(io::Error::last_os_error());
-    }
-    Ok(limits.BasicLimitInformation.LimitFlags & JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE != 0)
 }
 
 #[cfg(test)]

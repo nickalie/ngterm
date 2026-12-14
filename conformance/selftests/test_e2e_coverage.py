@@ -341,6 +341,7 @@ def test_a_cut_own_profile_is_left_out_and_named_and_a_readable_one_is_read(tmp_
     markdown = run_e2e(repo, tmp_path / "out", profiles=rust_inputs, tools=tools)
     assert "| total | 87.50% (7/8) | 27.27% (3/11) |" in markdown
     assert re.search(r"Left out: 1 cut profile\(s\) of their own, .*: conformance-1_0-44\.profraw$", markdown, re.M)
+    assert "Profiles read: 1 pooled, 1 of their own." in markdown
     shown = [Path(command[2]).name for command in tools.calls if command[1:2] == ["show"]]
     # only the own profiles are read on their own: the pooled one is never left out
     assert sorted(shown) == ["conformance-1_0-40.profraw", "conformance-1_0-44.profraw"]

@@ -875,12 +875,13 @@ HTML worker's too); nothing in a build without `cfg(coverage)`. A `process::exit
 runtime's file lock is a POSIX record lock, which a process's threads share, so two writers at once leave a cut-short
 profile whose header is corrupt (`ngterm_session::coverage` has the rule). A kill in the middle of the write cuts a
 profile too. Windows' process ids are multiples of 4, so `%4m` is one file per program there, and one cut fails the
-whole merge. So on Windows a process that something other than the harness can end by a kill writes a profile of its
-own (`-%p` before the extension): an attach client, which its pane's job ends
-(`ngterm_session::coverage::own_profile_on_windows`), and a command an ssh stand-in holds in its job
-(`llvm_profiles.held_env`, with all that the command starts, a session server too). The report leaves out an own
+whole merge. A job that kills on close ends its processes so: a pane's or an overlay command's job, an instance's job,
+the job of a command that an ssh stand-in holds. So on Windows each program of the build, when it starts in such a
+job, writes a profile of its own (`-%p` before the extension; `ngterm_core::coverage::own_profile_in_killing_job`).
+The many `ngtermctl` calls of the harness run in no such job and keep the pooled profile. The report leaves out an own
 profile that a kill cut and names it in the summary; a cut pooled profile still fails it. An own pattern keeps `%m`,
-so an earlier or later process with the same process id merges into the same file, and a cut file loses its profile too.
+so an earlier or later process with the same process id merges into the same file, and a cut file loses its profile
+too. The processes that the close of an instance's job ends are listed in `lost-profiles.txt`.
 After the suite the desktop app's e2e report reads the merged profiles against each of the app's programs
 (`conformance/coverage/apps.toml`), whose staged copies must be the build's own byte for byte
 (`agterm_conformance/code_coverage.py e2e`).

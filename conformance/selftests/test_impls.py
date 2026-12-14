@@ -2459,6 +2459,19 @@ def test_the_windows_reap_lists_only_the_processes_it_ended(
     assert lost_lines(coverage_dir) == ["1 ngterm: reap: ended by its pid (TerminateProcess)"]
 
 
+def test_the_windows_reap_lists_the_build_s_processes_that_the_instance_job_ended(
+    coverage_dir: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    class ClosedJob:
+        def close(self) -> list[tuple[int, str]]:
+            return [(12, "C:/stage/bin/ngtermctl.exe"), (16, "C:/Program Files/Git/usr/bin/bash.exe")]
+
+    monkeypatch.setattr(base, "WINDOWS", True)
+    monkeypatch.setattr(base, "_end_tree", lambda launched, grace: None)
+    base.reap_process_tree(types.SimpleNamespace(launched=[], job=ClosedJob()))
+    assert lost_lines(coverage_dir) == ["12 ngtermctl: reap: ended by the instance's job (TerminateJobObject)"]
+
+
 def test_lost_profiles_are_recorded_only_under_coverage_and_for_the_builds_programs(
     tmp_path: Path, coverage_dir: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:

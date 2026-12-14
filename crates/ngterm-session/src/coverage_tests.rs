@@ -90,22 +90,6 @@ fn child_ends_past_its_exit_handlers() {
     }
 }
 
-#[test]
-fn an_own_pattern_names_the_process_before_the_extension_of_the_file_name() {
-    assert_eq!(
-        super::own_pattern(r"D:\a.b\target\conformance-%4m.profraw").as_deref(),
-        Some(r"D:\a.b\target\conformance-%4m-%p.profraw")
-    );
-    assert_eq!(super::own_pattern("/t.d/profile").as_deref(), Some("/t.d/profile-%p"));
-    assert_eq!(super::own_pattern(".profraw").as_deref(), Some("-%p.profraw"));
-}
-
-#[test]
-fn a_pattern_that_names_the_process_or_none_is_kept() {
-    assert_eq!(super::own_pattern("/t/x-%p-%m.profraw"), None);
-    assert_eq!(super::own_pattern(""), None);
-}
-
 #[cfg(unix)]
 mod termination {
     use std::os::unix::process::{CommandExt as _, ExitStatusExt as _};

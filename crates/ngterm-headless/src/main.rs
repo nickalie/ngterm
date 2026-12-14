@@ -247,6 +247,7 @@ fn detach() -> ExitCode {
 }
 
 fn main() -> ExitCode {
+    ngterm_core::coverage::own_profile_in_killing_job();
     let cli = Cli::parse();
     if cli.detach {
         return detach();

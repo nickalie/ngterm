@@ -22,6 +22,7 @@ pub mod clipboard_policy;
 pub mod clipboard_wire;
 pub mod command_restore;
 mod commands;
+pub mod coverage;
 pub mod dashboard;
 pub mod dispatch;
 pub mod duplicate_replay;
@@ -36,6 +37,8 @@ pub mod hud;
 pub mod identity;
 pub mod input_source_lock;
 pub mod interrupt;
+#[cfg(windows)]
+pub mod job_object;
 pub mod keymap;
 pub mod keystrokes;
 pub mod link_hover;

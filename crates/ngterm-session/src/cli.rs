@@ -307,10 +307,6 @@ pub fn run(args: &[OsString]) -> ExitCode {
         }
     };
     let contract = Contract::current();
-    if matches!(command, Command::Attach { .. } | Command::AttachBridge { .. }) {
-        // a pane's job ends an attach client by a kill on Windows
-        crate::coverage::own_profile_on_windows();
-    }
     let code = match command {
         Command::Attach { name, argv } => attach::run(&contract, &name, argv, false),
         Command::AttachBridge { name, argv } => attach::run(&contract, &name, argv, true),

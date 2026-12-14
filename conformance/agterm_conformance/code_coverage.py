@@ -811,7 +811,7 @@ def _escape(text: str) -> str:
 
 def render_e2e(
     app: str, platform: str, build: AppBuild, rows: Mapping[str, E2ERow], listed: Sequence[Listed],
-    notes: Iterable[str] = (), cut: Sequence[Path] = (),
+    notes: Iterable[str] = (), cut: Sequence[Path] = (), read: Sequence[Path] = (),
 ) -> str:
     total = E2ERow()
     for row in rows.values():
@@ -848,6 +848,9 @@ def render_e2e(
                 word = _FUNCTION_WORD.get(language_of(marker.path) or "", "function")
                 what = f"{word} `{marker.name}`" + ("" if item.in_build else " (not in this build)")
             lines.append(f"| {marker.path} | {marker.line} | {what} | {item.lines} | {_escape(marker.reason)} |")
+    if read:
+        own = sum(1 for path in read if is_own(path))
+        lines.append(f"\nProfiles read: {len(read) - own} pooled, {own} of their own.")
     if cut:
         lines.append(
             f"\nLeft out: {len(cut)} cut profile(s) of their own, each of the processes with one process id, which a "
@@ -887,9 +890,11 @@ def e2e_report(
             raise ReportError(f"cannot read the lcov file {path}: {error}") from None
     jobs = []
     cut: list[Path] = []
+    read: list[Path] = []
     for item in rust:
         found, dropped = without_cut_own_profiles(check_profiles(item.profiles), runner)
         cut += dropped
+        read += found
         objects = app_objects(app, build, item.release)
         if item.stage_bin is not None:
             check_app_stage(item.stage_bin, objects)
@@ -924,7 +929,7 @@ def e2e_report(
         raise ReportError(f"no line of the {app} app's code in the inputs")
     markers = find_app_markers(files, repo)
     measured, rows, listed = apply_markers(files, markers)
-    markdown = render_e2e(app, platform, build, rows, listed, dict.fromkeys(warnings), cut)
+    markdown = render_e2e(app, platform, build, rows, listed, dict.fromkeys(warnings), cut, read)
     total = E2ERow()
     for row in rows.values():
         total.add(row)

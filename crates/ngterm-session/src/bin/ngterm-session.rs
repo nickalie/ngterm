@@ -17,6 +17,7 @@ use ngterm_session::server::spawn::job;
 use ngterm_session::server::{self, handoff};
 
 fn main() -> ExitCode {
+    ngterm_core::coverage::own_profile_in_killing_job();
     // an instrumented build's coverage profile, written before a termination signal ends the process (an attach client
     // on an ssh login's pty ends by the hangup when the viewer goes)
     ngterm_session::coverage::write_profile_on_termination();

@@ -384,6 +384,7 @@ fn parse_report(args: &[OsString], error: &clap::Error, width: usize) -> usage::
 }
 
 fn main() -> ExitCode {
+    ngterm_core::coverage::own_profile_in_killing_job();
     #[cfg(unix)]
     restore_default_sigpipe();
     let args = match origin_run::intercept(std::env::args_os().collect()) {

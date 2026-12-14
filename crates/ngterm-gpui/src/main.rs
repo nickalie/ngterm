@@ -28,6 +28,7 @@ use ngterm_gpui::app::{self, Launch};
 use ngterm_gpui::instance::{self, Activation, Registration};
 
 fn main() -> ExitCode {
+    ngterm_core::coverage::own_profile_in_killing_job();
     // Pin the sibling before an updater can replace the installation. Opening a page reports a missing worker.
     #[cfg(all(target_os = "linux", feature = "html"))]
     let _ = ngterm_wpe_client::worker::pin_worker();

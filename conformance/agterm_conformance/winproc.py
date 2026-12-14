@@ -176,13 +176,17 @@ def image_path(pid: int) -> str | None:
     if handle is None:
         return None
     try:
-        size = wintypes.DWORD(32768)
-        buffer = ctypes.create_unicode_buffer(size.value)
-        if not _kernel32.QueryFullProcessImageNameW(handle, 0, buffer, ctypes.byref(size)):
-            return None
-        return buffer.value
+        return _image_path(handle)
     finally:
         _kernel32.CloseHandle(handle)
+
+
+def _image_path(handle: int) -> str | None:
+    size = wintypes.DWORD(32768)
+    buffer = ctypes.create_unicode_buffer(size.value)
+    if not _kernel32.QueryFullProcessImageNameW(handle, 0, buffer, ctypes.byref(size)):
+        return None
+    return buffer.value
 
 
 def command_line(pid: int) -> list[str] | None:
@@ -360,8 +364,13 @@ def console_ctrl_break(pid: int, timeout: float) -> str | None:
 
 JOB_OBJECT_LIMIT_BREAKAWAY_OK = 0x0800
 JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE = 0x2000
+JOB_OBJECT_BASIC_PROCESS_ID_LIST_CLASS = 3
 JOB_OBJECT_EXTENDED_LIMIT_INFORMATION_CLASS = 9
 PROCESS_SET_QUOTA = 0x0100
+ERROR_MORE_DATA = 234
+# The exit code `Job.close` ends the job's processes with: one that no program of a run exits with by itself.
+JOB_CLOSED_STATUS = 0x4A4F4221
+JOB_CLOSE_WAIT_MS = 5000
 
 
 class Job:
@@ -398,12 +407,78 @@ class Job:
         finally:
             _kernel32.CloseHandle(handle)
 
-    def close(self) -> None:
-        """Ends every process in the job, then lets go of it."""
-        handle, self._handle = self._handle, None
-        if handle is not None:
-            _kernel32.TerminateJobObject(handle, 1)
+    def process_ids(self) -> list[int]:
+        """The ids of the processes in the job now."""
+        if self._handle is None:
+            return []
+        count = 64
+        while True:
+            listing = _process_id_list(count)()
+            if _kernel32.QueryInformationJobObject(
+                self._handle,
+                JOB_OBJECT_BASIC_PROCESS_ID_LIST_CLASS,
+                ctypes.byref(listing),
+                ctypes.sizeof(listing),
+                None,
+            ):
+                return list(listing.ProcessIdList[: listing.NumberOfProcessIdsInList])
+            if ctypes.get_last_error() != ERROR_MORE_DATA:
+                raise ctypes.WinError(ctypes.get_last_error())
+            count *= 4
+
+    def close(self) -> list[tuple[int, str]]:
+        """Ends every process in the job, then lets go of it. Gives the processes that the close ended, each with the
+        path of its executable: a process that exited by itself before the close is not one of them."""
+        handle = self._handle
+        if handle is None:
+            return []
+        try:
+            held = _hold(self.process_ids())
+        except OSError:
+            held = []
+        self._handle = None
+        try:
+            _kernel32.TerminateJobObject(handle, JOB_CLOSED_STATUS)
             _kernel32.CloseHandle(handle)
+            return [(pid, path) for pid, path, process in held if _ended_by_close(process)]
+        finally:
+            for _, _, process in held:
+                _kernel32.CloseHandle(process)
+
+
+def _process_id_list(count: int) -> type[ctypes.Structure]:
+    """`JOBOBJECT_BASIC_PROCESS_ID_LIST` with room for `count` ids."""
+
+    class ProcessIdList(ctypes.Structure):
+        _fields_ = [
+            ("NumberOfAssignedProcesses", wintypes.DWORD),
+            ("NumberOfProcessIdsInList", wintypes.DWORD),
+            ("ProcessIdList", ctypes.c_size_t * count),
+        ]
+
+    return ProcessIdList
+
+
+def _hold(pids: Iterable[int]) -> list[tuple[int, str, int]]:
+    """Each of `pids` that still runs, with the path of its executable and a handle that keeps its exit code."""
+    held = []
+    for pid in pids:
+        handle = _open(pid, PROCESS_QUERY_LIMITED_INFORMATION | SYNCHRONIZE)
+        if handle is None:
+            continue
+        code = wintypes.DWORD(0)
+        path = _image_path(handle)
+        if path is None or not _kernel32.GetExitCodeProcess(handle, ctypes.byref(code)) or code.value != STILL_ACTIVE:
+            _kernel32.CloseHandle(handle)
+            continue
+        held.append((pid, path, handle))
+    return held
+
+
+def _ended_by_close(process: int) -> bool:
+    _kernel32.WaitForSingleObject(process, JOB_CLOSE_WAIT_MS)
+    code = wintypes.DWORD(0)
+    return bool(_kernel32.GetExitCodeProcess(process, ctypes.byref(code))) and code.value == JOB_CLOSED_STATUS
 
 
 CREATE_SUSPENDED = 0x00000004
@@ -502,3 +577,10 @@ if sys.platform == "win32":
     _kernel32.SetInformationJobObject.argtypes = [wintypes.HANDLE, ctypes.c_int, ctypes.c_void_p, wintypes.DWORD]
     _kernel32.AssignProcessToJobObject.argtypes = [wintypes.HANDLE, wintypes.HANDLE]
     _kernel32.TerminateJobObject.argtypes = [wintypes.HANDLE, wintypes.UINT]
+    _kernel32.QueryInformationJobObject.argtypes = [
+        wintypes.HANDLE,
+        ctypes.c_int,
+        ctypes.c_void_p,
+        wintypes.DWORD,
+        ctypes.POINTER(wintypes.DWORD),
+    ]

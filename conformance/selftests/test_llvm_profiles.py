@@ -232,27 +232,27 @@ def test_the_sleeper_refuses_a_box_where_nothing_sleeps_under_its_name(
         install_sleeper(tmp_path / "ngtermctl")
 
 
-@pytest.mark.parametrize(
-    ("pattern", "own"),
-    [
-        (r"D:\a.b\target\conformance-%4m.profraw", r"D:\a.b\target\conformance-%4m-%p.profraw"),
-        ("/t.d/profile", "/t.d/profile-%p"),
-        ("/t/x-%p-%m.profraw", "/t/x-%p-%m.profraw"),
-    ],
-)
-def test_an_own_pattern_names_the_process_before_the_extension_of_the_file_name(pattern: str, own: str) -> None:
-    assert llvm_profiles.own_pattern(pattern) == own
-
-
 def test_an_own_profile_is_told_from_a_pooled_one_by_the_process_id_at_the_end_of_its_name() -> None:
     assert llvm_profiles.is_own(Path("D:/t/conformance-18231280914189822559_0-4120.profraw"))
     assert not llvm_profiles.is_own(Path("D:/t/conformance-18231280914189822559_0.profraw"))
 
 
-def test_a_held_command_gets_an_own_profile_and_the_rest_of_its_environment_as_it_was(tmp_path: Path) -> None:
-    pooled = os.fspath(tmp_path / llvm_profiles.PROFILE_NAME)
-    env = {"PATH": "/bin", llvm_profiles.PROFILE_VARIABLE: pooled}
-    held = llvm_profiles.held_env(env)
-    assert held == {"PATH": "/bin", llvm_profiles.PROFILE_VARIABLE: llvm_profiles.own_pattern(pooled)}
-    assert env[llvm_profiles.PROFILE_VARIABLE] == pooled
-    assert llvm_profiles.held_env({"PATH": "/bin"}) == {"PATH": "/bin"}
+@pytest.mark.skipif(sys.platform != "win32", reason="a Windows job object")
+def test_the_close_of_a_job_names_the_processes_it_ended_and_not_one_that_exited_before(
+    tmp_path: Path, started: list[subprocess.Popen[bytes]]
+) -> None:
+    from agterm_conformance import winproc
+
+    job = winproc.Job()
+    try:
+        for name, seconds in (("ngtermctl.exe", "60"), ("ngterm.exe", "3")):
+            started.append(subprocess.Popen([*install_sleeper(tmp_path / name), seconds], stdin=subprocess.DEVNULL))
+            job.assign(started[-1].pid)
+        running, exited = started
+        assert exited.wait(30) == 0
+        assert job.process_ids() == [running.pid]
+    finally:
+        ended = job.close()
+    assert [(pid, Path(path).name.lower()) for pid, path in ended] == [(running.pid, "ngtermctl.exe")]
+    assert running.wait(10) == winproc.JOB_CLOSED_STATUS
+    assert job.close() == []
