@@ -1,10 +1,11 @@
 """Two viewers on one session attached from another machine (upstream #1008, `presenter.vacant`): the first viewer
 presents it and the second mirrors it. When the presenter's row, its window or its whole app goes away, the mirror takes
 the presenter role on the stream it already has, with no new ssh to the origin, and the origin lists a presenter again.
-A pick that a headless origin holds for the next presenter then shows on the new presenter; on a desktop origin, which
-takes a pick back into its own window, the next pick shows there. An app that quits first cancels every pick its
-windows show (upstream's `cancelAllPendingModals` on `willTerminate`), so a held pick it drew ends cancelled on the
-origin instead; the suite's stop is SIGTERM, a quit for some builds and the end of the process for others."""
+A pick that a headless origin holds goes to the viewer that leads its pane last (upstream's `placePick`), so the mirror
+takes it from the presenter when its claim lands and keeps it as the new presenter; on a desktop origin, which takes a
+pick back into its own window, the next pick shows there. An app that quits first cancels every pick its windows show
+(upstream's `cancelAllPendingModals` on `willTerminate`), so a held pick it drew ends cancelled on the origin instead;
+the suite's stop is SIGTERM, a quit for some builds and the end of the process for others."""
 
 import signal
 
@@ -90,9 +91,9 @@ def _go_away(how, first, local, window, launch):
         launch.stop(first)
 
 
-def _quit(how, first):
-    """Whether the presenter's app ran its quit: a process that died of SIGTERM itself never answered its picks."""
-    return how == "app" and first.instance.process.returncode != -signal.SIGTERM
+def _quit(viewer):
+    """Whether the viewer's app ran its quit: a process that died of SIGTERM itself never answered its picks."""
+    return viewer.instance.process.returncode != -signal.SIGTERM
 
 
 @pytest.mark.parametrize("remote_origin", ["instance", "headless"], indirect=True)
@@ -113,7 +114,7 @@ def test_the_mirror_takes_the_presenter_role_when_the_presenter_goes(remote_orig
         first.wait_tree(lambda tree: find_session(tree, presented)["presentation"]["mode"] == "presenter")
         held = None
         if remote_origin.kind == "headless":
-            # opened before the mirror attaches, which can lead the pane and so take new work (upstream's #1012)
+            # opened before the mirror attaches, so the presenter shows it first (upstream's #1012)
             held = assert_ok(origin.request("pick.open", sid, items=ITEMS, prompt="Branch"))["id"]
             _replica(first, presented, held)
         mirrored = _attach(second, remote_origin, sid)
@@ -121,6 +122,9 @@ def test_the_mirror_takes_the_presenter_role_when_the_presenter_goes(remote_orig
         _presenters(origin, sid, {"mirrors": 1, "presenter": True})
         # else the presenter can still lead as it goes, and the origin's pane leads until the mirror's claim lands
         _leads(second, mirrored)
+        if held is not None:
+            _replica(second, mirrored, held)
+            first.wait_tree(lambda tree: "pick" not in find_session(tree, presented))
 
         launches = len(_presents(remote_origin, sid))
 
@@ -130,10 +134,6 @@ def test_the_mirror_takes_the_presenter_role_when_the_presenter_goes(remote_orig
         assert find_session(second.tree(), mirrored)["presentation"]["state"] == "connected"
         assert len(_presents(remote_origin, sid)) == launches, "the mirror took the role on a new stream"
 
-        if held is not None and _quit(how, first):
-            assert assert_ok(origin.request("pick.result", held)) == {"pick": {"result": "cancelled"}}
-            assert "pick" not in find_session(second.tree(), mirrored)
-            held = None
         if held is None:
             wait_hands_over(origin, sid)
             held = assert_ok(origin.request("pick.open", sid, items=ITEMS, prompt="Branch"))["id"]
@@ -143,4 +143,25 @@ def test_the_mirror_takes_the_presenter_role_when_the_presenter_goes(remote_orig
     finally:
         if mirrored is not None:
             second.request("session.close", mirrored)
+        origin.request("session.close", sid)
+
+
+@pytest.mark.parametrize("remote_origin", ["headless"], indirect=True)
+@pytest.mark.covers("live.attach", "pick.open", "pick.result", "field:tree.session.pick")
+def test_a_presenter_app_that_quits_cancels_the_pick_it_shows(remote_origin, launch):
+    origin = Ctl(remote_origin.instance)
+    sid = _origin_session(origin)
+    viewer = launch(path_prefix=remote_origin.viewer_path)
+    try:
+        presented = _attach(viewer, remote_origin, sid)
+        viewer.wait_tree(lambda tree: find_session(tree, presented)["presentation"]["mode"] == "presenter")
+        held = assert_ok(origin.request("pick.open", sid, items=ITEMS, prompt="Branch"))["id"]
+        _replica(viewer, presented, held)
+
+        launch.stop(viewer)
+        # the answer goes on the stream before its end, so the origin read it once it lists no viewer
+        _presenters(origin, sid, None)
+        expected = "cancelled" if _quit(viewer) else "pending"
+        assert assert_ok(origin.request("pick.result", held)) == {"pick": {"result": expected}}
+    finally:
         origin.request("session.close", sid)
