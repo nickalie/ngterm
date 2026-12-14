@@ -1346,7 +1346,7 @@ impl Page {
         });
     }
 
-    /// The page took the keyboard (the user's click, or the deck): a pane page's split focus follows it.
+    /// A click gave the page the keyboard: a pane page's split focus follows it.
     pub fn focused(&self) {
         if !self.active() {
             return;

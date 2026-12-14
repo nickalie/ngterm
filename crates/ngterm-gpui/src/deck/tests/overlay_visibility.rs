@@ -582,6 +582,22 @@ fn pane_page_focus(h: &mut Harness<'_>, session: Uuid) -> gpui_kit::FocusHandle 
     })
 }
 
+/// A split session whose focused right pane shows a page, which the sync gave the keyboard and whose focus listeners
+/// ran: the session and the left pane's token.
+#[cfg(all(feature = "html", target_os = "linux"))]
+fn pane_page_harness(cx: &mut TestAppContext) -> (Harness<'_>, Uuid, String) {
+    let (mut h, session, _) = overlay_harness(cx);
+    let _web = page_host(&mut h);
+    let (left, _) = split(&mut h, session);
+    h.dispatch(Command::Session(SessionCmd::OverlayOpen), session, |args| {
+        args.url = Some("https://example.invalid/".to_owned());
+        args.pane = Some("right".to_owned());
+    });
+    let _gave = reconcile_only(&mut h);
+    crate::terminal::run_frame(h.cx);
+    (h, session, left)
+}
+
 /// `session.focus pane=left` as the app runs it: the request's task, then the window's sync, before the tasks posted
 /// earlier run.
 #[cfg(all(feature = "html", target_os = "linux"))]
@@ -599,16 +615,7 @@ fn focus_left_before_the_queued_tasks(h: &mut Harness<'_>, session: Uuid) {
 #[cfg(all(feature = "html", target_os = "linux"))]
 #[gpui_kit::test]
 fn a_focus_request_outlasts_a_pane_pages_queued_focus_report(cx: &mut TestAppContext) {
-    let (mut h, session, _) = overlay_harness(cx);
-    let _web = page_host(&mut h);
-    let (left, _) = split(&mut h, session);
-    h.dispatch(Command::Session(SessionCmd::OverlayOpen), session, |args| {
-        args.url = Some("https://example.invalid/".to_owned());
-        args.pane = Some("right".to_owned());
-    });
-    // the sync gives the page of the focused pane the keyboard, and the frame runs the page's focus listeners
-    let _gave = reconcile_only(&mut h);
-    crate::terminal::run_frame(h.cx);
+    let (mut h, session, left) = pane_page_harness(cx);
     let page = pane_page_focus(&mut h, session);
     assert!(
         h.cx.update(|window, _| page.is_focused(window)),
@@ -634,6 +641,40 @@ fn a_focus_request_outlasts_a_pane_pages_queued_focus_report(cx: &mut TestAppCon
     focus_left_before_the_queued_tasks(&mut h, session);
     h.cx.update(|window, cx| window.focus(&page, cx));
     crate::terminal::run_frame(h.cx);
+    focus_left_before_the_queued_tasks(&mut h, session);
+    assert!(
+        !h.session(session).split.focused,
+        "the overtaken report changed nothing"
+    );
+    assert!(h.focused(session, &left));
+}
+
+/// A press on a pane page reports the split's focus at once, and the deck's report of the focus-in follows with the
+/// frame: a focus request that comes before that report runs holds.
+#[cfg(all(feature = "html", target_os = "linux"))]
+#[gpui_kit::test]
+fn a_focus_request_outlasts_the_deck_report_after_a_press_on_a_pane_page(cx: &mut TestAppContext) {
+    let (mut h, session, left) = pane_page_harness(cx);
+    focus_left_before_the_queued_tasks(&mut h, session);
+    assert!(h.focused(session, &left));
+    let rect = h.deck.read_with(h.cx, |deck, _| {
+        deck.page(session).unwrap().rect(Some(Slot::Split)).unwrap()
+    });
+    #[expect(clippy::cast_possible_truncation, reason = "test coordinates")]
+    let center = gpui_kit::point(
+        px((f64::from(rect.x) + f64::from(rect.width) / 2.0) as f32),
+        px((f64::from(rect.y) + f64::from(rect.height) / 2.0) as f32),
+    );
+    h.cx.simulate_mouse_down(center, gpui_kit::MouseButton::Left, gpui_kit::Modifiers::default());
+    crate::terminal::run_frame(h.cx);
+    let mut queued = std::mem::take(&mut *h.posted.0.lock().unwrap()).into_iter();
+    let press = queued.next().expect("the press reported the split's focus");
+    press(&mut h.state);
+    assert!(h.session(session).split.focused, "the press moves the split's focus");
+    let after = queued.collect::<Vec<_>>();
+    assert!(!after.is_empty(), "the deck's report of the focus-in is queued");
+    h.posted.0.lock().unwrap().extend(after);
+
     focus_left_before_the_queued_tasks(&mut h, session);
     assert!(
         !h.session(session).split.focused,

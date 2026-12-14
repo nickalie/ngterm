@@ -20,8 +20,7 @@ pub struct PageView {
     page: Rc<Page>,
     focus: FocusHandle,
     released: bool,
-    /// The web view took the keyboard and reported the split's focus: the focus listener's late report for it would
-    /// undo a focus move that came after it.
+    /// The web view took the keyboard and reported the split's focus, before the focus listener runs.
     focus_reported: bool,
     /// A failed load's error as selectable text (upstream's `.textSelection(.enabled)`).
     error: Option<crate::selectable::Selectable>,
@@ -62,11 +61,9 @@ impl PageView {
         if self.released {
             return;
         }
+        // the deck reports a pane page's focus-in (`Deck::overlay_focused`)
         self.page.set_focused(focused);
-        let reported = std::mem::take(&mut self.focus_reported);
-        if focused && !reported {
-            self.page.focused();
-        }
+        self.focus_reported = false;
     }
 
     /// The web view took the keyboard and its page reported that: the element takes it next.

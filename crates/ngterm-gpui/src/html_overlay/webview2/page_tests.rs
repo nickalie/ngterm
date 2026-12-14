@@ -564,10 +564,10 @@ fn left_takes_the_focus(driven: &Driven) {
     });
 }
 
-/// A focus request queued after a click into a pane page's web view, before the frame that runs the element's focus
-/// listener, wins: the click's focus report went out at once, and the listener does not report it again.
+/// A click into a pane page's web view reports the split's focus at once, before the frame; the element's focus
+/// listener reports nothing behind it, as a focus request may come between them (the deck reports a focus-in).
 #[gpui_kit::test]
-fn a_focus_request_queued_before_the_frame_after_a_click_into_the_web_view_wins(cx: &mut TestAppContext) {
+fn a_click_into_the_web_view_reports_the_split_focus_once_before_the_frame(cx: &mut TestAppContext) {
     let mut driven = right_pane_page(&url_overlay());
     let (_element, cx) = mounted(&driven, cx);
     // the test window draws, and runs the focus listener, when the update ends
@@ -578,36 +578,24 @@ fn a_focus_request_queued_before_the_frame_after_a_click_into_the_web_view_wins(
             1,
             "the click reports the split's focus before the frame"
         );
-        left_takes_the_focus(&driven);
     });
     assert!(
         driven.page.laid_out.get().focused,
         "the frame ran the element's focus listener"
     );
+    assert_eq!(driven.model.pending(), 1, "the focus listener adds no report");
     driven.model.drain();
-    assert!(!focuses_right(&driven), "the request after the click holds");
+    assert!(focuses_right(&driven));
 }
 
-/// A click whose keyboard went elsewhere before the next frame leaves the element's next focus reported.
+/// The element taking the keyboard other than by a click (the deck) reports nothing to the model.
 #[gpui_kit::test]
-fn a_click_whose_keyboard_left_before_the_frame_leaves_the_next_focus_reported(cx: &mut TestAppContext) {
-    let mut driven = right_pane_page(&url_overlay());
+fn the_elements_own_focus_in_reports_nothing(cx: &mut TestAppContext) {
+    let driven = right_pane_page(&url_overlay());
     let (element, cx) = mounted(&driven, cx);
-    let window = cx.update(|window, _| window.window_handle());
-    cx.cx.update(|cx| {
-        driven.page.report(Report::Focus(true), cx);
-        let elsewhere = cx.focus_handle();
-        window.update(cx, |_, window, cx| window.focus(&elsewhere, cx)).unwrap();
-    });
-    driven.model.drain();
-    left_takes_the_focus(&driven);
-    driven.model.drain();
     focus_element(&element, cx);
-    driven.model.drain();
-    assert!(
-        focuses_right(&driven),
-        "the deck's focus of the element moves the split's focus"
-    );
+    assert!(driven.page.laid_out.get().focused, "the web view follows the element");
+    assert_eq!(driven.model.pending(), 0);
 }
 
 /// `session.focus pane=left` as the app runs it: the split's focus and the window's keyboard go to the left pane.

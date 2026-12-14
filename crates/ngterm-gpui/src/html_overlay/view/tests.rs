@@ -1687,27 +1687,42 @@ fn press(window: &mut Window, cx: &mut gpui_kit::App) {
     );
 }
 
-/// A focus request queued after a press on a pane page, before the frame that runs the press's focus listener, wins:
-/// the press reported the split's focus itself, and the listener does not report it again behind the request.
+/// A press on a pane page reports the split's focus at once, before the frame; the element's focus listener reports
+/// nothing behind it, as a focus request may come between them (the deck reports a focus-in).
 #[gpui_kit::test]
-fn a_focus_request_queued_before_the_frame_after_a_press_outlasts_its_focus_listener(cx: &mut TestAppContext) {
+fn a_press_reports_the_split_focus_once_before_the_frame(cx: &mut TestAppContext) {
     let overlay = page_overlay();
     let mut model = right_pane_page(&overlay);
-    let poster = model.poster();
-    let (window, session) = (model.window, model.session);
-    let (harness, cx) = harness_posting(overlay, Some(poster.clone()), cx);
+    let (harness, cx) = harness_posting(overlay, Some(model.poster()), cx);
     harness.web.take();
     cx.update(|frame, cx| {
         press(frame, cx);
-        crate::state::post(&poster, move |state| {
-            let store = state.core.library_mut().store_mut(window).unwrap();
-            store.set_split_focus(session, false);
-        });
+        assert_eq!(
+            model.pending(),
+            1,
+            "the press reports the split's focus before the frame"
+        );
     });
     assert!(
         harness.web.take().contains(&Call::Focused(true)),
         "the frame ran the press's focus listener"
     );
+    assert_eq!(model.pending(), 1, "the focus listener adds no report");
     model.drain();
-    assert!(!focuses_right(&model), "the request after the press holds");
+    assert!(focuses_right(&model));
+}
+
+/// The element taking the keyboard other than by a press (the deck) reports nothing to the model.
+#[gpui_kit::test]
+fn the_elements_own_focus_in_reports_nothing(cx: &mut TestAppContext) {
+    let overlay = page_overlay();
+    let model = right_pane_page(&overlay);
+    let (harness, cx) = harness_posting(overlay, Some(model.poster()), cx);
+    harness.web.take();
+    harness.focus_page(cx);
+    assert!(
+        harness.web.take().contains(&Call::Focused(true)),
+        "the page takes the keyboard"
+    );
+    assert_eq!(model.pending(), 0);
 }
