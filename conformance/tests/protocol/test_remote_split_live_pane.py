@@ -1,7 +1,8 @@
 """A split made on the viewer or on the origin of an attached row is one live pane on both machines: text typed on one
-machine shows on the other, and the viewer never shows the attach's guard text ("remote session is gone"). A split that
-a Live origin restores after a relaunch shows on the next attach, with its old output. The module needs
-`live-any-shell`, so it does not run on the reference."""
+machine shows on the other. A split that a Live origin restores after a relaunch shows on the next attach, with its old
+output. These cases are an end-to-end check that a split works on both machines. They catch the race of the two
+attaches of a new split only when a cycle loses it: the core tests in `commands/tests/origin_split_attach.rs` guard
+that race deterministically. The module needs `live-any-shell`, so it does not run on the reference."""
 
 import uuid
 
@@ -18,7 +19,6 @@ pytestmark = [
 # A change that goes over ssh, and a pane that it mounts on the origin or attaches on the viewer, with room for a
 # loaded host.
 OVER_SSH = 30.0
-GONE = "remote session is gone"
 CYCLES = 3
 
 
@@ -56,10 +56,6 @@ def _marker(tag):
     return f"{tag}{uuid.uuid4().hex[:10]}"
 
 
-def _text(ctl, sid, pane):
-    return assert_ok(ctl.request("session.text", sid, pane=pane, all=True))["text"]
-
-
 def _lead(tree, sid, pane):
     surfaces = find_session(tree, sid)["surfaces"]
     return next((surface.get("lead") for surface in surfaces if surface["kind"] == pane), None)
@@ -75,7 +71,7 @@ def _lead_here(ctl, sid, pane):
 
 
 def _one_live_pane(viewer, local, origin, sid):
-    """Text typed in the right pane on each machine shows in the right pane of the other, and no guard text shows."""
+    """Text typed in the right pane on each machine shows in the right pane of the other."""
     _lead_here(viewer, local, "right")
     here = _marker("QAVIEWER")
     _type(viewer, local, "right", here)
@@ -86,8 +82,6 @@ def _one_live_pane(viewer, local, origin, sid):
     origin.wait_text(sid, there, pane="right", timeout=OVER_SSH)
     _lead_here(viewer, local, "right")
     viewer.wait_text(local, there, pane="right", timeout=OVER_SSH)
-    text = _text(viewer, local, "right")
-    assert GONE not in text, text
 
 
 def _split_gone(viewer, local, origin, sid):
