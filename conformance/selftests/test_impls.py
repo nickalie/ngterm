@@ -2430,6 +2430,31 @@ def test_a_launch_beside_killed_after_its_timeout_is_listed_as_lost(
     assert re.fullmatch(r"\d+ ngterm: launch_beside: killed after its timeout", line), line
 
 
+def test_a_windows_launch_beside_lists_the_build_s_processes_that_its_job_ended(
+    tmp_path: Path, staged: Path, coverage_dir: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    class ClosingJob:
+        def __init__(self) -> None:
+            self.left = [(40, "C:/stage/bin/ngterm.exe"), (41, "C:/stage/bin/ngterm-session.exe")]
+
+        def close(self) -> list[tuple[int, str]]:
+            ended, self.left = self.left, []
+            return ended
+
+    monkeypatch.setattr(base, "WINDOWS", True)
+    monkeypatch.setattr(base, "check_launch_env", lambda *args, **options: None)
+    monkeypatch.setattr(base, "_new_job", ClosingJob)
+    monkeypatch.setattr(base, "_own_group", dict)
+    monkeypatch.setattr(base, "_popen", lambda command, job, **options: types.SimpleNamespace(
+        pid=40, args=["C:/stage/bin/ngterm.exe"], returncode=0))
+    monkeypatch.setattr(base.winproc, "creation_time", lambda pid: 5)
+    monkeypatch.setattr(base.clock, "communicate", lambda process, timeout: (b"", b""))
+    instance = types.SimpleNamespace(env={"HOME": os.fspath(tmp_path)}, root=tmp_path, compositor=None,
+                                     env_prefix=None, ui=None, vocabulary=None)
+    assert RustAdapter(staged).launch_beside(instance).returncode == 0
+    assert lost_lines(coverage_dir) == ["41 ngterm-session: launch_beside: ended by its job (TerminateJobObject)"]
+
+
 def test_a_relative_coverage_dir_reaches_the_cli_absolute(
     tmp_path: Path, roots: list[Path], staged: Path, lavapipe: Path, coverage_dir: Path,
     monkeypatch: pytest.MonkeyPatch,
