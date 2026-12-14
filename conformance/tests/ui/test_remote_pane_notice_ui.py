@@ -20,10 +20,10 @@ accessible press, as a screen reader does, and with the pointer."""
 import os
 import re
 import signal
-import subprocess
 from pathlib import Path
 
 import pytest
+from agterm_conformance import process_tree
 from agterm_conformance.impls.base import processes
 from agterm_conformance.match import assert_ok, find_session, session_ids
 from agterm_conformance.plugin import Ctl
@@ -60,21 +60,11 @@ def _attach_clients(home: Path) -> list[int]:
     ]
 
 
-def _parent(pid: int) -> tuple[int, str] | None:
-    """`pid`'s parent and that parent's program name, by `ps` (Linux and macOS)."""
-    shown = subprocess.run(["ps", "-o", "ppid=", "-p", str(pid)], capture_output=True, text=True, check=False)
-    if not shown.stdout.strip():
-        return None
-    parent = int(shown.stdout.strip())
-    name = subprocess.run(["ps", "-o", "comm=", "-p", str(parent)], capture_output=True, text=True, check=False)
-    return parent, os.path.basename(name.stdout.strip())
-
-
 def _login_sshd(pid: int) -> int:
     """The origin's sshd process that serves the login of attach client `pid`."""
-    while (parent := _parent(pid)) is not None and parent[0] > 1:
-        pid, name = parent
-        if name.startswith("sshd"):
+    names = {pid: program for pid, program, _, _ in processes()}
+    while (pid := process_tree.parent(pid)) > 1:
+        if names.get(pid, "").startswith("sshd"):
             return pid
     raise AssertionError("no sshd above the attach client")
 
@@ -228,16 +218,14 @@ def test_a_link_dropped_while_the_origin_answers_attaches_again_and_never_shows_
             for pid in {_login_sshd(pid) for pid in before}:
                 os.kill(pid, signal.SIGKILL)
 
-        ended = []
-
         def attached_again():
             left = _left(remote_viewer.tree(), local)
-            ended.append(left.get("attachEnded"))
+            if left.get("attachEnded"):
+                pytest.fail("the pane showed ended for a dropped link")
             again = set(_attach_clients(remote_origin.machine.home)) - set(before)
             return again and left.get("lead") == "leader" and "reconnect" not in left
 
         wait_until(attached_again, timeout=PROBE_TIMEOUT)
-        assert True not in ended, "the pane showed ended for a dropped link"
         ui.absent(notice)
         assert _left(remote_viewer.tree(), local).get("attachEnded") is None
         assert sid in session_ids(origin.tree())
