@@ -19,8 +19,8 @@ use gpui_kit::component::menu::{DropdownMenu, PopupMenu};
 use gpui_kit::{
     Anchor, AnyWindowHandle, App, AppContext as _, ClickEvent, Context, Div, ElementId, Entity, FocusHandle,
     Focusable as _, Global, Hsla, InteractiveElement, Interactivity, IntoElement, MouseButton, ParentElement, Render,
-    RenderOnce, Role, SharedString, Stateful, StatefulInteractiveElement, StyleRefinement, Styled, Toggled, WeakEntity,
-    WeakFocusHandle, Window, div, prelude::FluentBuilder as _, px,
+    RenderOnce, Role, SharedString, Stateful, StatefulInteractiveElement, StyleRefinement, Styled, Subscription,
+    Toggled, WeakEntity, WeakFocusHandle, Window, div, prelude::FluentBuilder as _, px,
 };
 use ngterm_core::chrome::ChromeColors;
 
@@ -361,19 +361,24 @@ fn menu_opened(trigger: &FocusHandle, window: &Window, cx: &mut App) {
     }
 }
 
-/// The menu of `trigger` closed. When it was the last open menu of the window, the record ends; if the keyboard is
+/// The menu of `trigger` closed; when it was the last open menu of the window, the record ends. If the keyboard is
 /// on a trigger that `returns` it, what held it before the press gets it back at once, so the keys typed next reach
-/// it (a terminal) and not the trigger, before any later sync moves the focus.
-fn menu_closed(trigger: &FocusHandle, returns: bool, window: &mut Window, cx: &mut App) {
-    let held = returns && trigger.is_focused(window);
+/// it (a terminal) and not the trigger, before any later sync moves the focus. That holder is returned either way: a
+/// menu that opened over this one gives the keyboard back to this one's popup, and the holder takes it then.
+fn menu_closed(trigger: &FocusHandle, returns: bool, window: &mut Window, cx: &mut App) -> Option<FocusHandle> {
+    let held = trigger.is_focused(window);
     let keyboard = menu_keyboard(window, cx);
     keyboard.open.retain(|open| open != trigger);
-    if !keyboard.open.is_empty() {
-        return;
+    let before = if keyboard.open.is_empty() {
+        keyboard.before.take()
+    } else {
+        keyboard.before.clone()
     }
-    if let Some(before) = keyboard.before.take().filter(|_| held) {
+    .filter(|_| returns)?;
+    if held {
         window.focus(&before, cx);
     }
+    Some(before)
 }
 
 /// A menu's trigger: the button, its press left to the popover around it, holding a focus of its own, `focus` (the
@@ -399,7 +404,11 @@ impl RenderOnce for Trigger {
             // as the event bubbles: a context menu gave the keyboard back while it captured the press, and this runs
             // before the press's own focus move
             .when_some(pointer, |button, trigger| {
-                button.on_any_mouse_down(move |_, window, cx| remember_keyboard(&trigger, window, cx))
+                // only a left press opens the menu: another one must not move the keyboard to the trigger
+                button.on_any_mouse_down(move |event, window, cx| match event.button {
+                    MouseButton::Left => remember_keyboard(&trigger, window, cx),
+                    _ => window.prevent_default(),
+                })
             })
             .when_some(focus, |button, focus| button.track_focus(&focus))
             // the keyboard's focus shows as the pointer's hover does
@@ -433,9 +442,31 @@ impl Selectable for Trigger {
 impl DropdownMenu for Trigger {}
 
 /// The popup a menu button last built: the library's dropdown keeps it for the next opening unless it dismissed
-/// itself (a press on the open button closes the menu without a dismiss).
+/// itself (a press on the open button closes the menu without a dismiss). A menu that opened over it records its
+/// focus as the one to restore, though that popup is gone once its menu closes: `back` takes the keyboard then.
 #[derive(Default)]
-struct KeptPopup(Option<WeakEntity<PopupMenu>>);
+struct KeptPopup {
+    popup: Option<WeakEntity<PopupMenu>>,
+    focus: Option<FocusHandle>,
+    back: Option<FocusHandle>,
+    lost: Option<Subscription>,
+}
+
+impl KeptPopup {
+    fn keep(&mut self, popup: WeakEntity<PopupMenu>, focus: FocusHandle, window: &mut Window, cx: &mut Context<Self>) {
+        self.popup = Some(popup);
+        self.focus = Some(focus);
+        if self.lost.is_none() {
+            self.lost = Some(cx.on_focus_lost(window, |kept, window, cx| {
+                if window.focused(cx) == kept.focus
+                    && let Some(back) = kept.back.take()
+                {
+                    window.focus(&back, cx);
+                }
+            }));
+        }
+    }
+}
 
 impl RenderOnce for Button {
     fn render(mut self, window: &mut Window, cx: &mut App) -> impl IntoElement {
@@ -465,18 +496,24 @@ impl RenderOnce for Button {
         };
         let popover = trigger.dropdown_menu_with_anchor(menu.anchor, move |popup, window, cx| {
             if let Some(kept) = &record {
-                let popup = cx.entity().downgrade();
-                kept.update(cx, |kept, _| kept.0 = Some(popup));
+                let (weak, focus) = (cx.entity().downgrade(), popup.focus_handle(cx));
+                kept.update(cx, |kept, cx| kept.keep(weak, focus, window, cx));
             }
             first(popup, window, cx)
         });
         let handler = menu.on_open_change;
         popover
             .on_open_change(move |open, window, cx| {
-                match &focus {
-                    Some(trigger) if *open => menu_opened(trigger, window, cx),
+                let back = match &focus {
+                    Some(trigger) if *open => {
+                        menu_opened(trigger, window, cx);
+                        None
+                    }
                     Some(trigger) => menu_closed(trigger, !in_tab_order, window, cx),
-                    None => {}
+                    None => None,
+                };
+                if let Some(kept) = &kept {
+                    kept.update(cx, |kept, _| kept.back = back);
                 }
                 // the caller hears the opening before the kept popup's rebuild, as it hears it before a new popup's
                 if let Some(handler) = &handler {
@@ -484,7 +521,7 @@ impl RenderOnce for Button {
                 }
                 let kept = kept
                     .as_ref()
-                    .and_then(|kept| kept.read(cx).0.as_ref().and_then(WeakEntity::upgrade));
+                    .and_then(|kept| kept.read(cx).popup.as_ref().and_then(WeakEntity::upgrade));
                 if let Some(popup) = kept.filter(|_| *open) {
                     reopen(&popup, &build, window, cx);
                 }

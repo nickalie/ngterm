@@ -8,7 +8,8 @@
 #                  metrics (0004); `aria_disabled` and `aria_has_popup`, an element's disabled state and popup for
 #                  assistive technology (E2E coverage Task 6, 0005); no accessibility node under an invisible
 #                  element, and a test window's accessibility a test can turn on (E2E coverage Task 7, 0006);
-#                  platform IME coordinate push recording in tests (0007)
+#                  platform IME coordinate push recording in tests (0007); an accessibility action a test sends to
+#                  its window, as AT-SPI or UIA does (0008)
 #   gpui-pre-wgpu  the renderer's side of external surfaces (dmabufs imported through wgpu-hal Vulkan, acquired from
 #                  the foreign queue family and copied on the GPU into a texture of its own; CPU pixels uploaded by
 #                  damaged rectangles) and the Vulkan device opened with VK_EXT_image_drm_format_modifier and

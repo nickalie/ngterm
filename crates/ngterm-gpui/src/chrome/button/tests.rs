@@ -193,19 +193,29 @@ fn a_kept_menu_opens_again_with_what_it_reads_now(cx: &mut TestAppContext) {
     );
 }
 
-/// A field that holds the keyboard (a terminal) beside a menu button out of the Tab order, whose one item is "pick".
+/// A field that holds the keyboard (a terminal) beside two menu buttons out of the Tab order, a row with a context
+/// menu, and a dialog: the item "dialog" of `other` gives the dialog the keyboard, as the About item does.
 struct ReturnProbe {
     field: FocusHandle,
+    dialog: FocusHandle,
 }
 
 impl Render for ReturnProbe {
     fn render(&mut self, _: &mut Window, _: &mut Context<Self>) -> impl IntoElement {
+        let dialog = self.dialog.clone();
         div()
             .size_full()
             .flex()
             .child(div().id("field").size(px(24.)).track_focus(&self.field))
+            .child(div().id("dialog").size(px(24.)).track_focus(&self.dialog))
             .child(menu_with_pick("menu", "pick"))
-            .child(menu_with_pick("other", "other-pick"))
+            .child(
+                menu_with_pick("other", "other-pick").menu(Anchor::TopLeft, move |menu, _, _| {
+                    let dialog = dialog.clone();
+                    menu.item(pick_item("other-pick"))
+                        .item(pick_item("dialog-pick").on_click(move |_, window, cx| window.focus(&dialog, cx)))
+                }),
+            )
             .child(
                 div()
                     .id("row")
@@ -229,11 +239,13 @@ fn menu_with_pick(id: &'static str, pick: &'static str) -> Button {
         .size(px(24.))
         .hint_in(id, hsla(0., 0., 1., 1.), hsla(0., 0., 0., 1.))
         .debug_selector(move || id.to_owned())
-        .menu(Anchor::TopLeft, move |menu, _, _| {
-            menu.item(gpui_kit::component::menu::PopupMenuItem::element(move |_, _| {
-                div().id(pick).debug_selector(move || pick.to_owned()).child(pick)
-            }))
-        })
+        .menu(Anchor::TopLeft, move |menu, _, _| menu.item(pick_item(pick)))
+}
+
+fn pick_item(pick: &'static str) -> gpui_kit::component::menu::PopupMenuItem {
+    gpui_kit::component::menu::PopupMenuItem::element(move |_, _| {
+        div().id(pick).debug_selector(move || pick.to_owned()).child(pick)
+    })
 }
 
 fn click(cx: &mut gpui_kit::VisualTestContext, selector: &'static str) {
@@ -251,15 +263,24 @@ fn escape(cx: &mut gpui_kit::VisualTestContext) {
 
 /// A window of a `ReturnProbe` whose field holds the keyboard.
 fn return_probe(cx: &mut TestAppContext) -> (gpui_kit::VisualTestContext, FocusHandle) {
+    let (window, field, _) = return_probe_with_dialog(cx);
+    (window, field)
+}
+
+/// A window of a `ReturnProbe` whose field holds the keyboard, and the focus of its dialog.
+fn return_probe_with_dialog(cx: &mut TestAppContext) -> (gpui_kit::VisualTestContext, FocusHandle, FocusHandle) {
     cx.update(gpui_kit::init);
-    let field = cx.update(|cx| cx.focus_handle());
-    let probe_field = field.clone();
-    let window = cx.add_window(move |_, _| ReturnProbe { field: probe_field });
+    let (field, dialog) = cx.update(|cx| (cx.focus_handle(), cx.focus_handle()));
+    let (probe_field, probe_dialog) = (field.clone(), dialog.clone());
+    let window = cx.add_window(move |_, _| ReturnProbe {
+        field: probe_field,
+        dialog: probe_dialog,
+    });
     let mut visual = gpui_kit::VisualTestContext::from_window(window.into(), cx);
     let focus = field.clone();
     visual.update(move |window, cx| window.focus(&focus, cx));
     visual.run_until_parked();
-    (visual, field)
+    (visual, field, dialog)
 }
 
 fn holds_keyboard(cx: &mut gpui_kit::VisualTestContext, field: &FocusHandle) -> bool {
@@ -339,10 +360,7 @@ fn a_menu_opened_by_assistive_technology_gives_the_keyboard_back(cx: &mut TestAp
 fn a_menu_opened_over_a_context_menu_gives_the_keyboard_back_to_the_field(cx: &mut TestAppContext) {
     let (mut window, field) = return_probe(cx);
     let cx = &mut window;
-    let row = cx.debug_bounds("row").expect("row is drawn").center();
-    cx.simulate_mouse_down(row, gpui_kit::MouseButton::Right, gpui_kit::Modifiers::none());
-    cx.simulate_mouse_up(row, gpui_kit::MouseButton::Right, gpui_kit::Modifiers::none());
-    cx.run_until_parked();
+    right_click(cx, "row");
     assert!(cx.debug_bounds("row-pick").is_some(), "the context menu opened");
     assert!(!holds_keyboard(cx, &field), "the context menu took the keyboard");
     click(cx, "menu");
@@ -388,4 +406,75 @@ fn a_menu_open_in_another_window_leaves_this_window_its_keyboard(cx: &mut TestAp
         holds_keyboard(&mut first, &first_field),
         "the first window's field holds the keyboard again"
     );
+}
+
+/// An item that gives the keyboard to something else (the About item's alert) keeps it there when its menu closes.
+#[gpui_kit::test]
+fn an_item_that_moves_the_keyboard_keeps_it_where_it_moved(cx: &mut TestAppContext) {
+    let (mut window, field, dialog) = return_probe_with_dialog(cx);
+    let cx = &mut window;
+    click(cx, "other");
+    click(cx, "dialog-pick");
+    assert!(cx.debug_bounds("dialog-pick").is_none(), "the item closed the menu");
+    assert!(holds_keyboard(cx, &dialog), "the dialog holds the keyboard");
+    assert!(!holds_keyboard(cx, &field));
+}
+
+/// An assistive technology's press opens a second menu over an open one, as it sends no press outside the first;
+/// once the second menu closes, the field holds the keyboard again, not the second trigger.
+#[gpui_kit::test]
+fn a_menu_opened_by_assistive_technology_over_another_gives_the_keyboard_back(cx: &mut TestAppContext) {
+    let (mut window, field) = return_probe(cx);
+    let cx = &mut window;
+    cx.activate_a11y();
+    press(cx, "other");
+    assert!(
+        cx.debug_bounds("other-pick").is_some(),
+        "the first press opened its menu"
+    );
+    press(cx, "menu");
+    assert!(cx.debug_bounds("pick").is_some(), "the second press opened its menu");
+    escape(cx);
+    assert!(cx.debug_bounds("pick").is_none(), "Escape closed the second menu");
+    assert!(holds_keyboard(cx, &field), "the field holds the keyboard again");
+}
+
+fn right_click(cx: &mut gpui_kit::VisualTestContext, selector: &'static str) {
+    let at = cx
+        .debug_bounds(selector)
+        .unwrap_or_else(|| panic!("{selector} is drawn"))
+        .center();
+    cx.simulate_mouse_down(at, gpui_kit::MouseButton::Right, gpui_kit::Modifiers::none());
+    cx.simulate_mouse_up(at, gpui_kit::MouseButton::Right, gpui_kit::Modifiers::none());
+    cx.run_until_parked();
+}
+
+/// A context menu opened while a menu button's menu is open closes that menu; once Escape closes the context menu,
+/// the field that held the keyboard before the first press holds it again, not the closed menu's popup.
+#[gpui_kit::test]
+fn a_context_menu_opened_over_a_menu_gives_the_keyboard_back_to_the_field(cx: &mut TestAppContext) {
+    let (mut window, field) = return_probe(cx);
+    let cx = &mut window;
+    click(cx, "menu");
+    right_click(cx, "row");
+    assert!(cx.debug_bounds("pick").is_none(), "the press closed the menu");
+    assert!(cx.debug_bounds("row-pick").is_some(), "the context menu opened");
+    escape(cx);
+    assert!(cx.debug_bounds("row-pick").is_none(), "Escape closed the context menu");
+    assert!(holds_keyboard(cx, &field), "the field holds the keyboard again");
+}
+
+/// Only a left press opens a menu, so a right or a middle press on a menu button leaves the keyboard where it is.
+#[gpui_kit::test]
+fn a_press_that_opens_no_menu_leaves_the_keyboard(cx: &mut TestAppContext) {
+    let (mut window, field) = return_probe(cx);
+    let cx = &mut window;
+    let at = cx.debug_bounds("menu").expect("menu is drawn").center();
+    for button in [gpui_kit::MouseButton::Right, gpui_kit::MouseButton::Middle] {
+        cx.simulate_mouse_down(at, button, gpui_kit::Modifiers::none());
+        cx.simulate_mouse_up(at, button, gpui_kit::Modifiers::none());
+        cx.run_until_parked();
+        assert!(cx.debug_bounds("pick").is_none(), "{button:?}: no menu opened");
+        assert!(holds_keyboard(cx, &field), "{button:?}: the field holds the keyboard");
+    }
 }
