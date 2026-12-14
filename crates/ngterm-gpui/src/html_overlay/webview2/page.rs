@@ -150,7 +150,8 @@ enum ClickReport {
     Script,
 }
 
-/// How long a click's first report waits for its other one: the macOS web view's focus comes from a poll each 100 ms.
+/// How long a click's first report waits for its other one, and a focus the pump gave the web view waits for its report:
+/// the macOS web view's focus comes from a poll each 100 ms.
 const CLICK_PAIRING: Duration = Duration::from_millis(500);
 
 /// The latest main-frame navigation that went ahead, and the document the web view shows meanwhile.
@@ -333,6 +334,8 @@ pub struct Page {
     /// The report of a click that moved the split's focus, and when it came, while the click's other report has not
     /// come yet.
     unpaired_click: Cell<Option<(ClickReport, Instant)>>,
+    /// When the pump gave the web view the keyboard, until the web view reports it: that report is no click.
+    focus_given: Cell<Option<Instant>>,
     /// The page's script was last told a live sequence's keys (`keys::live_keys`).
     #[cfg(windows)]
     script_keys: Cell<bool>,
@@ -403,6 +406,7 @@ impl Page {
             applied: Cell::new(Placement::default()),
             native_focused: Cell::new(false),
             unpaired_click: Cell::new(None),
+            focus_given: Cell::new(None),
             #[cfg(windows)]
             script_keys: Cell::new(false),
             reload_after_theme: Cell::new(false),
@@ -606,6 +610,7 @@ impl Page {
             native.set_visible(wanted.visible);
         }
         if wanted.focused && !self.native_focused.get() {
+            self.focus_given.set(Some(Instant::now()));
             native.focus();
         } else if !wanted.focused && self.native_focused.get() && wanted.visible {
             native.focus_parent();
@@ -1144,7 +1149,9 @@ impl Page {
         self.report_page();
     }
 
-    /// The web view took or lost the keyboard: a click into the page gives its element the window's keyboard too.
+    /// The web view took or lost the keyboard: a click into the page gives its element the window's keyboard too. The
+    /// report of a focus the pump gave can come after a later focus move, so it only gives the keyboard back to where
+    /// that move put it.
     fn native_focus(&self, focused: bool, cx: &mut App) {
         self.native_focused.set(focused);
         if !focused {
@@ -1153,6 +1160,10 @@ impl Page {
         // a sequence begun outside the page goes on inside it
         #[cfg(windows)]
         self.sync_script_keys();
+        if self.focus_given.take().is_some_and(|at| at.elapsed() < CLICK_PAIRING) {
+            registry::sync_later(self.id);
+            return;
+        }
         self.click_took_focus(ClickReport::Native, cx);
     }
 

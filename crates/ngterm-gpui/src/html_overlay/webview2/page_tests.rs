@@ -598,6 +598,37 @@ fn the_elements_own_focus_in_reports_nothing(cx: &mut TestAppContext) {
     assert_eq!(driven.model.pending(), 0);
 }
 
+/// The web view's report of a focus that the deck gave its element can come after a later focus request (on macOS from
+/// a poll): the request holds, and the web view gives the keyboard back to where the request put it.
+#[gpui_kit::test]
+fn a_late_report_of_the_decks_focus_leaves_a_later_focus_request(cx: &mut TestAppContext) {
+    let mut driven = right_pane_page(&url_overlay());
+    let (element, cx) = mounted(&driven, cx);
+    cx.update(|_, cx| driven.show(cx));
+    cx.run_until_parked();
+    driven.page.sync_native();
+    driven.view.take();
+    focus_element(&element, cx);
+    driven.page.sync_native();
+    assert_eq!(driven.view.take(), [Call::Focus]);
+    left_takes_the_keyboard(&driven, cx);
+    driven.model.drain();
+    driven.page.sync_native();
+    let jobs = registry::jobs_for_the_test();
+    cx.cx.update(|cx| driven.page.report(Report::Focus(true), cx));
+    cx.run_until_parked();
+    driven.model.drain();
+    assert!(!focuses_right(&driven), "the request after the deck's focus holds");
+    let focused = cx.update(|window, cx| element.read(cx).focus().is_focused(window));
+    assert!(!focused, "the element does not take the window's keyboard back");
+    assert!(
+        matches!(jobs.try_recv(), Ok(registry::Job::Sync(id)) if id == driven.page.id()),
+        "the late focus report asks the pump for a sync"
+    );
+    driven.page.sync_native();
+    assert_eq!(driven.view.take(), [Call::FocusParent]);
+}
+
 /// `session.focus pane=left` as the app runs it: the split's focus and the window's keyboard go to the left pane.
 fn left_takes_the_keyboard(driven: &Driven, cx: &mut VisualTestContext) {
     left_takes_the_focus(driven);
