@@ -9,7 +9,7 @@ Rust build reports, and no other key (`assert_version_result` in `agterm_conform
 ```json
 {"app": {"version": "0.1.0", "commit": "abc1234"},
  "installed": {"version": "0.1.0", "commit": "abc1234"},
- "conformance": {"parityLevel": "0.42.3", "capabilities": ["posix-shell", "live-sessions"]}}
+ "conformance": {"parityLevel": "0.45.0", "capabilities": ["posix-shell", "live-sessions"]}}
 ```
 
 - `app.version`: a non-empty string; `app.commit` is optional, and the CLI's `version` prints `version (commit)`.
@@ -23,9 +23,9 @@ Rust build reports, and no other key (`assert_version_result` in `agterm_conform
   `v` (no suffix such as `-beta`).
   A test marked `since(V)` above it skips as `not-yet-at-level`, and `--must-pass` excuses that skip
   (conformance/README.md > Markers).
-  The Rust build claims `0.42.3` (`PARITY_LEVEL` in `ngterm-proto`), raised after the release's feature ports.
+  The Rust build claims `0.45.0` (`PARITY_LEVEL` in `ngterm-proto`), raised after the release's feature ports.
   The catalog independently names the reference release: a mechanical catalog bump does not raise the Rust claim.
-  Tests through v0.42.3 are eligible at this level; capabilities and host requirements still govern execution.
+  Tests through v0.45.0 are eligible at this level; capabilities and host requirements still govern execution.
   A case that `ported_ahead` collects again also runs below its level (conformance/README.md > Markers).
 - `conformance.capabilities`: names from the vocabulary below; a test whose `requires` names one missing skips as
   `unsupported`.
@@ -527,7 +527,8 @@ additions and how each OS does them. Their observable contracts are:
 - Presentation kinds: `page.text` (log pages and text-page actions run on the presenter), `page.links` (a Markdown
   page shown for another machine follows its links) and `link.click`/`link.refused` (a path clicked in an attached
   pane resolved by its origin), each sent only to a viewer that lists it.
-- `ngterm-headless` serves `catalog.subscribe`, `catalog.op` and operation receipts, holds asks, picks and overlay
+- `ngterm-headless` serves `catalog.subscribe`, `catalog.op` and operation receipts (since v0.43 a desktop in Live
+  sessions mode serves them for its windows too), holds asks, picks and overlay
   jobs for the next presenter, keeps a session whose live session is lost as an ended row, runs its scratch as a live
   session of its own and serves page rows. `window.remote.open` opens a remote window onto it; `session.detach`,
   `session.reattach`, `workspace.detach` and `workspace.reattach` hide and show that window's rows on this machine.
@@ -552,6 +553,69 @@ Recorded divergences:
   [Other strings of the build's own](#other-strings-of-the-builds-own). It runs on all three OSes, with one session
   server, no zmx daemons and no systemd scope per pane. A remote window onto an agterm-server takes an `agterm:HOST`
   pin and keeps upstream's words.
+
+## Release behavior at v0.45.0
+
+The claim covers v0.43.0 to v0.45.0; the [parity notes](../../docs/development.md#parity) describe the user-facing
+additions and how each OS does them. Their observable contracts are:
+
+- Sessions: `session move --parent P [--index N]` (`session.companion.move`) moves a companion, or a top-level session
+  with its companions, under another top-level session; `session move --top-level` (`session.companion.promote`) makes
+  a companion top-level. Each window has one root container of top-level sessions: a workspace node with `root: true`
+  and an empty name, addressed as `root`. `session close --terminate` (`session.terminate`), `session undo --target
+  UNDO_ID` (`session.undo`, with `undoID` and `recentID` on the close result), `session paste --stdin`
+  (`session.paste.text`) and `session new --remote HOST` (`session.remote.new`) are new. `session paste` waits for a
+  file copy to another machine and answers why nothing was pasted.
+- `tree` gives `activePanes` (a split session stays active while either pane works), `scratchPaneID`,
+  `scratchPendingMessages`, `followsCompanions`, `catalogViewers`, `surfaces[].remote`, `presenters.viewers` and an
+  ended attach's `attachEnded`; `version` gives `macCatalog` on a desktop in Live sessions mode, and `updates` on a
+  build that updates itself.
+- Remote work: an attached row's terminate, restart, kill (`live.kill.pane` for one pane), restore, convert,
+  duplicate, split and scratch run once on its origin. A desktop in Live sessions mode serves each of its windows as a
+  remote window (`catalog.subscribe`, `catalog.op`, `window remote open HOST --origin-window W`). `live attach` takes
+  `--workspace`, `--workspace-name` and `--create-workspace`. A closed attached row is a `remote` entry of Recent
+  Closed, and `ngterm-headless` keeps its own undo grace and Recent Closed.
+- Presentation kinds: `message` and `mail` (pane mail), `status.clear` and `status.seen`, `presenter.vacant`,
+  `lead.report`, `offer.id`, `ended`, `companions` (followed origin companions), `page.files`, `page.expand` and
+  `link.snapshot` (an open rule's copy of a clicked remote file), each sent only to a viewer that lists it.
+- Leads: a managed attach names the attach whose lead it takes back after a dropped link or a relaunch
+  (`NGTERM_LIVE_MANAGED_RECLAIM`); the lead cover reads "Reconnecting…" for a reattach that claims nothing.
+- Pages: `session overlay files --go N|PATH` (`session.overlay.files`) on a diff page, `session overlay expand
+  on|off|toggle` (`session.overlay.expand`) on a JSON Lines page, Esc closes a viewer page, `session overlay open`
+  refuses a `/dev/fd/N` argument, and plain http goes to an overlay only for a local name or a loopback, private or
+  link-local address.
+- `keymap.conf`'s `open` rules run a command for a clicked file in place of its page (`keymap.list`'s `openers`, the
+  `opener.run` event), also for a file of another host. `paste receive` takes pasted and dropped files and images on
+  the origin. `update check` (`update.check`) asks the updater to check now. The `confirmQuit` setting turns off the
+  quit confirmation.
+
+Recorded divergences:
+
+- The held program (Task 27 of the sync, upstream #1083): only `ngterm-headless` holds a program
+  ([The held program](#the-held-program-upstream-v0441-1083)).
+- A desktop window as a remote window (Tasks 13 and 14, upstream #1018): the refusals name the machine's host name and
+  `this machine`, where upstream names the Mac ([Other strings of the build's own](#other-strings-of-the-builds-own)).
+  The Android and iOS apps have no window picker: their machine list offers a desktop origin's sessions.
+- Pasted and dropped files (Task 22, upstream #1035): each paste opens its own ssh connection, and a pane on a Windows
+  origin gets paths quoted for its shell ([Other strings of the build's own](#other-strings-of-the-builds-own)).
+- The updater (Task 45, upstream #1029): ngterm's own updater in place of Sparkle (`own-updater`, a Rust-only
+  extension).
+- Reopen Last Closed (Task 7, upstream #999) is enabled in a remote window whose server keeps a Recent Closed list,
+  where upstream keeps it local only.
+- A shared Live pane (Task 33, upstream #1122): a second window that shows a pane held by another window attaches it
+  as a mirror with no cover, and a key there takes the lead at the session server.
+- App Nap (Task 49, upstream #1108): macOS only; Linux and Windows have no counterpart (`docs/macos.md`).
+- The agent-status hooks (Tasks 35 to 37): the hook name `ngterm-status`, the hooks file `ngterm-status.json` and the
+  variables `NGTERM_CLAUDE_IGNORE_SHELLS` and `NGTERM_AGY_IGNORE_BACKGROUND`, where upstream names agterm; the
+  PowerShell forms on Windows get a 10 s timeout, where the other forms get upstream's 5 s.
+- The lead cover's titles say "In use from another machine" and "In use on the machine it runs on", where upstream says
+  "another Mac" and "the Mac it runs on".
+- Open gaps: an open page does not follow the pane lead to another viewer, where upstream moves it as a candidate
+  (#1023; open asks and picks follow); the remote opener's file copy runs on the main loop; the Android and iOS apps'
+  End Session detaches a session that the origin attached from a third machine, where the desktop ends it.
+- Upstream bugs with a named reference-only allowance, which the tests keep on this build: `close-split-after-viewer-swap`,
+  `attached-terminate-loses-to-ended`, `undo-close-chord-needs-a-local-pending-close`,
+  `ended-leader-daemon-read-refused` and `reopened-pane-recreates-its-daemon-after-the-close`.
 
 ## Pane messaging identity
 
@@ -634,7 +698,10 @@ contract's `AGTERM_LIVE_*`, then the rest of this build's identity, `NGTERM_*` a
 text, then `show-image.sh`'s Windows form, `show-image.ps1`, which shows the image in a page overlay, then what this
 build does where upstream's v0.39 text names macOS behavior, then the Live `--command` text matching #840's change,
 which upstream's skill still predates, then the Codex wrapper's own-process text, then the viewer's Attach All, New
-Session and End Session, then the loopback page forward, then attached rows coming back after a relaunch):
+Session and End Session, then the loopback page forward, then attached rows coming back after a relaunch, then
+this build's own features that the skill names (`0015` to `0028`), then the v0.42.3 sync's fixes, the shell-neutral
+wrapper, the remote ended panel and the v0.45.0 sync's adaptations (`0029` to `0032`: the desktop's remote windows,
+the own updater, the `ngterm://` scheme, the Linux and Windows chords, open rules under `cmd.exe`, `ngterm.log`)):
 `.claude/skills/agterm-upstream-sync/scripts/sync-resources.sh` rebuilds it as the new upstream tree plus those
 patches on every sync, and `sync-resources.sh --check TAG TAG` with the pinned tag verifies the copy still equals it.
 

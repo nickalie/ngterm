@@ -5,7 +5,6 @@ import pytest
 from agterm_conformance.drivers.base import ElementNotFound
 from agterm_conformance.match import assert_ok, find_session
 from agterm_conformance.plugin import Ctl, launch_options
-from agterm_conformance.ported_ahead import ported_ahead
 
 # no case types a line of a particular shell: they hold in any login shell Live wraps (`live-any-shell`)
 LIVE = pytest.mark.requires(
@@ -84,10 +83,3 @@ def test_a_click_on_the_cover_takes_the_lead_back(live, ui_for):
         live.wait_tree(lambda tree: _lead(tree, sid) == "leader", timeout=15)
         ui.absent(cover)
     assert_ok(live.request("session.close", sid))
-
-
-# -- ported ahead of the level: a click on the cover (below 0.45.0)
-
-test_a_click_on_the_cover_takes_the_lead_back_below_the_level = ported_ahead(
-    test_a_click_on_the_cover_takes_the_lead_back
-)

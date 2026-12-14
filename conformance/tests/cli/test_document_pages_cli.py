@@ -7,7 +7,6 @@ import uuid
 
 import pytest
 from agterm_conformance.match import assert_ok, find_session
-from agterm_conformance.ported_ahead import ported_ahead
 from agterm_conformance.vocabulary import foundation_resolved
 
 pytestmark = pytest.mark.since("0.40.0")
@@ -116,16 +115,6 @@ def test_cli_a_path_only_resembling_a_descriptor_is_sent(cli, ctl):
             assert "process-local file descriptor" not in result.stderr, result.stderr
     finally:
         assert_ok(ctl.request("session.close", sid))
-
-
-# -- ported ahead of the level: the `/dev/fd` refusal below 0.44.0 (ported_ahead)
-
-test_cli_page_sources_refuse_a_shell_descriptor_path_before_connecting_below_the_level = ported_ahead(
-    test_cli_page_sources_refuse_a_shell_descriptor_path_before_connecting
-)
-test_cli_a_path_only_resembling_a_descriptor_is_sent_below_the_level = ported_ahead(
-    test_cli_a_path_only_resembling_a_descriptor_is_sent
-)
 
 
 @pytest.mark.since("0.41.0")

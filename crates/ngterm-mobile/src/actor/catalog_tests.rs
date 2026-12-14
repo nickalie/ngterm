@@ -63,7 +63,7 @@ fn version_answer(versions: Option<CatalogVersions>) -> Script {
     let mut result = json!({
         "app": {"version": "0.2.0"},
         "headless": true,
-        "conformance": {"parityLevel": "0.42.3", "capabilities": []},
+        "conformance": {"parityLevel": "0.45.0", "capabilities": []},
     });
     if let Some(versions) = versions {
         result["versions"] = serde_json::to_value(versions).unwrap();

@@ -12,7 +12,6 @@ import pytest
 from agterm_conformance import llvm_profiles
 from agterm_conformance.match import assert_ok, find_session, session_ids
 from agterm_conformance.plugin import Ctl
-from agterm_conformance.ported_ahead import ported_ahead
 from agterm_conformance.wait import wait_until
 
 # More output than the viewer's terminal and its connection hold at once.
@@ -165,16 +164,3 @@ def test_a_signalled_viewer_gives_its_terminal_back_and_leaves_the_live_session(
         assert find_session(live.tree(), sid)[live.vocabulary.backed_key] is True
     finally:
         assert_ok(live.request("session.close", sid))
-
-
-# -- ported ahead of the level: a viewer's terminal given back below 0.44.0 (ported_ahead)
-
-test_a_viewer_whose_terminal_stops_reading_leaves_by_a_deadline_once_the_live_command_ends_below_the_level = (
-    ported_ahead(test_a_viewer_whose_terminal_stops_reading_leaves_by_a_deadline_once_the_live_command_ends)
-)
-test_the_detach_key_ends_a_viewer_whose_terminal_stops_reading_by_a_deadline_below_the_level = ported_ahead(
-    test_the_detach_key_ends_a_viewer_whose_terminal_stops_reading_by_a_deadline
-)
-test_a_signalled_viewer_gives_its_terminal_back_and_leaves_the_live_session_below_the_level = ported_ahead(
-    test_a_signalled_viewer_gives_its_terminal_back_and_leaves_the_live_session
-)

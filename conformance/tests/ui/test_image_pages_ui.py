@@ -9,7 +9,6 @@ from io import BytesIO
 import pytest
 from agterm_conformance.match import assert_ok, find_session, session_ids
 from agterm_conformance.plugin import Ctl
-from agterm_conformance.ported_ahead import ported_ahead
 from agterm_conformance.remote_origin import ssh_bound_request, wait_hands_over
 from agterm_conformance.wait import WaitTimeout, wait_until
 
@@ -160,14 +159,3 @@ def test_an_image_page_the_origin_shows_shows_its_picture_on_the_viewer(remote_o
         if local is not None:
             remote_viewer.request("session.close", local)
         origin.request("session.close", sid)
-
-
-# -- ported ahead of the level: the page-scheme pictures below 0.45.0 (ported_ahead)
-
-test_an_image_page_shows_its_picture_below_the_level = ported_ahead(test_an_image_page_shows_its_picture)
-test_a_reload_after_the_file_stopped_being_a_picture_fails_and_says_why_below_the_level = ported_ahead(
-    test_a_reload_after_the_file_stopped_being_a_picture_fails_and_says_why
-)
-test_an_image_page_the_origin_shows_shows_its_picture_on_the_viewer_below_the_level = ported_ahead(
-    test_an_image_page_the_origin_shows_shows_its_picture_on_the_viewer
-)

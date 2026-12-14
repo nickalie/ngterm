@@ -9,7 +9,6 @@ relaunch case."""
 import pytest
 from agterm_conformance import clock
 from agterm_conformance.match import assert_ok, session_ids
-from agterm_conformance.ported_ahead import ported_ahead
 from agterm_conformance.wait import DEFAULT_TIMEOUT
 
 
@@ -36,8 +35,3 @@ def test_a_launch_right_after_the_last_window_closes_is_the_running_app(launch):
     assert ctl.instance.process.poll() is None, "the new launch exited after it served"
     assert _open_windows(ctl), "the new launch has no open window"
     ctl.wait_mounted(session_ids(ctl.tree())[0], "left")
-
-
-test_a_launch_right_after_the_last_window_closes_is_the_running_app_below_the_level = ported_ahead(
-    test_a_launch_right_after_the_last_window_closes_is_the_running_app
-)

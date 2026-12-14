@@ -5,7 +5,6 @@ the origin's status does not stand for does not hide the origin's work."""
 import pytest
 from agterm_conformance.match import assert_ok, assert_subset, find_session
 from agterm_conformance.plugin import Ctl
-from agterm_conformance.ported_ahead import ported_ahead
 from agterm_conformance.remote_origin import ssh_bound_request
 
 pytestmark = [
@@ -85,11 +84,3 @@ def test_a_viewer_pane_completing_does_not_hide_the_origins_work(remote_origin, 
     finally:
         assert_ok(remote_viewer.request("session.close", local))
         assert_ok(origin.request("session.close", sid))
-
-
-test_the_viewer_shows_the_origin_pane_still_working_when_the_other_completes_below_the_level = ported_ahead(
-    test_the_viewer_shows_the_origin_pane_still_working_when_the_other_completes
-)
-test_a_viewer_pane_completing_does_not_hide_the_origins_work_below_the_level = ported_ahead(
-    test_a_viewer_pane_completing_does_not_hide_the_origins_work
-)

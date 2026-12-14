@@ -13,7 +13,6 @@ from agterm_conformance.agterm_mac import AgtermWorld
 from agterm_conformance.link_clicks import active, ctrl_click, fill, shot
 from agterm_conformance.match import assert_ok, find_session, sessions
 from agterm_conformance.plugin import Cli
-from agterm_conformance.ported_ahead import ported_ahead
 from agterm_conformance.wait import wait_text, wait_until
 
 pytestmark = [
@@ -317,13 +316,3 @@ def test_ctrl_click_on_an_agterm_session_link_in_an_agterm_pane_selects_the_row_
     ctrl_click(ui)
     viewer.wait_tree(lambda tree: find_session(tree, rows[target["id"]]).get("active") is True)
     shot(ui, "agterm-link-remote")
-
-
-test_ctrl_click_on_an_agterm_session_link_in_an_agterm_pane_selects_the_row_attached_from_it_below_the_level = (
-    ported_ahead(test_ctrl_click_on_an_agterm_session_link_in_an_agterm_pane_selects_the_row_attached_from_it)
-)
-
-
-test_a_page_companion_agterm_opens_later_shows_under_the_row_with_the_badge_of_its_stream_below_the_level = (
-    ported_ahead(test_a_page_companion_agterm_opens_later_shows_under_the_row_with_the_badge_of_its_stream)
-)

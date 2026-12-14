@@ -8,7 +8,6 @@ from io import BytesIO
 
 import pytest
 from agterm_conformance.match import assert_ok, find_session
-from agterm_conformance.ported_ahead import ported_ahead
 from agterm_conformance.wait import WaitTimeout, wait_until
 
 RECORDS = "".join(f'{{"n":{n},"tags":["a","b"],"meta":{{"ok":true}}}}\n' for n in range(1, 31))
@@ -254,16 +253,3 @@ def test_ctrl_click_on_a_json_lines_path_opens_its_text_page(ctl, ui, name):
         _shot(ui, f"clicked-{name}")
     finally:
         ctl.request("session.close", sid)
-
-
-# -- ported ahead of the level: JSON Lines pages below 0.43.0 (ported_ahead)
-
-test_e_over_a_json_lines_page_lays_its_records_out_and_the_control_reads_it_below_the_level = ported_ahead(
-    test_e_over_a_json_lines_page_lays_its_records_out_and_the_control_reads_it
-)
-test_a_theme_change_and_a_reload_keep_the_search_fields_focus_and_caret_below_the_level = ported_ahead(
-    test_a_theme_change_and_a_reload_keep_the_search_fields_focus_and_caret
-)
-test_ctrl_click_on_a_json_lines_path_opens_its_text_page_below_the_level = ported_ahead(
-    test_ctrl_click_on_a_json_lines_path_opens_its_text_page
-)

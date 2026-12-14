@@ -4,7 +4,6 @@ of every pane."""
 
 import pytest
 from agterm_conformance.match import assert_ok, assert_subset, find_session
-from agterm_conformance.ported_ahead import ported_ahead
 from agterm_conformance.wait import wait_until
 
 
@@ -61,9 +60,3 @@ def test_clear_status_ends_the_work_of_every_pane(ctl, ui):
         assert_subset(_row(ctl, sid), {"status": "completed", "statusPane": "right", "activePanes": []})
     finally:
         assert_ok(ctl.request("session.close", sid))
-
-
-test_an_interrupt_in_the_pane_the_row_does_not_show_ends_its_work_below_the_level = ported_ahead(
-    test_an_interrupt_in_the_pane_the_row_does_not_show_ends_its_work
-)
-test_clear_status_ends_the_work_of_every_pane_below_the_level = ported_ahead(test_clear_status_ends_the_work_of_every_pane)

@@ -9,7 +9,6 @@ import time
 
 import pytest
 from agterm_conformance.match import assert_ok, find_session
-from agterm_conformance.ported_ahead import ported_ahead
 from agterm_conformance.wait import wait_until
 from agterm_conformance.x11_bell import BellWatcher, NoRecord
 
@@ -78,8 +77,3 @@ def test_each_refused_edit_item_rings_the_bell(ctl, ui, bells):
     finally:
         ctl.request("session.overlay.close", sid)
         ctl.request("session.close", sid)
-
-
-# -- ported ahead of the level: the refusal's Bell below 0.45.0 (ported_ahead)
-
-test_each_refused_edit_item_rings_the_bell_below_the_level = ported_ahead(test_each_refused_edit_item_rings_the_bell)

@@ -11,7 +11,6 @@ from agterm_conformance.match import (
     sessions,
     workspace_ids,
 )
-from agterm_conformance.ported_ahead import ported_ahead
 from agterm_conformance.wait import wait_until
 
 
@@ -183,11 +182,6 @@ def test_folded_parent_marks_working_companions_most_urgent_first(adapter, ctl, 
         wait_until(lambda: not [element for element in ui.all("companion-marker") if "ui-worker" in element.name])
     finally:
         assert_ok(ctl.request("workspace.delete", wid))
-
-
-test_folded_parent_marks_working_companions_most_urgent_first_below_the_level = ported_ahead(
-    test_folded_parent_marks_working_companions_most_urgent_first
-)
 
 
 @pytest.mark.covers("ui:flagged-view-toggle")

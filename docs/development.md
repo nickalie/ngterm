@@ -273,7 +273,7 @@ release a shipped version pins ([docs/release-signing.md](release-signing.md)).
 
 ## Parity
 
-The build claims upstream v0.42.3 behavior, reported by `version` as `conformance.parityLevel`
+The build claims upstream v0.45.0 behavior, reported by `version` as `conformance.parityLevel`
 ([rust-build.md](../conformance/docs/rust-build.md) defines the claim). What upstream brought from v0.37.0 up to that release,
 and how this build does it where the OS matters:
 
@@ -353,7 +353,7 @@ and how this build does it where the OS matters:
   `overlay50` (a link in an overlay of that size, Ctrl+Shift-click sending one to the browser instead where upstream
   has ⌘⇧-click), and the Ghostty config key `split-divider-color` for the split divider.
 - Pane messages (v0.40): `ngtermctl msg send|read|ack` delivers to stable `SESSION:PANE-ID` addresses or role
-  aliases, or broadcasts with `--all` and optional `--workspace`. Only realized local panes receive mail.
+  aliases, or broadcasts with `--all` and optional `--workspace`. Only local panes receive mail: a realized pane, or a hidden split whose live session runs (v0.45).
   `--as` overrides the pane's complete
   `NGTERM_SESSION_ID`/`NGTERM_PANE_ID` pair. Mail stays with its pane through swaps, is not saved, and is discarded
   when that pane closes or restarts. Reads repeat until acknowledged; `read --ack` consumes one bounded batch,
@@ -513,6 +513,65 @@ and how this build does it where the OS matters:
 - Remote windows (v0.42): a window that shows the sessions of an `ngterm-headless` server
   ([A server without a display](#a-server-without-a-display)), and `ngtermctl server install HOST`, which installs
   that server on a Linux host.
+- Remote session parity (v0.43): on a row attached from another machine, End Session (`session close --terminate`),
+  restart, `live kill` (also one pane with `--pane-id`), restore, Convert to Companion, Duplicate, Split, Close Split
+  and the scratch run once on the origin, never here; a panel over the row says while the origin is asked. A click in
+  an origin scratch goes to the origin, and a `localhost` web link clicked in a program on another machine opens at
+  the local end of an ssh forward, one ssh per forward on every OS (Windows' OpenSSH shares no connections).
+  `ngterm-headless` keeps a session's flag and tint, an undo grace and Recent Closed (`session undo --target UNDO_ID`,
+  `undoID` and `recentID` on the close result); a remote window saves its view state, and its Undo, Open Recent and
+  Reopen Last Closed use the server's list. A row attached here and closed comes back from File ▸ Open Recent ▸
+  Remote Sessions.
+- Remote windows onto a desktop (v0.43): a desktop ngterm in Live sessions mode serves each of its windows as a remote
+  window, on all three OSes (`version`'s `macCatalog`, `catalogViewers` in `tree`). File ▸ Open Remote Window… asks
+  which window when there are several; `ngtermctl window remote open HOST --origin-window W` names one. File ▸ New
+  Remote Session… and `session new --remote HOST` start a session there and attach it into the current workspace. The
+  Android and iOS apps list a desktop's sessions and have no window picker.
+- Leads and presenters (v0.43 to v0.45): each viewer reports the panes it leads, and new and open asks and picks, pages,
+  overlays and status sounds go to the viewer that leads their pane (`tree` `surfaces[].remote`, `presenters.viewers`,
+  the CLI's "viewed by"). When the presenter leaves, the other viewers take its role. An attach after a dropped link, a
+  relaunch or a reopened window takes back the lead it had, if nobody used the pane in the meantime; the cover reads
+  "Reconnecting…" while it waits, and a key, a click or `session lead` takes the lead at once. The Android and iOS apps
+  report their leads and take them back the same way. An open page stays with the viewer that shows it (an open gap:
+  upstream moves it with the lead).
+- Ended sessions (v0.43): a session that its origin ends for good closes its attached row with no message, also after
+  a relaunch. A lost link or an ended pane shows one panel at the bottom of the pane; a click on "Reconnecting…" tries
+  again at once. `tree` reports `attachEnded`. The Android and iOS apps close such a session and show the same panels,
+  with a tap to retry.
+- Top-level sessions (v0.44): sessions can sit in no workspace, above the first workspace row (File ▸ New Top-Level
+  Session, a drop above the first workspace, Move to ▸ Top-Level Sessions). `tree` shows them in a workspace node with
+  `root: true`; `--workspace root` addresses them; the last named workspace can be deleted. The Android and iOS apps
+  list them first, under "Top-level sessions".
+- Followed companions (v0.44): an attached top-level row attaches each companion that its origin adds later under
+  itself (`tree` `followsCompanions`), and remembers the ones it closed or that failed across a relaunch.
+  `ngtermctl live attach` takes `--workspace`, `--workspace-name` and `--create-workspace`.
+- Paste and drop files (v0.44): the paste key, Edit ▸ Paste, `session paste` and a
+  drop insert files and folders as quoted paths, else text, else a clipboard image saved as a PNG file. Into a pane of
+  another machine, the files go to its `ngtermctl paste receive` first. The clipboard's file list is `text/uri-list` on
+  Linux (Wayland and X11), `CF_HDROP` on Windows and the file names pasteboard type on macOS. `session paste --stdin`
+  (v0.45) pastes text from standard input into a pane without the clipboard.
+- Live panes (v0.44 and v0.45): a session restart that its new shell confirms after the 10 s reply still reaches
+  every viewer; the attach client writes a session's last output before it stops; a split hidden after a relaunch
+  keeps its mail while its live session runs, and its pane becomes the primary when the primary exits; a pane that
+  another window holds stays alive when one window closes it, and that window shows it as a mirror.
+- A split session stays active while either pane works (v0.43, `tree` `activePanes`); the Android and iOS apps show it
+  so too. A folded parent's marker takes the color of its most urgent hidden companion.
+- Open rules (v0.44): a `keymap.conf` line `open *.md,*.markdown COMMAND` runs a command for a clicked file in place of
+  its page, with the file in `$AGT_PATH` (`keymap list` prints `openers:`, the `opener.run` event). A file clicked in a
+  pane of another machine is copied here first, kept for an hour. The command runs in the shell custom commands use on
+  each OS.
+- Links (v0.43): with links set to an overlay, plain http opens there only for a local name or a loopback, private or
+  link-local address. Holding the link modifier (Ctrl on Linux and Windows, ⌘ on macOS) over a link shows its target
+  at the pane's bottom left; ghostty.conf's `link-previews` decides which links show it.
+- Pages (v0.44 and v0.45): Esc closes a picture, Markdown, text, log, diff or JSON Lines page, after it closes the
+  file list or the search; web pages keep their Esc. More source file types open as text pages; `session overlay open`
+  refuses a `/dev/fd/N` path; an image page loads its picture through the page scheme, also when it is large.
+- `ngtermctl update check` (v0.43) asks the updater to check now ([Downloads and releases](#downloads-and-releases)).
+- Quit confirmation (v0.45): the quit alert's "Don't ask again" and Settings ▸ General ▸ Confirm before quitting
+  (`confirmQuit`). A theme preview stays out of a setting saved while it shows, and File ▸ Edit Keymap…, Edit Hooks…
+  and Edit ghostty.conf… show a hidden overlay that holds their slot.
+- App Nap (v0.45): on macOS the app stays out of App Nap while its control socket is bound; Linux and Windows have no
+  such throttle ([docs/macos.md](macos.md)).
 - Selecting text stays off the system clipboard ([The selection clipboard](#the-selection-clipboard)).
 - Agent status hooks (v0.45): a Claude Code background shell (`run_in_background`) keeps the session active, as a
   background subagent or workflow does; `NGTERM_CLAUDE_IGNORE_SHELLS=1`, exported in the shell that starts Claude
@@ -1347,7 +1406,11 @@ pick bound to a session (`pick --session`) shows as a sheet over that session, a
 for the next viewer shows when the phone presents the session. A tap on an ended row whose server scratch runs opens
 that scratch. The app draws the checkmark status shape, opens `ngterm://session/<id>` links to sessions of the same
 machine, reports its light or dark appearance to programs that ask for the color scheme, and each key typed there
-clears the session's unseen badge by the origin's Badge reset rule. Its
+clears the session's unseen badge by the origin's Badge reset rule. Since v0.45 (the core `ngterm-mobile`, so the
+iOS app too) it reports the panes it leads, takes a lead back after a lost link, and holds an ask or pick that it
+cannot show yet; a session that its machine ends for good closes with no message; a lost link or an ended pane shows
+a panel at the bottom of the pane, and a tap on it or on a waiting pane's cover tries again at once; top-level
+sessions come first, under "Top-level sessions"; and a split session stays active while either pane works. Its
 design system is `mobile/android/DESIGN.md`.
 
 ```sh

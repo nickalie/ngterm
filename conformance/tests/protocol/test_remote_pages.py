@@ -16,7 +16,6 @@ import pytest
 from agterm_conformance.loopback import serve
 from agterm_conformance.match import assert_absent, assert_error, assert_ok, assert_subset, find_session, session_ids
 from agterm_conformance.plugin import Ctl
-from agterm_conformance.ported_ahead import ported_ahead
 from agterm_conformance.remote_origin import ssh_bound_request
 
 # the loopback machine's sshd is POSIX only
@@ -565,10 +564,3 @@ def test_a_log_page_offered_again_to_a_presenter_keeps_its_following_query_and_w
             origin.wait_tree(lambda tree: _follows(tree, sid))
             page = _replica(viewer, again, {"following": False, "wrap": True})
             assert page["text"]["search"]["query"] == "two", page
-
-
-# -- ported ahead of the level: `session.overlay.expand` below 0.43.0 (ported_ahead)
-
-test_an_origins_json_lines_page_expands_on_the_presenter_and_keeps_it_when_offered_again_below_the_level = ported_ahead(
-    test_an_origins_json_lines_page_expands_on_the_presenter_and_keeps_it_when_offered_again
-)

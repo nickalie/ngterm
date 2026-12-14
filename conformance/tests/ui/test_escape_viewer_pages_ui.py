@@ -11,7 +11,6 @@ from http.server import BaseHTTPRequestHandler
 import pytest
 from agterm_conformance.loopback import serve
 from agterm_conformance.match import assert_ok, find_session
-from agterm_conformance.ported_ahead import ported_ahead
 from agterm_conformance.wait import DEFAULT_TIMEOUT, WaitTimeout, wait_until
 
 # How long a page that keeps Esc has to close before the case holds that it did not.
@@ -417,32 +416,3 @@ def test_esc_on_the_scratch_pane_leaves_the_pane_page_under_it(ctl, ui):
         ctl.wait_tree(lambda tree: not _right_pages(tree, sid))
     finally:
         ctl.request("session.close", sid)
-
-
-# -- ported ahead of the level: Esc on a viewer page below 0.45.0 (ported_ahead)
-
-test_esc_closes_a_viewer_page_below_the_level = ported_ahead(test_esc_closes_a_viewer_page)
-test_esc_on_a_text_page_clears_its_search_before_it_closes_the_page_below_the_level = ported_ahead(
-    test_esc_on_a_text_page_clears_its_search_before_it_closes_the_page
-)
-test_esc_leaves_a_web_page_open_below_the_level = ported_ahead(test_esc_leaves_a_web_page_open)
-test_esc_closes_a_log_diff_or_json_lines_page_and_the_terminal_takes_the_keys_again_below_the_level = ported_ahead(
-    test_esc_closes_a_log_diff_or_json_lines_page_and_the_terminal_takes_the_keys_again
-)
-test_esc_in_the_find_box_clears_it_and_the_next_esc_closes_the_page_below_the_level = ported_ahead(
-    test_esc_in_the_find_box_clears_it_and_the_next_esc_closes_the_page
-)
-test_esc_in_a_diff_pages_file_list_closes_the_list_before_the_page_below_the_level = ported_ahead(
-    test_esc_in_a_diff_pages_file_list_closes_the_list_before_the_page
-)
-test_a_held_esc_clears_the_search_and_leaves_the_page_open_below_the_level = ported_ahead(
-    test_a_held_esc_clears_the_search_and_leaves_the_page_open
-)
-test_esc_leaves_a_url_page_open_below_the_level = ported_ahead(test_esc_leaves_a_url_page_open)
-test_esc_leaves_a_page_companion_open_below_the_level = ported_ahead(test_esc_leaves_a_page_companion_open)
-test_esc_closes_a_pane_page_only_while_its_pane_has_the_focus_below_the_level = ported_ahead(
-    test_esc_closes_a_pane_page_only_while_its_pane_has_the_focus
-)
-test_esc_on_the_scratch_pane_leaves_the_pane_page_under_it_below_the_level = ported_ahead(
-    test_esc_on_the_scratch_pane_leaves_the_pane_page_under_it
-)

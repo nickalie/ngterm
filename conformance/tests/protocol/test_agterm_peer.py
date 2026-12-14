@@ -22,7 +22,6 @@ from agterm_conformance.agterm_mac import LISTING_HEADER, AgtermMac, AgtermWorld
 from agterm_conformance.loopback import serve
 from agterm_conformance.match import assert_ok, find_session, session_ids, sessions
 from agterm_conformance.plugin import Cli, Ctl, launch_options
-from agterm_conformance.ported_ahead import ported_ahead
 from agterm_conformance.remote_origin import ssh_bound_request
 from agterm_conformance.wait import wait_text, wait_until
 
@@ -803,32 +802,3 @@ def test_a_reconnect_takes_back_the_agterm_lead_it_lost_with_its_link(viewer, vc
     finally:
         viewer.request("session.close", local)
         lan.remove_all()
-
-
-test_the_viewers_hello_lists_the_kinds_agterm_added_since_v0_42_3_below_the_level = ported_ahead(
-    test_the_viewers_hello_lists_the_kinds_agterm_added_since_v0_42_3
-)
-test_the_viewer_reports_the_agterm_pane_it_leads_below_the_level = ported_ahead(
-    test_the_viewer_reports_the_agterm_pane_it_leads
-)
-test_a_mirror_asks_for_the_role_again_when_agterm_says_it_is_vacant_below_the_level = ported_ahead(
-    test_a_mirror_asks_for_the_role_again_when_agterm_says_it_is_vacant
-)
-test_an_ended_session_on_agterm_closes_its_row_here_below_the_level = ported_ahead(
-    test_an_ended_session_on_agterm_closes_its_row_here
-)
-test_a_companion_agterm_adds_later_attaches_under_the_row_below_the_level = ported_ahead(
-    test_a_companion_agterm_adds_later_attaches_under_the_row
-)
-test_a_page_companion_agterm_opens_later_attaches_under_the_row_and_loads_below_the_level = ported_ahead(
-    test_a_page_companion_agterm_opens_later_attaches_under_the_row_and_loads
-)
-test_new_remote_session_with_a_command_asks_agterm_to_hold_it_for_this_terminal_below_the_level = ported_ahead(
-    test_new_remote_session_with_a_command_asks_agterm_to_hold_it_for_this_terminal
-)
-test_a_remote_window_onto_an_agterm_mac_app_mirrors_its_window_below_the_level = ported_ahead(
-    test_a_remote_window_onto_an_agterm_mac_app_mirrors_its_window
-)
-test_a_reconnect_takes_back_the_agterm_lead_it_lost_with_its_link_below_the_level = ported_ahead(
-    test_a_reconnect_takes_back_the_agterm_lead_it_lost_with_its_link
-)

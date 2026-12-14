@@ -222,7 +222,7 @@ full error text directly.
 
 The Rust build is held to upstream's contract, its capability branches included: it claims the capabilities listed
 in [docs/rust-build.md](docs/rust-build.md) > Rust target profile, and where a test branches on a capability it
-takes upstream's branch unless that list says otherwise. The Rust claim is v0.42.3
+takes upstream's branch unless that list says otherwise. The Rust claim is v0.45.0
 (docs/rust-build.md > `version` extension), so tests introduced through that release are eligible. The catalog's
 reference release and the implementation claim are independent: updating the catalog alone never unlocks `since`
 tests. Host capability skips remain recorded separately from passing coverage.
@@ -240,7 +240,11 @@ are in rust-build.md > Release behavior at v0.41.1: Live panes also start a bash
 compact sidebar's metrics apply upstream's trims to this build's own row geometry. v0.42's are in rust-build.md > Release behavior at
 v0.42.3: a forwarded click is never sent by the phone apps and answers `notFound` for another OS's absolute path,
 `liveHostStale` is set only on macOS, `server install` runs on any desktop for a Linux host and checks the release's
-signed checksums, and the strings that name agterm-server name `ngterm-headless`.
+signed checksums, and the strings that name agterm-server name `ngterm-headless`. v0.43 to v0.45's are in rust-build.md >
+Release behavior at v0.45.0: only `ngterm-headless` holds a new pane's program, the refusals of a desktop's remote
+window name the machine, not the Mac, each pasted file copy opens its own ssh connection, the updater is this build's
+own, App Nap is macOS only, the agent-status hooks keep this build's names, and an open page does not follow the pane
+lead yet.
 
 ## Rust runner and ratchet
 

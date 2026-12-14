@@ -7,7 +7,6 @@ import os
 import pytest
 from agterm_conformance import clock
 from agterm_conformance.match import assert_ok, session_ids
-from agterm_conformance.ported_ahead import ported_ahead
 from agterm_conformance.wait import DEFAULT_TIMEOUT, wait_until
 
 TITLES = {"rust": "Quit Ngterm?", "swift-macos": "Quit Agterm?"}
@@ -130,14 +129,3 @@ def test_closing_the_last_window_quits_without_asking(quitter, ui_for):
     assert_ok(ctl.request("window.close", window["id"]))
     _ended(instance)
     assert "confirmQuit" not in _settings(instance)
-
-
-test_quit_asks_with_an_unchecked_dont_ask_again_and_cancel_ignores_the_check_below_the_level = ported_ahead(
-    test_quit_asks_with_an_unchecked_dont_ask_again_and_cancel_ignores_the_check
-)
-test_dont_ask_again_with_quit_stores_it_and_the_relaunch_quits_without_asking_below_the_level = ported_ahead(
-    test_dont_ask_again_with_quit_stores_it_and_the_relaunch_quits_without_asking
-)
-test_closing_the_last_window_quits_without_asking_below_the_level = ported_ahead(
-    test_closing_the_last_window_quits_without_asking
-)

@@ -7,7 +7,6 @@ own terminal. The module shares one instance; every test closes the sessions it 
 import pytest
 from agterm_conformance.match import assert_error, assert_ok, find_session
 from agterm_conformance.plugin import Ctl
-from agterm_conformance.ported_ahead import ported_ahead
 from agterm_conformance.remote_origin import ssh_bound_request
 
 # `stty raw -echo` keeps the pty from echoing or translating, and `cat -v` shows what the program read: ESC as `^[`,
@@ -142,23 +141,3 @@ def test_a_headless_origin_refuses_a_text_paste_that_its_viewer_takes(remote_ori
         if local is not None:
             remote_viewer.request("session.close", local)
         origin.request("session.close", sid)
-
-
-# -- ported ahead of the level: `session.paste.text` below 0.45.0 (ported_ahead)
-
-test_a_text_paste_is_framed_only_when_the_program_asked_and_cannot_close_the_frame_below_the_level = ported_ahead(
-    test_a_text_paste_is_framed_only_when_the_program_asked_and_cannot_close_the_frame
-)
-test_a_text_paste_reaches_the_split_and_the_scratch_by_pane_id_below_the_level = ported_ahead(
-    test_a_text_paste_reaches_the_split_and_the_scratch_by_pane_id
-)
-test_a_text_paste_refuses_a_pane_it_cannot_reach_below_the_level = ported_ahead(
-    test_a_text_paste_refuses_a_pane_it_cannot_reach
-)
-test_a_text_paste_refuses_an_unknown_session_below_the_level = ported_ahead(
-    test_a_text_paste_refuses_an_unknown_session
-)
-test_a_text_paste_refuses_a_page_session_below_the_level = ported_ahead(test_a_text_paste_refuses_a_page_session)
-test_a_headless_origin_refuses_a_text_paste_that_its_viewer_takes_below_the_level = ported_ahead(
-    test_a_headless_origin_refuses_a_text_paste_that_its_viewer_takes
-)

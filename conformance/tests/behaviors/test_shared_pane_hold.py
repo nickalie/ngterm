@@ -13,7 +13,6 @@ import pytest
 from agterm_conformance.client import NoResponse
 from agterm_conformance.match import assert_error, assert_ok, find_session
 from agterm_conformance.plugin import Ctl
-from agterm_conformance.ported_ahead import ported_ahead
 from agterm_conformance.wait import wait_frame, wait_until
 
 LIVE_IN_ANY_SHELL = pytest.mark.requires(
@@ -368,32 +367,3 @@ def test_deleting_a_window_leaves_its_shells_to_another_window_that_holds_them(l
     _stay(shared.ctl, shared.daemons.values())
     shared.close_last(holder)
     _end(shared.ctl, shared.daemons.values())
-
-
-test_closing_a_session_leaves_its_shell_to_another_window_that_holds_it_below_the_level = ported_ahead(
-    test_closing_a_session_leaves_its_shell_to_another_window_that_holds_it
-)
-test_a_viewer_stays_connected_until_the_last_window_holding_the_session_closes_it_below_the_level = ported_ahead(
-    test_a_viewer_stays_connected_until_the_last_window_holding_the_session_closes_it
-)
-test_closing_a_split_leaves_its_shell_to_another_window_that_holds_it_below_the_level = ported_ahead(
-    test_closing_a_split_leaves_its_shell_to_another_window_that_holds_it
-)
-test_closing_a_split_keeps_its_mail_for_another_window_that_holds_it_below_the_level = ported_ahead(
-    test_closing_a_split_keeps_its_mail_for_another_window_that_holds_it
-)
-test_each_window_that_holds_a_session_shows_the_same_shells_below_the_level = ported_ahead(
-    test_each_window_that_holds_a_session_shows_the_same_shells
-)
-test_each_window_reads_its_own_split_after_one_window_closes_it_below_the_level = ported_ahead(
-    test_each_window_reads_its_own_split_after_one_window_closes_it
-)
-test_the_other_window_shows_the_shell_after_one_window_closes_the_session_below_the_level = ported_ahead(
-    test_the_other_window_shows_the_shell_after_one_window_closes_the_session
-)
-test_replacing_a_live_scratch_leaves_the_old_one_to_another_window_that_holds_it_below_the_level = ported_ahead(
-    test_replacing_a_live_scratch_leaves_the_old_one_to_another_window_that_holds_it
-)
-test_deleting_a_window_leaves_its_shells_to_another_window_that_holds_them_below_the_level = ported_ahead(
-    test_deleting_a_window_leaves_its_shells_to_another_window_that_holds_them
-)

@@ -7,7 +7,6 @@ import sys
 
 import pytest
 from agterm_conformance.match import assert_ok, find_session
-from agterm_conformance.ported_ahead import ported_ahead
 
 CTRL = 0xFFE3
 LINES = 80
@@ -94,10 +93,3 @@ def test_a_clicked_source_file_opens_as_a_text_page(ctl, ui, name, language):
         ctl.wait_tree(opened)
     finally:
         ctl.request("session.close", sid)
-
-
-# -- ported ahead of the level: the added extensions below 0.45.0 (ported_ahead)
-
-test_a_clicked_source_file_opens_as_a_text_page_below_the_level = ported_ahead(
-    test_a_clicked_source_file_opens_as_a_text_page
-)

@@ -10,7 +10,6 @@ import sys
 import pytest
 from agterm_conformance.match import assert_ok
 from agterm_conformance.plugin import Cli
-from agterm_conformance.ported_ahead import ported_ahead
 from agterm_conformance.x11_transfer import TEXT, ClipboardOwner
 
 pytestmark = pytest.mark.requires("posix-command-line", reason="the pane's POSIX shell shows the pasted text")
@@ -43,10 +42,3 @@ def test_a_stdin_paste_leaves_the_clipboard_to_the_program_that_copied(launch, a
         assert_ok(ctl.request("session.paste", sid))
         ctl.wait_text(sid, re.escape("from-stdincopied-before"))
         assert owner.process.poll() is None, "the app took the clipboard from the program that copied"
-
-
-# -- ported ahead of the level: `session paste --stdin` below 0.45.0 (ported_ahead)
-
-test_a_stdin_paste_leaves_the_clipboard_to_the_program_that_copied_below_the_level = ported_ahead(
-    test_a_stdin_paste_leaves_the_clipboard_to_the_program_that_copied
-)

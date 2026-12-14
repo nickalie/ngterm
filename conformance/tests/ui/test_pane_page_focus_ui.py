@@ -6,7 +6,6 @@ import time
 
 import pytest
 from agterm_conformance.match import assert_ok, find_session
-from agterm_conformance.ported_ahead import ported_ahead
 from agterm_conformance.wait import WaitTimeout
 
 # How long the left pane must keep the split focus after the request; the page's late focus-in comes a frame after
@@ -68,10 +67,3 @@ def test_a_focus_request_right_after_a_click_on_a_pane_page_keeps_the_focus(ctl,
                 ctl.wait_tree(lambda tree: _split_focused(tree, sid), HOLD)
     finally:
         ctl.request("session.close", sid)
-
-
-# -- ported ahead of the level (ported_ahead)
-
-test_a_focus_request_right_after_a_click_on_a_pane_page_keeps_the_focus_below_the_level = ported_ahead(
-    test_a_focus_request_right_after_a_click_on_a_pane_page_keeps_the_focus
-)

@@ -11,7 +11,6 @@ import pytest
 from agterm_conformance.command_line import root_reads_no_ghostty_terminfo
 from agterm_conformance.match import assert_ok
 from agterm_conformance.plugin import Cli
-from agterm_conformance.ported_ahead import ported_ahead
 
 pytestmark = pytest.mark.requires("posix-command-line", reason="the panes run POSIX shells the host installs")
 
@@ -69,10 +68,3 @@ def test_a_multi_line_paste_lands_at_the_shell_prompt_and_runs_only_on_enter(lau
     ctl.wait_text(sid, r"(?m)^SECONDLINE")
     assert ran.read_text().strip() == "first"
     assert_ok(ctl.request("session.close", sid))
-
-
-# -- ported ahead of the level: `session paste --stdin` below 0.45.0 (ported_ahead)
-
-test_a_multi_line_paste_lands_at_the_shell_prompt_and_runs_only_on_enter_below_the_level = ported_ahead(
-    test_a_multi_line_paste_lands_at_the_shell_prompt_and_runs_only_on_enter
-)

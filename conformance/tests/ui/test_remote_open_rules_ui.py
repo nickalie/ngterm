@@ -13,7 +13,6 @@ from pathlib import Path
 import pytest
 from agterm_conformance.match import assert_ok, find_session
 from agterm_conformance.plugin import Ctl, launch_options
-from agterm_conformance.ported_ahead import ported_ahead
 from agterm_conformance.remote_origin import ssh_bound_request
 from agterm_conformance.wait import events_baseline, wait_event, wait_until
 
@@ -296,16 +295,3 @@ def test_a_file_no_rule_takes_opens_its_page_from_the_origin(remote_origin, view
         if local:
             viewer.request("session.close", local)
         origin.request("session.close", sid)
-
-
-# -- ported ahead of the level: open rules on a file from another host below 0.45.0 (ported_ahead)
-
-test_a_ctrl_click_in_an_attached_pane_runs_the_local_rule_on_a_private_copy_below_the_level = ported_ahead(
-    test_a_ctrl_click_in_an_attached_pane_runs_the_local_rule_on_a_private_copy
-)
-test_a_copy_that_fails_shows_its_panel_and_runs_nothing_below_the_level = ported_ahead(
-    test_a_copy_that_fails_shows_its_panel_and_runs_nothing
-)
-test_a_file_no_rule_takes_opens_its_page_from_the_origin_below_the_level = ported_ahead(
-    test_a_file_no_rule_takes_opens_its_page_from_the_origin
-)

@@ -7,7 +7,6 @@ import json
 import pytest
 from agterm_conformance.command_line import read_written
 from agterm_conformance.match import assert_ok, session_ids
-from agterm_conformance.ported_ahead import ported_ahead
 from agterm_conformance.wait import wait_until
 
 COMMITTED = "Alabaster"
@@ -48,10 +47,3 @@ def test_a_setting_saved_mid_preview_keeps_the_committed_theme(launch, ui_for):
     saved = _saved(ctl)
     assert "sidebarDensity" not in saved, saved
     assert saved.get("theme") == COMMITTED, saved
-
-
-# -- ported ahead of the level: the theme preview below 0.45.0 (ported_ahead)
-
-test_a_setting_saved_mid_preview_keeps_the_committed_theme_below_the_level = ported_ahead(
-    test_a_setting_saved_mid_preview_keeps_the_committed_theme
-)

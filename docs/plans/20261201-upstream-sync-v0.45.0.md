@@ -1059,11 +1059,11 @@ gains the ended notice and the reconnect reason.
 
 **Depends on:** every task above. **Size:** M.
 
-- [ ] Raise `PARITY_LEVEL` and its mirrors (`tag-mentions.sh v0.42.3`, class `claim`): `ngterm-proto/src/version.rs`,
+- [x] Raise `PARITY_LEVEL` and its mirrors (`tag-mentions.sh v0.42.3`, class `claim`): `ngterm-proto/src/version.rs`,
   `dispatch.rs`, `ngterm-server/tests/server.rs`, `conformance/agterm_conformance/impls/rust.py`, rust-build.md's
   level and its "Release behavior at v0.45.0" section; the `review`-class test fixtures that name v0.42.3 as the
   current release move where they mean the current release.
-- [ ] Remove `conformance/tests/cli/test_registered_ahead_cli.py` and its remaining ids; add every newly green id to
+- [x] Remove `conformance/tests/cli/test_registered_ahead_cli.py` and its remaining ids; add every newly green id to
   the ratchet (and `rust-passing-windows.txt` where CI shows it).
-- [ ] README.md, docs/development.md (the parity notes, its Android and iOS sections), conformance/README.md and
+- [x] README.md, docs/development.md (the parity notes, its Android and iOS sections), conformance/README.md and
   conformance/docs/rust-build.md describe what changed, with the renamed strings and the deviations above.

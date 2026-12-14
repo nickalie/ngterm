@@ -8,7 +8,6 @@ from agterm_conformance.command_line import read_written
 from agterm_conformance.drivers.base import ElementNotFound
 from agterm_conformance.match import assert_ok, session_ids
 from agterm_conformance.plugin import Ctl, launch_options
-from agterm_conformance.ported_ahead import ported_ahead
 from agterm_conformance.wait import DEFAULT_TIMEOUT, wait_until
 
 STATUSES = ("active", "blocked", "completed")
@@ -577,15 +576,3 @@ def test_confirm_quit_toggle_persists(seeded, ui_for):
         # The module's instance outlives a failed attempt: the toggle goes back on whatever was stored.
         ui.click(ui.find(toggle, role="checkbox", value=0))
     wait_until(lambda: "confirmQuit" not in _settings(seeded))
-
-
-test_confirm_quit_toggle_persists_below_the_level = ported_ahead(test_confirm_quit_toggle_persists)
-
-# -- ported ahead of the level: the update element's toggle and button below 0.43.0 (ported_ahead)
-
-test_the_update_element_toggle_persists_below_the_level = ported_ahead(
-    test_the_update_element_toggle_is_on_by_default_and_persists
-)
-test_the_update_element_off_hides_the_titlebar_button_below_the_level = ported_ahead(
-    test_the_update_element_off_hides_the_titlebar_update_button_across_a_restart
-)

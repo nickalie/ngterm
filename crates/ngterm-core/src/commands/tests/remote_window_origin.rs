@@ -15,7 +15,7 @@ fn desktop_version(live: bool) -> Value {
     json!({"ok": true, "result": {
         "app": {"version": "0.9.0"},
         "macCatalog": {"server": "0.9.0", "protocol": 1, "catalog": 1, "live": live},
-        "conformance": {"parityLevel": "0.42.3", "capabilities": []}
+        "conformance": {"parityLevel": "0.45.0", "capabilities": []}
     }})
 }
 

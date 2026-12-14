@@ -165,14 +165,14 @@ fn server_version() -> Value {
     json!({"ok": true, "result": {
         "app": {"version": "0.9.0"}, "headless": true,
         "versions": {"server": "1.2.3", "protocol": 1, "catalog": 1},
-        "conformance": {"parityLevel": "0.42.3", "capabilities": []}
+        "conformance": {"parityLevel": "0.45.0", "capabilities": []}
     }})
 }
 
 fn app_version() -> Value {
     json!({"ok": true, "result": {
         "app": {"version": "0.9.0"},
-        "conformance": {"parityLevel": "0.42.3", "capabilities": []}
+        "conformance": {"parityLevel": "0.45.0", "capabilities": []}
     }})
 }
 

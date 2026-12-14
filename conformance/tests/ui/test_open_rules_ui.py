@@ -13,7 +13,6 @@ from io import BytesIO
 import pytest
 from agterm_conformance.command_line import CommandLines, read_written
 from agterm_conformance.match import assert_ok, find_session
-from agterm_conformance.ported_ahead import ported_ahead
 from agterm_conformance.wait import events_baseline, wait_event, wait_until
 
 pytestmark = [
@@ -262,19 +261,3 @@ def test_a_click_no_open_rule_takes_keeps_its_usual_route(ctl, ui, keymap, adapt
     finally:
         ctl.request("session.close", sid)
         ctl.request("browser.links", mode=started)
-
-
-# -- ported ahead of the level: open rules below 0.44.0 (ported_ahead)
-
-test_ctrl_click_on_a_detected_file_runs_its_open_rule_below_the_level = ported_ahead(
-    test_ctrl_click_on_a_detected_file_runs_its_open_rule
-)
-test_ctrl_click_on_a_file_url_runs_the_rule_its_extension_takes_in_any_case_below_the_level = ported_ahead(
-    test_ctrl_click_on_a_file_url_runs_the_rule_its_extension_takes_in_any_case
-)
-test_a_failing_open_rule_posts_the_failure_banner_and_its_error_panel_below_the_level = ported_ahead(
-    test_a_failing_open_rule_posts_the_failure_banner_and_its_error_panel
-)
-test_a_click_no_open_rule_takes_keeps_its_usual_route_below_the_level = ported_ahead(
-    test_a_click_no_open_rule_takes_keeps_its_usual_route
-)

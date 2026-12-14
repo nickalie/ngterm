@@ -8,7 +8,6 @@ import time
 
 import pytest
 from agterm_conformance.match import assert_absent, assert_error, assert_ok, find_session
-from agterm_conformance.ported_ahead import ported_ahead
 from agterm_conformance.wait import DEFAULT_TIMEOUT, WaitTimeout
 
 UNKNOWN = "missing"
@@ -378,11 +377,6 @@ def test_a_followed_highlighted_log_keeps_its_search_through_appends(ctl, lines)
         ctl.request("session.close", sid)
 
 
-test_a_followed_highlighted_log_keeps_its_search_through_appends_below_the_level = ported_ahead(
-    test_a_followed_highlighted_log_keeps_its_search_through_appends
-)
-
-
 MANY_MATCHES = 3000
 MANY_MATCHES_SHOWN_WITHIN = 6.0
 
@@ -585,8 +579,6 @@ def test_overlay_files_refusals(ctl):
         assert_error(_once_loaded(ctl, "session.overlay.files", sid, to="1"), "no file 1")
     finally:
         ctl.request("session.close", sid)
-
-
 
 
 def _rebuilding(ctl, sid):
@@ -934,13 +926,3 @@ def test_expand_reaches_a_pane_page_by_its_pane(ctl):
             assert _text(ctl, sid).get("expand") is (True if state == "expanded" else None), mode
     finally:
         ctl.request("session.close", sid)
-
-
-# -- ported ahead of the level: `session.overlay.expand` below 0.43.0 (ported_ahead)
-
-test_expand_answers_the_state_it_left_below_the_level = ported_ahead(test_expand_answers_the_state_it_left)
-test_expand_refusals_below_the_level = ported_ahead(test_expand_refusals)
-test_expand_lives_on_its_page_and_a_rebuild_keeps_it_and_the_search_below_the_level = ported_ahead(
-    test_expand_lives_on_its_page_and_a_rebuild_keeps_it_and_the_search
-)
-test_expand_reaches_a_pane_page_by_its_pane_below_the_level = ported_ahead(test_expand_reaches_a_pane_page_by_its_pane)

@@ -4,7 +4,6 @@ ends only its own work. The module shares one instance; every test builds the se
 
 import pytest
 from agterm_conformance.match import assert_ok, assert_subset, find_session, session_ids
-from agterm_conformance.ported_ahead import ported_ahead
 
 
 def _split(ctl):
@@ -90,17 +89,3 @@ def test_an_idle_from_the_pane_the_row_shows_falls_back_to_the_other_panes_work(
         assert_subset(_row(ctl, sid), {"status": "active", "statusPane": "left", "activePanes": ["left"]})
     finally:
         _close(ctl, sid)
-
-
-test_selecting_the_selected_row_ends_only_the_auto_reset_work_it_shows_below_the_level = ported_ahead(
-    test_selecting_the_selected_row_ends_only_the_auto_reset_work_it_shows
-)
-test_selecting_a_row_ends_its_auto_reset_status_and_keeps_the_other_panes_work_below_the_level = ported_ahead(
-    test_selecting_a_row_ends_its_auto_reset_status_and_keeps_the_other_panes_work
-)
-test_an_idle_from_the_pane_under_the_other_panes_block_ends_only_its_own_work_below_the_level = ported_ahead(
-    test_an_idle_from_the_pane_under_the_other_panes_block_ends_only_its_own_work
-)
-test_an_idle_from_the_pane_the_row_shows_falls_back_to_the_other_panes_work_below_the_level = ported_ahead(
-    test_an_idle_from_the_pane_the_row_shows_falls_back_to_the_other_panes_work
-)
