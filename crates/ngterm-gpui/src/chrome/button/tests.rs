@@ -241,6 +241,29 @@ fn click(cx: &mut gpui_kit::VisualTestContext, selector: &'static str) {
         .debug_bounds(selector)
         .unwrap_or_else(|| panic!("{selector} is drawn"));
     cx.simulate_click(bounds.center(), gpui_kit::Modifiers::none());
+    cx.run_until_parked();
+}
+
+fn escape(cx: &mut gpui_kit::VisualTestContext) {
+    cx.simulate_keystrokes("escape");
+    cx.run_until_parked();
+}
+
+/// A window of a `ReturnProbe` whose field holds the keyboard.
+fn return_probe(cx: &mut TestAppContext) -> (gpui_kit::VisualTestContext, FocusHandle) {
+    cx.update(gpui_kit::init);
+    let field = cx.update(|cx| cx.focus_handle());
+    let probe_field = field.clone();
+    let window = cx.add_window(move |_, _| ReturnProbe { field: probe_field });
+    let mut visual = gpui_kit::VisualTestContext::from_window(window.into(), cx);
+    let focus = field.clone();
+    visual.update(move |window, cx| window.focus(&focus, cx));
+    visual.run_until_parked();
+    (visual, field)
+}
+
+fn holds_keyboard(cx: &mut gpui_kit::VisualTestContext, field: &FocusHandle) -> bool {
+    cx.update(|window, _| field.is_focused(window))
 }
 
 /// A pointer press on a menu button out of the Tab order gives its trigger the keyboard; once an item or a second press
@@ -248,37 +271,28 @@ fn click(cx: &mut gpui_kit::VisualTestContext, selector: &'static str) {
 /// to move it back.
 #[gpui_kit::test]
 fn a_closed_menu_gives_the_keyboard_back_to_what_held_it_before_the_press(cx: &mut TestAppContext) {
-    cx.update(gpui_kit::init);
-    let field = cx.update(|cx| cx.focus_handle());
-    let probe_field = field.clone();
-    let (_view, cx) = cx.add_window_view(move |_, _| ReturnProbe { field: probe_field });
-    let focus = field.clone();
-    cx.update(move |window, cx| window.focus(&focus, cx));
-    cx.run_until_parked();
+    let (mut window, field) = return_probe(cx);
+    let cx = &mut window;
     for round in 0..2 {
         click(cx, "menu");
-        cx.run_until_parked();
         assert!(cx.debug_bounds("pick").is_some(), "round {round}: the menu opened");
         assert!(
-            !cx.update(|window, _| field.is_focused(window)),
+            !holds_keyboard(cx, &field),
             "round {round}: the trigger took the keyboard"
         );
         click(cx, "pick");
-        cx.run_until_parked();
         assert!(cx.debug_bounds("pick").is_none(), "round {round}: the menu closed");
         assert!(
-            cx.update(|window, _| field.is_focused(window)),
+            holds_keyboard(cx, &field),
             "round {round}: the field holds the keyboard again"
         );
     }
     click(cx, "menu");
-    cx.run_until_parked();
     assert!(cx.debug_bounds("pick").is_some(), "the menu opened");
     click(cx, "menu");
-    cx.run_until_parked();
     assert!(cx.debug_bounds("pick").is_none(), "a second press closed the menu");
     assert!(
-        cx.update(|window, _| field.is_focused(window)),
+        holds_keyboard(cx, &field),
         "the field holds the keyboard after the second press"
     );
 }
@@ -287,27 +301,19 @@ fn a_closed_menu_gives_the_keyboard_back_to_what_held_it_before_the_press(cx: &m
 /// second menu closes, the field that held the keyboard before the first press holds it again, not the first menu.
 #[gpui_kit::test]
 fn a_press_on_a_second_menu_keeps_the_keyboard_of_before_the_first(cx: &mut TestAppContext) {
-    cx.update(gpui_kit::init);
-    let field = cx.update(|cx| cx.focus_handle());
-    let probe_field = field.clone();
-    let (_view, cx) = cx.add_window_view(move |_, _| ReturnProbe { field: probe_field });
-    let focus = field.clone();
-    cx.update(move |window, cx| window.focus(&focus, cx));
-    cx.run_until_parked();
+    let (mut window, field) = return_probe(cx);
+    let cx = &mut window;
     for (first, second, pick) in [("menu", "other", "other-pick"), ("other", "menu", "pick")] {
         click(cx, first);
-        cx.run_until_parked();
         click(cx, second);
-        cx.run_until_parked();
         assert!(
             cx.debug_bounds(pick).is_some(),
             "{second}: its menu opened over {first}'s"
         );
-        cx.simulate_keystrokes("escape");
-        cx.run_until_parked();
+        escape(cx);
         assert!(cx.debug_bounds(pick).is_none(), "{second}: Escape closed its menu");
         assert!(
-            cx.update(|window, _| field.is_focused(window)),
+            holds_keyboard(cx, &field),
             "{second}: the field holds the keyboard again"
         );
     }
@@ -317,39 +323,22 @@ fn a_press_on_a_second_menu_keeps_the_keyboard_of_before_the_first(cx: &mut Test
 /// closes the menu, the field that held the keyboard before the press holds it again.
 #[gpui_kit::test]
 fn a_menu_opened_by_assistive_technology_gives_the_keyboard_back(cx: &mut TestAppContext) {
-    cx.update(gpui_kit::init);
-    let field = cx.update(|cx| cx.focus_handle());
-    let probe_field = field.clone();
-    let (_view, cx) = cx.add_window_view(move |_, _| ReturnProbe { field: probe_field });
-    let focus = field.clone();
-    cx.update(move |window, cx| window.focus(&focus, cx));
+    let (mut window, field) = return_probe(cx);
+    let cx = &mut window;
     cx.activate_a11y();
     press(cx, "menu");
     assert!(cx.debug_bounds("pick").is_some(), "the press opened the menu");
     click(cx, "pick");
-    cx.run_until_parked();
     assert!(cx.debug_bounds("pick").is_none(), "the item closed the menu");
-    assert!(
-        cx.update(|window, _| field.is_focused(window)),
-        "the field holds the keyboard again"
-    );
-}
-
-fn holds_keyboard(cx: &mut gpui_kit::VisualTestContext, field: &FocusHandle) -> bool {
-    cx.update(|window, _| field.is_focused(window))
+    assert!(holds_keyboard(cx, &field), "the field holds the keyboard again");
 }
 
 /// A press on a menu button while a context menu holds the keyboard closes the context menu and opens its own; once
 /// that menu closes, the field that held the keyboard before the context menu holds it again.
 #[gpui_kit::test]
 fn a_menu_opened_over_a_context_menu_gives_the_keyboard_back_to_the_field(cx: &mut TestAppContext) {
-    cx.update(gpui_kit::init);
-    let field = cx.update(|cx| cx.focus_handle());
-    let probe_field = field.clone();
-    let (_view, cx) = cx.add_window_view(move |_, _| ReturnProbe { field: probe_field });
-    let focus = field.clone();
-    cx.update(move |window, cx| window.focus(&focus, cx));
-    cx.run_until_parked();
+    let (mut window, field) = return_probe(cx);
+    let cx = &mut window;
     let row = cx.debug_bounds("row").expect("row is drawn").center();
     cx.simulate_mouse_down(row, gpui_kit::MouseButton::Right, gpui_kit::Modifiers::none());
     cx.simulate_mouse_up(row, gpui_kit::MouseButton::Right, gpui_kit::Modifiers::none());
@@ -357,14 +346,12 @@ fn a_menu_opened_over_a_context_menu_gives_the_keyboard_back_to_the_field(cx: &m
     assert!(cx.debug_bounds("row-pick").is_some(), "the context menu opened");
     assert!(!holds_keyboard(cx, &field), "the context menu took the keyboard");
     click(cx, "menu");
-    cx.run_until_parked();
     assert!(
         cx.debug_bounds("row-pick").is_none(),
         "the press closed the context menu"
     );
     assert!(cx.debug_bounds("pick").is_some(), "the press opened the menu");
-    cx.simulate_keystrokes("escape");
-    cx.run_until_parked();
+    escape(cx);
     assert!(cx.debug_bounds("pick").is_none(), "Escape closed the menu");
     assert!(holds_keyboard(cx, &field), "the field holds the keyboard again");
 }
@@ -373,27 +360,13 @@ fn a_menu_opened_over_a_context_menu_gives_the_keyboard_back_to_the_field(cx: &m
 /// a menu of another window closes, and each window's field holds its keyboard again.
 #[gpui_kit::test]
 fn a_menu_open_in_another_window_leaves_this_window_its_keyboard(cx: &mut TestAppContext) {
-    cx.update(gpui_kit::init);
-    let open_window = |cx: &mut TestAppContext| {
-        let field = cx.update(|cx| cx.focus_handle());
-        let probe_field = field.clone();
-        let window = cx.add_window(move |_, _| ReturnProbe { field: probe_field });
-        let mut visual = gpui_kit::VisualTestContext::from_window(window.into(), cx);
-        let focus = field.clone();
-        visual.update(move |window, cx| window.focus(&focus, cx));
-        visual.run_until_parked();
-        (visual, field)
-    };
-    let (mut first, first_field) = open_window(cx);
-    let (mut second, second_field) = open_window(cx);
+    let (mut first, first_field) = return_probe(cx);
+    let (mut second, second_field) = return_probe(cx);
     click(&mut first, "menu");
-    first.run_until_parked();
     assert!(first.debug_bounds("pick").is_some(), "the first window's menu opened");
     click(&mut second, "menu");
-    second.run_until_parked();
     assert!(second.debug_bounds("pick").is_some(), "the second window's menu opened");
-    second.simulate_keystrokes("escape");
-    second.run_until_parked();
+    escape(&mut second);
     assert!(
         second.debug_bounds("pick").is_none(),
         "Escape closed the second window's menu"
@@ -406,8 +379,7 @@ fn a_menu_open_in_another_window_leaves_this_window_its_keyboard(cx: &mut TestAp
         first.debug_bounds("pick").is_some(),
         "the first window's menu is still open"
     );
-    first.simulate_keystrokes("escape");
-    first.run_until_parked();
+    escape(&mut first);
     assert!(
         first.debug_bounds("pick").is_none(),
         "Escape closed the first window's menu"

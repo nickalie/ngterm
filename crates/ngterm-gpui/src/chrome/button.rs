@@ -310,20 +310,14 @@ fn menu_button(button: Stateful<Div>, open: bool, press: Option<FocusHandle>, re
             MENU_PRESSES.iter().fold(button, |button, &action| {
                 let focus = focus.clone();
                 button.on_a11y_action(action, move |_, window, cx| {
-                    assistive_press(&focus, returns, window, cx);
+                    if returns {
+                        remember_keyboard(&focus, window, cx);
+                    }
+                    window.focus(&focus, cx);
+                    window.dispatch_action(Box::new(gpui_kit::base::actions::Confirm { secondary: false }), cx);
                 })
             })
         })
-}
-
-/// Assistive technology's press on a menu's `trigger`: the trigger takes the keyboard, recorded first if it `returns`
-/// it, then Confirm opens or closes the menu.
-fn assistive_press(trigger: &FocusHandle, returns: bool, window: &mut Window, cx: &mut App) {
-    if returns {
-        remember_keyboard(trigger, window, cx);
-    }
-    window.focus(trigger, cx);
-    window.dispatch_action(Box::new(gpui_kit::base::actions::Confirm { secondary: false }), cx);
 }
 
 /// What the menu buttons of one window know of the keyboard: where it was before a press gave it to a trigger out of
