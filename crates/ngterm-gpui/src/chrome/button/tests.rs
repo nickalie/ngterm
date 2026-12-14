@@ -209,13 +209,11 @@ impl Render for ReturnProbe {
             .child(div().id("field").size(px(24.)).track_focus(&self.field))
             .child(div().id("dialog").size(px(24.)).track_focus(&self.dialog))
             .child(menu_with_pick("menu", "pick"))
-            .child(
-                menu_with_pick("other", "other-pick").menu(Anchor::TopLeft, move |menu, _, _| {
-                    let dialog = dialog.clone();
-                    menu.item(pick_item("other-pick"))
-                        .item(pick_item("dialog-pick").on_click(move |_, window, cx| window.focus(&dialog, cx)))
-                }),
-            )
+            .child(menu_without_items("other").menu(Anchor::TopLeft, move |menu, _, _| {
+                let dialog = dialog.clone();
+                menu.item(pick_item("other-pick"))
+                    .item(pick_item("dialog-pick").on_click(move |_, window, cx| window.focus(&dialog, cx)))
+            }))
             .child(
                 div()
                     .id("row")
@@ -233,13 +231,17 @@ impl Render for ReturnProbe {
     }
 }
 
-/// A menu button out of the Tab order, drawn as `id`, whose one item is drawn as `pick`.
-fn menu_with_pick(id: &'static str, pick: &'static str) -> Button {
+/// A button drawn as `id`, without its menu yet.
+fn menu_without_items(id: &'static str) -> Button {
     Button::new(id)
         .size(px(24.))
         .hint_in(id, hsla(0., 0., 1., 1.), hsla(0., 0., 0., 1.))
         .debug_selector(move || id.to_owned())
-        .menu(Anchor::TopLeft, move |menu, _, _| menu.item(pick_item(pick)))
+}
+
+/// A menu button out of the Tab order, drawn as `id`, whose one item is drawn as `pick`.
+fn menu_with_pick(id: &'static str, pick: &'static str) -> Button {
+    menu_without_items(id).menu(Anchor::TopLeft, move |menu, _, _| menu.item(pick_item(pick)))
 }
 
 fn pick_item(pick: &'static str) -> gpui_kit::component::menu::PopupMenuItem {
@@ -461,6 +463,27 @@ fn a_context_menu_opened_over_a_menu_gives_the_keyboard_back_to_the_field(cx: &m
     assert!(cx.debug_bounds("row-pick").is_some(), "the context menu opened");
     escape(cx);
     assert!(cx.debug_bounds("row-pick").is_none(), "Escape closed the context menu");
+    assert!(holds_keyboard(cx, &field), "the field holds the keyboard again");
+}
+
+/// The same menu opened again over a context menu that the first opening was under: the context menu gives the
+/// keyboard back to that first opening's closed popup as it closes, and the field holds the keyboard once the second
+/// opening closes.
+#[gpui_kit::test]
+fn a_menu_opened_again_over_a_context_menu_gives_the_keyboard_back_to_the_field(cx: &mut TestAppContext) {
+    let (mut window, field) = return_probe(cx);
+    let cx = &mut window;
+    click(cx, "menu");
+    right_click(cx, "row");
+    assert!(cx.debug_bounds("row-pick").is_some(), "the context menu opened");
+    click(cx, "menu");
+    assert!(
+        cx.debug_bounds("row-pick").is_none(),
+        "the press closed the context menu"
+    );
+    assert!(cx.debug_bounds("pick").is_some(), "the press opened the menu again");
+    escape(cx);
+    assert!(cx.debug_bounds("pick").is_none(), "Escape closed the menu");
     assert!(holds_keyboard(cx, &field), "the field holds the keyboard again");
 }
 

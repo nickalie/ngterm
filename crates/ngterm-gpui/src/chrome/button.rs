@@ -354,8 +354,16 @@ fn remember_keyboard(trigger: &FocusHandle, window: &Window, cx: &mut App) {
     }
 }
 
-fn menu_opened(trigger: &FocusHandle, window: &Window, cx: &mut App) {
+/// The menu of `trigger` opened. `closed` is its last popup's focus and the holder that takes the keyboard from it: a
+/// context menu gives the keyboard back to that popup, and this opening replaces the popup, so the record takes the
+/// holder.
+fn menu_opened(trigger: &FocusHandle, closed: Option<(FocusHandle, FocusHandle)>, window: &Window, cx: &mut App) {
     let keyboard = menu_keyboard(window, cx);
+    if let Some((popup, back)) = closed
+        && keyboard.before.as_ref() == Some(&popup)
+    {
+        keyboard.before = Some(back);
+    }
     if !keyboard.open.iter().any(|open| open == trigger) {
         keyboard.open.push(trigger.downgrade());
     }
@@ -506,7 +514,11 @@ impl RenderOnce for Button {
             .on_open_change(move |open, window, cx| {
                 let back = match &focus {
                     Some(trigger) if *open => {
-                        menu_opened(trigger, window, cx);
+                        let closed = kept.as_ref().and_then(|kept| {
+                            let kept = kept.read(cx);
+                            kept.focus.clone().zip(kept.back.clone())
+                        });
+                        menu_opened(trigger, closed, window, cx);
                         None
                     }
                     Some(trigger) => menu_closed(trigger, !in_tab_order, window, cx),
