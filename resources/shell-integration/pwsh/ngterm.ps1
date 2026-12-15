@@ -11,7 +11,8 @@
 #   shows its bare PS> in place of the prompt it stopped) is drawn again with its marks before PSReadLine reads, with
 #   the text the wrapped prompt last returned to the shell (PowerShell's own before that, or for text that is only
 #   white space), so a prompt whose text shows the status shows the last prompt's form, and the D mark the status of
-#   the command before it; not in a remote session, whose prompt the shell shows;
+#   the command before it, once PowerShell's Ctrl+C thread ended, as it flushes the console's input after the stop;
+#   not in a remote session, whose prompt the shell shows;
 # - OSC 7 with the working directory, in Ghostty's kitty-shell-cwd form; a Windows path is written with `/` after a
 #   leading one (`/C:/Users/me`), any other path as it is; control characters are left out of the host and the path,
 #   as Ghostty's integrations do (#14859), so a directory's name cannot end the report and start a sequence of its own;
@@ -37,6 +38,22 @@ $global:__NgtermIntegration = & {
     $prompt = Microsoft.PowerShell.Management\Get-Item -LiteralPath Function:\prompt -ErrorAction Ignore
     $readLine = Microsoft.PowerShell.Management\Get-Item -LiteralPath Function:\PSConsoleHostReadLine `
         -ErrorAction Ignore
+    # the console host and its field that holds the thread a Ctrl+C runs on, $null under another host
+    $consoleHost = $null
+    $breakField = $null
+    foreach ($assembly in [System.AppDomain]::CurrentDomain.GetAssemblies()) {
+        if ($assembly.GetName().Name -ne 'Microsoft.PowerShell.ConsoleHost') { continue }
+        $type = $assembly.GetType('Microsoft.PowerShell.ConsoleHost')
+        if (-not $type) { continue }
+        $instance = $type.GetProperty('SingletonInstance', [System.Reflection.BindingFlags]'NonPublic, Static')
+        if ($instance) { $consoleHost = $instance.GetValue($null) }
+        foreach ($name in '_breakHandlerThread', 'breakHandlerThread') {
+            if (-not $breakField) {
+                $breakField = $type.GetField($name, [System.Reflection.BindingFlags]'NonPublic, Instance')
+            }
+        }
+    }
+    if (-not $consoleHost) { $breakField = $null }
     @{
         # the prompt and the line reader this script wraps
         Prompt   = if ($prompt) { $prompt.ScriptBlock } else { $null }
@@ -51,6 +68,17 @@ $global:__NgtermIntegration = & {
         # the text the wrapped prompt last returned when the shell ran it, which a redraw shows: running it again could
         # hang where a Ctrl+C no longer stops it, so a status the stopped prompt read shows only in the D mark
         Text     = $null
+        ConsoleHost = $consoleHost
+        BreakField = $breakField
+        # waits for the thread a Ctrl+C runs on to end: once it stopped a prompt it flushes Windows' console input,
+        # so keys typed at a redraw before that are lost; PowerShell itself waits so only after a command
+        AwaitBreak = {
+            $state = $global:__NgtermIntegration
+            if ($state.BreakField) {
+                $thread = $state.BreakField.GetValue($state.ConsoleHost)
+                if ($thread) { $thread.Join() }
+            }
+        }
         # whether the codex function's program failed, which its caller's $? cannot show
         CodexFailed = $false
         Title    = $features -contains 'title'
@@ -156,6 +184,7 @@ if ($global:__NgtermIntegration.ReadLine) {
         if ($state.Pending -and -not $remote) {
             # a prompt that draws itself (Write-Host) and returns only a space shows PowerShell's own text instead
             $text = if ($state.Prompt -and "$($state.Text)".Trim()) { $state.Text } else { & $state.DefaultText }
+            & $state.AwaitBreak
             # the bare prompt's line cleared first
             [System.Console]::Write("`r$esc[K")
             & $state.Begin $state.Status (& $state.ExitCode)

@@ -649,6 +649,75 @@ fn a_ctrl_c_during_the_prompt_leaves_the_integrated_prompt() -> TestResult {
     Ok(())
 }
 
+/// PowerShell stops a prompt from the thread a Ctrl+C runs on, and on Windows that thread then flushes the console's
+/// input: the redraw marks where the input starts only once the thread ended, so a line typed at it is not thrown
+/// away. The prompt's cmdlet holds the thread between the stop and the flush: its stop gives the console host's lock,
+/// which the thread takes there, to a thread of its own, which keeps it a while and writes a file before it gives it
+/// back.
+#[test]
+fn a_redraw_after_a_ctrl_c_marks_its_input_once_powershells_ctrl_c_thread_ended() -> TestResult {
+    let Some(shell) = pwsh()? else {
+        eprintln!("SKIPPED: no pwsh on PATH");
+        return Ok(());
+    };
+    let dir = tempfile::tempdir()?;
+    let resources = staged_resources(dir.path())?;
+    let environment = session_environment(dir.path(), &resources)?;
+    let stopped = dir.path().join("stopped");
+    let slow_stop = "Microsoft.PowerShell.Utility\\Add-Type -TypeDefinition 'using System.Management.Automation; \
+                     using System.Threading; [Cmdlet(VerbsLifecycle.Wait, nameof(SlowStop))] public sealed class \
+                     SlowStop : PSCmdlet { readonly ManualResetEventSlim stopping = new ManualResetEventSlim(); \
+                     [Parameter(Mandatory = true)] public string Path { get; set; } \
+                     [Parameter(Mandatory = true)] public object Lock { get; set; } \
+                     protected override void ProcessRecord() { stopping.Wait(); } \
+                     protected override void StopProcessing() { var held = new ManualResetEventSlim(); \
+                     new Thread(() => { lock (Lock) { held.Set(); Thread.Sleep(3000); \
+                     System.IO.File.WriteAllText(Path, string.Empty); } }).Start(); held.Wait(); stopping.Set(); } }' \
+                     -PassThru | Microsoft.PowerShell.Utility\\Select-Object -First 1 | \
+                     Microsoft.PowerShell.Core\\ForEach-Object { Microsoft.PowerShell.Core\\Import-Module -Assembly \
+                     $_.Assembly } ; $global:hostLock = foreach ($assembly in \
+                     [System.AppDomain]::CurrentDomain.GetAssemblies()) { if ($assembly.GetName().Name -eq \
+                     'Microsoft.PowerShell.ConsoleHost') { $type = $assembly.GetType('Microsoft.PowerShell.ConsoleHost') \
+                     ; $type.GetField('hostGlobalLock', [System.Reflection.BindingFlags]'NonPublic, Instance').GetValue( \
+                     $type.GetProperty('SingletonInstance', [System.Reflection.BindingFlags]'NonPublic, Static').GetValue( \
+                     $null)) } }";
+    let held_prompt = format!(
+        "$global:hold = $true ; function global:prompt {{ if ($global:hold) {{ [System.Console]::Write('<held>') ; \
+         Wait-SlowStop -Path {} -Lock $global:hostLock }} ; 'ok> ' }}",
+        powershell_quoted(&stopped.display().to_string())
+    );
+    let mut argv = vec![shell.clone()];
+    argv.extend(LoginShell::Pwsh.script_flags().iter().map(|flag| (*flag).to_owned()));
+    argv.push(format!(
+        "{slow_stop} ; {held_prompt} ; {}",
+        shell_integration::PWSH_LOAD
+    ));
+    let (pane, creator) = Pane::spawn(config(
+        "pwsh-prompt-slow-stop",
+        dir.path(),
+        session(argv, &environment, dir.path()),
+    ))?;
+    let mut client = Client::new(creator);
+    let held = expect_raw_after(&mut client, b"\x1b]133;A\x07<held>", 0);
+    pane.write(b"\x03")?;
+    let default = expect_raw_after(&mut client, b"\x1b]133;A\x07PS ", held);
+    let input = expect_raw_after(&mut client, INPUT_MARK, default);
+    assert!(
+        stopped.exists(),
+        "the redraw marked its input while the Ctrl+C thread still ran: {:?}",
+        String::from_utf8_lossy(&client.output)
+    );
+    type_from(
+        &pane,
+        &mut client,
+        input,
+        &format!("$global:hold = $false ; {}", exit_three()),
+    )?;
+    expect_raw_after(&mut client, b"\x1b]133;D;3\x07", input);
+    pane.kill(true)?;
+    Ok(())
+}
+
 /// A prompt that draws itself (`Write-Host`) and returns only a space, so the shell adds no `PS>` of its own, is drawn
 /// again after a Ctrl+C stopped it with PowerShell's own text: the space alone would leave no prompt to see.
 #[test]
