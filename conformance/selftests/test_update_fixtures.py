@@ -17,6 +17,7 @@ import urllib.error
 import urllib.request
 import zipfile
 from dataclasses import dataclass
+from functools import partial
 from http.client import IncompleteRead
 from pathlib import Path
 
@@ -255,30 +256,14 @@ def test_a_stop_ends_the_app_that_the_helper_opens_after_it(update, sleeper, mon
     assert sleeper[1].poll() is None, "a program outside the install was ended"
 
 
-def test_a_stop_kills_a_helper_that_does_not_end_and_reports_it(update, sleeper, monkeypatch) -> None:
+def test_a_stop_ends_a_helper_that_runs_too_long_and_reports_it(update, sleeper, monkeypatch) -> None:
     adapter = RustAdapter(sleeper[0])
-    monkeypatch.setattr(adapter, "installer_timeout", 0)
+    monkeypatch.setattr(adapter, "wait_for_installer", partial(adapter.wait_for_installer, timeout=0))
 
     assert f"the update helper [{update.helper.pid}] still ran" in adapter.stop_helpers(update.instance)
 
-    assert update.helper.wait(10) == -signal.SIGKILL
-    assert sleeper[1].poll() is None, "a program outside the install was ended"
-
-
-def test_a_stop_ends_an_app_that_a_late_helper_opened(update, sleeper, monkeypatch) -> None:
-    adapter = RustAdapter(sleeper[0])
-    program = update.instance.process.args[0]
-
-    def late(instance, timeout):
-        update.gate.touch()
-        wait_until(lambda: adopted_process.running(program) == [update.helper.pid])
-        return "late"
-
-    monkeypatch.setattr(adapter, "wait_for_installer", late)
-
-    assert adapter.stop_helpers(update.instance) == "late"
-
     assert update.helper.wait(10) == -signal.SIGTERM
+    assert sleeper[1].poll() is None, "a program outside the install was ended"
 
 
 def test_the_reopened_app_is_adopted_from_the_install_the_helper_replaced(update, sleeper, monkeypatch) -> None:

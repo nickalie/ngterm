@@ -461,8 +461,7 @@ that could reach it:
   bundle copy, by exact pid, re-checking ownership before each signal.
   After Install Update, the harness also ends the app that the update helper opened again. It finds that app by the
   path of its program, which is in the instance's own root, and holds it by a pidfd (on Windows by its creation time).
-  On Linux, a stop also kills an update helper that runs too long, and reports it. The helper has the path of the
-  install in that root as an argument, and the harness holds it by a pidfd too.
+  On Linux, the helper becomes that app, so a stop ends a helper that runs too long in the same way, and reports it.
 - SIGTERM is the Rust build's quit, but it ends the reference without `applicationWillTerminate` and the save that
   only that quit makes. `launch.relaunch(ctl, user_quit=True)` quits the reference as ⌘Q does: a quit Apple event to
   its pid (`NSRunningApplication.terminate` through `osascript`), then SIGTERM, reported, when it does not end.

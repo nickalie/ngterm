@@ -9,7 +9,6 @@ from __future__ import annotations
 import json
 import os
 import shutil
-import subprocess
 import sys
 import threading
 from collections.abc import Mapping, Sequence
@@ -91,7 +90,6 @@ class RustAdapter(Adapter):
     needs_runtime_dir = sys.platform.startswith("linux")
     # crates/ngterm-gpui/src/system_window.rs
     quit_window_class = "ngterm-system-window"
-    installer_timeout = INSTALLER_TIMEOUT
 
     def __init__(self, bin: Path | None, ctl: Path | None = None) -> None:
         super().__init__(bin, ctl)
@@ -198,10 +196,7 @@ class RustAdapter(Adapter):
         release_fixture.lay_out(_stage_of(Path(self.bin)), release_root(root))
 
     def stop_helpers(self, instance: Instance) -> str | None:
-        problems = [self.wait_for_installer(instance, self.installer_timeout)]
-        if problems[0] is not None:
-            problems.append(_kill_installers(release_root(instance.root)))
-        problems.append(_stop_reopened(instance))
+        problems = [self.wait_for_installer(instance), *_end_installer(instance)]
         return "; ".join(filter(None, problems)) or None
 
     def wait_for_installer(self, instance: Instance, timeout: float = INSTALLER_TIMEOUT) -> str | None:
@@ -261,39 +256,21 @@ def _installers(root: Path) -> list[int]:
     return sorted(owners)
 
 
-def _kill_installers(root: Path) -> str | None:
-    """Kills the update helper of the install at `root`, and then a program that it left, such as `mv`. Each has that
-    path, which is in the instance's own root, as an argument. On Windows the instance's job ends them."""
-    if not sys.platform.startswith("linux"):
-        return None
-    while pids := adopted_process.given(os.path.realpath(root)):
-        for pid in pids:
-            try:
-                process = adopted_process.AdoptedProcess(pid, root)
-            except ProcessLookupError:
-                continue
-            process.kill()
-            try:
-                process.wait(base.STOP_TIMEOUT)
-            except subprocess.TimeoutExpired:
-                return f"the update helper {pid} outlived SIGKILL"
-    return None
-
-
-def _stop_reopened(instance: Instance) -> str | None:
-    """Ends the app that the update helper opened again and no `adopt` took. Only a program in the release install of
-    this instance can match. On Windows the instance's job ends it."""
-    program = Path(instance.process.args[0])
-    if not sys.platform.startswith("linux") or not program.is_relative_to(release_root(instance.root)):
-        return None
+def _end_installer(instance: Instance) -> list[str | None]:
+    """Ends the update helper that still runs, or the app that it opened again and no `adopt` took. The two are one
+    process: `exec` keeps the pid, and the path of the program, in the instance's own root, is an argument of both. On
+    Windows the instance's job ends them."""
+    program = Path(os.path.realpath(instance.process.args[0]))
+    if not sys.platform.startswith("linux") or not program.is_relative_to(os.path.realpath(release_root(instance.root))):
+        return []
     problems = []
-    for pid in adopted_process.running(program):
+    for pid in adopted_process.given(program):
         try:
             process = adopted_process.AdoptedProcess(pid, program)
         except ProcessLookupError:
             continue
         problems.append(base._terminate_app(replace(instance, process=process)))
-    return "; ".join(filter(None, problems)) or None
+    return problems
 
 
 def _live_owner(stage: Path) -> int | None:
