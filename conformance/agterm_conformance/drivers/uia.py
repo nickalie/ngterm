@@ -622,6 +622,9 @@ class UiaDriver(Driver):
     def _pointer_move(self, x: float, y: float) -> None:
         self._send([move_input(x, y, self._desk())])
 
+    def _multi_click_interval(self) -> float:
+        return self.user32.GetDoubleClickTime() / 1000
+
     def _pointer_button(self, button: str, down: bool) -> None:
         self._send([button_input(button, down)])
 

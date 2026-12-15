@@ -135,52 +135,71 @@ class FakeTime:
         self.now += seconds
 
 
+def _waits_out(since_press):
+    from agterm_conformance.drivers import atspi, base
+    return [pytest.approx(atspi.MULTI_CLICK_INTERVAL + base.MULTI_CLICK_MARGIN - since_press)]
+
+
 def test_a_click_right_after_the_last_tests_press_waits_out_the_multi_click_interval(monkeypatch):
-    from agterm_conformance.drivers import atspi
+    from agterm_conformance.drivers import base
     clock = FakeTime()
-    monkeypatch.setattr(atspi, 'time', clock)
-    display = object()
-    earlier, _ = input_driver(display)
+    monkeypatch.setattr(base, 'time', clock)
+    earlier, _ = input_driver()
     earlier._pointer_move = lambda x, y: None
     earlier._point = lambda target, offset: (5, 5)
     earlier.pid = 1
     earlier.mouse_click('row')
     clock.now += 0.1
-    later, events = input_driver(display)
+    later, events = input_driver()
     later._pointer_move = lambda x, y: None
     later._point = lambda target, offset: (5, 5)
     later.pid = 1
     later.mouse_click('row')
-    assert clock.slept[-1] == pytest.approx(atspi.MULTI_CLICK_INTERVAL - 0.1)
+    assert clock.slept == _waits_out(0.1)
     assert [args for args, _ in events] == [(4, 1), (5, 1)]
 
 
-@pytest.mark.parametrize('gap', ['past-the-interval', 'other-display'])
-def test_a_click_with_no_recent_press_on_its_display_does_not_wait(monkeypatch, gap):
-    from agterm_conformance.drivers import atspi
+@pytest.mark.parametrize('gap', ['past-the-interval', 'other-app'])
+def test_a_click_with_no_recent_press_in_its_app_does_not_wait(monkeypatch, gap):
+    from agterm_conformance.drivers import base
     clock = FakeTime()
-    monkeypatch.setattr(atspi, 'time', clock)
-    display = object()
-    earlier, _ = input_driver(display)
-    earlier._pointer_button('left', True)
-    clock.now += atspi.MULTI_CLICK_INTERVAL if gap == 'past-the-interval' else 0.1
-    later, _ = input_driver(display if gap == 'past-the-interval' else None)
-    later._settle_pointer()
-    assert sum(clock.slept) == 0
+    monkeypatch.setattr(base, 'time', clock)
+    earlier, _ = input_driver()
+    earlier.pid = 2
+    earlier._press('left')
+    clock.now += 1.0 if gap == 'past-the-interval' else 0.1
+    later, _ = input_driver()
+    later.pid = 2 if gap == 'past-the-interval' else 3
+    later._wait_out_multi_click()
+    assert clock.slept == []
 
 
 def test_a_drag_right_after_a_press_waits_out_the_multi_click_interval(monkeypatch):
-    from agterm_conformance.drivers import atspi
+    from agterm_conformance.drivers import base
     clock = FakeTime()
-    monkeypatch.setattr(atspi, 'time', clock)
+    monkeypatch.setattr(base, 'time', clock)
     driver, events = input_driver()
-    driver._pointer_button('left', True)
+    driver.pid = 4
+    driver._press('left')
     driver._pointer_button('left', False)
     clock.now += 0.2
     events.clear()
     driver._drag_points((0, 0), (10, 0), 1)
-    assert clock.slept == [pytest.approx(atspi.MULTI_CLICK_INTERVAL - 0.2)]
+    assert clock.slept == _waits_out(0.2)
     assert [args for args, _ in events] == [(6,), (4, 1), (6,), (5, 1)]
+
+
+def test_the_second_press_of_a_double_click_does_not_wait(monkeypatch):
+    from agterm_conformance.drivers import base
+    clock = FakeTime()
+    monkeypatch.setattr(base, 'time', clock)
+    driver, events = input_driver()
+    driver.pid = 5
+    driver._pointer_move = lambda x, y: None
+    driver._point = lambda target, offset: (5, 5)
+    driver.mouse_double_click('row')
+    assert clock.slept == []
+    assert [args for args, _ in events] == [(4, 1), (5, 1), (4, 1), (5, 1)]
 
 
 def test_actions_and_native_read_errors():

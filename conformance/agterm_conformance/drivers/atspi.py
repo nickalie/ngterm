@@ -5,7 +5,6 @@ The portable cmd modifier maps to Control, matching ngterm's Linux key bindings.
 """
 from __future__ import annotations
 
-import time
 from collections import deque
 from typing import Any
 
@@ -30,10 +29,8 @@ KEY_SYMBOLS = {
 SHIFTED = dict(zip('~!@#$%^&*()_+{}|:"<>?', '`1234567890-=[]\\;\',./'))
 MOD_SYMBOLS = {'shift': 0xffe1, 'ctrl': 0xffe3, 'cmd': 0xffe3, 'alt': 0xffe9}
 INT16_MAX = 0x7fff
-# Above GPUI's X11 DOUBLE_CLICK_INTERVAL (400 ms), within which a press counts as the next click of a multi-click.
-MULTI_CLICK_INTERVAL = 0.5
-# Per private Xvfb, not per driver: each test gets a new driver, but the app still counts the last test's press.
-_last_press: dict[Any, float] = {}
+# GPUI's X11 DOUBLE_CLICK_INTERVAL.
+MULTI_CLICK_INTERVAL = 0.4
 
 
 class ProbeRestoreFailed(DriverError):
@@ -551,22 +548,11 @@ class AtspiDriver(Driver):
         self.xtest.fake_input(self.connection, self.X.MotionNotify, x=round(x), y=round(y))
         self.connection.sync()
 
-    def _settle_pointer(self):
-        self._wait_out_multi_click()
-
-    def _wait_out_multi_click(self):
-        last = _last_press.get(self.instance.ui.display)
-        if last is not None:
-            time.sleep(max(0.0, last + MULTI_CLICK_INTERVAL - time.monotonic()))
-
-    def _drag_points(self, start, end, steps, press_for=0.0, duration=0.0, hold_for=0.0):
-        self._wait_out_multi_click()
-        super()._drag_points(start, end, steps, press_for, duration, hold_for)
+    def _multi_click_interval(self):
+        return MULTI_CLICK_INTERVAL
 
     def _pointer_button(self, button, down):
         self.instance.ui.check(self.instance.env, self.instance.root)
-        if down:
-            _last_press[self.instance.ui.display] = time.monotonic()
         self.xtest.fake_input(self.connection, self.X.ButtonPress if down else self.X.ButtonRelease,
                               1 if button == 'left' else 3)
         self.connection.sync()

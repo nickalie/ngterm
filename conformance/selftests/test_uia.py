@@ -155,6 +155,9 @@ class _User32:
     def GetSystemMetrics(self, index):  # noqa: N802
         return self.METRICS[index]
 
+    def GetDoubleClickTime(self):  # noqa: N802
+        return 700
+
 
 def _bare_driver(**stubs):
     """A UiaDriver without UI Automation behind it: its own code with `stubs` in place of the tree reads."""
@@ -178,6 +181,20 @@ def test_drag_moves_presses_steps_and_releases():
         (uia.MOUSEEVENTF_LEFTUP, 0, 0),
     ]
     assert uia.button_input("right", True).mi.dwFlags == uia.MOUSEEVENTF_RIGHTDOWN
+
+
+def test_a_click_waits_out_the_systems_double_click_time_after_the_last_press(monkeypatch):
+    from agterm_conformance.drivers import base
+    slept = []
+    monkeypatch.setattr(base.time, "monotonic", lambda: 50.0)
+    monkeypatch.setattr(base.time, "sleep", slept.append)
+    earlier = _bare_driver(_point=lambda target, offset: (100.0, 100.0))
+    earlier.pid = 6
+    earlier.mouse_click("row")
+    later = _bare_driver(_point=lambda target, offset: (100.0, 100.0))
+    later.pid = 6
+    later.mouse_click("row")
+    assert slept == [pytest.approx(0.7 + base.MULTI_CLICK_MARGIN)]
 
 
 def _pointer_targeted(monkeypatch, foreground):

@@ -24,6 +24,11 @@ import yaml
 
 from agterm_conformance.wait import DEFAULT_TIMEOUT, WaitTimeout, wait_until
 
+# Past a platform's multi-click interval: the app reads a press's time when it handles the press, maybe later than sent.
+MULTI_CLICK_MARGIN = 0.4
+# Per app process, not per driver: each test gets a new driver, but the app still counts the last test's press.
+_last_press: dict[int, float] = {}
+
 DEFAULT_UI_IDS = Path(__file__).resolve().parents[2] / "ui-ids.yaml"
 # The accessibility API per platform; a Rust build on Linux exposes AT-SPI, on Windows UIA.
 PLATFORM_DRIVERS: Mapping[str, str] = {"darwin": "ax", "linux": "atspi", "win32": "uia"}
@@ -374,6 +379,22 @@ class Driver(ABC):
     def _settle_pointer(self) -> None:
         """Before a click's press, once the pointer is on its point."""
 
+    def _multi_click_interval(self) -> float:
+        """Seconds within which the app counts a press as the next click of a multi-click; 0 when clicks carry their
+        own count."""
+        return 0.0
+
+    def _wait_out_multi_click(self) -> None:
+        interval = self._multi_click_interval()
+        last = _last_press.get(self.pid)
+        remaining = 0.0 if not interval or last is None else last + interval + MULTI_CLICK_MARGIN - time.monotonic()
+        if remaining > 0:
+            time.sleep(remaining)
+
+    def _press(self, button: str) -> None:
+        _last_press[self.pid] = time.monotonic()
+        self._pointer_button(button, True)
+
     @staticmethod
     def _check_button(button: str) -> None:
         if button not in ("left", "right"):
@@ -384,14 +405,16 @@ class Driver(ABC):
         """A physical pointer click; click() remains the accessibility press."""
         self._check_button(button)
         self.move(target, offset)
+        self._wait_out_multi_click()
         self._settle_pointer()
-        self._pointer_button(button, True)
+        self._press(button)
         self._pointer_button(button, False)
 
     @action
     def mouse_double_click(self, target: str | Element, button="left", offset=(0.5, 0.5)) -> None:
         self._check_button(button)
         self.move(target, offset)
+        self._wait_out_multi_click()
         self._settle_pointer()
         self._double_click(button)
 
@@ -411,8 +434,9 @@ class Driver(ABC):
         A native drag source (an outline view's row) starts only from a press held a moment and moved at a human
         pace; zero pacing posts the events back to back.
         """
+        self._wait_out_multi_click()
         self._pointer_move(*start)
-        self._pointer_button("left", True)
+        self._press("left")
         try:
             if press_for:
                 time.sleep(press_for)
@@ -475,7 +499,7 @@ class Driver(ABC):
     def _double_click(self, button: str) -> None:
         # Platforms with explicit click counts override this (CGEvent on macOS).
         for _ in range(2):
-            self._pointer_button(button, True)
+            self._press(button)
             self._pointer_button(button, False)
 
     @abstractmethod
