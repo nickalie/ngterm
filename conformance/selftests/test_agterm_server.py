@@ -1,7 +1,6 @@
 """The real agterm origin's harness (`agterm_conformance.agterm_server`) without the release: which one it asks for, a
 release that is not there, and a stop that ends the server and what it left. The server and its zmx are stand-ins."""
 
-import json
 import os
 import sys
 from pathlib import Path
@@ -55,28 +54,33 @@ def _program(path: Path, body: str) -> str:
 
 
 class _Release:
-    def __init__(self, directory: Path, server: str) -> None:
-        self.server = _program(directory / "agterm-server", server)
-        self.zmx = _program(
-            directory / "zmx",
-            "import json, os, sys, time\n"
-            f"with open({str(directory / 'zmx.jsonl')!r}, 'a') as calls:\n"
-            "    print(json.dumps([os.environ['ZMX_DIR'], *sys.argv[1:]]), file=calls)\n"
-            "if sys.argv[2] == 'agterm-hung':\n"
-            "    time.sleep(60)\n"
-            "os.unlink(os.path.join(os.environ['ZMX_DIR'], sys.argv[2]))\n",
-        )
+    def __init__(self, directory: Path) -> None:
+        self.server = _program(directory / "agterm-server", _SERVER)
 
 
-# Serves `version` and an empty tree, beside two zmx sockets no session of it owns.
+# Serves `version` and an empty tree, beside two zmx daemons no session of it owns. Each daemon is a process of its own
+# that ignores SIGTERM and records its pid in the directory of the server's program.
 _SERVER = """
-import json, os, signal, socket, sys
+import json, os, signal, socket, subprocess, sys
+DAEMON = '''
+import os, signal, socket, sys
+signal.signal(signal.SIGTERM, signal.SIG_IGN)
+path, pids = sys.argv[1:]
+listener = socket.socket(socket.AF_UNIX)
+listener.bind(path)
+with open(os.path.join(pids, os.path.basename(path) + ".pid"), "w") as file:
+    file.write(str(os.getpid()))
+print(flush=True)
+signal.alarm(120)  # its own end, if the stop leaves it
+signal.pause()
+'''
 signal.signal(signal.SIGTERM, lambda *_: os._exit(0))
 directory = os.path.join(os.environ["XDG_RUNTIME_DIR"], "agterm-zmx-0")
 os.mkdir(directory)
-orphans = [socket.socket(socket.AF_UNIX) for _ in range(2)]
-for orphan, name in zip(orphans, ("agterm-hung", "agterm-orphan")):
-    orphan.bind(os.path.join(directory, name))
+for name in ("agterm-first", "agterm-second"):
+    command = [sys.executable, "-c", DAEMON, os.path.join(directory, name), os.path.dirname(sys.argv[0])]
+    daemon = subprocess.Popen(command, stdout=subprocess.PIPE, start_new_session=True)
+    daemon.stdout.readline()
 listener = socket.socket(socket.AF_UNIX)
 listener.bind(os.path.join(sys.argv[sys.argv.index("--state-dir") + 1], "agterm.sock"))
 listener.listen()
@@ -89,24 +93,37 @@ while True:
 """
 
 
-def test_a_stop_names_the_daemons_left_behind_and_ends_everything_past_a_kill_that_hangs(
-    tmp_path: Path, roots: list[Path], monkeypatch: pytest.MonkeyPatch
+@pytest.mark.parametrize("logs_fail", [False, True])
+def test_a_stop_names_the_daemons_left_behind_and_ends_everything_past_a_step_that_fails(
+    tmp_path: Path, roots: list[Path], monkeypatch: pytest.MonkeyPatch, logs_fail: bool
 ) -> None:
+    kept = tmp_path / "kept"
+    if logs_fail:
+        kept.write_text("a file where the logs' directory goes")
     monkeypatch.setattr(agterm_server, "DAEMONS_TIMEOUT", 1.0)
-    monkeypatch.setattr(agterm_server, "KILL_TIMEOUT", 5.0)
-    monkeypatch.setenv(base.KEEP_LOGS_VARIABLE, str(tmp_path / "kept"))
+    monkeypatch.setenv(base.KEEP_LOGS_VARIABLE, str(kept))
     server = AgtermServer(tmp_path)
-    server.release = _Release(tmp_path, _SERVER)
+    server.release = _Release(tmp_path)
     server.instance = instance = server._new_instance()
     base.wait_for_socket(instance, 30)
     assert instance.env["HOME"] == str(instance.home) and instance.home.is_relative_to(instance.root)
-    directory = Path(instance.env["XDG_RUNTIME_DIR"]) / "agterm-zmx-0"
-    assert directory.is_relative_to(instance.root) and server.daemons() == ["agterm-hung", "agterm-orphan"]
+    assert Path(instance.env["XDG_RUNTIME_DIR"]).is_relative_to(instance.root)
+    assert server.daemons() == ["agterm-first", "agterm-second"]
+    daemons = {int(path.read_text()) for path in tmp_path.glob("*.pid")}
+    assert len(daemons) == 2 and daemons <= _running()
 
-    with pytest.raises(AssertionError, match=r"outlived the agterm-server origin: \['agterm-hung', 'agterm-orphan'\]"):
+    names = r"outlived the agterm-server origin: \['agterm-first', 'agterm-second'\]"
+    with pytest.raises(AssertionError, match=names) as failure:
         server.stop()
-    calls = [json.loads(line) for line in (tmp_path / "zmx.jsonl").read_text().splitlines()]
-    assert calls == [[str(directory), "kill", name, "--force"] for name in ("agterm-hung", "agterm-orphan")]
     assert instance.process.poll() is not None
+    assert not daemons & _running()
     assert not instance.root.exists()
-    assert [path.name for path in (tmp_path / "kept").glob("*/*")] == ["server.log"]
+    notes = getattr(failure.value, "__notes__", [])
+    if logs_fail:
+        assert len(notes) == 1 and str(kept) in notes[0]
+    else:
+        assert notes == [] and [path.name for path in kept.glob("*/*")] == ["server.log"]
+
+
+def _running() -> set[int]:
+    return {pid for pid, *_ in base.processes()}
