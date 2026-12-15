@@ -1837,9 +1837,10 @@ python -m venv .venv && .venv/Scripts/python.exe -m pip install -e conformance
 .venv/Scripts/python.exe -m pytest conformance/selftests/test_transport.py conformance/selftests/test_client.py \
   conformance/selftests/test_windows_launch.py conformance/selftests/test_uia.py \
   conformance/selftests/test_read_written.py conformance/selftests/test_ssh_stand_in.py \
-  conformance/selftests/test_clock.py conformance/selftests/test_llvm_profiles.py
+  conformance/selftests/test_clock.py conformance/selftests/test_llvm_profiles.py \
+  conformance/selftests/test_update_fixtures.py
   # pipe, launch, UIA mappings, renamed-file reads, the ssh.exe stand-in, the deadline clock, the process table that
-  # the coverage report's wait for the profile writers reads
+  # the coverage report's wait for the profile writers reads, the update fixtures
 conformance/tools/run-windows.sh [--ratchet-only] [--stage DIR] [--coverage] [-- PYTEST_ARGS...]
 ```
 
@@ -2044,9 +2045,9 @@ already holds changes no file, so the path-filtered workflows don't start on it.
   and the stage are kept as artifacts; `coverage-windows`, the suite on the instrumented build; and `windows-report`
   and `windows-report-cov`, which join the two, the second judging the instrumented run by
   `conformance/coverage/e2e-floor-desktop-windows.txt` only ([Sharded suite](#sharded-suite)); and `msi`: the MSI
-  built with the pinned WiX from `windows-build`'s release stage (the build and `scripts/stage.sh` a release ships), and
+  built with the pinned WiX from `windows-build`'s release stage (the suite's, with the feature `e2e-feed`, which a shipped build never has), and
   one of the next patch version, then `scripts/check-msi.ps1` installs, checks, upgrades and uninstalls it on the
-  runner; the MSI is kept as the `ngterm-msi` artifact.
+  runner; the MSI is kept as the `ngterm-msi-e2e` artifact, for tests only.
 - `android.yml` (path-filtered to the mobile core, the crates under it, `mobile/android/` and the Android scripts and
   pins): `app` sets up the pinned toolchain (`scripts/setup-android.sh`), runs
   `scripts/build-android.sh check assembleDebug` (Spotless, detekt, Android Lint, the JVM unit and Roborazzi screenshot

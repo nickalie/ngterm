@@ -518,11 +518,12 @@ jobs:
     steps: *windows-report-steps
 
   # The Windows installer (packaging/windows/ngterm.wxs, scripts/build-msi.sh): the release stage windows-build makes
-  # (the same `cargo build --release` and scripts/stage.sh the installer ships), the MSI built from it with the pinned
-  # WiX Toolset (build/pins.env), then checked by scripts/check-msi.ps1: installed for the runner's user, what it
+  # (the suite's, with the cargo feature `e2e-feed`, which a shipped build never has), the MSI built from it with the
+  # pinned WiX Toolset (build/pins.env), then checked by scripts/check-msi.ps1: installed for the runner's user, what it
   # installed run (the build identity beside ngterm.exe, ngtermctl from a PATH read back from the registry, the
   # Start-menu shortcut's app id), upgraded to an MSI of the next patch version and uninstalled, which must leave none
-  # of its files, its shortcut, its PATH entry or its registry keys. The MSI is kept as an artifact.
+  # of its files, its shortcut, its PATH entry or its registry keys. The MSI is kept as an artifact for
+  # tests only; release.yml builds the one that ships and checks it with the same script.
   msi:
     needs: windows-build
     runs-on: windows-2025
@@ -549,7 +550,7 @@ jobs:
             --staged target/conformance-stage --version "$major.$minor.$((patch + 1))"
       - uses: actions/upload-artifact@v7
         with:
-          name: ngterm-msi
+          name: ngterm-msi-e2e
           path: dist/*.msi
           if-no-files-found: error
       - name: install, upgrade and uninstall
