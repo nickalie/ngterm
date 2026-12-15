@@ -1,14 +1,13 @@
-//! Terminal rows attached from other machines come back after a relaunch, once their machine answers. The differences
-//! from upstream (`ControlServer+AttachedRestore.swift`) are in conformance/docs/rust-build.md > Release behavior at
-//! v0.45.0. Each window's snapshot lists the rows and its store holds them as saved rows until they attach again
-//! (`model::saved_remote_rows`); every machine is listed once for each app its saved rows came from, and each saved
-//! row it offers attaches where it stood, a companion under its parent's row, nothing selected. A session that the
-//! machine's `live tree` does not list is dropped silently, and so is a saved row whose workspace was closed
-//! meanwhile; one that cannot be attached is dropped and named in a banner. A machine that cannot be listed (asleep,
-//! offline, ssh refused) is listed again on the reconnect schedule ([`super::reconnect::retry_delay`]) and its rows
-//! stay saved, so a quit before it answers keeps them for the next launch, until they have waited [`GIVE_UP_AFTER`]
-//! through failures in a row (and [`GIVE_UP_IN_RUN`] of them in one run). Attaching the session by hand meanwhile
-//! takes its saved row over, and closing an attached row is what forgets it.
+//! Terminal rows attached from other machines come back after a relaunch. Each window's snapshot lists
+//! them and its store holds them as saved rows until they attach again
+//! (`model::saved_remote_rows`); here every machine is listed once for each app its saved rows came from, and each
+//! saved row it still offers attaches where it stood, a companion under its parent's row, nothing selected. A session
+//! the machine's `live tree` does not list is dropped silently, and so is
+//! a saved row whose workspace was closed meanwhile; one that cannot be attached is dropped and named in a banner. A machine that cannot be listed (asleep, offline, ssh refused) is
+//! listed again on the reconnect schedule ([`super::reconnect::retry_delay`]) and its rows stay saved, so a quit before
+//! it answers keeps them for the next launch, until they have waited [`GIVE_UP_AFTER`] through failures in a row (and
+//! [`GIVE_UP_IN_RUN`] of them in one run). Attaching the session by hand meanwhile takes its saved row over, and closing
+//! an attached row is what forgets it.
 
 use std::collections::HashMap;
 use std::time::Instant;
@@ -40,7 +39,7 @@ pub(crate) const GIVE_UP_IN_RUN: std::time::Duration = std::time::Duration::from
 enum Reattached {
     /// Attached, or a row here already shows its session.
     Attached,
-    /// The machine does not list it.
+    /// The machine no longer offers it.
     Gone,
     /// The attach failed; its name and why.
     Failed(String),
