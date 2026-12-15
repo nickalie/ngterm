@@ -299,9 +299,21 @@ def test_a_missing_program_is_refused_before_any_tool_runs(tmp_path, repo, rust_
 
 def test_a_stage_that_is_not_the_build_is_refused(tmp_path, repo, rust_inputs):
     profiles, stage, release = rust_inputs
+    (profiles / "ngtermctl-4242.profraw").write_bytes(b"raw")
     (stage / "ngtermctl").write_bytes(b"another build")
+    tools = FakeTools(exports(repo))
     with pytest.raises(ReportError, match="binary mismatch: .*ngtermctl"):
-        run_e2e(repo, tmp_path / "out", profiles=rust_inputs)
+        run_e2e(repo, tmp_path / "out", profiles=rust_inputs, tools=tools)
+    assert tools.calls == []
+
+
+def test_a_malformed_lcov_beside_rust_inputs_is_refused_before_any_tool_runs(tmp_path, repo, rust_inputs):
+    shard = tmp_path / "bad.info"
+    shard.write_text("SF:crates/a/src/lib.rs\nDA:12\nend_of_record\n")
+    tools = FakeTools(exports(repo))
+    with pytest.raises(ReportError, match=f"{re.escape(str(shard))}: not lcov:"):
+        run_e2e(repo, tmp_path / "out", profiles=rust_inputs, lcov=[shard], tools=tools)
+    assert tools.calls == []
 
 
 def test_a_windows_program_is_found_by_its_exe(tmp_path, repo, rust_inputs):

@@ -882,12 +882,14 @@ def e2e_report(
     if (app, platform) not in builds:
         raise ReportError(f"no app `{app}` on `{platform}` in {apps_file}")
     build = builds[app, platform]
-    texts = []
+    given: dict[str, FileJoin] = {}
     for path in lcov:
         try:
-            texts.append((path, path.read_text(encoding="utf-8")))
+            join_lcov(given, path.read_text(encoding="utf-8"))
         except (OSError, UnicodeDecodeError) as error:
             raise ReportError(f"cannot read the lcov file {path}: {error}") from None
+        except ValueError as error:
+            raise ReportError(f"{path}: not lcov: {error}") from None
     inputs = []
     for item in rust:
         profiles = check_profiles(item.profiles)
@@ -913,11 +915,8 @@ def e2e_report(
             for name, join in joined.items():
                 _absorb(raw.setdefault(name, FileJoin()), join)
             warnings += notes
-    for path, text in texts:
-        try:
-            join_lcov(raw, text)
-        except ValueError as error:
-            raise ReportError(f"{path}: not lcov: {error}") from None
+    for name, join in given.items():
+        _absorb(raw.setdefault(name, FileJoin()), join)
     names: dict[str, str] = {}
     files: dict[str, tuple[str, FileJoin]] = {}
     for name, join in raw.items():
