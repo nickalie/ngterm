@@ -6,6 +6,7 @@ from pathlib import Path
 
 import pytest
 from agterm_conformance import impls, plugin
+from agterm_conformance.drivers import base as driver_base
 from agterm_conformance.impls import base
 from upstream_adapter import UpstreamVocabularyAdapter
 
@@ -40,6 +41,12 @@ def fake_compositor(fake_compositor_bin: Path, fake_session_bus_bin: Path, monke
     monkeypatch.setattr(base, "compositor_program", lambda: str(fake_compositor_bin))
     monkeypatch.setattr(base, "session_bus_program", lambda: str(fake_session_bus_bin))
     return fake_compositor_bin
+
+
+@pytest.fixture(autouse=True)
+def no_earlier_press(monkeypatch: pytest.MonkeyPatch) -> None:
+    """Each test starts with no recorded press, so a multi-click wait never depends on the test order."""
+    monkeypatch.setattr(driver_base, "_last_press", {})
 
 
 @pytest.fixture

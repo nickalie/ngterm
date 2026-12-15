@@ -189,7 +189,7 @@ def test_a_drag_right_after_a_press_waits_out_the_multi_click_interval(monkeypat
     assert [args for args, _ in events] == [(6,), (4, 1), (6,), (5, 1)]
 
 
-def test_the_second_press_of_a_double_click_does_not_wait(monkeypatch):
+def test_a_double_click_right_after_a_press_waits_once_before_its_first_press(monkeypatch):
     from agterm_conformance.drivers import base
     clock = FakeTime()
     monkeypatch.setattr(base, 'time', clock)
@@ -197,8 +197,11 @@ def test_the_second_press_of_a_double_click_does_not_wait(monkeypatch):
     driver.pid = 5
     driver._pointer_move = lambda x, y: None
     driver._point = lambda target, offset: (5, 5)
+    driver.mouse_click('row')
+    clock.now += 0.1
+    events.clear()
     driver.mouse_double_click('row')
-    assert clock.slept == []
+    assert clock.slept == _waits_out(0.1)
     assert [args for args, _ in events] == [(4, 1), (5, 1), (4, 1), (5, 1)]
 
 
