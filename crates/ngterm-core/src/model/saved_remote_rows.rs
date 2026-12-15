@@ -1,6 +1,6 @@
-//! The rows attached from other machines as a window's snapshot keeps them, so the next launch attaches them again
-//! (upstream's `AppStore+AttachedRestore.swift`; the core's side is `remote::relaunch`): the attached rows
-//! written from the live tree, and the saved ones a restore read back, held here until they attach or are dropped. A
+//! The terminal rows attached from other machines as a window's snapshot keeps them, so the next launch attaches them
+//! again (upstream's `AppStore+AttachedRestore.swift`; the core's side is `remote::relaunch`): the attached rows written
+//! from the live tree, and the saved ones a restore read back, held here until they attach or are dropped. A
 //! saved row a quit catches before its machine answered is written again as read, so an offline launch loses nothing.
 //!
 //! A row is placed by the local row before it, which a restore brings back under the same id, and by its order among
@@ -124,9 +124,9 @@ impl AppStore {
         Some(at)
     }
 
-    /// `workspace`'s attached terminal rows that can be attached again, as saved rows: a page row is its origin's to
-    /// show and comes back with it, and a row without its origin cannot be attached again. A row attached again from
-    /// a saved one keeps its saved order while it still follows the same local row.
+    /// `workspace`'s attached terminal rows that can be attached again, as saved rows: a page row is not saved, and
+    /// a row without its origin cannot be attached again. A row attached again from a saved one keeps its saved order
+    /// while it still follows the same local row.
     fn attached_rows(&self, workspace: &Workspace, leads: &HashMap<Uuid, String>) -> Vec<RemoteSessionSnapshot> {
         let parents: HashMap<Uuid, &str> = workspace
             .sessions

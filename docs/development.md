@@ -89,11 +89,10 @@ Linux build unless it names another OS.
   hidden sidebar. Return opens the cursor's match and gives its terminal the keyboard, the text kept. Escape empties
   the field and gives the terminal the keyboard back. The text survives a hidden sidebar but not a restart. The tree
   reads it back as `sidebarSearch`, Rust-only capability `sidebar-search` (`crates/ngterm-core/src/model/sidebar_search.rs`).
-- Attached rows come back after a relaunch, as upstream's do since v0.43.0. Upstream shows them at once, while this
-  build keeps them out of the sidebar and the tree until their machine answers, an open gap
-  ([rust-build.md](../conformance/docs/rust-build.md) > Release behavior at v0.45.0). Each window's file lists them, and
+- Attached terminal rows come back after a relaunch, with less than upstream's: the differences are an open gap in
+  [rust-build.md](../conformance/docs/rust-build.md) > Release behavior at v0.45.0. Each window's file lists them, and
   the next launch lists each machine once and attaches every row it still offers where it stood; a machine that does not
-  answer is listed again on the reconnect schedule for up to a week, a session gone there is dropped silently, and
+  answer is listed again on the reconnect schedule for up to a week, a session it does not list is dropped silently, and
   one that cannot be attached is named in a banner (`crates/ngterm-core/src/remote/relaunch.rs`). A row attaches
   again without the lead claim, and each pane names the lead it saved, by the origin's live session, so it takes back
   a lead that another attach filled and did not use, as upstream's attached rows do (#1082).
@@ -495,7 +494,7 @@ and how this build does it where the OS matters:
 - Page sessions (v0.42): `session overlay open --html FILE --page` (or `--url`) makes a top-level page row that holds
   companions as a session does. Page rows are saved and restored in each restore mode, Open Recent brings back a page
   group whole, and another machine attaches a page row with its companions. A page row that another machine serves is
-  never saved.
+  never saved, an open gap (rust-build.md > Release behavior at v0.45.0).
 - Session-bound picks (v0.42): `pick --session S` binds a picker to a session, so it shows where that session is
   presented, on another machine or a phone too. `pick --timeout SEC` and `ask open --timeout SEC` cancel a picker or
   a dialog that nobody answered.

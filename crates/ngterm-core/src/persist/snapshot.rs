@@ -172,7 +172,7 @@ fn lossy_entries<'de, D: Deserializer<'de>, T: DeserializeOwned>(deserializer: D
     Ok(entries.map(|entries| entries.iter().filter_map(|entry| decode_raw(entry)).collect()))
 }
 
-/// A row attached from another machine, written so the next launch attaches it again (upstream's
+/// A terminal row attached from another machine, written so the next launch attaches it again (upstream's
 /// `AttachedSessionSnapshot`, in this build's own format): the machine and its session, and where the row stood, by the
 /// local row it followed. An entry missing any of its required keys is dropped on its own.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]

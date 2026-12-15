@@ -1033,7 +1033,7 @@ error keeps those names for compatibility.
   the row's placement and an untinted row starts on the icon. `clear` removes the tint and refuses `--on`; the
   socket form (`mode` `set|clear`, `tint`, `tintOn` array) refuses a clear carrying either. Returns the session
   id. Persisted across a relaunch; a duplicated session starts untinted. Local to this Mac on a row attached from
-  another Mac: it does not mirror the origin's tint, and its own tint is saved with the row. On a remote window's
+  another Mac: it does not mirror the origin's tint, and its own tint does not come back after a relaunch. On a remote window's
   row the server keeps the tint and every Mac shows it (see [remote server](#remote-server)).
   Read back from the node's `tint`/`tintOn`. GUI twins: the row menu's Tint submenu
   (a color applies to every selected row, keeping each row's placement; Show On needs every selected row
@@ -2919,10 +2919,10 @@ Closing a remote session here ends only this side's connection: the far-side pro
 Session on HOST… in the row's menu ends them from this end. Its terminal is never written to disk, but each window's
 file lists its attached rows whatever the restore mode is, and the next launch attaches them again: it lists each
 machine once and attaches every row that machine still offers where it stood (after the same local row), a companion
-under its parent's row, the selection left alone, each under a new session id. A reopened window attaches its rows
+under its parent's row, the selection left alone, each under a new session id and without its own flag, tint or context. A reopened window attaches its rows
 again too, and a pane this Mac led takes the lead back under the reconnect rule below. A machine that does not answer
 (asleep, offline, ssh refused) is listed again on the reconnect schedule and its rows stay listed for the launch
-after, until it has failed for a week in a row, an hour of it in the current run. A session gone there is dropped
+after, until it has failed for a week in a row, an hour of it in the current run. A session it does not list is dropped
 with no banner, one that cannot be attached is dropped and named in a banner, and a row whose workspace was closed meanwhile is dropped.
 Attaching the session by hand meanwhile takes the saved row over; closing the row is what forgets it.
 

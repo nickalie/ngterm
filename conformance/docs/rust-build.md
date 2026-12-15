@@ -632,11 +632,23 @@ Recorded divergences:
   PowerShell forms on Windows get a 10 s timeout, where the other forms get upstream's 5 s.
 - The lead cover's titles say "In use from another machine" and "In use on the machine it runs on", where upstream says
   "another Mac" and "the Mac it runs on".
-- Open gaps: after a relaunch, rows attached from a machine that does not answer stay out of the tree until it does, and
-  are dropped after a week, where upstream shows them at once and waits without a limit (#999; the tests read the rows
-  after the machine answers); an open page does not follow the pane lead to another viewer, where upstream moves it as a
-  candidate (#1023; open asks and picks follow); the remote opener's file copy runs on the main loop; the Android and
-  iOS apps' End Session detaches a session that the origin attached from a third machine, where the desktop ends it.
+- Open gap: attached rows after a relaunch (upstream #999, v0.43.0, `ControlServer+AttachedRestore.swift` and
+  `AppStore+AttachedRestore.swift`; here `crates/ngterm-core/src/remote/relaunch.rs`). This list is the full record of
+  the differences, and the other documents refer to it:
+  - Upstream shows the rows at once. This build keeps them out of the tree until their machine answers, so the tests
+    read the rows after that.
+  - Upstream waits for the machine without a limit. This build drops the rows after a week.
+  - Upstream closes a row only when `zmx list` on the machine is complete and has no claim for the session, so the
+    session of a closed window keeps its row. This build drops a row when `live tree` on the machine, which lists open
+    windows only, does not have the session. It does not read `live list`.
+  - Upstream keeps a row that cannot attach. This build drops it and names it in a banner.
+  - Upstream saves attached page rows and asks the machine for each page again. This build saves terminal rows only. A
+    page companion does not come back through its parent, because the parent saved it as handled.
+  - Upstream saves the row's own state: id, flag, tint, context, font size, split ratio, backgrounds and collapsed
+    state. This build saves only the local name, the place, the handled companions and the leads. The row has a new id.
+- Other open gaps: an open page does not follow the pane lead to another viewer, where upstream moves it as a candidate
+  (#1023; open asks and picks follow); the remote opener's file copy runs on the main loop; the Android and iOS apps'
+  End Session detaches a session that the origin attached from a third machine, where the desktop ends it.
 - Upstream bugs with a named reference-only allowance, which the tests keep on this build: `close-split-after-viewer-swap`,
   `attached-terminate-loses-to-ended`, `undo-close-chord-needs-a-local-pending-close`,
   `ended-leader-daemon-read-refused`, `reopened-pane-recreates-its-daemon-after-the-close` and

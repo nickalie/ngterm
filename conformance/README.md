@@ -248,7 +248,7 @@ signed checksums, and the strings that name agterm-server name `ngterm-headless`
 Release behavior at v0.45.0: only `ngterm-headless` holds a new pane's program, the refusals of a desktop's remote
 window name the machine, not the Mac, each pasted file copy opens its own ssh connection, the updater is this build's
 own, App Nap is macOS only, the agent-status hooks keep this build's names, an open page does not follow the pane
-lead yet, and attached rows do not show after a relaunch until their machine answers.
+lead yet, and attached rows come back after a relaunch later and with less than upstream's.
 
 ## Rust runner and ratchet
 

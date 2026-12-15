@@ -438,7 +438,7 @@ def _listings(remote_origin):
 def test_a_relaunch_while_the_origin_does_not_answer_attaches_the_group_again_when_it_does(remote_origin, launch):
     """The first listing of the relaunched viewer fails at ssh's connect timeout, so the group waits for a later one.
     Upstream shows the rows during the wait and ngterm does not yet (rust-build.md > Release behavior at v0.45.0, Open
-    gaps), so the test reads them after the origin answers."""
+    gap), so the test reads them after the origin answers."""
     viewer = launch(path_prefix=remote_origin.viewer_path, settings={"restoreMode": "live"})
     origin = Ctl(remote_origin.instance)
     sid = _origin_session(origin, "relaunch-unreached")
