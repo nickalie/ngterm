@@ -228,8 +228,10 @@ CAPABILITIES: Mapping[str, str] = {
     "before any feed is asked and `version` reports no schedule; the title bar's update button also shows the "
     "\"Update needs attention\" state that an earlier failed update leaves in the state directory (`update-error`)",
     "e2e-feed": "Rust-only: a build of the e2e suite's own, with the cargo feature `e2e-feed`: a launch can give it a "
-    "release feed on 127.0.0.1 with a test signing key, and a web engine fixture (`launch(release_feed=..., "
-    "web_engine=...)`); no release build has it, and the release workflow refuses one that does",
+    "release feed on 127.0.0.1 with a test signing key (`launch(release_feed=...)`); no release build has it, and the "
+    "release workflow refuses one that does",
+    "e2e-web-engine": "Rust-only, Linux: a build with `e2e-feed` whose pages download their web engine: a launch can "
+    "give it a web engine fixture (`launch(web_engine=...)`)",
     "hud-text": "Rust-only: `session.hud.text` reads back the text the HUD's painter drew on the panel's screen "
     "(`session.overlay.text` refuses a HUD, as upstream does), so a test can wait until the panel shows its message",
     "window-geometry": "window x/y position is settable through `window.move`, read back as `geometry` and restored",

@@ -69,7 +69,7 @@ def test_a_failed_install_shows_its_notice_at_the_next_launch(launch, ui_for, ad
         ui.absent("update-status")
 
 
-@pytest.mark.skipif(not sys.platform.startswith("linux"), reason="only Linux downloads a web engine")
+@pytest.mark.requires("e2e-web-engine", reason="only Linux downloads a web engine")
 @pytest.mark.covers("ui:htmlOverlay.engine", "ui:htmlOverlay.engine-retry")
 def test_a_page_tries_the_web_engine_download_again(launch, ui_for):
     mirror = Mirror(faults=["refuse"])

@@ -1,23 +1,20 @@
 """The first HTML page of an app with no web engine downloads the engine's runtime from its mirror
 (`NGTERM_WEB_ENGINE_URL`), checks it, and keeps it for the next launch (`ngterm-update`'s `web_engine`).
 
-A Rust-only extension (capability `e2e-feed`), Linux only: the other builds use the system's engine. The runtime is a
+A Rust-only extension (capability `e2e-web-engine`), Linux only: the other builds use the system's engine. The runtime is a
 fixture with no working engine in it (`agterm_conformance.web_engine_fixture`): a page that has it fails when its worker
 starts, which is how a test sees that the app used it."""
 
 from __future__ import annotations
-
-import sys
 
 import pytest
 from agterm_conformance.loopback import serve
 from agterm_conformance.match import assert_ok, find_session
 from agterm_conformance.web_engine_fixture import ENGINE, KEY, Mirror, WebEngine, cache, install_offline
 
-pytestmark = [
-    pytest.mark.requires("e2e-feed", reason="only a build of the e2e suite's own takes a web engine fixture"),
-    pytest.mark.skipif(not sys.platform.startswith("linux"), reason="only Linux downloads a web engine"),
-]
+pytestmark = pytest.mark.requires(
+    "e2e-web-engine", reason="only a Linux build of the e2e suite's own takes a web engine fixture"
+)
 
 TIMEOUT = 30.0
 STARTED_ON_THE_FIXTURE = "the web engine did not start: "

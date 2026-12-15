@@ -121,6 +121,12 @@ pub const CAPABILITIES: &[&str] = &[
 
 /// `e2e-feed` in a build of that feature, the e2e suite's own: it takes releases from a loopback feed.
 const E2E_FEED: &[&str] = if cfg!(feature = "e2e-feed") { &["e2e-feed"] } else { &[] };
+/// `e2e-web-engine` in such a build on Linux, the one platform whose pages download their engine.
+const E2E_WEB_ENGINE: &[&str] = if cfg!(all(feature = "e2e-feed", target_os = "linux")) {
+    &["e2e-web-engine"]
+} else {
+    &[]
+};
 
 /// The capabilities this host claims: the profile's, and the `live` ones by host ([`session_host::claims`]).
 #[must_use]
@@ -128,6 +134,7 @@ pub fn capabilities(live: &[&str]) -> Vec<String> {
     CAPABILITIES
         .iter()
         .chain(E2E_FEED)
+        .chain(E2E_WEB_ENGINE)
         .chain(live)
         .copied()
         .map(str::to_owned)
@@ -759,7 +766,7 @@ mod tests {
 
     #[test]
     fn the_live_capabilities_join_the_profile() {
-        assert_eq!(capabilities(&[]), [CAPABILITIES, E2E_FEED].concat());
+        assert_eq!(capabilities(&[]), [CAPABILITIES, E2E_FEED, E2E_WEB_ENGINE].concat());
         let live = capabilities(&[session_host::LIVE_ANY_SHELL]);
         assert_eq!(live.last().map(String::as_str), Some(session_host::LIVE_ANY_SHELL));
     }

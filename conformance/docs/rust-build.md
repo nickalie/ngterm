@@ -128,7 +128,8 @@ share is asserted directly, with no capability.
 | `split-focus-survives-relaunch` |  | Rust-only: a split's focused pane survives a relaunch (`splitFocused` in the session snapshot), so a hidden split shows the same pane after it; upstream restores every split on its left pane |
 | `live-attach-one-row` |  | Rust-only: a `live attach HOST SESSION`, also with `--companions`, of an origin terminal session a row of the viewer already shows (same host, endpoint and session id) answers with that row, in the window that holds it, instead of adding a second one, and selects it unless `--no-select` is given |
 | `own-updater` |  | Rust-only: ngterm's own updater in place of Sparkle: a build not installed from an official release archive (a source build, the suite's staged one too) has no update feed, so `update check` is refused before any feed is asked and `version` reports no schedule; the title bar's update button also shows the "Update needs attention" state that an earlier failed update leaves in the state directory (`update-error`) |
-| `e2e-feed` |  | Rust-only: a build of the e2e suite's own, with the cargo feature `e2e-feed`: a launch can give it a release feed on 127.0.0.1 with a test signing key, and a web engine fixture (`launch(release_feed=..., web_engine=...)`); no release build has it, and the release workflow refuses one that does |
+| `e2e-feed` |  | Rust-only: a build of the e2e suite's own, with the cargo feature `e2e-feed`: a launch can give it a release feed on 127.0.0.1 with a test signing key (`launch(release_feed=...)`); no release build has it, and the release workflow refuses one that does |
+| `e2e-web-engine` |  | Rust-only, Linux: a build with `e2e-feed` whose pages download their web engine: a launch can give it a web engine fixture (`launch(web_engine=...)`) |
 | `hud-text` |  | Rust-only: `session.hud.text` reads back the text the HUD's painter drew on the panel's screen (`session.overlay.text` refuses a HUD, as upstream does), so a test can wait until the panel shows its message |
 | `window-geometry` | yes | window x/y position is settable through `window.move`, read back as `geometry` and restored |
 | `window-minimize` | yes | `window.minimize` and `window.new --minimized` take effect and read back as `minimized` |
@@ -188,8 +189,9 @@ never ahead of it. It claims (`CAPABILITIES` in `ngterm-gpui`'s `app.rs`, plus t
 - `live-attach-one-row`: on every OS, one row per attached origin terminal session, a Rust-only extension (below);
 - `own-updater`: on every OS, ngterm's own updater: no update feed outside a release archive and the title bar's
   "Update needs attention" state, a Rust-only extension (below);
-- `e2e-feed`: only in the suite's own stages (the cargo feature of the same name), a release feed and a web engine
-  fixture on 127.0.0.1, a Rust-only extension (below);
+- `e2e-feed`: only in the suite's own stages (the cargo feature of the same name), a release feed on 127.0.0.1, a
+  Rust-only extension (below);
+- `e2e-web-engine`: only in those stages on Linux, a web engine fixture, a Rust-only extension (below);
 - `hud-text`: on every OS, `session.hud.text`, the read-back of a HUD's painted text, a Rust-only extension (below).
 
 It does not claim:
@@ -235,9 +237,9 @@ ghostty config sets `copy-on-select = false`.
 A Rust-only extension is a capability the reference does not claim, so its tests (`requires` on it) skip as
 `unsupported` on the reference and the reference discipline holds them to nothing there: the Rust CI validates them
 instead, with `--must-pass` on the capability in every job whose host can claim it.
-Today there are fifteen: `live-any-shell`, `agent-chat`, `pages-survive`, `kitty-clipboard`, `agterm-peer`,
+Today there are sixteen: `live-any-shell`, `agent-chat`, `pages-survive`, `kitty-clipboard`, `agterm-peer`,
 `shell-profiles`, `web-worker-faults`, `sidebar-search`, `auto-follow-skips-ended`, `live-attach-no-select`,
-`split-focus-survives-relaunch`, `live-attach-one-row`, `own-updater`, `e2e-feed` and `hud-text`. `live-any-shell`: a Live pane runs its shell in its live session (the password database's login
+`split-focus-survives-relaunch`, `live-attach-one-row`, `own-updater`, `e2e-feed`, `e2e-web-engine` and `hud-text`. `live-any-shell`: a Live pane runs its shell in its live session (the password database's login
 shell, or the one ghostty `command` names in its place), zsh and fish as upstream, bash and PowerShell as well, each
 started with its shell integration the way libghostty starts a shell it spawns itself (`ZDOTDIR` for zsh, `ENV` in
 POSIX mode for bash, `XDG_DATA_DIRS` for fish, the integration's root merged in front of the pane's own value as
@@ -399,7 +401,7 @@ three Linux legs run with `--must-pass own-updater`.
 The cargo feature `e2e-feed` (`ngterm-update`'s `e2e_feed`) reads variables that name a feed on 127.0.0.1 and the key
 that its releases must have. A part of them, another host or an empty key turns the updates off: the app never asks
 GitHub in their place and never accepts an unsigned release. On Linux, other variables name a web engine runtime that
-replaces the system's engine. `run-linux.sh` and `run-windows.sh` build their stages with the feature.
+replaces the system's engine (capability `e2e-web-engine`). `run-linux.sh` and `run-windows.sh` build their stages with the feature.
 
 No release build has it. `version` lists the capability, `ngterm --build-identity` prints `e2e-feed` on a third line,
 and the release workflow compares that output on Linux, Windows and macOS with the two lines of a release.
@@ -410,7 +412,7 @@ the instance from the tree of a release archive, which an update replaces. The f
 packed as 99.0.0, thus an install shows in `version`'s `installed`. `launch.adopt(ctl)` takes the app that Install
 Update opens again. The tests are `tests/behaviors/test_update.py`, `test_release_check.py` and
 `test_web_engine_download.py`, and `tests/ui/test_update_install.py` and `test_update_check.py`. The three Linux legs
-and the Windows job run with `--must-pass e2e-feed`.
+and the Windows job run with `--must-pass e2e-feed`, and the Linux legs with `--must-pass e2e-web-engine` too.
 
 `hud-text`: upstream paints a HUD with a shell script in a terminal, and `session.overlay.text` refuses a HUD, so no
 command reads what the panel shows. This build paints the panel in process and serves `session.hud.text`: the text on
