@@ -310,6 +310,13 @@ agterm-server and on a Mac app since v0.43.0, and on an agterm-server a rename s
 every OS (`CAPABILITIES` in `ngterm-gpui`'s `app.rs`), and every conformance job that judges the ratchet runs with
 `--must-pass agterm-peer`: the three Linux legs, whose container carries `openssh`, and Windows' `windows` job.
 
+`tests/protocol/test_agterm_peer_server.py` attaches from a real agterm instead: upstream's `agterm-server` release for
+Linux at the catalog's `upstream` tag (`agterm_conformance/agterm_server.py`), unprivileged on a private root behind
+the same kind of `sshd`. Its tests read what a user sees at both ends. `fake_agterm` keeps what that server cannot do:
+the Mac app, older releases and faults on request. `tools/fetch_reference.py --server --tag TAG` puts the release in
+the cache, after a check of GitHub's digest. The tests never download it: without it they skip, and under `CI` the run
+ends with exit 2.
+
 `shell-profiles`: a pane runs a shell profile in place of the login shell (docs/development.md > Windows shell
 profiles): Settings' default for new sessions, a `shellProfiles` entry the sidebar's + menu starts one session with,
 each pane keeping its own copy through splits, duplicates and relaunches while the default changes. Windows detects

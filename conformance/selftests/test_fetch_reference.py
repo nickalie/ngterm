@@ -1,8 +1,10 @@
 import hashlib
 import importlib.util
+import io
 import json
 import struct
 import sys
+import tarfile
 from pathlib import Path
 from types import ModuleType
 from typing import Any
@@ -323,3 +325,94 @@ def test_relative_cache_answers_from_another_working_directory(tmp_path: Path, m
     assert Path(first.bundle).is_absolute()
     monkeypatch.chdir(tmp_path / "sub")
     assert Network(offline=True).fetch(Path("../cache")) == first
+
+
+# -- the release's agterm-server
+
+SERVER_ASSET = "agterm-server-0.45.0-linux-x86_64.tar.gz"
+
+
+def _server_archive(path: Path, programs: tuple[str, ...] = fr.SERVER_PROGRAMS) -> bytes:
+    with tarfile.open(path, "w:gz") as archive:
+        for name in programs:
+            member = tarfile.TarInfo(f"./{name}")
+            member.mode, member.size = 0o755, len(name)
+            archive.addfile(member, io.BytesIO(name.encode()))
+    return path.read_bytes()
+
+
+def _server_release(archive: bytes, **fields: Any) -> dict[str, Any]:
+    digest = {"digest": "sha256:" + hashlib.sha256(archive).hexdigest()}
+    return {"tag_name": "v0.45.0", "assets": [asset("agterm-0.45.0.dmg"), {**asset(SERVER_ASSET), **digest, **fields}]}
+
+
+def _offline(url: str, target: Path) -> None:
+    raise AssertionError(f"download of {url} while offline")
+
+
+def test_the_server_is_fetched_verified_extracted_and_cached_beside_the_app(tmp_path: Path) -> None:
+    archive = _server_archive(tmp_path / "server.tar.gz")
+    cache = tmp_path / "cache"
+    asked: list[str] = []
+
+    def get_file(url: str, target: Path) -> None:
+        asked.append(url)
+        target.write_bytes(archive)
+
+    server = fr.fetch_server("v0.45.0", cache, "x86_64", release=_server_release(archive), get_file=get_file)
+    assert asked == [f"https://example.invalid/{SERVER_ASSET}"]
+    assert [Path(path).read_text() for path in (server.server, server.ctl, server.zmx)] == list(fr.SERVER_PROGRAMS)
+    assert fr.fetch_server("v0.45.0", cache, "x86_64", get_release=_offline, get_file=_offline) == server
+    assert fr.read_cached_server(cache, "v0.45.0", "aarch64") is None
+    assert fr.read_cached(cache, "v0.45.0") is None, "the app of the same tag is an entry of its own"
+    Path(server.zmx).unlink()
+    assert fr.read_cached_server(cache, "v0.45.0", "x86_64") is None
+
+
+@pytest.mark.parametrize(
+    ("programs", "fields", "message"),
+    [
+        (fr.SERVER_PROGRAMS, {"digest": "sha256:" + "0" * 64}, "does not match the release digest"),
+        (fr.SERVER_PROGRAMS, {"digest": None}, "records no digest"),
+        (("agterm-server", "agtermctl"), {}, "holds no executable zmx"),
+        (fr.SERVER_PROGRAMS, {"name": "agterm-server-0.45.0-linux-aarch64.tar.gz"}, f"has no {SERVER_ASSET}"),
+    ],
+    ids=["digest", "no-digest", "incomplete", "other-arch"],
+)
+def test_a_server_release_that_cannot_be_trusted_or_run_leaves_no_cache_entry(
+    tmp_path: Path, programs: tuple[str, ...], fields: dict[str, Any], message: str
+) -> None:
+    archive = _server_archive(tmp_path / "server.tar.gz", programs)
+    cache = tmp_path / "cache"
+    with pytest.raises(fr.FetchError, match=message):
+        fr.fetch_server(
+            "v0.45.0", cache, "x86_64", release=_server_release(archive, **fields),
+            get_file=lambda url, target: target.write_bytes(archive),
+        )
+    assert not cache.exists() or list(cache.iterdir()) == []
+
+
+@pytest.mark.parametrize(("machine", "arch"), [("x86_64", "x86_64"), ("arm64", "aarch64")])
+def test_the_server_arch_is_named_as_the_release_names_it(machine: str, arch: str) -> None:
+    assert fr.server_arch(machine) == arch
+
+
+def test_a_cpu_without_a_server_release_is_refused() -> None:
+    with pytest.raises(fr.FetchError, match="no Linux release for riscv64"):
+        fr.server_arch("riscv64")
+
+
+def test_main_prints_the_servers_programs(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    archive = _server_archive(tmp_path / "server.tar.gz")
+    fixture = tmp_path / "release.json"
+    fixture.write_text(json.dumps(_server_release(archive)))
+    monkeypatch.setattr(fr, "download", lambda url, target: target.write_bytes(archive))
+    cache = tmp_path / "cache"
+    argv = ["--tag", "v0.45.0", "--server", "--arch", "x86_64", "--cache", str(cache), "--release-json", str(fixture)]
+    assert fr.main(argv) == 0
+    entry = cache / "v0.45.0-server-linux-x86_64"
+    assert capsys.readouterr().out.splitlines() == [
+        f"server={entry / 'agterm-server'}", f"ctl={entry / 'agtermctl'}", f"zmx={entry / 'zmx'}", "arch=x86_64",
+    ]

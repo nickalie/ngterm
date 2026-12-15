@@ -775,6 +775,13 @@ jobs:
         run: |
           python -m venv /opt/suite
           /opt/suite/bin/pip install -e "conformance[linux-ui]"
+      # the origin of test_agterm_peer_server.py, which fails without it
+      - name: upstream's agterm-server at the catalog's tag
+        env:
+          GITHUB_TOKEN: ${{ github.token }}
+        run: >-
+          /opt/suite/bin/python conformance/tools/fetch_reference.py --server
+          --tag "$(sed -n 's/^upstream: *//p' conformance/catalog.yaml)"
       - name: download the stage
         uses: actions/download-artifact@v8
         with:

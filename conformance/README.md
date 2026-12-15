@@ -26,6 +26,9 @@ beside it (`agtermctl`, the Rust build's `ngtermctl`: the adapter's `ctl_name`).
 bundle=$(.venv/bin/python conformance/tools/fetch_reference.py --tag v0.45.0 | sed -n 's/^bundle=//p')
 .venv/bin/python -m pytest conformance/tests --impl swift-macos --bin "$bundle"
 
+# upstream's agterm-server for Linux, the origin of the agterm peer tests, into the same cache
+.venv/bin/python conformance/tools/fetch_reference.py --server --tag v0.45.0
+
 # the Rust build; without --bin every test skips and parity reads 0%
 .venv/bin/python -m pytest conformance/tests --impl rust --bin <rust-binary>
 

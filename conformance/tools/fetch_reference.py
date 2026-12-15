@@ -1,13 +1,18 @@
 #!/usr/bin/env python3
-"""Fetch a released upstream agterm for reference-macos: download, verify, extract, cache by tag.
+"""Fetch a released upstream agterm: download, verify, extract, cache by tag.
 
 Prints `bundle=<agterm.app>`, `ctl=<agtermctl>` and `archs=<arch,...>` lines (the form `$GITHUB_OUTPUT` takes),
 or one JSON object with `--json`. A cached tag answers without the network.
+
+`--server` fetches the release's `agterm-server` for Linux instead, the origin of the agterm peer tests
+(`agterm_conformance/agterm_server.py`), for this host's CPU or the one `--arch` names. It prints `server=`, `ctl=`,
+`zmx=` and `arch=` lines.
 """
 
 from __future__ import annotations
 
 import argparse
+import contextlib
 import hashlib
 import json
 import os
@@ -16,9 +21,10 @@ import shutil
 import struct
 import subprocess
 import sys
+import tarfile
 import tempfile
 import urllib.request
-from collections.abc import Callable, Mapping
+from collections.abc import Callable, Iterator, Mapping
 from dataclasses import asdict, dataclass
 from pathlib import Path
 from typing import Any
@@ -28,6 +34,8 @@ BUNDLE = "agterm.app"
 CTL = Path("Contents/MacOS/agtermctl")
 EXECUTABLE = Path("Contents/MacOS/agterm")
 MARKER = "reference.json"
+SERVER_PROGRAMS = ("agterm-server", "agtermctl", "zmx")
+SERVER_ARCHS = {"x86_64": "x86_64", "arm64": "aarch64"}
 API = "https://api.github.com/repos/{repo}/releases/tags/{tag}"
 
 # Mach-O magic and CPU types (mach/machine.h); a fat header is always big-endian.
@@ -52,6 +60,20 @@ class Reference:
     archs: list[str]
 
 
+@dataclass(frozen=True)
+class Server:
+    """An extracted `agterm-server` release: the program, its `agtermctl` and its `zmx`, side by side."""
+
+    repo: str
+    tag: str
+    asset: str
+    digest: str | None
+    arch: str
+    server: str
+    ctl: str
+    zmx: str
+
+
 def default_cache() -> Path:
     base = os.environ.get("XDG_CACHE_HOME") or os.path.join(os.path.expanduser("~"), ".cache")
     return Path(base) / "agterm-conformance" / "reference"
@@ -74,6 +96,18 @@ def select_asset(release: Mapping[str, Any], tag: str) -> Mapping[str, Any]:
         if len(candidates) > 1:
             raise FetchError(f"release {tag} has several {suffix} assets, none named agterm-{version}.dmg: {names}")
     raise FetchError(f"release {tag} has no .dmg or .zip asset: {names}")
+
+
+def select_server_asset(release: Mapping[str, Any], tag: str, arch: str) -> Mapping[str, Any]:
+    """The release's `agterm-server-<version>-linux-<arch>.tar.gz`, and no other."""
+    if release.get("draft"):
+        raise FetchError(f"release {tag} is a draft")
+    wanted = f"agterm-server-{tag.removeprefix('v')}-linux-{arch}.tar.gz"
+    assets = [asset for asset in release.get("assets") or [] if isinstance(asset, Mapping)]
+    for asset in assets:
+        if asset.get("name") == wanted:
+            return asset
+    raise FetchError(f"release {tag} has no {wanted}: {[str(asset.get('name', '')) for asset in assets]}")
 
 
 def expected_digest(asset: Mapping[str, Any]) -> str | None:
@@ -129,6 +163,30 @@ def read_cached(cache: Path, tag: str, repo: str = DEFAULT_REPO) -> Reference | 
     return reference
 
 
+def server_arch(machine: str | None = None) -> str:
+    """The CPU as the server's release assets name it."""
+    machine = machine or host_arch()
+    if machine not in SERVER_ARCHS:
+        raise FetchError(f"agterm-server has no Linux release for {machine}")
+    return SERVER_ARCHS[machine]
+
+
+def read_cached_server(cache: Path, tag: str, arch: str, repo: str = DEFAULT_REPO) -> Server | None:
+    """A completed fetch of `repo`'s `tag` server for `arch`, or None when the cache has no usable copy."""
+    try:
+        server = Server(**json.loads((cache / _server_entry(tag, arch) / MARKER).read_text()))
+    except (OSError, ValueError, TypeError):
+        return None
+    if (server.repo, server.tag, server.arch) != (repo, tag, arch):
+        return None
+    programs = (server.server, server.ctl, server.zmx)
+    return server if all(os.access(program, os.X_OK) for program in programs) else None
+
+
+def _server_entry(tag: str, arch: str) -> str:
+    return f"{tag}-server-linux-{arch}"
+
+
 def fetch_release(repo: str, tag: str) -> dict[str, Any]:
     request = urllib.request.Request(API.format(repo=repo, tag=tag), headers={"Accept": "application/vnd.github+json"})
     token = os.environ.get("GITHUB_TOKEN")
@@ -171,6 +229,11 @@ def extract(image: Path, destination: Path) -> None:
         shutil.rmtree(mount, ignore_errors=True)
 
 
+def extract_server(archive: Path, destination: Path) -> None:
+    with tarfile.open(archive, "r:gz") as source:
+        source.extractall(destination, filter="data")
+
+
 def verify_signature(bundle: Path) -> None:
     if sys.platform == "darwin":
         result = subprocess.run(
@@ -181,6 +244,52 @@ def verify_signature(bundle: Path) -> None:
         )
         if result.returncode != 0:
             raise FetchError(f"{bundle} fails codesign verification: {result.stderr.strip()}")
+
+
+@contextlib.contextmanager
+def _unpacked(
+    asset: Mapping[str, Any],
+    cache: Path,
+    entry: str,
+    get_file: Callable[[str, Path], None],
+    unpack: Callable[[Path, Path], None],
+) -> Iterator[tuple[Path, str | None]]:
+    """Downloads `asset`, checks its digest and unpacks it. The block gets the directory and the digest, and checks and
+    marks what it holds; after the block the directory becomes the cache's `entry`."""
+    name, url = str(asset["name"]), str(asset.get("browser_download_url") or "")
+    if not url or os.sep in name or name in (".", ".."):
+        raise FetchError(f"asset {name!r} has no usable download url")
+    want = expected_digest(asset)
+    cache.mkdir(parents=True, exist_ok=True)
+    # Built beside the final directory and swapped in whole, so an interrupted fetch leaves no half copy.
+    work = Path(tempfile.mkdtemp(prefix=f".{entry}-", dir=cache))
+    try:
+        image = work / name
+        get_file(url, image)
+        if want is not None and (got := sha256(image)) != want:
+            raise FetchError(f"{name}: sha256 {got} does not match the release digest {want}")
+        unpacked = work / "app"
+        unpacked.mkdir()
+        unpack(image, unpacked)
+        image.unlink()
+        yield unpacked, want
+        final = cache / entry
+        shutil.rmtree(final, ignore_errors=True)
+        unpacked.rename(final)
+    finally:
+        shutil.rmtree(work, ignore_errors=True)
+
+
+def _release(
+    tag: str,
+    repo: str,
+    release: Mapping[str, Any] | None,
+    get_release: Callable[[str, str], Mapping[str, Any]] | None,
+) -> Mapping[str, Any]:
+    release = release if release is not None else (get_release or fetch_release)(repo, tag)
+    if release.get("tag_name") not in (None, tag):
+        raise FetchError(f"asked for {tag}, the release is {release.get('tag_name')}")
+    return release
 
 
 def fetch(
@@ -200,26 +309,9 @@ def fetch(
     if not refresh and (cached := read_cached(cache, tag, repo)) is not None:
         return cached
     get_file, unpack, verify = get_file or download, unpack or extract, verify or verify_signature
-    release = release if release is not None else (get_release or fetch_release)(repo, tag)
-    if release.get("tag_name") not in (None, tag):
-        raise FetchError(f"asked for {tag}, the release is {release.get('tag_name')}")
-    asset = select_asset(release, tag)
-    name, url = str(asset["name"]), str(asset.get("browser_download_url") or "")
-    if not url or os.sep in name or name in (".", ".."):
-        raise FetchError(f"asset {name!r} has no usable download url")
-    want = expected_digest(asset)
-    cache.mkdir(parents=True, exist_ok=True)
-    # Built beside the final directory and swapped in whole, so an interrupted fetch leaves no half copy.
-    work = Path(tempfile.mkdtemp(prefix=f".{tag}-", dir=cache))
-    try:
-        image = work / name
-        get_file(url, image)
-        if want is not None and (got := sha256(image)) != want:
-            raise FetchError(f"{name}: sha256 {got} does not match the release digest {want}")
-        unpacked = work / "app"
-        unpacked.mkdir()
-        unpack(image, unpacked)
-        image.unlink()
+    asset = select_asset(_release(tag, repo, release, get_release), tag)
+    name = str(asset["name"])
+    with _unpacked(asset, cache, tag, get_file, unpack) as (unpacked, digest):
         if not (unpacked / BUNDLE / EXECUTABLE).is_file():
             raise FetchError(f"{name} holds no {BUNDLE}/{EXECUTABLE}")
         verify(unpacked / BUNDLE)
@@ -228,17 +320,42 @@ def fetch(
             repo=repo,
             tag=tag,
             asset=name,
-            digest=want,
+            digest=digest,
             bundle=os.fspath(final / BUNDLE),
             ctl=os.fspath(final / BUNDLE / CTL),
             archs=macho_archs(unpacked / BUNDLE / EXECUTABLE),
         )
         (unpacked / MARKER).write_text(json.dumps(asdict(reference), indent=2) + "\n")
-        shutil.rmtree(final, ignore_errors=True)
-        unpacked.rename(final)
-    finally:
-        shutil.rmtree(work, ignore_errors=True)
     return reference
+
+
+def fetch_server(
+    tag: str,
+    cache: Path,
+    arch: str,
+    repo: str = DEFAULT_REPO,
+    refresh: bool = False,
+    release: Mapping[str, Any] | None = None,
+    get_release: Callable[[str, str], Mapping[str, Any]] | None = None,
+    get_file: Callable[[str, Path], None] | None = None,
+) -> Server:
+    """The cached `agterm-server` of `tag` for `arch`, fetching it first when absent (or when `refresh`). Nothing signs
+    the archive, so a release that records no digest for it is refused."""
+    cache = Path(os.path.abspath(cache))
+    if not refresh and (cached := read_cached_server(cache, tag, arch, repo)) is not None:
+        return cached
+    asset = select_server_asset(_release(tag, repo, release, get_release), tag, arch)
+    name, entry = str(asset["name"]), _server_entry(tag, arch)
+    if expected_digest(asset) is None:
+        raise FetchError(f"release {tag} records no digest for {name}")
+    with _unpacked(asset, cache, entry, get_file or download, extract_server) as (unpacked, digest):
+        missing = [program for program in SERVER_PROGRAMS if not os.access(unpacked / program, os.X_OK)]
+        if missing:
+            raise FetchError(f"{name} holds no executable {', '.join(missing)}")
+        server, ctl, zmx = (os.fspath(cache / entry / program) for program in SERVER_PROGRAMS)
+        fetched = Server(repo, tag, name, digest, arch, server, ctl, zmx)
+        (unpacked / MARKER).write_text(json.dumps(asdict(fetched), indent=2) + "\n")
+    return fetched
 
 
 def main(argv: list[str] | None = None) -> int:
@@ -252,10 +369,23 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--refresh", action="store_true", help="fetch again even when the tag is cached")
     parser.add_argument("--json", action="store_true", help="print one JSON object")
     parser.add_argument("--allow-foreign-arch", action="store_true", help="do not fail when the host cannot run it")
+    parser.add_argument("--server", action="store_true", help="fetch the release's agterm-server for Linux")
+    parser.add_argument(
+        "--arch", choices=sorted(SERVER_ARCHS.values()), help="with --server: its CPU (default: this host's)"
+    )
     args = parser.parse_args(argv)
+    if args.arch and not args.server:
+        parser.error("--arch needs --server")
     release = json.loads(args.release_json.read_text()) if args.release_json else None
+    cache = args.cache or default_cache()
     try:
-        reference = fetch(args.tag, args.cache or default_cache(), args.repo, args.refresh, release)
+        if args.server:
+            server = fetch_server(args.tag, cache, args.arch or server_arch(), args.repo, args.refresh, release)
+            fields = asdict(server)
+            lines = "\n".join(f"{name}={fields[name]}" for name in ("server", "ctl", "zmx", "arch"))
+            print(json.dumps(fields) if args.json else lines)
+            return 0
+        reference = fetch(args.tag, cache, args.repo, args.refresh, release)
     except (FetchError, OSError, subprocess.CalledProcessError) as error:
         print(f"fetch_reference: {error}", file=sys.stderr)
         return 1
