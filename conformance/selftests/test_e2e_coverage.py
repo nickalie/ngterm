@@ -2,6 +2,7 @@
 markers applied and listed, and the inputs it refuses."""
 
 import json
+import os
 import re
 import tomllib
 from pathlib import Path
@@ -259,6 +260,12 @@ def missing_cases(tmp_path: Path, repo: Path) -> dict[str, tuple[list[str], str]
 def test_a_missing_input_exits_2(tmp_path, repo, capsys, monkeypatch, case):
     for override in ("LLVM_COV", "LLVM_PROFDATA"):
         monkeypatch.delenv(override, raising=False)
+    # a runner whose rustup has no toolchain: a missing input is reported before any toolchain program runs
+    broken = tmp_path / "broken-toolchain"
+    broken.mkdir()
+    (broken / "rustc").write_text("#!/bin/sh\nexit 1\n")
+    (broken / "rustc").chmod(0o755)
+    monkeypatch.setenv("PATH", f"{broken}{os.pathsep}{os.environ['PATH']}")
     (tmp_path / "empty.info").write_text("")
     (tmp_path / "bad.info").write_text("SF:crates/a/src/lib.rs\nDA:12\nend_of_record\n")
     (tmp_path / "x.profraw").write_bytes(b"raw")
@@ -278,6 +285,16 @@ def test_a_measured_source_missing_from_the_checkout_exits_2(tmp_path, repo):
     shard.write_text(lcov_record("crates/ngterm-core/src/gone.rs", {"a": (1, 1)}, {1: 1}))
     with pytest.raises(ReportError, match="crates/ngterm-core/src/gone.rs: a measured source is not in the checkout"):
         run_e2e(repo, tmp_path / "out", lcov=[shard])
+
+
+def test_a_missing_program_is_refused_before_any_tool_runs(tmp_path, repo, rust_inputs):
+    profiles, _stage, release = rust_inputs
+    (profiles / "ngtermctl-4242.profraw").write_bytes(b"raw")
+    (release / "ngtermctl").unlink()
+    tools = FakeTools(exports(repo))
+    with pytest.raises(ReportError, match="the headless app's program ngtermctl is not in"):
+        run_e2e(repo, tmp_path / "out", profiles=rust_inputs, tools=tools)
+    assert tools.calls == []
 
 
 def test_a_stage_that_is_not_the_build_is_refused(tmp_path, repo, rust_inputs):

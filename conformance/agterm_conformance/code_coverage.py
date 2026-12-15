@@ -888,16 +888,20 @@ def e2e_report(
             texts.append((path, path.read_text(encoding="utf-8")))
         except (OSError, UnicodeDecodeError) as error:
             raise ReportError(f"cannot read the lcov file {path}: {error}") from None
-    jobs = []
-    cut: list[Path] = []
-    read: list[Path] = []
+    inputs = []
     for item in rust:
-        found, dropped = without_cut_own_profiles(check_profiles(item.profiles), runner)
-        cut += dropped
-        read += found
+        profiles = check_profiles(item.profiles)
         objects = app_objects(app, build, item.release)
         if item.stage_bin is not None:
             check_app_stage(item.stage_bin, objects)
+        inputs.append((profiles, objects))
+    jobs = []
+    cut: list[Path] = []
+    read: list[Path] = []
+    for profiles, objects in inputs:
+        found, dropped = without_cut_own_profiles(profiles, runner)
+        cut += dropped
+        read += found
         jobs.append((found, objects))
     raw: dict[str, FileJoin] = {}
     warnings: list[str] = []
