@@ -36,7 +36,7 @@ WPE_GIRS=(WPEJavaScriptCore-2.0 WPEPlatform-2.0 WPEWebKit-2.0)
 case "${1:-}" in
   --check) CHECK=1 ;;
   --print-key)
-    { basename "$(gir_prefix)"; pin_lines GIR; pin_lines WPE_ARCH_PACKAGE; } | sha256_of | cut -c1-16
+    { basename "$(gir_prefix)"; pin_lines WPE_ARCH_PACKAGE; } | sha256_of | cut -c1-16
     exit 0
     ;;
   "") CHECK=0 ;;
