@@ -8,6 +8,8 @@
 //! that ignores the hangup outlives it, on Unix) and `kill --force` end it all, and the server stops by itself. On
 //! Linux and macOS, a session whose script names PowerShell finds .NET's named-mutex directories made first. A
 //! session created with a hold runs its program only once a viewer leads it, on Unix through the binary's held runner.
+//! A binary staged as another build takes over every session of the old one: each program and screen carries over,
+//! and a terminal attached through the handoff is attached again to the new server, its keys reaching the session.
 //!
 //! Each test has a private namespace that only `NGTERM_LIVE_DIR` names, every child the test's environment without the
 //! live ngterm's `NGTERM_*` and `AGTERM_*` variables (`binary::Namespace`); its sessions are killed at its
@@ -77,13 +79,18 @@ fn screen_showing(namespace: &Namespace, name: &str, all: bool, needle: &str) ->
 /// A command's output and, on Windows, the prompt cmd writes after it: nothing more from the command is pending
 /// when this screen is compared with a later snapshot.
 fn screen_after_command(namespace: &Namespace, word: &str) -> String {
+    session_after_command(namespace, NAME, false, word)
+}
+
+/// [`screen_after_command`] for the session `name`, its scrollback too when `all`.
+fn session_after_command(namespace: &Namespace, name: &str, all: bool, word: &str) -> String {
     let output = format!("got:{word}");
     let needle = if cfg!(windows) {
         format!("{output}\n\n{PROMPT}>")
     } else {
         output
     };
-    screen_showing(namespace, NAME, false, &needle)
+    screen_showing(namespace, name, all, &needle)
 }
 
 /// Waits for `list` through the binary to show `name` with `clients` clients attached.
@@ -476,4 +483,71 @@ fn a_held_sessions_program_runs_only_once_a_viewer_leads_it() -> TestResult {
     );
     drop(viewer);
     Ok(())
+}
+
+#[test]
+fn a_handoff_to_another_staged_build_keeps_every_session_and_an_attached_terminal() -> TestResult {
+    let staged = tempfile::tempdir()?;
+    let mut namespace = Namespace::new()?;
+    namespace.executable = stage(staged.path(), "many-a")?;
+    let prompt = format!("{PROMPT}$G");
+    let prompted = [("PROMPT", prompt.as_str())];
+    let attached = namespace.attach(&with_shell("attached"), &prompted, &Answers::basic())?;
+    attached.type_line(&tagged("attached-before"))?;
+    attached.expect("got:attached-before");
+    let mut detached = namespace.attach(&with_shell("detached"), &prompted, &Answers::basic())?;
+    detached.type_line(&tagged("detached-before"))?;
+    detached.expect("got:detached-before");
+    detached.write(b"\x1c")?;
+    assert_eq!(detached.wait()?, 0, "the detach's status");
+    wait_for_clients(&namespace, "detached", 0);
+    let old = running_server(&namespace)?;
+    assert_eq!(old.build, "many-a");
+    let programs = session_programs(&namespace)?;
+    let screens = [
+        session_after_command(&namespace, "attached", true, "attached-before"),
+        session_after_command(&namespace, "detached", true, "detached-before"),
+    ];
+
+    assert_eq!(stage(staged.path(), "many-b")?, namespace.executable);
+    let mut again = namespace.attach(&["detached"], &[], &Answers::basic())?;
+    again.expect("got:detached-before");
+    let new = running_server(&namespace)?;
+    assert_eq!(new.build, "many-b");
+    assert_ne!(new.pid, old.pid, "the old server serves");
+    wait_for_exit(old.pid, "the old server's end");
+    assert_eq!(
+        session_programs(&namespace)?,
+        programs,
+        "the same programs after the handoff"
+    );
+    assert_eq!(
+        [
+            session_after_command(&namespace, "attached", true, "attached-before"),
+            session_after_command(&namespace, "detached", true, "detached-before"),
+        ],
+        screens,
+        "the screens after the handoff"
+    );
+
+    // the terminal attached through the handoff is attached again to the new server, and its keys reach the session
+    wait_for_clients(&namespace, "attached", 1);
+    attached.type_line(&tagged("attached-after"))?;
+    attached.expect("got:attached-after");
+    screen_showing(&namespace, "attached", false, "got:attached-after");
+    again.type_line(&tagged("detached-after"))?;
+    again.expect("got:detached-after");
+    again.write(b"\x1c")?;
+    assert_eq!(again.wait()?, 0, "the detach's status");
+    Ok(())
+}
+
+/// Each session's name and its program's pid, as `list` through the binary shows them.
+fn session_programs(namespace: &Namespace) -> TestResult<Vec<String>> {
+    let listed = namespace.run(&["list"], b"", &[])?;
+    assert_eq!(listed.status.code(), Some(0), "{}", stderr(&listed));
+    Ok(stdout(&listed)
+        .lines()
+        .map(|line| line.split('\t').take(2).collect::<Vec<_>>().join("\t"))
+        .collect())
 }
