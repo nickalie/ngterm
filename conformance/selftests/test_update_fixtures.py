@@ -22,6 +22,8 @@ from pathlib import Path
 import pytest
 from agterm_conformance import release_fixture, web_engine_fixture
 from agterm_conformance.adopted_process import AdoptedProcess, alive, running
+from agterm_conformance.impls.base import Instance
+from agterm_conformance.impls.rust import RustAdapter, release_root
 from agterm_conformance.loopback import serve
 from agterm_conformance.minisign import SigningKey
 from agterm_conformance.releases_api import SIGNATURE, SUMS, StandIn, download_path, server_error
@@ -185,3 +187,56 @@ def test_a_process_is_found_by_its_program_and_adopted(sleeper) -> None:
     # ended, though its parent has not reaped it yet
     assert not alive(process.pid) and running(program) == []
     adopted.kill()
+
+
+# Waits for the app to quit, replaces the install and becomes the app again, as the update helper does. The pauses
+# are the times when the install is not on disk, and when the helper's stage is gone but the app does not run yet.
+HELPER = """
+while kill -0 "$1" 2>/dev/null; do sleep 0.05; done
+mv "$2" "$2.moved"; sleep 0.5; mv "$2.moved" "$2"; sleep 0.5
+exec "$3" 120
+"""
+
+
+@pytest.fixture
+def updating(tmp_path: Path, sleeper):
+    """An instance of a release install that quits for Install Update, and its helper."""
+    if not sys.platform.startswith("linux"):
+        pytest.skip("the job ends the app on Windows")
+    program = release_root(tmp_path) / "usr" / "bin" / "ngterm"
+    program.parent.mkdir(parents=True)
+    shutil.copy2(sleeper[0], program)
+    app = subprocess.Popen([program, "120"])
+    helper = subprocess.Popen(["/bin/sh", "-c", HELPER, "helper", str(app.pid), release_root(tmp_path), program])
+    instance = Instance(
+        process=app, root=tmp_path, state_dir=tmp_path, home=tmp_path, socket=tmp_path / "s", env={},
+        log=tmp_path / "app.log", app_id=None, live_dir="",
+    )
+    try:
+        yield instance, helper
+    finally:
+        for process in (app, helper):
+            process.kill()
+            process.wait()
+
+
+def test_a_stop_ends_the_app_that_the_helper_opens_after_it(updating, sleeper) -> None:
+    instance, helper = updating
+    instance.process.terminate()
+    instance.process.wait(10)
+
+    assert RustAdapter(sleeper[0]).stop_helpers(instance) is None
+
+    assert helper.wait(10) == -signal.SIGTERM
+    assert sleeper[1].poll() is None, "a program outside the install was ended"
+
+
+def test_the_reopened_app_is_adopted_from_the_install_the_helper_replaced(updating, sleeper, monkeypatch) -> None:
+    instance, helper = updating
+    adapter = RustAdapter(sleeper[0])
+    monkeypatch.setattr(adapter, "_serving", lambda adopted, timeout: adopted)
+    instance.process.terminate()
+    instance.process.wait(10)
+    wait_until(lambda: not release_root(instance.root).exists())
+
+    assert adapter.adopt(instance, timeout=5).process.pid == helper.pid

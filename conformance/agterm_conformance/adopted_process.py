@@ -88,6 +88,20 @@ def running(program: str | os.PathLike[str]) -> list[int]:
     return sorted(pid for pid, parent in parents.items() if parent not in parents)
 
 
+def given(argument: str | os.PathLike[str]) -> list[int]:
+    """The pids with `argument` as one whole argument of their command line. Linux."""
+    wanted = os.fsencode(argument)
+    found = []
+    for entry in PROC_ROOT.iterdir():
+        if entry.name.isdigit():
+            try:
+                if wanted in (entry / "cmdline").read_bytes().split(b"\0"):
+                    found.append(int(entry.name))
+            except OSError:
+                pass  # gone, or another user's process
+    return found
+
+
 def _windows_matches(wanted: str) -> list[tuple[int, int]]:
     name = os.path.basename(wanted)
     found = []

@@ -12,6 +12,7 @@ import shutil
 import sys
 import threading
 from collections.abc import Mapping, Sequence
+from dataclasses import replace
 from pathlib import Path
 from typing import TYPE_CHECKING, Any
 
@@ -195,14 +196,14 @@ class RustAdapter(Adapter):
         release_fixture.lay_out(_stage_of(Path(self.bin)), release_root(root))
 
     def stop_helpers(self, instance: Instance) -> str | None:
-        return self.wait_for_installer(instance)
+        return self.wait_for_installer(instance) or _stop_reopened(instance)
 
     def wait_for_installer(self, instance: Instance, timeout: float = INSTALLER_TIMEOUT) -> str | None:
-        """Waits for the helper that installs a ready update after the app quit: it owns its stage beside the install
-        until it ends. Returns what went wrong."""
+        """Waits for the helper that installs a ready update after the app quit, until it ends or becomes the app that
+        it opens again. Returns what went wrong."""
         root = release_root(instance.root)
         deadline = clock.monotonic() + timeout
-        while helpers := [pid for stage in release_fixture.stages(root) if (pid := _live_owner(stage)) is not None]:
+        while helpers := _installers(root):
             if clock.monotonic() >= deadline:
                 return f"the update helper {helpers} still ran {timeout}s after the quit"
             threading.Event().wait(POLL_INTERVAL)
@@ -243,6 +244,31 @@ def release_root(root: Path) -> Path:
     """Where an instance's release install lies in its root: in a directory of its own, since the updater works beside
     it, and apart from the state directory, which an update must not replace."""
     return root / RELEASE_INSTALL_DIR / release_fixture.ROOT_NAME
+
+
+def _installers(root: Path) -> list[int]:
+    """The update helpers of the install at `root`: the live owners of its stages. On Linux also each process that has
+    the install as an argument: the helper removes its stage before it ends or becomes the app (`exec`)."""
+    owners = {pid for stage in release_fixture.stages(root) if (pid := _live_owner(stage)) is not None}
+    if sys.platform.startswith("linux"):
+        owners.update(adopted_process.given(os.path.realpath(root)))
+    return sorted(owners)
+
+
+def _stop_reopened(instance: Instance) -> str | None:
+    """Ends the app that the update helper opened again and no `adopt` took. Only a program in the release install of
+    this instance can match. On Windows the instance's job ends it."""
+    program = Path(instance.process.args[0])
+    if not sys.platform.startswith("linux") or not program.is_relative_to(release_root(instance.root)):
+        return None
+    problems = []
+    for pid in adopted_process.running(program):
+        try:
+            process = adopted_process.AdoptedProcess(pid, program)
+        except ProcessLookupError:
+            continue
+        problems.append(base._terminate_app(replace(instance, process=process)))
+    return "; ".join(filter(None, problems)) or None
 
 
 def _live_owner(stage: Path) -> int | None:

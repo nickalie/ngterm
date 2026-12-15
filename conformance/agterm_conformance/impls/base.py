@@ -930,7 +930,8 @@ class Adapter:
     def adopt(self, instance: Instance, timeout: float = LAUNCH_TIMEOUT) -> Instance:
         """Takes the app that a helper opens again after `instance` quit by itself (Install Update), once it serves.
         The returned instance replaces `instance`, whose root, environment and app id it has."""
-        program = self.instance_executable(instance.root)[0]
+        # not `instance_executable`: the install is not on disk while the helper replaces it
+        program = os.fspath(instance.process.args[0])
         try:
             clock.wait_process(instance.process, timeout)
             deadline = clock.monotonic() + timeout
@@ -1087,7 +1088,8 @@ class Adapter:
             remove_live_dir(instance.live_dir)
 
     def stop_helpers(self, instance: Instance) -> str | None:
-        """Hook: end a helper the implementation detaches on purpose once the app is gone; returns what went wrong."""
+        """Hook: end a helper the implementation detaches on purpose once the app is gone, with what that helper
+        starts; returns what went wrong."""
         return None
 
     def diagnose_unserved(self, instance: Instance) -> None:
