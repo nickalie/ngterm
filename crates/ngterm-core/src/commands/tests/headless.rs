@@ -88,6 +88,10 @@ fn an_unserved_command_is_refused_by_name_on_a_headless_origin() {
             failure(&format!("{cmd} is not available on ngterm-headless")),
         );
     }
+    assert_eq!(
+        server.send(Command::Session(SessionCmd::HudText), Some(&sid), Args::default()),
+        failure("session.hud.text is not available on ngterm-headless"),
+    );
     let mut app = Fixture::new(0);
     let sid = wire(app.sessions[0]);
     let hud_text = app.send(Command::Session(SessionCmd::HudText), Some(&sid), Args::default());
