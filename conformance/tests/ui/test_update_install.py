@@ -42,6 +42,12 @@ def test_install_update_opens_the_app_again_on_the_new_build(launch, ui_for, nex
         assert updated.instance.process.pid != ctl.instance.process.pid
         assert assert_ok(updated.request("version"))["installed"]["version"] == next_release.version
         assert not release_fixture.stages(release_root(updated.instance.root))
+
+        def up_to_date():
+            response = updated.request("update.check")
+            return response.ok and response.result["text"].startswith("no update offered on ")
+
+        wait_until(up_to_date, timeout=TIMEOUT)
         ui_for(updated).absent("update-available")
 
 
@@ -82,9 +88,10 @@ def test_a_page_tries_the_web_engine_download_again(launch, ui_for):
         assert_ok(ctl.request("session.overlay.open", sid, html=str(path)))
         ui = ui_for(ctl)
         ui.find("htmlOverlay.engine", timeout=TIMEOUT)
+        retry = ui.find("htmlOverlay.engine-retry", role="button", timeout=TIMEOUT)
         assert len(mirror.ranges) == 1
 
-        ui.click(ui.find("htmlOverlay.engine-retry", role="button", timeout=TIMEOUT))
+        ui.click(retry)
 
         wait_until(lambda: (cache(ctl.instance.state_dir) / KEY).is_dir(), timeout=TIMEOUT)
         ui.absent("htmlOverlay.engine-retry")
