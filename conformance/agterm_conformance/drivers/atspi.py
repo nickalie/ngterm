@@ -151,8 +151,12 @@ class AtspiDriver(Driver):
         elif role == 'text' and value is None:
             # A static label without text runs exposes its text only as its name (AccessKit's label from value).
             value = handle.get_name() or None
-        return Element(handle.get_accessible_id() or None, role, handle.get_name() or None, value,
-                       state.contains(self.atspi.StateType.ENABLED), handle, handle.get_description() or None)
+        element = Element(handle.get_accessible_id() or None, role, handle.get_name() or None, value,
+                          state.contains(self.atspi.StateType.ENABLED), handle, handle.get_description() or None)
+        # libatspi reads a dropped node's properties as empty, without an error; an uncached role read raises for it.
+        handle.clear_cache_single()
+        handle.get_role_name()
+        return element
 
     def _all_elements(self):
         return self._read(lambda: [self.snapshot(handle) for handle in self.walk()])

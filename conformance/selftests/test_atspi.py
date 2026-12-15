@@ -58,6 +58,7 @@ def test_snapshot_reads_portable_values():
         def get_accessible_id(self): return 'check'
         def get_name(self): return 'A checkbox'
         def get_description(self): return ''
+        def clear_cache_single(self): pass
     el = driver.snapshot(Handle())
     assert (el.ui_id, el.role, el.name, el.value, el.enabled, el.description) == (
         'check', 'checkbox', 'A checkbox', 1, True, None)
@@ -87,6 +88,53 @@ def test_snapshot_reads_portable_values():
     assert driver.snapshot(handle).description == 'Attached from agterm'
     handle.get_name = lambda: ''
     assert driver.snapshot(handle).value is None
+
+
+def marker_driver(gone_after):
+    """A driver on one labelled marker that the app drops after `gone_after` reads. libatspi reads a property of a
+    dropped node as empty, without an error, and fails only a method call that its cache does not answer."""
+    from types import SimpleNamespace as NS
+    from agterm_conformance.drivers.atspi import AtspiDriver
+    driver = object.__new__(AtspiDriver)
+    driver.pid = 7
+    driver._native_error = OSError
+    driver.atspi = NS(StateType=NS(ENABLED='enabled', EDITABLE='editable'))
+
+    class Marker:
+        reads, role = 0, None
+        def gone(self):
+            self.reads += 1
+            return self.reads > gone_after
+        def get_accessible_id(self): return None if self.gone() else 'companion-marker'
+        def get_name(self): return '' if self.gone() else 'companions: ui-worker active'
+        def get_description(self): return ''
+        def get_interfaces(self): return []
+        def get_state_set(self): return NS(contains=lambda state: False)
+        def get_role_name(self):
+            if self.role is None:
+                if self.gone():
+                    raise OSError('gone')
+                self.role = 'image'
+            return self.role
+        def clear_cache_single(self): self.role = None
+
+    marker = Marker()
+    driver.walk = lambda: [marker]
+    return driver
+
+
+def test_a_node_dropped_while_it_is_read_is_retryable_not_an_element_without_a_name():
+    from agterm_conformance.drivers.base import ReadFailed
+    outcomes = []
+    for gone_after in range(8):
+        try:
+            outcomes.append([el.name for el in marker_driver(gone_after)._elements('companion-marker')])
+        except ReadFailed:
+            outcomes.append('retry')
+    assert outcomes[0] == [], 'gone before the id was read'
+    assert 'retry' in outcomes
+    assert outcomes[-1] == ['companions: ui-worker active'], 'a marker that still shows is read with its name'
+    assert [None] not in outcomes
 
 
 def input_driver(display=None):
