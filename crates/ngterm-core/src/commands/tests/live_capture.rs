@@ -80,6 +80,22 @@ impl SessionHost for SlowListHost {
     fn type_input(&self, name: &str, bytes: &[u8]) -> Result<(), HostError> {
         self.inner.type_input(name, bytes)
     }
+
+    fn kill_batch(&self, names: &[String]) -> bool {
+        ngterm_host::fakes::kill_each(self, names)
+    }
+
+    fn foreground_job(&self, shell: i32) -> Option<Vec<ngterm_host::ProcessRecord>> {
+        self.inner.foreground_job(shell)
+    }
+
+    fn job_running(&self, job: &[ngterm_host::ProcessRecord]) -> bool {
+        self.inner.job_running(job)
+    }
+
+    fn end_job(&self, job: &[ngterm_host::ProcessRecord]) {
+        self.inner.end_job(job);
+    }
 }
 
 /// A live launch whose first session's primary pane is a terminal on `host` (live when `live`), its daemon's shell

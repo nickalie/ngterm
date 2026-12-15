@@ -1,31 +1,6 @@
 use super::*;
 use crate::fakes::FakeSessionHost;
 
-/// Uses the optional job defaults rather than the fake's job tracking.
-struct HostWithoutJobs(FakeSessionHost);
-
-impl SessionHost for HostWithoutJobs {
-    fn is_available(&self) -> bool {
-        self.0.is_available()
-    }
-
-    fn list(&self) -> Result<Vec<LiveSessionRecord>, HostError> {
-        self.0.list()
-    }
-
-    fn kill(&self, name: &str, force: bool) -> KillOutcome {
-        self.0.kill(name, force)
-    }
-
-    fn screen(&self, name: &str, all: bool) -> Result<LiveScreen, HostError> {
-        self.0.screen(name, all)
-    }
-
-    fn type_input(&self, name: &str, bytes: &[u8]) -> Result<(), HostError> {
-        self.0.type_input(name, bytes)
-    }
-}
-
 #[test]
 fn host_errors_preserve_their_messages_without_a_source() {
     let closed: &dyn std::error::Error = &MainLoopClosed;
@@ -93,25 +68,4 @@ fn an_empty_batch_succeeds_without_asking_the_host_to_kill_anything() {
     assert!(host.kill_batch(&[]));
     assert!(host.kills().is_empty());
     assert!(host.session("ngterm-kept").is_some());
-}
-
-#[test]
-fn optional_job_defaults_report_no_job_and_do_not_signal_processes() {
-    let host = HostWithoutJobs(FakeSessionHost::new());
-    let job = [ProcessRecord {
-        pid: 42,
-        started: 123,
-        group: 42,
-        foreground: 42,
-    }];
-    host.0.set_job(41, job.to_vec());
-
-    assert_eq!(host.foreground_job(41), Some(Vec::new()));
-    assert!(!host.job_running(&[]));
-    assert!(!host.job_running(&job));
-    host.end_job(&[]);
-    host.end_job(&job);
-    assert!(host.0.ended().is_empty());
-    assert!(host.0.job_running(&job));
-    assert!(host.0.kills().is_empty());
 }

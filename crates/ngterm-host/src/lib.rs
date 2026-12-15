@@ -234,14 +234,12 @@ pub trait SessionHost: Send + Sync {
     fn list(&self) -> Result<Vec<LiveSessionRecord>, HostError>;
 
     /// [`SessionHost::list`] within `timeout` rather than the host's own call timeout, for a caller on a deadline
-    /// (the quit capture). A host whose listing has no timeout of its own answers as `list` does.
+    /// (the quit capture).
     ///
     /// # Errors
     ///
     /// As [`SessionHost::list`]; a listing that outran `timeout` is one that could not be read.
-    fn list_within(&self, _timeout: Duration) -> Result<Vec<LiveSessionRecord>, HostError> {
-        self.list()
-    }
+    fn list_within(&self, timeout: Duration) -> Result<Vec<LiveSessionRecord>, HostError>;
 
     /// Kills the daemon `name`; `force` also removes a stale socket.
     fn kill(&self, name: &str, force: bool) -> KillOutcome;
@@ -266,29 +264,18 @@ pub trait SessionHost: Send + Sync {
 
     /// Kills every daemon of `names` in one forced batch (the pane finalizer and the reset's launch kill). The result
     /// is diagnostic only: a batch failing part-way has already reached some daemons.
-    fn kill_batch(&self, names: &[String]) -> bool {
-        // every name is killed, a failed one included
-        let killed: Vec<bool> = names
-            .iter()
-            .map(|name| matches!(self.kill(name, true), KillOutcome::Killed))
-            .collect();
-        killed.into_iter().all(|killed| killed)
-    }
+    fn kill_batch(&self, names: &[String]) -> bool;
 
     /// The foreground job of the terminal the shell `shell` leads, for a caller that waits for it to end; empty when
     /// the shell holds its own foreground. `None` when the process table cannot be read: a caller waiting for the job
-    /// must not take that for "no job". A host that never signals jobs answers empty.
-    fn foreground_job(&self, _shell: i32) -> Option<Vec<ProcessRecord>> {
-        Some(Vec::new())
-    }
+    /// must not take that for "no job".
+    fn foreground_job(&self, shell: i32) -> Option<Vec<ProcessRecord>>;
 
     /// Whether any process of `job` still runs; an unreadable table counts as running.
-    fn job_running(&self, _job: &[ProcessRecord]) -> bool {
-        false
-    }
+    fn job_running(&self, job: &[ProcessRecord]) -> bool;
 
     /// Kills what is left of `job` (SIGKILL), for a restart whose old program ignored the hangup.
-    fn end_job(&self, _job: &[ProcessRecord]) {}
+    fn end_job(&self, job: &[ProcessRecord]);
 }
 
 /// A helper process to start.

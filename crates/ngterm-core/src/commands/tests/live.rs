@@ -1572,6 +1572,26 @@ impl SessionHost for BlockedKillHost {
     fn type_input(&self, name: &str, bytes: &[u8]) -> Result<(), HostError> {
         self.inner.type_input(name, bytes)
     }
+
+    fn list_within(&self, _timeout: std::time::Duration) -> Result<Vec<LiveSessionRecord>, HostError> {
+        self.list()
+    }
+
+    fn kill_batch(&self, names: &[String]) -> bool {
+        ngterm_host::fakes::kill_each(self, names)
+    }
+
+    fn foreground_job(&self, shell: i32) -> Option<Vec<ProcessRecord>> {
+        self.inner.foreground_job(shell)
+    }
+
+    fn job_running(&self, job: &[ProcessRecord]) -> bool {
+        self.inner.job_running(job)
+    }
+
+    fn end_job(&self, job: &[ProcessRecord]) {
+        self.inner.end_job(job);
+    }
 }
 
 pub(super) fn block_kills(live: &mut Live) -> (mpsc::Receiver<()>, mpsc::SyncSender<()>) {
@@ -1804,6 +1824,14 @@ impl SessionHost for QuirkyHost {
         if !self.quirks.stubborn_job {
             self.inner.end_job(job);
         }
+    }
+
+    fn list_within(&self, _timeout: std::time::Duration) -> Result<Vec<LiveSessionRecord>, HostError> {
+        self.list()
+    }
+
+    fn kill_batch(&self, names: &[String]) -> bool {
+        ngterm_host::fakes::kill_each(self, names)
     }
 }
 
@@ -2846,6 +2874,26 @@ impl SessionHost for UnconfirmedReturn {
         } else {
             Ok(())
         }
+    }
+
+    fn list_within(&self, _timeout: std::time::Duration) -> Result<Vec<LiveSessionRecord>, HostError> {
+        self.list()
+    }
+
+    fn kill_batch(&self, names: &[String]) -> bool {
+        ngterm_host::fakes::kill_each(self, names)
+    }
+
+    fn foreground_job(&self, shell: i32) -> Option<Vec<ProcessRecord>> {
+        self.0.foreground_job(shell)
+    }
+
+    fn job_running(&self, job: &[ProcessRecord]) -> bool {
+        self.0.job_running(job)
+    }
+
+    fn end_job(&self, job: &[ProcessRecord]) {
+        self.0.end_job(job);
     }
 }
 

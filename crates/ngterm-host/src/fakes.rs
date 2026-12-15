@@ -595,6 +595,15 @@ impl FakeSessionHost {
     }
 }
 
+/// Kills each of `names` through `host`'s own forced `kill`, a failed one included: the batch of a host double.
+pub fn kill_each(host: &dyn SessionHost, names: &[String]) -> bool {
+    let failed = names
+        .iter()
+        .filter(|name| host.kill(name, true) != KillOutcome::Killed)
+        .count();
+    failed == 0
+}
+
 impl SessionHost for FakeSessionHost {
     fn is_available(&self) -> bool {
         self.available
@@ -657,6 +666,10 @@ impl SessionHost for FakeSessionHost {
             .ok_or_else(|| HostError(format!("session not found: {name}")))?;
         session.typed.extend_from_slice(bytes);
         Ok(())
+    }
+
+    fn kill_batch(&self, names: &[String]) -> bool {
+        kill_each(self, names)
     }
 
     fn foreground_job(&self, shell: i32) -> Option<Vec<crate::ProcessRecord>> {
