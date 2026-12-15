@@ -164,7 +164,8 @@ impl Subscriber {
     }
 
     /// Whether `body` answers a close of a replica it was told to drop, each close answered once; what it sends about
-    /// the page after its last answer is about the page handed to it again.
+    /// the page after its last answer is about the page handed to it again. One that names its offer says itself which
+    /// hand-over it is about, and a real close can be among them, so the page's owner judges it.
     fn answers_dropped_page(&mut self, body: &Body) -> bool {
         let (Body::PageRejected(change) | Body::PageClosed(change) | Body::PageDetached(change)) = body else {
             return false;
@@ -176,7 +177,7 @@ impl Subscriber {
         if *unanswered == 0 {
             self.dropped_pages.remove(&change.page);
         }
-        true
+        change.offer.is_none()
     }
 }
 
@@ -756,7 +757,10 @@ impl PresentationHub {
     /// close never reaches the page, which may be handed back to it before that answer arrives.
     pub fn drop_page_replica(&mut self, page: String, owner: i64) -> bool {
         let id = SubscriberId(owner);
-        let close = Body::PageClose(PresentationPageChange::page(page.clone()));
+        let close = Body::PageClose(PresentationPageChange {
+            reason: Some(PresentationPageChange::CHANNEL_LOST.to_owned()),
+            ..PresentationPageChange::page(page.clone())
+        });
         let sent = self.send_to(close, id);
         if sent && let Some(subscriber) = self.subscribers.get_mut(&id) {
             *subscriber.dropped_pages.entry(page).or_default() += 1;
@@ -2753,7 +2757,10 @@ mod tests {
         assert!(hub.drop_page_replica("p1".to_owned(), desktop.generation()));
         assert_eq!(
             bodies(&desktop_seen).last(),
-            Some(&Body::PageClose(PresentationPageChange::page("p1")))
+            Some(&Body::PageClose(PresentationPageChange {
+                reason: Some(PresentationPageChange::CHANNEL_LOST.to_owned()),
+                ..PresentationPageChange::page("p1")
+            }))
         );
         hub.unsubscribe(phone);
         let closed = Body::PageClosed(PresentationPageChange::page("p1"));

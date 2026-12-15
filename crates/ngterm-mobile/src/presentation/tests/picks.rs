@@ -287,6 +287,7 @@ fn a_held_page_is_refused_as_unsupported() {
             [Body::PageRejected(PresentationPageChange {
                 page: "p1".to_owned(),
                 reason: Some(PAGES_UNSUPPORTED.to_owned()),
+                offer: None,
             })]
         );
     });

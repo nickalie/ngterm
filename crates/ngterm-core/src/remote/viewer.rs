@@ -719,11 +719,12 @@ impl Core {
                         Body::PageRejected(PresentationPageChange {
                             page: page.page,
                             reason: Some(reason),
+                            offer: page.offer,
                         }),
                     );
                 }
             }
-            ClientEffect::PageClose(change) => self.close_replica_page(&change.page, session),
+            ClientEffect::PageClose(change) => self.close_replica_page(&change, session),
             ClientEffect::PageCommand(command) => self.apply_replica_page_command(&command, session),
             ClientEffect::Respawns(respawns, seed) => self.apply_remote_respawns(&respawns, seed, session),
             ClientEffect::CompanionPage(companion) => self.attach_handed_companion(session, &companion),

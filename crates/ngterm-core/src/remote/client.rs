@@ -1305,6 +1305,7 @@ mod tests {
             markdown_links: None,
             text_log: None,
             text_seed: None,
+            offer: None,
         };
         let command = PresentationPageCommand {
             width: None,

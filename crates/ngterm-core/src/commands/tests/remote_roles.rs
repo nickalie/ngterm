@@ -547,6 +547,50 @@ fn a_close_on_the_viewer_ends_the_page_on_the_origin() {
     assert!(roles.origin_node().get("htmlOverlays").is_none());
 }
 
+impl Roles {
+    /// The page channel's connection closes on the origin, before anything either side still has in flight arrives.
+    fn close_page_channel_on_the_origin(&mut self) {
+        let stream = self.launcher.0.borrow()[0]
+            .served
+            .as_ref()
+            .map(|(stream, _)| Arc::clone(stream))
+            .unwrap();
+        self.origin.fixture.core.page_serve_closed(&stream);
+        self.origin.fixture.core.commit();
+    }
+}
+
+/// The stream and the page channel are two connections: the origin can see the channel close before `page.closed`.
+#[test]
+fn a_close_on_the_viewer_ends_the_page_when_its_channel_closes_first() {
+    let mut roles = Roles::new(true);
+    let page = roles.open_page().result.unwrap()["pageID"].as_str().unwrap().to_owned();
+
+    let session = roles.viewer.session;
+    roles.viewer.fixture.store_mut().unwrap().close_overlay(session);
+    roles.viewer.fixture.core.commit();
+    roles.close_page_channel_on_the_origin();
+    assert_eq!(roles.origin_node()["htmlOverlays"][0]["parked"], json!(true));
+    roles.pump();
+
+    assert_eq!(roles.outcome(&page)["outcome"], "dismissed");
+    assert!(roles.origin_node().get("htmlOverlays").is_none());
+}
+
+#[test]
+fn a_channel_lost_under_a_shown_page_parks_it_and_takes_the_replica_down() {
+    let mut roles = Roles::new(true);
+    let page = roles.open_page().result.unwrap()["pageID"].as_str().unwrap().to_owned();
+
+    roles.close_page_channel_on_the_origin();
+    roles.pump();
+
+    assert!(roles.replica().is_none());
+    assert_eq!(roles.viewer.sent("page.closed").len(), 1);
+    assert_eq!(roles.outcome(&page)["outcome"], "pending");
+    assert_eq!(roles.origin_node()["htmlOverlays"][0]["parked"], json!(true));
+}
+
 /// The viewer's helper for the page ending takes the replica down there and parks the page on the origin, its channel
 /// shut, rather than ending it (an extension beyond upstream, where `page.closed` ends it).
 #[test]

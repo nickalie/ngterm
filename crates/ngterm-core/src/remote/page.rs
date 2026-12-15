@@ -23,11 +23,14 @@
 //! The presenter's loss, its page channel's helper going, an unclaimed channel page's claim window passing and the
 //! presenter's `page.detached` (its own helper for the page ended) park the page instead (an extension beyond upstream,
 //! where they end it, the last one being a `page.closed` there): the slot stays reserved, the outcome pending, and the
-//! presenter, when it stays and still holds a replica, is told to drop it. The next presenter of the session that
-//! speaks pages is handed every parked page again as a fresh `page.request` ([`Core::hand_on_parked_pages`]), in the
-//! order they were opened, a pane page once its pane is laid out; the placement rule is not run again, as a parked
-//! page belongs to the session's viewer. A parked page closes here like any page, telling no presenter; its visibility and size are
-//! recorded for the hand-on, and what needs a page shown is refused.
+//! presenter, when it stays and still holds a replica, is told to drop it. The page channel is a connection of its own,
+//! so its end can overtake the presenter's close of the page: the report's `offer` tells that close, which still ends
+//! the page, from the answer to the drop and from a report about an earlier hand-over. The next presenter of the
+//! session that speaks pages is handed every parked page again as a fresh `page.request`
+//! ([`Core::hand_on_parked_pages`]), in the order they were opened, a pane page once its pane is laid out; the
+//! placement rule is not run again, as a parked page belongs to the session's viewer. A parked page closes here like
+//! any page, telling no presenter; its visibility and size are recorded for the hand-on, and what needs a page shown is
+//! refused.
 
 use std::borrow::Cow;
 use std::time::{Duration, Instant};
@@ -88,6 +91,15 @@ pub(crate) enum RemotePageCommand {
     Local,
     Sent,
     Refused(&'static str),
+}
+
+/// How a viewer's report stands to the page it names.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum PageReport {
+    /// The viewer holds the page.
+    Holder,
+    /// The page was parked on the viewer before the report arrived, and nobody holds it since.
+    Overtaken,
 }
 
 /// A page's full source on the wire (upstream's `presentationSource`): a replica, itself shown for another machine, is
@@ -182,6 +194,23 @@ fn page_request(
         markdown_links: overlay.markdown_links.clone(),
         text_log: overlay.text_log,
         text_seed: None,
+        offer: None,
+    }
+}
+
+fn hide_command(page: String, seq: i64) -> PresentationPageCommand {
+    PresentationPageCommand {
+        width: None,
+        height: None,
+        page,
+        seq,
+        action: PresentationPageAction::Hide,
+        size_percent: None,
+        merge: None,
+        toggle: None,
+        query: None,
+        step: None,
+        file: None,
     }
 }
 
@@ -272,11 +301,14 @@ pub(crate) fn open_remote_page(
         points: core.presentable_points(owner, size.points),
         ..size
     };
-    let request = Body::PageRequest(page_request(&overlay, opening, source, identity, token.clone(), sent));
+    let hud = found.overlay.hud_active();
+    let mut request = page_request(&overlay, opening, source, identity, token.clone(), sent);
+    let offer = core.remote.hub.new_offer(owner);
+    request.offer = offer;
+    let request = Body::PageRequest(request);
     if !fits_one_frame(&request) {
         return RemotePageOpen::TooLarge;
     }
-    let hud = found.overlay.hud_active();
     if replaces {
         close_replaced_page(core, window, session, slot);
     }
@@ -291,6 +323,7 @@ pub(crate) fn open_remote_page(
     reserved.background_color.clone_from(&opening.background_color);
     reserved.image_pixels = opening.image_pixels;
     reserved.held_links = held_links;
+    reserved.offer = offer;
     store.reserve_remote_overlay(
         session,
         RemoteOverlaySlot {
@@ -513,42 +546,70 @@ impl Core {
         }
     }
 
-    /// Applies what the presenter of `session` reported about one of its pages (upstream's `receiveRemotePageFrame`):
-    /// a state is mirrored, a rejection or close ends the page. A parked page takes none of them.
-    pub(super) fn receive_remote_page_frame(&mut self, session: Uuid, body: &Body) {
-        let page = match body {
-            Body::PageState(state) => &state.page,
-            Body::PageRejected(change) | Body::PageClosed(change) => &change.page,
-            _ => return,
-        };
-        let parked = self
-            .presented_session(session)
-            .and_then(|found| found.remote_overlays().slot_of_job(page))
-            .and_then(|slot| slot.page.as_ref())
-            .is_some_and(|page| page.parked);
-        if parked {
-            return;
+    /// How what viewer `from` reports about page `job` under `offer` stands to the page now; `None` for a stale report,
+    /// which changes nothing. A viewer that echoes no offer is matched by its token alone, and its late close cannot be
+    /// told from its answer to the park.
+    fn page_report(&self, session: Uuid, from: i64, job: &str, offer: Option<i64>) -> Option<PageReport> {
+        let slot = self.presented_session(session)?.remote_overlays().slot_of_job(job)?;
+        let page = slot.page.as_ref()?;
+        if offer.is_some() && offer != page.offer {
+            return None;
         }
-        let Some(store) = self.library_mut().store_for_session_mut(session) else {
-            return;
-        };
-        let change = match body {
-            Body::PageState(state) => {
-                store.apply_remote_page_state(session, state);
-                return;
+        if !page.parked {
+            return (slot.owner == from).then_some(PageReport::Holder);
+        }
+        (offer.is_some() && page.parked_from == Some(from)).then_some(PageReport::Overtaken)
+    }
+
+    /// Applies what viewer `from` reported about one of `session`'s pages (upstream's `receiveRemotePageFrame`): a state
+    /// is mirrored, a rejection or close ends the page, a detach parks it. Of a page parked meanwhile only its last
+    /// holder's own close or rejection counts, which the end of the page's channel overtook.
+    pub(super) fn receive_remote_page_frame(&mut self, session: Uuid, from: i64, body: &Body) {
+        let (page, offer) = match body {
+            Body::PageState(state) => (&state.page, state.offer),
+            Body::PageRejected(change) | Body::PageClosed(change) | Body::PageDetached(change) => {
+                (&change.page, change.offer)
             }
-            Body::PageRejected(change) => {
-                tracing::info!(
-                    reason = change.reason.as_deref().unwrap_or(""),
-                    "the presenter refused a page"
-                );
-                change
-            }
-            Body::PageClosed(change) => change,
             _ => return,
         };
-        if let Some(page) = store.end_remote_page(session, &change.page) {
-            self.remote_page_ended(page);
+        let Some(report) = self.page_report(session, from, page, offer) else {
+            return;
+        };
+        match (body, report) {
+            (Body::PageState(state), PageReport::Holder) => {
+                if let Some(store) = self.library_mut().store_for_session_mut(session) {
+                    store.apply_remote_page_state(session, state);
+                }
+            }
+            (Body::PageDetached(change), PageReport::Holder) => self.detach_remote_page(session, &change.page),
+            (Body::PageRejected(change) | Body::PageClosed(change), report) => {
+                let taken_back = change.reason.as_deref() == Some(PresentationPageChange::CHANNEL_LOST);
+                if report == PageReport::Holder || !taken_back {
+                    self.end_reported_page(session, body, change, report);
+                }
+            }
+            _ => {}
+        }
+    }
+
+    fn end_reported_page(&mut self, session: Uuid, body: &Body, change: &PresentationPageChange, report: PageReport) {
+        if matches!(body, Body::PageRejected(_)) {
+            tracing::info!(
+                reason = change.reason.as_deref().unwrap_or(""),
+                "the presenter refused a page"
+            );
+        }
+        let ended = self
+            .library_mut()
+            .store_for_session_mut(session)
+            .and_then(|store| store.end_remote_page(session, &change.page));
+        let Some(page) = ended else {
+            return;
+        };
+        self.remote_page_ended(page);
+        if report == PageReport::Overtaken {
+            // a parked pane page waiting for its pane may have held the pages after it back
+            self.hand_on_parked_pages(session);
         }
     }
 
@@ -816,6 +877,8 @@ impl Core {
         let mut request = page_request(&overlay, &opening, source, identity, token.clone(), sent);
         // the text state last mirrored here, never a step: the next presenter resumes with its following, query and wrap
         request.text_seed = super::remote_text::text_state(&overlay);
+        let offer = self.remote.hub.new_offer(owner);
+        request.offer = offer;
         let request = Body::PageRequest(request);
         if !fits_one_frame(&request) {
             return;
@@ -823,25 +886,15 @@ impl Core {
         let deadline = Instant::now() + PAGE_CLAIM_WINDOW;
         let Some(handed) = self.library_mut().store_for_session_mut(session).and_then(|store| {
             store.present_remote_page_links(session, &slot.job, &overlay);
-            store.hand_on_remote_page(session, &slot.job, owner, token, deadline)
+            let handed = store.hand_on_remote_page(session, &slot.job, owner, token, deadline)?;
+            store.offer_remote_page(session, &slot.job, offer);
+            Some(handed)
         }) else {
             return;
         };
         self.remote.hub.send_to_owner(request, owner);
         if let HandedOn::Hidden(seq) = handed {
-            let command = PresentationPageCommand {
-                width: None,
-                height: None,
-                page: slot.job.clone(),
-                seq,
-                action: PresentationPageAction::Hide,
-                size_percent: None,
-                merge: None,
-                toggle: None,
-                query: None,
-                step: None,
-                file: None,
-            };
+            let command = hide_command(slot.job.clone(), seq);
             self.remote.hub.send_to_owner(Body::PageCommand(command), owner);
         }
         self.arm_page_claim_expiry(channel);

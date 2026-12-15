@@ -803,6 +803,7 @@ impl<C> Attached<C> {
             ClientEffect::PageRequest(page) => self.client.answer(Body::PageRejected(PresentationPageChange {
                 page: page.page,
                 reason: Some(PAGES_UNSUPPORTED.to_owned()),
+                offer: page.offer,
             })),
             _ => {}
         }

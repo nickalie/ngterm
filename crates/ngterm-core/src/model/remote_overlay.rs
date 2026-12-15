@@ -73,6 +73,10 @@ pub struct RemotePage {
     /// No presenter shows the page: it waits, its slot reserved and its outcome pending, for the next presenter that
     /// speaks pages.
     pub parked: bool,
+    /// The current hand-over's number, which its viewer's reports echo; `None` for a viewer without `offer.id`.
+    pub offer: Option<i64>,
+    /// The viewer the parked page was taken back from: its close can arrive after the park.
+    pub parked_from: Option<i64>,
     /// An image page's probed size, which it travels with: sent again when it is handed to a later presenter.
     pub image_pixels: Option<crate::html::image_page::ImagePixels>,
     /// The link grant the page was opened with (upstream's held request): each hand-on offers it again, so a presenter
@@ -94,6 +98,8 @@ impl RemotePage {
             hidden: false,
             background_color: None,
             parked: false,
+            offer: None,
+            parked_from: None,
             image_pixels: None,
             requested: None,
             last_seq: 0,
@@ -114,8 +120,9 @@ impl RemotePage {
         }
     }
 
-    /// Parks the page: a visibility asked for and not yet echoed is the one it is handed on with.
-    pub(crate) fn park(&mut self) {
+    /// Parks the page viewer `owner` held: a visibility asked for and not yet echoed is the one it is handed on with.
+    pub(crate) fn park(&mut self, owner: i64) {
+        self.parked_from = Some(owner);
         self.hidden = self.effective_hidden();
         self.requested = None;
         self.parked = true;
@@ -125,6 +132,7 @@ impl RemotePage {
     /// number of the hide to replay when it was hidden.
     pub(crate) fn hand_on(&mut self, token: String, claim_deadline: Instant) -> Option<i64> {
         self.parked = false;
+        self.parked_from = None;
         self.token = token;
         self.claim_deadline = claim_deadline;
         self.claimed = false;
@@ -224,6 +232,18 @@ impl RemoteOverlays {
             .map(change)
     }
 
+    /// Parks the page held under `job`; whether it was shown until now.
+    fn park_page(&mut self, job: &str) -> bool {
+        let Some(slot) = self.slots.iter_mut().find(|slot| slot.job == job) else {
+            return false;
+        };
+        let Some(page) = slot.page.as_mut().filter(|page| !page.parked) else {
+            return false;
+        };
+        page.park(slot.owner);
+        true
+    }
+
     /// Parks every page viewer `owner` shows but the `kept` jobs, held for none, so the same viewer can take them back; the pages parked
     /// now.
     fn park_pages(&mut self, owner: i64, kept: &[String]) -> Vec<Uuid> {
@@ -234,7 +254,7 @@ impl RemoteOverlays {
             .filter(|slot| slot.owner == owner && !kept.contains(&slot.job))
         {
             if let Some(page) = slot.page.as_mut().filter(|page| !page.parked) {
-                page.park();
+                page.park(owner);
                 parked.push(page.overlay.id);
                 slot.owner = 0;
             }
@@ -677,14 +697,7 @@ impl AppStore {
     pub(crate) fn park_remote_page(&mut self, session: Uuid, job: &str) -> bool {
         let parked = self
             .session_mut(session)
-            .and_then(|found| {
-                found.remote_overlays.update_page(job, |page| {
-                    let shown = !page.parked;
-                    page.park();
-                    shown
-                })
-            })
-            .unwrap_or(false);
+            .is_some_and(|found| found.remote_overlays.park_page(job));
         if parked {
             self.schedule_tree_changed();
         }
@@ -714,6 +727,12 @@ impl AppStore {
         };
         self.schedule_tree_changed();
         Some(handed)
+    }
+
+    /// Records the number of the hand-over of the page under `job`.
+    pub(crate) fn offer_remote_page(&mut self, session: Uuid, job: &str, offer: Option<i64>) {
+        self.session_mut(session)
+            .and_then(|found| found.remote_overlays.update_page(job, |page| page.offer = offer));
     }
 
     /// Sets the link grant and navigation of the page under `job` to those of `presented`, the page as its next holder

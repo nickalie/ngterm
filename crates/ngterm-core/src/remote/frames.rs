@@ -809,6 +809,9 @@ pub struct PresentationPage {
     /// its first render and report.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub text_seed: Option<PresentationTextState>,
+    /// The hand-over's number under `offer.id` ([`super::hub::OFFER_ID_KIND`]), which every report about it echoes.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub offer: Option<i64>,
 }
 
 impl PresentationPage {
@@ -829,14 +832,22 @@ pub struct PresentationPageChange {
     pub page: String,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub reason: Option<String>,
+    /// The number of the hand-over it reports on under `offer.id` ([`super::hub::OFFER_ID_KIND`]).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub offer: Option<i64>,
 }
 
 impl PresentationPageChange {
+    /// The reason of a page taken back while it stays open, and of the viewer's answer to that (upstream's
+    /// `channelLost`): nobody closed the page.
+    pub const CHANNEL_LOST: &str = "channel-lost";
+
     #[must_use]
     pub fn page(page: impl Into<String>) -> Self {
         Self {
             page: page.into(),
             reason: None,
+            offer: None,
         }
     }
 }
@@ -955,6 +966,9 @@ pub struct PresentationPageState {
     /// A text page's live state; an origin predating [`super::hub::PAGE_TEXT_KIND`] ignores the key.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub text: Option<PresentationTextState>,
+    /// The number of the hand-over it reports on under `offer.id` ([`super::hub::OFFER_ID_KIND`]).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub offer: Option<i64>,
 }
 
 /// What a page shows and where its history goes, as a [`PresentationPageState`] carries it.
@@ -988,6 +1002,7 @@ impl PresentationPageState {
             hidden,
             applied_seq,
             text: None,
+            offer: None,
         }
     }
 }
@@ -2104,6 +2119,7 @@ mod tests {
             markdown_links: None,
             text_log: None,
             text_seed: None,
+            offer: None,
         }
     }
 
@@ -2184,8 +2200,8 @@ mod tests {
             Body::PageRequest(page_request("p2", granted, Some(pane()))),
             Body::PageRequest(page_request("p3", bare, None)),
             Body::PageRejected(PresentationPageChange {
-                page: "p1".to_owned(),
                 reason: Some("slot taken".to_owned()),
+                ..PresentationPageChange::page("p1")
             }),
             Body::PageClose(PresentationPageChange::page("p1")),
             Body::PageClosed(PresentationPageChange::page("p1")),
@@ -2549,6 +2565,43 @@ mod tests {
 
     /// Upstream's `aMarkdownPageFromAnOriginWithoutLinkGrantsDecodesWithNone` and `aPageWithoutALinkGrantSendsNoGrantKey`:
     /// the grant is an optional `markdownLinks` object of its path and root.
+    #[test]
+    fn a_pages_offer_travels_both_ways_and_is_left_out_without_one() {
+        let url = PresentationPageSource::Url {
+            address: "https://example.com/".to_owned(),
+        };
+        let bodies = |offer: Option<i64>| {
+            let change = PresentationPageChange {
+                offer,
+                ..PresentationPageChange::page("p1")
+            };
+            [
+                Body::PageRequest(PresentationPage {
+                    offer,
+                    ..page_request("p1", url.clone(), None)
+                }),
+                Body::PageState(PresentationPageState {
+                    offer,
+                    ..page_state(false)
+                }),
+                Body::PageClosed(change),
+            ]
+        };
+        for offer in [Some(7), None] {
+            for body in bodies(offer) {
+                let line = encode(&PresentationFrame {
+                    generation: 1,
+                    rev: 1,
+                    body: body.clone(),
+                })
+                .unwrap();
+                let sent: serde_json::Value = serde_json::from_slice(&line).unwrap();
+                assert_eq!(sent["page"].get("offer"), offer.map(|offer| json!(offer)).as_ref());
+                assert_eq!(decode(&line[..line.len() - 1]).unwrap().body, body);
+            }
+        }
+    }
+
     #[test]
     fn a_link_grant_travels_as_an_optional_object() {
         let older = br#"{"kind":"page.request","gen":1,"rev":1,"page":{"page":"p1","token":"t1","source":{"markdown":{"path":"/tmp/a.md"}},"identity":"a.md","chromeless":false,"javascript":false,"navigation":true,"browse":false,"persistent":false,"follow":false}}"#;

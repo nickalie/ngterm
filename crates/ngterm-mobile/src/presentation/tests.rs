@@ -762,6 +762,7 @@ fn url_page(page: &str) -> PresentationPage {
         markdown_links: None,
         text_log: None,
         text_seed: None,
+        offer: None,
     }
 }
 
@@ -775,7 +776,11 @@ fn a_page_is_refused_as_unsupported_and_its_closes_change_nothing() {
         harness.received().await;
         harness.take_events();
 
-        harness.deliver(Body::PageRequest(url_page("p1"))).await;
+        let page = PresentationPage {
+            offer: Some(4),
+            ..url_page("p1")
+        };
+        harness.deliver(Body::PageRequest(page)).await;
         harness
             .deliver(Body::PageClose(PresentationPageChange::page("p1")))
             .await;
@@ -786,6 +791,7 @@ fn a_page_is_refused_as_unsupported_and_its_closes_change_nothing() {
             [Body::PageRejected(PresentationPageChange {
                 page: "p1".to_owned(),
                 reason: Some(PAGES_UNSUPPORTED.to_owned()),
+                offer: Some(4),
             })]
         );
     });

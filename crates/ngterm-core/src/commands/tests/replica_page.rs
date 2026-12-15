@@ -1729,6 +1729,73 @@ fn show_forwarded(replica: &mut Replica) {
     assert!(replica.session().html_overlay_active());
 }
 
+/// Upstream's offer echo: each report names the hand-over it is about, and the answer to a page the origin took back
+/// says so, which tells it from a close made here.
+#[test]
+fn every_report_about_a_page_echoes_its_offer() {
+    let offered = |source: Value| {
+        let mut page = Replica::page(source);
+        page["offer"] = json!(7);
+        page
+    };
+    let shown = |replica: &mut Replica| replica.request(offered(Replica::file(None)));
+
+    let mut replica = Replica::origin(true);
+    shown(&mut replica);
+    replica.origin_frame("page.command", json!({"page": ORIGIN, "seq": 1, "action": "hide"}));
+    assert_eq!(replica.states().last().unwrap()["offer"], json!(7));
+    let id = replica.id();
+    replica.viewer.fixture.store_mut().unwrap().close_overlay(id);
+    replica.commit();
+    assert_eq!(replica.payloads("page.closed"), [json!({"page": ORIGIN, "offer": 7})]);
+
+    let taken_back = json!({"page": ORIGIN, "reason": "channel-lost", "offer": 7});
+    let close = json!({"page": ORIGIN, "reason": "channel-lost"});
+    let mut replica = Replica::origin(true);
+    shown(&mut replica);
+    replica.origin_frame("page.close", close.clone());
+    assert_eq!(replica.payloads("page.closed"), std::slice::from_ref(&taken_back));
+
+    let mut replica = Replica::origin(true);
+    replica.request(offered(Replica::url("http://localhost:8000/")));
+    replica.origin_frame("page.close", close);
+    assert_eq!(
+        replica.payloads("page.closed"),
+        [taken_back],
+        "its forward is not up yet"
+    );
+
+    let mut replica = Replica::origin(true);
+    shown(&mut replica);
+    let key = replica.launch(0).key;
+    replica.viewer.fixture.core.page_helper_closed(key, "helper exited");
+    replica.commit();
+    assert_eq!(
+        replica.payloads(PAGE_DETACHED_KIND),
+        [json!({"page": ORIGIN, "offer": 7})]
+    );
+
+    let mut replica = Replica::origin(true);
+    replica.request(offered(Replica::url("http://localhost:8000/")));
+    let key = replica.launch(0).key;
+    replica.viewer.fixture.core.page_helper_closed(key, "ssh exited");
+    replica.commit();
+    assert_eq!(
+        replica.payloads(PAGE_DETACHED_KIND),
+        [json!({"page": ORIGIN, "offer": 7})]
+    );
+
+    let mut replica = Replica::origin(true);
+    replica.host.0.borrow_mut().unavailable = Some("no GPU".to_owned());
+    shown(&mut replica);
+    assert_eq!(replica.rejections()[0]["offer"], json!(7));
+
+    let mut replica = Replica::origin(true);
+    *replica.launcher.refuse.borrow_mut() = true;
+    replica.request(offered(Replica::url("http://localhost:8000/")));
+    assert_eq!(replica.rejections()[0]["offer"], json!(7));
+}
+
 /// A close of the page itself sends `page.closed` to an origin that speaks `page.detached` too: a close here, and the
 /// origin's own close echoed back.
 #[test]

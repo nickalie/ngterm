@@ -184,7 +184,10 @@ fn the_phone_leaving_closes_the_page_and_the_overlay_on_the_desktop_that_stays()
     origin.live.fixture.core.commit();
 
     assert_eq!(origin.node()["htmlOverlays"][0]["parked"], json!(true));
-    assert_eq!(desktop.last("page.close").unwrap()["page"], json!({"page": page}));
+    assert_eq!(
+        desktop.last("page.close").unwrap()["page"],
+        json!({"page": page, "reason": "channel-lost"})
+    );
     assert_eq!(desktop.last("overlay.close").unwrap()["overlay"]["job"], job);
 }
 
@@ -218,7 +221,10 @@ fn a_late_answer_to_the_park_leaves_the_page_handed_back_to_the_same_desktop_ope
 
     origin.live.fixture.core.presentation_closed(origin.serial);
     origin.live.fixture.core.commit();
-    assert_eq!(desktop.last("page.close").unwrap()["page"], json!({"page": page}));
+    assert_eq!(
+        desktop.last("page.close").unwrap()["page"],
+        json!({"page": page, "reason": "channel-lost"})
+    );
     attach(&mut origin, &listed(&phone));
     let requests = desktop.kinds().iter().filter(|kind| *kind == "page.request").count();
     assert_eq!(requests, 2, "the page is handed back to the desktop");
@@ -235,6 +241,46 @@ fn a_late_answer_to_the_park_leaves_the_page_handed_back_to_the_same_desktop_ope
     core.presentation_line(desktop_serial, &frame(&desktop, &closed));
     core.commit();
     assert!(origin.node()["htmlOverlays"][0].is_null());
+}
+
+/// A viewer that echoes the offer names the hand-over it reports on: its real close of the first replica can arrive with
+/// no answer to the park behind it, and nothing about the first hand-over touches the second.
+#[test]
+fn a_report_about_an_earlier_offer_leaves_the_page_the_same_desktop_holds_again() {
+    let phone = phone_kinds();
+    let mut origin = Origin::new(false, &listed(&phone));
+    let (serial, desktop) = attach(&mut origin, &SUPPORTED_KINDS);
+    let page = page_id(&open_page(&mut origin));
+    let offer = || desktop.last("page.request").unwrap()["page"]["offer"].clone();
+    let first = offer();
+    origin.live.fixture.core.presentation_closed(origin.serial);
+    origin.live.fixture.core.commit();
+    attach(&mut origin, &listed(&phone));
+    let second = offer();
+    assert_ne!(first, second);
+    let mut send = |kind: &str, offer: &serde_json::Value| {
+        let body = json!({"kind": kind, "page": {"page": page, "offer": offer, "load": "loaded", "canGoBack": false,
+            "canGoForward": false, "hidden": true, "appliedSeq": 0}});
+        let core = &mut origin.live.fixture.core;
+        core.presentation_line(serial, &frame(&desktop, &body));
+        core.commit();
+        origin.node()["htmlOverlays"][0].clone()
+    };
+
+    for kind in [
+        "page.closed",
+        "page.closed",
+        "page.rejected",
+        "page.detached",
+        "page.state",
+    ] {
+        let read = send(kind, &first);
+        assert_eq!(read["id"], json!(page), "{kind}: {read}");
+        assert_ne!(read["parked"], json!(true), "{kind}: {read}");
+        assert_ne!(read["hidden"], json!(true), "{kind}: {read}");
+    }
+    assert_eq!(send("page.state", &second)["hidden"], json!(true));
+    assert!(send("page.closed", &second).is_null());
 }
 
 /// Each close of a page dropped twice before the desktop answered takes its own answer, in whichever order its two

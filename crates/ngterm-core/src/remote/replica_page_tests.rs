@@ -176,12 +176,12 @@ fn closing_a_page_still_waiting_for_its_forward_is_answered() {
     core.show_replica_page(&page, row).unwrap();
     let (_, _, helper) = launcher.launches.borrow()[0].clone();
 
-    core.close_replica_page(&page.page, row);
+    core.close_replica_page(&PresentationPageChange::page(&*page.page), row);
 
     assert!(helper.0.get());
     assert!(core.remote.viewer.pages.pending.is_empty());
     assert_eq!(origin.heard("page.closed"), [json!({"page": page.page})]);
-    core.close_replica_page(&page.page, row);
+    core.close_replica_page(&PresentationPageChange::page(&*page.page), row);
     assert_eq!(origin.heard("page.closed").len(), 1);
 }
 
@@ -290,7 +290,7 @@ fn a_markdown_replica_keeps_the_origins_link_grant_and_navigation_only_with_it()
     assert_eq!(shown.markdown_links, Some(grant));
     assert!(shown.flags.navigation);
 
-    core.close_replica_page(&linked.page, row);
+    core.close_replica_page(&PresentationPageChange::page(&*linked.page), row);
     let mut plain = page(&markdown);
     plain.navigation = true;
     core.show_replica_page(&plain, row).unwrap();

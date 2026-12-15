@@ -13,10 +13,12 @@ use ngterm_proto::{Command, Request};
 use serde_json::json;
 use uuid::Uuid;
 
+use super::remote_leads::claimant;
 use super::remote_page::Origin;
 use super::{args, failure, wire};
 use crate::html::HtmlSource;
 use crate::remote::PAGE_CLAIM_WINDOW;
+use crate::remote::hub::SUPPORTED_KINDS;
 use crate::remote::page_serve::{
     BUSY, CANCELLED, CONTROL_UNAVAILABLE, MAX_PENDING_LINES, PageChannel, PageServeFrame, PageServeStream,
     RESOURCE_LIMIT, ServedPage, decode, encode,
@@ -350,7 +352,7 @@ fn a_late_claim_is_refused_and_expiry_parks_only_an_unclaimed_file_page() {
         .into_iter()
         .map(|frame| frame["page"].clone())
         .collect();
-    assert_eq!(closes, [json!({"page": file})]);
+    assert_eq!(closes, [json!({"page": file, "reason": "channel-lost"})]);
     let node = origin.node();
     assert_eq!(node["remoteOverlays"][0]["parked"], true);
     assert!(
@@ -742,6 +744,98 @@ fn losing_the_helper_parks_only_the_page() {
         1,
         "a parked page's close tells no presenter"
     );
+}
+
+impl Served {
+    /// The offer number the last page request carried.
+    fn offer(&self) -> serde_json::Value {
+        self.origin.presenter.last("page.request").unwrap()["page"]["offer"].clone()
+    }
+
+    /// What the presenter reports about `page` as it was handed over under `offer`.
+    fn report(&mut self, kind: &str, page: &str, offer: &serde_json::Value, reason: Option<&str>) {
+        let mut change = json!({"page": page, "offer": offer});
+        if let Some(reason) = reason {
+            change["reason"] = json!(reason);
+        }
+        self.origin.report(&json!({"kind": kind, "page": change}));
+    }
+
+    fn assert_parked(&mut self, page: &str) {
+        assert_eq!(self.origin.slot_jobs(), [page.to_owned()]);
+        assert_eq!(self.origin.outcome(page)["outcome"], "pending");
+        assert_eq!(self.origin.node()["htmlOverlays"][0]["parked"], true);
+    }
+
+    fn assert_ended(&mut self, page: &str) {
+        assert!(self.origin.slot_jobs().is_empty());
+        assert_eq!(self.origin.outcome(page)["outcome"], "dismissed");
+        self.origin.lose_presenter();
+        self.origin.reattach(&SUPPORTED_KINDS);
+        assert!(self.origin.presenter.frames("page.request").is_empty());
+    }
+}
+
+/// The stream and the page channel are two connections, so the channel's close can overtake the viewer's report.
+#[test]
+fn a_close_or_refusal_its_channels_end_overtook_still_ends_the_page() {
+    for (kind, reason) in [("page.closed", None), ("page.rejected", Some("pane not visible"))] {
+        let mut served = Served::new();
+        let page = served.open_file(true);
+        let offer = served.offer();
+        let channel = served.channel(&page);
+        served.close(&channel);
+        served.assert_parked(&page);
+        served.report(kind, &page, &offer, reason);
+        served.assert_ended(&page);
+    }
+}
+
+#[test]
+fn the_answer_to_a_page_taken_back_leaves_it_parked() {
+    let mut served = Served::new();
+    let page = served.open_file(true);
+    let offer = served.offer();
+    let channel = served.channel(&page);
+    served.close(&channel);
+    let close = served.origin.presenter.last("page.close").unwrap()["page"].clone();
+    assert_eq!(close["reason"], "channel-lost");
+    served.report("page.closed", &page, &offer, Some("channel-lost"));
+    served.assert_parked(&page);
+    served.report("page.closed", &page, &json!(i64::MAX), None);
+    served.assert_parked(&page);
+    served.report("page.detached", &page, &offer, None);
+    served.assert_parked(&page);
+}
+
+#[test]
+fn a_state_its_channels_end_overtook_changes_nothing_on_the_parked_page() {
+    let mut served = Served::new();
+    let page = served.open_file(true);
+    let offer = served.offer();
+    let channel = served.channel(&page);
+    served.close(&channel);
+    let state = json!({"page": page, "offer": offer, "load": "loaded", "canGoBack": false, "canGoForward": false,
+        "hidden": true, "appliedSeq": 0});
+    assert_eq!(served.origin.report(&json!({"kind": "page.state", "page": state})), 0);
+    served.assert_parked(&page);
+}
+
+/// A late close of an earlier viewer never ends the page a later one holds.
+#[test]
+fn a_late_close_leaves_the_page_the_next_viewer_holds() {
+    let mut served = Served::new();
+    let page = served.open_file(true);
+    let first = served.offer();
+    let channel = served.channel(&page);
+    served.close(&channel);
+    let left = served.origin.live.left;
+    let (_, next) = claimant(&mut served.origin, &[left]);
+    assert_eq!(next.last("page.request").unwrap()["page"]["page"], json!(page));
+    served.report("page.closed", &page, &first, None);
+    assert_eq!(served.origin.slot_jobs(), std::slice::from_ref(&page));
+    assert_eq!(served.origin.outcome(&page)["outcome"], "pending");
+    assert!(next.last("page.close").is_none());
 }
 
 /// Upstream's `testLosingThePresenterEndsThePageAndClosesItsChannel`, but the page is parked for the next presenter

@@ -119,6 +119,7 @@ impl Core {
             markdown_links: None,
             text_log: None,
             text_seed: None,
+            offer: None,
         };
         let companions = &mut self.remote.page_serve.companions;
         companions.tokens.retain(|_, token| token.deadline >= now);

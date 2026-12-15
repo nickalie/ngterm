@@ -291,10 +291,9 @@ impl Core {
                     store.remote_overlay_surface_closed(session, &change.job);
                 }
             }
-            Body::PageState(_) | Body::PageRejected(_) | Body::PageClosed(_) => {
-                self.receive_remote_page_frame(session, &body);
+            Body::PageState(_) | Body::PageRejected(_) | Body::PageClosed(_) | Body::PageDetached(_) => {
+                self.receive_remote_page_frame(session, from, &body);
             }
-            Body::PageDetached(change) => self.detach_remote_page(session, &change.page),
             Body::PageResult(result) => self.receive_remote_text_result(session, &result),
             Body::LinkClick(click) => self.receive_forwarded_click(session, from, &click),
             Body::StatusClear(clear) => self.apply_presenter_clear(session, clear),
@@ -304,12 +303,11 @@ impl Core {
         self.sync_modals();
     }
 
-    /// Whether viewer `from` owns the overlay or page `body` reports on; every other frame passes, as the hub checked it.
+    /// Whether viewer `from` owns the overlay or page `body` answers for; every other frame passes, as the hub checked it
+    /// or, for a page's own reports, as [`Core::receive_remote_page_frame`] does.
     fn sender_owns(&self, session: Uuid, from: i64, body: &Body) -> bool {
         let job = match body {
             Body::OverlayRejected(change) | Body::OverlayClosed(change) => &change.job,
-            Body::PageRejected(change) | Body::PageClosed(change) | Body::PageDetached(change) => &change.page,
-            Body::PageState(state) => &state.page,
             Body::PageResult(result) => &result.page,
             _ => return true,
         };
