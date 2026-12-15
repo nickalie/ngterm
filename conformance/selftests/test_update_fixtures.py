@@ -16,11 +16,12 @@ import tarfile
 import urllib.error
 import urllib.request
 import zipfile
+from dataclasses import dataclass
 from http.client import IncompleteRead
 from pathlib import Path
 
 import pytest
-from agterm_conformance import release_fixture, web_engine_fixture
+from agterm_conformance import adopted_process, release_fixture, web_engine_fixture
 from agterm_conformance.adopted_process import AdoptedProcess, alive, running
 from agterm_conformance.impls.base import Instance
 from agterm_conformance.impls.rust import RustAdapter, release_root
@@ -30,6 +31,7 @@ from agterm_conformance.releases_api import SIGNATURE, SUMS, StandIn, download_p
 from agterm_conformance.wait import wait_until
 from cryptography.exceptions import InvalidSignature
 from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PublicKey
+from sleeper import install_sleeper
 
 pytestmark = pytest.mark.skipif(sys.platform == "darwin", reason="no update fixture on macOS")
 
@@ -159,15 +161,13 @@ def test_the_runtime_archive_is_zstd_of_a_tar() -> None:
 def sleeper(tmp_path: Path):
     """A program at a path of its own, which runs until a signal, and its process."""
     if sys.platform == "win32":
-        source, arguments = Path(os.environ["SystemRoot"]) / "System32" / "PING.EXE", ["-n", "120", "127.0.0.1"]
+        program = tmp_path / "PING.EXE"
+        shutil.copy2(Path(os.environ["SystemRoot"]) / "System32" / program.name, program)
+        command = [program, "-n", "120", "127.0.0.1"]
     else:
-        source, arguments = Path(shutil.which("sleep")).resolve(), ["120"]
-    # a multi-call binary picks its program by its name
-    program = tmp_path / source.name
-    shutil.copy2(source, program)
-    if source.name not in ("sleep", "PING.EXE"):
-        pytest.skip(f"sleep is {source.name}, a multi-call binary")
-    process = subprocess.Popen([program, *arguments], stdout=subprocess.DEVNULL)
+        program = tmp_path / "sleeper"
+        command = [*install_sleeper(program), "120"]
+    process = subprocess.Popen(command, stdout=subprocess.DEVNULL)
     try:
         yield program, process
     finally:
@@ -189,54 +189,101 @@ def test_a_process_is_found_by_its_program_and_adopted(sleeper) -> None:
     adopted.kill()
 
 
-# Waits for the app to quit, replaces the install and becomes the app again, as the update helper does. The pauses
-# are the times when the install is not on disk, and when the helper's stage is gone but the app does not run yet.
+# Waits for the app to quit, replaces the install and becomes the app again, as the update helper does. The install is
+# not on disk until the test makes the gate file.
 HELPER = """
-while kill -0 "$1" 2>/dev/null; do sleep 0.05; done
-mv "$2" "$2.moved"; sleep 0.5; mv "$2.moved" "$2"; sleep 0.5
-exec "$3" 120
+app=$1 install=$2 gate=$3; shift 3
+while kill -0 "$app" 2>/dev/null; do sleep 0.05; done
+mv "$install" "$install.moved"
+until [ -e "$gate" ]; do sleep 0.05; done
+mv "$install.moved" "$install"
+exec "$@"
 """
 
 
+@dataclass
+class Update:
+    """An instance of a release install whose app quit for Install Update, and its helper, which waits at the gate."""
+
+    instance: Instance
+    helper: subprocess.Popen
+    gate: Path
+
+    def open_gate_after(self, monkeypatch: pytest.MonkeyPatch, name: str) -> None:
+        """Opens the gate when the harness has its first answer from `adopted_process.<name>`."""
+        ask = getattr(adopted_process, name)
+
+        def asked(argument):
+            answer = ask(argument)
+            self.gate.touch()
+            return answer
+
+        monkeypatch.setattr(adopted_process, name, asked)
+
+
 @pytest.fixture
-def updating(tmp_path: Path, sleeper):
-    """An instance of a release install that quits for Install Update, and its helper."""
+def update(tmp_path: Path, sleeper):
     if not sys.platform.startswith("linux"):
         pytest.skip("the job ends the app on Windows")
-    program = release_root(tmp_path) / "usr" / "bin" / "ngterm"
+    install, gate = release_root(tmp_path), tmp_path / "gate"
+    program = install / "usr" / "bin" / "ngterm"
     program.parent.mkdir(parents=True)
-    shutil.copy2(sleeper[0], program)
-    app = subprocess.Popen([program, "120"])
-    helper = subprocess.Popen(["/bin/sh", "-c", HELPER, "helper", str(app.pid), release_root(tmp_path), program])
+    command = [*install_sleeper(program), "120"]
+    app = subprocess.Popen(command)
+    helper = subprocess.Popen(["/bin/sh", "-c", HELPER, "helper", str(app.pid), install, gate, *command])
     instance = Instance(
         process=app, root=tmp_path, state_dir=tmp_path, home=tmp_path, socket=tmp_path / "s", env={},
         log=tmp_path / "app.log", app_id=None, live_dir="",
     )
     try:
-        yield instance, helper
+        app.terminate()
+        app.wait(10)
+        wait_until(lambda: not install.exists())
+        yield Update(instance, helper, gate)
     finally:
         for process in (app, helper):
             process.kill()
             process.wait()
 
 
-def test_a_stop_ends_the_app_that_the_helper_opens_after_it(updating, sleeper) -> None:
-    instance, helper = updating
-    instance.process.terminate()
-    instance.process.wait(10)
+def test_a_stop_ends_the_app_that_the_helper_opens_after_it(update, sleeper, monkeypatch) -> None:
+    update.open_gate_after(monkeypatch, "given")
 
-    assert RustAdapter(sleeper[0]).stop_helpers(instance) is None
+    assert RustAdapter(sleeper[0]).stop_helpers(update.instance) is None
 
-    assert helper.wait(10) == -signal.SIGTERM
+    assert update.helper.wait(10) == -signal.SIGTERM
     assert sleeper[1].poll() is None, "a program outside the install was ended"
 
 
-def test_the_reopened_app_is_adopted_from_the_install_the_helper_replaced(updating, sleeper, monkeypatch) -> None:
-    instance, helper = updating
+def test_a_stop_kills_a_helper_that_does_not_end_and_reports_it(update, sleeper, monkeypatch) -> None:
+    adapter = RustAdapter(sleeper[0])
+    monkeypatch.setattr(adapter, "installer_timeout", 0)
+
+    assert f"the update helper [{update.helper.pid}] still ran" in adapter.stop_helpers(update.instance)
+
+    assert update.helper.wait(10) == -signal.SIGKILL
+    assert sleeper[1].poll() is None, "a program outside the install was ended"
+
+
+def test_a_stop_ends_an_app_that_a_late_helper_opened(update, sleeper, monkeypatch) -> None:
+    adapter = RustAdapter(sleeper[0])
+    program = update.instance.process.args[0]
+
+    def late(instance, timeout):
+        update.gate.touch()
+        wait_until(lambda: adopted_process.running(program) == [update.helper.pid])
+        return "late"
+
+    monkeypatch.setattr(adapter, "wait_for_installer", late)
+
+    assert adapter.stop_helpers(update.instance) == "late"
+
+    assert update.helper.wait(10) == -signal.SIGTERM
+
+
+def test_the_reopened_app_is_adopted_from_the_install_the_helper_replaced(update, sleeper, monkeypatch) -> None:
     adapter = RustAdapter(sleeper[0])
     monkeypatch.setattr(adapter, "_serving", lambda adopted, timeout: adopted)
-    instance.process.terminate()
-    instance.process.wait(10)
-    wait_until(lambda: not release_root(instance.root).exists())
+    update.open_gate_after(monkeypatch, "running")
 
-    assert adapter.adopt(instance, timeout=5).process.pid == helper.pid
+    assert adapter.adopt(update.instance, timeout=5).process.pid == update.helper.pid

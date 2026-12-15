@@ -9,6 +9,7 @@ from __future__ import annotations
 import json
 import os
 import shutil
+import subprocess
 import sys
 import threading
 from collections.abc import Mapping, Sequence
@@ -90,6 +91,7 @@ class RustAdapter(Adapter):
     needs_runtime_dir = sys.platform.startswith("linux")
     # crates/ngterm-gpui/src/system_window.rs
     quit_window_class = "ngterm-system-window"
+    installer_timeout = INSTALLER_TIMEOUT
 
     def __init__(self, bin: Path | None, ctl: Path | None = None) -> None:
         super().__init__(bin, ctl)
@@ -196,7 +198,11 @@ class RustAdapter(Adapter):
         release_fixture.lay_out(_stage_of(Path(self.bin)), release_root(root))
 
     def stop_helpers(self, instance: Instance) -> str | None:
-        return self.wait_for_installer(instance) or _stop_reopened(instance)
+        problems = [self.wait_for_installer(instance, self.installer_timeout)]
+        if problems[0] is not None:
+            problems.append(_kill_installers(release_root(instance.root)))
+        problems.append(_stop_reopened(instance))
+        return "; ".join(filter(None, problems)) or None
 
     def wait_for_installer(self, instance: Instance, timeout: float = INSTALLER_TIMEOUT) -> str | None:
         """Waits for the helper that installs a ready update after the app quit, until it ends or becomes the app that
@@ -253,6 +259,25 @@ def _installers(root: Path) -> list[int]:
     if sys.platform.startswith("linux"):
         owners.update(adopted_process.given(os.path.realpath(root)))
     return sorted(owners)
+
+
+def _kill_installers(root: Path) -> str | None:
+    """Kills the update helper of the install at `root`, and then a program that it left, such as `mv`. Each has that
+    path, which is in the instance's own root, as an argument. On Windows the instance's job ends them."""
+    if not sys.platform.startswith("linux"):
+        return None
+    while pids := adopted_process.given(os.path.realpath(root)):
+        for pid in pids:
+            try:
+                process = adopted_process.AdoptedProcess(pid, root)
+            except ProcessLookupError:
+                continue
+            process.kill()
+            try:
+                process.wait(base.STOP_TIMEOUT)
+            except subprocess.TimeoutExpired:
+                return f"the update helper {pid} outlived SIGKILL"
+    return None
 
 
 def _stop_reopened(instance: Instance) -> str | None:
