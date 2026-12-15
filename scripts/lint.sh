@@ -76,6 +76,8 @@ echo "test: scripts/setup-ios.sh's boot helpers"
 scripts/test-setup-ios.sh || status=1
 echo "test: the iOS smoke set"
 scripts/test-ios-smoke.sh || status=1
+echo "test: the iOS UI plan's judge of retried tests"
+scripts/test-ios-retried-tests.sh || status=1
 echo "test: the iOS analyzer's scope"
 scripts/test-ios-lint-scope.sh || status=1
 echo "test: scripts/android-emulator-tests.sh"

@@ -801,7 +801,10 @@ if any(sum(times.values()) for _, times in slowest):
 # (CI keeps the result bundles and attachments of a run that has one). XCTest itself fails a UI test now and then on
 # CI's virtual Macs, the app and the test doing nothing wrong: it gives up terminating the app the previous test left
 # running ("Failed to terminate"), or launching the next ("does not have a process ID"), or evaluating a query ("Timed
-# out while evaluating UI query"), each after a minute. A retry that passed after one of those alone is named as a
+# out while evaluating UI query"), each after a minute. On a Mac the simulator's boot keeps busy, the simulator can
+# also fail to grant the launch the background assertion that XCTest asks for ("Failed to get background assertion"),
+# before the app runs any code of its own: main run 49472636844's first UI test failed so in its launch step, after
+# 97 s at a load of 160 to 260 on the 3 CPUs, with no idle CPU for the 300 s after the boot. A retry that passed after one of those alone is named as a
 # warning; one whose first attempt failed for anything else is a flaky test, which fails the run (exit 1) as any
 # failure does.
 report_retried_tests() {
@@ -820,7 +823,12 @@ import json
 import os
 import sys
 
-LIFECYCLE = ("Failed to terminate", "does not have a process ID", "Timed out while evaluating UI query")
+LIFECYCLE = (
+    "Failed to terminate",
+    "does not have a process ID",
+    "Timed out while evaluating UI query",
+    "Failed to get background assertion",
+)
 ATTEMPTS = ("Repetition", "Test Case Run")
 github = os.environ.get("GITHUB_ACTIONS") == "true"
 flaky = False

@@ -9,8 +9,8 @@
     /// Its conversation is `c1` in `~/docs-site`, whose catch-up holds a prompt and its reply, and its agent answers
     /// the chat's actions as Claude Code 2.1.322 does through the origin:
     ///
-    /// - a prompt shows as the user's row, then (after a moment on its way, as a real one takes, or 8 s for one that
-    ///   ends "take your time") the reply "Done: …";
+    /// - a prompt shows as the user's row, then (after a moment on its way, as a real one takes, or on the cue
+    ///   ``FakeCues/Cue/chatReply`` for one that ends "take your time") the reply "Done: …";
     /// - "ask me" asks ``shells`` the way Claude's `AskUserQuestion` comes: a permission prompt carrying the questions,
     ///   its transcript writing the call only once it is answered. Answered, the call's row comes with the prompt's end
     ///   and "Going with <pick>.";
@@ -22,18 +22,13 @@
     ///   card and the drop before they end, however slow the simulator answers it;
     /// - "write a lot" replies with 30 paragraphs, "Paragraph 30 ends here." last.
     internal final class FakeChatWorld: Sendable {
-        /// How long the agent takes: a prompt on its way, and one that ends "take your time".
+        /// How long the agent takes with a prompt on its way.
         internal struct Pace: Sendable {
             /// As a real agent takes, near enough.
-            internal static let real = Self(
-                typing: .milliseconds(typingMilliseconds),
-                slowTyping: .seconds(slowTypingSeconds)
-            )
+            internal static let real = Self(typing: .milliseconds(typingMilliseconds))
             private static let typingMilliseconds = 600
-            private static let slowTypingSeconds = 8
 
             internal let typing: Duration
-            internal let slowTyping: Duration
         }
 
         /// The pane the agent runs in.
@@ -168,7 +163,11 @@
                 turns += 1
                 return turns
             }
-            try? await Task.sleep(for: text.hasSuffix("take your time") ? pace.slowTyping : pace.typing)
+            if text.hasSuffix("take your time") {
+                await cue(.chatReply)
+            } else {
+                try? await Task.sleep(for: pace.typing)
+            }
             let user = Self.event("u\(turn)", .user(text: text, images: 0))
             switch text {
             case "ask me", "ask me, then drop":

@@ -11,7 +11,8 @@
     ///
     /// Darwin notifications coalesce: posts of one name that come before the app's callback runs reach it as one, so
     /// they bank one step, not one each. A test therefore posts a cue again only after it has seen what the previous
-    /// post of that cue let on (ChatTests posts `chat-drop` once it sees the card, `chat-back` once it sees the strip;
+    /// post of that cue let on (ChatTests posts `chat-drop` once it sees the card, `chat-back` once it sees the strip,
+    /// `chat-reply` once it has typed the next prompt while the first is on its way;
     /// DuplicateSessionTests posts `duplicate-lands` once it sees a Duplicate under way, then again for the next one
     /// only after it sees the first copy).
     internal final class FakeCues: Sendable {
@@ -21,6 +22,8 @@
             case chatDrop = "com.nickalie.ngterm.fake-cue.chat-drop"
             /// The chat's link comes back.
             case chatBack = "com.nickalie.ngterm.fake-cue.chat-back"
+            /// The agent replies to the prompt that ends "take your time".
+            case chatReply = "com.nickalie.ngterm.fake-cue.chat-reply"
             /// The Duplicate under way lands.
             case duplicateLands = "com.nickalie.ngterm.fake-cue.duplicate-lands"
             /// The listings of sessions held so far land.

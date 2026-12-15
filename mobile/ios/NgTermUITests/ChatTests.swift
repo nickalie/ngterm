@@ -63,6 +63,7 @@ internal final class ChatTests: XCTestCase {
         FakeApp.expect(sending, "Send's spinner")
         app.typeText("Then check the links")
         XCTAssertTrue(sending.exists, "the first prompt was no longer on its way as the next was typed")
+        FakeApp.cue("chat-reply")
         FakeApp.expect(
             FakeApp.element(containing: "Done: Add a troubleshooting section, take your time.", in: app),
             "the reply"

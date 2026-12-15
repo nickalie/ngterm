@@ -9,7 +9,7 @@ import Testing
 @MainActor
 @Suite("the fake chat's agent")
 internal struct FakeChatWorldTests {
-    private static let instant = FakeChatWorld.Pace(typing: .zero, slowTyping: .zero)
+    private static let instant = FakeChatWorld.Pace(typing: .zero)
 
     private let core = FakeMobileCore()
 
@@ -75,6 +75,33 @@ internal struct FakeChatWorldTests {
             return
         }
         #expect(text.hasSuffix("Paragraph 30 ends here."))
+    }
+
+    @Test("a prompt that ends take your time is on its way until the test's cue, then shows with its reply")
+    internal func heldReply() async throws {
+        let cues = HeldCues()
+        let pane = FakeChatWorld(core: core, pace: Self.instant) { cue in
+            await cues.next(cue)
+        }
+        .pane { _ in Data() }
+        let sent = Outcome<AgentInputOutcome>()
+        Task {
+            do {
+                sent.result = .success(try await pane.sendPrompt(text: "Check it, take your time"))
+            } catch {
+                sent.result = .failure(error)
+            }
+        }
+        try await AppWindow.until { cues.asked == [.chatReply] }
+        #expect(sent.result == nil)
+        #expect(bodies().isEmpty)
+        cues.letOn()
+        try await AppWindow.until { sent.result != nil }
+        #expect(try sent.result?.get() == .sent)
+        let reply: [ChatBody] = [
+            .user(text: "Check it, take your time", images: 0), .assistant(text: "Done: Check it, take your time."),
+        ]
+        #expect(bodies() == reply)
     }
 
     @Test("ask me asks through a permission prompt; the answer writes the call, the reply and the prompt's end")
