@@ -1,9 +1,9 @@
 """The subcommands of a remote window and its headless server (`catalog`, `window remote`, `session|workspace
 detach|reattach`, `server install`), and the other v0.42 leaves and options whose refusals come before any
-connection: `session convert`, `session overlay wrap` and `session overlay open --page`. A remote window needs ssh to a
-headless server, which the suite's no-network constraints exclude, so the socket commands are run for what an app with
-windows answers. `server install` is local-only and runs through `cli.local`; a destination ssh cannot be given is
-refused before anything runs."""
+connection: `session convert`, `session overlay wrap` and `session overlay open --page`. The socket commands are
+run for what an app with windows answers without ssh; `test_remote_window_mirror.py` covers an open remote window.
+`server install` is local-only and runs through `cli.local`; a destination ssh cannot be given is refused before
+anything runs."""
 
 import re
 

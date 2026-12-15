@@ -57,10 +57,15 @@ def _reattached_as_follower(tree, local):
     return left.get("lead") == "follower" and "attachEnded" not in left
 
 
+def _connected(tree, local):
+    """The presentation stream is a separate ssh: until its first snapshot, the row cannot tell a later respawn."""
+    return find_session(tree, local).get("presentation", {}).get("state") == "connected"
+
+
 def _attach(viewer, host, sid):
     local = assert_ok(ssh_bound_request(viewer, "live.attach", sid, host=host))["id"]
     viewer.wait_mounted(local, "left", timeout=OVER_SSH)
-    viewer.wait_tree(lambda tree: _lead(tree, local) == "leader", timeout=OVER_SSH)
+    viewer.wait_tree(lambda tree: _lead(tree, local) == "leader" and _connected(tree, local), timeout=OVER_SSH)
     return local
 
 

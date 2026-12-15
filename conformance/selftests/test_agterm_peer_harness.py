@@ -13,8 +13,8 @@ import time
 import uuid
 
 import pytest
-from agterm_conformance import fake_agterm
-from agterm_conformance.loopback_ssh import LoopbackMachine, SshClient, find_openssh, new_key
+from agterm_conformance import fake_agterm, loopback_ssh
+from agterm_conformance.loopback_ssh import LoopbackMachine, SshClient, find_program, new_key
 
 pytestmark = pytest.mark.skipif(sys.platform == "win32", reason="the loopback machine is POSIX only")
 
@@ -69,11 +69,15 @@ def test_the_ssh_stand_in_reads_only_its_own_config(tmp_path):
     assert "/usr/bin/ssh -F " in wrapper and str(client.config) in wrapper, wrapper
 
 
-def test_new_key_makes_a_pair_no_client_key_matches(tmp_path):
-    found, reason = find_openssh()
-    if found["ssh-keygen"] is None:
-        pytest.skip(reason)
-    client = SshClient(tmp_path / "client", "/usr/bin/ssh", found["ssh-keygen"])
+def test_new_key_makes_a_pair_no_client_key_matches(tmp_path, monkeypatch):
+    """`ssh-keygen` alone makes it: a machine with OpenSSH's client only has no sshd."""
+    keygen = find_program("ssh-keygen")
+    if keygen is None:
+        pytest.skip("no ssh-keygen on this machine")
+    client = SshClient(tmp_path / "client", "/usr/bin/ssh", keygen)
+    monkeypatch.setattr(
+        loopback_ssh, "find_program", lambda name, extra=(): keygen if name == "ssh-keygen" else None
+    )
     public = new_key(tmp_path / "other", "another machine")
     assert public == (tmp_path / "other.pub").read_text().strip()
     assert public.split()[0] == "ssh-ed25519" and public.endswith(" another machine")

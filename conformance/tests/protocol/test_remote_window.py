@@ -1,8 +1,8 @@
-"""A remote window mirrors a catalog over ssh, which the suite's no-network constraints exclude. What an app with
-windows answers without Live sessions is tested here: it serves its windows' catalogs only in Live sessions mode, so a
-hello, a catalog lookup and an operation id are refused with the reason; `window.remote.open` checks its host before
-any ssh, and the detach commands act only on a remote window's rows. The module shares one instance and changes nothing
-in it."""
+"""What an app with windows answers about remote windows without Live sessions and before any ssh
+(`test_remote_window_mirror.py` opens a remote window over ssh): it serves its windows' catalogs only in Live sessions
+mode, so a hello, a catalog lookup and an operation id are refused with the reason; `window.remote.open` checks its
+host before any ssh, and the detach commands act only on a remote window's rows. The module shares one instance and
+changes nothing in it."""
 
 import pytest
 from agterm_conformance.client import NoResponse
@@ -95,7 +95,7 @@ def test_without_live_sessions_an_operation_id_is_refused_and_nothing_runs(ctl):
     ],
 )
 def test_remote_open_checks_its_host_before_any_ssh(ctl, args, error):
-    """A successful open runs ssh to a headless server, which the suite's no-network constraints exclude."""
+    """`test_remote_window_mirror.py` covers a successful open."""
     before = window_ids(ctl.request("window.list"))
     assert_error(ctl.request("window.remote.open", **args), error)
     assert window_ids(ctl.request("window.list")) == before

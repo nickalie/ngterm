@@ -478,8 +478,9 @@ The [parity notes](../../docs/development.md#parity) describe the user-facing ad
   from its own folder, with no network fetches. Platform web engines render the generated pages; native WKWebView
   and WebView2 runtime checks remain the platform runners' responsibility.
 - `live.attach.group` (`live attach --companions`): ordered group discovery, individual companion outcomes and
-  retained successful attachments in `result.remoteGroup`. Network-free conformance checks cover validation;
-  successful receipts are narrowly exempted from the catalog gate and covered by core fake-runner tests.
+  retained successful attachments in `result.remoteGroup`. Conformance checks cover validation without ssh.
+  `test_remote_split_focus.py` covers a successful receipt over the loopback sshd. Core fake-runner tests also cover
+  the receipts.
 - Origin-requested remote overlay point axes survive presentation when the viewer advertises `overlay.points`;
   older viewers receive percent-only sizes. A replica refuses local point resizing (the platform-adapted text below).
 - Managed attach cleanup preserves screen and scrollback, resetting reports, SGR and colors; a creation command
@@ -876,8 +877,8 @@ jobs of `.github/workflows/cross-platform.yml` run it, sharded the same way, on 
 `ci/**` branch.
 
 The historical ratchet ID `test_points_are_refused_for_an_overlay_a_presenter_shows` now checks the older-presenter
-downgrade rather than an obsolete origin refusal. Replica-local refusal is checked by core presenter tests;
-creating that state in conformance requires successful SSH, outside its network-free seams.
+downgrade rather than an obsolete origin refusal. Core presenter tests check the replica-local refusal, and no
+conformance case covers it.
 
 ## GPUI build
 

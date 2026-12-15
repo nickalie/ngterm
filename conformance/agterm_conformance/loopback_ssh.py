@@ -88,10 +88,10 @@ def _keygen(keygen: str, path: Path, comment: str) -> str:
 
 def new_key(path: Path, comment: str) -> str:
     """A fresh ed25519 key pair at `path` (and `path`.pub) that no machine knows; its public line."""
-    found, reason = find_openssh()
-    if reason is not None:
-        raise RuntimeError(reason)
-    return _keygen(found["ssh-keygen"], path, comment)  # type: ignore[arg-type]
+    keygen = find_program("ssh-keygen")
+    if keygen is None:
+        raise RuntimeError("no ssh-keygen on this machine")
+    return _keygen(keygen, path, comment)
 
 
 def _free_port() -> int:
