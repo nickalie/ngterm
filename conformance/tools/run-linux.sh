@@ -32,6 +32,8 @@
 # (agterm_conformance/code_coverage.py e2e --app desktop --platform linux: lcov.info, lcov-measured.info, summary.json
 # and summary.md, the total line % and its distance to 90%, the share the e2e-coverage markers exclude, per crate);
 # a run that left no profile, or a stage that is not the instrumented build, exits 2 with the reason.
+# When a test ran a headless origin, the profiles of its processes alone (the pool `headless`) are read against the
+# headless app's programs too, into DIR/coverage-headless: CI joins the shards' with the headless-e2e job's report.
 # Without the app's binary in the stage every test skips and parity reads 0%.
 # Paths and node ids among the PYTEST_ARGS run instead of the layers (a path that is not there exits 2); -k and the
 # rest narrow what runs. --ratchet-only takes its extra paths and node ids with --also, never after --.
@@ -312,8 +314,20 @@ fi
 # (agterm_conformance/code_coverage.py e2e) into DIR/coverage; no profiles or a stage that is not that build exits 2
 # with the reason.
 coverage_error=""
+e2e_report() ( # APP OUT ARGS...: the reason on stdout when there is no report
+    cd "$repo" || exit 2
+    export CARGO_TARGET_DIR="$cov_target"
+    if [[ "$release_dir" != "$stage_bin" ]]; then
+        llvm_cov_env="$(cargo llvm-cov show-env --sh 2>/dev/null)" \
+            || { echo "code coverage: cargo llvm-cov show-env failed"; exit 2; }
+        eval "$llvm_cov_env"
+    fi
+    "$python" -m agterm_conformance.code_coverage e2e --app "$1" --platform linux \
+        --profiles "$cov_target" --stage-bin "$stage_bin" --release-dir "$release_dir" \
+        --repo "$repo" --out "$2" "${@:3}" 2>&1 >/dev/null
+)
 if [[ -n "$coverage" ]]; then
-    rm -rf "$out/coverage"
+    rm -rf "$out/coverage" "$out/coverage-headless"
     stage_bin="$(realpath -m -- "$stage/bin")"
     coverage_out="$(realpath -m -- "$out/coverage")"
     # a --stage from another machine comes without the build's target dir (and needs no cargo-llvm-cov here): the
@@ -321,18 +335,9 @@ if [[ -n "$coverage" ]]; then
     # checkout path: with this checkout elsewhere the report finds no app code and the run exits 2
     release_dir="$cov_target/release"
     [[ -d "$release_dir" ]] || release_dir="$stage_bin"
-    if ! coverage_error="$(
-        cd "$repo" || exit 2
-        export CARGO_TARGET_DIR="$cov_target"
-        if [[ "$release_dir" != "$stage_bin" ]]; then
-            llvm_cov_env="$(cargo llvm-cov show-env --sh 2>/dev/null)" \
-                || { echo "code coverage: cargo llvm-cov show-env failed"; exit 2; }
-            eval "$llvm_cov_env"
-        fi
-        "$python" -m agterm_conformance.code_coverage e2e --app desktop --platform linux \
-            --profiles "$cov_target" --stage-bin "$stage_bin" --release-dir "$release_dir" \
-            --repo "$repo" --out "$coverage_out" 2>&1 >/dev/null
-    )"; then
+    if ! coverage_error="$(e2e_report desktop "$coverage_out")" \
+        || { compgen -G "$cov_target/headless-*.profraw" >/dev/null \
+            && ! coverage_error="$(e2e_report headless "$coverage_out-headless" --pool headless)"; }; then
         status=2
         echo "$coverage_error" >&2
     fi
@@ -401,6 +406,10 @@ if [[ -n "$(git -C "$repo" status --porcelain)" ]]; then build_commit+=" (dirty)
             cat "$out/coverage/summary.md"
             echo
             echo "lcov: \`$out/coverage/lcov.info\`, after the markers: \`$out/coverage/lcov-measured.info\`"
+            if [[ -f "$out/coverage-headless/summary.md" ]]; then
+                echo
+                grep -F '**Total: ' "$out/coverage-headless/summary.md" | sed 's/^\*\*Total/**Headless origins/'
+            fi
         else
             echo "no report: ${coverage_error#code coverage: }"
         fi

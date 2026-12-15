@@ -4,7 +4,7 @@ pane: attached alone, or as a group member attached in the background and select
 import pytest
 from agterm_conformance.match import assert_ok, find_session
 from agterm_conformance.plugin import Ctl
-from agterm_conformance.remote_origin import ssh_bound_request
+from agterm_conformance.remote_origin import BOTH_ORIGINS, ssh_bound_request
 
 pytestmark = [
     pytest.mark.since("0.42.0"),
@@ -34,6 +34,7 @@ def _opens_on_the_left(viewer, local):
     assert (node["splitFocused"], active["left"], active["right"]) == (False, True, False), node
 
 
+@BOTH_ORIGINS
 @pytest.mark.covers("live.attach", "field:tree.session.splitFocused")
 def test_an_attached_split_session_opens_on_its_left_pane(remote_origin, remote_viewer):
     origin = Ctl(remote_origin.instance)
@@ -50,6 +51,7 @@ def test_an_attached_split_session_opens_on_its_left_pane(remote_origin, remote_
         assert_ok(origin.request("session.close", sid))
 
 
+@BOTH_ORIGINS
 @pytest.mark.covers("live.attach.group", "field:result.remoteGroup", "session.select", "field:tree.session.splitFocused")
 def test_a_split_companion_attached_in_the_background_opens_on_its_left_pane_when_selected(
     remote_origin, remote_viewer

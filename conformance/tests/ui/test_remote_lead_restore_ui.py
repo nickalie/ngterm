@@ -12,15 +12,13 @@ import pytest
 from agterm_conformance import clock
 from agterm_conformance.match import assert_ok, find_session, sessions
 from agterm_conformance.plugin import Ctl
-from agterm_conformance.remote_origin import ssh_bound_request
+from agterm_conformance.remote_origin import HEADLESS_ORIGIN, ssh_bound_request
 from agterm_conformance.wait import wait_until
 
 pytestmark = [
     pytest.mark.since("0.44.1"),
     pytest.mark.requires("posix-command-line", reason="the private sshd uses a POSIX shell"),
     pytest.mark.requires("live-sessions", "live-any-shell", any=True, reason="the origin's session must be Live"),
-    # an origin with a window of its own: its pane's own client fills the lead, and a person types there
-    pytest.mark.parametrize("remote_origin", ["instance"], indirect=True),
 ]
 
 OVER_SSH = 30.0
@@ -32,6 +30,17 @@ BACK = 3 * OVER_SSH
 SETTLE = 5.0
 QUIET = 25.0
 LIVE_VIEWER = {"restoreMode": "live"}
+DESKTOP_ORIGIN = pytest.mark.parametrize("remote_origin", ["instance"], indirect=True)
+# Only a desktop origin has a window where a person uses the pane.
+ORIGIN_USES = pytest.mark.parametrize(
+    ("remote_origin", "used"),
+    [
+        pytest.param("instance", False, id="unused-instance"),
+        pytest.param("instance", True, id="used-instance"),
+        pytest.param("headless", False, id="unused-headless", marks=HEADLESS_ORIGIN.marks),
+    ],
+    indirect=["remote_origin"],
+)
 
 
 def _surface(tree, sid):
@@ -119,7 +128,7 @@ def _expect(viewer, origin, row, sid, leads, window=None):
         assert _lead(origin, sid) == "leader"
 
 
-@pytest.mark.parametrize("used", [False, True], ids=["unused", "used"])
+@ORIGIN_USES
 @pytest.mark.covers("live.attach", "behavior:restore.live-session-survives-relaunch")
 def test_an_attached_row_that_led_takes_back_its_lead_after_a_relaunch_unless_the_origin_used_it(
     remote_origin, launch, ui_for, used
@@ -137,6 +146,7 @@ def test_an_attached_row_that_led_takes_back_its_lead_after_a_relaunch_unless_th
         origin.request("session.close", sid)
 
 
+@DESKTOP_ORIGIN
 @pytest.mark.covers("live.attach", "session.lead", "behavior:restore.live-session-survives-relaunch")
 def test_a_relaunched_attached_row_that_followed_does_not_claim_the_lead(remote_origin, launch):
     origin = Ctl(remote_origin.instance)
@@ -174,13 +184,16 @@ def _remote_window(remote_origin, viewer, sid):
 
 def _remote_window_leading(remote_origin, viewer, origin, sid):
     window = _remote_window(remote_origin, viewer, sid)
-    # the window the user just opened claims its first rows' leads
+    # the window the user just opened claims its first rows' leads on a desktop origin only (upstream's `openClaim`)
+    if remote_origin.kind == "headless":
+        assert _settled_role(viewer, sid, window) == "follower"
+        assert_ok(viewer.request("session.lead", sid, window=window))
     assert _settled_role(viewer, sid, window) == "leader"
     _wait_lead(origin, sid, "follower")
     return window
 
 
-@pytest.mark.parametrize("used", [False, True], ids=["unused", "used"])
+@ORIGIN_USES
 @pytest.mark.covers("window.remote.open", "behavior:restore.live-session-survives-relaunch")
 def test_a_remote_window_row_that_led_takes_back_its_lead_after_a_relaunch_unless_the_origin_used_it(
     remote_origin, launch, ui_for, used
@@ -197,6 +210,7 @@ def test_a_remote_window_row_that_led_takes_back_its_lead_after_a_relaunch_unles
         origin.request("session.close", sid)
 
 
+@DESKTOP_ORIGIN
 @pytest.mark.parametrize("reopen", ["open-again", "select"])
 @pytest.mark.parametrize("used", [False, True], ids=["unused", "used"])
 @pytest.mark.covers("window.remote.open", "window.close", "window.select")
@@ -237,6 +251,7 @@ def _attaches(remote_origin):
     return sum(any(word in line for word in ATTACH_WORDS) for line in lines)
 
 
+@DESKTOP_ORIGIN
 @pytest.mark.parametrize("ended", [False, True], ids=["kept", "ended"])
 @pytest.mark.parametrize("pane_of", ["remote-window", "attached-row"])
 @pytest.mark.covers("window.remote.open", "window.close", "live.attach", "session.close")

@@ -31,9 +31,10 @@ The e2e report of one app on one platform (`e2e_report`), the line coverage its 
 drive them from outside:
 
     python -m agterm_conformance.code_coverage e2e --app APP --platform OS --repo DIR --out DIR \
-        [--profiles DIR --release-dir DIR [--stage-bin DIR]] [--lcov FILE]... [--apps FILE]
+        [--profiles DIR --release-dir DIR [--stage-bin DIR] [--pool NAME]] [--lcov FILE]... [--apps FILE]
 
-reads the profiles against the app's own programs alone (`conformance/coverage/apps.toml`: another app's never count)
+reads the profiles (with `--pool`, those named `NAME-*.profraw` alone: `headless`, a suite run's headless origins)
+against the app's own programs alone (`conformance/coverage/apps.toml`: another app's never count)
 and joins the lcov files given (a Kotlin or Swift adapter's output, or other jobs' e2e `lcov.info`: a line run in any
 counts as run). Every input reduces to lcov records, `SF` per file, `DA` per line and the `FN`/`FNDA` function records
 (a function's first line, inside the span its source marks), which is the interface an adapter writes. Only the app's
@@ -115,11 +116,12 @@ class CrateCoverage:
             self.metrics[metric].add(summary.get(metric, {}))
 
 
-def check_profiles(profiles: Path) -> list[Path]:
-    found = sorted(profiles.glob("*.profraw")) if profiles.is_dir() else []
+def check_profiles(profiles: Path, pool: str | None = None) -> list[Path]:
+    name = "*.profraw" if pool is None else f"{pool}-*.profraw"
+    found = sorted(profiles.glob(name)) if profiles.is_dir() else []
     if not found:
         raise ReportError(
-            f"no profiles in {profiles}: no process of the build wrote one (lost-profiles.txt lists the ones the "
+            f"no {'' if pool is None else f'`{pool}` '}profiles in {profiles}: no process of the build wrote one (lost-profiles.txt lists the ones the "
             "harness ended)"
         )
     return found
@@ -602,11 +604,12 @@ class AppBuild:
 @dataclass(frozen=True)
 class RustInput:
     """An instrumented run's profiles, the build whose programs' maps they are read against, and the stage the run
-    ran (checked to be that build's programs byte for byte)."""
+    ran (checked to be that build's programs byte for byte). `pool`: only the profiles of that pool."""
 
     profiles: Path
     release: Path
     stage_bin: Path | None = None
+    pool: str | None = None
 
 
 def load_apps(path: Path) -> dict[tuple[str, str], AppBuild]:
@@ -892,7 +895,7 @@ def e2e_report(
             raise ReportError(f"{path}: not lcov: {error}") from None
     inputs = []
     for item in rust:
-        profiles = check_profiles(item.profiles)
+        profiles = check_profiles(item.profiles, item.pool)
         objects = app_objects(app, build, item.release)
         if item.stage_bin is not None:
             check_app_stage(item.stage_bin, objects)
@@ -972,15 +975,16 @@ def e2e_main(argv: Sequence[str]) -> int:
     parser.add_argument("--profiles", type=Path, help="an instrumented run's profile directory")
     parser.add_argument("--release-dir", type=Path, help="the instrumented build's programs (with --profiles)")
     parser.add_argument("--stage-bin", type=Path, help="the stage the run ran, checked to be that build's")
+    parser.add_argument("--pool", help="only the profiles named POOL-*.profraw (with --profiles)")
     parser.add_argument("--lcov", type=Path, action="append", default=[],
                         help="an lcov file to join (repeatable: a line run in any counts as run)")
     args = parser.parse_args(argv)
     rust = []
-    if args.profiles is not None or args.release_dir is not None or args.stage_bin is not None:
+    if any(value is not None for value in (args.profiles, args.release_dir, args.stage_bin, args.pool)):
         if args.profiles is None or args.release_dir is None:
             print("code coverage: --profiles needs --release-dir (and --release-dir --profiles)", file=sys.stderr)
             return 2
-        rust.append(RustInput(args.profiles, args.release_dir, args.stage_bin))
+        rust.append(RustInput(args.profiles, args.release_dir, args.stage_bin, args.pool))
     try:
         markdown = e2e_report(args.app, args.platform, args.repo, args.out, rust, args.lcov, args.apps)
     except (ReportError, OSError) as error:

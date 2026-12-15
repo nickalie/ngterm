@@ -5,7 +5,9 @@ The runner names a profile directory in `CONFORMANCE_COVERAGE_DIR` (the coverage
 (the app through the adapter, `ngtermctl` through `Cli` and `CliProcess`, `ngterm-session attach` through
 `live_client`) gets `LLVM_PROFILE_FILE` there, pooled per binary: `%4m` names one of four files per binary signature,
 merged online, so thousands of `ngtermctl` calls leave a handful of files. What those processes start (the session
-server) inherits it. Without the variable an inherited `LLVM_PROFILE_FILE` is dropped, so an instance never writes
+server) inherits it. A headless origin (`remote_origin.launch_headless`) and what runs for it (its session server, its
+logins' and its tests' `ngtermctl`) pool into files of their own name in the same directory (`HEADLESS_POOL`), so the
+headless app's report can read them alone. Without the variable an inherited `LLVM_PROFILE_FILE` is dropped, so an instance never writes
 into a directory the run did not name.
 
 A process that ends past its own exit (a signal death, `TerminateProcess`, a kill) writes no profile. Each one the
@@ -55,6 +57,8 @@ PROFILE_VARIABLE = "LLVM_PROFILE_FILE"
 # `%4m`: a pool of four files per binary signature, merged online by the profile runtime (clang's
 # "Running the instrumented program" docs).
 PROFILE_NAME = "conformance-%4m.profraw"
+# The pool of a headless origin's processes: the part of a profile's name before its first `-`.
+HEADLESS_POOL = "headless"
 LOST_FILE = "lost-profiles.txt"
 # An own profile's name: the pattern's file name with `-%p` before its extension, expanded (`ngterm-core`'s
 # `coverage::own_pattern`).
@@ -83,11 +87,25 @@ def profile_dir(environ: Mapping[str, str] | None = None) -> Path | None:
 
 
 def apply(env: MutableMapping[str, str], environ: Mapping[str, str] | None = None) -> MutableMapping[str, str]:
-    """Points `env`'s `LLVM_PROFILE_FILE` at the run's pooled profile, or drops it when the run measures none."""
+    """Points `env`'s `LLVM_PROFILE_FILE` at the run's pooled profile, or drops it when the run measures none. An `env`
+    in the run's headless pool (`apply_headless`) stays there."""
+    inherited = env.pop(PROFILE_VARIABLE, None)
+    if (directory := profile_dir(environ)) is not None:
+        headless = _headless_profile(directory)
+        env[PROFILE_VARIABLE] = headless if inherited == headless else os.fspath(directory / PROFILE_NAME)
+    return env
+
+
+def apply_headless(env: MutableMapping[str, str], environ: Mapping[str, str] | None = None) -> MutableMapping[str, str]:
+    """As `apply`, with the pool of the headless app's processes."""
     env.pop(PROFILE_VARIABLE, None)
     if (directory := profile_dir(environ)) is not None:
-        env[PROFILE_VARIABLE] = os.fspath(directory / PROFILE_NAME)
+        env[PROFILE_VARIABLE] = _headless_profile(directory)
     return env
+
+
+def _headless_profile(directory: Path) -> str:
+    return os.fspath(directory / PROFILE_NAME.replace("conformance", HEADLESS_POOL, 1))
 
 
 def with_profile(env: Mapping[str, str], environ: Mapping[str, str] | None = None) -> dict[str, str]:

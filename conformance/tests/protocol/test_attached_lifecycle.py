@@ -236,7 +236,7 @@ def test_restore_on_a_row_from_ngterm_headless_is_refused(remote_origin, remote_
         _close_if_open(origin, sid)
 
 
-@pytest.mark.parametrize("remote_origin", ["instance"], indirect=True)
+@BOTH_ORIGINS
 @pytest.mark.covers("session.companion.convert")
 def test_convert_on_an_attached_row_makes_the_parent_on_the_origin_and_nests_the_row_under_it(
     remote_origin, remote_viewer
@@ -261,7 +261,7 @@ def test_convert_on_an_attached_row_makes_the_parent_on_the_origin_and_nests_the
         _close_if_open(origin, sid, *([origin_parent] if origin_parent else []))
 
 
-@pytest.mark.parametrize("remote_origin", ["instance"], indirect=True)
+@BOTH_ORIGINS
 @pytest.mark.covers("session.duplicate")
 def test_duplicate_on_an_attached_row_creates_the_copy_on_the_origin_and_attaches_it_after_the_row(
     remote_origin, remote_viewer
@@ -287,7 +287,7 @@ def test_duplicate_on_an_attached_row_creates_the_copy_on_the_origin_and_attache
         _close_if_open(origin, *created, sid)
 
 
-@pytest.mark.parametrize("remote_origin", ["instance"], indirect=True)
+@BOTH_ORIGINS
 @pytest.mark.covers("session.split", "session.split.close")
 def test_a_split_on_an_attached_row_is_made_and_closed_on_the_origin_and_its_pane_attaches_here(
     remote_origin, remote_viewer

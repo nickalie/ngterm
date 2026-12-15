@@ -460,10 +460,9 @@ jobs:
   # the headless app on that build: the mobile core's against the staged instance behind an unprivileged sshd on
   # 127.0.0.1 (openssh-server; CI set, so a missing sshd fails it), ngterm-headless's integration tests and
   # ngterm-session's e2e test. Its report (code_coverage.py e2e --app headless: the total, its distance to 90% and the
-  # share markers exclude, per crate) is judged by conformance/coverage/e2e-floor-headless-linux.txt
-  # (tools/check_coverage.py), even after a failed test, and uploaded as e2e-coverage-headless-linux (lcov.info: what a
-  # merge and the gap lists read); a failed run's scratch directory (headless.log, sshd/sshd.log) as
-  # headless-e2e-logs.
+  # share markers exclude, per crate) is one part of the app's numbers, uploaded as headless-e2e-coverage-linux even
+  # after a failed test: conformance-report-cov joins it with the conformance shards' headless origins and judges the
+  # floor. A failed run's scratch directory (headless.log, sshd/sshd.log) is uploaded as headless-e2e-logs.
   headless-e2e:
     runs-on: ubuntu-26.04
     timeout-minutes: 60
@@ -490,12 +489,6 @@ jobs:
       # exits 1 on a failed test with the report written, 2 when no report could be made
       - name: instrumented headless e2e
         run: scripts/test-mobile-e2e.sh --coverage headless-e2e-coverage
-      - name: coverage floors
-        if: ${{ !cancelled() && hashFiles('headless-e2e-coverage/summary.md') != '' }}
-        run: >-
-          python3 conformance/tools/check_coverage.py
-          --summary headless-e2e-coverage/summary.md
-          --floor conformance/coverage/e2e-floor-headless-linux.txt
       - name: report into the summary
         if: ${{ !cancelled() && hashFiles('headless-e2e-coverage/summary.md') != '' }}
         run: cat headless-e2e-coverage/summary.md >> "$GITHUB_STEP_SUMMARY"
@@ -503,7 +496,7 @@ jobs:
         if: ${{ !cancelled() && hashFiles('headless-e2e-coverage/lcov.info') != '' }}
         uses: actions/upload-artifact@v7
         with:
-          name: e2e-coverage-headless-linux
+          name: headless-e2e-coverage-linux
           path: headless-e2e-coverage/
           if-no-files-found: error
       # the failed run's scratch directory, which the script keeps
@@ -538,6 +531,8 @@ jobs:
   #   pytest.log, traces/), the ratchet judged on it whole. A shard that left no report, or a set that is not one
   #   whole split, fails it: no listed id goes unjudged. `--must-pass` capabilities are held there too, over all the
   #   shards. The report keeps the leg's artifact name; each shard's own is kept three days beside it.
+  #   conformance-report-cov also joins the headless app's numbers: the shards' headless origins (coverage-headless/)
+  #   and the headless-e2e job's report, held by e2e-floor-headless-linux.txt, as e2e-coverage-headless-linux.
   #
   # The legs. The app and the harness read the password database's login shell, never $SHELL:
   # - bash: the build claims `live-any-shell` (Live sessions in bash, a Rust-only extension) and every test requiring
@@ -973,6 +968,34 @@ jobs:
           name: e2e-coverage-desktop-linux
           path: conformance/reports/${{ matrix.out }}/coverage/
           if-no-files-found: error
+      - name: download the headless e2e coverage
+        if: ${{ matrix.coverage && !cancelled() }}
+        uses: actions/download-artifact@v8
+        with:
+          name: headless-e2e-coverage-linux
+          path: headless-e2e-coverage
+      # a shard set with no headless origin leaves the glob as it is, which the join refuses
+      - name: join the headless app's coverage
+        if: ${{ matrix.coverage && !cancelled() && hashFiles('headless-e2e-coverage/lcov.info') != '' }}
+        run: |
+          inputs=(--lcov headless-e2e-coverage/lcov.info)
+          for lcov in shards/*/coverage-headless/lcov.info; do inputs+=(--lcov "$lcov"); done
+          python -m agterm_conformance.code_coverage e2e --app headless --platform linux --repo . \
+            --out coverage-headless "${inputs[@]}"
+          cat coverage-headless/summary.md >> "$GITHUB_STEP_SUMMARY"
+      - name: headless coverage floors
+        if: ${{ matrix.coverage && !cancelled() && hashFiles('coverage-headless/summary.md') != '' }}
+        run: >-
+          python conformance/tools/check_coverage.py
+          --summary coverage-headless/summary.md
+          --floor conformance/coverage/e2e-floor-headless-linux.txt
+      - name: upload the headless e2e coverage
+        if: ${{ matrix.coverage && !cancelled() && hashFiles('coverage-headless/lcov.info') != '' }}
+        uses: actions/upload-artifact@v7
+        with:
+          name: e2e-coverage-headless-linux
+          path: coverage-headless/
+          if-no-files-found: error
       - name: report into the summary
         if: always()
         run: |
@@ -990,7 +1013,7 @@ jobs:
 
   conformance-report-cov:
     name: conformance (${{ matrix.out }})
-    needs: conformance-cov
+    needs: [conformance-cov, headless-e2e]
     if: ${{ !cancelled() && needs.conformance-cov.result != 'skipped' }}
     runs-on: ubuntu-latest
     timeout-minutes: 15

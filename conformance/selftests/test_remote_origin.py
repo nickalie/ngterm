@@ -18,7 +18,7 @@ import time
 from pathlib import Path
 
 import pytest
-from agterm_conformance import loopback_ssh, remote_origin
+from agterm_conformance import llvm_profiles, loopback_ssh, remote_origin
 from agterm_conformance.impls import base
 from agterm_conformance.remote_origin import ORIGIN_HOST, RemoteOrigin, SeveringProxy
 from upstream_adapter import UpstreamVocabularyAdapter
@@ -137,6 +137,28 @@ def test_a_coverage_runs_profile_destination_reaches_the_login(
             "PATH": f"{started.instance.home / '.local' / 'bin'}:{remote_origin.LOGIN_PATH}",
             "LLVM_PROFILE_FILE": str(tmp_path / "profiles" / "conformance-%4m.profraw"),
         }
+    finally:
+        started.stop()
+
+
+def test_a_headless_origins_processes_pool_their_profiles_apart(
+    roots, adapter, tmp_path, stand_in_sshd, monkeypatch: pytest.MonkeyPatch
+):
+    """The origin, its logins and a CLI a test aims at it: the headless app's report reads their profiles alone."""
+    monkeypatch.setenv("CONFORMANCE_COVERAGE_DIR", str(tmp_path / "profiles"))
+    program = adapter.bin.parent / remote_origin.HEADLESS_PROGRAM
+    program.write_text(f'#!/bin/sh\nexec "{adapter.bin}"\n')
+    program.chmod(0o755)
+    pooled = str(tmp_path / "profiles" / "headless-%4m.profraw")
+    started = RemoteOrigin(adapter, tmp_path / "world", kind="headless")
+    try:
+        started.start()
+        env = started.instance.env
+        assert env["LLVM_PROFILE_FILE"] == pooled
+        assert started.login_env()["LLVM_PROFILE_FILE"] == pooled
+        assert llvm_profiles.with_profile(env)["LLVM_PROFILE_FILE"] == pooled
+        viewer = adapter.build_env(tmp_path / "viewer")
+        assert viewer["LLVM_PROFILE_FILE"] == str(tmp_path / "profiles" / "conformance-%4m.profraw")
     finally:
         started.stop()
 

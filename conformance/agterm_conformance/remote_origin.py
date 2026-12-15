@@ -40,7 +40,7 @@ import pytest
 
 from agterm_conformance import llvm_profiles
 from agterm_conformance.loopback_ssh import LOGIN_PATH, LoopbackMachine, SshClient, find_openssh
-from agterm_conformance.match import find_session
+from agterm_conformance.match import assert_ok, find_session, session_ids
 from agterm_conformance.ssh_stand_in import LocalOriginSsh
 from agterm_conformance.vocabulary import GROUP
 
@@ -60,6 +60,12 @@ LIVE_SETTINGS = {"restoreMode": "live"}
 ACCEPT_POLL = 0.2
 CONNECT_TIMEOUT = 5.0
 BUFFER = 16 * 1024
+# `@BOTH_ORIGINS` runs a test against each kind of origin.
+HEADLESS_ORIGIN = pytest.param(
+    "headless",
+    marks=pytest.mark.requires("live-any-shell", reason="ngterm-headless runs every session Live, in any login shell"),
+)
+BOTH_ORIGINS = pytest.mark.parametrize("remote_origin", ["instance", HEADLESS_ORIGIN], indirect=True)
 # A request whose reply waits on ssh, past the client's default wait. The longest contracts: `window.remote.open`
 # (20 s); `live.attach`, `live.attach.group` and a page outcome of a host (ssh's connect timeout and 10 s for the
 # listing, then the connect timeout and 30 s for each page that they hand over, one after the other); a remote window's
@@ -105,6 +111,14 @@ def wait_hands_over(origin: Any, sid: str) -> None:
 
     remote.__qualname__ = f"the left pane of {sid} hands its work to a viewer"
     origin.wait_tree(remote)
+
+
+def show_another(origin: Any, *sids: str) -> None:
+    """A desktop origin's window leads the session it shows, so it shows another one than `sids`. A headless origin has no
+    window, and can have no other session."""
+    others = [other for other in session_ids(origin.tree()) if other not in sids]
+    if others:
+        assert_ok(origin.request("session.select", others[0]))
 
 
 def _connect_target(port: int) -> socket.socket:
@@ -217,6 +231,7 @@ def launch_headless(
     job: winproc.Job | None = None
     try:
         env = adapter.build_env(root)
+        llvm_profiles.apply_headless(env)
         if path_prefix:
             env["PATH"] = os.pathsep.join([*map(os.fspath, path_prefix), env["PATH"]])
         state, home = Path(env[adapter.variable("STATE_DIR")]), Path(env["HOME"])

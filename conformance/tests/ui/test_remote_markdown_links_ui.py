@@ -13,9 +13,9 @@ from contextlib import contextmanager
 from io import BytesIO
 
 import pytest
-from agterm_conformance.match import assert_ok, find_session, session_ids
+from agterm_conformance.match import assert_ok, find_session
 from agterm_conformance.plugin import Ctl
-from agterm_conformance.remote_origin import ssh_bound_request, wait_hands_over
+from agterm_conformance.remote_origin import BOTH_ORIGINS, show_another, ssh_bound_request, wait_hands_over
 from agterm_conformance.wait import WaitTimeout, wait_until
 
 pytestmark = [
@@ -100,14 +100,12 @@ def _shows_picture(ui, color):
 def _presented(remote_origin, remote_viewer, page, **options):
     """The viewer's session for an origin session that shows the Markdown file `page` with `options`."""
     origin = Ctl(remote_origin.instance)
-    before = set(session_ids(origin.tree()))
     sid = assert_ok(origin.request("session.new"))["id"]
     origin.wait_mounted(sid, "left")
     local = None
     try:
-        # the origin hands a page over only while its pane follows the viewer's lead, and its own window leads the
-        # session it shows: it shows another one
-        assert_ok(origin.request("session.select", sorted(before)[0]))
+        # the origin hands a page over only while its pane follows the viewer's lead
+        show_another(origin, sid)
         local = assert_ok(ssh_bound_request(remote_viewer, "live.attach", sid, host=remote_origin.host))["id"]
         remote_viewer.wait_tree(lambda tree: find_session(tree, local).get("realized"))
         wait_hands_over(origin, sid)
@@ -158,6 +156,7 @@ def test_a_markdown_page_shown_for_the_origin_follows_a_link_and_goes_back(remot
         assert ui.text("htmlOverlay.identity") == "README.md"
 
 
+@BOTH_ORIGINS
 @pytest.mark.since("0.42.0")
 @pytest.mark.covers(
     "session.overlay.open", "session.overlay.navigate", "session.overlay.reload", "ui:htmlOverlay.page",
@@ -198,6 +197,7 @@ def test_a_followed_link_shows_its_pictures_from_the_origin_and_goes_forward_and
         assert _pixels(ui, RED) < PICTURE_PIXELS
 
 
+@BOTH_ORIGINS
 @pytest.mark.since("0.42.0")
 @pytest.mark.covers("session.overlay.open", "ui:htmlOverlay.page", "field:tree.session.htmlOverlays")
 @pytest.mark.parametrize("target", ["sub/missing.md", "../outside.md"], ids=["missing", "outside-the-root"])

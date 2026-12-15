@@ -32,8 +32,9 @@
 # runs; one still running after MOBILE_E2E_WRITER_WAIT seconds (default 60) is named and no report is made. Then
 # agterm_conformance/code_coverage.py e2e --app headless --platform linux reads the profiles against the build's
 # programs, checked to be the stage's byte for byte, into DIR: lcov.info, lcov-measured.info, summary.json and
-# summary.md (the total line %, its distance to 90%, the share the e2e-coverage markers exclude, per crate), which
-# conformance/tools/check_coverage.py holds against conformance/coverage/e2e-floor-headless-linux.txt. Every test runs even when one fails. Needs cargo-llvm-cov, the
+# summary.md (the total line %, its distance to 90%, the share the e2e-coverage markers exclude, per crate). CI joins
+# it with the conformance suite's headless origins and checks the floor on both together (linux.yml's
+# conformance-report-cov). Every test runs even when one fails. Needs cargo-llvm-cov, the
 # toolchain's llvm-tools and Python 3.11+ ($PYTHON when set, else the first of python3, python, python3.13,
 # python3.12, python3.11 that can import tomllib; checked before the build).
 #

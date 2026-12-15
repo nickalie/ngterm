@@ -17,7 +17,7 @@ from agterm_conformance import clock
 from agterm_conformance.command_line import env_has_argv0, root_reads_no_ghostty_terminfo
 from agterm_conformance.match import assert_ok, find_session, program_argv, sessions
 from agterm_conformance.plugin import Ctl
-from agterm_conformance.remote_origin import ssh_bound_request
+from agterm_conformance.remote_origin import BOTH_ORIGINS, ssh_bound_request
 from agterm_conformance.shell_profiles import SHELL_PROFILES
 from agterm_conformance.wait import wait_until
 
@@ -399,6 +399,7 @@ def test_a_live_creation_command_keeps_apostrophes_beside_marks(launch, shell):
     assert find_session(ctl.tree(), sid).get(ctl.vocabulary.backed_key) is True
 
 
+@BOTH_ORIGINS
 @pytest.mark.requires("live-sessions", reason="the origin session must be Live")
 @pytest.mark.covers("live.attach", "session.companion.new")
 def test_a_remote_companion_line_keeps_apostrophes_beside_marks(remote_origin, remote_viewer):

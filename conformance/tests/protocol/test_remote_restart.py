@@ -5,7 +5,7 @@ what the viewer types runs there. A viewer that attaches after the restart reads
 import pytest
 from agterm_conformance.match import assert_ok, find_session
 from agterm_conformance.plugin import Ctl
-from agterm_conformance.remote_origin import ssh_bound_request
+from agterm_conformance.remote_origin import BOTH_ORIGINS, ssh_bound_request
 
 pytestmark = [
     pytest.mark.requires("posix-command-line", reason="the private sshd uses a POSIX shell"),
@@ -45,6 +45,7 @@ def _lead(tree, local, pane):
     return next(surface.get("lead") for surface in surfaces if surface["kind"] == pane)
 
 
+@BOTH_ORIGINS
 @pytest.mark.parametrize("pane", ["left", "right"])
 @pytest.mark.parametrize("replay", [False, True], ids=["command", "replay"])
 @pytest.mark.covers("live.attach", "session.restart", "session.lead", "session.type")

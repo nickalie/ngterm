@@ -1,5 +1,5 @@
 """Session-bound picks (`pick.open SESSION`) on an origin whose session a viewer presents (`live attach HOST ID`), against
-an origin that is a second instance of the build behind the harness's own sshd (`remote_origin`). The origin hands the
+a second instance of the build and the headless app, each behind the harness's own sshd (`remote_origin`). The origin hands the
 pick to the viewer, which shows a replica in the window holding the attached row; the replica's outcome goes back to the
 origin, and the origin's end of the pick takes the replica down. A viewer that goes away hands the pick back into a
 desktop origin's window; a headless origin, which has none, holds it for the next viewer. A busy viewer keeps it queued
@@ -9,9 +9,9 @@ No protocol command answers a pick, so the outcomes reached here are `pending` a
 stands for its Esc."""
 
 import pytest
-from agterm_conformance.match import assert_absent, assert_ok, find_session, held_interactions, session_ids
+from agterm_conformance.match import assert_absent, assert_ok, find_session, held_interactions
 from agterm_conformance.plugin import Ctl
-from agterm_conformance.remote_origin import ssh_bound_request
+from agterm_conformance.remote_origin import BOTH_ORIGINS, show_another, ssh_bound_request
 from agterm_conformance.wait import wait_response
 
 pytestmark = [
@@ -27,11 +27,9 @@ ITEMS = [{"id": "a", "label": "Alpha"}, {"id": "b", "label": "Beta"}]
 
 def _presented(origin, viewer, host):
     """A new origin session, attached on the viewer and followed there: the origin and viewer session ids."""
-    before = set(session_ids(origin.tree()))
     sid = assert_ok(origin.request("session.new"))["id"]
     origin.wait_mounted(sid, "left")
-    # a desktop origin's window leads the session it shows: it shows another one
-    assert_ok(origin.request("session.select", sorted(before)[0]))
+    show_another(origin, sid)
     local = assert_ok(ssh_bound_request(viewer, "live.attach", sid, host=host))["id"]
     viewer.wait_tree(lambda tree: find_session(tree, local).get("realized"))
 
@@ -64,6 +62,7 @@ def _open(origin, sid, **args):
     return assert_ok(origin.request("pick.open", sid, items=ITEMS, prompt="Branch", **args))["id"]
 
 
+@BOTH_ORIGINS
 @pytest.mark.since("0.42.0")
 @pytest.mark.covers("pick.open", "pick.result", "pick.cancel", "field:tree.session.pick")
 def test_a_session_pick_shows_on_the_viewer_and_ends_from_either_side(remote_origin, remote_viewer):
@@ -114,6 +113,7 @@ def test_a_session_pick_comes_back_to_the_origin_when_the_viewer_goes_away(remot
     assert_ok(origin.request("session.close", sid))
 
 
+@BOTH_ORIGINS
 @pytest.mark.since("0.43.0")
 @pytest.mark.covers("pick.open", "pick.result", "pick.cancel", "field:tree.session.pick")
 def test_a_viewer_with_a_busy_pick_slot_holds_the_pick_until_the_slot_frees(remote_origin, remote_viewer):

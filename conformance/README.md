@@ -413,8 +413,14 @@ removed one dropped. Raise the floors from CI runs of the same commit.
 The headless app has its own e2e report, made outside the suite by `scripts/test-mobile-e2e.sh --coverage DIR`
 (linux.yml's `headless-e2e` job): `ngterm-headless`, `ngtermctl` and `ngterm-session` built instrumented the same way,
 profiles pooled per binary into `target/llvm-cov-target/headless-e2e/`, `code_coverage.py e2e --app headless
---platform linux` into `DIR`, judged by `conformance/coverage/e2e-floor-headless-linux.txt` (docs/development.md >
-Test).
+--platform linux` into `DIR` (docs/development.md > Test).
+
+The suite's headless origins count toward the same app. The processes of a headless origin write their profiles into
+the pool `headless` (`llvm_profiles.apply_headless`), and a Linux coverage run reads that pool alone into
+`coverage-headless/`. The desktop report reads every profile, this pool too. CI's `conformance-report-cov` joins the
+shards' `coverage-headless/lcov.info` with the `headless-e2e` job's report and holds the result by
+`conformance/coverage/e2e-floor-headless-linux.txt`. It uploads the result as `e2e-coverage-headless-linux`. Raise
+this floor from the `summary.md` of that artifact, never from one part alone.
 
 A crate whose % moves between runs of one build has code the suite runs only on some timing. `coverage_diff.py` names
 it from two or more runs' `lcov.info` (the CI coverage artifacts of one commit): each crate's % per run and its spread,
@@ -499,8 +505,8 @@ that could reach it:
   tests and the live ones) on the instrumented build (`--coverage`) and judges `coverage/e2e-floor-desktop-linux.txt`
   only, its report uploaded as `rust-linux-coverage-conformance` and its `coverage/` as `e2e-coverage-desktop-linux`.
   Each leg runs as shards on a stage built once (`conformance-build`), joined by `conformance-report`; the coverage
-  entry's build, shards and report are the `-cov` jobs beside them, where the floors are judged
-  (docs/development.md > Sharded suite).
+  entry's build, shards and report are the `-cov` jobs beside them, where the floors are judged, the headless app's
+  too (docs/development.md > Sharded suite).
 - `cross-platform`'s `windows` job (`windows-2025`): the harness's Windows self-tests (the pipe transport, the client,
   the launch and stop, the UIA driver's mappings), then `tools/run-windows.sh` with `--must-pass live-any-shell` (the
   login shell is Windows PowerShell): protocol, cli, behaviors and ui (UI Automation and `SendInput`,

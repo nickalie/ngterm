@@ -980,11 +980,13 @@ workspace's `check-cfg`), in a target dir of its own, `target/llvm-cov-target`, 
 `llvm-tools` component (`rustup component add llvm-tools`), which `rust-toolchain.toml` does not list.
 
 The harness gives every process it starts from the build `LLVM_PROFILE_FILE` in that target dir, pooled per binary
-(`%4m`, merged online), and drops an inherited one when the run names none. The profile runtime writes from an exit
-handler, so a process that ends past its handlers writes its profile first: `ngterm_app::coverage::write_profile`
-(`__llvm_profile_write_file`, then the counters reset) runs in the app's `exit_now` before `_exit` or `TerminateProcess`
-of itself, in `ngterm-headless`'s relaunch before its `exec`, and in `ngterm-wpe`'s `exit_process` (its own `_exit`, the
-HTML worker's too); nothing in a build without `cfg(coverage)`. A `process::exit` or a return from `main` needs nothing.
+(`%4m`, merged online), and drops an inherited one when the run names none. The processes of a headless origin use
+names that start with `headless-`, so the headless app's report can read them alone. The profile runtime writes from
+an exit handler, so a process that ends past its handlers writes its profile first:
+`ngterm_app::coverage::write_profile` (`__llvm_profile_write_file`, then the counters reset) runs in the app's
+`exit_now` before `_exit` or `TerminateProcess` of itself, in `ngterm-headless`'s relaunch before its `exec`, and in
+`ngterm-wpe`'s `exit_process` (its own `_exit`, the HTML worker's too); nothing in a build without `cfg(coverage)`. A
+`process::exit` or a return from `main` needs nothing.
 `ngterm-session` writes its profile before a termination signal's default action ends it
 (`ngterm_session::coverage::write_profile_on_termination`), and a signal that meets its exit leaves one writer: the
 runtime's file lock is a POSIX record lock, which a process's threads share, so two writers at once leave a cut-short

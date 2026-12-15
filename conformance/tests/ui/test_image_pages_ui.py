@@ -7,9 +7,9 @@ import uuid
 from io import BytesIO
 
 import pytest
-from agterm_conformance.match import assert_ok, find_session, session_ids
+from agterm_conformance.match import assert_ok, find_session
 from agterm_conformance.plugin import Ctl
-from agterm_conformance.remote_origin import ssh_bound_request, wait_hands_over
+from agterm_conformance.remote_origin import BOTH_ORIGINS, show_another, ssh_bound_request, wait_hands_over
 from agterm_conformance.wait import WaitTimeout, wait_until
 
 RED = (255, 0, 0)
@@ -130,6 +130,7 @@ def test_a_reload_after_the_file_stopped_being_a_picture_fails_and_says_why(ctl,
 # -- an image page an origin shows, on the viewer that presents its session
 
 
+@BOTH_ORIGINS
 @pytest.mark.since("0.45.0")
 @pytest.mark.requires(
     "posix-command-line",
@@ -141,13 +142,12 @@ def test_an_image_page_the_origin_shows_shows_its_picture_on_the_viewer(remote_o
     path = remote_origin.instance.root / f"remote-{uuid.uuid4().hex}.png"
     _picture(path)
     origin = Ctl(remote_origin.instance)
-    before = set(session_ids(origin.tree()))
     sid = assert_ok(origin.request("session.new"))["id"]
     origin.wait_mounted(sid, "left")
     local = None
     try:
         # the origin hands a page over only while its pane follows the viewer's lead
-        assert_ok(origin.request("session.select", sorted(before)[0]))
+        show_another(origin, sid)
         local = assert_ok(ssh_bound_request(remote_viewer, "live.attach", sid, host=remote_origin.host))["id"]
         remote_viewer.wait_tree(lambda tree: find_session(tree, local).get("realized"))
         wait_hands_over(origin, sid)

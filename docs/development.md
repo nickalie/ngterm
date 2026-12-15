@@ -1940,10 +1940,10 @@ the `LIBGHOSTTY_VT_*` pins or their patches, `scripts/gen-ghostty-vt-bindings.sh
 - `scripts/test-mobile-e2e.sh --coverage DIR` does the same for the headless app: `ngterm-headless`, `ngtermctl` and
   `ngterm-session` built instrumented and staged, the mobile e2e, `ngterm-headless`'s integration tests and
   `ngterm-session`'s e2e test run on that build (the tests themselves uninstrumented, the two crates' tests taking the
-  build's programs through `E2E_BIN_DIR`), the report in `DIR`, held against
-  `conformance/coverage/e2e-floor-headless-linux.txt`. The report waits until no process the tests left (a session
-  server in its idle grace) still runs and would write its profile into the pool: one read mid-write is corrupt and
-  fails the merge. Also CI's job.
+  build's programs through `E2E_BIN_DIR`), the report in `DIR`. CI joins it with the conformance suite's headless
+  origins before the floor check (conformance/README.md > Code coverage). The report waits until no process the tests
+  left (a session server in its idle grace) still runs and would write its profile into the pool: one read mid-write
+  is corrupt and fails the merge. Also CI's job.
 - `scripts/unit-coverage.sh OUT_DIR [-p CRATE]... [-- TEST_ARGS...]` measures what `cargo test` covers: one
   instrumented build and run of the workspace's tests (the -sys crates left out, and `ngterm-wpe` too outside Linux;
   default features), or of the `-p` crates' alone, with test code out of the denominator (`#[cfg(test)]` and `#[test]`
@@ -2028,8 +2028,8 @@ already holds changes no file, so the path-filtered workflows don't start on it.
   the app's process tests with the overlays on; `unit-coverage`, the workspace's
   `cargo test` under cargo-llvm-cov in the `wpe` job's Arch container (`scripts/unit-coverage.sh`), judged by
   `scripts/unit-coverage-floor-linux.txt`; and `headless-e2e`, the headless app's e2e on an instrumented build
-  (`scripts/test-mobile-e2e.sh --coverage`, behind the runner's `sshd`), judged by
-  `conformance/coverage/e2e-floor-headless-linux.txt`.
+  (`scripts/test-mobile-e2e.sh --coverage`, behind the runner's `sshd`). `conformance-report-cov` joins its report
+  with the suite's headless origins and judges `conformance/coverage/e2e-floor-headless-linux.txt`.
 - `cross-platform.yml`: the crates that build on all three OSes (`ngterm-session`, `ngterm-proto`, `ngterm-host`,
   `ngterm-core`, `ngterm-ghostty-vt-sys`, `ngterm-ghostty-vt`, `ngterm-pty`, `ngterm-term`, `ngterm-server`,
   `ngterm-ctl`, `ngterm-app`, `ngterm-headless`, `ngterm-mobile` and `ngterm-update` so far), on Ubuntu, macOS and Windows runners: the libghostty-vt

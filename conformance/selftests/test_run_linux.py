@@ -1104,6 +1104,34 @@ def test_a_coverage_run_reports_code_and_catalog_coverage(
     assert re.search(r"^ui ids exercised by a passing test: \d+/\d+ \(\d+\.\d%\)$", catalog, re.MULTILINE), catalog
 
 
+def test_a_coverage_run_with_a_headless_origin_reports_the_headless_app_too(
+    tmp_path: Path, stage: Path, layers: Path, fake_cargo: Path
+) -> None:
+    instrument(stage / "bin" / "ngterm")
+    (layers / "protocol" / "test_probe.py").write_text(
+        PROFILE_WRITING_TEST.replace(
+            '"conformance-1_0.profraw").write_bytes(b"raw")\n',
+            '"conformance-1_0.profraw").write_bytes(b"raw")\n'
+            '    (Path(app.env["LLVM_PROFILE_FILE"]).parent / "headless-1_0.profraw").write_bytes(b"raw")\n',
+        )
+    )
+    target = tmp_path / "target"
+    release = built(stage, target).parent
+    shutil.copy2(stage / "bin" / "ngtermctl", stage / "bin" / "ngterm-headless")
+    shutil.copy2(stage / "bin" / "ngterm-headless", release / "ngterm-headless")
+    completed, report = run(
+        tmp_path, stage, layers, ratchet(tmp_path, PROBE_ID), "--coverage",
+        LAUNCH_PROBE=str(tmp_path / "launch.txt"), CARGO_TARGET_DIR=str(target), FAKE_TERM="quit",
+    )
+    assert completed.returncode == 0, completed.stdout + completed.stderr
+    summary = json.loads((tmp_path / "report" / "coverage-headless" / "summary.json").read_text())
+    assert summary["app"] == "headless"
+    assert summary["binaries"] == ["ngterm-headless", "ngtermctl", "ngterm-session"]
+    assert "Profiles read: 1 pooled" in (tmp_path / "report" / "coverage-headless" / "summary.md").read_text()
+    assert "Profiles read: 2 pooled" in (tmp_path / "report" / "coverage" / "summary.md").read_text()
+    assert "**Headless origins: 25.00% of lines (2/8)" in report
+
+
 def test_a_coverage_run_on_a_stage_from_another_machine_reads_the_staged_programs(
     tmp_path: Path, stage: Path, layers: Path, fake_cargo: Path
 ) -> None:
@@ -1120,6 +1148,7 @@ def test_a_coverage_run_on_a_stage_from_another_machine_reads_the_staged_program
     assert completed.returncode == 0, completed.stdout + completed.stderr
     assert "**Total: 25.00% of lines (2/8)" in report
     assert (tmp_path / "report" / "coverage" / "lcov.info").is_file()
+    assert not (tmp_path / "report" / "coverage-headless").exists(), "no test ran a headless origin"
 
 
 def test_a_coverage_run_without_profiles_exits_2_with_the_reason(
@@ -1225,4 +1254,5 @@ def test_each_runner_reports_the_desktop_app_on_its_platform(runner: str, platfo
     # run-windows.sh runs on Windows alone; its report call is read from the script
     text = (SCRIPT.parent / runner).read_text()
     calls = re.findall(r"-m agterm_conformance\.code_coverage( [^\n]*)", text)
-    assert calls == [f" e2e --app desktop --platform {platform} \\"], calls
+    app = '"$1"' if platform == "linux" else "desktop"
+    assert calls == [f" e2e --app {app} --platform {platform} \\"], calls

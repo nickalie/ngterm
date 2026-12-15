@@ -222,6 +222,7 @@ def test_a_followed_companion_closed_here_stays_closed_in_a_closed_window_that_r
         _close_if_open(origin, sid)
 
 
+@BOTH_ORIGINS
 @pytest.mark.covers(
     "live.attach", "session.companion.new", "field:tree.session.remoteSessionID", "behavior:companion.remote-create"
 )
@@ -247,6 +248,7 @@ def test_a_new_companion_made_here_is_attached_once(remote_origin, remote_viewer
         _close_if_open(origin, sid)
 
 
+@BOTH_ORIGINS
 @pytest.mark.covers("live.attach", "session.companion.new", "field:tree.session.followsCompanions")
 def test_a_stream_that_is_down_drops_the_follow_and_attaches_a_companion_added_then_once_back(
     remote_origin, remote_viewer

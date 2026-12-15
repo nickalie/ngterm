@@ -74,7 +74,9 @@ def leading_client(
         "NGTERM_LIVE_MANAGED_CLAIM": "1" if claim else "",
         "NGTERM_LIVE_MANAGED_RECLAIM": reclaim or "",
     }
-    # the run's coverage profile, as every process of the build under test gets (`llvm_profiles`)
+    # the run's coverage profile, as every process of the build under test gets (`llvm_profiles`), in the instance's pool
+    if (profile := instance.env.get(llvm_profiles.PROFILE_VARIABLE)) is not None:
+        env[llvm_profiles.PROFILE_VARIABLE] = profile
     llvm_profiles.apply(env)
     if sys.platform == "win32":
         return PipedProcess([executable, "attach", session, *WINDOWS_GONE_GUARD], env)

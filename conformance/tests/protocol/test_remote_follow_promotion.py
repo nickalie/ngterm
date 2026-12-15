@@ -5,7 +5,7 @@ adds to it afterwards attaches under it."""
 import pytest
 from agterm_conformance.match import assert_ok, find_session, sessions
 from agterm_conformance.plugin import Ctl
-from agterm_conformance.remote_origin import ssh_bound_request
+from agterm_conformance.remote_origin import BOTH_ORIGINS, ssh_bound_request
 
 pytestmark = [
     pytest.mark.since("0.44.0"),
@@ -41,6 +41,7 @@ def _row_of(viewer, origin_sid):
     return shown(viewer.wait_tree(shown, timeout=OVER_SSH))
 
 
+@BOTH_ORIGINS
 @pytest.mark.covers(
     "live.attach", "session.companion.new", "session.companion.promote", "field:tree.session.followsCompanions",
     "field:tree.session.parent",
@@ -85,6 +86,7 @@ def _page_file(origin, name):
     return path
 
 
+@BOTH_ORIGINS
 @pytest.mark.covers(
     "live.attach", "session.companion.page", "session.companion.new", "session.companion.promote",
     "field:tree.session.parent",

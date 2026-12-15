@@ -1,5 +1,5 @@
-"""Pages of sessions attached from another machine (`live attach HOST ID`), against an origin that is a second instance
-of the build behind the harness's own sshd (`remote_origin`).
+"""Pages of sessions attached from another machine (`live attach HOST ID`), against a second instance of the
+build and the headless app, each behind the harness's own sshd (`remote_origin`).
 
 A page the origin opens at `http://127.0.0.1:PORT/` names a server on the origin, so the viewer forwards a port of its
 own loopback to it over ssh and loads the page there (`ngterm-core`'s `remote/page_tunnel.rs`). Upstream refuses such a
@@ -16,7 +16,7 @@ import pytest
 from agterm_conformance.loopback import serve
 from agterm_conformance.match import assert_absent, assert_error, assert_ok, assert_subset, find_session, session_ids
 from agterm_conformance.plugin import Ctl
-from agterm_conformance.remote_origin import ssh_bound_request
+from agterm_conformance.remote_origin import BOTH_ORIGINS, show_another, ssh_bound_request
 
 # the loopback machine's sshd is POSIX only
 POSIX_SSHD = pytest.mark.requires(
@@ -79,6 +79,7 @@ def _loaded(viewer, local):
     return page
 
 
+@BOTH_ORIGINS
 @POSIX_SSHD
 # The forward has no capability of its own; the build claims live-any-shell wherever it runs Live, and the reference,
 # which refuses a loopback page bound for another machine, does not.
@@ -94,11 +95,10 @@ def test_two_loopback_pages_opened_at_once_on_a_port_busy_here_each_load_on_a_po
     origin = Ctl(remote_origin.instance)
     with serve(Board) as server:
         port = server.server_port
-        before = set(session_ids(origin.tree()))
         sids = [_origin_session(origin), _origin_session(origin)]
         # the origin hands a page over only while its pane follows the viewer's lead, and its own window leads the
         # session it shows: it shows another one
-        assert_ok(origin.request("session.select", sorted(before)[0]))
+        show_another(origin, *sids)
         locals_ = [_attach(remote_viewer, remote_origin.host, sid) for sid in sids]
         origin.wait_tree(lambda tree: all(_follows(tree, sid) for sid in sids))
         address = f"http://127.0.0.1:{port}/board"
@@ -142,6 +142,7 @@ def _page_loaded(viewer, local, title):
     return viewer.wait_tree(loaded)
 
 
+@BOTH_ORIGINS
 @pytest.mark.since("0.42.0")
 @POSIX_SSHD
 @pytest.mark.requires(
@@ -201,6 +202,7 @@ def _rows_under(tree, parent):
     return [sid for sid in session_ids(tree) if find_session(tree, sid).get("parent") == parent]
 
 
+@BOTH_ORIGINS
 @pytest.mark.since("0.42.0")
 @POSIX_SSHD
 @pytest.mark.requires(
@@ -261,6 +263,7 @@ def _origin_text(origin, sid, expected):
     return page["text"]
 
 
+@BOTH_ORIGINS
 @pytest.mark.since("0.42.1")
 @POSIX_SSHD
 @pytest.mark.requires("live-sessions", reason="the origin's session must be Live to attach from another machine")
@@ -278,9 +281,8 @@ def test_a_log_page_follows_on_the_presenting_machine_which_runs_the_origins_tex
     `session.overlay.follow`, `.wrap` and `.search` on the origin run on that machine: each answers with its reply,
     and the origin's tree shows the state it left right after (#978)."""
     origin = Ctl(remote_origin.instance)
-    before = set(session_ids(origin.tree()))
     sid = _origin_session(origin)
-    assert_ok(origin.request("session.select", sorted(before)[0]))
+    show_another(origin, sid)
     local = _attach(remote_viewer, remote_origin.host, sid)
     try:
         origin.wait_tree(lambda tree: _follows(tree, sid))
@@ -332,11 +334,10 @@ DIFF = """\
 def _presented(origin, viewer, host):
     """An origin session whose pane follows `viewer`, which attached it: `(origin id, the viewer's open rows)`, the
     first row the attached one. All close at the end, also when the attach or the wait for the lead fails."""
-    before = set(session_ids(origin.tree()))
     sid = _origin_session(origin)
     rows = []
     try:
-        assert_ok(origin.request("session.select", sorted(before)[0]))
+        show_another(origin, sid)
         _attach(viewer, host, sid, rows)
         origin.wait_tree(lambda tree: _follows(tree, sid))
         yield sid, rows
@@ -386,6 +387,7 @@ def _until_loaded(ctl, cmd, sid, **args):
     return ctl.wait_response(cmd, sid, lambda response: response.ok or response.error != "page not loaded", **args)
 
 
+@BOTH_ORIGINS
 @pytest.mark.since("0.42.1")
 @POSIX_SSHD
 @pytest.mark.requires("live-sessions", reason="the origin's session must be Live to attach from another machine")
@@ -423,6 +425,7 @@ diff --git a/b.go b/b.go
 """
 
 
+@BOTH_ORIGINS
 @pytest.mark.since("0.43.0")
 @POSIX_SSHD
 @pytest.mark.requires("live-sessions", reason="the origin's session must be Live to attach from another machine")
@@ -459,6 +462,7 @@ def test_a_diff_page_on_the_presenting_machine_jumps_between_its_files_for_the_o
 RECORDS = '{"a":1,"b":[1,2]}\nnot json\n{"c":{}}\n'
 
 
+@BOTH_ORIGINS
 @pytest.mark.since("0.43.0")
 @POSIX_SSHD
 @pytest.mark.requires("live-sessions", reason="the origin's session must be Live to attach from another machine")
@@ -498,6 +502,7 @@ def test_an_origins_json_lines_page_expands_on_the_presenter_and_keeps_it_when_o
             _replica(viewer, again, {"file": str(records), "expand": True})
 
 
+@BOTH_ORIGINS
 @pytest.mark.since("0.42.1")
 @POSIX_SSHD
 @pytest.mark.requires("live-sessions", reason="the origin's session must be Live to attach from another machine")
@@ -537,6 +542,7 @@ def test_text_actions_on_a_presenters_replica_answer_as_on_a_page_of_its_own(rem
         assert_error(viewer.request("session.overlay.follow", local, mode="on"), "no log page")
 
 
+@BOTH_ORIGINS
 @pytest.mark.since("0.42.1")
 @POSIX_SSHD
 @pytest.mark.requires("live-sessions", reason="the origin's session must be Live to attach from another machine")

@@ -13,7 +13,7 @@ from pathlib import Path
 import pytest
 from agterm_conformance.match import assert_ok, find_session
 from agterm_conformance.plugin import Ctl, launch_options
-from agterm_conformance.remote_origin import ssh_bound_request
+from agterm_conformance.remote_origin import BOTH_ORIGINS, ssh_bound_request
 from agterm_conformance.wait import events_baseline, wait_event, wait_until
 
 pytestmark = [
@@ -191,6 +191,7 @@ def _notes(origin):
     return folder, notes
 
 
+@BOTH_ORIGINS
 @pytest.mark.since("0.45.0")
 @pytest.mark.covers("live.attach", "keymap.reload", "event:opener.run")
 def test_a_ctrl_click_in_an_attached_pane_runs_the_local_rule_on_a_private_copy(
@@ -268,6 +269,7 @@ def test_a_copy_that_fails_shows_its_panel_and_runs_nothing(
         origin.request("session.close", sid)
 
 
+@BOTH_ORIGINS
 @pytest.mark.since("0.45.0")
 @pytest.mark.covers("live.attach", "keymap.reload", "field:tree.session.htmlOverlays")
 def test_a_file_no_rule_takes_opens_its_page_from_the_origin(remote_origin, viewer, keymap, ui_for, tmp_path):

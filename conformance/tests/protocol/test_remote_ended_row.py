@@ -13,7 +13,7 @@ import uuid
 import pytest
 from agterm_conformance.match import assert_ok, find_session, session_ids, sessions
 from agterm_conformance.plugin import Ctl
-from agterm_conformance.remote_origin import ssh_bound_request
+from agterm_conformance.remote_origin import BOTH_ORIGINS, ssh_bound_request
 from agterm_conformance.wait import wait_until
 
 # The origin's close grace (upstream's 3 s): the row is checked well inside it, with room for a loaded host.
@@ -54,6 +54,7 @@ def _state(tree, local):
     return find_session(tree, local).get("presentation", {}).get("state")
 
 
+@BOTH_ORIGINS
 @pytest.mark.covers("live.attach", "session.type", "field:tree.session.presentation")
 def test_a_row_whose_session_ended_on_its_origin_closes_and_stops_its_stream(remote_origin, remote_viewer):
     origin, viewer = Ctl(remote_origin.instance), remote_viewer
@@ -110,7 +111,7 @@ def _row_of(tree, sid):
 
 
 @pytest.mark.since("0.43.0")
-@pytest.mark.parametrize("remote_origin", ["instance", HEADLESS], indirect=True)
+@BOTH_ORIGINS
 @pytest.mark.covers("live.attach", "session.close", "field:result.undoable", "field:tree.session.presentation")
 def test_an_undoable_close_on_the_origin_keeps_the_row_live_through_the_grace_then_closes_it(
     remote_origin, remote_viewer
@@ -131,7 +132,7 @@ def test_an_undoable_close_on_the_origin_keeps_the_row_live_through_the_grace_th
 
 
 @pytest.mark.since("0.43.0")
-@pytest.mark.parametrize("remote_origin", ["instance", HEADLESS], indirect=True)
+@BOTH_ORIGINS
 @pytest.mark.covers("live.attach", "session.close", "recent.list", "recent.open")
 def test_a_reopen_in_the_grace_keeps_the_row_attached(remote_origin, remote_viewer):
     origin, sid, local = _attached(remote_origin, remote_viewer, "grace-reopen")

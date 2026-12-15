@@ -12,15 +12,13 @@ from agterm_conformance.ghostty_config import configured
 from agterm_conformance.kitty_clipboard import PASTE_CHORD, PASTE_SELECTION
 from agterm_conformance.match import assert_ok, find_session
 from agterm_conformance.plugin import Ctl
-from agterm_conformance.remote_origin import ssh_bound_request
+from agterm_conformance.remote_origin import BOTH_ORIGINS, ssh_bound_request
 from agterm_conformance.wait import wait_until
 
 pytestmark = [
     pytest.mark.since("0.44.0"),
     pytest.mark.requires("posix-command-line", reason="the private sshd uses a POSIX shell"),
     pytest.mark.requires("live-sessions", "live-any-shell", any=True, reason="the origin's session must be Live"),
-    # an origin with a window of its own: its pane's own client takes the lead the dropped link left
-    pytest.mark.parametrize("remote_origin", ["instance"], indirect=True),
 ]
 
 OVER_SSH = 30.0
@@ -98,12 +96,18 @@ def _cover(ui, pane):
     return ui.ui_ids.expand("pane-lead-cover-{pane}", pane=pane)
 
 
+def _origin_tells_the_lead(remote_origin, pane):
+    """A headless origin attaches its scratch with no lead to report (upstream's `scratchAttachCommand`)."""
+    return remote_origin.kind == "instance" or pane != "scratch"
+
+
 def _drop(remote_origin, remote_viewer, origin, sid, local, pane):
     """Cuts every ssh link while the origin answers no new login, until the viewer's pane waits to reconnect and the
     origin's own pane leads the one the dropped attach left."""
     remote_origin.sever()
     remote_viewer.wait_tree(lambda tree: "reconnect" in _surface(tree, local, pane), timeout=OVER_SSH)
-    origin.wait_tree(lambda tree: _lead(tree, sid, pane) == "leader", timeout=OVER_SSH)
+    if _origin_tells_the_lead(remote_origin, pane):
+        origin.wait_tree(lambda tree: _lead(tree, sid, pane) == "leader", timeout=OVER_SSH)
 
 
 def _program(tmp_path, name, source):
@@ -156,6 +160,7 @@ def _back(remote_viewer, local, pane):
     return _lead(remote_viewer.wait_tree(attached, timeout=BACK), local, pane)
 
 
+@BOTH_ORIGINS
 @pytest.mark.parametrize("pane", ["left", "scratch"])
 @pytest.mark.covers("session.scratch", "ui:pane-lead-cover-{pane}")
 def test_a_pane_led_here_comes_back_leading_when_nobody_used_it_during_the_drop(
@@ -170,12 +175,15 @@ def test_a_pane_led_here_comes_back_leading_when_nobody_used_it_during_the_drop(
             _drop(remote_origin, remote_viewer, origin, sid, local, pane)
         assert _back(remote_viewer, local, pane) == "leader"
         ui.absent(_cover(ui, pane))
-        wait_until(lambda: _lead(origin.tree(), sid, pane) == "follower", timeout=OVER_SSH)
+        if _origin_tells_the_lead(remote_origin, pane):
+            wait_until(lambda: _lead(origin.tree(), sid, pane) == "follower", timeout=OVER_SSH)
     finally:
         remote_viewer.request("session.close", local)
         origin.request("session.close", sid)
 
 
+# a person uses the pane in the origin's window
+@pytest.mark.parametrize("remote_origin", ["instance"], indirect=True)
 @pytest.mark.parametrize("how", USES)
 @pytest.mark.parametrize("pane", ["left", "scratch"])
 @pytest.mark.covers("session.scratch", "ui:pane-lead-cover-{pane}")

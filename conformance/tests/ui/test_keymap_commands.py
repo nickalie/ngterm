@@ -12,7 +12,7 @@ import pytest
 from agterm_conformance.command_line import CommandLines, read_written
 from agterm_conformance.match import active_session_id, assert_ok, find_session, session_ids
 from agterm_conformance.plugin import Ctl
-from agterm_conformance.remote_origin import ssh_bound_request
+from agterm_conformance.remote_origin import BOTH_ORIGINS, ssh_bound_request
 from agterm_conformance.wait import wait_until
 
 # the panes run /bin/sh, which reports no directory: a typed `cd` is followed by the OSC 7 a shell integration sends
@@ -153,6 +153,7 @@ def _scratch_lead(tree, sid):
     return (scratch or {}).get("lead")
 
 
+@BOTH_ORIGINS
 @pytest.mark.since("0.43.0")
 @pytest.mark.requires(
     "posix-command-line",
