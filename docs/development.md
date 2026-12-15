@@ -1617,7 +1617,8 @@ scripts/test-ios-e2e.sh [--profile release|debug] [--device phone|tablet] [--evi
   It waits until the window is wider than it is tall. A second turn while the first still moved left a
   SpringBoard rotation that never ended, and every later test waited at each action. A UI
   test that fails runs once more, for XCTest gives up on the app now and then on CI's virtual Macs ("Failed to
-  terminate", "does not have a process ID", "Timed out while evaluating UI query"). A test that passed on its retry
+  terminate", "does not have a process ID", "Timed out while evaluating UI query", "Timed out while acquiring
+  background assertion"). A test that passed on its retry
   is named after the run with what failed it, red runs included: as a warning when its first attempt failed on those
   alone, and otherwise as a flaky test that fails the run. CI keeps the result bundles and attachments of any run
   that retried a test.

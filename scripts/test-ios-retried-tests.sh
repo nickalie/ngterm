@@ -40,7 +40,8 @@ check() {
 check "the extracted judge is the script's" test -s "$work/judge.py"
 assertion="Failed to get background assertion for target app with pid 26732: Timed out while acquiring background \
 assertion."
-for lifecycle in "Failed to terminate com.nickalie.ngterm.ios" "$assertion" \
+for lifecycle in "Failed to terminate com.nickalie.ngterm.ios" \
+  "Application com.nickalie.ngterm.ios does not have a process ID" "$assertion" \
   'Failed to tap "machine-row-split" Any: Timed out while evaluating UI query.'; do
   status=0
   out="$(judge "$lifecycle")" || status=$?
@@ -53,6 +54,10 @@ status=0
 out="$(judge 'XCTAssertTrue failed - the reply')" || status=$?
 check "a retry after a failed assertion fails the run" test "$status" -eq 1
 check "a retry after a failed assertion is flaky" grep -q 'flaky: passed only on its retry' <<<"$out"
+status=0
+judge "Failed to get background assertion for target app with pid 1: No failure details provided" >/dev/null ||
+  status=$?
+check "a background assertion that failed for another reason fails the run" test "$status" -eq 1
 status=0
 judge "$assertion" 'XCTAssertTrue failed - the reply' >/dev/null || status=$?
 check "a lifecycle failure beside a failed assertion fails the run" test "$status" -eq 1
