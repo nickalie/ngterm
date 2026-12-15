@@ -632,9 +632,11 @@ Recorded divergences:
   PowerShell forms on Windows get a 10 s timeout, where the other forms get upstream's 5 s.
 - The lead cover's titles say "In use from another machine" and "In use on the machine it runs on", where upstream says
   "another Mac" and "the Mac it runs on".
-- Open gaps: an open page does not follow the pane lead to another viewer, where upstream moves it as a candidate
-  (#1023; open asks and picks follow); the remote opener's file copy runs on the main loop; the Android and iOS apps'
-  End Session detaches a session that the origin attached from a third machine, where the desktop ends it.
+- Open gaps: after a relaunch, rows attached from a machine that does not answer stay out of the tree until it does, and
+  are dropped after a week, where upstream shows them at once and waits without a limit (#999; the tests read the rows
+  after the machine answers); an open page does not follow the pane lead to another viewer, where upstream moves it as a
+  candidate (#1023; open asks and picks follow); the remote opener's file copy runs on the main loop; the Android and
+  iOS apps' End Session detaches a session that the origin attached from a third machine, where the desktop ends it.
 - Upstream bugs with a named reference-only allowance, which the tests keep on this build: `close-split-after-viewer-swap`,
   `attached-terminate-loses-to-ended`, `undo-close-chord-needs-a-local-pending-close`,
   `ended-leader-daemon-read-refused`, `reopened-pane-recreates-its-daemon-after-the-close` and

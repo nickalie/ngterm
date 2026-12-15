@@ -19,8 +19,10 @@ from agterm_conformance.match import (
 )
 from agterm_conformance.plugin import Ctl
 from agterm_conformance.remote_origin import ssh_bound_request, wait_hands_over
+from agterm_conformance.wait import wait_until
 
 pytestmark = [
+    pytest.mark.since("0.43.0"),
     pytest.mark.requires("posix-command-line", reason="the private sshd uses a POSIX shell"),
     pytest.mark.requires("live-sessions", "live-any-shell", any=True, reason="the origin's sessions must be Live"),
 ]
@@ -168,14 +170,14 @@ def test_a_program_overlay_or_its_row_closed_on_the_viewer_ends_the_program_on_t
 ):
     origin, viewer, sid, local = presented
     ended = tmp_path / "ended"
-    script = f"trap 'touch {shlex.quote(str(ended))}; exit 0' HUP TERM; while :; do sleep 0.2; done"
-    assert_ok(origin.request("session.overlay.open", sid, command=f"echo shown; sh -c {shlex.quote(script)}"))
+    script = f"trap 'touch {shlex.quote(str(ended))}; exit 0' HUP TERM; echo shown; while :; do sleep 0.2; done"
+    assert_ok(origin.request("session.overlay.open", sid, command=f"sh -c {shlex.quote(script)}"))
     _covered(viewer, local)
     _overlay_shows(viewer, local, "shown")
 
     assert_ok(viewer.request("session.overlay.close" if ending == "overlay" else "session.close", local))
     _released(origin, sid)
-    origin.wait_tree(lambda tree: ended.exists(), timeout=OVER_SSH)
+    wait_until(ended.exists, timeout=OVER_SSH)
     assert sid in session_ids(origin.tree()), "the origin's session outlives the overlay"
 
 
@@ -435,7 +437,8 @@ def _listings(remote_origin):
 @pytest.mark.covers("live.attach", "field:tree.session.remoteSessionID", "field:tree.session.parent")
 def test_a_relaunch_while_the_origin_does_not_answer_attaches_the_group_again_when_it_does(remote_origin, launch):
     """The first listing of the relaunched viewer fails at ssh's connect timeout, so the group waits for a later one.
-    Upstream shows the rows during the wait and ngterm does not, so the test reads them after the origin answers."""
+    Upstream shows the rows during the wait and ngterm does not yet (rust-build.md > Release behavior at v0.45.0, Open
+    gaps), so the test reads them after the origin answers."""
     viewer = launch(path_prefix=remote_origin.viewer_path, settings={"restoreMode": "live"})
     origin = Ctl(remote_origin.instance)
     sid = _origin_session(origin, "relaunch-unreached")
@@ -455,7 +458,7 @@ def test_a_relaunch_while_the_origin_does_not_answer_attaches_the_group_again_wh
             listed = _listings(remote_origin)
             viewer = launch.relaunch(viewer)
             # the viewer lists again only after the first listing failed
-            viewer.wait_tree(lambda _tree: _listings(remote_origin) >= listed + 2, timeout=LISTED_AGAIN)
+            wait_until(lambda: _listings(remote_origin) >= listed + 2, timeout=LISTED_AGAIN)
 
         shown = rows(viewer.wait_tree(lambda tree: len(rows(tree)) == 2, timeout=LISTED_AGAIN))
         assert shown[member].get("parent") == shown[sid]["id"], shown

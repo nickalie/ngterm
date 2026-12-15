@@ -1,13 +1,15 @@
-//! Rows attached from other machines come back after a relaunch, an extension beyond upstream, whose relaunch drops
-//! them. Each window's snapshot lists them and its store holds them as saved rows until they attach again
-//! (`model::saved_remote_rows`); here every machine is listed once for each app its saved rows came from, and each
-//! saved row it still offers attaches where it stood, a companion under its parent's row, nothing selected. A session
-//! the machine no longer offers is dropped silently, as upstream closes such a row (`closeEndedAttachedRow`), and so is
-//! a saved row whose workspace was closed meanwhile; one that cannot be attached is dropped and named in a banner. A machine that cannot be listed (asleep, offline, ssh refused) is
-//! listed again on the reconnect schedule ([`super::reconnect::retry_delay`]) and its rows stay saved, so a quit before
-//! it answers keeps them for the next launch, until they have waited [`GIVE_UP_AFTER`] through failures in a row (and
-//! [`GIVE_UP_IN_RUN`] of them in one run). Attaching the session by hand meanwhile takes its saved row over, and closing
-//! an attached row is what forgets it.
+//! Rows attached from other machines come back after a relaunch, as upstream's do since v0.43.0
+//! (`ControlServer+AttachedRestore.swift`). Upstream shows them at once and waits for their machine without a limit;
+//! here they stay out of the tree until it answers. Each window's snapshot lists them and its store holds them as saved
+//! rows until they attach again (`model::saved_remote_rows`); every machine is listed once for each app its saved rows
+//! came from, and each saved row it still offers attaches where it stood, a companion under its parent's row, nothing
+//! selected. A session the machine no longer offers is dropped silently, as upstream closes such a row
+//! (`closeEndedAttachedRow`), and so is a saved row whose workspace was closed meanwhile; one that cannot be attached
+//! is dropped and named in a banner. A machine that cannot be listed (asleep, offline, ssh refused) is listed again on
+//! the reconnect schedule ([`super::reconnect::retry_delay`]) and its rows stay saved, so a quit before it answers
+//! keeps them for the next launch, until they have waited [`GIVE_UP_AFTER`] through failures in a row (and
+//! [`GIVE_UP_IN_RUN`] of them in one run). Attaching the session by hand meanwhile takes its saved row over, and
+//! closing an attached row is what forgets it.
 
 use std::collections::HashMap;
 use std::time::Instant;

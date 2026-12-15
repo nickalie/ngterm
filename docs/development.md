@@ -89,8 +89,10 @@ Linux build unless it names another OS.
   hidden sidebar. Return opens the cursor's match and gives its terminal the keyboard, the text kept. Escape empties
   the field and gives the terminal the keyboard back. The text survives a hidden sidebar but not a restart. The tree
   reads it back as `sidebarSearch`, Rust-only capability `sidebar-search` (`crates/ngterm-core/src/model/sidebar_search.rs`).
-- Another extension beyond upstream: attached rows come back after a relaunch. Each window's file lists them, and the
-  next launch lists each machine once and attaches every row it still offers where it stood; a machine that does not
+- Attached rows come back after a relaunch, as upstream's do since v0.43.0. Upstream shows them at once, while this
+  build keeps them out of the sidebar and the tree until their machine answers, an open gap
+  ([rust-build.md](../conformance/docs/rust-build.md) > Release behavior at v0.45.0). Each window's file lists them, and
+  the next launch lists each machine once and attaches every row it still offers where it stood; a machine that does not
   answer is listed again on the reconnect schedule for up to a week, a session gone there is dropped silently, and
   one that cannot be attached is named in a banner (`crates/ngterm-core/src/remote/relaunch.rs`). A row attaches
   again without the lead claim, and each pane names the lead it saved, by the origin's live session, so it takes back

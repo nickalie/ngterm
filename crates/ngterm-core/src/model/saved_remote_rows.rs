@@ -1,5 +1,5 @@
 //! The rows attached from other machines as a window's snapshot keeps them, so the next launch attaches them again
-//! (an extension beyond upstream, whose relaunch drops them; the core's side is `remote::relaunch`): the attached rows
+//! (upstream's `AppStore+AttachedRestore.swift`; the core's side is `remote::relaunch`): the attached rows
 //! written from the live tree, and the saved ones a restore read back, held here until they attach or are dropped. A
 //! saved row a quit catches before its machine answered is written again as read, so an offline launch loses nothing.
 //!
