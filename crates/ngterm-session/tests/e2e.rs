@@ -27,7 +27,7 @@ mod binary;
 use std::path::Path;
 use std::time::Duration;
 
-use binary::{Answers, COLS, Namespace, ROWS, spec, stderr, stdout, with_shell};
+use binary::{Answers, COLS, Namespace, Outer, ROWS, spec, stderr, stdout, with_shell};
 use ngterm_ghostty_vt::Terminal;
 use ngterm_session::client::{AttachEvent, AttachReader, Attachment, Client};
 use ngterm_session::protocol::{AttachRequest, GridSize, Managed, ReplyMetadata, Screen, Welcome};
@@ -95,11 +95,29 @@ fn session_after_command(namespace: &Namespace, name: &str, all: bool, word: &st
 
 /// Waits for `list` through the binary to show `name` with `clients` clients attached.
 fn wait_for_clients(namespace: &Namespace, name: &str, clients: u32) {
+    wait_for_clients_while(namespace, name, clients, || ());
+}
+
+/// Waits for the list to show `client` attached to `name` again; fails at once if `client` ends.
+fn wait_for_reattach(namespace: &Namespace, name: &str, client: &mut Outer) {
+    wait_for_clients_while(namespace, name, 1, || {
+        let code = client.exit_code();
+        let shown = client.text();
+        assert!(
+            matches!(code, Ok(None)),
+            "the client ended ({code:?}), it showed {shown:?}"
+        );
+    });
+}
+
+/// [`wait_for_clients`], `check` called before each read of the list.
+fn wait_for_clients_while(namespace: &Namespace, name: &str, clients: u32, mut check: impl FnMut()) {
     let prefix = format!("name={name}\t");
     let count = format!("\tclients={clients}\t");
     support::wait_for(
         &format!("{name} with {clients} clients in the list"),
         || {
+            check();
             namespace
                 .run(&["list"], b"", &[])
                 .map(|output| stdout(&output))
@@ -492,7 +510,7 @@ fn a_handoff_to_another_staged_build_keeps_every_session_and_an_attached_termina
     namespace.executable = stage(staged.path(), "many-a")?;
     let prompt = format!("{PROMPT}$G");
     let prompted = [("PROMPT", prompt.as_str())];
-    let attached = namespace.attach(&with_shell("attached"), &prompted, &Answers::basic())?;
+    let mut attached = namespace.attach(&with_shell("attached"), &prompted, &Answers::basic())?;
     attached.type_line(&tagged("attached-before"))?;
     attached.expect("got:attached-before");
     let mut detached = namespace.attach(&with_shell("detached"), &prompted, &Answers::basic())?;
@@ -533,7 +551,7 @@ fn a_handoff_to_another_staged_build_keeps_every_session_and_an_attached_termina
     );
 
     // the terminal attached through the handoff is attached again to the new server, and its keys reach the session
-    wait_for_clients(&namespace, "attached", 1);
+    wait_for_reattach(&namespace, "attached", &mut attached);
     attached.type_line(&tagged("attached-after"))?;
     attached.expect("got:attached-after");
     screen_showing(&namespace, "attached", false, "got:attached-after");

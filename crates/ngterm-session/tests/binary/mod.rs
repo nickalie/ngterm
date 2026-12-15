@@ -338,13 +338,19 @@ impl Outer {
         self.handle.resize(Size::cells(rows, cols));
     }
 
+    /// The client's exit status once it ended, without a wait.
+    pub fn exit_code(&mut self) -> TestResult<Option<u32>> {
+        if self.exited.is_none() {
+            self.exited = self.child.try_wait()?.map(|status| status.exit_code());
+        }
+        Ok(self.exited)
+    }
+
     /// Waits for the client to end; its exit status.
     pub fn wait(&mut self) -> TestResult<u32> {
         let deadline = Instant::now() + PATIENCE;
         loop {
-            if let Some(status) = self.child.try_wait()? {
-                let code = status.exit_code();
-                self.exited = Some(code);
+            if let Some(code) = self.exit_code()? {
                 return Ok(code);
             }
             if Instant::now() >= deadline {
