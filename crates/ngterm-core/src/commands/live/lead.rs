@@ -13,9 +13,9 @@ use uuid::Uuid;
 
 use super::PaneReplacement;
 use crate::Core;
-use crate::live::daemon_name;
 use crate::live::lead::{LeadAttachment, LeadNotice, LeadRole, LeadState};
 use crate::live::probe::DaemonProbe;
+use crate::live::{daemon_name, scratch_daemon_name};
 use crate::model::{Session, StatusPane};
 
 /// Every pane's lead state, by pane identity.
@@ -206,11 +206,15 @@ pub struct LeadCover {
 impl Core {
     /// Where a pane carrying `token` reads and types: the daemon once its attach reported a role, the surface for the
     /// viewport of a pane that leads (`viewport`: a plain `session.text`, the one read whose meaning is the pane's own
-    /// scrolled view).
+    /// scrolled view). The server's scratch attaches with no lead, so no role says when a viewer sizes it: its daemon
+    /// always answers.
     pub(crate) fn pane_source(&self, surface: &dyn Surface, viewport: bool) -> PaneSource {
         let Ok(identity) = Uuid::parse_str(surface.pane_token()) else {
             return PaneSource::Surface;
         };
+        if surface.is_live_session() && self.is_server_scratch(identity) {
+            return PaneSource::Daemon(scratch_daemon_name(identity));
+        }
         let covered = self.live.leads.covered(identity);
         if !covered && self.live.leads.role(identity).is_none() {
             return PaneSource::Surface;

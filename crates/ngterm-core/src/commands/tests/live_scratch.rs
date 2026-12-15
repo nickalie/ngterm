@@ -345,3 +345,39 @@ fn an_expected_scratch_that_matches_is_served_with_a_receipt() {
     );
     assert!(!fixture.store().session(session).unwrap().scratch_active);
 }
+
+/// Upstream's `readSessionText`, `readSurfaceCursor` and `typeSession` take the server scratch by its daemon: the
+/// terminal here keeps its own grid while a viewer sizes the live session.
+#[test]
+fn the_servers_scratch_is_read_and_typed_into_through_its_live_session() {
+    let mut fixture = served(0);
+    let host = Arc::new(FakeSessionHost::new());
+    let resources = resources();
+    install(&mut fixture.core, &host, resources.path(), RestoreMode::Live);
+    let identity = Uuid::new_v4();
+    let name = scratch_daemon_name(identity);
+    host.insert(name.clone(), "a line as wide as the viewer");
+    let session = fixture.sessions[0];
+    scratch(&mut fixture, identity, true);
+    let target = wire(session);
+
+    let text = fixture.send(
+        Command::Session(SessionCmd::Text),
+        Some(&target),
+        args(|a| a.pane = Some("scratch".into())),
+    );
+    let typed = fixture.send(
+        Command::Session(SessionCmd::Type),
+        Some(&target),
+        args(|a| {
+            a.pane = Some("scratch".into());
+            a.text = Some("ls".into());
+        }),
+    );
+
+    let result = text.result.unwrap();
+    assert_eq!(result["text"], "a line as wide as the viewer");
+    assert_eq!(result["pane"], "scratch");
+    assert!(typed.ok, "{typed:?}");
+    assert_eq!(host.session(&name).unwrap().typed, b"ls");
+}

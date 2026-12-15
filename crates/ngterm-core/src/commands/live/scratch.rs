@@ -27,6 +27,17 @@ impl Core {
         self.serves_catalog() && self.live.host().is_some() && self.live.wrap.is_some()
     }
 
+    /// Whether `identity` is a scratch the server runs in a live session of its own.
+    #[must_use]
+    pub(crate) fn is_server_scratch(&self, identity: Uuid) -> bool {
+        self.live.host().is_some()
+            && self
+                .library
+                .all_open_sessions()
+                .iter()
+                .any(|session| session.scratch_identity == Some(identity))
+    }
+
     /// The seed of the server scratch `identity`: an attach that creates its live session, running `command` once in
     /// place of the login shell, held until a viewer leads it when `hold` ([`super::super::attach_intent`]). `None`
     /// (logged) when this instance cannot wrap a pane, so the scratch runs as an ordinary terminal.
