@@ -236,8 +236,7 @@ jobs:
           work="$RUNNER_TEMP/smoke"
           mkdir -p "$work/deps" "$work/data"
           tar -xzf "dist/ngterm-$VERSION-linux-$ARCH.tar.gz" -C "$work"
-          identity="$("$work/ngterm/usr/bin/ngterm" --build-identity)"
-          [[ "$identity" == "$VERSION"$'\n'"$NGTERM_BUILD_COMMIT" ]] || { echo "::error::the archive's ngterm is $identity"; exit 1; }
+          python3 scripts/release-artifacts.py identity "$work/ngterm/usr/bin/ngterm" "$VERSION" "$NGTERM_BUILD_COMMIT"
           cp "$work/ngterm/usr/bin/ngterm-web" "$work/ngterm-web"
           cp "$WEB_ENGINE_SMOKE_BINARY" "$work/deps/html_overlay"
           scripts/install-apparmor-profile.sh "$work/deps/html_overlay"
@@ -356,8 +355,7 @@ jobs:
           python scripts/release-artifacts.py check "$RUNNER_TEMP/in" "$WINDOWS"
           python -c 'import sys, zipfile; zipfile.ZipFile(sys.argv[1]).extractall(sys.argv[2])' \
             "$RUNNER_TEMP/in/ngterm-$VERSION-windows-x86_64.zip" "$RUNNER_TEMP/zip"
-          identity="$("$RUNNER_TEMP/zip/ngterm/bin/ngterm.exe" --build-identity | tr -d '\r')"
-          [[ "$identity" == "$VERSION"$'\n'"$BUILD_COMMIT" ]] || { echo "::error::the zip's ngterm is $identity"; exit 1; }
+          python scripts/release-artifacts.py identity "$RUNNER_TEMP/zip/ngterm/bin/ngterm.exe" "$VERSION" "$BUILD_COMMIT"
       - name: Install, upgrade and uninstall
         shell: pwsh
         env:
@@ -583,29 +581,24 @@ jobs:
           python3 scripts/release-artifacts.py check "$RUNNER_TEMP/in" "$MACOS"
           name="$RUNNER_TEMP/in/ngterm-$VERSION-macos-$ARCH"
           work="$RUNNER_TEMP/verify"
-          expected="$VERSION"$'\n'"$BUILD_COMMIT"
-          identity() {
-            local got
-            got="$("$1" --build-identity)"
-            [[ "$got" == "$expected" ]] || { echo "::error::$1 is $got, expected $expected"; exit 1; }
-          }
           # the hardened runtime on every Mach-O, entitlements on ngterm alone and exactly the shipping set
           bundle() {
             codesign --verify --deep --strict "$1"
             scripts/sign-macos.sh check "$1"
             [[ "$(plutil -extract CFBundleShortVersionString raw "$1/Contents/Info.plist")" == "$VERSION" ]]
             [[ "$(plutil -extract GitCommit raw "$1/Contents/Info.plist")" == "$BUILD_COMMIT" ]]
-            identity "$1/Contents/MacOS/ngterm"
           }
           mkdir -p "$work/zip" "$work/archive" "$work/dmg"
           ditto -x -k "$name.app.zip" "$work/zip"
           bundle "$work/zip/ngterm.app"
+          python3 scripts/release-artifacts.py identity "$work/zip/ngterm.app/Contents/MacOS/ngterm" "$VERSION" "$BUILD_COMMIT"
           tar -xzf "$name.tar.gz" -C "$work/archive"
           scripts/sign-macos.sh check "$work/archive/bin"
-          identity "$work/archive/bin/ngterm"
+          python3 scripts/release-artifacts.py identity "$work/archive/bin/ngterm" "$VERSION" "$BUILD_COMMIT"
           hdiutil attach -nobrowse -readonly -mountpoint "$work/dmg" "$name.dmg"
           trap 'hdiutil detach "$work/dmg" || true' EXIT
           bundle "$work/dmg/ngterm.app"
+          python3 scripts/release-artifacts.py identity "$work/dmg/ngterm.app/Contents/MacOS/ngterm" "$VERSION" "$BUILD_COMMIT"
           # through a file: under pipefail, grep -q quitting early could fail pkgutil with SIGPIPE
           pkgutil --payload-files "$name.pkg" > "$work/pkg-files"
           grep -q 'Contents/MacOS/ngterm' "$work/pkg-files"

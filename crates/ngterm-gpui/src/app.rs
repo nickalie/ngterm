@@ -120,9 +120,9 @@ pub const CAPABILITIES: &[&str] = &[
 ];
 
 /// `e2e-feed` in a build of that feature, the e2e suite's own: it takes releases from a loopback feed.
-const E2E_FEED: &[&str] = if cfg!(feature = "e2e-feed") { &["e2e-feed"] } else { &[] };
+const E2E_FEED: &[&str] = if ngterm_update::E2E_FEED { &["e2e-feed"] } else { &[] };
 /// `e2e-web-engine` in such a build on Linux, the one platform whose pages download their engine.
-const E2E_WEB_ENGINE: &[&str] = if cfg!(all(feature = "e2e-feed", target_os = "linux")) {
+const E2E_WEB_ENGINE: &[&str] = if ngterm_update::E2E_FEED && cfg!(target_os = "linux") {
     &["e2e-web-engine"]
 } else {
     &[]

@@ -28,6 +28,9 @@ pub use download::{Release, Source};
 pub use install::Prepared;
 pub use privileged::{PrivilegedInstall, PromptOutcome, TerminalInstall, TerminalStatus};
 
+/// Whether this build has the feature `e2e-feed`, which a release never has.
+pub const E2E_FEED: bool = cfg!(feature = "e2e-feed");
+
 /// The release signing keys this build trusts. A build trusts exactly what its source commit's `trust/` directory
 /// says, so no release can talk an installed build out of checking.
 #[derive(Debug, Clone, Default)]

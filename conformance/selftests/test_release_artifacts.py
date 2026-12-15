@@ -277,3 +277,28 @@ def test_previous_tag_refuses_a_tag_that_is_no_app_release(gh) -> None:
     result = gh.run("previous-tag", f"web-engine-{KEY}")
     assert result.returncode != 0
     assert "is not a vMAJOR.MINOR.PATCH tag" in result.stderr
+
+
+@pytest.mark.parametrize(("printed", "refused"), [
+    ("0.2.0\\nc0ffee\\n", False),
+    ("0.2.0\\r\\nc0ffee\\r\\n", False),
+    ("0.2.0\\nc0ffee\\ne2e-feed\\n", True),
+    ("0.2.0\\n", True),
+    ("0.2.0\\nother\\n", True),
+    ("", True),
+])
+def test_only_the_identity_of_the_release_is_accepted(gh, tmp_path: Path, printed: str, refused: bool) -> None:
+    program = tmp_path / "ngterm"
+    program.write_text(f"#!/bin/sh\n[ \"$*\" = --build-identity ] && printf '{printed}'\n")
+    program.chmod(0o755)
+    result = gh.run("identity", str(program), "0.2.0", "c0ffee")
+    assert result.returncode == refused, result.stderr
+    assert ("::error::" in result.stderr) == refused
+
+
+def test_a_program_that_fails_has_no_identity(gh, tmp_path: Path) -> None:
+    program = tmp_path / "ngterm"
+    program.write_text("#!/bin/sh\nprintf '0.2.0\\nc0ffee\\n'\nexit 3\n")
+    program.chmod(0o755)
+    result = gh.run("identity", str(program), "0.2.0", "c0ffee")
+    assert result.returncode == 1 and "exit status 3" in result.stderr
