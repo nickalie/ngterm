@@ -107,6 +107,8 @@ fn helper_command(script: &Path) -> Command {
 fn helper_command(script: &Path) -> Command {
     let mut command = Command::new(inbox_powershell(std::env::var_os("SystemRoot")));
     command
+        // an app started from PowerShell 7 has that one's modules here, which Windows PowerShell cannot load
+        .env_remove("PSModulePath")
         .args(["-NoProfile", "-NonInteractive", "-ExecutionPolicy", "Bypass", "-File"])
         .arg(script);
     command

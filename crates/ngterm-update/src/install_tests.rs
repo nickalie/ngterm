@@ -654,3 +654,14 @@ fn the_helper_starts_the_inbox_powershell_by_its_full_path() {
         assert!(inbox_powershell(root).starts_with(r"C:\Windows"));
     }
 }
+
+#[test]
+#[cfg(windows)]
+fn the_helper_does_not_inherit_the_module_path_of_another_powershell() {
+    let command = helper_command(Path::new("install.ps1"));
+    assert!(
+        command
+            .get_envs()
+            .any(|change| change == ("PSModulePath".as_ref(), None))
+    );
+}
