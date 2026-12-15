@@ -637,3 +637,20 @@ fn an_installation_the_app_replaces_itself_has_no_privileged_install() {
     };
     assert!(prepared.privileged().is_none());
 }
+
+#[test]
+#[cfg(windows)]
+fn the_helper_starts_the_inbox_powershell_by_its_full_path() {
+    let command = helper_command(Path::new("install.ps1"));
+    let program = Path::new(command.get_program());
+    assert!(program.is_absolute() && program.is_file(), "{}", program.display());
+    assert!(program.ends_with(r"System32\WindowsPowerShell\v1.0\powershell.exe"));
+    let other = inbox_powershell(Some(r"D:\Win".into()));
+    assert_eq!(
+        other,
+        Path::new(r"D:\Win\System32\WindowsPowerShell\v1.0\powershell.exe")
+    );
+    for root in [None, Some("".into()), Some("relative".into())] {
+        assert!(inbox_powershell(root).starts_with(r"C:\Windows"));
+    }
+}

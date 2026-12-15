@@ -105,11 +105,20 @@ fn helper_command(script: &Path) -> Command {
 
 #[cfg(windows)]
 fn helper_command(script: &Path) -> Command {
-    let mut command = Command::new("powershell.exe");
+    let mut command = Command::new(inbox_powershell(std::env::var_os("SystemRoot")));
     command
         .args(["-NoProfile", "-NonInteractive", "-ExecutionPolicy", "Bypass", "-File"])
         .arg(script);
     command
+}
+
+/// Windows PowerShell by its full path: a `PATH` can lack its directory, or put another `powershell.exe` first.
+#[cfg(windows)]
+fn inbox_powershell(system_root: Option<std::ffi::OsString>) -> PathBuf {
+    system_root
+        .filter(|root| Path::new(root).is_absolute())
+        .map_or_else(|| PathBuf::from(r"C:\Windows"), PathBuf::from)
+        .join(r"System32\WindowsPowerShell\v1.0\powershell.exe")
 }
 
 #[cfg(unix)]
