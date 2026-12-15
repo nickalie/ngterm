@@ -1046,6 +1046,12 @@ fn a_shown_server_scratch_attaches_and_a_gone_one_closes() {
     assert!(row.scratch_active);
     let command = readable(row.scratch_command.as_deref().unwrap());
     assert!(command.contains(&scratch.daemon), "{command}");
+    let backed = |remote: &mut Remote| {
+        remote.tree()["workspaces"][0]["sessions"][0]
+            .get("scratchBacked")
+            .cloned()
+    };
+    assert_eq!(backed(&mut remote), Some(json!(true)));
     let mut hidden = a.fields.clone();
     hidden.scratch = Some(CatalogScratch {
         pane: scratch.clone(),
@@ -1053,12 +1059,18 @@ fn a_shown_server_scratch_attaches_and_a_gone_one_closes() {
     });
     remote.delta(1, CatalogChange::SessionChanged(hidden));
     assert!(!remote.row(a.id()).scratch_active);
+    assert_eq!(
+        backed(&mut remote),
+        Some(json!(true)),
+        "a hidden scratch still runs there"
+    );
     let mut gone = a.fields.clone();
     gone.scratch = None;
     remote.delta(2, CatalogChange::SessionChanged(gone));
     let row = remote.row(a.id());
     assert!(row.catalog_scratch.is_none());
     assert!(row.scratch_command.is_none());
+    assert_eq!(backed(&mut remote), None);
 }
 
 /// Upstream's `catalogScratchStopped` and `replaceScratchAttachment`: the attach can start before the server's scratch

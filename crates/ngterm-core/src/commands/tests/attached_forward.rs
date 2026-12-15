@@ -1015,6 +1015,8 @@ fn a_shown_origin_scratch_attaches_its_live_session_under_the_rows_own_key() {
     assert!(command.contains(&crate::live::daemon_name(scratch)), "{command}");
     assert_eq!(row.remote_host_for(crate::model::StatusPane::Scratch), Some("origin"));
     assert!(viewer.fixture.core.live.leads.nonce(client).is_some());
+    let node = crate::projection::session_node(row, true);
+    assert_eq!(node.scratch_backed, None, "only a remote window's row reports it");
 }
 
 /// Upstream's `RemoteBinding.scratchDaemon(for:)`: a headless origin runs its scratch under its scratch daemon name.

@@ -543,8 +543,6 @@ exemptions:
     a process the harness may neither start nor stop. Its --force refusal is still tested
   field:result.liveReset: written only by a confirmed live.reset, exempted above
   field:tree.liveReset: reports a reset live.reset armed or a launch consumed, exempted above
-  field:tree.session.scratchBacked: true only while a remote window row's scratch is the server's, a case no suite test
-    makes yet
   field:tree.session.liveHostStale: true only for a pane whose session host was started by an earlier helper build or login
     session, which needs an app update or a second login under the running panes; the harness starts one build in one login
   field:tree.session.splitLiveHostStale: the split pane's form of field:tree.session.liveHostStale, exempted with it

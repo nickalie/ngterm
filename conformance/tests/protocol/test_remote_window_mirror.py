@@ -467,7 +467,7 @@ def test_split_swap_and_a_companion_in_a_remote_window_run_on_the_server(
     )
 
 
-@pytest.mark.covers("cli:session scratch", "session.scratch")
+@pytest.mark.covers("cli:session scratch", "session.scratch", "field:tree.session.scratchBacked")
 def test_a_scratch_shown_or_hidden_in_a_remote_window_runs_on_the_server(adapter, remote_origin, remote_viewer, mirror):
     origin, viewer = Ctl(remote_origin.instance), remote_viewer
     window, _ = mirror
@@ -477,14 +477,18 @@ def test_a_scratch_shown_or_hidden_in_a_remote_window_runs_on_the_server(adapter
         made = _made(
             _on_server(cli, "session", "new", "--window", window, "--name", "scratch", "--no-select", "--json")
         )
-        _settled(viewer, window, origin, lambda tree, served: made in session_ids(tree) and made in session_ids(served))
+        tree = _settled(
+            viewer, window, origin, lambda tree, served: made in session_ids(tree) and made in session_ids(served)
+        )
+        assert "scratchBacked" not in find_session(tree, made)
         for mode, shown in (("on", True), ("off", False)):
             _done(_on_server(cli, "session", "scratch", mode, "--target", made))
-            _settled(
+            tree = _settled(
                 viewer, window, origin,
                 lambda tree, served, shown=shown: find_session(served, made)["scratch"] is shown
                 and find_session(tree, made)["scratch"] is shown,
             )
+            assert find_session(tree, made)["scratchBacked"] is True
     finally:
         _close_on_origin(origin, made)
     _settled(viewer, window, origin, lambda tree, _: made not in session_ids(tree))

@@ -149,6 +149,11 @@ pub fn session_node(session: &Session, active: bool) -> ControlSessionNode {
     node.title.clone_from(&session.osc_title);
     node.active = active;
     node.scratch = session.scratch_active;
+    node.scratch_backed = (session.catalog_scratch.is_some()
+        && session
+            .remote_presentation()
+            .is_some_and(|state| state.binding.catalog_owned))
+    .then_some(true);
     node.scratch_cwd = session
         .scratch_surface
         .is_present()
