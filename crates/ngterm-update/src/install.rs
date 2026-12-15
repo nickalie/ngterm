@@ -337,6 +337,13 @@ function Clear-Stage {
     }
   }
 }
+# Start-Process reads its directory as a wildcard, also the current one, so a [ or ] in it can name another directory.
+function Start-Program($Path, $Arguments, $Directory) {
+  $start = New-Object Diagnostics.ProcessStartInfo $Path, $Arguments
+  $start.WorkingDirectory = $Directory
+  $start.UseShellExecute = $true
+  [Diagnostics.Process]::Start($start)
+}
 $lock = "$Target.ngterm-update-lock"
 $locked = $false
 try {
@@ -352,7 +359,9 @@ try {
   if ($Format -eq 'msi') {
     $log = Join-Path (Split-Path -Parent $ErrorFile) 'update-installer.log'
     $arguments = '/i "' + $Candidate + '" INSTALLFOLDER="' + $Target + '" /passive /norestart REBOOT=ReallySuppress MSIRESTARTMANAGERCONTROL=DisableShutdown /l*v "' + $log + '"'
-    $installer = Start-Process msiexec.exe -ArgumentList $arguments -Wait -PassThru
+    $system = [Environment]::SystemDirectory
+    $installer = Start-Program (Join-Path $system 'msiexec.exe') $arguments $system
+    $installer.WaitForExit()
     if ($installer.ExitCode -eq 3010) { throw "The update was installed, with files pending a Windows restart. Close other ngterm programs or restart Windows before using the updated app. See $log." }
     if ($installer.ExitCode -ne 0) { throw "Windows Installer could not finish the update (code $($installer.ExitCode)). Close other ngterm programs and try again. See $log." }
   } else {
@@ -386,11 +395,9 @@ try {
 }
 if ($Reopen -eq 'reopen') {
   if (-not (Test-Path -LiteralPath $OriginalDirectory -PathType Container)) { $OriginalDirectory = Split-Path -Parent $Work }
-  # Start-Process reads its paths as wildcards, so a [ or ] in one can name another directory.
-  $app = New-Object Diagnostics.ProcessStartInfo $Executable
-  $app.WorkingDirectory = $OriginalDirectory
-  $app.UseShellExecute = $true
-  [Diagnostics.Process]::Start($app) | Out-Null
+  # PowerShell sets these for its own session. Each shell in the app would inherit them, with the policy Bypass.
+  foreach ($name in 'PSExecutionPolicyPreference', 'PSModulePath') { [Environment]::SetEnvironmentVariable($name, $null) }
+  Start-Program $Executable '' $OriginalDirectory | Out-Null
 }
 "#;
 

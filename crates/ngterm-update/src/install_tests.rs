@@ -668,45 +668,115 @@ fn the_helper_does_not_inherit_the_module_path_of_another_powershell() {
     );
 }
 
+/// An update whose paths have brackets.
+#[cfg(windows)]
+struct BracketedUpdate {
+    fixture: tempfile::TempDir,
+    root: PathBuf,
+    work: PathBuf,
+    candidate: PathBuf,
+    original: PathBuf,
+    identity: PathBuf,
+    error_file: PathBuf,
+    reopened: PathBuf,
+}
+
+#[cfg(windows)]
+impl BracketedUpdate {
+    fn new() -> Self {
+        let fixture = tempfile::tempdir().unwrap();
+        let apps = fixture.path().join("apps [x]");
+        let (root, work) = (apps.join("install [1]"), apps.join("stage"));
+        let (candidate, original) = (work.join("candidate"), fixture.path().join("start [client]"));
+        // As a wildcard, the name of `original` matches only this directory.
+        let decoy = fixture.path().join("start c");
+        for directory in [&root, &candidate, &original, &decoy] {
+            fs::create_dir_all(directory).unwrap();
+        }
+        Self {
+            identity: record_test_installation(&root, &work),
+            error_file: fixture.path().join("error"),
+            reopened: fixture.path().join("reopened"),
+            root,
+            work,
+            candidate,
+            original,
+            fixture,
+        }
+    }
+
+    fn run(&self, candidate: &Path, format: &str, reopen: &str) {
+        let script = self.fixture.path().join("install.ps1");
+        fs::write(&script, WINDOWS_HELPER).unwrap();
+        let result = helper_command(&script)
+            .arg("99999999")
+            .arg(&self.root)
+            .arg(candidate)
+            .args([&self.work, &self.root.join("app.cmd"), &self.error_file])
+            .args([format, reopen])
+            .arg(&self.identity)
+            .arg("identity")
+            .arg(&self.original)
+            .current_dir(self.work.parent().unwrap())
+            .env("UPDATE_REOPEN_RESULT", &self.reopened)
+            .output()
+            .unwrap();
+        assert!(result.status.success(), "{}", String::from_utf8_lossy(&result.stderr));
+    }
+
+    /// What the `app.cmd` of the new version wrote about its start.
+    fn wait_for_the_app(&self) -> String {
+        let deadline = std::time::Instant::now() + std::time::Duration::from_secs(30);
+        while !self.reopened.exists() {
+            assert!(std::time::Instant::now() < deadline, "the app did not reopen");
+            std::thread::sleep(std::time::Duration::from_millis(20));
+        }
+        fs::read_to_string(&self.reopened).unwrap()
+    }
+}
+
+#[cfg(windows)]
+const RECORD_START: &str = "@echo off\r\n\
+    >\"%UPDATE_REOPEN_RESULT%.part\" cd\r\n\
+    >>\"%UPDATE_REOPEN_RESULT%.part\" echo policy=%PSExecutionPolicyPreference%\r\n\
+    >>\"%UPDATE_REOPEN_RESULT%.part\" echo modules=%PSModulePath%\r\n\
+    move \"%UPDATE_REOPEN_RESULT%.part\" \"%UPDATE_REOPEN_RESULT%\" >nul\r\n";
+
 #[test]
 #[cfg(windows)]
 fn the_helper_reopens_the_app_in_a_directory_with_brackets_in_its_name() {
-    let fixture = tempfile::tempdir().unwrap();
-    let root = fixture.path().join("install [1]");
-    let work = fixture.path().join("stage");
-    let candidate = work.join("candidate");
-    let original = fixture.path().join("start [client]");
-    // As a wildcard, the name of `original` matches only this directory.
-    let decoy = fixture.path().join("start c");
-    for directory in [&root, &candidate, &original, &decoy] {
-        fs::create_dir_all(directory).unwrap();
-    }
-    let identity = record_test_installation(&root, &work);
-    fs::write(
-        candidate.join("app.cmd"),
-        "@cd > \"%UPDATE_REOPEN_RESULT%.part\"\r\n@move \"%UPDATE_REOPEN_RESULT%.part\" \"%UPDATE_REOPEN_RESULT%\" > nul\r\n",
-    )
-    .unwrap();
-    let script = fixture.path().join("install.ps1");
-    fs::write(&script, WINDOWS_HELPER).unwrap();
-    let (error_file, reopened) = (fixture.path().join("error"), fixture.path().join("reopened"));
-    let result = helper_command(&script)
-        .arg("99999999")
-        .args([&root, &candidate, &work, &root.join("app.cmd"), &error_file])
-        .args(["tree", "reopen"])
-        .arg(&identity)
-        .arg("identity")
-        .arg(&original)
-        .env("UPDATE_REOPEN_RESULT", &reopened)
-        .output()
-        .unwrap();
-    assert!(result.status.success(), "{}", String::from_utf8_lossy(&result.stderr));
-    assert!(!error_file.exists(), "{:?}", fs::read_to_string(&error_file));
-    let deadline = std::time::Instant::now() + std::time::Duration::from_secs(30);
-    while !reopened.exists() {
-        assert!(std::time::Instant::now() < deadline, "the app did not reopen");
-        std::thread::sleep(std::time::Duration::from_millis(20));
-    }
-    let directory = fs::read_to_string(&reopened).unwrap();
-    assert!(Path::new(directory.trim()).ends_with("start [client]"), "{directory}");
+    let update = BracketedUpdate::new();
+    fs::write(update.candidate.join("app.cmd"), RECORD_START).unwrap();
+    update.run(&update.candidate, "tree", "reopen");
+    assert!(
+        !update.error_file.exists(),
+        "{:?}",
+        fs::read_to_string(&update.error_file)
+    );
+    let start = update.wait_for_the_app();
+    let directory = start.lines().next().unwrap().trim();
+    assert!(Path::new(directory).ends_with("start [client]"), "{start}");
+}
+
+#[test]
+#[cfg(windows)]
+fn the_reopened_app_does_not_inherit_the_powershell_session_of_the_helper() {
+    let update = BracketedUpdate::new();
+    fs::write(update.candidate.join("app.cmd"), RECORD_START).unwrap();
+    update.run(&update.candidate, "tree", "reopen");
+    let start = update.wait_for_the_app();
+    let variables: Vec<_> = start.lines().skip(1).map(str::trim).collect();
+    assert_eq!(variables, ["policy=", "modules="]);
+}
+
+#[test]
+#[cfg(windows)]
+fn the_helper_starts_windows_installer_from_a_directory_with_brackets_in_its_name() {
+    let update = BracketedUpdate::new();
+    let package = update.work.join("not-a-package.msi");
+    fs::write(&package, "not a package").unwrap();
+    update.run(&package, "msi", "quit");
+    let error = fs::read_to_string(&update.error_file).unwrap();
+    // 1620: msiexec ran, and it could not open the package.
+    assert!(error.contains("could not finish the update (code 1620)"), "{error}");
 }
