@@ -38,22 +38,27 @@ $global:__NgtermIntegration = & {
     $prompt = Microsoft.PowerShell.Management\Get-Item -LiteralPath Function:\prompt -ErrorAction Ignore
     $readLine = Microsoft.PowerShell.Management\Get-Item -LiteralPath Function:\PSConsoleHostReadLine `
         -ErrorAction Ignore
-    # the console host and its field that holds the thread a Ctrl+C runs on, $null under another host
+    # the console host, its field that holds the thread a Ctrl+C runs on and the lock it starts that thread under,
+    # $null under another host
     $consoleHost = $null
     $breakField = $null
+    $hostLock = $null
     foreach ($assembly in [System.AppDomain]::CurrentDomain.GetAssemblies()) {
         if ($assembly.GetName().Name -ne 'Microsoft.PowerShell.ConsoleHost') { continue }
         $type = $assembly.GetType('Microsoft.PowerShell.ConsoleHost')
         if (-not $type) { continue }
         $instance = $type.GetProperty('SingletonInstance', [System.Reflection.BindingFlags]'NonPublic, Static')
         if ($instance) { $consoleHost = $instance.GetValue($null) }
+        $lockField = $type.GetField('hostGlobalLock', [System.Reflection.BindingFlags]'NonPublic, Instance')
+        if ($consoleHost -and $lockField) { $hostLock = $lockField.GetValue($consoleHost) }
         foreach ($name in '_breakHandlerThread', 'breakHandlerThread') {
             if (-not $breakField) {
                 $breakField = $type.GetField($name, [System.Reflection.BindingFlags]'NonPublic, Instance')
             }
         }
     }
-    if (-not $consoleHost) { $breakField = $null }
+    # without the lock, the field can hold a thread that is not started yet, which Join() refuses
+    if (-not $hostLock) { $breakField = $null }
     @{
         # the prompt and the line reader this script wraps
         Prompt   = if ($prompt) { $prompt.ScriptBlock } else { $null }
@@ -70,12 +75,16 @@ $global:__NgtermIntegration = & {
         Text     = $null
         ConsoleHost = $consoleHost
         BreakField = $breakField
+        HostLock = $hostLock
         # waits for the thread a Ctrl+C runs on to end: once it stopped a prompt it flushes Windows' console input,
         # so keys typed at a redraw before that are lost; PowerShell itself waits so only after a command
         AwaitBreak = {
             $state = $global:__NgtermIntegration
             if ($state.BreakField) {
-                $thread = $state.BreakField.GetValue($state.ConsoleHost)
+                # under the lock, as PowerShell's own join reads the field: the field is set before the thread starts
+                [System.Threading.Monitor]::Enter($state.HostLock)
+                try { $thread = $state.BreakField.GetValue($state.ConsoleHost) }
+                finally { [System.Threading.Monitor]::Exit($state.HostLock) }
                 if ($thread) { $thread.Join() }
             }
         }
