@@ -50,7 +50,7 @@ def test_an_attached_split_session_opens_on_its_left_pane(remote_origin, remote_
         assert_ok(origin.request("session.close", sid))
 
 
-@pytest.mark.covers("live.attach.group", "session.select", "field:tree.session.splitFocused")
+@pytest.mark.covers("live.attach.group", "field:result.remoteGroup", "session.select", "field:tree.session.splitFocused")
 def test_a_split_companion_attached_in_the_background_opens_on_its_left_pane_when_selected(
     remote_origin, remote_viewer
 ):

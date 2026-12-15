@@ -458,7 +458,7 @@ def test_merge_preserves_status_manual_keys_and_hand_sections() -> None:
     assert catalog["behaviors"] == {"restore.live": {"requires": ["live-sessions"]}, **gc.AUTO_BEHAVIORS}
     assert catalog["exemptions"]["debug.appearance"] == "a manual reason"
     assert catalog["exemptions"]["cli:clipboard set"] == "manual"
-    assert catalog["exemptions"]["live.attach"] == gc.AUTO_EXEMPTIONS["live.attach"]
+    assert "live.attach" not in catalog["exemptions"], "the suite attaches over its loopback sshd"
     assert changes.added == {"commands": ["new.cmd"], "events": ["status"], "cli": ["tree"]}
     assert changes.removed == {}
 

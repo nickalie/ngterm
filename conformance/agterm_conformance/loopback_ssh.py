@@ -86,6 +86,14 @@ def _keygen(keygen: str, path: Path, comment: str) -> str:
     return path.with_suffix(".pub").read_text().strip()
 
 
+def new_key(path: Path, comment: str) -> str:
+    """A fresh ed25519 key pair at `path` (and `path`.pub) that no machine knows; its public line."""
+    found, reason = find_openssh()
+    if reason is not None:
+        raise RuntimeError(reason)
+    return _keygen(found["ssh-keygen"], path, comment)  # type: ignore[arg-type]
+
+
 def _free_port() -> int:
     with socket.socket(socket.AF_INET, socket.SOCK_STREAM) as probe:
         probe.bind(("127.0.0.1", 0))

@@ -1,10 +1,11 @@
-"""File ▸ Attach Remote on a host that runs ngterm, driven as a user does: the session picker of the one host in
-`remotes.conf` puts Attach All and New Session above the sessions, Attach All counts the sessions not attached here,
+"""File ▸ Attach Remote on a host that runs ngterm, driven as a user does: the command palette's Attach Remote… and the
+action's shipped chord open the same picker as the menu item; the session picker of the one host in `remotes.conf` puts Attach All and New Session above the sessions, Attach All counts the sessions not attached here,
 Enter on the untouched picker takes Attach All, and a typed name takes its session. The origin is the staged
 `ngterm-headless` behind the harness's own sshd (`remote_origin`); each test opens its own viewer and ends the origin
 sessions it made."""
 
 import contextlib
+import re
 
 import pytest
 from agterm_conformance import clock
@@ -68,6 +69,26 @@ def _open_picker(ui, *wanted):
     ui.find("pick-palette")
     for item in wanted:
         ui.find(_item(ui, item))
+
+
+def _palette_runs(ui, title):
+    """The command palette, filtered to `title` until it is the first row, then Return."""
+    ui.press("ctrl+shift+p")
+    ui.set_text(ui.find("command-palette", role="text-field"), title)
+    wait_until(lambda: _first_palette_row_reads(ui, title), timeout=ui.timeout)
+    ui.press("return")
+    ui.absent("command-palette")
+
+
+def _first_palette_row_reads(ui, title):
+    rows = re.findall(r"^(palette-item-[^(]+)\(", ui.tree_dump(), re.MULTILINE)
+    return bool(rows) and ui.texts(rows[0])[:1] == [title]
+
+
+def _shipped_chord(ctl, action):
+    listing = assert_ok(ctl.request("keymap.list"))["keymap"]
+    (chord,) = [entry["chord"] for entry in listing["actions"] if entry["action"] == action]
+    return chord
 
 
 def _rows_top_down(ui, items):
@@ -178,3 +199,20 @@ def test_a_typed_session_name_and_enter_attach_that_session_alone(launch, remote
         ui.press("return")
         ui.absent("pick-palette")
         _wait_attached(viewer, ["deploy"])
+
+
+@pytest.mark.parametrize("opener", ["palette", "chord"])
+@pytest.mark.covers("ui:command-palette", "ui:pick-palette", "ui:palette-item-{item}", "keymap.list")
+def test_the_palette_command_and_the_shipped_chord_open_the_picker_and_attach(launch, remote_origin, ui_for, opener):
+    with _origin_sessions(remote_origin, "solo"):
+        viewer = _viewer(launch, remote_origin)
+        ui = ui_for(viewer)
+        if opener == "palette":
+            _palette_runs(ui, "Attach Remote…")
+        else:
+            ui.press(_shipped_chord(viewer, "attach_remote"))
+        ui.find("pick-palette")
+        ui.find(_item(ui, ATTACH_ALL))
+        ui.press("return")
+        ui.absent("pick-palette")
+        _wait_attached(viewer, ["solo"])

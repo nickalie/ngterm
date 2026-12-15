@@ -17,7 +17,10 @@ pytestmark = [
 
 
 @pytest.mark.parametrize("companion", [False, True], ids=["root", "companion"])
-@pytest.mark.covers("live.attach", "events.read", "tree", "field:tree.session.remoteSessionID")
+@pytest.mark.covers(
+    "live.attach", "events.read", "tree", "field:tree.session.remoteSessionID", "field:tree.session.remoteHost",
+    "event:remote.opened", "event:remote.closed",
+)
 def test_attached_rows_and_events_report_the_origin_session_id(remote_origin, remote_viewer, companion):
     origin = Ctl(remote_origin.instance)
     sid = assert_ok(origin.request("session.new", name="origin-id"))["id"]

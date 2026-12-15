@@ -76,11 +76,6 @@ AUTO_BEHAVIORS = {
 }
 AUTO_EXEMPTIONS = {
     "debug.appearance": "refused outside UI-test mode; a UI-test-only hook with no CLI subcommand",
-    "live.attach": (
-        "a successful attach re-discovers the remote over ssh before creating anything, which the suite's "
-        "no-network, no-remote-host constraints exclude; its refusals are still tested"
-    ),
-    "behavior:live.tree.remote-host": "remote discovery runs ssh, excluded by the suite's no-network constraints",
 }
 
 HEADER = (

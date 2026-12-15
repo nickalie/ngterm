@@ -14,7 +14,7 @@ import uuid
 
 import pytest
 from agterm_conformance import fake_agterm
-from agterm_conformance.loopback_ssh import LoopbackMachine, SshClient
+from agterm_conformance.loopback_ssh import LoopbackMachine, SshClient, find_openssh, new_key
 
 pytestmark = pytest.mark.skipif(sys.platform == "win32", reason="the loopback machine is POSIX only")
 
@@ -67,6 +67,18 @@ def test_the_ssh_stand_in_reads_only_its_own_config(tmp_path):
     assert client.known_hosts.read_text() == "box ssh-ed25519 AAAAhost\n"
     wrapper = (client.bin / "ssh").read_text()
     assert "/usr/bin/ssh -F " in wrapper and str(client.config) in wrapper, wrapper
+
+
+def test_new_key_makes_a_pair_no_client_key_matches(tmp_path):
+    found, reason = find_openssh()
+    if found["ssh-keygen"] is None:
+        pytest.skip(reason)
+    client = SshClient(tmp_path / "client", "/usr/bin/ssh", found["ssh-keygen"])
+    public = new_key(tmp_path / "other", "another machine")
+    assert public == (tmp_path / "other.pub").read_text().strip()
+    assert public.split()[0] == "ssh-ed25519" and public.endswith(" another machine")
+    assert (tmp_path / "other").read_text().startswith("-----BEGIN OPENSSH PRIVATE KEY-----")
+    assert public.split()[1] != client.public_key.split()[1]
 
 
 def test_stop_master_runs_ssh_o_stop_through_the_stand_in_with_the_clients_home(tmp_path):
