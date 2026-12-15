@@ -1,6 +1,6 @@
 //! The shipped text page renderer (upstream's `TextPageRenderingTests`) in a real isolated `WebKit` world, with
-//! authored scripts disabled: highlight.js, ngterm's `text-split.js`, `text-repaint.js` and `text-file-list.js`, and
-//! `text.js` over the document `ngterm_core::html::text_page::html` builds, worn with the stylesheet the app gives it
+//! authored scripts disabled: highlight.js, ngterm's `text-split.js`, `text-repaint.js`, `text-file-list.js` and
+//! `text-late-press.js`, and `text.js` over the document `ngterm_core::html::text_page::html` builds, worn with the stylesheet the app gives it
 //! (`page.css` with `text.css` and ngterm's `text-narrow.css` over it).
 
 use std::fmt::Write as _;
@@ -30,13 +30,14 @@ const PROBE: &str = "document.addEventListener('securitypolicyviolation', e => {
 });";
 
 /// The renderer the app injects for a text page (`documents::text_script`), with ngterm's `text-split.js`,
-/// `text-repaint.js` and `text-file-list.js` before `text.js`.
+/// `text-repaint.js`, `text-file-list.js` and `text-late-press.js` before `text.js`.
 fn script() -> String {
     [
         include_str!("../../../../resources/markdown/highlight-11.11.1.min.js"),
         include_str!("../../../../resources/html/text-split.js"),
         include_str!("../../../../resources/html/text-repaint.js"),
         include_str!("../../../../resources/html/text-file-list.js"),
+        include_str!("../../../../resources/html/text-late-press.js"),
         include_str!("../../../../resources/markdown/text.js"),
     ]
     .join(";\n")

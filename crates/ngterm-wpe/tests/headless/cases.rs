@@ -120,6 +120,10 @@ pub const CASES: &[(&str, Case)] = &[
         crate::text_files::narrow_file_bar,
     ),
     (
+        "text_page_press_from_before_a_field_opened_leaves_it_the_keyboard",
+        crate::text_files::late_press,
+    ),
+    (
         "a_clicked_document_loads_nothing_from_the_network_behind_its_filter",
         crate::document::silent,
     ),

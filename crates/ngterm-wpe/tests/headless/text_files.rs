@@ -5,7 +5,7 @@
 use std::time::{Duration, Instant};
 
 use ngterm_core::html::text_page::{self, PageState};
-use ngterm_wpe::{Load, MessageHandler, ViewId};
+use ngterm_wpe::{Button, Input, Key, Load, MessageHandler, Modifiers, Pointer, PointerKind, ViewId};
 
 use crate::cases::Context;
 use crate::support::{Harness, Outcome, ensure};
@@ -362,6 +362,86 @@ pub fn narrow_file_bar(h: &Harness, _: &Context) -> Outcome {
         })()",
     )?;
     ensure(wide == "true|true", || format!("1200px: {wide:?}"))?;
+    close(h, view);
+    Ok(())
+}
+
+/// Types `text` as real input on the page.
+fn type_keys(h: &Harness, view: ViewId, text: &str) {
+    for keyval in text.chars().map(u32::from) {
+        for pressed in [true, false] {
+            let key = Key {
+                keyval,
+                keycode: None,
+                modifiers: Modifiers::empty(),
+                pressed,
+            };
+            h.host.input(view, Input::Key(key));
+        }
+    }
+}
+
+fn pointer_input(h: &Harness, view: ViewId, kind: PointerKind) {
+    let pointer = Pointer {
+        kind,
+        x: 300.0,
+        y: 200.0,
+        modifiers: Modifiers::empty(),
+    };
+    h.host.input(view, Input::Pointer(pointer));
+}
+
+/// The page's next pointer move keeps it busy, so `WebKit` holds back the press that follows but not the keys.
+const SLOW_MOVE: &str = "window.addEventListener('mousemove', () => {
+  const end = performance.now() + 300;
+  while (performance.now() < end);
+}, { once: true })";
+
+/// Clicks the page's text.
+fn click(h: &Harness, view: ViewId) {
+    for kind in [
+        PointerKind::Move,
+        PointerKind::Down(Button::Primary),
+        PointerKind::Up(Button::Primary),
+    ] {
+        pointer_input(h, view, kind);
+    }
+}
+
+/// ngterm's `text-late-press.js`: a click, then the key that opens the find box or the file list, then typed text. The
+/// busy page gets the press after that key, and the field still takes all of the text. A click from after the field
+/// opened takes the keyboard from it.
+pub fn late_press(h: &Harness, _: &Context) -> Outcome {
+    const FIND: &str = "document.querySelector('.ngterm-search input')";
+    const FILES: &str = "document.querySelector('.ngterm-files-menu input')";
+    let view = four_files_view(h, 720)?;
+    h.host.set_focused(view, true);
+    run(
+        h,
+        view,
+        "window.order = []; for (const kind of ['mousedown', 'focusin']) \
+         window.addEventListener(kind, () => order.push(kind), true)",
+    )?;
+    for (key, field) in [("/", FIND), ("f", FILES)] {
+        run(h, view, "order.length = 0")?;
+        run(h, view, SLOW_MOVE)?;
+        click(h, view);
+        type_keys(h, view, &format!("{key}new"));
+        wait_for(h, view, "order.includes('mousedown')", "true")?;
+        wait_for(
+            h,
+            view,
+            &format!("{field}.value + '|' + (document.activeElement === {field})"),
+            "new|true",
+        )?;
+        let order = read(h, view, "order.join()")?;
+        ensure(order == "focusin,mousedown", || {
+            format!("{key}: the press was not late: {order}")
+        })?;
+
+        click(h, view);
+        wait_for(h, view, &format!("document.activeElement === {field}"), "false")?;
+    }
     close(h, view);
     Ok(())
 }

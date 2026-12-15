@@ -415,6 +415,8 @@ and how this build does it where the OS matters:
   and Windows, ⌘F on macOS) goes to what is on top of the focused pane: over a text page it focuses the page's own
   search field, otherwise the terminal's Find bar. The chord reaches the app while a page has the keyboard: WPE's host
   routes the keymap's chords ahead of the page's on Linux, and WebView2's view hands it to the window on Windows.
+  A click from before the search field or a diff page's file list opened can reach a busy page late. It does not take
+  the keyboard from the field (`resources/html/text-late-press.js`).
 - Diff pages (v0.41.1) step between changes (`session overlay changes --next|--prev`, tree `text.changes`) and color
   each file's code by its language over the row bands.
 - Diff page file jumps (v0.43): the bar's file button or `f` opens a filterable list of the diff's files, `session
