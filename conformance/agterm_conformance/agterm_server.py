@@ -11,12 +11,12 @@ A login gets the same HOME and state directory, with the release's `agtermctl` i
 
 from __future__ import annotations
 
+import contextlib
 import functools
 import importlib.util
 import os
 import platform
 import shutil
-import signal
 import subprocess
 import sys
 from pathlib import Path
@@ -39,7 +39,11 @@ SUITE = Path(__file__).resolve().parents[1]
 SERVER_HOST = "agterm-origin"
 CATALOG_NAME = "origin"
 CTL = "agtermctl"
-STOP_TIMEOUT = 20.0
+NGTERM_CTL = "ngtermctl"
+# what the viewer's listing appends to a login's PATH (`peer::agterm::PATH_DIRECTORIES`)
+LISTING_PATH = "/usr/local/bin"
+DAEMONS_TIMEOUT = 20.0
+KILL_TIMEOUT = 30.0
 
 
 @functools.cache
@@ -99,6 +103,9 @@ class AgtermServer:
         installed = shutil.which(CTL, path=LOGIN_PATH)
         shadow = None if installed is None else f"{installed} comes before the origin's own on a login's PATH"
         require(f"install {CTL} on the origin", shadow)
+        ngterm = shutil.which(NGTERM_CTL, path=os.pathsep.join((LOGIN_PATH, LISTING_PATH)))
+        answers = None if ngterm is None else f"a listing without a pin also asks {ngterm}: uninstall it"
+        require("run an origin that has agterm alone", answers)
 
         sshd, ssh, keygen = found["sshd"], found["ssh"], found["ssh-keygen"]
         assert sshd and ssh and keygen
@@ -129,21 +136,16 @@ class AgtermServer:
 
     def stop_server(self) -> None:
         """Ends the server as a service manager does, and leaves its sessions' zmx daemons running."""
+        from agterm_conformance.impls import base
+
         assert self.instance is not None
-        process = self.instance.process
-        if process.poll() is None:
-            process.send_signal(signal.SIGTERM)
-        try:
-            clock.wait_process(process, STOP_TIMEOUT)
-        except subprocess.TimeoutExpired:
-            process.kill()
-            clock.wait_process(process, STOP_TIMEOUT)
-            raise AssertionError(f"agterm-server outlived SIGTERM:\n{self.instance.log_tail()}") from None
+        if base._terminate(self.instance.process):
+            raise AssertionError(f"agterm-server outlived SIGTERM:\n{self.instance.log_tail()}")
 
     def start_server(self) -> None:
         """Starts the server again on the state it left."""
         assert self.instance is not None and self.instance.process.poll() is not None, "the server still runs"
-        self.instance.process = self._spawn(self.instance.env, self.instance.state_dir, self.instance.log)
+        self.instance.process = self._spawn(self.instance.env, self.instance.log)
         self._wait_serving()
 
     def stop(self) -> None:
@@ -165,32 +167,44 @@ class AgtermServer:
 
     def daemons(self) -> list[str]:
         """The zmx daemons of the server's namespace, by the sockets they listen on."""
+        return [path.name for path in self._daemon_sockets()]
+
+    def _daemon_sockets(self) -> list[Path]:
         assert self.instance is not None
         directories = Path(self.instance.env["XDG_RUNTIME_DIR"]).glob("agterm-zmx-*")
-        return sorted(path.name for directory in directories for path in directory.iterdir() if path.is_socket())
+        return sorted(path for directory in directories for path in directory.iterdir() if path.is_socket())
+
+    def _no_daemons(self) -> bool:
+        left = self.daemons()
+        assert not left, f"zmx daemons outlived the agterm-server origin: {left}"
+        return True
 
     def _end(self, instance: Instance) -> None:
+        """Closes the sessions and requires that no daemon outlives them. Whatever fails, the server, the daemons and
+        the root then go."""
+        from agterm_conformance.impls import base
         from agterm_conformance.match import assert_ok, session_ids
 
         try:
             if instance.process.poll() is None:
                 for session in session_ids(assert_ok(instance.request("tree"))):
                     instance.request("session.close", session)
-                wait_until(lambda: not self.daemons(), timeout=STOP_TIMEOUT)
+                wait_until(self._no_daemons, timeout=DAEMONS_TIMEOUT)
             self.stop_server()
-            assert not self.daemons(), f"zmx daemons outlived the agterm-server origin: {self.daemons()}"
+            self._no_daemons()
         finally:
+            base._terminate(instance.process)
             self._kill_daemons(instance)
-            if instance.process.poll() is None:
-                instance.process.kill()
-                clock.wait_process(instance.process, STOP_TIMEOUT)
+            base.keep_logs(instance)
             shutil.rmtree(instance.root, ignore_errors=True)
 
     def _kill_daemons(self, instance: Instance) -> None:
-        for directory in Path(instance.env["XDG_RUNTIME_DIR"]).glob("agterm-zmx-*"):
-            env = {**instance.env, "ZMX_DIR": os.fspath(directory)}
-            for name in [path.name for path in directory.iterdir() if path.is_socket()]:
-                clock.run([self.release.zmx, "kill", name, "--force"], 30, env=env, capture_output=True)
+        for socket in self._daemon_sockets():
+            env = {**instance.env, "ZMX_DIR": os.fspath(socket.parent)}
+            command = [self.release.zmx, "kill", socket.name, "--force"]
+            # a stop that still finds a daemon here has already failed
+            with contextlib.suppress(subprocess.TimeoutExpired):
+                clock.run(command, KILL_TIMEOUT, env=env, capture_output=True)
 
     def _new_instance(self) -> Instance:
         """The server started on a fresh root. `/tmp` keeps it short: zmx puts a 39-character name after its socket
@@ -214,7 +228,7 @@ class AgtermServer:
                 "AGTERM_STATE_DIR": os.fspath(state),
             }
             log = root / "server.log"
-            process = self._spawn(env, state, log)
+            process = self._spawn(env, log)
         except BaseException:
             shutil.rmtree(root, ignore_errors=True)
             raise
@@ -231,17 +245,11 @@ class AgtermServer:
             vocabulary=UPSTREAM,
         )
 
-    def _spawn(self, env: dict[str, str], state: Path, log: Path) -> subprocess.Popen[bytes]:
-        with open(log, "ab") as sink:
-            return subprocess.Popen(
-                [self.release.server, "--state-dir", os.fspath(state), "--name", CATALOG_NAME],
-                env=env,
-                cwd=env["HOME"],
-                stdin=subprocess.DEVNULL,
-                stdout=sink,
-                stderr=subprocess.STDOUT,
-                start_new_session=True,
-            )
+    def _spawn(self, env: dict[str, str], log: Path) -> subprocess.Popen[bytes]:
+        from agterm_conformance.impls import base
+
+        command = [os.fspath(self.release.server), "--state-dir", env["AGTERM_STATE_DIR"], "--name", CATALOG_NAME]
+        return base._spawn(command, env, log, "ab")
 
     def _wait_serving(self) -> None:
         from agterm_conformance.impls import base

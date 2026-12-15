@@ -9,13 +9,14 @@ presenter role another viewer holds).
 
 The typed lines are shell-neutral, as the server's panes run the account's login shell."""
 
+import shlex
 from http.server import BaseHTTPRequestHandler
 from urllib.parse import urlsplit
 
 import pytest
 from agterm_conformance.agterm_server import AgtermServer
 from agterm_conformance.loopback import serve
-from agterm_conformance.match import assert_error, assert_ok, find_session, session_ids, sessions
+from agterm_conformance.match import assert_ok, find_session, session_ids, sessions
 from agterm_conformance.plugin import Cli, Ctl, launch_options
 from agterm_conformance.remote_origin import SSH_BOUND_REPLY, ssh_bound_request
 from agterm_conformance.wait import wait_until
@@ -87,13 +88,13 @@ def _left(tree, local):
     return next(surface for surface in find_session(tree, local)["surfaces"] if surface["kind"] == "left")
 
 
-def _wait_lead(viewer, local, role="leader"):
+def _wait_lead(viewer, local):
     def leads(tree):
         left = _left(tree, local)
-        assert left.get("lead") == role and "reconnect" not in left, left
+        assert left.get("lead") == "leader" and "reconnect" not in left, left
         return True
 
-    leads.__qualname__ = f"the pane of {local} reads {role}"
+    leads.__qualname__ = f"the pane of {local} reads leader"
     viewer.wait_tree(leads, timeout=OVER_SSH)
 
 
@@ -298,18 +299,14 @@ def test_a_program_overlay_opened_on_the_server_runs_there_and_shows_here(server
     local = _attach(viewer, pinned, sid)
     _wait_presenter(viewer, local)
     ran = server.instance.home / "overlay-ran"
-    command = f"printf 'overlay-%s\\n' shown; printf %s \"$AGTERM_SESSION_ID\" > '{ran}'; read -r answer"
-    assert_ok(origin.request("session.overlay.open", sid, command=f"/bin/sh -c {_quoted(command)}"))
+    command = f"printf %s \"$AGTERM_SESSION_ID\" > '{ran}'; printf 'overlay-%s\\n' shown; read -r answer"
+    assert_ok(origin.request("session.overlay.open", sid, command=f"/bin/sh -c {shlex.quote(command)}"))
     viewer.wait_response(
         "session.overlay.text", local, lambda reply: "overlay-shown" in assert_ok(reply)["text"], timeout=OVER_SSH
     )
     assert ran.read_text() == sid, "the program ran on the server, in its session"
     assert_ok(origin.request("session.overlay.close", sid))
     viewer.wait_tree(lambda tree: not find_session(tree, local).get("overlay"), timeout=OVER_SSH)
-
-
-def _quoted(text):
-    return "'" + text.replace("'", "'\\''") + "'"
 
 
 PAGE_TITLE = "Server Board"
