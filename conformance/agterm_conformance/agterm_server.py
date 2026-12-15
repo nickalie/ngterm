@@ -32,7 +32,6 @@ from agterm_conformance.remote_origin import SeveringProxy, require
 from agterm_conformance.wait import wait_until
 
 if TYPE_CHECKING:
-    from collections.abc import Callable, Iterable
     from types import ModuleType
 
     from agterm_conformance.impls.base import Instance
@@ -41,10 +40,8 @@ SUITE = Path(__file__).resolve().parents[1]
 SERVER_HOST = "agterm-origin"
 CATALOG_NAME = "origin"
 CTL = "agtermctl"
-NGTERM_CTL = "ngtermctl"
-# what the viewer's listing appends to a login's PATH (`peer::agterm::PATH_DIRECTORIES`)
-LISTING_PATH = "/usr/local/bin:/opt/homebrew/bin"
-DAEMONS_TIMEOUT = 20.0
+# a login's PATH with what the viewer appends to it (`peer::agterm::PATH_DIRECTORIES`)
+SEARCHED_PATH = f"{LOGIN_PATH}:/usr/local/bin:/opt/homebrew/bin"
 KILL_TIMEOUT = 10.0
 
 
@@ -77,19 +74,18 @@ def cached_release(cache: Path | None = None) -> tuple[Any, str | None]:
     return found, None
 
 
-def _run_all(steps: Iterable[Callable[[], object]]) -> None:
-    """Runs every step, whatever an earlier one raised, then raises the first failure with the later ones as notes."""
-    failed: BaseException | None = None
-    for step in steps:
-        try:
-            step()
-        except BaseException as error:
-            if failed is None:
-                failed = error
-            else:
-                failed.add_note(f"then the stop also failed: {type(error).__name__}: {error}")
-    if failed is not None:
-        raise failed
+def _kill_processes(runtime: Path) -> bool:
+    """SIGKILL, by pid, to every process of the origin: the server, its zmx daemons and their shells all carry its
+    private runtime directory."""
+    from agterm_conformance.impls import base
+
+    marker = f"XDG_RUNTIME_DIR={runtime}"
+    left = {pid: command for pid, _, command, words in base.processes() if marker in words}
+    for pid in left:
+        with contextlib.suppress(ProcessLookupError):
+            os.kill(pid, signal.SIGKILL)
+    assert not left, f"processes of the agterm-server origin outlived SIGKILL: {left}"
+    return True
 
 
 class AgtermServer:
@@ -104,6 +100,7 @@ class AgtermServer:
         self.client: SshClient | None = None
         self.machine: LoopbackMachine | None = None
         self.proxy: SeveringProxy | None = None
+        self._undo = contextlib.ExitStack()
 
     @property
     def viewer_path(self) -> list[Path]:
@@ -117,12 +114,10 @@ class AgtermServer:
         require("start the agterm-server origin's sshd", reason)
         self.release, reason = cached_release()
         require("run upstream's agterm-server", reason)
-        installed = shutil.which(CTL, path=LOGIN_PATH)
-        shadow = None if installed is None else f"{installed} comes before the origin's own on a login's PATH"
-        require(f"install {CTL} on the origin", shadow)
-        ngterm = shutil.which(NGTERM_CTL, path=os.pathsep.join((LOGIN_PATH, LISTING_PATH)))
-        answers = None if ngterm is None else f"a listing without a pin also asks {ngterm}: uninstall it"
-        require("run an origin that has agterm alone", answers)
+        for name in (CTL, "ngtermctl"):
+            installed = shutil.which(name, path=SEARCHED_PATH)
+            reason = None if installed is None else f"a login also finds {installed}: uninstall it"
+            require("run an origin whose only app is its own agterm", reason)
 
         sshd, ssh, keygen = found["sshd"], found["ssh"], found["ssh-keygen"]
         assert sshd and ssh and keygen
@@ -135,8 +130,10 @@ class AgtermServer:
             self.ssh_root, self.host, self.client.public_key, env=login, home=self.instance.home
         )
         (self.machine.bin / CTL).symlink_to(self.release.ctl)
+        self._undo.callback(self.machine.stop)
         self.machine.start(sshd, keygen)
         self.proxy = SeveringProxy(self.machine.port)
+        self._undo.callback(self.proxy.stop)
         self.client.add(self.machine, port=self.proxy.port)
         self.client.warm(self.machine)
         return self
@@ -166,58 +163,9 @@ class AgtermServer:
         self._wait_serving()
 
     def stop(self) -> None:
-        """The proxy and the sshd first, so no login arrives meanwhile, then the sessions, the server, what either left
-        running, and the root."""
-        from agterm_conformance.impls import base
-
-        steps: list[Callable[[], object]] = [part.stop for part in (self.proxy, self.machine) if part is not None]
-        if (instance := self.instance) is not None:
-            steps += [
-                self._close_sessions,
-                self.stop_server,
-                lambda: wait_until(self._kill_processes, timeout=KILL_TIMEOUT),
-                lambda: base.keep_logs(instance),
-                lambda: shutil.rmtree(instance.root, ignore_errors=True),
-            ]
-        try:
-            _run_all(steps)
-        finally:
-            self.proxy = self.machine = self.instance = None
-
-    def daemons(self) -> list[str]:
-        """The zmx daemons of the server's namespace, by the sockets they listen on."""
-        assert self.instance is not None
-        sockets = Path(self.instance.env["XDG_RUNTIME_DIR"]).glob("agterm-zmx-*/*")
-        return sorted(path.name for path in sockets if path.is_socket())
-
-    def _no_daemons(self) -> bool:
-        left = self.daemons()
-        assert not left, f"zmx daemons outlived the agterm-server origin: {left}"
-        return True
-
-    def _close_sessions(self) -> None:
-        """Closes the sessions and requires that no daemon outlives them."""
-        from agterm_conformance.match import assert_ok, session_ids
-
-        assert self.instance is not None
-        if self.instance.process.poll() is None:
-            for session in session_ids(assert_ok(self.instance.request("tree"))):
-                self.instance.request("session.close", session)
-        wait_until(self._no_daemons, timeout=DAEMONS_TIMEOUT)
-
-    def _kill_processes(self) -> bool:
-        """SIGKILL, by pid, to all that runs in the origin's runtime directory. `zmx kill` can exit zero with its
-        daemon still running."""
-        from agterm_conformance.impls import base
-
-        assert self.instance is not None
-        marker = f"XDG_RUNTIME_DIR={self.instance.env['XDG_RUNTIME_DIR']}"
-        left = {pid: command for pid, _, command, words in base.processes() if marker in words}
-        for pid in left:
-            with contextlib.suppress(ProcessLookupError):
-                os.kill(pid, signal.SIGKILL)
-        assert not left, f"processes of the agterm-server origin outlived SIGKILL: {left}"
-        return True
+        """Undoes what started, the last first, so no login arrives while the server ends. Every step runs, whatever
+        an earlier one raised."""
+        self._undo.close()
 
     def _new_instance(self) -> Instance:
         """The server started on a fresh root. `/tmp` keeps it short: zmx puts a 39-character name after its socket
@@ -226,26 +174,24 @@ class AgtermServer:
         from agterm_conformance.impls.swift_macos import UPSTREAM
 
         root = base.make_root()
-        try:
-            home, state, runtime = root / "home", root / "state", root / "run"
-            for directory in (home, state, runtime):
-                directory.mkdir(mode=0o700)
-            (home / ".profile").write_text(base.SHELL_PROFILE)
-            account = {name: os.environ[name] for name in ("USER", "LOGNAME") if name in os.environ}
-            env = {
-                **account,
-                "HOME": os.fspath(home),
-                "PATH": base.MINIMAL_PATH,
-                "LANG": "C.UTF-8",
-                "XDG_RUNTIME_DIR": os.fspath(runtime),
-                "AGTERM_STATE_DIR": os.fspath(state),
-            }
-            log = root / "server.log"
-            process = self._spawn(env, log)
-        except BaseException:
-            shutil.rmtree(root, ignore_errors=True)
-            raise
-        return base.Instance(
+        self._undo.callback(shutil.rmtree, root, ignore_errors=True)
+        home, state, runtime = root / "home", root / "state", root / "run"
+        for directory in (home, state, runtime):
+            directory.mkdir(mode=0o700)
+        self._undo.callback(wait_until, lambda: _kill_processes(runtime), KILL_TIMEOUT)
+        (home / ".profile").write_text(base.SHELL_PROFILE)
+        account = {name: os.environ[name] for name in ("USER", "LOGNAME") if name in os.environ}
+        env = {
+            **account,
+            "HOME": os.fspath(home),
+            "PATH": base.MINIMAL_PATH,
+            "LANG": "C.UTF-8",
+            "XDG_RUNTIME_DIR": os.fspath(runtime),
+            "AGTERM_STATE_DIR": os.fspath(state),
+        }
+        log = root / "server.log"
+        process = self._spawn(env, log)
+        instance = base.Instance(
             process=process,
             root=root,
             state_dir=state,
@@ -257,6 +203,9 @@ class AgtermServer:
             live_dir=os.fspath(runtime),
             vocabulary=UPSTREAM,
         )
+        self._undo.callback(base.keep_logs, instance)
+        self._undo.callback(self.stop_server)
+        return instance
 
     def _spawn(self, env: dict[str, str], log: Path) -> subprocess.Popen[bytes]:
         from agterm_conformance.impls import base
