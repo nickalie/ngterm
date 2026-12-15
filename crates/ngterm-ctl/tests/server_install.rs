@@ -6,7 +6,6 @@
 
 use std::fs;
 use std::io::Write as _;
-use std::os::unix::fs::PermissionsExt as _;
 use std::path::{Path, PathBuf};
 use std::process::{Child, Command, Output, Stdio};
 use std::time::{Duration, Instant};
@@ -18,9 +17,7 @@ type TestResult<T = ()> = Result<T, Box<dyn std::error::Error>>;
 const HOST_SCRIPT: &str = include_str!("../../../scripts/server-host-install.sh");
 
 fn executable(path: &Path, text: &str) -> TestResult {
-    fs::write(path, text)?;
-    fs::set_permissions(path, fs::Permissions::from_mode(0o755))?;
-    Ok(())
+    Ok(ngterm_host::fakes::write_executable(path, text)?)
 }
 
 fn wait(mut child: Child, limit: Duration) -> TestResult<Option<Output>> {
@@ -47,7 +44,7 @@ fn the_probe_can_read_the_terminal_it_runs_in() -> TestResult {
     fs::write(install.join("share/ngterm/app-BUILD"), "1.2.3\nabc\n")?;
     fs::write(install.join("share/ngterm/update-format"), "linux-archive\n")?;
     let client = install.join("bin/ngtermctl");
-    fs::copy(env!("CARGO_BIN_EXE_ngtermctl"), &client)?;
+    ngterm_host::fakes::copy_executable(Path::new(env!("CARGO_BIN_EXE_ngtermctl")), &client)?;
     let bin = root.path().join("fakebin");
     fs::create_dir(&bin)?;
     let answer = root.path().join("tty.answer");

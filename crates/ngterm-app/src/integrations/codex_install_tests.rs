@@ -315,7 +315,7 @@ fn the_process_installer_uses_private_home_and_bundle_paths() {
         let bin = stage.join("bin");
         fs::create_dir_all(&bin).unwrap();
         let program = bin.join(exe.file_name().unwrap());
-        fs::copy(&exe, &program).unwrap();
+        ngterm_host::fakes::copy_executable(&exe, &program).unwrap();
         if case == "staged" {
             for resource in ["agent-status", "skills/ngterm"] {
                 fs::create_dir_all(stage.join("share/ngterm").join(resource)).unwrap();

@@ -5722,6 +5722,7 @@ dependencies = [
  "httpdate",
  "libc",
  "minisign-verify",
+ "ngterm-host",
  "semver",
  "serde",
  "serde_json",

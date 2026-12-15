@@ -1029,7 +1029,7 @@ fn detect_finds_the_bundle_this_executable_runs_in_and_refuses_a_bare_binary() {
     let root = fixture.path().join(fakes::ROOT);
     tree(&root, "0.1.0");
     let executable = fakes::executable(&root);
-    fs::copy(std::env::current_exe().unwrap(), &executable).unwrap();
+    ngterm_host::fakes::copy_executable(&std::env::current_exe().unwrap(), &executable).unwrap();
     let result = std::process::Command::new(&executable)
         .args([
             "--exact",
