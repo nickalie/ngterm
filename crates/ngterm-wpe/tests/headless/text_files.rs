@@ -403,11 +403,42 @@ fn point(h: &Harness, view: ViewId, selector: &str, share: f64) -> Result<(f64, 
     serde_json::from_str(&place).map_err(|error| error.to_string())
 }
 
+/// A click at the point that the page gets only after it handled a slow pointer move.
+fn slow_click(h: &Harness, view: ViewId, (x, y): (f64, f64)) -> Outcome {
+    run(h, view, &format!("order.length = 0; {SLOW_MOVE}"))?;
+    h.click(view, x, y);
+    Ok(())
+}
+
+/// A click at `spot`, then `key` or the app's call, which opens `field` before the page gets the press, then `text`.
+fn late_round(h: &Harness, view: ViewId, spot: (f64, f64), key: Option<&str>, field: &str, text: &str) -> Outcome {
+    slow_click(h, view, spot)?;
+    match key {
+        Some(key) => type_keys(h, view, key),
+        None => run(h, view, "order.push('call'); ngtermTextFocusSearch()")?,
+    }
+    let (early, rest) = text.split_at(1);
+    type_keys(h, view, early);
+    wait_for(h, view, "order.includes('mouseup')", "true")?;
+    type_keys(h, view, rest);
+    wait_for(
+        h,
+        view,
+        &format!("{field}.value + '|' + (document.activeElement === {field})"),
+        &format!("{text}|true"),
+    )
+    .and_then(|()| {
+        let first = read(h, view, "order[0]")?;
+        ensure(first != "mousedown", || "the press was not late".to_owned())
+    })
+    .map_err(|error| format!("a click at {spot:?}, then {key:?}: {error}"))
+}
+
 /// ngterm's `text-late-press.js`: a click, then the key or the app's call that opens the find box or the file list,
 /// then typed text. The busy page gets the press after the field opened, and the field still takes all of the text in
 /// order, also when the click was on the field or on a control of the two fields. Other controls still act on the late
-/// click, and the × button on a scripted one. A click from after the field opened takes the keyboard from it, also when
-/// a key in the field comes before the press.
+/// click, and the × button on a scripted one. The same click from after the field opened acts as usual, also when a key
+/// in the field comes before the press.
 pub fn late_press(h: &Harness, _: &Context) -> Outcome {
     const FIND: &str = "document.querySelector('.ngterm-search input')";
     const FILES: &str = "document.querySelector('.ngterm-files-menu input')";
@@ -431,54 +462,32 @@ pub fn late_press(h: &Harness, _: &Context) -> Outcome {
     let field_start = point(h, view, ".ngterm-search input", 0.05)?;
     let wrap = point(h, view, ".ngterm-wrap", 0.5)?;
 
-    let slow_click = |(x, y): (f64, f64)| {
-        run(h, view, &format!("order.length = 0; {SLOW_MOVE}"))?;
-        h.click(view, x, y);
-        Ok::<(), String>(())
-    };
-    let late_round = |spot: (f64, f64), key: Option<&str>, field: &str, text: &str| {
-        slow_click(spot)?;
-        match key {
-            Some(key) => type_keys(h, view, key),
-            None => run(h, view, "order.push('call'); ngtermTextFocusSearch()")?,
-        }
-        let (early, rest) = text.split_at(1);
-        type_keys(h, view, early);
-        wait_for(h, view, "order.includes('mouseup')", "true")?;
-        type_keys(h, view, rest);
-        wait_for(
-            h,
-            view,
-            &format!("{field}.value + '|' + (document.activeElement === {field})"),
-            &format!("{text}|true"),
-        )
-        .and_then(|()| {
-            let first = read(h, view, "order[0]")?;
-            ensure(first != "mousedown", || "the press was not late".to_owned())
-        })
-        .map_err(|error| format!("a click at {spot:?}, then {key:?}: {error}"))
-    };
-    for (spot, key, field, text) in [
-        (TEXT, Some("/"), FIND, "new"),
-        (TEXT, Some("f"), FILES, "go"),
-        (row, Some("f"), FILES, "go"),
-        (file_button, Some("f"), FILES, "go"),
-        (close_search, Some("/"), FIND, "old"),
-        (TEXT, None, FIND, "new"),
-        (field_start, None, FIND, "old"),
+    let left_field = "document.activeElement.localName !== 'input'";
+    let list_closed = "document.querySelector('.ngterm-files-menu').hidden";
+    let file_picked = format!("{list_closed} && ({FILE_BUTTON}) === 'b.go 2/4'");
+    let search_cleared = format!("{FIND}.value === ''");
+    let caret_moved = format!("document.activeElement === {FIND} && {FIND}.selectionStart < 2");
+    for (spot, key, field, text, acted) in [
+        (TEXT, Some("/"), FIND, "new", left_field),
+        (TEXT, Some("f"), FILES, ".g", left_field),
+        (row, Some("f"), FILES, ".g", &file_picked),
+        (file_button, Some("f"), FILES, ".g", list_closed),
+        (close_search, Some("/"), FIND, "old", &search_cleared),
+        (TEXT, None, FIND, "new", left_field),
+        (field_start, None, FIND, "old", &caret_moved),
     ] {
-        late_round(spot, key, field, text)?;
-        slow_click(TEXT)?;
-        type_keys(h, view, "x");
+        late_round(h, view, spot, key, field, text)?;
+        slow_click(h, view, spot)?;
+        type_keys(h, view, "o");
         wait_for(h, view, "order.includes('mouseup')", "true")?;
-        wait_for(h, view, &format!("document.activeElement === {field}"), "false")?;
+        wait_for(h, view, acted, "true").map_err(|error| format!("a prompt click at {spot:?}: {error}"))?;
         let first = read(h, view, "order[0]")?;
         ensure(first == "keydown", || {
             "the key did not come before the press".to_owned()
         })?;
     }
-    late_round(TEXT, Some("/"), FIND, "new")?;
-    late_round(TEXT, None, FIND, "old")?;
+    // the find box is still open
+    late_round(h, view, TEXT, None, FIND, "new")?;
     run(
         h,
         view,
@@ -487,7 +496,7 @@ pub fn late_press(h: &Harness, _: &Context) -> Outcome {
     wait_for(h, view, &format!("{FIND}.value"), "")?;
     let wrapped = "document.body.classList.contains('ngterm-wrapped')";
     let before = read(h, view, wrapped)?;
-    late_round(wrap, Some("/"), FIND, "new")?;
+    late_round(h, view, wrap, Some("/"), FIND, "new")?;
     wait_for(h, view, &format!("{wrapped} !== {before}"), "true")?;
     close(h, view);
     Ok(())
