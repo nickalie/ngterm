@@ -20,9 +20,8 @@
 #        scripts/gen-wpe-bindings.sh --check  regenerate into a scratch copy and fail on any difference
 #        scripts/gen-wpe-bindings.sh --print-key  print the key of the inputs and of gir, for CI's cache of both
 #
-# The inputs stay in ${NGTERM_VENDOR:-~/.cache/ngterm/vendor}/wpe-bindings-inputs/. A run compares each file that
-# it reads there with its pinned sha256. If the gir or WPE prefix is complete for its pins, the run does not read its
-# archive. A run whose pins did not change uses no host.
+# The downloads stay in ${NGTERM_VENDOR:-~/.cache/ngterm/vendor}/wpe-bindings-inputs/, so a later run at the same pins
+# uses no host (pinned_file in lib/pinned-fetch.sh).
 set -euo pipefail
 
 # shellcheck source=lib/native.sh
@@ -62,7 +61,7 @@ build_gir() {
   if ! gir_prefix_is_complete "$prefix"; then
     mkdir -p "$build/src" "$stage/bin" "$stage/share/ngterm"
     echo "building gir ${GIR_REV:0:12}..." >&2
-    source="$(pinned_file "$INPUTS" "$GIR_REPO/archive/$GIR_REV.tar.gz" "$GIR_SHA256")"
+    source="$(pinned_file "$INPUTS" "$WORK" "$GIR_REPO/archive/$GIR_REV.tar.gz" "$GIR_SHA256")"
     tar -xzf "$source" -C "$build/src" --strip-components=1
     for patch in "$NATIVE_ROOT"/build/patches/gir/*.patch; do
       patch -d "$build/src" -p1 --batch --forward --fuzz=0 --no-backup-if-mismatch --quiet <"$patch"
@@ -89,17 +88,17 @@ GIR_DIRS=("gir-files-${GIR_FILES_REV:0:12}" soup3-rs "wpewebkit-$WPE_VERSION")
 stage_girs() {
   local dir="$1" files="${GIR_DIRS[0]}" soup="${GIR_DIRS[1]}" wpe="${GIR_DIRS[2]}" wpe_girs name input
   mkdir -p "$dir/$files" "$dir/$soup" "$dir/$wpe"
-  input="$(pinned_file "$INPUTS" "$GIR_FILES_REPO/archive/$GIR_FILES_REV.tar.gz" "$GIR_FILES_SHA256")"
+  input="$(pinned_file "$INPUTS" "$WORK" "$GIR_FILES_REPO/archive/$GIR_FILES_REV.tar.gz" "$GIR_FILES_SHA256")"
   tar -xzf "$input" -C "$dir/$files" --strip-components=1 --wildcards '*/GLib-2.0.gir' \
     '*/GObject-2.0.gir' '*/Gio-2.0.gir' '*/GioUnix-2.0.gir' '*/GLibUnix-2.0.gir' '*/GModule-2.0.gir'
-  input="$(pinned_file "$INPUTS" "$GIR_SOUP_URL" "$GIR_SOUP_SHA256")"
+  input="$(pinned_file "$INPUTS" "$WORK" "$GIR_SOUP_URL" "$GIR_SOUP_SHA256")"
   cp "$input" "$dir/$soup/Soup-3.0.gir"
   wpe_girs="$(wpe_prefix)/share/gir-1.0"
   if ! wpe_prefix_is_complete "$(wpe_prefix)"; then
     # only the .gir files of the verified package: none of fetch-wpe.sh's checks that the engine loads on this host
     command -v zstd >/dev/null || die "zstd is required to read the WPE WebKit package"
     # the wpe CI job installs this same package, so pacman's cache has it
-    input="$(pinned_file "$INPUTS" "$WPE_ARCH_PACKAGE_URL" "$WPE_ARCH_PACKAGE_SHA256" \
+    input="$(pinned_file "$INPUTS" "$WORK" "$WPE_ARCH_PACKAGE_URL" "$WPE_ARCH_PACKAGE_SHA256" \
       "/var/cache/pacman/pkg/${WPE_ARCH_PACKAGE_URL##*/}")"
     mkdir "$WORK/wpe-pkg"
     tar --zstd -xf "$input" -C "$WORK/wpe-pkg" usr/share/gir-1.0

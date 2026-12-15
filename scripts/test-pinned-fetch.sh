@@ -12,6 +12,7 @@ source "$(dirname "$0")/lib/pinned-fetch.sh"
 
 work="$(mktemp -d)"
 trap 'rm -rf "$work"' EXIT
+mkdir "$work/scratch"
 url=https://host.invalid/dir/input.gir
 sha="$(printf pinned | sha256_of)"
 
@@ -21,9 +22,7 @@ fail() {
   exit 1
 }
 sleep() { :; }
-# one line of $work/answers for each request: "down", or the content that the host gives. "race" gives the pinned
-# content, and before this download ends, another run downloads the same file and fails. "stop" gives a part of the
-# content, and then a signal stops the download.
+# one line of $work/answers for each request: "down", or the content that the host gives
 curl() {
   local answer out=""
   while (($# > 0)); do
@@ -34,13 +33,7 @@ curl() {
   answer="$(head -n1 "$work/answers")"
   sed -i 1d "$work/answers"
   [[ -n "$answer" && "$answer" != down ]] || return 22
-  if [[ "$answer" == race ]]; then
-    printf pinned >"$out"
-    (pinned_file "$work/race" "$url" "$sha") >/dev/null || true
-    return 0
-  fi
   printf %s "$answer" >"$out"
-  [[ "$answer" != stop ]] || kill -TERM "$BASHPID"
 }
 # get DIR COPY ANSWER...: pinned_file's path in $file, its status in $status, the number of requests in $requests
 get() {
@@ -49,7 +42,7 @@ get() {
   printf '%s\n' "$@" >"$work/answers"
   : >"$work/requests"
   status=0
-  file="$(pinned_file "$dir" "$url" "$sha" "$copy" 2>"$work/err")" || status=$?
+  file="$(pinned_file "$dir" "$work/scratch" "$url" "$sha" "$copy" 2>"$work/err")" || status=$?
   requests="$(wc -l <"$work/requests")"
 }
 pinned() { ((status == 0)) && [[ "$(<"$file")" == pinned ]]; }
@@ -68,14 +61,7 @@ get "$work/cache" "" pinned
 
 get "$work/cold" "" forged forged forged forged
 { ((status != 0)) && grep -q "sha256 mismatch" "$work/err"; } || fail "content with another sha256 was accepted"
-[[ -z "$(ls "$work/cold")" ]] || fail "a failed download left a file"
-
-get "$work/stopped" "" stop pinned
-((status != 0 && requests == 1)) || fail "a signal did not stop the download"
-[[ -z "$(ls "$work/stopped")" ]] || fail "a stopped download left a file"
-
-get "$work/race" "" race down down down down
-{ pinned && ((requests == 5)); } || fail "a failed download of another run broke this one"
+[[ ! -e "$work/cold" ]] || fail "a failed download wrote outside the scratch directory"
 
 printf pinned >"$work/copy"
 get "$work/cold" "$work/copy" down

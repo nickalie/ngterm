@@ -273,9 +273,8 @@ jobs:
         run: rustup toolchain install
       # No cargo cache: the repository's 10 GB hold the caches that save the most time, and this job's is not one of
       # them (docs/development.md, CI caches).
-      # The libghostty-vt source with its Zig packages and complete library installs, the fonts and lavapipe: this
-      # container's one vendor cache, which the other jobs in it read. Keyed like the prefixes and by what the library's
-      # build passes zig. Without gir and the inputs of the WPE bindings, which have a cache of their own below.
+      # This container's one vendor cache, which the other jobs in it read. Keyed like the prefixes and by what the
+      # library's build passes zig. The bindings' cache below owns the two paths of the WPE bindings.
       - uses: actions/cache@v6
         if: github.ref == 'refs/heads/main'
         with: &vendor-arch

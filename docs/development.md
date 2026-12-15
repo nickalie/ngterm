@@ -2159,11 +2159,9 @@ Archive snapshot. Its key is the snapshot, the image's packages and the package 
 archive while they do not change. A miss downloads from the archive, then from its official mirror. A branch run also
 saves the entry, but only on a miss: it reads main's entry first, so it saves only when main has none for its key.
 
-The cache of the WPE bindings' inputs holds the `gir` binary and the pinned files that `scripts/gen-wpe-bindings.sh`
-reads. Its key is only the `GIR_*` and `WPE_ARCH_PACKAGE_*` pins, the `gir` patches and the host architecture. While
-they do not change, the bindings check uses no host. The WPE WebKit package comes from pacman's cache, which the job
-already has. The script compares each file that it reads with its pinned sha256. If a file does not match, the script
-downloads it again. If the `gir` prefix is complete for its pins, the script does not read the source archive of `gir`.
+The cache of the WPE bindings' inputs holds what `scripts/gen-wpe-bindings.sh` keeps in the vendor root. Its key is the
+script's `--print-key`, which a change of other pins does not move. While the key does not change, the bindings check
+uses no host.
 
 A workflow step installs Ubuntu packages with `scripts/apt-install.sh`, not with `apt-get`. The script reads only
 Ubuntu's own repositories, tries again after a failure, and does nothing for a package that the image has. Thus an
