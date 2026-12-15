@@ -509,7 +509,9 @@ fn a_handoff_to_another_staged_build_keeps_every_session_and_an_attached_termina
         session_after_command(&namespace, "detached", true, "detached-before"),
     ];
 
-    assert_eq!(stage(staged.path(), "many-b")?, namespace.executable);
+    // a root of its own: Windows cannot replace the executable the attached client still runs
+    let update = tempfile::tempdir()?;
+    namespace.executable = stage(update.path(), "many-b")?;
     let mut again = namespace.attach(&["detached"], &[], &Answers::basic())?;
     again.expect("got:detached-before");
     let new = running_server(&namespace)?;
