@@ -6,11 +6,11 @@ no skipped versions. The `ngterm://` scheme is registered on each OS, a paste or
 Windows form (with each Windows shell's `start` and `%AGT_PATH%` spelling), and an `open` rule runs under
 `cmd.exe /D /S /C` on Windows. ngterm takes Ctrl-V in a remote pane and pastes this machine's clipboard, so Claude
 Code gets the image. ngterm runs on three OSes and logs through `tracing` to `ngterm.log`, not to the unified log; a
-desktop, not only a Mac, shows server rows and their mail. An
-attached row's own tint does not survive a relaunch. The frontmatter description stays within 1024
-characters. Applied after 0031-remote-ended-panel.patch.
+desktop, not only a Mac, shows server rows and their mail. A relaunch
+attaches again only the terminal rows that their machine's `live tree` lists, without their own tint. The
+frontmatter description stays within 1024 characters. Applied after 0031-remote-ended-panel.patch.
 diff --git a/SKILL.md b/SKILL.md
-index fca78ab..48a3500 100644
+index fca78ab..50a2c14 100644
 --- a/SKILL.md
 +++ b/SKILL.md
 @@ -1,16 +1,15 @@
@@ -60,6 +60,15 @@ index fca78ab..48a3500 100644
  `installed:` line when the installed version or recorded commit differs from the running app. When switching
  from Fresh shells or Re-run commands to Live sessions, the current shells end at the first clean quit. The
  first Live launch starts captured foreground commands again where possible; shell state is lost.
+@@ -298,7 +296,7 @@ entries in `surfaces` report their own Boolean, while scratch and overlays omit
+ `liveHostStale` and `splitLiveHostStale` (true for a pane whose session host is from an earlier ngterm
+ build or login, which `live reset` moves to the current one; omitted otherwise),
+ `remoteHost` (the machine an attached session came from, the read side of `live attach`; omitted for a local
+-session; after a relaunch the row comes back under a new id once that machine answers, and a remote window rebuilds its rows),
++session; after a relaunch a terminal row comes back under a new id once that machine answers, and a remote window rebuilds its rows),
+ `remoteSessionID` (the origin's id for the session an attached row shows, the id `live attach` takes; on a remote window's row it equals the row's `id`; omitted for a local session),
+ `presentation` (attached session only: the mirroring stream's `state` - `connecting`, `connected`,
+ `unsupported` (also a page row from another Mac, which reads `followsCompanions`), or `failed` with `error` - not the ssh connection's - plus `mode`, `presenter` while its stream holds that role, else `mirror`),
 @@ -762,7 +760,7 @@ Custom commands opt into a failure panel with `command "Build" [chord] --error-h
  with `--error-position POS` and `--error-pane left|right`; see
  [keymap.conf format](reference.md#keymapconf-format) for the parsing rules and defaults.
@@ -69,7 +78,17 @@ index fca78ab..48a3500 100644
  each run emits `opener.run`.
  
  **hooks** — `hooks reload` — re-read `hooks.conf` (prints the parse-diagnostic count); `hooks list` — every `on <kind> <shell...>` line with its running pid and elapsed seconds, pending and dropped counts, last failure, and a retired marker for a removed line whose script still runs. A hook gets the event JSON on stdin plus `AGT_EVENT_KIND`, `AGT_EVENT_STATUS`, `AGT_EVENT_HOST`, `AGT_SESSION_ID`, `AGT_WORKSPACE_ID`, `AGT_WINDOW_ID` and `AGT_SOCKET`; one process per line at a time with a 256-deep queue behind it. Both commands are app-global and refuse a target or `--window`.
-@@ -1008,8 +1006,10 @@ one row here showing it, never attaching anything or acting there.
+@@ -823,7 +821,8 @@ frontmost after discovery), or in the named workspace, the way `session new` tak
+ keeps the frontmost window unchanged; an invalid or closed target fails. Takes the ID from that
+ listing, not the name, and resolves the remote again first, so a session that has gone fails instead of
+ handing back a fresh shell wearing its name. Closing it here ends only this side's connection and forgets the
+-row; a row still open at quit is attached again on the next launch, where it stood, once that machine answers.
++row; a terminal row still open at quit is attached again on the next launch, where it stood, once that machine answers
++and if its `live tree` still lists the session. A page row is not.
+ Add `--companions` to attach the group; companions created or moved under the session on the origin later attach
+ under a top-level row by themselves; see [details](reference.md#restore). An attached page row from another Mac
+ shows the origin's page over its page channel and mirrors
+@@ -1008,8 +1007,10 @@ one row here showing it, never attaching anything or acting there.
  Unknown or closed sessions, a destination window with zoom, dashboard or a pending picker, other `ngterm://`
  forms, ⌘⌥-clicks (ctrl+alt-clicks on Linux and Windows) and links in a HUD, quick terminal or program overlay do nothing.
  
@@ -83,7 +102,7 @@ index fca78ab..48a3500 100644
  origin id from an attached session is not translated.
  
 diff --git a/reference.md b/reference.md
-index c37ec54..03a076f 100644
+index c37ec54..8547e42 100644
 --- a/reference.md
 +++ b/reference.md
 @@ -779,15 +779,16 @@ error keeps those names for compatibility.
@@ -169,6 +188,24 @@ index c37ec54..03a076f 100644
  
    ```text
    open *.md,*.markdown --error-hud glow-page.sh "$AGT_PATH"
+@@ -2911,13 +2917,13 @@ be typed.
+ 
+ Closing a remote session here ends only this side's connection: the far-side processes keep running, and only End
+ Session on HOST… in the row's menu ends them from this end. Its terminal is never written to disk, but each window's
+-file lists its attached rows whatever the restore mode is, and the next launch attaches them again: it lists each
+-machine once and attaches every row that machine still offers where it stood (after the same local row), a companion
++file lists its attached terminal rows whatever the restore mode is, and the next launch attaches them again: it lists each
++machine once and attaches every row whose session that machine's `live tree` lists where it stood (after the same local row), a companion
+ under its parent's row, the selection left alone, each under a new session id. A reopened window attaches its rows
+ again too, and a pane this Mac led takes the lead back under the reconnect rule below. A machine that does not answer
+ (asleep, offline, ssh refused) is listed again on the reconnect schedule and its rows stay listed for the launch
+-after, until it has failed for a week in a row, an hour of it in the current run. A session gone there is dropped
+-with no banner, one that cannot be attached is dropped and named in a banner, and a row whose workspace was closed meanwhile is dropped.
++after, until it has failed for a week in a row, an hour of it in the current run. A session its `live tree` does not list
++(ended, or its window closed there, where it can still run) is dropped with no banner, one that cannot be attached is dropped and named in a banner, and a row whose workspace was closed meanwhile is dropped.
+ Attaching the session by hand meanwhile takes the saved row over; closing the row is what forgets it.
+ 
+ The pane reports the far side's working directory, and the local launches that would inherit it pick
 @@ -2993,8 +2999,8 @@ holds its session id there. A list with no remote entries carries no `host` fiel
  with no id. The session returns under its original id. It goes to `--window` or the frontmost window,
  unless another window already holds its session or workspace; the window is not raised. Returns

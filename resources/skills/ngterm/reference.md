@@ -2917,13 +2917,13 @@ be typed.
 
 Closing a remote session here ends only this side's connection: the far-side processes keep running, and only End
 Session on HOST… in the row's menu ends them from this end. Its terminal is never written to disk, but each window's
-file lists its attached rows whatever the restore mode is, and the next launch attaches them again: it lists each
-machine once and attaches every row that machine still offers where it stood (after the same local row), a companion
+file lists its attached terminal rows whatever the restore mode is, and the next launch attaches them again: it lists each
+machine once and attaches every row whose session that machine's `live tree` lists where it stood (after the same local row), a companion
 under its parent's row, the selection left alone, each under a new session id. A reopened window attaches its rows
 again too, and a pane this Mac led takes the lead back under the reconnect rule below. A machine that does not answer
 (asleep, offline, ssh refused) is listed again on the reconnect schedule and its rows stay listed for the launch
-after, until it has failed for a week in a row, an hour of it in the current run. A session gone there is dropped
-with no banner, one that cannot be attached is dropped and named in a banner, and a row whose workspace was closed meanwhile is dropped.
+after, until it has failed for a week in a row, an hour of it in the current run. A session its `live tree` does not list
+(ended, or its window closed there, where it can still run) is dropped with no banner, one that cannot be attached is dropped and named in a banner, and a row whose workspace was closed meanwhile is dropped.
 Attaching the session by hand meanwhile takes the saved row over; closing the row is what forgets it.
 
 The pane reports the far side's working directory, and the local launches that would inherit it pick
