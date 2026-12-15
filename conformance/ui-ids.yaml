@@ -156,3 +156,5 @@ rust:
   sidebar-search-empty: {status: uncovered, site: crates/ngterm-gpui/src/sidebar/view.rs}
   sidebar-search-empty-clear: {status: uncovered, site: crates/ngterm-gpui/src/sidebar/view.rs}
   update-status: {status: uncovered, site: crates/ngterm-gpui/src/updater.rs}
+  htmlOverlay.engine: {status: uncovered, site: crates/ngterm-gpui/src/html_overlay/engine_wait.rs}
+  htmlOverlay.engine-retry: {status: uncovered, site: crates/ngterm-gpui/src/html_overlay/engine_wait.rs}

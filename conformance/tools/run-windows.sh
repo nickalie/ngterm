@@ -138,7 +138,7 @@ if [[ -z "$stage" && -n "$coverage" ]]; then
         export CARGO_TARGET_DIR="$(win "$cov_target")"
         eval "$(cargo llvm-cov show-env --sh)" || exit
         cargo llvm-cov clean --workspace || exit
-        cargo build --release -p ngterm-gpui -p ngterm-ctl -p ngterm-session -p ngterm-headless || exit
+        cargo build --release -p ngterm-gpui -p ngterm-ctl -p ngterm-session -p ngterm-headless --features ngterm-gpui/e2e-feed || exit
         rm -rf "$stage"
         "$repo/scripts/stage.sh" "$stage"
         stage_pdbs "$cov_target"
@@ -147,7 +147,7 @@ if [[ -z "$stage" && -n "$coverage" ]]; then
 elif [[ -z "$stage" ]]; then
     stage="$target/conformance-stage"
     # the app with its HTML overlays (WebView2), the CLI, the live sessions' server and the headless server
-    (cd "$repo" && cargo build --release -p ngterm-gpui -p ngterm-ctl -p ngterm-session -p ngterm-headless)
+    (cd "$repo" && cargo build --release -p ngterm-gpui -p ngterm-ctl -p ngterm-session -p ngterm-headless --features ngterm-gpui/e2e-feed)
     rm -rf "$stage"
     "$repo/scripts/stage.sh" "$stage"
     stage_pdbs "$target"

@@ -2,8 +2,7 @@
 alert, and checks again once the limit resets; Help > Check for Updates still tells the user when to retry; an error
 that no later check clears keeps the "Update needs attention" button (`ngterm-gpui`'s `updater`).
 
-Only an instrumented build points its check at a stand-in for GitHub's API (`launch(releases_api=...)`, which
-`ngterm-update` reads under `cfg(coverage)` alone), so these tests run on the runners' `--coverage` runs only. The
+A Rust-only extension (capability `e2e-feed`): the checks go to a stand-in for GitHub (`launch(release_feed=...)`). The
 six-hour interval between automatic checks is the updater's unit tests' (GPUI's test clock); here a limit that resets
 in seconds shows the wait."""
 
@@ -16,16 +15,15 @@ import time
 from pathlib import Path
 
 import pytest
-from agterm_conformance import clock, llvm_profiles
+from agterm_conformance import clock
 from agterm_conformance.loopback import serve
 from agterm_conformance.releases_api import (
-    API_PATH,
     FAKE_TOKEN,
     NEWER_RELEASE,
     StandIn,
     exhausted,
     rate_limited,
-    release,
+    release_answer,
     server_error,
     too_many_requests,
     unmarked_secondary_limit,
@@ -33,10 +31,7 @@ from agterm_conformance.releases_api import (
 from agterm_conformance.wait import WaitTimeout, wait_until
 
 pytestmark = [
-    pytest.mark.skipif(
-        llvm_profiles.profile_dir() is None,
-        reason="only an instrumented build reads a stand-in releases API (the runners' --coverage)",
-    ),
+    pytest.mark.requires("e2e-feed", reason="only a build of the e2e suite's own takes releases from a local feed"),
     pytest.mark.skipif(sys.platform == "darwin", reason="no update format fits a private install on macOS"),
 ]
 
@@ -48,10 +43,6 @@ RESET_IN = 2
 # The second button of the alert that a failed check opens: no other alert of the app has it.
 RELEASE_DOWNLOADS = "button name='Release Downloads'"
 DEFERRED = "automatic update check deferred"
-
-
-def _url(server) -> str:
-    return f"http://127.0.0.1:{server.server_port}{API_PATH}"
 
 
 def _log(ctl) -> str:
@@ -117,9 +108,9 @@ def _stay_quiet_for(ui, seconds: float) -> None:
     ids=["403-ratelimit-reset", "429-retry-after"],
 )
 def test_an_automatic_check_waits_out_a_rate_limit_with_no_button(launch, ui_for, limit):
-    stand_in = StandIn([limit, release])
+    stand_in = StandIn([limit, release_answer])
     with serve(stand_in.handler()) as server:
-        ctl = launch(releases_api=_url(server))
+        ctl = launch(release_feed=stand_in.feed(server))
         ui = ui_for(ctl)
         wait_until(lambda: stand_in.received(1), timeout=CHECK_TIMEOUT)
         wait_until(lambda: DEFERRED in _log(ctl), timeout=CHECK_TIMEOUT)
@@ -135,9 +126,9 @@ def test_an_automatic_check_waits_out_a_rate_limit_with_no_button(launch, ui_for
 
 
 def test_an_automatic_check_keeps_a_server_error_quiet(launch, ui_for):
-    stand_in = StandIn([server_error], then=release)
+    stand_in = StandIn([server_error], then=release_answer)
     with serve(stand_in.handler()) as server:
-        ctl = launch(releases_api=_url(server))
+        ctl = launch(release_feed=stand_in.feed(server))
         ui = ui_for(ctl)
         wait_until(lambda: stand_in.received(1), timeout=CHECK_TIMEOUT)
         wait_until(lambda: DEFERRED in _log(ctl), timeout=CHECK_TIMEOUT)
@@ -150,9 +141,9 @@ def test_an_automatic_check_keeps_a_server_error_quiet(launch, ui_for):
 
 @pytest.mark.covers("ui:update-status")
 def test_an_automatic_check_with_no_matching_asset_shows_the_button(launch, ui_for):
-    stand_in = StandIn([lambda: release(NEWER_RELEASE)], then=lambda: release(NEWER_RELEASE))
+    stand_in = StandIn([lambda: release_answer(NEWER_RELEASE)], then=lambda: release_answer(NEWER_RELEASE))
     with serve(stand_in.handler()) as server:
-        ctl = launch(releases_api=_url(server))
+        ctl = launch(release_feed=stand_in.feed(server))
         ui = ui_for(ctl)
         # The button carries no accessible name (QA 1028 Q1): its id and the alert it opens tell its state.
         button = ui.find("update-status", role="button", timeout=CHECK_TIMEOUT)
@@ -183,7 +174,7 @@ def test_check_for_updates_reports_a_rate_limit_with_the_retry_time(launch, ui_f
     stand_in = StandIn([answer])
     with serve(stand_in.handler()) as server:
         # No automatic check: only the menu's check reaches the stand-in.
-        ctl = launch(releases_api=_url(server), settings={"autoUpdate": False}, path_prefix=[tmp_path])
+        ctl = launch(release_feed=stand_in.feed(server), settings={"autoUpdate": False}, path_prefix=[tmp_path])
         ui = ui_for(ctl)
         ui.menu("Help", "Check for Updates…")
         wait_until(lambda: RELEASE_DOWNLOADS in ui.tree_dump(), timeout=CHECK_TIMEOUT)

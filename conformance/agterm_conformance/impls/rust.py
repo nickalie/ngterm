@@ -6,19 +6,23 @@ end sent to its hidden window (base.py's module docs)."""
 
 from __future__ import annotations
 
+import json
 import os
 import shutil
 import sys
+import threading
 from collections.abc import Mapping, Sequence
 from pathlib import Path
-from typing import Any
+from typing import TYPE_CHECKING, Any
 
+from agterm_conformance import adopted_process, clock, release_fixture
 from agterm_conformance.impls import base
 from agterm_conformance.impls.base import (
     RUST_PREFIX,
     FAKE_SEAT_ARG,
     LAUNCH_TIMEOUT,
     NO_PROFILE,
+    POLL_INTERVAL,
     Adapter,
     Instance,
     LaunchError,
@@ -29,6 +33,10 @@ from agterm_conformance.impls.base import (
 )
 from agterm_conformance.vocabulary import LIVE
 
+if TYPE_CHECKING:
+    from agterm_conformance.releases_api import ReleaseFeed
+    from agterm_conformance.web_engine_fixture import WebEngine
+
 # `version` -> result.conformance = {"parityLevel": "0.45.0", "capabilities": ["posix-shell", ...]}.
 # Optional: a build without it, like a run without a binary, is below every level.
 CONFORMANCE_FIELD = "conformance"
@@ -37,6 +45,9 @@ CONFORMANCE_FIELD = "conformance"
 INSTALLED_FILE = Path("share/ngterm/app-BUILD")
 # Where an instance's private install lies in its root.
 PRIVATE_INSTALL_DIR = "install"
+RELEASE_INSTALL_DIR = "release"
+# The helper waits up to 60 seconds for the app to quit; after that it moves two directories.
+INSTALLER_TIMEOUT = 30.0
 # The release packaging's marker that enables updates, relative to the install root (`ngterm-update`'s `MARKER`).
 UPDATE_MARKER = Path("share/ngterm/update-format")
 # The AppImage file that an updatable private install on Linux names, in the instance root.
@@ -124,8 +135,10 @@ class RustAdapter(Adapter):
         ui: Any = None,
         path_prefix: Sequence[os.PathLike[str] | str] = (),
         web_worker_fault: str | None = None,
-        releases_api: str | None = None,
+        release_feed: ReleaseFeed | None = None,
         github_token: str | None = None,
+        release_install: bool = False,
+        web_engine: WebEngine | None = None,
     ) -> Instance:
         instance = super().launch(
             timeout,
@@ -137,8 +150,10 @@ class RustAdapter(Adapter):
             ui=ui,
             path_prefix=path_prefix,
             web_worker_fault=web_worker_fault,
-            releases_api=releases_api,
+            release_feed=release_feed,
             github_token=github_token,
+            release_install=release_install,
+            web_engine=web_engine,
         )
         return instance if first_run else self._profiled(instance)
 
@@ -162,7 +177,9 @@ class RustAdapter(Adapter):
 
     def instance_executable(self, root: Path, private_install: bool = False) -> list[str]:
         """A private install is the stage mirrored under the root (`lay_out_private_install`); a relaunch on that root
-        runs from it again."""
+        runs from it again, as it does from a release install (`lay_out_release`)."""
+        if (release := release_root(root)).is_dir():
+            return [os.fspath(release_fixture.prefix(release) / "bin" / Path(self.executable()[0]).name)]
         install = root / PRIVATE_INSTALL_DIR
         if private_install:
             if self.bin is None:
@@ -171,6 +188,25 @@ class RustAdapter(Adapter):
         if install.is_dir():
             return [os.fspath(install / "bin" / Path(self.executable()[0]).name)]
         return self.executable()
+
+    def lay_out_release(self, root: Path) -> None:
+        if self.bin is None:
+            raise LaunchError(f"{self.name}: no binary to launch")
+        release_fixture.lay_out(_stage_of(Path(self.bin)), release_root(root))
+
+    def stop_helpers(self, instance: Instance) -> str | None:
+        return self.wait_for_installer(instance)
+
+    def wait_for_installer(self, instance: Instance, timeout: float = INSTALLER_TIMEOUT) -> str | None:
+        """Waits for the helper that installs a ready update after the app quit: it owns its stage beside the install
+        until it ends. Returns what went wrong."""
+        root = release_root(instance.root)
+        deadline = clock.monotonic() + timeout
+        while helpers := [pid for stage in release_fixture.stages(root) if (pid := _live_owner(stage)) is not None]:
+            if clock.monotonic() >= deadline:
+                return f"the update helper {helpers} still ran {timeout}s after the quit"
+            threading.Event().wait(POLL_INTERVAL)
+        return None
 
     def write_installed(self, instance: Instance, version: str | None, commit: str | None = None) -> None:
         install = instance.root / PRIVATE_INSTALL_DIR
@@ -203,13 +239,32 @@ class RustAdapter(Adapter):
             raise LaunchError(f"{self.name}: no update format fits a private install on {sys.platform}")
 
 
+def release_root(root: Path) -> Path:
+    """Where an instance's release install lies in its root: in a directory of its own, since the updater works beside
+    it, and apart from the state directory, which an update must not replace."""
+    return root / RELEASE_INSTALL_DIR / release_fixture.ROOT_NAME
+
+
+def _live_owner(stage: Path) -> int | None:
+    """The process that owns an update stage (`ngterm-update`'s `staging`), while it runs."""
+    try:
+        pid = json.loads((stage / "owner.json").read_bytes())["pid"]
+    except (OSError, ValueError, KeyError):
+        return None  # the stage went, or its owner writes it now
+    return pid if adopted_process.alive(pid) else None
+
+
+def _stage_of(binary: Path) -> Path:
+    if binary.parent.name != "bin":
+        raise LaunchError(f"an install needs a staged binary (bin/<name>), not {binary}")
+    return binary.parent.parent
+
+
 def lay_out_private_install(binary: Path, install: Path) -> None:
     """A stage of its own for one instance: `binary` (a staged `bin/ngterm`) copied (hard-linked where it can be) and
     the installed-build identity copied, everything else of the stage linked to it. The app reads the identity beside
     the executable it was started from, so a test rewrites this copy and never the stage under test."""
-    if binary.parent.name != "bin":
-        raise LaunchError(f"a private install needs a staged binary (bin/<name>), not {binary}")
-    _mirror(binary.parent.parent, install, Path(), {Path("bin") / binary.name, INSTALLED_FILE})
+    _mirror(_stage_of(binary), install, Path(), {Path("bin") / binary.name, INSTALLED_FILE})
 
 
 def _mirror(stage: Path, install: Path, relative: Path, copied: set[Path]) -> None:

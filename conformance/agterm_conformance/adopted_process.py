@@ -1,0 +1,125 @@
+"""A process that the harness did not start, with the part of `subprocess.Popen` that an instance needs: the app that
+the update helper opens again after Install Update. Linux and Windows."""
+
+from __future__ import annotations
+
+import os
+import select
+import signal
+import subprocess
+import sys
+import time
+from pathlib import Path
+
+from agterm_conformance import winproc
+
+WINDOWS = sys.platform == "win32"
+PROC_ROOT = Path("/proc")
+
+
+class AdoptedProcess:
+    """Process `pid`, which runs `program`. It is no child of the harness, so its exit status is not known: after its
+    end `returncode` is 0. A pid used again is never taken for it (a pidfd on Linux, the creation time on Windows)."""
+
+    def __init__(self, pid: int, program: str | os.PathLike[str]) -> None:
+        self.pid = pid
+        self.args = [os.fspath(program)]
+        self.returncode: int | None = None
+        if WINDOWS:
+            self._seen = winproc.Process(pid, 0, os.path.basename(self.args[0]), winproc.creation_time(pid))
+        else:
+            self._fd = os.pidfd_open(pid)
+
+    def _ended(self, timeout: float) -> bool:
+        if not WINDOWS:
+            poller = select.poll()
+            poller.register(self._fd, select.POLLIN)
+            return bool(poller.poll(timeout * 1000))
+        deadline = time.monotonic() + timeout
+        while winproc.alive(self._seen):
+            if time.monotonic() >= deadline:
+                return False
+            time.sleep(0.05)
+        return True
+
+    def _finish(self) -> int:
+        if self.returncode is None:
+            self.returncode = 0
+            if not WINDOWS:
+                os.close(self._fd)
+        return self.returncode
+
+    def poll(self) -> int | None:
+        if self.returncode is None and self._ended(0):
+            self._finish()
+        return self.returncode
+
+    def wait(self, timeout: float | None = None) -> int:
+        while self.returncode is None:
+            if self._ended(1.0 if timeout is None else timeout):
+                return self._finish()
+            if timeout is not None:
+                raise subprocess.TimeoutExpired(self.args, timeout)
+        return self.returncode
+
+    def send_signal(self, number: int) -> None:
+        if self.poll() is not None:
+            return
+        if WINDOWS:
+            winproc.terminate(self._seen)
+        else:
+            try:
+                signal.pidfd_send_signal(self._fd, number)
+            except ProcessLookupError:
+                pass
+
+    def terminate(self) -> None:
+        self.send_signal(signal.SIGTERM)
+
+    def kill(self) -> None:
+        self.send_signal(signal.SIGTERM if WINDOWS else signal.SIGKILL)
+
+
+def running(program: str | os.PathLike[str]) -> list[int]:
+    """The pids that run the file `program`, without a child of one of them: for a moment after a fork, a child still
+    runs its parent's program."""
+    wanted = os.path.normcase(os.path.realpath(program))
+    parents = dict(_windows_matches(wanted) if WINDOWS else _proc_matches(wanted))
+    return sorted(pid for pid, parent in parents.items() if parent not in parents)
+
+
+def _windows_matches(wanted: str) -> list[tuple[int, int]]:
+    name = os.path.basename(wanted)
+    found = []
+    for process in winproc.processes():
+        if process.name.lower() == name and (path := winproc.image_path(process.pid)) is not None:
+            if os.path.normcase(os.path.realpath(path)) == wanted:
+                found.append((process.pid, process.ppid))
+    return found
+
+
+def _proc_matches(wanted: str) -> list[tuple[int, int]]:
+    found = []
+    for entry in PROC_ROOT.iterdir():
+        if entry.name.isdigit():
+            try:
+                if os.readlink(entry / "exe") == wanted:
+                    found.append((int(entry.name), int(_stat(entry)[1])))
+            except (OSError, IndexError):
+                pass  # gone, or another user's process
+    return found
+
+
+def _stat(entry: Path) -> list[str]:
+    # the name in parentheses can hold spaces; the state and the parent's pid come after it
+    return (entry / "stat").read_text().rsplit(")", 1)[1].split()
+
+
+def alive(pid: int) -> bool:
+    """Whether `pid` still runs. A zombie does not: a container's first process may never reap one."""
+    if WINDOWS:
+        return winproc.alive(winproc.Process(pid, 0, "", None))
+    try:
+        return _stat(PROC_ROOT / str(pid))[0] not in ("Z", "X")
+    except (OSError, IndexError):
+        return False

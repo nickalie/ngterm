@@ -53,7 +53,9 @@ from agterm_conformance.impls.swift_macos import (
 )
 from agterm_conformance import llvm_profiles
 from agterm_conformance.plugin import Cli, ImplOptions, Launcher
+from agterm_conformance.releases_api import ReleaseFeed
 from agterm_conformance.vocabulary import LIVE, Vocabulary, fnv1a64
+from agterm_conformance.web_engine_fixture import WebEngine
 
 
 @pytest.fixture
@@ -1854,7 +1856,7 @@ def test_rust_makes_a_private_install_updatable(tmp_path: Path, monkeypatch: pyt
         assert env == {"APPIMAGE": os.path.realpath(image), "APPDIR": os.path.realpath(install)}
 
 
-def test_a_stand_in_releases_api_reaches_the_instance_with_only_the_fake_token(
+def test_a_release_feed_reaches_the_instance_with_only_the_fake_token(
     roots: list[Path], fake_bin: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     monkeypatch.setenv("GH_TOKEN", "the run's token")
@@ -1869,20 +1871,47 @@ def test_a_stand_in_releases_api_reaches_the_instance_with_only_the_fake_token(
             env["FAKE_UPDATABLE"] = str(root)
 
     adapter = Updatable(fake_bin)
-    instance = adapter.launch(releases_api="http://127.0.0.1:9/api", github_token="fake-token")
+    feed = ReleaseFeed("http://127.0.0.1:9/", "a public key")
+    engine = WebEngine("http://127.0.0.1:9/engine", "1:hash:key")
+    instance = adapter.launch(release_feed=feed, github_token="fake-token", web_engine=engine)
     try:
         seen = json.loads((instance.state_dir / "fake-env.json").read_text())
-        assert seen["AGTERM_TEST_RELEASES_API"] == "http://127.0.0.1:9/api"
+        assert seen["AGTERM_E2E_UPDATE_FEED"] == feed.url and seen["AGTERM_E2E_UPDATE_KEY"] == feed.key
+        assert seen["AGTERM_WEB_ENGINE_URL"] == engine.url and seen["AGTERM_E2E_WEB_ENGINE_PINS"] == engine.pins
         assert seen["GH_TOKEN"] == "fake-token" and "GITHUB_TOKEN" not in seen
         assert seen["FAKE_UPDATABLE"] == str(instance.root)
     finally:
         adapter.stop(instance)
-    instance = adapter.launch(releases_api="http://127.0.0.1:9/api")
+    instance = adapter.launch(release_feed=feed)
     try:
         seen = json.loads((instance.state_dir / "fake-env.json").read_text())
         assert "GH_TOKEN" not in seen and "GITHUB_TOKEN" not in seen
     finally:
         adapter.stop(instance)
+
+
+def test_rust_runs_from_its_release_install(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    if sys.platform == "darwin":
+        pytest.skip("no release install of the stage on macOS")
+    stage = tmp_path / "stage"
+    for name in ("bin/ngterm", "share/ngterm/app-BUILD"):
+        (stage / name).parent.mkdir(parents=True, exist_ok=True)
+        (stage / name).write_text("0.2.0\n")
+    adapter = RustAdapter(stage / "bin" / "ngterm")
+    root = tmp_path / "root"
+    adapter.lay_out_release(root)
+    (command,) = adapter.instance_executable(root)
+    assert Path(command).is_relative_to(root / "release" / "ngterm")
+
+    # the helper of the update owns its stage while it runs
+    instance = types.SimpleNamespace(root=root)
+    assert adapter.wait_for_installer(instance, timeout=0) is None
+    work = root / "release" / ".ngterm-update-x"
+    work.mkdir()
+    (work / "owner.json").write_text(json.dumps({"installation": "x", "pid": os.getpid()}))
+    assert str(os.getpid()) in adapter.wait_for_installer(instance, timeout=0)
+    (work / "owner.json").unlink()
+    assert adapter.wait_for_installer(instance, timeout=0) is None
 
 
 def test_swift_macos_writes_the_installed_build_into_its_bundle_copy(tmp_path: Path) -> None:

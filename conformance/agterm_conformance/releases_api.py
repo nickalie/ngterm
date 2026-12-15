@@ -1,19 +1,29 @@
-"""A stand-in for GitHub's releases API, which an instrumented Rust build checks (`launch(releases_api=...)`).
+"""A stand-in for GitHub's releases, the feed that a Rust build of the feature `e2e-feed` checks
+(`launch(release_feed=stand_in.feed(server))`), and the key its releases are signed with.
 
 Each answer is a function, so a rate limit's reset time comes from the clock when the request arrives."""
 
 from __future__ import annotations
 
 import json
+import os
+import shutil
 import threading
 import time
-from collections.abc import Callable
+from collections.abc import Callable, Mapping
 from dataclasses import dataclass
 from http.server import BaseHTTPRequestHandler
+from pathlib import Path
 
-API_PATH = "/repos/nickalie/ngterm/releases/latest"
-# Where the stand-in serves a release's files: `download/` beside the API's last segment, as `ngterm-update` reads it.
-DOWNLOAD_PATH = API_PATH.rsplit("/", 1)[0] + "/download/"
+from agterm_conformance.loopback import LoopbackServer
+from agterm_conformance.minisign import SigningKey
+from agterm_conformance.release_fixture import Release
+
+# The paths under the feed's base URL, as `ngterm-update`'s `e2e_feed` reads them.
+API_PATH = "/latest"
+DOWNLOAD_PATH = "/download/"
+SUMS = "SHA256SUMS"
+SIGNATURE = "SHA256SUMS.minisig"
 FAKE_TOKEN = "conformance-fake-github-token"
 # Below every release: the check finds no newer one and downloads nothing.
 OLD_RELEASE = {"tag_name": "v0.0.1", "draft": False, "prerelease": False, "assets": []}
@@ -48,7 +58,7 @@ def server_error() -> Answer:
     return 503, {}, b'{"message": "Service Unavailable"}'
 
 
-def release(metadata: dict | None = None) -> Answer:
+def release_answer(metadata: dict | None = None) -> Answer:
     return 200, {"Content-Type": "application/json"}, json.dumps(metadata or OLD_RELEASE).encode()
 
 
@@ -59,9 +69,21 @@ class Request:
     at: float
 
 
-def downloads_url(port: int) -> str:
-    """The base of a release's `browser_download_url` on the stand-in at `port`."""
-    return f"http://127.0.0.1:{port}{DOWNLOAD_PATH}"
+@dataclass(frozen=True)
+class ReleaseFeed:
+    """What a launch gets: the feed's base URL and the `minisign.pub` text that its releases must be signed for."""
+
+    url: str
+    key: str
+
+
+def download_path(version: str, name: str) -> str:
+    return f"{DOWNLOAD_PATH}v{version}/{name}"
+
+
+def trusted_comment(version: str) -> str:
+    """The comment that binds a signature to one release."""
+    return f"ngterm v{version} {SUMS}"
 
 
 class StandIn:
@@ -72,14 +94,48 @@ class StandIn:
         self,
         answers: list[Callable[[], Answer]],
         then: Callable[[], Answer] = rate_limited,
-        files: dict[str, bytes] | None = None,
     ) -> None:
         self.answers = answers
         self.then = then
-        self.files = files or {}
+        self.files: dict[str, bytes | Path] = {}
+        self.key = SigningKey()
         self.requests: list[Request] = []
         self.downloads: list[str] = []
         self.lock = threading.Lock()
+
+    def feed(self, server: LoopbackServer) -> ReleaseFeed:
+        return ReleaseFeed(f"http://127.0.0.1:{server.server_port}/", self.key.public)
+
+    def publish(
+        self,
+        server: LoopbackServer,
+        release: Release,
+        *,
+        sums: bytes | None = None,
+        signature: bytes | None = None,
+    ) -> None:
+        """Offers `release` to each next check that has no answer of its own. `sums` and `signature` replace the
+        correct manifest and its signature by this stand-in's key."""
+        right = f"{release.sha256}  {release.name}\n".encode()
+        files: Mapping[str, bytes | Path] = {
+            release.name: release.path,
+            SUMS: right if sums is None else sums,
+            SIGNATURE: signature or self.key.sign(right, trusted_comment(release.version)),
+        }
+        assets = []
+        for name, body in files.items():
+            path = download_path(release.version, name)
+            self.files[path] = body
+            size = len(body) if isinstance(body, bytes) else body.stat().st_size
+            url = f"http://127.0.0.1:{server.server_port}{path}"
+            assets.append({"name": name, "browser_download_url": url, "size": size})
+        offer = {"tag_name": f"v{release.version}", "draft": False, "prerelease": False, "assets": assets}
+        self.then = lambda: release_answer(offer)
+
+    def downloaded(self) -> list[str]:
+        """The names of the files that the app asked for, in order."""
+        with self.lock:
+            return [path.rsplit("/", 1)[1] for path in self.downloads]
 
     def handler(self) -> type[BaseHTTPRequestHandler]:
         stand_in = self
@@ -89,13 +145,23 @@ class StandIn:
                 if self.path in stand_in.files:
                     with stand_in.lock:
                         stand_in.downloads.append(self.path)
-                    self._answer(200, {}, stand_in.files[self.path])
+                    self._file(stand_in.files[self.path])
                     return
                 with stand_in.lock:
                     index = len(stand_in.requests)
                     headers = {k.lower(): v for k, v in self.headers.items()}
                     stand_in.requests.append(Request(self.path, headers, time.monotonic()))
                 self._answer(*(stand_in.answers[index] if index < len(stand_in.answers) else stand_in.then)())
+
+            def _file(self, body: bytes | Path) -> None:
+                if isinstance(body, bytes):
+                    self._answer(200, {}, body)
+                    return
+                with open(body, "rb") as source:
+                    self.send_response(200)
+                    self.send_header("Content-Length", str(os.fstat(source.fileno()).st_size))
+                    self.end_headers()
+                    shutil.copyfileobj(source, self.wfile)
 
             def _answer(self, status: int, headers: dict[str, str], body: bytes) -> None:
                 self.send_response(status)

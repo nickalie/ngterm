@@ -26,11 +26,12 @@ import tempfile
 import threading
 import uuid
 from collections.abc import Callable, Iterable, Mapping, Sequence
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from pathlib import Path
-from typing import Any, ClassVar, NoReturn
+from typing import TYPE_CHECKING, Any, ClassVar, NoReturn
 
-from agterm_conformance import clock, llvm_profiles, winproc
+from agterm_conformance import adopted_process, clock, llvm_profiles, winproc
+from agterm_conformance.adopted_process import AdoptedProcess
 from agterm_conformance.client import (
     Client,
     ClientError,
@@ -42,6 +43,10 @@ from agterm_conformance.client import (
 )
 from agterm_conformance.plugin import RUST_PREFIX, SCRUB_PREFIXES, UPSTREAM_PREFIX
 from agterm_conformance.vocabulary import LIVE, Vocabulary
+
+if TYPE_CHECKING:
+    from agterm_conformance.releases_api import ReleaseFeed
+    from agterm_conformance.web_engine_fixture import WebEngine
 
 if sys.platform != "win32":
     import pwd
@@ -222,6 +227,9 @@ CAPABILITIES: Mapping[str, str] = {
     "release archive (a source build, the suite's staged one too) has no update feed, so `update check` is refused "
     "before any feed is asked and `version` reports no schedule; the title bar's update button also shows the "
     "\"Update needs attention\" state that an earlier failed update leaves in the state directory (`update-error`)",
+    "e2e-feed": "Rust-only: a build of the e2e suite's own, with the cargo feature `e2e-feed`: a launch can give it a "
+    "release feed on 127.0.0.1 with a test signing key, and a web engine fixture (`launch(release_feed=..., "
+    "web_engine=...)`); no release build has it, and the release workflow refuses one that does",
     "hud-text": "Rust-only: `session.hud.text` reads back the text the HUD's painter drew on the panel's screen "
     "(`session.overlay.text` refuses a HUD, as upstream does), so a test can wait until the panel shows its message",
     "window-geometry": "window x/y position is settable through `window.move`, read back as `geometry` and restored",
@@ -382,8 +390,12 @@ OWN_VARIABLE_NAMES = (
     "UITEST_SHOW_WELCOME",
     # The Rust build's page worker fault (`launch(web_worker_fault=...)`), for the `web-worker-faults` tests alone.
     "TEST_WEB_WORKER_FAULT",
-    # The Rust build's stand-in releases API (`launch(releases_api=...)`), which only an instrumented build reads.
-    "TEST_RELEASES_API",
+    # The release feed, its key and the web engine fixture (`launch(release_feed=..., web_engine=...)`) of a Rust build
+    # with the feature `e2e-feed`; `WEB_ENGINE_URL` is every build's mirror override.
+    "E2E_UPDATE_FEED",
+    "E2E_UPDATE_KEY",
+    "E2E_WEB_ENGINE_PINS",
+    "WEB_ENGINE_URL",
     # The Rust build's log filter, set only by tools/ghostty_probe.py and tools/chrome_probe.py; an inherited one is
     # still scrubbed.
     "LOG",
@@ -491,7 +503,7 @@ def check_launch_env(
 
 @dataclass
 class Instance:
-    process: subprocess.Popen[bytes]
+    process: subprocess.Popen[bytes] | AdoptedProcess
     root: Path
     state_dir: Path
     home: Path
@@ -643,6 +655,10 @@ class Adapter:
         `env`."""
         raise NotImplementedError(f"{self.name}: no updatable private install")
 
+    def lay_out_release(self, root: Path) -> None:
+        """Makes `root` hold the tree of a release archive, which `instance_executable` then runs."""
+        raise NotImplementedError(f"{self.name}: no release install")
+
     @property
     def headless(self) -> bool:
         return self.needs_runtime_dir and display_mode() == "headless"
@@ -716,8 +732,10 @@ class Adapter:
         ui: Any = None,
         path_prefix: Sequence[os.PathLike[str] | str] = (),
         web_worker_fault: str | None = None,
-        releases_api: str | None = None,
+        release_feed: ReleaseFeed | None = None,
         github_token: str | None = None,
+        release_install: bool = False,
+        web_engine: WebEngine | None = None,
     ) -> Instance:
         """`settings` seeds `<state>/settings.json`, which every implementation reads at launch (`restoreMode`, ...).
         `ui` is the run-wide A11yRun selecting private Xvfb (headless only); Instance.ui keeps its X11Context.
@@ -730,9 +748,11 @@ class Adapter:
         The dialog is modal and holds the socket unanswered, so such a launch returns without waiting for it: the
         caller dismisses the dialog, then calls `serving`. `private_install`: see `instance_executable`.
         `web_worker_fault` names the fault the Rust build's page worker plays (`web-worker-faults`), kept by relaunches.
-        `releases_api` points an instrumented Rust build's release checks at a local stand-in for GitHub's API, kept by
-        relaunches. The instance runs from a private install that the updater checks (`make_updatable`), and it gets
-        no GitHub token of the run's, only `github_token` as `GH_TOKEN`, which the check must not send.
+        `release_feed` gives a Rust build with the capability `e2e-feed` a local feed in place of GitHub's releases,
+        kept by relaunches. The instance runs from a private install that the updater checks (`make_updatable`), and it
+        gets no GitHub token of the run's, only `github_token` as `GH_TOKEN`, which the check must not send.
+        `release_install` runs the instance from the tree of a release archive in its root (`release_root`), which an
+        update replaces. `web_engine` is the runtime that such a build downloads in place of the system's engine.
         """
         self.executable()  # refuses before anything exists
         headless = self.headless
@@ -750,8 +770,12 @@ class Adapter:
                 self.first_run_env(env)
             if web_worker_fault is not None:
                 env[self.variable("TEST_WEB_WORKER_FAULT")] = web_worker_fault
-            if releases_api is not None:
-                env[self.variable("TEST_RELEASES_API")] = releases_api
+            if web_engine is not None:
+                env[self.variable("WEB_ENGINE_URL")] = web_engine.url
+                env[self.variable("E2E_WEB_ENGINE_PINS")] = web_engine.pins
+            if release_feed is not None:
+                env[self.variable("E2E_UPDATE_FEED")] = release_feed.url
+                env[self.variable("E2E_UPDATE_KEY")] = release_feed.key
                 for name in GITHUB_TOKEN_VARIABLES:
                     env.pop(name, None)
                 if github_token is not None:
@@ -763,8 +787,11 @@ class Adapter:
             state_dir = env[self.variable("STATE_DIR")]
             config = self.ghostty_config(pane_shell)
             _prepare_tree(root, Path(env["HOME"]), Path(state_dir), config, settings, first_run)
-            command = self.instance_executable(root, private_install or releases_api is not None)
-            if releases_api is not None:
+            if release_install:
+                self.lay_out_release(root)
+            updatable = release_feed is not None and not release_install
+            command = self.instance_executable(root, private_install or updatable)
+            if updatable:
                 self.make_updatable(root, env)
             if self.needs_runtime_dir:
                 os.mkdir(env["XDG_RUNTIME_DIR"], 0o700)  # the XDG spec's mode
@@ -897,6 +924,25 @@ class Adapter:
         if failed is not None:
             self._reap_after_between(relaunched, failed, timeout)
         return self._serving(relaunched, timeout)
+
+    def adopt(self, instance: Instance, timeout: float = LAUNCH_TIMEOUT) -> Instance:
+        """Takes the app that a helper opens again after `instance` quit by itself (Install Update), once it serves.
+        The returned instance replaces `instance`, whose root, environment and app id it has."""
+        program = self.instance_executable(instance.root)[0]
+        try:
+            clock.wait_process(instance.process, timeout)
+            deadline = clock.monotonic() + timeout
+            while not (found := adopted_process.running(program)):
+                if clock.monotonic() >= deadline:
+                    raise NotServing(f"nothing opened {program} again within {timeout}s of the quit")
+                threading.Event().wait(POLL_INTERVAL)
+            process = AdoptedProcess(found[0], program)
+        except BaseException:
+            self.stop(instance, cleanup=False)
+            raise
+        created = winproc.creation_time(process.pid) if WINDOWS else None
+        adopted = replace(instance, process=process, version={}, launched=[*instance.launched, (process, created)])
+        return self._serving(adopted, timeout)
 
     def _reap_after_between(self, instance: Instance, failed: Exception, timeout: float) -> NoReturn:
         """Stops the app a relaunch started after its `between` raised `failed`, reaping the live sessions through

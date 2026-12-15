@@ -24,6 +24,7 @@ from agterm_conformance.match import assert_ok
 if TYPE_CHECKING:
     from agterm_conformance.drivers.base import Driver
     from agterm_conformance.impls.base import Adapter, Instance
+    from agterm_conformance.release_fixture import Release
     from agterm_conformance.remote_origin import RemoteOrigin
     from agterm_conformance.vocabulary import Vocabulary
 
@@ -1221,8 +1222,9 @@ def shared_app(adapter: Adapter, request: pytest.FixtureRequest) -> Iterator[Ins
 
 class Launcher:
     """`launch(settings={...})` starts a further instance; `launch.relaunch(ctl)` quits one and starts it again on
-    the same state directory; `launch.serving(ctl)` waits for a `first_run` launch's socket; `launch.stop(ctl)` stops
-    one instance early, and the teardown then skips it. Every instance still running is stopped at teardown."""
+    the same state directory; `launch.serving(ctl)` waits for a `first_run` launch's socket; `launch.adopt(ctl)`
+    takes the app that Install Update opens again; `launch.stop(ctl)` stops one instance early, and the teardown then
+    skips it. Every instance still running is stopped at teardown."""
 
     def __init__(self, adapter: Adapter, **options: Any) -> None:
         self.adapter = adapter
@@ -1241,6 +1243,14 @@ class Launcher:
         # Out of the list first: a failed relaunch has stopped its process, reported its leftovers and keeps the root.
         old = self.launched.pop(index)
         self.launched.insert(index, self.adapter.relaunch(old, between=between, user_quit=user_quit))
+        return Ctl(self.launched[index])
+
+    def adopt(self, ctl: Ctl) -> Ctl:
+        """Takes the app that Install Update opens again in place of `ctl`'s, which quits by itself."""
+        index = self.launched.index(ctl.instance)
+        # Out of the list first, as in `relaunch`: a failed wait has stopped the process and keeps the root.
+        old = self.launched.pop(index)
+        self.launched.insert(index, self.adapter.adopt(old))
         return Ctl(self.launched[index])
 
     def serving(self, ctl: Ctl) -> Ctl:
@@ -1272,6 +1282,15 @@ def launch(adapter: Adapter, request: pytest.FixtureRequest) -> Iterator[Launche
     launcher = Launcher(adapter, **launch_options(request))
     yield launcher
     launcher.stop_all()
+
+
+@pytest.fixture(scope="session")
+def next_release(adapter: Adapter, tmp_path_factory: pytest.TempPathFactory) -> Release:
+    """The build under test packed as a later release (`agterm_conformance.release_fixture`), once for the run."""
+    from agterm_conformance import release_fixture
+
+    assert adapter.bin is not None
+    return release_fixture.build(Path(adapter.bin).parent.parent, tmp_path_factory.mktemp("release"))
 
 
 @pytest.fixture(scope="module")
