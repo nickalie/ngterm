@@ -551,7 +551,8 @@ jobs:
   #   split focus kept across a relaunch) and `--must-pass live-attach-one-row` (a second `live attach` of a
   #   shown session answers with its row, Rust-only) and `--must-pass own-updater` (ngterm's own updater: no feed
   #   outside a release archive, the title bar's "Update needs attention" state, Rust-only) and `--must-pass hud-text`
-  #   (`session.hud.text`, the Rust-only read-back of a HUD's painted text).
+  #   (`session.hud.text`, the Rust-only read-back of a HUD's painted text) and `--must-pass e2e-feed` (the updates
+  #   from a local feed, which only the suite's stages take).
   # - coverage (the `-cov` jobs): the zsh entry again on the instrumented stage (run-linux.sh --coverage: the
   #   toolchain's llvm-tools read
   #   each shard's profiles against the staged programs), every layer. The report job joins the shards' lcov into the
@@ -726,7 +727,7 @@ jobs:
               --must-pass shell-profiles --must-pass web-worker-faults --must-pass sidebar-search
               --must-pass auto-follow-skips-ended --must-pass live-attach-no-select
               --must-pass split-focus-survives-relaunch --must-pass live-attach-one-row --must-pass own-updater
-              --must-pass hud-text
+              --must-pass hud-text --must-pass e2e-feed
           - shell: zsh
             out: rust-linux-zsh
             stage: conformance-stage
@@ -737,7 +738,7 @@ jobs:
               --must-pass web-worker-faults --must-pass sidebar-search
               --must-pass auto-follow-skips-ended --must-pass live-attach-no-select
               --must-pass split-focus-survives-relaunch --must-pass live-attach-one-row --must-pass own-updater
-              --must-pass hud-text
+              --must-pass hud-text --must-pass e2e-feed
           - shell: fish
             out: rust-linux-fish
             stage: conformance-stage
@@ -748,7 +749,7 @@ jobs:
               --must-pass web-worker-faults --must-pass sidebar-search
               --must-pass auto-follow-skips-ended --must-pass live-attach-no-select
               --must-pass split-focus-survives-relaunch --must-pass live-attach-one-row --must-pass own-updater
-              --must-pass hud-text
+              --must-pass hud-text --must-pass e2e-feed
     container: *conformance-container
     env: *conformance-env
     steps: &conformance-steps

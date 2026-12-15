@@ -273,7 +273,7 @@ jobs:
           conformance/selftests/test_client.py conformance/selftests/test_windows_launch.py
           conformance/selftests/test_uia.py conformance/selftests/test_read_written.py
           conformance/selftests/test_ssh_stand_in.py conformance/selftests/test_clock.py
-          conformance/selftests/test_llvm_profiles.py
+          conformance/selftests/test_llvm_profiles.py conformance/selftests/test_update_fixtures.py
       - name: build and stage
         run: conformance/tools/run-windows.sh ${{ matrix.flag }} --build-only
       # the own profile of a program in a job that kills on close (ngterm_core::coverage::own_profile_in_killing_job),
@@ -355,13 +355,13 @@ jobs:
       # likewise; --must-pass kitty-clipboard: a program's Rust-only Kitty clipboard protocol, likewise. --must-pass
       # agterm-peer: the Windows viewer's ssh.exe attach of an upstream agterm Mac (the loopback-sshd tests need
       # posix-command-line); --must-pass shell-profiles: the Rust-only shell profiles, the detected Windows shells
-      # included.
+      # included; --must-pass e2e-feed: the updates from a local feed, which only the suite's stages take.
       - name: shard ${{ matrix.shard }}/3 (protocol, cli, behaviors, ui)
         run: >-
           CONFORMANCE_KEEP_LOGS="$(cygpath -w "$PWD/conformance/reports/rust-windows/instances")"
           conformance/tools/run-windows.sh --stage "$PWD/target/conformance-stage" --shard ${{ matrix.shard }}/3
           -- --must-pass live-any-shell --must-pass agent-chat --must-pass kitty-clipboard
-          --must-pass agterm-peer --must-pass shell-profiles
+          --must-pass agterm-peer --must-pass shell-profiles --must-pass e2e-feed
       - name: report into the summary
         if: always()
         run: |
