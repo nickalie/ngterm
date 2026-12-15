@@ -275,12 +275,14 @@ jobs:
       # them (docs/development.md, CI caches).
       # The libghostty-vt source with its Zig packages and complete library installs, the fonts and lavapipe: this
       # container's one vendor cache, which the other jobs in it read. Keyed like the prefixes and by what the library's
-      # build passes zig. The inputs of the WPE bindings have a cache of their own below.
+      # build passes zig. Without gir and the inputs of the WPE bindings, which have a cache of their own below.
       - uses: actions/cache@v6
         if: github.ref == 'refs/heads/main'
         with: &vendor-arch
           path: |
             ~/.cache/ngterm/vendor/*
+            !~/.cache/ngterm/vendor/gir-*
+            !~/.cache/ngterm/vendor/wpe-bindings-inputs
             !~/.cache/ngterm/vendor/zig-cache-*
             ~/.cache/ngterm/vendor/zig-cache-*/p
           key: vendor-ngterm-arch-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('build/pins.env', 'build/patches/**', 'scripts/lib/native.sh', 'crates/ngterm-ghostty-vt-sys/zig_build.rs', 'crates/ngterm-ghostty-vt-sys/build.rs', 'crates/ngterm-ghostty-vt-sys/lib_store.rs', 'crates/ngterm-ghostty-vt-sys/sdk.rs', 'crates/ngterm-ghostty-vt-sys/windows_sdk.ps1', '.cargo/config.toml') }}
