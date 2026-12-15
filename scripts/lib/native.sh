@@ -508,14 +508,23 @@ zig_pin_sha256() {
   echo "${!name}"
 }
 
+# The bsdtar that Windows 10 and later keep in System32, which reads zip: Git Bash's own tar is GNU tar, which does not,
+# and Git for Windows no longer ships unzip.
+windows_tar() {
+  local tar
+  tar="$(cygpath -u "${SYSTEMROOT:-${WINDIR:-C:\\Windows}}")/System32/tar.exe" || return 1
+  [[ -x "$tar" ]] || return 1
+  echo "$tar"
+}
+
 # Print a zig of exactly VERSION: $OVERRIDE_VAR, a matching zig on PATH, or the pinned ziglang.org archive
 # of this OS and arch (sha256 SHA) unpacked once into the vendor root: a .tar.xz on Linux and macOS (tar with xz), a
-# .zip on Windows (Git Bash's unzip).
+# .zip on Windows (windows_tar).
 #
 # Callers run this as ZIG="$(find_zig ...)", where bash clears errexit, so every step checks its own failure: a
 # failed fetch or unpack must never leave a partial tree in the final directory, which later runs would reuse.
 find_zig() {
-  local version="$1" sha="$2" override="$3" candidate os arch name exe format dir archive
+  local version="$1" sha="$2" override="$3" candidate os arch name exe format dir archive tar=tar unpack=-xJf
   for candidate in "$override" "$(command -v zig 2>/dev/null || true)"; do
     if [[ -n "$candidate" && -x "$candidate" && "$("$candidate" version 2>/dev/null)" == "$version" ]]; then
       echo "$candidate"
@@ -536,7 +545,9 @@ find_zig() {
   if [[ ! -x "$dir/$exe" ]]; then
     command -v curl >/dev/null || die "curl is required to fetch zig $version"
     if [[ "$format" == zip ]]; then
-      command -v unzip >/dev/null || die "unzip is required to unpack zig $version (Git Bash ships it)"
+      tar="$(windows_tar)" || die "Windows's tar.exe (System32, Windows 10 1803 and later) is required to unpack zig"
+      # bsdtar finds the format itself
+      unpack=-xf
     elif ! command -v xz >/dev/null && ! tar --version 2>/dev/null | grep -q bsdtar; then
       # GNU tar runs xz; macOS's bsdtar unpacks .xz itself
       die "xz is required to unpack zig $version"
@@ -548,18 +559,10 @@ find_zig() {
     sha256_matches "$sha" "$archive" || { rm -f "$archive"; die "zig $version sha256 mismatch"; }
     { rm -rf "$dir.partial" "$dir.unpacked" && mkdir -p "$dir.unpacked"; } \
       || { rm -f "$archive"; die "cannot create $dir.unpacked"; }
-    if [[ "$format" == zip ]]; then
-      # the zip's one top directory, $name/, becomes the partial tree (unzip strips no components)
-      if ! { unzip -q "$archive" -d "$dir.unpacked" && mv "$dir.unpacked/$name" "$dir.partial"; }; then
-        rm -rf "$dir.unpacked" "$dir.partial" "$archive"
-        die "cannot unpack zig $version"
-      fi
-      rm -rf "$dir.unpacked"
-    else
-      if ! { tar -xJf "$archive" -C "$dir.unpacked" --strip-components=1 && mv "$dir.unpacked" "$dir.partial"; }; then
-        rm -rf "$dir.unpacked" "$dir.partial" "$archive"
-        die "cannot unpack zig $version"
-      fi
+    if ! { "$tar" "$unpack" "$(native_path "$archive")" -C "$(native_path "$dir.unpacked")" \
+      --strip-components=1 && mv "$dir.unpacked" "$dir.partial"; }; then
+      rm -rf "$dir.unpacked" "$dir.partial" "$archive"
+      die "cannot unpack zig $version"
     fi
     rm -f "$archive"
     { rm -rf "$dir" && mv "$dir.partial" "$dir"; } || { rm -rf "$dir.partial"; die "cannot move zig into $dir"; }

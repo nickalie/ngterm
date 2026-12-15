@@ -791,10 +791,10 @@ A Mac, a Windows machine or a VM of either needs, besides Rust from rustup (`rus
   are stock.
 - Windows: Visual Studio Build Tools with the C++ workload (MSVC and the Windows SDK): rustc's `*-pc-windows-msvc`
   targets link through it, and Zig builds libghostty-vt for `windows-msvc` only against it. Git for Windows: its Git
-  Bash runs the script and brings curl, tar, patch, `sha256sum`, `unzip` (Zig's archive), `tic`/`infocmp` and
-  `cygpath`. PowerShell 7 (`pwsh`): `ngterm-session`'s PowerShell session tests require it on Windows and run
-  elsewhere wherever one is installed. The app, its installer and the suite need a little more
-  ([Windows](#windows)).
+  Bash runs the script and brings curl, tar, patch, `sha256sum`, `tic`/`infocmp` and `cygpath`; Windows's own
+  `System32\tar.exe` unpacks Zig's zip archive. PowerShell 7 (`pwsh`): `ngterm-session`'s PowerShell session tests
+  require it on Windows and run elsewhere wherever one is installed. The app, its installer and the suite need a little
+  more ([Windows](#windows)).
 
 The script picks the pinned Zig of the host's OS and arch (`LIBGHOSTTY_VT_ZIG_SHA256_<OS>_<ARCH>`). On Windows the sys
 crate's build script runs it with Git for Windows's `bin\bash.exe`, found beside `git.exe` or under the install

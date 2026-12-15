@@ -48,9 +48,9 @@
 #
 # It runs on Linux, stock macOS (bash 3.2, shasum, BSD patch) and under Git Bash on Windows (scripts/lib/native.sh >
 # Portable shell); on Windows the stamp records native paths, which the build script hands to zig. It needs curl, tar,
-# patch, sha256sum or shasum, and tic with infocmp where tic exists; find_zig needs xz (Linux, macOS) or unzip
-# (Windows) only when it fetches zig. LIBGHOSTTY_VT_ZIG_VERSION comes from NGTERM_GHOSTTY_VT_ZIG, a matching zig on
-# PATH, or the pinned ziglang.org archive of the host's OS and arch (LIBGHOSTTY_VT_ZIG_SHA256_<OS>_<ARCH>).
+# patch, sha256sum or shasum, and tic with infocmp where tic exists; find_zig needs xz (Linux, macOS) or Windows's
+# System32\tar.exe only when it fetches zig. LIBGHOSTTY_VT_ZIG_VERSION comes from NGTERM_GHOSTTY_VT_ZIG, a matching
+# zig on PATH, or the pinned ziglang.org archive of the host's OS and arch (LIBGHOSTTY_VT_ZIG_SHA256_<OS>_<ARCH>).
 set -euo pipefail
 
 # shellcheck source=lib/native.sh
