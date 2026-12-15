@@ -14,7 +14,7 @@ use uuid::Uuid;
 
 use super::live::{live, report, spawn_live};
 use super::{Fixture, args, failure, wire};
-use crate::commands::headless::PHYSICAL_WINDOW_COMMANDS;
+use crate::commands::headless::{PHYSICAL_WINDOW_COMMANDS, UNSERVED_COMMANDS, UNSERVED_EXTENSIONS};
 use crate::live::daemon_name;
 use crate::pane_env::uuid_string;
 
@@ -76,6 +76,22 @@ fn a_command_that_drives_a_window_is_refused_by_name_on_a_headless_origin() {
         Args::default(),
     );
     assert!(windows.ok, "{windows:?}");
+}
+
+#[test]
+fn an_unserved_command_is_refused_by_name_on_a_headless_origin() {
+    let mut server = headless(0);
+    let sid = wire(server.sessions[0]);
+    for cmd in UNSERVED_COMMANDS.into_iter().chain(UNSERVED_EXTENSIONS) {
+        assert_eq!(
+            server.send(cmd, Some(&sid), Args::default()),
+            failure(&format!("{cmd} is not available on ngterm-headless")),
+        );
+    }
+    let mut app = Fixture::new(0);
+    let sid = wire(app.sessions[0]);
+    let hud_text = app.send(Command::Session(SessionCmd::HudText), Some(&sid), Args::default());
+    assert_eq!(hud_text, failure("no hud"));
 }
 
 #[test]

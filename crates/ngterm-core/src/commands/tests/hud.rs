@@ -3,7 +3,7 @@
 
 use std::time::Duration;
 
-use ngterm_host::fakes::FakeSurface;
+use ngterm_host::fakes::{FakeSurface, FakeSurfaceProbe};
 use ngterm_proto::command::SessionCmd;
 use ngterm_proto::{Args, Command, EventKind, Response};
 use serde_json::{Value, json};
@@ -101,11 +101,13 @@ fn assert_body_and_close(fixture: &mut Fixture, id: Uuid) {
 }
 
 /// Installs a terminal in the HUD's slot, as the frontend does when it draws the panel, with `lines` on its screen.
-fn draw_panel(fixture: &mut Fixture, id: Uuid, lines: &[&str]) {
+fn draw_panel(fixture: &mut Fixture, id: Uuid, lines: &[&str]) -> FakeSurfaceProbe {
     let surface = FakeSurface::new("");
-    surface.probe().set_lines(lines.iter().copied());
+    let probe = surface.probe();
+    probe.set_lines(lines.iter().copied());
     let session = fixture.store_mut().unwrap().session_mut(id).unwrap();
     session.overlay.surface.replace(Box::new(surface));
+    probe
 }
 
 fn painted(fixture: &mut Fixture, id: Uuid) -> Response {
@@ -130,8 +132,12 @@ fn text_reads_the_painted_panel_of_the_live_hud_only() {
     // a replacement is a new panel: the old one's text is never read back for it
     assert!(open(&mut fixture, id, "next").ok);
     assert_eq!(painted(&mut fixture, id), failure("hud not realized"));
-    draw_panel(&mut fixture, id, &["next"]);
+    let probe = draw_panel(&mut fixture, id, &["next"]);
     assert_eq!(painted(&mut fixture, id).result.unwrap()["text"], "next");
+    probe.set_unreadable(true);
+    assert_eq!(painted(&mut fixture, id), failure("failed to read surface buffer"));
+    probe.set_realized(false);
+    assert_eq!(painted(&mut fixture, id), failure("hud not realized"));
 
     assert!(hud(&mut fixture, SessionCmd::HudClose, id, |_| {}).ok);
     assert_eq!(painted(&mut fixture, id), failure("no hud"));

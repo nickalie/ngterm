@@ -70,6 +70,10 @@ pub(crate) const UNSERVED_COMMANDS: [Command; 8] = [
     Command::Update(UpdateCmd::Check),
 ];
 
+/// The Rust-only commands a headless origin does not serve: nothing paints a HUD there, so its painted text never
+/// comes.
+pub(crate) const UNSERVED_EXTENSIONS: [Command; 1] = [Command::Session(SessionCmd::HudText)];
+
 /// A GUI ask with no `--target` on a headless origin (upstream's `openAsk`).
 pub(crate) const ASK_NEEDS_TARGET: &str =
     "ask.open needs --target on ngterm-headless, which has no window to show it in";
@@ -89,8 +93,7 @@ pub(crate) fn refusal(core: &Core, request: &Request) -> Option<ControlError> {
             "{cmd} is not available on ngterm-headless: it drives a window on the machine showing it"
         )));
     }
-    UNSERVED_COMMANDS
-        .contains(&cmd)
+    (UNSERVED_COMMANDS.contains(&cmd) || UNSERVED_EXTENSIONS.contains(&cmd))
         .then(|| ControlError::rejected(format!("{cmd} is not available on ngterm-headless")))
 }
 

@@ -711,7 +711,9 @@ fn text(core: &mut Core, target: Option<&str>, window: Option<&str>) -> Outcome 
         .overlay
         .surface
         .get()
-        .and_then(|surface| surface.read_text(TextScope::Screen))
-        .ok_or_else(|| ControlError::rejected(NOT_REALIZED))?;
+        .filter(|surface| surface.is_realized())
+        .ok_or_else(|| ControlError::rejected(NOT_REALIZED))?
+        .read_text(TextScope::Screen)
+        .ok_or_else(|| ControlError::rejected("failed to read surface buffer"))?;
     Ok(ControlResult::text(text))
 }

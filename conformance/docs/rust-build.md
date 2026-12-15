@@ -387,7 +387,8 @@ three Linux legs run with `--must-pass own-updater`.
 
 `hud-text`: upstream paints a HUD with a shell script in a terminal, and `session.overlay.text` refuses a HUD, so no
 command reads what the panel shows. This build paints the panel in process and serves `session.hud.text`: the text on
-the panel's screen, `no hud` when the slot holds no HUD, and `hud not realized` before the panel has a terminal. A
+the panel's screen, `no hud` when the slot holds no HUD, `hud not realized` before the panel has a terminal, and
+`failed to read surface buffer` when the read fails. ngterm-headless paints no HUD, so it refuses the command. A
 test that opens or updates a HUD can thus wait until the panel shows its message before it replaces or closes it, so
 the painter's frame of that message is never left to timing. Its test is `test_hud_text_reads_the_painted_panel` in
 `tests/protocol/test_hud.py`, and the other tests there wait on it where the build claims it. The build claims it on

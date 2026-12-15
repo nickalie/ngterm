@@ -139,6 +139,7 @@ impl<S: 'static> MainLoop<S> for FakeMainLoop<S> {
 #[derive(Debug, Default)]
 struct SurfaceState {
     realized: bool,
+    unreadable: bool,
     lines: Vec<String>,
     selection: Option<String>,
     cursor_column: Option<u32>,
@@ -240,6 +241,11 @@ impl FakeSurfaceProbe {
         self.state.borrow_mut().realized = realized;
     }
 
+    /// Sets whether [`Surface::read_text`] fails while realized, as a failed buffer read does.
+    pub fn set_unreadable(&self, unreadable: bool) {
+        self.state.borrow_mut().unreadable = unreadable;
+    }
+
     /// Sets the selection [`Surface::read_selection`] reports.
     pub fn set_selection(&self, selection: Option<&str>) {
         self.state.borrow_mut().selection = selection.map(str::to_owned);
@@ -313,7 +319,7 @@ impl Surface for FakeSurface {
 
     fn read_text(&self, scope: TextScope) -> Option<String> {
         let state = self.state.borrow();
-        if !state.realized {
+        if !state.realized || state.unreadable {
             return None;
         }
         let keep = match scope {
