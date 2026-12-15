@@ -1,6 +1,7 @@
 //! `session.hud.open`, `.update` and `.close`: validation and its messages as upstream's `ControlDispatcher+Hud.swift`,
 //! the effects as `agterm/Control/ControlServer+Hud.swift` (measure the panel against the session's geometry, take the
-//! overlay slot, write the body file the painter re-reads, arm the auto-hide).
+//! overlay slot, write the body file the painter re-reads, arm the auto-hide). `session.hud.text`, a Rust-only
+//! extension, reads back the text the painter drew.
 //!
 //! What the core cannot know itself the frontend supplies: the private directory the body files go to
 //! ([`Core::set_hud_body_dir`]; the frontend paints them in process, `hud::painter`), the
@@ -12,8 +13,9 @@ use std::fmt;
 use std::path::{Path, PathBuf};
 use std::time::Duration;
 
+use ngterm_host::TextScope;
 use ngterm_proto::command::SessionCmd;
-use ngterm_proto::{Args, Request};
+use ngterm_proto::{Args, ControlResult, Request};
 use uuid::Uuid;
 
 use super::{Outcome, args_of, with_id};
@@ -30,6 +32,8 @@ use crate::resolve::Resolver;
 pub(crate) const NO_HUD: &str = "no hud";
 /// The failed body write (upstream's `OverlayHudError.writeFailed`).
 const WRITE_FAILED: &str = "could not write the hud message";
+/// A HUD whose panel has no terminal yet to read.
+const NOT_REALIZED: &str = "hud not realized";
 /// A placement over a pane the deck does not lay out (upstream's `PaneOverlayError.paneNotVisible`).
 pub(crate) const PANE_NOT_VISIBLE: &str = "pane not visible";
 
@@ -115,8 +119,10 @@ pub(crate) fn dispatch(core: &mut Core, cmd: SessionCmd, request: &Request) -> O
     let args = args_of(request);
     let target = request.target.as_deref();
     let window = args.window.as_deref();
-    if cmd == SessionCmd::HudClose {
-        return close(core, target, window);
+    match cmd {
+        SessionCmd::HudClose => return close(core, target, window),
+        SessionCmd::HudText => return text(core, target, window),
+        _ => {}
     }
     let pane = args
         .pane
@@ -689,4 +695,23 @@ fn close(core: &mut Core, target: Option<&str>, window: Option<&str>) -> Outcome
         return Err(ControlError::rejected(NO_HUD));
     }
     Ok(with_id(id))
+}
+
+/// `session.hud.text`, a Rust-only extension: the text the painter drew on the panel's screen, so a caller can wait
+/// until the panel shows its message (`session.overlay.text` refuses a HUD, as upstream does).
+fn text(core: &mut Core, target: Option<&str>, window: Option<&str>) -> Outcome {
+    let (store, id) = super::session_store(core, target, window)?;
+    let session = store
+        .session(id)
+        .ok_or_else(|| ControlError::rejected("no such session"))?;
+    if !session.overlay.hud_active() {
+        return Err(ControlError::rejected(NO_HUD));
+    }
+    let text = session
+        .overlay
+        .surface
+        .get()
+        .and_then(|surface| surface.read_text(TextScope::Screen))
+        .ok_or_else(|| ControlError::rejected(NOT_REALIZED))?;
+    Ok(ControlResult::text(text))
 }

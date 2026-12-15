@@ -222,6 +222,8 @@ CAPABILITIES: Mapping[str, str] = {
     "release archive (a source build, the suite's staged one too) has no update feed, so `update check` is refused "
     "before any feed is asked and `version` reports no schedule; the title bar's update button also shows the "
     "\"Update needs attention\" state that an earlier failed update leaves in the state directory (`update-error`)",
+    "hud-text": "Rust-only: `session.hud.text` reads back the text the HUD's painter drew on the panel's screen "
+    "(`session.overlay.text` refuses a HUD, as upstream does), so a test can wait until the panel shows its message",
     "window-geometry": "window x/y position is settable through `window.move`, read back as `geometry` and restored",
     "window-minimize": "`window.minimize` and `window.new --minimized` take effect and read back as `minimized`",
     "sidebar-min-width": "`sidebar.width` narrows the sidebar down to the 160-point floor and reads that back",

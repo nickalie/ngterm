@@ -199,6 +199,8 @@ group_commands!(
         HudOpen = "session.hud.open",
         HudUpdate = "session.hud.update",
         HudClose = "session.hud.close",
+        // the HUD panel's painted text, which `session.overlay.text` refuses as upstream does
+        HudText = "session.hud.text",
         // a remote window's rows: hidden here, left running on its server, and shown again
         Detach = "session.detach",
         Reattach = "session.reattach",
@@ -443,6 +445,7 @@ pub const RUST_ONLY_COMMANDS: &[&str] = &[
     "agent.locate",
     "agent.answered",
     "agent.interrupted",
+    "session.hud.text",
 ];
 
 /// `ngtermctl` subcommand paths (`"live tree"`, as the catalog's `cli` keys them) beyond upstream's `agtermctl`: the
@@ -613,7 +616,7 @@ mod tests {
     #[test]
     fn every_command_round_trips_through_its_wire_name() {
         let all = Command::all();
-        assert_eq!(all.len(), 161);
+        assert_eq!(all.len(), 162);
         for command in all {
             assert_eq!(command.wire_name().parse(), Ok(command));
             assert_eq!(

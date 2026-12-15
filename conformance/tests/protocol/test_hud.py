@@ -1,6 +1,8 @@
 """The HUD: a passive message panel in the session-wide overlay slot. Its measured size depends on the font and the
 window, so only the bounds the app clamps it to are compared, never a measured value. Every program shown beside it
-waits in `cat` until its overlay is closed."""
+waits in `cat` until its overlay is closed. Where the build reads a HUD's painted text back (`hud-text`), each open and
+update waits until the panel shows its message, so a test that replaces or closes the HUD next does so after the
+panel's paint, never before it by chance."""
 
 import pytest
 from agterm_conformance.command_line import CommandLines
@@ -12,11 +14,30 @@ from agterm_conformance.match import (
     find_session,
     window_ids,
 )
+from agterm_conformance.wait import wait_until
 
 UNKNOWN = "zzz"
 POSITIONS = (
     "top-left|top-center|top-right|center-left|center|center-right|bottom-left|bottom-center|bottom-right|top|bottom"
 )
+
+
+_reads_paint = False
+
+
+@pytest.fixture(autouse=True)
+def _paint_read_back(adapter, monkeypatch):
+    monkeypatch.setitem(globals(), "_reads_paint", adapter.has("hud-text"))
+
+
+def _painted_text(ctl, sid):
+    response = ctl.request("session.hud.text", sid)
+    return response.result["text"] if response.ok else None
+
+
+def _wait_painted(ctl, sid, text):
+    if _reads_paint:
+        wait_until(lambda: text in (_painted_text(ctl, sid) or ""))
 
 
 def _new(ctl):
@@ -40,13 +61,16 @@ def _hud(ctl, sid):
     return _node(ctl, sid)["hud"]
 
 
-def _open(ctl, sid, message="working", **args):
+def _open(ctl, sid, message="working", painted=None, **args):
+    """`painted`: the text the panel shows, the message itself unless it is markdown."""
     assert assert_ok(ctl.request("session.hud.open", sid, message=message, **args))["id"] == sid
+    _wait_painted(ctl, sid, painted or message)
     return _hud(ctl, sid)
 
 
 def _update(ctl, sid, message, **args):
     assert assert_ok(ctl.request("session.hud.update", sid, message=message, **args))["id"] == sid
+    _wait_painted(ctl, sid, message)
     return _hud(ctl, sid)
 
 
@@ -102,6 +126,7 @@ def test_hud_reads_back_every_option(ctl):
         ctl,
         sid,
         "**Deploy**\n\n- build\n- ship",
+        painted="Deploy",
         markdown=True,
         detail="step 2 of 3",
         spinner="braille",
@@ -131,6 +156,20 @@ def test_hud_reads_back_every_option(ctl):
     # `none` is the read-back's spelling for a static panel, so it is accepted back.
     assert _open(ctl, sid, spinner="none")["spinner"] == "none"
     _close(ctl, sid)
+
+
+@pytest.mark.requires("hud-text", reason="upstream has no read-back of a HUD's painted text")
+def test_hud_text_reads_the_painted_panel(ctl):
+    sid = _new(ctl)
+    assert_error(ctl.request("session.hud.text", sid), "no hud")
+    assert_error(ctl.request("session.hud.text", UNKNOWN), f"no such session: {UNKNOWN}")
+    assert_ok(ctl.request("session.hud.open", sid, message="painted message", detail="painted detail"))
+    text = wait_until(lambda: (painted := _painted_text(ctl, sid)) and "painted detail" in painted and painted)
+    assert "painted message" in text
+    assert_ok(ctl.request("session.hud.update", sid, message="second message"))
+    wait_until(lambda: "second message" in (_painted_text(ctl, sid) or ""))
+    _close(ctl, sid)
+    assert_error(ctl.request("session.hud.text", sid), "no hud")
 
 
 @pytest.mark.covers("session.hud.open", "field:tree.session.hud")

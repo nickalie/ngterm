@@ -100,6 +100,51 @@ fn assert_body_and_close(fixture: &mut Fixture, id: Uuid) {
     assert_eq!(hud(fixture, SessionCmd::HudClose, id, |_| {}), failure("no hud"));
 }
 
+/// Installs a terminal in the HUD's slot, as the frontend does when it draws the panel, with `lines` on its screen.
+fn draw_panel(fixture: &mut Fixture, id: Uuid, lines: &[&str]) {
+    let surface = FakeSurface::new("");
+    surface.probe().set_lines(lines.iter().copied());
+    let session = fixture.store_mut().unwrap().session_mut(id).unwrap();
+    session.overlay.surface.replace(Box::new(surface));
+}
+
+fn painted(fixture: &mut Fixture, id: Uuid) -> Response {
+    hud(fixture, SessionCmd::HudText, id, |_| {})
+}
+
+#[test]
+fn text_reads_the_painted_panel_of_the_live_hud_only() {
+    let (mut fixture, _dir) = hud_fixture();
+    let id = fixture.sessions[0];
+    assert_eq!(painted(&mut fixture, id), failure("no hud"));
+    assert_eq!(
+        fixture.session(SessionCmd::HudText, Some(UNKNOWN), Args::default()),
+        failure(&format!("no such session: {UNKNOWN}"))
+    );
+    assert!(open(&mut fixture, id, "gathering options").ok);
+    assert_eq!(painted(&mut fixture, id), failure("hud not realized"));
+    draw_panel(&mut fixture, id, &["", "   gathering options", ""]);
+    let text = painted(&mut fixture, id).result.unwrap();
+    assert_eq!(text, json!({"text": "\n   gathering options\n"}));
+
+    // a replacement is a new panel: the old one's text is never read back for it
+    assert!(open(&mut fixture, id, "next").ok);
+    assert_eq!(painted(&mut fixture, id), failure("hud not realized"));
+    draw_panel(&mut fixture, id, &["next"]);
+    assert_eq!(painted(&mut fixture, id).result.unwrap()["text"], "next");
+
+    assert!(hud(&mut fixture, SessionCmd::HudClose, id, |_| {}).ok);
+    assert_eq!(painted(&mut fixture, id), failure("no hud"));
+    let program = fixture.session(
+        SessionCmd::OverlayOpen,
+        Some(&wire(id)),
+        args(|a| a.command = Some("exec cat".to_owned())),
+    );
+    assert!(program.ok, "{program:?}");
+    draw_panel(&mut fixture, id, &["a program"]);
+    assert_eq!(painted(&mut fixture, id), failure("no hud"));
+}
+
 #[test]
 fn every_option_reads_back_and_none_is_accepted_back() {
     let (mut fixture, _dir) = hud_fixture();

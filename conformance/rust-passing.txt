@@ -903,6 +903,7 @@ tests/protocol/test_hud.py::test_hud_refusals[spinner-session.hud.update]
 tests/protocol/test_hud.py::test_hud_refusals[text-color-session.hud.open]
 tests/protocol/test_hud.py::test_hud_refusals[text-color-session.hud.update]
 tests/protocol/test_hud.py::test_hud_refused_over_a_page
+tests/protocol/test_hud.py::test_hud_text_reads_the_painted_panel
 tests/protocol/test_hud.py::test_hud_width_is_clamped[max]
 tests/protocol/test_hud.py::test_hud_width_is_clamped[min]
 tests/protocol/test_hud.py::test_hud_width_is_clamped[sticky-center]

@@ -128,6 +128,7 @@ share is asserted directly, with no capability.
 | `split-focus-survives-relaunch` |  | Rust-only: a split's focused pane survives a relaunch (`splitFocused` in the session snapshot), so a hidden split shows the same pane after it; upstream restores every split on its left pane |
 | `live-attach-one-row` |  | Rust-only: a `live attach HOST SESSION`, also with `--companions`, of an origin terminal session a row of the viewer already shows (same host, endpoint and session id) answers with that row, in the window that holds it, instead of adding a second one, and selects it unless `--no-select` is given |
 | `own-updater` |  | Rust-only: ngterm's own updater in place of Sparkle: a build not installed from an official release archive (a source build, the suite's staged one too) has no update feed, so `update check` is refused before any feed is asked and `version` reports no schedule; the title bar's update button also shows the "Update needs attention" state that an earlier failed update leaves in the state directory (`update-error`) |
+| `hud-text` |  | Rust-only: `session.hud.text` reads back the text the HUD's painter drew on the panel's screen (`session.overlay.text` refuses a HUD, as upstream does), so a test can wait until the panel shows its message |
 | `window-geometry` | yes | window x/y position is settable through `window.move`, read back as `geometry` and restored |
 | `window-minimize` | yes | `window.minimize` and `window.new --minimized` take effect and read back as `minimized` |
 | `sidebar-min-width` | yes | `sidebar.width` narrows the sidebar down to the 160-point floor and reads that back |
@@ -185,7 +186,8 @@ never ahead of it. It claims (`CAPABILITIES` in `ngterm-gpui`'s `app.rs`, plus t
   (below);
 - `live-attach-one-row`: on every OS, one row per attached origin terminal session, a Rust-only extension (below);
 - `own-updater`: on every OS, ngterm's own updater: no update feed outside a release archive and the title bar's
-  "Update needs attention" state, a Rust-only extension (below).
+  "Update needs attention" state, a Rust-only extension (below);
+- `hud-text`: on every OS, `session.hud.text`, the read-back of a HUD's painted text, a Rust-only extension (below).
 
 It does not claim:
 
@@ -230,9 +232,9 @@ ghostty config sets `copy-on-select = false`.
 A Rust-only extension is a capability the reference does not claim, so its tests (`requires` on it) skip as
 `unsupported` on the reference and the reference discipline holds them to nothing there: the Rust CI validates them
 instead, with `--must-pass` on the capability in every job whose host can claim it.
-Today there are thirteen: `live-any-shell`, `agent-chat`, `pages-survive`, `kitty-clipboard`, `agterm-peer`,
+Today there are fourteen: `live-any-shell`, `agent-chat`, `pages-survive`, `kitty-clipboard`, `agterm-peer`,
 `shell-profiles`, `web-worker-faults`, `sidebar-search`, `auto-follow-skips-ended`, `live-attach-no-select`,
-`split-focus-survives-relaunch`, `live-attach-one-row` and `own-updater`. `live-any-shell`: a Live pane runs its shell in its live session (the password database's login
+`split-focus-survives-relaunch`, `live-attach-one-row`, `own-updater` and `hud-text`. `live-any-shell`: a Live pane runs its shell in its live session (the password database's login
 shell, or the one ghostty `command` names in its place), zsh and fish as upstream, bash and PowerShell as well, each
 started with its shell integration the way libghostty starts a shell it spawns itself (`ZDOTDIR` for zsh, `ENV` in
 POSIX mode for bash, `XDG_DATA_DIRS` for fish, the integration's root merged in front of the pane's own value as
@@ -383,6 +385,14 @@ upstream does not have. Its tests are in `tests/cli/test_v045_cli.py`, `tests/pr
 `tests/ui/test_settings.py`. The build claims it on every OS (`CAPABILITIES` in `ngterm-gpui`'s `app.rs`), and the
 three Linux legs run with `--must-pass own-updater`.
 
+`hud-text`: upstream paints a HUD with a shell script in a terminal, and `session.overlay.text` refuses a HUD, so no
+command reads what the panel shows. This build paints the panel in process and serves `session.hud.text`: the text on
+the panel's screen, `no hud` when the slot holds no HUD, and `hud not realized` before the panel has a terminal. A
+test that opens or updates a HUD can thus wait until the panel shows its message before it replaces or closes it, so
+the painter's frame of that message is never left to timing. Its test is `test_hud_text_reads_the_painted_panel` in
+`tests/protocol/test_hud.py`, and the other tests there wait on it where the build claims it. The build claims it on
+every OS (`CAPABILITIES` in `ngterm-gpui`'s `app.rs`), and the three Linux legs run with `--must-pass hud-text`.
+
 ### Commands
 
 A Rust-only command is a control command, or an `ngtermctl` subcommand, that upstream's protocol and `agtermctl` do
@@ -418,6 +428,9 @@ that pane's active status, and
 (`agent/mail.rs`; it adds no control command), and `ngtermctl agent rerun`, which the Claude hooks of a Claude Code
 background job run themselves through: it asks `agent.locate` for the pane of the payload's conversation and runs
 the hook as that pane, or runs nothing (`agent/rerun.rs`).
+Beside it, `session.hud.text` reads back a HUD's painted text (`ngterm-core`'s `commands::hud`, the `hud-text`
+capability above). It has no `ngtermctl` subcommand: `session hud` posts its first argument as a message, so
+`session hud text` already means a HUD that says "text".
 
 ### Presentation kinds
 
