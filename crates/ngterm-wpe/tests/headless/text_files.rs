@@ -389,14 +389,14 @@ const SLOW_MOVE: &str = "window.addEventListener('mousemove', () => {
   document.activeElement.dispatchEvent(new FocusEvent('focusin', { bubbles: true }));
 }, { once: true })";
 
-/// The middle of the element that `selector` names.
-fn middle(h: &Harness, view: ViewId, selector: &str) -> Result<(f64, f64), String> {
+/// The point at `share` of the width of the element that `selector` names, at half its height.
+fn point(h: &Harness, view: ViewId, selector: &str, share: f64) -> Result<(f64, f64), String> {
     let place = read(
         h,
         view,
         &format!(
             "(() => {{ const box = document.querySelector({}).getBoundingClientRect(); \
-             return JSON.stringify([box.x + box.width / 2, box.y + box.height / 2]); }})()",
+             return JSON.stringify([box.x + box.width * {share}, box.y + box.height / 2]); }})()",
             quoted(selector)
         ),
     )?;
@@ -404,9 +404,10 @@ fn middle(h: &Harness, view: ViewId, selector: &str) -> Result<(f64, f64), Strin
 }
 
 /// ngterm's `text-late-press.js`: a click, then the key or the app's call that opens the find box or the file list,
-/// then typed text. The busy page gets the press after the field opened, and the field still takes all of the text,
-/// also when the click was on a control of the two fields. A click from after the field opened takes the keyboard
-/// from it, also when a key in the field comes before the press.
+/// then typed text. The busy page gets the press after the field opened, and the field still takes all of the text in
+/// order, also when the click was on the field or on a control of the two fields. Other controls still act on the late
+/// click, and the × button on a scripted one. A click from after the field opened takes the keyboard from it, also when
+/// a key in the field comes before the press.
 pub fn late_press(h: &Harness, _: &Context) -> Outcome {
     const FIND: &str = "document.querySelector('.ngterm-search input')";
     const FILES: &str = "document.querySelector('.ngterm-files-menu input')";
@@ -422,11 +423,13 @@ pub fn late_press(h: &Harness, _: &Context) -> Outcome {
          window.addEventListener(kind, () => order.push(kind), true)",
     )?;
     press(h, view, "f")?;
-    let row = middle(h, view, ".ngterm-files-row:nth-child(2)")?;
+    let row = point(h, view, ".ngterm-files-row:nth-child(2)", 0.5)?;
     file_key(h, view, "Escape", false)?;
-    let file_button = middle(h, view, ".ngterm-files")?;
+    let file_button = point(h, view, ".ngterm-files", 0.5)?;
     run(h, view, "ngtermTextSearchSet('new', 1)")?;
-    let close_search = middle(h, view, ".ngterm-search button:last-child")?;
+    let close_search = point(h, view, ".ngterm-search button:last-child", 0.5)?;
+    let field_start = point(h, view, ".ngterm-search input", 0.05)?;
+    let wrap = point(h, view, ".ngterm-wrap", 0.5)?;
 
     let slow_click = |(x, y): (f64, f64)| {
         run(h, view, &format!("order.length = 0; {SLOW_MOVE}"))?;
@@ -439,8 +442,10 @@ pub fn late_press(h: &Harness, _: &Context) -> Outcome {
             Some(key) => type_keys(h, view, key),
             None => run(h, view, "order.push('call'); ngtermTextFocusSearch()")?,
         }
-        type_keys(h, view, text);
+        let (early, rest) = text.split_at(1);
+        type_keys(h, view, early);
         wait_for(h, view, "order.includes('mouseup')", "true")?;
+        type_keys(h, view, rest);
         wait_for(
             h,
             view,
@@ -460,6 +465,7 @@ pub fn late_press(h: &Harness, _: &Context) -> Outcome {
         (file_button, Some("f"), FILES, "go"),
         (close_search, Some("/"), FIND, "old"),
         (TEXT, None, FIND, "new"),
+        (field_start, None, FIND, "old"),
     ] {
         late_round(spot, key, field, text)?;
         slow_click(TEXT)?;
@@ -473,6 +479,16 @@ pub fn late_press(h: &Harness, _: &Context) -> Outcome {
     }
     late_round(TEXT, Some("/"), FIND, "new")?;
     late_round(TEXT, None, FIND, "old")?;
+    run(
+        h,
+        view,
+        "document.querySelector('.ngterm-search button:last-child').click()",
+    )?;
+    wait_for(h, view, &format!("{FIND}.value"), "")?;
+    let wrapped = "document.body.classList.contains('ngterm-wrapped')";
+    let before = read(h, view, wrapped)?;
+    late_round(wrap, Some("/"), FIND, "new")?;
+    wait_for(h, view, &format!("{wrapped} !== {before}"), "true")?;
     close(h, view);
     Ok(())
 }

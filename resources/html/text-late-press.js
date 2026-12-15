@@ -13,16 +13,17 @@
   window.addEventListener('keydown', (event) => { if (!inField()) openedAt = event.timeStamp; }, true);
   const focusSearch = window.ngtermTextFocusSearch;
   window.ngtermTextFocusSearch = () => {
+    // the app does not send the time of its chord, so the call counts from when the page runs it
     openedAt = performance.now();
     focusSearch();
   };
 
   window.addEventListener('mousedown', (event) => {
     pressedAt = event.timeStamp;
-    if (late() && event.target !== document.activeElement) event.preventDefault();
+    if (late()) event.preventDefault();
   }, true);
   window.addEventListener('click', (event) => {
-    // a click from the keyboard has no press, and its detail is 0
+    // a click from a script or an assistive tool is not from the last press, and its detail is 0
     if (event.detail > 0 && late() && event.target.closest(controls)) event.stopImmediatePropagation();
   }, true);
 })();
