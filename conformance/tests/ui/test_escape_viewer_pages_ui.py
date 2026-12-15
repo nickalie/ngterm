@@ -208,7 +208,7 @@ def test_esc_in_a_diff_pages_file_list_closes_the_list_before_the_page(ctl, ui):
         ui.mouse_click("htmlOverlay.page", offset=(0.5, 0.8))
         clicked = time.monotonic()
         wait_until(lambda: _stepped_by_key(ctl, sid, ui), 20)
-        # the engine gives the page the click's press about half a second late, and that press closes the list
+        # a build without ngterm's late press guard can get the click's press after `f`, and that press closes the list
         time.sleep(max(0.0, clicked + 1.5 - time.monotonic()))
         ui.press("f")
         _shot(ui, "file-list-open")

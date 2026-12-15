@@ -486,8 +486,8 @@ def test_the_file_list_of_a_diff_page_filters_moves_and_jumps_from_the_keyboard(
         ui.press("f", "ctrl+n", "return")
         _in_view(ctl, sid, 2, 2)
         # Ctrl-P moves up in the open list, though the app keymap binds it to the session palette.
-        # The engine gives the page the press of the first click about half a second late, and a late press on the
-        # text closes the list, so the step starts well after the click.
+        # In a build without ngterm's late press guard, a late press of the first click closes the list, so the step
+        # starts well after the click.
         time.sleep(max(0.0, clicked + 1.5 - time.monotonic()))
         wait_until(lambda: _list_took_ctrl_p(ui), 30)
         ui.press("return")

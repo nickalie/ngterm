@@ -51,13 +51,14 @@ pub(super) fn script() -> String {
 /// gap when the text is in many text nodes, and the script repaints the text block after each highlight change (a fix
 /// over upstream). ngterm's `text-file-list.js` posts `{fileList}` when a diff page's file list gets the keyboard or
 /// loses it, so the app keymap leaves Ctrl-N and Ctrl-P to the list (`keymap_dispatch`). ngterm's `text-late-press.js`
-/// keeps the keyboard in the find box or the file list when a press from before it opened comes late (a fix over
-/// upstream).
+/// runs after `text.js`, whose `ngtermTextFocusSearch` it wraps: it keeps the keyboard in the find box or the file list
+/// when a press from before it opened comes late (a fix over upstream).
 pub(super) fn text_script() -> String {
     let handler = super::text_page::HANDLER;
     format!(
-        "{HIGHLIGHT};\n{TEXT_SPLIT};\n{TEXT_REPAINT};\n{TEXT_FILE_LIST};\n{TEXT_LATE_PRESS};\n\
+        "{HIGHLIGHT};\n{TEXT_SPLIT};\n{TEXT_REPAINT};\n{TEXT_FILE_LIST};\n\
          (() => {{ const load = Number(document.getElementById('ngterm-text')?.dataset.load);\n{TEXT};\n\
+         {TEXT_LATE_PRESS};\n\
          if (Number.isSafeInteger(load)) {{ try {{ window.webkit.messageHandlers.{handler}.postMessage({{ ready: true, \
          load }}); }} catch (_) {{}} }} }})();"
     )
@@ -350,7 +351,8 @@ mod tests {
             "the fix patches the code element's writes before text.js runs"
         );
         assert!(script.contains(TEXT_FILE_LIST), "the file list's report");
-        assert!(script.contains(TEXT_LATE_PRESS), "the late press guard");
+        let late_press = script.find(TEXT_LATE_PRESS).expect("the late press guard");
+        assert!(text < late_press, "the guard wraps a function that text.js sets");
         let style = text_style();
         assert!(style.contains(STYLE) && style.contains(TEXT_STYLE) && style.ends_with(TEXT_NARROW_STYLE));
     }

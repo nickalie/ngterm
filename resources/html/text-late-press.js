@@ -1,19 +1,28 @@
-// ngterm's own fix over upstream's text.js. WebKit holds a press back while the page handles an earlier pointer move,
-// but not a key, so a click followed by `/` can reach a busy page after the find box opened. Its press would take the
-// keyboard from the box, and the typed keys would act on the page. A press no newer than the input that opened a field
-// leaves the field the keyboard. The same holds for a diff page's file list.
+// ngterm's own fix over upstream's text.js, which it runs after. WebKit holds a press back while the page handles an
+// earlier pointer move, but not a key, so a click followed by `/` can reach a busy page after the find box opened. A
+// press from before the input that opened the find box or a diff page's file list leaves that field the keyboard, and
+// its click does not act on the two fields' own controls.
 (() => {
-  let input = null;
+  const controls = '.ngterm-search, .ngterm-files, .ngterm-files-menu';
+  const inField = () => document.activeElement?.localName === 'input';
   let openedAt = 0;
-  const note = (event) => {
-    input = event;
-    setTimeout(() => { if (input === event) input = null; });
+  let pressedAt = 0;
+  const late = () => inField() && pressedAt <= openedAt;
+
+  // a key typed outside a field can open one
+  window.addEventListener('keydown', (event) => { if (!inField()) openedAt = event.timeStamp; }, true);
+  const focusSearch = window.ngtermTextFocusSearch;
+  window.ngtermTextFocusSearch = () => {
+    openedAt = performance.now();
+    focusSearch();
   };
+
   window.addEventListener('mousedown', (event) => {
-    const field = document.activeElement;
-    if (field?.localName === 'input' && event.target !== field && event.timeStamp <= openedAt) event.preventDefault();
+    pressedAt = event.timeStamp;
+    if (late() && event.target !== document.activeElement) event.preventDefault();
   }, true);
-  for (const kind of ['keydown', 'mousedown', 'click']) window.addEventListener(kind, note, true);
-  // a field the app opens has no input event in the page
-  document.addEventListener('focusin', () => { openedAt = input ? input.timeStamp : performance.now(); }, true);
+  window.addEventListener('click', (event) => {
+    // a click from the keyboard has no press, and its detail is 0
+    if (event.detail > 0 && late() && event.target.closest(controls)) event.stopImmediatePropagation();
+  }, true);
 })();

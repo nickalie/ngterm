@@ -5,7 +5,7 @@
 use std::time::{Duration, Instant};
 
 use ngterm_core::html::text_page::{self, PageState};
-use ngterm_wpe::{Button, Input, Key, Load, MessageHandler, Modifiers, Pointer, PointerKind, ViewId};
+use ngterm_wpe::{Input, Key, Load, MessageHandler, Modifiers, ViewId};
 
 use crate::cases::Context;
 use crate::support::{Harness, Outcome, ensure};
@@ -381,67 +381,98 @@ fn type_keys(h: &Harness, view: ViewId, text: &str) {
     }
 }
 
-fn pointer_input(h: &Harness, view: ViewId, kind: PointerKind) {
-    let pointer = Pointer {
-        kind,
-        x: 300.0,
-        y: 200.0,
-        modifiers: Modifiers::empty(),
-    };
-    h.host.input(view, Input::Pointer(pointer));
-}
-
-/// The page's next pointer move keeps it busy, so `WebKit` holds back the press that follows but not the keys.
+/// The page's next pointer move keeps it busy, so `WebKit` holds back the press that follows but not the keys. Then it
+/// sends the active element the `focusin` that Blink sends when the page gets the focus again.
 const SLOW_MOVE: &str = "window.addEventListener('mousemove', () => {
   const end = performance.now() + 300;
   while (performance.now() < end);
+  document.activeElement.dispatchEvent(new FocusEvent('focusin', { bubbles: true }));
 }, { once: true })";
 
-/// Clicks the page's text.
-fn click(h: &Harness, view: ViewId) {
-    for kind in [
-        PointerKind::Move,
-        PointerKind::Down(Button::Primary),
-        PointerKind::Up(Button::Primary),
-    ] {
-        pointer_input(h, view, kind);
-    }
+/// The middle of the element that `selector` names.
+fn middle(h: &Harness, view: ViewId, selector: &str) -> Result<(f64, f64), String> {
+    let place = read(
+        h,
+        view,
+        &format!(
+            "(() => {{ const box = document.querySelector({}).getBoundingClientRect(); \
+             return JSON.stringify([box.x + box.width / 2, box.y + box.height / 2]); }})()",
+            quoted(selector)
+        ),
+    )?;
+    serde_json::from_str(&place).map_err(|error| error.to_string())
 }
 
-/// ngterm's `text-late-press.js`: a click, then the key that opens the find box or the file list, then typed text. The
-/// busy page gets the press after that key, and the field still takes all of the text. A click from after the field
-/// opened takes the keyboard from it.
+/// ngterm's `text-late-press.js`: a click, then the key or the app's call that opens the find box or the file list,
+/// then typed text. The busy page gets the press after the field opened, and the field still takes all of the text,
+/// also when the click was on a control of the two fields. A click from after the field opened takes the keyboard
+/// from it, also when a key in the field comes before the press.
 pub fn late_press(h: &Harness, _: &Context) -> Outcome {
     const FIND: &str = "document.querySelector('.ngterm-search input')";
     const FILES: &str = "document.querySelector('.ngterm-files-menu input')";
+    const TEXT: (f64, f64) = (300.0, 200.0);
     let view = four_files_view(h, 720)?;
     h.host.set_focused(view, true);
+    // the page's scrollbar takes a press at the right edge, where the bar has its × button
+    run(h, view, "document.querySelector('.ngterm-bar').style.right = '40px'")?;
     run(
         h,
         view,
-        "window.order = []; for (const kind of ['mousedown', 'focusin']) \
+        "window.order = []; for (const kind of ['keydown', 'mousedown', 'mouseup']) \
          window.addEventListener(kind, () => order.push(kind), true)",
     )?;
-    for (key, field) in [("/", FIND), ("f", FILES)] {
-        run(h, view, "order.length = 0")?;
-        run(h, view, SLOW_MOVE)?;
-        click(h, view);
-        type_keys(h, view, &format!("{key}new"));
-        wait_for(h, view, "order.includes('mousedown')", "true")?;
+    press(h, view, "f")?;
+    let row = middle(h, view, ".ngterm-files-row:nth-child(2)")?;
+    file_key(h, view, "Escape", false)?;
+    let file_button = middle(h, view, ".ngterm-files")?;
+    run(h, view, "ngtermTextSearchSet('new', 1)")?;
+    let close_search = middle(h, view, ".ngterm-search button:last-child")?;
+
+    let slow_click = |(x, y): (f64, f64)| {
+        run(h, view, &format!("order.length = 0; {SLOW_MOVE}"))?;
+        h.click(view, x, y);
+        Ok::<(), String>(())
+    };
+    let late_round = |spot: (f64, f64), key: Option<&str>, field: &str, text: &str| {
+        slow_click(spot)?;
+        match key {
+            Some(key) => type_keys(h, view, key),
+            None => run(h, view, "order.push('call'); ngtermTextFocusSearch()")?,
+        }
+        type_keys(h, view, text);
+        wait_for(h, view, "order.includes('mouseup')", "true")?;
         wait_for(
             h,
             view,
             &format!("{field}.value + '|' + (document.activeElement === {field})"),
-            "new|true",
-        )?;
-        let order = read(h, view, "order.join()")?;
-        ensure(order == "focusin,mousedown", || {
-            format!("{key}: the press was not late: {order}")
-        })?;
-
-        click(h, view);
+            &format!("{text}|true"),
+        )
+        .and_then(|()| {
+            let first = read(h, view, "order[0]")?;
+            ensure(first != "mousedown", || "the press was not late".to_owned())
+        })
+        .map_err(|error| format!("a click at {spot:?}, then {key:?}: {error}"))
+    };
+    for (spot, key, field, text) in [
+        (TEXT, Some("/"), FIND, "new"),
+        (TEXT, Some("f"), FILES, "go"),
+        (row, Some("f"), FILES, "go"),
+        (file_button, Some("f"), FILES, "go"),
+        (close_search, Some("/"), FIND, "old"),
+        (TEXT, None, FIND, "new"),
+    ] {
+        late_round(spot, key, field, text)?;
+        slow_click(TEXT)?;
+        type_keys(h, view, "x");
+        wait_for(h, view, "order.includes('mouseup')", "true")?;
         wait_for(h, view, &format!("document.activeElement === {field}"), "false")?;
+        let first = read(h, view, "order[0]")?;
+        ensure(first == "keydown", || {
+            "the key did not come before the press".to_owned()
+        })?;
     }
+    late_round(TEXT, Some("/"), FIND, "new")?;
+    late_round(TEXT, None, FIND, "old")?;
     close(h, view);
     Ok(())
 }
