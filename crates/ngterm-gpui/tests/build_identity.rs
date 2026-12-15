@@ -36,7 +36,12 @@ fn build_identity_prints_the_compiled_identity_and_exits() {
         String::from_utf8_lossy(&output.stderr)
     );
     let text = String::from_utf8(output.stdout).unwrap();
-    assert_eq!(text, ngterm_gpui::app::build_identity_text());
+    let test_feature = cfg!(feature = "e2e-feed").then_some("e2e-feed");
+    assert_eq!(
+        text.lines().skip(2).collect::<Vec<_>>(),
+        Vec::from_iter(test_feature),
+        "the release workflow refuses a build by this line"
+    );
     assert_eq!(
         ngterm_core::identity::staged_identity(&text),
         Some(ngterm_gpui::app::identity())

@@ -13,7 +13,7 @@ text, so a line can't slip from one job to another:
   It restores no cache (the cache actions, or a `setup-*` action's cache) and builds nothing;
 - features: a job selects no cargo feature by hand (`--features`, `-F`, `--all-features`), so a shipped build never has
   `e2e-feed`, which takes releases from a local feed; and the jobs that start the packaged app on Linux, Windows and
-  macOS read its `--build-identity`, which names that feature;
+  macOS fail unless its `--build-identity`, which names that feature, is exactly the release's two lines;
 - secrets: none at workflow or job level (`secrets.X` in any case, `secrets['X']`, `toJSON(secrets)`, a job's
   `secrets:`), only in a step's `env:`;
 - permissions: read-only at the workflow level; only `publish` widens them (and `windows-sign` and `play-upload`,
@@ -67,6 +67,11 @@ BUILDS = re.compile(
 FEATURES = re.compile(r"\bcargo\b[^\n;|&]*\s(?:--features|--all-features|-F)")
 # The jobs that compare the packaged app's identity with the release's
 IDENTITY_JOBS = ("linux", "windows-verify", "macos-verify")
+# The output goes into a variable, and the next line fails the job unless it equals the second group
+IDENTITY_TEST = re.compile(r"""(\w+)="\$\([^\n]*--build-identity[^\n]*\)"\n\s*"""
+                           r"""\[\[ "\$\1" == (\S+) \]\] \|\| \{[^\n]*\bexit 1; \}""")
+# The two lines of a release, whole: an `e2e-feed` build prints a third
+RELEASE_IDENTITY = re.compile(r""""\$VERSION"\$'\\n'"\$(?:NGTERM_)?BUILD_COMMIT\"""")
 CACHE_ACTIONS = ("actions/cache", "Swatinem/rust-cache", "gradle/actions/setup-gradle")
 RELEASE_ACTIONS = ("actions/attest", "softprops/action-gh-release", "ncipollo/release-action")
 # GitHub resolves context names regardless of case
@@ -264,8 +269,19 @@ def check_linux_web_engine(linux):
 
 
 def check_identities(jobs):
-    return [f"{name}: doesn't compare the packaged app's --build-identity" for name in IDENTITY_JOBS
-            if not re.search(r'="\$\([^\n]*--build-identity', runs(jobs.get(name, {})))]
+    return [f"{name}: doesn't compare the packaged app's --build-identity with the release's" for name in IDENTITY_JOBS
+            if not compares_identity(runs(jobs.get(name, {})))]
+
+
+def compares_identity(script):
+    found = IDENTITY_TEST.search(script)
+    if not found:
+        return False
+    expected = found[2]
+    if variable := re.fullmatch(r'"\$(\w+)"', expected):
+        values = re.findall(rf"^\s*{variable[1]}=(.*)$", script, re.MULTILINE)
+        expected = values[0] if len(values) == 1 else ""
+    return RELEASE_IDENTITY.fullmatch(expected) is not None
 
 
 def load_script(name):
@@ -516,6 +532,11 @@ def self_test():
                 return
         raise AssertionError(f"no run block with {needle!r}")
 
+    def edit_identity(job, pattern, new):
+        (step,) = (step for step in job["steps"] if "--build-identity" in step.get("run", ""))
+        step["run"], count = re.subn(pattern, new, step["run"])
+        assert count, pattern
+
     def add_run(job, command):
         job["steps"].append({"run": command})
 
@@ -552,8 +573,13 @@ def self_test():
             caught("selects cargo features", lambda j, w, b=build, o=option: edit_run(
                 j[b], "cargo build", "cargo build --locked", f"cargo build --locked {o}"))
     for job in IDENTITY_JOBS:
-        caught("doesn't compare the packaged app's --build-identity",
-               lambda j, w, n=job: edit_run(j[n], "--build-identity", "--build-identity", "--version"))
+        for pattern, new in ((r"--build-identity", "--version"),
+                             (r'\n\s*\[\[ "\$(identity|got)" == .*', ""),
+                             (r'(?<=\[\[ "\$)(identity|got)" == \S+', r'\1" == "$VERSION"*'),
+                             (r"""\$'\\n'"\$(NGTERM_)?BUILD_COMMIT\"""", "*"),
+                             (r"exit 1; \}", "}")):
+            caught("doesn't compare the packaged app's --build-identity",
+                   lambda j, w, n=job, p=pattern, r=new: edit_identity(j[n], p, r))
     # secrets
     caught("references a secret at job level",
            lambda j, w: j["checksums"].setdefault("env", {}).update(KEY="${{ secrets.X }}"))

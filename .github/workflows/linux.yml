@@ -339,6 +339,12 @@ jobs:
         run: |
           cargo test -p ngterm-gpui --lib
           NGTERM_REQUIRE_DISPLAY_TESTS=1 cargo test -p ngterm-gpui --test html_overlay
+      # the feature of the suite's stages; no other job compiles the app's tests with it
+      - name: clippy and test (ngterm-gpui, e2e-feed)
+        run: |
+          cargo clippy -p ngterm-gpui --features e2e-feed --all-targets -- -D warnings
+          cargo test -p ngterm-gpui --features e2e-feed --lib updater::
+          cargo test -p ngterm-gpui --features e2e-feed --test build_identity
 
   # What `cargo test` covers (scripts/unit-coverage.sh: the workspace's tests at their default features, under
   # cargo-llvm-cov, test code and vendor/ out of the denominator), judged by scripts/unit-coverage-floor-linux.txt
