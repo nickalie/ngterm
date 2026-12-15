@@ -204,7 +204,9 @@ pub struct Listener {
     /// that handed the endpoint over.
     #[cfg(unix)]
     owns_socket: std::sync::atomic::AtomicBool,
-    /// The namespace's lock, released once the socket file is removed (fields drop after [`Drop::drop`]).
+    /// The namespace's lock. A listener that owns the socket unlocks it in [`Drop::drop`], after the socket file's
+    /// removal. A listener that does not own the socket only closes its descriptor: the lock stays with the other
+    /// server, which shares the same open file.
     #[cfg(unix)]
     lock: std::fs::File,
 }
@@ -282,6 +284,9 @@ impl Drop for Listener {
         }
         // nothing to report to: a socket file left behind is stale, and the next bind removes it
         let _ = sys::remove_socket_file_if_owned(&self.socket, &self.identity);
+        // a child that another thread forks shares the lock's open file until its exec, and the close alone keeps
+        // the lock held that long
+        let _ = self.lock.unlock();
     }
 }
 

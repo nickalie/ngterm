@@ -81,6 +81,10 @@ ngterm-host = { workspace = true, features = ["fakes"] }
 ngterm-proto.workspace = true
 tempfile.workspace = true
 
+[target.'cfg(unix)'.dev-dependencies]
+# The endpoint tests' stale sockets: bound and never listening, so no copy of their descriptor can accept.
+rustix = { workspace = true, features = ["net"] }
+
 [target.'cfg(windows)'.dev-dependencies]
 # The lifecycle tests' jobs.
 windows-sys = { workspace = true, features = [
