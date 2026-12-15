@@ -884,8 +884,8 @@ jobs of `.github/workflows/cross-platform.yml` run it, sharded the same way, on 
 `ci/**` branch.
 
 The historical ratchet ID `test_points_are_refused_for_an_overlay_a_presenter_shows` now checks the older-presenter
-downgrade rather than an obsolete origin refusal. Core presenter tests check the replica-local refusal, and no
-conformance case covers it.
+downgrade rather than an obsolete origin refusal. The replica-local refusal is in the core presenter tests and in
+`test_remote_presentation.py`.
 
 ## GPUI build
 
