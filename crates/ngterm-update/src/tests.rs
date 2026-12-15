@@ -50,7 +50,7 @@ fn application_images_replace_the_original_file_and_reopen_without_the_old_mount
     assert!(!work.exists());
 }
 
-fn record_test_installation(root: &Path, work: &Path) -> PathBuf {
+pub(super) fn record_test_installation(root: &Path, work: &Path) -> PathBuf {
     let identity = root.join("identity");
     fs::write(&identity, "0.1.0\nold-commit\n").unwrap();
     fs::copy(&identity, work.join("expected-identity")).unwrap();

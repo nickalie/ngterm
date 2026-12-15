@@ -386,7 +386,11 @@ try {
 }
 if ($Reopen -eq 'reopen') {
   if (-not (Test-Path -LiteralPath $OriginalDirectory -PathType Container)) { $OriginalDirectory = Split-Path -Parent $Work }
-  Start-Process -FilePath $Executable -WorkingDirectory $OriginalDirectory
+  # Start-Process reads its paths as wildcards, so a [ or ] in one can name another directory.
+  $app = New-Object Diagnostics.ProcessStartInfo $Executable
+  $app.WorkingDirectory = $OriginalDirectory
+  $app.UseShellExecute = $true
+  [Diagnostics.Process]::Start($app) | Out-Null
 }
 "#;
 
