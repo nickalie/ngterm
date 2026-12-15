@@ -38,23 +38,40 @@ pub(super) struct SocketFileIdentity {
 }
 
 pub(super) fn bind(endpoint: &Endpoint) -> io::Result<Listener> {
+    bind_with(endpoint, listen_on)
+}
+
+/// [`bind`], with the steps under the namespace's lock as a parameter, so a test can fail them.
+fn bind_with(
+    endpoint: &Endpoint,
+    listen: impl FnOnce(&Path) -> io::Result<(interprocess::local_socket::Listener, SocketFileIdentity)>,
+) -> io::Result<Listener> {
     let socket = endpoint.socket_path();
     check_socket_path_length(socket)?;
     prepare_directory(endpoint)?;
     let lock = lock_namespace(endpoint)?;
+    let (inner, identity) = listen(socket).inspect_err(|_| {
+        // as in the listener's drop: a concurrent child's copy of the descriptor outlives the close
+        let _ = lock.unlock();
+    })?;
+    Ok(Listener {
+        inner,
+        socket: socket.to_path_buf(),
+        identity,
+        owns_socket: AtomicBool::new(true),
+        lock,
+    })
+}
+
+/// The bind under the namespace's lock: the stale socket's removal, the listen and the socket file's mode.
+fn listen_on(socket: &Path) -> io::Result<(interprocess::local_socket::Listener, SocketFileIdentity)> {
     prepare_socket_path(socket)?;
     let inner = ListenerOptions::new()
         .name(socket.to_fs_name::<GenericFilePath>()?)
         .reclaim_name(false)
         .create_sync()?;
     fs::set_permissions(socket, fs::Permissions::from_mode(SOCKET_MODE))?;
-    Ok(Listener {
-        inner,
-        socket: socket.to_path_buf(),
-        identity: socket_file_identity(socket)?,
-        owns_socket: AtomicBool::new(true),
-        lock,
-    })
+    Ok((inner, socket_file_identity(socket)?))
 }
 
 pub(super) fn adopt(endpoint: &Endpoint, listener: OwnedFd, lock: OwnedFd) -> io::Result<Listener> {
@@ -325,6 +342,52 @@ mod tests {
             );
         }
         assert_eq!(fs::read(&file).unwrap(), b"keep");
+    }
+
+    /// A child that another thread forked holds a copy of each descriptor until its exec, the lock's too: a bind
+    /// that fails in that time frees the namespace all the same.
+    #[test]
+    fn a_bind_that_fails_while_a_child_waits_before_its_exec_frees_the_namespace() {
+        use std::io::Write as _;
+        use std::os::fd::AsRawFd as _;
+        use std::os::unix::process::CommandExt as _;
+
+        let root = tempfile::tempdir().unwrap();
+        let endpoint = Endpoint::new(root.path().join("live"));
+        let (release_end, mut release) = io::pipe().unwrap();
+        let release_fd = release_end.as_raw_fd();
+        let mut child = None;
+        let error = bind_with(&endpoint, |_| {
+            let (mut forked, forked_end) = io::pipe()?;
+            let forked_fd = forked_end.as_raw_fd();
+            let mut command = std::process::Command::new("true");
+            let hold_until_released = move || {
+                let mut byte = 0_u8;
+                // SAFETY: write is async-signal-safe, and the byte outlives the call.
+                unsafe { libc::write(forked_fd, (&raw const byte).cast(), 1) };
+                // SAFETY: read is async-signal-safe, and the byte outlives the call.
+                unsafe { libc::read(release_fd, (&raw mut byte).cast(), 1) };
+                Ok(())
+            };
+            // SAFETY: the hook makes only async-signal-safe calls and allocates nothing.
+            unsafe { command.pre_exec(hold_until_released) };
+            child = Some(std::thread::spawn(move || {
+                let status = command.status();
+                drop(forked_end);
+                status
+            }));
+            forked.read_exact(&mut [0])?;
+            Err(io::Error::other("the listen failed"))
+        })
+        .unwrap_err();
+        let lock = File::open(endpoint.directory().join(LOCK_FILE_NAME)).unwrap();
+        let locked = lock.try_lock().is_err();
+
+        release.write_all(&[0]).unwrap();
+        drop(release_end);
+        assert!(child.unwrap().join().unwrap().unwrap().success());
+        assert_eq!(error.to_string(), "the listen failed");
+        assert!(!locked, "the failed bind left the namespace locked");
     }
 
     #[test]

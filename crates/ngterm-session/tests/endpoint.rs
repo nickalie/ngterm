@@ -314,6 +314,52 @@ mod unix {
         );
     }
 
+    fn is_locked(endpoint: &Endpoint) -> TestResult<bool> {
+        let lock = fs::File::open(endpoint.directory().join(LOCK_FILE_NAME))?;
+        let locked = lock.try_lock().is_err();
+        let _ = lock.unlock();
+        Ok(locked)
+    }
+
+    /// The listener that handed the endpoint over stops, and the server that took it over keeps the namespace.
+    #[test]
+    fn a_server_that_handed_the_endpoint_over_leaves_the_lock_to_its_replacement() {
+        let (_root, endpoint) = namespace().unwrap();
+        let original = endpoint.bind().unwrap();
+        let [socket, lock] = original.handoff_fds().unwrap();
+        let replacement = endpoint.adopt(socket, lock).unwrap();
+        original.relinquish();
+        replacement.claim();
+
+        drop(original);
+
+        assert!(is_locked(&endpoint).unwrap(), "the replacement's lock was released");
+        let error = endpoint.bind().unwrap_err();
+        assert_eq!(error.kind(), io::ErrorKind::AddrInUse, "{error}");
+        let accept = thread::spawn(move || replacement.accept().map(drop));
+        let _client = endpoint.connect().unwrap();
+        accept.join().unwrap().unwrap();
+    }
+
+    /// A replacement that stops before its commit (a handoff's rollback) leaves the namespace to the server that
+    /// still serves it.
+    #[test]
+    fn an_unclaimed_replacement_leaves_the_lock_to_the_serving_server() {
+        let (_root, endpoint) = namespace().unwrap();
+        let original = endpoint.bind().unwrap();
+        let [socket, lock] = original.handoff_fds().unwrap();
+        drop(endpoint.adopt(socket, lock).unwrap());
+
+        assert!(is_locked(&endpoint).unwrap(), "the serving server's lock was released");
+        assert!(
+            endpoint.socket_path().exists(),
+            "the serving server's socket was removed"
+        );
+        let accept = thread::spawn(move || original.accept().map(drop));
+        let _client = endpoint.connect().unwrap();
+        accept.join().unwrap().unwrap();
+    }
+
     /// Four days back: past macOS's three-day `/tmp` cleaner.
     const AGED: Duration = Duration::from_hours(4 * 24);
 
