@@ -1,6 +1,7 @@
 #!/usr/bin/env bash
 # Tests scripts/apt-install.sh on stand-ins for dpkg-query, apt-get, sudo and sleep. The apt-get stand-in fails as the
-# real one does when a source list names a repository that is down.
+# real one does when a source list names a repository that is down. Like the real one, it hides an update that failed
+# for a time, unless Error-Mode is any.
 #
 # Usage: scripts/test-apt-install.sh
 set -euo pipefail
@@ -32,13 +33,14 @@ STUB
 stub apt-get <<'STUB'
 root="$NGTERM_APT_ROOT/etc/apt"
 list="$root/sources.list" parts="$root/sources.list.d"
-args=()
+args=() error_mode=""
 while (($# > 0)); do
   case "$1" in
     -o)
       case "$2" in
         Dir::Etc::sourcelist=*) list="${2#*=}" ;;
         Dir::Etc::sourceparts=-) parts="" ;;
+        APT::Update::Error-Mode=*) error_mode="${2#*=}" ;;
       esac
       shift
       ;;
@@ -54,6 +56,10 @@ if grep -rqs packages.microsoft.com "$list" ${parts:+"$parts"}; then
 fi
 if [[ "${args[0]}" == update && -s "$WORK/outages" ]]; then
   sed -i 1d "$WORK/outages"
+  [[ "$error_mode" != any ]] || exit 100
+fi
+if [[ "${args[0]}" == install && " ${args[*]} " == *" unknown "* ]]; then
+  echo "E: Unable to locate package unknown" >&2
   exit 100
 fi
 STUB
@@ -86,6 +92,10 @@ run 2 absent
 run 9 absent
 { ((status == 1)) && grep -q '^::error::.*absent' "$work/out"; } || fail "an outage of Ubuntu's repositories is not an error"
 ! grep -q install "$work/calls" || fail "installed from lists that did not update"
+
+run 0 unknown
+{ ((status == 1)) && grep -q '^::error::.*unknown' "$work/out"; } || fail "a failed install is not an error"
+(($(grep -c '^install unknown$' "$work/calls") == 4)) || fail "a failed install did not have four attempts"
 
 rm "$work/root/etc/apt/sources.list.d/ubuntu.sources"
 run 0 absent

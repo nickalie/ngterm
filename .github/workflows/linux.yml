@@ -273,9 +273,9 @@ jobs:
         run: rustup toolchain install
       # No cargo cache: the repository's 10 GB hold the caches that save the most time, and this job's is not one of
       # them (docs/development.md, CI caches).
-      # The gir binary and the unpacked package the regeneration reads its .gir files from, the libghostty-vt source
-      # with its Zig packages and complete library installs, the fonts and lavapipe: this container's one vendor cache,
-      # which the other jobs in it read. Keyed like the prefixes and by what the library's build passes zig.
+      # The libghostty-vt source with its Zig packages and complete library installs, the fonts and lavapipe: this
+      # container's one vendor cache, which the other jobs in it read. Keyed like the prefixes and by what the library's
+      # build passes zig. The inputs of the WPE bindings have a cache of their own below.
       - uses: actions/cache@v6
         if: github.ref == 'refs/heads/main'
         with: &vendor-arch

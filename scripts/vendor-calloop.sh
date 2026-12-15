@@ -37,7 +37,7 @@ scratch="$(mktemp -d "${TMPDIR:-/tmp}/ngterm-calloop-XXXXXX")"
 trap 'rm -rf "$scratch"' EXIT
 
 archive="$scratch/calloop-$CALLOOP_VERSION.crate"
-curl -sSfL -A ngterm-dev --retry 5 --retry-all-errors --connect-timeout 30 -o "$archive" \
+curl -sSfL -A ngterm-dev --retry 5 --retry-all-errors --connect-timeout 30 --max-time 120 -o "$archive" \
   "https://static.crates.io/crates/calloop/calloop-$CALLOOP_VERSION.crate"
 sum="$(sha256sum "$archive" | cut -d' ' -f1)"
 [[ "$sum" == "$CALLOOP_SHA256" ]] || die "calloop $CALLOOP_VERSION: sha256 $sum, expected $CALLOOP_SHA256"

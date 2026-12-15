@@ -50,6 +50,7 @@ on:
       - scripts/build-ghostty-vt.sh
       - scripts/lib/native.sh
       - scripts/ci-rust-toolchain.sh
+      - scripts/apt-install.sh
       - build/pins.env
       - build/patches/ghostty-vt/**
       - .github/workflows/android.yml

@@ -44,7 +44,7 @@ scratch="$(mktemp -d "${TMPDIR:-/tmp}/ngterm-accesskit_windows-XXXXXX")"
 trap 'rm -rf "$scratch"' EXIT
 
 archive="$scratch/accesskit_windows-$ACCESSKIT_WINDOWS_VERSION.crate"
-curl -sSfL -A ngterm-dev --retry 5 --retry-all-errors --connect-timeout 30 -o "$archive" \
+curl -sSfL -A ngterm-dev --retry 5 --retry-all-errors --connect-timeout 30 --max-time 120 -o "$archive" \
   "https://static.crates.io/crates/accesskit_windows/accesskit_windows-$ACCESSKIT_WINDOWS_VERSION.crate"
 sum="$(sha256sum "$archive" | cut -d' ' -f1)"
 [[ "$sum" == "$ACCESSKIT_WINDOWS_SHA256" ]] ||

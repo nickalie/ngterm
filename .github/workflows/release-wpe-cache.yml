@@ -4,8 +4,8 @@
 # A release builds on its tag, and actions/cache can't carry hours of WPE build from one release to the next: a tag
 # reads no other tag's caches, and GitHub evicts a cache after 7 days unused, or sooner while the repository is over
 # its cache space. A package version stays. The key is scripts/build-release-wpe.sh --print-key: the WPE pins, the
-# source checksum, the relocation patch, the build script and scripts/release-linux-deps.sh's package set. A run whose
-# key is stored already builds nothing.
+# source checksum, the relocation patch, the build script and the full text of scripts/release-linux-deps.sh. A
+# run whose key is stored already builds nothing.
 #
 # `build` builds a missing prefix with no write access to the package: its token reads the package in the probe step
 # only, and logs out there. `publish` never unpacks or runs what `build` made: it pushes the tarball untagged, attests

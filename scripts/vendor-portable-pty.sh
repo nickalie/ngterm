@@ -58,7 +58,7 @@ scratch="$(mktemp -d "${TMPDIR:-/tmp}/ngterm-portable-pty-XXXXXX")"
 trap 'rm -rf "$scratch"' EXIT
 
 archive="$scratch/portable-pty-$PORTABLE_PTY_VERSION.crate"
-curl -sSfL -A ngterm-dev --retry 5 --retry-all-errors --connect-timeout 30 -o "$archive" \
+curl -sSfL -A ngterm-dev --retry 5 --retry-all-errors --connect-timeout 30 --max-time 120 -o "$archive" \
   "https://static.crates.io/crates/portable-pty/portable-pty-$PORTABLE_PTY_VERSION.crate"
 sum="$(sha256sum "$archive" | cut -d' ' -f1)"
 [[ "$sum" == "$PORTABLE_PTY_SHA256" ]] ||

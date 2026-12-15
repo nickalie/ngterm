@@ -3,19 +3,21 @@
 # bash 3.2.
 
 # pinned_download URL FILE SHA256: download URL to FILE, with four attempts. FILE appears only with the pinned content.
+# Each call has its own temporary file, because checkouts that share the vendor root can download the same file.
 # An attempt that gives other content fails too: a host in an outage can answer 200 with an error page.
 pinned_download() {
-  local url="$1" file="$2" sha="$3" attempt attempts=4 problem
+  local url="$1" file="$2" sha="$3" attempt attempts=4 problem part
+  part="$(mktemp "$file.XXXXXX")" || die "cannot write beside $file"
   for ((attempt = 1; attempt <= attempts; attempt++)); do
-    if ! curl -fsSL -A ngterm-dev --connect-timeout 30 --max-time 600 -o "$file.part" "$url"; then
+    if ! curl -fsSL -A ngterm-dev --connect-timeout 30 --max-time 600 -o "$part" "$url"; then
       problem="cannot download $url"
-    elif ! sha256_matches "$sha" "$file.part"; then
+    elif ! sha256_matches "$sha" "$part"; then
       problem="sha256 mismatch: $url"
     else
-      mv "$file.part" "$file" || die "cannot write $file"
+      mv "$part" "$file" || die "cannot write $file"
       return 0
     fi
-    rm -f "$file.part"
+    rm -f "$part"
     echo "$problem (attempt $attempt of $attempts)" >&2
     ((attempt == attempts)) || sleep $((attempt * 10))
   done

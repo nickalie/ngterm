@@ -20,8 +20,9 @@
 #        scripts/gen-wpe-bindings.sh --check  regenerate into a scratch copy and fail on any difference
 #        scripts/gen-wpe-bindings.sh --print-key  print the key of the inputs and of gir, for CI's cache of both
 #
-# The inputs stay in ${NGTERM_VENDOR:-~/.cache/ngterm/vendor}/wpe-bindings-inputs/. Each run compares them with their
-# pinned sha256s, so a run whose pins did not change uses no host.
+# The inputs stay in ${NGTERM_VENDOR:-~/.cache/ngterm/vendor}/wpe-bindings-inputs/. A run compares each file that
+# it reads there with its pinned sha256. If the gir or WPE prefix is complete for its pins, the run does not read its
+# archive. A run whose pins did not change uses no host.
 set -euo pipefail
 
 # shellcheck source=lib/native.sh

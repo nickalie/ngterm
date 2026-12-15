@@ -21,7 +21,8 @@ fail() {
   exit 1
 }
 sleep() { :; }
-# one line of $work/answers for each request: "down", or the content that the host gives
+# one line of $work/answers for each request: "down", or the content that the host gives. "race" gives the pinned
+# content, and before this download ends, another run downloads the same file and fails.
 curl() {
   local answer out=""
   while (($# > 0)); do
@@ -32,6 +33,11 @@ curl() {
   answer="$(head -n1 "$work/answers")"
   sed -i 1d "$work/answers"
   [[ -n "$answer" && "$answer" != down ]] || return 22
+  if [[ "$answer" == race ]]; then
+    printf pinned >"$out"
+    (pinned_file "$work/race" "$url" "$sha") >/dev/null || true
+    return 0
+  fi
   printf %s "$answer" >"$out"
 }
 # get DIR COPY ANSWER...: pinned_file's path in $file, its status in $status, the number of requests in $requests
@@ -61,6 +67,9 @@ get "$work/cache" "" pinned
 get "$work/cold" "" forged forged forged forged
 { ((status != 0)) && grep -q "sha256 mismatch" "$work/err"; } || fail "content with another sha256 was accepted"
 [[ -z "$(ls "$work/cold")" ]] || fail "a failed download left a file"
+
+get "$work/race" "" race down down down down
+{ pinned && ((requests == 5)); } || fail "a failed download of another run broke this one"
 
 printf pinned >"$work/copy"
 get "$work/cold" "$work/copy" down

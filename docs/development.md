@@ -2162,7 +2162,8 @@ saves the entry, but only on a miss: it reads main's entry first, so it saves on
 The cache of the WPE bindings' inputs holds the `gir` binary and the pinned files that `scripts/gen-wpe-bindings.sh`
 reads. Its key is only the `GIR_*` and `WPE_ARCH_PACKAGE_*` pins, the `gir` patches and the host architecture. While
 they do not change, the bindings check uses no host. The WPE WebKit package comes from pacman's cache, which the job
-already has. The script compares each file with its pinned sha256, and a file that does not match is downloaded again.
+already has. The script compares each file that it reads with its pinned sha256. If a file does not match, the script
+downloads it again. If the `gir` prefix is complete for its pins, the script does not read the source archive of `gir`.
 
 A workflow step installs Ubuntu packages with `scripts/apt-install.sh`, not with `apt-get`. The script reads only
 Ubuntu's own repositories, tries again after a failure, and does nothing for a package that the image has. Thus an
