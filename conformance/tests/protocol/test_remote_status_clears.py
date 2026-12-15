@@ -85,6 +85,8 @@ def test_a_presenters_seen_lowers_the_origins_badge_and_a_mirrors_only_while_it_
         assert _mode(mirror, mirrored) == "mirror"
         # the mirror's attach claims the pane's lead: the presenter takes it back, so the mirror only follows
         _lead(mirror, mirrored, "leader")
+        # `session.lead` does nothing while the presenter still reads its old `leader`
+        _lead(remote_viewer, presenter, "follower")
         assert_ok(remote_viewer.request("session.lead", presenter))
         _lead(remote_viewer, presenter, "leader")
         _lead(mirror, mirrored, "follower")
