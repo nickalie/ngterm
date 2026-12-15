@@ -20,6 +20,6 @@ ngterm-pty 62.76
 ngterm-server 75.74
 ngterm-session 40.71
 ngterm-term 56.13
-ngterm-update 4.41
+ngterm-update 69.01
 ngterm-wpe 62.50
 ngterm-wpe-client 63.11

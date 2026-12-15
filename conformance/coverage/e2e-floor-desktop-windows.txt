@@ -20,4 +20,4 @@ ngterm-pty 66.18
 ngterm-server 80.92
 ngterm-session 50.39
 ngterm-term 66.70
-ngterm-update 37.44
+ngterm-update 61.50
