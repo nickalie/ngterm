@@ -69,6 +69,8 @@ for binary in "${package_binaries[@]}"; do
 done
 [[ "$(head -n1 "$stage/share/ngterm/app-BUILD" | tr -d '\r')" == "$version" ]] \
   || die "staged version does not match $version"
+# the binary's own --build-identity: a third line names the e2e suite's feature, whose updater trusts a local feed
+[[ -z "$(tail -n +3 "$stage/share/ngterm/app-BUILD")" ]] || die "the staged ngterm is a test build, not a release"
 cp -R "$stage" "$work/stage"
 stage="$work/stage"
 rm -f "$stage/share/ngterm/session-BUILD"

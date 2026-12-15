@@ -20,8 +20,6 @@ pins its runtime's size and hash, so a published archive is never replaced: `web
   sums DIR MANIFEST...                            print SHA256SUMS over the release assets and runtimes, after `check`
   extract TARBALL DEST                            unpack a build tarball, refusing absolute paths, `..`, links that
                                                   point outside DEST, and device files
-  identity PROGRAM VERSION COMMIT                 `PROGRAM --build-identity` prints exactly these two lines: a build with
-                                                  the e2e suite's feature `e2e-feed` prints a third
   web-engine-fetch KEY ARCH DIR                   print `reuse` after downloading the published runtime into DIR,
                                                   checked against the digest GitHub reports, or `upload` when this
                                                   ARCH's runtime is not published yet (gh; reads only)
@@ -291,15 +289,6 @@ def extract(tarball, destination):
             raise ArtifactError(f"{tarball}: {error}") from None
 
 
-def identity(program, version, commit):
-    result = subprocess.run([program, "--build-identity"], capture_output=True, text=True, check=False)
-    if result.returncode:
-        raise ArtifactError(f"{program} --build-identity: exit status {result.returncode}: {result.stderr.strip()}")
-    lines = result.stdout.splitlines()
-    if lines != [version, commit]:
-        raise ArtifactError(f"{program} is {lines}, not {[version, commit]}")
-
-
 def self_test():
     with tempfile.TemporaryDirectory() as scratch:
         root = Path(scratch)
@@ -446,8 +435,6 @@ def main(argv):
         sys.stdout.write(sums(args[0], args[1:]))
     elif command == "extract" and len(args) == 2:
         extract(args[0], args[1])
-    elif command == "identity" and len(args) == 3:
-        identity(args[0], args[1], args[2])
     elif command == "web-engine-fetch" and len(args) == 3:
         print(web_engine_fetch(args[0], args[1], args[2]))
     elif command == "web-engine-publish" and len(args) >= 3:

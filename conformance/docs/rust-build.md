@@ -403,9 +403,10 @@ that its releases must have. A part of them, another host or an empty key turns 
 GitHub in their place and never accepts an unsigned release. On Linux, other variables name a web engine runtime that
 replaces the system's engine (capability `e2e-web-engine`). `run-linux.sh` and `run-windows.sh` build their stages with the feature.
 
-No release build has it. `version` lists the capability, `ngterm --build-identity` prints `e2e-feed` on a third line,
-and the release workflow compares that output on Linux, Windows and macOS with the two lines of a release.
-`scripts/check-release-workflow.py` refuses a cargo feature option in that workflow.
+No release build has it. `version` lists the capability, and `ngterm --build-identity` prints `e2e-feed` on a third
+line, which `scripts/stage.sh` records. `scripts/package-release.sh`, which makes every desktop package of a release,
+refuses a stage with that line. `scripts/check-release-workflow.py` refuses a cargo feature option in the release
+workflow.
 
 A test gives a launch the feed with `launch(release_feed=...)` (`releases_api.StandIn`). `release_install=True` runs
 the instance from the tree of a release archive, which an update replaces. The fixture `next_release` is the same stage

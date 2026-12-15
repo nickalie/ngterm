@@ -12,8 +12,7 @@ text, so a line can't slip from one job to another:
   unsigned run gets none), with `approve` skipped on an unsigned run (the shape `macos-sign` and `android-sign` use).
   It restores no cache (the cache actions, or a `setup-*` action's cache) and builds nothing;
 - features: a job selects no cargo feature by hand (`--features`, `-F`, `--all-features`), so a shipped build never has
-  `e2e-feed`, which takes releases from a local feed; and the jobs that start the packaged app on Linux, Windows and
-  macOS give each one to `release-artifacts.py identity`, which refuses a build that names that feature;
+  `e2e-feed`, which takes releases from a local feed (scripts/package-release.sh refuses a stage that has it);
 - secrets: none at workflow or job level (`secrets.X` in any case, `secrets['X']`, `toJSON(secrets)`, a job's
   `secrets:`), only in a step's `env:`;
 - permissions: read-only at the workflow level; only `publish` widens them (and `windows-sign` and `play-upload`,
@@ -65,15 +64,6 @@ BUILDS = re.compile(
 )
 # `-F` can carry its value (`-Fname`); cargo takes it after any other option
 FEATURES = re.compile(r"\bcargo\b[^\n;|&]*\s(?:--features|--all-features|-F)")
-# Each packaged app whose identity a job must compare with the release's, and the commit it compares with
-IDENTITY = '{} scripts/release-artifacts.py identity "{}" "$VERSION" "${}"'
-IDENTITIES = {
-    "linux": [IDENTITY.format("python3", "$work/ngterm/usr/bin/ngterm", "NGTERM_BUILD_COMMIT")],
-    "windows-verify": [IDENTITY.format("python", "$RUNNER_TEMP/zip/ngterm/bin/ngterm.exe", "BUILD_COMMIT")],
-    "macos-verify": [IDENTITY.format("python3", program, "BUILD_COMMIT") for program in (
-        "$work/zip/ngterm.app/Contents/MacOS/ngterm", "$work/archive/bin/ngterm",
-        "$work/dmg/ngterm.app/Contents/MacOS/ngterm")],
-}
 CACHE_ACTIONS = ("actions/cache", "Swatinem/rust-cache", "gradle/actions/setup-gradle")
 RELEASE_ACTIONS = ("actions/attest", "softprops/action-gh-release", "ncipollo/release-action")
 # GitHub resolves context names regardless of case
@@ -268,17 +258,6 @@ def check_linux_web_engine(linux):
     if '--web-engine "$WEB_ENGINE_ARCHIVE"' not in manifest:
         return ['linux: the manifest must mark its runtime with --web-engine "$WEB_ENGINE_ARCHIVE"']
     return []
-
-
-def check_identities(jobs):
-    """Each comparison is a whole line with no indent, so no function or condition holds it, in a step that always runs
-    and can fail the job."""
-    problems = []
-    for name, commands in IDENTITIES.items():
-        lines = [line for step in steps(jobs.get(name, {})) if not {"if", "continue-on-error", "shell"} & set(step)
-                 for line in step.get("run", "").splitlines()]
-        problems += [f"{name}: doesn't run `{command}`" for command in commands if command not in lines]
-    return problems
 
 
 def load_script(name):
@@ -493,7 +472,6 @@ def check(workflow, legs=None, load_called=load_local, gates=None, ios=None):
         problems += check_job(name, job)
     problems += check_gate(jobs)
     problems += check_linux_web_engine(jobs.get("linux", {}))
-    problems += check_identities(jobs)
     problems += check_legs(jobs, release_legs() if legs is None else legs)
     problems += check_calls(jobs, release_gates() if gates is None else gates, load_called,
                             ios_legs() if ios is None else ios)
@@ -564,14 +542,6 @@ def self_test():
                        "--all-features", "\\\n  --features e2e-feed"):
             caught("selects cargo features", lambda j, w, b=build, o=option: edit_run(
                 j[b], "cargo build", "cargo build --locked", f"cargo build --locked {o}"))
-    for job, commands in IDENTITIES.items():
-        for command in commands:
-            for broken in ("", f"# {command}", f"  {command}", f"{command} || true"):
-                caught(f"{job}: doesn't run `{command}`",
-                       lambda j, w, n=job, c=command, b=broken: edit_run(j[n], c, c, b))
-            for key, value in (("if", "false"), ("continue-on-error", True), ("shell", "bash {0}")):
-                caught(f"{job}: doesn't run `{command}`", lambda j, w, n=job, c=command, k=key, v=value: next(
-                    s for s in j[n]["steps"] if c in s.get("run", "")).update({k: v}))
     # secrets
     caught("references a secret at job level",
            lambda j, w: j["checksums"].setdefault("env", {}).update(KEY="${{ secrets.X }}"))
