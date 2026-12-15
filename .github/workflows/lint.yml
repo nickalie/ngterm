@@ -2,8 +2,8 @@
 # through shellcheck), shellcheck over scripts/*.sh, scripts/lib/*.sh, .githooks/* and the cookbook's scripts, both at
 # the versions packaging/release/pins.env pins and checksum-verified, then the cookbook's layout check and node runs,
 # each scripts/*.py `--self-test`, the pre-commit hook's test, the Mac runner's test, the iOS smoke set test, the
-# retried UI tests' judge test, the iOS analyzer scope's test, the Android emulator stop's test and setup-ios.sh's boot
-# helpers test.
+# retried UI tests' judge test, the iOS analyzer scope's test, the Android emulator stop's test, setup-ios.sh's boot
+# helpers test and the tests of apt-install.sh and lib/pinned-fetch.sh.
 #
 # Path-filtered to what it reads: the workflows and actionlint's settings, the scripts, the Git hooks, shellcheck's
 # settings, the pins and the cookbook. Pushes to a `ci/**` branch run it too, and it can be run by hand.
@@ -43,7 +43,7 @@ jobs:
           persist-credentials: false
       # scripts/check-release-workflow.py parses release.yml with PyYAML
       - name: PyYAML
-        run: python3 -c 'import yaml' 2>/dev/null || { sudo apt-get update -q && sudo apt-get install -yq python3-yaml; }
+        run: python3 -c 'import yaml' 2>/dev/null || scripts/apt-install.sh python3-yaml
       - name: actionlint, shellcheck and the scripts' self-tests
         env:
           # the linters' API fallback (scripts/lib/fetch-tool.sh): unauthenticated calls hit the shared limit

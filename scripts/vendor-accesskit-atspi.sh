@@ -46,7 +46,7 @@ scratch="$(mktemp -d "${TMPDIR:-/tmp}/ngterm-accesskit_atspi_common-XXXXXX")"
 trap 'rm -rf "$scratch"' EXIT
 
 archive="$scratch/accesskit_atspi_common-$ACCESSKIT_ATSPI_VERSION.crate"
-curl -sSfL -A ngterm-dev -o "$archive" \
+curl -sSfL -A ngterm-dev --retry 5 --retry-all-errors --connect-timeout 30 -o "$archive" \
   "https://static.crates.io/crates/accesskit_atspi_common/accesskit_atspi_common-$ACCESSKIT_ATSPI_VERSION.crate"
 sum="$(sha256sum "$archive" | cut -d' ' -f1)"
 [[ "$sum" == "$ACCESSKIT_ATSPI_SHA256" ]] ||

@@ -109,9 +109,7 @@ jobs:
           cache-provider: basic
       # setup-android.sh checks for sshd too and fails the step without it
       - name: system packages
-        run: |
-          sudo apt-get update
-          sudo apt-get install -y --no-install-recommends openssh-server
+        run: scripts/apt-install.sh openssh-server
       - name: Android toolchain (build/pins.env)
         run: scripts/setup-android.sh | sed 's/^export //; s/"//g' >> "$GITHUB_ENV"
       # check also proves Google Play's build holds no self-update (its manifest), and the Play build's code compiles
@@ -174,9 +172,7 @@ jobs:
           sudo udevadm trigger --name-match=kvm
       # setup-android.sh checks for sshd too and fails the step without it
       - name: system packages
-        run: |
-          sudo apt-get update
-          sudo apt-get install -y --no-install-recommends openssh-server
+        run: scripts/apt-install.sh openssh-server
       - name: Android toolchain and AVDs (build/pins.env)
         run: scripts/setup-android.sh | sed 's/^export //; s/"//g' >> "$GITHUB_ENV"
       # the emulator runner's inputs, from the pinned system image and AVD names

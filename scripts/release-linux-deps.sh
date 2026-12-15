@@ -6,8 +6,7 @@ set -euo pipefail
 (($# == 0)) || { echo "usage: scripts/release-linux-deps.sh" >&2; exit 2; }
 # WPE and the Rust release build both need disk space on hosted runners.
 sudo rm -rf /usr/local/lib/android /opt/ghc /usr/share/dotnet
-sudo apt-get update
-sudo apt-get install -y --no-install-recommends \
+"$(dirname "$0")/apt-install.sh" \
   build-essential clang-18 lld-18 cmake ninja-build pkg-config ruby perl python3 gperf \
   curl xz-utils patch zstd file patchelf desktop-file-utils \
   bubblewrap xdg-dbus-proxy apparmor dbus-daemon libseccomp-dev libfontconfig-dev libfreetype-dev libwayland-dev \

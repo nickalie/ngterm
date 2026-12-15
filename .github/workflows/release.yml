@@ -232,7 +232,7 @@ jobs:
           VERSION: ${{ needs.version.outputs.version }}
           ARCH: ${{ matrix.arch }}
         run: |
-          sudo apt-get install -y --no-install-recommends libegl-mesa0 libgl1-mesa-dri
+          scripts/apt-install.sh libegl-mesa0 libgl1-mesa-dri
           work="$RUNNER_TEMP/smoke"
           mkdir -p "$work/deps" "$work/data"
           tar -xzf "dist/ngterm-$VERSION-linux-$ARCH.tar.gz" -C "$work"
@@ -766,7 +766,7 @@ jobs:
       # setup-android.sh counts a missing sshd (the mobile e2e test's) as not done, so it is installed here too
       - name: Android toolchain (build/pins.env)
         run: |
-          sudo apt-get update -q && sudo apt-get install -yq --no-install-recommends openssh-server
+          scripts/apt-install.sh openssh-server
           scripts/setup-android.sh | sed 's/^export //; s/"//g' >> "$GITHUB_ENV"
       - name: Release APK, unsigned
         env:
@@ -1033,7 +1033,7 @@ jobs:
         env:
           VERSION: ${{ needs.version.outputs.version }}
         run: |
-          sudo apt-get update -q && sudo apt-get install -yq minisign
+          scripts/apt-install.sh minisign
           scripts/sign-sums.sh --throwaway sums/SHA256SUMS "$VERSION"
 
   # A release: the minisign signature over SHA256SUMS, the build attestations, then the GitHub release. A rehearsal
@@ -1128,7 +1128,7 @@ jobs:
             echo "::notice::SHA256SUMS ships unsigned: the release environment lacks secret MINISIGN_SECRET_KEY"
             exit 0
           fi
-          sudo apt-get update -q && sudo apt-get install -yq minisign
+          scripts/apt-install.sh minisign
           scripts/sign-sums.sh "$RUNNER_TEMP/dist/SHA256SUMS" "$VERSION"
       # Every release asset and web engine runtime (the lines of SHA256SUMS, checked above), SHA256SUMS and its signature
       - name: Attestation subjects

@@ -19,6 +19,8 @@ set -euo pipefail
 
 # shellcheck source=lib/native.sh
 source "$(dirname "$0")/lib/native.sh"
+# shellcheck source=lib/pinned-fetch.sh
+source "$(dirname "$0")/lib/pinned-fetch.sh"
 
 PREFIX="$(weston_prefix)"
 
@@ -56,8 +58,7 @@ trap 'rm -rf "$BUILD_DIR" "$STAGE"' EXIT
 fetch() {
   local name="$1" url="$2" sha="$3" dir="$4"
   echo "fetching $name..." >&2
-  curl -fsSLo "$BUILD_DIR/$name.tar.xz" "$url"
-  echo "$sha  $BUILD_DIR/$name.tar.xz" | sha256sum --check --quiet >&2 || die "$name sha256 mismatch ($url)"
+  pinned_download "$url" "$BUILD_DIR/$name.tar.xz" "$sha"
   mkdir -p "$dir"
   tar -xJf "$BUILD_DIR/$name.tar.xz" -C "$dir" --strip-components=1
 }

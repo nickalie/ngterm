@@ -11,8 +11,9 @@
 #   rustfmt), the load monitor's test (scripts/test-ci-host-monitor.sh), the Mac runner's test
 #   (scripts/test-ios-mac-run.sh: rsync, flock, perl and cargo), the smoke set test, the retried UI tests' judge
 #   test (scripts/test-ios-retried-tests.sh), the iOS analyzer scope's test (scripts/test-ios-lint-scope.sh), the
-#   emulator stop's test (scripts/test-android-emulator-tests.sh) and setup-ios.sh's boot helpers test
-#   (scripts/test-setup-ios.sh).
+#   emulator stop's test (scripts/test-android-emulator-tests.sh), setup-ios.sh's boot helpers test
+#   (scripts/test-setup-ios.sh) and the tests of the downloads that must survive an outage of a host
+#   (scripts/test-apt-install.sh, scripts/test-pinned-fetch.sh).
 #
 # Both are the versions packaging/release/pins.env pins: each release archive is downloaded once into the vendor root
 # and unpacked only after its sha256 matches (scripts/lib/fetch-tool.sh). Runs on Linux, x86_64 or aarch64.
@@ -83,4 +84,8 @@ echo "test: the iOS analyzer's scope"
 scripts/test-ios-lint-scope.sh || status=1
 echo "test: scripts/android-emulator-tests.sh"
 scripts/test-android-emulator-tests.sh || status=1
+echo "test: scripts/apt-install.sh"
+scripts/test-apt-install.sh || status=1
+echo "test: scripts/lib/pinned-fetch.sh"
+scripts/test-pinned-fetch.sh || status=1
 exit "$status"

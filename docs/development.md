@@ -2141,6 +2141,7 @@ The vendor sizes estimate the budget after the Zig object files leave the cache:
 | vendor `ubuntu-26.04` | `linux.yml` `linux` | `headless-e2e`, `cross-platform.yml`'s Ubuntu leg | about 0.17 GB |
 | vendor `arch` | `linux.yml` `wpe` | the other jobs in its container | about 0.17 GB |
 | pacman `arch-packages` | `linux.yml` `wpe`, on every ref | the other jobs in its container | about 0.26 GB |
+| the WPE bindings' inputs | `linux.yml` `wpe`, on every ref | | about 0.01 GB |
 | vendor `windows-2025` | `cross-platform.yml` `crates` | `windows build`, `release.yml`'s Windows build | about 0.18 GB |
 | vendor `macos-26` | `cross-platform.yml` `crates` | | about 0.15 GB |
 | vendor `android` | `android.yml` `app` | `emulator`, `release.yml`'s Android build | about 0.23 GB |
@@ -2157,6 +2158,15 @@ The pacman cache holds the package files and sync dbs that the Arch container jo
 Archive snapshot. Its key is the snapshot, the image's packages and the package list, so a job does not need the
 archive while they do not change. A miss downloads from the archive, then from its official mirror. A branch run also
 saves the entry, but only on a miss: it reads main's entry first, so it saves only when main has none for its key.
+
+The cache of the WPE bindings' inputs holds the `gir` binary and the pinned files that `scripts/gen-wpe-bindings.sh`
+reads. Its key is only the `GIR_*` and `WPE_ARCH_PACKAGE_*` pins, the `gir` patches and the host architecture. While
+they do not change, the bindings check uses no host. The WPE WebKit package comes from pacman's cache, which the job
+already has. The script compares each file with its pinned sha256, and a file that does not match is downloaded again.
+
+A workflow step installs Ubuntu packages with `scripts/apt-install.sh`, not with `apt-get`. The script reads only
+Ubuntu's own repositories, tries again after a failure, and does nothing for a package that the image has. Thus an
+outage of the other repositories on the runner image (Microsoft's, for example) does not fail the job.
 
 The saved cargo caches are those that save the most time on each workflow's longest path; the other
 jobs build their dependencies in each run (`conformance build (release)` then takes about as long as the `linux` job its

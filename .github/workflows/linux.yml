@@ -46,8 +46,7 @@ jobs:
       - uses: actions/checkout@v7
       - name: system packages
         run: |
-          sudo apt-get update
-          sudo apt-get install -y --no-install-recommends \
+          scripts/apt-install.sh \
             pkg-config libfontconfig-dev libfreetype-dev \
             meson ninja-build libwayland-dev wayland-protocols libxkbcommon-dev libxkbcommon-x11-dev libxcb1-dev \
             curl xz-utils patch ncurses-bin fish zsh fontconfig fonts-dejavu-core \
@@ -310,8 +309,27 @@ jobs:
       # worker; the vendored one always gets one, so its transport is tested here too)
       - name: test
         run: cargo test -p ngterm-wpe-client -p ngterm-wpe -p ngterm-wpe-sys -p ngterm-wpe-platform-sys -p ngterm-wpe-javascriptcore-sys
+      # Separate from the vendor cache, whose key changes with much more than these pins. Every ref saves on a miss, as
+      # the package cache does.
+      - name: the key of the bindings' inputs
+        id: bindings
+        shell: bash
+        run: |
+          key="$(scripts/gen-wpe-bindings.sh --print-key)"
+          echo "key=wpe-bindings-inputs-$key" >> "$GITHUB_OUTPUT"
+      - uses: actions/cache/restore@v6
+        id: bindings-cache
+        with: &bindings-cache
+          path: |
+            ~/.cache/ngterm/vendor/wpe-bindings-inputs
+            ~/.cache/ngterm/vendor/gir-*
+          key: ${{ steps.bindings.outputs.key }}
       - name: the bindings are a regeneration at the pins
         run: scripts/gen-wpe-bindings.sh --check
+      - name: save the bindings' inputs
+        if: steps.bindings-cache.outputs.cache-hit != 'true'
+        uses: actions/cache/save@v6
+        with: *bindings-cache
       - name: clippy (ngterm-gpui, html)
         run: cargo clippy -p ngterm-gpui --all-targets -- -D warnings
       - name: build HTML worker
@@ -459,9 +477,7 @@ jobs:
       - uses: actions/cache/restore@v6
         with: *vendor-linux
       - name: sshd for the mobile e2e
-        run: |
-          sudo apt-get update
-          sudo apt-get install -y --no-install-recommends openssh-server
+        run: scripts/apt-install.sh openssh-server
       - name: libghostty-vt prefix
         run: scripts/build-ghostty-vt.sh
       # exits 1 on a failed test with the report written, 2 when no report could be made

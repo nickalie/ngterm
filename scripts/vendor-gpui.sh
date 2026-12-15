@@ -93,7 +93,8 @@ trap 'rm -rf "$scratch"' EXIT
 pristine() {
   local crate="$1" archive sum
   archive="$scratch/$crate-$GPUI_VERSION.crate"
-  curl -sSfL -A ngterm-dev -o "$archive" "https://static.crates.io/crates/$crate/$crate-$GPUI_VERSION.crate"
+  curl -sSfL -A ngterm-dev --retry 5 --retry-all-errors --connect-timeout 30 -o "$archive" \
+    "https://static.crates.io/crates/$crate/$crate-$GPUI_VERSION.crate"
   sum="$(sha256sum "$archive" | cut -d' ' -f1)"
   [[ "$sum" == "${SHA256[$crate]}" ]] || die "$crate $GPUI_VERSION: sha256 $sum, expected ${SHA256[$crate]}"
   mkdir -p "$scratch/unpack" "$scratch/pristine"

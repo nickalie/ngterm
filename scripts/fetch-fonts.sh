@@ -16,6 +16,8 @@ set -euo pipefail
 
 # shellcheck source=lib/native.sh
 source "$(dirname "$0")/lib/native.sh"
+# shellcheck source=lib/pinned-fetch.sh
+source "$(dirname "$0")/lib/pinned-fetch.sh"
 
 PREFIX="$(fonts_prefix)"
 
@@ -52,8 +54,7 @@ trap 'rm -rf "$WORK" "$STAGE"' EXIT
 fetch() {
   local name="$1" url="$2" sha="$3"
   echo "fetching $url..." >&2
-  curl -fsSL -A ngterm-dev -o "$WORK/$name.tar.gz" "$url"
-  sha256_matches "$sha" "$WORK/$name.tar.gz" || die "$url: sha256 mismatch"
+  pinned_download "$url" "$WORK/$name.tar.gz" "$sha"
   mkdir "$WORK/$name"
   # the archives carry macOS extended attributes GNU tar warns about
   local tar_flags=(-xzf "$WORK/$name.tar.gz")
