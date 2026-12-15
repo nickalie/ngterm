@@ -15,6 +15,8 @@ pub struct Pins {
     pub(super) size: u64,
     pub(super) sha256: String,
     pub(super) key: String,
+    /// Reached directly: the e2e suite's runtime on 127.0.0.1. A mirror's user may need their proxy.
+    pub(super) direct: bool,
 }
 
 /// Download progress, including bytes retained from an interrupted request.
@@ -59,6 +61,7 @@ impl Pins {
             size: size.parse().map_err(|_| error("Invalid web engine size pin."))?,
             sha256: hash.to_ascii_lowercase(),
             key: key.to_owned(),
+            direct: false,
         };
         if pins.size == 0
             || pins.size > 1024 * 1024 * 1024
@@ -70,6 +73,14 @@ impl Pins {
             return Err(error("Invalid web engine integrity pins."));
         }
         Ok(Some(pins))
+    }
+
+    /// The e2e suite's runtime, held to the same checks as a release's.
+    #[cfg(any(test, feature = "e2e-feed"))]
+    pub(crate) fn fixture(url: &str, size: &str, hash: &str, key: &str) -> Result<Self, Error> {
+        let pins = Self::from_values(Some(url), Some(size), Some(hash), Some(key), None)?
+            .ok_or_else(|| error("Invalid web engine integrity pins."))?;
+        Ok(Self { direct: true, ..pins })
     }
 
     /// Download (or resume), verify and atomically publish this runtime. No global HTTP timeout.

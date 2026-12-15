@@ -484,12 +484,13 @@ fn engine_source(
     state_dir: &std::path::Path,
     report: &mut dyn FnMut(StartStep),
 ) -> Result<ngterm_wpe_client::EngineSource, Unavailable> {
-    use ngterm_update::web_engine::{self, Pins, Resolution};
+    use ngterm_update::web_engine::{Resolution, Runtime};
     use ngterm_wpe_client::{EngineSource, worker};
-    match web_engine::resolve(state_dir, web_engine::KEY, worker::probe_system) {
+    let runtime = Runtime::configured();
+    match runtime.resolve(state_dir, worker::probe_system) {
         Resolution::System => Ok(EngineSource::System),
         Resolution::Runtime(directory) => Ok(EngineSource::Runtime(directory)),
-        Resolution::NeedsDownload => match Pins::compiled() {
+        Resolution::NeedsDownload => match runtime.pins() {
             Ok(Some(pins)) => download_runtime(|progress| pins.download(state_dir, progress), report),
             Ok(None) => Err(Unavailable::not_installed(None)),
             Err(error) => Err(Unavailable::not_installed(Some(error.to_string()))),

@@ -5,9 +5,13 @@ mod archive;
 #[cfg(target_os = "linux")]
 mod cache;
 #[cfg(target_os = "linux")]
+mod runtime;
+#[cfg(target_os = "linux")]
 mod transfer;
 #[cfg(target_os = "linux")]
 pub use cache::{Pins, Progress, cleanup};
+#[cfg(target_os = "linux")]
+pub use runtime::Runtime;
 #[cfg(test)]
 #[cfg(target_os = "linux")]
 mod install_tests;

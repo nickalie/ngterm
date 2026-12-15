@@ -119,10 +119,19 @@ pub const CAPABILITIES: &[&str] = &[
     "hud-text",
 ];
 
+/// `e2e-feed` in a build of that feature, the e2e suite's own: it takes releases from a loopback feed.
+const E2E_FEED: &[&str] = if cfg!(feature = "e2e-feed") { &["e2e-feed"] } else { &[] };
+
 /// The capabilities this host claims: the profile's, and the `live` ones by host ([`session_host::claims`]).
 #[must_use]
 pub fn capabilities(live: &[&str]) -> Vec<String> {
-    CAPABILITIES.iter().chain(live).copied().map(str::to_owned).collect()
+    CAPABILITIES
+        .iter()
+        .chain(E2E_FEED)
+        .chain(live)
+        .copied()
+        .map(str::to_owned)
+        .collect()
 }
 
 /// The serving build, projected into `version`, `tree.app` and every shell's `TERM_PROGRAM_VERSION`.
@@ -138,10 +147,16 @@ pub const GPUI_VERSION: &str = env!("NGTERM_GPUI_VERSION");
 /// anything of the app starts: `scripts/stage.sh` writes the staged identity file from it.
 pub const BUILD_IDENTITY_FLAG: &str = "--build-identity";
 
-/// [`identity`] as the staged layout's identity file holds it (`ngterm_core::identity::staged_text`).
+/// [`identity`] as the staged layout's identity file holds it (`ngterm_core::identity::staged_text`), and a third line
+/// in an `e2e-feed` build, which the release workflow's identity checks then refuse.
 #[must_use]
 pub fn build_identity_text() -> String {
-    ngterm_core::identity::staged_text(&identity())
+    let mut text = ngterm_core::identity::staged_text(&identity());
+    for feature in E2E_FEED {
+        text.push_str(feature);
+        text.push('\n');
+    }
+    text
 }
 
 /// The socket the app binds.
@@ -744,7 +759,7 @@ mod tests {
 
     #[test]
     fn the_live_capabilities_join_the_profile() {
-        assert_eq!(capabilities(&[]), CAPABILITIES);
+        assert_eq!(capabilities(&[]), [CAPABILITIES, E2E_FEED].concat());
         let live = capabilities(&[session_host::LIVE_ANY_SHELL]);
         assert_eq!(live.last().map(String::as_str), Some(session_host::LIVE_ANY_SHELL));
     }

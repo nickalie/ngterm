@@ -236,6 +236,8 @@ jobs:
           work="$RUNNER_TEMP/smoke"
           mkdir -p "$work/deps" "$work/data"
           tar -xzf "dist/ngterm-$VERSION-linux-$ARCH.tar.gz" -C "$work"
+          identity="$("$work/ngterm/usr/bin/ngterm" --build-identity)"
+          [[ "$identity" == "$VERSION"$'\n'"$NGTERM_BUILD_COMMIT" ]] || { echo "::error::the archive's ngterm is $identity"; exit 1; }
           cp "$work/ngterm/usr/bin/ngterm-web" "$work/ngterm-web"
           cp "$WEB_ENGINE_SMOKE_BINARY" "$work/deps/html_overlay"
           scripts/install-apparmor-profile.sh "$work/deps/html_overlay"

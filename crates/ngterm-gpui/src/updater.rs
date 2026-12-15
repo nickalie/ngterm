@@ -57,7 +57,7 @@ enum Origin {
 }
 
 /// Where the updater finds releases and the signing key their manifests must verify against: GitHub and the
-/// committed key in the app, a local release only in tests.
+/// committed key in the app, a local release only in tests and in the e2e suite's builds (`e2e-feed`).
 #[derive(Clone)]
 struct Releases {
     source: Source,
@@ -102,7 +102,7 @@ fn error_file(state_dir: &Path) -> PathBuf {
 
 /// Installs the updater after the app has loaded its settings.
 pub fn init(state: &Entity<AppState>, poster: Poster, cx: &mut App) {
-    let releases = Releases {
+    let shipped = Releases {
         source: Source::github(),
         trust: Trust::release,
     };
@@ -110,7 +110,32 @@ pub fn init(state: &Entity<AppState>, poster: Poster, cx: &mut App) {
     let installation = Installation::detect()
         .map(|installation| installation.staged_under(state_dir.join("updates")))
         .map_err(|error| error.to_string());
+    #[cfg(feature = "e2e-feed")]
+    let (releases, installation) = fed(ngterm_update::e2e_feed::source(), shipped, installation);
+    #[cfg(not(feature = "e2e-feed"))]
+    let releases = shipped;
     start(state, poster, installation, releases, state_dir, cx);
+}
+
+/// The e2e suite's feed in place of the `shipped` releases. A broken one leaves no installation to update, so that the
+/// app never asks GitHub in its place.
+#[cfg(feature = "e2e-feed")]
+fn fed(
+    feed: Result<Option<Source>, ngterm_update::Error>,
+    shipped: Releases,
+    installation: Result<Installation, String>,
+) -> (Releases, Result<Installation, String>) {
+    match feed {
+        Ok(Some(source)) => (
+            Releases {
+                source,
+                trust: ngterm_update::e2e_feed::trust,
+            },
+            installation,
+        ),
+        Ok(None) => (shipped, installation),
+        Err(error) => (shipped, Err(error.to_string())),
+    }
 }
 
 /// Installs the updater for `installation`, checking `releases`, with the update error file under `state_dir`.
@@ -1265,6 +1290,22 @@ mod tests {
     #[cfg(target_os = "linux")]
     use ngterm_core::settings_model::GeneralChange;
     use ngterm_update::fakes;
+
+    #[test]
+    #[cfg(feature = "e2e-feed")]
+    fn a_broken_feed_leaves_nothing_to_update_and_none_keeps_the_shipped_releases() {
+        let installed = || Err("source build".to_owned());
+        let broken = Err(ngterm_update::Error::Message("no key".into()));
+        assert_eq!(fed(broken, offline(), installed()).1.unwrap_err(), "no key");
+        let (releases, installation) = fed(Ok(None), offline(), installed());
+        assert!((releases.trust)().is_ok(), "the shipped trust");
+        assert_eq!(installation.unwrap_err(), "source build");
+        let (releases, _) = fed(Ok(Some(Source::github())), offline(), installed());
+        assert!(
+            (releases.trust)().is_err(),
+            "the feed's trust, whose variables this process lacks"
+        );
+    }
 
     /// A release newer than this build.
     #[cfg(target_os = "linux")]

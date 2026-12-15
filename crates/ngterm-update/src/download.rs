@@ -58,8 +58,8 @@ fn agent() -> ureq::Agent {
 }
 
 /// Where releases are looked up and downloaded from. Shipped builds have only [`Source::github`]: GitHub's API and
-/// release downloads, over HTTPS alone. Tests read a local release through `fakes`, a feature shipped builds never
-/// enable.
+/// release downloads, over HTTPS alone. Tests read a local release through `fakes` or `e2e_feed`, features shipped
+/// builds never enable.
 #[derive(Clone)]
 pub struct Source {
     pub(crate) api: String,
@@ -71,10 +71,6 @@ impl Source {
     /// GitHub's releases of ngterm.
     #[must_use]
     pub fn github() -> Self {
-        #[cfg(coverage)]
-        if let Some(source) = crate::stand_in::source() {
-            return source;
-        }
         Self {
             api: API.into(),
             downloads: DOWNLOADS.into(),

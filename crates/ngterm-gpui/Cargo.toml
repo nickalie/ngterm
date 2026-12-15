@@ -17,6 +17,10 @@ default = ["html"]
 # refuses every page; the Ubuntu CI jobs build that way.
 html = ["dep:ngterm-wpe-client", "dep:gio", "dep:wry", "dep:webview2-com", "dep:windows-core"]
 
+# The e2e suite's stages alone: releases from a loopback feed signed with a test key (`ngterm_update::e2e_feed`).
+# `version` and `--build-identity` name it, and the release workflow refuses a build that has it.
+e2e-feed = ["ngterm-update/e2e-feed"]
+
 [dependencies]
 ngterm-app.workspace = true
 ngterm-core.workspace = true

@@ -109,14 +109,15 @@ fn main() -> ExitCode {
 /// Revisit old runtimes after their workers exit, without waiting for another instance's installer at startup.
 #[cfg(target_os = "linux")]
 fn cleanup_web_engine_cache() {
-    let Some(key) = ngterm_update::web_engine::KEY else {
+    let runtime = ngterm_update::web_engine::Runtime::configured();
+    let Some(key) = runtime.key().map(str::to_owned) else {
         return;
     };
     let state_dir = paths::state_dir(&ProcessEnv);
     if let Err(error) = std::thread::Builder::new()
         .name("web-engine-cleanup".into())
         .spawn(move || {
-            if let Err(error) = ngterm_update::web_engine::cleanup(&state_dir, key) {
+            if let Err(error) = ngterm_update::web_engine::cleanup(&state_dir, &key) {
                 tracing::warn!(%error, "web engine cache cleanup failed");
             }
         })
@@ -136,11 +137,13 @@ fn install_web_engine(mut args: impl Iterator<Item = OsString>) -> Option<ExitCo
         let archive = archive
             .filter(|_| args.next().is_none())
             .ok_or_else(|| ngterm_update::Error::Message("Usage: ngterm --install-web-engine <archive>".into()))?;
-        let pins = ngterm_update::web_engine::Pins::compiled()?.ok_or_else(|| {
-            ngterm_update::Error::Message(
-                "This build has no trusted web engine pins; install the distro's WPE WebKit package.".into(),
-            )
-        })?;
+        let pins = ngterm_update::web_engine::Runtime::configured()
+            .pins()?
+            .ok_or_else(|| {
+                ngterm_update::Error::Message(
+                    "This build has no trusted web engine pins; install the distro's WPE WebKit package.".into(),
+                )
+            })?;
         pins.install(&paths::state_dir(&ProcessEnv), Path::new(&archive))
     })();
     Some(match result {

@@ -1,22 +1,22 @@
 //! Release updates are opt-in at packaging time. Developer and third-party package builds have no marker.
 //! Downloads are verified before extraction; installation replaces a complete tree with rollback on failure, or, for
 //! an installation the system owns, hands the package to the system's installer ([`privileged`]).
-//! App releases come from GitHub alone ([`Source::github`]); [`fakes`] (feature `fakes`) serves tests a local one, and
-//! `stand_in` the e2e of an instrumented build (`cfg(coverage)`) a local API.
+//! App releases come from GitHub alone ([`Source::github`]); `fakes` (feature `fakes`) serves tests a local one, and
+//! `e2e_feed` (feature `e2e-feed`) gives the e2e suite's builds a loopback feed with a test key.
 //! [`release_asset`] fetches one named asset of a stated release, checked against the checksum it was published with,
 //! for a caller that installs it elsewhere (`ngtermctl server install`).
 //! [`web_engine`] holds the pinned, verified Linux engine runtime download and per-user cache, with a URL-only
 //! mirror override and atomic runtime publication.
 
 mod download;
+#[cfg(any(test, feature = "e2e-feed"))]
+pub mod e2e_feed;
 #[cfg(any(test, feature = "fakes"))]
 pub mod fakes;
 mod install;
 mod privileged;
 pub mod release_asset;
 mod staging;
-#[cfg(coverage)]
-mod stand_in;
 pub mod web_engine;
 
 use std::fs;

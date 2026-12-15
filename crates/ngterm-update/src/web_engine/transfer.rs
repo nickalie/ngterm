@@ -24,12 +24,14 @@ pub(super) fn download(pins: &Pins, path: &Path, progress: &mut impl FnMut(Progr
     if received == pins.size {
         return Ok(());
     }
-    let agent: ureq::Agent = ureq::Agent::config_builder()
+    let mut config = ureq::Agent::config_builder()
         .timeout_global(None)
         .timeout_connect(Some(Duration::from_secs(20)))
-        .timeout_per_read(Some(Duration::from_secs(30)))
-        .build()
-        .into();
+        .timeout_per_read(Some(Duration::from_secs(30)));
+    if pins.direct {
+        config = config.proxy(None);
+    }
+    let agent: ureq::Agent = config.build().into();
     let mut request = agent
         .get(&pins.url)
         .header("Accept-Encoding", "identity")

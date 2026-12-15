@@ -11,6 +11,9 @@ text, so a line can't slip from one job to another:
   with `approve` succeeding; or, only when its environment is exactly `signed_run == 'true' && 'release' || ''` (so an
   unsigned run gets none), with `approve` skipped on an unsigned run (the shape `macos-sign` and `android-sign` use).
   It restores no cache (the cache actions, or a `setup-*` action's cache) and builds nothing;
+- features: a job selects no cargo feature by hand (`--features`, `-F`, `--all-features`), so a shipped build never has
+  `e2e-feed`, which takes releases from a local feed; and the jobs that start the packaged app on Linux, Windows and
+  macOS read its `--build-identity`, which names that feature;
 - secrets: none at workflow or job level (`secrets.X` in any case, `secrets['X']`, `toJSON(secrets)`, a job's
   `secrets:`), only in a step's `env:`;
 - permissions: read-only at the workflow level; only `publish` widens them (and `windows-sign` and `play-upload`,
@@ -60,6 +63,10 @@ BUILDS = re.compile(
     r"\bcargo\b|build-android\.sh|gradlew|build-ios\.sh|xcodebuild|package-release\.sh|stage\.sh|build-msi\.sh"
     r"|build-ghostty-vt\.sh|build-release-wpe\.sh"
 )
+# `-F` can carry its value (`-Fname`); cargo takes it after any other option
+FEATURES = re.compile(r"\bcargo\b[^\n;|&]*\s(?:--features|--all-features|-F)")
+# The jobs that compare the packaged app's identity with the release's
+IDENTITY_JOBS = ("linux", "windows-verify", "macos-verify")
 CACHE_ACTIONS = ("actions/cache", "Swatinem/rust-cache", "gradle/actions/setup-gradle")
 RELEASE_ACTIONS = ("actions/attest", "softprops/action-gh-release", "ncipollo/release-action")
 # GitHub resolves context names regardless of case
@@ -165,6 +172,8 @@ def check_job(name, job):
     builds = bool(BUILDS.search(runs(job))) or any(restores_cache(step) for step in steps(job))
     if builds and env:
         problems.append(f"{name}: builds, yet uses an environment ({env})")
+    if FEATURES.search(runs(job)):
+        problems.append(f"{name}: selects cargo features, so it could ship the e2e suite's update feed")
     if any(SECRETS.search(str(value)) for value in (job.get("env") or {}).values()):
         problems.append(f"{name}: references a secret at job level")
     if "secrets" in job:
@@ -252,6 +261,11 @@ def check_linux_web_engine(linux):
     if '--web-engine "$WEB_ENGINE_ARCHIVE"' not in manifest:
         return ['linux: the manifest must mark its runtime with --web-engine "$WEB_ENGINE_ARCHIVE"']
     return []
+
+
+def check_identities(jobs):
+    return [f"{name}: doesn't compare the packaged app's --build-identity" for name in IDENTITY_JOBS
+            if not re.search(r'="\$\([^\n]*--build-identity', runs(jobs.get(name, {})))]
 
 
 def load_script(name):
@@ -466,6 +480,7 @@ def check(workflow, legs=None, load_called=load_local, gates=None, ios=None):
         problems += check_job(name, job)
     problems += check_gate(jobs)
     problems += check_linux_web_engine(jobs.get("linux", {}))
+    problems += check_identities(jobs)
     problems += check_legs(jobs, release_legs() if legs is None else legs)
     problems += check_calls(jobs, release_gates() if gates is None else gates, load_called,
                             ios_legs() if ios is None else ios)
@@ -530,6 +545,15 @@ def self_test():
     caught("restores a cache", lambda j, w: j["publish"]["steps"].insert(0, {"uses": "actions/setup-go@abc"}))
     caught("builds, yet uses an environment", lambda j, w: add_run(j["publish"], "cargo build --release"))
     caught("builds, yet uses an environment", lambda j, w: add_run(j["macos-sign"], "scripts/build-ghostty-vt.sh"))
+    # the e2e suite's feature
+    for build in ("linux", "windows-build", "macos-build"):
+        for option in ("--features ngterm-gpui/e2e-feed", "--features=e2e-feed", "-F e2e-feed", "-Fe2e-feed",
+                       "--all-features", "\\\n  --features e2e-feed"):
+            caught("selects cargo features", lambda j, w, b=build, o=option: edit_run(
+                j[b], "cargo build", "cargo build --locked", f"cargo build --locked {o}"))
+    for job in IDENTITY_JOBS:
+        caught("doesn't compare the packaged app's --build-identity",
+               lambda j, w, n=job: edit_run(j[n], "--build-identity", "--build-identity", "--version"))
     # secrets
     caught("references a secret at job level",
            lambda j, w: j["checksums"].setdefault("env", {}).update(KEY="${{ secrets.X }}"))

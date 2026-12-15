@@ -10,6 +10,9 @@ license.workspace = true
 [features]
 # A local release server and installation for tests of the updater and its callers; shipped builds never enable it.
 fakes = []
+# Releases from a loopback feed with a test key, and a web engine fixture, for the e2e suite's stages (`e2e_feed`);
+# shipped builds never enable it (`ngterm --build-identity` and `version` name it).
+e2e-feed = []
 
 [dependencies]
 dunce.workspace = true
