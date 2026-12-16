@@ -115,6 +115,7 @@ impl QuickView {
                 view.settle_zoom_after_a_frame(window, cx);
                 cx.notify();
             }),
+            cx.observe_global_in::<crate::modal::Alerts>(window, |view, window, cx| view.focus_terminal(window, cx)),
             cx.on_release(move |view: &mut Self, cx| view.released(handle, cx)),
         ];
         Self {
@@ -137,8 +138,12 @@ impl QuickView {
         &self.terminal
     }
 
-    /// Gives the keyboard to the terminal.
+    /// Gives the keyboard to the terminal, or keeps it on the window's alert (a program's clipboard prompt).
     pub fn focus_terminal(&self, window: &mut Window, cx: &mut gpui_kit::App) {
+        if crate::modal::alert_open(window.window_handle(), cx) {
+            crate::modal::refocus_alert(window, cx);
+            return;
+        }
         let handle = self.terminal.read(cx).focus_handle(cx);
         window.focus(&handle, cx);
     }
@@ -304,7 +309,7 @@ fn log_size(size: Size<Pixels>) {
 }
 
 impl Render for QuickView {
-    fn render(&mut self, _: &mut Window, _: &mut Context<Self>) -> impl IntoElement {
+    fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let edge = crate::chrome::color(Rgb::WHITE, EDGE_OPACITY);
         div()
             .id("quick-terminal")
@@ -327,7 +332,8 @@ impl Render for QuickView {
                             .rounded(px(RADIUS))
                             .border_1()
                             .border_color(edge),
-                    ),
+                    )
+                    .children(crate::modal::alert_layer(window.window_handle(), cx)),
             )
     }
 }

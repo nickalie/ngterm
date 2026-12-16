@@ -849,3 +849,50 @@ fn a_layer_panel_refits_on_its_output_and_waits_when_that_output_has_gone(cx: &m
     assert_eq!(h.panel.shared().unwrap().key(), key, "the shell stays");
     assert_eq!(h.launches.lock().unwrap().len(), 1);
 }
+
+/// Opens a clipboard prompt in the panel's window, as a program's OSC 52 read does; the buttons it is answered with.
+fn open_prompt(h: &mut Harness<'_>) -> Rc<std::cell::RefCell<Vec<usize>>> {
+    let answers = Rc::new(std::cell::RefCell::new(Vec::new()));
+    let sink = Rc::clone(&answers);
+    let spec = crate::terminal::prompt_alert(ngterm_core::clipboard_policy::ClipboardAccess::Read);
+    let mut visual = h.visual();
+    visual.update(|window, cx| {
+        crate::modal::open_alert(
+            window,
+            spec,
+            move |answer, _, _| sink.borrow_mut().push(answer.button),
+            cx,
+        );
+    });
+    visual.run_until_parked();
+    answers
+}
+
+#[gpui_kit::test]
+fn a_prompt_shows_in_the_panel_and_gives_the_keyboard_back_at_once(cx: &mut TestAppContext) {
+    let mut h = harness(cx);
+    h.state.core.toggle_quick_terminal();
+    h.until("the panel's shell", |h| h.quick_text().is_some());
+    h.activate();
+    let answers = open_prompt(&mut h);
+    let mut visual = h.visual();
+    assert!(visual.debug_bounds("alert-button-0").is_some(), "the prompt is drawn");
+    assert!(!h.terminal_focused(), "the prompt holds the keyboard");
+    let mut visual = h.visual();
+    visual.simulate_keystrokes("escape");
+    assert_eq!(*answers.borrow(), [0], "denied");
+    assert!(visual.debug_bounds("alert-button-0").is_none());
+    assert!(h.terminal_focused());
+}
+
+#[gpui_kit::test]
+fn hiding_the_panel_denies_the_prompt_it_shows(cx: &mut TestAppContext) {
+    let mut h = harness(cx);
+    h.state.core.toggle_quick_terminal();
+    h.until("the panel's shell", |h| h.quick_text().is_some());
+    let answers = open_prompt(&mut h);
+    h.state.core.dismiss_quick_terminal();
+    h.turn();
+    assert!(h.panel.window().is_none());
+    assert_eq!(*answers.borrow(), [0]);
+}

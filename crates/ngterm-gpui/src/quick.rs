@@ -331,6 +331,7 @@ impl QuickPanel {
         // the window going takes the keyboard with it; a reopen's new window takes it back as it activates
         view::set_holds(false, cx);
         let removed = shown.handle.update(cx, |view, window, cx| {
+            crate::modal::dismiss_alerts(window, cx);
             let terminal = view.terminal();
             let reported = if hiding {
                 terminal.update(cx, |terminal, _| terminal.release_focus_reports())
