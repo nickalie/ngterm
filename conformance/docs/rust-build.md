@@ -307,10 +307,10 @@ whose request reaches the app through the session server. Two ways show what hap
   instance's own (`private-primary`; macOS sends a program's primary to the system pasteboard): an allowed write, and
   a write under `ask` that lands only once Return allows its prompt.
 
-A write in these two files that goes through targets the selection clipboard (`loc=primary`). The tests of the
-standard clipboard are in `tests/ui/test_program_clipboard_ui.py`, under the `clipboard` marker (conformance/README.md);
-the protocol layer's headless weston has no primary selection, so those are the ui layer's. The build claims it on
-every OS (`CAPABILITIES` in `ngterm-gpui`'s `app.rs`), and every conformance job that judges the ratchet runs with
+A write in these two files that goes through targets the selection clipboard (`loc=primary`); the protocol layer's
+headless weston has no primary selection, so those are the ui layer's. The tests of the standard clipboard are in
+`tests/ui/test_program_clipboard_ui.py`, under the `clipboard` marker (conformance/README.md). The build claims
+`kitty-clipboard` on every OS (`CAPABILITIES` in `ngterm-gpui`'s `app.rs`), and every conformance job that judges the ratchet runs with
 `--must-pass kitty-clipboard`: the three Linux legs and Windows' `windows` job.
 
 `agterm-peer`: a viewer attaches the live sessions of a Mac running upstream agterm, which the reference cannot be an

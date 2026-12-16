@@ -103,7 +103,8 @@ class WindowsClipboard(Clipboard):
 
     def text(self) -> str | None:
         data = self._read(CF_UNICODETEXT)
-        return None if data is None else data.decode("utf-16-le").split("\0", 1)[0]
+        # CF_UNICODETEXT ends its lines with CR LF
+        return None if data is None else data.decode("utf-16-le").split("\0", 1)[0].replace("\r\n", "\n")
 
     def data(self, mime: str) -> bytes | None:
         data = self._read(self.user32.RegisterClipboardFormatW(FORMATS[mime]))

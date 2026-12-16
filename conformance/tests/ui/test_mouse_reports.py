@@ -27,6 +27,7 @@ def program(ctl, ui):
     sid = assert_ok(ctl.request("session.new", command=recording.command))["id"]
     try:
         ctl.wait_mounted(sid, "left")
+        recording.sid = sid
         yield recording
     finally:
         ctl.request("session.close", sid)
@@ -83,24 +84,29 @@ def test_a_program_that_turns_the_mouse_off_gets_no_more_reports(ui, program):
 
 
 X, Y = FROM[0] + 1, FROM[1] + 1
+# the first column whose number takes two bytes in UTF-8: before it, the format is the same as X10's
+FAR = (95, FROM[1])
 FORMATS = {
-    "x10": ("", b"\x1b[M" + bytes([32, 32 + X, 32 + Y]) + b"\x1b[M" + bytes([35, 32 + X, 32 + Y])),
-    "utf8": ("\x1b[?1005h", b"\x1b[M" + bytes([32, 32 + X, 32 + Y]) + b"\x1b[M" + bytes([35, 32 + X, 32 + Y])),
-    "sgr": (SGR, b"\x1b[<0;%d;%dM\x1b[<0;%d;%dm" % (X, Y, X, Y)),
-    "urxvt": ("\x1b[?1015h", b"\x1b[32;%d;%dM\x1b[35;%d;%dM" % (X, Y, X, Y)),
+    "x10": ("", FROM, b"\x1b[M" + bytes([32, 32 + X, 32 + Y]) + b"\x1b[M" + bytes([35, 32 + X, 32 + Y])),
+    "utf8": ("\x1b[?1005h", FAR, f"\x1b[M \x80{chr(32 + Y)}\x1b[M#\x80{chr(32 + Y)}".encode()),
+    "sgr": (SGR, FROM, b"\x1b[<0;%d;%dM\x1b[<0;%d;%dm" % (X, Y, X, Y)),
+    "urxvt": ("\x1b[?1015h", FROM, b"\x1b[32;%d;%dM\x1b[35;%d;%dM" % (X, Y, X, Y)),
 }
 
 
-def _click(ui, program):
-    ui.mouse_click(ui.window(), offset=program.offset(*FROM))
+def _click(ui, program, cell=FROM):
+    ui.mouse_click(ui.window(), offset=program.offset(*cell))
 
 
 @pytest.mark.covers("session.new", "behavior:pane.mouse-reports")
 @pytest.mark.parametrize("form", FORMATS)
-def test_a_click_is_reported_in_the_format_that_the_program_chose(ui, program, form):
-    choose, expected = FORMATS[form]
+def test_a_click_is_reported_in_the_format_that_the_program_chose(ctl, ui, program, form):
+    choose, cell, expected = FORMATS[form]
+    # cells so small that the terminal has the column `FAR`
+    for _ in range(5):
+        assert_ok(ctl.request("font.dec", program.sid))
     program.show(f"\x1b[?1000h{choose}")
-    _click(ui, program)
+    _click(ui, program, cell)
     assert program.received_before_key() == expected
 
 

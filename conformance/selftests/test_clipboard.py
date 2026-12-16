@@ -6,7 +6,7 @@ import sys
 import pytest
 from agterm_conformance import clipboard
 from agterm_conformance.wait import WaitTimeout
-from agterm_conformance.windows_clipboard import html_fragment
+from agterm_conformance.windows_clipboard import CF_UNICODETEXT, WindowsClipboard, html_fragment
 
 HOLD = """
 import sys
@@ -139,3 +139,9 @@ def test_the_fixture_needs_the_plain_marker(pytester, mark, message):
 def test_an_html_format_block_gives_the_fragment_alone():
     block = b"Version:0.9\r\nStartHTML:00\r\n<html><body><!--StartFragment--><b>x</b><!--EndFragment--></body></html>\0"
     assert html_fragment(block) == b"<b>x</b>"
+
+
+def test_the_text_of_the_windows_clipboard_has_the_line_ends_of_the_other_platforms(monkeypatch):
+    blocks = {CF_UNICODETEXT: "one\r\ntwo\0rest of the block".encode("utf-16-le")}
+    monkeypatch.setattr(WindowsClipboard, "_read", lambda self, kind: blocks.get(kind))
+    assert object.__new__(WindowsClipboard).text() == "one\ntwo"

@@ -1,5 +1,6 @@
 """`surface.cursor` over `surface.zoom`'s target vocabulary, and the selection commands: `session.selectall` read
-back through `session.copy`, plus the refusals of `session.paste`, whose success path is exempt (catalog.yaml).
+back through `session.copy`, plus the refusals of `session.paste`, whose success path is in
+tests/ui/test_selection.py.
 The module shares one instance; every test closes the sessions it opens.
 
 Selections stay inside the instance: the harness starts it with `copy-on-select = false`, so selecting never
