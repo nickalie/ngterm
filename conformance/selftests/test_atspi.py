@@ -161,6 +161,16 @@ def test_chords_release_modifiers_and_shifted_typing():
     assert [args for args, _ in events if args[0] == 2] == [(2,0xffe1),(2,97),(2,0xffe1),(2,49),(2,233),(2,0x100754c)]
 
 
+def test_a_held_modifier_is_down_for_the_block_and_up_after_a_failure():
+    driver, events = input_driver()
+    with pytest.raises(RuntimeError), driver.holding('cmd'):
+        driver._pointer_button('left', True)
+        raise RuntimeError
+    assert [args for args, _ in events] == [(2, 0xffe3), (4, 1), (3, 0xffe3)]
+    with pytest.raises(ValueError, match="unknown modifier 'hyper'"), driver.holding('hyper'):
+        pass
+
+
 def test_pointer_and_wheel_event_directions():
     driver, events = input_driver()
     driver._pointer_move(10.4, 20.7)

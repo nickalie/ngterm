@@ -168,6 +168,16 @@ def _bare_driver(**stubs):
     return driver
 
 
+def test_a_held_modifier_goes_to_the_apps_window_and_comes_up_after_a_failure():
+    activated, keys = [], []
+    driver = _bare_driver(_key_window=lambda: 0x50, _activate=activated.append,
+                          _send=lambda inputs: keys.extend((item.ki.wVk, item.ki.dwFlags) for item in inputs))
+    with pytest.raises(RuntimeError), driver.holding("ctrl"):
+        assert keys == [(0x11, 0)]
+        raise RuntimeError
+    assert keys == [(0x11, 0), (0x11, uia.KEYEVENTF_KEYUP)] and set(activated) == {0x50}
+
+
 def test_drag_moves_presses_steps_and_releases():
     driver = _bare_driver(_point=lambda target, offset: (100.0, 100.0))
     driver.drag_by("src", 100, 200, steps=2)

@@ -631,6 +631,10 @@ class UiaDriver(Driver):
     def _wheel(self, dx: int, dy: int) -> None:
         self._send(wheel_inputs(dx, dy))
 
+    def _modifier(self, modifier: str, down: bool) -> None:
+        self._activate(self._key_window())
+        self._send([key_input(MODIFIER_KEYS[modifier], down)])
+
     def _post_chord(self, chord: Chord) -> None:
         self._activate(self._key_window())
         self._send(chord_inputs(chord))

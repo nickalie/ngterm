@@ -8,6 +8,7 @@ from __future__ import annotations
 
 from agterm_conformance.drivers.trace import action
 
+import contextlib
 import importlib
 import math
 import re
@@ -15,7 +16,7 @@ import string
 import sys
 import time
 from abc import ABC, abstractmethod
-from collections.abc import Callable, Iterable, Mapping
+from collections.abc import Callable, Iterable, Iterator, Mapping
 from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any, ClassVar, TypeVar
@@ -489,6 +490,21 @@ class Driver(ABC):
             raise ValueError("scroll distances must be integer wheel ticks")
         self._wheel(dx, dy)
 
+    @contextlib.contextmanager
+    def holding(self, modifier: str) -> Iterator[None]:
+        """`modifier` stays down for the block, for pointer input under it. The window must have the keyboard, which a
+        `move` over it gives."""
+        if modifier not in MODIFIERS:
+            raise ValueError(f"unknown modifier {modifier!r}")
+        self._modifier(MODIFIERS[modifier], True)
+        try:
+            yield
+        finally:
+            self._modifier(MODIFIERS[modifier], False)
+
+    def _modifier(self, modifier: str, down: bool) -> None:
+        raise DriverError(f"the {self.name} driver cannot hold a modifier")
+
     @action
     def type_text(self, text: str) -> None:
         """Type printable Unicode into the focused control; use press for control keys."""
@@ -535,6 +551,12 @@ class Driver(ABC):
 
     def screenshot(self) -> bytes:
         from io import BytesIO
+        output = BytesIO()
+        self.image().save(output, format="PNG")
+        return output.getvalue()
+
+    def image(self) -> Any:
+        """The display as a Pillow image, in the pixels of `frame`; `drivers.pixels` reads it."""
         from PIL import ImageGrab
         import sys
         options = {}
@@ -548,10 +570,7 @@ class Driver(ABC):
             from Quartz import CGPreflightScreenCaptureAccess
             if not CGPreflightScreenCaptureAccess():
                 raise DriverError("screenshot requires the Screen Recording grant")
-        image = ImageGrab.grab(**options)
-        output = BytesIO()
-        image.save(output, format="PNG")
-        return output.getvalue()
+        return ImageGrab.grab(**options)
 
     def _resolve(self, target: str | Element) -> Element:
         return target if isinstance(target, Element) else self.find(target)

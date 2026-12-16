@@ -170,7 +170,14 @@ compiled regex; the waits dump the inventory on timeout) and act on snapshots:
   `window` the app's first window, a target for points the protocol locates (a split divider);
 - a pointer action reads the element's bounds at action time and finds a stale element again once, by id and name
   (role and name without an id), else fails with `ElementNotFound`; nothing retries after input went out.
+- `holding("ctrl")` keeps a modifier down for a `with` block, for pointer input under it (`atspi` and `uia`).
 - `wait.wait_cursor` waits on a pane's cursor, `wait.wait_text` on its text.
+
+A test of what the window paints uses two helpers on Linux and Windows. `painted_pane.PaintedPane` draws the test's own
+frames in a pane and waits until each frame is on the screen: the frame ends with a rectangle of cells in a color of its
+own, which also gives the cell size. `drivers/pixels.py` reads the window's pixels cell by cell. Put each check in
+`PaintedPane.until`, which repeats it until it holds or names the last reading. Do not sleep for a paint, and do not
+compare a full window with a stored picture.
 
 On Linux every instance a `tests/ui` module launches (its module fixtures, `launch()`, `relaunch`) runs on X11 on an
 Xvfb of its own, all of them on one a11y bus the run starts (docs/rust-build.md > Launch contract); the other layers

@@ -601,6 +601,12 @@ class AtspiDriver(Driver):
                 self.xtest.fake_input(self.connection, self.X.KeyRelease, code)
             self.connection.sync()
 
+    def _modifier(self, modifier, down):
+        self.instance.ui.check(self.instance.env, self.instance.root)
+        self.xtest.fake_input(self.connection, self.X.KeyPress if down else self.X.KeyRelease,
+                              self._keycode(MOD_SYMBOLS[modifier]))
+        self.connection.sync()
+
     def _post_chord(self, chord: Chord):
         self._activate()
         self._keys(key_symbol(chord.key), modifier_symbols(chord))
