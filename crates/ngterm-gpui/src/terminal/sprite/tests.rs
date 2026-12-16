@@ -224,3 +224,34 @@ fn the_cache_rasterizes_once_and_keeps_ids_apart() {
     );
     assert!(sprite(u32::from('a'), &small, 1).is_none());
 }
+
+#[test]
+fn a_shade_is_blocks_of_one_coverage_and_no_other_sprite_is() {
+    let metrics = CellMetrics::calc(&FaceMetrics {
+        cell_width: 10.0,
+        ascent: 16.0,
+        descent: -4.0,
+        ..FaceMetrics::default()
+    });
+    let shade = |codepoint: u32| {
+        let blocks = rasterize(codepoint, &metrics, 1).unwrap().shade()?;
+        Some(
+            blocks
+                .iter()
+                .map(|block| (block.left, block.top, block.width, block.height, block.alpha))
+                .collect::<Vec<_>>(),
+        )
+    };
+    assert_eq!(shade(0x2591), Some(vec![(0, 0, 10, 20, 0x40)]), "light");
+    assert_eq!(shade(0x2592), Some(vec![(0, 0, 10, 20, 0x80)]), "medium");
+    assert_eq!(shade(0x2593), Some(vec![(0, 0, 10, 20, 0xc0)]), "dark");
+    assert_eq!(shade(0x1fb8c), Some(vec![(0, 0, 5, 20, 0x80)]), "left half medium");
+    assert_eq!(
+        shade(0x1fb91),
+        Some(vec![(0, 0, 10, 10, 0xff), (0, 10, 10, 10, 0x80)]),
+        "upper half solid, lower half medium"
+    );
+    for codepoint in [0x2580, 0x2500, 0x2571, 0x2801, 0xe0b0, 0x1fb9c] {
+        assert_eq!(shade(codepoint), None, "U+{codepoint:04X}");
+    }
+}

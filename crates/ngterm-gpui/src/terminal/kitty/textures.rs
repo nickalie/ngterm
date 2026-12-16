@@ -13,14 +13,18 @@ use std::collections::HashMap;
 use std::rc::{Rc, Weak};
 use std::sync::Arc;
 
-use gpui_kit::{App, RenderImage};
-use ngterm_term::{Frame, KittyFormat, KittyImage, KittyImageKey, KittyView};
+use gpui_kit::{App, Bounds, Pixels, RenderImage, point, px, size};
+use ngterm_term::{Frame, KittyFormat, KittyImage, KittyImageKey, KittyView, SourceRect};
 
+use super::{image_bounds, narrow};
 use crate::terminal::Shared;
 
+/// The texels around an image's own in its texture ([`render_image`]).
+const BORDER: u32 = 1;
+
 /// The widest or tallest texture an image becomes: wgpu's default `max_texture_dimension_2d`, which every adapter
-/// GPUI renders with supports.
-pub const MAX_TEXTURE_SIDE: u32 = 8192;
+/// GPUI renders with supports, less the border of a Kitty image's texture.
+pub const MAX_TEXTURE_SIDE: u32 = 8192 - 2 * BORDER;
 
 /// The most pixels a texture holds (64 MB of BGRA): larger images are scaled down to it.
 pub const MAX_TEXTURE_PIXELS: u64 = 4096 * 4096;
@@ -116,12 +120,24 @@ pub fn bgra(image: &KittyImage) -> Option<(Vec<u8>, (u32, u32))> {
     Some((pixels, target))
 }
 
-/// The image as a GPUI image (see [`bgra`]).
+/// `pixels` (`width` x `height`, BGRA) inside a border that repeats the pixels at its edges.
+fn bordered(pixels: Vec<u8>, (width, height): (u32, u32)) -> Option<image::RgbaImage> {
+    let inner = image::RgbaImage::from_raw(width, height, pixels)?;
+    let inside = |at: u32, side: u32| at.saturating_sub(BORDER).min(side - 1);
+    Some(image::RgbaImage::from_fn(
+        width + 2 * BORDER,
+        height + 2 * BORDER,
+        |x, y| *inner.get_pixel(inside(x, width), inside(y, height)),
+    ))
+}
+
+/// The image as a GPUI image (see [`bgra`]), with a border that repeats its edges: GPUI samples a scaled image
+/// linearly from an atlas it shares, where Ghostty clamps each image's own texture to its edge. Without the border the
+/// edges blend into what lies beside the image in the atlas, a seam between images placed side by side.
 #[must_use]
 pub fn render_image(image: &KittyImage) -> Option<RenderImage> {
-    let (pixels, (width, height)) = bgra(image)?;
-    let buffer = image::RgbaImage::from_raw(width, height, pixels)?;
-    Some(RenderImage::new(vec![image::Frame::new(buffer)]))
+    let (pixels, size) = bgra(image)?;
+    Some(RenderImage::new(vec![image::Frame::new(bordered(pixels, size)?)]))
 }
 
 /// One image converted for GPUI, with the size its placements' source rectangles are in.
@@ -130,6 +146,27 @@ pub struct Texture {
     pub image: Arc<RenderImage>,
     /// The Kitty image's own size (the texture is smaller when it was scaled down).
     pub size: (u32, u32),
+}
+
+impl Texture {
+    /// The bounds to paint the texture at, its border included, so that the image's `source` rectangle covers `dest`.
+    #[must_use]
+    pub fn bounds(&self, dest: Bounds<Pixels>, source: SourceRect) -> Bounds<Pixels> {
+        let image = image_bounds(dest, source, self.size);
+        let texels = self.image.size(0);
+        let border = |length: Pixels, texels: i32| {
+            let own = f64::from(texels) - 2.0 * f64::from(BORDER);
+            px(f32::from(length) * narrow(f64::from(BORDER) / own))
+        };
+        let (x, y) = (
+            border(image.size.width, texels.width.0),
+            border(image.size.height, texels.height.0),
+        );
+        Bounds::new(
+            point(image.origin.x - x, image.origin.y - y),
+            size(image.size.width + x * 2.0, image.size.height + y * 2.0),
+        )
+    }
 }
 
 enum Slot {

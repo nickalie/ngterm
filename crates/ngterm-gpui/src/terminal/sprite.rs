@@ -32,7 +32,7 @@ use std::cell::RefCell;
 use std::collections::HashMap;
 use std::rc::Rc;
 
-pub use canvas::Mask;
+pub use canvas::{Block, Mask};
 
 use super::metrics::CellMetrics;
 use canvas::Canvas;
@@ -103,6 +103,8 @@ pub fn rasterize(codepoint: u32, metrics: &CellMetrics, cells: u32) -> Option<Ma
 pub struct Sprite {
     pub id: u64,
     pub mask: Mask,
+    /// The blocks to paint in place of the mask ([`Mask::shade`]).
+    pub shade: Option<Vec<Block>>,
 }
 
 type Key = (u32, u32, CellMetrics);
@@ -136,6 +138,7 @@ pub fn sprite(codepoint: u32, metrics: &CellMetrics, cells: u32) -> Option<Rc<Sp
         cache.next_id += 1;
         let sprite = Rc::new(Sprite {
             id: cache.next_id,
+            shade: mask.shade(),
             mask,
         });
         cache.sprites.insert(key, Rc::clone(&sprite));

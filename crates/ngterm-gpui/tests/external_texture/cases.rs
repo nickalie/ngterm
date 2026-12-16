@@ -23,7 +23,7 @@ use ngterm_gpui::external_texture::{
     Acquire, ExternalTexture, Fallback, FrameSource, ShmRegion, external_texture, negotiate,
 };
 use ngterm_gpui::terminal::kitty;
-use ngterm_term::SourceRect;
+use ngterm_term::{KittyFormat, KittyImage, KittyImageKey, SourceRect};
 
 use crate::buffers::{AR24, Udmabuf, XR24};
 use crate::gl::{GlBuffer, GlProducer};
@@ -48,7 +48,7 @@ pub struct Gpu {
 
 pub type Case = fn(&Gpu) -> Outcome;
 
-pub const CASES: [(&str, Case); 13] = [
+pub const CASES: [(&str, Case); 14] = [
     ("caps", caps),
     ("dmabuf_draws", dmabuf_draws),
     ("dmabuf_import_is_kept_per_buffer", dmabuf_import_is_kept_per_buffer),
@@ -73,6 +73,10 @@ pub const CASES: [(&str, Case); 13] = [
     (
         "image_source_rects_fill_their_placement",
         image_source_rects_fill_their_placement,
+    ),
+    (
+        "a_scaled_kitty_image_keeps_its_color_to_its_edges",
+        a_scaled_kitty_image_keeps_its_color_to_its_edges,
     ),
 ];
 
@@ -854,24 +858,47 @@ fn halves() -> Arc<RenderImage> {
 
 /// The blue half of [`halves`] placed over device pixels 8..24 both ways, as the terminal draws a placement's source
 /// rectangle.
-struct Placement(Arc<RenderImage>);
+struct Placement {
+    image: Arc<RenderImage>,
+    /// Where to paint the image so that a source rectangle covers the placement.
+    whole: fn(Bounds<Pixels>, &Arc<RenderImage>) -> Bounds<Pixels>,
+}
+
+fn blue_half(dest: Bounds<Pixels>, _: &Arc<RenderImage>) -> Bounds<Pixels> {
+    let source = SourceRect {
+        x: 4,
+        y: 0,
+        width: 4,
+        height: 8,
+    };
+    kitty::image_bounds(dest, source, (8, 8))
+}
+
+fn whole_texture(dest: Bounds<Pixels>, image: &Arc<RenderImage>) -> Bounds<Pixels> {
+    let texture = kitty::Texture {
+        image: Arc::clone(image),
+        size: (8, 8),
+    };
+    let source = SourceRect {
+        x: 0,
+        y: 0,
+        width: 8,
+        height: 8,
+    };
+    texture.bounds(dest, source)
+}
 
 impl Render for Placement {
     fn render(&mut self, _: &mut Window, _: &mut Context<Self>) -> impl IntoElement {
-        let image = Arc::clone(&self.0);
+        let image = Arc::clone(&self.image);
+        let whole = self.whole;
         let paint = move |_: Bounds<Pixels>, (): (), window: &mut Window, _: &mut App| {
             let scale = window.scale_factor();
             let dest = Bounds::new(
                 point(px(8. / scale), px(8. / scale)),
                 size(px(16. / scale), px(16. / scale)),
             );
-            let source = SourceRect {
-                x: 4,
-                y: 0,
-                width: 4,
-                height: 8,
-            };
-            let whole = kitty::image_bounds(dest, source, (8, 8));
+            let whole = whole(dest, &image);
             if let Err(error) = window.paint_image(dest, whole, Corners::default(), Arc::clone(&image), 0, false) {
                 eprintln!("the image was not painted: {error:#}");
             }
@@ -886,12 +913,57 @@ impl Render for Placement {
 /// The source rectangle fills the placement and nothing of the image outside it shows (the whole image is painted
 /// scaled, clipped to the placement).
 fn image_source_rects_fill_their_placement(_: &Gpu) -> Outcome {
+    let shot = placed(Placement {
+        image: halves(),
+        whole: blue_half,
+    })?;
+    // inside, away from the edges where linear sampling blends in the neighbouring texel
+    for y in [10, 16, 21] {
+        for x in [10, 16, 21] {
+            shot.expect(x, y, BLUE, "the source rectangle")?;
+        }
+    }
+    // the red half would land left of the placement: clipped
+    for (x, y) in [(2, 16), (6, 16), (16, 4), (28, 16), (16, 28)] {
+        shot.expect(x, y, BLACK, "outside the placement")?;
+    }
+    Ok(Verdict::Passed)
+}
+
+/// A Kitty image drawn at twice its size has its own color in the first and last pixel of the placement: the linear
+/// sampling takes nothing from beside the image in the atlas.
+fn a_scaled_kitty_image_keeps_its_color_to_its_edges(_: &Gpu) -> Outcome {
+    let image = kitty::textures::render_image(&KittyImage {
+        key: KittyImageKey { id: 1, generation: 1 },
+        number: 0,
+        width: 8,
+        height: 8,
+        format: KittyFormat::Rgb,
+        pixels: [255, 0, 0].repeat(8 * 8).into(),
+    })
+    .ok_or("the image was not converted")?;
+    let shot = placed(Placement {
+        image: Arc::new(image),
+        whole: whole_texture,
+    })?;
+    for at in 8..24 {
+        for (x, y) in [(at, 8), (at, 23), (8, at), (23, at)] {
+            shot.expect(x, y, RED, "an edge of the image")?;
+        }
+        for (x, y) in [(at, 7), (at, 24), (7, at), (24, at)] {
+            shot.expect(x, y, BLACK, "beside the image")?;
+        }
+    }
+    Ok(Verdict::Passed)
+}
+
+/// The 32x32 window that draws `placement`.
+fn placed(placement: Placement) -> Result<Shot, String> {
     let mut cx = HeadlessAppContext::with_platform(
         Arc::new(NoopTextSystem),
         Arc::new(()),
         gpui_kit::platform::current_headless_renderer,
     );
-    let image = halves();
     let window = cx
         .update(|cx| {
             cx.open_window(
@@ -904,7 +976,7 @@ fn image_source_rects_fill_their_placement(_: &Gpu) -> Outcome {
                     show: false,
                     ..Default::default()
                 },
-                |_, cx| cx.new(|_| Placement(image)),
+                |_, cx| cx.new(|_| placement),
             )
         })
         .map_err(|error| format!("the window did not open: {error:#}"))?;
@@ -914,19 +986,8 @@ fn image_source_rects_fill_their_placement(_: &Gpu) -> Outcome {
     let shot = cx
         .capture_screenshot(handle)
         .map_err(|error| format!("reading back: {error:#}"))?;
-    let shot = Shot {
+    Ok(Shot {
         width: shot.width(),
         raw: shot.into_raw(),
-    };
-    // inside, away from the edges where linear sampling blends in the neighbouring texel
-    for y in [10, 16, 21] {
-        for x in [10, 16, 21] {
-            shot.expect(x, y, BLUE, "the source rectangle")?;
-        }
-    }
-    // the red half would land left of the placement: clipped
-    for (x, y) in [(2, 16), (6, 16), (16, 4), (28, 16), (16, 28)] {
-        shot.expect(x, y, BLACK, "outside the placement")?;
-    }
-    Ok(Verdict::Passed)
+    })
 }

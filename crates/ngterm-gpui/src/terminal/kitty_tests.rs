@@ -217,6 +217,38 @@ fn the_whole_image_is_scaled_so_its_source_rect_covers_the_placement() {
     assert_eq!(image_bounds(dest, full, (4, 2)), dest);
 }
 
+#[test]
+fn a_texture_repeats_its_edges_outside_the_placement() {
+    let pixels = with_pixels(KittyFormat::Gray, &[10, 20, 30, 40], 2, 2);
+    let texture = Texture {
+        image: Arc::new(textures::render_image(&pixels).unwrap()),
+        size: (2, 2),
+    };
+    let rows: Vec<Vec<u8>> = texture
+        .image
+        .as_bytes(0)
+        .unwrap()
+        .chunks(4 * 4)
+        .map(|row| row.chunks(4).map(|pixel| pixel[0]).collect())
+        .collect();
+    assert_eq!(
+        rows,
+        [[10, 10, 20, 20], [10, 10, 20, 20], [30, 30, 40, 40], [30, 30, 40, 40]]
+    );
+    let dest = Bounds::new(point(px(100.), px(50.)), size(px(40.), px(20.)));
+    let whole = SourceRect {
+        x: 0,
+        y: 0,
+        width: 2,
+        height: 2,
+    };
+    // the image's own two texels cover the placement, so each border texel lies outside it
+    assert_eq!(
+        texture.bounds(dest, whole),
+        Bounds::new(point(px(80.), px(40.)), size(px(80.), px(40.)))
+    );
+}
+
 fn with_pixels(format: KittyFormat, pixels: &[u8], width: u32, height: u32) -> KittyImage {
     KittyImage {
         format,
@@ -242,13 +274,15 @@ fn pixels_become_bgra_with_straight_alpha() {
     assert_eq!(bgra(KittyFormat::Rgba, &[1, 2, 3], 1, 1), None, "short");
     assert_eq!(bgra(KittyFormat::Rgb, &[], 0, 0), None, "empty");
     let rendered = textures::render_image(&image(key(1, 1), 3, 2)).unwrap();
-    assert_eq!((rendered.size(0).width.0, rendered.size(0).height.0), (3, 2));
+    assert_eq!((rendered.size(0).width.0, rendered.size(0).height.0), (5, 4));
 }
 
 #[test]
 fn a_texture_stays_within_the_atlas_side_and_the_pixel_budget() {
     // libghostty-vt takes up to 10000 px a side
-    assert_eq!(texture_size(10_000, 10), (MAX_TEXTURE_SIDE, 8));
+    let (width, height) = texture_size(10_000, 10);
+    assert!((MAX_TEXTURE_SIDE - 1..=MAX_TEXTURE_SIDE).contains(&width));
+    assert_eq!(height, 8);
     let (width, height) = texture_size(10_000, 6400);
     assert!(u64::from(width) * u64::from(height) <= MAX_TEXTURE_PIXELS);
     assert_eq!((width, height), (5120, 3276));
@@ -417,7 +451,7 @@ fn a_placed_image_is_drawn_from_the_atlas_and_leaves_it_when_deleted(cx: &mut Te
     cx.simulate_resize(size(px(320.), px(200.)));
     settle(cx, |cx| !drawn(&view, cx).is_empty());
     let image = drawn(&view, cx).remove(0);
-    assert_eq!((image.size(0).width.0, image.size(0).height.0), (2, 1));
+    assert_eq!((image.size(0).width.0, image.size(0).height.0), (4, 3));
     assert!(cx.update(|window, _| window.has_image_atlas_entry(&image)));
     view.read_with(cx, |view, _| {
         let frame = view.painted().expect("a frame");
@@ -642,7 +676,7 @@ fn placement_only_replacement_and_deletion_retire_stale_atlas_textures(cx: &mut 
     });
     assert!(!cx.update(|window, _| window.has_image_atlas_entry(&first)));
     let second = drawn(&view, cx).remove(0);
-    assert_eq!((second.size(0).width.0, second.size(0).height.0), (1, 1));
+    assert_eq!((second.size(0).width.0, second.size(0).height.0), (3, 3));
     assert_eq!(shared.kitty_store().keys().len(), 1);
     shared.pane().unwrap().write(b"\n").unwrap();
     settle(cx, |cx| drawn(&view, cx).is_empty());

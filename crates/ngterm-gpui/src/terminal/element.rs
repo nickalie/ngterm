@@ -721,6 +721,10 @@ fn paint_sprites(window: &mut Window, plan: &Plan, row: usize, cells: &[SpriteCe
             continue;
         };
         let corner = plan.cell(cell.col, row);
+        if let Some(blocks) = sprite.shade.as_ref() {
+            paint_shade(window, plan, corner, blocks, color);
+            continue;
+        }
         let origin = point(
             corner.x + plan.px(f64::from(sprite.mask.left)),
             corner.y + plan.px(f64::from(sprite.mask.top)),
@@ -734,6 +738,20 @@ fn paint_sprites(window: &mut Window, plan: &Plan, row: usize, cells: &[SpriteCe
         if let Err(err) = painted {
             tracing::debug!(%err, "a terminal sprite was not painted");
         }
+    }
+}
+
+/// A shaded character's blocks over the cell at `corner`, each at its own coverage of `color`.
+fn paint_shade(window: &mut Window, plan: &Plan, corner: Point<Pixels>, blocks: &[sprite::Block], color: Hsla) {
+    for block in blocks {
+        let area = Bounds::new(
+            point(
+                corner.x + plan.px(f64::from(block.left)),
+                corner.y + plan.px(f64::from(block.top)),
+            ),
+            size(plan.px(f64::from(block.width)), plan.px(f64::from(block.height))),
+        );
+        window.paint_quad(fill(area, color.opacity(f32::from(block.alpha) / 255.0)));
     }
 }
 

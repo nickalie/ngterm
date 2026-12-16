@@ -228,7 +228,7 @@ impl KittyPaint {
                 point(origin.x + logical(geometry.dest.x), origin.y + logical(geometry.dest.y)),
                 size(logical(geometry.dest.width), logical(geometry.dest.height)),
             );
-            let whole = image_bounds(dest, geometry.source, texture.size);
+            let whole = texture.bounds(dest, geometry.source);
             let image = Arc::clone(&texture.image);
             match window.paint_image(dest, whole, Corners::default(), image, 0, false) {
                 Ok(()) => painted += 1,

@@ -78,7 +78,63 @@ pub struct Mask {
     pub alpha: Vec<u8>,
 }
 
+/// A rectangle of a [`Mask`] with one coverage, relative to the cell's top-left corner.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct Block {
+    pub left: i32,
+    pub top: i32,
+    pub width: u32,
+    pub height: u32,
+    pub alpha: u8,
+}
+
+/// The most blocks a shaded character has (half a cell in one shade, half in another).
+const MAX_BLOCKS: usize = 2;
+
 impl Mask {
+    /// The mask of a shade (░, ▒, ▓ and the half shaded cells) as its blocks, each of one coverage; `None` for any
+    /// other figure. The renderer bends a mask's partial coverage as it does the smooth edges of text, which makes a
+    /// shade lighter or darker than Ghostty's, where a plain rectangle blends at the coverage it has.
+    #[must_use]
+    pub fn shade(&self) -> Option<Vec<Block>> {
+        if self.width == 0 || self.alpha.iter().all(|&alpha| matches!(alpha, 0 | u8::MAX)) {
+            return None;
+        }
+        let mut blocks: Vec<Block> = Vec::new();
+        let mut open = 0;
+        for (y, row) in (self.top..).zip(self.alpha.chunks(self.width as usize)) {
+            let mut runs = Vec::new();
+            let mut left = self.left;
+            for run in row.chunk_by(|a, b| a == b) {
+                let width = u32::try_from(run.len()).ok()?;
+                if run[0] != 0 {
+                    runs.push((left, width, run[0]));
+                }
+                left += int(width);
+            }
+            let same = blocks[open..]
+                .iter()
+                .map(|block| (block.left, block.width, block.alpha))
+                .eq(runs.iter().copied());
+            if same {
+                blocks[open..].iter_mut().for_each(|block| block.height += 1);
+                continue;
+            }
+            open = blocks.len();
+            blocks.extend(runs.into_iter().map(|(left, width, alpha)| Block {
+                left,
+                top: y,
+                width,
+                height: 1,
+                alpha,
+            }));
+            if blocks.len() > MAX_BLOCKS {
+                return None;
+            }
+        }
+        Some(blocks)
+    }
+
     /// The coverage at `(x, y)` of the mask, 0 outside it.
     #[must_use]
     pub fn at(&self, x: u32, y: u32) -> u8 {
