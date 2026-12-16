@@ -19,6 +19,7 @@ use serde_json::value::RawValue;
 use uuid::Uuid;
 
 use super::{decode_raw, json, lossy, upper};
+use crate::live::inventory::PaneRole;
 use crate::model::{BackgroundWatermark, PaneBackgrounds, SidebarMode, SidebarTint, SplitAxis, validate_context};
 
 /// The per-window file shape's version; a mismatch makes the loader start fresh.
@@ -114,6 +115,34 @@ impl Default for Snapshot {
             remote_sessions: None,
             lost_tree: None,
         }
+    }
+}
+
+impl Snapshot {
+    /// The identity of every pane the tree claims; `None` for one saved without it.
+    pub(crate) fn claimed_panes(&self) -> impl Iterator<Item = Option<Uuid>> + '_ {
+        self.workspaces
+            .iter()
+            .flat_map(|workspace| &workspace.sessions)
+            .flat_map(SessionSnapshot::claimed_panes)
+            .map(|(_, pane)| pane)
+    }
+}
+
+impl SessionSnapshot {
+    /// The panes whose live sessions are this session's; a page session owns none.
+    pub(crate) fn claimed_panes(&self) -> impl Iterator<Item = (PaneRole, Option<Uuid>)> + use<> {
+        let terminal = self.content.is_none();
+        let split = self.has_split.unwrap_or(false) || self.is_split.unwrap_or(false);
+        [
+            terminal.then_some((PaneRole::Left, self.pane_identity)),
+            self.scratch_pane_identity
+                .filter(|_| terminal)
+                .map(|scratch| (PaneRole::Scratch, Some(scratch))),
+            (terminal && split).then_some((PaneRole::Right, self.split_pane_identity)),
+        ]
+        .into_iter()
+        .flatten()
     }
 }
 

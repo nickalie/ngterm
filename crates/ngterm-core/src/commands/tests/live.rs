@@ -14,12 +14,13 @@ use ngterm_proto::{Args, Command, ControlLiveEndpoint, Request, Response};
 use serde_json::{Value, json};
 use uuid::Uuid;
 
+use super::recent::ReadOnly;
 use super::{Fixture, UNKNOWN, args, failure, logged, wire};
 use crate::commands::live::DAEMON_END_PROBE_TIMEOUT;
 use crate::dispatch::Dispatched;
 use crate::live::daemon_name;
 use crate::live::support::Inputs;
-use crate::model::{CompanionOptions, StatusPane};
+use crate::model::{CompanionOptions, NewSession, StatusPane};
 use crate::pane_env::uuid_string;
 use crate::persist::RestoreMode;
 use crate::restore::mode::RestoreLaunchDecision;
@@ -353,6 +354,149 @@ fn a_window_that_lost_its_saved_tree_blocks_the_reap_and_the_prune_until_it_is_d
         live.core().commit();
         assert!(complete(&mut live), "{name}: deleted");
     }
+}
+
+/// Adds a session to open window `window`, its pane a live session with no client, and returns its daemon.
+fn newer_session(live: &mut Live, window: Uuid) -> String {
+    let store = live.core().library_mut().store_mut(window).unwrap();
+    let workspace = store.workspaces()[0].id();
+    let session = store.add_session(workspace, NewSession::at_cwd("/srv")).unwrap();
+    let daemon = daemon_name(store.session(session).unwrap().pane_identity);
+    live.core().commit();
+    live.host.set_record(&daemon, Some(0), Some(21), None);
+    daemon
+}
+
+/// How a window's last save comes about.
+type End = fn(&mut Core, Uuid);
+
+const ENDS: [(&str, End); 3] = [
+    ("close", |core, window| {
+        core.close_window(window);
+        core.commit();
+    }),
+    ("quit", |core, _| {
+        core.save_all();
+    }),
+    ("crash", |_, _| {}),
+];
+
+/// A live launch with a state directory and one more window, local, open and saved.
+fn with_saved_window() -> (Live, tempfile::TempDir, Uuid) {
+    let (mut live, state, window, _) = with_closed_window();
+    live.core().open_window(window);
+    live.core().commit();
+    assert!(live.core().save_window_checked(window));
+    (live, state, window)
+}
+
+/// The file a failed save leaves is older than the window's last sessions: the next launches end none of them, also
+/// once the old tree is saved again, until the window is deleted.
+#[test]
+fn a_session_newer_than_a_failed_last_save_survives_the_next_launches() {
+    for (name, end) in ENDS {
+        let (mut live, state, window) = with_saved_window();
+        let guard = ReadOnly::new(&state.path().join("windows"));
+        let daemon = newer_session(&mut live, window);
+        end(live.core(), window);
+        drop(guard);
+        for launch in 1..=3 {
+            relaunch(&mut live, state.path());
+            assert!(live.host.kills().is_empty(), "{name}: launch {launch}");
+            assert!(!complete(&mut live), "{name}: launch {launch}");
+            live.core().open_window(window);
+            assert!(live.core().save_all(), "{name}: launch {launch}");
+        }
+        relaunch(&mut live, state.path());
+        live.core().remove_window(window);
+        live.core().commit();
+        assert!(complete(&mut live), "{name}: deleted");
+        relaunch(&mut live, state.path());
+        assert!(
+            live.host.kills().iter().any(|(killed, _)| *killed == daemon),
+            "{name}: deleted"
+        );
+    }
+}
+
+/// A failed save that a later one made good leaves nothing behind, so the next launch still ends the orphans.
+#[test]
+fn a_save_that_lands_after_a_failed_one_keeps_the_reap_working() {
+    for (name, end) in ENDS {
+        let (mut live, state, window) = with_saved_window();
+        let guard = ReadOnly::new(&state.path().join("windows"));
+        let daemon = newer_session(&mut live, window);
+        drop(guard);
+        assert!(live.core().save_window_checked(window));
+        end(live.core(), window);
+        let orphan = daemon_name(Uuid::from_u128(1));
+        live.host.set_record(&orphan, Some(0), Some(11), None);
+        relaunch(&mut live, state.path());
+        assert!(complete(&mut live), "{name}");
+        let killed: Vec<String> = live.host.kills().into_iter().map(|(killed, _)| killed).collect();
+        assert!(
+            killed.contains(&orphan) && !killed.contains(&daemon),
+            "{name}: {killed:?}"
+        );
+    }
+}
+
+/// A failed last save that loses no pane hides nothing: the next launch still ends the orphans, and only them.
+#[test]
+fn a_failed_last_save_without_a_newer_pane_keeps_the_reap_working() {
+    for (name, end) in ENDS {
+        let (mut live, state, window) = with_saved_window();
+        let claimed = saved_pane(&mut live, window);
+        let guard = ReadOnly::new(&state.path().join("windows"));
+        assert!(!live.core().save_window_checked(window), "{name}");
+        end(live.core(), window);
+        drop(guard);
+        let orphan = daemon_name(Uuid::from_u128(1));
+        live.host.set_record(&orphan, Some(0), Some(11), None);
+        relaunch(&mut live, state.path());
+        assert!(complete(&mut live), "{name}");
+        let killed: Vec<String> = live.host.kills().into_iter().map(|(killed, _)| killed).collect();
+        assert_eq!(killed, [orphan], "{name}: not {claimed}");
+    }
+}
+
+/// A new window whose file and index entry both failed is known only by its failed save.
+#[test]
+fn a_new_window_that_nothing_saved_still_blocks_the_next_reap() {
+    let (mut live, state, _) = with_saved_window();
+    let index = state.path().join("windows.json");
+    let before = std::fs::read(&index).unwrap();
+    let guard = ReadOnly::new(&state.path().join("windows"));
+    let window = live.core().library_mut().new_window(Some("new"));
+    let file = live.core().persistence.as_ref().unwrap().window_path(window);
+    // the Windows guard covers only files that exist
+    std::fs::create_dir(&file).ok();
+    newer_session(&mut live, window);
+    live.core().save_all();
+    drop(guard);
+    let _ = std::fs::remove_dir(&file);
+    std::fs::write(&index, before).unwrap();
+    relaunch(&mut live, state.path());
+    assert!(!live.core().library().windows().iter().any(|info| info.id == window));
+    assert!(live.host.kills().is_empty());
+}
+
+/// The disk refuses every write at the close: this run still knows, and records it once the disk takes writes again.
+#[cfg(unix)]
+#[test]
+fn a_failed_save_the_disk_could_not_record_is_recorded_with_the_next_save() {
+    let (mut live, state, window) = with_saved_window();
+    let guards = [state.path().join("windows"), state.path().to_owned()].map(|dir| ReadOnly::new(&dir));
+    newer_session(&mut live, window);
+    live.core().close_window(window);
+    live.core().commit();
+    assert!(!complete(&mut live));
+    assert!(!live.send(LiveCmd::Prune, None, |_| {}).ok);
+    drop(guards);
+    assert!(live.core().save_all());
+    relaunch(&mut live, state.path());
+    assert!(!complete(&mut live));
+    assert!(live.host.kills().is_empty());
 }
 
 /// How many lines the walks log about `window` in `steps` and in three lists after it.

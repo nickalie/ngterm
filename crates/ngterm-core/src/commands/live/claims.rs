@@ -3,7 +3,8 @@
 //! window files the index does not list. A pane with no identity to claim makes the walk incomplete rather than being
 //! repaired here, since a read must not rewrite window files. So does a local window whose saved tree could not be read,
 //! now or when it opened ([`Snapshot::lost_tree`]): a local window always has a file, so a missing one is a failed read
-//! too. A closed remote window (the index names its server) has no file and no pane of this machine.
+//! too, and so is a file that misses panes because a later save failed. A closed remote window (the index names its
+//! server) has no file and no pane of this machine.
 
 use std::collections::{BTreeMap, HashSet};
 
@@ -210,8 +211,7 @@ fn claim_live(site: &Site<'_>, session: &Session, walk: &mut ClaimWalk) {
 /// primary identity can still own a good split.
 fn claim_snapshot(origin: &Origin, snapshot: &Snapshot, walk: &mut ClaimWalk) {
     for workspace in &snapshot.workspaces {
-        // a page session owns no pane, so it claims no daemon
-        for session in workspace.sessions.iter().filter(|session| session.content.is_none()) {
+        for session in &workspace.sessions {
             let site = Site {
                 origin,
                 workspace_id: workspace.id,
@@ -220,19 +220,11 @@ fn claim_snapshot(origin: &Origin, snapshot: &Snapshot, walk: &mut ClaimWalk) {
                 session_name: persisted_name(session.custom_name.as_deref(), &session.cwd),
                 pending_close: false,
             };
-            match session.pane_identity {
-                Some(identity) => walk.claims.push(site.claim(PaneRole::Left, identity)),
-                None => walk.complete = false,
-            }
-            if let Some(scratch) = session.scratch_pane_identity {
-                walk.claims.push(site.claim(PaneRole::Scratch, scratch));
-            }
-            if !session.has_split.unwrap_or(false) && !session.is_split.unwrap_or(false) {
-                continue;
-            }
-            match session.split_pane_identity {
-                Some(split) => walk.claims.push(site.claim(PaneRole::Right, split)),
-                None => walk.complete = false,
+            for (role, pane) in session.claimed_panes() {
+                match pane {
+                    Some(identity) => walk.claims.push(site.claim(role, identity)),
+                    None => walk.complete = false,
+                }
             }
         }
     }
