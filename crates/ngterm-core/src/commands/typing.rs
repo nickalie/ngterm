@@ -35,7 +35,8 @@ struct TypeJob {
     reset: StatusReset,
 }
 
-/// Starts `session.type`: answers at once unless the main pane has no terminal yet.
+/// Starts `session.type`: answers at once unless the main pane has no terminal yet, or the server's scratch no live
+/// session yet.
 pub(crate) fn begin(core: &mut Core, request: &Request) -> Dispatched {
     start(core, request).unwrap_or_else(|error| Dispatched::Done(Response::from(error)))
 }
