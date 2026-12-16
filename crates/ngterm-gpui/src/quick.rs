@@ -167,7 +167,26 @@ impl QuickPanel {
             size_percent: core.settings().effective_quick_terminal_size_percent(),
             zoomed: core.quick_zoomed(),
         };
+        let summoned = cfg!(windows) && self.shown.is_none() && !core.quick_pinned();
         self.show(fit, quick, cx);
+        if summoned {
+            self.take_foreground(cx);
+        }
+    }
+
+    /// Windows keeps the keyboard with the program in front when one in the background opens a window, and the global
+    /// hotkey summons the panel from there.
+    fn take_foreground(&self, cx: &mut App) {
+        let Some(shown) = &self.shown else {
+            return;
+        };
+        if shown
+            .handle
+            .update(cx, |_, window, _| window.activate_window())
+            .is_err()
+        {
+            tracing::debug!("quick terminal: the window is gone before it takes the foreground");
+        }
     }
 
     /// The terminal's state, which its views and its Surface share; `None` before the first show or after its shell

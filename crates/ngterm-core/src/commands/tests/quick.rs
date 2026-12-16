@@ -319,12 +319,14 @@ fn only_a_panel_the_user_summoned_hides_when_it_loses_focus() {
     assert!(!fixture.core.quick_visible());
     fixture.core.toggle_quick_terminal();
     assert!(fixture.core.quick_visible());
+    assert!(!fixture.core.quick_pinned());
     let blurred = Instant::now();
     fixture.core.quick_lost_focus_at(blurred);
     assert!(!fixture.core.quick_visible());
     // a control show over a panel the user summoned pins it too
     fixture.core.toggle_quick_terminal_at(blurred + RESHOW_SUPPRESSION);
     assert!(quick(&mut fixture, Some("show")).ok);
+    assert!(fixture.core.quick_pinned());
     fixture.core.quick_lost_focus();
     assert!(fixture.core.quick_visible());
     fixture.core.dismiss_quick_terminal();

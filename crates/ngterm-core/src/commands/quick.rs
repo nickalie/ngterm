@@ -80,6 +80,12 @@ impl Core {
         self.quick.zoomed
     }
 
+    /// Whether a control show keeps the quick terminal panel up when it loses the keyboard.
+    #[must_use]
+    pub fn quick_pinned(&self) -> bool {
+        self.quick.pinned
+    }
+
     /// Whether the quick terminal has a terminal installed (shown once and its shell still running).
     #[must_use]
     pub fn quick_has_surface(&self) -> bool {

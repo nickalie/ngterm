@@ -651,6 +651,33 @@ fn the_panel_goes_with_its_shell_and_the_next_show_starts_afresh(cx: &mut TestAp
     assert_ne!(h.panel.shared().unwrap().key(), key, "a fresh shell");
 }
 
+/// Windows shows a window of a program in the background without the keyboard, so the panel must ask for it.
+#[cfg(windows)]
+#[gpui_kit::test]
+fn a_summoned_panel_takes_the_keyboard_from_another_program_and_a_pinned_one_does_not(cx: &mut TestAppContext) {
+    let mut h = harness(cx);
+    h.state.core.toggle_quick_terminal_from_global_hotkey();
+    h.turn();
+    let panel = h.window().into();
+    assert_eq!(h.cx.update(|cx| cx.active_window()), Some(panel));
+    h.state.core.toggle_quick_terminal_from_global_hotkey();
+    h.turn();
+
+    let shown = h.state.handle_request(&ngterm_proto::Request {
+        cmd: ngterm_proto::Command::Quick(ngterm_proto::command::QuickCmd::Visibility),
+        target: None,
+        args: Some(ngterm_proto::Args {
+            mode: Some("show".to_owned()),
+            ..ngterm_proto::Args::default()
+        }),
+    });
+    drop(shown);
+    h.state.settle();
+    h.turn();
+    let panel = h.window().into();
+    assert_ne!(h.cx.update(|cx| cx.active_window()), Some(panel));
+}
+
 #[gpui_kit::test]
 fn losing_the_keyboard_dismisses_a_summoned_panel_but_not_a_pinned_one(cx: &mut TestAppContext) {
     let mut h = harness(cx);
