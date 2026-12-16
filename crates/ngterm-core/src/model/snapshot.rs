@@ -30,11 +30,11 @@ impl AppStore {
         self.snapshot_with_leads(&HashMap::new())
     }
 
-    /// The window's tree as persisted: remote sessions are left out of the tree and listed apart for the next launch
-    /// to attach again ([`super::saved_remote_rows`]), the focus set in tree order (both focus keys
-    /// omitted while nothing is marked), the recency list and the flagged order (omitted while nothing is flagged)
-    /// without the sessions left out. Each pane keeps the lead it holds in `leads`, by pane identity (upstream's
-    /// `savedLeads`): a local session's Live panes under its `leads`, an attached row's under its origin's live
+    /// The window's tree as persisted: remote sessions are left out of the tree and listed apart, with their rows, for
+    /// the next launch to show and attach again ([`super::saved_remote_rows`]), the focus set in tree order (both focus
+    /// keys omitted while nothing is marked), the recency list and the flagged order (omitted while nothing is flagged)
+    /// without the sessions neither place holds. Each pane keeps the lead it holds in `leads`, by pane identity
+    /// (upstream's `savedLeads`): a local session's Live panes under its `leads`, an attached row's under its origin's live
     /// session names.
     #[must_use]
     pub fn snapshot_with_leads(&self, leads: &HashMap<Uuid, String>) -> Snapshot {
@@ -49,9 +49,13 @@ impl AppStore {
             .map(Workspace::id)
             .filter(|id| self.focus.ids.contains(id))
             .collect();
+        let remote_sessions = self.remote_sessions_snapshot(leads);
+        let attached = remote_sessions.iter().flatten().filter_map(|saved| saved.row.as_ref());
         let persistable: HashSet<Uuid> = workspaces
             .iter()
-            .flat_map(|workspace| workspace.sessions.iter().map(|session| session.id))
+            .flat_map(|workspace| &workspace.sessions)
+            .chain(attached)
+            .map(|session| session.id)
             .collect();
         let recency: Vec<Uuid> = self
             .session_recency
@@ -75,12 +79,12 @@ impl AppStore {
             focus_enabled: self.focus.enabled.then_some(true),
             session_recency: Some(recency),
             flagged_order: (!flagged_order.is_empty()).then_some(flagged_order),
-            remote_sessions: self.remote_sessions_snapshot(leads),
+            remote_sessions,
             ..Snapshot::default()
         }
     }
 
-    /// The selection to write. A remote session is not in the snapshot's tree, so naming it would restore an empty
+    /// The selection to write. A remote window's row is not in the snapshot, so naming it would restore an empty
     /// window beside local rows: fall back to the most recent persisted session, then the first.
     fn persisted_selection(&self, persistable: &HashSet<Uuid>, recency: &[Uuid]) -> Option<Uuid> {
         let selected = self.selected_session_id?;

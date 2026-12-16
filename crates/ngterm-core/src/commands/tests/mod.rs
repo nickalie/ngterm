@@ -92,6 +92,7 @@ mod respawn;
 mod restart;
 mod restart_follow;
 mod restore;
+mod restored_rows;
 mod root;
 mod session;
 mod session_info;

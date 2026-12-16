@@ -127,6 +127,7 @@ impl AppStore {
             return Vec::new();
         };
         state.origin_ended = true;
+        state.awaits_origin_check = false;
         self.schedule_tree_changed();
         self.withdraw_remote_replicas(id);
         let Some(session) = self.session(id) else {

@@ -1,7 +1,7 @@
 """What an origin shows over a session that another machine attached (`live attach`), read at that machine: a program
 overlay runs on the origin and shows here until either end closes it, a page follows the origin's resize, hide and
 reload, and a HUD panel shows and goes. A page companion made on the row lives on the origin, a group attach names its
-refusals, and a relaunch while the origin does not answer brings the row back later.
+refusals, and a relaunch while the origin does not answer shows the attached rows at once.
 
 The overlay programs are shell-neutral, as the origin runs them in the account's login shell."""
 
@@ -9,6 +9,7 @@ import shlex
 
 import pytest
 from agterm_conformance.match import (
+    active_session_id,
     assert_absent,
     assert_error,
     assert_ok,
@@ -30,8 +31,8 @@ pytestmark = [
 # A change that goes over ssh, and a pane that it mounts on the origin or attaches on the viewer, with room for a
 # loaded host.
 OVER_SSH = 30.0
-# The viewer lists an origin that did not answer again on its reconnect schedule.
-LISTED_AGAIN = 90.0
+# The viewer asks an origin that did not answer again on its reconnect schedule.
+ANSWERED_LATER = 90.0
 HEADLESS = pytest.param(
     "headless",
     marks=pytest.mark.requires("live-any-shell", reason="ngterm-headless runs every session Live, in any login shell"),
@@ -284,13 +285,13 @@ def _page_file(origin, name, title=None):
     return path
 
 
-def _page_loaded(viewer, local, title):
+def _page_loaded(viewer, local, title, timeout=OVER_SSH):
     def loaded(tree):
         pages = find_session(tree, local).get("htmlOverlays") or []
         return len(pages) == 1 and pages[0]["state"] == "loaded" and pages[0].get("title") == title
 
     loaded.__qualname__ = f"the page {title} loaded in {local}"
-    viewer.wait_tree(loaded, timeout=OVER_SSH)
+    viewer.wait_tree(loaded, timeout=timeout)
 
 
 def _outcome(origin, page_id, outcome):
@@ -427,44 +428,57 @@ def test_a_group_attach_of_a_companion_or_of_an_unknown_session_names_the_refusa
         _close_if_open(origin, sid)
 
 
-def _listings(remote_origin):
-    """How many times a viewer's ssh asked the origin for its sessions."""
-    listing = " ".join(remote_origin.adapter.vocabulary.cli("live", "tree"))
-    return sum(any(listing in word for word in argv) for argv in remote_origin.client.invocations())
-
-
 @BOTH_ORIGINS
-@pytest.mark.covers("live.attach", "field:tree.session.remoteSessionID", "field:tree.session.parent")
-def test_a_relaunch_while_the_origin_does_not_answer_attaches_the_group_again_when_it_does(remote_origin, launch):
-    """The first listing of the relaunched viewer fails at ssh's connect timeout, so the group waits for a later one.
-    The test reads the rows after the origin answers."""
+@pytest.mark.covers(
+    "live.attach.group", "field:tree.session.remoteSessionID", "field:tree.session.parent",
+    "field:tree.session.presentation", "field:tree.session.content",
+)
+def test_a_relaunch_shows_the_attached_rows_in_their_places_before_the_origin_answers(remote_origin, launch):
+    """The origin answers no ssh while the viewer relaunches: the viewer shows each attached row at once, with the id,
+    the place and the selection it had. The rows connect by themselves when the origin answers."""
     viewer = launch(path_prefix=remote_origin.viewer_path, settings={"restoreMode": "live"})
     origin = Ctl(remote_origin.instance)
     sid = _origin_session(origin, "relaunch-unreached")
     try:
         member = assert_ok(origin.request("session.companion.new", sid, noSelect=True))["id"]
         origin.wait_mounted(member, "left")
-        _listed(origin, member)
-        assert_ok(ssh_bound_request(viewer, "live.attach.group", sid, host=remote_origin.host))
-        wanted = {sid, member}
+        page = assert_ok(
+            origin.request("session.companion.page", sid, html=str(_page_file(origin, "relaunch-page")), noSelect=True)
+        )["id"]
+        _listed(origin, member, page)
+        local = assert_ok(ssh_bound_request(viewer, "live.attach.group", sid, host=remote_origin.host))["id"]
+        wanted = {sid, member, page}
 
         def rows(tree):
             return {node["remoteSessionID"]: node for node in sessions(tree) if node.get("remoteSessionID") in wanted}
 
-        viewer.wait_tree(lambda tree: len(rows(tree)) == 2, timeout=OVER_SSH)
+        shown = rows(viewer.wait_tree(lambda tree: len(rows(tree)) == 3, timeout=OVER_SSH))
+        _page_loaded(viewer, shown[page]["id"], "relaunch-page")
+        assert_ok(viewer.request("session.new", name="below", noSelect=True))
+        assert_ok(viewer.request("session.select", local))
+        viewer.wait_tree(lambda tree: active_session_id(tree) == local)
+        before = [(node["id"], node.get("parent")) for node in sessions(viewer.tree())]
+
         with remote_origin.machine.unanswered():
             remote_origin.sever()
-            listed = _listings(remote_origin)
             viewer = launch.relaunch(viewer)
-            # the viewer lists again only after the first listing failed
-            wait_until(lambda: _listings(remote_origin) >= listed + 2, timeout=LISTED_AGAIN)
+            tree = viewer.tree()
+            assert [(node["id"], node.get("parent")) for node in sessions(tree)] == before
+            assert active_session_id(tree) == local
+            # a loaded host can reach ssh's connect timeout before the read
+            states = {node["presentation"]["state"] for node in rows(tree).values()}
+            assert states <= {"connecting", "failed"}, states
+            assert rows(tree)[page]["content"] == "page"
 
-        shown = rows(viewer.wait_tree(lambda tree: len(rows(tree)) == 2, timeout=LISTED_AGAIN))
-        assert shown[member].get("parent") == shown[sid]["id"], shown
-        assert_absent(shown[sid], "parent")
-        local = shown[sid]["id"]
+        viewer.wait_tree(
+            lambda tree: {find_session(tree, shown[row]["id"])["presentation"]["state"] for row in (sid, member)}
+            == {"connected"},
+            timeout=ANSWERED_LATER,
+        )
+        _page_loaded(viewer, shown[page]["id"], "relaunch-page", timeout=ANSWERED_LATER)
+        assert [(node["id"], node.get("parent")) for node in sessions(viewer.tree())] == before
         viewer.wait_mounted(local, "left", timeout=OVER_SSH)
         assert_ok(origin.request("session.type", sid, text="printf 'back-%s\\n' again\n"))
-        viewer.wait_text(local, r"(?m)^back-again$", timeout=OVER_SSH)
+        viewer.wait_text(local, r"(?m)^back-again$", timeout=ANSWERED_LATER)
     finally:
         _close_if_open(origin, sid)

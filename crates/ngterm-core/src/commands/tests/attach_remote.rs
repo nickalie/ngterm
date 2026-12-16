@@ -1720,6 +1720,29 @@ impl Attach {
         next.fixture.store_mut().unwrap().restore(&snapshot, true);
         next
     }
+
+    /// [`Attach::relaunch`], the window written by a build that saved no rows of its own.
+    fn relaunch_from_an_older_build(&mut self) -> Self {
+        let snapshot = saved_by_an_older_build(self.fixture.store().snapshot());
+        let mut next = Self::new(Some("studio\n"));
+        next.fixture.store_mut().unwrap().restore(&snapshot, true);
+        next
+    }
+}
+
+/// `snapshot` without what older builds did not write for an attached row.
+fn saved_by_an_older_build(mut snapshot: crate::persist::Snapshot) -> crate::persist::Snapshot {
+    for saved in snapshot.remote_sessions.iter_mut().flatten() {
+        *saved = crate::persist::RemoteSessionSnapshot {
+            row: None,
+            panes: None,
+            presentation_version: None,
+            headless: None,
+            page: None,
+            ..saved.clone()
+        };
+    }
+    snapshot
 }
 
 /// A window with a local row, three rows attached from studio (`logs` a companion of `one`) and a local row after them.
@@ -1741,7 +1764,7 @@ fn attached_between_local_rows() -> Attach {
 type SavedPlaceRow<'a> = (&'a str, &'a str, Option<Uuid>, usize, Option<String>);
 
 #[test]
-fn a_snapshot_lists_the_attached_rows_where_they_stand_and_restores_none_of_them() {
+fn a_snapshot_lists_the_attached_rows_where_they_stand_and_restores_each_there() {
     let attach = attached_between_local_rows();
     let snapshot = attach.fixture.store().snapshot();
     let saved = snapshot.remote_sessions.clone().unwrap();
@@ -1777,21 +1800,36 @@ fn a_snapshot_lists_the_attached_rows_where_they_stand_and_restores_none_of_them
     assert_eq!(local, 2, "the tree itself holds the local rows only");
 
     let mut restored = crate::model::AppStore::new();
+    restored.home = "/home/u".to_owned();
     restored.restore(&snapshot, true);
-    assert_eq!(restored.sessions().count(), 2);
-    assert_eq!(restored.saved_remote_rows(), saved.as_slice());
+    let ids = |store: &crate::model::AppStore| store.sessions().map(crate::model::Session::id).collect::<Vec<_>>();
+    assert_eq!(ids(&restored), ids(attach.fixture.store()), "every row in its place");
+    assert!(restored.saved_remote_rows().is_empty());
     assert_eq!(
         restored.snapshot().remote_sessions,
         Some(saved),
-        "written again while they wait"
+        "written again before the machine answers"
     );
 }
 
 #[test]
-fn a_relaunch_lists_the_machine_once_and_attaches_each_row_where_it_stood() {
+fn rows_an_older_build_saved_wait_out_of_the_tree_and_are_written_again_as_read() {
+    let snapshot = saved_by_an_older_build(attached_between_local_rows().fixture.store().snapshot());
+    let mut restored = crate::model::AppStore::new();
+    restored.restore(&snapshot, true);
+    assert_eq!(restored.sessions().count(), 2);
+    assert_eq!(
+        restored.saved_remote_rows(),
+        snapshot.remote_sessions.as_deref().unwrap()
+    );
+    assert_eq!(restored.snapshot().remote_sessions, snapshot.remote_sessions);
+}
+
+#[test]
+fn a_relaunch_of_older_rows_lists_the_machine_once_and_attaches_each_row_where_it_stood() {
     let mut first = attached_between_local_rows();
     let before = first.row_names();
-    let mut attach = first.relaunch();
+    let mut attach = first.relaunch_from_an_older_build();
     assert_eq!(attach.remote_rows(), Vec::<String>::new());
     let selected = attach.fixture.selected();
 
@@ -1848,7 +1886,7 @@ fn locally_renamed_remote_rows_keep_their_names_across_relaunches() {
     );
 
     for origin_name in ["release build", "renamed at origin"] {
-        attach = attach.relaunch();
+        attach = attach.relaunch_from_an_older_build();
         attach.core().reattach_saved_remotes();
         attach.wait_for_runs(1);
         attach.runner.answer(
@@ -1900,7 +1938,7 @@ fn explicitly_keeping_an_inherited_remote_name_makes_it_a_local_override() {
     );
     store.rename_session(row, "one");
     assert_eq!(store.take_outbox().save, crate::model::SaveRequest::None);
-    attach = attach.relaunch();
+    attach = attach.relaunch_from_an_older_build();
     attach.core().reattach_saved_remotes();
     attach.wait_for_runs(1);
     attach
@@ -1914,7 +1952,7 @@ fn explicitly_keeping_an_inherited_remote_name_makes_it_a_local_override() {
 
 #[test]
 fn unrenamed_remote_rows_take_the_origins_current_name_after_relaunch() {
-    let mut attach = attached_between_local_rows().relaunch();
+    let mut attach = attached_between_local_rows().relaunch_from_an_older_build();
     attach.core().reattach_saved_remotes();
     attach.wait_for_runs(1);
     attach.runner.answer(
@@ -1941,7 +1979,7 @@ fn a_remote_row_with_a_cleared_name_keeps_automatic_naming_after_relaunch() {
         store.snapshot().remote_sessions.unwrap()[0].local_name.as_deref(),
         Some("")
     );
-    attach = attach.relaunch();
+    attach = attach.relaunch_from_an_older_build();
     attach.core().reattach_saved_remotes();
     attach.wait_for_runs(1);
     attach
@@ -1960,7 +1998,7 @@ fn a_remote_row_with_a_cleared_name_keeps_automatic_naming_after_relaunch() {
 
 #[test]
 fn a_session_gone_from_its_machine_is_dropped_without_a_banner() {
-    let mut attach = attached_between_local_rows().relaunch();
+    let mut attach = attached_between_local_rows().relaunch_from_an_older_build();
     attach.core().reattach_saved_remotes();
     attach.wait_for_runs(1);
     attach.runner.answer(0, listing(&[numbered_session("one", 1, None)]));
@@ -1977,7 +2015,7 @@ fn a_session_gone_from_its_machine_is_dropped_without_a_banner() {
 
 #[test]
 fn a_machine_that_cannot_be_listed_keeps_its_rows_saved_and_is_listed_again() {
-    let mut attach = attached_between_local_rows().relaunch();
+    let mut attach = attached_between_local_rows().relaunch_from_an_older_build();
     attach.core().reattach_saved_remotes();
     attach.wait_for_runs(1);
     attach.runner.answer(
@@ -2011,7 +2049,7 @@ fn a_machine_that_cannot_be_listed_keeps_its_rows_saved_and_is_listed_again() {
 
 #[test]
 fn a_saved_row_already_attached_by_hand_is_not_attached_twice() {
-    let mut attach = attached_between_local_rows().relaunch();
+    let mut attach = attached_between_local_rows().relaunch_from_an_older_build();
     attach.core().reattach_saved_remotes();
     attach.wait_for_runs(1);
     let listed = [
@@ -2060,6 +2098,7 @@ fn saved_row(
         followed_companions: None,
         companions_baselined: None,
         endpoint: None,
+        ..crate::persist::RemoteSessionSnapshot::default()
     }
 }
 

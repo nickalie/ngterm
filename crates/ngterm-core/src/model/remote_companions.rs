@@ -269,15 +269,26 @@ impl AppStore {
     }
 
     fn show_replica_page(&mut self, row: Uuid, page: ReplicaPageSeed) -> Result<Uuid, ReplicaPageRefusal> {
+        let shown = self.fill_replica_page(row, page);
+        if shown.is_err() {
+            self.close_session(row);
+        }
+        shown
+    }
+
+    /// Shows `page` in page row `row`, which is kept when the page cannot open (upstream's `fillReplicaPage`).
+    ///
+    /// # Errors
+    ///
+    /// The page could not take the row's slot.
+    pub(crate) fn fill_replica_page(&mut self, row: Uuid, page: ReplicaPageSeed) -> Result<Uuid, ReplicaPageRefusal> {
         let overlay = HtmlOverlay {
             row: true,
             ..page.overlay
         };
-        if let Err(failure) = self.open_html_overlay(row, None, overlay, None, page.background_color) {
-            self.close_session(row);
-            return Err(ReplicaPageRefusal::NotOpened(failure));
-        }
-        Ok(row)
+        self.open_html_overlay(row, None, overlay, None, page.background_color)
+            .map(|()| row)
+            .map_err(ReplicaPageRefusal::NotOpened)
     }
 }
 

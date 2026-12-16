@@ -663,9 +663,7 @@ Recorded divergences:
   "another Mac" and "the Mac it runs on".
 - Open gaps: an open page does not follow the pane lead to another viewer, where upstream moves it as a candidate
   (#1023; open asks and picks follow); the remote opener's file copy runs on the main loop; the Android and iOS apps'
-  End Session detaches a session that the origin attached from a third machine, where the desktop ends it; attached
-  rows come back after a relaunch with less than upstream's
-  (`docs/backlog/attached-rows-come-back-after-a-relaunch-with-less-than-upstreams.md`).
+  End Session detaches a session that the origin attached from a third machine, where the desktop ends it.
 - Upstream bugs with a named reference-only allowance, which the tests keep on this build: `close-split-after-viewer-swap`,
   `attached-terminate-loses-to-ended`, `undo-close-chord-needs-a-local-pending-close`,
   `ended-leader-daemon-read-refused`, `reopened-pane-recreates-its-daemon-after-the-close` and

@@ -178,7 +178,7 @@ split; these describe attribution, not permission grants),
 `liveHostStale` and `splitLiveHostStale` (true for a `supervisor` pane whose host is from an earlier ngterm
 build or login, which `live reset` moves to the current one; omitted otherwise),
 `remoteHost` (the machine an attached session came from — the read side of `live attach`; omitted for a
-local session; after a relaunch the row comes back under a new session id once that machine answers, and a
+local session; an attached row is saved and shows again at once after a relaunch, under the same id, while a
 remote window rebuilds its rows from the server's catalog),
 `remoteSessionID` (the origin's id for the session an attached row shows, companions and page rows included,
 the id `live attach` takes; on a remote window's row it equals the row's `id`; omitted for a local session),
@@ -1033,7 +1033,7 @@ error keeps those names for compatibility.
   the row's placement and an untinted row starts on the icon. `clear` removes the tint and refuses `--on`; the
   socket form (`mode` `set|clear`, `tint`, `tintOn` array) refuses a clear carrying either. Returns the session
   id. Persisted across a relaunch; a duplicated session starts untinted. Local to this Mac on a row attached from
-  another Mac: it does not mirror the origin's tint, and its own tint does not survive a relaunch. On a remote window's
+  another Mac: it does not mirror the origin's tint. On a remote window's
   row the server keeps the tint and every Mac shows it (see [remote server](#remote-server)).
   Read back from the node's `tint`/`tintOn`. GUI twins: the row menu's Tint submenu
   (a color applies to every selected row, keeping each row's placement; Show On needs every selected row
@@ -1438,8 +1438,8 @@ error keeps those names for compatibility.
   mode, and from Recent Closed; when its file or server is gone, the row stays with the error and a Reload
   button. A saved `--js` file page runs its scripts with the full control bridge at every launch and every
   reopen, with no user action, which is more than a restored `--command` gets (that reruns only in Re-run
-  commands mode); a URL page gets no bridge. A page row attached from another Mac is never saved;
-  attached terminal rows come back after a relaunch (see `tree`).
+  commands mode); a URL page gets no bridge. A page row attached from another Mac comes back too, asks that Mac for
+  the page, and shows the reason when that Mac refuses it.
 - `session overlay reload [--current] [--pane left|right] [--target] [--window W]` — reload an HTML
   overlay: the file or URL it was opened with (after you rewrote the artifact), or with `--current` the
   page it shows now. Errors `no overlay`, and `the overlay is not an html page` for a program.
@@ -2917,14 +2917,14 @@ be typed.
 
 Closing a remote session here ends only this side's connection: the far-side processes keep running, and only End
 Session on HOST… in the row's menu ends them from this end. Its terminal is never written to disk, but each window's
-file lists its attached terminal rows whatever the restore mode is, and the next launch attaches them again: it lists each
-machine once and attaches every row whose session that machine's `live tree` lists where it stood (after the same local row), a companion
-under its parent's row, the selection left alone, each under a new session id. A reopened window attaches its rows
-again too, and a pane this Mac led takes the lead back under the reconnect rule below. A machine that does not answer
-(asleep, offline, ssh refused) is listed again on the reconnect schedule and its rows stay listed for the launch
-after, until it has failed for a week in a row, an hour of it in the current run. A session its `live tree` does not list
-(ended, or its window closed there, where it can still run) is dropped with no banner, one that cannot be attached is dropped and named in a banner, and a row whose workspace was closed meanwhile is dropped.
-Attaching the session by hand meanwhile takes the saved row over; closing the row is what forgets it.
+file keeps its attached rows whatever the restore mode is, and the next launch shows them at once, before any machine
+answers: each under the same id, in its place, with its name, selection, flag, tint, split and companions. `tree` reads
+`presentation.state` `connecting` until the machine answers. A reopened window does the same, and a pane this Mac led
+takes the lead back under the reconnect rule below. A machine that does not answer (asleep, offline, ssh refused) is
+asked again on the reconnect schedule, with no limit. A terminal row closes, with no banner, only when that machine's
+complete `live list` has no claim for its session; its companions stay at the top level. A page row asks for its page,
+and stays with the reason when that machine refuses it.
+Closing the row is what forgets it, also while it connects.
 
 The pane reports the far side's working directory, and the local launches that would inherit it pick
 their start directory by one rule: the reported path when it exists here as a directory, else local

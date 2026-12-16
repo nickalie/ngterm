@@ -8,6 +8,7 @@
 //!   that speaks `ended`, the viewer pings, and an `ended` the origin queued ahead of its `ack` closes the row unseen;
 //!   the `ack`, a failed link or a stopped stream shows "SESSION on HOST ended". With no such stream the notice shows
 //!   at once. A later `ended` still closes the row.
+//! - A restored row holds its notices back until its origin answered for it ([`super::restored`]).
 //! - A notice clears when its pane attaches again, its row's origin ends the session, or its pane is gone.
 
 use std::collections::HashMap;
@@ -17,6 +18,7 @@ use uuid::Uuid;
 
 use super::hub::ENDED_KIND;
 use crate::Core;
+use crate::model::Session;
 
 /// One remote pane whose attach ended.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -146,6 +148,7 @@ impl Core {
             return;
         }
         let catalog = state.binding.catalog_owned;
+        let unchecked = found.awaits_origin_check();
         let end = PaneEnd {
             session,
             host: host.to_owned(),
@@ -154,19 +157,31 @@ impl Core {
             shown: true,
         };
         let pinged = !catalog
+            && !unchecked
             && self
                 .remote
                 .viewer
                 .client(session)
                 .is_some_and(|client| client.link_speaks(ENDED_KIND) && client.ping());
-        self.remote
-            .viewer
-            .pane_ends
-            .put(pane, PaneEnd { shown: !pinged, ..end });
+        self.remote.viewer.pane_ends.put(
+            pane,
+            PaneEnd {
+                shown: !pinged && !unchecked,
+                ..end
+            },
+        );
     }
 
-    /// Shows the notices row `session` holds back: nothing will end it unseen now.
+    /// Shows the notices row `session` holds back: nothing will end it unseen now. A restored row's wait for its
+    /// origin's check.
     pub(super) fn resolve_remote_end(&mut self, session: Uuid) {
+        if self
+            .library()
+            .held_session(session)
+            .is_some_and(Session::awaits_origin_check)
+        {
+            return;
+        }
         self.remote.viewer.pane_ends.resolved(session);
     }
 

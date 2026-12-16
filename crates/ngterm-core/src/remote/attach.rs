@@ -1,7 +1,7 @@
 //! `live.attach` and File ▸ Attach Remote (upstream's `attachRemoteSession` in `ControlServer+Zmx.swift` and
 //! `AppActions+RemoteAttach.swift`): a local session attached to one of another machine's live sessions, each pane an
 //! ssh into the origin's live session, marked remote. It stays out of the snapshot's tree; the snapshot lists it apart,
-//! so the next launch attaches it again ([`super::relaunch`]).
+//! so the next launch shows it at once and attaches it again ([`super::restored`]).
 //!
 //! The remote is resolved again before anything is created, so a session gone since the list was taken fails rather
 //! than handing back a fresh shell wearing its name; everything that can fail is checked before the model is touched.

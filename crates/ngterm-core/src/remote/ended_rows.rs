@@ -56,7 +56,8 @@ pub(crate) struct EndedCheck {
 /// The host, the origin session and the ending of a remote row every pane of which is held; a pane running here (a
 /// local split too) keeps the row, as does a row with nothing left to end (no stream, and no companion to close).
 fn ended_row(row: &Session, streams: bool) -> Option<(String, String, Ending)> {
-    if !row.every_remote_pane_held() {
+    // a restored row's own check decides it
+    if !row.every_remote_pane_held() || row.awaits_origin_check() {
         return None;
     }
     let ending = if row.parent_id().is_some() && !row.holds_local_work() {
@@ -75,10 +76,15 @@ fn ended_row(row: &Session, streams: bool) -> Option<(String, String, Ending)> {
     Some((host.to_owned(), state.binding.remote_session_id.clone(), ending))
 }
 
+/// What an origin's `live list` answered; `None` for no answer or a refusal.
+pub(super) fn live_inventory(result: &RemoteCommandResult) -> Option<ngterm_proto::ControlLiveInventory> {
+    let reply = reply_of(result).filter(|reply| result.status == 0 && reply.ok)?;
+    reply.result?.live
+}
+
 /// Whether the origin's `live list` answer has the session; `None` when the answer cannot tell.
 fn session_exists(result: &RemoteCommandResult, origin_session: &str) -> Option<bool> {
-    let reply = reply_of(result).filter(|reply| result.status == 0 && reply.ok)?;
-    let inventory = reply.result?.live?;
+    let inventory = live_inventory(result)?;
     let exists = inventory
         .entries
         .iter()

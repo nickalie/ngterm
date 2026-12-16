@@ -7,10 +7,10 @@ Windows form (with each Windows shell's `start` and `%AGT_PATH%` spelling), and 
 `cmd.exe /D /S /C` on Windows. ngterm takes Ctrl-V in a remote pane and pastes this machine's clipboard, so Claude
 Code gets the image. ngterm runs on three OSes and logs through `tracing` to `ngterm.log`, not to the unified log; a
 desktop, not only a Mac, shows server rows and their mail. A relaunch
-attaches again only the terminal rows that their machine's `live tree` lists, without their own tint. The
+shows the attached rows at once under their ids, and a page row that its machine refuses says why. The
 frontmatter description stays within 1024 characters. Applied after 0031-remote-ended-panel.patch.
 diff --git a/SKILL.md b/SKILL.md
-index fca78ab..50a2c14 100644
+index fca78ab..12e44f5 100644
 --- a/SKILL.md
 +++ b/SKILL.md
 @@ -1,16 +1,15 @@
@@ -65,7 +65,7 @@ index fca78ab..50a2c14 100644
  build or login, which `live reset` moves to the current one; omitted otherwise),
  `remoteHost` (the machine an attached session came from, the read side of `live attach`; omitted for a local
 -session; after a relaunch the row comes back under a new id once that machine answers, and a remote window rebuilds its rows),
-+session; after a relaunch a terminal row comes back under a new id once that machine answers, and a remote window rebuilds its rows),
++session; an attached row is saved and shows again at once after a relaunch, under the same id, while a remote window rebuilds its rows),
  `remoteSessionID` (the origin's id for the session an attached row shows, the id `live attach` takes; on a remote window's row it equals the row's `id`; omitted for a local session),
  `presentation` (attached session only: the mirroring stream's `state` - `connecting`, `connected`,
  `unsupported` (also a page row from another Mac, which reads `followsCompanions`), or `failed` with `error` - not the ssh connection's - plus `mode`, `presenter` while its stream holds that role, else `mirror`),
@@ -83,8 +83,8 @@ index fca78ab..50a2c14 100644
  listing, not the name, and resolves the remote again first, so a session that has gone fails instead of
  handing back a fresh shell wearing its name. Closing it here ends only this side's connection and forgets the
 -row; a row still open at quit is attached again on the next launch, where it stood, once that machine answers.
-+row; a terminal row still open at quit is attached again on the next launch, where it stood, once that machine answers
-+and if its `live tree` still lists the session. A page row is not.
++row; a row still open at quit shows again at once on the next launch, where it stood, and connects when that machine
++answers; one whose session is gone from the origin closes.
  Add `--companions` to attach the group; companions created or moved under the session on the origin later attach
  under a top-level row by themselves; see [details](reference.md#restore). An attached page row from another Mac
  shows the origin's page over its page channel and mirrors
@@ -102,9 +102,18 @@ index fca78ab..50a2c14 100644
  origin id from an attached session is not translated.
  
 diff --git a/reference.md b/reference.md
-index c37ec54..8547e42 100644
+index c37ec54..083667c 100644
 --- a/reference.md
 +++ b/reference.md
+@@ -178,7 +178,7 @@ split; these describe attribution, not permission grants),
+ `liveHostStale` and `splitLiveHostStale` (true for a `supervisor` pane whose host is from an earlier ngterm
+ build or login, which `live reset` moves to the current one; omitted otherwise),
+ `remoteHost` (the machine an attached session came from — the read side of `live attach`; omitted for a
+-local session; after a relaunch the row comes back under a new session id once that machine answers, and a
++local session; an attached row is saved and shows again at once after a relaunch, under the same id, while a
+ remote window rebuilds its rows from the server's catalog),
+ `remoteSessionID` (the origin's id for the session an attached row shows, companions and page rows included,
+ the id `live attach` takes; on a remote window's row it equals the row's `id`; omitted for a local session),
 @@ -779,15 +779,16 @@ error keeps those names for compatibility.
    pane, a remote window's pane) the files or image are copied there first, up to 100 MB and 10,000 files and folders, and
    the path pasted is the remote one; the reply waits for the copy, a failure answers its reason and pastes
@@ -130,10 +139,21 @@ index c37ec54..8547e42 100644
    socket form (`mode` `set|clear`, `tint`, `tintOn` array) refuses a clear carrying either. Returns the session
    id. Persisted across a relaunch; a duplicated session starts untinted. Local to this Mac on a row attached from
 -  another Mac: it does not mirror the origin's tint, and its own tint is saved with the row. On a remote window's
-+  another Mac: it does not mirror the origin's tint, and its own tint does not survive a relaunch. On a remote window's
++  another Mac: it does not mirror the origin's tint. On a remote window's
    row the server keeps the tint and every Mac shows it (see [remote server](#remote-server)).
    Read back from the node's `tint`/`tintOn`. GUI twins: the row menu's Tint submenu
    (a color applies to every selected row, keeping each row's placement; Show On needs every selected row
+@@ -1437,8 +1438,8 @@ error keeps those names for compatibility.
+   mode, and from Recent Closed; when its file or server is gone, the row stays with the error and a Reload
+   button. A saved `--js` file page runs its scripts with the full control bridge at every launch and every
+   reopen, with no user action, which is more than a restored `--command` gets (that reruns only in Re-run
+-  commands mode); a URL page gets no bridge. A page row attached from another Mac is never saved;
+-  attached terminal rows come back after a relaunch (see `tree`).
++  commands mode); a URL page gets no bridge. A page row attached from another Mac comes back too, asks that Mac for
++  the page, and shows the reason when that Mac refuses it.
+ - `session overlay reload [--current] [--pane left|right] [--target] [--window W]` — reload an HTML
+   overlay: the file or URL it was opened with (after you rewrote the artifact), or with `--current` the
+   page it shows now. Errors `no overlay`, and `the overlay is not an html page` for a program.
 @@ -1737,16 +1738,20 @@ the desktop showing it; `catalog` is served by ngterm-headless and by that other
    `remote.detachedSessions` / `detachedWorkspaces` list it (`active` and an ended session are refused;
    `session close` removes an ended one).
@@ -188,24 +208,29 @@ index c37ec54..8547e42 100644
  
    ```text
    open *.md,*.markdown --error-hud glow-page.sh "$AGT_PATH"
-@@ -2911,13 +2917,13 @@ be typed.
+@@ -2911,14 +2917,14 @@ be typed.
  
  Closing a remote session here ends only this side's connection: the far-side processes keep running, and only End
  Session on HOST… in the row's menu ends them from this end. Its terminal is never written to disk, but each window's
 -file lists its attached rows whatever the restore mode is, and the next launch attaches them again: it lists each
 -machine once and attaches every row that machine still offers where it stood (after the same local row), a companion
-+file lists its attached terminal rows whatever the restore mode is, and the next launch attaches them again: it lists each
-+machine once and attaches every row whose session that machine's `live tree` lists where it stood (after the same local row), a companion
- under its parent's row, the selection left alone, each under a new session id. A reopened window attaches its rows
- again too, and a pane this Mac led takes the lead back under the reconnect rule below. A machine that does not answer
- (asleep, offline, ssh refused) is listed again on the reconnect schedule and its rows stay listed for the launch
+-under its parent's row, the selection left alone, each under a new session id. A reopened window attaches its rows
+-again too, and a pane this Mac led takes the lead back under the reconnect rule below. A machine that does not answer
+-(asleep, offline, ssh refused) is listed again on the reconnect schedule and its rows stay listed for the launch
 -after, until it has failed for a week in a row, an hour of it in the current run. A session gone there is dropped
 -with no banner, one that cannot be attached is dropped and named in a banner, and a row whose workspace was closed meanwhile is dropped.
-+after, until it has failed for a week in a row, an hour of it in the current run. A session its `live tree` does not list
-+(ended, or its window closed there, where it can still run) is dropped with no banner, one that cannot be attached is dropped and named in a banner, and a row whose workspace was closed meanwhile is dropped.
- Attaching the session by hand meanwhile takes the saved row over; closing the row is what forgets it.
+-Attaching the session by hand meanwhile takes the saved row over; closing the row is what forgets it.
++file keeps its attached rows whatever the restore mode is, and the next launch shows them at once, before any machine
++answers: each under the same id, in its place, with its name, selection, flag, tint, split and companions. `tree` reads
++`presentation.state` `connecting` until the machine answers. A reopened window does the same, and a pane this Mac led
++takes the lead back under the reconnect rule below. A machine that does not answer (asleep, offline, ssh refused) is
++asked again on the reconnect schedule, with no limit. A terminal row closes, with no banner, only when that machine's
++complete `live list` has no claim for its session; its companions stay at the top level. A page row asks for its page,
++and stays with the reason when that machine refuses it.
++Closing the row is what forgets it, also while it connects.
  
  The pane reports the far side's working directory, and the local launches that would inherit it pick
+ their start directory by one rule: the reported path when it exists here as a directory, else local
 @@ -2993,8 +2999,8 @@ holds its session id there. A list with no remote entries carries no `host` fiel
  with no id. The session returns under its original id. It goes to `--window` or the frontmost window,
  unless another window already holds its session or workspace; the window is not raised. Returns

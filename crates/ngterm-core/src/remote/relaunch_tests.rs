@@ -58,6 +58,7 @@ fn saved(host: &str, name: &str, workspace: Uuid) -> RemoteSessionSnapshot {
         followed_companions: None,
         companions_baselined: None,
         endpoint: None,
+        ..crate::persist::RemoteSessionSnapshot::default()
     }
 }
 

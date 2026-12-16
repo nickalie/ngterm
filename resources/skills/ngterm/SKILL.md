@@ -296,7 +296,7 @@ entries in `surfaces` report their own Boolean, while scratch and overlays omit 
 `liveHostStale` and `splitLiveHostStale` (true for a pane whose session host is from an earlier ngterm
 build or login, which `live reset` moves to the current one; omitted otherwise),
 `remoteHost` (the machine an attached session came from, the read side of `live attach`; omitted for a local
-session; after a relaunch a terminal row comes back under a new id once that machine answers, and a remote window rebuilds its rows),
+session; an attached row is saved and shows again at once after a relaunch, under the same id, while a remote window rebuilds its rows),
 `remoteSessionID` (the origin's id for the session an attached row shows, the id `live attach` takes; on a remote window's row it equals the row's `id`; omitted for a local session),
 `presentation` (attached session only: the mirroring stream's `state` - `connecting`, `connected`,
 `unsupported` (also a page row from another Mac, which reads `followsCompanions`), or `failed` with `error` - not the ssh connection's - plus `mode`, `presenter` while its stream holds that role, else `mirror`),
@@ -821,8 +821,8 @@ frontmost after discovery), or in the named workspace, the way `session new` tak
 keeps the frontmost window unchanged; an invalid or closed target fails. Takes the ID from that
 listing, not the name, and resolves the remote again first, so a session that has gone fails instead of
 handing back a fresh shell wearing its name. Closing it here ends only this side's connection and forgets the
-row; a terminal row still open at quit is attached again on the next launch, where it stood, once that machine answers
-and if its `live tree` still lists the session. A page row is not.
+row; a row still open at quit shows again at once on the next launch, where it stood, and connects when that machine
+answers; one whose session is gone from the origin closes.
 Add `--companions` to attach the group; companions created or moved under the session on the origin later attach
 under a top-level row by themselves; see [details](reference.md#restore). An attached page row from another Mac
 shows the origin's page over its page channel and mirrors

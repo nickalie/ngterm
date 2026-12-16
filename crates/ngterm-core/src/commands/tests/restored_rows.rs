@@ -1,0 +1,733 @@
+//! Attached rows a launch puts back in the tree before their machine answers (upstream's `AppStoreAttachedRestoreTests`
+//! and `ControlServerAttachedRestoreTests`), over a fake ssh runner and a fake bridge.
+
+use std::collections::BTreeMap;
+use std::rc::Rc;
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::{Arc, Mutex};
+use std::time::{Duration, Instant};
+
+use ngterm_host::fakes::FakeSurface;
+use ngterm_proto::command::RecentCmd;
+use ngterm_proto::{Args, Command, ControlLiveEndpoint};
+use serde_json::{Value, json};
+use uuid::Uuid;
+
+use super::remote_follow_companions::{Launcher, PageHost};
+use super::viewer::{Transport, inventory};
+use super::{Fixture, wire};
+use crate::live::daemon_name;
+use crate::model::{AppStore, RemoteConnection, Session, SessionContent, SplitAxis, StatusPane};
+use crate::persist::{RemotePaneSnapshot, RemoteSessionSnapshot, SessionSnapshot, Snapshot};
+use crate::remote::tree::{RemoteCommandResult, RemoteCommandRunner};
+
+const UNREACHABLE: &str = "ssh: connect to host studio port 22: Network is unreachable";
+
+// MARK: - fakes
+
+fn answered(value: &Value) -> RemoteCommandResult {
+    RemoteCommandResult {
+        status: 0,
+        stdout: value.to_string(),
+        stderr: String::new(),
+    }
+}
+
+fn unreachable() -> RemoteCommandResult {
+    RemoteCommandResult {
+        status: 255,
+        stdout: String::new(),
+        stderr: UNREACHABLE.to_owned(),
+    }
+}
+
+/// The machine's answer to each command; unreachable until a test sets one, and nothing returns before the test first
+/// drives the ticks.
+struct Studio {
+    held: AtomicBool,
+    tree: Mutex<RemoteCommandResult>,
+    list: Mutex<RemoteCommandResult>,
+    page: Mutex<RemoteCommandResult>,
+    lines: Mutex<Vec<String>>,
+}
+
+impl RemoteCommandRunner for Studio {
+    fn run(&self, argv: &[String], _deadline: Duration) -> RemoteCommandResult {
+        let line = argv.last().cloned().unwrap_or_default();
+        let line = crate::remote::viewer_run::readable(&line);
+        let answer = match kind(&line) {
+            "page-attach" => &self.page,
+            "live list" => &self.list,
+            _ => &self.tree,
+        };
+        self.lines.lock().unwrap().push(kind(&line).to_owned());
+        let limit = Instant::now() + Duration::from_secs(10);
+        while self.held.load(Ordering::Relaxed) && Instant::now() < limit {
+            std::thread::sleep(Duration::from_millis(2));
+        }
+        answer.lock().unwrap().clone()
+    }
+}
+
+fn kind(line: &str) -> &'static str {
+    if line.contains("page-attach") {
+        "page-attach"
+    } else if super::viewer::is_listing(line) {
+        "live list"
+    } else {
+        "live tree"
+    }
+}
+
+fn origin(number: u128) -> String {
+    wire(Uuid::from_u128(number))
+}
+
+fn endpoint() -> ControlLiveEndpoint {
+    serde_json::from_value(json!({"executable": "/ngterm-session", "socketDirectory": "/tmp/ngterm-live-x"})).unwrap()
+}
+
+/// A `live tree` answer listing each session as a number and a name.
+fn tree(sessions: &[(u128, &str)]) -> Value {
+    let sessions: Vec<Value> = sessions
+        .iter()
+        .map(|(number, name)| {
+            json!({"id": origin(*number), "name": name, "windowID": "w", "windowName": "main", "workspaceID": "ws",
+                "workspaceName": "work", "cwd": "/repo", "panes": [{"pane": "left", "daemon": daemon(*number)}]})
+        })
+        .collect();
+    json!({"ok": true, "result": {"remote": {"endpoint": endpoint(), "presentation": 1, "sessions": sessions}}})
+}
+
+fn handover() -> Value {
+    let page = json!({"page": Uuid::new_v4(), "token": "tok-1", "identity": "report.html",
+        "source": {"file": {"path": "/srv/report.html", "grantRoot": "/srv"}}, "chromeless": false,
+        "javascript": true, "navigation": false, "browse": false, "persistent": false, "follow": false});
+    json!({"ok": true, "result": {"id": origin(9), "companionPage": page}})
+}
+
+// MARK: - saved rows
+
+fn row_id(number: u128) -> Uuid {
+    Uuid::from_u128(0x100 + number)
+}
+
+fn pane_id(number: u128) -> Uuid {
+    Uuid::from_u128(0x200 + number)
+}
+
+fn daemon(number: u128) -> String {
+    daemon_name(Uuid::from_u128(0x300 + number))
+}
+
+/// Studio's session `number`, shown as a terminal row named `name` after local row `after`.
+fn terminal(number: u128, name: &str, workspace: Uuid, after: Uuid, order: usize) -> RemoteSessionSnapshot {
+    RemoteSessionSnapshot {
+        host: "studio".to_owned(),
+        session_id: origin(number),
+        name: name.to_owned(),
+        workspace_id: workspace,
+        after_session_id: Some(after),
+        order,
+        endpoint: Some(endpoint()),
+        presentation_version: Some(1),
+        row: Some(SessionSnapshot {
+            pane_identity: Some(pane_id(number)),
+            custom_name: Some(name.to_owned()),
+            ..SessionSnapshot::new(row_id(number), "/home/u")
+        }),
+        panes: Some(vec![RemotePaneSnapshot {
+            pane: pane_id(number),
+            daemon: daemon(number),
+        }]),
+        ..RemoteSessionSnapshot::default()
+    }
+}
+
+fn page(number: u128, name: &str, workspace: Uuid, after: Uuid, order: usize) -> RemoteSessionSnapshot {
+    let mut saved = terminal(number, name, workspace, after, order);
+    saved.page = Some(true);
+    saved.panes = None;
+    saved.presentation_version = None;
+    row(&mut saved).pane_identity = None;
+    saved
+}
+
+fn row(saved: &mut RemoteSessionSnapshot) -> &mut SessionSnapshot {
+    saved.row.as_mut().unwrap()
+}
+
+fn under(mut saved: RemoteSessionSnapshot, parent: u128) -> RemoteSessionSnapshot {
+    saved.parent_session_id = Some(origin(parent));
+    row(&mut saved).parent_id = Some(row_id(parent));
+    saved
+}
+
+/// A window restored with two local rows, the launch's reattach done once.
+struct Launch {
+    fixture: Fixture,
+    studio: Arc<Studio>,
+    transport: Rc<Transport>,
+    /// The time the ticks run at.
+    now: Instant,
+}
+
+impl Launch {
+    fn new(rows: impl FnOnce(Uuid, &[Uuid]) -> Vec<RemoteSessionSnapshot>) -> Self {
+        Self::edited(rows, |_| {})
+    }
+
+    fn edited(
+        rows: impl FnOnce(Uuid, &[Uuid]) -> Vec<RemoteSessionSnapshot>,
+        edit: impl FnOnce(&mut Snapshot),
+    ) -> Self {
+        let before = Fixture::new(1);
+        let mut snapshot = before.store().snapshot();
+        snapshot.remote_sessions = Some(rows(before.workspace, &before.sessions));
+        edit(&mut snapshot);
+        // through the file, as a launch reads it
+        Self::of(&serde_json::from_value(serde_json::to_value(&snapshot).unwrap()).unwrap())
+    }
+
+    fn of(snapshot: &Snapshot) -> Self {
+        let mut fixture = Fixture::new(0);
+        let studio = Arc::new(Studio {
+            held: AtomicBool::new(true),
+            tree: Mutex::new(unreachable()),
+            list: Mutex::new(unreachable()),
+            page: Mutex::new(unreachable()),
+            lines: Mutex::default(),
+        });
+        fixture.core.set_remote_runner(studio.clone());
+        fixture.store_mut().unwrap().restore(snapshot, true);
+        fixture.core.arm_restored_leads();
+        fixture.core.reattach_saved_remotes();
+        // the order of a real launch: the frontend runs the streams and the pages only once its loop is up
+        let transport = Rc::new(Transport::default());
+        fixture.core.set_presentation_transport(transport.clone());
+        fixture.core.set_html_host(Box::new(PageHost::default()));
+        fixture.core.set_page_helper_launcher(Rc::new(Launcher::default()));
+        fixture.core.remote_tick(Instant::now());
+        fixture.core.commit();
+        Self {
+            fixture,
+            studio,
+            transport,
+            now: Instant::now(),
+        }
+    }
+
+    /// Ends this run as a quit does and launches again.
+    fn relaunch(&mut self) -> Self {
+        self.fixture.core.refresh_saved_leads();
+        let leads = self.fixture.core.library().saved_leads().clone();
+        Self::of(&self.fixture.store().snapshot_with_leads(&leads))
+    }
+
+    fn store(&self) -> &AppStore {
+        self.fixture.store()
+    }
+
+    fn session(&self, number: u128) -> &Session {
+        self.store().session(row_id(number)).expect("the restored row")
+    }
+
+    fn rows(&self) -> Vec<Uuid> {
+        self.store().sessions().map(Session::id).collect()
+    }
+
+    fn command(&self, number: u128) -> String {
+        crate::remote::viewer_run::readable(self.session(number).launch.command.as_deref().unwrap())
+    }
+
+    fn runs(&self, kind: &str) -> usize {
+        self.studio
+            .lines
+            .lock()
+            .unwrap()
+            .iter()
+            .filter(|line| *line == kind)
+            .count()
+    }
+
+    fn drive(&mut self, what: &str, done: impl Fn(&Self) -> bool) {
+        self.studio.held.store(false, Ordering::Relaxed);
+        for _ in 0..400 {
+            self.fixture.core.remote_tick(self.now);
+            self.fixture.core.commit();
+            if done(self) {
+                return;
+            }
+            std::thread::sleep(Duration::from_millis(5));
+        }
+        panic!("{what}: {:?}", self.studio.lines.lock().unwrap());
+    }
+
+    /// Ticks until the running check ended, one way or the other.
+    fn settle(&mut self) {
+        self.drive("the check ends", |launch| {
+            launch.fixture.core.origin_checks_pending() != Some(true) && launch.runs("live tree") > 0
+        });
+    }
+
+    /// The machine answers from now on, and its next check is due.
+    fn answers(&mut self, sessions: &[(u128, &str)], claimed: &[u128]) {
+        self.settle();
+        *self.studio.tree.lock().unwrap() = answered(&tree(sessions));
+        let claimed: Vec<String> = claimed.iter().map(|number| origin(*number)).collect();
+        let claimed: Vec<&str> = claimed.iter().map(String::as_str).collect();
+        *self.studio.list.lock().unwrap() = inventory(&claimed);
+        self.now += Duration::from_secs(120);
+    }
+
+    fn node(&mut self, number: u128) -> Value {
+        let response = self.fixture.send(Command::Tree, None, Args::default());
+        let tree = response.result.expect("a tree")["tree"].clone();
+        tree["workspaces"]
+            .as_array()
+            .into_iter()
+            .flatten()
+            .flat_map(|workspace| workspace["sessions"].as_array().cloned().unwrap_or_default())
+            .find(|node| node["id"] == json!(wire(row_id(number))))
+            .expect("the restored row")
+    }
+
+    /// The ssh of terminal row `number` ended for good and its terminal holds.
+    fn end_pane(&mut self, number: u128) {
+        let token = wire(pane_id(number));
+        let store = self.fixture.store_mut().unwrap();
+        store
+            .session_mut(row_id(number))
+            .unwrap()
+            .pane_slot_mut(StatusPane::Left)
+            .replace(Box::new(FakeSurface::new(token.clone())));
+        self.fixture.core.pane_held(row_id(number), &token);
+        self.fixture.core.commit();
+    }
+
+    fn notice(&self, number: u128) -> Option<String> {
+        self.fixture
+            .core
+            .pane_notice(&wire(pane_id(number)), self.now)
+            .map(|notice| notice.title())
+    }
+
+    fn failure(&self, number: u128) -> Option<&str> {
+        match &self.session(number).remote_presentation().unwrap().connection {
+            RemoteConnection::Failed(reason) => Some(reason),
+            _ => None,
+        }
+    }
+
+    fn shows_page(&self, number: u128) -> bool {
+        self.session(number).overlay.page().is_some()
+    }
+}
+
+// MARK: - the tree, before any answer
+
+#[test]
+fn every_attached_row_is_back_in_its_place_under_its_id_before_the_machine_answers() {
+    let mut locals = Vec::new();
+    let mut launch = Launch::edited(
+        |workspace, rows| {
+            locals = rows.to_vec();
+            vec![
+                terminal(1, "one", workspace, rows[0], 0),
+                under(terminal(3, "logs", workspace, rows[0], 1), 1),
+                under(page(4, "report", workspace, rows[0], 2), 1),
+                terminal(2, "two", workspace, rows[1], 0),
+            ]
+        },
+        |snapshot| {
+            snapshot.selected_session_id = Some(row_id(2));
+            snapshot.session_recency = Some(vec![row_id(2), row_id(1)]);
+        },
+    );
+    assert_eq!(
+        launch.rows(),
+        [locals[0], row_id(1), row_id(3), row_id(4), locals[1], row_id(2)]
+    );
+    assert_eq!(
+        launch.fixture.selected(),
+        Some(row_id(2)),
+        "an attached row stays selected"
+    );
+    assert_eq!(launch.session(3).parent_id(), Some(row_id(1)));
+    assert_eq!(launch.session(4).parent_id(), Some(row_id(1)));
+    for number in [1, 2, 3, 4] {
+        let node = launch.node(number);
+        assert_eq!(node["remoteHost"], "studio");
+        assert_eq!(node["presentation"]["state"], "connecting", "{node}");
+    }
+    assert_eq!(launch.node(1)["name"], "one");
+    assert!(launch.command(1).contains(&daemon(1)));
+    let streams = launch.transport.0.borrow().len();
+    assert_eq!(
+        streams, 3,
+        "a stream for each terminal row, none for a page without its page"
+    );
+}
+
+#[test]
+fn a_restored_row_keeps_its_view() {
+    let mut saved = Vec::new();
+    let launch = Launch::edited(
+        |workspace, rows| {
+            let mut one = terminal(1, "one", workspace, rows[0], 0);
+            one.local_name = Some("mine".to_owned());
+            let view = row(&mut one);
+            view.custom_name = Some("mine".to_owned());
+            view.split_pane_identity = Some(pane_id(50));
+            view.has_split = Some(true);
+            view.is_split = Some(true);
+            view.split_focused = Some(true);
+            view.split_axis = Some(SplitAxis::TopBottom);
+            view.split_ratio = Some(0.3);
+            view.font_size = Some(17.0);
+            view.flagged = Some(true);
+            view.context = Some("release".to_owned());
+            view.collapsed = Some(true);
+            one.panes.as_mut().unwrap().push(RemotePaneSnapshot {
+                pane: pane_id(50),
+                daemon: daemon(50),
+            });
+            saved = vec![one.clone()];
+            vec![one]
+        },
+        |snapshot| snapshot.flagged_order = Some(vec![row_id(1)]),
+    );
+    let session = launch.session(1);
+    assert_eq!(session.display_name(), "mine");
+    assert!(session.split.exists && session.split.shown && session.split.focused);
+    assert_eq!(session.split.axis, SplitAxis::TopBottom);
+    assert_eq!(session.split.ratio, Some(0.3));
+    assert_eq!(session.font_size, Some(17.0));
+    assert!(session.flagged && !session.companion.expanded);
+    assert_eq!(session.context.as_deref(), Some("release"));
+    let split = crate::remote::viewer_run::readable(session.split_launch.command.as_deref().unwrap());
+    assert!(split.contains(&daemon(50)), "{split}");
+    let snapshot = launch.store().snapshot();
+    assert_eq!(
+        snapshot.remote_sessions,
+        Some(saved),
+        "a quit now writes the row as it was"
+    );
+    assert_eq!(snapshot.flagged_order, Some(vec![row_id(1)]));
+}
+
+#[test]
+fn a_split_the_binding_does_not_name_is_dropped() {
+    let launch = Launch::new(|workspace, rows| {
+        let mut one = terminal(1, "one", workspace, rows[0], 0);
+        let view = row(&mut one);
+        view.split_pane_identity = Some(pane_id(50));
+        view.has_split = Some(true);
+        view.is_split = Some(true);
+        vec![one]
+    });
+    let session = launch.session(1);
+    assert!(!session.split.exists && !session.split.shown);
+    assert!(session.split_launch.command.is_none());
+}
+
+#[test]
+fn a_row_saved_ended_does_not_come_back_and_its_companion_goes_to_the_top_level() {
+    let launch = Launch::new(|workspace, rows| {
+        let mut one = terminal(1, "one", workspace, rows[0], 0);
+        row(&mut one).ended = Some(true);
+        vec![one, under(terminal(3, "logs", workspace, rows[0], 1), 1)]
+    });
+    assert!(launch.store().session(row_id(1)).is_none());
+    assert_eq!(launch.session(3).parent_id(), None);
+}
+
+#[test]
+fn a_restored_row_attaches_without_a_claim_and_takes_its_saved_lead_back_on_each_launch() {
+    let mut launch = Launch::new(|workspace, rows| {
+        let mut one = terminal(1, "one", workspace, rows[0], 0);
+        one.leads = Some(BTreeMap::from([(daemon(1), "lead-1".to_owned())]));
+        vec![one, terminal(2, "two", workspace, rows[0], 1)]
+    });
+    for _ in 0..2 {
+        let command = launch.command(1);
+        assert!(command.contains("NGTERM_LIVE_MANAGED_RECLAIM=lead-1"), "{command}");
+        assert!(!command.contains("NGTERM_LIVE_MANAGED_CLAIM"), "{command}");
+        assert!(!launch.command(2).contains("NGTERM_LIVE_MANAGED_RECLAIM"));
+        // the next quit comes before the machine answered
+        launch = launch.relaunch();
+    }
+}
+
+#[test]
+fn a_second_relaunch_before_an_answer_shows_the_same_rows() {
+    let mut launch = Launch::edited(
+        |workspace, rows| {
+            vec![
+                terminal(1, "one", workspace, rows[0], 0),
+                page(9, "report", workspace, rows[0], 1),
+            ]
+        },
+        |snapshot| snapshot.selected_session_id = Some(row_id(9)),
+    );
+    launch.settle();
+    let before = launch.rows();
+    let next = launch.relaunch();
+    assert_eq!(next.rows(), before);
+    assert_eq!(next.fixture.selected(), Some(row_id(9)));
+    assert_eq!(next.session(9).content(), SessionContent::Page);
+}
+
+#[test]
+fn closing_a_row_that_still_connects_forgets_it() {
+    let mut launch = Launch::new(|workspace, rows| vec![terminal(1, "one", workspace, rows[0], 0)]);
+    launch.settle();
+    launch.fixture.store_mut().unwrap().close_session(row_id(1));
+    launch.fixture.core.commit();
+    launch.fixture.core.remote_tick(launch.now);
+    assert_eq!(launch.store().snapshot().remote_sessions, None);
+    assert_eq!(
+        launch.fixture.core.origin_checks_pending(),
+        None,
+        "nothing is left to check"
+    );
+}
+
+#[test]
+fn a_restored_row_closed_and_brought_back_by_undo_is_still_checked() {
+    let mut launch = Launch::new(|workspace, rows| vec![terminal(1, "one", workspace, rows[0], 0)]);
+    launch.settle();
+    assert!(launch.fixture.store_mut().unwrap().soft_close_session(row_id(1)));
+    launch.fixture.core.commit();
+    launch.fixture.core.remote_tick(launch.now);
+    assert_eq!(launch.fixture.core.origin_checks_pending(), None);
+    assert!(launch.fixture.store_mut().unwrap().undo_pending_close(None));
+    launch.fixture.core.commit();
+    launch.answers(&[], &[]);
+    launch.drive("the gone row closes", |launch| {
+        launch.store().session(row_id(1)).is_none()
+    });
+}
+
+#[test]
+fn a_host_ssh_cannot_be_given_keeps_its_row_and_starts_no_local_shell() {
+    let mut launch = Launch::new(|workspace, rows| {
+        let mut one = terminal(1, "one", workspace, rows[0], 0);
+        one.host = "-bad".to_owned();
+        vec![one]
+    });
+    assert_eq!(
+        launch.session(1).launch.command.as_deref(),
+        Some(crate::remote::ssh::ended_command("-bad").as_str())
+    );
+    assert_eq!(launch.node(1)["presentation"]["error"], "an invalid host");
+    assert_eq!(launch.fixture.core.origin_checks_pending(), None);
+    assert_eq!(launch.runs("live tree"), 0);
+}
+
+// MARK: - the machine's answer
+
+#[test]
+fn a_machine_is_asked_once_for_all_its_rows_and_a_listed_row_is_left_to_attach() {
+    let mut launch = Launch::new(|workspace, rows| {
+        vec![
+            terminal(1, "one", workspace, rows[0], 0),
+            terminal(2, "two", workspace, rows[0], 1),
+        ]
+    });
+    launch.settle();
+    let (rows, command) = (launch.rows(), launch.command(1));
+    launch.answers(&[(1, "release"), (2, "two")], &[]);
+    launch.drive("the machine answers", |launch| {
+        launch.fixture.core.origin_checks_pending().is_none()
+    });
+    assert_eq!(launch.rows(), rows);
+    assert_eq!(launch.command(1), command, "its attach is not started again");
+    assert_eq!(launch.runs("live tree"), 2, "one listing, and its retry");
+    assert_eq!(launch.runs("live list"), 0);
+    assert_eq!(launch.session(1).display_name(), "release", "the name it has there now");
+}
+
+#[test]
+fn a_session_the_tree_leaves_out_is_kept_while_the_machine_still_claims_it() {
+    let mut launch = Launch::new(|workspace, rows| vec![terminal(1, "one", workspace, rows[0], 0)]);
+    launch.answers(&[], &[1]);
+    launch.drive("the machine answers", |launch| {
+        launch.fixture.core.origin_checks_pending().is_none()
+    });
+    assert_eq!(launch.session(1).display_name(), "one");
+    assert_eq!(launch.runs("live list"), 1);
+}
+
+#[test]
+fn an_incomplete_or_missing_inventory_ends_nothing() {
+    let mut launch = Launch::new(|workspace, rows| vec![terminal(1, "one", workspace, rows[0], 0)]);
+    launch.answers(&[], &[]);
+    *launch.studio.list.lock().unwrap() = unreachable();
+    launch.settle();
+    assert_eq!(
+        launch.fixture.core.origin_checks_pending(),
+        Some(false),
+        "it is asked again"
+    );
+    assert!(launch.store().session(row_id(1)).is_some());
+
+    let mut partial: Value = serde_json::from_str(&inventory(&[]).stdout).unwrap();
+    partial["result"]["live"]["inventoryComplete"] = json!(false);
+    launch.answers(&[], &[]);
+    *launch.studio.list.lock().unwrap() = answered(&partial);
+    launch.drive("the machine answers", |launch| {
+        launch.fixture.core.origin_checks_pending().is_none()
+    });
+    assert!(launch.store().session(row_id(1)).is_some());
+}
+
+#[test]
+fn a_session_gone_from_its_machine_closes_its_row_and_leaves_its_companion_and_no_recent_entry() {
+    let mut launch = Launch::new(|workspace, rows| {
+        vec![
+            terminal(1, "one", workspace, rows[0], 0),
+            under(terminal(3, "logs", workspace, rows[0], 1), 1),
+        ]
+    });
+    launch.answers(&[(3, "logs")], &[3]);
+    launch.drive("the gone row closes", |launch| {
+        launch.store().session(row_id(1)).is_none()
+    });
+    assert_eq!(launch.session(3).parent_id(), None);
+    let recent = launch
+        .fixture
+        .send(Command::Recent(RecentCmd::List), None, Args::default());
+    assert!(recent.ok, "{recent:?}");
+    assert!(
+        !serde_json::to_string(&recent).unwrap().contains("\"one\""),
+        "{recent:?}"
+    );
+    assert!(
+        launch.transport.0.borrow()[0].0.borrow().stopped,
+        "its stream ends with it"
+    );
+}
+
+#[test]
+fn a_pane_that_ended_shows_its_notice_only_once_the_machine_still_has_the_session() {
+    let mut launch = Launch::new(|workspace, rows| vec![terminal(1, "one", workspace, rows[0], 0)]);
+    launch.end_pane(1);
+    launch.settle();
+    assert_eq!(launch.notice(1), None, "the machine has not said");
+    launch.answers(&[(1, "one")], &[]);
+    launch.drive("the notice shows", |launch| launch.notice(1).is_some());
+    assert_eq!(launch.notice(1).as_deref(), Some("one on studio ended"));
+}
+
+#[test]
+fn a_pane_that_ended_on_the_machines_old_endpoint_attaches_again_on_the_one_it_lists() {
+    let mut launch = Launch::new(|workspace, rows| vec![terminal(1, "one", workspace, rows[0], 0)]);
+    launch.end_pane(1);
+    launch.answers(&[(1, "one")], &[]);
+    let mut moved = tree(&[(1, "one")]);
+    moved["result"]["remote"]["endpoint"]["executable"] = json!("/v2/ngterm-session");
+    *launch.studio.tree.lock().unwrap() = answered(&moved);
+    launch.drive("the machine answers", |launch| {
+        launch.fixture.core.origin_checks_pending().is_none()
+    });
+    let replacements = launch.fixture.core.take_pane_replacements();
+    assert_eq!(replacements.len(), 1);
+    let command = crate::remote::viewer_run::readable(&replacements[0].command);
+    assert!(command.contains("/v2/ngterm-session"), "{command}");
+    assert_eq!(launch.notice(1), None);
+    let saved = launch.store().snapshot().remote_sessions.unwrap();
+    assert_eq!(saved[0].endpoint.as_ref().unwrap().executable, "/v2/ngterm-session");
+}
+
+// MARK: - pages
+
+fn page_launch() -> Launch {
+    Launch::new(|workspace, rows| vec![page(9, "report", workspace, rows[0], 0)])
+}
+
+#[test]
+fn a_page_row_waits_for_an_unreachable_machine_and_then_shows_its_page_in_place() {
+    let mut launch = page_launch();
+    launch.fixture.store_mut().unwrap().rename_session(row_id(9), "mine");
+    launch.settle();
+    assert_eq!(launch.failure(9), Some(UNREACHABLE));
+    assert!(!launch.shows_page(9));
+    assert!(launch.fixture.core.remote_wake().is_some(), "the retry is ticked");
+
+    let before = launch.rows();
+    launch.answers(&[(9, "report")], &[]);
+    launch.drive("the page gets no answer", |launch| {
+        launch.runs("page-attach") == 1 && launch.fixture.core.origin_checks_pending() == Some(false)
+    });
+    assert_eq!(launch.failure(9), Some(UNREACHABLE));
+
+    *launch.studio.page.lock().unwrap() = answered(&handover());
+    launch.now += Duration::from_secs(120);
+    launch.drive("the page shows", |launch| launch.shows_page(9));
+    assert_eq!(launch.rows(), before);
+    assert_eq!(launch.session(9).display_name(), "mine");
+    assert_eq!(launch.failure(9), None);
+    assert_eq!(launch.fixture.core.origin_checks_pending(), None);
+    assert_eq!(
+        launch.transport.0.borrow().len(),
+        1,
+        "a page root follows its companions"
+    );
+    let saved = launch.store().snapshot().remote_sessions.unwrap();
+    assert_eq!(
+        (saved[0].page, saved[0].local_name.as_deref()),
+        (Some(true), Some("mine"))
+    );
+}
+
+#[test]
+fn a_page_companion_shows_its_page_under_its_parent() {
+    let mut launch = Launch::new(|workspace, rows| {
+        vec![
+            terminal(1, "one", workspace, rows[0], 0),
+            under(page(9, "report", workspace, rows[0], 1), 1),
+        ]
+    });
+    *launch.studio.page.lock().unwrap() = answered(&handover());
+    launch.answers(&[(1, "one"), (9, "report")], &[]);
+    launch.drive("the page shows", |launch| launch.shows_page(9));
+    assert_eq!(launch.session(9).parent_id(), Some(row_id(1)));
+    assert_eq!(launch.transport.0.borrow().len(), 1, "only its parent has a stream");
+}
+
+#[test]
+fn a_page_the_machine_refuses_says_why_and_is_not_asked_for_again() {
+    let mut launch = page_launch();
+    *launch.studio.page.lock().unwrap() = answered(&json!({"ok": false, "error": "no page session"}));
+    // a page is asked for even when the tree leaves it out
+    launch.answers(&[], &[]);
+    launch.drive("the machine answers", |launch| {
+        launch.fixture.core.origin_checks_pending().is_none()
+    });
+    assert_eq!(launch.failure(9), Some("no page session"));
+    launch
+        .fixture
+        .core
+        .retry_remote_links_now(launch.now + Duration::from_hours(1));
+    assert_eq!(launch.runs("page-attach"), 1);
+    assert_eq!(
+        launch.store().snapshot().remote_sessions.unwrap().len(),
+        1,
+        "the row stays"
+    );
+}
+
+#[test]
+fn a_page_that_cannot_be_shown_here_says_why_and_keeps_its_row() {
+    let mut launch = page_launch();
+    let mut loopback = handover();
+    loopback["result"]["companionPage"]["source"] = json!({"url": {"_0": "http://localhost:3000/"}});
+    *launch.studio.page.lock().unwrap() = answered(&loopback);
+    launch.answers(&[(9, "report")], &[]);
+    launch.drive("the machine answers", |launch| {
+        launch.fixture.core.origin_checks_pending().is_none()
+    });
+    let failure = launch.failure(9).expect("a reason");
+    assert!(failure.contains("loopback"), "{failure}");
+}

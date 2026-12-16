@@ -18,6 +18,8 @@ from agterm_conformance.wait import wait_until
 
 # The origin's close grace (upstream's 3 s): the row is checked well inside it, with room for a loaded host.
 INSIDE_GRACE = 1.5
+# The viewer asks an origin that did not answer again on its reconnect schedule.
+ANSWERED_LATER = 90.0
 # Past the grace, so a row the grace's end would close is gone by then.
 PAST_GRACE = 6.0
 # The app's log line for a banner it posts (ngterm-gpui `notifications::deliver`).
@@ -151,8 +153,8 @@ def test_a_reopen_in_the_grace_keeps_the_row_attached(remote_origin, remote_view
 @pytest.mark.parametrize("remote_origin", [HEADLESS_ORIGIN], indirect=True)
 @pytest.mark.covers("live.attach", "session.close", "field:tree.session.remoteSessionID")
 def test_a_relaunch_drops_a_saved_row_whose_session_its_origin_closed_with_no_banner(remote_origin, launch):
-    """The origin closes one session while the viewer cannot hear its `ended`; the viewer relaunches and lists the
-    origin once it answers again: the other row comes back, the closed one does not, and no banner names it."""
+    """The origin closes one session while the viewer cannot hear its `ended`; the viewer relaunches and asks the
+    origin once it answers again: the closed session's row closes, the other one stays, and no banner names it."""
     viewer = launch(path_prefix=remote_origin.viewer_path, settings={"restoreMode": "live"})
     origin, gone, _ = _attached(remote_origin, viewer, "relaunch-gone")
     _, kept, _ = _attached(remote_origin, viewer, "relaunch-kept")
@@ -162,10 +164,7 @@ def test_a_relaunch_drops_a_saved_row_whose_session_its_origin_closed_with_no_ba
             assert_ok(origin.request("session.close", gone))
             logged = viewer.instance.log.stat().st_size
             viewer = launch.relaunch(viewer)
-        viewer.wait_tree(lambda tree: _row_of(tree, kept) is not None)
-        time.sleep(PAST_GRACE)
-        tree = viewer.tree()
-        assert _row_of(tree, gone) is None, sessions(tree)
+        tree = viewer.wait_tree(lambda tree: _row_of(tree, gone) is None, timeout=ANSWERED_LATER)
         assert _row_of(tree, kept) is not None, sessions(tree)
         with viewer.instance.log.open("rb") as log:
             log.seek(logged)

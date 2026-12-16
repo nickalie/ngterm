@@ -811,6 +811,7 @@ mod tests {
                 followed_companions: followed,
                 companions_baselined: Some(true),
                 endpoint: at,
+                ..crate::persist::RemoteSessionSnapshot::default()
             }
         };
         let snapshot = Snapshot {

@@ -224,10 +224,10 @@ pub struct AppStore {
     pub(crate) promoted_remote_rows: Vec<Uuid>,
     /// The selected pane identities `pane.focused` diffs ([`AppStore::emit_pane_focus_changes`]).
     pub(crate) pane_focus: super::pane_focus::PaneFocusTracking,
-    /// The rows attached from other machines that the snapshot this window was restored from listed and that have not
+    /// The rows attached from other machines that an older build's snapshot listed without their rows and that have not
     /// attached again yet ([`super::saved_remote_rows`]). Persisted.
     pub(crate) saved_remote_rows: Vec<crate::persist::RemoteSessionSnapshot>,
-    /// Where each row attached again from a saved one was saved, by its id here. Not persisted.
+    /// Where each row restored or attached again from a saved one was saved, by its id here. Not persisted.
     pub(crate) reattached_places: HashMap<Uuid, super::saved_remote_rows::SavedPlace>,
     /// The leads the snapshot this window was restored from saved for its local panes, by pane identity, until the
     /// core arms them ([`super::WindowLibrary::take_restored_leads`]). Not persisted.
@@ -1129,6 +1129,15 @@ impl AppStore {
     /// Closes session `id` alone (upstream's `closeExactly`): its companions stay where they stood, at the top level,
     /// and nothing goes to Open Recent except the entry of a row attached from another machine.
     pub fn close_session_alone(&mut self, id: Uuid) -> Option<Session> {
+        self.close_alone(id, true)
+    }
+
+    /// [`AppStore::close_session_alone`] with no entry in Open Recent either.
+    pub(crate) fn discard_session_alone(&mut self, id: Uuid) -> Option<Session> {
+        self.close_alone(id, false)
+    }
+
+    fn close_alone(&mut self, id: Uuid, records_remote: bool) -> Option<Session> {
         let at = self.location(id)?;
         let survivors: Vec<Uuid> = self.workspaces[at.workspace]
             .sessions
@@ -1137,7 +1146,7 @@ impl AppStore {
             .map(Session::id)
             .collect();
         self.make_top_level(&survivors);
-        let removed = self.close_one_session(id, None, true);
+        let removed = self.close_one_session(id, None, records_remote);
         self.finalize_parked_companions(&[id]);
         removed
     }

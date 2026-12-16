@@ -11,7 +11,8 @@
 //!   go to, and a Windows origin's form of them;
 //! - the viewer side: `live.attach` and File ▸ Attach Remote ([`attach`]), the ssh lines it runs ([`ssh`]), each
 //!   attached row's presentation client ([`client`]) and what its frames put on the row ([`viewer`], [`layout`]), and
-//!   the panes whose ssh lost the connection ([`reconnect`]), and the rows a launch attaches again ([`relaunch`]);
+//!   the panes whose ssh lost the connection ([`reconnect`]), and the rows a launch brings back ([`restored`],
+//!   [`relaunch`] for the ones an older build saved);
 //! - the presenter's work (upstream's `AppStore+RemoteAsk.swift`, `AppStore+RemoteOverlay.swift` and the server's
 //!   `presentAskRemotely`/`takeBackRemoteAsk`/`receivePresenterFrame`): an ask, a program overlay or a page
 //!   (`page`, upstream's `AppStore+RemotePage.swift`) opened on a session whose panes follow a remote lead goes to its
@@ -82,6 +83,7 @@ pub(crate) mod remote_text;
 pub mod remotes;
 pub mod replica_page;
 pub mod respawn;
+pub(crate) mod restored;
 pub mod server_install;
 pub mod session_new;
 pub(crate) mod session_new_run;

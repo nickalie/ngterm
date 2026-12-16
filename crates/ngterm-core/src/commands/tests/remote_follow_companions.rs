@@ -450,6 +450,7 @@ fn a_followed_member_is_marked_in_a_closed_windows_file_for_the_same_origin_only
         followed_companions: None,
         companions_baselined: Some(true),
         endpoint: Some(endpoint),
+        ..crate::persist::RemoteSessionSnapshot::default()
     };
     let file = crate::persist::PersistenceStore::new(persistence.window_path(closed));
     file.save(&crate::persist::Snapshot {
@@ -543,7 +544,7 @@ fn a_persistent_page_member_waits_out_a_store_clear_and_another_store_failure_is
 }
 
 #[derive(Clone, Default)]
-struct PageHost(std::rc::Rc<std::cell::RefCell<Option<String>>>);
+pub(super) struct PageHost(std::rc::Rc<std::cell::RefCell<Option<String>>>);
 
 impl crate::html::HtmlHost for PageHost {
     fn persistent_store_failure(&self) -> Option<String> {
@@ -566,7 +567,7 @@ impl crate::remote::page_channel::ChannelLink for Helper {
 }
 
 #[derive(Default)]
-struct Launcher(std::cell::Cell<bool>);
+pub(super) struct Launcher(std::cell::Cell<bool>);
 
 impl crate::remote::replica_page::PageHelperLauncher for Launcher {
     fn launch(
@@ -631,6 +632,7 @@ fn a_reattached_row_keeps_its_handled_set_and_follows_a_member_new_since() {
         followed_companions: Some(vec![OTHER.to_owned()]),
         companions_baselined: Some(true),
         endpoint: Some(origin_endpoint()),
+        ..crate::persist::RemoteSessionSnapshot::default()
     });
     list_children(&viewer, &[OTHER, CHILD]);
     let left = viewer.origin.0;
@@ -673,6 +675,7 @@ fn a_mark_reaches_a_copy_held_by_an_undoable_close_and_a_saved_row_of_an_open_wi
         followed_companions: None,
         companions_baselined: Some(true),
         endpoint: Some(origin_endpoint()),
+        ..crate::persist::RemoteSessionSnapshot::default()
     };
     let row = viewer.session;
     let store = viewer.fixture.store_mut().unwrap();

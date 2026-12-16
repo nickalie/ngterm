@@ -95,12 +95,15 @@ Linux build unless it names another OS.
   hidden sidebar. Return opens the cursor's match and gives its terminal the keyboard, the text kept. Escape empties
   the field and gives the terminal the keyboard back. The text survives a hidden sidebar but not a restart. The tree
   reads it back as `sidebarSearch`, Rust-only capability `sidebar-search` (`crates/ngterm-core/src/model/sidebar_search.rs`).
-- Attached terminal rows come back after a relaunch. Each window's file lists them, and the next launch
-  lists each machine once and attaches every row it still offers where it stood; a machine that does not
-  answer is listed again on the reconnect schedule for up to a week, a session its `live tree` does not list is dropped silently, and
-  one that cannot be attached is named in a banner (`crates/ngterm-core/src/remote/relaunch.rs`). A row attaches
-  again without the lead claim, and each pane names the lead it saved, by the origin's live session, so it takes back
-  a lead that another attach filled and did not use, as upstream's attached rows do (#1082).
+- Attached rows show at once after a relaunch, as upstream's do (#999). Each window's file keeps the row itself, so the
+  row is back under its id, in its place, before its machine answers
+  (`crates/ngterm-core/src/model/saved_remote_rows.rs`). One check for each machine then settles the rows
+  (`crates/ngterm-core/src/remote/restored.rs`). A terminal row attaches without the lead claim, and each pane names the
+  lead it saved, so it takes back a lead that another attach filled and did not use (#1082).
+  - This build adds two things to the check. A listed row takes the name that its machine lists. It also takes the
+    endpoint that its machine lists, and a pane that ended on the old endpoint attaches again.
+  - A file from an older build has no rows to show. Those rows wait for the listing of their machine, for up to a week,
+    and a banner names one that cannot attach (`crates/ngterm-core/src/remote/relaunch.rs`).
 - Another extension beyond upstream, which forgets it: a split's focused pane survives a relaunch (`splitFocused` in
   the session snapshot), so a hidden split shows the same pane after a relaunch. A hidden split's focused pane gets
   its terminal at once and shows, also on a `session.focus` to a pane that has no terminal yet, where upstream keeps

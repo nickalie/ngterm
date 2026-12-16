@@ -2431,12 +2431,12 @@ fn a_dropped_remote_replacement_puts_the_panes_lead_back() {
 // MARK: - a row whose session ended on its origin
 
 /// Whether a remote command line runs the origin's `live list`, each word quoted.
-fn is_listing(line: &str) -> bool {
+pub(super) fn is_listing(line: &str) -> bool {
     line.contains("live") && line.contains("list") && !line.contains("tree")
 }
 
 /// The origin's complete `live list`, one running pane for each session of `sessions`.
-fn inventory(sessions: &[&str]) -> RemoteCommandResult {
+pub(super) fn inventory(sessions: &[&str]) -> RemoteCommandResult {
     let entries: Vec<Value> = sessions
         .iter()
         .map(|id| {

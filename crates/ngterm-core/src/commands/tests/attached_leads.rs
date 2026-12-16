@@ -82,6 +82,7 @@ fn a_relaunch_attaches_a_saved_row_without_the_claim_naming_its_saved_lead() {
         followed_companions: None,
         companions_baselined: None,
         endpoint: None,
+        ..crate::persist::RemoteSessionSnapshot::default()
     });
     let command = viewer.session().launch.command.clone().expect("an attach");
     let command = crate::remote::viewer_run::readable(&command);

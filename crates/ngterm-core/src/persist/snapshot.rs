@@ -172,10 +172,10 @@ fn lossy_entries<'de, D: Deserializer<'de>, T: DeserializeOwned>(deserializer: D
     Ok(entries.map(|entries| entries.iter().filter_map(|entry| decode_raw(entry)).collect()))
 }
 
-/// A terminal row attached from another machine, written so the next launch attaches it again: the machine and its
-/// session, and where the row stood, by the local row it followed. An
-/// entry missing any of its required keys is dropped on its own.
-#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+/// A row attached from another machine, written so the next launch shows it at once and attaches it again (upstream's
+/// `AttachedSessionSnapshot`): the machine and its session, where the row stood, by the local row it followed, and the
+/// row itself. An entry missing any of its required keys is dropped on its own.
+#[derive(Debug, Clone, PartialEq, Default, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct RemoteSessionSnapshot {
     /// The ssh destination it was attached from.
@@ -183,7 +183,7 @@ pub struct RemoteSessionSnapshot {
     /// The origin's session id, which `live tree` prints and `live attach` takes.
     #[serde(rename = "sessionID")]
     pub session_id: String,
-    /// The origin's name for the session when it was saved, which a failed reattach reports.
+    /// The origin's name for the session when it was saved.
     pub name: String,
     /// An explicit local rename; an empty string keeps automatic naming after a clear.
     /// Absent in older snapshots and while the row inherits its name from the origin.
@@ -223,6 +223,32 @@ pub struct RemoteSessionSnapshot {
     /// (upstream's `AttachedOriginSnapshot.Pane.lead`); a pane that followed has none.
     #[serde(default, deserialize_with = "lossy", skip_serializing_if = "Option::is_none")]
     pub leads: Option<BTreeMap<String, String>>,
+    /// The row's own state (upstream's `AttachedSessionSnapshot.session`): its ids and view choices, never a command
+    /// or a page source. Absent in older snapshots, whose rows wait out of the tree for their machine's listing.
+    #[serde(default, deserialize_with = "lossy", skip_serializing_if = "Option::is_none")]
+    pub row: Option<SessionSnapshot>,
+    /// The origin's live session each local pane runs against; absent for a page row and in older snapshots.
+    #[serde(default, deserialize_with = "lossy", skip_serializing_if = "Option::is_none")]
+    pub panes: Option<Vec<RemotePaneSnapshot>>,
+    /// The origin's presentation protocol version.
+    #[serde(default, deserialize_with = "lossy", skip_serializing_if = "Option::is_none")]
+    pub presentation_version: Option<i64>,
+    /// Written only when true: the origin has no screen.
+    #[serde(default, deserialize_with = "lossy", skip_serializing_if = "Option::is_none")]
+    pub headless: Option<bool>,
+    /// Written only when true: the row shows a page of the origin.
+    #[serde(default, deserialize_with = "lossy", skip_serializing_if = "Option::is_none")]
+    pub page: Option<bool>,
+}
+
+/// One pane of a saved attached row (upstream's `AttachedOriginSnapshot.Pane`).
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct RemotePaneSnapshot {
+    /// The local pane.
+    #[serde(serialize_with = "upper::uuid")]
+    pub pane: Uuid,
+    /// The origin's live session behind it.
+    pub daemon: String,
 }
 
 impl RemoteSessionSnapshot {
@@ -726,6 +752,7 @@ mod tests {
                 followed_companions: None,
                 companions_baselined: None,
                 endpoint: None,
+                ..crate::persist::RemoteSessionSnapshot::default()
             }]
         );
         assert_eq!(

@@ -203,8 +203,10 @@ pub(crate) struct ViewerRuntime {
     pub(crate) pane_ends: super::pane_end::PaneEndBook,
     /// Remote rows with every pane held, waiting for their origin's listing ([`super::ended_rows`]).
     pub(crate) ended_rows: Vec<super::ended_rows::EndedCheck>,
-    /// The machines whose saved rows wait to attach again after a launch ([`super::relaunch`]).
+    /// The machines whose rows saved by an older build wait to attach again ([`super::relaunch`]).
     pub(crate) relaunch_reads: Vec<super::relaunch::RelaunchRead>,
+    /// The machines whose restored rows wait for their answer ([`super::restored`]).
+    pub(crate) origin_checks: Vec<super::restored::OriginCheck>,
     /// Newly bound panes whose cached layouts must be reconsidered after realization (pane → session).
     pub(super) split_layouts: HashMap<Uuid, Uuid>,
     /// Sessions swapped here while a layout of the session was still pending: its reconcile keeps their order.
@@ -374,6 +376,7 @@ impl Core {
         self.advance_catalog_picks();
         self.advance_origin_opens();
         self.tick_relaunch(now);
+        self.tick_origin_checks(now);
         self.advance_companion_flows(now);
         self.advance_handed_companions();
         self.advance_end_flows();
@@ -408,11 +411,12 @@ impl Core {
             || self.remote.respawns.waiting()
             || self.restart_follows_waiting()
             || self.relaunch_pending() == Some(true)
+            || self.origin_checks_pending() == Some(true)
         {
             return Some(POLL);
         }
         // respawn entries keep it alive so the last row's own prune still runs after that row is gone
-        let waiting = self.relaunch_pending().is_some();
+        let waiting = self.relaunch_pending().is_some() || self.origin_checks_pending().is_some();
         (waiting
             || catalogs
             || !viewer.clients.is_empty()
@@ -426,6 +430,7 @@ impl Core {
     pub fn retry_remote_links_now(&mut self, now: Instant) {
         self.remote.viewer.reconnects.retry_all_now(now);
         self.retry_relaunch_now(now);
+        self.retry_origin_checks_now(now);
         for client in self.remote.viewer.clients.values_mut() {
             client.retry_now(now);
         }
@@ -508,6 +513,10 @@ impl Core {
     /// for undo, and an undo brings it back without an attach, so the client follows the row (upstream's
     /// `remoteRowVisibilityChanged`).
     pub(crate) fn follow_remote_rows(&mut self, rows: Vec<(Uuid, bool)>) {
+        // an undo can bring back a restored row that closed before its origin answered
+        if rows.iter().any(|(_, shown)| *shown) {
+            self.resume_restored_rows();
+        }
         for (session, shown) in rows {
             if shown {
                 self.start_remote_presentation(session);

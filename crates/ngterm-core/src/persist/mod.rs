@@ -28,7 +28,7 @@ pub use recent_closed::{
 };
 pub use settings::{AppSettings, RestoreMode, SettingsStore};
 pub use snapshot::{
-    PageSlotSnapshot, PageSnapshot, PageSourceSnapshot, PersistenceStore, RemoteSessionSnapshot,
+    PageSlotSnapshot, PageSnapshot, PageSourceSnapshot, PersistenceStore, RemotePaneSnapshot, RemoteSessionSnapshot,
     SessionContentSnapshot, SessionSnapshot, Snapshot, WindowEntry, WindowSourceEntry, WindowsIndex, WorkspaceSnapshot,
 };
 

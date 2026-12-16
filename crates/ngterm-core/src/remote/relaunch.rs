@@ -1,13 +1,14 @@
-//! Terminal rows attached from other machines come back after a relaunch. Each window's snapshot lists
-//! them and its store holds them as saved rows until they attach again
-//! (`model::saved_remote_rows`); here every machine is listed once for each app its saved rows came from, and each
-//! saved row it still offers attaches where it stood, a companion under its parent's row, nothing selected. A session
-//! the machine's `live tree` does not list is dropped silently, and so is
-//! a saved row whose workspace was closed meanwhile; one that cannot be attached is dropped and named in a banner. A machine that cannot be listed (asleep, offline, ssh refused) is
-//! listed again on the reconnect schedule ([`super::reconnect::retry_delay`]) and its rows stay saved, so a quit before
-//! it answers keeps them for the next launch, until they have waited [`GIVE_UP_AFTER`] through failures in a row (and
-//! [`GIVE_UP_IN_RUN`] of them in one run). Attaching the session by hand meanwhile takes its saved row over, and closing
-//! an attached row is what forgets it.
+//! The rows attached from other machines that an older build saved, without the rows themselves: they cannot be shown
+//! before their machine lists them, so each window's store holds them as saved rows until they attach again
+//! (`model::saved_remote_rows`). The rows this build saves are in the tree at once ([`super::restored`]).
+//!
+//! Here every machine is listed once for each app its saved rows came from, and each saved row it still offers attaches
+//! where it stood, a companion under its parent's row, nothing selected. A session the machine's `live tree` does not
+//! list is dropped silently, and so is a saved row whose workspace was closed meanwhile; one that cannot be attached is
+//! dropped and named in a banner. A machine that cannot be listed (asleep, offline, ssh refused) is listed again on the
+//! reconnect schedule ([`super::reconnect::retry_delay`]) and its rows stay saved, so a quit before it answers keeps
+//! them for the next launch, until they have waited [`GIVE_UP_AFTER`] through failures in a row (and
+//! [`GIVE_UP_IN_RUN`] of them in one run). Attaching the session by hand meanwhile takes its saved row over.
 
 use std::collections::HashMap;
 use std::time::Instant;
@@ -69,10 +70,12 @@ impl RelaunchRead {
 }
 
 impl Core {
-    /// Starts attaching again the rows the open windows saved: one listing per machine and app the saved rows name, none
-    /// for one already being listed. The launch runs it once its windows are restored, and a window reopened from its file runs it
-    /// again. Commit afterwards.
+    /// Starts attaching again the rows the open windows saved: the ones already in the tree ([`super::restored`]), then
+    /// the ones an older build saved, with one listing per machine and app they name, none for one already being
+    /// listed. The launch runs it once its windows are restored, and a window reopened from its file runs it again.
+    /// Commit afterwards.
     pub fn reattach_saved_remotes(&mut self) {
+        self.resume_restored_rows();
         let now = Instant::now();
         for (host, peer) in self.saved_remote_hosts() {
             let reads = &mut self.remote.viewer.relaunch_reads;
@@ -88,6 +91,7 @@ impl Core {
             }
         }
         self.tick_relaunch(now);
+        self.tick_origin_checks(now);
     }
 
     /// The machines the open windows' saved rows name, each with the app they were attached from, in their order.

@@ -158,6 +158,9 @@ pub struct RemotePresentationState {
     /// The origin said it removed the session for good (upstream's `originEnded`): the row is on its way out, so it
     /// tells nothing about its stream, and its last pane closes it alone.
     pub(crate) origin_ended: bool,
+    /// A row restored from the snapshot whose origin this machine has not asked about yet (upstream's
+    /// `awaitsOriginCheck`): its origin may no longer have the session, so an ended pane tells nothing meanwhile.
+    pub(crate) awaits_origin_check: bool,
     /// Whether the glyph on the row is the bridge's. A flag rather than a comparison of values: a pane swap rewrites
     /// the indicator without changing who set it, and a local write of the very same value does. Every local write
     /// clears it.
@@ -213,6 +216,7 @@ impl RemotePresentationState {
             layout: None,
             held_panes: HashSet::new(),
             origin_ended: false,
+            awaits_origin_check: false,
             status_bridged: false,
             status_owner_resolved: true,
             active_panes: None,
@@ -276,6 +280,21 @@ impl RemotePresentationState {
 }
 
 impl Session {
+    /// The panes whose ssh ended and whose terminals hold.
+    #[must_use]
+    pub(crate) fn held_remote_panes(&self) -> Vec<Uuid> {
+        self.remote_presentation()
+            .map(|state| state.held_panes.iter().copied().collect())
+            .unwrap_or_default()
+    }
+
+    /// Whether the row was restored and its origin has not answered for it yet.
+    #[must_use]
+    pub(crate) fn awaits_origin_check(&self) -> bool {
+        self.remote_presentation()
+            .is_some_and(|state| state.awaits_origin_check && !state.origin_ended)
+    }
+
     /// What this machine keeps about the session's origin; `None` for a local session.
     #[must_use]
     pub fn remote_presentation(&self) -> Option<&RemotePresentationState> {
@@ -477,6 +496,49 @@ impl AppStore {
     pub fn bind_remote(&mut self, binding: RemoteBinding, id: Uuid) {
         if let Some(session) = self.session_mut(id) {
             session.remote_presentation = Some(RemotePresentationState::new(binding));
+        }
+    }
+
+    /// Binds page row `id`, restored before its page arrived, to `binding`, keeping what the row saved beside its old
+    /// one: its name's owner and its origin companions. The origin has answered for the row.
+    pub(crate) fn rebind_restored_page(&mut self, binding: RemoteBinding, id: Uuid) {
+        let Some(state) = self
+            .session_mut(id)
+            .and_then(|session| session.remote_presentation.as_mut())
+        else {
+            return;
+        };
+        *state = RemotePresentationState {
+            name_overridden: state.name_overridden,
+            followed_companions: std::mem::take(&mut state.followed_companions),
+            companions_baselined: state.companions_baselined,
+            ..RemotePresentationState::new(binding)
+        };
+        self.save();
+    }
+
+    /// Points row `id` at `endpoint`, where its machine runs its live sessions now; whether that changed it.
+    pub(crate) fn move_remote_endpoint(&mut self, id: Uuid, endpoint: &ngterm_proto::ControlLiveEndpoint) -> bool {
+        let Some(origin) = self
+            .session_mut(id)
+            .and_then(|session| session.remote_presentation.as_mut())
+            .and_then(|state| state.binding.origin.as_mut())
+            .filter(|origin| origin.endpoint != *endpoint)
+        else {
+            return false;
+        };
+        origin.endpoint = endpoint.clone();
+        self.save();
+        true
+    }
+
+    /// The origin of restored row `id` answered: nothing holds its ended notices back any more.
+    pub(crate) fn origin_checked(&mut self, id: Uuid) {
+        if let Some(state) = self
+            .session_mut(id)
+            .and_then(|session| session.remote_presentation.as_mut())
+        {
+            state.awaits_origin_check = false;
         }
     }
 
