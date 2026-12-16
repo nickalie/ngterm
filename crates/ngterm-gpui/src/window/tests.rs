@@ -2705,3 +2705,15 @@ fn releasing_the_link_modifier_clears_the_label_of_a_terminal_without_the_keyboa
     assert_eq!(view.read_with(s.cx, |view, _| view.link_label()), None);
     shared.teardown();
 }
+
+#[gpui_kit::test]
+fn the_terminal_has_the_keyboard_as_soon_as_an_alert_is_gone(cx: &mut TestAppContext) {
+    let mut s = shell(cx);
+    let answers = Rc::default();
+    open_prompt(&mut s, &answers);
+    assert!(s.alert_open() && !s.terminal_focused(), "the prompt holds the keyboard");
+    s.cx.simulate_keystrokes("escape");
+    assert!(!s.alert_open());
+    // before the window's next sync: a key typed now must not be lost
+    assert!(s.terminal_focused(), "the terminal has the keyboard back");
+}

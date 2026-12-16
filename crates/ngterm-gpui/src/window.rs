@@ -340,10 +340,7 @@ impl WindowView {
             },
         );
         let popped = cx.observe(&popovers, |view, _, cx| view.sync_popover_layer(cx));
-        // an alert opening or closing (anywhere: the registry is the app's) is the window's to re-sync, so the
-        // keyboard goes back to the shown terminal once the last one is answered
-        let posting = poster.clone();
-        let alerts = cx.observe_global::<crate::modal::Alerts>(move |_, _| post(&posting, |_| {}));
+        let alerts = Self::observe_alerts(window, cx);
         let search = cx.new(|cx| SearchBar::new(id, poster.clone(), window, cx));
         let search_field = cx.new(|cx| crate::sidebar_search::SearchField::new(id, poster.clone(), window, cx));
         titlebar.update(cx, |bar, _| bar.set_search_field(search_field.clone()));
@@ -392,6 +389,20 @@ impl WindowView {
             poster,
             _subscriptions: subscriptions,
         }
+    }
+
+    /// An alert opening or closing (anywhere: the registry is the app's) is the window's to re-sync.
+    fn observe_alerts(window: &mut Window, cx: &mut Context<Self>) -> Subscription {
+        let mut alert_up = false;
+        cx.observe_global_in::<crate::modal::Alerts>(window, move |view, window, cx| {
+            let alert = crate::modal::alert_open(window.window_handle(), cx);
+            let closed = std::mem::replace(&mut alert_up, alert) && !alert;
+            // the sync comes after the next keys, which must not be lost
+            if closed && !view.menu_open(cx) && view.sidebar.read(cx).keyboard_owner(cx).is_none() {
+                view.focus_terminal(window, cx);
+            }
+            post(&view.poster, |_| {});
+        })
     }
 
     /// Observes model window `id`'s activation, built when the core's frontmost takes stood at `frontmost_takes`: each
